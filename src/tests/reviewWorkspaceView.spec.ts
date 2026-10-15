@@ -8,7 +8,7 @@ import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.
 import GcReviewDetailPane from '@/components/organisms/GcReviewDetailPane.vue'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import { REVIEW_DIFF_COPY, REVIEW_OPEN_HUNK_LIMIT, reviewOpenHunkCount } from '@/constants/reviewDiff'
-import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
 import { REVIEW_ANALYSIS_COPY, REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS, REVIEW_CONSTELLATION_COPY, REVIEW_REPOSITORY_PHASE_COPY } from '@/constants/reviewAnalysis'
 import { REVIEW_SHORTCUT_KEYS } from '@/constants/reviewShortcuts'
 import { PREVIEW_COPY } from '@/constants/preview'
@@ -267,7 +267,7 @@ describe('GcReviewWorkspaceView', () => {
 
   it('shows keychain approval as a waiting background job', async () => {
     fixtureAnalysis.mockResolvedValue({ status: 'error', error: {
-      code: CREDENTIAL_STORE_UNAVAILABLE_CODE, message: CREDENTIAL_STORE_COPY.unavailable,
+      code: CREDENTIAL_STORE_PENDING_CODE, message: CREDENTIAL_STORE_COPY.unavailable,
     } })
     const id = openReviewWorkspace()
     useReviewTabsStore().records[id]!.detail = review()
@@ -275,7 +275,7 @@ describe('GcReviewWorkspaceView', () => {
     await vi.waitFor(() => expect(useBackgroundTasksStore().queued.some(task =>
       task.kind === 'credential-approval')).toBe(true))
     expect(wrapper.find('[data-ui="review.credential-store-unavailable"]').exists()).toBe(false)
-    expect(useMessagesStore().items.filter(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)).toHaveLength(0)
+    expect(useMessagesStore().items.filter(item => item.failure?.code === CREDENTIAL_STORE_PENDING_CODE)).toHaveLength(0)
     expect(useBackgroundTasksStore().tasks.some(task => task.kind === 'review-analysis')).toBe(false)
   })
   it('opens preview explicitly without starting execution or changing file selection', async () => {

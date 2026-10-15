@@ -7,7 +7,7 @@ import { ReviewAnalysisApiError } from '@/api/reviewAnalysis'
 import { expansionNodeKey } from '@/composables/useReviewDensity'
 import { REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 import { BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
-import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_FAILURE_TOAST_PREFIX,
@@ -255,13 +255,13 @@ it('retries review analysis and clears resolved messages when a pending credenti
     actions: [], diagnostics: [],
   } satisfies ProviderReviewDetail
   mockCommands.fixtureAnalysis.mockRejectedValueOnce(new ReviewAnalysisApiError({
-    code: CREDENTIAL_STORE_UNAVAILABLE_CODE, message: 'waiting for approval',
+    code: CREDENTIAL_STORE_PENDING_CODE, message: 'waiting for approval',
   }))
   mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
   const wrapper = shallowMount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
   await flushPromises()
   const analysisStore = useReviewAnalysisStore()
-  expect(analysisStore.active.errorCode).toBe(CREDENTIAL_STORE_UNAVAILABLE_CODE)
+  expect(analysisStore.active.errorCode).toBe(CREDENTIAL_STORE_PENDING_CODE)
   const analysisMessageKey = `${REVIEW_FAILURE_TOAST_PREFIX}${JSON.stringify([review.connectionId, review.remoteId, review.number])}`
   expect(messages.items.filter(item => item.key === analysisMessageKey)).toHaveLength(0)
   expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', identityKey: review.connectionId }])

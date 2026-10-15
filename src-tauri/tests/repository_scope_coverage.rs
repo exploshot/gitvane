@@ -818,7 +818,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 183] = [
     ("../crates/workspace-runtime/src/transport.rs", "dispatch_transport"),
     (
         "../crates/workspace-runtime/src/history_index.rs",
-        "HistoryIndexService::start_admitted_history",
+        "HistoryIndexService::start_history_attempt",
     ),
     ("../crates/workspace-runtime/src/history_index.rs", "HistoryIndexService::start_snapshot"),
     // see NGG-1962
@@ -6343,8 +6343,15 @@ fn admitted_history_capture_is_fenced_before_private_worker_start() {
         .collect();
     assert!(methods.len() >= 8);
     let captures: Vec<_> =
-        methods.iter().filter(|method| method.sig.ident == "start_admitted_history").collect();
+        methods.iter().filter(|method| method.sig.ident == "start_history_attempt").collect();
     assert_eq!(captures.len(), 1);
+    let wrappers: Vec<_> =
+        methods.iter().filter(|method| method.sig.ident == "start_admitted_history").collect();
+    assert_eq!(wrappers.len(), 1);
+    let mut wrapper_calls = OrderedReadCalls::default();
+    wrapper_calls.visit_block(&wrappers[0].block);
+    assert!(wrapper_calls.calls.iter().any(|name| name == "start_history_attempt"));
+    assert!(wrapper_calls.calls.iter().any(|name| name == "checkpoint"));
     let mut calls = OrderedReadCalls::default();
     calls.visit_block(&captures[0].block);
     let capture =

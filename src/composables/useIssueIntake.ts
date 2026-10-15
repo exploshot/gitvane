@@ -4,7 +4,7 @@ import { useIssueIntakeRows } from '@/composables/useIssueIntakeRows';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { retryCredentialStore } from '@/api/credentialStore';
 import { useCredentialStoreFocusRetry } from '@/composables/useCredentialStoreFocusRetry';
-import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore';
+import { CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore';
 import { renderSafeMarkdown } from '@/composables/useSafeMarkdown';
 import { relativeShort } from '@/composables/useRelativeTime';
 import { useClock } from '@/composables/useClock';
@@ -288,7 +288,7 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
       )
       if (owner !== generation.value) return
       if (mapped.status === 'error') {
-        if (ipcErrorCode(mapped.error) === CREDENTIAL_STORE_UNAVAILABLE_CODE) { credentialStoreUnavailable(); return }
+        if (ipcErrorCode(mapped.error) === CREDENTIAL_STORE_PENDING_CODE) { credentialStoreUnavailable(); return }
         if (classifyProviderRepositoryError(mapped.error) === 'unavailable') { unavailableRepository(mapped.error); return }
         state.value = { kind: 'error', message: copy.loadFailed }
         failure(path, false, mapped.error)
@@ -305,7 +305,7 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
       if (owner === generation.value && isRemoteRepository(path)) void loadMentions(path, owner)
     } catch (error) {
       if (owner === generation.value) {
-        if (ipcErrorCode(error) === CREDENTIAL_STORE_UNAVAILABLE_CODE) { credentialStoreUnavailable(); return }
+        if (ipcErrorCode(error) === CREDENTIAL_STORE_PENDING_CODE) { credentialStoreUnavailable(); return }
         if (classifyProviderRepositoryError(error) === 'unavailable') { unavailableRepository(error); return }
         state.value = { kind: 'error', message: copy.loadFailed }
         failure(path, false, error)

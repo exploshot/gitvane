@@ -6,7 +6,7 @@ import { effectScope, nextTick, ref } from 'vue'
 
 import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { INDEX_CACHE_LIMIT, INDEX_LAYOUT_POLL_MS, INDEX_POLL_MS, INDEX_RECOVERY_MS, INDEX_ROW_HEIGHT, INDEX_TRACK_LIMIT, logicalScroll, physicalScroll, pruneIndexCache, useIndexedHistory } from '@/composables/useIndexedHistory'
-import { INDEX_BUSY_ERROR_CODE, INDEX_COPY, INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS, INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS } from '@/constants/indexedHistory'
+import { INDEX_BUSY_ERROR_CODE, INDEX_COPY, INDEX_FAILURE_MAX_ATTEMPTS, INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS, INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS } from '@/constants/indexedHistory'
 import type { CommitNode, GraphSeedFilter } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitIndexProgress: vi.fn(), getCommitRange: vi.fn() }))
@@ -262,6 +262,42 @@ it('publishes one retryable failure after cancelled range attempts are exhausted
     action: { label: INDEX_COPY.retry } }])
   await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS)
   expect(commands.getCommitRange).toHaveBeenCalledTimes(INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS)
+  scope.stop()
+})
+
+it('stops retrying a genuine status failure after the recovery limit', async () => {
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'error', error: {
+    code: 'git', message: 'History index failed',
+  } })
+  const scope = effectScope()
+  const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
+  await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS * INDEX_FAILURE_MAX_ATTEMPTS)
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(INDEX_FAILURE_MAX_ATTEMPTS)
+  expect(useMessagesStore().items).toMatchObject([{ text: 'History index failed',
+    action: { label: INDEX_COPY.retry } }])
+  expect(useMessagesStore().items).toHaveLength(1)
+  await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS * 2)
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(INDEX_FAILURE_MAX_ATTEMPTS)
+  expect(history.error.value).toBe('History index failed')
+  scope.stop()
+})
+
+it('stops retrying a genuine range failure and publishes one retry action', async () => {
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'ready',
+    indexedCount: 1, totalCount: 1, isComplete: true } })
+  commands.getCommitRange.mockResolvedValue({ status: 'error', error: {
+    code: 'git', message: 'History rows failed',
+  } })
+  const scope = effectScope()
+  const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
+  await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS * INDEX_FAILURE_MAX_ATTEMPTS)
+  expect(commands.getCommitRange).toHaveBeenCalledTimes(INDEX_FAILURE_MAX_ATTEMPTS)
+  expect(useMessagesStore().items).toMatchObject([{ text: 'History rows failed',
+    action: { label: INDEX_COPY.retry } }])
+  expect(useMessagesStore().items).toHaveLength(1)
+  await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS * 2)
+  expect(commands.getCommitRange).toHaveBeenCalledTimes(INDEX_FAILURE_MAX_ATTEMPTS)
+  expect(history.error.value).toBe('History rows failed')
   scope.stop()
 })
 

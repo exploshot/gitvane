@@ -79,8 +79,7 @@ const drafts = useReviewDraftsStore()
 const analysis = useReviewAnalysisStore()
 const providerCredentialUnavailable = computed(() => props.providerTab !== null && props.account === null
   && providers.unavailable.some(account => account.connectionId === props.providerTab?.review.connectionId
-    && 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE
-    && account.credentialStoreReason === 'promptPending'))
+    && 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE && account.credentialStoreReason === 'promptPending'))
 useCredentialStoreFocusRetry(() => providerCredentialUnavailable.value,
 () => { emit('loadAnalysis') })
 const draft = computed(() => reviews.draft(props.tab?.id ?? ''))

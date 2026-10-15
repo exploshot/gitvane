@@ -1,6 +1,6 @@
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { useMessagesStore } from '@/stores/messages'
-import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
 import { createPinia, setActivePinia } from 'pinia'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -296,7 +296,7 @@ it('shows typed unavailable when no repository is open', async () => {
 
 it('queues keychain approval without an inline state', async () => {
   ipc.resolveRepositoryProviderLink.mockResolvedValueOnce({ status: 'error', error: {
-    code: CREDENTIAL_STORE_UNAVAILABLE_CODE, message: CREDENTIAL_STORE_COPY.unavailable,
+    code: CREDENTIAL_STORE_PENDING_CODE, message: CREDENTIAL_STORE_COPY.unavailable,
   } })
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/keychain' } })
   await flushPromises()
@@ -305,6 +305,17 @@ it('queues keychain approval without an inline state', async () => {
   expect(useMessagesStore().items.filter(item => item.text === CREDENTIAL_STORE_COPY.unavailable)).toHaveLength(0)
   expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', repoPath: '/repos/keychain' }])
   expect(wrapper.text()).not.toContain(CREDENTIAL_STORE_COPY.unavailable)
+})
+it('reports a locked keychain in Messages without a waiting job', async () => {
+  ipc.resolveRepositoryProviderLink.mockResolvedValueOnce({ status: 'error', error: {
+    code: CREDENTIAL_STORE_LOCKED_CODE, message: CREDENTIAL_STORE_COPY.locked,
+  } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/locked' } })
+  await flushPromises()
+  expect(wrapper.text()).not.toContain(CREDENTIAL_STORE_COPY.locked)
+  expect(useBackgroundTasksStore().queued.filter(task => task.kind === 'credential-approval')).toHaveLength(0)
+  expect(useMessagesStore().items.filter(item => item.text === CREDENTIAL_STORE_COPY.locked))
+    .toMatchObject([{ severity: 'error' }])
 })
 
 it('shows a typed unavailable remote session without a provider error toast', async () => {

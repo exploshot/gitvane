@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcPullRequestInbox from '@/components/organisms/GcPullRequestInbox.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { PR_INBOX_BUCKET_COPY, PR_INBOX_BUCKETS, PR_INBOX_COPY, PR_INBOX_LOAD_ERROR_TOAST_KEY, providerFailureCopy } from '@/constants/pullRequestInbox'
-import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { useProvidersStore } from '@/stores/providers'
 import { prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -78,9 +78,9 @@ async function mountInbox(attachTo?: Element, openFilters = false) {
 }
 
 describe('GcPullRequestInbox', () => {
-  it('shows keychain unavailability with a retry action', async () => {
+  it('reports denied keychain access with a retry action in Messages', async () => {
     mockCommands.listPullRequestInbox.mockResolvedValue({ status: 'error', error: {
-      code: CREDENTIAL_STORE_UNAVAILABLE_CODE, message: CREDENTIAL_STORE_COPY.unavailable,
+      code: CREDENTIAL_STORE_DENIED_CODE, message: CREDENTIAL_STORE_COPY.denied,
     } })
     const wrapper = await mountInbox()
     expect(wrapper.getComponent(GcSectionHeader).props('variant')).toBe('panel')
@@ -88,13 +88,23 @@ describe('GcPullRequestInbox', () => {
     expect(useMessagesStore().items).toEqual(expect.arrayContaining([
       expect.objectContaining({
         key: PR_INBOX_LOAD_ERROR_TOAST_KEY,
-        text: CREDENTIAL_STORE_COPY.unavailable,
+        text: CREDENTIAL_STORE_COPY.denied,
         action: expect.objectContaining({ label: CREDENTIAL_STORE_COPY.retryAccounts }),
       }),
     ]))
     expect(useToastStore().items).toEqual(expect.arrayContaining([
-      expect.objectContaining({ message: CREDENTIAL_STORE_COPY.unavailable, action: expect.any(Object) }),
+      expect.objectContaining({ message: CREDENTIAL_STORE_COPY.denied, action: expect.any(Object) }),
     ]))
+  })
+  it('queues a pending inbox credential without a message or inline state', async () => {
+    mockCommands.listPullRequestInbox.mockResolvedValue({ status: 'error', error: {
+      code: CREDENTIAL_STORE_PENDING_CODE, message: CREDENTIAL_STORE_COPY.unavailable,
+    } })
+    const wrapper = await mountInbox()
+    expect(wrapper.find('[data-ui="pr-inbox.credential-store-unavailable"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(CREDENTIAL_STORE_COPY.unavailable)
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', identityKey: 'pull-request-inbox' }])
   })
   it('keeps inbox retry available when one account is pending and another is available', async () => {
     const providers = useProvidersStore()
@@ -110,7 +120,7 @@ describe('GcPullRequestInbox', () => {
       .mockResolvedValueOnce({ status: 'error', error: { code: CREDENTIAL_STORE_UNAVAILABLE_CODE, message: 'pending' } })
       .mockResolvedValueOnce(ok(inboxPage('authored', rows, statuses)))
 
-    const wrapper = await mountInbox()
+    await mountInbox()
     const messages = useMessagesStore().items
     expect(messages).toHaveLength(1)
     expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', identityKey: 'github|pending-account' }])
@@ -118,7 +128,9 @@ describe('GcPullRequestInbox', () => {
     expect(inboxErrors).toHaveLength(1)
     expect(inboxErrors[0]?.action?.label).toBe(CREDENTIAL_STORE_COPY.retryAccounts)
 
-    await wrapper.get('[data-ui="pr-inbox.retry"]').trigger('click')
+    const firstRetry = inboxErrors[0]
+    if (firstRetry === undefined) throw new Error('Inbox retry message was not retained')
+    await useMessagesStore().act(firstRetry.id)
     expect(retryCredentialStoreMock).toHaveBeenCalledTimes(1)
     expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(2)
 
@@ -138,9 +150,10 @@ describe('GcPullRequestInbox', () => {
 
     const wrapper = await mountInbox()
 
-    expect(wrapper.findAll('[data-ui="pr-inbox.credential-store-unavailable"]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-ui="pr-inbox.credential-store-unavailable"]')).toHaveLength(0)
     expect(useMessagesStore().items.some(message => message.text === PR_INBOX_COPY.reconnect)).toBe(false)
-    expect(wrapper.get('[data-ui="pr-inbox.credential-store-unavailable"]').text()).toContain(CREDENTIAL_STORE_COPY.unavailable)
+    expect(wrapper.text()).not.toContain(CREDENTIAL_STORE_COPY.unavailable)
+    expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', identityKey: 'pull-request-inbox' }])
   })
   it('opens filters from a labelled icon button', async () => {
     const wrapper = await mountInbox(document.body)
@@ -320,13 +333,16 @@ describe('GcPullRequestInbox', () => {
     await usePullRequestInboxStore().selectDashboardBucket('reviewRequested')
     await flushPromises()
 
-    expect(wrapper.get('[data-ui="pr-inbox.load-error"]').text()).not.toContain(PR_INBOX_COPY.operationFailed)
-    expect(wrapper.get('[data-ui="pr-inbox.load-error"]').text()).not.toContain('Provider outage details')
-    expect(wrapper.findAll('[data-ui="pr-inbox.load-error"]').at(0)?.text()).not.toContain('No open pull requests')
-    expect(wrapper.findAll('[data-ui="pr-inbox.retry"]')).toHaveLength(1)
+    expect(wrapper.find('[data-ui="pr-inbox.load-error"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(PR_INBOX_COPY.operationFailed)
+    expect(wrapper.text()).not.toContain('Provider outage details')
+    expect(useMessagesStore().items).toMatchObject([{ text: PR_INBOX_COPY.operationFailed,
+      action: { label: PR_INBOX_COPY.refresh } }])
     expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(0)
     const callsBeforeRetry = mockCommands.listPullRequestInbox.mock.calls.length
-    await wrapper.get('[data-ui="pr-inbox.retry"]').trigger('click')
+    const retryMessage = useMessagesStore().items[0]
+    if (retryMessage === undefined) throw new Error('Inbox retry message was not retained')
+    await useMessagesStore().act(retryMessage.id)
     await flushPromises()
     expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(callsBeforeRetry + 1)
   })

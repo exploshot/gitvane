@@ -53,7 +53,7 @@ import { useShellStore } from '@/stores/shell'
 import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
-import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import type {
   PrInboxAccountStatus,
   PrInboxBucket,
@@ -74,7 +74,7 @@ function publishAccountFailures(pages: readonly PrInboxPage[]): void {
     const failureSubject = prInboxAccountFailureMessageKey(status.connectionId)
     if (status.state.kind === 'credentialPending' || status.state.kind === 'reconnectRequired'
       && providers.unavailable.some(account => account.connectionId === status.connectionId
-        && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE)) {
+        && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE && account.credentialStoreReason === 'promptPending')) {
       messages.dismissKey(subject)
       useToastStore().remove(subject)
       messages.dismissKey(failureSubject)
@@ -398,6 +398,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
           severity: 'warning', source: PR_INBOX_COPY.tabs, text: PR_INBOX_COPY.truncated })
         this.error = null
         this.errorCode = null
+        useMessagesStore().dismissKey(PR_INBOX_LOAD_ERROR_TOAST_KEY)
         const page = pages[0]!
         if (this.filter.query === null && this.filter.includeDrafts) {
           this.unfilteredCounts = { authored: page.authoredCount, reviewRequested: page.reviewRequestedCount }
@@ -452,21 +453,28 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       } catch (reason: unknown) {
         if (generation === this.generation) {
           const code = ipcErrorCode(reason)
-          const message = code === CREDENTIAL_STORE_UNAVAILABLE_CODE ? CREDENTIAL_STORE_COPY.unavailable
-            : reason instanceof PullRequestInboxApiError && reason.ipcError.code === 'validation'
-            ? PR_INBOX_COPY.invalidPayload : PR_INBOX_COPY.operationFailed
+          if (code === CREDENTIAL_STORE_PENDING_CODE) {
+            this.error = null
+            this.errorCode = code
+            useMessagesStore().dismissKey(PR_INBOX_LOAD_ERROR_TOAST_KEY)
+            useToastStore().remove(PR_INBOX_LOAD_ERROR_TOAST_KEY)
+            return
+          }
+          const message = code === CREDENTIAL_STORE_DENIED_CODE ? CREDENTIAL_STORE_COPY.denied
+            : code === CREDENTIAL_STORE_LOCKED_CODE ? CREDENTIAL_STORE_COPY.locked
+              : reason instanceof PullRequestInboxApiError && reason.ipcError.code === 'validation'
+                ? PR_INBOX_COPY.invalidPayload : PR_INBOX_COPY.operationFailed
           this.error = message
           this.errorCode = code ?? null
           useMessagesStore().add({ key: PR_INBOX_LOAD_ERROR_TOAST_KEY,
             identity: { kind: 'pr-inbox-load', subject: bucket ?? 'all' },
             failure: { kind: 'pr-inbox-load', code, provider: 'inbox' },
             severity: 'error', source: PR_INBOX_COPY.tabs, text: message,
-            action: code === CREDENTIAL_STORE_UNAVAILABLE_CODE
-              ? {
-                label: CREDENTIAL_STORE_COPY.retryAccounts,
-                run: async () => { await this.retryLoad() },
-              }
-              : undefined })
+            action: {
+              label: code === CREDENTIAL_STORE_UNAVAILABLE_CODE || code === CREDENTIAL_STORE_LOCKED_CODE
+                || code === CREDENTIAL_STORE_DENIED_CODE ? CREDENTIAL_STORE_COPY.retryAccounts : PR_INBOX_COPY.refresh,
+              run: async () => { await this.retryLoad() },
+            } })
         }
       } finally {
         if (generation === this.generation) this.loading = false

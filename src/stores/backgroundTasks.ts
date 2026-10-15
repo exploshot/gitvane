@@ -554,7 +554,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
         identity: { kind: start.kind,
           subject: JSON.stringify([start.repoPath ?? null, start.subject ?? null, start.identityKey ?? null, code ?? null]) },
         failure: { kind: start.kind, code, repository: start.repoPath },
-        severity: 'error', source: start.kind === 'component-progress' ? start.subject ?? MESSAGE_COPY.operationSource
+        severity: 'error', source: start.kind === 'component-progress' ? MESSAGE_COPY.operationSource
           : BACKGROUND_TASK_COPY.label(start.kind, start.subject ?? null), text: message,
         detail: start.detail ?? undefined,
         action: retry === null ? undefined : {

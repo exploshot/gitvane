@@ -219,7 +219,7 @@ export const useProvidersStore = defineStore('providers', {
           : next.kind === 'credentialDenied' ? CREDENTIAL_STORE_DENIED_CODE
             : next.code === CREDENTIAL_STORE_UNAVAILABLE_CODE ? CREDENTIAL_STORE_UNKNOWN_CODE : next.code,
           provider: connectionId },
-        severity: 'warning', source: PROVIDER_COPY.operationFailedTitle,
+        severity: 'error', source: PROVIDER_COPY.operationFailedTitle,
         text: next.kind === 'credentialLocked' ? CREDENTIAL_STORE_COPY.locked
             : next.kind === 'credentialDenied' ? CREDENTIAL_STORE_COPY.denied : PROVIDER_COPY.operationFailed,
         detail: next.account.detail,

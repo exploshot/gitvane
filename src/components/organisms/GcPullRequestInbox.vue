@@ -11,13 +11,13 @@ import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
-import GcCredentialWaitingState from '@/components/molecules/GcCredentialWaitingState.vue'
 import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcPopover from '@/components/molecules/GcPopover.vue'
-import { retryCredentialStore } from '@/api/credentialStore'
 import GcPullRequestRow from '@/components/molecules/GcPullRequestRow.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useCredentialStoreFocusRetry } from '@/composables/useCredentialStoreFocusRetry'
+import { useCredentialApprovalTask } from '@/composables/useCredentialApprovalTask'
+import { CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
 import GcTabs from '@/components/molecules/GcTabs.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
@@ -61,7 +61,10 @@ const inboxCredentialPending = computed(() => accountStatuses.value.some(status 
 const credentialStoreWaiting = computed(() => !accountsLoading.value && (
   (accounts.value.length === 0 && providerCredentialUnavailable.value)
   || (rows.value.length === 0 && inboxCredentialPending.value)
+  || store.errorCode === CREDENTIAL_STORE_PENDING_CODE
 ))
+useCredentialApprovalTask(() => credentialStoreWaiting.value, () => null,
+  () => 'pull-request-inbox')
 useCredentialStoreFocusRetry(() => credentialStoreWaiting.value, () => store.retryLoad())
 const selectedTab = computed(() => localSelected.value ? 'local' : bucket.value ?? 'all')
 const allCount = computed(() => {
@@ -82,10 +85,6 @@ function selectTab(value: string): void {
 function selectProvider(selected: typeof bucket.value): void {
   localSelected.value = false
   void store.selectBucket(selected)
-}
-function retrySavedAccounts(): Promise<void> {
-  return retryCredentialStore(() => providerCredentialUnavailable.value || inboxCredentialPending.value
-    ? providerStore.loadAccounts() : store.load())
 }
 function openLocal(id: string, title: string): void {
   const path = repository.repoPath
@@ -254,9 +253,7 @@ async function saveFilter(): Promise<void> {
       </div>
     </template>
     <template v-else>
-    <GcCredentialWaitingState v-if="credentialStoreWaiting" data-ui="pr-inbox.credential-store-unavailable"
-      :retry-disabled="providerStore.busy || loading" show-account-settings
-      @retry="retrySavedAccounts" @open-settings="shell.openSettings('accounts')" />
+    <div v-if="credentialStoreWaiting" />
     <GcEmptyState v-else-if="accounts.length === 0 && !accountsLoading" data-ui="provider.no-accounts" icon="pullRequests" :line="copy.noAccounts" />
     <template v-else-if="accounts.length > 0">
 
@@ -277,9 +274,7 @@ async function saveFilter(): Promise<void> {
     </div>
 
     <div v-if="rows.length === 0 && loading" />
-    <div v-else-if="rows.length === 0 && displayedError !== null" class="pr-inbox-load-error" data-ui="pr-inbox.load-error">
-      <GcButton data-ui="pr-inbox.retry" variant="secondary" @click="store.retryLoad()">{{ copy.refresh }}</GcButton>
-    </div>
+    <div v-else-if="rows.length === 0 && displayedError !== null" />
     <div v-else-if="rows.length === 0 && hasUnavailableResults" data-ui="pr-inbox.unavailable" />
     <GcEmptyState v-else-if="rows.length === 0" icon="pullRequests" :line="copy.empty" :detail="copy.emptyDetail" />
     <div v-else ref="containerRef" data-ui="pr-inbox.scroll" class="relative flex-1 overflow-y-auto" @scroll="onScroll">
@@ -315,7 +310,6 @@ async function saveFilter(): Promise<void> {
 .pr-inbox-filter-actions { justify-content: flex-end; }
 .pr-inbox-active-filters { display: flex; align-items: center; flex-wrap: wrap; gap: var(--gc-size-6); }
 .pr-inbox-hidden-count { color: var(--gc-tx2); font-size: var(--gc-size-11_5); }
-.pr-inbox-load-error { display: flex; align-items: center; gap: var(--gc-size-8); }
 .pr-inbox-note { color: var(--gc-tx2); font-size: var(--gc-size-12); overflow-wrap: anywhere; }
 @media (max-width: 760px) {
   .pr-inbox-toolbar { flex-wrap: wrap; }

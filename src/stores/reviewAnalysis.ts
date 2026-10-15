@@ -2,8 +2,7 @@ import { isSuperseded } from '@/utils/superseded'
 import { defineStore } from 'pinia'
 import { markRaw, toRaw, watch } from 'vue'
 import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_NOT_IN_SESSION, REVIEW_REPOSITORY_PATH_UNAVAILABLE, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
-import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
-import { clearCredentialStoreCooldown } from '@/api/credentialStore'
+import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
 
 import { errorMessage, ipcErrorCode, isJobSuperseded } from '@/utils/ipcError'
 import { ephemeralJobId } from '@/utils/jobId'
@@ -231,7 +230,7 @@ function repositoryUnavailable(reason: unknown, operation: ReviewAnalysisOperati
 }
 
 export function reviewAnalysisMessage(reason: unknown, operation: ReviewAnalysisOperation = 'read'): ReviewAnalysisFailure {
-  if (ipcErrorCode(reason) === CREDENTIAL_STORE_UNAVAILABLE_CODE) {
+  if (ipcErrorCode(reason) === CREDENTIAL_STORE_PENDING_CODE) {
     return { message: CREDENTIAL_STORE_COPY.unavailable, recovery: null }
   }
   if (reason instanceof ReviewAnalysisLocalError) return { message: reason.message, recovery: null }
@@ -299,12 +298,14 @@ function currentFailure(record: ReviewAnalysisRecord): ReviewAnalysisFailureStat
 }
 
 function reportableFailure(record: ReviewAnalysisRecord): ReviewAnalysisFailureState | undefined {
-  return Object.values(record.failures).filter(failure => !failure.repositoryUnavailable).at(-1)
+  return Object.values(record.failures).filter(failure => !failure.repositoryUnavailable
+    && failure.code !== CREDENTIAL_STORE_PENDING_CODE).at(-1)
 }
 
 function reportableFailedPages(record: ReviewAnalysisRecord): number[] {
   return Object.keys(record.pageErrors).map(Number).filter(ordinal =>
-    record.failures[failureSource(REVIEW_FAILURE_SOURCE.page, String(ordinal))]?.repositoryUnavailable !== true)
+    record.failures[failureSource(REVIEW_FAILURE_SOURCE.page, String(ordinal))]?.repositoryUnavailable !== true
+    && record.pageErrorCodes[ordinal] !== CREDENTIAL_STORE_PENDING_CODE)
 }
 
 function syncFailure(record: ReviewAnalysisRecord): void {
@@ -645,7 +646,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         identity: { kind: 'review-analysis', subject: activeToastKey },
         failure: { kind: 'review-analysis', code: failure?.code ?? record.pageErrorCodes[failedPages[0]!] ?? 'ipc',
           provider: review.connectionId, repository: review.fullPath },
-        severity: failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE ? 'warning' : 'error',
+        severity: 'error',
         source: REVIEW_ANALYSIS_COPY.title,
         text: message,
         detail,
@@ -657,7 +658,6 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             const current = this.active
             const currentFailure = reportableFailure(current)
             const currentFailedPages = reportableFailedPages(current)
-            if (currentFailure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE) await clearCredentialStoreCooldown()
             if (currentFailure !== undefined || current.manifest === null
               || currentFailedPages.some(ordinal => current.pageRecoveries[ordinal] === 'reanalyze')) {
               await this.retryTrackedAnalysis(review, headOid)

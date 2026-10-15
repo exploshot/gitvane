@@ -14,7 +14,7 @@ import GcRepositoryPullRequestsPanel from '@/components/organisms/GcRepositoryPu
 import GcPullRequestDashboard from '@/components/organisms/GcPullRequestDashboard.vue'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY as COPY } from '@/constants/repositoryPullRequestsPanel'
 import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
-import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
 import { PROVIDER_REPOSITORY_IDENTITY_CHANGED_CODE } from '@/constants/providerRepositoryErrors'
 import { PR_AUTO_SYNC } from '@/constants/pullRequestAutoSync'
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
@@ -136,7 +136,7 @@ beforeEach(() => {
 describe('GcRepositoryPullRequestsPanel', () => {
   it('queues keychain approval without an inline state', async () => {
     bindings.resolveRepositoryProviderLink.mockResolvedValue({ status: 'error', error: {
-      code: CREDENTIAL_STORE_UNAVAILABLE_CODE, message: CREDENTIAL_STORE_COPY.unavailable,
+      code: CREDENTIAL_STORE_PENDING_CODE, message: CREDENTIAL_STORE_COPY.unavailable,
     } })
     const { wrapper } = mountPanel('/repos/keychain')
     await vi.waitFor(() => expect(wrapper.attributes('data-pr-panel-state')).toBe('credentialStoreUnavailable'))
@@ -145,6 +145,18 @@ describe('GcRepositoryPullRequestsPanel', () => {
     expect(wrapper.find('[data-pr-panel-loading]').exists()).toBe(false)
     expect(useMessagesStore().items.filter(item => item.text === CREDENTIAL_STORE_COPY.unavailable)).toHaveLength(0)
     expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', repoPath: '/repos/keychain' }])
+  })
+  it('reports denied keychain access in Messages without a waiting job', async () => {
+    bindings.resolveRepositoryProviderLink.mockResolvedValue({ status: 'error', error: {
+      code: CREDENTIAL_STORE_DENIED_CODE, message: CREDENTIAL_STORE_COPY.denied,
+    } })
+    const { wrapper } = mountPanel('/repos/denied')
+    await vi.waitFor(() => expect(useMessagesStore().items.some(item =>
+      item.text === CREDENTIAL_STORE_COPY.denied)).toBe(true))
+    expect(wrapper.text()).not.toContain(CREDENTIAL_STORE_COPY.denied)
+    expect(useBackgroundTasksStore().queued.filter(task => task.kind === 'credential-approval')).toHaveLength(0)
+    expect(useMessagesStore().items.filter(item => item.text === CREDENTIAL_STORE_COPY.denied))
+      .toMatchObject([{ severity: 'error' }])
   })
   it('words the unrecognized remote reason grammatically', () => {
     const copy = COPY.notLinkedReason.unrecognizedRemotes

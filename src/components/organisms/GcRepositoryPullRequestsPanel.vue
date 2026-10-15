@@ -2,7 +2,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
-import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
 import GcPullRequestDashboard from '@/components/organisms/GcPullRequestDashboard.vue'
 import {
   cachedProviderMapping, invalidateProviderMapping, providerMappingDue,
@@ -51,8 +51,8 @@ backgroundTasks.observeNotices(() => state.value.kind === 'resolved' ? state.val
 })
 const revalidating = ref(false)
 function mappingFailure(reason: unknown): PanelState {
-  if (ipcErrorCode(reason) === CREDENTIAL_STORE_UNAVAILABLE_CODE) {
-    return { kind: 'credentialStoreUnavailable', message: CREDENTIAL_STORE_COPY.unavailable, code: CREDENTIAL_STORE_UNAVAILABLE_CODE }
+  if (ipcErrorCode(reason) === CREDENTIAL_STORE_PENDING_CODE) {
+    return { kind: 'credentialStoreUnavailable', message: CREDENTIAL_STORE_COPY.unavailable, code: CREDENTIAL_STORE_PENDING_CODE }
   }
   if (typeof reason === 'object' && reason !== null && 'code' in reason
     && reason.code === REPOSITORY_SESSION_ERROR_CODE) {

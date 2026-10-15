@@ -12,6 +12,7 @@ import { LOCAL_CLONE_TASK_SCOPE } from '@/constants/localClone'
 import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { INDEX_BUSY_ERROR_CODE } from '@/constants/indexedHistory'
 import { MESSAGE_COPY } from '@/constants/messages'
+import { CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 
 const REPO = '/repo'
 const MAILBOX_RUN = 'mailbox-run'
@@ -29,6 +30,21 @@ afterEach(() => {
 })
 
 describe('background tasks store', () => {
+  it('only abandons typed pending approval and publishes keychain refusals', () => {
+    const tasks = useBackgroundTasksStore()
+    for (const code of [CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE]) {
+      const id = tasks.begin({ kind: 'credential-approval', repoPath: REPO })
+      tasks.fail(id, `keychain ${code}`, null, true, code)
+    }
+    expect(useMessagesStore().items).toHaveLength(3)
+    expect(useMessagesStore().items.map(item => item.failure?.code)).toEqual([
+      CREDENTIAL_STORE_UNAVAILABLE_CODE, CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_DENIED_CODE,
+    ])
+    const pending = tasks.begin({ kind: 'credential-approval', repoPath: REPO })
+    tasks.fail(pending, 'waiting for approval', null, true, CREDENTIAL_STORE_PENDING_CODE)
+    expect(useMessagesStore().items).toHaveLength(3)
+    expect(tasks.tasks).toHaveLength(0)
+  })
   it('drops a superseded failure before task history and messages', async () => {
     const tasks = useBackgroundTasksStore()
     const failure = { ipcError: { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'Older job was superseded' } }

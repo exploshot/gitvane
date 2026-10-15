@@ -6,7 +6,7 @@ import type { NotLinkedReason } from '@/constants/repositoryPullRequestsPanel'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullRequestsPanel'
 import { REMOTE_SESSION_ERROR_CODES, REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, REPOSITORY_GONE_ERROR_CODES, REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
 import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
-import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { REPOSITORY_PROVIDER_LEASE_BUSY_CODE, REPOSITORY_PROVIDER_LEASE_MAX_ATTEMPTS, REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT, REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER, SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { useProvidersStore } from '@/stores/providers'
 import { useMessagesStore } from '@/stores/messages'
@@ -27,9 +27,9 @@ export type RepositoryProviderLink =
 
 async function connectedLink(linked: LinkedProviderRepository, providers: ReturnType<typeof useProvidersStore>, linkedRemoteId?: string): Promise<RepositoryProviderLink> {
   await bootstrapProviderAccounts(providers)
-  if (providers.accountLoadCode === CREDENTIAL_STORE_UNAVAILABLE_CODE
-    || providers.unavailable.some(account => 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE)) {
-    return { kind: 'credentialStoreUnavailable', message: CREDENTIAL_STORE_COPY.unavailable, code: CREDENTIAL_STORE_UNAVAILABLE_CODE }
+  if (providers.accountLoadCode === CREDENTIAL_STORE_PENDING_CODE
+    || providers.unavailable.some(account => 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE && account.credentialStoreReason === 'promptPending')) {
+    return { kind: 'credentialStoreUnavailable', message: CREDENTIAL_STORE_COPY.unavailable, code: CREDENTIAL_STORE_PENDING_CODE }
   }
   if (!providers.accountsLoaded && providers.error !== null) return { kind: 'error', message: providers.accountLoadDetails ?? providers.error }
   const match = providers.accounts.find(account => account.providerAccountId === linked.providerAccountId)
@@ -40,7 +40,7 @@ async function connectedLink(linked: LinkedProviderRepository, providers: Return
 }
 
 function unavailableForCode(code: string): RepositoryProviderLink | null {
-  if (code === CREDENTIAL_STORE_UNAVAILABLE_CODE) {
+  if (code === CREDENTIAL_STORE_PENDING_CODE) {
     return { kind: 'credentialStoreUnavailable', message: CREDENTIAL_STORE_COPY.unavailable, code }
   }
   if (code === REPOSITORY_SESSION_ERROR_CODE) {
@@ -138,11 +138,11 @@ export function useRepositoryProviderAccount(repoPath: () => string | null) {
       identity: { kind: 'repository-provider-link', subject: path }, severity: 'error',
       source: SAVED_PR_VIEW_COPY.accountFailed, text: message,
       failure: { kind: 'repository-provider-link', code },
-      action: retry ? { label: SAVED_PR_VIEW_COPY.retryAccount, run: () => {
+      action: retry ? { label: SAVED_PR_VIEW_COPY.retryAccount, run: async () => {
         if (owner !== generation) return
         messages.dismissKey(`repository-provider-link:${path}`)
         failure.value = null
-        void resolve(path, owner, 0)
+        await resolve(path, owner, 0)
       } } : undefined })
   }
   function retryLease(path: string, owner: number, attempt: number, message: string): void {

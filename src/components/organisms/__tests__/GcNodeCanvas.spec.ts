@@ -153,7 +153,8 @@ describe('GcNodeCanvas', () => {
     expect(nodes).toHaveLength(data.nodes.length)
     const wrapper = mount(GcNodeCanvas, { props: { graph: { ...data, nodes }, mode: 'view', selectedId: null } })
     expect(wrapper.findAll('.node-canvas-state')).toHaveLength(1)
-    expect(wrapper.get('.node-canvas-state').text()).toBe('running')
+    expect(wrapper.get('.node-canvas-state').text()).toBe('Running')
+    expect(wrapper.get('.node-canvas-state').attributes('data-state')).toBe('running')
   })
 
   it('draws a forward arrow and labels the back edge', () => {

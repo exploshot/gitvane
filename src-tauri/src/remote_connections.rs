@@ -1726,6 +1726,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "provider_not_found" => Ok(IpcErrorCode::Provider),
         "provider_version_below_minimum" => Ok(IpcErrorCode::Provider),
         "provider_response_field" => Ok(IpcErrorCode::Provider),
+        "provider_permission_denied" => Ok(IpcErrorCode::Provider),
         "provider_repository_identity_changed" => Ok(IpcErrorCode::Provider),
         "provider_account_mismatch" => Ok(IpcErrorCode::Credential),
         "provider_repository_not_admitted" => Ok(IpcErrorCode::RepositoryNotInSession),
@@ -1761,6 +1762,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         | "remote_connect_timed_out"
         | "remote_connect_output_too_large"
         | "remote_connect_process_exited"
+        | "remote_connect_launcher_exited"
         | "remote_connect_host_key_changed"
         | "remote_connect_host_key_unverified"
         | "remote_connect_authentication_refused"
@@ -1825,6 +1827,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "repository_uri_invalid" => Ok(IpcErrorCode::RepositoryUriInvalid),
         "repository_endpoint_unsupported" => Ok(IpcErrorCode::RepositoryEndpointUnsupported),
         "repository_not_in_session" => Ok(IpcErrorCode::RepositoryNotInSession),
+        "repository_identity_changed" => Ok(IpcErrorCode::RepositoryIdentityChanged),
         "repository_path_unavailable" => Ok(IpcErrorCode::RepositoryPathUnavailable),
         "git_directory_access_refused" => Ok(IpcErrorCode::GitDirectoryAccessRefused),
         "non_regular_file_access_refused" => Ok(IpcErrorCode::NonRegularFileAccessRefused),

@@ -52,7 +52,11 @@ impl<'a> RemoteRoute<'a> {
         Self { label, service, windows }
     }
     fn window(&self) -> shared_errors::Result<RegisteredRemoteWindow> {
-        self.windows.resolve(self.label)
+        let window = self.windows.resolve(self.label)?;
+        if window.is_retired() {
+            return Err(Error::RemoteSessionUnavailable);
+        }
+        Ok(window)
     }
     async fn request(
         &self,

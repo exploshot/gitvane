@@ -322,6 +322,72 @@ fn gv_flow_run_start_status_and_stop_preserve_unavailable_execution() {
 }
 
 #[tokio::test]
+async fn gv_flow_direct_execution_verbs_match_run_commands() {
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let repository = directory.path().join("repository");
+    git2::Repository::init(&repository).expect("repository");
+    let package = FlowPackage {
+        repository_path: repository.to_str().expect("repository path").to_owned(),
+        title: "Direct execution".to_owned(),
+        brief: "Check direct flow verbs".to_owned(),
+        target_branch: "main".to_owned(),
+        plan: Some(vec!["Implement task".to_owned()]),
+    };
+    let package_json = serde_json::to_string(&package).expect("package JSON");
+    std::fs::remove_dir_all(&repository).expect("remove repository");
+    let started = run_flow_json(
+        directory.path(),
+        &[
+            "flow",
+            "start",
+            workspace_runtime::flows::BUILTIN_FLOW_ID,
+            "--version",
+            "1",
+            "--package",
+            &package_json,
+        ],
+    );
+    assert_eq!(started["command"], "flow.run.start");
+    assert_eq!(started["result"]["state"], "unavailable");
+    let started_id = started["result"]["id"].as_str().expect("execution id");
+    let status = run_flow_json(directory.path(), &["flow", "status", started_id]);
+    assert_eq!(status["command"], "flow.run.status");
+    assert_eq!(status["result"]["id"], started_id);
+    let revision = started["result"]["revision"].as_u64().expect("revision").to_string();
+    let stopped =
+        run_flow_json(directory.path(), &["flow", "stop", started_id, "--revision", &revision]);
+    assert_eq!(stopped["command"], "flow.run.stop");
+    assert_eq!(stopped["result"]["state"], "unavailable");
+
+    let sql = store::open_app_sql_store(directory.path()).expect("open flow store");
+    let approve_id =
+        shared_types::agent_runtime::AgentRunId::generate().expect("approve id").to_hex();
+    let reject_id =
+        shared_types::agent_runtime::AgentRunId::generate().expect("reject id").to_hex();
+    for id in [&approve_id, &reject_id] {
+        let mut execution = workspace_runtime::flow_execution::start(
+            id.to_string(),
+            1,
+            workspace_runtime::flows::built_in_definition(),
+            package.clone(),
+            1,
+        )
+        .expect("waiting execution");
+        execution.state = FlowExecutionState::WaitingDelivery;
+        sql.create_flow_execution(execution).await.expect("save waiting execution");
+    }
+    drop(sql);
+    let approved =
+        run_flow_json(directory.path(), &["flow", "approve", &approve_id, "--revision", "0"]);
+    assert_eq!(approved["command"], "flow.run.approve");
+    assert_eq!(approved["result"]["state"], "unavailable");
+    let rejected =
+        run_flow_json(directory.path(), &["flow", "reject", &reject_id, "--revision", "0"]);
+    assert_eq!(rejected["command"], "flow.run.reject");
+    assert_eq!(rejected["result"]["state"], "rejected");
+}
+
+#[tokio::test]
 async fn flow_run_status_human_output_names_failed_node_and_reason() {
     let directory = tempfile::tempdir().expect("flow data directory");
     let sql = store::open_app_sql_store(directory.path()).expect("open flow store");

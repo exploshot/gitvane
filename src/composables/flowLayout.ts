@@ -47,7 +47,7 @@ export function flowEntryNode(graph: NodeCanvasGraph): NodeCanvasNode | undefine
 }
 
 export function flowNodeHeight(node: NodeCanvasNode): number {
-  return Math.max(FLOW_CANVAS.nodeHeight,
+  return Math.max(FLOW_CANVAS.nodeHeight + (node.run?.checkpoint ? FLOW_CANVAS.nodeCheckpointHeight : 0),
     FLOW_CANVAS.nodeOutputTop + Math.max(0, node.outputs.length - 1) * FLOW_CANVAS.nodeOutputPitch
       + FLOW_CANVAS.nodeBottomPadding)
 }

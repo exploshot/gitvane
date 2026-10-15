@@ -263,16 +263,21 @@ impl FlowService {
         } else if !approved {
             flow_execution::reject_delivery(&mut claimed, now_ms()?)?;
         } else {
+            if claimed.state == FlowExecutionState::WaitingDelivery {
+                flow_execution::record_delivery_approval(&mut claimed, now_ms()?)?;
+            }
             claimed.state = FlowExecutionState::Running;
-            claimed.revision = claimed
-                .revision
-                .checked_add(1)
-                .ok_or_else(|| rejected(FlowRejection::ExecutionChanged))?;
+            if execution.state == FlowExecutionState::WaitingGateRetry {
+                claimed.revision = claimed
+                    .revision
+                    .checked_add(1)
+                    .ok_or_else(|| rejected(FlowRejection::ExecutionChanged))?;
+            }
             claimed.updated_at_ms = now_ms()?;
         }
         self.store.update_flow_execution(claimed.clone(), expected_revision).await?;
-        let mut continued = execution;
-        continued.revision = claimed.revision;
+        let mut continued = claimed.clone();
+        continued.state = execution.state;
         Ok((
             if review_decided || claimed.state == FlowExecutionState::Rejected {
                 claimed

@@ -412,7 +412,6 @@ pub struct TrackerService {
     assets: Arc<TrackerAssets>,
 }
 
-#[derive(Clone)]
 struct PreviewBinding {
     connection: TrackerConnection,
     prefixes: HashSet<String>,

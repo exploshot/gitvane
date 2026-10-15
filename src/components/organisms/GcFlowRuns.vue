@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import GcNodeCanvas from '@/components/organisms/GcNodeCanvas.vue'
+import { flowExecutionGraph } from '@/composables/flowExecutionGraph'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcTabs from '@/components/molecules/GcTabs.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -11,7 +13,7 @@ import { FLOW_COPY } from '@/constants/flows'
 import { useFlowWorkspaceContext } from '@/composables/useFlowWorkspace'
 
 const { record, runFilter, filteredExecutions, selectedExecution, selectedExecutionId,
-  selectedNodeId, checkpointPending, availableExecutions,
+  selectedNodeId, checkpointPending, availableExecutions, inspectorOpenByTab,
   recordedRun, busReceipts, busReceiptsPhase, workspaceReceipts, props, emit,
   openExecution, refreshExecutions, canResumeExecution, actOnCheckpoint } = useFlowWorkspaceContext()
 const filterOptions = [
@@ -22,6 +24,8 @@ const filterOptions = [
 ] as const
 const visibleSelectedExecution = computed(() => filteredExecutions.value.find(execution => execution.id === selectedExecution.value?.id)
   ?? (availableExecutions.value.length === 0 ? selectedExecution.value : null))
+const executionGraph = computed(() => visibleSelectedExecution.value === null
+  ? null : flowExecutionGraph(visibleSelectedExecution.value))
 const emptyLine = computed(() => availableExecutions.value.length ? FLOW_COPY.noMatchingExecutions : FLOW_COPY.noExecution)
 const emptyDetail = computed(() => availableExecutions.value.length ? undefined
   : record.value?.versions.length ? FLOW_COPY.noExecutionDetail : FLOW_COPY.saveVersionFirst)
@@ -32,9 +36,18 @@ const emptyDetail = computed(() => availableExecutions.value.length ? undefined
     <template #toolbar><GcTabs v-model="runFilter" :label="FLOW_COPY.filterStatus" :tabs="filterOptions" /></template>
     <template #actions><GcButton data-ui="flow.refresh-executions" :disabled="!record" @click="record && refreshExecutions(record.summary.id)">{{ FLOW_COPY.refresh }}</GcButton></template>
     <template #main>
-      <div v-if="filteredExecutions.length" class="flow-run-list" data-ui="flow.executions">
-        <GcFlowExecutionRow v-for="execution in filteredExecutions" :key="execution.id" :execution="execution"
-          :selected="selectedExecutionId === execution.id" :now="Date.now()" @select="openExecution" />
+      <div v-if="filteredExecutions.length || visibleSelectedExecution" class="flow-run-main">
+        <div v-if="filteredExecutions.length" class="flow-run-list" data-ui="flow.executions">
+          <GcFlowExecutionRow v-for="execution in filteredExecutions" :key="execution.id" :execution="execution"
+            :selected="selectedExecutionId === execution.id" :now="Date.now()" @select="openExecution" />
+        </div>
+        <div v-if="executionGraph && visibleSelectedExecution" class="flow-run-canvas" data-ui="flow.execution-canvas">
+          <div class="flow-run-version">{{ FLOW_COPY.pinnedVersion(visibleSelectedExecution.version) }}</div>
+          <GcNodeCanvas :graph="executionGraph" mode="view" :selected-id="selectedNodeId"
+            :inspector-open="inspectorOpenByTab.runs" @collapse-inspector="inspectorOpenByTab.runs = false"
+            :checkpoint-pending="checkpointPending" @select="selectedNodeId = $event"
+            @checkpoint="actOnCheckpoint" />
+        </div>
       </div>
       <GcEmptyState v-else layout="stage" icon="agents" :line="emptyLine" :detail="emptyDetail" />
     </template>
@@ -51,5 +64,8 @@ const emptyDetail = computed(() => availableExecutions.value.length ? undefined
 </template>
 
 <style scoped>
-.flow-run-list { width: 100%; overflow: auto; }
+.flow-run-main { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+.flow-run-list { width: 100%; max-height: 30%; flex: none; overflow: auto; }
+.flow-run-canvas { position: relative; display: flex; flex: 1; min-height: 0; }
+.flow-run-version { position: absolute; top: var(--gc-size-8); right: var(--gc-size-8); z-index: 2; padding: var(--gc-size-4) var(--gc-size-8); background: var(--gc-elev); }
 </style>

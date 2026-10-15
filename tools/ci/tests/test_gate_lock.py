@@ -205,6 +205,32 @@ class GateLockTests(unittest.TestCase):
                     self.assertEqual(result.stdout.strip(), expected)
                     self.assertNotEqual(result.stdout.strip(), override)
 
+    def test_make_override_cannot_select_another_evidence_lock(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            probe = root / 'probe.mk'
+            probe.write_text('print-evidence-lock:\n\t@printf "%s\\n" "$(GATE_EVIDENCE_LOCK)"\n')
+            expected = subprocess.run(['git', 'rev-parse', '--git-path', 'gate.evidence.lock'],
+                                      cwd=ROOT, capture_output=True, text=True,
+                                      check=True).stdout.strip()
+            override = str(root / 'other.lock')
+            cases = (
+                ({'GATE_EVIDENCE_LOCK': override}, ()),
+                ({}, (f'GATE_EVIDENCE_LOCK={override}',)),
+            )
+            self.assertEqual(len(cases), 2)
+            for environment_override, variables in cases:
+                with self.subTest(variables=variables):
+                    result = subprocess.run(['make', '--silent', '-e', '-f', 'Makefile',
+                                             '-f', str(probe), 'print-evidence-lock',
+                                             'DAGGER_ENGINE=tcp://fixture.invalid:1234',
+                                             *variables], cwd=ROOT,
+                                            env={**os.environ, **environment_override},
+                                            capture_output=True, text=True, check=False)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.strip(), expected)
+                    self.assertNotEqual(result.stdout.strip(), override)
+
     def test_linked_worktrees_contend_on_shared_engine_lock(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -293,6 +319,43 @@ class GateLockTests(unittest.TestCase):
                                         pass_fds=descriptors, env=environment,
                                         capture_output=True, text=True, check=False)
                 self.assertEqual(result.returncode, 0, result.stderr)
+            finally:
+                for descriptor in descriptors:
+                    os.close(descriptor)
+
+    def test_unlocked_inherited_descriptor_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            paths = (root / 'evidence.lock', root / 'engine.lock')
+            self.assertEqual(len(paths), EXPECTED_LOCK_FILES)
+            descriptors = [os.open(path, os.O_RDWR | os.O_CREAT, 0o600) for path in paths]
+            try:
+                environment = os.environ.copy()
+                environment['GATE_INHERITED_FDS'] = ','.join(map(str, descriptors))
+                for unlocked_index in range(len(descriptors)):
+                    with self.subTest(unlocked_index=unlocked_index):
+                        held_index = 1 - unlocked_index
+                        fcntl.flock(descriptors[held_index], fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        result = subprocess.run([sys.executable, str(SOURCE), 'lock-held',
+                                                 '--lock', str(paths[1]),
+                                                 '--evidence-lock', str(paths[0])],
+                                                pass_fds=descriptors, env=environment,
+                                                capture_output=True, text=True, check=False)
+                        self.assertEqual(result.returncode, 1, result.stderr)
+                        self.assertIn(f'inherited descriptor does not hold {paths[unlocked_index]}',
+                                      result.stderr)
+                        with paths[unlocked_index].open('r+b') as independent:
+                            fcntl.flock(independent, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        fcntl.flock(descriptors[held_index], fcntl.LOCK_UN)
+                with paths[0].open('r+b') as external:
+                    fcntl.flock(external, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    result = subprocess.run([sys.executable, str(SOURCE), 'lock-held',
+                                             '--lock', str(paths[1]),
+                                             '--evidence-lock', str(paths[0])],
+                                            pass_fds=descriptors, env=environment,
+                                            capture_output=True, text=True, check=False)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(f'inherited descriptor does not own {paths[0]}', result.stderr)
             finally:
                 for descriptor in descriptors:
                     os.close(descriptor)

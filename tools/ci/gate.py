@@ -251,11 +251,25 @@ def lock_held(args):
             current = os.stat(path, follow_symlinks=False)
             if not stat.S_ISREG(held.st_mode) or (held.st_dev, held.st_ino) != (current.st_dev, current.st_ino):
                 return 1
-            duplicate = os.dup(descriptor)
+            independent = os.open(path, os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW)
             try:
-                fcntl.flock(duplicate, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                try:
+                    fcntl.flock(independent, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError as error:
+                    if error.errno not in (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK):
+                        raise
+                else:
+                    print(f'gate-lock: inherited descriptor does not hold {path}', file=sys.stderr)
+                    return 1
             finally:
-                os.close(duplicate)
+                os.close(independent)
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as error:
+                if error.errno in (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK):
+                    print(f'gate-lock: inherited descriptor does not own {path}', file=sys.stderr)
+                    return 1
+                raise
         return 0
     except (KeyError, OSError, ValueError):
         return 1

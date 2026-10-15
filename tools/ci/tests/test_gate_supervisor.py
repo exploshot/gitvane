@@ -532,13 +532,19 @@ class GateSupervisorTests(unittest.TestCase):
                                       '--docker-host', ''], cwd=root, capture_output=True,
                                      text=True, check=True)
             derived_lock = Path(derived.stdout.strip())
+            derived_evidence = subprocess.run(
+                ['git', 'rev-parse', '--git-path', 'gate.evidence.lock'], cwd=root,
+                capture_output=True, text=True, check=True)
+            derived_evidence_lock = (root / derived_evidence.stdout.strip()).resolve()
             selected = [path.resolve() for path in root.glob('*.lock')]
             selected += [path.resolve() for path in (root / '.git').glob('*.lock')]
             self.assertEqual(len(selected), 2)
-            self.assertEqual(set(selected), {derived_lock, evidence.resolve()})
+            self.assertEqual(set(selected), {derived_lock, derived_evidence_lock})
             self.assertFalse(lock.exists())
+            self.assertFalse(evidence.exists())
             probe = subprocess.run([sys.executable, str(gate_copy), 'locked-shell',
-                                    '--lock', str(derived_lock), '--evidence-lock', str(evidence),
+                                    '--lock', str(derived_lock),
+                                    '--evidence-lock', str(derived_evidence_lock),
                                     '--wait', '0', '--goal', 'probe', '--', '-c', 'true'],
                                    cwd=root, capture_output=True, text=True)
             self.assertEqual(probe.returncode, 0, probe.stderr)

@@ -35,9 +35,9 @@ CONSOLIDATED_TESTS = {
     'shared-errors': ('shared_errors_integration', 30),
     'shared-types': ('shared_types_integration', 456),
     'workspace-runtime': ('workspace_runtime_integration', 1184),
-    'gitvane-cli': ('gitvane_cli_integration', 1331),
+    'gitvane-cli': ('gitvane_cli_integration', 1332),
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 330, 'git-engine': 2225, 'ngg': 665, 'shared-types': 457, 'workspace-runtime': 1190, 'gitvane-cli': 1333}
+MACOS_CONSOLIDATED_TESTS = {'agents': 330, 'git-engine': 2225, 'ngg': 665, 'shared-types': 457, 'workspace-runtime': 1190, 'gitvane-cli': 1334}
 MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1211}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_consent', 12),
@@ -150,6 +150,7 @@ ADDED_TEST_NAMES = {
         'flows::execution_rejects_untrusted_plan_that_exceeds_task_and_text_caps',
     ),
     'gitvane-cli': (
+        'flow::gv_flow_direct_execution_verbs_match_run_commands',
         'log::emitted_log_cursor_pages_large_history_to_the_unpaged_log',
         'log::long_ref_selection_emits_a_resumable_remote_cursor',
         'log::path_log_cursor_rejects_foreign_repository_and_changed_history',

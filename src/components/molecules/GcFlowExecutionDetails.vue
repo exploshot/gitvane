@@ -15,34 +15,52 @@ const tone = computed<StatusTone>(() => FLOW_FAILURE_STATES.has(props.execution.
   : props.execution.state === 'completed' ? 'success' : props.execution.state === 'stopped' ? 'neutral' : 'info')
 const entries = computed(() => [
   { id: 'package', label: FLOW_COPY.packageTitle, value: props.execution.package.title },
+  { id: 'version', label: FLOW_COPY.versionDetails, value: FLOW_COPY.pinnedVersion(props.execution.version) },
+  { id: 'branch', label: FLOW_COPY.targetBranch, value: props.execution.package.targetBranch },
   { id: 'started', label: FLOW_COPY.startedAt, value: new Date(props.execution.createdAtMs).toLocaleString() },
   { id: 'duration', label: FLOW_COPY.duration, value: FLOW_COPY.durationSeconds(Math.floor(Math.max(0,
     props.execution.updatedAtMs - props.execution.createdAtMs) / MILLISECONDS_PER_SECOND)) },
 ])
 const selectedNode = computed(() => props.execution.nodes.find(node => node.nodeId === props.selectedNodeId) ?? null)
+const selectedEvents = computed(() => props.execution.events.filter(event => event.nodeId === props.selectedNodeId))
+function visibleOutcome(outcome: string | null): string {
+  return outcome === null ? '' : FLOW_COPY.outcomeNames[outcome] ?? outcome
+}
 </script>
 
 <template>
   <div class="flow-execution-details" data-ui="flow.execution-panel">
     <GcStatusPill :tone="tone" :label="FLOW_COPY.executionStates[execution.state]" />
     <GcDefinitionList section-id="flow-execution" :entries="entries" />
-    <GcSectionHeader variant="eyebrow" as="h4" :title="FLOW_COPY.nodeTrail" />
-    <ol class="flow-node-trail">
+    <GcSectionHeader variant="eyebrow" as="h4" :title="FLOW_COPY.eventTimeline" />
+    <ol class="flow-node-trail" data-ui="flow.event-timeline">
       <li v-for="event in execution.events" :key="event.sequence" :class="{ current: selectedNodeId === event.nodeId }">
         <GcButton size="content" variant="ghost" @click="emit('selectNode', event.nodeId)">
-          {{ event.sequence }} · {{ execution.definition.nodes.find(node => node.id === event.nodeId)?.label ?? event.nodeId }} · {{ event.state === 'failed' ? event.state : event.outcome ?? event.state }}
+          {{ event.sequence }} · {{ execution.definition.nodes.find(node => node.id === event.nodeId)?.label ?? event.nodeId }} · {{ FLOW_COPY.nodeStates[event.state] }} · {{ FLOW_COPY.attempt }} {{ event.attempt }} · {{ new Date(event.atMs).toLocaleString() }}
+          <span v-if="event.outcome !== null"> · {{ FLOW_COPY.outcomeLabel }}: {{ visibleOutcome(event.outcome) }}</span>
         </GcButton>
       </li>
     </ol>
     <template v-if="selectedNode">
       <GcSectionHeader variant="eyebrow" as="h4" :title="FLOW_COPY.nodeData" />
-      <p>{{ selectedNode.nodeId }} · {{ selectedNode.state }}</p>
+      <p data-ui="flow.node-data">{{ selectedNode.nodeId }} · {{ FLOW_COPY.nodeStates[selectedNode.state] }}</p>
+      <p>{{ FLOW_COPY.packageBriefLabel }} · {{ execution.package.brief }}</p>
+      <div><GcSectionHeader variant="eyebrow" as="h4" :title="FLOW_COPY.suppliedPlan" />
+        <p v-if="execution.plan.length === 0">{{ FLOW_COPY.noPlan }}</p>
+        <ol v-else><li v-for="(item, index) in execution.plan" :key="index">{{ item }}</li></ol>
+      </div>
       <div v-if="selectedNode.agentRunIds.length"><GcSectionHeader variant="eyebrow" as="h4" :title="FLOW_COPY.agentRuns" />
-        <GcButton v-for="id in selectedNode.agentRunIds" :key="id" size="content" variant="ghost" @click="emit('openRun', id as AgentRunId)">{{ id }}</GcButton>
+        <GcButton v-for="id in selectedNode.agentRunIds" :key="id" size="content" variant="ghost" @click="emit('openRun', id as AgentRunId)">{{ id }} · {{ FLOW_COPY.openWorkbench }}</GcButton>
       </div>
       <p v-if="selectedNode.localPullRequestIds.length">{{ FLOW_COPY.localPullRequests }} · {{ selectedNode.localPullRequestIds.join(', ') }}</p>
       <p v-if="selectedNode.reviewVerdicts.length">{{ FLOW_COPY.reviewVerdicts }} · {{ selectedNode.reviewVerdicts.join(', ') }}</p>
       <p v-if="selectedNode.gateResults.length">{{ FLOW_COPY.gateResults }} · {{ selectedNode.gateResults.join(', ') }}</p>
+      <div data-ui="flow.node-events"><GcSectionHeader variant="eyebrow" as="h4" :title="FLOW_COPY.nodeEvents" />
+        <ol><li v-for="event in selectedEvents" :key="event.sequence">
+          {{ event.sequence }} · {{ FLOW_COPY.nodeStates[event.state] }} · {{ FLOW_COPY.attempt }} {{ event.attempt }}
+          <span v-if="event.outcome !== null"> · {{ FLOW_COPY.outcomeLabel }}: {{ visibleOutcome(event.outcome) }}</span>
+        </li></ol>
+      </div>
       <div v-if="execution.currentNodeId === selectedNode.nodeId && !FLOW_TERMINAL_STATES.has(execution.state)" class="flow-checkpoint-actions">
         <GcButton v-if="canResume" :disabled="checkpointPending" data-ui="flow.checkpoint-resume" @click="emit('checkpoint', 'approve', selectedNode.nodeId)">{{ FLOW_COPY.resume }}</GcButton>
         <template v-else-if="FLOW_CHECKPOINT_STATES.has(execution.state)">

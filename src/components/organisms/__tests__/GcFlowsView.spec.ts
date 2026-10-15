@@ -8,6 +8,7 @@ import GcFlowsView from '@/components/organisms/GcFlowsView.vue'
 import GcIssueIntake from '@/components/organisms/GcIssueIntake.vue'
 import GcNodeCanvas from '@/components/organisms/GcNodeCanvas.vue'
 import { layoutFlow } from '@/composables/flowLayout'
+import { flowExecutionGraph } from '@/composables/flowExecutionGraph'
 import type { AgentRunDetail, FlowDefinition, FlowExecution, FlowRecord, FlowSimulation } from '@/types/generated/bindings'
 import { agentRun } from '@/tests/support/agentRunFixtures'
 import { AGENT_WORKSPACE_COPY } from '@/constants/agentRuns'
@@ -480,7 +481,7 @@ describe('GcFlowsView', () => {
     await flushPromises()
     await wrapper.get('[data-flow="example"] button').trigger('click')
     await flushPromises()
-    await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
+    await wrapper.get('[data-ui="flow.all-runs"]').trigger('click')
     expect(wrapper.get('.flow-tab-main').text()).toContain(FLOW_COPY.noExecution)
     expect(wrapper.get('.flow-tab-main').text()).toContain(FLOW_COPY.saveVersionFirst)
     expect(wrapper.find('.flow-tab-inspector').exists()).toBe(false)
@@ -744,6 +745,8 @@ describe('GcFlowsView', () => {
     expect(wrapper.find('[data-execution="execution-2"]').exists()).toBe(true)
     expect(wrapper.find('[data-execution="execution-1"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="flow.execution-panel"]').exists()).toBe(true)
+    expect(wrapper.findAllComponents(GcNodeCanvas)).toHaveLength(1)
+    expect(wrapper.get('[data-ui="flow.execution-canvas"]').text()).toContain('Saved version 1')
     expect(wrapper.find('[data-ui="flow.selected-run"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('The selected run history is unavailable.')
   })
@@ -782,6 +785,98 @@ describe('GcFlowsView', () => {
     expect(wrapper.get('[data-ui="flow.execution-panel"]').text()).toContain('Implement issue')
     expect(wrapper.get('[data-ui="flow.execution-panel"]').text()).toContain('Worker')
     expect(wrapper.get('.flow-node-trail').findAll('li')).toHaveLength(3)
+  })
+
+  it('renders the pinned execution version with node and edge overlays', async () => {
+    const execution = executionFixture()
+    const saved = fixture()
+    saved.draft.nodes[1]!.label = 'Changed draft'
+    mocks.getFlow.mockResolvedValue(saved)
+    mocks.listFlowExecutions.mockResolvedValue([execution])
+    const graph = flowExecutionGraph(execution)
+    expect(graph.nodes.length).toBeGreaterThan(0)
+    expect(graph.edges.length).toBeGreaterThan(0)
+    expect(graph.nodes.find(node => node.id === 'worker')?.run?.attempts).toBe('2/2')
+    expect(graph.nodes.find(node => node.id === 'worker')?.run?.checkpoint).toBe(true)
+    expect(graph.nodes.find(node => node.id === 'start')?.run?.duration).toBe('1s')
+    expect(graph.edges.find(edge => edge.id === 'worker:completed')?.takenCount).toBe(1)
+    expect(graph.edges.find(edge => edge.id === 'worker:completed')?.taken).toBe(true)
+    const repeated = flowExecutionGraph({ ...execution, events: [...execution.events,
+      { ...execution.events[1]!, sequence: 4 }] })
+    expect(repeated.edges.length).toBeGreaterThan(0)
+    expect(repeated.edges.find(edge => edge.id === 'worker:completed')?.takenCount).toBe(2)
+    const resumed = flowExecutionGraph({ ...execution, events: [
+      { sequence: 1, nodeId: 'worker', state: 'running', outcome: null, attempt: 1, atMs: 1_000 },
+      { sequence: 2, nodeId: 'worker', state: 'waiting', outcome: 'interrupted', attempt: 1, atMs: 2_000 },
+      { sequence: 3, nodeId: 'worker', state: 'running', outcome: 'resumed', attempt: 1, atMs: 3_000 },
+      { sequence: 4, nodeId: 'worker', state: 'running', outcome: 'task_completed', attempt: 1, atMs: 4_000 },
+      { sequence: 5, nodeId: 'worker', state: 'completed', outcome: 'completed', attempt: 1, atMs: 8_000 },
+    ] })
+    expect(resumed.nodes.length).toBeGreaterThan(0)
+    expect(resumed.nodes.find(node => node.id === 'worker')?.run?.duration).toBe('6s')
+    const timed = flowExecutionGraph({ ...execution, events: [
+      { sequence: 1, nodeId: 'worker', state: 'running', outcome: null, attempt: 1, atMs: 1_000 },
+      { sequence: 2, nodeId: 'worker', state: 'completed', outcome: 'completed', attempt: 1, atMs: 2_000 },
+      { sequence: 3, nodeId: 'worker', state: 'running', outcome: null, attempt: 2, atMs: 2_500 },
+      { sequence: 4, nodeId: 'worker', state: 'waiting', outcome: 'completed', attempt: 2, atMs: 4_500 },
+    ] })
+    expect(timed.nodes.length).toBeGreaterThan(0)
+    expect(timed.nodes.find(node => node.id === 'worker')?.run?.duration).toBe('3s')
+    const wrapper = mount(GcFlowsView)
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.all-runs"]').trigger('click')
+    expect(wrapper.findAllComponents(GcNodeCanvas)).toHaveLength(1)
+    expect(wrapper.get('[data-ui="flow.execution-canvas"]').text()).toContain('Saved version 1')
+    expect(wrapper.get('[data-node="worker"]').text()).toContain('Worker')
+    expect(wrapper.get('[data-node="worker"]').text()).not.toContain('Changed draft')
+    expect(wrapper.get('[data-node="worker"]').text()).toContain('2/2')
+    expect(wrapper.get('[data-edge-id="worker:completed"].taken').exists()).toBe(true)
+  })
+
+  it('opens selected node run data and its event slice from the canvas', async () => {
+    const execution = executionFixture()
+    execution.events[1]!.outcome = 'changes_needed'
+    execution.events[2]!.outcome = 'accepted'
+    mocks.listFlowExecutions.mockResolvedValue([execution])
+    const wrapper = mount(GcFlowsView)
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
+    await wrapper.get('[data-node="start"]').trigger('click')
+    expect(wrapper.get('[data-ui="flow.node-data"]').text()).toContain('start')
+    await wrapper.get('[data-node="worker"]').trigger('click')
+    expect(wrapper.get('[data-ui="flow.node-data"]').text()).toContain('worker')
+    expect(wrapper.get('[data-ui="flow.execution-panel"]').text()).toContain('Change code')
+    expect(wrapper.get('[data-ui="flow.execution-panel"]').text()).toContain('accepted')
+    expect(wrapper.get('[data-ui="flow.node-events"]').findAll('li')).toHaveLength(2)
+    expect(wrapper.get('[data-ui="flow.node-events"]').text()).toContain('Changes needed')
+    expect(wrapper.get('[data-ui="flow.node-events"]').text()).toContain('Accepted')
+    expect(wrapper.get('[data-ui="flow.event-timeline"]').findAll('li')).toHaveLength(3)
+  })
+
+  it.each([
+    ['waiting_review', 'approve', 'approveFlowExecution'],
+    ['waiting_review', 'reject', 'rejectFlowExecution'],
+    ['waiting_delivery', 'approve', 'approveFlowExecution'],
+    ['waiting_delivery', 'reject', 'rejectFlowExecution'],
+    ['waiting_gate_retry', 'approve', 'approveFlowExecution'],
+    ['waiting_gate_retry', 'reject', 'rejectFlowExecution'],
+  ] as const)('routes %s checkpoint %s from the canvas', async (state, action, method) => {
+    const execution = { ...executionFixture(), state } as FlowExecution
+    mocks.listFlowExecutions.mockResolvedValue([execution])
+    mocks[method].mockResolvedValue(execution)
+    const wrapper = mount(GcFlowsView)
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
+    expect(wrapper.findAll('[data-ui="flow.canvas-checkpoint"]')).toHaveLength(1)
+    await wrapper.get(`[data-ui="flow.canvas-${action}"]`).trigger('click')
+    await flushPromises()
+    expect(mocks[method]).toHaveBeenCalledWith('execution-1', 4)
   })
 
   it('approves a checkpoint from the inspector with the pinned revision', async () => {

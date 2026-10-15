@@ -73,7 +73,6 @@ const emit = defineEmits<{
   setDensity: [request: SetReviewDensityRequest]
   setNodeExpanded: [request: SetReviewNodeExpandedRequest]
   setNodesExpanded: [request: SetReviewNodesExpandedRequest]
-  analyze: []
   requestOrdinal: [ordinal: number]
 }>()
 interface OrderedFile {
@@ -171,7 +170,6 @@ const emptyDetail = computed(() => {
   return copy.noPlanBody
 })
 const busy = computed(() => props.loading || props.analyzing)
-const actionLabel = computed(() => props.analysis === null ? copy.analyze : copy.reanalyze)
 const densityLabel = computed(() => REVIEW_DENSITY_OPTIONS.find((option) => option.value === props.density)?.label ?? props.density)
 const announcement = computed(() => copy.densityAnnouncement(densityLabel.value, view.visibleCount.value, view.foldedCount.value))
 
@@ -346,15 +344,7 @@ function updateRouteNode(request: SetReviewNodeExpandedRequest): void {
         @update:model-value="chooseDensity"
       />
     </header>
-    <div class="review-analysis-actions">
-      <GcButton
-        v-if="!needsRepository"
-        variant="ghost"
-        :disabled="busy"
-        @click="emit('analyze')"
-      >{{ actionLabel }}</GcButton>
-      <p class="review-analysis-announcement" aria-live="polite">{{ analysis === null || needsRepository ? '' : announcement }}</p>
-    </div>
+    <p class="review-analysis-announcement" aria-live="polite">{{ analysis === null || needsRepository ? '' : announcement }}</p>
     <div v-if="(analysis === null || needsRepository) && !busy" class="review-analysis-empty">
       <GcEmptyState
         :icon="REVIEW_ANALYSIS_ICONS.noPlan"
@@ -519,13 +509,6 @@ function updateRouteNode(request: SetReviewNodeExpandedRequest): void {
   padding: var(--gc-size-12);
 }
 .review-analysis-identity { min-width: 0; }
-.review-analysis-actions {
-  display: grid;
-  justify-items: start;
-  gap: var(--gc-size-8);
-  border-bottom: var(--gc-size-1) solid var(--gc-bd2);
-  padding: var(--gc-size-8) var(--gc-size-12);
-}
 .review-analysis-announcement { color: var(--gc-tx3); font-size: var(--gc-size-10_5); line-height: var(--gc-line-body); }
 .review-analysis-empty { display: grid; justify-items: start; gap: var(--gc-size-8); padding: var(--gc-size-12); }
 .review-analysis-route { border-bottom: var(--gc-size-1) solid var(--gc-bd2); padding: var(--gc-size-10) 0 0; }

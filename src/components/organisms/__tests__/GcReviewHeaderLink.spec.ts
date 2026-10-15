@@ -21,16 +21,13 @@ const detail: ProviderReviewDetail = {
 }
 
 describe('review header draft persistence warning', () => {
-  it('puts the session-only warning in a visible banner without inline recovery', () => {
+  it('keeps a draft persistence failure out of the header', () => {
     const wrapper = mount(GcReviewHeader, { props: {
       detail, draftNotice: REVIEW_DRAFT_COPY.unavailable, draftWarning: true,
       canAnalyze: false,
     } })
-    const banner = wrapper.get('.review-draft-warning')
-    expect(banner.text()).toContain(REVIEW_DRAFT_COPY.unavailable)
-    const actions = banner.findAll('button')
-    expect(actions).toHaveLength(0)
-    expect(wrapper.find('.review-supporting-meta').text()).not.toContain(REVIEW_DRAFT_COPY.unavailable)
+    expect(wrapper.find('.review-draft-warning').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(REVIEW_DRAFT_COPY.unavailable)
   })
 
   it('removes the warning once drafts are durable', () => {

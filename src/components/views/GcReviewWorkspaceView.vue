@@ -553,7 +553,7 @@ watch(mode, (next) => {
       :detail-pane-visible="detailPaneVisible" :detail-review-node-id="detailReviewNodeId" :dependency-pane-open="dependencyPaneOpen"
       :dependency-return-focus="dependencyReturnFocus"
       :preview-open="previewOpen" :preview-context="previewContext" :shortcut-sheet-open="shortcutSheetOpen"
-      @load-analysis="loadAnalysis" @back="back" @load="load" @analyze="analyze"
+      @load-analysis="loadAnalysis" @back="back" @load="load" @analyze="analyze" @link-repository="linkRepository"
       @toggle-preview="togglePreview" @select-stack="selectStack"
       @open-dependency-details="openDependencyDetails"
       @open-full-diff="openFullDiff"

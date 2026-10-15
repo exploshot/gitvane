@@ -139,7 +139,7 @@ describe('GcReviewAnalysisPanel', () => {
     expect(scrollers.length).toBeGreaterThan(0)
     expect(scrollers).toHaveLength(1)
     expect(scrollers[0]!.find('.review-analysis-header').exists()).toBe(true)
-    expect(scrollers[0]!.find('.review-analysis-actions').exists()).toBe(true)
+    expect(scrollers[0]!.find('.review-analysis-actions').exists()).toBe(false)
     expect(scrollers[0]!.find('.review-analysis-route').exists()).toBe(true)
     expect(scrollers[0]!.find('.review-analysis-files').exists()).toBe(true)
   })
@@ -932,7 +932,7 @@ describe('GcReviewAnalysisPanel', () => {
     expect(linked.find('[role="alert"]').exists()).toBe(false)
     expect(linked.get('.review-analysis-empty').findAll('button')).toHaveLength(0)
     const refused = mount(GcReviewAnalysisPanel, { props: { analysis: null, density: '1x', error: 'Invalid review data.' } })
-    expect(refused.get('.review-analysis-actions button').text()).toBe(REVIEW_ANALYSIS_COPY.analyze)
+    expect(refused.find('.review-analysis-actions button').exists()).toBe(false)
   })
 
   it('hides retained analysis while repository linking is required and restores it after recovery', async () => {
@@ -954,12 +954,13 @@ describe('GcReviewAnalysisPanel', () => {
     } })
     expect(wrapper.get('.review-analysis-intent').text()).toContain('Start with the request path')
     expect(wrapper.find('.review-analysis-empty').exists()).toBe(false)
-    expect(wrapper.get('.review-analysis-actions button').text()).toBe(REVIEW_ANALYSIS_COPY.reanalyze)
+    expect(wrapper.text()).not.toContain(REVIEW_ANALYSIS_COPY.reanalyze)
   })
 
-  it('offers re-analysis beside a loaded plan', () => {
+  it('keeps re-analysis out of the panel beside a loaded plan', () => {
     const labels = panel().findAll('button').map((button) => button.text())
-    expect(labels).toContain(REVIEW_ANALYSIS_COPY.reanalyze)
+    expect(labels.length).toBeGreaterThan(0)
+    expect(labels).not.toContain(REVIEW_ANALYSIS_COPY.reanalyze)
   })
 
   it('omits inline analysis progress while preserving available stacks', () => {

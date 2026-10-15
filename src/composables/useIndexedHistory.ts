@@ -191,6 +191,8 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   function retryFailedRange(rangeKey: string): void {
     const failed = failedRanges.get(rangeKey)
     if (failed === undefined) return
+    if (failed.failureId !== null) tasks.dismiss(failed.failureId)
+    failed.failureId = null
     desired = { first: failed.first, count: failed.count }
     failed.attempts = 0
     transientRangeKey = rangeKey

@@ -11,6 +11,7 @@ import { reportOidCopyFailure } from '@/composables/reportOidCopyFailure'
 import GcIssueText from '@/components/molecules/GcIssueText.vue'
 import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
 import GcReviewHeaderActions from '@/components/molecules/GcReviewHeaderActions.vue'
+import GcButton from '@/components/atoms/GcButton.vue'
 import { REVIEW_ISSUE_REPOSITORY_CONTEXT } from '@/composables/reviewIssueRepository'
 import { ISSUE_TRACKER_COPY as issueCopy } from '@/constants/issueTracker'
 import { PROVIDER_COPY as copy } from '@/constants/providers'
@@ -54,7 +55,7 @@ const props = withDefaults(defineProps<{
   canDiscard: false,
   draftActionDisabled: false,
 })
-const emit = defineEmits<{ refresh: []; analyze: []; preview: []; review: []; discard: [] }>()
+const emit = defineEmits<{ refresh: []; analyze: []; linkRepository: []; preview: []; review: []; discard: [] }>()
 
 const issueRepository = inject(REVIEW_ISSUE_REPOSITORY_CONTEXT, null)
 const identity = computed(() => props.localRecord?.id ?? `#${props.detail?.request.number ?? props.context?.number ?? ''}`)
@@ -110,6 +111,7 @@ const selectedIssueRepository = computed({
       <span v-if="detail" class="review-head-oid">{{ copy.head }} <GcOidToken @copy-error="reportOidCopyFailure" :oid="detail.request.headOid" /></span>
       <span v-else-if="localRecord">{{ LOCAL_PULL_REQUEST_COPY.baseLabel }} <GcOidToken :oid="localRecord.base_oid" mode="short" /></span>
       <span v-if="localRecord">{{ LOCAL_PULL_REQUEST_COPY.headLabel }} <GcOidToken :oid="localRecord.head_oid" mode="short" /></span>
+      <GcButton v-if="detail" size="micro" variant="softLink" @click="emit('linkRepository')">{{ REVIEW_ANALYSIS_COPY.linkLocalRepository }}</GcButton>
       <GcStatusPill v-if="draftNotice && !draftWarning" class="review-autosave-badge" role="note" tone="neutral" :label="savedLabel" :title="draftNotice" />
       <GcFormField v-if="issueRepository?.reviewing.value && issueRepository.repositoryTabs.value.length" class="review-issue-repository" :label="issueCopy.reviewRepository">
         <GcSelect v-model="selectedIssueRepository">
@@ -117,9 +119,6 @@ const selectedIssueRepository = computed({
           <option v-for="tab in issueRepository.repositoryTabs.value" :key="tab.id" :value="tab.repoPath">{{ tab.label }}</option>
         </GcSelect>
       </GcFormField>
-    </div>
-    <div v-if="detail && draftWarning && draftNotice" class="review-draft-warning" role="status">
-      {{ draftNotice }}
     </div>
     <details v-if="detail?.request.body" class="review-description">
       <summary>{{ copy.description }}</summary>
@@ -160,7 +159,6 @@ a { color: var(--gc-ac); font-size: var(--gc-size-12); }
   font-size: var(--gc-size-10_5);
 }
 .review-supporting-meta code { font-family: var(--gc-font-mono); }
-.review-draft-warning { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--gc-size-12); margin-top: var(--gc-size-10); padding: var(--gc-size-10) var(--gc-size-12); border: var(--gc-size-1) solid var(--gc-amber); border-radius: var(--gc-size-6); background: var(--gc-panel); color: var(--gc-tx); font-size: var(--gc-size-12); }
 .review-issue-repository { display: flex; align-items: center; gap: var(--gc-size-4); color: var(--gc-tx3); }
 .review-issue-repository select {
   max-width: var(--gc-size-180);

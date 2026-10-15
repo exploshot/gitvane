@@ -14,6 +14,7 @@ import { REVIEW_SHORTCUT_KEYS } from '@/constants/reviewShortcuts'
 import { PREVIEW_COPY } from '@/constants/preview'
 import { useProvidersStore } from '@/stores/providers'
 import { REVIEW_REPOSITORY_LINK_COPY, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
+import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
@@ -191,6 +192,12 @@ function mountWorkspace() {
   const pinia = getActivePinia()
   if (!pinia) throw new Error('Pinia fixture missing')
   return mount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
+}
+
+async function openRepositoryPickerFromMessage(): Promise<void> {
+  const entries = useMessagesStore().items.filter(item => item.action?.label === REVIEW_ANALYSIS_COPY.linkLocalRepository)
+  expect(entries).toHaveLength(1)
+  await useMessagesStore().act(entries[0]!.id)
 }
 
 function syncFailureEntry() {
@@ -943,7 +950,7 @@ describe('GcReviewWorkspaceView', () => {
     await flushPromises()
     expect(wrapper.find('.review-analysis-panel').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('Opaque failure')
-    expect(useToastStore().items).toHaveLength(0)
+    expect(useMessagesStore().items.filter(item => item.failure?.kind === 'review-analysis')).toHaveLength(1)
     expect(store.active.repositoryUnavailable).toBe(true)
     expect(store.active.analyzing).toBe(false)
     expect(store.active.recovery).toBe('linkLocalRepository')
@@ -972,7 +979,8 @@ describe('GcReviewWorkspaceView', () => {
     const store = useReviewAnalysisStore()
     expect(store.active.recovery).toBe('linkLocalRepository')
     expect(store.active.analysis).toBeNull()
-    const failures = useMessagesStore().items.filter(item => item.text === REVIEW_REPOSITORY_UNAVAILABLE)
+    const failures = useMessagesStore().items.filter(item => item.text === REVIEW_REPOSITORY_UNAVAILABLE
+      && item.action?.label === REVIEW_ANALYSIS_COPY.linkLocalRepository)
     expect(failures).toHaveLength(1)
     expect(failures[0]?.action?.label).toBe(REVIEW_ANALYSIS_COPY.linkLocalRepository)
     const picker = vi.spyOn(useReviewTabsStore(), 'pickRepositoryForReview')
@@ -1046,7 +1054,9 @@ describe('GcReviewWorkspaceView', () => {
     const id = openReviewWorkspace()
     const wrapper = mountWorkspace()
     await flushPromises()
-    expect(wrapper.find('.review-draft-warning').exists()).toBe(true)
+    expect(wrapper.find('.review-draft-warning').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(REVIEW_DRAFT_COPY.unavailable)
+    expect(useMessagesStore().items.some(item => item.text === REVIEW_REPOSITORY_UNAVAILABLE)).toBe(true)
     expect(useReviewDraftsStore().isDurable(id)).toBe(false)
 
     commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'local', repoPath: '/repo' } })
@@ -1073,7 +1083,7 @@ describe('GcReviewWorkspaceView', () => {
     const wrapper = mountWorkspace()
     await flushPromises()
 
-    await wrapper.get('.review-draft-warning button').trigger('click')
+    await openRepositoryPickerFromMessage()
     await flushPromises()
 
     expect(useToastStore().items.find(item => item.key === REVIEW_REPOSITORY_LINK_COPY.toastKey)?.message).toBe(expected)
@@ -1090,7 +1100,7 @@ describe('GcReviewWorkspaceView', () => {
     const wrapper = mountWorkspace()
     await flushPromises()
 
-    await wrapper.get('.review-draft-warning button').trigger('click')
+    await openRepositoryPickerFromMessage()
     await flushPromises()
 
     expect(commands.linkReviewTabRepository).toHaveBeenCalledWith('/other', account.connectionId, repository.remoteId)
@@ -1113,7 +1123,7 @@ describe('GcReviewWorkspaceView', () => {
     let finishManifest!: (value: { status: 'ok'; data: ReviewAnalysisManifest }) => void
     commands.getReviewAnalysisManifest.mockReturnValue(new Promise(resolve => { finishManifest = resolve }))
 
-    await wrapper.get('.review-draft-warning button').trigger('click')
+    await openRepositoryPickerFromMessage()
     await vi.waitFor(() => expect(commands.getReviewAnalysisManifest).toHaveBeenCalled())
     await flushPromises()
     expect(commands.linkReviewTabRepository).toHaveBeenCalledWith('/selected', account.connectionId, repository.remoteId)

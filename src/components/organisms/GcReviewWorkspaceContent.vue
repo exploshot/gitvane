@@ -57,7 +57,7 @@ const props = defineProps<{
   shortcutSheetOpen: boolean
 }>()
 const emit = defineEmits<{
-  loadAnalysis: []; back: []; load: []; analyze: []; togglePreview: []
+  loadAnalysis: []; back: []; load: []; analyze: []; linkRepository: []; togglePreview: []
   selectStack: [stack: ReviewStack | null]
   openDependencyDetails: [anchor: HTMLElement | null]
   openFullDiff: [selection: { path: string; anchor: ReviewAnchor | null }]
@@ -147,6 +147,7 @@ defineExpose({
             || drafts.records[providerTab.id]?.draft?.state === 'submitting'"
           @refresh="emit('load')"
           @analyze="emit('analyze')"
+          @link-repository="emit('linkRepository')"
           @preview="emit('togglePreview')"
           @review="providerReview?.focusReview()"
           @discard="providerReview?.requestDiscardReview()"
@@ -280,7 +281,6 @@ defineExpose({
             :analyzing="analysis.active.analyzing"
             :selected-stack-id="selectedStackId"
             :selected-anchor="analysis.selectedAnchor"
-            @analyze="emit('analyze')"
             @select-anchor="emit('selectFileAnchor', $event)"
             @set-density="analysis.updateDensity"
             @set-node-expanded="analysis.updateNodeExpanded"

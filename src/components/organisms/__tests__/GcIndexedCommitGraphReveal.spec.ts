@@ -63,10 +63,37 @@ it('publishes one repository identified message after eight genuine range failur
   expect(commands.getCommitRange).toHaveBeenCalledTimes(INDEX_FAILURE_MAX_ATTEMPTS)
   expect(messages).toHaveLength(1)
   expect(messages[0]).toMatchObject({ text: 'History rows failed', count: 1,
-    identity: { kind: 'indexing', subject: JSON.stringify(['/repo', null, null, 'git']) },
+    identity: { kind: 'indexing', subject: JSON.stringify(['/repo', null, JSON.stringify(['snapshot', 0, 1, null]), 'git']) },
     failure: { kind: 'indexing', repository: '/repo', code: 'git' } })
   expect(useBackgroundTasksStore(pinia).failures.filter(failure => failure.kind === 'indexing' && failure.repoPath === '/repo')).toHaveLength(1)
   wrapper.unmount()
+})
+
+it('keeps identical indexing failures separate by repository during recovery', () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  commands.getCommitIndexStatus.mockReturnValue(new Promise(() => {}))
+  const pinia = createPinia()
+  const repository = useRepositoryStore(pinia)
+  repository.commitIndexError = { code: 'git', message: 'Index unavailable' }
+  const mountGraph = (repositoryKey: string) => mount(GcIndexedCommitGraph, {
+    props: {
+      repositoryKey, contextKey: repositoryKey, seedFilter: null,
+      commits: [commitAt(0)], layout: layoutFor(1), refsBySha: new Map(), selectedSha: null, now: 0,
+      widths: GRAPH_COLUMN_DEFAULTS, worktrees: [], selectedWorktree: null,
+      worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
+    },
+    global: { plugins: [pinia], stubs: { GcCommitGraphCanvas: true } },
+  })
+  const first = mountGraph('/first')
+  const second = mountGraph('/second')
+  const messages = useMessagesStore(pinia)
+  expect(messages.items).toHaveLength(2)
+  expect(new Set(messages.items.map(item => item.identity.subject)).size).toBe(2)
+  first.unmount()
+  expect(messages.items).toHaveLength(1)
+  expect(messages.items[0]?.failure?.repository).toBe('/second')
+  second.unmount()
+  expect(messages.items).toHaveLength(0)
 })
 
 it('opens the commit card in unfiltered indexed history and focuses it from the row', async () => {

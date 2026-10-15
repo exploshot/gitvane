@@ -102,6 +102,7 @@ watch([() => props.repositoryKey, activeIndexError], ([repositoryKey, indexError
   if (indexError !== null) {
     messages.add({
       key,
+      identity: { kind: 'indexing', subject: JSON.stringify([repositoryKey, null, null, indexError.code]) },
       failure: { kind: 'indexing', code: indexError.code, repository: repositoryKey },
       severity: 'error', source: INDEX_COPY.historyLoadFailed,
       text: indexError.message,

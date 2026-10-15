@@ -2000,8 +2000,9 @@ it('keeps both surfaces hidden while any file diff has a repository failure', as
   const constellation = wrapper.getComponent(GcReviewConstellation)
   expect(panel.get('.review-analysis-empty').findAll('button')).toHaveLength(0)
   expect(constellation.get('.review-constellation-empty').findAll('button')).toHaveLength(0)
-  expect(useMessagesStore().items.find(item => item.failure?.kind === 'review-analysis')?.action?.label)
-    .toBe(REVIEW_ANALYSIS_COPY.linkLocalRepository)
+  const linkEntries = useMessagesStore().items.filter(item => item.failure?.kind === 'review-analysis'
+    && item.action?.label === REVIEW_ANALYSIS_COPY.linkLocalRepository)
+  expect(linkEntries).toHaveLength(1)
   expect(wrapper.find('.review-rail').exists()).toBe(false)
 
   await store.ensureFileDiff('b', true)
@@ -2046,8 +2047,9 @@ it('hides retained cards and offers repository linking when a page load loses th
   expect(store.active.error).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
   expect(store.active.errorDetails).toBe('Page grant lost')
   expect(store.active.recovery).toBe('linkLocalRepository')
-  expect(useMessagesStore().items.find(item => item.failure?.kind === 'review-analysis')?.action?.label)
-    .toBe(REVIEW_ANALYSIS_COPY.linkLocalRepository)
+  const linkEntries = useMessagesStore().items.filter(item => item.failure?.kind === 'review-analysis'
+    && item.action?.label === REVIEW_ANALYSIS_COPY.linkLocalRepository)
+  expect(linkEntries).toHaveLength(1)
   wrapper.unmount()
 })
 

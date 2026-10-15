@@ -9,7 +9,7 @@ import GcReviewDetailPane from '@/components/organisms/GcReviewDetailPane.vue'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import { REVIEW_DIFF_COPY, REVIEW_OPEN_HUNK_LIMIT, reviewOpenHunkCount } from '@/constants/reviewDiff'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
-import { REVIEW_ANALYSIS_COPY, REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS, REVIEW_CONSTELLATION_COPY, REVIEW_REPOSITORY_PHASE_COPY } from '@/constants/reviewAnalysis'
+import { REVIEW_ANALYSIS_COPY, REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS, REVIEW_CAPTURE_REFUSAL_FIELDS, REVIEW_CAPTURE_REFUSAL_KIND, REVIEW_CONSTELLATION_COPY, REVIEW_RECOVERY_COPY, REVIEW_REPOSITORY_PHASE_COPY } from '@/constants/reviewAnalysis'
 import { REVIEW_SHORTCUT_KEYS } from '@/constants/reviewShortcuts'
 import { PREVIEW_COPY } from '@/constants/preview'
 import { useProvidersStore } from '@/stores/providers'
@@ -933,13 +933,47 @@ describe('GcReviewWorkspaceView', () => {
     expect(messages[0]).toMatchObject({
       failure: { kind: 'review-analysis', code: 'not_found' },
       text: REVIEW_REPOSITORY_UNAVAILABLE,
-      action: { label: REVIEW_ANALYSIS_COPY.retry },
+      action: { label: REVIEW_ANALYSIS_COPY.linkLocalRepository },
     })
     expect(messages[0]?.action?.run).toEqual(expect.any(Function))
     expect(store.active.repositoryUnavailable).toBe(true)
     expect(store.active.analyzing).toBe(false)
     expect(store.active.recovery).toBe('linkLocalRepository')
     expect(useReviewTabsStore().records[id].selectedPath).toBeNull()
+    commands.openRepository.mockResolvedValue({ status: 'ok', data: { kind: 'local', path: '/selected' } })
+    commands.linkReviewTabRepository.mockResolvedValue({ status: 'ok', data: null })
+    await useMessagesStore().act(messages[0]!.id)
+    await flushPromises()
+    expect(commands.openRepository).toHaveBeenCalledOnce()
+    expect(commands.linkReviewTabRepository).toHaveBeenCalledWith('/selected', account.connectionId, repository.remoteId)
+    expect(commands.analyzePullRequest).toHaveBeenCalledOnce()
+    wrapper.unmount()
+  })
+
+  it('syncs the provider before retrying a recoverable analysis failure from Messages', async () => {
+    const id = openReviewWorkspace()
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    commands.analyzePullRequest.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'provider', message: 'Head changed', refusal: {
+        [REVIEW_CAPTURE_REFUSAL_FIELDS.kind]: REVIEW_CAPTURE_REFUSAL_KIND,
+        [REVIEW_CAPTURE_REFUSAL_FIELDS.reason]: 'changeRequestMismatch',
+      },
+    } }).mockResolvedValue({ status: 'ok', data: paged(analysis()) })
+    const reviews = useReviewTabsStore()
+    await useReviewAnalysisStore().analyze(reviews.records[id]!.context, HEAD)
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.action?.label).toBe(REVIEW_RECOVERY_COPY.syncAndRetry)
+    const sync = vi.spyOn(reviews, 'sync').mockResolvedValue(true)
+    const load = vi.spyOn(reviews, 'load').mockResolvedValue(true)
+    await useMessagesStore().act(messages[0]!.id)
+    await flushPromises()
+    expect(sync).toHaveBeenCalledWith(id)
+    expect(load).toHaveBeenCalledWith(id)
+    expect(commands.analyzePullRequest).toHaveBeenCalledTimes(2)
+    expect(sync.mock.invocationCallOrder[0]!).toBeLessThan(load.mock.invocationCallOrder[0]!)
+    expect(load.mock.invocationCallOrder[0]!).toBeLessThan(commands.analyzePullRequest.mock.invocationCallOrder[1]!)
     wrapper.unmount()
   })
 
@@ -969,7 +1003,7 @@ describe('GcReviewWorkspaceView', () => {
     expect(messages[0]).toMatchObject({
       key: reviewRepositoryUnavailableMessageKey(record.context),
       text: REVIEW_REPOSITORY_UNAVAILABLE,
-      action: { label: REVIEW_ANALYSIS_COPY.retry },
+      action: { label: REVIEW_ANALYSIS_COPY.linkLocalRepository },
     })
     expect(wrapper.text()).not.toContain(refusal.error.message)
     const resolutions = commands.resolveReviewTabRepository.mock.calls.length

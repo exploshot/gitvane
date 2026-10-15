@@ -461,13 +461,17 @@ useReviewKeyboard({
   composerOpen: (target) => reviewComposerOpen.value && isReviewKeyboardTargetEditable(target),
 })
 onMounted(() => {
+  analysis.setRecoveryHandlers({ linkLocalRepository: linkRepository, syncAndRetry: recover })
   analysis.publishToastFailure({ kind: 'mount' })
   if (providerTab.value && !providers.accounts.length && !providers.accountsLoading
     && !providers.unavailable.some(account => account.connectionId === providerTab.value?.review.connectionId
       && 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE)) void providers.loadAccounts()
   if (localTab.value && localReview.value?.record === null) load()
 })
-onUnmounted(() => analysis.publishToastFailure({ kind: 'unmount' }))
+onUnmounted(() => {
+  analysis.setRecoveryHandlers(null)
+  analysis.publishToastFailure({ kind: 'unmount' })
+})
 watch(() => [tab.value?.id, account.value?.connectionId, providers.accountsLoading], () => {
   if (providers.accountsLoading || !record.value || !providerTab.value) return
   if (account.value === null && (providers.accountsLoaded || providers.error !== null)) return

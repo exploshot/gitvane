@@ -1592,6 +1592,8 @@ describe('review analysis store', () => {
       status: 'error', error: { code: 'not_found', message: 'linked repository is missing' },
     })
     const store = useReviewAnalysisStore()
+    const linkLocalRepository = vi.fn(async () => {})
+    store.setRecoveryHandlers({ linkLocalRepository, syncAndRetry: vi.fn(async () => {}) })
     await store.analyze(review, headOid)
     expect(store.active.error).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
     expect(store.active.recovery).toBe('linkLocalRepository')
@@ -1600,9 +1602,12 @@ describe('review analysis store', () => {
     expect(useMessagesStore().items).toMatchObject([{
       failure: { kind: 'review-analysis', code: 'not_found' },
       text: REVIEW_REPOSITORY_UNAVAILABLE,
-      action: { label: REVIEW_ANALYSIS_COPY.retry },
+      action: { label: REVIEW_ANALYSIS_COPY.linkLocalRepository },
     }])
     expect(useMessagesStore().items[0]?.action?.disabled?.()).toBe(false)
+    await useMessagesStore().items[0]?.action?.run()
+    expect(linkLocalRepository).toHaveBeenCalledOnce()
+    expect(mockCommands.analyzePullRequest).toHaveBeenCalledOnce()
   })
 
   it('reports a validation page failure while another page has a repository unavailable state', async () => {
@@ -1895,7 +1900,7 @@ it('keeps both surfaces hidden while any file diff has a repository failure', as
   wrapper.unmount()
 })
 
-it('hides retained cards and offers message retry when a page load loses the repository', async () => {
+it('hides retained cards and offers repository linking when a page load loses the repository', async () => {
   const pinia = createPinia()
   setActivePinia(pinia)
   const plan = visibleDiffAnalysis()
@@ -1924,9 +1929,9 @@ it('hides retained cards and offers message retry when a page load loses the rep
     failure: { kind: 'review-analysis', code: 'repository_not_in_session' },
     text: REVIEW_REPOSITORY_UNAVAILABLE,
     detail: 'Page grant lost',
-    action: { label: REVIEW_ANALYSIS_COPY.retry },
+    action: { label: REVIEW_ANALYSIS_COPY.linkLocalRepository },
   }])
-  expect(useMessagesStore().items[0]?.action?.disabled?.()).toBe(false)
+  expect(useMessagesStore().items[0]?.action?.disabled?.()).toBe(true)
   expect(panel.find('.review-analysis-empty button').exists()).toBe(false)
   expect(constellation.find('.review-constellation-empty button').exists()).toBe(false)
   expect(wrapper.find('.review-rail').exists()).toBe(false)
@@ -1935,7 +1940,7 @@ it('hides retained cards and offers message retry when a page load loses the rep
   expect(store.active.error).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
   expect(store.active.errorDetails).toBe('Page grant lost')
   expect(store.active.recovery).toBe('linkLocalRepository')
-  expect(useMessagesStore().items[0]?.action?.label).toBe(REVIEW_ANALYSIS_COPY.retry)
+  expect(useMessagesStore().items[0]?.action?.label).toBe(REVIEW_ANALYSIS_COPY.linkLocalRepository)
   expect(panel.emitted('linkRepository')).toBeUndefined()
   expect(constellation.emitted('linkRepository')).toBeUndefined()
   expect(wrapper.text()).not.toContain('Page grant lost')

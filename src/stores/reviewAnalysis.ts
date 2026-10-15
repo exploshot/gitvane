@@ -28,6 +28,7 @@ import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import { useProvidersStore } from '@/stores/providers'
 import {
   REVIEW_ANALYSIS_COPY,
+  REVIEW_RECOVERY_COPY,
   REVIEW_CONSTELLATION_COPY,
   REVIEW_REPOSITORY_PHASE_COPY,
   REVIEW_REPOSITORY_REFUSAL_COPY,
@@ -102,6 +103,11 @@ function monotonicReviewProgress(
 export type ReviewAnalysisRecovery = 'syncAndRetry' | 'linkLocalRepository'
 export type ReviewPageRecovery = 'retry' | 'reanalyze'
 
+export interface ReviewAnalysisRecoveryHandlers {
+  linkLocalRepository: () => Promise<void>
+  syncAndRetry: () => Promise<void>
+}
+
 function pageRecovery(reason: unknown): ReviewPageRecovery {
   if (!(reason instanceof ReviewAnalysisApiError)) return 'reanalyze'
   const code = reason.ipcError.code
@@ -175,6 +181,7 @@ export interface ReviewAnalysisRecord {
 
 interface ReviewAnalysisState {
   reviewViewMounted: boolean
+  recoveryHandlers: ReviewAnalysisRecoveryHandlers | null
   visibleDiffFileIds: string[]
   fileDiffGeneration: number
   records: Record<string, ReviewAnalysisRecord>
@@ -579,6 +586,7 @@ function fileDiffStoreId(store: object): number {
 export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
   state: (): ReviewAnalysisState => ({
     reviewViewMounted: false,
+    recoveryHandlers: null,
     visibleDiffFileIds: [],
     fileDiffGeneration: 0,
     records: {},
@@ -603,6 +611,9 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     },
   },
   actions: {
+    setRecoveryHandlers(handlers: ReviewAnalysisRecoveryHandlers | null): void {
+      this.recoveryHandlers = handlers === null ? null : markRaw(handlers)
+    },
     reportOwnershipUnavailable(path: string, reason: string): void {
       const messages = useMessagesStore()
       const key = `review-ownership:${path}`
@@ -645,7 +656,10 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const message = failure?.message ?? record.pageErrors[failedPages[0]!]
       if (message === undefined) return
       const detail = failure?.details ?? record.pageErrorDetails[failedPages[0]!]
-      if (toast?.message === message && toast.details === detail && toast.action !== undefined) return
+      const recovery = failure?.recovery ?? null
+      const actionLabel = recovery === 'linkLocalRepository' ? REVIEW_ANALYSIS_COPY.linkLocalRepository
+        : recovery === 'syncAndRetry' ? REVIEW_RECOVERY_COPY.syncAndRetry : REVIEW_ANALYSIS_COPY.retry
+      if (toast?.message === message && toast.details === detail && toast.action?.label === actionLabel) return
       const generation = this.requestGeneration
       let toastId: number | null = null
       const canRetry = (): boolean => this.reviewViewMounted && this.activeReview !== null && sameReview(this.activeReview, review)
@@ -655,6 +669,8 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         && !Object.values(this.active.pageLoading).some(Boolean)
         && Object.keys(this.active.pageTaskIds).length === 0
         && (reportableFailure(this.active) !== undefined || reportableFailedPages(this.active).length > 0)
+        && (reportableFailure(this.active)?.recovery ?? null) === recovery
+        && (recovery === null || this.recoveryHandlers !== null)
         && useMessagesStore().items.some(item => item.id === toastId)
       toastId = useMessagesStore().add({
         key: messageKey,
@@ -666,10 +682,16 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         text: message,
         detail,
         action: {
-          label: REVIEW_ANALYSIS_COPY.retry,
+          label: actionLabel,
           disabled: () => !canRetry(),
           run: async () => {
             if (!canRetry()) return
+            if (recovery !== null) {
+              const handlers = this.recoveryHandlers
+              if (handlers === null) return
+              await handlers[recovery]()
+              return
+            }
             const current = this.active
             const currentFailure = reportableFailure(current)
             const currentFailedPages = reportableFailedPages(current)

@@ -48,7 +48,7 @@ class TauriBundleMakeTests(unittest.TestCase):
             'import json, os, pathlib, sys\n'
             'assert sys.argv[1:3] == ["-m", "ci"]\n'
             'del sys.argv[1:3]\n'
-            'assert pathlib.Path(os.environ["LOCK"]).is_dir(), "build dispatched without gate ownership"\n'
+            'assert pathlib.Path(os.environ["LOCK"]).is_file(), "build dispatched without gate ownership"\n'
             'pathlib.Path(os.environ["CAPTURE"]).write_text(json.dumps(sys.argv[1:]))\n'
             'path = pathlib.Path(next(arg.split("=", 1)[1] for arg in sys.argv if arg.startswith("--path=")))\n'
             'path.mkdir()\n'
@@ -82,8 +82,8 @@ class TauriBundleMakeTests(unittest.TestCase):
             capture_output=True,
             text=True,
         )
-        self.assertFalse(lock.exists(), result.stderr)
-        self.assertFalse((root / 'gate.evidence.lock').exists(), result.stderr)
+        self.assertTrue(lock.is_file(), result.stderr)
+        self.assertTrue((root / 'gate.evidence.lock').is_file(), result.stderr)
         return result, json.loads(capture.read_text()) if capture.exists() else None, destination, sdk
 
     def test_each_target_dispatches_its_bundle_function_with_provenance(self):

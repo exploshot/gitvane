@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import copy
-import ctypes
+import errno
 import fcntl
 import hashlib
 import math
@@ -10,23 +10,20 @@ from pathlib import Path, PurePosixPath
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
 import threading
 import time
-import uuid
 from urllib.parse import urlparse
 
 
 NIX_SOCKET = Path('/nix/var/nix/daemon-socket/socket')
 PROBE_DEFAULT_SECONDS = 5
 POLL_SECONDS = 1
-MAX_ABSENT_LOCK_FAILURES = 2
-DARWIN_RENAME_EXCL = 0x4
-LINUX_AT_FDCWD = -100
-LINUX_RENAME_NOREPLACE = 1
+BUSY_STATUS = 17
 STOP_SECONDS = 3
 OUTPUT_CHUNK_BYTES = 65536
 FILE_PERMISSION_MASK = 0o777
@@ -156,34 +153,6 @@ def preflight(args):
     return 0
 
 
-def owner_file(lock):
-    return Path(lock) / 'pid'
-
-
-def group_file(lock):
-    return Path(lock) / 'pgid'
-
-
-def rename_no_replace(source, target):
-    libc = ctypes.CDLL(None, use_errno=True)
-    if sys.platform == 'darwin':
-        rename = libc.renamex_np
-        rename.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
-        arguments = (os.fsencode(source), os.fsencode(target), DARWIN_RENAME_EXCL)
-    elif sys.platform.startswith('linux'):
-        rename = libc.renameat2
-        rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int,
-                           ctypes.c_char_p, ctypes.c_uint)
-        arguments = (LINUX_AT_FDCWD, os.fsencode(source), LINUX_AT_FDCWD,
-                     os.fsencode(target), LINUX_RENAME_NOREPLACE)
-    else:
-        raise OSError(f'Exclusive directory rename is unavailable on {sys.platform}')
-    rename.restype = ctypes.c_int
-    if rename(*arguments) != 0:
-        error = ctypes.get_errno()
-        raise OSError(error, os.strerror(error), str(source), str(target))
-
-
 def lock_path(args):
     result = subprocess.run(['git', 'rev-parse', '--git-common-dir'],
                             capture_output=True, text=True, check=True)
@@ -196,162 +165,48 @@ def lock_path(args):
     return 0
 
 
-def acquire_one(args):
-    lock = Path(args.lock)
-    private = None
-    try:
-        private = Path(tempfile.mkdtemp(prefix=f'.{lock.name}.pending.', dir=lock.parent))
-        owner_file(private).write_text(f'{args.pid} {args.token}\n')
-    except OSError as error:
-        if private is not None:
-            shutil.rmtree(private)
-        print(f'gate-lock: failed to prepare lock at {lock}: {error}', file=sys.stderr)
+def locked_shell(args):
+    if args.wait < 0:
+        print('gate-lock: TE_GATE_LOCK_WAIT must be nonnegative', file=sys.stderr)
         return 1
-    waited = 0
-    absent_failures = 0
+    descriptors = []
+    deadline = time.monotonic() + args.wait
     try:
-        while True:
-            try:
-                rename_no_replace(private, lock)
-            except OSError as error:
-                if lock.is_dir():
-                    if stale(args) == 0:
-                        continue
-                    absent_failures = 0
-                elif lock.exists() or lock.is_symlink():
-                    print(f'gate-lock: failed to create lock at {lock}: {error}', file=sys.stderr)
-                    return 1
-                else:
-                    absent_failures += 1
-                    if absent_failures >= MAX_ABSENT_LOCK_FAILURES:
-                        print(f'gate-lock: failed to create lock at {lock}: {error}', file=sys.stderr)
-                        return 1
-                    continue
-                if waited >= args.wait:
-                    print(f'gate-lock: another build/verification owns the lock at {lock} '
-                          f'(busy after {waited}s, not retrying)', file=sys.stderr)
-                    print(f'gate-lock: to wait for it, retry with: '
-                          f'TE_GATE_LOCK_WAIT=1800 make {args.goal}', file=sys.stderr)
-                    print('gate-lock: do not delete an active lock', file=sys.stderr)
-                    return 17
-                time.sleep(POLL_SECONDS)
-                waited += POLL_SECONDS
-            else:
-                return 0
+        for path in (args.evidence_lock, args.lock):
+            descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW,
+                                 0o600)
+            descriptors.append(descriptor)
+            if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+                raise OSError(f'Lock path is not a regular file: {path}')
+            while True:
+                try:
+                    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError as error:
+                    if error.errno not in (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK):
+                        raise
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        print(f'gate-lock: another build/verification owns the lock at {path} '
+                              f'(busy after {args.wait}s, not retrying)', file=sys.stderr)
+                        print(f'gate-lock: to wait for it, retry with: '
+                              f'TE_GATE_LOCK_WAIT=1800 make {args.goal}', file=sys.stderr)
+                        return BUSY_STATUS
+                    time.sleep(min(POLL_SECONDS, remaining))
+            metadata = (f'pid={os.getpid()} worktree={Path.cwd().resolve()} '
+                        f'target={args.goal} started={time.time()}\n').encode()
+            os.ftruncate(descriptor, 0)
+            os.write(descriptor, metadata)
+        command = args.command[1:] if args.command[:1] == ['--'] else args.command
+        if not command:
+            raise ValueError('Missing shell command')
+        return subprocess.call(['bash', *command], close_fds=True)
+    except (OSError, ValueError) as error:
+        print(f'gate-lock: failed at {path}: {error}', file=sys.stderr)
+        return 1
     finally:
-        if private.exists():
-            shutil.rmtree(private)
-
-
-def acquire(args):
-    evidence_lock = getattr(args, 'evidence_lock', None)
-    if not evidence_lock:
-        return acquire_one(args)
-    evidence = copy.copy(args)
-    evidence.lock = evidence_lock
-    status = acquire_one(evidence)
-    if status:
-        return status
-    status = acquire_one(args)
-    if status and release_one(evidence):
-        print(f'gate-lock: failed to release evidence lock at {evidence.lock}', file=sys.stderr)
-        return 1
-    return status
-
-
-def alive(pid):
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
-def group_alive(pgid):
-    try:
-        os.killpg(pgid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
-def record_group(lock, token, pgid):
-    if owner_file(lock).read_text().strip().split()[1:] != [token]:
-        raise ValueError('Gate lock owner changed before group registration')
-    group_file(lock).write_text(f'{pgid}\n')
-
-
-def stale(args):
-    lock = Path(args.lock)
-    recovery = lock.with_name(f'{lock.name}.recovery')
-    with recovery.open('a+b') as guard:
-        fcntl.flock(guard, fcntl.LOCK_EX)
-        try:
-            try:
-                recorded = owner_file(lock).read_text().strip()
-            except FileNotFoundError:
-                return 1
-            else:
-                pid = int(recorded.split()[0])
-                group = group_file(lock)
-                pgid = int(group.read_text().strip()) if group.exists() else None
-                if (pid <= 0 or alive(pid) or
-                        (pgid is not None and (pgid <= 0 or group_alive(pgid))) or
-                        owner_file(lock).read_text().strip() != recorded or
-                        (pgid is not None and group.read_text().strip() != str(pgid))):
-                    return 1
-            tombstone = lock.with_name(f'{lock.name}.stale.{uuid.uuid4().hex}')
-            lock.rename(tombstone)
-        except (OSError, ValueError, IndexError):
-            return 1
-        try:
-            (tombstone / 'pid').unlink()
-            orphan = tombstone / 'pgid'
-            if orphan.exists():
-                orphan.unlink()
-            tombstone.rmdir()
-        except OSError:
-            return 1
-    reason = f'owner pid {pid} exited'
-    print(f'gate-lock: recovered stale lock at {args.lock} ({reason})', file=sys.stderr)
-    return 0
-
-
-def release_one(args):
-    lock = Path(args.lock)
-    path = owner_file(lock)
-    try:
-        if path.read_text().strip().split()[1:] != [args.token]:
-            return 1
-        group = group_file(lock)
-        if group.exists():
-            pgid = int(group.read_text().strip())
-            if pgid <= 0 or group_alive(pgid):
-                return 1
-        tombstone = lock.with_name(f'{lock.name}.released.{uuid.uuid4().hex}')
-        lock.rename(tombstone)
-        released_group = group_file(tombstone)
-        if released_group.exists():
-            released_group.unlink()
-        owner_file(tombstone).unlink()
-        tombstone.rmdir()
-    except (OSError, ValueError):
-        return 1
-    return 0
-
-
-def release(args):
-    status = release_one(args)
-    evidence_lock = getattr(args, 'evidence_lock', None)
-    if status or not evidence_lock:
-        return status
-    evidence = copy.copy(args)
-    evidence.lock = evidence_lock
-    return release_one(evidence)
+        for descriptor in reversed(descriptors):
+            os.close(descriptor)
 
 
 def stop(group):
@@ -413,10 +268,6 @@ def run(args):
                 return 128 + received[0]
             process = subprocess.Popen(args.command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                        start_new_session=True, cwd=getattr(args, 'cwd', None))
-            if getattr(args, 'lock', None):
-                record_group(args.lock, args.token, process.pid)
-            if getattr(args, 'evidence_lock', None):
-                record_group(args.evidence_lock, args.token, process.pid)
             if received:
                 try:
                     os.killpg(process.pid, received[0])
@@ -644,20 +495,12 @@ def main():
     path = commands.add_parser('lock-path')
     path.add_argument('--engine', required=True)
     path.add_argument('--docker-host', default='')
-    take = commands.add_parser('acquire')
-    take.add_argument('--lock', required=True)
-    take.add_argument('--evidence-lock')
-    take.add_argument('--pid', required=True, type=int)
-    take.add_argument('--token', required=True)
-    take.add_argument('--wait', required=True, type=int)
-    take.add_argument('--goal', required=True)
-    for action in ('stale', 'release'):
-        sub = commands.add_parser(action)
-        sub.add_argument('--lock', required=True)
-        if action == 'release':
-            sub.add_argument('--evidence-lock')
-        if action != 'stale':
-            sub.add_argument('--token', required=True)
+    hold = commands.add_parser('locked-shell')
+    hold.add_argument('--lock', required=True)
+    hold.add_argument('--evidence-lock', required=True)
+    hold.add_argument('--wait', required=True, type=int)
+    hold.add_argument('--goal', required=True)
+    hold.add_argument('command', nargs=argparse.REMAINDER)
     for action in ('run', 'verify', 'lane'):
         supervise = commands.add_parser(action)
         if action != 'lane':
@@ -665,9 +508,6 @@ def main():
             supervise.add_argument('--raw', required=True)
         supervise.add_argument('--silence-seconds', required=True, type=silence_seconds)
         if action != 'lane':
-            supervise.add_argument('--lock')
-            supervise.add_argument('--evidence-lock')
-            supervise.add_argument('--token')
             supervise.add_argument('--stream', action='store_true')
         if action == 'verify':
             supervise.add_argument('--stamp', required=True)
@@ -678,9 +518,8 @@ def main():
             args.command = args.command[1:]
         if not args.command:
             parser.error(f'{args.action} requires a command')
-    return {'preflight': preflight, 'lock-path': lock_path, 'acquire': acquire,
-            'stale': stale,
-            'release': release, 'run': run, 'verify': verify, 'lane': lane}[args.action](args)
+    return {'preflight': preflight, 'lock-path': lock_path, 'locked-shell': locked_shell,
+            'run': run, 'verify': verify, 'lane': lane}[args.action](args)
 
 
 if __name__ == '__main__':

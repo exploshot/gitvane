@@ -1,6 +1,7 @@
 import os
 import re
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -33,7 +34,7 @@ class MakefileDaggerContractTests(unittest.TestCase):
         targets = ('remote-live-testbin', 'microvm-measurement-testbin', 'build-e2e-fixtures')
         recipes = {}
         for target in targets:
-            marker = f'\n{target}: gate-lock-acquire\n'
+            marker = f'\n{target}:\n'
             self.assertIn(marker, self.makefile)
             recipes[target] = self.makefile.split(marker, 1)[1].split('\n\n', 1)[0]
         self.assertGreater(len(recipes), 0)
@@ -48,7 +49,7 @@ class MakefileDaggerContractTests(unittest.TestCase):
         self.assertIn('dag.container({ platform })', self.module)
 
     def test_macos_microvm_export_uses_sdk_and_macho_test_target(self):
-        marker = '\nmicrovm-measurement-macos-testbin: gate-lock-acquire\n'
+        marker = '\nmicrovm-measurement-macos-testbin:\n'
         self.assertIn(marker, self.makefile)
         recipe = self.makefile.split(marker, 1)[1].split('\n\n', 1)[0]
         self.assertIn('microvm-measurement-macos-test-bin --source=. --macos-sdk="$$sdk"', recipe)
@@ -74,9 +75,8 @@ class MakefileDaggerContractTests(unittest.TestCase):
                 self.assertEqual(result.stdout.count('generate-types --source=.'), 1)
                 self.assertEqual(result.stdout.count('export --path=src/types/generated'), 1)
                 self.assertEqual(result.stdout.count(f' {builder} --source=.'), 1)
-                self.assertEqual(result.stdout.count('gate.py acquire'), 1)
-                self.assertEqual(result.stdout.count('gate.py release'), 1)
-                self.assertEqual(result.stdout.count('--evidence-lock "'), 2)
+                self.assertEqual(result.stdout.count('gate.py locked-shell'), 1)
+                self.assertEqual(result.stdout.count('--evidence-lock "'), 1)
                 self.assertIn('--qa-mcp="false"', result.stdout)
                 if builder == 'tauri-build':
                     self.assertIn(f'--target="{target}"', result.stdout)
@@ -127,8 +127,10 @@ class MakefileDaggerContractTests(unittest.TestCase):
         environment = os.environ.copy()
         environment.pop('TAURI_TARGET', None)
         environment.pop('TAURI_QA_MCP', None)
-        return subprocess.run(
-            ('make', '-n', goal, 'GATE_LOCK=/private/tmp/ngg-build-test.lock',
-             'GATE_RAW_LOG=/private/tmp/ngg-build-test.log', 'DAGGER_CALL=echo', *variables),
-            cwd=ROOT, env=environment, capture_output=True, text=True, check=False,
-        )
+        with tempfile.TemporaryDirectory() as temporary:
+            return subprocess.run(
+                ('make', '-n', goal, f'GATE_LOCK={temporary}/engine.lock',
+                 f'GATE_EVIDENCE_LOCK={temporary}/evidence.lock',
+                 f'GATE_RAW_LOG={temporary}/gate.log', 'DAGGER_CALL=echo', *variables),
+                cwd=ROOT, env=environment, capture_output=True, text=True, check=False,
+            )

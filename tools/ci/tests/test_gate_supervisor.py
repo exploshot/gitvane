@@ -30,7 +30,7 @@ class GateSupervisorTests(unittest.TestCase):
         make = (SOURCE.parents[2] / 'Makefile').read_text()
         targets = {}
         for name in ('verify-fast', 'verify'):
-            marker = f'\n{name}: gate-lock-acquire\n'
+            marker = f'\n{name}:\n'
             self.assertIn(marker, make)
             targets[name] = make.split(marker, 1)[1].split('\n\n', 1)[0]
         self.assertEqual(len(targets), 2)
@@ -45,7 +45,7 @@ class GateSupervisorTests(unittest.TestCase):
 
     def test_verify_fast_preserves_green_evidence_and_streams_output(self):
         make = (SOURCE.parents[2] / 'Makefile').read_text()
-        fast = make.split('\nverify-fast: gate-lock-acquire\n', 1)[1].split('\n\n', 1)[0]
+        fast = make.split('\nverify-fast:\n', 1)[1].split('\n\n', 1)[0]
         self.assertNotIn('rm -f .gate.log .gate.sha', fast)
         self.assertIn('gate.py run --stream', fast)
         self.assertIn('GATE_SILENCE_DEFAULT_SECONDS := 1500', make)
@@ -495,24 +495,15 @@ class GateSupervisorTests(unittest.TestCase):
             self.assertTrue(args.log.read_text().startswith('GATE GREEN\n'))
             self.assertFalse(args.raw.exists())
 
-    def test_cleanup_targets_use_releasable_token(self):
-        make = (SOURCE.parents[2] / 'Makefile').read_text()
-        targets = ('build-daemon', 'remote-live-testbin',
-                   'tauri-macos-experimental-build', 'tauri-bundle')
-        self.assertEqual(len(targets), 4)
-        self.assertIn('export GATE_LOCK_TOKEN', make)
-        self.assertIn('gate.py release --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)" --token "$$GATE_LOCK_TOKEN"', make)
-        for target in targets:
-            recipe = make.split(f'\n{target}: gate-lock-acquire\n', 1)[1].split('\n\n', 1)[0]
-            self.assertIn('gate-lock-release', recipe)
-
-    def test_remote_live_export_releases_lock_on_success(self):
+    def test_remote_live_export_releases_advisory_lock_on_success(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             shutil.copyfile(SOURCE.parents[2] / 'Makefile', root / 'Makefile')
             gate_copy = root / 'tools/ci/gate.py'
             gate_copy.parent.mkdir(parents=True)
             shutil.copyfile(SOURCE, gate_copy)
+            shutil.copyfile(SOURCE.with_name('read_dagger_var.py'),
+                            gate_copy.with_name('read_dagger_var.py'))
             binary = root / 'bin'
             binary.mkdir()
             nix = binary / 'nix'
@@ -535,8 +526,14 @@ class GateSupervisorTests(unittest.TestCase):
                 cwd=root, env={**os.environ, 'PATH': f'{binary}{os.pathsep}{os.environ["PATH"]}'},
                 capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertFalse(lock.exists())
-            self.assertFalse(evidence.exists())
+            selected = list(root.glob('*.lock'))
+            self.assertEqual(len(selected), 2)
+            self.assertEqual(set(selected), {lock, evidence})
+            probe = subprocess.run([sys.executable, str(gate_copy), 'locked-shell',
+                                    '--lock', str(lock), '--evidence-lock', str(evidence),
+                                    '--wait', '0', '--goal', 'probe', '--', '-c', 'true'],
+                                   cwd=root, capture_output=True, text=True)
+            self.assertEqual(probe.returncode, 0, probe.stderr)
             self.assertEqual((root / 'dist/live-remote/live_remote').read_text(), 'fixture')
 
     def test_stream_copies_child_output_to_raw_and_terminal(self):
@@ -628,100 +625,6 @@ class GateSupervisorTests(unittest.TestCase):
                 failure = gate.engine_check('', '')
         self.assertIn('local Docker', failure)
 
-    def test_dead_owner_lock_is_recovered(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            lock = Path(temporary) / 'gate.lock'
-            lock.mkdir()
-            (lock / 'pid').write_text('4321\n')
-            with mock.patch.object(gate, 'alive', return_value=False):
-                self.assertEqual(gate.stale(Arguments(lock=lock)), 0)
-            self.assertFalse(lock.exists())
-
-    def test_live_owner_lock_is_retained(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            lock = Path(temporary) / 'gate.lock'
-            lock.mkdir()
-            (lock / 'pid').write_text('4321\n')
-            with mock.patch.object(gate, 'alive', return_value=True):
-                self.assertEqual(gate.stale(Arguments(lock=lock)), 1)
-            self.assertTrue(lock.exists())
-
-    def test_live_orphan_group_keeps_dead_owner_lock(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            lock = Path(temporary) / 'gate.lock'
-            lock.mkdir()
-            gate.owner_file(lock).write_text('4321 first\n')
-            gate.record_group(lock, 'first', 9876)
-            with mock.patch.object(gate, 'alive', return_value=False):
-                with mock.patch.object(gate, 'group_alive', return_value=True):
-                    self.assertEqual(gate.stale(Arguments(lock=lock)), 1)
-                with mock.patch.object(gate, 'group_alive', return_value=False):
-                    self.assertEqual(gate.stale(Arguments(lock=lock)), 0)
-            self.assertFalse(lock.exists())
-
-    def test_stale_recovery_waits_for_real_orphan_group_exit(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            lock = Path(temporary) / 'gate.lock'
-            lock.mkdir()
-            gate.owner_file(lock).write_text('4321 first\n')
-            child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'],
-                                     start_new_session=True)
-            try:
-                gate.record_group(lock, 'first', child.pid)
-                with mock.patch.object(gate, 'alive', return_value=False):
-                    self.assertEqual(gate.stale(Arguments(lock=lock)), 1)
-                    os.killpg(child.pid, signal.SIGTERM)
-                    child.wait(timeout=5)
-                    self.assertEqual(gate.stale(Arguments(lock=lock)), 0)
-            finally:
-                if child.poll() is None:
-                    os.killpg(child.pid, signal.SIGKILL)
-                    child.wait(timeout=5)
-
-    def test_group_registration_requires_current_owner(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            lock = Path(temporary) / 'gate.lock'
-            lock.mkdir()
-            gate.owner_file(lock).write_text('4321 first\n')
-            with self.assertRaises(ValueError):
-                gate.record_group(lock, 'second', 9876)
-            self.assertFalse(gate.group_file(lock).exists())
-
-    def test_only_current_owner_releases_lock(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            lock = Path(temporary) / 'gate.lock'
-            lock.mkdir()
-            gate.owner_file(lock).write_text('4321 first\n')
-            self.assertEqual(gate.release(Arguments(lock=lock, token='second')), 1)
-            self.assertTrue(lock.exists())
-            self.assertEqual(gate.release(Arguments(lock=lock, token='first')), 0)
-            self.assertFalse(lock.exists())
-
-    def test_release_refuses_live_child_group(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            lock = Path(temporary) / 'gate.lock'
-            lock.mkdir()
-            gate.owner_file(lock).write_text('4321 first\n')
-            gate.record_group(lock, 'first', 9876)
-            with mock.patch.object(gate, 'group_alive', return_value=True):
-                self.assertEqual(gate.release(Arguments(lock=lock, token='first')), 1)
-            self.assertTrue(lock.exists())
-            with mock.patch.object(gate, 'group_alive', return_value=False):
-                self.assertEqual(gate.release(Arguments(lock=lock, token='first')), 0)
-            self.assertFalse(lock.exists())
-
-    def test_stale_recovery_does_not_remove_new_owner(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            lock = Path(temporary) / 'gate.lock'
-            lock.mkdir()
-            gate.owner_file(lock).write_text('4321 old\n')
-            def race(_pid):
-                (lock / 'pid').write_text('9876 new\n')
-                return False
-            with mock.patch.object(gate, 'alive', side_effect=race):
-                self.assertEqual(gate.stale(Arguments(lock=lock)), 1)
-            self.assertEqual((lock / 'pid').read_text(), '9876 new\n')
-
     def test_signal_stops_child_before_supervisor_exits(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -741,7 +644,8 @@ class GateSupervisorTests(unittest.TestCase):
                 self.assertTrue(child.exists())
                 process.send_signal(signal.SIGTERM)
                 self.assertEqual(process.wait(timeout=5), 128 + signal.SIGTERM)
-                self.assertFalse(gate.alive(int(child.read_text())))
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(int(child.read_text()), 0)
             finally:
                 if process.poll() is None:
                     process.kill()

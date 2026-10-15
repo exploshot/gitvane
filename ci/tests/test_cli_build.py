@@ -59,7 +59,7 @@ class CliBuildMakeTests(unittest.TestCase):
                             'import json, os, pathlib, sys\n' +
                             'assert sys.argv[1:3] == ["-m", "ci"]\n' +
                             'del sys.argv[1:3]\n' +
-                            'assert pathlib.Path(os.environ["LOCK"]).is_dir()\n' +
+                            'assert pathlib.Path(os.environ["LOCK"]).is_file()\n' +
                             'pathlib.Path(os.environ["CAPTURE"]).write_text(json.dumps(sys.argv[1:]))\n' +
                             'target = next(arg.removeprefix("--path=") for arg in sys.argv if arg.startswith("--path="))\n' +
                             'pathlib.Path(target).mkdir(exist_ok=True)\n' +
@@ -86,7 +86,7 @@ class CliBuildMakeTests(unittest.TestCase):
                                                'RESULT': str(status), 'LOCK': str(lock),
                                                'PATH': str(binary) + os.pathsep + os.environ['PATH']},
                                 capture_output=True, text=True)
-        self.assertFalse(lock.exists(), result.stderr)
+        self.assertTrue(lock.is_file(), result.stderr)
         if result.returncode == 0:
             releases = artifact.parent / install_cli.RELEASES
             self.assertEqual(set(artifact.parent.iterdir()), {artifact, helper, releases})

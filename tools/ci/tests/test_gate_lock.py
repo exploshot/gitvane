@@ -1,209 +1,100 @@
-import contextlib
-import importlib.util
-import io
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
-import threading
+import time
 import unittest
-from unittest import mock
 
 
 SOURCE = Path(__file__).resolve().parents[1] / 'gate.py'
-SPEC = importlib.util.spec_from_file_location('gate_lock', SOURCE)
-gate = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(gate)
-MAX_ABSENT_FAILURES = 2
-EXPECTED_WORKTREES = 2
+ROOT = SOURCE.parents[2]
 BUSY_STATUS = 17
-
-
-class Arguments:
-    def __init__(self, **values):
-        self.__dict__.update(values)
+WAIT_SECONDS = 1
+HOLDER_SECONDS = 10
+READY_SECONDS = 5
+POLL_SECONDS = 0.02
+EXPECTED_WORKTREES = 3
+EXPECTED_LOCK_FILES = 2
 
 
 class GateLockTests(unittest.TestCase):
-    def arguments(self, lock, wait=0, token='first'):
-        return Arguments(lock=lock, pid=os.getpid(), token=token, wait=wait, goal='verify-fast')
+    def command(self, lock, evidence, wait, script, goal='verify-fast'):
+        return [sys.executable, str(SOURCE), 'locked-shell', '--lock', str(lock),
+                '--evidence-lock', str(evidence), '--wait', str(wait), '--goal', goal,
+                '--', '-eu', '-o', 'pipefail', '-c', script]
 
-    def test_file_at_lock_path_reports_error_without_waiting(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            lock = Path(temporary) / 'lock'
-            lock.write_text('occupied by a file')
-            output = io.StringIO()
-            with contextlib.redirect_stderr(output):
-                status = gate.acquire(self.arguments(lock, wait=90))
-            self.assertEqual(status, 1)
-            self.assertIn('File exists', output.getvalue())
-            self.assertIn(str(lock), output.getvalue())
-            self.assertNotIn('another build/verification owns the lock', output.getvalue())
+    def holder(self, lock, evidence, marker, cwd=None):
+        script = f'printf ready > "{marker}"; sleep {HOLDER_SECONDS}'
+        process = subprocess.Popen(self.command(lock, evidence, 0, script), cwd=cwd,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        deadline = time.monotonic() + READY_SECONDS
+        while not marker.exists() and process.poll() is None and time.monotonic() < deadline:
+            time.sleep(POLL_SECONDS)
+        self.assertTrue(marker.exists())
+        return process
 
-    def test_existing_lock_directory_keeps_contention_message(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            lock = Path(temporary) / 'lock'
-            lock.mkdir()
-            gate.owner_file(lock).write_text(f'{os.getpid()} first\n')
-            output = io.StringIO()
-            with contextlib.redirect_stderr(output):
-                status = gate.acquire(self.arguments(lock, token='second'))
-            self.assertEqual(status, BUSY_STATUS)
-            self.assertIn(f'another build/verification owns the lock at {lock}', output.getvalue())
+    def finish(self, process):
+        if process.poll() is None:
+            process.kill()
+        process.wait(timeout=READY_SECONDS)
 
-    def test_recent_ownerless_lock_remains_busy(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            lock = Path(temporary) / 'lock'
-            lock.mkdir()
-            output = io.StringIO()
-            with contextlib.redirect_stderr(output):
-                self.assertEqual(gate.acquire(self.arguments(lock)), BUSY_STATUS)
-            self.assertTrue(lock.is_dir())
-            self.assertIn(f'another build/verification owns the lock at {lock}', output.getvalue())
-
-    def test_old_ownerless_evidence_lock_remains_busy(self):
+    def test_two_processes_wait_then_refuse_within_deadline(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
+            lock = root / 'engine.lock'
             evidence = root / 'evidence.lock'
-            evidence.mkdir()
-            old = gate.time.time() - 60
-            os.utime(evidence, (old, old))
-            arguments = self.arguments(root / 'engine.lock')
-            arguments.evidence_lock = evidence
-            output = io.StringIO()
-            with contextlib.redirect_stderr(output):
-                self.assertEqual(gate.acquire(arguments), BUSY_STATUS)
-            self.assertTrue(evidence.is_dir())
-            self.assertFalse(Path(arguments.lock).exists())
-            self.assertIn(f'another build/verification owns the lock at {evidence}', output.getvalue())
+            holder = self.holder(lock, evidence, root / 'ready')
+            try:
+                selected = list(root.glob('*.lock'))
+                self.assertEqual(len(selected), EXPECTED_LOCK_FILES)
+                start = time.monotonic()
+                blocked = subprocess.run(self.command(lock, evidence, WAIT_SECONDS, 'true'),
+                                         capture_output=True, text=True, check=False)
+                elapsed = time.monotonic() - start
+                self.assertEqual(blocked.returncode, BUSY_STATUS, blocked.stderr)
+                self.assertGreaterEqual(elapsed, WAIT_SECONDS)
+                self.assertLess(elapsed, WAIT_SECONDS + READY_SECONDS)
+                self.assertIn('busy after 1s', blocked.stderr)
+                self.assertEqual(len(list(root.glob('*.lock'))), EXPECTED_LOCK_FILES)
+            finally:
+                self.finish(holder)
 
-    def test_persistent_mkdir_failure_exhausts_absent_lock_retries(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            lock = Path(temporary) / 'lock'
-            output = io.StringIO()
-            with mock.patch.object(gate, 'rename_no_replace', side_effect=PermissionError('Operation not permitted')) as rename:
-                with contextlib.redirect_stderr(output):
-                    status = gate.acquire(self.arguments(lock, wait=90))
-            self.assertEqual(status, 1)
-            self.assertEqual(rename.call_count, MAX_ABSENT_FAILURES)
-            self.assertIn('failed to create lock', output.getvalue())
-            self.assertIn('Operation not permitted', output.getvalue())
-            self.assertFalse(lock.exists())
-
-    def test_missing_lock_after_publish_failure_retries(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            lock = Path(temporary) / 'lock'
-            attempts = []
-            real_rename = gate.rename_no_replace
-
-            def rename(source, target):
-                attempts.append(target)
-                if len(attempts) == 1:
-                    raise FileExistsError('File exists')
-                return real_rename(source, target)
-
-            with mock.patch.object(gate, 'rename_no_replace', side_effect=rename):
-                self.assertEqual(gate.acquire(self.arguments(lock, wait=90)), 0)
-            self.assertEqual(len(attempts), MAX_ABSENT_FAILURES)
-            self.assertTrue(lock.is_dir())
-            self.assertEqual(gate.release(self.arguments(lock)), 0)
-
-    def test_paused_acquirer_cannot_overwrite_successor_owner(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            lock = Path(temporary) / 'lock'
-            paused = threading.Event()
-            resume = threading.Event()
-            real_rename = gate.rename_no_replace
-            first = self.arguments(lock, token='first')
-            second = self.arguments(lock, token='second')
-            outcomes = []
-
-            def rename(source, target):
-                if gate.owner_file(source).read_text().split()[1] == 'first':
-                    paused.set()
-                    if not resume.wait(5):
-                        raise TimeoutError('paused acquirer was not resumed')
-                return real_rename(source, target)
-
-            def acquire_first():
-                with contextlib.redirect_stderr(io.StringIO()):
-                    outcomes.append(gate.acquire(first))
-
-            with mock.patch.object(gate, 'rename_no_replace', side_effect=rename):
-                thread = threading.Thread(target=acquire_first)
-                thread.start()
-                try:
-                    self.assertTrue(paused.wait(5))
-                    self.assertEqual(gate.acquire(second), 0)
-                    resume.set()
-                    thread.join(5)
-                    self.assertFalse(thread.is_alive())
-                    self.assertEqual(outcomes, [BUSY_STATUS])
-                    self.assertEqual(gate.owner_file(lock).read_text(), f'{second.pid} second\n')
-                    self.assertEqual(gate.release(second), 0)
-                finally:
-                    resume.set()
-                    thread.join(5)
-
-    def test_evidence_lock_blocks_other_engine_in_same_worktree(self):
+    def test_sigkill_releases_both_locks_without_replacing_files(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
+            lock = root / 'engine.lock'
             evidence = root / 'evidence.lock'
-            first = self.arguments(root / 'engine-one.lock', token='first')
-            first.evidence_lock = evidence
-            second = self.arguments(root / 'engine-two.lock', token='second')
-            second.evidence_lock = evidence
-            self.assertEqual(gate.acquire(first), 0)
+            holder = self.holder(lock, evidence, root / 'ready')
+            selected = list(root.glob('*.lock'))
+            self.assertEqual(len(selected), EXPECTED_LOCK_FILES)
+            identities = {path: path.stat().st_ino for path in selected}
             try:
-                output = io.StringIO()
-                with contextlib.redirect_stderr(output):
-                    self.assertEqual(gate.acquire(second), BUSY_STATUS)
-                self.assertIn(str(evidence), output.getvalue())
-                self.assertFalse(Path(second.lock).exists())
+                holder.send_signal(signal.SIGKILL)
+                holder.wait(timeout=READY_SECONDS)
+                acquired = subprocess.run(self.command(lock, evidence, 0, 'true'),
+                                          capture_output=True, text=True, check=False)
+                self.assertEqual(acquired.returncode, 0, acquired.stderr)
+                self.assertEqual({path: path.stat().st_ino for path in selected}, identities)
             finally:
-                self.assertEqual(gate.release(first), 0)
-            self.assertEqual(gate.acquire(second), 0)
-            self.assertTrue(Path(second.lock).is_dir())
-            self.assertTrue(evidence.is_dir())
-            self.assertEqual(gate.release(second), 0)
-            self.assertFalse(evidence.exists())
+                self.finish(holder)
 
-    def test_engine_contention_releases_other_worktree_evidence_lock(self):
+    def test_child_process_cannot_keep_lock_after_holder_exits(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            first = self.arguments(root / 'engine.lock', token='first')
-            first.evidence_lock = root / 'first-evidence.lock'
-            second = self.arguments(root / 'engine.lock', token='second')
-            second.evidence_lock = root / 'second-evidence.lock'
-            self.assertEqual(gate.acquire(first), 0)
-            try:
-                self.assertEqual(gate.acquire(second), BUSY_STATUS)
-                self.assertFalse(second.evidence_lock.exists())
-            finally:
-                self.assertEqual(gate.release(first), 0)
+            lock = root / 'engine.lock'
+            evidence = root / 'evidence.lock'
+            started = subprocess.run(self.command(lock, evidence, 0,
+                                                 'sleep 2 </dev/null >/dev/null 2>&1 &'),
+                                     capture_output=True, text=True, check=False)
+            self.assertEqual(started.returncode, 0, started.stderr)
+            self.assertEqual(len(list(root.glob('*.lock'))), EXPECTED_LOCK_FILES)
+            acquired = subprocess.run(self.command(lock, evidence, 0, 'true'),
+                                      capture_output=True, text=True, check=False)
+            self.assertEqual(acquired.returncode, 0, acquired.stderr)
 
-    def test_supervised_process_is_recorded_on_both_locks(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            arguments = self.arguments(root / 'engine.lock')
-            arguments.evidence_lock = root / 'evidence.lock'
-            arguments.log = root / 'gate.log'
-            arguments.raw = root / 'gate.raw.log'
-            arguments.silence_seconds = 5
-            arguments.stream = False
-            arguments.command = [sys.executable, '-c', 'print("fixture", flush=True)']
-            self.assertEqual(gate.acquire(arguments), 0)
-            try:
-                self.assertEqual(gate.run(arguments), 0)
-                selected_locks = sorted(root.glob('*.lock'))
-                self.assertEqual(len(selected_locks), 2)
-                groups = [gate.group_file(lock).read_text() for lock in selected_locks]
-                self.assertEqual(len(set(groups)), 1)
-            finally:
-                self.assertEqual(gate.release(arguments), 0)
-
-    def test_linked_worktrees_share_engine_lock_and_other_engine_proceeds(self):
+    def test_linked_worktrees_contend_on_shared_engine_lock(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             repository = root / 'repository'
@@ -218,55 +109,49 @@ class GateLockTests(unittest.TestCase):
                                 '-q', str(worktree)], check=True)
             listing = subprocess.run(['git', '-C', str(repository), 'worktree', 'list',
                                       '--porcelain'], capture_output=True, text=True, check=True)
-            worktrees = {Path(line.removeprefix('worktree ')).resolve() for line in listing.stdout.splitlines()
-                         if line.startswith('worktree ')}
-            self.assertEqual(len(worktrees), EXPECTED_WORKTREES + 1)
+            worktrees = {Path(line.removeprefix('worktree ')).resolve()
+                         for line in listing.stdout.splitlines() if line.startswith('worktree ')}
+            self.assertEqual(len(worktrees), EXPECTED_WORKTREES)
             self.assertEqual(worktrees, {repository.resolve(), first.resolve(), second.resolve()})
 
-            makefile = (SOURCE.parents[2] / 'Makefile').read_text()
-            self.assertIn('GATE_LOCK = $(shell python3 tools/ci/gate.py lock-path', makefile)
-            self.assertIn('GATE_EVIDENCE_LOCK = $(shell git rev-parse --git-path gate.evidence.lock)', makefile)
-            self.assertIn('gate.py acquire --lock "$(GATE_LOCK)"', makefile)
-            self.assertIn('gate.py acquire --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)"', makefile)
-            self.assertIn('gate.py release --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)"', makefile)
-
-            def run(cwd, *arguments):
-                return subprocess.run([sys.executable, str(SOURCE), *arguments], cwd=cwd,
-                                      capture_output=True, text=True, check=False)
-
-            def path(cwd, engine, docker_host=''):
-                result = run(cwd, 'lock-path', '--engine', engine, '--docker-host', docker_host)
-                self.assertEqual(result.returncode, 0, result.stderr)
+            def path(cwd, engine):
+                result = subprocess.run([sys.executable, str(SOURCE), 'lock-path', '--engine', engine,
+                                         '--docker-host', 'ssh://host'], cwd=cwd,
+                                        capture_output=True, text=True, check=True)
                 return Path(result.stdout.strip())
 
-            shared = path(first, 'docker-container://engine', 'ssh://host')
-            self.assertEqual(shared, path(second, 'docker-container://engine', 'ssh://host'))
-            self.assertEqual(shared, path(repository, 'docker-container://engine', 'ssh://host'))
+            shared = path(first, 'docker-container://engine')
+            self.assertEqual(shared, path(second, 'docker-container://engine'))
             self.assertEqual(shared.parent, (repository / '.git').resolve())
+            other = path(second, 'docker-container://other-engine')
+            self.assertNotEqual(shared, other)
             evidence_paths = []
             for worktree in (first, second):
                 result = subprocess.run(['git', 'rev-parse', '--git-path', 'gate.evidence.lock'],
                                         cwd=worktree, capture_output=True, text=True, check=True)
                 evidence_paths.append(Path(result.stdout.strip()).resolve())
-            self.assertEqual(len(evidence_paths), EXPECTED_WORKTREES)
-            self.assertEqual(len(set(evidence_paths)), EXPECTED_WORKTREES)
-            other = path(second, 'docker-container://other-engine', 'ssh://host')
-            self.assertNotEqual(shared, other)
-            self.assertNotEqual(shared, path(second, 'docker-container://engine', 'ssh://other-host'))
-
-            first_acquire = run(first, 'acquire', '--lock', str(shared), '--pid',
-                                str(os.getpid()), '--token', 'first', '--wait', '0', '--goal', 'verify-fast')
-            self.assertEqual(first_acquire.returncode, 0, first_acquire.stderr)
+            self.assertEqual(len(evidence_paths), 2)
+            self.assertEqual(len(set(evidence_paths)), 2)
+            holder = self.holder(shared, evidence_paths[0], root / 'ready', cwd=first)
             try:
-                blocked = run(second, 'acquire', '--lock', str(shared), '--pid',
-                              str(os.getpid()), '--token', 'second', '--wait', '1', '--goal', 'verify-fast')
+                blocked = subprocess.run(self.command(shared, evidence_paths[1], WAIT_SECONDS,
+                                                      'true'), cwd=second, capture_output=True,
+                                         text=True, check=False)
                 self.assertEqual(blocked.returncode, BUSY_STATUS, blocked.stderr)
-                self.assertIn('busy after 1s', blocked.stderr)
-                separate = run(second, 'acquire', '--lock', str(other), '--pid',
-                               str(os.getpid()), '--token', 'other', '--wait', '0', '--goal', 'verify-fast')
+                separate = subprocess.run(self.command(other, evidence_paths[1], 0, 'true'),
+                                          cwd=second, capture_output=True, text=True, check=False)
                 self.assertEqual(separate.returncode, 0, separate.stderr)
-                self.assertEqual(run(second, 'release', '--lock', str(other),
-                                     '--token', 'other').returncode, 0)
             finally:
-                self.assertEqual(run(first, 'release', '--lock', str(shared),
-                                     '--token', 'first').returncode, 0)
+                self.finish(holder)
+
+    def test_makefile_guards_each_gate_recipe(self):
+        makefile = (ROOT / 'Makefile').read_text()
+        guarded = makefile.split('GATED_TARGETS := ', 1)[1].split('\n', 1)[0].split()
+        self.assertGreaterEqual(len(guarded), 41)
+        self.assertEqual(len(guarded), len(set(guarded)))
+        self.assertIn('gate-wrapped:\n\t@python3 tools/ci/gate.py locked-shell', makefile)
+        self.assertIn('GATE_LOCK_HELD=1 $(MAKECMDGOALS)', makefile)
+
+
+if __name__ == '__main__':
+    unittest.main()

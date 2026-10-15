@@ -11,7 +11,7 @@ LANE_NAMES = ROOT / 'ci/src/verify-lane-names.ts'
 
 class MacosClippyWiringTests(unittest.TestCase):
     def recipe(self, makefile, target):
-        match = re.search(rf'^{re.escape(target)}: gate-lock-acquire\n((?:\t[^\n]*\n)+)', makefile, re.MULTILINE)
+        match = re.search(rf'^{re.escape(target)}:\n((?:\t[^\n]*\n)+)', makefile, re.MULTILINE)
         self.assertIsNotNone(match, target)
         return match.group(1)
 

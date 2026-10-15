@@ -14,6 +14,7 @@ import GcCanvasEdgePath from '@/components/atoms/GcCanvasEdgePath.vue'
 import GcCanvasEdgeLabel from '@/components/atoms/GcCanvasEdgeLabel.vue'
 import GcCanvasPort from '@/components/atoms/GcCanvasPort.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
+import GcButton from '@/components/atoms/GcButton.vue'
 import { calculateCanvasFit, canvasRectIntersects, useCanvasViewport } from '@/composables/useCanvasViewport'
 import { canvasPixelRatio, interfaceCoordinateScale } from '@/composables/interfaceScale'
 import type { CanvasFitInsets, CanvasRect } from '@/composables/useCanvasViewport'
@@ -29,6 +30,7 @@ const props = defineProps<{
   mode: 'edit' | 'view'
   selectedId: string | null
   inspectorOpen?: boolean
+  checkpointPending?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -47,7 +49,14 @@ const emit = defineEmits<{
   redo: []
   layout: []
   collapseInspector: []
+  checkpoint: [action: 'approve' | 'reject', nodeId: string, revision: number]
 }>()
+
+function emitCheckpoint(event: MouseEvent, action: 'approve' | 'reject', node: NodeCanvasNode): void {
+  const revision = node.run?.checkpointRevision
+  if (event.detail > 1 || revision === null || revision === undefined) return
+  emit('checkpoint', action, node.id, revision)
+}
 
 const canvasHost = ref<InstanceType<typeof GcCanvasHost> | null>(null)
 const creatorSearch = ref<InstanceType<typeof GcSearchInput> | null>(null)
@@ -436,7 +445,7 @@ function centerFromMinimap(point: { x: number; y: number }): void {
     ref="canvasHost"
     class="node-canvas"
     :class="{ 'node-canvas-view': mode === 'view' }"
-    :style="{ '--flow-node-width': `${FLOW_CANVAS.nodeWidth}px`, '--flow-node-height': `${FLOW_CANVAS.nodeHeight}px`, '--flow-port-size': `${FLOW_CANVAS.portSize}px`, '--flow-node-title-size': `${FLOW_CANVAS.nodeTitleFontSize}px` }"
+    :style="{ '--flow-node-width': `${FLOW_CANVAS.nodeWidth}px`, '--flow-node-height': `${FLOW_CANVAS.nodeHeight}px`, '--flow-checkpoint-height': `${FLOW_CANVAS.nodeCheckpointHeight}px`, '--flow-port-size': `${FLOW_CANVAS.portSize}px`, '--flow-node-title-size': `${FLOW_CANVAS.nodeTitleFontSize}px` }"
     tabindex="0"
     data-ui="node-canvas"
     @keydown="keydown"
@@ -486,6 +495,10 @@ function centerFromMinimap(point: { x: number; y: number }): void {
         @pointerdown.stop="startNode($event, node.id)"
       >
         <GcFlowNodeContent :node="node" :view="mode === 'view'" />
+        <div v-if="mode === 'view' && node.run?.checkpoint" class="node-canvas-checkpoint" data-ui="flow.canvas-checkpoint">
+          <GcButton size="content" :disabled="checkpointPending" data-ui="flow.canvas-approve" @click.stop="emitCheckpoint($event, 'approve', node)">{{ FLOW_COPY.approve }}</GcButton>
+          <GcButton size="content" :disabled="checkpointPending" data-ui="flow.canvas-reject" @click.stop="emitCheckpoint($event, 'reject', node)">{{ FLOW_COPY.reject }}</GcButton>
+        </div>
         <GcStatusPill v-if="node.problems.length" class="node-canvas-invalid" tone="danger" :label="FLOW_COPY.invalidNode" :title="node.problems.join('; ')" />
         <GcCanvasPort
           v-if="mode === 'edit' && node.input"
@@ -593,4 +606,6 @@ function centerFromMinimap(point: { x: number; y: number }): void {
 .node-canvas-selection { position: absolute; border: var(--gc-size-1) solid var(--gc-ac); background: var(--gc-acbg); pointer-events: none; }
 .node-canvas-edge-delete { position: absolute; display: grid; place-items: center; width: var(--gc-size-24); height: var(--gc-size-24); border-radius: 50%; background: var(--gc-elev); border: var(--gc-size-1) solid var(--gc-ac); transform: translate(-50%, -50%); }
 .node-canvas-view .node-canvas-card { cursor: default; }
+.node-canvas-checkpoint { grid-column: 1 / -1; display: flex; gap: var(--gc-size-4); align-self: end; }
+.node-canvas-checkpoint button { font-size: var(--gc-size-10); padding: var(--gc-size-2) var(--gc-size-4); }
 </style>

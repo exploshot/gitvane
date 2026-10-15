@@ -129,6 +129,41 @@ pub enum FlowCommand {
         #[command(subcommand)]
         command: FlowRunCommand,
     },
+    #[command(about = "Start a flow execution")]
+    Start {
+        #[arg(help = "Flow identifier")]
+        id: String,
+        #[arg(long, help = "Saved flow version")]
+        version: u32,
+        #[arg(long, value_name = "JSON", value_parser = crate::parse_text, help = "Execution package JSON")]
+        package: String,
+    },
+    #[command(about = "Show flow execution status")]
+    Status {
+        #[arg(help = "Flow execution identifier")]
+        id: String,
+    },
+    #[command(about = "Approve a flow execution")]
+    Approve {
+        #[arg(help = "Flow execution identifier")]
+        id: String,
+        #[arg(long, help = "Expected execution revision")]
+        revision: u64,
+    },
+    #[command(about = "Reject a flow execution")]
+    Reject {
+        #[arg(help = "Flow execution identifier")]
+        id: String,
+        #[arg(long, help = "Expected execution revision")]
+        revision: u64,
+    },
+    #[command(about = "Stop a flow execution")]
+    Stop {
+        #[arg(help = "Flow execution identifier")]
+        id: String,
+        #[arg(long, help = "Expected execution revision")]
+        revision: u64,
+    },
 }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
@@ -553,5 +588,18 @@ pub async fn run(command: FlowCommand) -> Result<Output, Failure> {
             Output::new(FLOW_EXPORT, &yaml, yaml.clone())
         }
         FlowCommand::Run { command } => run_execution(command, sql).await,
+        FlowCommand::Start { id, version, package } => {
+            run_execution(FlowRunCommand::Start { id, version, package }, sql).await
+        }
+        FlowCommand::Status { id } => run_execution(FlowRunCommand::Status { id }, sql).await,
+        FlowCommand::Approve { id, revision } => {
+            run_execution(FlowRunCommand::Approve { id, revision }, sql).await
+        }
+        FlowCommand::Reject { id, revision } => {
+            run_execution(FlowRunCommand::Reject { id, revision }, sql).await
+        }
+        FlowCommand::Stop { id, revision } => {
+            run_execution(FlowRunCommand::Stop { id, revision }, sql).await
+        }
     }
 }

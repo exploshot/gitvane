@@ -53,7 +53,7 @@ class GateSupervisorTests(unittest.TestCase):
         self.assertIn('ifeq ($(DAGGER_ENGINE),)\nDAGGER_LOCAL_DEFAULT := yes', make)
         self.assertIn('unexport DOCKER_HOST\nDAGGER_DOCKER_HOST :=', make)
         self.assertIn('DAGGER_CALL := nix develop --command dagger call --progress plain', make)
-        self.assertIn('DAGGER_RUN := $(DAGGER_PREFLIGHT)$(DAGGER_CALL) -m ci', make)
+        self.assertIn('DAGGER_RUN := $(DAGGER_PREFLIGHT)python3 tools/ci/gate.py lane', make)
         self.assertIn('rm -f "$(GATE_RAW_LOG).fast.verdict"', fast)
 
     def test_stalled_full_gate_keeps_raw_log(self):

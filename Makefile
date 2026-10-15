@@ -40,15 +40,16 @@ endif
 
 DAGGER_PREFLIGHT := $(if $(DAGGER_LOCAL_DEFAULT),docker info >/dev/null 2>&1 || { printf '%s\n' 'Docker is unavailable; start Docker or name an engine in .env.dagger.local.' >&2; exit 1; }; )
 DAGGER_CALL := nix develop --command dagger call --progress plain
-DAGGER_RUN := $(DAGGER_PREFLIGHT)$(DAGGER_CALL) -m ci
+GATE_SILENCE_DEFAULT_SECONDS := 1500
+GATE_SILENCE_SECONDS ?= $(GATE_SILENCE_DEFAULT_SECONDS)
+DAGGER_RUN := $(DAGGER_PREFLIGHT)python3 tools/ci/gate.py lane --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(DAGGER_CALL) -m ci
+WATCH_DAGGER_CALL := $(DAGGER_PREFLIGHT)python3 tools/ci/gate.py lane --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(DAGGER_CALL)
 GATE_DAGGER_RUN := $(if $(filter command line,$(origin DAGGER_RUN)),$(DAGGER_RUN),$(DAGGER_CALL) -m ci)
 LANE_CACHE_BUST ?=
 LANE_RUN_ID := $(if $(LANE_CACHE_BUST),$(shell python3 -c 'import uuid; print(uuid.uuid4())'),)
 GATE_LOCK := $(shell git rev-parse --git-path gate.lock)
 GATE_RAW_LOG := $(shell git rev-parse --git-path gate.raw.log)
 TE_GATE_LOCK_WAIT ?= 0
-GATE_SILENCE_DEFAULT_SECONDS := 1500
-GATE_SILENCE_SECONDS ?= $(GATE_SILENCE_DEFAULT_SECONDS)
 GATE_LOCK_TOKEN := $(if $(GATE_LOCK_TOKEN),$(GATE_LOCK_TOKEN),$(shell python3 -c "import secrets; print(secrets.token_hex(16))"))
 export GATE_LOCK_TOKEN
 GATE_CARGO_JOBS ?= $(call read-dagger-var,GATE_CARGO_JOBS)
@@ -170,11 +171,11 @@ capture-ipc-bindings-contract:
 	baseline_source=$$(mktemp -d "$${TMPDIR:-/tmp}/ngg-ipc-baseline.XXXXXX"); \
 	baseline_export=$$(mktemp -d "$${TMPDIR:-/tmp}/ngg-ipc-export.XXXXXX"); \
 	git archive "$$baseline" | tar -x -C "$$baseline_source"; \
-	$(DAGGER_PREFLIGHT)$(DAGGER_CALL) -m "$$baseline_source/ci" generate-types --source="$$baseline_source" export --path="$$baseline_export/generated"; \
+	$(WATCH_DAGGER_CALL) -m "$$baseline_source/ci" generate-types --source="$$baseline_source" export --path="$$baseline_export/generated"; \
 	baseline_bindings="$$baseline_export/generated/bindings.ts"; \
 	test -f "$$baseline_bindings" && test ! -L "$$baseline_bindings" && test -s "$$baseline_bindings" || { echo "capture-ipc-bindings-contract: baseline generation produced no regular bindings file" >&2; exit 1; }; \
 	temporary=$$(mktemp "$$workspace/.gate.ipc-bindings-v1.XXXXXX"); \
-	$(DAGGER_PREFLIGHT)$(DAGGER_CALL) -m "$$workspace/ci" ipc-bindings-contract --source="$$workspace" --baseline-bindings="$$baseline_bindings" --baseline-commit="$$manifest_commit" $$rebaseline_argument export --path="$$temporary"; \
+	$(WATCH_DAGGER_CALL) -m "$$workspace/ci" ipc-bindings-contract --source="$$workspace" --baseline-bindings="$$baseline_bindings" --baseline-commit="$$manifest_commit" $$rebaseline_argument export --path="$$temporary"; \
 	test -s "$$temporary" || { echo "capture-ipc-bindings-contract: capture produced no manifest" >&2; exit 1; }; \
 	mv "$$temporary" "$(IPC_BINDINGS_CONTRACT)"; temporary=
 

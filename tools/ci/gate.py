@@ -314,17 +314,18 @@ def run(args):
             copier.start()
             last_size = 0
             last_growth = time.monotonic()
-            while process.poll() is None and not received:
+            while (process.poll() is None or copier.is_alive()) and not received:
                 size = raw.stat().st_size
                 if size > last_size:
                     last_size = size
                     last_growth = time.monotonic()
                 if time.monotonic() - last_growth >= args.silence_seconds:
                     stop(process)
-                    message = (f'No gate.raw.log growth for {args.silence_seconds:g}s; '
-                               'recover: check the Nix daemon and Dagger engine, then run make verify')
+                    copier.join(timeout=STOP_SECONDS)
+                    message = (f'No command output for {args.silence_seconds:g}s; '
+                               'recover: check the Nix daemon and Dagger engine')
                     verdict(args.log, STALLED, message)
-                    print(f'gate: {STALLED}: {message}', file=sys.stderr)
+                    print(f'gate-silence: {STALLED}: {message}', file=sys.stderr)
                     return 1
                 time.sleep(POLL_SECONDS)
             copier.join(timeout=STOP_SECONDS)
@@ -349,6 +350,14 @@ def git(*arguments):
     result = subprocess.run(['git', *arguments], cwd=ROOT,
                             capture_output=True, text=True, check=True)
     return result.stdout.strip()
+
+
+def lane(args):
+    with tempfile.TemporaryDirectory(prefix='gitvane-lane-') as temporary:
+        args.raw = Path(temporary) / 'raw.log'
+        args.log = Path(temporary) / 'verdict.log'
+        args.stream = True
+        return run(args)
 
 
 def export_revision(revision, source):
@@ -510,25 +519,27 @@ def main():
             sub.add_argument('--pid', required=True, type=int)
         if action != 'stale':
             sub.add_argument('--token', required=True)
-    for action in ('run', 'verify'):
+    for action in ('run', 'verify', 'lane'):
         supervise = commands.add_parser(action)
-        supervise.add_argument('--log', required=True)
-        supervise.add_argument('--raw', required=True)
+        if action != 'lane':
+            supervise.add_argument('--log', required=True)
+            supervise.add_argument('--raw', required=True)
         supervise.add_argument('--silence-seconds', required=True, type=float)
-        supervise.add_argument('--lock')
-        supervise.add_argument('--token')
-        supervise.add_argument('--stream', action='store_true')
+        if action != 'lane':
+            supervise.add_argument('--lock')
+            supervise.add_argument('--token')
+            supervise.add_argument('--stream', action='store_true')
         if action == 'verify':
             supervise.add_argument('--stamp', required=True)
         supervise.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
-    if args.action in ('run', 'verify'):
+    if args.action in ('run', 'verify', 'lane'):
         if args.command[:1] == ['--']:
             args.command = args.command[1:]
         if not args.command:
             parser.error(f'{args.action} requires a command')
     return {'preflight': preflight, 'owner': owner, 'stale': stale,
-            'release': release, 'run': run, 'verify': verify}[args.action](args)
+            'release': release, 'run': run, 'verify': verify, 'lane': lane}[args.action](args)
 
 
 if __name__ == '__main__':

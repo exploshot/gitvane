@@ -1,0 +1,107 @@
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[3]
+MAKEFILE = ROOT / 'Makefile'
+GATE = ROOT / 'tools/ci/gate.py'
+DAGGER_REFERENCE = re.compile(r'\$\((?:DAGGER_RUN|WATCH_DAGGER_CALL|GATE_DAGGER_RUN|DAGGER_CALL)\)')
+TARGET = re.compile(r'^([A-Za-z0-9_.-]+):(?!=)')
+MIN_DAGGER_TARGETS = 61
+
+
+def recipes(source):
+    targets = {}
+    current = None
+    in_definition = False
+    for line in source.splitlines():
+        if line.startswith('define '):
+            in_definition = True
+            current = None
+        elif line == 'endef':
+            in_definition = False
+        elif in_definition:
+            continue
+        elif line.startswith('\t'):
+            if current is not None:
+                targets[current].append(line)
+        else:
+            match = TARGET.match(line)
+            current = match.group(1) if match else None
+            if current is not None:
+                targets.setdefault(current, [])
+    return targets
+
+
+class GateSilenceLaneTests(unittest.TestCase):
+    def test_every_dagger_target_uses_the_watchdog(self):
+        source = MAKEFILE.read_text()
+        target_recipes = recipes(source)
+        dagger_targets = {
+            target: '\n'.join(lines)
+            for target, lines in target_recipes.items()
+            if any(DAGGER_REFERENCE.search(line) or '$(call export-lockfile,' in line
+                   or 'dagger call' in line
+                   for line in lines)
+        }
+        self.assertGreaterEqual(len(dagger_targets), MIN_DAGGER_TARGETS)
+        self.assertIn('gate.py lane --silence-seconds "$(GATE_SILENCE_SECONDS)"',
+                      re.search(r'^DAGGER_RUN := (.+)$', source, re.MULTILINE).group(1))
+        self.assertLess(source.index('GATE_SILENCE_SECONDS ?='), source.index('DAGGER_RUN :='))
+        self.assertIn('gate.py lane --silence-seconds "$(GATE_SILENCE_SECONDS)"',
+                      re.search(r'^WATCH_DAGGER_CALL := (.+)$', source, re.MULTILINE).group(1))
+        definition = source.split('define export-lockfile\n', 1)[1].split('\nendef', 1)[0]
+        self.assertIn('$(DAGGER_RUN)', definition)
+        for target, recipe in dagger_targets.items():
+            with self.subTest(target=target):
+                self.assertNotIn('$(DAGGER_CALL)', recipe)
+                self.assertNotIn('dagger call', recipe)
+                for line in recipe.splitlines():
+                    if '$(GATE_DAGGER_RUN)' in line:
+                        self.assertRegex(line, r'gate\.py (?:verify|run).*-- .*\$\(GATE_DAGGER_RUN\)')
+        self.assertIn('$(DAGGER_RUN) history-index-tests --source=.',
+                      dagger_targets['test-history-index'])
+
+    def test_standalone_history_index_lane_kills_silent_child(self):
+        source = MAKEFILE.read_text()
+        self.assertIn('$(DAGGER_RUN) history-index-tests --source=.',
+                      '\n'.join(recipes(source)['test-history-index']))
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            killed = root / 'child-killed'
+            child = (
+                'import pathlib,signal,sys,time\n'
+                'def stop(*_):\n'
+                ' pathlib.Path(sys.argv[1]).write_text("terminated")\n'
+                ' sys.exit(0)\n'
+                'signal.signal(signal.SIGTERM,stop)\n'
+                'print("running for over 60 seconds",flush=True)\n'
+                'time.sleep(30)\n'
+            )
+            parent = (
+                'import signal,subprocess,sys\n'
+                'signal.signal(signal.SIGTERM,signal.SIG_IGN)\n'
+                'child=subprocess.Popen([sys.executable,"-c",sys.argv[2],sys.argv[1]],stdout=subprocess.PIPE)\n'
+                'for line in child.stdout:\n'
+                ' sys.stdout.buffer.write(line)\n'
+                ' sys.stdout.buffer.flush()\n'
+                'child.wait()\n'
+            )
+            result = subprocess.run(
+                [sys.executable, str(GATE), 'lane', '--silence-seconds', '0.2', '--',
+                 sys.executable, '-c', parent, str(killed), child,
+                 '-m', 'ci', 'history-index-tests', '--source=.'],
+                cwd=ROOT, capture_output=True, text=True, timeout=10, check=False,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('running for over 60 seconds', result.stdout)
+            self.assertIn('gate-silence:', result.stderr)
+            self.assertTrue(killed.exists(), result.stderr)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -18,6 +18,7 @@ import threading
 SOURCE = Path(__file__).resolve().parents[1] / 'gate.py'
 CANONICAL_COMMAND = ['dagger', 'call', '--progress', 'plain', '-m', 'ci',
                      'verify', '--source=.', '--run-id=']
+RED_TOLERANCE_SECONDS = 0.5
 SPEC = importlib.util.spec_from_file_location('gate', SOURCE)
 gate = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(gate)
@@ -67,7 +68,7 @@ class GateSupervisorTests(unittest.TestCase):
                              stream=False, managed=False,
                              command=[sys.executable, '-c',
                                       'import time; time.sleep(30)'])
-            def hung_stop(group):
+            def hung_stop(group, **_kwargs):
                 os.killpg(group.pid, signal.SIGKILL)
                 group.wait(timeout=gate.STOP_SECONDS)
                 raise gate.GateSilenceTimeout('Gate command remained hung after SIGKILL')
@@ -97,7 +98,7 @@ class GateSupervisorTests(unittest.TestCase):
                             started = time.monotonic()
                             self.assertEqual(gate.run(args), 1)
                             elapsed = time.monotonic() - started
-            self.assertLess(elapsed, args.silence_seconds + 0.5)
+            self.assertLess(elapsed, args.silence_seconds + RED_TOLERANCE_SECONDS)
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
             self.assertFalse(args.raw.read_bytes())
 
@@ -130,7 +131,7 @@ class GateSupervisorTests(unittest.TestCase):
             finally:
                 release.set()
             self.assertTrue(entered.is_set())
-            self.assertLess(elapsed, args.silence_seconds + 0.5)
+            self.assertLess(elapsed, args.silence_seconds + RED_TOLERANCE_SECONDS)
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
             self.assertIn('engine resolution', args.log.read_text())
             self.assertFalse(args.raw.read_bytes())
@@ -1186,6 +1187,26 @@ class GateSupervisorTests(unittest.TestCase):
             stderr.write.assert_called()
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
 
+    def test_term_ignoring_child_writes_red_within_silence_bound(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            marker = root / 'child.pid'
+            child = ('import os,pathlib,signal,sys,time; '
+                     'signal.signal(signal.SIGTERM, signal.SIG_IGN); '
+                     'pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); '
+                     'time.sleep(30)')
+            args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
+                             silence_seconds=1, stream=False,
+                             command=[sys.executable, '-c', child, str(marker)])
+            with mock.patch.object(gate, 'POLL_SECONDS', 0.02):
+                started = time.monotonic()
+                self.assertEqual(gate.run(args), 1)
+                elapsed = time.monotonic() - started
+            self.assertLess(elapsed, args.silence_seconds + RED_TOLERANCE_SECONDS)
+            self.assertTrue(marker.exists())
+            self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
+            self.assertFalse(gate.group_alive(int(marker.read_text())))
+
     def test_growing_log_survives_silence_bound(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -1277,30 +1298,24 @@ class GateSupervisorTests(unittest.TestCase):
     def test_silent_process_stops_descendant_group(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            killed = root / 'descendant-killed'
             descendant = (
-                'import pathlib,signal,sys,time\n'
-                'def stop(*_):\n'
-                ' pathlib.Path(sys.argv[1]).write_text("terminated")\n'
-                ' sys.exit(0)\n'
-                'signal.signal(signal.SIGTERM,stop)\n'
+                'import time\n'
                 'print("ready",flush=True)\n'
                 'time.sleep(30)\n'
             )
             parent = (
                 'import signal,subprocess,sys\n'
                 'signal.signal(signal.SIGTERM,signal.SIG_IGN)\n'
-                'child=subprocess.Popen([sys.executable,"-c",sys.argv[2],sys.argv[1]])\n'
+                'child=subprocess.Popen([sys.executable,"-c",sys.argv[1]])\n'
                 'child.wait()\n'
             )
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
                              silence_seconds=1, stream=False,
-                             command=[sys.executable, '-c', parent,
-                                      str(killed), descendant])
+                             command=[sys.executable, '-c', parent, descendant])
             with mock.patch.object(gate, 'POLL_SECONDS', 0.05):
                 with mock.patch('sys.stderr') as stderr:
                     self.assertEqual(gate.run(args), 1)
             stderr.write.assert_called()
             self.assertIn('ready', args.raw.read_text())
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
-            self.assertTrue(killed.exists())
+            self.assertFalse(gate.group_alive(args.process_pid))

@@ -107,13 +107,10 @@ class GateSilenceLaneTests(unittest.TestCase):
                       '\n'.join(recipes(source)['test-history-index']))
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            killed = root / 'child-killed'
+            group = root / 'child-group'
             child = (
-                'import pathlib,signal,sys,time\n'
-                'def stop(*_):\n'
-                ' pathlib.Path(sys.argv[1]).write_text("terminated")\n'
-                ' sys.exit(0)\n'
-                'signal.signal(signal.SIGTERM,stop)\n'
+                'import os,pathlib,sys,time\n'
+                'pathlib.Path(sys.argv[1]).write_text(str(os.getpgrp()))\n'
                 'print("running for over 60 seconds",flush=True)\n'
                 'time.sleep(30)\n'
             )
@@ -129,14 +126,16 @@ class GateSilenceLaneTests(unittest.TestCase):
             result = subprocess.run(
                 [sys.executable, str(GATE), 'lane', '--silence-seconds',
                  STANDALONE_SILENCE_SECONDS, '--',
-                 sys.executable, '-c', parent, str(killed), child,
+                 sys.executable, '-c', parent, str(group), child,
                  '-m', 'ci', 'history-index-tests', '--source=.'],
                 cwd=ROOT, capture_output=True, text=True, timeout=10, check=False,
             )
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('running for over 60 seconds', result.stdout)
             self.assertIn('gate-silence:', result.stderr)
-            self.assertTrue(killed.exists(), result.stderr)
+            self.assertTrue(group.exists(), result.stderr)
+            with self.assertRaises(ProcessLookupError):
+                os.killpg(int(group.read_text()), 0)
 
     def test_wrapper_keepalives_do_not_hide_silent_dagger(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -151,27 +150,26 @@ class GateSilenceLaneTests(unittest.TestCase):
                 ' time.sleep(0.05)\n'
                 'sys.exit(child.wait())\n'
             )
-            killed = root / 'dagger-killed'
+            group = root / 'dagger-group'
             child = (
-                'import pathlib,signal,sys,time\n'
-                'def stop(*_):\n'
-                ' pathlib.Path(sys.argv[1]).write_text("terminated")\n'
-                ' sys.exit(0)\n'
-                'signal.signal(signal.SIGTERM,stop)\n'
+                'import os,pathlib,sys,time\n'
+                'pathlib.Path(sys.argv[1]).write_text(str(os.getpgrp()))\n'
                 'print("dagger ready",flush=True)\n'
                 'time.sleep(30)\n'
             )
             result = subprocess.run(
                 [sys.executable, str(wrapper), 'develop', '--command', sys.executable,
                  str(GATE), 'lane', '--silence-seconds', '1', '--',
-                 sys.executable, '-c', child, str(killed)],
+                 sys.executable, '-c', child, str(group)],
                 cwd=ROOT, capture_output=True, text=True, timeout=10, check=False,
             )
             self.assertNotEqual(result.returncode, 0)
             self.assertGreaterEqual(result.stdout.count('wrapper keepalive'), 3)
             self.assertIn('dagger ready', result.stdout)
             self.assertIn('gate-silence: GATE RED', result.stderr)
-            self.assertTrue(killed.exists(), result.stderr)
+            self.assertTrue(group.exists(), result.stderr)
+            with self.assertRaises(ProcessLookupError):
+                os.killpg(int(group.read_text()), 0)
 
     def test_invalid_silence_bounds_fail_before_spawning(self):
         invalid = ('nan', 'inf', '-1', '0', 'garbage')

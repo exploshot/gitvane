@@ -582,20 +582,23 @@ def release(args):
     return 0
 
 
-def stop(group):
+def stop(group, deadline=None):
     previous = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
     try:
-        try:
-            os.killpg(group.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
-        except PermissionError:
-            if group.poll() is None:
-                raise
-        try:
-            group.wait(timeout=STOP_SECONDS)
-        except subprocess.TimeoutExpired:
-            pass
+        grace = (STOP_SECONDS if deadline is None else
+                 min(STOP_SECONDS, max(0, deadline - time.monotonic())))
+        if grace > 0:
+            try:
+                os.killpg(group.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            except PermissionError:
+                if group.poll() is None:
+                    raise
+            try:
+                group.wait(timeout=grace)
+            except subprocess.TimeoutExpired:
+                pass
         try:
             os.killpg(group.pid, signal.SIGKILL)
         except ProcessLookupError:
@@ -720,13 +723,13 @@ def run(args):
                 remaining = min(deadline, last_growth + args.silence_seconds) - time.monotonic()
                 if remaining <= 0:
                     termination_attempted = True
-                    stop(process)
                     args.timed_out = True
-                    for copier in copiers:
-                        copier.join(timeout=STOP_SECONDS)
                     message = (f'No command output for {args.silence_seconds:g}s; '
                                'recover: check the Nix daemon and Dagger engine')
                     verdict(args.log, RED, message)
+                    stop(process, deadline=deadline)
+                    for copier in copiers:
+                        copier.join(timeout=STOP_SECONDS)
                     print(f'gate-silence: {RED}: {message}', file=sys.stderr)
                     return 1
                 time.sleep(min(POLL_SECONDS, remaining))
@@ -742,12 +745,12 @@ def run(args):
             return process.returncode
         except GateSilenceTimeout as error:
             args.timed_out = True
+            verdict(args.log, RED, str(error))
             if process is not None and not termination_attempted:
                 try:
-                    stop(process)
+                    stop(process, deadline=deadline)
                 except GateSilenceTimeout as stop_error:
                     error = stop_error
-            verdict(args.log, RED, str(error))
             print(f'gate-silence: {RED}: {error}', file=sys.stderr)
             return 1
         except (OSError, subprocess.SubprocessError, ValueError) as error:

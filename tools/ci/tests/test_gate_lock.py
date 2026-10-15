@@ -101,12 +101,14 @@ class GateLockTests(unittest.TestCase):
             shutil.copyfile(ROOT / 'tools/ci' / name, root / 'tools/ci' / name)
         subprocess.run(['git', 'init', '-q', str(root)], check=True)
 
-    def command(self, lock, evidence, wait, script, goal='verify-fast', silence_seconds=None):
+    def command(self, lock, evidence, wait, script, goal='verify-fast', silence_seconds=None,
+                log=None):
         silence = (['--silence-seconds', str(silence_seconds)]
                    if silence_seconds is not None else [])
+        selected_log = ['--log', str(log)] if log is not None else []
         return [sys.executable, str(SOURCE), 'locked-shell', '--lock', str(lock),
                 '--evidence-lock', str(evidence), '--wait', str(wait), '--goal', goal,
-                *silence, '--', '-eu', '-o', 'pipefail', '-c', script]
+                *silence, *selected_log, '--', '-eu', '-o', 'pipefail', '-c', script]
 
     def test_silent_locked_shell_kills_group_marks_red_and_releases_locks(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -157,18 +159,23 @@ class GateLockTests(unittest.TestCase):
             root = Path(temporary)
             lock = root / 'engine.lock'
             evidence = root / 'evidence.lock'
-            holder = self.holder(lock, evidence, root / 'ready')
+            log = root / 'gate.log'
+            holder = self.holder(lock, evidence, root / 'ready', cwd=root)
             try:
                 selected = list(root.glob('*.lock'))
                 self.assertEqual(len(selected), EXPECTED_LOCK_FILES)
                 start = time.monotonic()
-                blocked = subprocess.run(self.command(lock, evidence, WAIT_SECONDS, 'true'),
-                                         capture_output=True, text=True, check=False)
+                blocked = subprocess.run(self.command(lock, evidence, WAIT_SECONDS, 'true',
+                                                      silence_seconds=0.1, log=log),
+                                         cwd=root, capture_output=True, text=True,
+                                         check=False)
                 elapsed = time.monotonic() - start
                 self.assertEqual(blocked.returncode, BUSY_STATUS, blocked.stderr)
                 self.assertGreaterEqual(elapsed, WAIT_SECONDS)
                 self.assertLess(elapsed, WAIT_SECONDS + READY_SECONDS)
                 self.assertIn('busy after 1s', blocked.stderr)
+                self.assertFalse(log.exists())
+                self.assertFalse((root / '.gate.fast.sha').exists())
                 self.assertEqual(len(list(root.glob('*.lock'))), EXPECTED_LOCK_FILES)
             finally:
                 self.finish(holder)
@@ -270,7 +277,7 @@ class GateLockTests(unittest.TestCase):
             denied = PermissionError(errno.EPERM, 'active process group')
             groups = []
 
-            def denied_stop(group):
+            def denied_stop(group, **_kwargs):
                 groups.append(group.pid)
                 try:
                     os.killpg(group.pid, signal.SIGKILL)

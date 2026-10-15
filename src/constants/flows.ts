@@ -3,6 +3,10 @@ import type { FlowNodeType } from '@/types/generated/bindings'
 export const FLOW_FAILURE_STATES = new Set(['failed', 'failure', 'unavailable', 'error', 'rejected', 'interrupted', 'exhausted', 'needs_attention'])
 export const FLOW_TERMINAL_STATES = new Set(['completed', 'rejected', 'stopped'])
 export const FLOW_CHECKPOINT_STATES = new Set(['waiting_review', 'waiting_delivery', 'waiting_gate_retry'])
+export const FLOW_POLLING_STATES = new Set(['running', 'waiting_review', 'waiting_delivery', 'waiting_gate_retry'])
+export const FLOW_RESUMED_OUTCOME = 'resumed'
+export const FLOW_DELIVERY_APPROVED_OUTCOME = 'approved'
+export const FLOW_GATE_OUTCOMES = new Set(['passed', 'failed'])
 
 export function visibleFlowState(value: string | null | undefined): string {
   return value === null || value === undefined || FLOW_FAILURE_STATES.has(value) ? '' : value
@@ -11,6 +15,7 @@ export function visibleFlowState(value: string | null | undefined): string {
 export const FLOW_CANVAS = {
   nodeWidth: 172,
   nodeHeight: 76,
+  nodeCheckpointHeight: 34,
   nodeOutputTop: 52,
   nodeOutputPitch: 18,
   nodeBottomPadding: 14,
@@ -186,6 +191,31 @@ export const FLOW_COPY = {
   packagePlanHint: 'Enter one task per line.',
   stop: 'Stop',
   execution: 'Execution',
+  allRuns: 'All runs',
+  pinnedVersion: (version: number) => `Saved version ${version}`,
+  nodeStates: {
+    queued: 'Queued', running: 'Running', waiting: 'Waiting for checkpoint',
+    completed: 'Completed', failed: 'Failed', needs_attention: 'Needs attention',
+  },
+  canvasStates: {
+    idle: '', queued: 'Queued', running: 'Running', waiting: 'Waiting for checkpoint',
+    done: 'Completed', failed: 'Failed', attention: 'Needs attention',
+  },
+  attemptCount: (count: number, total: number) => `${count}/${total}`,
+  edgeTakenCount: (count: number) => `${count}×`,
+  eventTimeline: 'Event timeline',
+  nodeEvents: 'Node events',
+  outcomeLabel: 'Outcome',
+  outcomeNames: {
+    received: 'Received', completed: 'Completed', failed: 'Failed',
+    accepted: 'Accepted', changes_needed: 'Changes needed', retry: 'Retry',
+    exhausted: 'Attempts exhausted', passed: 'Passed', resumed: 'Resumed',
+    interrupted: 'Interrupted', interrupted_before_start: 'Interrupted before start',
+    task_completed: 'Task completed', approved: 'Approved',
+  } as Record<string, string>,
+  packageBriefLabel: 'Package brief',
+  suppliedPlan: 'Supplied plan',
+  noPlan: 'No plan supplied.',
   nodeData: 'Node run data',
   agentRuns: 'Agent runs',
   localPullRequests: 'Local pull requests',

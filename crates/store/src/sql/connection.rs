@@ -10,11 +10,17 @@ use crate::sql::tables::SQL_DATABASE_SUBJECT;
 pub const BUSY_TIMEOUT_MILLISECONDS: u32 = 5_000;
 pub const WAL_AUTOCHECKPOINT_PAGES: u32 = 1_000;
 
+// see NGG-1951
 const JOURNAL_MODE_PRAGMA: &str = "PRAGMA journal_mode = WAL;";
+// see NGG-1951
 const SYNCHRONOUS_PRAGMA: &str = "PRAGMA synchronous = FULL;";
+// see NGG-1951
 const FOREIGN_KEYS_PRAGMA: &str = "PRAGMA foreign_keys = ON;";
+// see NGG-1951
 const BUSY_TIMEOUT_PRAGMA: &str = "PRAGMA busy_timeout";
+// see NGG-1951
 const WAL_AUTOCHECKPOINT_PRAGMA: &str = "PRAGMA wal_autocheckpoint";
+// see NGG-1951
 const CHECKPOINT_STATEMENT: &str = "PRAGMA wal_checkpoint(TRUNCATE);";
 
 const ESTABLISH_OPERATION: &str = "sql_connection_establish";

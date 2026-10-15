@@ -1,6 +1,5 @@
-use diesel::dsl::sql;
 use diesel::prelude::*;
-use diesel::sql_types::{Bool, Text};
+use diesel::sql_types::Text;
 use shared_errors::{Error, Result};
 
 use crate::sql::db_models::DbProviderRepository;
@@ -27,11 +26,13 @@ const KEY_OWNED_ELSEWHERE: &str =
 const FULL_PATH_OWNED_ELSEWHERE: &str =
     "provider repository full path is already recorded against another record";
 const PAGE_LIMIT_UNREPRESENTABLE: &str = "provider repository page limit is unrepresentable";
-const FULL_PATH_NOCASE_COMPARISON: &str = "provider_repository.full_path COLLATE NOCASE = ";
-const ACTIVE_PROVIDER_REPOSITORY_SQL: &str = "provider_repository.superseded = 0";
+diesel::define_sql_function! {
+    fn lower(value: Text) -> Text;
+}
 
-pub(crate) fn active_provider_repository() -> diesel::expression::SqlLiteral<Bool> {
-    sql::<Bool>(ACTIVE_PROVIDER_REPOSITORY_SQL)
+pub(crate) fn active_provider_repository()
+-> diesel::dsl::Eq<crate::sql::schema::provider_repository::superseded, bool> {
+    crate::sql::schema::provider_repository::superseded.eq(false)
 }
 
 pub(crate) struct ProviderRepositoryRepository;
@@ -79,7 +80,7 @@ impl ProviderRepositoryRepository {
         let full_path_owners: Vec<RecordId> = provider_repository_dsl::provider_repository
             .filter(active_provider_repository())
             .filter(provider_repository_dsl::provider_account_id.eq(&record.provider_account_id))
-            .filter(sql::<Bool>(FULL_PATH_NOCASE_COMPARISON).bind::<Text, _>(&record.full_path))
+            .filter(lower(provider_repository_dsl::full_path).eq(lower(&record.full_path)))
             .select(provider_repository_dsl::id)
             .load(conn)
             .map_err(|error| {
@@ -198,7 +199,7 @@ impl ProviderRepositoryRepository {
         let mut rows: Vec<DbProviderRepository> = provider_repository_dsl::provider_repository
             .filter(active_provider_repository())
             .filter(provider_repository_dsl::provider_account_id.eq(provider_account_id))
-            .filter(sql::<Bool>(FULL_PATH_NOCASE_COMPARISON).bind::<Text, _>(full_path))
+            .filter(lower(provider_repository_dsl::full_path).eq(lower(full_path)))
             .select(DbProviderRepository::as_select())
             .limit(2)
             .load(conn)
@@ -225,7 +226,7 @@ impl ProviderRepositoryRepository {
         let rows: Vec<DbProviderRepository> = provider_repository_dsl::provider_repository
             .filter(active_provider_repository())
             .filter(provider_repository_dsl::provider_account_id.eq_any(provider_account_ids))
-            .filter(sql::<Bool>(FULL_PATH_NOCASE_COMPARISON).bind::<Text, _>(full_path))
+            .filter(lower(provider_repository_dsl::full_path).eq(lower(full_path)))
             .select(DbProviderRepository::as_select())
             .load(conn)
             .map_err(|error| {

@@ -122,7 +122,7 @@ struct PersistedReviewComparison {
 #[derive(Debug, PartialEq, Queryable, Selectable)]
 #[diesel(table_name = store::sql_schema::review_analysis_node_expansion)]
 struct PersistedReviewExpansion {
-    id: i32,
+    id: i64,
     review_analysis_id: String,
     node_kind: String,
     file_id: String,

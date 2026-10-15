@@ -3,7 +3,6 @@ use std::path::Path;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Text};
 use redb::{Database, ReadableTable, TableDefinition, TableHandle, WriteTransaction};
 use shared_errors::Result;
 use shared_types::repository_configuration::SCOPE_KEY_SEPARATOR;
@@ -24,6 +23,7 @@ use crate::schema::{
 };
 use crate::sql::durable_records;
 use crate::sql::error::{sql_err, write_transaction};
+use crate::sql::schema::durable_import_completion;
 use crate::sql::tables::{
     DURABLE_ACCOUNT_REGISTRY_TABLE, DURABLE_APP_SETTINGS_TABLE,
     DURABLE_AUTHORIZED_REPOSITORIES_TABLE, DURABLE_IMPORT_COMPLETION_TABLE,
@@ -41,6 +41,7 @@ const LEGACY_SCHEMA_VERSION: u32 = 11;
 const FINALIZED_CACHE_SCHEMA_VERSION: u32 = 12;
 const GUI_GRANTEE: &str = "gui";
 const MIGRATION_OPERATION: &str = "migrate_legacy_durable_state";
+const COMPLETION_SINGLETON: i32 = 1;
 pub(crate) const LEGACY_ROW_CHANNEL_CAPACITY: usize = 0;
 
 pub(crate) struct LegacyRow {
@@ -74,16 +75,24 @@ enum CompletionKind {
     Fresh,
 }
 
-#[derive(Debug, QueryableByName)]
+#[derive(Debug, Queryable, Selectable)]
+#[diesel(table_name = durable_import_completion)]
 struct CompletionRow {
-    #[diesel(sql_type = Text)]
+    singleton: i32,
     migration_id: String,
-    #[diesel(sql_type = Text)]
     source_path: String,
-    #[diesel(sql_type = BigInt)]
-    source_version: i64,
-    #[diesel(sql_type = Text)]
+    source_version: i32,
     imported_counts: String,
+}
+
+#[derive(Insertable)]
+#[diesel(table_name = durable_import_completion)]
+struct NewCompletionRow<'a> {
+    singleton: i32,
+    migration_id: &'a str,
+    source_path: &'a str,
+    source_version: i32,
+    imported_counts: &'a str,
 }
 
 pub fn migrate_legacy_durable_state(
@@ -212,18 +221,19 @@ pub(crate) fn import_legacy_rows(
             }
             let counts_json = serde_json::to_string(&counts)
                 .map_err(|error| migration_error(&error.to_string()))?;
-            diesel::sql_query(format!(
-                "INSERT INTO {DURABLE_IMPORT_COMPLETION_TABLE} \
-                 (singleton, migration_id, source_path, source_version, imported_counts) \
-                 VALUES (1, ?1, ?2, ?3, ?4)"
-            ))
-            .bind::<Text, _>(LEGACY_DURABLE_MIGRATION_ID)
-            .bind::<Text, _>(source_path)
-            .bind::<BigInt, _>(i64::from(LEGACY_SCHEMA_VERSION))
-            .bind::<Text, _>(&counts_json)
-            .execute(connection)
-            .map(drop)
-            .map_err(sql_err(MIGRATION_OPERATION, DURABLE_IMPORT_COMPLETION_TABLE))?;
+            let source_version = i32::try_from(LEGACY_SCHEMA_VERSION)
+                .map_err(|error| migration_error(&error.to_string()))?;
+            diesel::insert_into(durable_import_completion::table)
+                .values(NewCompletionRow {
+                    singleton: COMPLETION_SINGLETON,
+                    migration_id: LEGACY_DURABLE_MIGRATION_ID,
+                    source_path,
+                    source_version,
+                    imported_counts: &counts_json,
+                })
+                .execute(connection)
+                .map(drop)
+                .map_err(sql_err(MIGRATION_OPERATION, DURABLE_IMPORT_COMPLETION_TABLE))?;
             Ok(LegacySqlImport::Imported { counts })
         },
     )
@@ -337,17 +347,17 @@ pub fn initialize_fresh_durable_state(store: &SqlStore, source_path: &Path) -> R
                 if completion_kind_connection(connection, &source_path)?.is_some() {
                     return Ok(());
                 }
-                diesel::sql_query(format!(
-                    "INSERT INTO {DURABLE_IMPORT_COMPLETION_TABLE} \
-                 (singleton, migration_id, source_path, source_version, imported_counts) \
-                 VALUES (1, ?1, ?2, 0, ?3)"
-                ))
-                .bind::<Text, _>(FRESH_DURABLE_MIGRATION_ID)
-                .bind::<Text, _>(&source_path)
-                .bind::<Text, _>(&counts_json)
-                .execute(connection)
-                .map(drop)
-                .map_err(sql_err(MIGRATION_OPERATION, DURABLE_IMPORT_COMPLETION_TABLE))
+                diesel::insert_into(durable_import_completion::table)
+                    .values(NewCompletionRow {
+                        singleton: COMPLETION_SINGLETON,
+                        migration_id: FRESH_DURABLE_MIGRATION_ID,
+                        source_path: &source_path,
+                        source_version: 0,
+                        imported_counts: &counts_json,
+                    })
+                    .execute(connection)
+                    .map(drop)
+                    .map_err(sql_err(MIGRATION_OPERATION, DURABLE_IMPORT_COMPLETION_TABLE))
             },
         )
     })
@@ -368,13 +378,12 @@ fn completion_kind_connection(
     connection: &mut SqliteConnection,
     source_path: &str,
 ) -> Result<Option<CompletionKind>> {
-    let marker = diesel::sql_query(format!(
-        "SELECT migration_id, source_path, source_version, imported_counts \
-         FROM {DURABLE_IMPORT_COMPLETION_TABLE} WHERE singleton = 1"
-    ))
-    .get_result::<CompletionRow>(connection)
-    .optional()
-    .map_err(sql_err(MIGRATION_OPERATION, DURABLE_IMPORT_COMPLETION_TABLE))?;
+    let marker = durable_import_completion::table
+        .find(COMPLETION_SINGLETON)
+        .select(CompletionRow::as_select())
+        .first::<CompletionRow>(connection)
+        .optional()
+        .map_err(sql_err(MIGRATION_OPERATION, DURABLE_IMPORT_COMPLETION_TABLE))?;
     match marker {
         Some(marker) => validate_completion_marker(marker, source_path).map(Some),
         None => Ok(None),
@@ -382,6 +391,7 @@ fn completion_kind_connection(
 }
 
 fn validate_completion_marker(marker: CompletionRow, source_path: &str) -> Result<CompletionKind> {
+    let _ = marker.singleton;
     let (kind, expected_version) = match marker.migration_id.as_str() {
         LEGACY_DURABLE_MIGRATION_ID => (CompletionKind::Legacy, i64::from(LEGACY_SCHEMA_VERSION)),
         FRESH_DURABLE_MIGRATION_ID => (CompletionKind::Fresh, 0),
@@ -391,7 +401,7 @@ fn validate_completion_marker(marker: CompletionRow, source_path: &str) -> Resul
             ));
         }
     };
-    if marker.source_version != expected_version {
+    if i64::from(marker.source_version) != expected_version {
         return Err(migration_error("completion marker has an unsupported source version"));
     }
     let counts: BTreeMap<String, u64> = serde_json::from_str(&marker.imported_counts)

@@ -832,6 +832,51 @@ fn gitlab_stack_membership_uses_open_parent_branches_across_pages() {
     assert_eq!(child_is_stacked, Some(false));
 }
 
+#[test]
+fn stack_recomputation_does_not_update_rows_without_stack_facts() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    seed_chain(&mut connection, &head);
+    use store::sql_schema::pull_request::dsl as pr_dsl;
+    let scope = primary_sync_scope();
+    let untouched_population: i64 = pr_dsl::pull_request
+        .filter(pr_dsl::provider_repository_id.eq(&scope.provider_repository_id))
+        .filter(pr_dsl::provider_is_stacked.is_null())
+        .filter(pr_dsl::base_ref_name.is_null())
+        .filter(pr_dsl::is_stacked.is_null())
+        .count()
+        .get_result(&mut connection)
+        .expect("all-null PR population");
+    assert!(untouched_population >= 1);
+    connection
+        .batch_execute(
+            "CREATE TEMP TRIGGER reject_all_null_stack_update \
+             BEFORE UPDATE OF is_stacked ON pull_request \
+             WHEN OLD.provider_is_stacked IS NULL \
+             AND OLD.base_ref_name IS NULL \
+             AND OLD.is_stacked IS NULL \
+             BEGIN SELECT RAISE(ABORT, 'all-null PR was updated'); END",
+        )
+        .expect("guard all-null PR");
+    let started = store::begin_pull_request_refresh(&mut connection, &scope, BASE_TIMESTAMP)
+        .expect("begin sync");
+    let mut observed = observation_item("stacked", 23, "Stacked", PullRequestState::Open, &head);
+    observed.facts.base_ref_name = Some("main".to_string());
+    store::ingest_pull_request_page(
+        &mut connection,
+        &PullRequestPage {
+            scope,
+            generation: started.generation,
+            expected_revision: started.revision,
+            items: vec![observed],
+            next_cursor: None,
+            observed_at: BASE_TIMESTAMP + TIME_STEP_SECONDS,
+        },
+    )
+    .expect("all-null PR remains untouched");
+}
+
 fn observation_item(
     key: &str,
     number: i32,

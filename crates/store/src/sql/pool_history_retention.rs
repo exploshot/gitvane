@@ -1,5 +1,4 @@
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Integer, Nullable, Text};
 use shared_errors::{AgentHistoryRejection, Error, Result};
 use shared_types::agent_history::{
     PoolHistoryRetentionOutcome, PoolHistoryRetentionSettings, PoolHistoryRetentionSweepStatus,
@@ -9,6 +8,7 @@ use crate::sql::error::write_transaction;
 use crate::sql::model_account_pool::{
     DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_CAPACITY_SAMPLE_LIMIT,
 };
+use crate::sql::schema::pool_history_retention_settings;
 use crate::sql::worker::SqlStore;
 
 pub const DEFAULT_POOL_HISTORY_RETENTION: PoolHistoryRetentionSettings =
@@ -30,24 +30,31 @@ const COMPLETED: &str = "completed";
 const FAILED: &str = "failed";
 const EXPECTED_SWEEP_ROWS: usize = 1;
 
-#[derive(QueryableByName)]
+#[derive(Queryable, Selectable)]
+#[diesel(table_name = pool_history_retention_settings)]
 struct SettingsRow {
-    #[diesel(sql_type = BigInt)]
+    #[diesel(column_name = singleton)]
+    _singleton: i32,
     terminal_run_age_ms: i64,
-    #[diesel(sql_type = BigInt)]
     max_terminal_runs: i64,
-    #[diesel(sql_type = Nullable<BigInt>)]
     binding_age_ms: Option<i64>,
-    #[diesel(sql_type = Nullable<BigInt>)]
     max_bindings: Option<i64>,
-    #[diesel(sql_type = BigInt)]
     capacity_sample_limit: i64,
-    #[diesel(sql_type = BigInt)]
     sweep_generation: i64,
-    #[diesel(sql_type = Text)]
     sweep_status: String,
-    #[diesel(sql_type = Nullable<Text>)]
     sweep_failure_reason: Option<String>,
+}
+
+#[derive(Insertable)]
+#[diesel(table_name = pool_history_retention_settings)]
+#[diesel(treat_none_as_default_value = false)]
+struct NewSettingsRow {
+    singleton: i32,
+    terminal_run_age_ms: i64,
+    max_terminal_runs: i64,
+    binding_age_ms: Option<i64>,
+    max_bindings: Option<i64>,
+    capacity_sample_limit: i64,
 }
 
 fn invalid() -> Error {
@@ -89,11 +96,10 @@ pub(crate) fn load_optional_on_connection(
 }
 
 fn load_optional_row(connection: &mut diesel::SqliteConnection) -> Result<Option<SettingsRow>> {
-    let rows: Vec<SettingsRow> = diesel::sql_query(
-        "SELECT terminal_run_age_ms, max_terminal_runs, binding_age_ms, max_bindings, capacity_sample_limit, sweep_generation, sweep_status, sweep_failure_reason FROM pool_history_retention_settings",
-    )
-    .load(connection)
-    .map_err(|_| unavailable())?;
+    let rows: Vec<SettingsRow> = pool_history_retention_settings::table
+        .select(SettingsRow::as_select())
+        .load(connection)
+        .map_err(|_| unavailable())?;
     if rows.len() > 1 {
         return Err(unavailable());
     }
@@ -135,17 +141,27 @@ fn write_settings_on_connection(
     connection: &mut diesel::SqliteConnection,
     settings: PoolHistoryRetentionSettings,
 ) -> Result<()> {
-    diesel::sql_query(
-        "INSERT INTO pool_history_retention_settings (singleton, terminal_run_age_ms, max_terminal_runs, binding_age_ms, max_bindings, capacity_sample_limit) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(singleton) DO UPDATE SET terminal_run_age_ms = excluded.terminal_run_age_ms, max_terminal_runs = excluded.max_terminal_runs, binding_age_ms = excluded.binding_age_ms, max_bindings = excluded.max_bindings, capacity_sample_limit = excluded.capacity_sample_limit",
-    )
-    .bind::<Integer, _>(RECORD_KEY)
-    .bind::<BigInt, _>(settings.terminal_run_age_ms)
-    .bind::<BigInt, _>(i64::from(settings.max_terminal_runs))
-    .bind::<Nullable<BigInt>, _>(settings.binding_age_ms)
-    .bind::<Nullable<BigInt>, _>(settings.max_bindings.map(i64::from))
-    .bind::<BigInt, _>(i64::from(settings.capacity_sample_limit))
-    .execute(connection)
-    .map_err(|_| unavailable())?;
+    let row = NewSettingsRow {
+        singleton: RECORD_KEY,
+        terminal_run_age_ms: settings.terminal_run_age_ms,
+        max_terminal_runs: i64::from(settings.max_terminal_runs),
+        binding_age_ms: settings.binding_age_ms,
+        max_bindings: settings.max_bindings.map(i64::from),
+        capacity_sample_limit: i64::from(settings.capacity_sample_limit),
+    };
+    diesel::insert_into(pool_history_retention_settings::table)
+        .values(&row)
+        .on_conflict(pool_history_retention_settings::singleton)
+        .do_update()
+        .set((
+            pool_history_retention_settings::terminal_run_age_ms.eq(row.terminal_run_age_ms),
+            pool_history_retention_settings::max_terminal_runs.eq(row.max_terminal_runs),
+            pool_history_retention_settings::binding_age_ms.eq(row.binding_age_ms),
+            pool_history_retention_settings::max_bindings.eq(row.max_bindings),
+            pool_history_retention_settings::capacity_sample_limit.eq(row.capacity_sample_limit),
+        ))
+        .execute(connection)
+        .map_err(|_| unavailable())?;
     Ok(())
 }
 
@@ -183,12 +199,17 @@ impl SqlStore {
         self.call_blocking(move |connection| {
             write_transaction(connection, OPERATION, TABLE, |connection| {
                 write_settings_on_connection(connection, settings)?;
-                let changed = diesel::sql_query(
-                    "UPDATE pool_history_retention_settings SET sweep_generation = sweep_generation + 1, sweep_status = ?, sweep_failure_reason = NULL WHERE singleton = ? AND sweep_generation < ?",
+                let changed = diesel::update(
+                    pool_history_retention_settings::table
+                        .find(RECORD_KEY)
+                        .filter(pool_history_retention_settings::sweep_generation.lt(i64::MAX)),
                 )
-                .bind::<Text, _>(PENDING)
-                .bind::<Integer, _>(RECORD_KEY)
-                .bind::<BigInt, _>(i64::MAX)
+                .set((
+                    pool_history_retention_settings::sweep_generation
+                        .eq(pool_history_retention_settings::sweep_generation + 1),
+                    pool_history_retention_settings::sweep_status.eq(PENDING),
+                    pool_history_retention_settings::sweep_failure_reason.eq(None::<String>),
+                ))
                 .execute(connection)
                 .map_err(|_| unavailable())?;
                 if changed != EXPECTED_SWEEP_ROWS {
@@ -209,13 +230,15 @@ impl SqlStore {
         let generation = i64::try_from(generation).map_err(|_| unavailable())?;
         let (status, reason) = sweep_status_fields(status);
         self.call_blocking(move |connection| {
-            let changed = diesel::sql_query(
-                "UPDATE pool_history_retention_settings SET sweep_status = ?, sweep_failure_reason = ? WHERE singleton = ? AND sweep_generation = ?",
+            let changed = diesel::update(
+                pool_history_retention_settings::table
+                    .find(RECORD_KEY)
+                    .filter(pool_history_retention_settings::sweep_generation.eq(generation)),
             )
-            .bind::<Text, _>(status)
-            .bind::<Nullable<Text>, _>(reason)
-            .bind::<Integer, _>(RECORD_KEY)
-            .bind::<BigInt, _>(generation)
+            .set((
+                pool_history_retention_settings::sweep_status.eq(status),
+                pool_history_retention_settings::sweep_failure_reason.eq(reason),
+            ))
             .execute(connection)
             .map_err(|_| unavailable())?;
             if changed != EXPECTED_SWEEP_ROWS {
@@ -233,14 +256,16 @@ impl SqlStore {
         let generation = i64::try_from(generation).map_err(|_| unavailable())?;
         let (status, reason) = sweep_status_fields(status);
         self.call_blocking(move |connection| {
-            diesel::sql_query(
-                "UPDATE pool_history_retention_settings SET sweep_status = ?, sweep_failure_reason = ? WHERE singleton = ? AND sweep_generation = ? AND sweep_status = ?",
+            diesel::update(
+                pool_history_retention_settings::table
+                    .find(RECORD_KEY)
+                    .filter(pool_history_retention_settings::sweep_generation.eq(generation))
+                    .filter(pool_history_retention_settings::sweep_status.eq(PENDING)),
             )
-            .bind::<Text, _>(status)
-            .bind::<Nullable<Text>, _>(reason)
-            .bind::<Integer, _>(RECORD_KEY)
-            .bind::<BigInt, _>(generation)
-            .bind::<Text, _>(PENDING)
+            .set((
+                pool_history_retention_settings::sweep_status.eq(status),
+                pool_history_retention_settings::sweep_failure_reason.eq(reason),
+            ))
             .execute(connection)
             .map_err(|_| unavailable())?;
             Ok(())

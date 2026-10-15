@@ -44,7 +44,7 @@ override WATCH_DAGGER_CALL := $(DAGGER_PREFLIGHT)$(DAGGER_DEV_SHELL) python3 too
 override GATE_DAGGER_RUN := $(DAGGER_CALL) -m ci
 LANE_CACHE_BUST ?=
 LANE_RUN_ID := $(if $(LANE_CACHE_BUST),$(shell python3 -c 'import uuid; print(uuid.uuid4())'),)
-GATE_LOCK := $(shell git rev-parse --git-path gate.lock)
+GATE_LOCK := $(shell python3 tools/ci/gate.py lock-path --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)")
 GATE_RAW_LOG := $(shell git rev-parse --git-path gate.raw.log)
 TE_GATE_LOCK_WAIT ?= 0
 GATE_LOCK_TOKEN := $(if $(GATE_LOCK_TOKEN),$(GATE_LOCK_TOKEN),$(shell python3 -c "import secrets; print(secrets.token_hex(16))"))
@@ -62,6 +62,9 @@ $(error Dagger main worktree is unavailable)
 endif
 ifneq ($(filter-out 0 1,$(VERIFY_REPORT_ALL)),)
 $(error VERIFY_REPORT_ALL must be 0 or 1)
+endif
+ifeq ($(GATE_LOCK),)
+$(error Unable to resolve the shared gate lock path)
 endif
 
 .PHONY: fmt lint test test-fe verify-fast verify generate-types check-ipc-bindings capture-ipc-bindings-contract generate-lockfile generate-web-lockfile generate-cargo-lockfile lint-musl typecheck lint-fe gate-lock-acquire gate-lock-release test-repository-leases build _tauri-build _tauri-macos-experimental-build
@@ -390,34 +393,7 @@ lint-fe:
 
 gate-lock-acquire:
 	@[ -n "$(DAGGER_ENGINE_OPTIONAL)" ] || command -v nix >/dev/null || { echo "gate-lock: nix not found, cannot pin the Dagger engine" >&2; exit 1; }
-	@waited=0; absent_failures=0; max_absent_failures=2; \
-	while :; do \
-		mkdir_status=0; mkdir_error=$$(mkdir "$(GATE_LOCK)" 2>&1) || mkdir_status=$$?; \
-		if [ "$$mkdir_status" -eq 0 ]; then \
-			python3 tools/ci/gate.py owner --lock "$(GATE_LOCK)" --pid "$$PPID" --token "$$GATE_LOCK_TOKEN" || { rmdir "$(GATE_LOCK)"; exit 1; }; break; \
-		fi; \
-		if [ -d "$(GATE_LOCK)" ]; then \
-			if python3 tools/ci/gate.py stale --lock "$(GATE_LOCK)"; then continue; fi; \
-			absent_failures=0; \
-		elif [ -e "$(GATE_LOCK)" ] || [ -L "$(GATE_LOCK)" ]; then \
-			echo "gate-lock: failed to create lock at $(GATE_LOCK): $$mkdir_error" >&2; \
-			exit 1; \
-		else \
-			absent_failures=$$((absent_failures + 1)); \
-			if [ "$$absent_failures" -ge "$$max_absent_failures" ]; then \
-				echo "gate-lock: failed to create lock at $(GATE_LOCK): $$mkdir_error" >&2; \
-				exit 1; \
-			fi; \
-			continue; \
-		fi; \
-		if [ "$$waited" -ge "$(TE_GATE_LOCK_WAIT)" ]; then \
-			echo "gate-lock: another build/verification owns the lock at $(GATE_LOCK) (busy after $${waited}s, not retrying)" >&2; \
-			echo "gate-lock: to wait for it, retry with: TE_GATE_LOCK_WAIT=1800 make $(if $(MAKECMDGOALS),$(MAKECMDGOALS),build-daemon)" >&2; \
-			echo "gate-lock: do not delete an active lock" >&2; \
-			exit 17; \
-		fi; \
-		sleep 1; waited=$$((waited + 1)); \
-	done
+	@python3 tools/ci/gate.py acquire --lock "$(GATE_LOCK)" --pid "$$PPID" --token "$$GATE_LOCK_TOKEN" --wait "$(TE_GATE_LOCK_WAIT)" --goal "$(if $(MAKECMDGOALS),$(MAKECMDGOALS),build-daemon)"
 
 gate-lock-release:
 	@python3 tools/ci/gate.py release --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN"

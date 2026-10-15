@@ -2,6 +2,7 @@
 import argparse
 import copy
 import fcntl
+import hashlib
 import math
 import os
 from pathlib import Path, PurePosixPath
@@ -21,6 +22,7 @@ from urllib.parse import urlparse
 NIX_SOCKET = Path('/nix/var/nix/daemon-socket/socket')
 PROBE_DEFAULT_SECONDS = 5
 POLL_SECONDS = 1
+MAX_ABSENT_LOCK_FAILURES = 2
 STOP_SECONDS = 3
 OUTPUT_CHUNK_BYTES = 65536
 FILE_PERMISSION_MASK = 0o777
@@ -161,6 +163,57 @@ def group_file(lock):
 def owner(args):
     owner_file(args.lock).write_text(f'{args.pid} {args.token}\n')
     return 0
+
+
+def lock_path(args):
+    result = subprocess.run(['git', 'rev-parse', '--git-common-dir'],
+                            capture_output=True, text=True, check=True)
+    common_dir = Path(result.stdout.strip()).resolve()
+    docker_host = args.docker_host if urlparse(args.engine).scheme in {
+        'docker-container', 'docker-image',
+    } else ''
+    key = hashlib.sha256(f'{args.engine}\0{docker_host}'.encode()).hexdigest()
+    print(common_dir / f'gate.{key}.lock')
+    return 0
+
+
+def acquire(args):
+    lock = Path(args.lock)
+    waited = 0
+    absent_failures = 0
+    while True:
+        try:
+            lock.mkdir()
+        except OSError as error:
+            if lock.is_dir():
+                if stale(args) == 0:
+                    continue
+                absent_failures = 0
+            elif lock.exists() or lock.is_symlink():
+                print(f'gate-lock: failed to create lock at {lock}: {error}', file=sys.stderr)
+                return 1
+            else:
+                absent_failures += 1
+                if absent_failures >= MAX_ABSENT_LOCK_FAILURES:
+                    print(f'gate-lock: failed to create lock at {lock}: {error}', file=sys.stderr)
+                    return 1
+                continue
+            if waited >= args.wait:
+                print(f'gate-lock: another build/verification owns the lock at {lock} '
+                      f'(busy after {waited}s, not retrying)', file=sys.stderr)
+                print(f'gate-lock: to wait for it, retry with: '
+                      f'TE_GATE_LOCK_WAIT=1800 make {args.goal}', file=sys.stderr)
+                print('gate-lock: do not delete an active lock', file=sys.stderr)
+                return 17
+            time.sleep(POLL_SECONDS)
+            waited += POLL_SECONDS
+        else:
+            try:
+                return owner(args)
+            except OSError as error:
+                lock.rmdir()
+                print(f'gate-lock: failed to record owner at {lock}: {error}', file=sys.stderr)
+                return 1
 
 
 def alive(pid):
@@ -523,6 +576,15 @@ def main():
     check.add_argument('--engine', required=True)
     check.add_argument('--docker-host', default='')
     check.add_argument('--log', required=True)
+    path = commands.add_parser('lock-path')
+    path.add_argument('--engine', required=True)
+    path.add_argument('--docker-host', default='')
+    take = commands.add_parser('acquire')
+    take.add_argument('--lock', required=True)
+    take.add_argument('--pid', required=True, type=int)
+    take.add_argument('--token', required=True)
+    take.add_argument('--wait', required=True, type=int)
+    take.add_argument('--goal', required=True)
     for action in ('owner', 'stale', 'release'):
         sub = commands.add_parser(action)
         sub.add_argument('--lock', required=True)
@@ -549,7 +611,8 @@ def main():
             args.command = args.command[1:]
         if not args.command:
             parser.error(f'{args.action} requires a command')
-    return {'preflight': preflight, 'owner': owner, 'stale': stale,
+    return {'preflight': preflight, 'lock-path': lock_path, 'acquire': acquire,
+            'owner': owner, 'stale': stale,
             'release': release, 'run': run, 'verify': verify, 'lane': lane}[args.action](args)
 
 

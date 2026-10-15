@@ -38,6 +38,7 @@ const MAX_REPOSITORY_BYTES: usize = 16_384;
 const PIN_KEY_BYTES: usize = 64;
 const PIN_ROW_KEY_BYTES: usize = PIN_KEY_BYTES + 8;
 const PIN_EVICTION_BATCH: usize = 256;
+const COMMIT_INDEX_CLEANUP_BATCH: usize = 256;
 const POSITION_RANGE_END: &str = "\u{10ffff}";
 const POSITION_COVERAGE_SENTINEL: u64 = 1;
 const INDEX_KEY_ACCOUNTING_BYTES: u64 = 40;
@@ -809,6 +810,18 @@ pub fn append_pinned_layout(
         let rows = write.open_table(ROWS).map_err(failure)?;
         let nodes = write.open_table(NODES).map_err(failure)?;
         let base_layouts = write.open_table(LAYOUT).map_err(failure)?;
+        let orders = write.open_table(ROW_ORDER).map_err(failure)?;
+        let mapping: RowOrder = decode(
+            orders
+                .get(key.as_slice())
+                .map_err(failure)?
+                .ok_or_else(|| failure("commit row order is missing"))?
+                .value(),
+            MAX_ROW_ORDER_BYTES,
+        )?;
+        if mapping.count()? != status.indexed_count {
+            return Err(failure("pinned layout order population differs"));
+        }
         let mut layouts_table = write.open_table(PIN_LAYOUT).map_err(failure)?;
         let mut budgets = write.open_table(BYTES).map_err(failure)?;
         let reserved = other_namespace_bytes(&budgets, key.as_slice())?;
@@ -821,7 +834,7 @@ pub fn append_pinned_layout(
             let ordinal = start + offset as u64;
             let base_row: GraphLayoutRow = decode(
                 base_layouts
-                    .get((key.as_slice(), ordinal))
+                    .get((key.as_slice(), mapping.physical(ordinal)?))
                     .map_err(failure)?
                     .ok_or_else(|| failure("indexed layout is missing for pinned layout"))?
                     .value(),
@@ -868,7 +881,7 @@ pub fn append_pinned_layout(
             let previous_bytes = old.value().len() as u64;
             drop(old);
             let child_row = rows
-                .get((key.as_slice(), *child))
+                .get((key.as_slice(), mapping.physical(*child)?))
                 .map_err(failure)?
                 .ok_or_else(|| failure("pinned layout child node is missing"))?;
             let child_oid = row_oid(child_row.value())?;
@@ -1118,6 +1131,117 @@ pub fn get_commit_index_status(
         .map_err(failure)?
         .map(|value| decode(value.value(), MAX_METADATA_BYTES))
         .transpose()
+}
+
+pub fn commit_index_layout_is_complete(
+    db: &Database,
+    repo_id: &str,
+    snapshot: &str,
+) -> Result<bool, Error> {
+    commit_index_layout_is_complete_with_reads(db, repo_id, snapshot).map(|(complete, _)| complete)
+}
+
+pub fn commit_index_layout_is_complete_with_reads(
+    db: &Database,
+    repo_id: &str,
+    snapshot: &str,
+) -> Result<(bool, usize), Error> {
+    let mut reads = 0;
+    let repository_key = key(repo_id)?;
+    let read = db.begin_read().map_err(failure)?;
+    let metadata = match read.open_table(META) {
+        Ok(table) => table,
+        Err(redb::TableError::TableDoesNotExist(_)) => return Ok((false, reads)),
+        Err(error) => return Err(failure(error)),
+    };
+    let Some(value) = metadata.get(repository_key.as_slice()).map_err(failure)? else {
+        return Ok((false, reads));
+    };
+    let status: CommitIndexStatus = decode(value.value(), MAX_METADATA_BYTES)?;
+    require_snapshot(&status, snapshot)?;
+    let mapping = row_order(&read, &repository_key)?;
+    if mapping.count()? != status.indexed_count {
+        return Ok((false, reads));
+    }
+    let rows = read.open_table(ROWS).map_err(failure)?;
+    let layouts = read.open_table(LAYOUT).map_err(failure)?;
+    for span in &mapping.spans {
+        for offset in 0..span.len {
+            let physical = physical_row(span.first, offset)?;
+            reads += 1;
+            if rows.get((repository_key.as_slice(), physical)).map_err(failure)?.is_none() {
+                return Ok((false, reads));
+            }
+            reads += 1;
+            if layouts.get((repository_key.as_slice(), physical)).map_err(failure)?.is_none() {
+                return Ok((false, reads));
+            }
+        }
+    }
+    for record in rows
+        .range((repository_key.as_slice(), 0)..=(repository_key.as_slice(), u64::MAX))
+        .map_err(failure)?
+    {
+        reads += 1;
+        let (row_key, _) = record.map_err(failure)?;
+        reads += 1;
+        if layouts.get(row_key.value()).map_err(failure)?.is_none() {
+            return Ok((false, reads));
+        }
+    }
+    let coverage = read.open_table(PIN_COVERAGE).map_err(failure)?;
+    let pinned_layouts = read.open_table(PIN_LAYOUT).map_err(failure)?;
+    let empty: [u8; 0] = [];
+    let max_pin = [u8::MAX; PIN_KEY_BYTES];
+    let max_pin_row = [u8::MAX; PIN_ROW_KEY_BYTES];
+    let mut pinned_rows = pinned_layouts
+        .range(
+            (repository_key.as_slice(), empty.as_slice())
+                ..=(repository_key.as_slice(), max_pin_row.as_slice()),
+        )
+        .map_err(failure)?;
+    for record in coverage
+        .range(
+            (repository_key.as_slice(), empty.as_slice())
+                ..=(repository_key.as_slice(), max_pin.as_slice()),
+        )
+        .map_err(failure)?
+    {
+        let (coverage_key, covered) = record.map_err(failure)?;
+        reads += 1;
+        let pin_bytes = coverage_key.value().1;
+        if pin_bytes.len() != PIN_KEY_BYTES {
+            return Ok((false, reads));
+        }
+        let mut pin = [0; PIN_KEY_BYTES];
+        pin.copy_from_slice(pin_bytes);
+        for ordinal in 0..covered.value() {
+            reads += 1;
+            let Some((row_key, _)) = pinned_rows.next().transpose().map_err(failure)? else {
+                return Ok((false, reads));
+            };
+            if row_key.value() != (repository_key.as_slice(), pin_row_key(&pin, ordinal).as_slice())
+            {
+                return Ok((false, reads));
+            }
+        }
+    }
+    if pinned_rows.next().transpose().map_err(failure)?.is_some() {
+        return Ok((false, reads));
+    }
+    Ok((true, reads))
+}
+
+pub fn invalidate_commit_index(db: &Database, repo_id: &str, snapshot: &str) -> Result<(), Error> {
+    let repository_key = key(repo_id)?;
+    let mut checkpoint = || Ok(());
+    evict_one_commit_index(
+        db,
+        &repository_key,
+        CommitIndexPressure::Invalidation(snapshot),
+        &mut checkpoint,
+    )?;
+    Ok(())
 }
 
 pub fn rebind_commit_index_snapshot(
@@ -1475,7 +1599,7 @@ pub fn get_commit_range(
                 return Err(failure("commit index node identity mismatch"));
             }
             let layout_bytes = layouts
-                .get((key.as_slice(), ordinal))
+                .get((key.as_slice(), mapping.physical(expected)?))
                 .map_err(failure)?
                 .ok_or_else(|| failure("commit index layout is missing"))?;
             bytes_total += layout_bytes.value().len() as u64;
@@ -1639,8 +1763,8 @@ pub fn finish_commit_index(
         };
         require_snapshot(&current, snapshot)?;
         let rows = write.open_table(ROWS).map_err(failure)?;
-        let orders = write.open_table(ROW_ORDER).map_err(failure)?;
-        let order: RowOrder = decode(
+        let mut orders = write.open_table(ROW_ORDER).map_err(failure)?;
+        let mut order: RowOrder = decode(
             orders
                 .get(key.as_slice())
                 .map_err(failure)?
@@ -1648,8 +1772,30 @@ pub fn finish_commit_index(
                 .value(),
             MAX_ROW_ORDER_BYTES,
         )?;
-        if order.count()? != current.indexed_count {
+        if order.count()? < current.indexed_count {
             return Err(failure("commit row order population differs"));
+        }
+        if order.count()? > current.indexed_count {
+            if current.is_complete {
+                return Err(failure("commit row order population differs"));
+            }
+            let mut remaining = current.indexed_count;
+            let mut retained = Vec::new();
+            for span in order.spans {
+                if remaining == 0 {
+                    break;
+                }
+                let len = span.len.min(remaining);
+                retained.push(RowSpan { first: span.first, len });
+                remaining -= len;
+            }
+            if remaining != 0 {
+                return Err(failure("commit row order population differs"));
+            }
+            order.spans = retained;
+            orders
+                .insert(key.as_slice(), encode(&order, MAX_ROW_ORDER_BYTES)?.as_slice())
+                .map_err(failure)?;
         }
         let active = (0..current.indexed_count)
             .map(|ordinal| order.physical(ordinal))
@@ -1863,7 +2009,18 @@ fn cleanup_commit_index_key(
                 Ok((row, _)) => !active.contains(&row.value().1),
                 Err(_) => true,
             })
-            .take(256)
+            .take(COMMIT_INDEX_CLEANUP_BATCH)
+            .map(|item| item.map(|(key, _)| key.value().1))
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(failure)?;
+        let layout_ordinals = layouts
+            .range((key.as_slice(), 0)..=(key.as_slice(), u64::MAX))
+            .map_err(failure)?
+            .filter(|record| match record {
+                Ok((row, _)) => !active.contains(&row.value().1),
+                Err(_) => true,
+            })
+            .take(COMMIT_INDEX_CLEANUP_BATCH)
             .map(|item| item.map(|(key, _)| key.value().1))
             .collect::<std::result::Result<Vec<_>, _>>()
             .map_err(failure)?;
@@ -1879,20 +2036,20 @@ fn cleanup_commit_index_key(
             for record in pinned
                 .range((key.as_slice(), empty.as_slice())..(key.as_slice(), lower.as_slice()))
                 .map_err(failure)?
-                .take(256)
+                .take(COMMIT_INDEX_CLEANUP_BATCH)
             {
                 let (row_key, _) = record.map_err(failure)?;
                 pin_keys
                     .push(<[u8; PIN_ROW_KEY_BYTES]>::try_from(row_key.value().1).map_err(failure)?);
             }
-            if pin_keys.len() < 256 {
+            if pin_keys.len() < COMMIT_INDEX_CLEANUP_BATCH {
                 for record in pinned
                     .range(
                         (key.as_slice(), upper.as_slice())
                             ..=(key.as_slice(), max_pin_row.as_slice()),
                     )
                     .map_err(failure)?
-                    .take(256 - pin_keys.len())
+                    .take(COMMIT_INDEX_CLEANUP_BATCH - pin_keys.len())
                 {
                     let (row_key, _) = record.map_err(failure)?;
                     pin_keys.push(
@@ -1906,7 +2063,7 @@ fn cleanup_commit_index_key(
                     (key.as_slice(), empty.as_slice())..=(key.as_slice(), max_pin_row.as_slice()),
                 )
                 .map_err(failure)?
-                .take(256)
+                .take(COMMIT_INDEX_CLEANUP_BATCH)
             {
                 let (row_key, _) = record.map_err(failure)?;
                 pin_keys
@@ -1915,7 +2072,11 @@ fn cleanup_commit_index_key(
         }
         let mut node_keys = Vec::new();
         if snapshot.is_none() {
-            for record in node_records.range((key.as_slice(), "")..).map_err(failure)?.take(256) {
+            for record in node_records
+                .range((key.as_slice(), "")..)
+                .map_err(failure)?
+                .take(COMMIT_INDEX_CLEANUP_BATCH)
+            {
                 let (node_key, _) = record.map_err(failure)?;
                 let (namespace, oid) = node_key.value();
                 if namespace != key.as_slice() {
@@ -1924,7 +2085,10 @@ fn cleanup_commit_index_key(
                 node_keys.push(oid.to_owned());
             }
         }
-        more = ordinals.len() == 256 || pin_keys.len() == 256 || node_keys.len() == 256;
+        more = ordinals.len() == COMMIT_INDEX_CLEANUP_BATCH
+            || layout_ordinals.len() == COMMIT_INDEX_CLEANUP_BATCH
+            || pin_keys.len() == COMMIT_INDEX_CLEANUP_BATCH
+            || node_keys.len() == COMMIT_INDEX_CLEANUP_BATCH;
         let mut positions = write.open_table(POSITIONS).map_err(failure)?;
         let mut removed = 0u64;
         for ordinal in ordinals {
@@ -1933,11 +2097,11 @@ fn cleanup_commit_index_key(
                 .map_err(failure)?
                 .ok_or_else(|| failure("commit cleanup row disappeared"))?;
             removed += old.value().len() as u64;
-            let layout = layouts
-                .remove((key.as_slice(), ordinal))
-                .map_err(failure)?
-                .ok_or_else(|| failure("commit cleanup layout disappeared"))?;
-            removed += layout.value().len() as u64;
+            if snapshot.is_some()
+                && layouts.get((key.as_slice(), ordinal)).map_err(failure)?.is_none()
+            {
+                return Err(failure("commit cleanup layout disappeared"));
+            }
             let oid = row_oid(old.value())?;
             let position =
                 positions.get((key.as_slice(), oid)).map_err(failure)?.map(|value| value.value());
@@ -1945,6 +2109,13 @@ fn cleanup_commit_index_key(
                 positions.remove((key.as_slice(), oid)).map_err(failure)?;
                 removed += oid.len() as u64 + INDEX_KEY_ACCOUNTING_BYTES;
             }
+        }
+        for ordinal in layout_ordinals {
+            let old = layouts
+                .remove((key.as_slice(), ordinal))
+                .map_err(failure)?
+                .ok_or_else(|| failure("commit cleanup layout disappeared"))?;
+            removed += old.value().len() as u64;
         }
         for oid in node_keys {
             let old = node_records
@@ -2004,11 +2175,12 @@ fn cleanup_commit_index_key(
 }
 
 #[derive(Clone, Copy)]
-enum CommitIndexPressure {
+enum CommitIndexPressure<'a> {
     NamespaceCount,
     AggregateBytes,
     NamespaceCap,
     AppendBytes { required: u64 },
+    Invalidation(&'a str),
 }
 
 fn commit_index_append_projection(
@@ -2186,7 +2358,7 @@ where
 fn evict_one_commit_index<C>(
     db: &Database,
     incoming: &[u8; 32],
-    pressure: CommitIndexPressure,
+    pressure: CommitIndexPressure<'_>,
     checkpoint: &mut C,
 ) -> Result<bool, Error>
 where
@@ -2205,10 +2377,21 @@ where
                 break;
             }
         }
-        if let Some(orphan) = orphan {
+        if let Some(orphan) =
+            orphan.filter(|_| !matches!(pressure, CommitIndexPressure::Invalidation(_)))
+        {
             victim = orphan;
         } else {
             match pressure {
+                CommitIndexPressure::Invalidation(snapshot) => {
+                    let value = metadata
+                        .get(incoming.as_slice())
+                        .map_err(failure)?
+                        .ok_or_else(|| failure("commit index has not begun"))?;
+                    let status: CommitIndexStatus = decode(value.value(), MAX_METADATA_BYTES)?;
+                    require_snapshot(&status, snapshot)?;
+                    victim = *incoming;
+                }
                 CommitIndexPressure::NamespaceCount => {
                     if metadata.get(incoming.as_slice()).map_err(failure)?.is_some()
                         || metadata.len().map_err(failure)? < COMMIT_INDEX_MAX_NAMESPACES

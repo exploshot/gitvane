@@ -18,7 +18,7 @@ import { COMMIT_SHORTCUT, matchesKeyboardShortcut } from '@/constants/keyboardSh
 import { MESSAGE_INSIGHTS_DEBOUNCE_MS, MESSAGE_INSIGHTS_RETRY_MS, REPOSITORY_COMMAND_COPY as copy } from '@/constants/repositoryCommands'
 import { COUPLING_RENAMED_FILE_KIND, COUPLING_STAGED_IGNORED } from '@/constants/repositoryCoupling'
 import { couplingFilePaths } from '@/utils/repositoryCoupling'
-import { errorMessage } from '@/utils/ipcError'
+import { errorMessage, isJobSuperseded } from '@/utils/ipcError'
 import { COMMIT_DRAFT_SUSPENSION_NONE, COMMIT_DRAFT_SUSPENSION_STEP } from '@/constants/workspace'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore, type CommitDraftInput, type TabId } from '@/stores/workspace'
@@ -40,17 +40,20 @@ const { pending, busy, stagedCount } = actions
 useStoreStatusTask({ kind: 'component-progress', active: () => pending.value,
   repoPath: () => repository.repoPath, subject: () => copy.working })
 const identity = useCommitIdentity()
-const { name, email, editing, loading: identityLoading, missing, error: identityError, errorCode: identityErrorCode, overridden } = identity
+const { name, email, editing, loading: identityLoading, missing, error: identityError, errorCode: identityErrorCode, cancelled: identityCancelled, overridden } = identity
 useStoreStatusTask({ kind: 'component-progress', active: () => identityLoading.value,
   repoPath: () => repository.repoPath, subject: () => copy.loadingIdentity,
+  cancelled: () => identityCancelled.value,
   failure: () => identityError.value, failureCode: () => identityErrorCode.value })
 const summary = ref('')
 const insights = ref<MessageInsights | null>(null)
 const insightsUnavailable = ref<MessageUnavailableReason | null>(null)
 const insightsError = ref<string | null>(null)
 const insightsLoading = ref(false)
+const insightsSuperseded = ref(false)
 useStoreStatusTask({ kind: 'component-progress', active: () => insightsLoading.value,
   repoPath: () => repository.repoPath, subject: () => copy.loadingMessageInsights,
+  cancelled: () => insightsSuperseded.value,
   failure: () => insightsError.value })
 const suggestion = computed(() => {
   const report = insights.value
@@ -216,6 +219,8 @@ watch(() => [props.active, repository.repoPath, repository.loadState, summary.va
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | null = null
     async function load(): Promise<void> {
+      insightsSuperseded.value = false
+      insightsError.value = null
       insightsLoading.value = true
       try {
         const response = await commands.getMessageInsights(repoPath, subject.trim() || null)
@@ -227,11 +232,21 @@ watch(() => [props.active, repository.repoPath, repository.loadState, summary.va
             ? response.data.unavailableReason ?? 'readFailure' : null
           if (response.data.availability === 'indexing') timer = setTimeout(() => { void load() }, MESSAGE_INSIGHTS_RETRY_MS)
         } else {
+          if (isJobSuperseded(response.error)) {
+            insightsSuperseded.value = true
+            timer = setTimeout(() => { void load() }, MESSAGE_INSIGHTS_RETRY_MS)
+            return
+          }
           insightsUnavailable.value = null
           insightsError.value = response.error.message
         }
       } catch (reason: unknown) {
-        if (!cancelled) { insightsUnavailable.value = null; insightsError.value = errorMessage(reason, copy.messageInsightsUnavailable) }
+        if (!cancelled) {
+          if (isJobSuperseded(reason)) {
+            insightsSuperseded.value = true
+            timer = setTimeout(() => { void load() }, MESSAGE_INSIGHTS_RETRY_MS)
+          } else { insightsUnavailable.value = null; insightsError.value = errorMessage(reason, copy.messageInsightsUnavailable) }
+        }
       } finally {
         if (!cancelled) insightsLoading.value = false
       }

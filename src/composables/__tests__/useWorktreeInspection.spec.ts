@@ -5,6 +5,7 @@ import { customRef, defineComponent, nextTick } from 'vue'
 
 import { DIFF_VALIDATION } from '@/constants/diffValidation'
 import { WORKTREE_COPY } from '@/constants/worktrees'
+import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import { useWorktreeInspection } from '@/composables/useWorktreeInspection'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
@@ -98,6 +99,48 @@ describe('worktree inspection', () => {
     expect(store.repoPath).toBe('/repo')
     expect(store.diffFiles).toEqual([])
     expect(store.stagingPending).toEqual({})
+  })
+  it.each(['returned', 'rejected'] as const)('leaves a %s superseded list unloaded until the next result', async outcome => {
+    const { inspection } = setup()
+    const failure = { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'Older list was superseded' }
+    if (outcome === 'returned') listDiffFiles.mockResolvedValueOnce({ status: 'error', error: failure })
+    else listDiffFiles.mockRejectedValueOnce(failure)
+    listDiffFiles.mockResolvedValueOnce({ status: 'ok', data: [diffFile] })
+
+    await inspection.inspect('/worktree')
+    expect(listDiffFiles).toHaveBeenCalledTimes(1)
+    expect(inspection.loadedFor.value).toBeNull()
+    expect(inspection.entries.value).toEqual([])
+    expect(inspection.error.value).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
+
+    await inspection.load()
+    expect(listDiffFiles).toHaveBeenCalledTimes(2)
+    expect(inspection.loadedFor.value).not.toBeNull()
+    expect(inspection.entries.value).toHaveLength(1)
+    expect(inspection.selectedFile.value).toEqual(diffFile)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+  it.each(['returned', 'rejected'] as const)('preserves a loaded list after a %s superseded refresh', async outcome => {
+    const { inspection } = setup()
+    listDiffFiles.mockResolvedValueOnce({ status: 'ok', data: [diffFile] })
+    await inspection.inspect('/worktree')
+    const previousEntries = inspection.entries.value
+    const previousFile = inspection.selectedFile.value
+    const previousScope = inspection.loadedFor.value
+    const failure = { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'Older refresh was superseded' }
+    if (outcome === 'returned') listDiffFiles.mockResolvedValueOnce({ status: 'error', error: failure })
+    else listDiffFiles.mockRejectedValueOnce(failure)
+
+    await inspection.load(true)
+
+    expect(listDiffFiles).toHaveBeenCalledTimes(2)
+    expect(previousScope).not.toBeNull()
+    expect(inspection.loadedFor.value).toBe(previousScope)
+    expect(inspection.entries.value).toBe(previousEntries)
+    expect(inspection.selectedFile.value).toBe(previousFile)
+    expect(inspection.error.value).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
   })
   it.each(['missing', 'unavailable'] as const)('refuses a %s worktree before IPC', async mode => {
     const { store, inspection } = setup()

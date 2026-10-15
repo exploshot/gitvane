@@ -141,6 +141,8 @@ mod history_stream;
 mod incremental_history;
 #[path = "../hunk_identity_scaling.rs"]
 mod hunk_identity_scaling;
+#[path = "../incremental_history.rs"]
+mod incremental_history;
 #[path = "../index_empty_pathspec_callback.rs"]
 mod index_empty_pathspec_callback;
 #[path = "../index_lock_retry.rs"]

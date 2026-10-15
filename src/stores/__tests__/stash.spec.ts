@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, nextTick, watchEffect } from 'vue'
 
 import { STASH_COPY } from '@/constants/stash'
+import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import type { StashEntry, StashListing } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -98,6 +99,25 @@ describe('useStashStore load', () => {
     expect(useMessagesStore().items.filter(item => item.key === `stash:${REPO_PATH}:load:ipc`)).toMatchObject([
       { text: 'bridge down', count: 1 },
     ])
+  })
+
+  it.each(['returned', 'rejected'] as const)('keeps a %s superseded stash load silent', async outcome => {
+    const failure = { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'Older stash list was superseded' }
+    if (outcome === 'returned') commands.listStashes.mockResolvedValueOnce({ status: 'error', error: failure })
+    else commands.listStashes.mockRejectedValueOnce(failure)
+    commands.listStashes.mockResolvedValueOnce({ status: 'ok', data: listing([entry()]) })
+    const store = useStashStore()
+
+    await store.load(REPO_PATH)
+    expect(commands.listStashes).toHaveBeenCalledTimes(1)
+    expect(store.stateFor(REPO_PATH).loadState).toBe('idle')
+    expect(store.stateFor(REPO_PATH).loadError).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
+
+    await store.load(REPO_PATH)
+    expect(store.stateFor(REPO_PATH).loadState).toBe('ready')
+    expect(store.stateFor(REPO_PATH).entries).toHaveLength(1)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('discards a stale in-flight load when a newer load for the same repository resolves first', async () => {

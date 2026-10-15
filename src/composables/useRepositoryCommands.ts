@@ -1,7 +1,7 @@
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { computed, onScopeDispose, ref, unref, watch } from 'vue'
 
-import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isJobSuperseded } from '@/utils/ipcError'
 import { isRecord as record } from '@/composables/validation'
 import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_LOCK, PULL_REFUSAL_COPY, PULL_STATUS_COPY } from '@/constants/repositoryCommands'
 import { isPullOutcome } from '@/composables/usePullOutcome'
@@ -42,6 +42,7 @@ export function useRepositoryCommands() {
   const remotes = ref<RemoteEntry[]>([])
   const remotesLoading = ref(false)
   const remotesLoaded = ref(false)
+  const remotesCancelled = ref(false)
   const pullOutcome = ref<PullOutcome | null>(null)
   const pullJob = ref<JobId | null>(null)
   const fetchOutcome = ref<FetchOutcome | null>(null)
@@ -57,7 +58,7 @@ export function useRepositoryCommands() {
   const deletableBranches = computed(() => repository.localBranches.filter(branch => !branch.isHead
     && !repository.worktreeRows.some(row => row.worktree.branchName === branch.name)))
   watch([() => repository.repoPath, () => repository.activeTabId, () => repository.loadGeneration], () => {
-    epoch += 1; remoteRequest += 1; pending.value = false; error.value = null; errorCode.value = null; notice.value = null; remotes.value = []; remotesLoading.value = false; remotesLoaded.value = false; pullOutcome.value = null; pullJob.value = null
+    epoch += 1; remoteRequest += 1; pending.value = false; error.value = null; errorCode.value = null; notice.value = null; remotes.value = []; remotesLoading.value = false; remotesLoaded.value = false; remotesCancelled.value = false; pullOutcome.value = null; pullJob.value = null
     fetchOutcome.value = null; pushOutcome.value = null; pushWarnings.value = []
   })
   watch(notice, (message, _previous, onCleanup) => {
@@ -128,7 +129,9 @@ export function useRepositoryCommands() {
       if (slice === null) return false
       if (result.status === 'error') {
         releaseLock()
-        if (epoch === requestEpoch) { error.value = result.error.message; errorCode.value = result.error.code }
+        if (epoch === requestEpoch && !isJobSuperseded(result.error)) {
+          error.value = result.error.message; errorCode.value = result.error.code
+        }
         return false
       }
       if (!repository.validateCommandData(result.data, validate, path, epoch === requestEpoch)) {
@@ -161,7 +164,9 @@ export function useRepositoryCommands() {
       notice.value = copy.completed
       return true
     } catch (reason: unknown) {
-      if (epoch === requestEpoch) { error.value = errorMessage(reason, copy.error); errorCode.value = ipcErrorCode(reason) ?? null }
+      if (epoch === requestEpoch && !isJobSuperseded(reason)) {
+        error.value = errorMessage(reason, copy.error); errorCode.value = ipcErrorCode(reason) ?? null
+      }
       return false
     } finally {
       stopRefreshWatch?.()
@@ -175,18 +180,24 @@ export function useRepositoryCommands() {
     if (path === null) return
     const requestEpoch = epoch
     const request = ++remoteRequest
-    remotesLoading.value = true; remotesLoaded.value = false; error.value = null
+    remotesCancelled.value = false; remotesLoading.value = true; remotesLoaded.value = false; error.value = null
     try {
       const result = await commands.listRemotes(path)
       if (requestEpoch !== epoch || request !== remoteRequest) return
-      if (result.status === 'error') { error.value = result.error.message; return }
+      if (result.status === 'error') {
+        if (isJobSuperseded(result.error)) { remotesCancelled.value = true; return }
+        error.value = result.error.message; return
+      }
       if (!Array.isArray(result.data) || !result.data.every(item => record(item) && typeof item.name === 'string' && typeof item.sanitizedUrl === 'string')) {
         error.value = copy.invalid; return
       }
       remotes.value = result.data
       remotesLoaded.value = true
     } catch (reason: unknown) {
-      if (requestEpoch === epoch && request === remoteRequest) error.value = errorMessage(reason, copy.error)
+      if (requestEpoch === epoch && request === remoteRequest) {
+        if (isJobSuperseded(reason)) remotesCancelled.value = true
+        else error.value = errorMessage(reason, copy.error)
+      }
     } finally { if (requestEpoch === epoch && request === remoteRequest) remotesLoading.value = false }
   }
   function invalid(): Promise<boolean> { error.value = copy.invalidInput; return Promise.resolve(false) }
@@ -291,11 +302,12 @@ export function useRepositoryCommands() {
     try {
       const result = await commands.cancelJob({ job, reason: 'requestedByUser' })
       if (requestEpoch !== epoch) return
-      if (result.status === 'error') error.value = result.error.message
-      else notice.value = copy.cancellingPull
+      if (result.status === 'error') {
+        if (!isJobSuperseded(result.error)) error.value = result.error.message
+      } else notice.value = copy.cancellingPull
     } catch (reason: unknown) {
-      if (requestEpoch === epoch) error.value = errorMessage(reason, copy.error)
+      if (requestEpoch === epoch && !isJobSuperseded(reason)) error.value = errorMessage(reason, copy.error)
     }
   }
-  return { pending, busy, error, errorCode, notice, remotes, remotesLoading, remotesLoaded, stagedCount, deletableBranches, clearFeedback, loadRemotes, commit, canCommitStaged, createBranch, deleteBranch, fetch, push, pull, cancelPull, pullOutcome, pullJob, fetchOutcome, pushOutcome, pushWarnings }
+  return { pending, busy, error, errorCode, notice, remotes, remotesLoading, remotesLoaded, remotesCancelled, stagedCount, deletableBranches, clearFeedback, loadRemotes, commit, canCommitStaged, createBranch, deleteBranch, fetch, push, pull, cancelPull, pullOutcome, pullJob, fetchOutcome, pushOutcome, pushWarnings }
 }

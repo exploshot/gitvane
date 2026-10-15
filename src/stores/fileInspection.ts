@@ -3,7 +3,7 @@ import { defineStore } from 'pinia'
 import { commands, commandsForOwner } from '@/api/ipcCommands'
 import { FILE_INSPECTION_COPY as COPY } from '@/constants/fileInspection'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { errorMessage, isSchedulerSaturated } from '@/utils/ipcError'
+import { errorMessage, isJobSuperseded, isSchedulerSaturated } from '@/utils/ipcError'
 import { isSuperseded } from '@/utils/superseded'
 import type { DiffFile, DiffTarget, FileBlame, FileHistoryEntry, IpcError, JobId, Result } from '@/types/generated/bindings'
 import { issueJobId } from '@/utils/jobId'
@@ -55,7 +55,7 @@ export const useFileInspectionStore = defineStore('fileInspection', () => {
         if (cancelled) return { kind: 'superseded' }
         if (isSuperseded(response)) { cancel(); return { kind: 'superseded' } }
         if (response.status === 'error') {
-          if (isSchedulerSaturated(response.error)) { cancel(); return { kind: 'superseded' } }
+          if (isSchedulerSaturated(response.error) || isJobSuperseded(response.error)) { cancel(); return { kind: 'superseded' } }
           tasks.fail(id, response.error.message, null)
           return { kind: 'failed', message: response.error.message }
         }
@@ -64,7 +64,7 @@ export const useFileInspectionStore = defineStore('fileInspection', () => {
       } catch (reason: unknown) {
         activeJob = null
         if (cancelled) return { kind: 'superseded' }
-        if (isSchedulerSaturated(reason)) { cancel(); return { kind: 'superseded' } }
+        if (isSchedulerSaturated(reason) || isJobSuperseded(reason)) { cancel(); return { kind: 'superseded' } }
         const message = errorMessage(reason, COPY.unavailable)
         tasks.fail(id, message, null)
         return { kind: 'failed', message }

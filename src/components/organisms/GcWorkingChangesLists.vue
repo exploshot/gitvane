@@ -4,7 +4,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import { computed, onScopeDispose, ref, shallowRef, useId, watch } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
 
-import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isJobSuperseded } from '@/utils/ipcError'
 import GcContextMenu from '@/components/molecules/GcContextMenu.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcCommitFileRow from '@/components/molecules/GcCommitFileRow.vue'
@@ -64,10 +64,12 @@ const peerComparison = computed<WorkingComparison>(() => props.activeComparison 
 const peerEntries = shallowRef<DiffFileSummary[]>([])
 const peerLoading = ref(false)
 const peerSettled = ref(false)
+const peerCancelled = ref(false)
 const peerError = ref<string | null>(null)
 const peerErrorCode = ref<string | null>(null)
 useStoreStatusTask({ kind: 'component-progress', active: () => peerLoading.value,
   repoPath: () => props.repoPath, subject: () => copy.loading,
+  cancelled: () => peerCancelled.value,
   identityKey: () => peerComparison.value, failure: () => peerError.value, failureCode: () => peerErrorCode.value })
 const activeSettled = computed(() => props.loadedFor?.repoPath === props.repoPath && props.loadedFor.target === diffTargetKey(props.target))
 const { open: openWorkdirFile, reveal: revealWorkdirFile } = useWorkdirFileOpener(copy.changes)
@@ -89,7 +91,7 @@ const groups = computed(() => comparisons.map(comparison => {
     empty: comparison === 'workdirToIndex' ? copy.unstagedEmpty : copy.stagedEmpty,
     total: entries.length, stats: active ? props.stats : peerCounts.stats.value,
     updating: active ? props.activeUpdating : peerCounts.updating.value,
-    loading: active ? !activeSettled.value : peerLoading.value && !peerSettled.value,
+    loading: active ? !activeSettled.value : !peerSettled.value,
     error: active ? null : peerError.value,
     rows: filtered.flatMap(file => { const path = diffFilePath(file); return path === null ? [] : [{ file, path }] }),
   }
@@ -188,18 +190,22 @@ async function loadPeer(): Promise<void> {
   const collectionRevision = props.collectionRevision
   const sameScope = scope?.path === path && scope.comparison === comparison
   if (sameScope) peerCounts.invalidate()
-  else { peerCounts.stop(); peerEntries.value = []; peerSettled.value = false }
+  else { peerCounts.stop(); peerEntries.value = [] }
   scope = { path, comparison }
+  peerSettled.value = sameScope && peerSettled.value
+  peerCancelled.value = false
   peerLoading.value = true
   peerError.value = null
   peerErrorCode.value = null
   const current = () => generation === request && props.repoPath === path
     && peerComparison.value === comparison && props.revision === revision
     && props.collectionRevision === collectionRevision
+  let superseded = false
   try {
     const result = await repository.listDiffFiles(path, { kind: comparison })
     if (!current()) return
     if (result.status === 'error') {
+      if (isJobSuperseded(result.error)) { superseded = true; return }
       peerError.value = result.error.message
       peerErrorCode.value = result.error.code
       if (WORKTREE_MISSING_ERROR_CODES.has(result.error.code)) void repository.loadWorktrees()
@@ -211,13 +217,14 @@ async function loadPeer(): Promise<void> {
     if (!expanded.value[comparison]) peerCounts.pause()
     prioritizePeer()
   } catch (reason: unknown) {
-    if (current()) {
+    if (isJobSuperseded(reason)) superseded = true
+    else if (current()) {
       peerError.value = errorMessage(reason, copy.diffFailed)
       peerErrorCode.value = ipcErrorCode(reason) ?? null
       if (peerErrorCode.value !== null && WORKTREE_MISSING_ERROR_CODES.has(peerErrorCode.value)) void repository.loadWorktrees()
     }
   } finally {
-    if (current()) { peerLoading.value = false; peerSettled.value = true }
+    if (current()) { peerCancelled.value = superseded; peerLoading.value = false; peerSettled.value = !superseded }
   }
 }
 watch(() => [props.repoPath, props.activeComparison, props.revision, props.collectionRevision] as const, () => { void loadPeer() }, { immediate: true, flush: 'sync' })

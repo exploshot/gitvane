@@ -155,6 +155,19 @@ fn evicted_history_retains_mark_after_many_distinct_keys() {
 }
 
 #[test]
+fn repeated_eviction_keeps_the_greatest_historical_sequence() {
+    let mut ledger = JobSequenceLedger::with_capacity(1).unwrap();
+    ledger.put(FIRST_KEY, 5).unwrap();
+    ledger.put("second", 1).unwrap();
+    ledger.put(FIRST_KEY, 2).unwrap();
+    ledger.put("third", 1).unwrap();
+
+    assert_eq!(ledger.get(FIRST_KEY).unwrap(), Some(5));
+    assert_eq!(ledger.get("second").unwrap(), Some(1));
+    assert_eq!(ledger.get("third").unwrap(), Some(1));
+}
+
+#[test]
 fn attached_history_is_capped_and_a_full_history_refuses_eviction_atomically() {
     let mut ledger = JobSequenceLedger::with_capacity(1).unwrap();
     assert_eq!(ledger.history_page_limit().unwrap(), HISTORY_PAGE_LIMIT);

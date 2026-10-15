@@ -1,4 +1,5 @@
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
+import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 export const REPOSITORY_REFRESH = {
   intervalMs: 15_000,
   reconciliationMs: 60_000,
@@ -11,7 +12,7 @@ export const REPOSITORY_REFRESH = {
 
 export const TRANSIENT_READ_RETRY = { attempts: 3, initialDelayMs: 10, multiplier: 2 } as const
 export const TRANSIENT_READ_CODES: ReadonlySet<string> = new Set([
-  'busy', 'scheduler_saturated', 'job_cancelled', 'cancelled', 'remote_request_capacity_busy',
+  'busy', 'scheduler_saturated', IPC_JOB_SUPERSEDED_ERROR_CODE, 'cancelled', 'remote_request_capacity_busy',
 ])
 
 export const READ_LANE = {

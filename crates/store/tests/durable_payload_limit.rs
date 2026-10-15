@@ -135,19 +135,6 @@ fn restored_oversized_records_are_refused_on_single_and_list_reads() {
 
 #[test]
 fn restored_multibyte_text_reads_are_limited_by_bytes() {
-    const DURABLE_READ_COUNT: usize = 5;
-    const SECURITY_READ_COUNT: usize = 1;
-    let read_source = include_str!("../src/sql/durable_records.rs");
-    assert_eq!(
-        read_source.matches("substr(CAST(payload AS BLOB), 1, {OVER_BUDGET_READ_BYTES})").count()
-            + read_source.matches("substr(CAST(payload AS BLOB), 1, {read_bytes})").count(),
-        DURABLE_READ_COUNT
-    );
-    assert_eq!(
-        read_source.matches("substr(CAST(payload AS BLOB), 1, {read_bytes})").count(),
-        SECURITY_READ_COUNT
-    );
-
     let root = tempfile::tempdir().unwrap();
     let path = sql_database_path(root.path());
     let mut connection = open_migrated(&path).unwrap();

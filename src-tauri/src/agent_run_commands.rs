@@ -54,20 +54,17 @@ pub struct AgentEnvironmentStatus {
 
 fn environment_plan(
     repository: &Path,
+    revision: &str,
     data_dir: &Path,
 ) -> Result<Option<workspace_runtime::agent_environment::AgentEnvironmentPlan>> {
     let repository_path = repository.to_str().ok_or(Error::AgentRun {
-        reason: shared_errors::AgentRunError::EnvironmentRepositoryUnavailable,
-    })?;
-    let status = git_engine::get_repository_status(repository_path)?;
-    let revision = status.head_sha.ok_or(Error::AgentRun {
         reason: shared_errors::AgentRunError::EnvironmentRepositoryUnavailable,
     })?;
     let repository_id =
         workspace_runtime::repository_scope::repository_identity_from_directory(repository)?;
     workspace_runtime::agent_environment::runtime_environment_plan(
         repository_path,
-        &revision,
+        revision,
         repository_id.as_str(),
         data_dir,
     )
@@ -79,9 +76,16 @@ pub async fn get_agent_environment_status(
     repo_path: String,
 ) -> std::result::Result<AgentEnvironmentStatus, IpcError> {
     run_repository_workdir_operation(repo_path, GitOperationKind::Read, |repository| {
+        let repository_path = repository.to_str().ok_or(Error::AgentRun {
+            reason: shared_errors::AgentRunError::EnvironmentRepositoryUnavailable,
+        })?;
+        let status = git_engine::get_repository_status(repository_path)?;
+        let revision = status.head_sha.ok_or(Error::AgentRun {
+            reason: shared_errors::AgentRunError::EnvironmentRepositoryUnavailable,
+        })?;
         let data_dir = workspace_runtime::app_data::app_data_dir()?;
         let cache = store::AgentEnvironmentCache::open(&data_dir)?;
-        let plan = environment_plan(&repository, &data_dir)?;
+        let plan = environment_plan(&repository, &revision, &data_dir)?;
         let cached = match plan.as_ref() {
             Some(plan) => cache.contains(&plan.snapshot_key)?,
             None => false,
@@ -103,8 +107,15 @@ pub async fn get_agent_environment_status(
 #[specta::specta]
 pub async fn rebuild_agent_environment(repo_path: String) -> std::result::Result<String, IpcError> {
     run_repository_workdir_operation(repo_path, GitOperationKind::Read, |repository| {
+        let repository_path = repository.to_str().ok_or(Error::AgentRun {
+            reason: shared_errors::AgentRunError::EnvironmentRepositoryUnavailable,
+        })?;
+        let status = git_engine::get_repository_status(repository_path)?;
+        let revision = status.head_sha.ok_or(Error::AgentRun {
+            reason: shared_errors::AgentRunError::EnvironmentRepositoryUnavailable,
+        })?;
         let data_dir = workspace_runtime::app_data::app_data_dir()?;
-        let plan = environment_plan(&repository, &data_dir)?.ok_or(Error::AgentRun {
+        let plan = environment_plan(&repository, &revision, &data_dir)?.ok_or(Error::AgentRun {
             reason: shared_errors::AgentRunError::EnvironmentConfigurationInvalid,
         })?;
         let cache = store::AgentEnvironmentCache::open(&data_dir)?;

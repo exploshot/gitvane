@@ -2256,5 +2256,6 @@ fn cancelled_job() -> Error {
         query_key: "submodule-test".to_string(),
         sequence: 1,
         reason: "requestedByUser".to_string(),
+        cause: shared_errors::JobCancellationCause::RequestedByUser,
     }
 }

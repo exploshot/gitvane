@@ -7,7 +7,7 @@ import { DIFF_CONTEXT, DIFF_CONTEXT_COPY } from '@/constants/diffContext'
 import type { DiffContextDirection, DiffContextGap } from '@/constants/diffContext'
 import { commandsForOwner } from '@/api/ipcCommands'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { isSchedulerSaturated } from '@/utils/ipcError'
+import { isJobSuperseded, isSchedulerSaturated } from '@/utils/ipcError'
 import { isSuperseded } from '@/utils/superseded'
 import { ephemeralJobId } from '@/utils/jobId'
 import type { DiffContext, DiffFile, DiffLine } from '@/types/generated/bindings'
@@ -163,7 +163,7 @@ export function useDiffContext(
         if (!current()) return
       }
       if (result.status === 'error') {
-        if (!isSchedulerSaturated(result.error)) replace(id, item => ({ ...item, error: failure(result.error) }))
+        if (!isSchedulerSaturated(result.error) && !isJobSuperseded(result.error)) replace(id, item => ({ ...item, error: failure(result.error) }))
         return
       }
       if (result.status !== 'ok' || !contextLines(result.data, oldStart, newStart, count)) {
@@ -176,7 +176,7 @@ export function useDiffContext(
         head: direction === 'down' ? [...item.head, ...result.data] : item.head,
         tail: direction === 'up' ? [...result.data, ...item.tail] : item.tail }))
     } catch (reason: unknown) {
-      if (current() && !isSchedulerSaturated(reason)) replace(id, item => ({ ...item, error: failure(reason) }))
+      if (current() && !isSchedulerSaturated(reason) && !isJobSuperseded(reason)) replace(id, item => ({ ...item, error: failure(reason) }))
     } finally {
       if (currentGeneration === generation && requests.get(id) === request) {
         requests.delete(id)

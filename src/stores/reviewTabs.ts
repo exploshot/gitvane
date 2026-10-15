@@ -18,7 +18,7 @@ import { isSuperseded } from '@/utils/superseded'
 import type { DiffFileSummary, ProviderChangedFile, ProviderCheck, ProviderJobLog, ProviderRepository, ProviderReviewAction, ProviderReviewDetail, ProviderReviewDiagnosticKind, ProviderReviewReceipt, ProviderReviewSection, WorkspaceReview } from '@/types/generated/bindings'
 import { diffFilePath } from '@/composables/useDiffStats'
 
-import { errorMessage } from '@/utils/ipcError'
+import { errorMessage, isJobSuperseded } from '@/utils/ipcError'
 import { REVIEW_REPOSITORY_LINK_COPY, REVIEW_REPOSITORY_NOT_FOUND } from '@/constants/reviewRepository'
 
 export type ReviewTabSection = 'files' | 'comments' | 'checks' | 'constellation'
@@ -53,9 +53,11 @@ function publishJobLogFailure(id: string, checkId: string, message: string, code
     failure: { kind: 'provider-job-log', code } }, { toast: false })
 }
 
-function publishLinkedFilesFailure(id: string, operation: string, message: string): void {
+function publishLinkedFilesFailure(id: string, operation: string, reason: unknown): boolean {
+  if (isJobSuperseded(reason)) return false
   useMessagesStore().add({ key: `provider-linked-files:${id}:${operation}`,
-    severity: 'error', source: REVIEW_TAB_COPY.refreshFailed, text: message })
+    severity: 'error', source: REVIEW_TAB_COPY.refreshFailed, text: errorMessage(reason, REVIEW_TAB_COPY.refreshFailed) })
+  return true
 }
 
 export interface ReviewDraft { body: string; action: ProviderReviewAction; revision: number }
@@ -546,8 +548,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         const resolution = await commands.resolveReviewTabRepository(record.context.connectionId, record.context.remoteId)
         if (!this.current(id, record, generation)) return INCOMPLETE_LINKED_FILES
         if (resolution.status === 'error') {
-          publishLinkedFilesFailure(id, 'repository', resolution.error.message)
-          return FAILED_LINKED_FILES
+          return publishLinkedFilesFailure(id, 'repository', resolution.error) ? FAILED_LINKED_FILES : INCOMPLETE_LINKED_FILES
         }
         const mergeBase = await commands.resolveMergeBase(
           resolution.data.repoPath,
@@ -556,16 +557,14 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         )
         if (!this.current(id, record, generation)) return INCOMPLETE_LINKED_FILES
         if (mergeBase.status === 'error') {
-          publishLinkedFilesFailure(id, 'merge-base', mergeBase.error.message)
-          return FAILED_LINKED_FILES
+          return publishLinkedFilesFailure(id, 'merge-base', mergeBase.error) ? FAILED_LINKED_FILES : INCOMPLETE_LINKED_FILES
         }
         const diff = await commandsForOwner(this).listDiffFiles(resolution.data.repoPath, {
           kind: 'treeToTree', oldSha: mergeBase.data, newSha: detail.request.headOid,
         }, null)
         if (!this.current(id, record, generation) || isSuperseded(diff)) return INCOMPLETE_LINKED_FILES
         if (diff.status === 'error') {
-          publishLinkedFilesFailure(id, 'diff', diff.error.message)
-          return FAILED_LINKED_FILES
+          return publishLinkedFilesFailure(id, 'diff', diff.error) ? FAILED_LINKED_FILES : INCOMPLETE_LINKED_FILES
         }
         const files = providerFilesFromDiff(diff.data)
         const providerPaths = new Set(detail.files.items.flatMap(file => (
@@ -587,8 +586,8 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         record.filesTruncated = 0
         return RECOVERED_LINKED_FILES
       } catch (reason: unknown) {
-        if (this.current(id, record, generation)) publishLinkedFilesFailure(id, 'request', errorMessage(reason, REVIEW_TAB_COPY.refreshFailed))
-        return FAILED_LINKED_FILES
+        if (!this.current(id, record, generation)) return INCOMPLETE_LINKED_FILES
+        return publishLinkedFilesFailure(id, 'request', reason) ? FAILED_LINKED_FILES : INCOMPLETE_LINKED_FILES
       }
     },
     retryFilesAutoPage(id: string): void {

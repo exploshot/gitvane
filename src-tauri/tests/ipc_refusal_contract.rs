@@ -1,14 +1,38 @@
 use ngg::error::{IpcError, IpcErrorCode};
 use serde_json::json;
 use shared_errors::{
-    AgentRunError, BranchIntegrationRejection, Error, MicroVmRefusal, MicroVmSessionId,
-    MicroVmStage, StashMutationRefusal,
+    AgentRunError, BranchIntegrationRejection, Error, JobCancellationCause, MicroVmRefusal,
+    MicroVmSessionId, MicroVmStage, StashMutationRefusal,
 };
 use specta_typescript::{BigIntExportBehavior, Typescript};
 
 const MIN_DEPENDENCY_REFUSAL_VARIANTS: usize = 29;
 const STACK_REFUSAL_VARIANTS: usize = 103;
 const STACK_SUBMISSION_REFUSAL_VARIANTS: usize = 6;
+
+#[test]
+fn ipc_job_cancellation_uses_distinct_typed_codes() {
+    let causes = [
+        (
+            JobCancellationCause::SupersededByNewerRequest,
+            IpcErrorCode::JobSuperseded,
+            "job_superseded",
+        ),
+        (JobCancellationCause::RequestedByUser, IpcErrorCode::JobCancelled, "job_cancelled"),
+        (JobCancellationCause::SchedulerShutdown, IpcErrorCode::JobCancelled, "job_cancelled"),
+    ];
+    assert_eq!(causes.len(), 3);
+    for (cause, code, wire_code) in causes {
+        let error = IpcError::from(Error::JobCancelled {
+            query_key: "test".to_owned(),
+            sequence: 1,
+            reason: "cancelled".to_owned(),
+            cause,
+        });
+        assert_eq!(error.code, code);
+        assert_eq!(serde_json::to_value(&error).unwrap()["code"], wire_code);
+    }
+}
 
 fn assert_mapping(error: Error, code: IpcErrorCode, family: &str, reason: &str) {
     let message = error.to_string();
@@ -536,6 +560,9 @@ fn generated_ipc_error_exposes_optional_typed_refusal() {
     let declaration =
         bindings.lines().find(|line| line.starts_with("export type IpcError = ")).unwrap();
     assert!(declaration.contains("refusal?: IpcRefusal | null"), "{declaration}");
+    let codes =
+        bindings.lines().find(|line| line.starts_with("export type IpcErrorCode = ")).unwrap();
+    assert!(codes.contains("\"job_superseded\""), "{codes}");
     let refusal =
         bindings.lines().find(|line| line.starts_with("export type IpcRefusal = ")).unwrap();
     assert!(refusal.contains("kind: \"stash\"; reason: IpcStashRefusal"), "{refusal}");

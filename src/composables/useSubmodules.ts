@@ -6,6 +6,7 @@ import { useBackgroundTasksStore } from '@/stores/backgroundTasks';
 import { useMessagesStore } from '@/stores/messages';
 import { commands } from '@/api/ipcCommands';
 import { isSuperseded } from '@/utils/superseded';
+import { isJobSuperseded } from '@/utils/ipcError';
 import { issueJobId } from '@/utils/jobId';
 import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh';
 import type { IpcError, JobId, Result, SubmoduleEntry, SubmoduleInspection, SubmoduleIssue, SubmoduleTruncation, SubtreeEntry } from '@/types/generated/bindings';
@@ -75,11 +76,12 @@ export function useSubmodules() {
     if (job === null) return
     try {
       const result = await cancelSubmoduleJob(job)
-      if (result.status === 'error' && result.error.code !== 'job_not_found') {
+      if (result.status === 'error' && result.error.code !== 'job_not_found' && !isJobSuperseded(result.error)) {
         trackJob(job)
         report(result.error)
       }
     } catch (reason: unknown) {
+      if (isJobSuperseded(reason)) return
       trackJob(job)
       report(submoduleError(reason))
     }
@@ -163,6 +165,7 @@ export function useSubmodules() {
       job = await issueJobId(`${listQueryKey}:${request}`)
     } catch (reason: unknown) {
       if (current()) {
+        if (isJobSuperseded(reason)) { listRefreshing.value = false; return }
         listError.value = submoduleError(reason)
         listState.value = 'error'
         listRefreshing.value = false
@@ -180,6 +183,7 @@ export function useSubmodules() {
       if (!current()) return
       if (isSuperseded(result)) { if (listState.value === 'loading') listState.value = 'idle'; return }
       if (result.status === 'error') {
+        if (isJobSuperseded(result.error)) { if (listState.value === 'loading') listState.value = 'idle'; return }
         listError.value = result.error
         listState.value = 'error'
         return
@@ -214,6 +218,7 @@ export function useSubmodules() {
       if (selectedPath.value !== null && !result.data.entries.some(entry => entry.path === selectedPath.value)) clearInspection()
     } catch (reason: unknown) {
       if (!current()) return
+      if (isJobSuperseded(reason)) { if (listState.value === 'loading') listState.value = 'idle'; return }
       listError.value = submoduleError(reason)
       listState.value = 'error'
     } finally {
@@ -245,6 +250,7 @@ export function useSubmodules() {
       job = await issueJobId(inspectQueryKey)
     } catch (reason: unknown) {
       if (current()) {
+        if (isJobSuperseded(reason)) { inspectState.value = 'idle'; return }
         inspectError.value = submoduleError(reason)
         inspectState.value = 'error'
       }
@@ -258,6 +264,7 @@ export function useSubmodules() {
       if (!current()) return
       if (isSuperseded(result)) { inspectState.value = 'idle'; return }
       if (result.status === 'error') {
+        if (isJobSuperseded(result.error)) { inspectState.value = 'idle'; return }
         inspectError.value = result.error
         inspectState.value = 'error'
         return
@@ -281,6 +288,7 @@ export function useSubmodules() {
       inspectState.value = 'ready'
     } catch (reason: unknown) {
       if (!current()) return
+      if (isJobSuperseded(reason)) { inspectState.value = 'idle'; return }
       inspectError.value = submoduleError(reason)
       inspectState.value = 'error'
     } finally {
@@ -308,6 +316,7 @@ export function useSubmodules() {
       job = await issueJobId(subtreeQueryKey)
     } catch (reason: unknown) {
       if (current()) {
+        if (isJobSuperseded(reason)) { if (subtreeState.value === 'loading') subtreeState.value = 'idle'; return }
         subtreeError.value = submoduleError(reason)
         subtreeState.value = 'error'
       }
@@ -324,6 +333,7 @@ export function useSubmodules() {
       if (!current()) return
       if (isSuperseded(result)) { if (subtreeState.value === 'loading') subtreeState.value = 'idle'; return }
       if (result.status === 'error') {
+        if (isJobSuperseded(result.error)) { if (subtreeState.value === 'loading') subtreeState.value = 'idle'; return }
         subtreeError.value = result.error
         subtreeState.value = 'error'
         return
@@ -338,6 +348,7 @@ export function useSubmodules() {
       subtreeState.value = 'ready'
     } catch (reason: unknown) {
       if (!current()) return
+      if (isJobSuperseded(reason)) { if (subtreeState.value === 'loading') subtreeState.value = 'idle'; return }
       subtreeError.value = submoduleError(reason)
       subtreeState.value = 'error'
     } finally {

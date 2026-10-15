@@ -18,6 +18,7 @@ import type { DiffFile, DiffFileSummary, IpcError } from '@/types/generated/bind
 import { commands, commandsForOwner } from '@/api/ipcCommands'
 import { isSuperseded } from '@/utils/superseded'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { isJobSuperseded } from '@/utils/ipcError'
 
 export function useWorktreeInspection() {
   const readCommands = commandsForOwner({})
@@ -144,6 +145,7 @@ export function useWorktreeInspection() {
         return
       }
       if (result.status === 'error') {
+        if (isJobSuperseded(result.error)) return
         error.value = { ...result.error, message: WORKBENCH_COPY.fileDiffError(nextPath, result.error.message) }
         return
       }
@@ -156,7 +158,7 @@ export function useWorktreeInspection() {
       if (!valid || diffFilePath(result.data) !== nextPath) error.value = { code: 'ipc', message: WORKBENCH_COPY.invalidDiff }
       else { files.value = [result.data]; counts.hydrate(result.data) }
     } catch (reason: unknown) {
-      if (current()) {
+      if (current() && !isJobSuperseded(reason)) {
         const failure = worktreeError(reason)
         error.value = { ...failure, message: WORKBENCH_COPY.fileDiffError(nextPath, failure.message) }
       }
@@ -199,6 +201,7 @@ export function useWorktreeInspection() {
     listLoading.value = true
     const listedComparison = comparison.value
     const listedFor = workingListScope(capturedOpPath, { kind: listedComparison })
+    let superseded = false
     if (row.value === undefined || row.value.state === null || row.value.error !== null || row.value.state.worktree.prunable || row.value.state.worktree.unavailableReason != null) {
       error.value = row.value?.error ?? { code: 'worktree_not_a_working_tree', message: WORKBENCH_COPY.worktreeMissing }
       loadedFor.value = listedFor
@@ -207,12 +210,17 @@ export function useWorktreeInspection() {
     }
     try {
       const result = await readCommands.listDiffFiles(capturedOpPath, { kind: listedComparison }, null)
-      if (!current() || isSuperseded(result)) return
+      if (!current()) return
+      if (isSuperseded(result)) { superseded = true; return }
       if (worktreeGeneration !== store.worktreeGeneration || row.value === undefined || row.value.state === null || row.value.error !== null) {
         error.value = { code: 'worktree_not_a_working_tree', message: WORKBENCH_COPY.worktreeMissing }
         return
       }
-      if (result.status === 'error') { error.value = result.error; return }
+      if (result.status === 'error') {
+        if (isJobSuperseded(result.error)) superseded = true
+        else error.value = result.error
+        return
+      }
       if (!isDiffFileSummaryArray(result.data)) { error.value = { code: 'ipc', message: WORKBENCH_COPY.invalidDiff }; return }
       const previousPath = preserve ? selectedPath.value : null
       fileGeneration += 1
@@ -228,9 +236,12 @@ export function useWorktreeInspection() {
       if (selectedPath.value !== null) await selectFile(selectedPath.value, retain)
       else files.value = []
     } catch (reason: unknown) {
-      if (current()) error.value = worktreeError(reason)
+      if (current()) {
+        if (isJobSuperseded(reason)) superseded = true
+        else error.value = worktreeError(reason)
+      }
     } finally {
-      if (current()) loadedFor.value = listedFor
+      if (current() && !superseded) loadedFor.value = listedFor
       if (request === generation) listLoading.value = false
     }
   }

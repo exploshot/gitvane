@@ -1192,13 +1192,13 @@ where
     E: From<Error> + for<'a> From<&'a Error>,
 {
     let (_request, mut cancelled) = service.begin_preview_request(&request_id)?;
-    tokio::select! {
+    tokio::select!(
         result = preview_admitted_with_request(service, repo_path, connection_id, issue_id, Some(&request_id), admitted) => result,
         changed = cancelled.changed() => {
             changed.map_err(|_| E::from(invalid("issue preview cancellation unavailable")))?;
             Err(E::from(invalid("issue preview request cancelled")))
         }
-    }
+    )
 }
 
 pub async fn warm_previews_admitted<F, Fut, E>(
@@ -1218,13 +1218,13 @@ where
     if *cancelled.borrow() {
         return Ok(0);
     }
-    tokio::select! {
+    tokio::select!(
         result = warm_previews_inner(service, repo_path, connection_id, issue_ids, admitted) => result,
         changed = cancelled.changed() => {
             changed.map_err(|_| E::from(invalid("issue preview warm cancellation unavailable")))?;
             Ok(0)
         }
-    }
+    )
 }
 
 async fn warm_previews_inner<F, Fut, E>(

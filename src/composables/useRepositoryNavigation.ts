@@ -16,7 +16,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { useToastStore } from '@/stores/toasts'
 import { commands } from '@/api/ipcCommands'
 import type { IpcError } from '@/types/generated/bindings'
-import { toIpcError } from '@/utils/ipcError'
+import { isJobSuperseded, toIpcError } from '@/utils/ipcError'
 import { watch } from 'vue'
 
 export type OpenRepositoryPathResult =
@@ -263,6 +263,7 @@ export function useRepositoryNavigation() {
                 index = { token: index.token, complete: progress.data.isComplete }
               }
             } catch (reason: unknown) {
+              if (isJobSuperseded(reason)) return null
               return failLookup(toIpcError(reason, SHELL_COPY.ipcFailed), current)
             }
             return null
@@ -273,7 +274,7 @@ export function useRepositoryNavigation() {
             const workingLoad = applySelection(() => repository.loadDiff(false, tabId, workingPath))
             void workingLoad.catch(reason => {
               const live = stillCurrent()
-              if (live !== null) {
+              if (live !== null && !isJobSuperseded(reason)) {
                 live.state.diffLoadState = 'error'
                 live.state.diffError = toIpcError(reason, SHELL_COPY.ipcFailed)
               }
@@ -334,7 +335,7 @@ export function useRepositoryNavigation() {
                 historyPending = true
                 void restoreHistory().catch(reason => {
                   const live = historyCurrent()
-                  if (live !== null) live.state.commitIndexError = toIpcError(reason, SHELL_COPY.ipcFailed)
+                  if (live !== null && !isJobSuperseded(reason)) live.state.commitIndexError = toIpcError(reason, SHELL_COPY.ipcFailed)
                 }).finally(() => {
                   historyPending = false
                   settleSelection()
@@ -346,7 +347,7 @@ export function useRepositoryNavigation() {
             selectedPending = true
             void restoreSelected().catch(reason => {
               const live = stillCurrent()
-              if (live !== null) live.state.commitDiffError = toIpcError(reason, SHELL_COPY.ipcFailed)
+              if (live !== null && !isJobSuperseded(reason)) live.state.commitDiffError = toIpcError(reason, SHELL_COPY.ipcFailed)
             }).finally(() => {
               selectedPending = false
               settleSelection()

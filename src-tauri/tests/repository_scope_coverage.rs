@@ -607,7 +607,13 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
+<<<<<<< HEAD
 const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 179] = [
+||||||| eea507da0
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 178] = [
+=======
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 183] = [
+>>>>>>> origin/phase4
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
@@ -741,6 +747,13 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 179] = [
     // see NGG-1430
     ("../crates/workspace-runtime/src/agent_runs.rs", "use"),
     ("../crates/workspace-runtime/src/agent_runs.rs", "RunServices::owner_live"),
+    // see NGG-1962
+    ("../crates/workspace-runtime/src/agent_runs.rs", "RunServices::start_prepared"),
+    // see NGG-1962
+    (
+        "../crates/workspace-runtime/src/agent_run_microvm.rs",
+        "MicroVmBundle::run_user_layer_builder",
+    ),
     ("../crates/workspace-runtime/src/agent_tooling.rs", "use"),
     (
         "../crates/workspace-runtime/src/repository_scope.rs",
@@ -814,6 +827,8 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 179] = [
         "HistoryIndexService::start_admitted_history",
     ),
     ("../crates/workspace-runtime/src/history_index.rs", "HistoryIndexService::start_snapshot"),
+    // see NGG-1962
+    ("../crates/workspace-runtime/src/history_index.rs", "captured_tip_overlay"),
     // see NGG-553: transforms an admitted immutable history snapshot.
     ("../crates/workspace-runtime/src/history_index.rs", "index_snapshot"),
     // see NGG-509
@@ -881,6 +896,13 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 179] = [
     ("../crates/workspace-runtime/src/flow_live.rs", "ScopedFlowCheckGate::remove"),
     ("../crates/workspace-runtime/src/flow_live.rs", "use"),
     ("../crates/workspace-runtime/src/history_size.rs", "audit"),
+    // see NGG-1962
+    ("../crates/workspace-runtime/src/jobs.rs", "GitScheduler::execute_registered"),
+    // see NGG-1962
+    (
+        "../crates/workspace-runtime/src/operational_repository.rs",
+        "restore_repository_grant_with_store",
+    ),
     ("../crates/workspace-runtime/src/local_agent_review.rs", "prepare_local_agent_review"),
     ("../crates/workspace-runtime/src/local_review_quality.rs", "merge_with_target"),
     ("../crates/workspace-runtime/src/local_review_quality.rs", "run_checks_inner"),

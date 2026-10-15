@@ -3,11 +3,11 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { JobId } from '@/types/generated/bindings'
 import { HISTORY_PURGE_COPY, HISTORY_PURGE_POLL_INTERVAL_MS } from '@/constants/historyPurge'
-import { IPC_JOB_CANCELLED_ERROR_CODE } from '@/constants/ipcContract'
+import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 
 const commands = vi.hoisted(() => ({
   purgeHistory: vi.fn(), undoHistoryPurge: vi.fn(), finalizeHistoryPurge: vi.fn(), listHistoryPurges: vi.fn(),
-  getJobProgress: vi.fn(), cancelJob: vi.fn(), issueJobSequence: vi.fn(),
+  getJobProgress: vi.fn(), cancelJob: vi.fn(), issueJobSequence: vi.fn(), pushRefspec: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -149,6 +149,35 @@ describe('history purge wizard state', () => {
     }))
   })
 
+  it('silently settles a rejected superseded purge job', async () => {
+    const store = await confirmedPurge()
+    useMessagesStore().clear()
+    commands.purgeHistory.mockRejectedValueOnce({ code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'Older purge was superseded' })
+
+    expect(await store.purge()).toBe(false)
+    expect(commands.purgeHistory).toHaveBeenCalledTimes(2)
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    expect(useBackgroundTasksStore().tasks).toContainEqual(expect.objectContaining({ kind: 'history-purge', outcome: 'cancelled' }))
+  })
+
+  it.each(['returned', 'rejected'] as const)('keeps a %s superseded push silent', async outcome => {
+    const remote = { remote: 'origin', branch: 'main', refName: 'refs/remotes/origin/main', oldRemoteOid: 'a'.repeat(40) }
+    const store = useHistoryPurgeStore()
+    store.open(REPO)
+    store.report = { ...PREVIEW, remotesContaining: [remote] }
+    useMessagesStore().clear()
+    const failure = { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'Older push was superseded' }
+    if (outcome === 'returned') commands.pushRefspec.mockResolvedValueOnce({ status: 'error', error: failure })
+    else commands.pushRefspec.mockRejectedValueOnce(failure)
+
+    expect(await store.pushRemote(remote)).toBe(false)
+    expect(commands.pushRefspec).toHaveBeenCalledOnce()
+    expect(store.pushedRefs).toHaveLength(0)
+    expect(store.pushPending).toBe(false)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
   it('refuses a stale preview after paths change', async () => {
     commands.purgeHistory.mockResolvedValue({ status: 'ok', data: PREVIEW })
     const store = useHistoryPurgeStore()
@@ -222,8 +251,8 @@ describe('history purge wizard state', () => {
     expect(await running).toBe(false)
     expect(store.report).toBeNull()
     expect(useBackgroundTasksStore().tasks).toContainEqual(expect.objectContaining({ kind: 'history-purge', outcome: 'cancelled' }))
-    expect(useMessagesStore().items).toHaveLength(messageCount)
-    expect(useMessagesStore().items.filter(item => item.severity === 'error')).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(messageCount + 1)
+    expectPublishedError('Cancelled')
   })
 
   it('publishes a failed cancellation once through Background jobs', async () => {

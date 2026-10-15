@@ -276,7 +276,7 @@ pub use review_diff::{
     ReviewDiffEofMarkerEvidence, ReviewDiffFileEvidence, ReviewDiffHunkEvidence,
     ReviewDiffInventoryFile, ReviewDiffLineEvidence, ReviewDiffLineOrigin, ReviewDiffPatchEvidence,
     ReviewDiffPatchUnavailableReason, ReviewDiffSimilarityPolicy, checked_review_file_diff,
-    exact_tree_to_tree_review_evidence, review_commit_pair_present,
+    exact_tree_to_tree_review_evidence, review_commit_pair_present, review_head_commit_present,
 };
 pub use revision::{resolve_commit_oid_prefix, resolve_merge_base, resolve_revision};
 pub use signing::{get_signing_settings, set_global_signing_value};

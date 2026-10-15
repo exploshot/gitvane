@@ -1,5 +1,8 @@
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicUsize, Ordering},
+};
 
 use providers::contract::{
     auth::{ApiToken, AuthScheme, BoundCredential},
@@ -11,10 +14,10 @@ use providers::contract::{
 use providers::github::GithubAdapter;
 use providers::gitlab::GitlabAdapter;
 use providers::review_capture::{
-    GITHUB_REVIEW_FILES_PAGE_CEILING, MAX_GITLAB_REVIEW_VERSION_PAGES,
-    MAX_REVIEW_CAPTURE_INVENTORY_BYTES, ReviewCaptureOutcome, ReviewCaptureRefusal,
-    ReviewComparisonBaseSource, ReviewInventoryCompleteness, ReviewInventoryTruncation,
-    ReviewPatchCoverage,
+    GITHUB_REVIEW_CAPTURE_PAGE_CONCURRENCY, GITHUB_REVIEW_FILES_PAGE_CEILING,
+    MAX_GITLAB_REVIEW_VERSION_PAGES, MAX_REVIEW_CAPTURE_INVENTORY_BYTES, ReviewCaptureOutcome,
+    ReviewCaptureRefusal, ReviewComparisonBaseSource, ReviewInventoryCompleteness,
+    ReviewInventoryTruncation, ReviewPatchCoverage,
 };
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::pagination::DEFAULT_PAGE_SIZE;
@@ -37,11 +40,24 @@ const CREATED: &str = "2026-09-20T12:00:00Z";
 struct ScriptedTransport {
     replies: Mutex<VecDeque<TransportResult>>,
     requests: Mutex<Vec<Request>>,
+    delay_file_pages: bool,
+    file_pages_in_flight: AtomicUsize,
+    max_file_pages_in_flight: AtomicUsize,
 }
 
 impl ScriptedTransport {
     fn new(replies: Vec<TransportResult>) -> Arc<Self> {
-        Arc::new(Self { replies: Mutex::new(replies.into()), requests: Mutex::new(Vec::new()) })
+        Self::with_file_delay(replies, false)
+    }
+
+    fn with_file_delay(replies: Vec<TransportResult>, delay_file_pages: bool) -> Arc<Self> {
+        Arc::new(Self {
+            replies: Mutex::new(replies.into()),
+            requests: Mutex::new(Vec::new()),
+            delay_file_pages,
+            file_pages_in_flight: AtomicUsize::new(0),
+            max_file_pages_in_flight: AtomicUsize::new(0),
+        })
     }
 
     fn assert_consumed(&self) {
@@ -61,10 +77,72 @@ impl ScriptedTransport {
 impl HttpTransport for ScriptedTransport {
     fn send(&self, request: Request) -> ResponseFuture<'_> {
         Box::pin(async move {
+            let file_page = request.url().path().ends_with("/pulls/7/files");
             self.requests.lock().unwrap().push(request);
-            self.replies.lock().unwrap().pop_front().expect("unexpected provider request")
+            let reply =
+                self.replies.lock().unwrap().pop_front().expect("unexpected provider request");
+            if file_page && self.delay_file_pages {
+                let active = self.file_pages_in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                self.max_file_pages_in_flight.fetch_max(active, Ordering::SeqCst);
+                tokio::task::yield_now().await;
+                self.file_pages_in_flight.fetch_sub(1, Ordering::SeqCst);
+            }
+            reply
         })
     }
+}
+
+#[tokio::test]
+async fn github_capture_fetches_large_inventory_pages_with_bounded_overlap() {
+    const FILE_COUNT: usize = 2_101;
+    let scope = github_scope();
+    let files: Vec<_> = (0..FILE_COUNT).map(|index| github_file(index, false)).collect();
+    let mut replies = vec![
+        response(github_repository()),
+        response(github_pull(FILE_COUNT as u64, HEAD)),
+        response(compare()),
+    ];
+    replies.extend(github_file_pages(&files));
+    replies.push(response(github_pull(FILE_COUNT as u64, HEAD)));
+    let transport = ScriptedTransport::with_file_delay(replies, true);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
+    let ReviewCaptureOutcome::Captured(capture) = outcome else {
+        panic!("large inventory capture must succeed")
+    };
+    assert_eq!(capture.files.len(), FILE_COUNT);
+    assert!(transport.max_file_pages_in_flight.load(Ordering::SeqCst) >= 2);
+    assert!(
+        transport.max_file_pages_in_flight.load(Ordering::SeqCst)
+            <= GITHUB_REVIEW_CAPTURE_PAGE_CONCURRENCY
+    );
+    transport.assert_consumed();
+}
+
+#[tokio::test]
+async fn github_local_capture_fences_the_head_without_fetching_file_pages() {
+    const FILE_COUNT: usize = 2_718;
+    let scope = github_scope();
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository()),
+        response(github_pull(FILE_COUNT as u64, HEAD)),
+        response(compare()),
+        response(github_pull(FILE_COUNT as u64, HEAD)),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome =
+        adapter.capture_review_inventory_with_local(&repository(&scope), 7, true).await.unwrap();
+    let ReviewCaptureOutcome::Captured(capture) = outcome else {
+        panic!("local capture must succeed")
+    };
+    assert_eq!(
+        capture.inventory_completeness,
+        ReviewInventoryCompleteness::Truncated(ReviewInventoryTruncation::LocalInventorySelected)
+    );
+    assert_eq!(capture.inventory_provenance.expected_file_count, FILE_COUNT);
+    assert!(capture.files.is_empty());
+    assert!(!transport.request_paths().iter().any(|path| path.ends_with("/pulls/7/files")));
+    transport.assert_consumed();
 }
 
 fn response(value: Value) -> TransportResult {

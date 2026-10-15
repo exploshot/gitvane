@@ -21,6 +21,7 @@ import {
   REVIEW_HEAD_RESTART_LIMIT,
   REVIEW_SECOND_PAGE_ORDINAL,
   REVIEW_PRECOMPUTE_POLL_MS,
+  reviewTaskProgress,
 } from '@/constants/reviewAnalysis'
 import type { ReviewCaptureRefusal } from '@/constants/reviewAnalysis'
 import { REVIEW_PAGE_PIN_LIMIT, REVIEW_RECORD_LIMIT, reviewAnalysisMessage, reviewAnalysisScopeKey, useReviewAnalysisStore, validManifest, validPage } from '@/stores/reviewAnalysis'
@@ -334,6 +335,18 @@ describe('review analysis store', () => {
     expect(tasks.tasks.filter(candidate => candidate.kind === 'review-analysis')).toHaveLength(1)
     tasks.abandon(id)
   })
+
+  it('keeps unresolved and unmeasured stages indeterminate', () => {
+    expect(reviewTaskProgress({ phase: 'resolving' }, 'resolving')).toBeNull()
+    expect(reviewTaskProgress({ phase: 'preparingRepository' }, 'preparingRepository')).toBeNull()
+    expect(reviewTaskProgress({ phase: 'analyzing', stage: 'grouping' }, 'analyzing')).toBeNull()
+    expect(reviewTaskProgress({ phase: 'analyzing' }, 'analyzing')).toBeNull()
+    expect(reviewTaskProgress({ phase: 'analyzing', stage: 'saving', stacksTotal: 0 }, 'analyzing')).toBeNull()
+    expect(reviewTaskProgress({ phase: 'analyzing', stage: 'processingFiles', filesDone: 0, filesTotal: 10 }, 'analyzing')).toBeNull()
+    expect(reviewTaskProgress({ phase: 'analyzing', stage: 'processingFiles', filesDone: 1, filesTotal: 10 }, 'analyzing'))
+      .toBeGreaterThan(0)
+  })
+
 
   it('leaves the resolving phase after a reloaded webview loses its progress channel', async () => {
     vi.useFakeTimers()

@@ -397,6 +397,9 @@ fn refusal_rejection(refusal: &ReviewCaptureRefusal) -> ReviewCaptureRejection {
             ReviewInventoryTruncation::ProviderTruncated => {
                 ReviewCaptureRejection::InventoryProviderTruncated
             }
+            ReviewInventoryTruncation::LocalInventorySelected => {
+                ReviewCaptureRejection::LocalRepositoryRequired
+            }
             ReviewInventoryTruncation::ProtocolBytesExceeded => {
                 ReviewCaptureRejection::InventoryProtocolBytesExceeded
             }

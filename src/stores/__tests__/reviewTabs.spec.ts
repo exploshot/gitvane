@@ -957,6 +957,41 @@ describe('auto-paging the files section', () => {
     expect(reviews.records[id].filesPageError).toBeNull()
   })
 
+  it('requests large GitHub file windows concurrently and applies pages in order', async () => {
+    const reviews = useReviewTabsStore()
+    const id = open()
+    const total = 301
+    const first = review()
+    first.request.changedFiles = total
+    first.files.nextCursor = 'https://api.github.com/repositories/42/pulls/7/files?per_page=100&page=2'
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: first })
+    await reviews.load(id)
+    const pending = Array.from({ length: 3 }, () => deferred<unknown>())
+    commands.loadProviderReviewPage.mockImplementation((_repo, _number, _head, _section, cursor: string) => {
+      const page = Number(new URL(cursor).searchParams.get('page'))
+      const request = pending[page - 2]
+      if (request === undefined) throw new Error(`Unexpected provider page ${page}`)
+      return request.promise
+    })
+    const paging = reviews.autoPageFiles(id)
+    await Promise.resolve()
+    expect(commands.loadProviderReviewPage).toHaveBeenCalledTimes(3)
+    for (const page of [4, 2, 3]) {
+      const start = (page - 2) * 100
+      const request = pending[page - 2]
+      if (request === undefined) throw new Error(`Missing provider page ${page}`)
+      request.resolve({ status: 'ok', data: { kind: 'files', page: {
+        items: Array.from({ length: 100 }, (_, index) => changedFile(`file-${start + index}.ts`)),
+        nextCursor: page === 4 ? null : `https://api.github.com/repositories/42/pulls/7/files?per_page=100&page=${page + 1}`,
+      } } })
+    }
+    await paging
+    expect(reviews.records[id].detail?.files.items).toHaveLength(total)
+    expect(reviews.records[id].detail?.files.items[1]?.path).toBe('file-0.ts')
+    expect(reviews.records[id].detail?.files.items[201]?.path).toBe('file-200.ts')
+    expect(reviews.records[id].detail?.files.nextCursor).toBeNull()
+  })
+
   it('cancels in-flight auto-paging when the tab reloads with a new generation', async () => {
     const reviews = useReviewTabsStore()
     const id = open()

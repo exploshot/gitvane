@@ -25,7 +25,7 @@ import { couplingFilePaths } from '@/utils/repositoryCoupling'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { BACKGROUND_TASK_PERCENT, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
-import { reviewProgressFraction, reviewProgressTaskDetail } from '@/constants/reviewAnalysis'
+import { reviewTaskProgress, reviewProgressTaskDetail } from '@/constants/reviewAnalysis'
 import type { ReviewMode } from '@/constants/reviewAnalysis'
 import type { ReviewStackScope } from '@/constants/reviewFileTree'
 const workspace = useWorkspaceStore()
@@ -74,8 +74,11 @@ watch(() => [activeAnalysisOwnerKey.value, analysis.active.phase, analysis.activ
     const task = analysis.analysisTask(ownerKey)
     if (task === undefined) return
     backgroundTasks.describe(task.taskId, reviewProgressTaskDetail(phase, progress, analyzing, analysis.active.headRestartCount))
-    if (phase !== null) backgroundTasks.report(task.taskId,
-      Math.round(reviewProgressFraction(progress, phase) * BACKGROUND_TASK_PERCENT), BACKGROUND_TASK_PERCENT)
+    if (phase !== null) {
+      const fraction = reviewTaskProgress(progress, phase)
+      backgroundTasks.report(task.taskId, Math.round((fraction ?? 0) * BACKGROUND_TASK_PERCENT),
+        fraction === null ? null : BACKGROUND_TASK_PERCENT)
+    }
   })
 const localReview = computed(() => localTab.value === null ? null : localPullRequests.reviews[localTab.value.id] ?? null)
 const providerCouplingPath = ref<string | null>(null)

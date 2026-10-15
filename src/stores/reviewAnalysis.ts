@@ -43,7 +43,7 @@ import {
   REVIEW_HEAD_RESTART_LIMIT,
   REVIEW_PAGE_PROGRESS_TOTAL,
   REVIEW_PROGRESS_PHASES,
-  reviewProgressFraction,
+  reviewTaskProgress,
   reviewProgressTaskDetail,
 } from '@/constants/reviewAnalysis'
 import type { ReviewCaptureRefusal } from '@/constants/reviewAnalysis'
@@ -972,7 +972,9 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       if (task === undefined) return
       const tasks = useBackgroundTasksStore()
       tasks.describe(task.taskId, reviewProgressTaskDetail(accepted.phase, accepted, this.active.analyzing, this.active.headRestartCount))
-      tasks.report(task.taskId, Math.round(reviewProgressFraction(accepted, accepted.phase) * BACKGROUND_TASK_PERCENT), BACKGROUND_TASK_PERCENT)
+      const fraction = reviewTaskProgress(accepted, accepted.phase)
+      tasks.report(task.taskId, Math.round((fraction ?? 0) * BACKGROUND_TASK_PERCENT),
+        fraction === null ? null : BACKGROUND_TASK_PERCENT)
     },
     activate(scope: ReviewAnalysisScope): ReviewAnalysisRecord {
       const key = reviewAnalysisScopeKey(scope)

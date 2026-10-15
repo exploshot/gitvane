@@ -480,7 +480,7 @@ describe('GcReviewConstellation', () => {
     expect(empty.get('.review-constellation-empty').text()).toContain(REVIEW_ANALYSIS_COPY.noPlanBody)
     expect(empty.find('.review-canvas-stage').exists()).toBe(false)
     const busy = mount(GcReviewConstellation, { props: { analysis: null, density: '1x', analyzing: true } })
-    expect(busy.find('.gc-skeleton').exists()).toBe(false)
+    expect(busy.get('[data-ui="review-constellation.skeleton"]').text()).toBe('')
     const failed = mount(GcReviewConstellation, { props: { analysis: null, density: '1x', error: 'The saved analysis is stale.' } })
     expect(failed.get('.review-constellation-empty').text()).not.toContain(REVIEW_ANALYSIS_COPY.unavailableBody)
     expect(failed.text()).not.toContain('The saved analysis is stale.')
@@ -797,7 +797,7 @@ describe('GcReviewConstellation', () => {
     expect(empty.get('.review-constellation-empty').text()).toContain(REVIEW_ANALYSIS_COPY.noPlanBody)
     expect(empty.find('.review-canvas-stage').exists()).toBe(false)
     const busy = mount(GcReviewConstellation, { props: { analysis: null, density: '1x', analyzing: true } })
-    expect(busy.find('.gc-skeleton').exists()).toBe(false)
+    expect(busy.get('[data-ui="review-constellation.skeleton"]').findAll('span')).toHaveLength(5)
     const raw = "store operation 'review_analysis_save' has no column"
     const failed = mount(GcReviewConstellation, { props: { analysis: null, density: '1x', error: raw } })
     expect(failed.find('.review-constellation-error').exists()).toBe(false)
@@ -817,6 +817,19 @@ describe('GcReviewConstellation', () => {
     expect(wrapper.find('.review-constellation-busy').exists()).toBe(false)
   })
 
+  it('keeps a text-free skeleton until a partial stack contains visible cards', () => {
+    const plan = analysis()
+    const wrapper = mount(GcReviewConstellation, { props: {
+      analysis: { ...plan, stacks: [], files: [], fileTree: [], relations: [] },
+      density: '1x', analyzing: true,
+    } })
+    const skeleton = wrapper.get('[data-ui="review-constellation.skeleton"]')
+    expect(skeleton.text()).toBe('')
+    expect(skeleton.findAll('span')).toHaveLength(5)
+    expect(wrapper.find('[data-ui="review-constellation.progress"]').exists()).toBe(false)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  })
+
   it('omits inline sync precompute progress', () => {
     const wrapper = mount(GcReviewConstellation, { props: {
       analysis: null, density: '1x', analyzing: false,
@@ -827,10 +840,11 @@ describe('GcReviewConstellation', () => {
 
   it('keeps analysis progress in Background jobs', () => {
     const wrapper = mount(GcReviewConstellation, { props: { analysis: null, density: '1x', analyzing: true } })
-    const state = wrapper.get('.review-constellation-empty')
+    const state = wrapper.get('[data-ui="review-constellation.skeleton"]')
     expect(state.attributes('aria-hidden')).toBe('true')
     expect(state.text()).toBe('')
     expect(state.find('progress').exists()).toBe(false)
+    expect(state.find('[role="alert"]').exists()).toBe(false)
     expect(state.findAll('button')).toHaveLength(0)
   })
 

@@ -1,5 +1,6 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 
+use futures_util::stream::{self, StreamExt};
 use reqwest::StatusCode;
 use serde_json::Value;
 use shared_errors::{Error, Result};
@@ -10,12 +11,14 @@ use crate::contract::{
 };
 use crate::github::{GithubAdapter, borrow_path, page_query, positive_number};
 use crate::gitlab::GitlabAdapter;
-use crate::transport::pagination::PageCursor;
+use crate::transport::pagination::{DEFAULT_PAGE_SIZE, PageCursor};
 use crate::{github, gitlab, wire};
 
 pub const MAX_REVIEW_CAPTURE_INVENTORY_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_GITLAB_REVIEW_VERSION_PAGES: usize = 4;
 pub const GITHUB_REVIEW_FILES_PAGE_CEILING: usize = 3_000;
+pub const GITHUB_REVIEW_CAPTURE_PAGE_CONCURRENCY: usize = 4;
+pub const GITHUB_REVIEW_CAPTURE_CONCURRENT_PAGE_THRESHOLD: usize = 20;
 pub const GITHUB_CHANGE_REQUEST_HEAD_REF_PREFIX: &str = "refs/pull/";
 pub const GITLAB_CHANGE_REQUEST_HEAD_REF_PREFIX: &str = "refs/merge-requests/";
 pub const CHANGE_REQUEST_HEAD_REF_SUFFIX: &str = "/head";
@@ -75,6 +78,7 @@ pub enum ReviewInventoryCompleteness {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReviewInventoryTruncation {
     ProviderTruncated,
+    LocalInventorySelected,
     ProtocolBytesExceeded,
     RepeatedCursor,
     ExpectedCountMismatch,
@@ -166,6 +170,15 @@ impl GithubAdapter {
         repository: &RepositoryIdentity,
         number: u64,
     ) -> Result<ReviewCaptureOutcome> {
+        self.capture_review_inventory_with_local(repository, number, false).await
+    }
+
+    pub async fn capture_review_inventory_with_local(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        local_inventory: bool,
+    ) -> Result<ReviewCaptureOutcome> {
         let repository_path = self.repository_path(repository).await?;
         let opening =
             github_start_without_compare(self, &repository_path, repository, number).await?;
@@ -175,6 +188,18 @@ impl GithubAdapter {
                 ReviewCaptureRefusal::CandidateBaseUnavailable,
             ));
         };
+        if local_inventory {
+            return github_truncated_capture(
+                self,
+                &repository_path,
+                repository,
+                number,
+                before,
+                comparison_candidate,
+                ReviewInventoryTruncation::LocalInventorySelected,
+            )
+            .await;
+        }
         let ExpectedInventory::Exact(expected_file_count) = before.expected_inventory else {
             return github_truncated_capture(
                 self,
@@ -183,6 +208,7 @@ impl GithubAdapter {
                 number,
                 before,
                 comparison_candidate,
+                ReviewInventoryTruncation::ProviderTruncated,
             )
             .await;
         };
@@ -194,6 +220,7 @@ impl GithubAdapter {
                 number,
                 before,
                 comparison_candidate,
+                ReviewInventoryTruncation::ProviderTruncated,
             )
             .await;
         }
@@ -217,12 +244,39 @@ impl GitlabAdapter {
         repository: &RepositoryIdentity,
         number: u64,
     ) -> Result<ReviewCaptureOutcome> {
+        self.capture_review_inventory_with_local(repository, number, false).await
+    }
+
+    pub async fn capture_review_inventory_with_local(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        local_inventory: bool,
+    ) -> Result<ReviewCaptureOutcome> {
         let before = gitlab_start(self, repository, number).await?;
         let Some(comparison_candidate) = before.comparison_candidate.clone() else {
             return Ok(ReviewCaptureOutcome::Refused(
                 ReviewCaptureRefusal::GitlabDiffBaseUnavailable,
             ));
         };
+        if local_inventory {
+            let after = gitlab_start(self, repository, number).await?;
+            if !same_acquisition(&before, &after) {
+                return Ok(ReviewCaptureOutcome::Refused(
+                    ReviewCaptureRefusal::ChangedDuringCapture {
+                        before: before.tuple,
+                        after: after.tuple,
+                    },
+                ));
+            }
+            return Ok(truncated_capture(
+                before,
+                after.tuple,
+                comparison_candidate,
+                ReviewInventoryCountProvenance::GitlabMergeRequestAndVersion,
+                ReviewInventoryTruncation::LocalInventorySelected,
+            ));
+        }
         let ExpectedInventory::Exact(expected_file_count) = before.expected_inventory else {
             let after = gitlab_start(self, repository, number).await?;
             if !same_acquisition(&before, &after) {
@@ -238,6 +292,7 @@ impl GitlabAdapter {
                 after.tuple,
                 comparison_candidate,
                 ReviewInventoryCountProvenance::GitlabMergeRequestAndVersion,
+                ReviewInventoryTruncation::ProviderTruncated,
             ));
         };
         let selected_version = before.selected_version.as_ref().ok_or_else(|| {
@@ -304,6 +359,7 @@ async fn github_truncated_capture(
     number: u64,
     before: CaptureStart,
     comparison_candidate: ReviewComparisonCandidate,
+    truncation: ReviewInventoryTruncation,
 ) -> Result<ReviewCaptureOutcome> {
     let after = github_start_without_compare(adapter, repository_path, repository, number).await?;
     if !same_acquisition(&before, &after) {
@@ -317,6 +373,7 @@ async fn github_truncated_capture(
         after.tuple,
         comparison_candidate,
         ReviewInventoryCountProvenance::GithubPullChangedFiles,
+        truncation,
     ))
 }
 
@@ -325,6 +382,7 @@ fn truncated_capture(
     after: ReviewCaptureTuple,
     comparison_candidate: ReviewComparisonCandidate,
     expected_file_count_provenance: ReviewInventoryCountProvenance,
+    truncation: ReviewInventoryTruncation,
 ) -> ReviewCaptureOutcome {
     let expected_file_count = match before.expected_inventory {
         ExpectedInventory::Exact(count) => count,
@@ -336,9 +394,7 @@ fn truncated_capture(
         after,
         comparison_candidate,
         selected_version: before.selected_version,
-        inventory_completeness: ReviewInventoryCompleteness::Truncated(
-            ReviewInventoryTruncation::ProviderTruncated,
-        ),
+        inventory_completeness: ReviewInventoryCompleteness::Truncated(truncation),
         inventory_provenance: ReviewInventoryProvenance {
             expected_file_count,
             expected_file_count_provenance,
@@ -611,6 +667,50 @@ async fn collect_github_files(
 ) -> Result<CollectedFiles> {
     let mut path = repository_path.to_vec();
     path.extend(["pulls".into(), positive_number(number)?, "files".into()]);
+    let page_count = expected_file_count.div_ceil(DEFAULT_PAGE_SIZE as usize);
+    if page_count > GITHUB_REVIEW_CAPTURE_CONCURRENT_PAGE_THRESHOLD {
+        let first =
+            adapter.client().page(&borrow_path(&path), &page_query(), PageCursor::First).await?;
+        let mut pages = VecDeque::from([first]);
+        if pages.front().and_then(|page| page.next.as_ref()).is_some() {
+            let remaining = stream::iter(2..=page_count)
+                .map(|number| {
+                    let path = &path;
+                    async move {
+                        let mut query = page_query();
+                        query.push(("page", number.to_string()));
+                        let url = adapter
+                            .scope()
+                            .instance()
+                            .origin()
+                            .resolve(&borrow_path(path), &query)?;
+                        adapter
+                            .client()
+                            .page(&borrow_path(path), &page_query(), PageCursor::Next(url))
+                            .await
+                    }
+                })
+                .buffered(GITHUB_REVIEW_CAPTURE_PAGE_CONCURRENCY)
+                .collect::<Vec<_>>()
+                .await;
+            for page in remaining {
+                pages.push_back(page?);
+            }
+        }
+        return collect_pages(
+            move |_| {
+                std::future::ready(pages.pop_front().ok_or_else(|| Error::Validation {
+                    reason:
+                        "provider review inventory ended before its declared file count".to_owned(),
+                }))
+            },
+            expected_file_count,
+            ReviewInventoryCountProvenance::GithubPullChangedFiles,
+            ReviewPatchProvenance::GithubFiles,
+            parse_github_file,
+        )
+        .await;
+    }
     collect_pages(
         |cursor| async { adapter.client().page(&borrow_path(&path), &page_query(), cursor).await },
         expected_file_count,

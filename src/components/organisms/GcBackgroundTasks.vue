@@ -182,6 +182,10 @@ onBeforeUnmount(() => {
           class="h-1 w-gc-48 shrink-0 overflow-hidden rounded-full bg-bd" aria-hidden="true">
           <span class="block h-full rounded-full bg-ac" :style="{ width: `${percent(current)}%` }" />
         </span>
+        <span v-else-if="current.kind === 'review-analysis' && current.phase === 'running'"
+          data-ui="background-tasks.status-indeterminate" class="h-1 w-gc-48 shrink-0 overflow-hidden rounded-full bg-bd" aria-hidden="true">
+          <span class="block h-full w-1/3 rounded-full bg-ac motion-safe:animate-pulse" />
+        </span>
         <span v-if="others > 0" class="font-mono text-tx2" data-ui="background-tasks.more">{{ copy.more(others) }}</span>
       </template>
       <GcIcon v-else name="check" size="tiny" aria-hidden="true" />

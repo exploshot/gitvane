@@ -14,6 +14,7 @@ import GcReviewConstellationFoldNode from '@/components/molecules/GcReviewConste
 import GcReviewCanvasCard from '@/components/organisms/GcReviewCanvasCard.vue'
 import GcReviewCommentableDiff from '@/components/organisms/GcReviewCommentableDiff.vue'
 import GcReviewConstellationToolbar from '@/components/molecules/GcReviewConstellationToolbar.vue'
+import GcReviewConstellationSkeleton from '@/components/molecules/GcReviewConstellationSkeleton.vue'
 import { useReviewConstellationController } from '@/composables/useReviewConstellationController'
 import { reviewConstellationKey } from '@/composables/reviewConstellationContext'
 import type { ReviewConstellationProps, ReviewConstellationEvents } from '@/composables/reviewConstellationTypes'
@@ -105,7 +106,7 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
       class="review-canvas"
       :aria-busy="busy"
     >
-      <div v-if="busy && analysis === null" class="review-constellation-empty" aria-hidden="true" />
+      <GcReviewConstellationSkeleton v-if="busy && layout.nodes.length === 0" />
       <div v-else-if="repositoryUnavailable" class="review-constellation-empty">
         <GcEmptyState :icon="REVIEW_ANALYSIS_ICONS.noPlan" :line="emptyLine" :detail="emptyDetail" />
         <GcButton variant="primary" @click="emit('linkRepository')">{{ actionLabel }}</GcButton>

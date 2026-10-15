@@ -74,8 +74,9 @@ class MakefileDaggerContractTests(unittest.TestCase):
                 self.assertEqual(result.stdout.count('generate-types --source=.'), 1)
                 self.assertEqual(result.stdout.count('export --path=src/types/generated'), 1)
                 self.assertEqual(result.stdout.count(f' {builder} --source=.'), 1)
-                self.assertEqual(result.stdout.count('gate.py owner'), 1)
+                self.assertEqual(result.stdout.count('gate.py acquire'), 1)
                 self.assertEqual(result.stdout.count('gate.py release'), 1)
+                self.assertEqual(result.stdout.count('--evidence-lock "'), 2)
                 self.assertIn('--qa-mcp="false"', result.stdout)
                 if builder == 'tauri-build':
                     self.assertIn(f'--target="{target}"', result.stdout)

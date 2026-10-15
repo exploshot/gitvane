@@ -84,6 +84,63 @@ class GateLockTests(unittest.TestCase):
             self.assertTrue(lock.is_dir())
             self.assertEqual(gate.release(self.arguments(lock)), 0)
 
+    def test_evidence_lock_blocks_other_engine_in_same_worktree(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            evidence = root / 'evidence.lock'
+            first = self.arguments(root / 'engine-one.lock', token='first')
+            first.evidence_lock = evidence
+            second = self.arguments(root / 'engine-two.lock', token='second')
+            second.evidence_lock = evidence
+            self.assertEqual(gate.acquire(first), 0)
+            try:
+                output = io.StringIO()
+                with contextlib.redirect_stderr(output):
+                    self.assertEqual(gate.acquire(second), BUSY_STATUS)
+                self.assertIn(str(evidence), output.getvalue())
+                self.assertFalse(Path(second.lock).exists())
+            finally:
+                self.assertEqual(gate.release(first), 0)
+            self.assertEqual(gate.acquire(second), 0)
+            self.assertTrue(Path(second.lock).is_dir())
+            self.assertTrue(evidence.is_dir())
+            self.assertEqual(gate.release(second), 0)
+            self.assertFalse(evidence.exists())
+
+    def test_engine_contention_releases_other_worktree_evidence_lock(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            first = self.arguments(root / 'engine.lock', token='first')
+            first.evidence_lock = root / 'first-evidence.lock'
+            second = self.arguments(root / 'engine.lock', token='second')
+            second.evidence_lock = root / 'second-evidence.lock'
+            self.assertEqual(gate.acquire(first), 0)
+            try:
+                self.assertEqual(gate.acquire(second), BUSY_STATUS)
+                self.assertFalse(second.evidence_lock.exists())
+            finally:
+                self.assertEqual(gate.release(first), 0)
+
+    def test_supervised_process_is_recorded_on_both_locks(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            arguments = self.arguments(root / 'engine.lock')
+            arguments.evidence_lock = root / 'evidence.lock'
+            arguments.log = root / 'gate.log'
+            arguments.raw = root / 'gate.raw.log'
+            arguments.silence_seconds = 5
+            arguments.stream = False
+            arguments.command = [sys.executable, '-c', 'print("fixture", flush=True)']
+            self.assertEqual(gate.acquire(arguments), 0)
+            try:
+                self.assertEqual(gate.run(arguments), 0)
+                groups = [gate.group_file(lock).read_text()
+                          for lock in (arguments.lock, arguments.evidence_lock)]
+                self.assertEqual(len(groups), 2)
+                self.assertEqual(groups[0], groups[1])
+            finally:
+                self.assertEqual(gate.release(arguments), 0)
+
     def test_linked_worktrees_share_engine_lock_and_other_engine_proceeds(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -106,7 +163,10 @@ class GateLockTests(unittest.TestCase):
 
             makefile = (SOURCE.parents[2] / 'Makefile').read_text()
             self.assertIn('GATE_LOCK := $(shell python3 tools/ci/gate.py lock-path', makefile)
+            self.assertIn('GATE_EVIDENCE_LOCK := $(shell git rev-parse --git-path gate.evidence.lock)', makefile)
             self.assertIn('gate.py acquire --lock "$(GATE_LOCK)"', makefile)
+            self.assertIn('gate.py acquire --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)"', makefile)
+            self.assertIn('gate.py release --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)"', makefile)
 
             def run(cwd, *arguments):
                 return subprocess.run([sys.executable, str(SOURCE), *arguments], cwd=cwd,
@@ -121,6 +181,13 @@ class GateLockTests(unittest.TestCase):
             self.assertEqual(shared, path(second, 'docker-container://engine', 'ssh://host'))
             self.assertEqual(shared, path(repository, 'docker-container://engine', 'ssh://host'))
             self.assertEqual(shared.parent, (repository / '.git').resolve())
+            evidence_paths = []
+            for worktree in (first, second):
+                result = subprocess.run(['git', 'rev-parse', '--git-path', 'gate.evidence.lock'],
+                                        cwd=worktree, capture_output=True, text=True, check=True)
+                evidence_paths.append(Path(result.stdout.strip()).resolve())
+            self.assertEqual(len(evidence_paths), EXPECTED_WORKTREES)
+            self.assertEqual(len(set(evidence_paths)), EXPECTED_WORKTREES)
             other = path(second, 'docker-container://other-engine', 'ssh://host')
             self.assertNotEqual(shared, other)
             self.assertNotEqual(shared, path(second, 'docker-container://engine', 'ssh://other-host'))

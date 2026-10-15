@@ -11,6 +11,9 @@ DAGGER_ENGINE_OPTIONAL :=
 ifeq ($(origin DAGGER_ENGINE),command line)
 DAGGER_ENGINE_OPTIONAL := yes
 endif
+ifeq ($(origin DAGGER_CALL),command line)
+DAGGER_ENGINE_OPTIONAL := yes
+endif
 ifeq ($(DAGGER_ENGINE),)
 DAGGER_LOCAL_DEFAULT := yes
 ifeq ($(DAGGER_ENGINE_OPTIONAL),)
@@ -45,6 +48,7 @@ override GATE_DAGGER_RUN := $(DAGGER_CALL) -m ci
 LANE_CACHE_BUST ?=
 LANE_RUN_ID := $(if $(LANE_CACHE_BUST),$(shell python3 -c 'import uuid; print(uuid.uuid4())'),)
 GATE_LOCK := $(shell python3 tools/ci/gate.py lock-path --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)")
+GATE_EVIDENCE_LOCK := $(shell git rev-parse --git-path gate.evidence.lock)
 GATE_RAW_LOG := $(shell git rev-parse --git-path gate.raw.log)
 TE_GATE_LOCK_WAIT ?= 0
 GATE_LOCK_TOKEN := $(if $(GATE_LOCK_TOKEN),$(GATE_LOCK_TOKEN),$(shell python3 -c "import secrets; print(secrets.token_hex(16))"))
@@ -65,6 +69,9 @@ $(error VERIFY_REPORT_ALL must be 0 or 1)
 endif
 ifeq ($(GATE_LOCK),)
 $(error Unable to resolve the shared gate lock path)
+endif
+ifeq ($(GATE_EVIDENCE_LOCK),)
+$(error Unable to resolve the worktree evidence lock path)
 endif
 
 .PHONY: fmt lint test test-fe verify-fast verify generate-types check-ipc-bindings capture-ipc-bindings-contract generate-lockfile generate-web-lockfile generate-cargo-lockfile lint-musl typecheck lint-fe gate-lock-acquire gate-lock-release test-repository-leases build _tauri-build _tauri-macos-experimental-build
@@ -101,7 +108,7 @@ build-cli: gate-lock-acquire
 	@set -eu; temporary=; \
 	cleanup() { status=$$?; trap - EXIT INT TERM HUP; \
 		if [ -n "$$temporary" ]; then rm -rf "$$temporary" || status=1; fi; \
-		python3 tools/ci/gate.py release --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN" || status=1; exit "$$status"; }; \
+		python3 tools/ci/gate.py release --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)" --token "$$GATE_LOCK_TOKEN" || status=1; exit "$$status"; }; \
 	trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; \
 	target="$${CLI_TARGET:-}"; \
 	test -n "$$target" || { echo 'build-cli: no CLI_TARGET for this host; pass CLI_TARGET explicitly' >&2; exit 1; }; \
@@ -393,13 +400,13 @@ lint-fe:
 
 gate-lock-acquire:
 	@[ -n "$(DAGGER_ENGINE_OPTIONAL)" ] || command -v nix >/dev/null || { echo "gate-lock: nix not found, cannot pin the Dagger engine" >&2; exit 1; }
-	@python3 tools/ci/gate.py acquire --lock "$(GATE_LOCK)" --pid "$$PPID" --token "$$GATE_LOCK_TOKEN" --wait "$(TE_GATE_LOCK_WAIT)" --goal "$(if $(MAKECMDGOALS),$(MAKECMDGOALS),build-daemon)"
+	@python3 tools/ci/gate.py acquire --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)" --pid "$$PPID" --token "$$GATE_LOCK_TOKEN" --wait "$(TE_GATE_LOCK_WAIT)" --goal "$(if $(MAKECMDGOALS),$(MAKECMDGOALS),build-daemon)"
 
 gate-lock-release:
-	@python3 tools/ci/gate.py release --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN"
+	@python3 tools/ci/gate.py release --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)" --token "$$GATE_LOCK_TOKEN"
 
 verify-fast: gate-lock-acquire
-	@trap 'status=$$?; trap - EXIT; python3 tools/ci/gate.py release --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN" || status=1; rm -f "$(GATE_RAW_LOG).fast.verdict" || status=1; exit "$$status"' EXIT; \
+	@trap 'status=$$?; trap - EXIT; python3 tools/ci/gate.py release --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)" --token "$$GATE_LOCK_TOKEN" || status=1; rm -f "$(GATE_RAW_LOG).fast.verdict" || status=1; exit "$$status"' EXIT; \
 	python3 tools/ci/gate.py preflight --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --log "$(GATE_RAW_LOG).fast.verdict" || exit 1; \
 	set --; \
 	sdk="$${MACOS_SDK:-}"; \
@@ -410,13 +417,13 @@ verify-fast: gate-lock-acquire
 	fi; \
 	rm -f .gate.fast.log .gate.fast.sha; \
 	if [ -z "$$(git status --porcelain --untracked-files=all)" ]; then \
-		$(DAGGER_DEV_SHELL) python3 tools/ci/gate.py verify --stream --log .gate.fast.log --stamp .gate.fast.sha --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) "$$@"; \
+		$(DAGGER_DEV_SHELL) python3 tools/ci/gate.py verify --stream --log .gate.fast.log --stamp .gate.fast.sha --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)" --token "$$GATE_LOCK_TOKEN" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) "$$@"; \
 	else \
-		$(DAGGER_DEV_SHELL) python3 tools/ci/gate.py run --stream --log "$(GATE_RAW_LOG).fast.verdict" --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) "$$@"; \
+		$(DAGGER_DEV_SHELL) python3 tools/ci/gate.py run --stream --log "$(GATE_RAW_LOG).fast.verdict" --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)" --token "$$GATE_LOCK_TOKEN" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) "$$@"; \
 	fi
 
 verify: gate-lock-acquire
-	@trap 'python3 tools/ci/gate.py release --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN"' EXIT; \
+	@trap 'python3 tools/ci/gate.py release --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)" --token "$$GATE_LOCK_TOKEN"' EXIT; \
 	rm -f .gate.log .gate.sha; \
 	python3 tools/ci/gate.py preflight --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --log .gate.log || exit 1; \
 	set --; \
@@ -426,7 +433,7 @@ verify: gate-lock-acquire
 		test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { printf '%s\n' 'GATE RED' 'verify: MACOS_SDK does not point to a complete macOS SDK directory' > .gate.log; echo 'verify: MACOS_SDK does not point to a complete macOS SDK directory' >&2; exit 1; }; \
 		set -- "--macos-sdk=$$sdk"; \
 	fi; \
-	$(DAGGER_DEV_SHELL) python3 tools/ci/gate.py verify --stream --log .gate.log --stamp .gate.sha --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN" -- $(GATE_DAGGER_RUN) verify --source=. --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) $(GATE_REPORT_ALL_ARG) "$$@"
+	$(DAGGER_DEV_SHELL) python3 tools/ci/gate.py verify --stream --log .gate.log --stamp .gate.sha --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)" --token "$$GATE_LOCK_TOKEN" -- $(GATE_DAGGER_RUN) verify --source=. --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) $(GATE_REPORT_ALL_ARG) "$$@"
 
 .PHONY: test-youtrack
 test-youtrack:

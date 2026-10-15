@@ -19,10 +19,11 @@ class TauriBuildMakeTests(unittest.TestCase):
         gate = root / 'tools/ci/gate.py'
         gate.parent.mkdir(parents=True)
         shutil.copyfile(ROOT / 'tools/ci/gate.py', gate)
+        shutil.copyfile(ROOT / 'tools/ci/read_dagger_var.py', gate.with_name('read_dagger_var.py'))
         binary = root / 'bin'
         binary.mkdir()
         nix = binary / 'nix'
-        nix.write_text('#!/bin/sh\nexit 99\n')
+        nix.write_text('#!/bin/sh\ntest "$1" = develop && test "$2" = --command || exit 99\nshift 2\nexec "$@"\n')
         nix.chmod(0o700)
         capture = root / 'arguments.json'
         exporter = root / 'dagger-fixture'
@@ -33,7 +34,7 @@ class TauriBuildMakeTests(unittest.TestCase):
                             'sys.exit(int(os.environ["RESULT"]))\n')
         exporter.chmod(0o700)
         lock = root / 'gate.lock'
-        result = subprocess.run(['make', 'tauri-build', f'DAGGER_RUN={exporter}',
+        result = subprocess.run(['make', 'tauri-build', f'DAGGER_CALL={exporter}',
                                  'DAGGER_ENGINE=tcp://fixture.invalid:1234',
                                  f'GATE_LOCK={lock}', f'TAURI_TARGET={target}', f'TAURI_QA_MCP={qa}'],
                                 cwd=root, env={**os.environ, 'CAPTURE': str(capture), 'RESULT': str(status),

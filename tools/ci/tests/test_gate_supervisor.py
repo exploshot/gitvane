@@ -501,7 +501,7 @@ class GateSupervisorTests(unittest.TestCase):
                    'tauri-macos-experimental-build', 'tauri-bundle')
         self.assertEqual(len(targets), 4)
         self.assertIn('export GATE_LOCK_TOKEN', make)
-        self.assertIn('gate.py release --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN"', make)
+        self.assertIn('gate.py release --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)" --token "$$GATE_LOCK_TOKEN"', make)
         for target in targets:
             recipe = make.split(f'\n{target}: gate-lock-acquire\n', 1)[1].split('\n\n', 1)[0]
             self.assertIn('gate-lock-release', recipe)
@@ -526,14 +526,17 @@ class GateSupervisorTests(unittest.TestCase):
                 'pathlib.Path(path).write_text("fixture")\n')
             exporter.chmod(0o700)
             lock = root / 'gate.lock'
+            evidence = root / 'evidence.lock'
             result = subprocess.run(
                 ['make', 'remote-live-testbin', f'DAGGER_CALL={exporter}',
                  'DAGGER_ENGINE=tcp://fixture.invalid:1234', f'GATE_LOCK={lock}',
+                 f'GATE_EVIDENCE_LOCK={evidence}',
                  'GATE_RAW_LOG=unused'],
                 cwd=root, env={**os.environ, 'PATH': f'{binary}{os.pathsep}{os.environ["PATH"]}'},
                 capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertFalse(lock.exists())
+            self.assertFalse(evidence.exists())
             self.assertEqual((root / 'dist/live-remote/live_remote').read_text(), 'fixture')
 
     def test_stream_copies_child_output_to_raw_and_terminal(self):

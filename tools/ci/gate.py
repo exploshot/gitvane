@@ -177,7 +177,7 @@ def lock_path(args):
     return 0
 
 
-def acquire(args):
+def acquire_one(args):
     lock = Path(args.lock)
     waited = 0
     absent_failures = 0
@@ -214,6 +214,22 @@ def acquire(args):
                 lock.rmdir()
                 print(f'gate-lock: failed to record owner at {lock}: {error}', file=sys.stderr)
                 return 1
+
+
+def acquire(args):
+    evidence_lock = getattr(args, 'evidence_lock', None)
+    if not evidence_lock:
+        return acquire_one(args)
+    evidence = copy.copy(args)
+    evidence.lock = evidence_lock
+    status = acquire_one(evidence)
+    if status:
+        return status
+    status = acquire_one(args)
+    if status and release_one(evidence):
+        print(f'gate-lock: failed to release evidence lock at {evidence.lock}', file=sys.stderr)
+        return 1
+    return status
 
 
 def alive(pid):
@@ -273,7 +289,7 @@ def stale(args):
     return 0
 
 
-def release(args):
+def release_one(args):
     path = owner_file(args.lock)
     try:
         if path.read_text().strip().split()[1:] != [args.token]:
@@ -289,6 +305,16 @@ def release(args):
     except (OSError, ValueError):
         return 1
     return 0
+
+
+def release(args):
+    status = release_one(args)
+    evidence_lock = getattr(args, 'evidence_lock', None)
+    if status or not evidence_lock:
+        return status
+    evidence = copy.copy(args)
+    evidence.lock = evidence_lock
+    return release_one(evidence)
 
 
 def stop(group):
@@ -352,6 +378,8 @@ def run(args):
                                        start_new_session=True, cwd=getattr(args, 'cwd', None))
             if getattr(args, 'lock', None):
                 record_group(args.lock, args.token, process.pid)
+            if getattr(args, 'evidence_lock', None):
+                record_group(args.evidence_lock, args.token, process.pid)
             if received:
                 try:
                     os.killpg(process.pid, received[0])
@@ -581,6 +609,7 @@ def main():
     path.add_argument('--docker-host', default='')
     take = commands.add_parser('acquire')
     take.add_argument('--lock', required=True)
+    take.add_argument('--evidence-lock')
     take.add_argument('--pid', required=True, type=int)
     take.add_argument('--token', required=True)
     take.add_argument('--wait', required=True, type=int)
@@ -588,6 +617,8 @@ def main():
     for action in ('owner', 'stale', 'release'):
         sub = commands.add_parser(action)
         sub.add_argument('--lock', required=True)
+        if action == 'release':
+            sub.add_argument('--evidence-lock')
         if action == 'owner':
             sub.add_argument('--pid', required=True, type=int)
         if action != 'stale':
@@ -600,6 +631,7 @@ def main():
         supervise.add_argument('--silence-seconds', required=True, type=silence_seconds)
         if action != 'lane':
             supervise.add_argument('--lock')
+            supervise.add_argument('--evidence-lock')
             supervise.add_argument('--token')
             supervise.add_argument('--stream', action='store_true')
         if action == 'verify':

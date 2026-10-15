@@ -34,6 +34,7 @@ class CliTargetSelectionTests(unittest.TestCase):
             environment['TEST_UNAME_MACHINE'] = machine
             command = [MAKE, '--silent', 'print-cli-target',
                        'DAGGER_ENGINE=fixture', f'GATE_LOCK={root / "gate.lock"}',
+                       f'GATE_EVIDENCE_LOCK={root / "evidence.lock"}',
                        f'GATE_RAW_LOG={root / "gate.raw.log"}']
             if override is not None:
                 command.append(f'CLI_TARGET={override}')

@@ -10,6 +10,7 @@ import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { useRepositoryStore } from '@/stores/repository'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { useMessagesStore } from '@/stores/messages'
+import { isJobSuperseded } from '@/utils/ipcError'
 import type { RepositoryTabSlice } from '@/stores/repository'
 
 export type OwnershipFreshness = { kind: 'live' } | { kind: 'degraded'; reason: OwnershipWatchReason }
@@ -142,7 +143,8 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
           : standalone || recoveringPath || listenerFailed || response.state === 'readError'
             ? REPOSITORY_REFRESH.intervalMs : null
         if (delay !== null) timer = setTimeout(() => { timer = null; void read() }, delay)
-      } catch {
+      } catch (reason) {
+        if (isJobSuperseded(reason)) return
         if (currentRequest === request) {
           result.value = { state: 'readError', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }
           timer = setTimeout(() => { timer = null; void read() }, REPOSITORY_REFRESH.intervalMs)

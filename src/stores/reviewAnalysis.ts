@@ -308,9 +308,9 @@ function currentFailure(record: ReviewAnalysisRecord): ReviewAnalysisFailureStat
 }
 
 function reportableFailure(record: ReviewAnalysisRecord): ReviewAnalysisFailureState | undefined {
-  const firstPage = reportableFailedPages(record)[0]
-  if (firstPage !== undefined) {
-    return record.failures[failureSource(REVIEW_FAILURE_SOURCE.page, String(firstPage))]
+  const page = reportablePage(record)
+  if (page !== undefined) {
+    return record.failures[failureSource(REVIEW_FAILURE_SOURCE.page, String(page))]
   }
   const failures = Object.values(record.failures)
   const otherFailure = failures.filter(failure => !failure.repositoryUnavailable).at(-1)
@@ -326,13 +326,21 @@ function reportableFailedPages(record: ReviewAnalysisRecord): number[] {
   ]
 }
 
+function reportablePage(record: ReviewAnalysisRecord): number | undefined {
+  const pages = reportableFailedPages(record)
+  return pages.find(ordinal => record.pageRecoveries[ordinal] === 'linkLocalRepository')
+    ?? pages.find(ordinal => record.pageRecoveries[ordinal] === 'syncAndRetry')
+    ?? pages[0]
+}
+
 function reportableRecovery(record: ReviewAnalysisRecord): ReviewAnalysisRecovery | null {
+  const page = reportablePage(record)
+  if (page !== undefined) {
+    const recovery = record.pageRecoveries[page]
+    return recovery === 'linkLocalRepository' || recovery === 'syncAndRetry' ? recovery : null
+  }
   const failure = reportableFailure(record)
-  if (failure !== undefined) return failure.recovery
-  const page = reportableFailedPages(record)[0]
-  if (page === undefined) return null
-  const recovery = record.pageRecoveries[page]
-  return recovery === 'linkLocalRepository' || recovery === 'syncAndRetry' ? recovery : null
+  return failure?.recovery ?? null
 }
 
 function syncFailure(record: ReviewAnalysisRecord): void {
@@ -648,13 +656,19 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       if (review === null || activeToastKey === null) return
       const record = this.active
       const failedPages = reportableFailedPages(record)
+      const page = reportablePage(record)
       const failure = reportableFailure(record)
       const messageKey = failure?.repositoryUnavailable === true
         ? reviewRepositoryUnavailableMessageKey(review) : activeToastKey
+      const obsoleteKey = messageKey === activeToastKey ? reviewRepositoryUnavailableMessageKey(review) : activeToastKey
+      const messages = useMessagesStore()
+      if (messages.items.some(item => item.key === obsoleteKey && item.identity.kind === 'review-analysis')) {
+        messages.dismissKey(obsoleteKey)
+        toasts.remove(obsoleteKey)
+      }
       const toast = toasts.items.find(item => item.key === messageKey)
       if (failure === undefined && failedPages.length === 0) {
         toasts.remove(activeToastKey)
-        const messages = useMessagesStore()
         messages.dismissKey(activeToastKey)
         const repositoryKey = reviewRepositoryUnavailableMessageKey(review)
         if (messages.items.some(item => item.key === repositoryKey && item.identity.kind === 'review-analysis')) {
@@ -666,9 +680,9 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const headOid = record.manifest?.scope.headOid ?? this.activeHeadOid
       if (update.kind === 'failure' && (!sameReview(update.review, review)
         || this.activeKey !== reviewKey(review, update.headOid) && record.manifest?.scope.headOid !== update.headOid)) return
-      const message = failure?.message ?? record.pageErrors[failedPages[0]!]
+      const message = failure?.message ?? (page === undefined ? undefined : record.pageErrors[page])
       if (message === undefined) return
-      const detail = failure?.details ?? record.pageErrorDetails[failedPages[0]!]
+      const detail = failure?.details ?? (page === undefined ? undefined : record.pageErrorDetails[page])
       const recovery = reportableRecovery(record)
       const actionLabel = recovery === 'linkLocalRepository' ? REVIEW_ANALYSIS_COPY.linkLocalRepository
         : recovery === 'syncAndRetry' ? REVIEW_RECOVERY_COPY.syncAndRetry : REVIEW_ANALYSIS_COPY.retry
@@ -684,11 +698,11 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         && (reportableFailure(this.active) !== undefined || reportableFailedPages(this.active).length > 0)
         && reportableRecovery(this.active) === recovery
         && (recovery === null || this.recoveryHandlers !== null)
-        && useMessagesStore().items.some(item => item.id === toastId)
-      toastId = useMessagesStore().add({
+        && messages.items.some(item => item.id === toastId)
+      toastId = messages.add({
         key: messageKey,
         identity: { kind: 'review-analysis', subject: activeToastKey },
-        failure: { kind: 'review-analysis', code: failure?.code ?? record.pageErrorCodes[failedPages[0]!] ?? 'ipc',
+        failure: { kind: 'review-analysis', code: failure?.code ?? (page === undefined ? undefined : record.pageErrorCodes[page]) ?? 'ipc',
           provider: review.connectionId, repository: review.fullPath },
         severity: failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE ? 'warning' : 'error',
         source: REVIEW_ANALYSIS_COPY.title,
@@ -702,7 +716,14 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             if (recovery !== null) {
               const handlers = this.recoveryHandlers
               if (handlers === null) return
+              const previousGeneration = this.requestGeneration
+              const previousFailedPages = reportableFailedPages(this.active)
+              const previousHeadOid = this.active.manifest?.scope.headOid
               await handlers[recovery]()
+              if (this.requestGeneration !== previousGeneration && this.activeReview !== null
+                && sameReview(this.activeReview, review) && this.active.manifest?.scope.headOid === previousHeadOid) {
+                await Promise.all(previousFailedPages.map(ordinal => this.requestPage(ordinal)))
+              }
               return
             }
             const current = this.active

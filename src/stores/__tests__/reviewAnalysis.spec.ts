@@ -1611,7 +1611,7 @@ describe('review analysis store', () => {
     expect(mockCommands.analyzePullRequest).toHaveBeenCalledOnce()
   })
 
-  it('reports a validation page failure while another page has a repository unavailable state', async () => {
+  it('offers repository linking when another page has a validation failure', async () => {
     const plan = analysis()
     plan.stacks = ['first', 'second'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))
     mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
@@ -1626,11 +1626,57 @@ describe('review analysis store', () => {
     expect(store.active.pageErrors[REVIEW_FIRST_PAGE_ORDINAL]).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
     expect(store.active.pageErrors[REVIEW_SECOND_PAGE_ORDINAL]).toBe(REVIEW_ANALYSIS_COPY.invalidPayload)
     expect(useMessagesStore().items).toMatchObject([{
-      failure: { kind: 'review-analysis', code: 'validation' },
-      text: REVIEW_ANALYSIS_COPY.invalidPayload,
-      detail: 'Invalid page payload',
+      failure: { kind: 'review-analysis', code: 'repository_not_in_session' },
+      text: REVIEW_REPOSITORY_UNAVAILABLE,
+      detail: 'Repository grant lost',
+      action: { label: REVIEW_ANALYSIS_COPY.linkLocalRepository },
     }])
     expect(useToastStore().items).toHaveLength(1)
+  })
+
+  const mixedPageFailures = [
+    { name: 'retry and sync', recoveries: ['retry', 'syncAndRetry'], action: 'syncAndRetry' },
+    { name: 'retry and link', recoveries: ['retry', 'linkLocalRepository'], action: 'linkLocalRepository' },
+    { name: 'retry, sync and link', recoveries: ['retry', 'syncAndRetry', 'linkLocalRepository'], action: 'linkLocalRepository' },
+  ] as const
+
+  it.each(mixedPageFailures)('resolves every failed page after $name recovery', async ({ recoveries, action }) => {
+    const plan = analysis()
+    plan.stacks = recoveries.map((_, ordinal) => reviewStack({
+      id: `stack-${ordinal}`, title: `Stack ${ordinal}`, explanation: '', fileIds: [],
+    }))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+    const attempts = recoveries.map(() => 0)
+    mockCommands.getReviewAnalysisPage.mockImplementation(async (_review, ordinal: number) => {
+      attempts[ordinal] = (attempts[ordinal] ?? 0) + 1
+      if (attempts[ordinal] > 1) return ok(pages[ordinal])
+      const recovery = recoveries[ordinal]
+      if (recovery === 'syncAndRetry') throw captureRefusal('changeRequestMismatch')
+      if (recovery === 'linkLocalRepository') {
+        return { status: 'error', error: { code: 'repository_not_in_session', message: 'Repository grant lost' } }
+      }
+      return { status: 'error', error: { code: 'transport', message: 'Page transport failed' } }
+    })
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    if (recoveries.length > 2) await store.focusStack(1)
+    expect(Object.keys(store.active.pageErrors)).toHaveLength(recoveries.length)
+    expect(recoveries.map((_, ordinal) => store.active.pageRecoveries[ordinal])).toEqual(recoveries)
+    const reload = vi.fn(async () => { await store.load(review, headOid, true) })
+    const linkLocalRepository = action === 'linkLocalRepository' ? reload : vi.fn(async () => {})
+    const syncAndRetry = action === 'syncAndRetry' ? reload : vi.fn(async () => {})
+    store.setRecoveryHandlers({ linkLocalRepository, syncAndRetry })
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.action?.label).toBe(action === 'linkLocalRepository'
+      ? REVIEW_ANALYSIS_COPY.linkLocalRepository : REVIEW_RECOVERY_COPY.syncAndRetry)
+    expect(messages[0]?.action?.disabled?.()).toBe(false)
+    await messages[0]?.action?.run()
+    expect(reload).toHaveBeenCalledOnce()
+    expect(attempts).toEqual(recoveries.map(() => 2))
+    expect(Object.keys(store.active.pageErrors)).toHaveLength(0)
+    expect(Object.keys(store.active.pages)).toHaveLength(recoveries.length)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('offers sync recovery when a page load reports a recoverable capture refusal', async () => {

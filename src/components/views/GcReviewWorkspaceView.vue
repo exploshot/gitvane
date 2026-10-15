@@ -298,7 +298,7 @@ async function linkRepository(): Promise<void> {
     if (providerTab.value?.id !== current.id) return
     void drafts.refreshRepository(current.id)
     const headOid = record.value?.detail?.request.headOid ?? null
-    void trackAnalysis(current.review, headOid, () => analysis.load(current.review, headOid, true), loadAnalysis)
+    await trackAnalysis(current.review, headOid, () => analysis.load(current.review, headOid, true), loadAnalysis)
   } catch {
     toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: 'error', message: REVIEW_REPOSITORY_LINK_COPY.failed })
   } finally { shell.repositoryPickerOpen = false }
@@ -313,7 +313,7 @@ async function recover(): Promise<void> {
     await reviews.load(current.id)
     if (providerTab.value?.id !== current.id) return
     const headOid = reviews.records[current.id]?.detail?.request.headOid
-    if (headOid !== undefined) void trackAnalysis(
+    if (headOid !== undefined) await trackAnalysis(
       current.review, headOid, () => analysis.analyze(current.review, headOid),
       analyze,
     )

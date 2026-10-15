@@ -32,7 +32,9 @@ const OPERATION: &str = "advisory_corpus";
 const INVALID_STATE: &str = "invalid advisory corpus state";
 const INVALID_PATH: &str = "corpus path must be bounded UTF-8";
 const FUTURE_TIMESTAMP: &str = "corpus timestamp is in the future";
+// see NGG-1951
 const VACUUM: &str = "PRAGMA incremental_vacuum;";
+// see NGG-1951
 const INITIALIZE: &str = "PRAGMA auto_vacuum = INCREMENTAL; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;";
 
 pub struct AdvisoryStore {
@@ -61,6 +63,7 @@ impl AdvisoryStore {
         records::text(rendered, shared_types::MAX_DEPENDENCY_PATH_BYTES)?;
         create_private_file(&path)?;
         let mut connection = SqliteConnection::establish(rendered).map_err(database_error)?;
+        // see NGG-1951
         connection
             .batch_execute(&format!(
                 "PRAGMA busy_timeout = {BUSY_TIMEOUT_MILLISECONDS}; {INITIALIZE} PRAGMA wal_autocheckpoint = {WAL_AUTOCHECKPOINT_PAGES};"

@@ -1,3 +1,4 @@
+use diesel::dsl::{exists, not};
 use diesel::prelude::*;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
@@ -5,7 +6,7 @@ use shared_types::{DroppedEntityChange, NewDroppedEntityChange};
 
 use crate::sql::error::{list_limit_exceeded, map_backend_error};
 use crate::sql::limits::MAX_DROPPED_ENTITY_CHANGES_PER_STACK;
-use crate::sql::schema::dropped_entity_change;
+use crate::sql::schema::{dropped_entity_change, stack_operation};
 use crate::sql::tables::DROPPED_ENTITY_CHANGE_TABLE;
 
 const INSERT_OPERATION: &str = "dropped_entity_change_insert";
@@ -16,11 +17,10 @@ const COMMIT_OPERATION: &str = "dropped_entity_change_commit";
 const INVALID_RECORD: &str = "dropped entity change has invalid fields";
 const PENDING: &str = "pending";
 const COMMITTED: &str = "committed";
-const VISIBLE_OPERATION: &str = "NOT EXISTS (SELECT 1 FROM stack_operation WHERE stack_operation.id = dropped_entity_change.operation_id AND stack_operation.repository_identity = dropped_entity_change.repository_identity AND stack_operation.state != 'completed')";
+const COMPLETED: &str = "completed";
 const MAX_DROPPED_TEXT_BYTES: usize = 1024 * 1024;
 const GIT_OID_HEX_LENGTH: usize = 40;
 const SHA256_HEX_LENGTH: usize = 64;
-const RETAIN_STACK_CHANGES: &str = "DELETE FROM dropped_entity_change WHERE repository_identity = ? AND state = 'committed' AND id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY stack_id ORDER BY recorded_at_unix_ms DESC, id DESC) AS stack_position FROM dropped_entity_change WHERE repository_identity = ? AND state = 'committed') WHERE stack_position > ?)";
 const DROPPED_CHANGE_LIST_OVERFLOW_PROBE_ROWS: i64 = 1;
 
 #[derive(Queryable, Selectable)]
@@ -137,11 +137,32 @@ pub fn commit_operation(
             )
             .set(dropped_entity_change::state.eq(COMMITTED))
             .execute(connection)?;
-            diesel::sql_query(RETAIN_STACK_CHANGES)
-                .bind::<diesel::sql_types::Text, _>(repository_identity)
-                .bind::<diesel::sql_types::Text, _>(repository_identity)
-                .bind::<diesel::sql_types::BigInt, _>(MAX_DROPPED_ENTITY_CHANGES_PER_STACK)
-                .execute(connection)?;
+            let retained = diesel::alias!(crate::sql::schema::dropped_entity_change as retained);
+            let retained_ids = retained
+                .filter(
+                    retained
+                        .field(dropped_entity_change::repository_identity)
+                        .eq(dropped_entity_change::repository_identity),
+                )
+                .filter(
+                    retained
+                        .field(dropped_entity_change::stack_id)
+                        .eq(dropped_entity_change::stack_id),
+                )
+                .filter(retained.field(dropped_entity_change::state).eq(COMMITTED))
+                .order((
+                    retained.field(dropped_entity_change::recorded_at_unix_ms).desc(),
+                    retained.field(dropped_entity_change::id).desc(),
+                ))
+                .limit(MAX_DROPPED_ENTITY_CHANGES_PER_STACK)
+                .select(retained.field(dropped_entity_change::id));
+            diesel::delete(
+                dropped_entity_change::table
+                    .filter(dropped_entity_change::repository_identity.eq(repository_identity))
+                    .filter(dropped_entity_change::state.eq(COMMITTED))
+                    .filter(not(dropped_entity_change::id.eq_any(retained_ids))),
+            )
+            .execute(connection)?;
             Ok(())
         })
         .map_err(|error| map_backend_error(COMMIT_OPERATION, DROPPED_ENTITY_CHANGE_TABLE, error))?;
@@ -191,7 +212,15 @@ pub fn list(
         .filter(dropped_entity_change::repository_identity.eq(repository_identity))
         .filter(dropped_entity_change::stack_id.eq(stack_id))
         .filter(dropped_entity_change::state.eq(COMMITTED))
-        .filter(diesel::dsl::sql::<diesel::sql_types::Bool>(VISIBLE_OPERATION))
+        .filter(not(exists(
+            stack_operation::table
+                .filter(stack_operation::id.eq(dropped_entity_change::operation_id))
+                .filter(
+                    stack_operation::repository_identity
+                        .eq(dropped_entity_change::repository_identity),
+                )
+                .filter(stack_operation::state.ne(COMPLETED)),
+        )))
         .order((
             dropped_entity_change::recorded_at_unix_ms.desc(),
             dropped_entity_change::id.desc(),
@@ -223,7 +252,15 @@ pub fn mark_reviewed(
             .filter(dropped_entity_change::repository_identity.eq(repository_identity))
             .filter(dropped_entity_change::stack_id.eq(stack_id))
             .filter(dropped_entity_change::state.eq(COMMITTED))
-            .filter(diesel::dsl::sql::<diesel::sql_types::Bool>(VISIBLE_OPERATION))
+            .filter(not(exists(
+                stack_operation::table
+                    .filter(stack_operation::id.eq(dropped_entity_change::operation_id))
+                    .filter(
+                        stack_operation::repository_identity
+                            .eq(dropped_entity_change::repository_identity),
+                    )
+                    .filter(stack_operation::state.ne(COMPLETED)),
+            )))
             .filter(dropped_entity_change::reviewed_at_unix_ms.is_null()),
     )
     .set(dropped_entity_change::reviewed_at_unix_ms.eq(reviewed_at_unix_ms))

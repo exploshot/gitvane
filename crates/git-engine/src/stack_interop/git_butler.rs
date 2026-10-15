@@ -1,13 +1,14 @@
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
+use diesel::prelude::*;
 use git2::{ErrorCode, Repository};
 use rusqlite::Connection;
 use shared_errors::Error;
 use shared_types::{ForeignStackTool, StackUnimportableItem, StackUnimportableReason};
 
 use super::source::{
-    TableColumn, bounded_row_count, bounded_text, database_sidecar_busy, entry_present,
+    TableColumn, bounded_row_count, bounded_text, database_sidecar_busy, diesel_err, entry_present,
     open_database_copy, read_bounded_beneath, sqlite_err, table_present, table_shape,
 };
 use super::{
@@ -80,15 +81,44 @@ const HEADS_SHAPE: [ColumnShape; 7] = [
     ColumnShape("archived", INTEGER_TYPE, true, 0),
     ColumnShape("review_id", TEXT_TYPE, false, 0),
 ];
+mod foreign_schema {
+    diesel::table! {
+        __diesel_schema_migrations (version) {
+            version -> Text,
+        }
+    }
+
+    diesel::table! {
+        vb_state (id) {
+            id -> BigInt,
+            default_target_branch_name -> Nullable<Text>,
+            default_target_remote_name -> Nullable<Text>,
+        }
+    }
+
+    diesel::table! {
+        vb_stacks (id) {
+            id -> Text,
+            sort_order -> BigInt,
+            in_workspace -> BigInt,
+        }
+    }
+
+    diesel::table! {
+        vb_stack_heads (stack_id, position) {
+            stack_id -> Text,
+            position -> BigInt,
+            name -> Text,
+            pr_number -> Nullable<BigInt>,
+            archived -> BigInt,
+        }
+    }
+}
+
+use foreign_schema::{__diesel_schema_migrations, vb_stack_heads, vb_stacks, vb_state};
+
+// see NGG-1951
 const USER_VERSION_QUERY: &str = "PRAGMA user_version";
-const MIGRATION_PRESENT_QUERY: &str =
-    "SELECT COUNT(*) FROM __diesel_schema_migrations WHERE version = ?1";
-const STATE_QUERY: &str =
-    "SELECT default_target_branch_name, default_target_remote_name FROM vb_state LIMIT 2";
-const STACKS_QUERY: &str =
-    "SELECT id, in_workspace FROM vb_stacks ORDER BY sort_order, id LIMIT ?1";
-const HEADS_QUERY: &str = "SELECT stack_id, name, pr_number, archived FROM vb_stack_heads \
-     ORDER BY stack_id, position LIMIT ?1";
 const TARGET_MISSING_REASON: &str = "GitButler metadata records no single default target branch";
 const REMOTE_REF_INVALID_REASON: &str = "GitButler default target remote reference is invalid";
 const TARGET_REF_CONFIG_KEY: &str = "gitbutler.project.targetref";
@@ -132,12 +162,13 @@ pub(crate) fn read(git: &Repository) -> Result<Option<ForeignRead>, Error> {
     let bytes = read_bounded_beneath(&root, &relative, FOREIGN_STACK_DATABASE_MAX_BYTES)?;
     ensure_idle(&database_path)?;
     let copy = open_database_copy(bytes)?;
-    supported_schema(&copy.connection)?;
+    let mut typed = copy.diesel_connection()?;
+    supported_schema(&copy.connection, &mut typed)?;
     let target = match default_target_from_config(git)? {
         Some(target) => target,
-        None => default_target(&copy.connection)?,
+        None => default_target(&mut typed)?,
     };
-    let (stacks, skipped) = stacks(&copy.connection, &target)?;
+    let (stacks, skipped) = stacks(&mut typed, &target)?;
     Ok(Some(ForeignRead {
         detection: ForeignStackDetection {
             tool: TOOL,
@@ -217,7 +248,7 @@ fn ensure_idle(database_path: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-fn supported_schema(connection: &Connection) -> Result<(), Error> {
+fn supported_schema(connection: &Connection, typed: &mut SqliteConnection) -> Result<(), Error> {
     let user_version: i64 =
         connection.query_row(USER_VERSION_QUERY, [], |row| row.get(0)).map_err(sqlite_err)?;
     if user_version != SUPPORTED_USER_VERSION {
@@ -229,9 +260,11 @@ fn supported_schema(connection: &Connection) -> Result<(), Error> {
     if !table_present(connection, MIGRATIONS_TABLE)? {
         return Err(schema_unsupported(TOOL, MISSING_MIGRATION_FOUND));
     }
-    let applied: i64 = connection
-        .query_row(MIGRATION_PRESENT_QUERY, [REQUIRED_MIGRATION], |row| row.get(0))
-        .map_err(sqlite_err)?;
+    let applied: i64 = __diesel_schema_migrations::table
+        .filter(__diesel_schema_migrations::version.eq(REQUIRED_MIGRATION))
+        .count()
+        .get_result(typed)
+        .map_err(diesel_err)?;
     if applied == 0 {
         return Err(schema_unsupported(TOOL, MISSING_MIGRATION_FOUND));
     }
@@ -283,17 +316,12 @@ fn default_target_from_config(git: &Repository) -> Result<Option<DefaultTarget>,
     Ok(Some(DefaultTarget { branch: branch.to_string(), fallback_ref: Some(target_ref) }))
 }
 
-fn default_target(connection: &Connection) -> Result<DefaultTarget, Error> {
-    let mut statement = connection.prepare(STATE_QUERY).map_err(sqlite_err)?;
-    let rows = statement
-        .query_map([], |row| {
-            Ok((row.get::<_, Option<String>>(0)?, row.get::<_, Option<String>>(1)?))
-        })
-        .map_err(sqlite_err)?;
-    let mut targets = Vec::new();
-    for row in rows {
-        targets.push(row.map_err(sqlite_err)?);
-    }
+fn default_target(connection: &mut SqliteConnection) -> Result<DefaultTarget, Error> {
+    let targets: Vec<(Option<String>, Option<String>)> = vb_state::table
+        .select((vb_state::default_target_branch_name, vb_state::default_target_remote_name))
+        .limit(2)
+        .load(connection)
+        .map_err(diesel_err)?;
     let [(Some(branch), remote)] = <[_; 1]>::try_from(targets)
         .map_err(|_| Error::Validation { reason: TARGET_MISSING_REASON.to_string() })?
     else {
@@ -315,19 +343,20 @@ fn default_target(connection: &Connection) -> Result<DefaultTarget, Error> {
 }
 
 fn stacks(
-    connection: &Connection,
+    connection: &mut SqliteConnection,
     target: &DefaultTarget,
 ) -> Result<(Vec<ForeignStack>, Vec<StackUnimportableItem>), Error> {
     let stack_limit = row_limit(FOREIGN_STACK_MAX_STACKS, TOO_MANY_STACKS_REASON)?;
-    let mut statement = connection.prepare(STACKS_QUERY).map_err(sqlite_err)?;
-    let rows = statement
-        .query_map([stack_limit], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))
-        .map_err(sqlite_err)?;
+    let rows: Vec<(String, i64)> = vb_stacks::table
+        .order((vb_stacks::sort_order.asc(), vb_stacks::id.asc()))
+        .limit(stack_limit)
+        .select((vb_stacks::id, vb_stacks::in_workspace))
+        .load(connection)
+        .map_err(diesel_err)?;
     let mut stack_order: Vec<String> = Vec::new();
     let mut stack_meta: BTreeMap<String, StackMeta> = BTreeMap::new();
     let mut heads_by_stack: BTreeMap<String, Vec<StackHead>> = BTreeMap::new();
-    for row in rows {
-        let (stack_id, in_workspace) = row.map_err(sqlite_err)?;
+    for (stack_id, in_workspace) in rows {
         let stack_id = bounded_text(stack_id)?;
         bounded_row_count(
             stack_order.len().saturating_add(1),
@@ -340,20 +369,19 @@ fn stacks(
         stack_order.push(stack_id);
     }
     let head_limit = row_limit(FOREIGN_STACK_MAX_BRANCHES, TOO_MANY_BRANCHES_REASON)?;
-    let mut statement = connection.prepare(HEADS_QUERY).map_err(sqlite_err)?;
-    let rows = statement
-        .query_map([head_limit], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Option<i64>>(2)?,
-                row.get::<_, i64>(3)?,
-            ))
-        })
-        .map_err(sqlite_err)?;
+    let rows: Vec<(String, String, Option<i64>, i64)> = vb_stack_heads::table
+        .order((vb_stack_heads::stack_id.asc(), vb_stack_heads::position.asc()))
+        .limit(head_limit)
+        .select((
+            vb_stack_heads::stack_id,
+            vb_stack_heads::name,
+            vb_stack_heads::pr_number,
+            vb_stack_heads::archived,
+        ))
+        .load(connection)
+        .map_err(diesel_err)?;
     let mut head_count = 0_usize;
-    for row in rows {
-        let (stack_id, name, pr_number, archived) = row.map_err(sqlite_err)?;
+    for (stack_id, name, pr_number, archived) in rows {
         head_count = head_count.saturating_add(1);
         bounded_row_count(head_count, FOREIGN_STACK_MAX_BRANCHES, TOO_MANY_BRANCHES_REASON)?;
         let Some(heads) = heads_by_stack.get_mut(&stack_id) else {

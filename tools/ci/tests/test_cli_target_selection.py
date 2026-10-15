@@ -15,6 +15,10 @@ class CliTargetSelectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             shutil.copyfile(ROOT / 'Makefile', root / 'Makefile')
+            (root / 'tools/ci').mkdir(parents=True)
+            for name in ('gate.py', 'read_dagger_var.py'):
+                shutil.copyfile(ROOT / 'tools/ci' / name, root / 'tools/ci' / name)
+            subprocess.run(['git', 'init', '-q', str(root)], check=True)
             binary = root / 'bin'
             binary.mkdir()
             uname = binary / 'uname'
@@ -34,6 +38,7 @@ class CliTargetSelectionTests(unittest.TestCase):
             environment['TEST_UNAME_MACHINE'] = machine
             command = [MAKE, '--silent', 'print-cli-target',
                        'DAGGER_ENGINE=fixture', f'GATE_LOCK={root / "gate.lock"}',
+                       f'GATE_EVIDENCE_LOCK={root / "evidence.lock"}',
                        f'GATE_RAW_LOG={root / "gate.raw.log"}']
             if override is not None:
                 command.append(f'CLI_TARGET={override}')

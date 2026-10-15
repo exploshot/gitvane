@@ -483,18 +483,8 @@ tauri_specta::collect_commands![
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(field, result.stderr)
 
-    def test_capture_rejects_dagger_run_without_module_call_override(self):
-        result = subprocess.run(
-            [
-                "make",
-                "capture-ipc-bindings-contract",
-                "DAGGER_RUN=true",
-            ],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("DAGGER_RUN override requires a DAGGER_CALL override", result.stderr)
-        self.assertNotIn("IPC_BASELINE_COMMIT is required", result.stderr)
+    def test_capture_uses_protected_watchdog(self):
+        source = (ROOT / 'Makefile').read_text()
+        self.assertIn('override WATCH_DAGGER_CALL :=', source)
+        capture = source.split('\ncapture-ipc-bindings-contract:\n', 1)[1].split('\ndefine export-lockfile', 1)[0]
+        self.assertEqual(capture.count('$(WATCH_DAGGER_CALL)'), 2)

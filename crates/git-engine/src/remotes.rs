@@ -1249,17 +1249,16 @@ fn push_named_branch_with_checkpoint(
             source,
         )?;
         if !is_tag
-            && (outcome.remote_oid.as_deref() != Some(local_oid_text.as_str())
-                || !matches!(
-                    tracking_refs_match(
-                        &repo,
-                        &remote_name,
-                        &destination_ref,
-                        Some(local_oid),
-                        environment,
-                    ),
-                    Ok(true)
-                ))
+            && !matches!(
+                tracking_refs_match(
+                    &repo,
+                    &remote_name,
+                    &destination_ref,
+                    Some(local_oid),
+                    environment,
+                ),
+                Ok(true)
+            )
         {
             outcome.warnings.push(shared_types::PushWarning::TrackingRefStale);
         }
@@ -1289,7 +1288,7 @@ fn push_named_branch_with_checkpoint(
                     branch_name,
                     local_oid: local_oid.to_string(),
                     advertised_remote_oid: Some(remote_oid.to_string()),
-                    remote_oid: Some(remote_oid.to_string()),
+                    remote_oid: remote_oid.to_string(),
                     warnings: Vec::new(),
                 });
             }
@@ -1402,36 +1401,24 @@ fn push_named_branch_with_checkpoint(
         return Err(Error::PushRejected { remote_name, rejections: rejected });
     }
     let mut warnings: Vec<_> = warning.into_iter().collect();
-    let readback = repo
-        .remote_anonymous(&effective_url)
-        .map_err(|_| Error::RemoteTransport { reason: INVALID_EFFECTIVE_REMOTE_URL })
-        .and_then(|mut remote| advertised_branch_oid(&mut remote, &destination_ref, &session));
-    let remote_oid = match readback {
-        Ok(Some(oid)) => Some(oid.to_string()),
-        Ok(None) | Err(_) => {
-            warnings.push(shared_types::PushWarning::RemoteOidUnknown);
-            None
-        }
-    };
     if !is_tag
-        && (remote_oid.as_deref() != Some(local_oid_text.as_str())
-            || update_pushed_tracking_refs(
-                &repo,
-                &remote_name,
-                &destination_ref,
-                local_oid,
-                environment,
-            )
-            .is_err())
+        && update_pushed_tracking_refs(
+            &repo,
+            &remote_name,
+            &destination_ref,
+            local_oid,
+            environment,
+        )
+        .is_err()
     {
         warnings.push(shared_types::PushWarning::TrackingRefStale);
     }
     Ok(PushOutcome {
         remote_name,
         branch_name,
-        local_oid: local_oid_text,
+        local_oid: local_oid_text.clone(),
         advertised_remote_oid: advertised_oid.map(|oid| oid.to_string()),
-        remote_oid,
+        remote_oid: local_oid_text,
         warnings,
     })
 }

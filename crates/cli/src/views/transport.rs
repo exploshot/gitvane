@@ -9,13 +9,10 @@ const NO_UPDATES: &str = "No updates.\n";
 const PUSH_TITLE: &str = "Pushed";
 const PUSH_HEADERS: [&str; 5] = ["REMOTE", "BRANCH", "LOCAL", "OLD_REMOTE_OID", "REMOTE_OID"];
 const NO_REMOTE_OID: &str = "(none)";
-const UNKNOWN_REMOTE_OID: &str = "(unknown)";
 const DELETE_TITLE: &str = "Deleted remote branch";
 const IGNORED_HOOK_WARNING: &str = "was ignored because it's not set as executable";
 const TRACKING_REF_STALE_WARNING: &str =
     "push succeeded, but the local remote-tracking ref is stale; fetch to refresh it";
-const REMOTE_OID_UNKNOWN_WARNING: &str =
-    "push succeeded, but the remote commit after push could not be verified";
 
 pub fn fetch(outcome: &FetchOutcome) -> String {
     let title = format!("Fetched {}", sanitize(&outcome.remote_name));
@@ -81,10 +78,7 @@ pub fn push(outcome: &PushOutcome) -> String {
         Some(oid) => sanitize(oid),
         None => NO_REMOTE_OID.to_owned(),
     };
-    let remote_oid = match &outcome.remote_oid {
-        Some(oid) => sanitize(oid),
-        None => UNKNOWN_REMOTE_OID.to_owned(),
-    };
+    let remote_oid = sanitize(&outcome.remote_oid);
     let row = [
         sanitize(&outcome.remote_name),
         sanitize(&outcome.branch_name),
@@ -113,7 +107,6 @@ fn warnings(items: &[PushWarning]) -> String {
                 format!("warning: hook '{}' {IGNORED_HOOK_WARNING}\n", sanitize(path))
             }
             PushWarning::TrackingRefStale => format!("warning: {TRACKING_REF_STALE_WARNING}\n"),
-            PushWarning::RemoteOidUnknown => format!("warning: {REMOTE_OID_UNKNOWN_WARNING}\n"),
         })
         .collect::<String>()
 }

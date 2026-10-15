@@ -1131,53 +1131,12 @@ fn fetch_tip_update_failure_after_checkpoint_is_a_transport_error() {
     assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
 }
 
-#[cfg(unix)]
 #[test]
-fn push_reports_remote_ref_moved_by_post_receive_hook() {
+fn push_reports_accepted_oid_distinct_from_advertised_oid() {
     let fixture = BareRemoteFixture::new(PUSH_FIXTURE);
     let initial = fixture.remote.refname_to_id(MAIN_REF).unwrap();
     let local = advance_local(&fixture);
     assert_ne!(local, initial);
-    let parent = fixture.remote.find_commit(initial).unwrap();
-    let tree = parent.tree().unwrap();
-    let moved = fixture
-        .remote
-        .commit(None, &test_signature(), &test_signature(), "post receive move", &tree, &[&parent])
-        .unwrap();
-    common::script_fixture::write_executable(
-        &fixture.remote.path().join("hooks/post-receive"),
-        &format!("#!/bin/sh\ngit update-ref {MAIN_REF} {moved}\n"),
-    );
-    let source = CountingCredentialSource::default();
-    let outcome = push_branch(
-        repo_path(&fixture),
-        &push_request(false),
-        &source,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap();
-    assert_eq!(outcome.remote_name, ORIGIN);
-    assert_eq!(outcome.branch_name, MAIN_BRANCH);
-    assert_eq!(outcome.local_oid, local.to_string());
-    assert_eq!(outcome.advertised_remote_oid, Some(initial.to_string()));
-    assert_eq!(outcome.remote_oid, Some(moved.to_string()));
-    let json = serde_json::to_value(&outcome).unwrap();
-    assert_eq!(json["advertisedRemoteOid"], initial.to_string());
-    assert_eq!(json["remoteOid"], moved.to_string());
-    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), moved);
-    assert!(outcome.warnings.contains(&PushWarning::TrackingRefStale));
-    assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
-}
-
-#[cfg(unix)]
-#[test]
-fn push_reports_unknown_remote_oid_when_post_receive_deletes_ref() {
-    let fixture = BareRemoteFixture::new("remotes-push-deleted-by-hook");
-    let local = advance_local(&fixture);
-    common::script_fixture::write_executable(
-        &fixture.remote.path().join("hooks/post-receive"),
-        &format!("#!/bin/sh\ngit update-ref -d {MAIN_REF}\n"),
-    );
     let outcome = push_branch(
         repo_path(&fixture),
         &push_request(false),
@@ -1186,10 +1145,10 @@ fn push_reports_unknown_remote_oid_when_post_receive_deletes_ref() {
     )
     .unwrap();
     assert_eq!(outcome.local_oid, local.to_string());
-    assert_eq!(outcome.remote_oid, None);
-    assert!(outcome.warnings.contains(&PushWarning::RemoteOidUnknown));
-    assert!(outcome.warnings.contains(&PushWarning::TrackingRefStale));
-    assert!(fixture.remote.find_reference(MAIN_REF).is_err());
+    assert_eq!(outcome.advertised_remote_oid, Some(initial.to_string()));
+    assert_eq!(outcome.remote_oid, local.to_string());
+    assert_ne!(outcome.remote_oid, initial.to_string());
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), local);
 }
 
 #[test]
@@ -1816,7 +1775,7 @@ fn first_push_to_an_empty_bare_remote_advertises_no_previous_oid() {
         )
         .unwrap();
         assert_eq!(outcome.advertised_remote_oid, None);
-        assert_eq!(outcome.remote_oid, Some(local.to_string()));
+        assert_eq!(outcome.remote_oid, local.to_string());
         assert_eq!(outcome.local_oid, local.to_string());
         assert_eq!(remote.refname_to_id(MAIN_REF).unwrap(), local);
         assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);

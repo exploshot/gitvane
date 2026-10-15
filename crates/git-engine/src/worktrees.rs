@@ -93,7 +93,6 @@ const OBJECTS_DIRECTORY: &str = "objects";
 const REFS_DIRECTORY: &str = "refs";
 const MODULES_DIRECTORY: &str = "modules";
 #[cfg(unix)]
-const DIRECTORY_ACCESS_MODES: [u32; 3] = [0o500, 0o050, 0o005];
 const NESTED_REPOSITORY_BLOCKER: &str = "the worktree contains a nested repository";
 const GITDIR_FILE: &str = "gitdir";
 const GITLINK_FILE: &str = ".git";
@@ -1333,6 +1332,10 @@ fn removal_file_type(path: &Path) -> Result<Option<std::fs::FileType>, Error> {
     }
 }
 
+fn admin_modules_present(admin: &Path) -> Result<bool, Error> {
+    Ok(removal_file_type(&admin.join(MODULES_DIRECTORY))?.is_some())
+}
+
 fn nested_repository_at(path: &Path) -> Result<bool, Error> {
     if !removal_file_type(path)?.is_some_and(|file_type| file_type.is_dir()) {
         return Ok(false);
@@ -1397,8 +1400,7 @@ fn worktree_removal_status(
     repo: &Repository,
     checkout: &Path,
 ) -> Result<(bool, usize, usize), Error> {
-    let admin_modules = repo.path().join(MODULES_DIRECTORY);
-    let mut nested = removal_file_type(&admin_modules)?.is_some_and(|kind| kind.is_dir());
+    let mut nested = admin_modules_present(repo.path())?;
     if !nested {
         nested = unignored_nested_repository(repo, checkout)?;
     }
@@ -1527,8 +1529,7 @@ fn remove_worktree_internal(
         return Err(Error::WorktreeRemoveLocked { worktree_path: worktree_path.to_string() });
     }
 
-    if force < FORCE_OVERRIDE_DIRTY && removal_file_type(&admin.join(MODULES_DIRECTORY))?.is_some()
-    {
+    if force < FORCE_OVERRIDE_DIRTY && admin_modules_present(&admin)? {
         return Err(worktree_err(REMOVE_OPERATION, NESTED_REPOSITORY_BLOCKER));
     }
 
@@ -1586,8 +1587,7 @@ fn remove_worktree_internal(
             remove_removal_record(&record_path, REMOVE_OPERATION)?;
             return Err(worktree_err(REMOVE_OPERATION, &error.to_string()));
         }
-        if registration_only && removal_file_type(&staged_admin.join(MODULES_DIRECTORY))?.is_some()
-        {
+        if registration_only && admin_modules_present(&staged_admin)? {
             return Err(worktree_err(REMOVE_OPERATION, NESTED_REPOSITORY_BLOCKER));
         }
         remove_staged_directory(&staged_admin).map_err(|error| {
@@ -2494,7 +2494,20 @@ fn recover_staged_admin(
         return Ok(None);
     }
     if record.registration_only {
-        let checkout_accessible = registration_checkout_accessible(&record.checkout)?;
+        let checkout_accessible = match std::fs::read_dir(&record.checkout) {
+            Ok(_) => true,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::PermissionDenied
+                        | std::io::ErrorKind::NotFound
+                        | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                false
+            }
+            Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+        };
         if checkout_accessible {
             let expected_gitdir = format!("{GITDIR_PREFIX}{}", record.admin.display());
             let checkout_gitlink = record.checkout.join(GITLINK_FILE);
@@ -2522,16 +2535,14 @@ fn recover_staged_admin(
             remove_removal_record(marker, PRUNE_OPERATION)?;
             return Ok(Some(path_as_string(&record.staged_admin, PRUNE_OPERATION)?));
         }
-        if removal_file_type(&record.admin.join(MODULES_DIRECTORY))?.is_some()
-            || removal_file_type(&record.staged_admin.join(MODULES_DIRECTORY))?.is_some()
-        {
-            return Err(worktree_err(PRUNE_OPERATION, NESTED_REPOSITORY_BLOCKER));
-        }
     }
     if admin == RemovalMatch::Present {
         let expected = path_as_string(&record.checkout.join(GITLINK_FILE), PRUNE_OPERATION)?;
         if !removal_link_matches(&record.admin.join(GITDIR_FILE), &expected, false) {
             return Ok(None);
+        }
+        if record.registration_only && admin_modules_present(&record.admin)? {
+            return Err(worktree_err(PRUNE_OPERATION, NESTED_REPOSITORY_BLOCKER));
         }
         std::fs::rename(&record.admin, &record.staged_admin)
             .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
@@ -2543,54 +2554,14 @@ fn recover_staged_admin(
         {
             return Ok(None);
         }
+        if record.registration_only && admin_modules_present(&record.staged_admin)? {
+            return Err(worktree_err(PRUNE_OPERATION, NESTED_REPOSITORY_BLOCKER));
+        }
         remove_staged_directory(&record.staged_admin)
             .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
     }
     remove_removal_record(marker, PRUNE_OPERATION)?;
     Ok(Some(path_as_string(&record.staged_admin, PRUNE_OPERATION)?))
-}
-
-fn registration_checkout_accessible(checkout: &Path) -> Result<bool, Error> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-
-        let metadata = match std::fs::metadata(checkout) {
-            Ok(metadata) => metadata,
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    std::io::ErrorKind::PermissionDenied
-                        | std::io::ErrorKind::NotFound
-                        | std::io::ErrorKind::NotADirectory
-                ) =>
-            {
-                return Ok(false);
-            }
-            Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
-        };
-        if !metadata.is_dir()
-            || !DIRECTORY_ACCESS_MODES
-                .iter()
-                .any(|access| metadata.permissions().mode() & access == *access)
-        {
-            return Ok(false);
-        }
-    }
-    match std::fs::read_dir(checkout) {
-        Ok(_) => Ok(true),
-        Err(error)
-            if matches!(
-                error.kind(),
-                std::io::ErrorKind::PermissionDenied
-                    | std::io::ErrorKind::NotFound
-                    | std::io::ErrorKind::NotADirectory
-            ) =>
-        {
-            Ok(false)
-        }
-        Err(error) => Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
-    }
 }
 
 fn recover_staged_removal(record: &RemovalRecord, marker: &Path) -> Result<Option<String>, Error> {

@@ -30,8 +30,7 @@ const isPushOutcome = (value: unknown, remoteName: string, branchName: string): 
   && value.remoteName === remoteName && value.branchName === branchName && validOid(value.localOid)
   && (value.advertisedRemoteOid === null || validOid(value.advertisedRemoteOid))
   && Array.isArray(value.warnings)
-  && (validOid(value.remoteOid) ? !value.warnings.includes('remoteOidUnknown')
-    : value.remoteOid === null && value.warnings.includes('remoteOidUnknown'))
+  && validOid(value.remoteOid)
 
 export function useRepositoryCommands() {
   const messages = useMessagesStore()

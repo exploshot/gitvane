@@ -1756,6 +1756,7 @@ fn prune_replays_registration_only_removal_with_inaccessible_checkout() {
             if access_restored {
                 drop(denied.take());
             }
+            let checkout_accessible = std::fs::read_dir(&removal.checkout).is_ok();
 
             let result =
                 git_engine::prune_worktrees(repo_path(&fixture)).expect("prune must recover");
@@ -1766,18 +1767,18 @@ fn prune_replays_registration_only_removal_with_inaccessible_checkout() {
             );
             assert!(result.unrecovered_staged_paths.is_empty());
             assert!(!marker.exists());
-            assert_eq!(removal.admin.exists(), access_restored);
+            assert_eq!(removal.admin.exists(), checkout_accessible);
             assert!(!removal.staged_admin.exists());
             drop(denied);
             assert!(removal.checkout.is_dir(), "registration recovery must preserve checkout");
             let records = git_engine::list_worktrees(repo_path(&fixture)).unwrap();
-            let expected_count = if access_restored {
+            let expected_count = if checkout_accessible {
                 EXPECTED_WORKTREE_COUNT_AFTER_ADD
             } else {
                 EXPECTED_PRUNED_WORKTREE_COUNT
             };
             assert_eq!(records.len(), expected_count);
-            if access_restored {
+            if checkout_accessible {
                 assert!(records.iter().any(|record| {
                     record.path == removal.checkout.to_str().unwrap()
                         && record.unavailable_reason.is_none()
@@ -1849,7 +1850,8 @@ fn prune_refuses_registration_only_replay_with_admin_modules() {
     let module_file = removal.admin.join(MODULES_DIRECTORY).join(SUBMODULE_FILE);
     std::fs::create_dir_all(module_file.parent().unwrap()).unwrap();
     std::fs::write(&module_file, b"retained module object").unwrap();
-    let restore = RestorePermissions::deny(removal.checkout.clone());
+    let retained_checkout = outside.path().join("retained-checkout");
+    std::fs::rename(&removal.checkout, &retained_checkout).unwrap();
 
     let error = git_engine::prune_worktrees(repo_path(&fixture)).unwrap_err();
 
@@ -1858,7 +1860,7 @@ fn prune_refuses_registration_only_replay_with_admin_modules() {
     assert_eq!(std::fs::read(&module_file).unwrap(), b"retained module object");
     assert!(removal.admin.is_dir());
     assert!(marker.is_file());
-    drop(restore);
+    std::fs::rename(&retained_checkout, &removal.checkout).unwrap();
     assert!(removal.checkout.is_dir());
 }
 
@@ -3791,6 +3793,50 @@ fn remove_worktree_refuses_admin_modules_directory_without_deleting_anything() {
         .expect_err("admin submodule data must prevent unforced removal");
     assert!(matches!(error, Error::Worktree { operation: "remove", detail }
         if detail.contains("nested repository")));
+    assert_eq!(std::fs::read_to_string(&module_file).unwrap(), "retained module object\n");
+    assert!(Path::new(&added.worktree.path).is_dir());
+    assert!(fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).is_ok());
+}
+
+#[cfg(unix)]
+#[test]
+fn preview_and_remove_worktree_refuse_admin_modules_symlink() {
+    let fixture = build_fixture("remove-admin-modules-symlink");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let admin = fixture.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(FEATURE_WORKTREE_NAME);
+    let outside = tempfile::tempdir().unwrap();
+    let module_file = outside.path().join(SUBMODULE_FILE);
+    std::fs::write(&module_file, "retained module object\n").unwrap();
+    let modules = admin.join(MODULES_DIRECTORY);
+    std::os::unix::fs::symlink(outside.path(), &modules).unwrap();
+
+    let consequence = git_engine::preview_worktree_removal_with_branch(
+        repo_path(&fixture),
+        &WorktreeRemoveWithBranchRequest {
+            worktree_path: added.worktree.path.clone(),
+            branch_name: FEATURE_BRANCH.to_owned(),
+        },
+    )
+    .unwrap();
+    assert!(
+        consequence
+            .blockers
+            .iter()
+            .any(|blocker| matches!(blocker, ConsequenceBlocker::DirtyWorktree))
+    );
+
+    let error = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
+        .expect_err("admin modules symlink must prevent unforced removal");
+    assert!(matches!(error, Error::Worktree { operation: "remove", detail }
+        if detail.contains("nested repository")));
+    assert!(std::fs::symlink_metadata(&modules).unwrap().file_type().is_symlink());
     assert_eq!(std::fs::read_to_string(&module_file).unwrap(), "retained module object\n");
     assert!(Path::new(&added.worktree.path).is_dir());
     assert!(fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).is_ok());

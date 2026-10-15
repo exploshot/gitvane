@@ -52,8 +52,9 @@ class GateSupervisorTests(unittest.TestCase):
         self.assertIn('GATE_SILENCE_SECONDS ?= $(GATE_SILENCE_DEFAULT_SECONDS)', make)
         self.assertIn('ifeq ($(DAGGER_ENGINE),)\nDAGGER_LOCAL_DEFAULT := yes', make)
         self.assertIn('unexport DOCKER_HOST\nDAGGER_DOCKER_HOST :=', make)
-        self.assertIn('DAGGER_CALL := nix develop --command dagger call --progress plain', make)
-        self.assertIn('DAGGER_RUN := $(DAGGER_PREFLIGHT)python3 tools/ci/gate.py lane', make)
+        self.assertIn('override DAGGER_DEV_SHELL := nix develop --command', make)
+        self.assertIn('DAGGER_CALL := dagger call --progress plain', make)
+        self.assertIn('DAGGER_RUN := $(DAGGER_PREFLIGHT)$(DAGGER_DEV_SHELL) python3 tools/ci/gate.py lane', make)
         self.assertIn('rm -f "$(GATE_RAW_LOG).fast.verdict"', fast)
 
     def test_stalled_full_gate_keeps_raw_log(self):
@@ -515,7 +516,7 @@ class GateSupervisorTests(unittest.TestCase):
             binary = root / 'bin'
             binary.mkdir()
             nix = binary / 'nix'
-            nix.write_text('#!/bin/sh\nexit 99\n')
+            nix.write_text('#!/bin/sh\nshift 2\nexec "$@"\n')
             nix.chmod(0o700)
             exporter = root / 'exporter'
             exporter.write_text(

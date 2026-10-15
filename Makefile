@@ -35,11 +35,12 @@ export DOCKER_HOST := $(DAGGER_DOCKER_HOST)
 endif
 
 DAGGER_PREFLIGHT := $(if $(DAGGER_LOCAL_DEFAULT),docker info >/dev/null 2>&1 || { printf '%s\n' 'Docker is unavailable; start Docker or name an engine in .env.dagger.local.' >&2; exit 1; }; )
-DAGGER_CALL := nix develop --command dagger call --progress plain
+override DAGGER_DEV_SHELL := nix develop --command
+DAGGER_CALL := dagger call --progress plain
 GATE_SILENCE_DEFAULT_SECONDS := 1500
 GATE_SILENCE_SECONDS ?= $(GATE_SILENCE_DEFAULT_SECONDS)
-override DAGGER_RUN := $(DAGGER_PREFLIGHT)python3 tools/ci/gate.py lane --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(DAGGER_CALL) -m ci
-override WATCH_DAGGER_CALL := $(DAGGER_PREFLIGHT)python3 tools/ci/gate.py lane --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(DAGGER_CALL)
+override DAGGER_RUN := $(DAGGER_PREFLIGHT)$(DAGGER_DEV_SHELL) python3 tools/ci/gate.py lane --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(DAGGER_CALL) -m ci
+override WATCH_DAGGER_CALL := $(DAGGER_PREFLIGHT)$(DAGGER_DEV_SHELL) python3 tools/ci/gate.py lane --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(DAGGER_CALL)
 override GATE_DAGGER_RUN := $(DAGGER_CALL) -m ci
 LANE_CACHE_BUST ?=
 LANE_RUN_ID := $(if $(LANE_CACHE_BUST),$(shell python3 -c 'import uuid; print(uuid.uuid4())'),)
@@ -433,9 +434,9 @@ verify-fast: gate-lock-acquire
 	fi; \
 	rm -f .gate.fast.log .gate.fast.sha; \
 	if [ -z "$$(git status --porcelain --untracked-files=all)" ]; then \
-		python3 tools/ci/gate.py verify --stream --log .gate.fast.log --stamp .gate.fast.sha --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) "$$@"; \
+		$(DAGGER_DEV_SHELL) python3 tools/ci/gate.py verify --stream --log .gate.fast.log --stamp .gate.fast.sha --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) "$$@"; \
 	else \
-		python3 tools/ci/gate.py run --stream --log "$(GATE_RAW_LOG).fast.verdict" --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) "$$@"; \
+		$(DAGGER_DEV_SHELL) python3 tools/ci/gate.py run --stream --log "$(GATE_RAW_LOG).fast.verdict" --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) "$$@"; \
 	fi
 
 verify: gate-lock-acquire
@@ -449,7 +450,7 @@ verify: gate-lock-acquire
 		test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { printf '%s\n' 'GATE RED' 'verify: MACOS_SDK does not point to a complete macOS SDK directory' > .gate.log; echo 'verify: MACOS_SDK does not point to a complete macOS SDK directory' >&2; exit 1; }; \
 		set -- "--macos-sdk=$$sdk"; \
 	fi; \
-	python3 tools/ci/gate.py verify --stream --log .gate.log --stamp .gate.sha --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN" -- $(GATE_DAGGER_RUN) verify --source=. --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) $(GATE_REPORT_ALL_ARG) "$$@"
+	$(DAGGER_DEV_SHELL) python3 tools/ci/gate.py verify --stream --log .gate.log --stamp .gate.sha --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN" -- $(GATE_DAGGER_RUN) verify --source=. --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) $(GATE_REPORT_ALL_ARG) "$$@"
 
 .PHONY: test-youtrack
 test-youtrack:

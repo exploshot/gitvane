@@ -2,6 +2,7 @@
 import argparse
 import copy
 import fcntl
+import math
 import os
 from pathlib import Path, PurePosixPath
 import shutil
@@ -261,9 +262,19 @@ def run_failure(args, message):
         verdict(args.log, RED, message)
 
 
+def silence_seconds(value):
+    try:
+        seconds = float(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError('GATE_SILENCE_SECONDS must be a finite positive number') from error
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise argparse.ArgumentTypeError('GATE_SILENCE_SECONDS must be a finite positive number')
+    return seconds
+
+
 def run(args):
-    if args.silence_seconds <= 0:
-        run_failure(args, 'Invalid silence bound; recover: set GATE_SILENCE_SECONDS to a positive number')
+    if not math.isfinite(args.silence_seconds) or args.silence_seconds <= 0:
+        run_failure(args, 'Invalid silence bound; recover: set GATE_SILENCE_SECONDS to a finite positive number')
         return 1
     raw = Path(args.raw)
     with raw.open('wb') as output:
@@ -524,7 +535,7 @@ def main():
         if action != 'lane':
             supervise.add_argument('--log', required=True)
             supervise.add_argument('--raw', required=True)
-        supervise.add_argument('--silence-seconds', required=True, type=float)
+        supervise.add_argument('--silence-seconds', required=True, type=silence_seconds)
         if action != 'lane':
             supervise.add_argument('--lock')
             supervise.add_argument('--token')

@@ -66,6 +66,10 @@ class GateSilenceLaneTests(unittest.TestCase):
             self.assertIn('gate.py lane --silence-seconds "$(GATE_SILENCE_SECONDS)"',
                           protected[name])
             self.assertIn('$(DAGGER_CALL)', protected[name])
+            self.assertIn('$(DAGGER_DEV_SHELL) python3 tools/ci/gate.py lane',
+                          protected[name])
+        self.assertIn('override DAGGER_DEV_SHELL := nix develop --command', source)
+        self.assertIn('DAGGER_CALL := dagger call --progress plain', source)
         self.assertEqual(protected['GATE_DAGGER_RUN'], '$(DAGGER_CALL) -m ci')
         definition = source.split('define export-lockfile\n', 1)[1].split('\nendef', 1)[0]
         self.assertIn('$(DAGGER_RUN)', definition)
@@ -84,6 +88,7 @@ class GateSilenceLaneTests(unittest.TestCase):
                         if f'$({name})' in line:
                             self.assertIn('gate.py lane', effective)
                     if '$(GATE_DAGGER_RUN)' in line:
+                        self.assertIn('$(DAGGER_DEV_SHELL) python3 tools/ci/gate.py', effective)
                         self.assertRegex(effective, r'gate\.py (?:verify|run).*-- .*\$\(DAGGER_CALL\)')
         self.assertIn('$(DAGGER_RUN) history-index-tests --source=.',
                       dagger_targets['test-history-index'])
@@ -123,6 +128,54 @@ class GateSilenceLaneTests(unittest.TestCase):
             self.assertIn('running for over 60 seconds', result.stdout)
             self.assertIn('gate-silence:', result.stderr)
             self.assertTrue(killed.exists(), result.stderr)
+
+    def test_wrapper_keepalives_do_not_hide_silent_dagger(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            wrapper = root / 'nix-wrapper.py'
+            wrapper.write_text(
+                'import subprocess,sys,time\n'
+                'assert sys.argv[1:3] == ["develop", "--command"]\n'
+                'child=subprocess.Popen(sys.argv[3:])\n'
+                'while child.poll() is None:\n'
+                ' print("wrapper keepalive",flush=True)\n'
+                ' time.sleep(0.05)\n'
+                'sys.exit(child.wait())\n'
+            )
+            killed = root / 'dagger-killed'
+            child = (
+                'import pathlib,signal,sys,time\n'
+                'def stop(*_):\n'
+                ' pathlib.Path(sys.argv[1]).write_text("terminated")\n'
+                ' sys.exit(0)\n'
+                'signal.signal(signal.SIGTERM,stop)\n'
+                'time.sleep(30)\n'
+            )
+            result = subprocess.run(
+                [sys.executable, str(wrapper), 'develop', '--command', sys.executable,
+                 str(GATE), 'lane', '--silence-seconds', '0.2', '--',
+                 sys.executable, '-c', child, str(killed)],
+                cwd=ROOT, capture_output=True, text=True, timeout=10, check=False,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertGreaterEqual(result.stdout.count('wrapper keepalive'), 3)
+            self.assertIn('gate-silence: GATE STALLED', result.stderr)
+            self.assertTrue(killed.exists(), result.stderr)
+
+    def test_invalid_silence_bounds_fail_before_spawning(self):
+        invalid = ('nan', 'inf', '-1', '0', 'garbage')
+        self.assertEqual(len(invalid), 5)
+        for value in invalid:
+            with self.subTest(value=value):
+                result = subprocess.run(
+                    [sys.executable, str(GATE), 'lane', '--silence-seconds', value,
+                     '--', sys.executable, '-c', 'print("spawned")'],
+                    cwd=ROOT, capture_output=True, text=True, timeout=5, check=False,
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertIn('GATE_SILENCE_SECONDS must be a finite positive number',
+                              result.stderr)
+                self.assertNotIn('spawned', result.stdout)
 
 
 if __name__ == '__main__':

@@ -549,6 +549,7 @@ impl RequestStop {
             query_key: self.job.query_key.clone(),
             sequence: self.job.sequence,
             reason: CANCELLED.to_owned(),
+            cause: shared_errors::JobCancellationCause::Other,
         }
     }
 }

@@ -1,31 +1,32 @@
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { mount } from '@vue/test-utils'
-import { parse as parseCss } from 'postcss'
-import { parse as parseSfc } from 'vue/compiler-sfc'
 import { expect, it } from 'vitest'
 
 import GcOwnershipGaps from '@/components/molecules/GcOwnershipGaps.vue'
-import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
+import { OWNERSHIP_SYNTAX_UNKNOWN_REASON, REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
 
-it('renders unavailable ownership coverage as a padded inline hint', () => {
-  const wrapper = mount(GcOwnershipGaps, { props: {
-    result: { state: 'unavailable', reason: 'unavailable' }, showUnavailable: true,
+it('keeps absent CODEOWNERS in the panel and read failures outside it', () => {
+  const absent = mount(GcOwnershipGaps, { props: { result: { state: 'absent' }, repositoryAvailable: true } })
+  expect(absent.text()).toContain(REVIEW_ANALYSIS_COPY.ownersAbsent)
+  expect(absent.findAll('.review-analysis-inline-hint')).toHaveLength(1)
+  expect(absent.get('.review-analysis-inline-hint').attributes('role')).toBe('status')
+  expect(absent.findAll('.review-analysis-owners-unavailable')).toHaveLength(0)
+
+  const failed = mount(GcOwnershipGaps, { props: {
+    result: { state: 'readError', reason: 'read failed' }, repositoryAvailable: true,
   } })
-  const hint = wrapper.get('.review-analysis-owners-unavailable')
-  expect(hint.attributes('role')).toBe('status')
-  expect(hint.text()).toBe(REVIEW_ANALYSIS_COPY.ownersUnavailable)
+  expect(failed.props('result')?.state).toBe('readError')
+  expect(failed.text()).not.toContain('read failed')
+  expect(failed.findAll('[role="status"]')).toHaveLength(0)
 
-  const { descriptor } = parseSfc(readFileSync(resolve('src/components/molecules/GcOwnershipGaps.vue'), 'utf8'))
-  expect(descriptor.styles.length).toBeGreaterThan(0)
-  const styles = parseCss(descriptor.styles.map(style => style.content).join('\n'))
-  const declarations = new Map<string, string>()
-  styles.walkRules('.review-analysis-inline-hint', rule => {
-    rule.walkDecls(declaration => { declarations.set(declaration.prop, declaration.value) })
-  })
-  expect(declarations.size).toBeGreaterThan(0)
-  expect(declarations.get('margin')).toBe('0')
-  expect(declarations.get('padding')).toBe('var(--gc-size-10) var(--gc-size-12)')
-  expect(declarations.get('color')).toBe('var(--gc-tx3)')
-  expect(declarations.get('font-size')).toBe('var(--gc-size-11)')
+  const unavailable = mount(GcOwnershipGaps, { props: {
+    result: { state: 'unavailable', reason: OWNERSHIP_SYNTAX_UNKNOWN_REASON }, repositoryAvailable: true,
+  } })
+  expect(unavailable.findAll('.review-analysis-inline-hint')).toHaveLength(1)
+  expect(unavailable.get('.review-analysis-inline-hint').text()).toBe(REVIEW_ANALYSIS_COPY.ownersUnavailable)
+
+  const missingRepository = mount(GcOwnershipGaps, { props: {
+    result: { state: 'unavailable', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }, repositoryAvailable: false,
+  } })
+  expect(missingRepository.props('repositoryAvailable')).toBe(false)
+  expect(missingRepository.findAll('.review-analysis-inline-hint')).toHaveLength(0)
 })

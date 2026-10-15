@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
+import { isJobSuperseded } from '@/utils/ipcError'
 
 export type OwnershipGapFile = {
   path: string
@@ -15,6 +16,7 @@ export type OwnershipGapDirectory = {
 
 export type OwnershipGaps =
   | { state: 'available'; since: number; codeownersPath: string | null; files: OwnershipGapFile[]; directories: OwnershipGapDirectory[] }
+  | { state: 'absent' }
   | { state: 'indexBuilding' }
   | { state: 'snapshotReplaced' }
   | { state: 'unavailable'; reason: string }
@@ -54,8 +56,10 @@ function ownershipGaps(value: unknown): value is OwnershipGaps {
 export async function getOwnershipGaps(repoPath: string, since: number): Promise<OwnershipGaps> {
   try {
     const result = await invoke<unknown>('get_ownership_gaps', { repoPath, since })
-    if (ownershipGaps(result)) return result
-  } catch {
+    if (ownershipGaps(result)) return result.state === 'available' && result.codeownersPath === null
+      ? { state: 'absent' } : result
+  } catch (reason) {
+    if (isJobSuperseded(reason)) throw reason
     return { state: 'readError', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }
   }
   return { state: 'readError', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }

@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_LOAD_TOAST_KEY } from '@/constants/localPullRequests'
+import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import GcLocalPullRequests from '@/components/organisms/GcLocalPullRequests.vue'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
@@ -74,6 +75,24 @@ beforeEach(() => {
 })
 
 describe('local pull requests', () => {
+  it.each(['returned', 'rejected'] as const)('does not report a %s superseded list', async outcome => {
+    const failure = { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'Older local PR list was superseded' }
+    if (outcome === 'returned') commands.listLocalPullRequests.mockResolvedValueOnce({ status: 'error', error: failure })
+    else commands.listLocalPullRequests.mockRejectedValueOnce(failure)
+    commands.listLocalPullRequests.mockResolvedValueOnce({ status: 'ok', data: { kind: 'Listed', data: { records: [record] } } })
+    const store = useLocalPullRequestsStore()
+
+    expect(await store.load(REPO_PATH)).toBe(false)
+    expect(commands.listLocalPullRequests).toHaveBeenCalledTimes(1)
+    expect(store.loaded).toBe(false)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
+
+    expect(await store.load(REPO_PATH)).toBe(true)
+    expect(store.records).toHaveLength(1)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
   it('publishes thread, check, advance and merge failures without duplicate messages', async () => {
     const store = useLocalPullRequestsStore()
     store.registerReview('failure-tab', { repoPath: REPO_PATH, localPullRequestId: record.id })

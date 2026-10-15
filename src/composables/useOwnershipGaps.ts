@@ -9,6 +9,8 @@ import { isWatchBudgetError, watchRepositoryPath } from '@/composables/repositor
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { useRepositoryStore } from '@/stores/repository'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
+import { useMessagesStore } from '@/stores/messages'
+import { isJobSuperseded } from '@/utils/ipcError'
 import type { RepositoryTabSlice } from '@/stores/repository'
 
 export type OwnershipFreshness = { kind: 'live' } | { kind: 'degraded'; reason: OwnershipWatchReason }
@@ -25,6 +27,10 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
   watch(result, response => {
     const path = repositoryPath()
     if (path === null || path === undefined || response === null) return
+    if (response.state === 'available' || response.state === 'absent') {
+      useMessagesStore().dismissKey(`review-ownership:${path}`)
+      return
+    }
     if (response.state !== 'readError' && response.state !== 'repositoryUnavailable'
       && (response.state !== 'unavailable' || pathAvailability.value === 'available')) return
     useReviewAnalysisStore().reportOwnershipUnavailable(path, response.reason)
@@ -114,7 +120,9 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
       && result.value.state !== 'readError'
     const preserveTypedFailure = unavailable && path === previous?.[0]
       && (result.value?.state === 'repositoryUnavailable' || result.value?.state === 'readError')
-    if (!preserveTypedFailure && !recoveredPath) result.value = path === null || path === undefined || unavailable
+    const preserveAbsent = !unavailable && path === previous?.[0] && loadState === previous?.[1]
+      && result.value?.state === 'absent'
+    if (!preserveTypedFailure && !recoveredPath && !preserveAbsent) result.value = path === null || path === undefined || unavailable
       ? { state: 'unavailable', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }
       : null
     if (path === null || path === undefined || tabUnavailable || (loadState !== undefined && loadState !== 'ready')) return
@@ -135,7 +143,11 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
           : standalone || recoveringPath || listenerFailed || response.state === 'readError'
             ? REPOSITORY_REFRESH.intervalMs : null
         if (delay !== null) timer = setTimeout(() => { timer = null; void read() }, delay)
-      } catch {
+      } catch (reason) {
+        if (isJobSuperseded(reason)) {
+          if (currentRequest === request) timer = setTimeout(() => { timer = null; void read() }, REPOSITORY_REFRESH.intervalMs)
+          return
+        }
         if (currentRequest === request) {
           result.value = { state: 'readError', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }
           timer = setTimeout(() => { timer = null; void read() }, REPOSITORY_REFRESH.intervalMs)

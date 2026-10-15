@@ -24,6 +24,7 @@ import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
 import { COUPLING_COPY } from '@/constants/repositoryCoupling'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { reviewFilesCountLabel } from '@/constants/reviewDiff'
 import type { ProviderAccountView, ProviderChangeRequest, ProviderRepository, ProviderReviewDetail, ProviderReviewSection } from '@/types/generated/bindings'
 const commands = vi.hoisted(() => ({ getProviderReview: vi.fn(), loadProviderReviewPage: vi.fn(), submitProviderReview: vi.fn(), resolveReviewTabRepository: vi.fn(), resolveReviewPullRequestId: vi.fn(), resolveMergeBase: vi.fn(), syncPullRequests: vi.fn(), listProviderAccounts: vi.fn(), listDiffFiles: vi.fn(), openRepository: vi.fn(), linkReviewTabRepository: vi.fn(), getDiffFile: vi.fn(), getRepositoryCoupling: vi.fn() }))
@@ -1162,6 +1163,24 @@ describe('auto-paging the files section', () => {
     expect(messages.length).toBeGreaterThan(0)
     expect(messages).toHaveLength(1)
     expect(messages[0]).toMatchObject({ text: 'No local clone', count: 1 })
+  })
+
+  it('does not publish a rejected superseded linked-file job', async () => {
+    const reviews = useReviewTabsStore()
+    const id = open()
+    await reviews.load(id)
+    const record = reviews.records[id]
+    if (record?.detail === null || record?.detail === undefined) throw new Error('Review detail fixture missing')
+    record.detail.request.baseOid = 'b'.repeat(40)
+    record.detail.request.changedFiles = 2
+    commands.listDiffFiles.mockRejectedValueOnce({ code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'Older local diff was superseded' })
+
+    const recovery = await reviews.loadFilesFromLinkedRepository(id, record, record.generation)
+
+    expect(commands.listDiffFiles).toHaveBeenCalledOnce()
+    expect(recovery).toEqual({ recovered: false, published: false })
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
   })
 
   it('preserves cached detail and provides a retry toast when a refresh fails', async () => {

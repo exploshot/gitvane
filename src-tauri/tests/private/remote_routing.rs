@@ -642,6 +642,7 @@ fn cancelled_error(job: &JobId, reason: JobCancellationReason) -> IpcError {
         query_key: job.query_key.clone(),
         sequence: job.sequence,
         reason: format!("{reason:?}"),
+        cause: reason.into(),
     })
 }
 fn cancelled_phase(reason: JobCancellationReason) -> JobPhase {
@@ -2212,6 +2213,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("graph_cursor_rejected", IpcErrorCode::GraphCursor),
         ("graph_cursor_expired", IpcErrorCode::GraphCursor),
         ("job_cancelled", IpcErrorCode::JobCancelled),
+        ("job_superseded", IpcErrorCode::JobSuperseded),
         ("review_analysis_cancelled", IpcErrorCode::JobCancelled),
         ("review_analysis_inventory_limit_exceeded", IpcErrorCode::Refused),
         ("job_not_found", IpcErrorCode::JobNotFound),

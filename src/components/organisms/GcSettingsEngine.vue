@@ -19,9 +19,10 @@ import type { BranchIntegrationDefault } from '@/types/generated/bindings'
 const repository = useRepositoryStore()
 const settings = useSettingsStore()
 const actions = useRepositoryCommands()
-const { busy, pending, error, remotes, remotesLoading, remotesLoaded, fetchOutcome, pushOutcome } = actions
+const { busy, pending, error, remotes, remotesLoading, remotesLoaded, remotesCancelled, fetchOutcome, pushOutcome } = actions
 useStoreStatusTask({ kind: 'component-progress', active: () => remotesLoading.value,
   repoPath: () => repository.repoPath, subject: () => copy.loading,
+  cancelled: () => remotesCancelled.value,
   failure: () => error.value })
 const selected = ref('')
 const prune = ref<boolean>(ENGINE_FETCH_DEFAULTS.prune)

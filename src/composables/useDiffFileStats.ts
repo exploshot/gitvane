@@ -1,6 +1,6 @@
 import { getCurrentScope, onScopeDispose, shallowRef, triggerRef } from 'vue'
 
-import { errorMessage } from '@/utils/ipcError'
+import { errorMessage, isJobSuperseded } from '@/utils/ipcError'
 import { sameDiffTarget } from '@/composables/useDiffTarget'
 import { diffFilePath, fileDiffStats } from '@/composables/useDiffStats'
 import { DIFF_COPY, MAX_LINE_NUMBER } from '@/constants/diff'
@@ -49,11 +49,12 @@ export function useDiffFileStats() {
     try {
       const result = await commands.getDiffFileStats(repoPath, requestedTarget, paths)
       if (request !== generation || !current()) return
+      if (result.status === 'error' && isJobSuperseded(result.error)) return
       const records: PathDiffFileStats[] = result.status === 'ok' && isStatsBatch(result.data, paths)
         ? result.data : paths.map(path => ({ kind: 'unavailable', path, reason: result.status === 'error' ? result.error.message : DIFF_FILE_STATS.invalid }))
       merge(records.filter(record => !hydrated.has(record.path)))
     } catch (reason: unknown) {
-      if (request === generation && current()) {
+      if (request === generation && current() && !isJobSuperseded(reason)) {
         const message = errorMessage(reason, DIFF_FILE_STATS.failed)
         merge(paths.filter(path => !hydrated.has(path)).map(path => ({ kind: 'unavailable', path, reason: message })))
       }

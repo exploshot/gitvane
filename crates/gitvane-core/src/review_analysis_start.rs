@@ -806,6 +806,12 @@ async fn revalidate_link(
     Ok(())
 }
 
+enum LinkedHeadProbe {
+    Present,
+    Missing,
+    Unavailable(Error),
+}
+
 pub async fn start_review_analysis(
     review: WorkspaceReview,
     app_data_dir: PathBuf,
@@ -833,15 +839,27 @@ pub async fn start_review_analysis(
                     .canonical()
                     .to_str()
                     .ok_or_else(|| invalid(REVIEW_REPOSITORY_PATH_UNAVAILABLE))?;
-                let present = git_engine::review_head_commit_present(path, &head_oid)?;
+                let probe = match git_engine::review_head_commit_present(path, &head_oid) {
+                    Ok(true) => LinkedHeadProbe::Present,
+                    Ok(false) => LinkedHeadProbe::Missing,
+                    Err(error) => LinkedHeadProbe::Unavailable(error),
+                };
                 scope.validate_repository_admission(&admission)?;
-                Ok(present)
+                Ok(probe)
             })
         })
         .await
         .map_err(|_| interrupted())??
     } else {
-        false
+        LinkedHeadProbe::Missing
+    };
+    let local_inventory = match local_inventory {
+        LinkedHeadProbe::Present => true,
+        LinkedHeadProbe::Missing => false,
+        LinkedHeadProbe::Unavailable(error) => {
+            eprintln!("linked repository unavailable for review capture: {error}");
+            false
+        }
     };
     let (mut target, mut captured) = capture(
         &review,

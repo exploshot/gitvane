@@ -2086,6 +2086,46 @@ async fn shared_start_publishes_cached_review_without_analysis() {
 }
 
 #[tokio::test]
+async fn shared_start_uses_complete_provider_inventory_when_linked_head_cannot_be_read() {
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    fixture.prepare_managed_repository().await;
+    let _grant = link_admitted_repository(
+        &fixture.store,
+        fixture.target.repository.clone(),
+        &fixture.worktree,
+    )
+    .await;
+    let (prefix, suffix) = fixture.head.split_at(2);
+    let object = fixture.worktree.join(".git/objects").join(prefix).join(suffix);
+    assert!(object.is_file());
+    std::fs::write(&object, b"invalid commit object").expect("corrupt linked head");
+    assert!(
+        git_engine::review_head_commit_present(
+            fixture.worktree.to_str().expect("linked path"),
+            &fixture.head,
+        )
+        .is_err()
+    );
+
+    let manifest = gitvane_core::review_analysis_start::start_review_analysis(
+        workspace_review(),
+        fixture.directory.path().join("app"),
+        &fixture.store,
+        &fixture.provider,
+        crate::ipc::dispatch::repository_scope_handle(),
+        Arc::new(|_| Ok(())),
+        None,
+    )
+    .await
+    .expect("complete provider inventory remains usable");
+    assert!(manifest.complete);
+    assert_eq!(manifest.scope.head_oid, fixture.head);
+    assert_eq!(manifest.scope.base_oid, fixture.base);
+    assert!(manifest.file_ids.len() >= MINIMUM_MANAGED_FILE_POPULATION);
+    fixture.assert_captured_requests();
+}
+
+#[tokio::test]
 async fn gv_start_analyzes_cached_review_without_a_manifest() {
     let fixture = ManagedCommandFixture::new(false, false).await;
     fixture.prepare_managed_repository().await;

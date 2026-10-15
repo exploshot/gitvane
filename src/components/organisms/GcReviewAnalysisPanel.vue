@@ -47,6 +47,7 @@ const props = withDefaults(defineProps<{
   expandedNodeKeysByStackId?: ReadonlyMap<string, ReadonlySet<string>>
   selectedStackId?: string | null
   selectedAnchor?: ReviewAnchor | null
+  repositoryUnavailable?: boolean
   loading?: boolean
   analyzing?: boolean
 }>(), {
@@ -54,6 +55,7 @@ const props = withDefaults(defineProps<{
   densityBusy: false,
   selectedStackId: null,
   selectedAnchor: null,
+  repositoryUnavailable: false,
   loading: false,
   analyzing: false,
   manifest: null,
@@ -158,7 +160,7 @@ const expandedNodeKeysByStackId = computed(() => props.expandedNodeKeysByStackId
 const confidence = computed(() => props.analysis?.confidence === null || props.analysis?.confidence === undefined
   ? null
   : `${Math.round(props.analysis.confidence * 100)}%`)
-const panelTitle = computed(() => props.analysis?.intent ?? copy.noPlanTitle)
+const panelTitle = computed(() => props.repositoryUnavailable ? copy.noPlanTitle : props.analysis?.intent ?? copy.noPlanTitle)
 const busy = computed(() => props.loading || props.analyzing)
 const actionLabel = computed(() => props.analysis === null ? copy.analyze : copy.reanalyze)
 const densityLabel = computed(() => REVIEW_DENSITY_OPTIONS.find((option) => option.value === props.density)?.label ?? props.density)
@@ -327,7 +329,7 @@ function updateRouteNode(request: SetReviewNodeExpandedRequest): void {
         <GcSectionHeader variant="panel" :title="panelTitle" wrap-title />
       </div>
       <GcTabs
-        v-if="analysis !== null"
+        v-if="analysis !== null && !repositoryUnavailable"
         :label="copy.density"
         :model-value="density"
         :tabs="REVIEW_DENSITY_OPTIONS"
@@ -341,16 +343,16 @@ function updateRouteNode(request: SetReviewNodeExpandedRequest): void {
         :disabled="busy"
         @click="emit('analyze')"
       >{{ actionLabel }}</GcButton>
-      <p class="review-analysis-announcement" aria-live="polite">{{ analysis === null ? '' : announcement }}</p>
+      <p class="review-analysis-announcement" aria-live="polite">{{ analysis === null || repositoryUnavailable ? '' : announcement }}</p>
     </div>
-    <div v-if="analysis === null && !busy" class="review-analysis-empty">
+    <div v-if="(analysis === null || repositoryUnavailable) && !busy" class="review-analysis-empty">
       <GcEmptyState
         :icon="REVIEW_ANALYSIS_ICONS.noPlan"
         :line="copy.noPlanTitle"
-        :detail="copy.noPlanBody"
+        :detail="repositoryUnavailable ? undefined : copy.noPlanBody"
       />
     </div>
-    <template v-if="analysis !== null">
+    <template v-if="analysis !== null && !repositoryUnavailable">
       <GcOwnershipGaps :result="ownership.result.value" :freshness="ownership.freshness.value" :repository-available="ownership.repositoryAvailable.value" />
       <GcReviewAnalysisIntent :summary="analysis.summary" :confidence="confidence" />
       <section class="review-analysis-route" :aria-label="copy.stacks">

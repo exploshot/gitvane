@@ -985,6 +985,49 @@ describe('GcReviewWorkspaceView', () => {
     wrapper.unmount()
   })
 
+  it.each(['header', 'panel'] as const)(
+    'retries analysis from cached review details through the %s action after account loss and message dismissal', async surface => {
+      const id = openReviewWorkspace()
+      const wrapper = mountWorkspace()
+      await flushPromises()
+      const reviews = useReviewTabsStore()
+      expect(reviews.records[id]?.detail?.request.headOid).toBe(HEAD)
+      const providers = useProvidersStore()
+      providers.accounts = []
+      providers.unavailable = [{ connectionId: account.connectionId, detail: 'waiting for approval',
+        errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, credentialStoreReason: 'promptPending', canDisconnect: true }]
+      await flushPromises()
+      expect(wrapper.find('[data-ui="review.credential-store-unavailable"]').exists()).toBe(false)
+      commands.analyzePullRequest.mockResolvedValueOnce({ status: 'error', error: {
+        code: 'transport', message: 'Analysis unavailable',
+      } }).mockResolvedValueOnce({ status: 'ok', data: paged(analysis()) })
+      const store = useReviewAnalysisStore()
+      await store.analyze(reviews.records[id]!.context, HEAD)
+      await flushPromises()
+      const messages = useMessagesStore()
+      expect(messages.items).toHaveLength(1)
+      expect(wrapper.text()).not.toContain('Analysis unavailable')
+      messages.dismiss(messages.items[0]!.id)
+      expect(messages.items).toHaveLength(0)
+      if (surface === 'header') {
+        await wrapper.get('.review-header [data-ui="menu-button.trigger"]').trigger('click')
+        const action = [...document.body.querySelectorAll<HTMLButtonElement>('[data-ui="menu-button.panel"] [role="menuitem"]')]
+          .find(item => item.textContent === REVIEW_ANALYSIS_COPY.analyze)
+        expect(action).toBeDefined()
+        expect(action?.disabled).toBe(false)
+        action?.click()
+      } else {
+        const action = wrapper.get('.review-analysis-actions button')
+        expect(action.attributes('disabled')).toBeUndefined()
+        await action.trigger('click')
+      }
+      await flushPromises()
+      expect(commands.analyzePullRequest).toHaveBeenCalledTimes(2)
+      expect(store.active.analysis).not.toBeNull()
+      expect(useProvidersStore().accounts).toHaveLength(0)
+      wrapper.unmount()
+    })
+
   it('syncs the provider before retrying a recoverable analysis failure from Messages', async () => {
     const id = openReviewWorkspace()
     const wrapper = mountWorkspace()

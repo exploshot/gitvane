@@ -141,7 +141,7 @@ const draftSavedAt = computed(() => {
   return state?.syncState === 'saved' ? state.draft?.updatedAt ?? null : null
 })
 const mode = computed<ReviewMode>(() => record.value?.section === 'constellation' ? 'constellation' : 'files')
-const canAnalyze = computed(() => account.value !== null && !analysis.active.loading
+const canAnalyze = computed(() => !analysis.active.loading
   && !analysis.active.analyzing && !analysis.active.preferencesLoading)
 const canRecover = computed(() => analysis.active.recovery === 'syncAndRetry')
 const detailPaneVisible = computed(() => (detailPaneOpen.value || dependencyPaneOpen.value) && mode.value === 'constellation')
@@ -277,7 +277,7 @@ function loadAnalysis(): void {
 function analyze(): void {
   const current = providerTab.value
   const headOid = record.value?.detail?.request.headOid
-  if (current === null || headOid === undefined || account.value === null) return
+  if (current === null || headOid === undefined) return
   if (analysis.active.error !== null || Object.keys(analysis.active.pageErrors).length > 0) {
     void analysis.recoverFailure()
     return

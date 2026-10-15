@@ -123,10 +123,10 @@ defineExpose({
       <GcReviewHeader v-if="providerCredentialUnavailable && record?.detail == null && providerTab"
         :context="providerTab.review" :fallback-title="providerTab.label"
         :busy="record?.busy" @refresh="emit('load')" />
-      <GcSurface variant="island" v-if="providerCredentialUnavailable" class="flex min-h-0 flex-col"
-        :class="{ 'flex-1': record?.detail == null }" data-ui="review.card">
+      <GcSurface variant="island" v-if="providerCredentialUnavailable && record?.detail == null" class="flex min-h-0 flex-1 flex-col"
+        data-ui="review.card">
         <GcCredentialWaitingState data-ui="review.credential-store-unavailable" show-account-settings
-          :compact="record?.detail != null" :retry-disabled="providers.accountsLoading"
+          :retry-disabled="providers.accountsLoading"
           @retry="retryCredentialStore(async () => { await providers.loadAccounts(); emit('loadAnalysis') })"
           @open-settings="shell.openSettings('accounts')" />
       </GcSurface>
@@ -319,6 +319,7 @@ defineExpose({
             :density="analysis.active.density"
             :density-busy="analysis.active.preferencesLoading"
             :expanded-node-keys-by-stack-id="expansionKeysByStackId"
+            :repository-unavailable="analysis.active.repositoryUnavailable"
             :loading="analysis.active.loading"
             :analyzing="analysis.active.analyzing"
             :selected-stack-id="selectedStackId"

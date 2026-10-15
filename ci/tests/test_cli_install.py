@@ -199,7 +199,7 @@ class CliInstallTests(unittest.TestCase):
 
     def test_make_installs_exported_pair_into_development_tools(self):
         makefile = (ROOT / 'Makefile').read_text()
-        build = makefile.split('build-cli: gate-lock-acquire', 1)[1].split('\n.PHONY: install-cli', 1)[0]
+        build = makefile.split('build-cli:', 1)[1].split('\n.PHONY: install-cli', 1)[0]
         install = makefile.split('install-cli: build-cli', 1)[1].split('\n', 2)[1]
         self.assertIn('python3 tools/ci/install_cli.py "$$temporary" "dist/cli/$$target"', build)
         self.assertIn('CLI_INSTALL_DIR ?= ../ngg-tools', makefile)

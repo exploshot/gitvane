@@ -11,8 +11,8 @@ class TauriWdioArtifactTests(unittest.TestCase):
     def test_make_target_runs_the_lane_with_a_released_gate_lock(self):
         makefile = (ROOT / 'Makefile').read_text()
         self.assertIn('.PHONY: test-tauri-wdio\n', makefile)
-        target = makefile.split('test-tauri-wdio: gate-lock-acquire\n', 1)[1].split('\n\n', 1)[0]
-        self.assertIn('gate-lock-release', target)
+        target = makefile.split('test-tauri-wdio:\n', 1)[1].split('\n\n', 1)[0]
+        self.assertIn('test-tauri-wdio', makefile.split('GATED_TARGETS :=', 1)[1].split('\n', 1)[0])
         self.assertIn('$(DAGGER_RUN) tauri-wdio --source=. --run-id="$(LANE_RUN_ID)"', target)
 
     def test_optional_webdriver_dependency_is_locked(self):

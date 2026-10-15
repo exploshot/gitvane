@@ -313,7 +313,7 @@ async function linkRepository(): Promise<boolean> {
     return false
   } finally { shell.repositoryPickerOpen = false }
 }
-async function recover(): Promise<boolean> {
+async function recover(deferAnalysis = false): Promise<boolean> {
   const current = providerTab.value
   if (current === null || recovering.value) return false
   recovering.value = true
@@ -324,6 +324,7 @@ async function recover(): Promise<boolean> {
     if (providerTab.value?.id !== current.id) return false
     const headOid = reviews.records[current.id]?.detail?.request.headOid
     if (headOid === undefined) return false
+    if (deferAnalysis) return true
     recovering.value = false
     await trackAnalysis(current.review, headOid, () => analysis.analyze(current.review, headOid), analyze, true)
     return true

@@ -106,7 +106,7 @@ export type ReviewPageRecovery = 'retry' | 'reanalyze' | ReviewAnalysisRecovery
 
 export interface ReviewAnalysisRecoveryHandlers {
   linkLocalRepository: () => Promise<boolean | void>
-  syncAndRetry: () => Promise<boolean | void>
+  syncAndRetry: (deferAnalysis?: boolean) => Promise<boolean | void>
 }
 
 function pageRecovery(reason: unknown): ReviewPageRecovery {
@@ -727,17 +727,30 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
                 if (handlers === null) return
                 const previousGeneration = this.requestGeneration
                 const previousHeadOid = current.manifest?.scope.headOid
-                if (plan.link && await handlers.linkLocalRepository() === false) return
-                if (plan.sync && await handlers.syncAndRetry() === false) return
+                if (plan.link) {
+                  if (await handlers.linkLocalRepository() === false) return
+                  if (this.active.error !== null || this.active.manifest === null) return
+                }
+                if (plan.sync && await handlers.syncAndRetry(plan.reanalyze) === false) return
+                if (plan.reanalyze) {
+                  await this.retryTrackedAnalysis(review, this.activeHeadOid, 0, true)
+                }
+                if (this.active.error !== null || this.active.manifest === null) return
                 if (this.requestGeneration !== previousGeneration && this.activeReview !== null
                   && sameReview(this.activeReview, review) && this.active.manifest?.scope.headOid === previousHeadOid) {
-                  await this.requestFailedPages(plan.pages.map(page => page.ordinal), false)
+                  await this.requestFailedPages(plan.pages.map(page => page.ordinal), true)
                 }
                 return
               }
               if (failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE) await clearCredentialStoreCooldown()
               if (failure !== undefined || current.manifest === null || plan.reanalyze) {
-                await this.retryTrackedAnalysis(review, headOid)
+                const previousGeneration = this.requestGeneration
+                const previousHeadOid = current.manifest?.scope.headOid
+                await this.retryTrackedAnalysis(review, headOid, 0, plan.reanalyze)
+                if (this.active.error === null && this.active.manifest?.scope.headOid === previousHeadOid
+                  && this.requestGeneration !== previousGeneration) {
+                  await this.requestFailedPages(plan.pages.map(page => page.ordinal), true)
+                }
               } else {
                 await this.requestFailedPages(plan.pages.map(page => page.ordinal), true)
               }
@@ -792,11 +805,12 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       if (task !== undefined) await this.analyze(review, headOid, count)
       else await this.retryTrackedAnalysis(review, headOid, count)
     },
-    async retryTrackedAnalysis(review: WorkspaceReview, headOid: string | null, initialHeadRestartCount = 0): Promise<void> {
+    async retryTrackedAnalysis(review: WorkspaceReview, headOid: string | null, initialHeadRestartCount = 0,
+      replaceExisting = false): Promise<void> {
       const account = useProvidersStore().accounts.find(candidate => candidate.connectionId === review.connectionId) ?? null
       const ownerKey = providerReviewTaskKey(review, account)
       const existing = this.analysisTask(ownerKey)
-      if (existing?.headOid === headOid) { await existing.promise; return }
+      if (!replaceExisting && existing?.headOid === headOid) { await existing.promise; return }
       const tasks = useBackgroundTasksStore()
       if (existing !== undefined) tasks.abandon(existing.taskId)
       const taskId = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'review-analysis', subject: `${review.fullPath}#${review.number}`,

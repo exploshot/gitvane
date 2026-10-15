@@ -1637,9 +1637,17 @@ describe('review analysis store', () => {
     const plan = analysis()
     plan.stacks = ['first', 'second'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))
     mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
-    mockCommands.getReviewAnalysisPage.mockImplementation(async (_review, ordinal: number) => ordinal === REVIEW_FIRST_PAGE_ORDINAL
-      ? { status: 'error', error: { code: 'repository_not_in_session', message: 'Repository grant lost' } }
-      : { status: 'error', error: { code: 'validation', message: 'Invalid page payload' } })
+    let linked = false
+    let reanalyzed = false
+    mockCommands.getReviewAnalysisPage.mockImplementation(async (_review, ordinal: number) => {
+      if (ordinal === REVIEW_FIRST_PAGE_ORDINAL && !linked) {
+        return { status: 'error', error: { code: 'repository_not_in_session', message: 'Repository grant lost' } }
+      }
+      if (ordinal === REVIEW_SECOND_PAGE_ORDINAL && !reanalyzed) {
+        return { status: 'error', error: { code: 'validation', message: 'Invalid page payload' } }
+      }
+      return ok(pages[ordinal])
+    })
 
     const store = useReviewAnalysisStore()
     await store.load(review, headOid)
@@ -1654,6 +1662,65 @@ describe('review analysis store', () => {
       action: { label: REVIEW_ANALYSIS_COPY.linkLocalRepository },
     }])
     expect(useToastStore().items).toHaveLength(1)
+    const steps: string[] = []
+    store.setRecoveryHandlers({
+      linkLocalRepository: async () => {
+        steps.push('link')
+        linked = true
+        await store.load(review, headOid, true)
+      },
+      syncAndRetry: vi.fn(async () => {}),
+    })
+    mockCommands.analyzePullRequest.mockImplementation(async () => {
+      steps.push('reanalyze')
+      reanalyzed = true
+      return ok(paged(plan))
+    })
+    await useMessagesStore().items[0]?.action?.run()
+    expect(steps).toEqual(['link', 'reanalyze'])
+    expect(mockCommands.analyzePullRequest).toHaveBeenCalledOnce()
+    expect(Object.keys(store.active.pageErrors)).toHaveLength(0)
+    expect(Object.keys(store.active.pages)).toHaveLength(plan.stacks.length)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('keeps one failure message when reanalysis fails after repository linking', async () => {
+    const plan = analysis()
+    plan.stacks = ['first', 'second'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+    let linked = false
+    mockCommands.getReviewAnalysisPage.mockImplementation(async (_review, ordinal: number) => {
+      if (ordinal === REVIEW_FIRST_PAGE_ORDINAL && !linked) {
+        return { status: 'error', error: { code: 'repository_not_in_session', message: 'Repository grant lost' } }
+      }
+      if (ordinal === REVIEW_SECOND_PAGE_ORDINAL) {
+        return { status: 'error', error: { code: 'validation', message: 'Invalid page payload' } }
+      }
+      return ok(pages[ordinal])
+    })
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    expect(Object.keys(store.active.pageErrors)).toHaveLength(plan.stacks.length)
+    store.setRecoveryHandlers({
+      linkLocalRepository: async () => {
+        linked = true
+        await store.load(review, headOid, true)
+      },
+      syncAndRetry: vi.fn(async () => {}),
+    })
+    mockCommands.analyzePullRequest.mockResolvedValue({
+      status: 'error', error: { code: 'store', message: 'Reanalysis failed' },
+    })
+    await useMessagesStore().items[0]?.action?.run()
+    expect(linked).toBe(true)
+    expect(mockCommands.analyzePullRequest).toHaveBeenCalledOnce()
+    expect(store.active.error).toBe(REVIEW_ANALYSIS_COPY.storageFailed)
+    expect(store.active.manifest).toBeNull()
+    expect(useMessagesStore().items).toMatchObject([{
+      failure: { kind: 'review-analysis', code: 'store' },
+      action: { label: REVIEW_ANALYSIS_COPY.retry },
+    }])
+    expect(useMessagesStore().items).toHaveLength(1)
   })
 
   const mixedPageFailures: ReadonlyArray<{
@@ -1665,6 +1732,7 @@ describe('review analysis store', () => {
     { name: 'retry and link', recoveries: ['retry', 'linkLocalRepository'], action: 'linkLocalRepository' },
     { name: 'retry, sync and link', recoveries: ['retry', 'syncAndRetry', 'linkLocalRepository'], action: 'linkLocalRepository' },
     { name: 'distant retry, sync and link pages', recoveries: ['retry', 'syncAndRetry', 'linkLocalRepository', 'retry', 'retry'], action: 'linkLocalRepository' },
+    { name: 'retry, sync, link and reanalyze', recoveries: ['retry', 'syncAndRetry', 'linkLocalRepository', 'reanalyze'], action: 'linkLocalRepository' },
   ] as const
 
   it.each(mixedPageFailures)('resolves every failed page after $name recovery', async ({ recoveries, action }) => {
@@ -1676,6 +1744,7 @@ describe('review analysis store', () => {
     const attempts = recoveries.map(() => 0)
     let linked = false
     let synced = false
+    let reanalyzed = false
     mockCommands.getReviewAnalysisPage.mockImplementation(async (_review, ordinal: number) => {
       attempts[ordinal] = (attempts[ordinal] ?? 0) + 1
       const recovery = recoveries[ordinal]
@@ -1685,6 +1754,9 @@ describe('review analysis store', () => {
       }
       if (recovery === 'retry' && attempts[ordinal] === 1) {
         return { status: 'error', error: { code: 'transport', message: 'Page transport failed' } }
+      }
+      if (recovery === 'reanalyze' && !reanalyzed) {
+        return { status: 'error', error: { code: 'validation', message: 'Invalid page payload' } }
       }
       return ok(pages[ordinal])
     })
@@ -1704,6 +1776,11 @@ describe('review analysis store', () => {
       synced = true
       await store.load(review, headOid, true)
     })
+    mockCommands.analyzePullRequest.mockImplementation(async () => {
+      steps.push('reanalyze')
+      reanalyzed = true
+      return ok(paged(plan))
+    })
     store.setRecoveryHandlers({ linkLocalRepository, syncAndRetry })
     const messages = useMessagesStore().items
     expect(messages).toHaveLength(1)
@@ -1714,9 +1791,11 @@ describe('review analysis store', () => {
     expect(steps).toEqual([
       ...(recoveries.includes('linkLocalRepository') ? ['link'] : []),
       ...(recoveries.includes('syncAndRetry') ? ['sync'] : []),
+      ...(recoveries.includes('reanalyze') ? ['reanalyze'] : []),
     ])
     expect(linkLocalRepository).toHaveBeenCalledTimes(recoveries.includes('linkLocalRepository') ? 1 : 0)
     expect(syncAndRetry).toHaveBeenCalledTimes(recoveries.includes('syncAndRetry') ? 1 : 0)
+    expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(recoveries.includes('reanalyze') ? 1 : 0)
     expect(attempts.length).toBeGreaterThan(0)
     expect(attempts.every(count => count >= 2)).toBe(true)
     expect(Object.keys(store.active.pageErrors)).toHaveLength(0)

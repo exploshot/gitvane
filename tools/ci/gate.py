@@ -5,6 +5,7 @@ import fcntl
 import math
 import os
 from pathlib import Path, PurePosixPath
+import re
 import shutil
 import signal
 import socket
@@ -34,6 +35,13 @@ EXECUTABLE_GIT_MODE = '100755'
 GATE_MODULE = 'ci'
 MODULE_FLAGS = ('-m', '--mod')
 SOURCE_ARGUMENT = '--source=.'
+ENV_FILES = ('.env.dagger', '.env.dagger.local')
+ENV_READER = ROOT / 'tools/ci/read_dagger_var.py'
+FLAKE = ROOT / 'flake.nix'
+ENGINE_VERSION = re.compile(r'^\s*daggerVersion = "([^"]+)";\s*$', re.MULTILINE)
+PINNED_DAGGER = ('dagger', 'call', '--progress', 'plain', '-m', GATE_MODULE, 'verify')
+VERIFY_NUMERIC_OPTIONS = ('--cargo-jobs=', '--lane-concurrency=')
+VERIFY_OPTIONAL_FLAGS = ('--run-id=', '--macos-sdk=')
 NIX_RECOVERY = ('sudo launchctl kickstart -k system/systems.determinate.nix-daemon'
                 if sys.platform == 'darwin' else 'sudo systemctl restart nix-daemon')
 
@@ -44,18 +52,79 @@ def verdict(path, state, message):
 
 def probe_seconds():
     seconds = float(os.environ.get('GATE_PROBE_SECONDS', PROBE_DEFAULT_SECONDS))
-    if seconds <= 0:
-        raise ValueError('GATE_PROBE_SECONDS must be positive')
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise ValueError('GATE_PROBE_SECONDS must be a finite positive number')
     return seconds
+
+
+def probe_command(command, environment=None):
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               start_new_session=True, env=environment)
+    try:
+        stdout, stderr = process.communicate(timeout=probe_seconds())
+    except subprocess.TimeoutExpired:
+        stop(process)
+        raise
+    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+
+
+def dagger_variable(name):
+    result = probe_command([sys.executable, str(ENV_READER), name, *ENV_FILES])
+    if result.returncode:
+        raise ValueError(f'Cannot read {name} from Dagger settings')
+    value = result.stdout.decode().strip()
+    if value in {'__INVALID_DAGGER_VAR__', '__MISSING_DAGGER_MAIN_WORKTREE__'}:
+        raise ValueError(f'Invalid Dagger settings for {name}: {value}')
+    return value
+
+
+def managed_environment(args):
+    environment = os.environ.copy()
+    engine = args.engine or environment.get('_EXPERIMENTAL_DAGGER_RUNNER_HOST')
+    settings_available = (ROOT / '.git').exists() or any((ROOT / name).exists() for name in ENV_FILES)
+    if not engine and settings_available:
+        engine = dagger_variable('_EXPERIMENTAL_DAGGER_RUNNER_HOST')
+    docker_host = args.docker_host or environment.get('DOCKER_HOST')
+    if not docker_host and settings_available:
+        docker_host = dagger_variable('DOCKER_HOST')
+    if not engine:
+        version = ENGINE_VERSION.search(FLAKE.read_text())
+        if version is None:
+            raise ValueError('Cannot read daggerVersion from flake.nix')
+        engine = f'docker-image://registry.dagger.io/engine:v{version.group(1)}'
+        docker_host = ''
+        environment.pop('DOCKER_HOST', None)
+    elif docker_host:
+        environment['DOCKER_HOST'] = docker_host
+    environment['_EXPERIMENTAL_DAGGER_RUNNER_HOST'] = engine
+    if getattr(args, 'action', None) in ('verify', 'run'):
+        failure = hook_index_check() or nix_check() or engine_check(engine, docker_host, environment)
+    elif engine.startswith('docker-image://'):
+        failure = engine_check(engine, docker_host, environment)
+    else:
+        failure = None
+    if failure:
+        raise ValueError(failure)
+    shell = probe_command(['nix', 'develop', '--command', 'env', '-0'], environment)
+    if shell.returncode:
+        raise ValueError(f'Nix dev shell failed ({shell.stderr.decode(errors="replace")})')
+    entries = shell.stdout.split(b'\0')
+    if not entries or entries[-1] != b'':
+        raise ValueError('Nix dev shell returned invalid environment')
+    result = {}
+    for entry in entries[:-1]:
+        key, separator, value = entry.partition(b'=')
+        if not separator or not key:
+            raise ValueError('Nix dev shell returned invalid environment')
+        result[os.fsdecode(key)] = os.fsdecode(value)
+    return result
 
 
 def nix_check(socket_path=NIX_SOCKET):
     if not socket_path.is_socket():
         return f'Nix daemon socket {socket_path} is unavailable; recover: {NIX_RECOVERY}'
     try:
-        result = subprocess.run(['nix', 'store', 'ping', '--store', 'daemon'],
-                                capture_output=True, text=True, timeout=probe_seconds(),
-                                check=False)
+        result = probe_command(['nix', 'store', 'ping', '--store', 'daemon'])
     except (OSError, subprocess.SubprocessError) as error:
         return f'Nix daemon protocol probe failed ({error}); recover: {NIX_RECOVERY}'
     if result.returncode:
@@ -63,14 +132,13 @@ def nix_check(socket_path=NIX_SOCKET):
     return None
 
 
-def engine_check(engine, docker_host):
+def engine_check(engine, docker_host, environment=None):
     parsed = urlparse(engine)
     if not engine or parsed.scheme in {'docker-container', 'docker-image'}:
         if shutil.which('docker') is None:
             return 'Dagger engine unreachable: docker is missing; recover: start Docker and run docker info'
         try:
-            result = subprocess.run(['docker', 'info'], capture_output=True, text=True,
-                                    timeout=probe_seconds(), check=False)
+            result = probe_command(['docker', 'info'], environment)
         except (OSError, subprocess.SubprocessError) as error:
             return f'Dagger engine unreachable at {docker_host or "local Docker"} ({error}); recover: start Docker and run docker info'
         if result.returncode:
@@ -78,14 +146,13 @@ def engine_check(engine, docker_host):
         if parsed.scheme == 'docker-container':
             name = parsed.netloc or parsed.path.lstrip('/')
             try:
-                result = subprocess.run(['docker', 'inspect', '--format', '{{.State.Running}}', name],
-                                        capture_output=True, text=True, timeout=probe_seconds(),
-                                        check=False)
+                result = probe_command(
+                    ['docker', 'inspect', '--format', '{{.State.Running}}', name], environment)
             except (OSError, subprocess.SubprocessError) as error:
                 return f'Dagger engine unreachable at {engine} ({error}); recover: docker ps -a'
             if result.returncode:
                 return f'Dagger engine unreachable at {engine}; recover: docker ps -a'
-            if result.stdout.strip() != 'true':
+            if result.stdout.strip() != b'true':
                 return f'Dagger engine unreachable at {engine}; recover: docker start {name}'
         return None
     if parsed.scheme in {'tcp', 'http', 'https'}:
@@ -295,8 +362,11 @@ def run(args):
             if received:
                 run_failure(args, f'Gate command interrupted by signal {received[0]}')
                 return 128 + received[0]
+            if getattr(args, 'managed', False):
+                args.environment = managed_environment(args)
             process = subprocess.Popen(args.command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                       start_new_session=True, cwd=getattr(args, 'cwd', None))
+                                       start_new_session=True, cwd=getattr(args, 'cwd', None),
+                                       env=getattr(args, 'environment', None))
             if getattr(args, 'lock', None):
                 record_group(args.lock, args.token, process.pid)
             if received:
@@ -347,10 +417,12 @@ def run(args):
             if process.returncode:
                 run_failure(args, f'Gate command exited {process.returncode}; inspect {raw}')
             return process.returncode
-        except (OSError, ValueError) as error:
+        except (OSError, subprocess.SubprocessError, ValueError) as error:
             if process is not None:
                 stop(process)
-            run_failure(args, f'Gate command could not start ({error})')
+            message = f'Gate command could not start ({error})'
+            run_failure(args, message)
+            print(f'gate-silence: {message}', file=sys.stderr)
             return 1
         finally:
             for signum, handler in previous.items():
@@ -452,12 +524,43 @@ def command_with_source(command, source):
     return result
 
 
+def validate_verify_command(args):
+    command = args.command
+    if tuple(command[:len(PINNED_DAGGER)]) != PINNED_DAGGER:
+        raise ValueError('Verification requires the pinned Dagger command')
+    options = command[len(PINNED_DAGGER):]
+    if options.count(SOURCE_ARGUMENT) != 1:
+        raise ValueError('Verification requires exactly one source argument')
+    seen = set()
+    for option in options:
+        if option == SOURCE_ARGUMENT:
+            continue
+        if option == '--tests=false' and Path(args.stamp).name != '.gate.sha':
+            continue
+        if option == '--report-all=true':
+            continue
+        key = next((prefix for prefix in VERIFY_NUMERIC_OPTIONS + VERIFY_OPTIONAL_FLAGS
+                    if option.startswith(prefix)), None)
+        if key is None or key in seen:
+            raise ValueError(f'Unsupported verification argument: {option}')
+        if key in VERIFY_NUMERIC_OPTIONS and not re.fullmatch(r'[1-9][0-9]*', option[len(key):]):
+            raise ValueError(f'Invalid verification argument: {option}')
+        seen.add(key)
+
+
 def verify(args):
     stamp = Path(args.stamp)
     log = Path(args.log)
     raw = Path(args.raw)
     stamp.unlink(missing_ok=True)
     verdict(log, RED, f'Gate verification has not completed; inspect {raw}')
+    if getattr(args, 'managed', False):
+        try:
+            validate_verify_command(args)
+        except ValueError as error:
+            verdict(log, RED, str(error))
+            print(f'verify: {error}', file=sys.stderr)
+            return 1
     try:
         revision = git('rev-parse', '--verify', 'HEAD^{commit}')
         tree = git('rev-parse', '--verify', revision + '^{tree}')
@@ -532,6 +635,9 @@ def main():
             sub.add_argument('--token', required=True)
     for action in ('run', 'verify', 'lane'):
         supervise = commands.add_parser(action)
+        supervise.add_argument('--managed', action='store_true')
+        supervise.add_argument('--engine', default='')
+        supervise.add_argument('--docker-host', default='')
         if action != 'lane':
             supervise.add_argument('--log', required=True)
             supervise.add_argument('--raw', required=True)

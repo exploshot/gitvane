@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -51,12 +52,6 @@ class ReadDaggerVarTests(unittest.TestCase):
             self.assertNotEqual(common.name, '.git')
             (linked / 'tools/ci').mkdir(parents=True)
             shutil.copyfile(SCRIPT, linked / 'tools/ci/read_dagger_var.py')
-            shutil.copyfile(SCRIPT.parents[2] / 'Makefile', linked / 'Makefile')
-            (linked / 'flake.nix').write_text('daggerVersion = "0.21.9";\n')
-            (linked / 'probe.mk').write_text(
-                'print-dagger-selection:\n'
-                '\t@printf "%s\\n" "$(DAGGER_ENGINE)" "$(DAGGER_DOCKER_HOST)" '
-                '"$(GATE_CARGO_JOBS)" "$(GATE_LANES)" "$(DAGGER_LOCAL_DEFAULT)"\n')
             (main / '.env.dagger').write_text(
                 '_EXPERIMENTAL_DAGGER_RUNNER_HOST=tcp://base-engine:1234\n')
             (main / '.env.dagger.local').write_text(
@@ -64,11 +59,6 @@ class ReadDaggerVarTests(unittest.TestCase):
                 'DOCKER_HOST=ssh://main-docker\n'
                 'GATE_CARGO_JOBS=12\n'
                 'GATE_LANES=3\n')
-            environment = os.environ.copy()
-            for name in ('_EXPERIMENTAL_DAGGER_RUNNER_HOST', 'DOCKER_HOST',
-                         'GATE_CARGO_JOBS', 'GATE_LANES', 'DAGGER_ENGINE',
-                         'DAGGER_RUN', 'DAGGER_LOCAL_DEFAULT'):
-                environment.pop(name, None)
             cases = [
                 (None, ['tcp://main-engine:1234', 'ssh://main-docker', '12', '3', '']),
                 ('_EXPERIMENTAL_DAGGER_RUNNER_HOST=tcp://linked-engine:1234\n'
@@ -79,12 +69,16 @@ class ReadDaggerVarTests(unittest.TestCase):
             for override, expected in cases:
                 if override is not None:
                     (linked / '.env.dagger.local').write_text(override)
-                result = subprocess.run(
-                    ['make', '--silent', '-f', 'Makefile', '-f', 'probe.mk',
-                     'print-dagger-selection', 'GATE_LOCK=fixture', 'GATE_RAW_LOG=fixture'],
-                    cwd=linked, env=environment, capture_output=True, text=True)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stdout.splitlines(), expected)
+                actual = []
+                for name in ('_EXPERIMENTAL_DAGGER_RUNNER_HOST', 'DOCKER_HOST',
+                             'GATE_CARGO_JOBS', 'GATE_LANES'):
+                    result = subprocess.run(
+                        [sys.executable, str(linked / 'tools/ci/read_dagger_var.py'),
+                         name, '.env.dagger', '.env.dagger.local'],
+                        cwd=linked, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    actual.append(result.stdout.strip())
+                self.assertEqual(actual, expected[:-1])
                 checked += 1
             self.assertGreater(checked, 0)
             self.assertEqual(checked, len(cases))

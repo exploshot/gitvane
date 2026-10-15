@@ -26,7 +26,7 @@ class Arguments:
 
 
 class GateSupervisorTests(unittest.TestCase):
-    def test_both_gate_targets_use_preflight_and_supervisor(self):
+    def test_both_gate_targets_use_managed_supervisor(self):
         make = (SOURCE.parents[2] / 'Makefile').read_text()
         targets = {}
         for name in ('verify-fast', 'verify'):
@@ -36,9 +36,8 @@ class GateSupervisorTests(unittest.TestCase):
         self.assertEqual(len(targets), 2)
         for name, recipe in targets.items():
             action = 'run' if name == 'verify-fast' else 'verify'
-            self.assertIn('gate.py preflight', recipe)
-            self.assertIn('|| exit 1', recipe.split('gate.py preflight', 1)[1].split(f'gate.py {action}', 1)[0])
             self.assertIn(f'gate.py {action}', recipe)
+            self.assertIn('--managed', recipe)
             self.assertIn('$(GATE_DAGGER_RUN) verify', recipe)
         self.assertIn('--stamp .gate.sha', targets['verify'])
         self.assertNotIn('git rev-parse HEAD > .gate.sha', targets['verify'])
@@ -47,14 +46,11 @@ class GateSupervisorTests(unittest.TestCase):
         make = (SOURCE.parents[2] / 'Makefile').read_text()
         fast = make.split('\nverify-fast: gate-lock-acquire\n', 1)[1].split('\n\n', 1)[0]
         self.assertNotIn('rm -f .gate.log .gate.sha', fast)
-        self.assertIn('gate.py run --stream', fast)
+        self.assertIn('gate.py run --managed', fast)
         self.assertIn('GATE_SILENCE_DEFAULT_SECONDS := 1500', make)
         self.assertIn('GATE_SILENCE_SECONDS ?= $(GATE_SILENCE_DEFAULT_SECONDS)', make)
-        self.assertIn('ifeq ($(DAGGER_ENGINE),)\nDAGGER_LOCAL_DEFAULT := yes', make)
-        self.assertIn('unexport DOCKER_HOST\nDAGGER_DOCKER_HOST :=', make)
-        self.assertIn('override DAGGER_DEV_SHELL := nix develop --command', make)
         self.assertIn('DAGGER_CALL := dagger call --progress plain', make)
-        self.assertIn('DAGGER_RUN := $(DAGGER_PREFLIGHT)$(DAGGER_DEV_SHELL) python3 tools/ci/gate.py lane', make)
+        self.assertIn('DAGGER_RUN := python3 tools/ci/gate.py lane --managed', make)
         self.assertIn('rm -f "$(GATE_RAW_LOG).fast.verdict"', fast)
 
     def test_stalled_full_gate_keeps_raw_log(self):
@@ -75,6 +71,27 @@ class GateSupervisorTests(unittest.TestCase):
             self.assertEqual(args.raw.read_text(), 'partial output\n')
             self.assertEqual(args.log.read_text().splitlines()[0], gate.STALLED)
             self.assertFalse(args.stamp.exists())
+
+    def test_command_override_cannot_stamp_green(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            commands = (
+                ['true', '-m', 'ci', 'verify', '--source=.'],
+                ['dagger', 'call', '--progress', 'plain', '-m', 'ci',
+                 'verify', '--source=.', '--tests=false'],
+            )
+            checked = 0
+            for command in commands:
+                args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
+                                 stamp=root / '.gate.sha', managed=True, command=command)
+                args.stamp.write_text('stale revision\n')
+                with mock.patch.object(gate, 'git') as git:
+                    self.assertEqual(gate.verify(args), 1)
+                git.assert_not_called()
+                self.assertFalse(args.stamp.exists())
+                self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
+                checked += 1
+            self.assertGreaterEqual(checked, 1)
 
     def test_head_move_during_gate_rejects_green_stamp(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -549,7 +566,7 @@ class GateSupervisorTests(unittest.TestCase):
 
     def test_successful_nix_ping_passes(self):
         with mock.patch.object(gate.Path, 'is_socket', return_value=True):
-            with mock.patch.object(gate.subprocess, 'run', return_value=mock.Mock(returncode=0)):
+            with mock.patch.object(gate, 'probe_command', return_value=mock.Mock(returncode=0)):
                 self.assertIsNone(gate.nix_check())
 
     def test_socket_failure_names_socket(self):
@@ -558,30 +575,32 @@ class GateSupervisorTests(unittest.TestCase):
 
     def test_nix_protocol_failure_names_recovery(self):
         with mock.patch.object(gate.Path, 'is_socket', return_value=True):
-            with mock.patch.object(gate.subprocess, 'run', return_value=mock.Mock(returncode=1)):
+            with mock.patch.object(gate, 'probe_command', return_value=mock.Mock(returncode=1)):
                 failure = gate.nix_check()
         self.assertIn('protocol probe failed', failure)
         self.assertIn(gate.NIX_RECOVERY, failure)
 
     def test_nix_protocol_timeout_names_recovery(self):
         with mock.patch.object(gate.Path, 'is_socket', return_value=True):
-            with mock.patch.object(gate.subprocess, 'run',
+            with mock.patch.object(gate, 'probe_command',
                                    side_effect=subprocess.TimeoutExpired('nix', gate.PROBE_DEFAULT_SECONDS)):
                 self.assertIn(gate.NIX_RECOVERY, gate.nix_check())
 
     def test_probe_timeout_uses_environment_override(self):
         with mock.patch.dict(os.environ, {'GATE_PROBE_SECONDS': '12'}):
             with mock.patch.object(gate.Path, 'is_socket', return_value=True):
-                with mock.patch.object(gate.subprocess, 'run', return_value=mock.Mock(returncode=0)) as run:
+                with mock.patch.object(gate, 'probe_command', return_value=mock.Mock(returncode=0)) as run:
                     self.assertIsNone(gate.nix_check())
-        self.assertEqual(run.call_args.kwargs['timeout'], 12)
+                    self.assertEqual(gate.probe_seconds(), 12)
+        run.assert_called_once()
 
     def test_local_docker_probe_uses_environment_timeout(self):
         with mock.patch.dict(os.environ, {'GATE_PROBE_SECONDS': '12'}):
             with mock.patch.object(gate.shutil, 'which', return_value='/usr/bin/docker'):
-                with mock.patch.object(gate.subprocess, 'run', return_value=mock.Mock(returncode=0)) as run:
+                with mock.patch.object(gate, 'probe_command', return_value=mock.Mock(returncode=0)) as run:
                     self.assertIsNone(gate.engine_check('', ''))
-        self.assertEqual(run.call_args.kwargs['timeout'], 12)
+                    self.assertEqual(gate.probe_seconds(), 12)
+        run.assert_called_once()
 
     def test_preflight_writes_red_first_line(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -594,14 +613,14 @@ class GateSupervisorTests(unittest.TestCase):
     def test_unreachable_container_engine_names_recovery(self):
         result = mock.Mock(returncode=1, stdout='')
         with mock.patch.object(gate.shutil, 'which', return_value='/usr/bin/docker'):
-            with mock.patch.object(gate.subprocess, 'run', return_value=result):
+            with mock.patch.object(gate, 'probe_command', return_value=result):
                 failure = gate.engine_check('docker-container://engine', '')
         self.assertIn('Dagger engine unreachable', failure)
         self.assertIn('docker info', failure)
 
     def test_timed_out_engine_is_named(self):
         with mock.patch.object(gate.shutil, 'which', return_value='/usr/bin/docker'):
-            with mock.patch.object(gate.subprocess, 'run',
+            with mock.patch.object(gate, 'probe_command',
                                    side_effect=subprocess.TimeoutExpired('docker info', 5)):
                 failure = gate.engine_check('docker-container://engine', '')
         self.assertIn('Dagger engine unreachable', failure)
@@ -613,7 +632,7 @@ class GateSupervisorTests(unittest.TestCase):
             with mock.patch.object(gate, 'hook_index_check', return_value=None):
                 with mock.patch.object(gate, 'nix_check', return_value=None) as nix:
                     with mock.patch.object(gate.shutil, 'which', return_value='/usr/bin/docker'):
-                        with mock.patch.object(gate.subprocess, 'run', return_value=mock.Mock(returncode=0)) as run:
+                        with mock.patch.object(gate, 'probe_command', return_value=mock.Mock(returncode=0)) as run:
                             self.assertEqual(gate.preflight(args), 0)
             nix.assert_called_once_with()
             self.assertEqual(run.call_count, 1)
@@ -621,7 +640,7 @@ class GateSupervisorTests(unittest.TestCase):
 
     def test_empty_engine_reports_local_docker_failure(self):
         with mock.patch.object(gate.shutil, 'which', return_value='/usr/bin/docker'):
-            with mock.patch.object(gate.subprocess, 'run', return_value=mock.Mock(returncode=1)):
+            with mock.patch.object(gate, 'probe_command', return_value=mock.Mock(returncode=1)):
                 failure = gate.engine_check('', '')
         self.assertIn('local Docker', failure)
 

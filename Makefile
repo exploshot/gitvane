@@ -4,65 +4,26 @@ SHELL := bash
 DAGGER_ENV_FILES := .env.dagger .env.dagger.local
 read-dagger-var = $(strip $(shell python3 tools/ci/read_dagger_var.py "$(1)" $(DAGGER_ENV_FILES)))
 
-DAGGER_ENGINE := $(if $(_EXPERIMENTAL_DAGGER_RUNNER_HOST),$(_EXPERIMENTAL_DAGGER_RUNNER_HOST),$(call read-dagger-var,_EXPERIMENTAL_DAGGER_RUNNER_HOST))
-DAGGER_DOCKER_HOST := $(if $(DOCKER_HOST),$(DOCKER_HOST),$(call read-dagger-var,DOCKER_HOST))
-
-DAGGER_ENGINE_OPTIONAL :=
-ifeq ($(origin DAGGER_ENGINE),command line)
-DAGGER_ENGINE_OPTIONAL := yes
-endif
-ifeq ($(origin DAGGER_CALL),command line)
-DAGGER_ENGINE_OPTIONAL := yes
-endif
-ifeq ($(DAGGER_ENGINE),)
-DAGGER_LOCAL_DEFAULT := yes
-ifeq ($(DAGGER_ENGINE_OPTIONAL),)
-DAGGER_VERSION := $(strip $(shell sed -n 's/^[[:space:]]*daggerVersion = "\([^"]*\)";[[:space:]]*$$/\1/p' flake.nix))
-ifeq ($(DAGGER_VERSION),)
-$(error unable to read daggerVersion from flake.nix)
-endif
-DAGGER_ENGINE := docker-image://registry.dagger.io/engine:v$(DAGGER_VERSION)
-endif
-endif
-
-export _EXPERIMENTAL_DAGGER_RUNNER_HOST := $(DAGGER_ENGINE)
-ifeq ($(DAGGER_LOCAL_DEFAULT),yes)
-ifneq ($(findstring environment,$(origin DOCKER_HOST)),)
-export DOCKER_HOST
-else
-unexport DOCKER_HOST
-DAGGER_DOCKER_HOST :=
-endif
-else ifneq ($(DAGGER_DOCKER_HOST),)
-export DOCKER_HOST := $(DAGGER_DOCKER_HOST)
-endif
-
-DAGGER_PREFLIGHT := $(if $(DAGGER_LOCAL_DEFAULT),docker info >/dev/null 2>&1 || { printf '%s\n' 'Docker is unavailable; start Docker or name an engine in .env.dagger.local.' >&2; exit 1; }; )
-override DAGGER_DEV_SHELL := nix develop --command
+DAGGER_ENGINE ?=
+DAGGER_DOCKER_HOST ?=
 DAGGER_CALL := dagger call --progress plain
 GATE_SILENCE_DEFAULT_SECONDS := 1500
 GATE_SILENCE_SECONDS ?= $(GATE_SILENCE_DEFAULT_SECONDS)
-override DAGGER_RUN := $(DAGGER_PREFLIGHT)$(DAGGER_DEV_SHELL) python3 tools/ci/gate.py lane --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(DAGGER_CALL) -m ci
-override WATCH_DAGGER_CALL := $(DAGGER_PREFLIGHT)$(DAGGER_DEV_SHELL) python3 tools/ci/gate.py lane --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(DAGGER_CALL)
-override GATE_DAGGER_RUN := $(DAGGER_CALL) -m ci
+override DAGGER_RUN := python3 tools/ci/gate.py lane --managed --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(DAGGER_CALL) -m ci
+override WATCH_DAGGER_CALL := python3 tools/ci/gate.py lane --managed --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(DAGGER_CALL)
+override GATE_DAGGER_RUN := dagger call --progress plain -m ci
 LANE_CACHE_BUST ?=
-LANE_RUN_ID := $(if $(LANE_CACHE_BUST),$(shell python3 -c 'import uuid; print(uuid.uuid4())'),)
-GATE_LOCK := $(shell git rev-parse --git-path gate.lock)
-GATE_RAW_LOG := $(shell git rev-parse --git-path gate.raw.log)
+LANE_RUN_ID = $(if $(LANE_CACHE_BUST),$(shell python3 -c 'import uuid; print(uuid.uuid4())'),)
+GATE_LOCK = $(shell git rev-parse --git-path gate.lock)
+GATE_RAW_LOG = $(shell git rev-parse --git-path gate.raw.log)
 TE_GATE_LOCK_WAIT ?= 0
-GATE_LOCK_TOKEN := $(if $(GATE_LOCK_TOKEN),$(GATE_LOCK_TOKEN),$(shell python3 -c "import secrets; print(secrets.token_hex(16))"))
+GATE_LOCK_TOKEN ?= $(eval GATE_LOCK_TOKEN := $(shell python3 -c "import secrets; print(secrets.token_hex(16))"))$(GATE_LOCK_TOKEN)
 export GATE_LOCK_TOKEN
 GATE_CARGO_JOBS ?= $(call read-dagger-var,GATE_CARGO_JOBS)
 GATE_LANES ?= $(call read-dagger-var,GATE_LANES)
 VERIFY_REPORT_ALL ?= 0
 GATE_REPORT_ALL_ARG := $(if $(filter 1,$(VERIFY_REPORT_ALL)),--report-all=true,)
-GATE_SIZING_ARGS = $(if $(GATE_CARGO_JOBS),--cargo-jobs="$(GATE_CARGO_JOBS)",) $(if $(GATE_LANES),--lane-concurrency="$(GATE_LANES)",)
-ifneq ($(findstring __INVALID_DAGGER_VAR__,$(DAGGER_ENGINE) $(DAGGER_DOCKER_HOST) $(GATE_CARGO_JOBS) $(GATE_LANES)),)
-$(error Invalid .env.dagger assignment)
-endif
-ifneq ($(findstring __MISSING_DAGGER_MAIN_WORKTREE__,$(DAGGER_ENGINE) $(DAGGER_DOCKER_HOST) $(GATE_CARGO_JOBS) $(GATE_LANES)),)
-$(error Dagger main worktree is unavailable)
-endif
+GATE_SIZING_ARGS = $(if $(findstring __INVALID_DAGGER_VAR__,$(GATE_CARGO_JOBS) $(GATE_LANES)),$(error Invalid .env.dagger assignment))$(if $(findstring __MISSING_DAGGER_MAIN_WORKTREE__,$(GATE_CARGO_JOBS) $(GATE_LANES)),$(error Dagger main worktree is unavailable))$(if $(GATE_CARGO_JOBS),--cargo-jobs="$(GATE_CARGO_JOBS)",) $(if $(GATE_LANES),--lane-concurrency="$(GATE_LANES)",)
 ifneq ($(filter-out 0 1,$(VERIFY_REPORT_ALL)),)
 $(error VERIFY_REPORT_ALL must be 0 or 1)
 endif
@@ -76,17 +37,9 @@ repin:
 fmt:
 	$(DAGGER_RUN) fmt --source=. export --path=.
 
-CLI_HOST_OS := $(shell uname -s)
-CLI_HOST_ARCH := $(shell uname -m)
-ifeq ($(CLI_HOST_OS),Darwin)
-CLI_HOST_TARGET := aarch64-apple-darwin
-else ifeq ($(CLI_HOST_OS),Linux)
-ifneq ($(filter x86_64 amd64,$(CLI_HOST_ARCH)),)
-CLI_HOST_TARGET := x86_64-unknown-linux-gnu
-else ifneq ($(filter aarch64 arm64,$(CLI_HOST_ARCH)),)
-CLI_HOST_TARGET := aarch64-unknown-linux-gnu
-endif
-endif
+CLI_HOST_OS ?= $(shell uname -s)
+CLI_HOST_ARCH ?= $(shell uname -m)
+CLI_HOST_TARGET = $(if $(filter Darwin,$(CLI_HOST_OS)),aarch64-apple-darwin,$(if $(filter Linux,$(CLI_HOST_OS)),$(if $(filter x86_64 amd64,$(CLI_HOST_ARCH)),x86_64-unknown-linux-gnu,$(if $(filter aarch64 arm64,$(CLI_HOST_ARCH)),aarch64-unknown-linux-gnu,)),))
 CLI_TARGET ?= $(CLI_HOST_TARGET)
 export MACOS_SDK
 export CLI_TARGET
@@ -392,7 +345,7 @@ lint-fe:
 	$(DAGGER_RUN) eslint --source=.
 
 gate-lock-acquire:
-	@[ -n "$(DAGGER_ENGINE_OPTIONAL)" ] || command -v nix >/dev/null || { echo "gate-lock: nix not found, cannot pin the Dagger engine" >&2; exit 1; }
+	@command -v nix >/dev/null || { echo "gate-lock: nix not found, cannot pin the Dagger engine" >&2; exit 1; }
 	@waited=0; absent_failures=0; max_absent_failures=2; \
 	while :; do \
 		mkdir_status=0; mkdir_error=$$(mkdir "$(GATE_LOCK)" 2>&1) || mkdir_status=$$?; \
@@ -427,7 +380,6 @@ gate-lock-release:
 
 verify-fast: gate-lock-acquire
 	@trap 'status=$$?; trap - EXIT; python3 tools/ci/gate.py release --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN" || status=1; rm -f "$(GATE_RAW_LOG).fast.verdict" || status=1; exit "$$status"' EXIT; \
-	python3 tools/ci/gate.py preflight --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --log "$(GATE_RAW_LOG).fast.verdict" || exit 1; \
 	set --; \
 	sdk="$${MACOS_SDK:-}"; \
 	if [ -z "$$sdk" ] && [ "$(CLI_HOST_OS)" = Darwin ]; then sdk=$$(xcrun --sdk macosx --show-sdk-path 2>/dev/null) || sdk=; fi; \
@@ -437,15 +389,14 @@ verify-fast: gate-lock-acquire
 	fi; \
 	rm -f .gate.fast.log .gate.fast.sha; \
 	if [ -z "$$(git status --porcelain --untracked-files=all)" ]; then \
-		$(DAGGER_DEV_SHELL) python3 tools/ci/gate.py verify --stream --log .gate.fast.log --stamp .gate.fast.sha --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) "$$@"; \
+		python3 tools/ci/gate.py verify --managed --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --stream --log .gate.fast.log --stamp .gate.fast.sha --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) "$$@"; \
 	else \
-		$(DAGGER_DEV_SHELL) python3 tools/ci/gate.py run --stream --log "$(GATE_RAW_LOG).fast.verdict" --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) "$$@"; \
+		python3 tools/ci/gate.py run --managed --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --stream --log "$(GATE_RAW_LOG).fast.verdict" --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) "$$@"; \
 	fi
 
 verify: gate-lock-acquire
 	@trap 'python3 tools/ci/gate.py release --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN"' EXIT; \
 	rm -f .gate.log .gate.sha; \
-	python3 tools/ci/gate.py preflight --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --log .gate.log || exit 1; \
 	set --; \
 	sdk="$${MACOS_SDK:-}"; \
 	if [ -z "$$sdk" ] && [ "$(CLI_HOST_OS)" = Darwin ]; then sdk=$$(xcrun --sdk macosx --show-sdk-path 2>/dev/null) || sdk=; fi; \
@@ -453,7 +404,7 @@ verify: gate-lock-acquire
 		test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { printf '%s\n' 'GATE RED' 'verify: MACOS_SDK does not point to a complete macOS SDK directory' > .gate.log; echo 'verify: MACOS_SDK does not point to a complete macOS SDK directory' >&2; exit 1; }; \
 		set -- "--macos-sdk=$$sdk"; \
 	fi; \
-	$(DAGGER_DEV_SHELL) python3 tools/ci/gate.py verify --stream --log .gate.log --stamp .gate.sha --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN" -- $(GATE_DAGGER_RUN) verify --source=. --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) $(GATE_REPORT_ALL_ARG) "$$@"
+	python3 tools/ci/gate.py verify --managed --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --stream --log .gate.log --stamp .gate.sha --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN" -- $(GATE_DAGGER_RUN) verify --source=. --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) $(GATE_REPORT_ALL_ARG) "$$@"
 
 .PHONY: test-youtrack
 test-youtrack:
@@ -489,7 +440,7 @@ _ci-inspect-failure-session: gate-lock-acquire
 DAEMON_TARGET_X86_64 := x86_64-unknown-linux-musl
 DAEMON_TARGET_AARCH64 := aarch64-unknown-linux-musl
 DAEMON_TARGET_MACOS := aarch64-apple-darwin
-DAEMON_HOST_ARCH := $(shell uname -m)
+DAEMON_HOST_ARCH = $(shell uname -m)
 DAEMON_TARGET ?= $(if $(filter x86_64,$(DAEMON_HOST_ARCH)),$(DAEMON_TARGET_X86_64),$(if $(filter aarch64 arm64,$(DAEMON_HOST_ARCH)),$(DAEMON_TARGET_AARCH64),))
 export DAEMON_TARGET
 
@@ -613,36 +564,17 @@ TAURI_LINUX_X86_64_TARGET := x86_64-unknown-linux-gnu
 TAURI_LINUX_TARGETS := $(TAURI_LINUX_AARCH64_TARGET) $(TAURI_LINUX_X86_64_TARGET)
 TAURI_MACOS_EXPERIMENTAL_TARGET := aarch64-apple-darwin
 
-ifeq ($(CLI_HOST_OS),Darwin)
-ifneq ($(filter arm64 aarch64,$(CLI_HOST_ARCH)),)
-TAURI_HOST_TARGET := $(TAURI_MACOS_EXPERIMENTAL_TARGET)
-endif
-else ifeq ($(CLI_HOST_OS),Linux)
-ifneq ($(filter x86_64 amd64,$(CLI_HOST_ARCH)),)
-TAURI_HOST_TARGET := $(TAURI_LINUX_X86_64_TARGET)
-else ifneq ($(filter aarch64 arm64,$(CLI_HOST_ARCH)),)
-TAURI_HOST_TARGET := $(TAURI_LINUX_AARCH64_TARGET)
-endif
-endif
-BUILD_TAURI_TARGET := $(if $(filter undefined,$(origin TAURI_TARGET)),$(TAURI_HOST_TARGET),$(TAURI_TARGET))
+TAURI_TARGET_ORIGIN := $(origin TAURI_TARGET)
+TAURI_HOST_TARGET = $(if $(filter Darwin,$(CLI_HOST_OS)),$(if $(filter arm64 aarch64,$(CLI_HOST_ARCH)),$(TAURI_MACOS_EXPERIMENTAL_TARGET),),$(if $(filter Linux,$(CLI_HOST_OS)),$(if $(filter x86_64 amd64,$(CLI_HOST_ARCH)),$(TAURI_LINUX_X86_64_TARGET),$(if $(filter aarch64 arm64,$(CLI_HOST_ARCH)),$(TAURI_LINUX_AARCH64_TARGET),)),))
+BUILD_TAURI_TARGET = $(if $(filter undefined,$(TAURI_TARGET_ORIGIN)),$(TAURI_HOST_TARGET),$(TAURI_TARGET))
 TAURI_TARGET ?= $(TAURI_LINUX_AARCH64_TARGET)
 TAURI_QA_MCP ?= false
 export TAURI_TARGET TAURI_QA_MCP
-ifeq ($(BUILD_TAURI_TARGET),$(TAURI_MACOS_EXPERIMENTAL_TARGET))
-BUILD_TAURI_GOAL := _tauri-macos-experimental-build
-else ifeq ($(BUILD_TAURI_TARGET),$(TAURI_LINUX_AARCH64_TARGET))
-BUILD_TAURI_GOAL := _tauri-build
-else ifeq ($(BUILD_TAURI_TARGET),$(TAURI_LINUX_X86_64_TARGET))
-BUILD_TAURI_GOAL := _tauri-build
-endif
-ifneq ($(filter build,$(MAKECMDGOALS)),)
-ifeq ($(BUILD_TAURI_GOAL),)
-$(error build: unsupported host $(CLI_HOST_OS)/$(CLI_HOST_ARCH) or TAURI_TARGET '$(BUILD_TAURI_TARGET)')
-endif
-endif
+BUILD_TAURI_GOAL = $(if $(filter 1,$(words $(BUILD_TAURI_TARGET))),$(if $(filter $(TAURI_MACOS_EXPERIMENTAL_TARGET),$(BUILD_TAURI_TARGET)),_tauri-macos-experimental-build,$(if $(filter $(TAURI_LINUX_TARGETS),$(BUILD_TAURI_TARGET)),_tauri-build,)),)
 .PHONY: build
 build: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+		test -n "$(BUILD_TAURI_GOAL)" || { echo "build: unsupported host $(CLI_HOST_OS)/$(CLI_HOST_ARCH) or TAURI_TARGET '$(BUILD_TAURI_TARGET)'" >&2; exit 2; }; \
 		$(MAKE) --no-print-directory generate-types; \
 		$(MAKE) --no-print-directory $(BUILD_TAURI_GOAL) TAURI_TARGET="$(BUILD_TAURI_TARGET)"
 

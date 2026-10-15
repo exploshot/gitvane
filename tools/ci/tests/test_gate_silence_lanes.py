@@ -1,7 +1,10 @@
 import re
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -58,19 +61,16 @@ class GateSilenceLaneTests(unittest.TestCase):
             modifier, value = assignments[0]
             protected[name] = value if modifier else OVERRIDE_VALUE
         for name in ('DAGGER_ENGINE', 'DAGGER_DOCKER_HOST'):
-            self.assertRegex(source, rf'(?m)^{name} := ')
+            self.assertRegex(source, rf'(?m)^{name} \?=')
             self.assertNotRegex(source, rf'(?m)^override {name} := ')
         self.assertLess(source.index('GATE_SILENCE_SECONDS ?='),
                         source.index('override DAGGER_RUN :='))
         for name in ('DAGGER_RUN', 'WATCH_DAGGER_CALL'):
-            self.assertIn('gate.py lane --silence-seconds "$(GATE_SILENCE_SECONDS)"',
-                          protected[name])
+            self.assertIn('gate.py lane --managed', protected[name])
+            self.assertIn('--silence-seconds "$(GATE_SILENCE_SECONDS)"', protected[name])
             self.assertIn('$(DAGGER_CALL)', protected[name])
-            self.assertIn('$(DAGGER_DEV_SHELL) python3 tools/ci/gate.py lane',
-                          protected[name])
-        self.assertIn('override DAGGER_DEV_SHELL := nix develop --command', source)
         self.assertIn('DAGGER_CALL := dagger call --progress plain', source)
-        self.assertEqual(protected['GATE_DAGGER_RUN'], '$(DAGGER_CALL) -m ci')
+        self.assertEqual(protected['GATE_DAGGER_RUN'], 'dagger call --progress plain -m ci')
         definition = source.split('define export-lockfile\n', 1)[1].split('\nendef', 1)[0]
         self.assertIn('$(DAGGER_RUN)', definition)
         for target, recipe in dagger_targets.items():
@@ -88,8 +88,9 @@ class GateSilenceLaneTests(unittest.TestCase):
                         if f'$({name})' in line:
                             self.assertIn('gate.py lane', effective)
                     if '$(GATE_DAGGER_RUN)' in line:
-                        self.assertIn('$(DAGGER_DEV_SHELL) python3 tools/ci/gate.py', effective)
-                        self.assertRegex(effective, r'gate\.py (?:verify|run).*-- .*\$\(DAGGER_CALL\)')
+                        self.assertIn('python3 tools/ci/gate.py', effective)
+                        self.assertIn('--managed', effective)
+                        self.assertRegex(effective, r'gate\.py (?:verify|run).*-- dagger call --progress plain -m ci')
         self.assertIn('$(DAGGER_RUN) history-index-tests --source=.',
                       dagger_targets['test-history-index'])
 
@@ -164,7 +165,7 @@ class GateSilenceLaneTests(unittest.TestCase):
 
     def test_invalid_silence_bounds_fail_before_spawning(self):
         invalid = ('nan', 'inf', '-1', '0', 'garbage')
-        self.assertEqual(len(invalid), 5)
+        checked = 0
         for value in invalid:
             with self.subTest(value=value):
                 result = subprocess.run(
@@ -176,6 +177,58 @@ class GateSilenceLaneTests(unittest.TestCase):
                 self.assertIn('GATE_SILENCE_SECONDS must be a finite positive number',
                               result.stderr)
                 self.assertNotIn('spawned', result.stdout)
+                checked += 1
+        self.assertGreaterEqual(checked, 1)
+
+    def test_managed_lane_bounds_hanging_docker_and_nix(self):
+        cases = ('docker', 'nix')
+        checked = 0
+        for hanging in cases:
+            with self.subTest(hanging=hanging), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                binary = root / 'bin'
+                binary.mkdir()
+                marker = root / 'dagger-started'
+                executable = binary / hanging
+                executable.write_text(f'#!{sys.executable}\nimport time\ntime.sleep(30)\n')
+                executable.chmod(0o700)
+                engine = 'docker-image://registry.dagger.io/engine:v0.21.9' if hanging == 'docker' else 'fixture'
+                environment = {**os.environ, 'PATH': str(binary) + os.pathsep + os.environ['PATH'],
+                               'GATE_PROBE_SECONDS': '0.2'}
+                started = time.monotonic()
+                result = subprocess.run(
+                    [sys.executable, str(GATE), 'lane', '--managed', '--engine', engine,
+                     '--docker-host', 'fixture', '--silence-seconds', '1', '--',
+                     sys.executable, '-c',
+                     'import pathlib,sys;pathlib.Path(sys.argv[1]).touch()', str(marker)],
+                    cwd=ROOT, env=environment, capture_output=True, text=True,
+                    timeout=5, check=False)
+                self.assertLess(time.monotonic() - started, 4)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(marker.exists())
+                self.assertIn('Gate command could not start', result.stderr + result.stdout)
+                checked += 1
+        self.assertGreaterEqual(checked, 1)
+
+    def test_makefile_parses_without_flake_or_git_repository(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            shutil.copyfile(MAKEFILE, root / 'Makefile')
+            binary = root / 'bin'
+            binary.mkdir()
+            marker = root / 'parse-helper-ran'
+            for name in ('python3', 'git', 'uname'):
+                stub = binary / name
+                stub.write_text(f'#!/bin/sh\ntouch "{marker}"\nexit 99\n')
+                stub.chmod(0o700)
+            environment = os.environ.copy()
+            environment['PATH'] = str(binary) + os.pathsep + environment['PATH']
+            result = subprocess.run(
+                ['make', '-n', 'fmt'], cwd=root, env=environment,
+                capture_output=True, text=True, timeout=5, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('gate.py lane --managed', result.stdout)
+            self.assertFalse(marker.exists())
 
 
 if __name__ == '__main__':

@@ -31,6 +31,8 @@ use workspace_runtime::agent_run_remote::{
 };
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
 use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::repository_lease_admin::repair_repository_lease;
+use workspace_runtime::repository_leases::RepositoryLeaseDiagnosis;
 
 const AGENT_MODEL_ONLY: &str = "model accounts do not require a repository target";
 const AGENT_REMOTE_UNAVAILABLE: &str = "remote agent runtime";
@@ -1547,7 +1549,8 @@ fn retention_optional<T: std::fmt::Display>(value: Option<T>) -> String {
 
 const LEASE_LIST_COMMAND: &str = "agent.lease.list";
 const LEASE_BREAK_COMMAND: &str = "agent.lease.break";
-const LEASE_ABOUT: &str = "Inspect or break local and remote agent worktree leases";
+const LEASE_REPAIR_COMMAND: &str = "agent.lease.repair";
+const LEASE_ABOUT: &str = "Inspect agent leases and repair local repository lease state";
 const BREAK_REQUESTED: &str = "lease break requested\n";
 
 #[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
@@ -1558,6 +1561,11 @@ pub enum AgentLeaseCommand {
     Break {
         #[arg(value_parser = crate::parse_text, help = "Lease to break")]
         lease_id: String,
+    },
+    #[command(about = "Diagnose and repair the repository lease control record")]
+    Repair {
+        #[arg(long)]
+        dry_run: bool,
     },
 }
 
@@ -1582,6 +1590,23 @@ async fn run_lease(command: AgentLeaseCommand, target: &Target) -> Result<Output
         AgentLeaseCommand::Break { lease_id } => {
             target.break_agent_lease(&lease_id).await?;
             Output::new(LEASE_BREAK_COMMAND, &BrokenLease { lease_id }, BREAK_REQUESTED.to_owned())
+        }
+        AgentLeaseCommand::Repair { dry_run } => {
+            let local = target.local()?;
+            let admission = local.admission()?;
+            let outcome = repair_repository_lease(local.scope(), admission, dry_run)?;
+            let diagnosis = match outcome.diagnosis {
+                RepositoryLeaseDiagnosis::Healthy => "healthy",
+                RepositoryLeaseDiagnosis::Foreign => "foreign",
+                RepositoryLeaseDiagnosis::Malformed => "malformed",
+            };
+            let action = if outcome.repaired { "repaired" } else { "unchanged" };
+            let mut line = format!("Lease control: {diagnosis}; {action}");
+            if let Some(backup) = &outcome.backup {
+                line.push_str(&format!("; backup: {}", backup.display()));
+            }
+            line.push('\n');
+            Output::new(LEASE_REPAIR_COMMAND, &outcome, line)
         }
     }
 }

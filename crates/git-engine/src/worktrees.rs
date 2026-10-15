@@ -1583,13 +1583,13 @@ fn remove_worktree_internal(
             remove_removal_record(&record_path, REMOVE_OPERATION)?;
             return Err(worktree_err(REMOVE_OPERATION, &error.to_string()));
         }
-        if force < FORCE_OVERRIDE_DIRTY {
-            if let Err(error) = refuse_staged_admin_modules(&admin, &staged_admin) {
-                if !matches!(&error, Error::WorktreeRollbackFailed { .. }) {
-                    remove_removal_record(&record_path, REMOVE_OPERATION)?;
-                }
-                return Err(error);
+        if force < FORCE_OVERRIDE_DIRTY
+            && let Err(error) = refuse_staged_admin_modules(&admin, &staged_admin)
+        {
+            if !matches!(&error, Error::WorktreeRollbackFailed { .. }) {
+                remove_removal_record(&record_path, REMOVE_OPERATION)?;
             }
+            return Err(error);
         }
         remove_staged_directory(&staged_admin).map_err(|error| {
             Error::WorktreeStagedDeletionFailed {
@@ -1674,23 +1674,22 @@ fn remove_worktree_internal(
             detail: INVALID_WORKTREE_GITLINK.to_owned(),
         });
     }
-    if force < FORCE_OVERRIDE_DIRTY {
-        if let Err(error) = refuse_staged_admin_modules(&admin, &staged_admin) {
-            if matches!(&error, Error::WorktreeRollbackFailed { .. }) {
-                return Err(error);
-            }
-            if let Err(rollback_error) = std::fs::rename(&staged, checkout) {
-                return Err(Error::WorktreeRollbackFailed {
-                    original: Box::new(error),
-                    rollback_detail: rollback_error.to_string(),
-                });
-            }
-            remove_staged_directory(&staging_dir).map_err(|cleanup_error| {
-                worktree_err(REMOVE_OPERATION, &cleanup_error.to_string())
-            })?;
-            remove_removal_record(&record_path, REMOVE_OPERATION)?;
+    if force < FORCE_OVERRIDE_DIRTY
+        && let Err(error) = refuse_staged_admin_modules(&admin, &staged_admin)
+    {
+        if matches!(&error, Error::WorktreeRollbackFailed { .. }) {
             return Err(error);
         }
+        if let Err(rollback_error) = std::fs::rename(&staged, checkout) {
+            return Err(Error::WorktreeRollbackFailed {
+                original: Box::new(error),
+                rollback_detail: rollback_error.to_string(),
+            });
+        }
+        remove_staged_directory(&staging_dir)
+            .map_err(|cleanup_error| worktree_err(REMOVE_OPERATION, &cleanup_error.to_string()))?;
+        remove_removal_record(&record_path, REMOVE_OPERATION)?;
+        return Err(error);
     }
     let mut deletion_failures = Vec::new();
     for path in [&staged, &staged_admin] {

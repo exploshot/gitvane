@@ -1782,6 +1782,9 @@ fn prune_replays_registration_only_removal_with_inaccessible_checkout() {
                 drop(denied.take());
             }
             let checkout_accessible = std::fs::read_dir(&removal.checkout).is_ok();
+            if checkout_accessible {
+                drop(denied.take());
+            }
 
             let result =
                 git_engine::prune_worktrees(repo_path(&fixture)).expect("prune must recover");

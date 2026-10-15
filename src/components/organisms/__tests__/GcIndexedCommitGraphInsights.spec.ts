@@ -11,7 +11,7 @@ import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { GRAPH_COLUMN_DEFAULTS } from '@/constants/graphWorkspace'
 import { INDEX_ROW_HEIGHT, physicalScroll } from '@/composables/useIndexedHistory'
-import { INDEX_COPY, INDEX_VISIBLE_ROW_PADDING } from '@/constants/indexedHistory'
+import { INDEX_VISIBLE_ROW_PADDING } from '@/constants/indexedHistory'
 import { GRAPH_HEAT_RANGE_LIMIT, GRAPH_HEAT_REQUEST_DELAY_MS, GRAPH_INSIGHTS_COPY, GRAPH_MINIMAP_MAX_BINS } from '@/constants/graphInsights'
 import { graphDateBounds } from '@/composables/graphInsights'
 import { IpcApiError } from '@/api/ipcResult'
@@ -171,12 +171,13 @@ it('keeps one toggle in the column header while insights open and close', async 
   expect(toggle.attributes('aria-label')).toBe(GRAPH_INSIGHTS_COPY.show)
 })
 
-it('shows an unavailable state when the history index service cannot load', async () => {
+it('routes a history index failure to messages while keeping the graph surface', async () => {
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'error', error: { code: 'unsupported', message: 'Index service unavailable' } })
   const wrapper = graph()
   await vi.advanceTimersByTimeAsync(50)
-  expect(wrapper.get('[data-ui="indexed-history.unavailable"]').text()).toContain(INDEX_COPY.indexUnavailable)
-  expect(wrapper.find('[data-ui="indexed-history-scroll"]').exists()).toBe(false)
+  expect(wrapper.find('[data-ui="indexed-history.unavailable"]').exists()).toBe(false)
+  expect(wrapper.find('[data-ui="indexed-history-scroll"]').exists()).toBe(true)
+  expect(useMessagesStore().items.some(item => item.text === 'Index service unavailable')).toBe(true)
 })
 
 it('shows reindexed history after an earlier startup index request fails', async () => {

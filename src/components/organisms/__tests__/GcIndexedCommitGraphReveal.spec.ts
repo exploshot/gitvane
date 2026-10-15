@@ -13,7 +13,7 @@ import { COMMIT_HOVER, COMMIT_HOVER_KEYS } from '@/constants/commitHover'
 import { COMMIT_DETAILS_SHORTCUT } from '@/constants/keyboardShortcuts'
 import { INDEX_ROW_HEIGHT, logicalScroll, physicalScroll } from '@/composables/useIndexedHistory'
 import { useRepositoryStore } from '@/stores/repository'
-import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
 import type { CommitNode, GraphLayoutRow } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitIndexProgress: vi.fn(), getCommitRange: vi.fn(), getCommitPosition: vi.fn() }))
@@ -146,10 +146,10 @@ it('retries a failed commit index and clears its repository error', async () => 
     },
     global: { plugins: [pinia], stubs: { GcCommitGraphCanvas: true, GcCommitGraphRow: true } },
   })
-  const toast = useToastStore(pinia).items.find(item => item.key === 'history-index:/repo')
+  const message = useMessagesStore(pinia).items.find(item => item.key === 'history-index:/repo')
 
-  expect(toast).toBeDefined()
-  await useToastStore(pinia).act(toast!.id)
+  expect(message).toBeDefined()
+  await useMessagesStore(pinia).act(message!.id)
 
   expect(commands.getCommitIndexStatus).toHaveBeenCalledWith('/repo', null, true)
   expect(repository.commitIndexError).toBeNull()

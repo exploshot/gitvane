@@ -9,6 +9,7 @@ import {
 } from '@/constants/credentialStore'
 import { useProvidersStore } from '@/stores/providers'
 import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
 import type { ProviderAccountView } from '@/types/generated/bindings'
 
@@ -47,23 +48,22 @@ describe('provider accounts', () => {
       errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, credentialStoreReason: 'promptPending', canDisconnect: true }
     commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: { accounts: [], unavailable: [unavailable] } })
     await store.loadAccounts()
-    expect(messages.items.filter(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)).toHaveLength(1)
-    expect(messages.items[0]?.source).toBe(PROVIDER_COPY.operationFailedTitle)
-    expect(messages.credentialStoreReported).toBe(true)
+    expect(messages.items.filter(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)).toHaveLength(0)
     expect(store.accountStates.map(state => state.kind)).toEqual(['credentialPending'])
-    expect(toasts.items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(1)
+    expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', identityKey: account.connectionId }])
+    expect(toasts.items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(0)
 
     await store.loadAccounts()
     expect(messages.items.filter(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)).toHaveLength(0)
-    expect(messages.credentialStoreReported).toBe(false)
+    expect(useBackgroundTasksStore().queued).toHaveLength(0)
     expect(store.accountStates.map(state => state.kind)).toEqual(['available'])
     expect(toasts.items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(0)
 
     commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: { accounts: [], unavailable: [unavailable] } })
     await store.loadAccounts()
-    expect(messages.items.filter(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)).toHaveLength(1)
-    expect(messages.credentialStoreReported).toBe(true)
-    expect(toasts.items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(1)
+    expect(messages.items.filter(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)).toHaveLength(0)
+    expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', identityKey: account.connectionId }])
+    expect(toasts.items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(0)
   })
 
   it('replaces pending and unavailable warnings when the account error code changes', async () => {
@@ -82,18 +82,17 @@ describe('provider accounts', () => {
     }
 
     await loadUnavailable(CREDENTIAL_STORE_UNAVAILABLE_CODE)
-    expect(messages.credentialStoreReportedAccounts).toContain(account.connectionId)
-    expect(toasts.items.find(item => item.key === key)?.message).toBe(CREDENTIAL_STORE_COPY.unavailable)
-    const pendingToastId = toasts.items.find(item => item.key === key)?.id
+    expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', identityKey: account.connectionId }])
+    expect(messages.items.filter(item => item.key === key)).toHaveLength(0)
+    expect(toasts.items.filter(item => item.key === key)).toHaveLength(0)
 
     await loadUnavailable(UNAVAILABLE_CODE)
     expect(store.accountStates).toMatchObject([{ kind: 'unavailable', code: UNAVAILABLE_CODE }])
-    expect(messages.credentialStoreReportedAccounts).not.toContain(account.connectionId)
-    expect(messages.credentialStoreReported).toBe(false)
+    expect(useBackgroundTasksStore().queued).toHaveLength(0)
     expect(messages.items.filter(item => item.key === key)).toMatchObject([{ failure: { code: UNAVAILABLE_CODE } }])
     expect(toasts.items.filter(item => item.key === key)).toMatchObject([{ message: PROVIDER_COPY.operationFailed }])
     const unavailableToastId = toasts.items.find(item => item.key === key)?.id
-    expect(unavailableToastId).not.toBe(pendingToastId)
+    expect(unavailableToastId).toBeDefined()
 
     await loadUnavailable(CHANGED_UNAVAILABLE_CODE)
     expect(store.accountStates).toMatchObject([{ kind: 'unavailable', code: CHANGED_UNAVAILABLE_CODE }])
@@ -103,11 +102,9 @@ describe('provider accounts', () => {
 
     await loadUnavailable(CREDENTIAL_STORE_UNAVAILABLE_CODE)
     expect(store.accountStates.map(state => state.kind)).toEqual(['credentialPending'])
-    expect(messages.items.filter(item => item.key === key)).toMatchObject([{
-      failure: { code: CREDENTIAL_STORE_UNAVAILABLE_CODE }, text: CREDENTIAL_STORE_COPY.unavailable,
-    }])
-    expect(messages.credentialStoreReportedAccounts).toContain(account.connectionId)
-    expect(toasts.items.filter(item => item.key === key)).toMatchObject([{ message: CREDENTIAL_STORE_COPY.unavailable }])
+    expect(messages.items.filter(item => item.key === key)).toHaveLength(0)
+    expect(toasts.items.filter(item => item.key === key)).toHaveLength(0)
+    expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', identityKey: account.connectionId }])
   })
 
   it.each([CREDENTIAL_STORE_UNAVAILABLE_CODE, UNAVAILABLE_CODE])(
@@ -128,9 +125,16 @@ describe('provider accounts', () => {
       expect(store.accountStates.map(state => state.kind)).toEqual([
         errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE ? 'credentialPending' : 'unavailable',
       ])
-      expect(messages.items.filter(item => item.key === `provider-account:${account.connectionId}`))
-        .toMatchObject([{ failure: { code: errorCode } }])
-      expect(toasts.items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(1)
+      if (errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE) {
+        expect(messages.items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(0)
+        expect(toasts.items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(0)
+        expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', identityKey: account.connectionId }])
+      } else {
+        expect(messages.items.filter(item => item.key === `provider-account:${account.connectionId}`))
+          .toMatchObject([{ failure: { code: errorCode } }])
+        expect(toasts.items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(1)
+        expect(useBackgroundTasksStore().queued).toHaveLength(0)
+      }
     },
   )
 
@@ -146,7 +150,7 @@ describe('provider accounts', () => {
     await store.loadAccounts()
 
     expect(store.accountStates.map(state => state.kind)).toEqual([kind])
-    expect(useMessagesStore().credentialStoreReported).toBe(false)
+    expect(useBackgroundTasksStore().queued).toHaveLength(0)
     expect(useMessagesStore().items.filter(item => item.key === `provider-account:${account.connectionId}`))
       .toMatchObject([{ failure: { code }, text: copy, detail: unavailable.detail }])
     expect(useToastStore().items.filter(item => item.key === `provider-account:${account.connectionId}`))
@@ -162,7 +166,7 @@ describe('provider accounts', () => {
     await store.loadAccounts()
 
     expect(store.accountStates).toMatchObject([{ kind: 'unavailable', code: CREDENTIAL_STORE_UNAVAILABLE_CODE }])
-    expect(useMessagesStore().credentialStoreReported).toBe(false)
+    expect(useBackgroundTasksStore().queued).toHaveLength(0)
     expect(useMessagesStore().items).toMatchObject([{ failure: { code: CREDENTIAL_STORE_UNKNOWN_CODE } }])
   })
 
@@ -201,13 +205,13 @@ describe('provider accounts', () => {
     } })
 
     await store.loadAccounts()
-    expect(messages.items.filter(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)).toHaveLength(2)
+    expect(messages.items.filter(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)).toHaveLength(0)
+    expect(useBackgroundTasksStore().queued.map(task => task.identityKey)).toEqual([account.connectionId, otherConnectionId])
 
     await store.loadAccounts()
 
-    expect(messages.items.filter(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)).toHaveLength(1)
-    expect(messages.items.find(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)?.key)
-      .toBe(`provider-account:${otherConnectionId}`)
+    expect(messages.items.filter(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)).toHaveLength(0)
+    expect(useBackgroundTasksStore().queued.map(task => task.identityKey)).toEqual([otherConnectionId])
     expect(store.unavailable.map(item => item.connectionId)).toEqual([otherConnectionId])
   })
 
@@ -230,13 +234,13 @@ describe('provider accounts', () => {
 
     await store.loadAccounts()
     await store.loadAccounts()
-    expect(messages.credentialStoreReportedAccounts).not.toContain(account.connectionId)
+    expect(useBackgroundTasksStore().queued.map(task => task.identityKey)).toEqual([otherConnectionId])
     expect(toasts.items.some(item => item.key === `provider-account:${account.connectionId}`)).toBe(false)
     await store.loadAccounts()
 
-    expect(messages.items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(1)
-    expect(messages.credentialStoreReportedAccounts).toContain(account.connectionId)
-    expect(toasts.items.some(item => item.key === `provider-account:${account.connectionId}`)).toBe(true)
+    expect(messages.items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(0)
+    expect(useBackgroundTasksStore().queued.map(task => task.identityKey)).toEqual([otherConnectionId, account.connectionId])
+    expect(toasts.items.some(item => item.key === `provider-account:${account.connectionId}`)).toBe(false)
   })
 
   it('routes provider issue lookup through the generated IPC command', async () => {
@@ -340,9 +344,9 @@ describe('provider accounts', () => {
     await store.loadAccounts()
     expect(store.accounts).toHaveLength(1)
     expect(store.unavailable).toEqual([unavailable])
-    expect(messages.items.some(item => item.key === `provider-account:${unavailable.connectionId}`)).toBe(true)
-    expect(toasts.items.some(item => item.key === `provider-account:${unavailable.connectionId}`)).toBe(true)
-    expect(messages.credentialStoreReported).toBe(true)
+    expect(messages.items.some(item => item.key === `provider-account:${unavailable.connectionId}`)).toBe(false)
+    expect(toasts.items.some(item => item.key === `provider-account:${unavailable.connectionId}`)).toBe(false)
+    expect(useBackgroundTasksStore().queued.map(task => task.identityKey)).toEqual([unavailable.connectionId])
     commands.disconnectProvider.mockResolvedValue({ status: 'ok', data: null })
     await store.disconnect(unavailable.connectionId)
     expect(commands.disconnectProvider).toHaveBeenCalledWith(unavailable.connectionId)
@@ -350,8 +354,7 @@ describe('provider accounts', () => {
     expect(store.unavailable).toHaveLength(0)
     expect(messages.items.some(item => item.key === `provider-account:${unavailable.connectionId}`)).toBe(false)
     expect(toasts.items.some(item => item.key === `provider-account:${unavailable.connectionId}`)).toBe(false)
-    expect(messages.credentialStoreReportedAccounts).not.toContain(unavailable.connectionId)
-    expect(messages.credentialStoreReported).toBe(false)
+    expect(useBackgroundTasksStore().queued).toHaveLength(0)
   })
 
   it('connects an account through IPC and never stores access tokens in Pinia', async () => {
@@ -379,15 +382,14 @@ describe('provider accounts', () => {
     commands.connectProvider.mockResolvedValueOnce({ status: 'ok', data: account })
 
     await store.loadAccounts()
-    expect(messages.items.filter(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)).toHaveLength(2)
+    expect(messages.items.filter(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)).toHaveLength(0)
+    expect(useBackgroundTasksStore().queued.map(task => task.identityKey)).toEqual([account.connectionId, otherConnectionId])
     expect(await store.connect(connectRequest)).toBe(true)
 
     expect(store.unavailable.map(item => item.connectionId)).toEqual([otherConnectionId])
-    expect(messages.items.map(item => item.key)).toEqual([`provider-account:${otherConnectionId}`])
-    expect(toasts.items.map(item => item.key)).toEqual([`provider-account:${otherConnectionId}`])
-    expect(messages.credentialStoreReportedAccounts).not.toContain(account.connectionId)
-    expect(messages.credentialStoreReportedAccounts).toContain(otherConnectionId)
-    expect(messages.credentialStoreReported).toBe(true)
+    expect(messages.items).toHaveLength(0)
+    expect(toasts.items).toHaveLength(0)
+    expect(useBackgroundTasksStore().queued.map(task => task.identityKey)).toEqual([otherConnectionId])
   })
 
   it('applies a successful connect after a later account load finishes first', async () => {

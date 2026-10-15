@@ -15,6 +15,7 @@ import GcIssueDetailSections from '@/components/molecules/GcIssueDetailSections.
 import GcJiraIssueActions from '@/components/organisms/GcJiraIssueActions.vue'
 import GcIssueIntakeToolbar from '@/components/organisms/GcIssueIntakeToolbar.vue'
 import { useIssueIntake } from '@/composables/useIssueIntake'
+import { useCredentialApprovalTask } from '@/composables/useCredentialApprovalTask'
 import { ref } from 'vue'
 
 const menuAnchor = ref<HTMLElement | null>(null)
@@ -32,6 +33,7 @@ const {
   relativeShort, ISSUE_ROW_HEIGHT_PX, ISSUE_SOURCE_WIDTH_PX, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, copy,
   useProvidersStore
 } = useIssueIntake(props)
+useCredentialApprovalTask(() => state.value.kind === 'credentialStoreUnavailable', () => props.repoPath)
 function commentAge(createdAtMillis: number): string {
   return relativeShort(Math.floor(createdAtMillis / MILLISECONDS_PER_SECOND), now.value)
 }

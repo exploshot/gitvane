@@ -6,6 +6,8 @@ import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
 import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
+import { INDEX_BUSY_ERROR_CODE } from '@/constants/indexedHistory'
+import { REPOSITORY_PROVIDER_LEASE_BUSY_CODE } from '@/constants/savedPrViews'
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -13,14 +15,14 @@ beforeEach(() => {
 })
 
 it.each(['overlap', 'stacks', 'history', 'file-list'])(
-  'records typed %s cancellation at the message bridge', kind => {
+  'drops typed %s cancellation at the message bridge', kind => {
     const messages = useMessagesStore()
     const add = vi.spyOn(messages, 'add')
     messages.add({ key: kind, failure: { kind, code: IPC_JOB_CANCELLED_ERROR_CODE }, severity: 'error',
       source: kind, text: 'requested by user' })
     expect(add).toHaveBeenCalledOnce()
-    expect(messages.items).toHaveLength(1)
-    expect(useToastStore().items).toHaveLength(1)
+    expect(messages.items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
   },
 )
 
@@ -48,19 +50,29 @@ it('silently releases a rejected superseded message action', async () => {
   expect(useToastStore().items).toHaveLength(1)
 })
 
-it('records credential store unavailability once for the session across accounts', () => {
+it('keeps pending keychain access out of messages across accounts', () => {
   const messages = useMessagesStore()
   for (const account of ['one', 'one', 'two']) messages.add({
     key: 'keychain', failure: { kind: 'provider', code: CREDENTIAL_STORE_UNAVAILABLE_CODE, provider: account },
     severity: 'error', source: 'Provider', text: 'Keychain access is waiting for approval.',
   })
-  expect(messages.items).toHaveLength(1)
-  expect(useToastStore().items).toHaveLength(1)
+  expect(messages.items).toHaveLength(0)
+  expect(useToastStore().items).toHaveLength(0)
   messages.clear()
   messages.add({ key: 'again', failure: { kind: 'provider', code: CREDENTIAL_STORE_UNAVAILABLE_CODE, provider: 'one' },
     severity: 'error', source: 'Provider', text: 'Keychain access is waiting for approval.' })
   expect(messages.items).toHaveLength(0)
 })
+
+it.each([INDEX_BUSY_ERROR_CODE, REPOSITORY_PROVIDER_LEASE_BUSY_CODE])(
+  'keeps typed pending operation %s out of messages', code => {
+    const messages = useMessagesStore()
+    messages.add({ key: code, failure: { kind: 'repository-load', code }, severity: 'error',
+      source: 'Repository', text: 'worker busy' })
+    expect(messages.items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
+  },
+)
 
 it('deduplicates errors within the window and updates one toast', () => {
   vi.useFakeTimers()

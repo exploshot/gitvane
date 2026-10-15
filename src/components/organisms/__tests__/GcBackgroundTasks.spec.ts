@@ -40,6 +40,17 @@ function panel(): HTMLElement | null {
 }
 
 describe('GcBackgroundTasks', () => {
+  it('shows pending keychain approval as a waiting background job', async () => {
+    const { tasks, messages, wrapper } = setup()
+    const id = tasks.begin({ kind: 'credential-approval', phase: 'queued', identityKey: 'account-1' })
+    tasks.reveal(id)
+    await wrapper.get(TRIGGER).trigger('click')
+    await nextTick()
+    expect(panel()?.querySelectorAll('[data-ui="background-tasks.queued-task"]')).toHaveLength(1)
+    expect(panel()?.textContent).toContain(BACKGROUND_TASK_COPY.label('credential-approval', null))
+    expect(messages.items).toHaveLength(0)
+  })
+
   it('tracks history indexing from backend events after the Insights page closes', async () => {
     vi.mocked(isTauri).mockReturnValue(true)
     let publish: ((event: { payload: unknown }) => void) | undefined

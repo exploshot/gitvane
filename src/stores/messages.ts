@@ -3,8 +3,7 @@ import { computed, ref } from 'vue'
 import { MESSAGE_COPY, MESSAGE_DEDUPE_WINDOW_MS, MESSAGE_LIMIT } from '@/constants/messages'
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import { TOAST_COPY, useToastStore, type ToastInput } from '@/stores/toasts'
-import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
-import { isJobSuperseded } from '@/utils/ipcError'
+import { isPendingOperation } from '@/utils/ipcError'
 
 export type MessageSeverity = 'error' | 'warning' | 'info'
 export type MessageOperationKind = BackgroundTaskKind
@@ -42,8 +41,6 @@ function failureIdentity(input: MessageInput): MessageIdentity {
 export const useMessagesStore = defineStore('messages', () => {
   const items = ref<Message[]>([])
   const sequence = ref(0)
-  const credentialStoreReported = ref(false)
-  const credentialStoreReportedAccounts = ref<string[]>([])
   const toasts = useToastStore()
   const unread = computed(() => ({
     error: items.value.filter(item => !item.read && item.severity === 'error').length,
@@ -52,20 +49,7 @@ export const useMessagesStore = defineStore('messages', () => {
   }))
 
   function add(input: MessageInput, options: { toast?: boolean } = {}): number {
-    if (isJobSuperseded(input.failure)) return 0
-    if (input.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE) {
-      if (input.identity?.kind === 'provider-account') {
-        if (credentialStoreReportedAccounts.value.includes(input.identity.subject)) {
-          if (input.action === undefined) return 0
-        } else {
-          credentialStoreReportedAccounts.value.push(input.identity.subject)
-          credentialStoreReported.value = true
-        }
-      } else if (input.identity?.kind !== 'review-analysis') {
-        if (credentialStoreReported.value && input.action === undefined) return 0
-        credentialStoreReported.value = true
-      }
-    }
+    if (isPendingOperation(input.failure)) return 0
     const timestamp = Date.now()
     const key = input.key
     const identity = failureIdentity(input)
@@ -103,8 +87,13 @@ export const useMessagesStore = defineStore('messages', () => {
   function markRead(): void { for (const item of items.value) item.read = true }
   function dismiss(id: number): void { items.value = items.value.filter(item => item.id !== id) }
   function dismissKey(key: string): void { items.value = items.value.filter(item => item.key !== key) }
-  function resetCredentialStoreReportedAccount(connectionId: string): void {
-    credentialStoreReportedAccounts.value = credentialStoreReportedAccounts.value.filter(account => account !== connectionId)
+  function dismissOperation(kind: MessageOperationKind, repoPath: string | null, subject: string | null,
+    identityKey: string | null): void {
+    const matching = items.value.filter(item => item.identity.kind === kind
+      && item.identity.subject === JSON.stringify([repoPath, subject, identityKey, item.failure?.code ?? null]))
+    if (matching.length === 0) return
+    items.value = items.value.filter(item => !matching.includes(item))
+    for (const item of matching) toasts.remove(item.key)
   }
   function clear(): void { items.value = [] }
   async function act(id: number): Promise<void> {
@@ -113,10 +102,9 @@ export const useMessagesStore = defineStore('messages', () => {
     item.busy = true
     try { await item.action.run() }
     catch (reason: unknown) {
-      if (!isJobSuperseded(reason)) add({ key: `message-action:${item.key}`, severity: 'error', source: item.source, text: TOAST_COPY.actionFailed })
+      if (!isPendingOperation(reason)) add({ key: `message-action:${item.key}`, severity: 'error', source: item.source, text: TOAST_COPY.actionFailed })
     }
     finally { item.busy = false }
   }
-  return { items, sequence, credentialStoreReported, credentialStoreReportedAccounts, unread,
-    add, markRead, dismiss, dismissKey, resetCredentialStoreReportedAccount, clear, act }
+  return { items, sequence, unread, add, markRead, dismiss, dismissKey, dismissOperation, clear, act }
 })

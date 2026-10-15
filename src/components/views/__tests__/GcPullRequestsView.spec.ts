@@ -14,6 +14,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useProvidersStore } from '@/stores/providers'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
@@ -88,7 +89,8 @@ describe('GcPullRequestsView', () => {
     const restoreKey = `${PULL_REQUEST_ERROR_TOAST_KEYS.providerAccountRestore}:${account.connectionId}`
     expect(useMessagesStore().items.some(item => item.key === restoreKey)).toBe(false)
     expect(useMessagesStore().items.some(item => item.key === `provider-account:${account.connectionId}`
-      && item.severity === 'warning')).toBe(true)
+      && item.severity === 'warning')).toBe(false)
+    expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', identityKey: account.connectionId }])
 
     await providers.loadAccounts()
     await flushPromises()
@@ -96,6 +98,7 @@ describe('GcPullRequestsView', () => {
     expect(wrapper.find('[data-ui="pr-inbox.credential-store-unavailable"]').exists()).toBe(false)
     expect(useMessagesStore().items.some(item => item.key === `provider-account:${account.connectionId}`)).toBe(false)
     expect(useMessagesStore().items.some(item => item.key === restoreKey)).toBe(false)
+    expect(useBackgroundTasksStore().queued).toHaveLength(0)
   })
 
   it('dismisses a saved-account failure when that account reconnects after unmount', async () => {

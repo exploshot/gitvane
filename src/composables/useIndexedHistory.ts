@@ -1,11 +1,12 @@
 import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
 
-import { errorMessage, isJobSuperseded } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isJobCancelled, isJobSuperseded } from '@/utils/ipcError'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
-import { INDEX_BACKGROUND_MIN_NEW_COMMITS, INDEX_COPY, INDEX_RETRY_MULTIPLIER, INDEX_STATUS_RETRIES } from '@/constants/indexedHistory'
+import { INDEX_BACKGROUND_MIN_NEW_COMMITS, INDEX_BUSY_ERROR_CODE, INDEX_COPY, INDEX_RETRY_MULTIPLIER, INDEX_STATUS_RETRIES } from '@/constants/indexedHistory'
 import { isCommitNodeArray } from '@/stores/repository'
 import { isGraphPageRef } from '@/composables/graphPageRefs'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import type { BackgroundFailureId, BackgroundTaskId } from '@/stores/backgroundTasks'
 import { commands } from '@/api/ipcCommands'
@@ -94,17 +95,20 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   function trackProgress(repo: string, indexed: number, total: number | null, complete: boolean): void {
     if (progressFailure !== null) tasks.dismiss(progressFailure)
     progressFailure = null
+    useMessagesStore().dismissOperation('indexing', repo, null, null)
     if (progressTask === null && complete) return
     if (progressTask === null && total === null && previousCompleteCount !== null) return
     if (progressTask === null && previousCompleteCount !== null && total !== null
       && Math.abs(total - previousCompleteCount) < INDEX_BACKGROUND_MIN_NEW_COMMITS) return
     progressTask ??= tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'indexing', repoPath: repo })
+    tasks.setPhase(progressTask, 'running')
     tasks.report(progressTask, indexed, total)
     if (!complete) return
     tasks.settle(progressTask)
     progressTask = null
   }
   function failProgress(message: string, code?: string): void {
+    if (progressFailure !== null) return
     if (progressTask === null && progressPath !== null) {
       progressTask = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'indexing', repoPath: progressPath })
     }
@@ -159,7 +163,16 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     try {
       const result = await commands.getCommitRange(repo, { snapshot: token, start: first, count, pinnedSha: pinnedSha.value })
       if (disposed || owned !== generation || token !== snapshot.value) return
-      if (result.status === 'error') { layoutPending.value = false; rangeIpcError.value = result.error; rangeError.value = errorMessage(result.error, INDEX_COPY.rangeUnavailable); return }
+      if (result.status === 'error') {
+        if (result.error.code === INDEX_BUSY_ERROR_CODE || isJobCancelled(result.error) || isJobSuperseded(result.error)) {
+          rangeTimer ??= setTimeout(() => { rangeTimer = null; schedule() }, INDEX_POLL_MS)
+          return
+        }
+        layoutPending.value = false
+        rangeIpcError.value = result.error
+        rangeError.value = errorMessage(result.error, INDEX_COPY.rangeUnavailable)
+        return
+      }
       const range = result.data
       if (range.snapshot !== token || range.start !== first || (range.nodes.length === 0 && !range.layoutPending) || range.nodes.length > count || !isCommitNodeArray(range.nodes)
         || !Array.isArray(range.layout) || range.layout.length !== range.nodes.length
@@ -188,7 +201,10 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       rangeError.value = null
       rangeIpcError.value = null
     } catch (reason: unknown) {
-      if (owned === generation && !isJobSuperseded(reason)) {
+      if (owned === generation && (isJobSuperseded(reason) || isJobCancelled(reason)
+        || ipcErrorCode(reason) === INDEX_BUSY_ERROR_CODE)) {
+        rangeTimer ??= setTimeout(() => { rangeTimer = null; schedule() }, INDEX_POLL_MS)
+      } else if (owned === generation) {
         layoutPending.value = false
         rangeIpcError.value = reason instanceof IpcApiError ? reason.ipcError : null
         rangeError.value = errorMessage(reason, INDEX_COPY.rangeUnavailable)
@@ -212,7 +228,6 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     schedule()
   }
   function retryStatus(owned: number): void {
-    failProgress(statusError.value ?? INDEX_COPY.indexUnavailable, statusIpcError.value?.code)
     statusFailures += 1
     if (disposed || owned !== generation) return
     const recover = statusFailures > INDEX_STATUS_RETRIES
@@ -228,7 +243,20 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
         ? await commands.getCommitIndexStatus(repo, filter.value, retryFailed)
         : await commands.getCommitIndexProgress(repo, token)
       if (owned !== generation || disposed) return
-      if (result.status === 'error') { statusIpcError.value = result.error; statusError.value = errorMessage(result.error, INDEX_COPY.indexUnavailable); retryStatus(owned); return }
+      if (result.status === 'error') {
+        if (result.error.code === INDEX_BUSY_ERROR_CODE || isJobSuperseded(result.error) || isJobCancelled(result.error)) {
+          statusError.value = null
+          statusIpcError.value = null
+          retryStatus(owned)
+          return
+        }
+        statusIpcError.value = result.error
+        const message = errorMessage(result.error, INDEX_COPY.indexUnavailable)
+        statusError.value = message
+        failProgress(message, result.error.code)
+        retryStatus(owned)
+        return
+      }
       const value = result.data
       if (token !== null && value.snapshot !== token || !Number.isSafeInteger(value.indexedCount) || value.indexedCount < 0 || typeof value.snapshot !== 'string' || typeof value.isComplete !== 'boolean'
         || !Array.isArray(value.refs) || !value.refs.every(isGraphPageRef)
@@ -262,9 +290,16 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       schedule()
       if (!value.isComplete) timer = setTimeout(() => { timer = null; void status(owned) }, INDEX_POLL_MS)
     } catch (reason: unknown) {
-      if (owned === generation && !isJobSuperseded(reason)) {
+      if (owned === generation && (isJobSuperseded(reason) || isJobCancelled(reason)
+        || ipcErrorCode(reason) === INDEX_BUSY_ERROR_CODE)) {
+        statusError.value = null
+        statusIpcError.value = null
+        retryStatus(owned)
+      } else if (owned === generation) {
         statusIpcError.value = reason instanceof IpcApiError ? reason.ipcError : null
-        statusError.value = errorMessage(reason, INDEX_COPY.indexUnavailable)
+        const message = errorMessage(reason, INDEX_COPY.indexUnavailable)
+        statusError.value = message
+        failProgress(message, ipcErrorCode(reason))
         retryStatus(owned)
       }
     }
@@ -286,6 +321,9 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     timer = null; frame = null; busy = false
     nodesBySha.clear(); nodes.value = new Map(); layout.value = new Map(); snapshot.value = null; refs.value = []; indexedCount.value = 0; totalCount.value = null; isComplete.value = false; statusError.value = null; rangeError.value = null; statusIpcError.value = null; rangeIpcError.value = null; layoutPending.value = false; statusFailures = 0
     desired = { first: 0, count: 60 }
+    if (path.value !== null && previousCompleteCount === null) {
+      progressTask = tasks.begin({ phase: 'queued', kind: 'indexing', repoPath: path.value })
+    }
     void status(generation, retryFailed)
   }
   function restart(): void { reset(false) }

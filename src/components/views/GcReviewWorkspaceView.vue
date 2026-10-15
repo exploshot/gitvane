@@ -6,6 +6,7 @@ import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import { commands, type ReviewAnchor, type ReviewFile, type ReviewNodeId, type ReviewPriority, type ReviewStack, type WorkspaceReview } from '@/types/generated/bindings'
 import { isReviewKeyboardTargetEditable, useReviewKeyboard } from '@/composables/useReviewKeyboard'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useCredentialApprovalTask } from '@/composables/useCredentialApprovalTask'
 import { reviewComposerOpen } from '@/composables/useReviewLineComments'
 import { useProvidersStore } from '@/stores/providers'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
@@ -64,6 +65,10 @@ const previewContext = ref<{
 const previewReturnFocus = ref<HTMLElement | null>(null)
 const tab = computed(() => workspace.activeTab?.kind === 'review' ? workspace.activeTab : null)
 const providerTab = computed(() => tab.value?.reviewSource === 'provider' ? tab.value : null)
+useCredentialApprovalTask(() => providerTab.value !== null
+  && analysis.active.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE,
+  () => providerTab.value?.repoPath ?? null,
+  () => providerTab.value?.review.connectionId ?? null)
 const localTab = computed(() => tab.value?.reviewSource === 'local' ? tab.value : null)
 const record = computed(() => providerTab.value === null ? null : reviews.records[providerTab.value.id] ?? null)
 const activeAnalysisOwnerKey = computed(() => providerTab.value === null ? null

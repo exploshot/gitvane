@@ -3,7 +3,7 @@ import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import type { UnlistenFn } from '@tauri-apps/api/event'
 
-import { isJobSuperseded, toIpcError } from '@/utils/ipcError'
+import { isPendingOperation, toIpcError } from '@/utils/ipcError'
 import { isRecord } from '@/composables/validation'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import {
@@ -572,7 +572,7 @@ export const useStacksStore = defineStore('stacks', {
         state.overlapReport = result.data
       } catch (reason: unknown) {
         if (this.overlapGenerations[repoPath] !== generation) return
-        if (isJobSuperseded(reason)) return
+        if (isPendingOperation(reason)) return
         publishStackFailure(repoPath, 'overlap', STACK_VIEW_COPY.stacks, stackIpcError(reason))
       }
     },

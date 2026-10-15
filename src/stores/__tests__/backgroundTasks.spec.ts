@@ -10,6 +10,8 @@ import { supersededJob } from '@/utils/jobSupersession'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { LOCAL_CLONE_TASK_SCOPE } from '@/constants/localClone'
 import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
+import { INDEX_BUSY_ERROR_CODE } from '@/constants/indexedHistory'
+import { MESSAGE_COPY } from '@/constants/messages'
 
 const REPO = '/repo'
 const MAILBOX_RUN = 'mailbox-run'
@@ -195,6 +197,31 @@ describe('background tasks store', () => {
     expect(messages.map(item => item.failure?.code)).toEqual(['git', 'ipc'])
     expect(messages[0]?.key).toBe(JSON.stringify(['component-progress', REPO, null, null]))
     expect(messages[1]?.key).toBe(JSON.stringify(['component-progress', REPO, null, null, 'ipc']))
+  })
+
+  it('drops worker contention without creating a failed indexing job', () => {
+    const tasks = useBackgroundTasksStore()
+    const id = tasks.begin({ kind: 'indexing', phase: 'queued', repoPath: REPO })
+    expect(tasks.fail(id, 'workers busy', null, true, INDEX_BUSY_ERROR_CODE)).toBeNull()
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('uses a failure title instead of a progress label and clears matching messages on success', () => {
+    const tasks = useBackgroundTasksStore()
+    const source = { kind: 'component-progress' as const, repoPath: REPO,
+      subject: 'Inspecting commit-message conventions…', identityKey: 'insights' }
+    tasks.recordFailure(source, 'inspection failed', null, true, 'git')
+    tasks.recordFailure(source, 'inspection failed', null, true, 'ipc')
+    expect(useMessagesStore().items).toHaveLength(2)
+    expect(useMessagesStore().items.map(item => item.source)).toEqual([
+      MESSAGE_COPY.operationSource, MESSAGE_COPY.operationSource,
+    ])
+    tasks.settle(tasks.begin(source))
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
   })
 
   it('registers a task, reveals it after the reveal delay and settles it', async () => {
@@ -598,6 +625,8 @@ describe('background tasks store', () => {
     expect(tasks.failures).toHaveLength(2)
     tasks.settle(tasks.begin({ kind: 'fetch', repoPath: REPO, subject: 'origin' }))
     expect(tasks.failures.map(failure => failure.subject)).toEqual(['upstream'])
+    expect(useMessagesStore().items.filter(item => item.text === 'again')).toHaveLength(0)
+    expect(useMessagesStore().items.filter(item => item.text === 'other remote')).toHaveLength(1)
   })
 
   it('keeps one failure per source and bounds the recent failures', () => {

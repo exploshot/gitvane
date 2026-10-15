@@ -1,10 +1,11 @@
 import { defineStore } from 'pinia'
 import { computed, onScopeDispose, ref, watch } from 'vue'
 
-import { errorMessage, ipcErrorCode, isJobSuperseded } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isJobSuperseded, isPendingOperation } from '@/utils/ipcError'
 import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_FAILURE_LIMIT, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_TERMINAL_LIMIT, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import type { MessageInput } from '@/stores/messages'
+import { MESSAGE_COPY } from '@/constants/messages'
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import type { JobId, ProviderAccountView, WorkspaceReview } from '@/types/generated/bindings'
 import { commands } from '@/api/ipcCommands'
@@ -305,7 +306,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     const task = find(id)
     if (task === undefined || currentPoll(id, sequence, job) === undefined) return
     task.appliedPollSequence = sequence
-    if (isJobSuperseded({ code })) { remove(task.id); return }
+    if (isPendingOperation({ code })) { remove(task.id); return }
     remove(task.id)
     publishFailure(task, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), null, true, code)
   }
@@ -482,6 +483,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   }
 
   function clearFailures(source: { kind: BackgroundTaskKind; repoPath: string | null; subject: string | null; identityKey: string | null }): void {
+    messages.dismissOperation(source.kind, source.repoPath, source.subject, source.identityKey)
     if (history.value.some(failure => sameSource(failure, source))) {
       history.value = history.value.filter(failure => !sameSource(failure, source))
     }
@@ -543,7 +545,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
 
   function publishFailure(start: Omit<BackgroundTaskStart, 'job'>, message: string, retry: BackgroundTaskRetry | null,
     publishMessage = true, code?: string): BackgroundFailureId {
-    if (isJobSuperseded({ code })) return 0
+    if (isPendingOperation({ code })) return 0
     if (publishMessage) {
       const sourceKey = JSON.stringify([start.kind, start.repoPath, start.subject, start.identityKey])
       const key = messages.items.some(item => item.key === sourceKey && item.failure?.code !== code)
@@ -552,7 +554,8 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
         identity: { kind: start.kind,
           subject: JSON.stringify([start.repoPath ?? null, start.subject ?? null, start.identityKey ?? null, code ?? null]) },
         failure: { kind: start.kind, code, repository: start.repoPath },
-        severity: 'error', source: BACKGROUND_TASK_COPY.label(start.kind, start.subject ?? null), text: message,
+        severity: 'error', source: start.kind === 'component-progress' ? MESSAGE_COPY.operationSource
+          : BACKGROUND_TASK_COPY.label(start.kind, start.subject ?? null), text: message,
         detail: start.detail ?? undefined,
         action: retry === null ? undefined : {
           label: BACKGROUND_TASK_COPY.retry,
@@ -598,7 +601,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
 
   function fail(id: BackgroundTaskId, message: string, retry: BackgroundTaskRetry | null,
     publishMessage = true, code?: string): BackgroundFailureId | null {
-    if (isJobSuperseded({ code })) { abandon(id); return null }
+    if (isPendingOperation({ code })) { abandon(id); return null }
     const task = find(id)
     if (task === undefined) return null
     failedRows.add(task.id)

@@ -1,5 +1,8 @@
 import type { IpcError } from '@/types/generated/bindings'
 import { IPC_CONTRACT_COPY, IPC_CONTRACT_MISMATCH_PATTERNS, IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
+import { INDEX_BUSY_ERROR_CODE } from '@/constants/indexedHistory'
+import { REPOSITORY_PROVIDER_LEASE_BUSY_CODE } from '@/constants/savedPrViews'
+import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 
 export function errorMessage(reason: unknown, fallback: string): string
 export function errorMessage(reason: unknown, fallback: string | null): string | null
@@ -23,6 +26,13 @@ export function isJobCancelled(reason: unknown): boolean {
 
 export function isJobSuperseded(reason: unknown): boolean {
   return ipcErrorCode(reason) === IPC_JOB_SUPERSEDED_ERROR_CODE
+}
+
+export function isPendingOperation(reason: unknown): boolean {
+  const code = ipcErrorCode(reason)
+  return code === INDEX_BUSY_ERROR_CODE || code === REPOSITORY_PROVIDER_LEASE_BUSY_CODE
+    || code === CREDENTIAL_STORE_UNAVAILABLE_CODE || code === IPC_JOB_CANCELLED_ERROR_CODE
+    || code === IPC_JOB_SUPERSEDED_ERROR_CODE
 }
 
 export function toIpcError(reason: unknown, fallback: string): IpcError {

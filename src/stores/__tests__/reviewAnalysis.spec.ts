@@ -263,10 +263,8 @@ it('retries review analysis and clears resolved messages when a pending credenti
   const analysisStore = useReviewAnalysisStore()
   expect(analysisStore.active.errorCode).toBe(CREDENTIAL_STORE_UNAVAILABLE_CODE)
   const analysisMessageKey = `${REVIEW_FAILURE_TOAST_PREFIX}${JSON.stringify([review.connectionId, review.remoteId, review.number])}`
-  expect(messages.items.filter(item => item.key === analysisMessageKey)).toMatchObject([{
-    failure: { kind: 'review-analysis', code: CREDENTIAL_STORE_UNAVAILABLE_CODE },
-    action: { label: REVIEW_ANALYSIS_COPY.retry },
-  }])
+  expect(messages.items.filter(item => item.key === analysisMessageKey)).toHaveLength(0)
+  expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', identityKey: review.connectionId }])
   expect(useBackgroundTasksStore().failures.filter(task => task.kind === 'review-analysis')).toHaveLength(0)
   const account: ProviderAccountView = { connectionId: review.connectionId, kind: 'gitHub', deployment: 'cloud',
     accountId: 'account-1', login: 'reviewer', apiOrigin: 'https://api.github.com:443',
@@ -278,6 +276,7 @@ it('retries review analysis and clears resolved messages when a pending credenti
   expect(analysisStore.active.error).toBeNull()
   expect(analysisStore.active.manifest).not.toBeNull()
   expect(messages.items.filter(item => item.key === analysisMessageKey)).toHaveLength(0)
+  expect(useBackgroundTasksStore().queued).toHaveLength(0)
   expect(messages.items.some(item => item.key === `provider-account:${review.connectionId}`
     || item.identity.kind === 'review-analysis')).toBe(false)
   expect(useBackgroundTasksStore().failures.filter(task => task.kind === 'review-analysis')).toHaveLength(0)

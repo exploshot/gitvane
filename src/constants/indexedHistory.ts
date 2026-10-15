@@ -1,5 +1,6 @@
 export const INDEX_SELECTED_CACHE_LIMIT = 16
 export const INDEX_STATUS_RETRIES = 3
+export const INDEX_BUSY_ERROR_CODE = 'busy'
 export const INDEX_RETRY_MULTIPLIER = 2
 export const WIP_POSITION_CONCURRENCY = 2
 export const WIP_POSITION_MAX_ATTEMPTS = 3

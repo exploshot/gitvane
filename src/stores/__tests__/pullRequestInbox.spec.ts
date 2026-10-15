@@ -13,6 +13,7 @@ import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import { useShellStore } from '@/stores/shell'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useProvidersStore } from '@/stores/providers'
 import { MESSAGE_COPY } from '@/constants/messages'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -797,7 +798,8 @@ describe('pull request inbox store', () => {
 
     expect(useMessagesStore().items.some(message => message.text === PR_INBOX_COPY.reconnect)).toBe(false)
     expect(useToastStore().items.some(toast => toast.message === PR_INBOX_COPY.reconnect)).toBe(false)
-    expect(useMessagesStore().items.some(message => message.text === CREDENTIAL_STORE_COPY.unavailable)).toBe(true)
+    expect(useMessagesStore().items.some(message => message.text === CREDENTIAL_STORE_COPY.unavailable)).toBe(false)
+    expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', identityKey: connectionId }])
   })
 
   it('dismisses the account failure entry when the provider account transitions to pending credentials', async () => {

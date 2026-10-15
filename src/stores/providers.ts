@@ -14,6 +14,7 @@ import {
 } from '@/constants/providers'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { REPOSITORY_ISSUES_COPY, trackerIssueToastKey } from '@/constants/repositoryIssues'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullRequestsPanel'
 import { commands } from '@/api/ipcCommands'
@@ -28,6 +29,7 @@ import type {
 
 interface ProviderState {
   accountStates: AccountState[]
+  pendingCredentialTasks: Record<string, number>
   accounts: ProviderAccountView[]
   accountsLoading: boolean
   accountsLoaded: boolean
@@ -88,7 +90,7 @@ function pause(milliseconds: number): Promise<void> {
 
 export const useProvidersStore = defineStore('providers', {
   state: (): ProviderState => ({
-    accountStates: [],
+    accountStates: [], pendingCredentialTasks: {},
     accounts: [], accountsLoading: false, accountsLoaded: false, accountLoadGeneration: 0, accountMutationGeneration: 0, accountChangeRevision: 0,
     unavailable: [], error: null, accountLoadDetails: null, accountLoadCode: null,
     busy: false, connecting: false,
@@ -194,14 +196,19 @@ export const useProvidersStore = defineStore('providers', {
       const sameFailure = previous !== undefined && next !== null && next.kind !== 'available' && previous.kind === next.kind
         && (previous.kind !== 'unavailable' || next.kind !== 'unavailable' || previous.code === next.code)
       const messages = useMessagesStore()
+      const tasks = useBackgroundTasksStore()
       const key = accountMessageKey(connectionId)
+      const pendingTask = this.pendingCredentialTasks[connectionId]
+      if (pendingTask !== undefined && next?.kind !== 'credentialPending') {
+        tasks.abandon(pendingTask)
+        delete this.pendingCredentialTasks[connectionId]
+      }
       if (!sameFailure) {
         messages.dismissKey(key)
         useToastStore().remove(key)
         const restoreKey = `${PULL_REQUEST_ERROR_TOAST_KEYS.providerAccountRestore}:${connectionId}`
         messages.dismissKey(restoreKey)
         useToastStore().remove(restoreKey)
-        if (previous?.kind === 'credentialPending') messages.resetCredentialStoreReportedAccount(connectionId)
       }
       this.accountStates = this.accountStates.filter(state => state.account.connectionId !== connectionId)
       this.accounts = this.accounts.filter(account => account.connectionId !== connectionId)
@@ -211,20 +218,20 @@ export const useProvidersStore = defineStore('providers', {
         if (next.kind === 'available') this.accounts.push(next.account)
         else this.unavailable.push(next.account)
       }
-      if (previous?.kind === 'credentialPending' && !this.accountStates.some(state => state.kind === 'credentialPending')) {
-        messages.credentialStoreReported = false
+      if (next?.kind === 'credentialPending' && pendingTask === undefined) {
+        const id = tasks.begin({ kind: 'credential-approval', phase: 'queued', identityKey: connectionId })
+        this.pendingCredentialTasks[connectionId] = id
+        tasks.reveal(id)
       }
-      if (next !== null && next.kind !== 'available') messages.add({
+      if (next !== null && next.kind !== 'available' && next.kind !== 'credentialPending') messages.add({
         key,
         identity: { kind: 'provider-account', subject: connectionId },
         failure: { kind: 'provider-account', code: next.kind === 'credentialLocked' ? CREDENTIAL_STORE_LOCKED_CODE
           : next.kind === 'credentialDenied' ? CREDENTIAL_STORE_DENIED_CODE
-            : next.kind === 'credentialPending' ? CREDENTIAL_STORE_UNAVAILABLE_CODE
-              : next.code === CREDENTIAL_STORE_UNAVAILABLE_CODE ? CREDENTIAL_STORE_UNKNOWN_CODE : next.code,
+            : next.code === CREDENTIAL_STORE_UNAVAILABLE_CODE ? CREDENTIAL_STORE_UNKNOWN_CODE : next.code,
           provider: connectionId },
         severity: 'warning', source: PROVIDER_COPY.operationFailedTitle,
-        text: next.kind === 'credentialPending' ? CREDENTIAL_STORE_COPY.unavailable
-          : next.kind === 'credentialLocked' ? CREDENTIAL_STORE_COPY.locked
+        text: next.kind === 'credentialLocked' ? CREDENTIAL_STORE_COPY.locked
             : next.kind === 'credentialDenied' ? CREDENTIAL_STORE_COPY.denied : PROVIDER_COPY.operationFailed,
         detail: next.account.detail,
       })

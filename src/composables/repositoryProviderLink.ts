@@ -1,4 +1,4 @@
-import { ref, watch } from 'vue'
+import { onScopeDispose, ref, watch } from 'vue'
 
 import { bootstrapProviderAccounts } from '@/composables/useProviderAccountsBootstrap'
 import { classifyProviderRepositoryError } from '@/composables/providerRepositoryErrors'
@@ -7,9 +7,11 @@ import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullR
 import { REMOTE_SESSION_ERROR_CODES, REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, REPOSITORY_GONE_ERROR_CODES, REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
 import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
-import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
+import { REPOSITORY_PROVIDER_LEASE_BUSY_CODE, REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT, REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER, SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { useProvidersStore } from '@/stores/providers'
 import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import { commands } from '@/api/ipcCommands'
 import type { LinkedProviderRepository } from '@/types/generated/bindings'
 import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
@@ -109,29 +111,55 @@ export function resolveRepositoryIssueProviderLink(repoPath: string): Promise<Re
 export function useRepositoryProviderAccount(repoPath: () => string | null) {
   const accountId = ref<string | null>(null)
   const failure = ref<string | null>(null)
+  const tasks = useBackgroundTasksStore()
+  const messages = useMessagesStore()
   let generation = 0
+  let leaseTimer: ReturnType<typeof setTimeout> | null = null
+  let leaseTask: BackgroundTaskId | null = null
 
-  async function resolve(path: string | null): Promise<void> {
-    const owner = ++generation
-    accountId.value = null
-    failure.value = null
+  function clearLease(): void {
+    if (leaseTimer !== null) clearTimeout(leaseTimer)
+    leaseTimer = null
+    if (leaseTask !== null) tasks.abandon(leaseTask)
+    leaseTask = null
+  }
+  function waitForLease(path: string, owner: number, attempt: number): void {
+    leaseTask ??= tasks.begin({ kind: 'component-progress', phase: 'queued', repoPath: path,
+      subject: SAVED_PR_VIEW_COPY.accountPending, identityKey: path })
+    tasks.reveal(leaseTask)
+    const delay = Math.min(REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS,
+      REPOSITORY_PROVIDER_LEASE_RETRY_MS * REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER ** Math.min(attempt, REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT))
+    leaseTimer = setTimeout(() => { leaseTimer = null; void resolve(path, owner, attempt + 1) }, delay)
+  }
+  async function resolve(path: string | null, owner: number, attempt: number): Promise<void> {
     if (path === null) return
     try {
       const link = await resolveRepositoryProviderLink(path)
       if (owner !== generation) return
+      if (link.kind === 'error' && link.code === REPOSITORY_PROVIDER_LEASE_BUSY_CODE) {
+        waitForLease(path, owner, attempt)
+        return
+      }
+      clearLease()
+      messages.dismissKey(`repository-provider-link:${path}`)
       if (link.kind === 'connected') accountId.value = link.repository.providerAccountId
       else if (link.kind === 'error' || link.kind === 'unavailable' || link.kind === 'authorization') {
         failure.value = link.message
-        useMessagesStore().add({ key: `repository-provider-link:${path}`,
+        messages.add({ key: `repository-provider-link:${path}`,
           identity: { kind: 'repository-provider-link', subject: path }, severity: 'error',
           source: SAVED_PR_VIEW_COPY.accountFailed, text: link.message,
           failure: { kind: 'repository-provider-link', code: link.code } })
       }
     } catch (reason: unknown) {
       if (owner === generation) {
+        if (ipcErrorCode(reason) === REPOSITORY_PROVIDER_LEASE_BUSY_CODE) {
+          waitForLease(path, owner, attempt)
+          return
+        }
+        clearLease()
         const message = errorMessage(reason, SAVED_PR_VIEW_COPY.accountFailed)
         failure.value = message
-        useMessagesStore().add({ key: `repository-provider-link:${path}`,
+        messages.add({ key: `repository-provider-link:${path}`,
           identity: { kind: 'repository-provider-link', subject: path }, severity: 'error',
           source: SAVED_PR_VIEW_COPY.accountFailed, text: message,
           failure: { kind: 'repository-provider-link', code: ipcErrorCode(reason) } })
@@ -139,6 +167,13 @@ export function useRepositoryProviderAccount(repoPath: () => string | null) {
     }
   }
 
-  watch(repoPath, path => { void resolve(path) }, { immediate: true })
+  watch(repoPath, path => {
+    generation += 1
+    clearLease()
+    accountId.value = null
+    failure.value = null
+    void resolve(path, generation, 0)
+  }, { immediate: true })
+  onScopeDispose(clearLease)
   return { accountId, failure }
 }

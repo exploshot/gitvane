@@ -15,6 +15,7 @@ import {
 import type { ProviderMapping } from '@/composables/providerRepositoryMappingCache'
 import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useCredentialStoreFocusRetry } from '@/composables/useCredentialStoreFocusRetry'
+import { useCredentialApprovalTask } from '@/composables/useCredentialApprovalTask'
 import { classifyProviderRepositoryError } from '@/composables/providerRepositoryErrors'
 import { resolveRepositoryProviderLink } from '@/composables/repositoryProviderLink'
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink'
@@ -47,6 +48,7 @@ const state = computed<PanelState>(() => {
   if (props.repoPath === null) return { kind: 'unavailable', scope: 'repository', message: COPY.noRepository }
   return { kind: 'loading' }
 })
+useCredentialApprovalTask(() => state.value.kind === 'credentialStoreUnavailable', () => props.repoPath)
 backgroundTasks.observeNotices(() => state.value.kind === 'resolved' ? state.value.staleRemoteUrl : null, stale => {
   if (stale === null || stale === undefined || props.repoPath === null) return []
   return [{ kind: 'warning', start: { kind: 'component-progress', repoPath: props.repoPath,

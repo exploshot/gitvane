@@ -5,10 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { resolveRepositoryProviderLink, useRepositoryProviderAccount } from '@/composables/repositoryProviderLink'
 import { bootstrapProviderAccounts, resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
-import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
+import { REPOSITORY_PROVIDER_LEASE_BUSY_CODE, REPOSITORY_PROVIDER_LEASE_RETRY_MS, SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullRequestsPanel'
 import { useProvidersStore } from '@/stores/providers'
 import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type {
   ForwardRepositoryLinkOutcome, IpcError, LinkedProviderRepository, ProviderAccountView, Result,
 } from '@/types/generated/bindings'
@@ -51,6 +52,7 @@ beforeEach(() => {
 
 afterEach(() => {
   for (const scope of scopes.splice(0)) scope.stop()
+  vi.useRealTimers()
 })
 
 describe('useRepositoryProviderAccount', () => {
@@ -68,6 +70,25 @@ describe('useRepositoryProviderAccount', () => {
     await flushPromises()
     expect(useMessagesStore().items).toHaveLength(1)
     expect(useMessagesStore().items[0]?.failure?.code).toBe(code)
+  })
+  it('waits for a contended worktree and resolves the account without a failure message', async () => {
+    vi.useFakeTimers()
+    bindings.resolveRepositoryProviderLink
+      .mockResolvedValueOnce({ status: 'error', error: { code: REPOSITORY_PROVIDER_LEASE_BUSY_CODE,
+        message: 'worktree occupied by agent runtime' } })
+      .mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
+    const { accountId, failure } = setup()
+    await flushPromises()
+    expect(accountId.value).toBeNull()
+    expect(failure.value).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useBackgroundTasksStore().queued).toMatchObject([{ repoPath: REPO_PATH,
+      subject: SAVED_PR_VIEW_COPY.accountPending }])
+    await vi.advanceTimersByTimeAsync(REPOSITORY_PROVIDER_LEASE_RETRY_MS)
+    expect(bindings.resolveRepositoryProviderLink).toHaveBeenCalledTimes(2)
+    expect(accountId.value).toBe(linked.providerAccountId)
+    expect(useBackgroundTasksStore().queued).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
   it('resolves the account from the repository link without the pull request dashboard', async () => {
     bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))

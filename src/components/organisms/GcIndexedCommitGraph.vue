@@ -19,8 +19,6 @@ import GcGraphInsights from '@/components/organisms/GcGraphInsights.vue'
 import GcCommitGraphRow from '@/components/organisms/GcCommitGraphRow.vue'
 import GcCommitHoverHost from '@/components/organisms/GcCommitHoverHost.vue'
 import GcUncommittedRow from '@/components/molecules/GcUncommittedRow.vue'
-import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
-import GcButton from '@/components/atoms/GcButton.vue'
 import { countCommitGraphLanes } from '@/composables/useCommitGraphLayout'
 import { COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_RAIL_WIDTH_PX, renderedGraphLaneCount } from '@/constants/graph'
 import type { GraphWorktree } from '@/composables/useGraphWorktrees'
@@ -34,6 +32,7 @@ import { useScrollbarWidth } from '@/composables/useScrollbarWidth'
 import { interfaceCoordinateScale } from '@/composables/interfaceScale'
 import { registerHistoryScrollSurface } from '@/composables/historyScrollAnchor'
 import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
 import { useRepositoryStore } from '@/stores/repository'
 import { commands } from '@/api/ipcCommands'
 import { commitRange, type CommitRangeResult } from '@/utils/commitSelection'
@@ -94,23 +93,38 @@ const snapshotRefsBySha = computed(() => graphPageRefsBySha(history.refs.value, 
 const { commitIndexError } = storeToRefs(repositoryStore)
 const activeIndexError = computed(() => history.snapshot.value === null ? commitIndexError.value : null)
 watch([() => props.repositoryKey, history.error, activeIndexError], ([repositoryKey, historyError, indexError], previous) => {
-  if (previous !== undefined && previous[0] !== repositoryKey) toasts.remove(`history-index:${previous[0]}`)
+  const messages = useMessagesStore()
+  if (previous !== undefined && previous[0] !== repositoryKey) {
+    messages.dismissKey(`history-index:${previous[0]}`)
+    toasts.remove(`history-index:${previous[0]}`)
+  }
   const key = `history-index:${repositoryKey}`
   const error = indexError?.message ?? historyError
-  if (error !== null) toasts.show({
-    key,
-    failure: { kind: 'indexing', code: indexError?.code ?? history.ipcError.value?.code },
-    kind: 'error',
-    message: INDEX_COPY.historyLoadFailed,
-    details: error,
-    action: { label: INDEX_COPY.retry, run: async () => {
-      await history.retry()
-      if (repositoryKey !== null) repositoryStore.clearCommitIndexError(repositoryKey)
-    } },
-  })
-  else toasts.remove(key)
+  if (error !== null && messages.items.some(item => item.failure?.kind === 'indexing'
+    && item.failure.repository === repositoryKey && item.text === error)) {
+    messages.dismissKey(key)
+    toasts.remove(key)
+  } else if (error !== null) {
+    messages.add({
+      key,
+      failure: { kind: 'indexing', code: indexError?.code ?? history.ipcError.value?.code },
+      severity: 'error', source: INDEX_COPY.historyLoadFailed,
+      text: error,
+      action: { label: INDEX_COPY.retry, run: async () => {
+        await history.retry()
+        if (repositoryKey !== null) repositoryStore.clearCommitIndexError(repositoryKey)
+      } },
+    })
+  } else {
+    messages.dismissKey(key)
+    toasts.remove(key)
+  }
 }, { immediate: true })
-onBeforeUnmount(() => toasts.remove(`history-index:${props.repositoryKey}`))
+onBeforeUnmount(() => {
+  const key = `history-index:${props.repositoryKey}`
+  useMessagesStore().dismissKey(key)
+  toasts.remove(key)
+})
 const groups = useWorktreeRowGroups(toRef(props, 'repositoryKey'), history.snapshot, history.indexedCount, history.isComplete,
   toRef(props, 'worktrees'), toRef(props, 'commits'), message => {
     const key = `history-wip-positions:${props.repositoryKey}`
@@ -472,11 +486,7 @@ async function keydown(event: KeyboardEvent): Promise<void> {
       :index-complete="indexComplete" :history-error="history.error.value" :history-ipc-error="history.ipcError.value"
       :visible-start="commitIndexForDisplayRow(first)" :visible-count="visibleCount"
       @selection="onInsightSelection" @reset-rows="resetInsightRows" @heat-state="onHeatState" />
-    <div v-if="history.error.value !== null || activeIndexError !== null" class="flex min-h-0 flex-1 flex-col items-center justify-center gap-gc-8" role="status" data-ui="indexed-history.unavailable">
-      <GcEmptyState icon="repository" :line="INDEX_COPY.indexUnavailable" :detail="INDEX_COPY.historyLoadFailed" />
-      <GcButton size="text" variant="link"  @click="history.retry()">{{ INDEX_COPY.retry }}</GcButton>
-    </div>
-    <div v-else ref="container" data-ui="indexed-history-scroll" :data-repo-path="repositoryKey" :data-indexed-count="indexedCount" :data-index-complete="indexComplete ? 'true' : 'false'" class="relative min-h-0 flex-1 overflow-y-auto" tabindex="0" role="group" :aria-label="INDEX_COPY.history" :aria-description="`${HISTORY_REORDER_COPY.holdControl} ${HISTORY_REORDER_COPY.keyboard}`" @scroll="hover.leave(); commitHover?.dismiss(); scroll = ($event.target as HTMLElement).scrollTop" @keydown="keydown" @focusin="onFocus" @dragstart="onDragStart" @dragover="onDragOver" @drop="onDrop" @dragend="onDragEnd">
+    <div ref="container" data-ui="indexed-history-scroll" :data-repo-path="repositoryKey" :data-indexed-count="indexedCount" :data-index-complete="indexComplete ? 'true' : 'false'" class="relative min-h-0 flex-1 overflow-y-auto" tabindex="0" role="group" :aria-label="INDEX_COPY.history" :aria-description="`${HISTORY_REORDER_COPY.holdControl} ${HISTORY_REORDER_COPY.keyboard}`" @scroll="hover.leave(); commitHover?.dismiss(); scroll = ($event.target as HTMLElement).scrollTop" @keydown="keydown" @focusin="onFocus" @dragstart="onDragStart" @dragover="onDragOver" @drop="onDrop" @dragend="onDragEnd">
       <p v-if="dragSource !== null" role="status" data-reorder-status class="sticky top-0 z-20 h-0 text-gc-12" :class="dragReason === null ? 'text-ac2' : 'text-red'"><span class="absolute bg-panel p-gc-8">{{ HISTORY_REORDER_COPY.drop }} {{ HISTORY_REORDER_COPY.keyboard }}</span></p>
       <div class="relative" :style="{ height: `${track}px` }" data-ui="indexed-history-track">
         <div v-if="dragTarget !== null" data-reorder-indicator class="pointer-events-none absolute inset-x-0 z-20 border-t-2" :class="dragReason === null ? 'border-ac' : 'border-red'" :style="{ top: `${dragTarget.position + (dragTarget.before ? 0 : INDEX_ROW_HEIGHT)}px` }" />

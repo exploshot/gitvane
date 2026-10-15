@@ -317,8 +317,7 @@ describe('GcRepositoryView', () => {
       expect(wrapper.findComponent(GcIndexedCommitGraph).exists()).toBe(true)
       store.commitIndexError = { code: 'ipc', message: IPC_CONTRACT_COPY.recovery }
       await nextTick()
-      expect(useToastStore(pinia).items.length).toBeGreaterThan(0)
-      expect(useToastStore(pinia).items.some(toast => toast.key === 'history-index:/repo')).toBe(true)
+      expect(useMessagesStore(pinia).items.some(message => message.key === 'history-index:/repo')).toBe(true)
     }
 
     store.ipcContractState = 'bindings-out-of-date'
@@ -327,7 +326,7 @@ describe('GcRepositoryView', () => {
     expect(wrapper.find('[data-ui="repo.bindings-out-of-date"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="repo.workspace"]').exists()).toBe(false)
     expect(wrapper.findComponent(GcIndexedCommitGraph).exists()).toBe(false)
-    expect(useToastStore(pinia).items.some(toast => toast.key === 'history-index:/repo')).toBe(false)
+    expect(useMessagesStore(pinia).items.some(message => message.key === 'history-index:/repo')).toBe(false)
 
     store.$patch({ loadState: 'error', error: { code: 'ipc', message: IPC_CONTRACT_COPY.recovery } })
     await nextTick()
@@ -692,23 +691,24 @@ describe('GcRepositoryView', () => {
       && item.identity.subject === path && item.text === REPOSITORY_COPY.unavailableDetail)).toHaveLength(1)
   })
 
-  it('suppresses a refused history index toast when a successful grant remounts the graph', async () => {
+  it('clears a refused history index message when a successful grant remounts the graph', async () => {
     readyRepositoryReads()
     const path = '/ungranted'
     const key = `history-index:${path}`
     const refusal = { code: 'repository_not_in_session' as const, message: 'Repository is not open in this session.' }
     commands.getCommitIndexStatus.mockResolvedValueOnce({ status: 'error', error: refusal })
-      .mockReturnValue(new Promise(() => {}))
+      .mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'granted', indexedCount: 0,
+        totalCount: 0, isComplete: true } })
     commands.openRepository.mockResolvedValue({ status: 'ok', data: { kind: 'local', path } })
     const { store, wrapper } = mountView()
     const workspace = useWorkspaceStore()
-    const toasts = useToastStore()
+    const messages = useMessagesStore()
     const tabId = workspace.openRepositoryTab(path)
     store.$patch({ repoPath: path, loadState: 'ready' })
     await flushPromises()
 
     expect(wrapper.findComponent(GcIndexedCommitGraph).exists()).toBe(true)
-    expect(toasts.items.find(toast => toast.key === key)).toBeUndefined()
+    expect(messages.items.find(message => message.key === key)).toBeUndefined()
 
     store.$patch({ loadState: 'error', error: refusal })
     await flushPromises()
@@ -724,7 +724,7 @@ describe('GcRepositoryView', () => {
     expect(store.error).toBeNull()
     expect(store.unavailableScope).toBeNull()
     expect(wrapper.findComponent(GcIndexedCommitGraph).exists()).toBe(true)
-    expect(toasts.items.some(toast => toast.key === key)).toBe(false)
+    expect(messages.items.some(message => message.key === key)).toBe(false)
   })
 
   it.each(['repository_not_in_session', 'git'] as const)('publishes history load failures by typed code: %s', async code => {
@@ -734,7 +734,8 @@ describe('GcRepositoryView', () => {
     store.$patch({ repoPath: path, loadState: 'ready' })
     store.commitIndexError = { code, message: 'History failed' }
     await flushPromises()
-    expect(useMessagesStore(pinia).items.filter(item => item.text === INDEX_COPY.historyLoadFailed))
+    expect(useMessagesStore(pinia).items.filter(item => item.source === INDEX_COPY.historyLoadFailed
+      && item.text === 'History failed'))
       .toHaveLength(1)
   })
 

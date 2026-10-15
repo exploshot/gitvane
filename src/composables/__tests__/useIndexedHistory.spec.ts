@@ -6,7 +6,7 @@ import { effectScope, nextTick, ref } from 'vue'
 
 import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { INDEX_CACHE_LIMIT, INDEX_LAYOUT_POLL_MS, INDEX_ROW_HEIGHT, INDEX_TRACK_LIMIT, logicalScroll, physicalScroll, pruneIndexCache, useIndexedHistory } from '@/composables/useIndexedHistory'
-import { INDEX_COPY } from '@/constants/indexedHistory'
+import { INDEX_BUSY_ERROR_CODE, INDEX_COPY } from '@/constants/indexedHistory'
 import type { CommitNode, GraphSeedFilter } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitIndexProgress: vi.fn(), getCommitRange: vi.fn() }))
@@ -190,6 +190,43 @@ it('automatically recovers a transient index refusal with nonempty range data', 
   expect(history.error.value).toBeNull()
   expect(history.nodes.value.size).toBe(1)
   expect(history.nodes.value.get(0)?.sha).toBe(childCommit.sha)
+  scope.stop()
+})
+
+it('waits for busy index workers in the background and loads history without a message', async () => {
+  commands.getCommitIndexStatus.mockResolvedValueOnce({ status: 'error', error: {
+    code: INDEX_BUSY_ERROR_CODE, message: 'workers busy',
+  } }).mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'ready',
+    indexedCount: 1, totalCount: 1, isComplete: true } })
+  commands.getCommitRange.mockResolvedValue({ status: 'ok', data: { snapshot: 'ready', start: 0,
+    indexedCount: 1, isComplete: true, layoutPending: false, nodes: [childCommit],
+    layout: [{ sha: childCommit.sha, row: 0, lane: 0, edges: [] }] } })
+  const scope = effectScope()
+  const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
+  expect(useBackgroundTasksStore().tasks).toMatchObject([{ kind: 'indexing', phase: 'queued' }])
+  await vi.advanceTimersByTimeAsync(350)
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(2)
+  expect(history.nodes.value.get(0)?.sha).toBe(childCommit.sha)
+  expect(history.error.value).toBeNull()
+  expect(useMessagesStore().items).toHaveLength(0)
+  scope.stop()
+})
+
+it('retries a busy commit range without reporting an error', async () => {
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'ready',
+    indexedCount: 1, totalCount: 1, isComplete: true } })
+  commands.getCommitRange.mockResolvedValueOnce({ status: 'error', error: {
+    code: INDEX_BUSY_ERROR_CODE, message: 'workers busy',
+  } }).mockResolvedValue({ status: 'ok', data: { snapshot: 'ready', start: 0,
+    indexedCount: 1, isComplete: true, layoutPending: false, nodes: [childCommit],
+    layout: [{ sha: childCommit.sha, row: 0, lane: 0, edges: [] }] } })
+  const scope = effectScope()
+  const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
+  await vi.advanceTimersByTimeAsync(350)
+  expect(commands.getCommitRange).toHaveBeenCalledTimes(2)
+  expect(history.nodes.value.get(0)?.sha).toBe(childCommit.sha)
+  expect(history.error.value).toBeNull()
+  expect(useMessagesStore().items).toHaveLength(0)
   scope.stop()
 })
 

@@ -147,8 +147,12 @@ class CargoRegistryCache(unittest.TestCase):
                 signature = re.sub(r'@argument\(\{.*?\}\)\s*', '', declaration.group(1))
                 parameters = re.findall(r'\b(\w+)\??\s*:', signature)
                 calls = re.findall(rf'return this\.{name}Body\(([^)]*)\)', methods[name])
-                self.assertEqual(len(calls), 1, name)
-                self.assertEqual([value.strip() for value in calls[0].split(',')], parameters, name)
+                if name == 'reviewScaleTests':
+                    self.assertEqual(len(calls), 0, name)
+                    self.assertIn('return this.withLaneRunId(', methods[name])
+                else:
+                    self.assertEqual(len(calls), 1, name)
+                    self.assertEqual([value.strip() for value in calls[0].split(',')], parameters, name)
         self.assertEqual(methods['cargoLock'].count('this.fetchCargoRegistry('), 0)
         self.assertIn('return this.cargoLockBody(source)', methods['cargoLock'])
 

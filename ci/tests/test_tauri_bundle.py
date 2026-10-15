@@ -36,7 +36,7 @@ class TauriBundleMakeTests(unittest.TestCase):
         git.write_text(
             '#!/bin/sh\n'
             'if [ "$1" = status ]; then exit 0; fi\n'
-            'if [ "$1" = rev-parse ] && [ "$2" = --git-path ]; then echo "$PWD/gate.lock"; exit 0; fi\n'
+            'if [ "$1" = rev-parse ] && [ "$2" = --git-path ]; then echo "$PWD/$3"; exit 0; fi\n'
             f'if [ "$1" = rev-parse ] && [ "$2" = HEAD ]; then echo {REVISION}; exit 0; fi\n'
             'exit 1\n'
         )
@@ -83,6 +83,7 @@ class TauriBundleMakeTests(unittest.TestCase):
             text=True,
         )
         self.assertFalse(lock.exists(), result.stderr)
+        self.assertFalse((root / 'gate.evidence.lock').exists(), result.stderr)
         return result, json.loads(capture.read_text()) if capture.exists() else None, destination, sdk
 
     def test_each_target_dispatches_its_bundle_function_with_provenance(self):

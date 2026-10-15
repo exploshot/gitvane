@@ -391,6 +391,7 @@ class DaemonBundleExport(unittest.TestCase):
             lock = directory / 'gate.lock'
             result = subprocess.run(['make', 'build-daemon', f'DAEMON_TARGET={MACOS_TARGET}',
                                      f'DAGGER_CALL={exporter}', 'DAGGER_ENGINE=fixture', f'GATE_LOCK={lock}',
+                                     f'GATE_EVIDENCE_LOCK={directory / "gate.evidence.lock"}',
                                      'GATE_RAW_LOG=unused', f'MACOS_SDK={sdk}'],
                                     cwd=directory, env={**os.environ,
                                     'PATH': str(binary) + os.pathsep + os.environ['PATH']},
@@ -420,7 +421,9 @@ class DaemonBundleExport(unittest.TestCase):
                 result = subprocess.run(['make',
                     'build-daemon', f'DAEMON_TARGET={TARGET}', f'DAGGER_CALL={exporter}',
                     'DAGGER_ENGINE=fixture',
-                    f'GATE_LOCK={lock}', 'GATE_RAW_LOG=unused'], cwd=directory,
+                    f'GATE_LOCK={lock}',
+                    f'GATE_EVIDENCE_LOCK={directory / "gate.evidence.lock"}',
+                    'GATE_RAW_LOG=unused'], cwd=directory,
                     env={**os.environ, 'EXPORT_MODE': mode,
                          'PATH': str(binary) + os.pathsep + os.environ['PATH']},
                     capture_output=True, text=True)
@@ -458,7 +461,9 @@ class DaemonBundleExport(unittest.TestCase):
                 lock = directory / 'gate-lock'
                 result = subprocess.run(['make', 'build-daemon', f'DAEMON_TARGET={TARGET}',
                     f'DAGGER_CALL={exporter}', 'DAGGER_ENGINE=fixture',
-                    f'GATE_LOCK={lock}', 'GATE_RAW_LOG=unused'],
+                    f'GATE_LOCK={lock}',
+                    f'GATE_EVIDENCE_LOCK={directory / "gate.evidence.lock"}',
+                    'GATE_RAW_LOG=unused'],
                     cwd=directory, env={**os.environ, 'PUBLISH_MODE': mode,
                     'PATH': str(executables) + os.pathsep + str(binary) + os.pathsep + os.environ['PATH']},
                     capture_output=True, text=True, timeout=15)
@@ -499,7 +504,9 @@ class DaemonBundleExport(unittest.TestCase):
                     lock = directory / 'gate-lock'
                     result = subprocess.run(['make', 'build-daemon', f'DAEMON_TARGET={TARGET}',
                         f'DAGGER_CALL={exporter}', 'DAGGER_ENGINE=fixture',
-                        f'GATE_LOCK={lock}', 'GATE_RAW_LOG=unused'],
+                        f'GATE_LOCK={lock}',
+                        f'GATE_EVIDENCE_LOCK={directory / "gate.evidence.lock"}',
+                        'GATE_RAW_LOG=unused'],
                         cwd=directory, env={**os.environ, 'EXPORT_MODE': mode,
                         'PATH': str(binary) + os.pathsep + os.environ['PATH']},
                         capture_output=True, text=True, timeout=15)

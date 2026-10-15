@@ -23,6 +23,7 @@ NIX_SOCKET = Path('/nix/var/nix/daemon-socket/socket')
 PROBE_DEFAULT_SECONDS = 5
 POLL_SECONDS = 1
 MAX_ABSENT_LOCK_FAILURES = 2
+OWNERLESS_LOCK_RECOVERY_SECONDS = 10
 STOP_SECONDS = 3
 OUTPUT_CHUNK_BYTES = 65536
 FILE_PERMISSION_MASK = 0o777
@@ -264,28 +265,43 @@ def stale(args):
     with recovery.open('a+b') as guard:
         fcntl.flock(guard, fcntl.LOCK_EX)
         try:
-            recorded = owner_file(lock).read_text().strip()
-            pid = int(recorded.split()[0])
-            group = group_file(lock)
-            pgid = int(group.read_text().strip()) if group.exists() else None
-            if (pid <= 0 or alive(pid) or
-                    (pgid is not None and (pgid <= 0 or group_alive(pgid))) or
-                    owner_file(lock).read_text().strip() != recorded or
-                    (pgid is not None and group.read_text().strip() != str(pgid))):
-                return 1
+            try:
+                recorded = owner_file(lock).read_text().strip()
+            except FileNotFoundError:
+                state = lock.stat()
+                if (time.time() - state.st_mtime < OWNERLESS_LOCK_RECOVERY_SECONDS or
+                        any(lock.iterdir())):
+                    return 1
+                current = lock.stat()
+                if (current.st_ino != state.st_ino or
+                        current.st_mtime_ns != state.st_mtime_ns or
+                        current.st_ctime_ns != state.st_ctime_ns):
+                    return 1
+                pid = None
+            else:
+                pid = int(recorded.split()[0])
+                group = group_file(lock)
+                pgid = int(group.read_text().strip()) if group.exists() else None
+                if (pid <= 0 or alive(pid) or
+                        (pgid is not None and (pgid <= 0 or group_alive(pgid))) or
+                        owner_file(lock).read_text().strip() != recorded or
+                        (pgid is not None and group.read_text().strip() != str(pgid))):
+                    return 1
             tombstone = lock.with_name(f'{lock.name}.stale.{uuid.uuid4().hex}')
             lock.rename(tombstone)
         except (OSError, ValueError, IndexError):
             return 1
         try:
-            (tombstone / 'pid').unlink()
+            if pid is not None:
+                (tombstone / 'pid').unlink()
             orphan = tombstone / 'pgid'
             if orphan.exists():
                 orphan.unlink()
             tombstone.rmdir()
         except OSError:
             return 1
-    print(f'gate-lock: recovered stale lock at {args.lock} (owner pid {pid} exited)', file=sys.stderr)
+    reason = 'owner file absent' if pid is None else f'owner pid {pid} exited'
+    print(f'gate-lock: recovered stale lock at {args.lock} ({reason})', file=sys.stderr)
     return 0
 
 

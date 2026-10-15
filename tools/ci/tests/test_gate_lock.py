@@ -51,6 +51,32 @@ class GateLockTests(unittest.TestCase):
             self.assertEqual(status, BUSY_STATUS)
             self.assertIn(f'another build/verification owns the lock at {lock}', output.getvalue())
 
+    def test_recent_ownerless_lock_remains_busy(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            lock = Path(temporary) / 'lock'
+            lock.mkdir()
+            output = io.StringIO()
+            with contextlib.redirect_stderr(output):
+                self.assertEqual(gate.acquire(self.arguments(lock)), BUSY_STATUS)
+            self.assertTrue(lock.is_dir())
+            self.assertIn(f'another build/verification owns the lock at {lock}', output.getvalue())
+
+    def test_old_ownerless_evidence_lock_recovers(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            evidence = root / 'evidence.lock'
+            evidence.mkdir()
+            old = gate.time.time() - gate.OWNERLESS_LOCK_RECOVERY_SECONDS - 1
+            os.utime(evidence, (old, old))
+            arguments = self.arguments(root / 'engine.lock')
+            arguments.evidence_lock = evidence
+            output = io.StringIO()
+            with contextlib.redirect_stderr(output):
+                self.assertEqual(gate.acquire(arguments), 0)
+            self.assertIn('owner file absent', output.getvalue())
+            self.assertEqual(gate.release(arguments), 0)
+            self.assertFalse(evidence.exists())
+
     def test_persistent_mkdir_failure_exhausts_absent_lock_retries(self):
         with tempfile.TemporaryDirectory() as temporary:
             lock = Path(temporary) / 'lock'
@@ -134,10 +160,10 @@ class GateLockTests(unittest.TestCase):
             self.assertEqual(gate.acquire(arguments), 0)
             try:
                 self.assertEqual(gate.run(arguments), 0)
-                groups = [gate.group_file(lock).read_text()
-                          for lock in (arguments.lock, arguments.evidence_lock)]
-                self.assertEqual(len(groups), 2)
-                self.assertEqual(groups[0], groups[1])
+                selected_locks = sorted(root.glob('*.lock'))
+                self.assertEqual(len(selected_locks), 2)
+                groups = [gate.group_file(lock).read_text() for lock in selected_locks]
+                self.assertEqual(len(set(groups)), 1)
             finally:
                 self.assertEqual(gate.release(arguments), 0)
 
@@ -162,8 +188,8 @@ class GateLockTests(unittest.TestCase):
             self.assertEqual(worktrees, {repository.resolve(), first.resolve(), second.resolve()})
 
             makefile = (SOURCE.parents[2] / 'Makefile').read_text()
-            self.assertIn('GATE_LOCK := $(shell python3 tools/ci/gate.py lock-path', makefile)
-            self.assertIn('GATE_EVIDENCE_LOCK := $(shell git rev-parse --git-path gate.evidence.lock)', makefile)
+            self.assertIn('GATE_LOCK = $(shell python3 tools/ci/gate.py lock-path', makefile)
+            self.assertIn('GATE_EVIDENCE_LOCK = $(shell git rev-parse --git-path gate.evidence.lock)', makefile)
             self.assertIn('gate.py acquire --lock "$(GATE_LOCK)"', makefile)
             self.assertIn('gate.py acquire --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)"', makefile)
             self.assertIn('gate.py release --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)"', makefile)

@@ -1,0 +1,218 @@
+#![cfg(unix)]
+
+use agents::{
+    LeaseError, LeaseId, RepositoryLeaseAcquire, RepositoryLeaseBackend, RepositoryLeaseHolder,
+    RepositoryLeasePermit,
+};
+use std::io::{BufRead, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use workspace_runtime::repository_leases::{RepositoryLeaseDiagnosis, RepositoryLocalLeaseBackend};
+use workspace_runtime::repository_scope::{
+    GrantSource, RepositoryScope, repository_identity_from_directory,
+};
+
+const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
+const CONTROL: &str = "gitvane-lease-control";
+const CHILD_PATH: &str = "NGG1966_CHILD_PATH";
+const HEADER_BYTES: usize = 512;
+const FRAME_BYTES: usize = 8192;
+const CHECKSUM_BYTES: usize = 32;
+
+fn repository() -> (tempfile::TempDir, PathBuf) {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repository");
+    let repo = git2::Repository::init(&path).unwrap();
+    std::fs::write(path.join("fixture"), "fixture\n").unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(Path::new("fixture")).unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now("fixture", "fixture@example.test").unwrap();
+    repo.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).unwrap();
+    (root, path.canonicalize().unwrap())
+}
+
+fn backend(path: &Path) -> RepositoryLocalLeaseBackend {
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(path).unwrap(),
+            path,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    RepositoryLocalLeaseBackend::new(scope.clone(), Arc::new(scope.admit(path).unwrap())).unwrap()
+}
+
+fn request(path: &Path) -> RepositoryLeaseAcquire {
+    let holder = RepositoryLeaseHolder::new(
+        LeaseId::from_hex(LEASE_ID).unwrap(),
+        "agent".to_owned(),
+        "task".to_owned(),
+    )
+    .unwrap();
+    RepositoryLeaseAcquire::new(path.join(".git"), path.to_path_buf(), holder).unwrap()
+}
+
+fn copy_directory(source: &Path, destination: &Path) {
+    std::fs::create_dir(destination).unwrap();
+    for entry in std::fs::read_dir(source).unwrap() {
+        let entry = entry.unwrap();
+        let target = destination.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_directory(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+fn backups(path: &Path) -> Vec<PathBuf> {
+    let mut result = Vec::new();
+    for entry in std::fs::read_dir(path.join(".git")).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_name().to_string_lossy().starts_with("gitvane-lease-control.backup-") {
+            result.push(entry.path());
+        }
+    }
+    result
+}
+
+fn corrupt_frame_checksums(control: &Path) {
+    let mut bytes = std::fs::read(control).unwrap();
+    let mut corrupted = 0;
+    for offset in [HEADER_BYTES, HEADER_BYTES + FRAME_BYTES] {
+        if offset + 4 > bytes.len() {
+            continue;
+        }
+        let length = u32::from_be_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize;
+        if length == 0 {
+            continue;
+        }
+        assert!(length + CHECKSUM_BYTES + 4 <= FRAME_BYTES);
+        bytes[offset + 4 + length] ^= 1;
+        corrupted += 1;
+    }
+    assert!(corrupted >= 1);
+    std::fs::write(control, bytes).unwrap();
+}
+
+#[test]
+fn copied_repository_with_live_record_recovers_and_keeps_backup() {
+    let (_source_root, source) = repository();
+    let source_backend = backend(&source);
+    let holder = source_backend.try_acquire(request(&source)).unwrap();
+    let copy_root = tempfile::tempdir().unwrap();
+    let copy = copy_root.path().join("copy");
+    copy_directory(&source, &copy);
+    let old_control = std::fs::read(copy.join(".git").join(CONTROL)).unwrap();
+    holder.release().unwrap();
+
+    let copied_backend = backend(&copy);
+    assert_eq!(copied_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Foreign);
+    assert!(matches!(
+        copied_backend.current_record(),
+        Err(LeaseError::RepositoryLeaseForeignControlRecord)
+    ));
+    let new_holder = copied_backend.try_acquire(request(&copy)).unwrap();
+    assert_eq!(new_holder.grant().record().worktree_path(), copy.as_path());
+    assert_eq!(copied_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Healthy);
+    let backups = backups(&copy);
+    assert_eq!(backups.len(), 1);
+    assert_eq!(std::fs::read(&backups[0]).unwrap(), old_control);
+    new_holder.release().unwrap();
+}
+
+#[test]
+fn invalid_checksum_requires_explicit_repair() {
+    let (_root, path) = repository();
+    let backend = backend(&path);
+    backend.try_acquire(request(&path)).unwrap().release().unwrap();
+    let control = path.join(".git").join(CONTROL);
+    corrupt_frame_checksums(&control);
+    let old_control = std::fs::read(&control).unwrap();
+
+    assert_eq!(backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Malformed);
+    assert!(matches!(
+        backend.try_acquire(request(&path)),
+        Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. })
+    ));
+    let preview = backend.repair(true).unwrap();
+    assert_eq!(preview.diagnosis, RepositoryLeaseDiagnosis::Malformed);
+    assert!(!preview.repaired);
+    assert_eq!(std::fs::read(&control).unwrap(), old_control);
+    assert!(backups(&path).is_empty());
+
+    let repaired = backend.repair(false).unwrap();
+    assert_eq!(repaired.diagnosis, RepositoryLeaseDiagnosis::Malformed);
+    assert!(repaired.repaired);
+    assert_eq!(std::fs::read(repaired.backup.unwrap()).unwrap(), old_control);
+    backend.try_acquire(request(&path)).unwrap().release().unwrap();
+}
+
+#[test]
+fn truncated_record_requires_explicit_repair() {
+    let (_root, path) = repository();
+    let backend = backend(&path);
+    backend.try_acquire(request(&path)).unwrap().release().unwrap();
+    let control = path.join(".git").join(CONTROL);
+    let truncated = b"bad";
+    std::fs::write(&control, truncated).unwrap();
+
+    assert_eq!(backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Malformed);
+    assert!(matches!(
+        backend.try_acquire(request(&path)),
+        Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. })
+    ));
+    assert_eq!(backend.repair(true).unwrap().diagnosis, RepositoryLeaseDiagnosis::Malformed);
+    assert_eq!(std::fs::read(&control).unwrap().as_slice(), truncated);
+    let repaired = backend.repair(false).unwrap();
+    assert!(repaired.repaired);
+    assert_eq!(std::fs::read(repaired.backup.unwrap()).unwrap().as_slice(), truncated);
+    backend.try_acquire(request(&path)).unwrap().release().unwrap();
+}
+
+#[test]
+fn repair_refuses_live_holder() {
+    if let Some(path) = std::env::var_os(CHILD_PATH) {
+        let path = Path::new(&path);
+        let holder = backend(path).try_acquire(request(path)).unwrap();
+        println!("ready");
+        std::io::stdout().flush().unwrap();
+        let mut input = [0];
+        std::io::stdin().read_exact(&mut input).unwrap();
+        holder.release().unwrap();
+        return;
+    }
+    let (_root, path) = repository();
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["lease_repair::repair_refuses_live_holder", "--exact", "--nocapture"])
+        .env(CHILD_PATH, &path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    let mut output = std::io::BufReader::new(child.stdout.take().unwrap());
+    for _ in 0..4 {
+        line.clear();
+        assert!(output.read_line(&mut line).unwrap() > 0);
+        if line.trim() == "ready" {
+            break;
+        }
+    }
+    assert_eq!(line.trim(), "ready");
+
+    let control = path.join(".git").join(CONTROL);
+    corrupt_frame_checksums(&control);
+    let old_control = std::fs::read(&control).unwrap();
+    let backend = backend(&path);
+    assert_eq!(backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Malformed);
+    assert!(matches!(backend.repair(false), Err(LeaseError::Occupied)));
+    assert_eq!(std::fs::read(&control).unwrap(), old_control);
+    assert!(backups(&path).is_empty());
+    child.kill().unwrap();
+    child.wait().unwrap();
+}

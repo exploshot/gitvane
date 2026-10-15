@@ -12,6 +12,8 @@ export const MESSAGE_COPY = {
   copyFailed: 'Could not copy detail',
   runtimeSource: 'Application',
   runtimeFailure: 'An unexpected application error occurred.',
+  leaseReinitialized: 'A copied repository lease record was reinitialized.',
+  leaseBackup: 'The previous record was saved at',
   repeated: (count: number) => `Repeated ${count} times`,
   more: (count: number) => `+${count} more`,
   unread: (errors: number, warnings: number, infos: number) => `${errors} errors, ${warnings} warnings, ${infos} information messages unread`,

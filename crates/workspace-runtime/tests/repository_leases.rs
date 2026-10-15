@@ -453,7 +453,7 @@ fn current_status(
 
 #[cfg(feature = "lease-test-support")]
 #[test]
-fn stale_stored_device_allows_status_acquire_and_release() -> LeaseTestResult<()> {
+fn stale_stored_device_is_foreign_and_reinitialized() -> LeaseTestResult<()> {
     let (_root, scope, path) = setup();
     let original = lease_backend(scope.clone(), &path);
     original.try_acquire(request(&path))?.release()?;
@@ -461,7 +461,10 @@ fn stale_stored_device_allows_status_acquire_and_release() -> LeaseTestResult<()
     change_lease_device_records(&path)?;
 
     let backend = lease_backend(scope, &path);
-    assert_eq!(current_status(&backend, &path)?, agents::RepositoryLeaseStatus::Released);
+    assert_eq!(
+        backend.diagnose()?,
+        workspace_runtime::repository_leases::RepositoryLeaseDiagnosis::Foreign
+    );
     let permit = backend.try_acquire(request(&path))?;
     assert_eq!(current_status(&backend, &path)?, agents::RepositoryLeaseStatus::Active);
     let publication = permit.enter_publication()?;

@@ -339,6 +339,7 @@ define_error_codes! {
     Error::RepositoryLeasePending { .. } => "repository_lease_pending", Conflict,
     Error::RepositoryLeaseFenced { .. } => "repository_lease_fenced", Refused,
     Error::RepositoryLeaseMalformedControlRecord { .. } => "repository_lease_malformed_control_record", Internal,
+    Error::RepositoryLeaseForeignControlRecord => "repository_lease_foreign_control_record", Refused,
     Error::RepositoryLeaseNotFound => "repository_lease_not_found", NotFound,
     Error::RepositoryLeaseForeignOwner => "repository_lease_foreign_owner", Refused,
     Error::RepositoryLeaseCapacity => "repository_lease_capacity", Busy,

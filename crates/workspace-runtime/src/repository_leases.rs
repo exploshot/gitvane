@@ -5,7 +5,8 @@ use agents::{
     RepositoryLeasePermit, RepositoryLeaseStatus,
 };
 use rustix::fs::{
-    AtFlags, FileType, FlockOperation, Mode, OFlags, flock, fstat, open, openat, renameat, unlinkat,
+    AtFlags, FileType, FlockOperation, Mode, OFlags, flock, fstat, linkat, open, openat, renameat,
+    unlinkat,
 };
 use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
@@ -16,6 +17,8 @@ use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::OnceLock;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const LOCK: &str = "gitvane-lease.lock";
 const ARBITER: &str = "gitvane-lease-arbiter";
@@ -26,6 +29,38 @@ const ROTATING_LOCK: &str = "gitvane-lease-rotating";
 const CONTROL: &str = "gitvane-lease-control";
 const RUN_LOCK: &str = "gitvane-lease-run";
 const DROP_UNLOCK_FAILURE: &str = "repository lease drop unlock failed";
+pub const LEASE_REINITIALIZED_EVENT: &str = "repository-lease-reinitialized";
+static REINITIALIZATION_NOTICE: OnceLock<Arc<dyn Fn(PathBuf) + Send + Sync>> = OnceLock::new();
+
+pub fn set_reinitialization_notice(
+    notice: Arc<dyn Fn(PathBuf) + Send + Sync>,
+) -> Result<(), Arc<dyn Fn(PathBuf) + Send + Sync>> {
+    REINITIALIZATION_NOTICE.set(notice)
+}
+
+fn report_reinitialization(backup: PathBuf) {
+    if let Some(notice) = REINITIALIZATION_NOTICE.get() {
+        notice(backup);
+    } else {
+        eprintln!("repository lease control reinitialized; backup: {}", backup.display());
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RepositoryLeaseDiagnosis {
+    Healthy,
+    Foreign,
+    Malformed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepositoryLeaseRepair {
+    pub diagnosis: RepositoryLeaseDiagnosis,
+    pub repaired: bool,
+    pub backup: Option<PathBuf>,
+}
 #[cfg(feature = "lease-test-support")]
 const CONTENDED_MARKER_ENV: &str = "GITVANE_TEST_LEASE_CONTENDED_MARKER";
 fn mode() -> Mode {
@@ -251,9 +286,26 @@ impl RepositoryLocalLeaseBackend {
         self.hook = Some(hook);
         self
     }
+    pub fn diagnose(&self) -> LeaseResult<RepositoryLeaseDiagnosis> {
+        self.validate()?;
+        diagnose_under_arbiter(self)
+    }
+    pub fn repair(&self, dry_run: bool) -> LeaseResult<RepositoryLeaseRepair> {
+        self.validate()?;
+        if dry_run {
+            return Ok(RepositoryLeaseRepair {
+                diagnosis: diagnose_under_arbiter(self)?,
+                repaired: false,
+                backup: None,
+            });
+        }
+        let _arbiter = arbiter(self)?;
+        repair_under_arbiter(self, false)
+    }
     pub fn current_record(&self) -> LeaseResult<Option<RepositoryLeaseControlRecord>> {
         self.validate()?;
         let _arbiter = arbiter(self)?;
+        ensure_healthy(self)?;
         let Some((lock, state)) = optional_lock(self)? else {
             return Ok(None);
         };
@@ -268,6 +320,7 @@ impl RepositoryLocalLeaseBackend {
     pub fn live_record(&self) -> LeaseResult<Option<RepositoryLeaseControlRecord>> {
         self.validate()?;
         let _arbiter = arbiter(self)?;
+        ensure_healthy(self)?;
         let Some((lock, state)) = optional_lock(self)? else {
             return Ok(None);
         };
@@ -570,6 +623,10 @@ impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
         let coordination_guard = if self.run_worktree {
             let mut checkout = self.copy();
             checkout.lock_name = LOCK.to_owned();
+            let recovery = repair_under_arbiter(&checkout, true)?;
+            if let Some(backup) = recovery.backup {
+                report_reinitialization(backup);
+            }
             let (lock, _) = lock_state(&checkout, request.holder().lease_id().to_hex())?;
             match flock(&lock, FlockOperation::NonBlockingLockShared) {
                 Ok(()) => Some(coordination),
@@ -579,6 +636,10 @@ impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
         } else {
             None
         };
+        let recovery = repair_under_arbiter(self, true)?;
+        if let Some(backup) = recovery.backup {
+            report_reinitialization(backup);
+        }
         let (mut lock, state) = lock_state(self, request.holder().lease_id().to_hex())?;
         match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
             Ok(()) => {
@@ -629,6 +690,7 @@ impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
             return Err(LeaseError::AuthorityRefused);
         }
         let _arbiter = arbiter(self)?;
+        ensure_healthy(self)?;
         let (lock, state) = existing_lock(self)?;
         let mut control = existing_control(self)?;
         recover_broken_header(&lock, &state, &mut control)?;
@@ -644,6 +706,7 @@ impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
             LeaseError::Occupied => pending(grant),
             error => error,
         })?;
+        ensure_healthy(self)?;
         let _coordination = if self.run_worktree {
             None
         } else {
@@ -799,6 +862,224 @@ impl RepositoryLocalLeaseBackend {
             record_closed: false,
         })
     }
+}
+fn diagnose_under_arbiter(
+    backend: &RepositoryLocalLeaseBackend,
+) -> LeaseResult<RepositoryLeaseDiagnosis> {
+    let lock_file = match openat(
+        &*backend.directory,
+        backend.lock_name.as_str(),
+        OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        mode(),
+    ) {
+        Ok(file) => Some(file.into()),
+        Err(Errno::NOENT) => None,
+        Err(error) => return Err(io(error)),
+    };
+    let control_file = match openat(
+        &*backend.directory,
+        backend.control_name.as_str(),
+        OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        mode(),
+    ) {
+        Ok(file) => Some(file.into()),
+        Err(Errno::NOENT) => None,
+        Err(error) => return Err(io(error)),
+    };
+    let Some(lock_file) = lock_file else {
+        return Ok(if control_file.is_some() {
+            RepositoryLeaseDiagnosis::Malformed
+        } else {
+            RepositoryLeaseDiagnosis::Healthy
+        });
+    };
+    regular(&lock_file)?;
+    let state = match lock(&lock_file) {
+        Ok(state) => state,
+        Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. }) => {
+            return Ok(RepositoryLeaseDiagnosis::Malformed);
+        }
+        Err(error) => return Err(error),
+    };
+    match &state.stage {
+        Stage::NoControl => {
+            return Ok(if control_file.is_none() {
+                RepositoryLeaseDiagnosis::Healthy
+            } else {
+                RepositoryLeaseDiagnosis::Malformed
+            });
+        }
+        Stage::Bound(expected) => {
+            return match control_file.as_ref() {
+                Some(control) if *expected == id(control)? => Ok(RepositoryLeaseDiagnosis::Healthy),
+                _ => Ok(RepositoryLeaseDiagnosis::Malformed),
+            };
+        }
+        Stage::Established(_) => {}
+    }
+    let Some(control_file) = control_file else {
+        return Ok(RepositoryLeaseDiagnosis::Malformed);
+    };
+    regular(&control_file)?;
+    let header: ControlHeader = match get(&control_file, 0, HEADER) {
+        Ok(header) => header,
+        Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. }) => {
+            return Ok(RepositoryLeaseDiagnosis::Malformed);
+        }
+        Err(error) => return Err(error),
+    };
+    let frame: Frame = match select(&control_file, HEADER, FRAME) {
+        Ok(frame) => frame,
+        Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. }) => {
+            return Ok(RepositoryLeaseDiagnosis::Malformed);
+        }
+        Err(error) => return Err(error),
+    };
+    if let Err(error) = frame.record.encode() {
+        return match error {
+            LeaseError::RepositoryLeaseMalformedControlRecord { .. } => {
+                Ok(RepositoryLeaseDiagnosis::Malformed)
+            }
+            error => Err(error),
+        };
+    }
+    if header.format != CONTROL_FORMAT
+        || header.version != CONTROL_FORMAT
+        || frame.format != FRAME_FORMAT
+        || frame.version != FRAME_FORMAT
+        || header.instance != state.instance
+        || frame.instance != state.instance
+    {
+        return Ok(RepositoryLeaseDiagnosis::Malformed);
+    }
+    let Stage::Established(expected_control) = &state.stage else {
+        return Ok(RepositoryLeaseDiagnosis::Malformed);
+    };
+    let worktree_identity = match frame.record.worktree_path().to_str() {
+        Some(path) => match git_engine::repository_identity(path) {
+            Ok(identity) => identity,
+            Err(_) => return Ok(RepositoryLeaseDiagnosis::Foreign),
+        },
+        None => return Ok(RepositoryLeaseDiagnosis::Foreign),
+    };
+    if state.lock != id(&lock_file)?
+        || header.lock != state.lock && frame.record.status() != RepositoryLeaseStatus::Broken
+        || worktree_identity != backend.common
+    {
+        Ok(RepositoryLeaseDiagnosis::Foreign)
+    } else if *expected_control != id(&control_file)? {
+        Ok(RepositoryLeaseDiagnosis::Malformed)
+    } else {
+        Ok(RepositoryLeaseDiagnosis::Healthy)
+    }
+}
+
+fn ensure_healthy(backend: &RepositoryLocalLeaseBackend) -> LeaseResult<()> {
+    match diagnose_under_arbiter(backend)? {
+        RepositoryLeaseDiagnosis::Healthy => Ok(()),
+        RepositoryLeaseDiagnosis::Foreign => Err(LeaseError::RepositoryLeaseForeignControlRecord),
+        RepositoryLeaseDiagnosis::Malformed => Err(malformed()),
+    }
+}
+
+fn repair_under_arbiter(
+    backend: &RepositoryLocalLeaseBackend,
+    foreign_only: bool,
+) -> LeaseResult<RepositoryLeaseRepair> {
+    let diagnosis = diagnose_under_arbiter(backend)?;
+    if diagnosis == RepositoryLeaseDiagnosis::Healthy
+        || foreign_only && diagnosis != RepositoryLeaseDiagnosis::Foreign
+    {
+        return Ok(RepositoryLeaseRepair { diagnosis, repaired: false, backup: None });
+    }
+    let mut lock_file: File = openat(
+        &*backend.directory,
+        backend.lock_name.as_str(),
+        OFlags::RDWR | OFlags::CREATE | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        mode(),
+    )
+    .map_err(io)?
+    .into();
+    regular(&lock_file)?;
+    match flock(&lock_file, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => {}
+        Err(Errno::WOULDBLOCK) => return Err(LeaseError::Occupied),
+        Err(error) => return Err(io(error)),
+    }
+    let diagnosis = diagnose_under_arbiter(backend)?;
+    if diagnosis == RepositoryLeaseDiagnosis::Healthy
+        || foreign_only && diagnosis != RepositoryLeaseDiagnosis::Foreign
+    {
+        flock(&lock_file, FlockOperation::Unlock).map_err(io)?;
+        return Ok(RepositoryLeaseRepair { diagnosis, repaired: false, backup: None });
+    }
+    let backup = backup_control(backend)?;
+    let mut random = [0_u8; 16];
+    getrandom::fill(&mut random).map_err(|_| LeaseError::RandomUnavailable)?;
+    let instance = random.iter().map(|byte| format!("{byte:02x}")).collect();
+    let state = LockState {
+        format: LOCK_FORMAT,
+        version: LOCK_FORMAT,
+        sequence: 1,
+        instance,
+        lock: id(&lock_file)?,
+        stage: Stage::NoControl,
+    };
+    put(&mut lock_file, 0, LOCK_SLOT, &state)?;
+    put(&mut lock_file, LOCK_SLOT, LOCK_SLOT, &state)?;
+    lock_file.sync_all().map_err(state_error)?;
+    if backup.is_some() {
+        unlinkat(&*backend.directory, backend.control_name.as_str(), AtFlags::empty())
+            .map_err(io)?;
+    }
+    backend.directory.sync_all().map_err(state_error)?;
+    flock(&lock_file, FlockOperation::Unlock).map_err(io)?;
+    Ok(RepositoryLeaseRepair { diagnosis, repaired: true, backup })
+}
+
+fn backup_control(backend: &RepositoryLocalLeaseBackend) -> LeaseResult<Option<PathBuf>> {
+    let control: File = match openat(
+        &*backend.directory,
+        backend.control_name.as_str(),
+        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        mode(),
+    ) {
+        Ok(file) => file.into(),
+        Err(Errno::NOENT) => return Ok(None),
+        Err(error) => return Err(io(error)),
+    };
+    regular(&control)?;
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(state_error)?.as_nanos();
+    let mut random = [0_u8; 8];
+    getrandom::fill(&mut random).map_err(|_| LeaseError::RandomUnavailable)?;
+    let suffix: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+    let name = format!("{}.backup-{stamp}-{suffix}", backend.control_name);
+    linkat(
+        &*backend.directory,
+        backend.control_name.as_str(),
+        &*backend.directory,
+        name.as_str(),
+        AtFlags::empty(),
+    )
+    .map_err(io)?;
+    let linked: File = openat(
+        &*backend.directory,
+        name.as_str(),
+        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        mode(),
+    )
+    .map_err(io)?
+    .into();
+    if id(&linked)? != id(&control)? {
+        unlinkat(&*backend.directory, name.as_str(), AtFlags::empty()).map_err(io)?;
+        return Err(LeaseError::StateUnavailable);
+    }
+    backend.directory.sync_all().map_err(state_error)?;
+    Ok(Some(backend.common.join(name)))
+}
+
+fn state_error<T>(_error: T) -> LeaseError {
+    LeaseError::StateUnavailable
 }
 fn arbiter(backend: &RepositoryLocalLeaseBackend) -> LeaseResult<File> {
     let file: File = openat(

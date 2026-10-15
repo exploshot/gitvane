@@ -140,6 +140,8 @@ mod repository_insights;
 mod repository_lease_admin;
 #[path = "../repository_leases.rs"]
 mod repository_leases;
+#[path = "../lease_repair.rs"]
+mod lease_repair;
 #[path = "../repository_scope.rs"]
 mod repository_scope;
 #[path = "../repository_settings.rs"]

@@ -18,6 +18,7 @@ import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { matchPreview, savedPrViewPage } from '@/tests/support/savedPrViewFixtures'
 import GcSubtreeDialogs from '@/components/organisms/GcSubtreeDialogs.vue'
 import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
+import type { RemoteConnectionRecord } from '@/stores/remoteConnections'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcWorktreeManager from '@/components/organisms/GcWorktreeManager.vue'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
@@ -984,7 +985,7 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(action.attributes('title')).toBe(ROOT_BRANCH)
     const badge = row.get(ui('explorer-worktree-badge'))
     expect(badge.attributes('title')).toBeUndefined()
-    expect(row.findAllComponents(GcTooltip).find(tooltip => tooltip.find(ui('explorer-worktree-badge')).exists())?.props('text')).toContain('/tmp/\\u202Elinked')
+    expect(row.findAllComponents(GcTooltip).find((tooltip: VueWrapper) => tooltip.find(ui('explorer-worktree-badge')).exists())?.props('text')).toContain('/tmp/\\u202Elinked')
     expect(badge.attributes('aria-label')).toContain('/tmp/\\u202Elinked')
     expect(badge.attributes('data-worktree-path')).toBe(path)
     await action.trigger('click')
@@ -1914,7 +1915,7 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     expect(commands.setWorktreeLock).toHaveBeenCalledWith(REPO_PATH, {
       worktreePath: LOCKED_PATH, locked: false, reason: null,
     })
-    expect(manager.get(`[data-worktree-path="${LOCKED_PATH}"] [data-worktree-state="prunable"]`).exists()).toBe(true)
+    expect(manager.find(`[data-worktree-path="${LOCKED_PATH}"] [data-worktree-state="prunable"]`).exists()).toBe(true)
     const prune = manager.findAll('button').find(button => button.text() === WORKTREE_COPY.prune)
     if (prune === undefined) throw new Error('Missing prune action')
     expect(prune.attributes('disabled')).toBeUndefined()
@@ -2025,7 +2026,7 @@ describe('GcWorkspaceSidebar remote host section', () => {
   const SIBLING_TWO = 'remote://session-1/repo-c'
   const OTHER_SESSION_ENDPOINT = 'remote://session-2/repo-z'
 
-  function remoteRecord(endpoint: string, sessionId: string, label: string) {
+  function remoteRecord(endpoint: string, sessionId: string, label: string): RemoteConnectionRecord {
     return {
       endpoint, host: 'box-96core', user: 'marc', port: 22, path: `/srv/${label}`, label,
       sessionId, incarnation: 'inc-1', daemonVersion: '0.9.3', resourceBundleStatus: 'available', health: { status: 'connected' as const },

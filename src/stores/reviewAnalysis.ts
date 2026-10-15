@@ -436,7 +436,7 @@ function assembledAnalysis(record: ReviewAnalysisRecord): ReviewAnalysis | null 
   })
 }
 
-export function validManifest(value: ReviewAnalysisManifest): boolean {
+export function validManifest(value: ReviewAnalysisManifest | null): value is ReviewAnalysisManifest {
   if (typeof value !== 'object' || value === null || !Array.isArray(value.stackIds)
     || !Array.isArray(value.fileIds) || !Array.isArray(value.fileTreeStackIds)
     || value.pendingStackIds !== undefined && !Array.isArray(value.pendingStackIds)) return false

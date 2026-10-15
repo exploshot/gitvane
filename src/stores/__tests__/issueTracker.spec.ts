@@ -158,7 +158,7 @@ describe('issue tracker configuration', () => {
     store.recovery = { kind: 'partial', connection, credentials: 'cleanupUncertain', metadataError: { code: 'store', message: 'Disk full' }, cleanupError: null }
     ipc.disconnectIssueTracker.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'Locked' } })
     await store.disconnect(connection)
-    await store.connect({ ...connection, connectionId: 'other' }, 'secret')
+    await store.connect({ ...connection, connectionId: 'other' }, 'secret', '')
     expect(store.recovery?.connection.connectionId).toBe('work')
     expect(ipc.connectIssueTracker).not.toHaveBeenCalled()
   })

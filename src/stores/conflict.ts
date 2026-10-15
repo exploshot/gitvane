@@ -384,7 +384,7 @@ export const useConflictStore = defineStore('conflict', {
       const resolutions = resolutionsOf(tab.state)
       if (repoPath === null || tab.state.loadState !== 'ready'
         || tab.state.conflicts.length === EMPTY_COUNT || resolutions.length !== tab.state.conflicts.length) {
-        const failure = {
+        const failure: IpcError = {
           code: 'validation',
           message: repoPath === null ? CONFLICT_COPY.noRepository : CONFLICT_COPY.incomplete,
         }

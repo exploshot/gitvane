@@ -204,7 +204,7 @@ it('unlocks a permission-denied worktree and confirms registration-only removal'
   })
   const { wrapper } = await mountManager()
   const row = wrapper.get(`[data-worktree-path="${locked.path}"]`)
-  expect(row.get('[data-worktree-state="locked"]').exists()).toBe(true)
+  expect(row.find('[data-worktree-state="locked"]').exists()).toBe(true)
   expect(row.get('[data-worktree-state="unavailable"]').text()).toBe(WORKTREE_UNAVAILABLE_REASON_COPY.permissionDenied)
   expect(useMessagesStore().items).toHaveLength(0)
   expect(useToastStore().items).toHaveLength(0)

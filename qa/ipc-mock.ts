@@ -209,7 +209,7 @@ const AGENT_RUN: AgentRun = {
 }
 const AGENT_RUN_PAGE: AgentRunPage = { rows: [AGENT_RUN], nextCursor: null }
 const AGENT_RUN_REPLAY: AgentRunReplay = { events: [], nextSequence: 0, gapAfterSequence: null }
-const AGENT_RUN_DETAIL: AgentRunDetail = { run: AGENT_RUN, worktreeAvailability: 'none', steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null, egressDenials: [], egressDenialOverflow: 0 }
+const AGENT_RUN_DETAIL: AgentRunDetail = { run: AGENT_RUN, userLayer: null, worktreeAvailability: 'none', steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null, egressDenials: [], egressDenialOverflow: 0 }
 const AGENT_WORKTREE_OWNERS: AgentWorktreeOwnershipSnapshot = { state: 'available', value: { rows: [] } }
 const AGENT_GUEST_MANIFEST_SHA256 = '0'.repeat(64)
 const AGENT_SESSION_DESCRIPTION: SessionDescription = {
@@ -1075,8 +1075,8 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     request: providerChangeRequest(),
     files: emptyPage<ProviderChangedFile>(),
     comments: emptyPage<ProviderReviewComment>(),
-    checks: emptyPage<ProviderCheck>(),
-    statuses: emptyPage<ProviderCheck>(),
+    checks: { ...emptyPage<ProviderCheck>(), diagnostics: [] },
+    statuses: { ...emptyPage<ProviderCheck>(), diagnostics: [] },
     actions: [],
     diagnostics: [],
   }),

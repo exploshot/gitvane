@@ -1,11 +1,10 @@
 import { shortOid } from '@/constants/oid'
 import { PR_DISPLAY_UNAVAILABLE } from '@/constants/pullRequestDashboard'
-import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { DOMWrapper, enableAutoUnmount, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import GcPullRequestList from '@/components/organisms/GcPullRequestList.vue'
-import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { PR_DASHBOARD_COPY, PR_DASHBOARD_ROW_HEIGHT_PX, PR_REVIEW_DECISION_COPY, PR_STATE_COPY } from '@/constants/pullRequestDashboard'
 import type { PrEmptyStateKind } from '@/constants/pullRequestDashboard'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
@@ -260,13 +259,23 @@ describe('GcPullRequestList', () => {
     expect(rows.length).toBe(expectedRows)
     expect(rows[0]?.text()).toContain(shortOid(headOid, 'compact'))
     expect(rows[0]?.text()).toContain(shortOid(baseOid, 'compact'))
-    const rowTooltips = (index: number) => rows[index]?.findAllComponents(GcTooltip).map(tooltip => tooltip.props('text')) ?? []
-    expect(rowTooltips(0)).toContain(headOid)
-    expect(rowTooltips(0)).toContain(baseOid)
+    const firstRowTokens = rows[0]!.findAll('[data-ui="oid-token.value"]')
+    expect(firstRowTokens).toHaveLength(2)
+    for (const [index, oid] of [headOid, baseOid].entries()) {
+      const trigger = new DOMWrapper(firstRowTokens[index]!.element.parentElement)
+      await trigger.trigger('mouseenter')
+      expect(document.body.querySelector('[role="tooltip"]')?.textContent).toBe(oid)
+      await trigger.trigger('mouseleave')
+    }
     expect(rows[0]?.find('code[title]').exists()).toBe(false)
     expect(rows[1]?.text()).toContain('feature')
     expect(rows[1]?.text()).toContain(shortOid(baseOid, 'compact'))
-    expect(rowTooltips(1)).toContain(baseOid)
+    const secondRowTokens = rows[1]!.findAll('[data-ui="oid-token.value"]')
+    expect(secondRowTokens).toHaveLength(1)
+    const trigger = new DOMWrapper(secondRowTokens[0]!.element.parentElement)
+    await trigger.trigger('mouseenter')
+    expect(document.body.querySelector('[role="tooltip"]')?.textContent).toBe(baseOid)
+    await trigger.trigger('mouseleave')
     expect(rows[1]?.find('code[title]').exists()).toBe(false)
   })
 

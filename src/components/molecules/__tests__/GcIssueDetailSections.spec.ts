@@ -22,7 +22,7 @@ const issue: ProviderIssue = {
   updatedAtMillis: null,
   description: null,
   commentCount: 1,
-  details: {
+  details: { partial: false,
     description: '**Description** <script>alert(1)</script>',
     comments: [{ body: 'Reply', author: null, createdAtMillis: 1 }],
     linkedIssues: null,
@@ -53,7 +53,7 @@ it('renders shared issue detail safely in compact and full layouts', () => {
 })
 
 it('keeps full layout empty states for available but empty details', () => {
-  const empty: ProviderIssue = { ...issue, details: {
+  const empty: ProviderIssue = { ...issue, details: { partial: false,
     description: null,
     comments: [],
     linkedIssues: null,

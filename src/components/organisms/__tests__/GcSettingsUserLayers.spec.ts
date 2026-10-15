@@ -92,7 +92,7 @@ describe('GcSettingsUserLayers', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('Unavailable')
     expect(wrapper.find('[data-ui="user-layer-activate-dev-tools"]').exists()).toBe(false)
-    expect(wrapper.get('[data-ui="user-layer-remove-dev-tools"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="user-layer-remove-dev-tools"]').exists()).toBe(true)
   })
 
   it('labels a base revision mismatch and blocks activation', async () => {

@@ -10,7 +10,7 @@ import { useProvidersStore } from '@/stores/providers'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import type { ReviewTabState } from '@/stores/reviewTabs'
 import type { ProviderReviewWorkspaceTab } from '@/stores/workspace'
-import type { ProviderAccountView, ProviderReviewDetail } from '@/types/generated/bindings'
+import type { ProviderAccountUnavailable, ProviderAccountView, ProviderReviewDetail } from '@/types/generated/bindings'
 
 const connectionId = 'github|review-account'
 const otherConnectionId = 'github|pending-account'
@@ -25,13 +25,21 @@ const account: ProviderAccountView = {
   apiOrigin: 'https://api.github.com:443', webOrigin: 'https://github.com:443', serverVersion: null,
   providerAccountId: 'provider_account:review',
 }
-const detail = { request: { baseOid: 'base', headOid: 'head', author: 'reviewer' }, comments: { items: [] } } as ProviderReviewDetail
+const detail: ProviderReviewDetail = {
+  request: { id: 'review-7', number: reviewNumber, title: 'Fixture review', body: '', state: 'open', draft: false,
+    author: 'reviewer', sourceBranch: 'feature', targetBranch: 'main', headOid: 'b'.repeat(40),
+    baseOid: 'a'.repeat(40), fromFork: false, webUrl: 'https://github.com/owner/repository/pull/7',
+    updatedAt: '2026-10-14T12:00:00Z', changedFiles: 0 },
+  files: { items: [], nextCursor: null }, comments: { items: [], nextCursor: null },
+  checks: { items: [], nextCursor: null, diagnostics: [] },
+  statuses: { items: [], nextCursor: null, diagnostics: [] }, actions: [], diagnostics: [],
+}
 const record = {
   detail, busy: false, submitting: false, error: null, section: 'files', selectedPath: null,
   filesTruncated: 0, filesAutoPaging: false, filesPageError: null, linkedRepositoryPath: null,
   linkedMergeBaseOid: null, receipt: null,
 } as ReviewTabState
-const pending = (id: string) => ({ connectionId: id, detail: 'waiting for approval',
+const pending = (id: string): ProviderAccountUnavailable => ({ connectionId: id, detail: 'waiting for approval',
   errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, credentialStoreReason: 'promptPending', canDisconnect: true })
 
 enableAutoUnmount(afterEach)

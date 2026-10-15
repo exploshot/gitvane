@@ -11,6 +11,9 @@ DAGGER_ENGINE_OPTIONAL :=
 ifeq ($(origin DAGGER_ENGINE),command line)
 DAGGER_ENGINE_OPTIONAL := yes
 endif
+ifeq ($(origin DAGGER_CALL),command line)
+DAGGER_ENGINE_OPTIONAL := yes
+endif
 ifeq ($(DAGGER_ENGINE),)
 DAGGER_LOCAL_DEFAULT := yes
 ifeq ($(DAGGER_ENGINE_OPTIONAL),)

@@ -23,6 +23,7 @@ class TauriMacosExperimentalBuildMakeTests(unittest.TestCase):
         gate = root / 'tools/ci/gate.py'
         gate.parent.mkdir(parents=True)
         shutil.copyfile(ROOT / 'tools/ci/gate.py', gate)
+        shutil.copyfile(ROOT / 'tools/ci/read_dagger_var.py', gate.with_name('read_dagger_var.py'))
         sdk = root / 'sdk'
         (sdk / 'usr/include').mkdir(parents=True)
         (sdk / 'usr/lib').mkdir()
@@ -32,7 +33,7 @@ class TauriMacosExperimentalBuildMakeTests(unittest.TestCase):
         binary = root / 'bin'
         binary.mkdir()
         nix = binary / 'nix'
-        nix.write_text('#!/bin/sh\nexit 99\n')
+        nix.write_text('#!/bin/sh\ntest "$1" = develop && test "$2" = --command || exit 99\nshift 2\nexec "$@"\n')
         nix.chmod(0o700)
         git = binary / 'git'
         git.write_text(
@@ -73,7 +74,7 @@ class TauriMacosExperimentalBuildMakeTests(unittest.TestCase):
         (destination / 'ngg').write_bytes(b'previous')
         (destination / 'source-revision.txt').write_text('previous revision\n')
         result = subprocess.run(
-            ['make', 'tauri-macos-experimental-build', f'DAGGER_RUN={exporter}',
+            ['make', 'tauri-macos-experimental-build', f'DAGGER_CALL={exporter}',
              'DAGGER_ENGINE=tcp://fixture.invalid:1234', f'GATE_LOCK={lock}',
              f'MACOS_SDK={sdk}', f'TAURI_QA_MCP={qa}'],
             cwd=root,

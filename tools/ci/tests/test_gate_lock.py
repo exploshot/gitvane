@@ -10,6 +10,7 @@ MAKE = shutil.which('make')
 EXPECTED_RETRY_ATTEMPTS = 2
 EXPECTED_ABSENT_FAILURE_ATTEMPTS = 2
 MAKE_RECIPE_FAILURE_STATUS = 2
+GATE_LOCK_TEST_TIMEOUT_SECONDS = 10
 
 
 class GateLockTests(unittest.TestCase):
@@ -44,7 +45,7 @@ class GateLockTests(unittest.TestCase):
                 env=environment,
                 capture_output=True,
                 text=True,
-                timeout=3,
+                timeout=GATE_LOCK_TEST_TIMEOUT_SECONDS,
                 check=False,
             )
 

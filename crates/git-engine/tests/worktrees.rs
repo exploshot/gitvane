@@ -75,6 +75,7 @@ const PRUNABLE_WORKTREE_PATH: &str = "prunable-worktree";
 const DIRTY_FILE: &str = "dirty.txt";
 const SUBMODULE_DIRECTORY: &str = "module";
 const SUBMODULE_FILE: &str = "module.txt";
+const MODULES_DIRECTORY: &str = "modules";
 const README_FILE: &str = "README.md";
 const WORKTREE_ADMIN_DIRECTORY: &str = "worktrees";
 const GITLINK_FILE: &str = ".git";
@@ -3680,6 +3681,47 @@ fn remove_worktree_refuses_clean_populated_submodule_without_deleting_anything()
 }
 
 #[test]
+fn remove_worktree_refuses_admin_modules_directory_without_deleting_anything() {
+    let fixture = build_fixture("remove-admin-modules");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let admin = fixture.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(FEATURE_WORKTREE_NAME);
+    let module_file = admin.join(MODULES_DIRECTORY).join(SUBMODULE_DIRECTORY).join(SUBMODULE_FILE);
+    std::fs::create_dir_all(module_file.parent().unwrap()).unwrap();
+    std::fs::write(&module_file, "retained module object\n").unwrap();
+
+    let consequence = git_engine::preview_worktree_removal_with_branch(
+        repo_path(&fixture),
+        &WorktreeRemoveWithBranchRequest {
+            worktree_path: added.worktree.path.clone(),
+            branch_name: FEATURE_BRANCH.to_owned(),
+        },
+    )
+    .unwrap();
+    assert!(!consequence.blockers.is_empty());
+    assert!(
+        consequence
+            .blockers
+            .iter()
+            .any(|blocker| matches!(blocker, ConsequenceBlocker::DirtyWorktree))
+    );
+
+    let error = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
+        .expect_err("admin submodule data must prevent unforced removal");
+    assert!(matches!(error, Error::Worktree { operation: "remove", detail }
+        if detail.contains("nested repository")));
+    assert_eq!(std::fs::read_to_string(&module_file).unwrap(), "retained module object\n");
+    assert!(Path::new(&added.worktree.path).is_dir());
+    assert!(fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).is_ok());
+}
+
+#[test]
 fn remove_worktree_allows_ignored_nested_repository() {
     let fixture = build_fixture("remove-ignored-repository");
     let added = git_engine::add_worktree(
@@ -3788,7 +3830,7 @@ fn remove_worktree_refuses_nested_repository_in_tracked_directory() {
 
 #[cfg(unix)]
 #[test]
-fn preview_worktree_removal_does_not_open_ignored_directory() {
+fn preview_worktree_removal_lists_ignored_directory_without_walking_it() {
     let fixture = build_fixture("preview-unreadable-ignored");
     let added = git_engine::add_worktree(
         repo_path(&fixture),
@@ -3811,6 +3853,7 @@ fn preview_worktree_removal_does_not_open_ignored_directory() {
         },
     )
     .expect("an unreadable ignored directory must not block preview");
+    assert_eq!(consequence.discarded_paths, vec!["build/"]);
     assert_eq!(consequence.removed_worktree_paths, vec![added.worktree.path.clone()]);
     assert!(consequence.blockers.is_empty());
     drop(restore);

@@ -173,6 +173,18 @@ describe('GcDestructiveConfirmation', () => {
     expect(wrapper.get('[data-ui="destructive-confirmation.confirm"]').attributes('disabled')).toBeDefined()
   })
 
+  it('lists ignored output as discarded in a worktree removal confirmation', () => {
+    const consequence = makeConsequence(OPERATIONS.removeWorktreeWithBranch, {
+      discardedPaths: ['build/'],
+      removedWorktreePaths: [WORKTREE_PATH],
+    })
+    const wrapper = mountConfirmation(OPERATIONS.removeWorktreeWithBranch, { consequence })
+    const discarded = wrapper.get('[data-ui="destructive-confirmation.discardedPaths"]')
+    expect(discarded.text()).toContain('1 path discarded')
+    expect(discarded.text()).toContain('build/')
+    expect(discarded.text()).not.toContain('uncommitted changes')
+  })
+
   it('disables confirm while the preview is pending and while no consequence is known', async () => {
     const pending = mountConfirmation(OPERATIONS.dropCommit, { consequence: CONSEQUENCES.dropCommit, pending: true })
     expect(pending.get('[data-ui="destructive-confirmation.confirm"]').attributes('disabled')).toBeDefined()

@@ -75,7 +75,7 @@ export const DESTRUCTIVE_CONFIRMATION_COPY = {
   sections: {
     discardedCommits: (count: number) => `${pluralize(count, 'commit')} discarded`,
     deletedRefs: (count: number) => `${pluralize(count, 'ref')} deleted`,
-    discardedPaths: (count: number) => `${pluralize(count, 'path')} with uncommitted changes discarded`,
+    discardedPaths: (count: number) => `${pluralize(count, 'path')} discarded`,
     changedPaths: (count: number) => `${pluralize(count, 'path')} this operation will change`,
     removedWorktreePaths: (count: number) => `${pluralize(count, 'worktree')} removed`,
   },

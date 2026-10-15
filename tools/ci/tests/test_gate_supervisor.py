@@ -428,6 +428,37 @@ class GateSupervisorTests(unittest.TestCase):
                     gate.export_revision('captured-revision', source)
             self.assertEqual(run.call_args.kwargs['timeout'], gate.PROBE_DEFAULT_SECONDS)
 
+    def test_verify_stalled_extraction_fails_before_supervisor(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
+                             stamp=root / 'gate.sha', silence_seconds=0.15,
+                             command=['dagger', '-m', 'ci', 'verify', '--source=.'])
+
+            def git(*arguments):
+                return '' if arguments[0] == 'status' else 'captured-revision'
+
+            def archive(_command, **options):
+                entry = tarfile.TarInfo('revision.txt')
+                entry.size = 1
+                with tarfile.open(fileobj=options['stdout'], mode='w') as output:
+                    output.addfile(entry, io.BytesIO(b'x'))
+
+            def stalled_copy(_source, _destination):
+                time.sleep(0.5)
+
+            with mock.patch.object(gate, 'git', side_effect=git):
+                with mock.patch.object(gate.subprocess, 'run', side_effect=archive):
+                    with mock.patch.object(gate.shutil, 'copyfileobj', side_effect=stalled_copy):
+                        with mock.patch.object(gate, 'run') as supervisor:
+                            started = time.monotonic()
+                            self.assertEqual(gate.verify(args), 1)
+                            elapsed = time.monotonic() - started
+            self.assertLess(elapsed, 0.4)
+            supervisor.assert_not_called()
+            self.assertEqual(args.log.read_text().splitlines()[0], gate.STALLED)
+            self.assertFalse(args.stamp.exists())
+
     def test_export_revision_rejects_unsafe_members(self):
         cases = (tarfile.TarInfo('/absolute.txt'),
                  tarfile.TarInfo('../traversal.txt'),

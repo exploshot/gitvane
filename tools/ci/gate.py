@@ -2,6 +2,7 @@
 import argparse
 import copy
 import contextvars
+from contextlib import contextmanager
 import fcntl
 import math
 import os
@@ -71,6 +72,39 @@ def bounded_seconds():
     if seconds <= 0:
         raise GateSilenceTimeout('Gate silence bound expired during preflight')
     return seconds
+
+
+@contextmanager
+def preparation_deadline():
+    deadline = SILENCE_DEADLINE.get()
+    if deadline is None:
+        raise ValueError('Verification preparation requires a silence deadline')
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise GateSilenceTimeout('Gate silence bound expired during verification preparation')
+    previous_handler = signal.getsignal(signal.SIGALRM)
+    previous_timer = signal.getitimer(signal.ITIMER_REAL)
+    started = time.monotonic()
+
+    def expired(_signum, _frame):
+        raise GateSilenceTimeout('Gate silence bound expired during verification preparation')
+
+    def finish():
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        if time.monotonic() >= deadline:
+            raise GateSilenceTimeout('Gate silence bound expired during verification preparation')
+
+    signal.signal(signal.SIGALRM, expired)
+    signal.setitimer(signal.ITIMER_REAL, remaining)
+    try:
+        yield finish
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous_handler)
+        if previous_timer[0] > 0:
+            elapsed = time.monotonic() - started
+            signal.setitimer(signal.ITIMER_REAL,
+                             max(previous_timer[0] - elapsed, 0.000001), previous_timer[1])
 
 
 def probe_command(command, environment=None):
@@ -635,7 +669,8 @@ def validate_verify_command(args):
 def verify(args):
     token = SILENCE_DEADLINE.set(time.monotonic() + getattr(args, 'silence_seconds', PROBE_DEFAULT_SECONDS))
     try:
-        return verify_revision(args)
+        with preparation_deadline() as finish_preparation:
+            return verify_revision(args, finish_preparation)
     except GateSilenceTimeout as error:
         verdict(args.log, STALLED, str(error))
         print(f'gate-silence: {STALLED}: {error}', file=sys.stderr)
@@ -644,7 +679,7 @@ def verify(args):
         SILENCE_DEADLINE.reset(token)
 
 
-def verify_revision(args):
+def verify_revision(args, finish_preparation):
     stamp = Path(args.stamp)
     log = Path(args.log)
     raw = Path(args.raw)
@@ -679,6 +714,7 @@ def verify_revision(args):
             gated.live_log = True
             raw.unlink(missing_ok=True)
             raw_cleared = True
+            finish_preparation()
             status = run(gated)
     except KeyboardInterrupt:
         if raw_cleared and raw.exists():

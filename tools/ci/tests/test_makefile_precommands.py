@@ -202,46 +202,79 @@ def make_words(script, target, line, invocations, variables, active=()):
 def tokens_for(script):
     script = re.sub(r'(?:\d*)?>&\d|\d*>&(?:\d|/\S+)|\d*>/\S+',
                     ' REDIRECT ', script)
+    script = shell_without_comments(script)
     lexer = shlex.shlex(script, posix=True, punctuation_chars=';&|(){}')
     lexer.whitespace_split = True
     result = []
     for token in lexer:
         if token and set(token) <= PUNCTUATION:
-            result.extend(token)
+            result.extend(re.findall(r';;&|;;|;&|[;&|(){}]', token))
         else:
             result.append(token)
     return result
 
 
-def scan_script(script, target, line, invocations, variables, inherited=False):
-    stripped = script.strip()
-    if re.match(r'^[^;()]+\)', stripped) and not stripped.startswith('case '):
-        script = stripped.split(')', 1)[1]
+def shell_without_comments(script):
+    quote = None
+    escaped = False
+    for index, char in enumerate(script):
+        if escaped:
+            escaped = False
+        elif char == '\\' and quote != "'":
+            escaped = True
+        elif quote:
+            if char == quote:
+                quote = None
+        elif char in "'\"":
+            quote = char
+        elif char == '#' and (index == 0 or script[index - 1].isspace()
+                              or script[index - 1] in ';|&()'):
+            return script[:index]
+    return script
+
+
+def scan_script(script, target, line, invocations, variables, inherited=False,
+                case_patterns=()):
     for rendered in make_words(script, target, line, invocations, variables):
-        scan_rendered(rendered, target, line, invocations, variables, inherited)
+        case_patterns = scan_rendered(rendered, target, line, invocations,
+                                      variables, inherited, case_patterns)
+    return case_patterns
 
 
-def scan_rendered(rendered, target, line, invocations, variables, inherited):
+def scan_rendered(rendered, target, line, invocations, variables, inherited,
+                  case_patterns):
     tokens = tokens_for(rendered)
+    case_patterns = list(case_patterns)
     position = 0
     start = True
     wrapped = inherited
     while position < len(tokens):
         word = tokens[position]
-        if word in (';', '&', '|', '}', '{', '(', ')'):
+        if word in (';', ';;', ';&', ';;&', '&', '|', '}', '{', '(', ')'):
+            if word in (';;', ';&', ';;&') and case_patterns:
+                case_patterns[-1] = True
             start = True
             wrapped = inherited
             position += 1
             continue
+        if start and case_patterns and case_patterns[-1]:
+            end = position
+            while end < len(tokens) and tokens[end] not in (';', ';;', ';&', ';;&', ')'):
+                end += 1
+            if end < len(tokens) and tokens[end] == ')':
+                case_patterns[-1] = False
+                position = end + 1
+                continue
         if word in KEYWORDS and start:
             if word == 'case':
                 while position < len(tokens) and tokens[position] != 'in':
                     position += 1
-                while position < len(tokens) and tokens[position] != ')':
-                    position += 1
+                case_patterns.append(True)
             elif word == 'for':
                 while position < len(tokens) and tokens[position] != 'do':
                     position += 1
+            elif word == 'esac' and case_patterns:
+                case_patterns.pop()
             start = True
             position += 1
             continue
@@ -254,9 +287,6 @@ def scan_rendered(rendered, target, line, invocations, variables, inherited):
         if word == 'RECIPE_MACRO':
             start = False
             position += 1
-            continue
-        if position + 1 < len(tokens) and tokens[position + 1] == ')':
-            position += 2
             continue
         if position + 2 < len(tokens) and tokens[position + 1:position + 3] == ['(', ')']:
             position += 3
@@ -301,11 +331,13 @@ def scan_rendered(rendered, target, line, invocations, variables, inherited):
                                 variables, wrapped)
         start = False
         position += 1
+    return tuple(case_patterns)
 
 
 def invocations_in(source):
     invocations = []
     variables = make_variables(source)
+    case_patterns = {}
     lines = list(recipe_lines(source))
     recipes = {line: (target, script) for target, line, script in lines}
     definitions = {name: [(line, script) for target, line, script in lines
@@ -313,13 +345,18 @@ def invocations_in(source):
     for line, script in enumerate(source.splitlines(), 1):
         if line in recipes:
             target, recipe = recipes[line]
-            scan_script(recipe, target, line, invocations, variables)
+            case_patterns[target] = scan_script(
+                recipe, target, line, invocations, variables,
+                case_patterns=case_patterns.get(target, ()))
             if target in RECIPE_MACROS:
                 continue
             for macro, body in definitions.items():
                 if f'$({macro})' in recipe or f'$(call {macro},' in recipe:
+                    expanded_patterns = ()
                     for _, expanded in body:
-                        scan_script(expanded, target, line, invocations, variables)
+                        expanded_patterns = scan_script(
+                            expanded, target, line, invocations, variables,
+                            case_patterns=expanded_patterns)
         elif '$(shell ' in script:
             make_words(script, 'make-variable', line, invocations, variables)
     return invocations
@@ -417,3 +454,25 @@ class MakefilePrecommandTests(unittest.TestCase):
                             and call.line == line and call.command == 'git'
                             and not call.wrapped]
                 self.assertEqual(len(injected), 1)
+
+    def test_recipe_prefixes_before_closing_parens_remain_candidates(self):
+        source = MAKEFILE.read_text()
+        marker = 'repin:\n\t$(GATE_PRECOMMAND) python3 tools/ci/repin.py'
+        self.assertEqual(source.count(marker), 1)
+        baseline = invocations_in(source)
+        prefixes = (
+            '@git status --porcelain # )',
+            '@git status --porcelain; echo ")"',
+            '@git status --porcelain; ( : )',
+        )
+        self.assertEqual(len(prefixes), 3)
+        for prefix in prefixes:
+            with self.subTest(prefix=prefix):
+                mutated = source.replace(
+                    marker, 'repin:\n\t' + prefix + '\n'
+                    '\t$(GATE_PRECOMMAND) python3 tools/ci/repin.py')
+                changed = invocations_in(mutated)
+                injected = [call for call in changed if call.target == 'repin'
+                            and call.command == 'git' and not call.wrapped]
+                self.assertEqual(len(injected), 1)
+                self.assertGreater(len(changed), len(baseline))

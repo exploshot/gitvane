@@ -1,27 +1,31 @@
-SHELL := bash
-.SHELLFLAGS := -eu -o pipefail -c
+override SHELL := bash
+override .SHELLFLAGS := -eu -o pipefail -c
+override MAKE := make
+ifeq ($(origin MAKECMDGOALS),command line)
+$(error MAKECMDGOALS cannot be overridden)
+endif
+override MAKECMDGOALS := $(MAKECMDGOALS)
 
-DAGGER_ENV_FILES := .env.dagger .env.dagger.local
-read-dagger-var = $(strip $(shell python3 tools/ci/read_dagger_var.py "$(1)" $(DAGGER_ENV_FILES)))
+override DAGGER_ENV_FILES := .env.dagger .env.dagger.local
+override read-dagger-var = $(strip $(shell python3 tools/ci/read_dagger_var.py "$(1)" $(DAGGER_ENV_FILES)))
 
 DAGGER_ENGINE := $(if $(_EXPERIMENTAL_DAGGER_RUNNER_HOST),$(_EXPERIMENTAL_DAGGER_RUNNER_HOST),$(call read-dagger-var,_EXPERIMENTAL_DAGGER_RUNNER_HOST))
 DAGGER_DOCKER_HOST := $(if $(DOCKER_HOST),$(DOCKER_HOST),$(call read-dagger-var,DOCKER_HOST))
 
-DAGGER_ENGINE_OPTIONAL :=
+override DAGGER_ENGINE_OPTIONAL :=
+override DAGGER_LOCAL_DEFAULT :=
+override DAGGER_VERSION :=
 ifeq ($(origin DAGGER_ENGINE),command line)
-DAGGER_ENGINE_OPTIONAL := yes
-endif
-ifeq ($(origin DAGGER_CALL),command line)
-DAGGER_ENGINE_OPTIONAL := yes
+override DAGGER_ENGINE_OPTIONAL := yes
 endif
 ifeq ($(DAGGER_ENGINE),)
-DAGGER_LOCAL_DEFAULT := yes
+override DAGGER_LOCAL_DEFAULT := yes
 ifeq ($(DAGGER_ENGINE_OPTIONAL),)
-DAGGER_VERSION := $(strip $(shell sed -n 's/^[[:space:]]*daggerVersion = "\([^"]*\)";[[:space:]]*$$/\1/p' flake.nix))
+override DAGGER_VERSION := $(strip $(shell sed -n 's/^[[:space:]]*daggerVersion = "\([^"]*\)";[[:space:]]*$$/\1/p' flake.nix))
 ifeq ($(DAGGER_VERSION),)
 $(error unable to read daggerVersion from flake.nix)
 endif
-DAGGER_ENGINE := docker-image://registry.dagger.io/engine:v$(DAGGER_VERSION)
+override DAGGER_ENGINE := docker-image://registry.dagger.io/engine:v$(DAGGER_VERSION)
 endif
 endif
 
@@ -31,35 +35,41 @@ ifneq ($(findstring environment,$(origin DOCKER_HOST)),)
 export DOCKER_HOST
 else
 unexport DOCKER_HOST
-DAGGER_DOCKER_HOST :=
+override DAGGER_DOCKER_HOST :=
 endif
 else ifneq ($(DAGGER_DOCKER_HOST),)
 export DOCKER_HOST := $(DAGGER_DOCKER_HOST)
 endif
 
-DAGGER_PREFLIGHT := $(if $(DAGGER_LOCAL_DEFAULT),docker info >/dev/null 2>&1 || { printf '%s\n' 'Docker is unavailable; start Docker or name an engine in .env.dagger.local.' >&2; exit 1; }; )
+override DAGGER_PREFLIGHT := $(if $(DAGGER_LOCAL_DEFAULT),docker info >/dev/null 2>&1 || { printf '%s\n' 'Docker is unavailable; start Docker or name an engine in .env.dagger.local.' >&2; exit 1; }; )
 override DAGGER_DEV_SHELL := nix develop --command
-DAGGER_CALL := dagger call --progress plain
-GATE_SILENCE_DEFAULT_SECONDS := 1500
+override DAGGER_CALL := dagger call --progress plain
+override GATE_SCRIPT := tools/ci/gate.py
+override GATE_SILENCE_DEFAULT_SECONDS := 1500
 GATE_SILENCE_SECONDS ?= $(GATE_SILENCE_DEFAULT_SECONDS)
-override DAGGER_RUN := $(DAGGER_PREFLIGHT)$(DAGGER_DEV_SHELL) python3 tools/ci/gate.py lane --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(DAGGER_CALL) -m ci
-override WATCH_DAGGER_CALL := $(DAGGER_PREFLIGHT)$(DAGGER_DEV_SHELL) python3 tools/ci/gate.py lane --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(DAGGER_CALL)
+override DAGGER_RUN := $(DAGGER_PREFLIGHT)$(DAGGER_DEV_SHELL) python3 $(GATE_SCRIPT) lane --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(DAGGER_CALL) -m ci
+override WATCH_DAGGER_CALL := $(DAGGER_PREFLIGHT)$(DAGGER_DEV_SHELL) python3 $(GATE_SCRIPT) lane --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(DAGGER_CALL)
 override GATE_DAGGER_RUN := $(DAGGER_CALL) -m ci
-LANE_CACHE_BUST ?=
-LANE_RUN_ID := $(if $(LANE_CACHE_BUST),$(shell python3 -c 'import uuid; print(uuid.uuid4())'),)
-override GATE_LOCK = $(shell python3 tools/ci/gate.py lock-path --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)")
+override LANE_CACHE_BUST := $(call read-dagger-var,LANE_CACHE_BUST)
+override LANE_RUN_ID := $(if $(LANE_CACHE_BUST),$(shell python3 -c 'import uuid; print(uuid.uuid4())'),)
+override GATE_LOCK = $(shell python3 $(GATE_SCRIPT) lock-path --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)")
 override GATE_EVIDENCE_LOCK = $(shell git rev-parse --git-path gate.evidence.lock)
-GATE_RAW_LOG = $(shell git rev-parse --git-path gate.raw.log)
+override GATE_RAW_LOG = $(shell git rev-parse --git-path gate.raw.log)
+override GATE_LOG := .gate.log
+override GATE_SHA := .gate.sha
+override GATE_FAST_LOG := .gate.fast.log
+override GATE_FAST_SHA := .gate.fast.sha
+override GATE_HOST_OS := $(shell uname -s)
 TE_GATE_LOCK_WAIT ?= 0
-GATE_CARGO_JOBS ?= $(call read-dagger-var,GATE_CARGO_JOBS)
-GATE_LANES ?= $(call read-dagger-var,GATE_LANES)
-VERIFY_REPORT_ALL ?= 0
-GATE_REPORT_ALL_ARG := $(if $(filter 1,$(VERIFY_REPORT_ALL)),--report-all=true,)
-GATE_SIZING_ARGS = $(if $(GATE_CARGO_JOBS),--cargo-jobs="$(GATE_CARGO_JOBS)",) $(if $(GATE_LANES),--lane-concurrency="$(GATE_LANES)",)
-ifneq ($(findstring __INVALID_DAGGER_VAR__,$(DAGGER_ENGINE) $(DAGGER_DOCKER_HOST) $(GATE_CARGO_JOBS) $(GATE_LANES)),)
+override GATE_CARGO_JOBS := $(call read-dagger-var,GATE_CARGO_JOBS)
+override GATE_LANES := $(call read-dagger-var,GATE_LANES)
+override VERIFY_REPORT_ALL := $(call read-dagger-var,VERIFY_REPORT_ALL)
+override GATE_REPORT_ALL_ARG := $(if $(filter 1,$(VERIFY_REPORT_ALL)),--report-all=true,)
+override GATE_SIZING_ARGS = $(if $(GATE_CARGO_JOBS),--cargo-jobs="$(GATE_CARGO_JOBS)",) $(if $(GATE_LANES),--lane-concurrency="$(GATE_LANES)",)
+ifneq ($(findstring __INVALID_DAGGER_VAR__,$(DAGGER_ENGINE) $(DAGGER_DOCKER_HOST) $(GATE_CARGO_JOBS) $(GATE_LANES) $(LANE_CACHE_BUST) $(VERIFY_REPORT_ALL)),)
 $(error Invalid .env.dagger assignment)
 endif
-ifneq ($(findstring __MISSING_DAGGER_MAIN_WORKTREE__,$(DAGGER_ENGINE) $(DAGGER_DOCKER_HOST) $(GATE_CARGO_JOBS) $(GATE_LANES)),)
+ifneq ($(findstring __MISSING_DAGGER_MAIN_WORKTREE__,$(DAGGER_ENGINE) $(DAGGER_DOCKER_HOST) $(GATE_CARGO_JOBS) $(GATE_LANES) $(LANE_CACHE_BUST) $(VERIFY_REPORT_ALL)),)
 $(error Dagger main worktree is unavailable)
 endif
 ifneq ($(filter-out 0 1,$(VERIFY_REPORT_ALL)),)
@@ -69,7 +79,7 @@ endif
 override GATED_TARGETS := install-cli build-cli test-store-sql test-package test-desktop-leases test-review-integration test-review-scale test-tauri-wdio test-watch-recovery test-lease-contracts test-repository-leases test-review-contracts test-daemon-lifecycle test-daemon-bootstrap-contract test-runtime-ownership measure-restack-representative measure-restack-renames test-owned-worker test-cargo-snapshot license-audit guest-image sidecars test-e2e-auto-fast-fixtures test-e2e-auto-fast test-e2e-auto-scale-fixture test-e2e-driver-fast test-e2e-driver-incus verify-fast verify test-agentq-web _ci-failure-session _ci-inspect-failure-session build-daemon bench-history-index-range remote-live-testbin microvm-measurement-testbin microvm-measurement-macos-testbin build-e2e-fixtures build tauri-build tauri-macos-experimental-build tauri-bundle
 override GATE_WRAP :=
 ifneq ($(filter $(GATED_TARGETS),$(MAKECMDGOALS)),)
-ifneq ($(shell python3 tools/ci/gate.py lock-held --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)" && echo held),held)
+ifneq ($(shell python3 $(GATE_SCRIPT) lock-held --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)" && echo held),held)
 override GATE_WRAP := 1
 endif
 endif
@@ -78,7 +88,7 @@ ifeq ($(GATE_WRAP),1)
 .PHONY: $(MAKECMDGOALS) gate-wrapped
 $(MAKECMDGOALS): gate-wrapped
 gate-wrapped:
-	@python3 tools/ci/gate.py locked-shell --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)" --wait "$(TE_GATE_LOCK_WAIT)" --goal "$(MAKECMDGOALS)" -- -eu -o pipefail -c '$(MAKE) --no-print-directory $(MAKECMDGOALS)'
+	@python3 $(GATE_SCRIPT) locked-shell --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)" --wait "$(TE_GATE_LOCK_WAIT)" --goal "$(MAKECMDGOALS)" -- -eu -o pipefail -c '$(MAKE) --no-print-directory $(MAKECMDGOALS)'
 else
 .PHONY: fmt lint test test-fe verify-fast verify generate-types check-ipc-bindings capture-ipc-bindings-contract generate-lockfile generate-web-lockfile generate-cargo-lockfile lint-musl typecheck lint-fe test-repository-leases build _tauri-build _tauri-macos-experimental-build
 
@@ -382,32 +392,32 @@ lint-fe:
 
 verify-fast:
 	@trap 'rm -f "$(GATE_RAW_LOG).fast.verdict"' EXIT; \
-	python3 tools/ci/gate.py preflight --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --log "$(GATE_RAW_LOG).fast.verdict" || exit 1; \
+	python3 $(GATE_SCRIPT) preflight --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --log "$(GATE_RAW_LOG).fast.verdict" || exit 1; \
 	set --; \
 	sdk="$${MACOS_SDK:-}"; \
-	if [ -z "$$sdk" ] && [ "$(CLI_HOST_OS)" = Darwin ]; then sdk=$$(xcrun --sdk macosx --show-sdk-path 2>/dev/null) || sdk=; fi; \
+	if [ -z "$$sdk" ] && [ "$(GATE_HOST_OS)" = Darwin ]; then sdk=$$(xcrun --sdk macosx --show-sdk-path 2>/dev/null) || sdk=; fi; \
 	if [ -n "$$sdk" ]; then \
 		test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { echo 'verify-fast: MACOS_SDK does not point to a complete macOS SDK directory' >&2; exit 1; }; \
 		set -- "--macos-sdk=$$sdk"; \
 	fi; \
-	rm -f .gate.fast.log .gate.fast.sha; \
+	rm -f "$(GATE_FAST_LOG)" "$(GATE_FAST_SHA)"; \
 	if [ -z "$$(git status --porcelain --untracked-files=all)" ]; then \
-		$(DAGGER_DEV_SHELL) python3 tools/ci/gate.py verify --stream --log .gate.fast.log --stamp .gate.fast.sha --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) "$$@"; \
+		$(DAGGER_DEV_SHELL) python3 $(GATE_SCRIPT) verify --fast --stream --log "$(GATE_FAST_LOG)" --stamp "$(GATE_FAST_SHA)" --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) "$$@"; \
 	else \
-		$(DAGGER_DEV_SHELL) python3 tools/ci/gate.py run --stream --log "$(GATE_RAW_LOG).fast.verdict" --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) "$$@"; \
+		$(DAGGER_DEV_SHELL) python3 $(GATE_SCRIPT) run --stream --log "$(GATE_RAW_LOG).fast.verdict" --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) "$$@"; \
 	fi
 
 verify:
-	@rm -f .gate.log .gate.sha; \
-	python3 tools/ci/gate.py preflight --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --log .gate.log || exit 1; \
+	@rm -f "$(GATE_LOG)" "$(GATE_SHA)"; \
+	python3 $(GATE_SCRIPT) preflight --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --log "$(GATE_LOG)" || exit 1; \
 	set --; \
 	sdk="$${MACOS_SDK:-}"; \
-	if [ -z "$$sdk" ] && [ "$(CLI_HOST_OS)" = Darwin ]; then sdk=$$(xcrun --sdk macosx --show-sdk-path 2>/dev/null) || sdk=; fi; \
+	if [ -z "$$sdk" ] && [ "$(GATE_HOST_OS)" = Darwin ]; then sdk=$$(xcrun --sdk macosx --show-sdk-path 2>/dev/null) || sdk=; fi; \
 	if [ -n "$$sdk" ]; then \
-		test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { printf '%s\n' 'GATE RED' 'verify: MACOS_SDK does not point to a complete macOS SDK directory' > .gate.log; echo 'verify: MACOS_SDK does not point to a complete macOS SDK directory' >&2; exit 1; }; \
+		test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { printf '%s\n' 'GATE RED' 'verify: MACOS_SDK does not point to a complete macOS SDK directory' > "$(GATE_LOG)"; echo 'verify: MACOS_SDK does not point to a complete macOS SDK directory' >&2; exit 1; }; \
 		set -- "--macos-sdk=$$sdk"; \
 	fi; \
-	$(DAGGER_DEV_SHELL) python3 tools/ci/gate.py verify --stream --log .gate.log --stamp .gate.sha --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(GATE_DAGGER_RUN) verify --source=. --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) $(GATE_REPORT_ALL_ARG) "$$@"
+	$(DAGGER_DEV_SHELL) python3 $(GATE_SCRIPT) verify --stream --log "$(GATE_LOG)" --stamp "$(GATE_SHA)" --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(GATE_DAGGER_RUN) verify --source=. --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) $(GATE_REPORT_ALL_ARG) "$$@"
 
 .PHONY: test-youtrack
 test-youtrack:

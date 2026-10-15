@@ -23,7 +23,7 @@ class MacosClippyWiringTests(unittest.TestCase):
             with self.subTest(recipe=recipe.splitlines()[0]):
                 self.assertIn('set --;', recipe)
                 self.assertIn('sdk="$${MACOS_SDK:-}"', recipe)
-                self.assertIn('if [ -z "$$sdk" ] && [ "$(CLI_HOST_OS)" = Darwin ]; then', recipe)
+                self.assertIn('if [ -z "$$sdk" ] && [ "$(GATE_HOST_OS)" = Darwin ]; then', recipe)
                 self.assertIn('xcrun --sdk macosx --show-sdk-path', recipe)
                 self.assertIn('if [ -n "$$sdk" ]; then', recipe)
                 self.assertIn('"$$sdk/usr/include/stdio.h"', recipe)
@@ -38,7 +38,7 @@ class MacosClippyWiringTests(unittest.TestCase):
         for target in ('verify-fast', 'verify'):
             recipe = self.recipe(makefile, target)
             with self.subTest(target=target):
-                self.assertLess(recipe.index('sdk="$${MACOS_SDK:-}"'), recipe.index('$(CLI_HOST_OS)'))
+                self.assertLess(recipe.index('sdk="$${MACOS_SDK:-}"'), recipe.index('$(GATE_HOST_OS)'))
                 self.assertLess(recipe.index('if [ -n "$$sdk" ]; then'), recipe.index('test -f "$$sdk/usr/include/stdio.h"'))
                 self.assertIn('MACOS_SDK does not point to a complete macOS SDK directory', recipe)
                 self.assertLess(recipe.index('exit 1; };', recipe.index('test -f "$$sdk/usr/include/stdio.h"')), recipe.index('$(GATE_DAGGER_RUN) verify'))

@@ -15,6 +15,10 @@ class CliTargetSelectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             shutil.copyfile(ROOT / 'Makefile', root / 'Makefile')
+            (root / 'tools/ci').mkdir(parents=True)
+            for name in ('gate.py', 'read_dagger_var.py'):
+                shutil.copyfile(ROOT / 'tools/ci' / name, root / 'tools/ci' / name)
+            subprocess.run(['git', 'init', '-q', str(root)], check=True)
             binary = root / 'bin'
             binary.mkdir()
             uname = binary / 'uname'

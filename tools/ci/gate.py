@@ -37,6 +37,8 @@ EXECUTABLE_GIT_MODE = '100755'
 GATE_MODULE = 'ci'
 MODULE_FLAGS = ('-m', '--mod')
 SOURCE_ARGUMENT = '--source=.'
+FAST_GATE_LOG = '.gate.fast.log'
+FAST_GATE_STAMP = '.gate.fast.sha'
 NIX_RECOVERY = ('sudo launchctl kickstart -k system/systems.determinate.nix-daemon'
                 if sys.platform == 'darwin' else 'sudo systemctl restart nix-daemon')
 
@@ -499,6 +501,31 @@ def command_with_source(command, source):
     return result
 
 
+def canonical_verify_command(command, source=None, fast=False):
+    module = GATE_MODULE if source is None else str(source / GATE_MODULE)
+    tree = SOURCE_ARGUMENT if source is None else f'--source={source}'
+    expected = ['dagger', 'call', '--progress', 'plain', '-m', module, 'verify', tree]
+    if command[:len(expected)] != expected:
+        raise ValueError('verify requires the canonical Dagger command')
+    remaining = command[len(expected):]
+    if fast and remaining[:1] == ['--tests=false']:
+        remaining = remaining[1:]
+    elif fast:
+        raise ValueError('fast verification requires disabled tests')
+    if not remaining or not remaining[0].startswith('--run-id='):
+        raise ValueError('verify requires a Dagger run ID argument')
+    remaining = remaining[1:]
+    for option in ('--cargo-jobs=', '--lane-concurrency='):
+        if remaining and remaining[0].startswith(option):
+            remaining = remaining[1:]
+    if remaining[:1] == ['--report-all=true']:
+        remaining = remaining[1:]
+    if remaining and remaining[0].startswith('--macos-sdk='):
+        remaining = remaining[1:]
+    if remaining:
+        raise ValueError('verify received a noncanonical Dagger argument')
+
+
 def verify(args):
     stamp = Path(args.stamp)
     log = Path(args.log)
@@ -506,6 +533,10 @@ def verify(args):
     stamp.unlink(missing_ok=True)
     verdict(log, RED, f'Gate verification has not completed; inspect {raw}')
     try:
+        fast = getattr(args, 'fast', False)
+        if fast and (stamp.name != FAST_GATE_STAMP or log.name != FAST_GATE_LOG):
+            raise ValueError('fast verification requires fast evidence paths')
+        canonical_verify_command(args.command, fast=fast)
         revision = git('rev-parse', '--verify', 'HEAD^{commit}')
         tree = git('rev-parse', '--verify', revision + '^{tree}')
         if git('status', '--porcelain', '--untracked-files=all'):
@@ -524,6 +555,7 @@ def verify(args):
             gated = copy.copy(args)
             gated.cwd = source
             gated.command = command_with_source(args.command, source)
+            canonical_verify_command(gated.command, source, fast=fast)
             gated.live_log = True
             raw.unlink(missing_ok=True)
             raw_cleared = True
@@ -546,6 +578,7 @@ def verify(args):
         return status
 
     try:
+        canonical_verify_command(gated.command, source, fast=fast)
         if (git('rev-parse', '--verify', 'HEAD^{commit}') != revision
                 or git('rev-parse', '--verify', 'HEAD^{tree}') != tree
                 or git('status', '--porcelain', '--untracked-files=all')):
@@ -592,6 +625,7 @@ def main():
             supervise.add_argument('--stream', action='store_true')
         if action == 'verify':
             supervise.add_argument('--stamp', required=True)
+            supervise.add_argument('--fast', action='store_true')
         supervise.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
     if args.action in ('run', 'verify', 'lane'):

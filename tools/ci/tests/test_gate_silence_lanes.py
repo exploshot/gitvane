@@ -59,14 +59,13 @@ class GateSilenceLaneTests(unittest.TestCase):
             protected[name] = value if modifier else OVERRIDE_VALUE
         for name in ('DAGGER_ENGINE', 'DAGGER_DOCKER_HOST'):
             self.assertRegex(source, rf'(?m)^{name} := ')
-            self.assertNotRegex(source, rf'(?m)^override {name} := ')
         self.assertLess(source.index('GATE_SILENCE_SECONDS ?='),
                         source.index('override DAGGER_RUN :='))
         for name in ('DAGGER_RUN', 'WATCH_DAGGER_CALL'):
-            self.assertIn('gate.py lane --silence-seconds "$(GATE_SILENCE_SECONDS)"',
+            self.assertIn('$(GATE_SCRIPT) lane --silence-seconds "$(GATE_SILENCE_SECONDS)"',
                           protected[name])
             self.assertIn('$(DAGGER_CALL)', protected[name])
-            self.assertIn('$(DAGGER_DEV_SHELL) python3 tools/ci/gate.py lane',
+            self.assertIn('$(DAGGER_DEV_SHELL) python3 $(GATE_SCRIPT) lane',
                           protected[name])
         self.assertIn('override DAGGER_DEV_SHELL := nix develop --command', source)
         self.assertIn('DAGGER_CALL := dagger call --progress plain', source)
@@ -83,6 +82,7 @@ class GateSilenceLaneTests(unittest.TestCase):
                     effective = line
                     for name, value in protected.items():
                         effective = effective.replace(f'$({name})', value)
+                    effective = effective.replace('$(GATE_SCRIPT)', 'tools/ci/gate.py')
                     self.assertNotIn(OVERRIDE_VALUE, effective)
                     for name in ('DAGGER_RUN', 'WATCH_DAGGER_CALL'):
                         if f'$({name})' in line:

@@ -85,7 +85,7 @@ class GateLockTests(unittest.TestCase):
                        f'Path({str(child)!r}).write_text(str(os.getpid())); '
                        f'time.sleep({HOLDER_SECONDS})']
             script = (f'{shlex.join(command)} & supervisor=$!; '
-                      f'printf "%s %s" "$BASHPID" "$supervisor" > '
+                      f'printf "%s %s" "$$" "$supervisor" > '
                       f'{shlex.quote(str(ancestors))}; wait')
             holder = subprocess.Popen(self.command(lock, evidence, 0, script),
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -286,9 +286,9 @@ class GateLockTests(unittest.TestCase):
         guarded = makefile.split('GATED_TARGETS := ', 1)[1].split('\n', 1)[0].split()
         self.assertGreaterEqual(len(guarded), 41)
         self.assertEqual(len(guarded), len(set(guarded)))
-        self.assertIn('gate-wrapped:\n\t@python3 tools/ci/gate.py locked-shell', makefile)
+        self.assertIn('gate-wrapped:\n\t@python3 $(GATE_SCRIPT) locked-shell', makefile)
         self.assertNotIn('GATE_LOCK_HELD', makefile)
-        self.assertIn('gate.py lock-held --lock', makefile)
+        self.assertIn('$(GATE_SCRIPT) lock-held --lock', makefile)
 
     def test_environment_flag_does_not_bypass_make_lock(self):
         with tempfile.TemporaryDirectory() as temporary:

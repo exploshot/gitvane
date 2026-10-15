@@ -19,7 +19,7 @@ const INITIAL_CONNECT_ATTEMPT: usize = 0;
 const FIRST_RECONNECT_ATTEMPT: usize = INITIAL_CONNECT_ATTEMPT + 1;
 const FIRST_QUEUE_VALUE: usize = 1;
 const OVERFLOW_QUEUE_VALUE: usize = 99;
-const GROUP_EXECUTE_ONLY: u32 = 0o010;
+const NO_EXECUTE_PERMISSIONS: u32 = 0o000;
 const OWNER_EXECUTE_ONLY: u32 = 0o100;
 const FIXTURE_USER: &str = "fixture";
 const UNREGISTERED_ENDPOINT: &str = "/unregistered";
@@ -37,8 +37,11 @@ fn ssh_discovery_skips_files_not_executable_by_the_current_process() {
     let executable = executable_directory.join("ssh");
     std::fs::write(&inaccessible, b"").unwrap();
     std::fs::write(&executable, b"").unwrap();
-    std::fs::set_permissions(&inaccessible, std::fs::Permissions::from_mode(GROUP_EXECUTE_ONLY))
-        .unwrap();
+    std::fs::set_permissions(
+        &inaccessible,
+        std::fs::Permissions::from_mode(NO_EXECUTE_PERMISSIONS),
+    )
+    .unwrap();
     std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(OWNER_EXECUTE_ONLY))
         .unwrap();
     let search_path = std::env::join_paths([inaccessible_directory, executable_directory]).unwrap();

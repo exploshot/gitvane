@@ -90,6 +90,7 @@ const CARGO_GIT_VOLUME = 'ngg-cargo-git'
 const CARGO_TARGET_PATH = '/src/target'
 const CARGO_CACHE_PREFIX = `ngg-cargo-target-${RUST_IMAGE.split('-')[0].replace(':', '-')}`
 const CARGO_TARGET_VOLUME = `${CARGO_CACHE_PREFIX}-default`
+const CARGO_SHARDED_TEST_VOLUME = `${CARGO_CACHE_PREFIX}-sharded-tests`
 const CARGO_GENERATED_TYPES_VOLUME = `${CARGO_CACHE_PREFIX}-generated-types`
 const CARGO_TAURI_MCP_VOLUME = `${CARGO_CACHE_PREFIX}-tauri-mcp`
 const CARGO_NATIVE_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-native-build`
@@ -106,6 +107,7 @@ const RUST_TEST_MANIFEST = '/tmp/rust-test-manifest.json'
 const LEASE_TEST_MANIFEST = '/tmp/lease-test-manifest.json'
 const RUST_TEST_SHARDS = 4
 const LEASE_TEST_SHARDS = 2
+const MAX_CONCURRENT_TEST_SHARDS = 2
 const RUST_TEST_USER = 'rust-test'
 const RUST_TEST_HOME = `/home/${RUST_TEST_USER}`
 const RUST_TEST_GIT_NAME = 'Rust test runner'
@@ -1054,7 +1056,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private async repositoryLeaseTestsBody(source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
     const jobs = await this.probedCargoJobs(source, cargoJobs)
-    const prepared = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, jobs)), runId)
+    const prepared = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, jobs, CARGO_SHARDED_TEST_VOLUME)), runId)
       .withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease'])
     return this.runPreparedTestShards(prepared, LEASE_TEST_MANIFEST, LEASE_TEST_SHARDS, jobs)
   }
@@ -1063,14 +1065,16 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const output = await verifyLanes(Array.from({ length: count }, (_, index) => ({
       name: `shard-${index}`,
       run: () => prepared.withExec(['python3', SHARDED_CARGO_TESTS, 'run', manifest, String(index), String(count)]).stdout(),
-    })), { maxConcurrent: Math.min(count, cargoJobs), reportAll: true })
+    })), { maxConcurrent: Math.min(count, cargoJobs, MAX_CONCURRENT_TEST_SHARDS), reportAll: true })
     const inventory = JSON.parse(await prepared.file(manifest).contents()) as { selected: number }
-    const populations = [...output.matchAll(/^LANE_POPULATION shard=(\d+) selected=(\d+) accounted=(\d+) binaries=(\d+)$/gm)]
+    const populations = [...output.matchAll(/^LANE_POPULATION shard=(\d+) selected=(\d+) accounted=(\d+) passed=(\d+) ignored=(\d+) binaries=(\d+)$/gm)]
     if (!Number.isSafeInteger(inventory.selected) || inventory.selected < 1
       || populations.length !== count
       || new Set(populations.map(population => Number(population[1]))).size !== count
       || populations.some(population => Number(population[2]) < 1
-        || Number(population[3]) !== Number(population[2]) || Number(population[4]) < 1)
+        || Number(population[3]) !== Number(population[2])
+        || Number(population[4]) + Number(population[5]) !== Number(population[3])
+        || Number(population[6]) < 1)
       || populations.reduce((total, population) => total + Number(population[3]), 0) !== inventory.selected) {
       throw new Error('shard populations do not equal the pinned test inventory')
     }
@@ -1388,28 +1392,25 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const skippedMacosClippy = macosSdk === undefined ? '\n\n[macosClippy] SKIPPED\nno macOS SDK' : ''
     const sizing = sizeGate(capacity, cargoJobs, laneConcurrency, laneNames, CARGO_LANE_NAMES)
     const sizingReport = `ci_gate_sizing cpu_count=${capacity.cpu_count} memory_bytes=${capacity.memory_bytes} cargo_jobs=${sizing.cargoJobs} lane_concurrency=${sizing.laneConcurrency}`
-    let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs)), runId)
+    let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, CARGO_SHARDED_TEST_VOLUME)), runId)
       .withExec(['python3', RESOURCE_OBSERVATION_PATH, '--cargo-jobs', String(sizing.cargoJobs), '--lane-concurrency', String(sizing.laneConcurrency)])
       .withExec(['cargo', 'fmt', '--all', '--', '--check'])
       .withExec(['python3', '-m', 'unittest', 'discover', '-s', 'tools/ci/tests'])
       .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--all-targets', '--keep-going', '--', '-D', 'warnings'])
-    let mcpRust: Container | undefined
-    let acceptanceRust: Container | undefined
+    let acceptanceBase: Container | undefined
     let repositoryLeaseRust: Container | undefined
     let rustTestShards: Container | undefined
 
     if (tests) {
-      const cargoRealRunId = runId.length === 0 ? 'full-verify' : `full-verify-${runId}`
-      acceptanceRust = rust.withEnvVariable('CARGO_BUILD_JOBS', CARGO_REAL_ACCEPTANCE_JOBS)
-        .withEnvVariable('NGG_CARGO_REAL_ACCEPTANCE', '1')
-        .withEnvVariable('NGG_CARGO_REAL_RUN_ID', cargoRealRunId)
-        .withExec(['python3', CARGO_REAL_ACCEPTANCE])
+      acceptanceBase = rust
       rust = rust.withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'workspace', ROOT_OWNERSHIP_TEST, ROOT_SSH_OWNERSHIP_TEST])
       repositoryLeaseRust = rust.withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease'])
       rust = rust.withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_SSH_OWNERSHIP_TEST_ARGS])
       rust = this.rustTestContainer(rust)
       rustTestShards = rust
-      rust = rust.withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--doc', '--no-fail-fast', '--', '--skip', ROOT_OWNERSHIP_TEST, '--skip', ROOT_SSH_OWNERSHIP_TEST])
+    }
+    const workspaceRust = (): Container => tests
+      ? rust.withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--doc', '--no-fail-fast', '--', '--skip', ROOT_OWNERSHIP_TEST, '--skip', ROOT_SSH_OWNERSHIP_TEST])
         .withDirectory('/src/tools/e2e/tests', source.directory('tools/e2e/tests'))
         .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY])
         .withExec(['install', '-D', `${CARGO_TARGET_PATH}/debug/${CLI_BINARY}`, `/e2e-output/${CLI_BINARY}`])
@@ -1418,18 +1419,16 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         .withEnvVariable('GITVANE_GV_BIN', `/e2e-output/${CLI_BINARY}`)
         .withEnvVariable('GITVANE_DAEMON_BIN', '/e2e-output/gitvane-daemon')
         .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('tools/e2e/tests', pattern='test_gv_*_differential.py'); assert suite.countTestCases() >= 2, 'missing gv differential tests'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful() or bool(result.skipped))"])
-      mcpRust = rust
-        .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--features', 'mcp-bridge', '--test', 'ngg_integration', '--', 'mcp_authentication::'])
-    }
+      : rust
     const runRust = async (): Promise<string> => {
       const preparedShards = rustTestShards
-      const mcp = mcpRust
-      const acceptance = acceptanceRust
+      const acceptance = acceptanceBase
+      const cargoRealRunId = runId.length === 0 ? 'full-verify' : `full-verify-${runId}`
       return verifyLanes([
         ...(preparedShards === undefined ? [] : [{ name: 'shards', run: () => this.runPreparedTestShards(preparedShards, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs) }]),
-        { name: 'workspace', run: () => rust.stdout() },
-        ...(mcp === undefined ? [] : [{ name: 'mcp', run: () => mcp.stdout() }]),
-        ...(acceptance === undefined ? [] : [{ name: 'acceptance', run: () => acceptance.stdout() }]),
+        { name: 'workspace', run: () => workspaceRust().stdout() },
+        ...(tests ? [{ name: 'mcp', run: () => workspaceRust().withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--features', 'mcp-bridge', '--test', 'ngg_integration', '--', 'mcp_authentication::']).stdout() }] : []),
+        ...(acceptance === undefined ? [] : [{ name: 'acceptance', run: () => acceptance.withEnvVariable('CARGO_BUILD_JOBS', CARGO_REAL_ACCEPTANCE_JOBS).withEnvVariable('NGG_CARGO_REAL_ACCEPTANCE', '1').withEnvVariable('NGG_CARGO_REAL_RUN_ID', cargoRealRunId).withExec(['python3', CARGO_REAL_ACCEPTANCE]).stdout() }]),
       ], { maxConcurrent: 1, reportAll: true })
     }
 

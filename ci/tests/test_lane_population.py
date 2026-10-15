@@ -736,16 +736,16 @@ class LaneWiring(unittest.TestCase):
         self.assertGreater(len(runners), 0)
         self.assertEqual(set(runners), set(names))
         self.assertIn(
-            'let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs)), runId)',
+            'let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, CARGO_SHARDED_TEST_VOLUME)), runId)',
             body,
         )
-        self.assertIn('mcpRust = rust', body)
-        self.assertIn("mcpRust = rust\n        .withExec([...CARGO_SNAPSHOT, 'test'", body)
+        self.assertIn('const workspaceRust = (): Container => tests', body)
+        self.assertIn("run: () => workspaceRust().withExec([...CARGO_SNAPSHOT, 'test'", body)
         self.assertEqual(runners.get('rust'), 'runRust()')
         self.assertIn('return verifyLanes([', body)
-        self.assertIn("{ name: 'workspace', run: () => rust.stdout() }", body)
-        self.assertIn("{ name: 'mcp', run: () => mcp.stdout() }", body)
-        self.assertIn("{ name: 'acceptance', run: () => acceptance.stdout() }", body)
+        self.assertIn("{ name: 'workspace', run: () => workspaceRust().stdout() }", body)
+        self.assertIn("{ name: 'mcp', run: () => workspaceRust().withExec", body)
+        self.assertIn("{ name: 'acceptance', run: () => acceptance.withEnvVariable", body)
         self.assertIn('maxConcurrent: 1, reportAll: true', body)
         for name, expression in runners.items():
             if name == 'rust':
@@ -768,7 +768,7 @@ class LaneWiring(unittest.TestCase):
         runners = ts_source.lane_runners(body)
         self.assertEqual(set(runners), set(names))
         self.assertIn(
-            'let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs)), runId)',
+            'let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, CARGO_SHARDED_TEST_VOLUME)), runId)',
             body,
         )
         checked = 1

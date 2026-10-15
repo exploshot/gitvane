@@ -1,6 +1,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
@@ -20,6 +21,78 @@ def binary(package, target, names, executable='/usr/bin/true'):
 
 
 class ShardedCargoTests(unittest.TestCase):
+    def test_ci_parser_accepts_passed_and_ignored_population(self):
+        source = (SCRIPT.parents[2] / 'ci/src/index.ts').read_text()
+        matcher = re.search(r'output\.matchAll\(/(\^LANE_POPULATION.+\$)/gm\)', source)
+        self.assertIsNotNone(matcher)
+        sample = ('LANE_POPULATION shard=0 selected=2 accounted=2 '
+                  'passed=1 ignored=1 binaries=1')
+        population = re.fullmatch(matcher.group(1), sample)
+        self.assertIsNotNone(population)
+        self.assertEqual(tuple(map(int, population.groups())), (0, 2, 2, 1, 1, 1))
+
+    def test_missing_unpinned_binary_is_rejected(self):
+        item = binary('unlisted', 'integration', ['one'])
+        with mock.patch.object(shards, 'WORKSPACE_TEST_BINARIES', 2):
+            with self.assertRaisesRegex(ValueError, 'expected 2 test binaries'):
+                shards.check_pinned_inventory([item], 'workspace', [])
+
+    def test_unapproved_zero_test_binary_is_rejected(self):
+        item = binary('unlisted', 'integration', [])
+        with mock.patch.object(shards, 'WORKSPACE_TEST_BINARIES', 1), \
+                mock.patch.object(shards, 'ZERO_TEST_BINARIES', frozenset()):
+            with self.assertRaisesRegex(ValueError, 'zero-test binaries differ'):
+                shards.check_pinned_inventory([item], 'workspace', [])
+
+    def test_missing_unpinned_test_is_rejected_by_fixed_total(self):
+        item = binary('unlisted', 'integration', ['one'])
+        self.assertGreater(len(item['names']), 0)
+        with mock.patch.object(shards, 'WORKSPACE_SELECTED_TESTS', 2):
+            with self.assertRaisesRegex(ValueError, 'expected 2 selected tests'):
+                shards.check_selected_inventory([item], 'workspace', [])
+
+    def test_shard_environment_is_private_and_preserves_git_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            source = base / 'original-home'
+            source.mkdir()
+            (source / '.gitconfig').write_text('[user]\nname = Test\n')
+            with mock.patch.object(shards, 'RUST_TEST_HOME', source), \
+                    mock.patch.object(shards.pwd, 'getpwnam') as account, \
+                    mock.patch.object(shards.os, 'chown') as chown:
+                account.return_value.pw_uid = 123
+                account.return_value.pw_gid = 456
+                first = shards.shard_environment(base / 'first', True)
+                second = shards.shard_environment(base / 'second', True)
+            self.assertNotEqual(first['TMPDIR'], second['TMPDIR'])
+            self.assertNotEqual(first['HOME'], second['HOME'])
+            self.assertNotEqual(first['XDG_DATA_HOME'], second['XDG_DATA_HOME'])
+            self.assertEqual((Path(first['HOME']) / '.gitconfig').read_text(),
+                             (source / '.gitconfig').read_text())
+            self.assertGreater(chown.call_count, 0)
+
+    def test_binary_receives_private_temp_and_home(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            executable = root / 'harness'
+            executable.write_text(
+                '#!/usr/bin/env python3\n'
+                'import os\n'
+                'from pathlib import Path\n'
+                'assert Path(os.environ["TMPDIR"]).is_dir()\n'
+                'assert Path(os.environ["HOME"]).is_dir()\n'
+                'assert Path(os.environ["XDG_DATA_HOME"]).is_dir()\n'
+                'print("test one ... ok")\n'
+                'print("test result: ok. 1 passed; 0 failed; 0 ignored; '
+                '0 measured; 0 filtered out; finished in 0.00s")\n'
+            )
+            executable.chmod(0o755)
+            item = binary('store', 'store_integration', ['one'], str(executable))
+            item['cwd'] = directory
+            environment = shards.shard_environment(root / 'shard', False)
+            self.assertEqual(shards.run_binary(item, ['one'], False, environment),
+                             (True, 1, 0, 1))
+
     def test_slow_binary_tests_partition_once(self):
         names = [f'module::test_{index}' for index in range(80)]
         manifest = {'mode': 'workspace', 'skips': [], 'selected': len(names),
@@ -78,7 +151,9 @@ class ShardedCargoTests(unittest.TestCase):
         runtime = binary('workspace-runtime', 'workspace_runtime_integration',
                          ['lease_gate::one', 'other::two', 'repository_leases::three'])
         other = binary('workspace-runtime', 'runtime_extra', ['other::two'])
-        with mock.patch.dict(shards.lane_population.CONSOLIDATED_TESTS,
+        with mock.patch.object(shards, 'WORKSPACE_TEST_BINARIES', 2), \
+                mock.patch.object(shards, 'ZERO_TEST_BINARIES', frozenset()), \
+                mock.patch.dict(shards.lane_population.CONSOLIDATED_TESTS,
                              {'workspace-runtime': ('workspace_runtime_integration', 2)},
                              clear=True), mock.patch.object(shards.lane_population,
                                                             'FEATURE_TESTS',

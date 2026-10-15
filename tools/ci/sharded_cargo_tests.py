@@ -3,9 +3,12 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import pwd
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 
 import lane_population
 
@@ -29,6 +32,29 @@ TEST_OUTCOME = re.compile(r'^test (.+?) \.\.\. (ok|FAILED|ignored|bench:)',
                           re.MULTILINE)
 TARGET_ROOT = Path('/src/target').resolve()
 SOURCE_ROOT = Path('/src').resolve()
+WORKSPACE_SELECTED_TESTS = 10255
+WORKSPACE_TEST_BINARIES = 158
+LEASE_SELECTED_TESTS = 48
+LEASE_TEST_BINARIES = 1
+ZERO_TEST_BINARIES = frozenset({
+    'agent-mcp/agent_mcp',
+    'daemon-binding/daemon_binding',
+    'dependency-insights/dependency_insights',
+    'git-engine/e2e_fixtures',
+    'git-engine/gitvane-structural-helper',
+    'gitvane-cli/gv',
+    'gitvane-core/gitvane_core',
+    'gitvane-daemon/gitvane-daemon',
+    'gitvane-daemon/gitvane_daemon',
+    'gitvane-daemon/ssh_owned_process',
+    'gitvane-daemon/verify_daemon_bundle',
+    'providers-remote/providers_remote',
+    'providers/providers',
+    'review-analysis/review_analysis',
+    'shared-errors/shared_errors',
+})
+RUST_TEST_HOME = Path('/home/rust-test')
+RUST_TEST_USER = 'rust-test'
 
 
 def capture(command, cwd=None, env=None):
@@ -84,6 +110,17 @@ def check_inventory(binary, expected, features=None, skip=None):
 
 
 def check_pinned_inventory(ordered, mode, skips):
+    expected_binaries = (WORKSPACE_TEST_BINARIES if mode == 'workspace'
+                         else LEASE_TEST_BINARIES)
+    if len(ordered) != expected_binaries:
+        raise ValueError(f'{mode}: expected {expected_binaries} test binaries, '
+                         f'found {len(ordered)}')
+    if mode == 'workspace':
+        zero = {f'{binary["package"]}/{binary["target"]}' for binary in ordered
+                if not binary['names']}
+        if zero != ZERO_TEST_BINARIES:
+            raise ValueError(f'zero-test binaries differ from approved inventory: '
+                             f'{sorted(zero ^ ZERO_TEST_BINARIES)}')
     if mode == 'lease':
         feature = lane_population.FEATURE_TESTS
         check_inventory(matching_binary(ordered, feature[0], feature[1]),
@@ -106,6 +143,16 @@ def check_pinned_inventory(ordered, mode, skips):
                       for binary in ordered for name in binary['names'])
         if matches != 1:
             raise ValueError(f'{skip}: expected one ownership test, found {matches}')
+
+
+def check_selected_inventory(ordered, mode, skips):
+    selected = sum(len(selected_names(binary, mode, skips)) for binary in ordered)
+    expected = (WORKSPACE_SELECTED_TESTS if mode == 'workspace'
+                else LEASE_SELECTED_TESTS)
+    if selected != expected:
+        raise ValueError(f'{mode}: expected {expected} selected tests, '
+                         f'found {selected}')
+    return selected
 
 
 def prepare(path, mode, skips):
@@ -152,9 +199,7 @@ def prepare(path, mode, skips):
     ordered = sorted(binaries.values(), key=lambda binary:
                      (binary['package'], binary['target'], binary['executable']))
     check_pinned_inventory(ordered, mode, skips)
-    selected = sum(len(selected_names(binary, mode, skips)) for binary in ordered)
-    if selected == 0:
-        raise ValueError('test inventory is empty')
+    selected = check_selected_inventory(ordered, mode, skips)
     Path(path).write_text(json.dumps({'mode': mode, 'skips': skips,
                                       'selected': selected, 'binaries': ordered}))
     print(f'LANE_POPULATION prepared={selected} binaries={len(ordered)} mode={mode}')
@@ -183,8 +228,39 @@ def shard_selections(manifest, shard_count):
     return selections
 
 
-def run_binary(binary, names, unprivileged):
+def shard_environment(root, unprivileged):
+    home = root / 'home'
+    paths = {
+        'HOME': home,
+        'XDG_CONFIG_HOME': home / '.config',
+        'XDG_DATA_HOME': home / '.local/share',
+        'XDG_CACHE_HOME': home / '.cache',
+        'TMPDIR': root / 'tmp',
+        'TMP': root / 'tmp',
+        'TEMP': root / 'tmp',
+    }
+    for path in paths.values():
+        path.mkdir(parents=True, exist_ok=True)
+    source_home = RUST_TEST_HOME if unprivileged else Path(os.environ['HOME'])
+    config = source_home / '.gitconfig'
+    if config.is_file():
+        shutil.copy2(config, home / '.gitconfig')
+    elif unprivileged:
+        raise ValueError(f'missing test Git configuration: {config}')
+    if unprivileged:
+        account = pwd.getpwnam(RUST_TEST_USER)
+        for path in (root, home, home / '.local', *paths.values(),
+                     home / '.gitconfig'):
+            os.chown(path, account.pw_uid, account.pw_gid)
+    return {name: str(path) for name, path in paths.items()}
+
+
+def run_binary(binary, names, unprivileged, shard_env=None):
+    if unprivileged and shard_env is None:
+        raise ValueError('unprivileged test binary requires a shard environment')
     environment = os.environ.copy()
+    if shard_env is not None:
+        environment.update(shard_env)
     environment['CARGO_MANIFEST_DIR'] = binary['cwd']
     environment['LD_LIBRARY_PATH'] = (
         f'{TARGET_ROOT}/debug/deps:{TARGET_ROOT}/debug:'
@@ -196,9 +272,8 @@ def run_binary(binary, names, unprivileged):
     command.append('--test-threads=1')
     if unprivileged:
         command = ['runuser', '-u', 'rust-test', '--', 'env',
-                   'HOME=/home/rust-test',
-                   'XDG_CONFIG_HOME=/home/rust-test/.config',
-                   'XDG_DATA_HOME=/home/rust-test/.local/share', *command]
+                   *(f'{name}={value}' for name, value in shard_env.items()),
+                   *command]
     result = subprocess.run(command, cwd=binary['cwd'], env=environment,
                             text=True, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, check=False)
@@ -252,13 +327,16 @@ def run(path, shard, shard_count):
     passed = 0
     ignored = 0
     failures = 0
-    for binary, names in chosen:
-        ok, passed_count, ignored_count, count = run_binary(
-            binary, names, manifest['mode'] == 'workspace')
-        passed += passed_count
-        ignored += ignored_count
-        accounted += count
-        failures += not ok
+    with tempfile.TemporaryDirectory(prefix=f'ngg-rust-shard-{shard}-') as directory:
+        environment = shard_environment(Path(directory),
+                                        manifest['mode'] == 'workspace')
+        for binary, names in chosen:
+            ok, passed_count, ignored_count, count = run_binary(
+                binary, names, manifest['mode'] == 'workspace', environment)
+            passed += passed_count
+            ignored += ignored_count
+            accounted += count
+            failures += not ok
     selected = sum(len(names) for _, names in chosen)
     print(f'LANE_POPULATION shard={shard} selected={selected} '
           f'accounted={accounted} passed={passed} ignored={ignored} '

@@ -1,5 +1,6 @@
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -128,9 +129,16 @@ class MakefileDaggerContractTests(unittest.TestCase):
         environment.pop('TAURI_TARGET', None)
         environment.pop('TAURI_QA_MCP', None)
         with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            shutil.copyfile(ROOT / 'Makefile', root / 'Makefile')
+            (root / 'tools/ci').mkdir(parents=True)
+            for name in ('gate.py', 'read_dagger_var.py'):
+                shutil.copyfile(ROOT / 'tools/ci' / name, root / 'tools/ci' / name)
+            subprocess.run(['git', 'init', '-q', str(root)], check=True)
             return subprocess.run(
                 ('make', '-n', goal, f'GATE_LOCK={temporary}/engine.lock',
                  f'GATE_EVIDENCE_LOCK={temporary}/evidence.lock',
-                 f'GATE_RAW_LOG={temporary}/gate.log', 'DAGGER_CALL=echo', *variables),
-                cwd=ROOT, env=environment, capture_output=True, text=True, check=False,
+                 f'GATE_RAW_LOG={temporary}/gate.log', 'DAGGER_CALL=echo',
+                 'DAGGER_ENGINE=tcp://fixture.invalid:1234', *variables),
+                cwd=root, env=environment, capture_output=True, text=True, check=False,
             )

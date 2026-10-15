@@ -504,6 +504,7 @@ class GateSupervisorTests(unittest.TestCase):
             shutil.copyfile(SOURCE, gate_copy)
             shutil.copyfile(SOURCE.with_name('read_dagger_var.py'),
                             gate_copy.with_name('read_dagger_var.py'))
+            subprocess.run(['git', 'init', '-q', str(root)], check=True)
             binary = root / 'bin'
             binary.mkdir()
             nix = binary / 'nix'
@@ -526,11 +527,18 @@ class GateSupervisorTests(unittest.TestCase):
                 cwd=root, env={**os.environ, 'PATH': f'{binary}{os.pathsep}{os.environ["PATH"]}'},
                 capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
-            selected = list(root.glob('*.lock'))
+            derived = subprocess.run([sys.executable, str(gate_copy), 'lock-path',
+                                      '--engine', 'tcp://fixture.invalid:1234',
+                                      '--docker-host', ''], cwd=root, capture_output=True,
+                                     text=True, check=True)
+            derived_lock = Path(derived.stdout.strip())
+            selected = [path.resolve() for path in root.glob('*.lock')]
+            selected += [path.resolve() for path in (root / '.git').glob('*.lock')]
             self.assertEqual(len(selected), 2)
-            self.assertEqual(set(selected), {lock, evidence})
+            self.assertEqual(set(selected), {derived_lock, evidence.resolve()})
+            self.assertFalse(lock.exists())
             probe = subprocess.run([sys.executable, str(gate_copy), 'locked-shell',
-                                    '--lock', str(lock), '--evidence-lock', str(evidence),
+                                    '--lock', str(derived_lock), '--evidence-lock', str(evidence),
                                     '--wait', '0', '--goal', 'probe', '--', '-c', 'true'],
                                    cwd=root, capture_output=True, text=True)
             self.assertEqual(probe.returncode, 0, probe.stderr)

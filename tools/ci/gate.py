@@ -219,12 +219,18 @@ def locked_shell(args):
         print(f'gate-lock: failed at {path}: {error}', file=sys.stderr)
         return 1
     finally:
-        if process is not None:
-            stop(process)
-        for signum, handler in previous.items():
-            signal.signal(signum, handler)
-        for descriptor in reversed(descriptors):
-            os.close(descriptor)
+        try:
+            if process is not None:
+                stop(process)
+        except OSError as error:
+            print(f'gate-lock: failed to stop process group {process.pid}: {error}',
+                  file=sys.stderr)
+            return 1
+        finally:
+            for signum, handler in previous.items():
+                signal.signal(signum, handler)
+            for descriptor in reversed(descriptors):
+                os.close(descriptor)
 
 
 class GateInterrupted(Exception):
@@ -260,6 +266,9 @@ def stop(group):
         os.killpg(group.pid, signal.SIGTERM)
     except ProcessLookupError:
         pass
+    except PermissionError:
+        if group.poll() is None:
+            raise
     try:
         group.wait(timeout=STOP_SECONDS)
     except subprocess.TimeoutExpired:
@@ -268,6 +277,9 @@ def stop(group):
         os.killpg(group.pid, signal.SIGKILL)
     except ProcessLookupError:
         pass
+    except PermissionError:
+        if group.poll() is None:
+            raise
     group.wait()
 
 
@@ -367,8 +379,11 @@ def run(args):
             return process.returncode
         except (OSError, ValueError) as error:
             if process is not None:
-                stop(process)
-            run_failure(args, f'Gate command could not start ({error})')
+                try:
+                    stop(process)
+                except OSError as stop_error:
+                    error = stop_error
+            run_failure(args, f'Gate command failed ({error})')
             return 1
         finally:
             for signum, handler in previous.items():

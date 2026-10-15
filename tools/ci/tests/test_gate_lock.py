@@ -1,4 +1,8 @@
+import argparse
+import errno
 import fcntl
+import importlib.util
+import io
 import os
 from pathlib import Path
 import shlex
@@ -8,10 +12,14 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 
 SOURCE = Path(__file__).resolve().parents[1] / 'gate.py'
 ROOT = SOURCE.parents[2]
+SPEC = importlib.util.spec_from_file_location('gate_lock_test', SOURCE)
+gate = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(gate)
 BUSY_STATUS = 17
 WAIT_SECONDS = 1
 HOLDER_SECONDS = 10
@@ -134,6 +142,68 @@ class GateLockTests(unittest.TestCase):
             acquired = subprocess.run(self.command(lock, evidence, 0, 'true'),
                                       capture_output=True, text=True, check=False)
             self.assertEqual(acquired.returncode, 0, acquired.stderr)
+
+    def test_reaped_leader_permission_error_counts_as_stopped(self):
+        denied = PermissionError(errno.EPERM, 'zombie process group')
+        cases = ((denied, None), (None, denied))
+        self.assertEqual(len(cases), 2)
+        for signals in cases:
+            with self.subTest(signals=signals):
+                group = mock.Mock(pid=123)
+                group.poll.return_value = 0
+                group.wait.return_value = 0
+                with mock.patch.object(gate.os, 'killpg', side_effect=signals) as kill:
+                    gate.stop(group)
+                self.assertEqual(kill.call_count, 2)
+                group.wait.assert_called()
+
+    def test_active_group_permission_error_fails_and_releases_locks(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            lock = root / 'engine.lock'
+            evidence = root / 'evidence.lock'
+            args = argparse.Namespace(lock=str(lock), evidence_lock=str(evidence), wait=0,
+                                      goal='verify-fast', command=['--', '-c', 'true'])
+            group = mock.Mock(pid=123)
+            group.poll.return_value = None
+            group.wait.return_value = 0
+            denied = PermissionError(errno.EPERM, 'active process group')
+            with mock.patch.object(gate.subprocess, 'Popen', return_value=group):
+                with mock.patch.object(gate.os, 'killpg', side_effect=denied):
+                    with mock.patch.object(gate.sys, 'stderr', new_callable=io.StringIO) as output:
+                        self.assertEqual(gate.locked_shell(args), 1)
+            self.assertIn('gate-lock: failed to stop process group 123:', output.getvalue())
+            self.assertNotIn('Traceback', output.getvalue())
+            self.assertEqual(len(list(root.glob('*.lock'))), EXPECTED_LOCK_FILES)
+            for path in (evidence, lock):
+                with path.open('rb') as stream:
+                    fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_make_override_cannot_select_another_engine_lock(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            probe = root / 'probe.mk'
+            probe.write_text('print-gate-lock:\n\t@printf "%s\\n" "$(GATE_LOCK)"\n')
+            engine = 'tcp://fixture.invalid:1234'
+            expected = subprocess.run([sys.executable, str(SOURCE), 'lock-path',
+                                       '--engine', engine, '--docker-host', ''], cwd=ROOT,
+                                      capture_output=True, text=True, check=True).stdout.strip()
+            override = str(root / 'other.lock')
+            cases = (
+                ({'GATE_LOCK': override}, ()),
+                ({}, (f'GATE_LOCK={override}',)),
+            )
+            self.assertEqual(len(cases), 2)
+            for environment_override, variables in cases:
+                with self.subTest(variables=variables):
+                    result = subprocess.run(['make', '--silent', '-e', '-f', 'Makefile',
+                                             '-f', str(probe), 'print-gate-lock',
+                                             f'DAGGER_ENGINE={engine}', *variables],
+                                            cwd=ROOT, env={**os.environ, **environment_override},
+                                            capture_output=True, text=True, check=False)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.strip(), expected)
+                    self.assertNotEqual(result.stdout.strip(), override)
 
     def test_linked_worktrees_contend_on_shared_engine_lock(self):
         with tempfile.TemporaryDirectory() as temporary:

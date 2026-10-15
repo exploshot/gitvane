@@ -87,6 +87,17 @@ fn backups(path: &Path) -> Vec<PathBuf> {
     result
 }
 
+fn lock_backups(path: &Path) -> Vec<PathBuf> {
+    let mut result = Vec::new();
+    for entry in std::fs::read_dir(path.join(".git")).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_name().to_string_lossy().starts_with("gitvane-lease.lock.backup-") {
+            result.push(entry.path());
+        }
+    }
+    result
+}
+
 fn corrupt_frame_checksums(control: &Path) {
     let mut bytes = std::fs::read(control).unwrap();
     let mut corrupted = 0;
@@ -152,6 +163,34 @@ fn inconsistent_valid_header_is_malformed_and_not_rebuilt() {
     ));
     assert_eq!(std::fs::read(&control).unwrap(), original);
     assert!(backups(&path).is_empty());
+}
+
+#[test]
+fn inconsistent_valid_broken_header_is_malformed_and_not_rebuilt() {
+    let (_root, path) = repository();
+    let backend = backend(&path);
+    let holder = backend.try_acquire(request(&path)).unwrap();
+    backend.break_lease(holder.grant()).unwrap();
+    drop(holder);
+    assert_eq!(
+        backend.current_record().unwrap().unwrap().status(),
+        agents::RepositoryLeaseStatus::Broken
+    );
+    let control = path.join(".git").join(CONTROL);
+    change_header_lock_identity(&control);
+    let original = std::fs::read(&control).unwrap();
+
+    assert_eq!(backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Malformed);
+    assert!(matches!(
+        backend.try_acquire(request(&path)),
+        Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. })
+    ));
+    assert_eq!(std::fs::read(&control).unwrap(), original);
+    assert!(backups(&path).is_empty());
+    let repaired = backend.repair(false).unwrap();
+    assert_eq!(repaired.diagnosis, RepositoryLeaseDiagnosis::Malformed);
+    assert_eq!(std::fs::read(repaired.backup.unwrap()).unwrap(), original);
+    backend.try_acquire(request(&path)).unwrap().release().unwrap();
 }
 
 #[cfg(feature = "lease-test-support")]
@@ -226,6 +265,72 @@ fn copied_repository_with_live_record_recovers_and_keeps_backup() {
     assert_eq!(backups.len(), 1);
     assert_eq!(std::fs::read(&backups[0]).unwrap(), old_control);
     new_holder.release().unwrap();
+}
+
+#[test]
+fn copied_lock_without_control_repairs_and_preserves_lock() {
+    let (_source_root, source) = repository();
+    let source_backend = backend(&source);
+    source_backend.try_acquire(request(&source)).unwrap().release().unwrap();
+    let (_copy_root, copy) = repository();
+    let source_lock = source.join(".git").join(LOCK);
+    let copied_lock = copy.join(".git").join(LOCK);
+    std::fs::copy(&source_lock, &copied_lock).unwrap();
+    assert_ne!(
+        std::fs::metadata(&source_lock).unwrap().ino(),
+        std::fs::metadata(&copied_lock).unwrap().ino()
+    );
+    let original = std::fs::read(&copied_lock).unwrap();
+    let copied_backend = backend(&copy);
+
+    assert_eq!(copied_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Foreign);
+    copied_backend.try_acquire(request(&copy)).unwrap().release().unwrap();
+    assert_eq!(copied_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Healthy);
+    let saved = lock_backups(&copy);
+    assert_eq!(saved.len(), 1);
+    assert_eq!(std::fs::read(&saved[0]).unwrap(), original);
+    assert!(backups(&copy).is_empty());
+}
+
+#[test]
+fn copied_lock_and_control_repair_while_source_holder_is_live() {
+    let (_source_root, source) = repository();
+    let source_backend = backend(&source);
+    let source_holder = source_backend.try_acquire(request(&source)).unwrap();
+    let copy_root = tempfile::tempdir().unwrap();
+    let copy = copy_root.path().join("copy");
+    copy_directory(&source, &copy);
+    let source_lock = source.join(".git").join(LOCK);
+    let source_control = source.join(".git").join(CONTROL);
+    let copied_lock = copy.join(".git").join(LOCK);
+    let original_lock = std::fs::read(&source_lock).unwrap();
+    let original_control = std::fs::read(&source_control).unwrap();
+    assert_ne!(
+        std::fs::metadata(&source_lock).unwrap().ino(),
+        std::fs::metadata(&copied_lock).unwrap().ino()
+    );
+    assert_eq!(std::fs::metadata(&source_lock).unwrap().nlink(), 1);
+    assert_eq!(std::fs::metadata(&source_control).unwrap().nlink(), 1);
+    let copied_backend = backend(&copy);
+
+    assert_eq!(copied_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Foreign);
+    let copied_holder = copied_backend.try_acquire(request(&copy)).unwrap();
+    assert_eq!(copied_holder.grant().record().worktree_path(), copy.as_path());
+    assert_eq!(std::fs::read(&source_lock).unwrap(), original_lock);
+    assert_eq!(std::fs::read(&source_control).unwrap(), original_control);
+    assert_eq!(source_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Healthy);
+    assert_eq!(
+        source_backend.current_record().unwrap().unwrap().status(),
+        agents::RepositoryLeaseStatus::Active
+    );
+    let saved_lock = lock_backups(&copy);
+    let saved_control = backups(&copy);
+    assert_eq!(saved_lock.len(), 1);
+    assert_eq!(saved_control.len(), 1);
+    assert_eq!(std::fs::read(&saved_lock[0]).unwrap(), original_lock);
+    assert_eq!(std::fs::read(&saved_control[0]).unwrap(), original_control);
+    copied_holder.release().unwrap();
+    source_holder.release().unwrap();
 }
 
 #[test]

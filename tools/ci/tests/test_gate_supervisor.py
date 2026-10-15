@@ -82,9 +82,47 @@ class GateSupervisorTests(unittest.TestCase):
         self.assertIn('Gate silence bound expired', errors.getvalue())
         make = (SOURCE.parents[2] / 'Makefile').read_text()
         invocations = [line for line in make.splitlines() if 'gate.py precommand' in line]
-        self.assertEqual(len(invocations), 5)
+        self.assertEqual(len(invocations), 10)
         for invocation in invocations:
             self.assertIn('--silence-seconds "$(GATE_SILENCE_SECONDS)"', invocation)
+
+    def test_standalone_macos_sdk_probe_stops_hanging_xcrun(self):
+        make = (SOURCE.parents[2] / 'Makefile').read_text()
+        sdk_lines = [line for line in make.splitlines() if 'xcrun --sdk macosx --show-sdk-path' in line]
+        self.assertEqual(len(sdk_lines), 7)
+        for line in sdk_lines:
+            self.assertIn('gate.py precommand --label macos-sdk', line)
+            self.assertIn('--silence-seconds "$(GATE_SILENCE_SECONDS)"', line)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            xcrun = root / 'xcrun'
+            pid = root / 'xcrun.pid'
+            xcrun.write_text(f'#!{sys.executable}\nimport os,pathlib,time\n'
+                             f'pathlib.Path({str(pid)!r}).write_text(str(os.getpid()))\n'
+                             'time.sleep(30)\n')
+            xcrun.chmod(0o700)
+            environment = {**os.environ, 'PATH': str(root) + os.pathsep + os.environ['PATH'],
+                           'GATE_PROBE_SECONDS': '5'}
+            started = time.monotonic()
+            result = subprocess.run(
+                [sys.executable, str(SOURCE), 'precommand', '--label', 'macos-sdk',
+                 '--silence-seconds', '0.5', '--', 'xcrun', '--sdk', 'macosx',
+                 '--show-sdk-path'],
+                cwd=SOURCE.parents[2], env=environment, capture_output=True, text=True,
+                timeout=5, check=False)
+            elapsed = time.monotonic() - started
+            self.assertEqual(result.returncode, 1)
+            self.assertLess(elapsed, 2)
+            self.assertTrue(pid.exists())
+            self.assertFalse(gate.alive(int(pid.read_text())))
+            self.assertIn('gate-precommand: macos-sdk failed', result.stderr)
+            self.assertIn('Gate silence bound expired', result.stderr)
+            spec = importlib.util.spec_from_file_location(
+                'agentq_gate', SOURCE.parents[1] / 'agent-queue/agentq_gate.py')
+            classifier = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(classifier)
+            self.assertEqual(classifier.classify_failure(result.stderr)['failure_class'],
+                             'gate_unavailable')
 
     def test_probe_drain_closes_pipe_held_by_detached_descendant(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -923,9 +961,11 @@ class GateSupervisorTests(unittest.TestCase):
     def test_growing_log_survives_silence_bound(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            script = 'import time; [print(i, flush=True) or time.sleep(0.08) for i in range(5)]'
+            script = 'import time; [print(i, flush=True) or time.sleep(0.1) for i in range(15)]'
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             silence_seconds=0.2, stream=False, command=[sys.executable, '-c', script])
+                             silence_seconds=1, stream=False, command=[sys.executable, '-c', script])
             with mock.patch.object(gate, 'POLL_SECONDS', 0.02):
+                started = time.monotonic()
                 self.assertEqual(gate.run(args), 0)
+                self.assertGreater(time.monotonic() - started, args.silence_seconds)
             self.assertFalse(args.log.exists())

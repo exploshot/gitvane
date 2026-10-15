@@ -15,57 +15,222 @@ ALLOW_OVERRIDES = frozenset({
 })
 RECIPE_TARGETS = frozenset({'verify', 'verify-fast', 'gate-wrapped'})
 LANE_VARIABLES = frozenset({'DAGGER_RUN', 'WATCH_DAGGER_CALL'})
-ASSIGNMENT = re.compile(r'^(override )?([A-Za-z_.-][A-Za-z0-9_.-]*)\s*[:?+]?=')
+ASSIGNMENT = re.compile(
+    r'^(?:(override|export|private) )*([A-Za-z_.-][A-Za-z0-9_.-]*)\s*[:?+]?=\s*(.*)$')
+TARGET_ASSIGNMENT = re.compile(r'^([^:#=]+):\s*(.*)$')
 REFERENCE = re.compile(r'(?<!\$)\$\(([A-Za-z_.-][A-Za-z0-9_.-]*)\)')
 CALL = re.compile(r'(?<!\$)\$\(call ([A-Za-z_.-][A-Za-z0-9_.-]*),')
+CONDITIONAL = re.compile(r'^(?:ifeq|ifneq|ifdef|ifndef)\b')
+INCLUDE = re.compile(r'^(?:include|-include|sinclude)\s+(.+)$')
+SIMPLE_INCLUDE = re.compile(r'^[A-Za-z0-9_./-]+$')
 
 
 def references(value):
-    return set(REFERENCE.findall(value)) | set(CALL.findall(value))
+    found = set(REFERENCE.findall(value)) | set(CALL.findall(value))
+    for name in ('ifdef', 'ifndef'):
+        match = re.match(rf'^{name}\s+([A-Za-z_.-][A-Za-z0-9_.-]*)', value)
+        if match:
+            found.add(match.group(1))
+    return found
 
 
-def make_structure(source):
+def logical_lines(source):
+    pending = ''
+    for line in source.splitlines():
+        pending += line
+        if pending.endswith('\\'):
+            pending = pending[:-1] + ' '
+            continue
+        yield pending
+        pending = ''
+    if pending:
+        yield pending
+
+
+def make_structure(path):
     assignments = {}
     recipes = {}
-    target = None
-    for line in source.splitlines():
-        match = ASSIGNMENT.match(line)
-        if match:
-            assignments.setdefault(match.group(2), []).append((bool(match.group(1)), line))
-            target = None
-        elif line.endswith(':') and not line.startswith((' ', '\t', '#')):
-            target = line[:-1]
-            recipes.setdefault(target, [])
-        elif line.startswith('\t') and target is not None:
-            recipes[target].append(line)
-        elif not line.startswith('\t'):
-            target = None
+
+    def visit(file, inherited_guards, visiting):
+        file = file.resolve()
+        if file in visiting:
+            raise AssertionError(f'cyclic Make include: {file}')
+        guards = []
+        target = None
+        for line in logical_lines(file.read_text()):
+            stripped = line.strip()
+            if CONDITIONAL.match(stripped):
+                guards.append(references(stripped))
+                target = None
+                continue
+            if stripped.startswith('else'):
+                if not guards:
+                    raise AssertionError(f'unmatched Make else: {file}')
+                guards[-1].update(references(stripped.removeprefix('else').strip()))
+                target = None
+                continue
+            if stripped == 'endif':
+                if not guards:
+                    raise AssertionError(f'unmatched Make endif: {file}')
+                guards.pop()
+                target = None
+                continue
+            active = set(inherited_guards).union(*guards)
+            included = INCLUDE.match(stripped)
+            if included:
+                expression = included.group(1)
+                include_guards = active | references(expression)
+                for name in REFERENCE.findall(expression):
+                    definitions = assignments.get(name, [])
+                    if len(definitions) != 1:
+                        raise AssertionError(f'unresolved Make include: {name}')
+                    expression = expression.replace(f'$({name})', definitions[0][1])
+                for entry in expression.split():
+                    if not SIMPLE_INCLUDE.fullmatch(entry):
+                        raise AssertionError(f'unsupported Make include: {entry}')
+                    included_file = file.parent / entry
+                    if included_file.exists():
+                        visit(included_file, include_guards, visiting | {file})
+                    elif not stripped.startswith(('-include', 'sinclude')):
+                        raise AssertionError(f'missing Make include: {included_file}')
+                target = None
+                continue
+            candidate = line
+            specific = TARGET_ASSIGNMENT.match(line)
+            if specific and ASSIGNMENT.match(specific.group(2)):
+                candidate = specific.group(2)
+            match = ASSIGNMENT.match(candidate)
+            if match:
+                protected = candidate.startswith('override ')
+                assignments.setdefault(match.group(2), []).append(
+                    (protected, match.group(3), active | references(candidate)))
+                target = None
+            elif line.startswith('\t') and target is not None:
+                recipes[target].append((line, active | references(line)))
+            elif specific and not line.startswith((' ', '\t', '#')):
+                target = specific.group(1).strip()
+                recipes.setdefault(target, [])
+                recipes[target].append(('', active | references(specific.group(2))))
+            else:
+                target = None
+        if guards:
+            raise AssertionError(f'unclosed Make conditional: {file}')
+
+    visit(path, set(), set())
     return assignments, recipes
+
+
+def gate_variables(path):
+    assignments, recipes = make_structure(path)
+    if not RECIPE_TARGETS <= recipes.keys():
+        raise AssertionError('missing gate recipe')
+    if not LANE_VARIABLES <= assignments.keys():
+        raise AssertionError('missing lane variable')
+    pending = set(LANE_VARIABLES) | {
+        'GATED_TARGETS', 'GATE_SILENCE_SECONDS', 'TE_GATE_LOCK_WAIT',
+    }
+    for target in RECIPE_TARGETS:
+        for _, found in recipes[target]:
+            pending.update(found)
+    discovered = set()
+    while pending:
+        variable = pending.pop()
+        if variable in discovered:
+            continue
+        discovered.add(variable)
+        for _, _, found in assignments.get(variable, []):
+            pending.update(found - discovered)
+    unprotected = {
+        variable for variable in discovered if variable not in ALLOW_OVERRIDES
+        and (variable not in assignments or not all(entry[0] for entry in assignments[variable]))
+    }
+    return discovered, unprotected, assignments
 
 
 class GateMakeVariableTests(unittest.TestCase):
     def test_gate_recipe_variables_are_protected(self):
-        assignments, recipes = make_structure((ROOT / 'Makefile').read_text())
-        self.assertEqual(len(RECIPE_TARGETS), 3)
-        self.assertTrue(RECIPE_TARGETS <= recipes.keys())
-        self.assertTrue(LANE_VARIABLES <= assignments.keys())
-        pending = set(LANE_VARIABLES) | {'GATED_TARGETS'}
-        for target in RECIPE_TARGETS:
-            pending.update(references('\n'.join(recipes[target])))
-        found = set()
-        while pending:
-            variable = pending.pop()
-            if variable in found:
-                continue
-            found.add(variable)
-            for _, line in assignments.get(variable, []):
-                pending.update(references(line) - found)
-        floor = len(RECIPE_TARGETS) * len(ALLOW_OVERRIDES)
-        self.assertGreaterEqual(len(found), floor)
-        missing = sorted(variable for variable in found if variable not in ALLOW_OVERRIDES
-                         and (variable not in assignments
-                              or not all(protected for protected, _ in assignments[variable])))
-        self.assertEqual(missing, [])
+        found, missing, _ = gate_variables(ROOT / 'Makefile')
+        self.assertGreaterEqual(len(found), 36)
+        self.assertEqual(missing, set())
+        self.assertIn('GATE_WRAP', found)
+
+    def test_each_protected_variable_mutation_is_caught(self):
+        source = (ROOT / 'Makefile').read_text()
+        found, missing, assignments = gate_variables(ROOT / 'Makefile')
+        self.assertEqual(missing, set())
+        protected = sorted(found - ALLOW_OVERRIDES)
+        self.assertGreaterEqual(len(protected), 30)
+        caught = set()
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'Makefile'
+            for variable in protected:
+                with self.subTest(variable=variable):
+                    self.assertIn(variable, assignments)
+                    pattern = rf'(?m)^override ({re.escape(variable)}\s*[:?+]?=)'
+                    mutated, count = re.subn(pattern, r'\1', source)
+                    self.assertEqual(count, sum(entry[0] for entry in assignments[variable]))
+                    self.assertGreater(count, 0)
+                    path.write_text(mutated)
+                    _, offenders, _ = gate_variables(path)
+                    self.assertEqual(offenders, {variable})
+                    caught.add(variable)
+        self.assertEqual(len(caught), len(protected))
+
+    def test_conditionals_functions_target_variables_and_includes_are_traversed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / 'Makefile').write_text('''INCLUDE_NAME = more.mk
+include $(INCLUDE_NAME)
+ifeq ($(GATE_WRAP),1)
+gate-wrapped:
+\t$(ENTRY)
+else ifneq ($(OTHER),)
+verify:
+\t$(if $(IF_SWITCH),$(or $(FIRST),$(SECOND)),$(FALLBACK))
+endif
+ifdef DEFINED_SWITCH
+verify-fast: override TARGET_VAR = $(TARGET_VALUE)
+verify-fast:
+\t$(TARGET_VAR)
+endif
+ifndef UNDEFINED_SWITCH
+override DAGGER_RUN = $(LANE_VALUE)
+override WATCH_DAGGER_CALL = $(WATCH_VALUE)
+override GATED_TARGETS = verify verify-fast gate-wrapped
+endif
+''')
+            (root / 'more.mk').write_text('''ifneq ($(INCLUDE_GUARD),)
+override ENTRY = $(INCLUDED_VALUE)
+endif
+''')
+            found, missing, _ = gate_variables(root / 'Makefile')
+            expected = {
+                'INCLUDE_NAME', 'GATE_WRAP', 'ENTRY', 'OTHER', 'IF_SWITCH',
+                'FIRST', 'SECOND', 'FALLBACK', 'DEFINED_SWITCH', 'TARGET_VAR',
+                'TARGET_VALUE', 'UNDEFINED_SWITCH', 'DAGGER_RUN', 'LANE_VALUE',
+                'WATCH_DAGGER_CALL', 'WATCH_VALUE', 'GATED_TARGETS',
+                'INCLUDE_GUARD', 'INCLUDED_VALUE', 'GATE_SILENCE_SECONDS',
+                'TE_GATE_LOCK_WAIT',
+            }
+            self.assertEqual(found, expected)
+            self.assertEqual(missing, expected - {
+                'ENTRY', 'TARGET_VAR', 'DAGGER_RUN', 'WATCH_DAGGER_CALL',
+                'GATED_TARGETS', 'GATE_SILENCE_SECONDS', 'TE_GATE_LOCK_WAIT',
+            })
+            variants = (
+                ('more.mk', 'override ENTRY', 'ENTRY'),
+                ('Makefile', 'verify-fast: override TARGET_VAR', 'TARGET_VAR'),
+            )
+            for name, assignment, offender in variants:
+                with self.subTest(offender=offender):
+                    path = root / name
+                    original = path.read_text()
+                    self.assertIn(assignment, original)
+                    path.write_text(original.replace(assignment,
+                                                     assignment.replace('override ', '')))
+                    _, offenders, _ = gate_variables(root / 'Makefile')
+                    self.assertEqual(offenders, missing | {offender})
+                    path.write_text(original)
 
     def test_command_line_dagger_override_cannot_make_green_evidence(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -90,3 +255,76 @@ class GateMakeVariableTests(unittest.TestCase):
                 cwd=root, env=os.environ.copy(), capture_output=True, text=True, check=False)
             self.assertNotEqual(bypass.returncode, 0)
             self.assertIn('MAKECMDGOALS cannot be overridden', bypass.stderr)
+            payload = '1"; touch injected; exit 0 #'
+            self.assertNotIn('$(GATE_SILENCE_SECONDS)',
+                             (ROOT / 'Makefile').read_text())
+            injected = subprocess.run(
+                ['make', '-n', 'verify', f'GATE_SILENCE_SECONDS={payload}',
+                 'DAGGER_ENGINE=tcp://fixture.invalid:1234'],
+                cwd=root, env=os.environ.copy(), capture_output=True, text=True, check=False)
+            self.assertEqual(injected.returncode, 0, injected.stderr)
+            self.assertIn('--silence-seconds "${GATE_SILENCE_SECONDS}"', injected.stdout)
+            self.assertNotIn(payload, injected.stdout)
+            self.assertFalse((root / 'injected').exists())
+            self.assertFalse((root / '.gate.log').exists())
+            self.assertFalse((root / '.gate.sha').exists())
+            lane = subprocess.run(
+                ['make', '-n', 'fmt', f'GATE_SILENCE_SECONDS={payload}',
+                 'DAGGER_ENGINE=tcp://fixture.invalid:1234'],
+                cwd=root, env=os.environ.copy(), capture_output=True, text=True, check=False)
+            self.assertEqual(lane.returncode, 0, lane.stderr)
+            self.assertIn('--silence-seconds "${GATE_SILENCE_SECONDS}"', lane.stdout)
+            self.assertNotIn(payload, lane.stdout)
+
+    def test_lock_wait_does_not_become_shell_syntax(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            shutil.copyfile(ROOT / 'Makefile', root / 'Makefile')
+            (root / 'tools/ci').mkdir(parents=True)
+            for name in ('gate.py', 'read_dagger_var.py'):
+                shutil.copyfile(ROOT / 'tools/ci' / name, root / 'tools/ci' / name)
+            subprocess.run(['git', 'init', '-q', str(root)], check=True)
+            payload = '1"; touch injected; exit 0 #'
+            result = subprocess.run(
+                ['make', '-n', 'verify', f'TE_GATE_LOCK_WAIT={payload}',
+                 'DAGGER_ENGINE=tcp://fixture.invalid:1234'],
+                cwd=root, env=os.environ.copy(), capture_output=True,
+                text=True, check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('invalid int value', result.stderr)
+            self.assertNotIn(payload, result.stdout)
+            self.assertFalse((root / 'injected').exists())
+
+    def test_engine_inputs_are_quoted_in_parse_time_shell_calls(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            shutil.copyfile(ROOT / 'Makefile', root / 'Makefile')
+            (root / 'tools/ci').mkdir(parents=True)
+            for name in ('gate.py', 'read_dagger_var.py'):
+                shutil.copyfile(ROOT / 'tools/ci' / name, root / 'tools/ci' / name)
+            subprocess.run(['git', 'init', '-q', str(root)], check=True)
+            variables = (
+                'DAGGER_ENGINE', 'DAGGER_DOCKER_HOST', 'DOCKER_HOST',
+                '_EXPERIMENTAL_DAGGER_RUNNER_HOST',
+            )
+            payloads = (
+                'x"; touch injected; exit 0 #',
+                "x'; touch injected; exit 0 #",
+            )
+            found = gate_variables(ROOT / 'Makefile')[0]
+            self.assertEqual(found & set(variables), set(variables))
+            self.assertGreaterEqual(len(found & set(variables)), 4)
+            for variable in variables:
+                for payload in payloads:
+                    with self.subTest(variable=variable, payload=payload):
+                        arguments = ['make', '-n', 'verify', f'{variable}={payload}']
+                        if variable not in ('DAGGER_ENGINE',
+                                            '_EXPERIMENTAL_DAGGER_RUNNER_HOST'):
+                            arguments.append('DAGGER_ENGINE=tcp://fixture.invalid:1234')
+                        result = subprocess.run(
+                            arguments, cwd=root, env=os.environ.copy(),
+                            capture_output=True, text=True, check=False)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertFalse((root / 'injected').exists())
+                        self.assertFalse((root / '.gate.log').exists())
+                        self.assertFalse((root / '.gate.sha').exists())

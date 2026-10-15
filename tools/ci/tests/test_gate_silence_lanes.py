@@ -61,8 +61,9 @@ class GateSilenceLaneTests(unittest.TestCase):
             self.assertRegex(source, rf'(?m)^{name} := ')
         self.assertLess(source.index('GATE_SILENCE_SECONDS ?='),
                         source.index('override DAGGER_RUN :='))
+        self.assertIn('export GATE_SILENCE_SECONDS', source)
         for name in ('DAGGER_RUN', 'WATCH_DAGGER_CALL'):
-            self.assertIn('$(GATE_SCRIPT) lane --silence-seconds "$(GATE_SILENCE_SECONDS)"',
+            self.assertIn('$(GATE_SCRIPT) lane --silence-seconds "$${GATE_SILENCE_SECONDS}"',
                           protected[name])
             self.assertIn('$(DAGGER_CALL)', protected[name])
             self.assertIn('$(DAGGER_DEV_SHELL) python3 $(GATE_SCRIPT) lane',

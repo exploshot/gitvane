@@ -8,6 +8,7 @@ override MAKECMDGOALS := $(MAKECMDGOALS)
 
 override DAGGER_ENV_FILES := .env.dagger .env.dagger.local
 override read-dagger-var = $(strip $(shell python3 tools/ci/read_dagger_var.py "$(1)" $(DAGGER_ENV_FILES)))
+override shell-quote = '$(subst ','\'',$(1))'
 
 DAGGER_ENGINE := $(if $(_EXPERIMENTAL_DAGGER_RUNNER_HOST),$(_EXPERIMENTAL_DAGGER_RUNNER_HOST),$(call read-dagger-var,_EXPERIMENTAL_DAGGER_RUNNER_HOST))
 DAGGER_DOCKER_HOST := $(if $(DOCKER_HOST),$(DOCKER_HOST),$(call read-dagger-var,DOCKER_HOST))
@@ -47,12 +48,13 @@ override DAGGER_CALL := dagger call --progress plain
 override GATE_SCRIPT := tools/ci/gate.py
 override GATE_SILENCE_DEFAULT_SECONDS := 1500
 GATE_SILENCE_SECONDS ?= $(GATE_SILENCE_DEFAULT_SECONDS)
-override DAGGER_RUN := $(DAGGER_PREFLIGHT)$(DAGGER_DEV_SHELL) python3 $(GATE_SCRIPT) lane --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(DAGGER_CALL) -m ci
-override WATCH_DAGGER_CALL := $(DAGGER_PREFLIGHT)$(DAGGER_DEV_SHELL) python3 $(GATE_SCRIPT) lane --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(DAGGER_CALL)
+export GATE_SILENCE_SECONDS
+override DAGGER_RUN := $(DAGGER_PREFLIGHT)$(DAGGER_DEV_SHELL) python3 $(GATE_SCRIPT) lane --silence-seconds "$${GATE_SILENCE_SECONDS}" -- $(DAGGER_CALL) -m ci
+override WATCH_DAGGER_CALL := $(DAGGER_PREFLIGHT)$(DAGGER_DEV_SHELL) python3 $(GATE_SCRIPT) lane --silence-seconds "$${GATE_SILENCE_SECONDS}" -- $(DAGGER_CALL)
 override GATE_DAGGER_RUN := $(DAGGER_CALL) -m ci
 override LANE_CACHE_BUST := $(call read-dagger-var,LANE_CACHE_BUST)
 override LANE_RUN_ID := $(if $(LANE_CACHE_BUST),$(shell python3 -c 'import uuid; print(uuid.uuid4())'),)
-override GATE_LOCK = $(shell python3 $(GATE_SCRIPT) lock-path --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)")
+override GATE_LOCK = $(shell python3 $(GATE_SCRIPT) lock-path --engine $(call shell-quote,$(DAGGER_ENGINE)) --docker-host $(call shell-quote,$(DAGGER_DOCKER_HOST)))
 override GATE_EVIDENCE_LOCK = $(shell git rev-parse --git-path gate.evidence.lock)
 override GATE_RAW_LOG = $(shell git rev-parse --git-path gate.raw.log)
 override GATE_LOG := .gate.log
@@ -61,6 +63,7 @@ override GATE_FAST_LOG := .gate.fast.log
 override GATE_FAST_SHA := .gate.fast.sha
 override GATE_HOST_OS := $(shell uname -s)
 TE_GATE_LOCK_WAIT ?= 0
+export TE_GATE_LOCK_WAIT
 override GATE_CARGO_JOBS := $(call read-dagger-var,GATE_CARGO_JOBS)
 override GATE_LANES := $(call read-dagger-var,GATE_LANES)
 override VERIFY_REPORT_ALL := $(call read-dagger-var,VERIFY_REPORT_ALL)
@@ -88,7 +91,7 @@ ifeq ($(GATE_WRAP),1)
 .PHONY: $(MAKECMDGOALS) gate-wrapped
 $(MAKECMDGOALS): gate-wrapped
 gate-wrapped:
-	@python3 $(GATE_SCRIPT) locked-shell --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)" --wait "$(TE_GATE_LOCK_WAIT)" --goal "$(MAKECMDGOALS)" -- -eu -o pipefail -c '$(MAKE) --no-print-directory $(MAKECMDGOALS)'
+	@python3 $(GATE_SCRIPT) locked-shell --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)" --wait "$${TE_GATE_LOCK_WAIT}" --goal "$(MAKECMDGOALS)" -- -eu -o pipefail -c '$(MAKE) --no-print-directory $(MAKECMDGOALS)'
 else
 .PHONY: fmt lint test test-fe verify-fast verify generate-types check-ipc-bindings capture-ipc-bindings-contract generate-lockfile generate-web-lockfile generate-cargo-lockfile lint-musl typecheck lint-fe test-repository-leases build _tauri-build _tauri-macos-experimental-build
 
@@ -392,7 +395,7 @@ lint-fe:
 
 verify-fast:
 	@trap 'rm -f "$(GATE_RAW_LOG).fast.verdict"' EXIT; \
-	python3 $(GATE_SCRIPT) preflight --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --log "$(GATE_RAW_LOG).fast.verdict" || exit 1; \
+	python3 $(GATE_SCRIPT) preflight --engine $(call shell-quote,$(DAGGER_ENGINE)) --docker-host $(call shell-quote,$(DAGGER_DOCKER_HOST)) --log "$(GATE_RAW_LOG).fast.verdict" || exit 1; \
 	set --; \
 	sdk="$${MACOS_SDK:-}"; \
 	if [ -z "$$sdk" ] && [ "$(GATE_HOST_OS)" = Darwin ]; then sdk=$$(xcrun --sdk macosx --show-sdk-path 2>/dev/null) || sdk=; fi; \
@@ -402,14 +405,14 @@ verify-fast:
 	fi; \
 	rm -f "$(GATE_FAST_LOG)" "$(GATE_FAST_SHA)"; \
 	if [ -z "$$(git status --porcelain --untracked-files=all)" ]; then \
-		$(DAGGER_DEV_SHELL) python3 $(GATE_SCRIPT) verify --fast --stream --log "$(GATE_FAST_LOG)" --stamp "$(GATE_FAST_SHA)" --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) "$$@"; \
+		$(DAGGER_DEV_SHELL) python3 $(GATE_SCRIPT) verify --fast --stream --log "$(GATE_FAST_LOG)" --stamp "$(GATE_FAST_SHA)" --raw "$(GATE_RAW_LOG)" --silence-seconds "$${GATE_SILENCE_SECONDS}" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) "$$@"; \
 	else \
-		$(DAGGER_DEV_SHELL) python3 $(GATE_SCRIPT) run --stream --log "$(GATE_RAW_LOG).fast.verdict" --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) "$$@"; \
+		$(DAGGER_DEV_SHELL) python3 $(GATE_SCRIPT) run --stream --log "$(GATE_RAW_LOG).fast.verdict" --raw "$(GATE_RAW_LOG)" --silence-seconds "$${GATE_SILENCE_SECONDS}" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) "$$@"; \
 	fi
 
 verify:
 	@rm -f "$(GATE_LOG)" "$(GATE_SHA)"; \
-	python3 $(GATE_SCRIPT) preflight --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --log "$(GATE_LOG)" || exit 1; \
+	python3 $(GATE_SCRIPT) preflight --engine $(call shell-quote,$(DAGGER_ENGINE)) --docker-host $(call shell-quote,$(DAGGER_DOCKER_HOST)) --log "$(GATE_LOG)" || exit 1; \
 	set --; \
 	sdk="$${MACOS_SDK:-}"; \
 	if [ -z "$$sdk" ] && [ "$(GATE_HOST_OS)" = Darwin ]; then sdk=$$(xcrun --sdk macosx --show-sdk-path 2>/dev/null) || sdk=; fi; \
@@ -417,7 +420,7 @@ verify:
 		test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { printf '%s\n' 'GATE RED' 'verify: MACOS_SDK does not point to a complete macOS SDK directory' > "$(GATE_LOG)"; echo 'verify: MACOS_SDK does not point to a complete macOS SDK directory' >&2; exit 1; }; \
 		set -- "--macos-sdk=$$sdk"; \
 	fi; \
-	$(DAGGER_DEV_SHELL) python3 $(GATE_SCRIPT) verify --stream --log "$(GATE_LOG)" --stamp "$(GATE_SHA)" --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(GATE_DAGGER_RUN) verify --source=. --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) $(GATE_REPORT_ALL_ARG) "$$@"
+	$(DAGGER_DEV_SHELL) python3 $(GATE_SCRIPT) verify --stream --log "$(GATE_LOG)" --stamp "$(GATE_SHA)" --raw "$(GATE_RAW_LOG)" --silence-seconds "$${GATE_SILENCE_SECONDS}" -- $(GATE_DAGGER_RUN) verify --source=. --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) $(GATE_REPORT_ALL_ARG) "$$@"
 
 .PHONY: test-youtrack
 test-youtrack:

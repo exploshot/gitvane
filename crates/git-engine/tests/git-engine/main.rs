@@ -137,8 +137,6 @@ mod history_purge;
 mod history_search;
 #[path = "../history_stream.rs"]
 mod history_stream;
-#[path = "../incremental_history.rs"]
-mod incremental_history;
 #[path = "../hunk_identity_scaling.rs"]
 mod hunk_identity_scaling;
 #[path = "../incremental_history.rs"]

@@ -13,7 +13,7 @@ import { REVIEW_ANALYSIS_COPY, REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS, REVIEW_CONST
 import { REVIEW_SHORTCUT_KEYS } from '@/constants/reviewShortcuts'
 import { PREVIEW_COPY } from '@/constants/preview'
 import { useProvidersStore } from '@/stores/providers'
-import { REVIEW_REPOSITORY_LINK_COPY, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
+import { REVIEW_REPOSITORY_LINK_COPY, REVIEW_REPOSITORY_UNAVAILABLE, reviewRepositoryUnavailableMessageKey } from '@/constants/reviewRepository'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
@@ -928,7 +928,14 @@ describe('GcReviewWorkspaceView', () => {
     await flushPromises()
     expect(wrapper.find('.review-analysis-panel').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('Opaque failure')
-    expect(useToastStore().items).toHaveLength(0)
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({
+      failure: { kind: 'review-analysis', code: 'not_found' },
+      text: REVIEW_REPOSITORY_UNAVAILABLE,
+      action: { label: REVIEW_ANALYSIS_COPY.retry },
+    })
+    expect(messages[0]?.action?.run).toEqual(expect.any(Function))
     expect(store.active.repositoryUnavailable).toBe(true)
     expect(store.active.analyzing).toBe(false)
     expect(store.active.recovery).toBe('linkLocalRepository')
@@ -957,7 +964,13 @@ describe('GcReviewWorkspaceView', () => {
     const store = useReviewAnalysisStore()
     expect(store.active.recovery).toBe('linkLocalRepository')
     expect(store.active.analysis).toBeNull()
-    expect(useMessagesStore().items.filter(item => item.text === REVIEW_REPOSITORY_UNAVAILABLE)).toHaveLength(1)
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({
+      key: reviewRepositoryUnavailableMessageKey(record.context),
+      text: REVIEW_REPOSITORY_UNAVAILABLE,
+      action: { label: REVIEW_ANALYSIS_COPY.retry },
+    })
     expect(wrapper.text()).not.toContain(refusal.error.message)
     const resolutions = commands.resolveReviewTabRepository.mock.calls.length
     const loads = fixtureAnalysis.mock.calls.length

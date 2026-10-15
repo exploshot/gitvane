@@ -32,7 +32,9 @@ function publishAssociationFailure(id: string, state: Association, error: IpcErr
     || error.code === REVIEW_REPOSITORY_NOT_IN_SESSION || error.code === REVIEW_REPOSITORY_PATH_UNAVAILABLE
   state.error = state.repositoryUnavailable ? REVIEW_REPOSITORY_UNAVAILABLE : error.message
   const messages = useMessagesStore()
-  const key = state.repositoryUnavailable ? reviewRepositoryUnavailableMessageKey(id) : `stack-review:${id}`
+  const review = useReviewTabsStore().records[id]
+  if (review === undefined) throw new Error(`Missing review tab for ${id}`)
+  const key = state.repositoryUnavailable ? reviewRepositoryUnavailableMessageKey(review.context) : `stack-review:${id}`
   if (!state.repositoryUnavailable || !messages.items.some(item => item.key === key && item.text === state.error)) {
     messages.add({ key, severity: 'error', source: copy.title, text: state.error })
   }

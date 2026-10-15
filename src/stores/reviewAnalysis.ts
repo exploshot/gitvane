@@ -1,7 +1,7 @@
 import { isSuperseded } from '@/utils/superseded'
 import { defineStore } from 'pinia'
 import { markRaw, toRaw, watch } from 'vue'
-import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_NOT_IN_SESSION, REVIEW_REPOSITORY_PATH_UNAVAILABLE, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
+import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_NOT_IN_SESSION, REVIEW_REPOSITORY_PATH_UNAVAILABLE, REVIEW_REPOSITORY_UNAVAILABLE, reviewRepositoryUnavailableMessageKey } from '@/constants/reviewRepository'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { clearCredentialStoreCooldown } from '@/api/credentialStore'
 
@@ -625,10 +625,18 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const record = this.active
       const failedPages = reportableFailedPages(record)
       const failure = reportableFailure(record)
-      const toast = toasts.items.find(item => item.key === activeToastKey)
+      const messageKey = failure?.repositoryUnavailable === true
+        ? reviewRepositoryUnavailableMessageKey(review) : activeToastKey
+      const toast = toasts.items.find(item => item.key === messageKey)
       if (failure === undefined && failedPages.length === 0) {
-        if (toast !== undefined) toasts.remove(activeToastKey)
-        useMessagesStore().dismissKey(activeToastKey)
+        toasts.remove(activeToastKey)
+        const messages = useMessagesStore()
+        messages.dismissKey(activeToastKey)
+        const repositoryKey = reviewRepositoryUnavailableMessageKey(review)
+        if (messages.items.some(item => item.key === repositoryKey && item.identity.kind === 'review-analysis')) {
+          messages.dismissKey(repositoryKey)
+          toasts.remove(repositoryKey)
+        }
         return
       }
       const headOid = record.manifest?.scope.headOid ?? this.activeHeadOid
@@ -637,7 +645,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const message = failure?.message ?? record.pageErrors[failedPages[0]!]
       if (message === undefined) return
       const detail = failure?.details ?? record.pageErrorDetails[failedPages[0]!]
-      if (toast?.message === message && toast.details === detail) return
+      if (toast?.message === message && toast.details === detail && toast.action !== undefined) return
       const generation = this.requestGeneration
       let toastId: number | null = null
       const canRetry = (): boolean => this.reviewViewMounted && this.activeReview !== null && sameReview(this.activeReview, review)
@@ -649,7 +657,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         && (reportableFailure(this.active) !== undefined || reportableFailedPages(this.active).length > 0)
         && useMessagesStore().items.some(item => item.id === toastId)
       toastId = useMessagesStore().add({
-        key: activeToastKey,
+        key: messageKey,
         identity: { kind: 'review-analysis', subject: activeToastKey },
         failure: { kind: 'review-analysis', code: failure?.code ?? record.pageErrorCodes[failedPages[0]!] ?? 'ipc',
           provider: review.connectionId, repository: review.fullPath },

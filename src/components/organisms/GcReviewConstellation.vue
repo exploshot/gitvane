@@ -28,6 +28,7 @@ const props = withDefaults(defineProps<ReviewConstellationProps>(), {
   loading: false,
   analyzing: false,
   recovery: null,
+  hasFailure: false,
   repositoryUnavailable: false,
   canRecover: false,
   recovering: false,
@@ -121,7 +122,7 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
           :line="emptyLine"
           :detail="emptyDetail"
         />
-        <GcButton v-if="!canRecover"
+        <GcButton v-if="!hasFailure"
           variant="primary"
           :disabled="actionDisabled"
           @click="primaryAction"

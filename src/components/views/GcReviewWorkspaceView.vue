@@ -142,6 +142,7 @@ const draftSavedAt = computed(() => {
 })
 const mode = computed<ReviewMode>(() => record.value?.section === 'constellation' ? 'constellation' : 'files')
 const canAnalyze = computed(() => account.value !== null && analysis.active.analysis === null
+  && analysis.active.error === null
   && analysis.active.recovery !== 'linkLocalRepository'
   && !analysis.active.loading && !analysis.active.analyzing)
 const canRecover = computed(() => analysis.active.recovery === 'syncAndRetry')

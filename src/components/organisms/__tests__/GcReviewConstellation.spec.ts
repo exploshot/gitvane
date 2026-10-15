@@ -876,11 +876,20 @@ describe('GcReviewConstellation', () => {
 
   it('leaves sync recovery to Messages', () => {
     const wrapper = mount(GcReviewConstellation, {
-      props: { analysis: null, density: '1x', canRecover: true },
+      props: { analysis: null, density: '1x', canRecover: true, hasFailure: true },
     })
     expect(wrapper.findAll('.review-constellation-empty button')).toHaveLength(0)
     expect(wrapper.text()).not.toContain(REVIEW_ANALYSIS_COPY.retry)
     expect(wrapper.emitted('recover')).toBeUndefined()
+    expect(wrapper.emitted('analyze')).toBeUndefined()
+  })
+
+  it('leaves failures without a recovery type to Messages', () => {
+    const wrapper = mount(GcReviewConstellation, {
+      props: { analysis: null, density: '1x', recovery: null, hasFailure: true },
+    })
+    expect(wrapper.find('.review-constellation-empty').exists()).toBe(true)
+    expect(wrapper.findAll('.review-constellation-empty button')).toHaveLength(0)
     expect(wrapper.emitted('analyze')).toBeUndefined()
   })
 

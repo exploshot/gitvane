@@ -14,6 +14,7 @@ export interface ReviewConstellationProps {
   loading?: boolean
   analyzing?: boolean
   recovery?: ReviewAnalysisRecovery | null
+  hasFailure?: boolean
   repositoryUnavailable?: boolean
   canRecover?: boolean
   recovering?: boolean

@@ -239,6 +239,7 @@ defineExpose({
                 :density-busy="analysis.active.preferencesLoading"
                 :expanded-node-keys-by-stack-id="expansionKeysByStackId"
                 :recovery="analysis.active.recovery"
+                :has-failure="analysis.active.error !== null || Object.keys(analysis.active.pageErrors).length > 0"
                 :repository-unavailable="analysis.active.repositoryUnavailable"
                 :can-recover="canRecover"
                 :loading="analysis.active.loading"

@@ -1578,11 +1578,11 @@ describe('review analysis store', () => {
     expect(messages[0]?.action?.run).toEqual(expect.any(Function))
     expect(useToastStore().items).toHaveLength(1)
     const canvas = mount(GcReviewConstellation, { props: {
-      analysis: store.active.analysis, density: store.active.density,
+      analysis: store.active.analysis, density: store.active.density, hasFailure: store.active.error !== null,
     } })
     expect(canvas.find('.review-constellation-error').exists()).toBe(false)
     expect(canvas.find('[role="alert"]').exists()).toBe(false)
-    expect(canvas.get('.review-constellation-empty button').text()).toBe(REVIEW_ANALYSIS_COPY.analyze)
+    expect(canvas.findAll('.review-constellation-empty button')).toHaveLength(0)
     expect(canvas.text()).not.toContain(REVIEW_ANALYSIS_COPY.storageFailed)
     expect(canvas.text()).not.toContain(REVIEW_ANALYSIS_COPY.retry)
   })

@@ -505,9 +505,8 @@ impl ReadOperation {
             Self::DiffContext { .. } => GitOperationKind::HeavyRead,
             Self::WorkingFile { .. } => GitOperationKind::Read,
             Self::FileHistory { .. } | Self::FileAtRevision { .. } => GitOperationKind::HeavyRead,
-            Self::FileBlame { .. } | Self::GraphPage { .. } | Self::LogPage { .. } => {
-                GitOperationKind::BackgroundRead
-            }
+            Self::FileBlame { .. } => GitOperationKind::BackgroundRead,
+            Self::GraphPage { .. } | Self::LogPage { .. } => GitOperationKind::IndexedRead,
             Self::GraphRefsPage { .. } => GitOperationKind::Read,
             Self::Changelog { .. } => GitOperationKind::HeavyRead,
             Self::HistorySearch { .. } => GitOperationKind::BackgroundRead,

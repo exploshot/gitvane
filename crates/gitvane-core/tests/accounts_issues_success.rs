@@ -864,14 +864,12 @@ async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust()
     ));
     assert_eq!(list_connections_impl(&service).await?.len(), 1);
     assert!(!credentials.0.lock().map_err(|_| "credentials lock unavailable")?.is_empty());
-    store::put_repository_tracker_binding(
-        &sql,
-        &RepositoryTrackerBinding {
-            repository_path: path.clone(),
-            connection_id: connection.connection_id.clone(),
-            prefixes: vec!["NGG".to_owned()],
-        },
-    )?;
+    let tracker_binding = RepositoryTrackerBinding {
+        repository_path: path.clone(),
+        connection_id: connection.connection_id.clone(),
+        prefixes: vec!["NGG".to_owned()],
+    };
+    store::put_repository_tracker_binding(&sql, &tracker_binding)?;
     let preview = preview_admitted(
         &service,
         path.clone(),
@@ -883,6 +881,38 @@ async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust()
     )
     .await?;
     assert!(!admitted_bindings(Arc::clone(&sql), path.clone()).await?.is_empty());
+    let cached_admissions = AtomicUsize::new(0);
+    let denied_cached_preview = preview_admitted(
+        &service,
+        path.clone(),
+        connection.connection_id.clone(),
+        "NGG-7".to_owned(),
+        |_store, _path| async {
+            cached_admissions.fetch_add(1, Ordering::SeqCst);
+            Err::<Vec<RepositoryTrackerBinding>, PreviewTestError>(PreviewTestError::from(
+                Error::Validation { reason: "repository admission denied".to_owned() },
+            ))
+        },
+    )
+    .await;
+    assert!(denied_cached_preview.is_err());
+    assert_eq!(cached_admissions.load(Ordering::SeqCst), 1);
+    store::remove_repository_tracker_binding(&sql, Path::new(&path), &connection.connection_id)?;
+    let removed_binding_preview = preview_admitted(
+        &service,
+        path.clone(),
+        connection.connection_id.clone(),
+        "NGG-7".to_owned(),
+        |store, path| async move {
+            admitted_bindings(store, path).await.map_err(PreviewTestError::from)
+        },
+    )
+    .await;
+    assert!(matches!(
+        removed_binding_preview,
+        Err(PreviewTestError { _error: Error::Validation { .. } })
+    ));
+    store::put_repository_tracker_binding(&sql, &tracker_binding)?;
     let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
     let (release_tx, release_rx) = tokio::sync::oneshot::channel();
     let edit_service = Arc::clone(&service);

@@ -343,7 +343,7 @@ async fn execution_slot_waiters_count_toward_the_registered_job_bound() {
 }
 
 #[tokio::test]
-async fn diff_file_list_waits_when_background_records_cannot_be_evicted() {
+async fn diff_file_list_registers_when_background_records_cannot_be_evicted() {
     let scheduler = GitScheduler::new(SchedulerLimits {
         admitted: 1,
         records: MIXED_RECORD_CAPACITY,
@@ -390,15 +390,16 @@ async fn diff_file_list_waits_when_background_records_cannot_be_evicted() {
     assert_pending(file_list.as_mut()).await;
     let file_was_registered = scheduler.poll(&file_id).is_ok();
     let submitted_before_release = scheduler.submitted_job_count();
-    release_holder.send(()).unwrap();
     release_file.send(()).unwrap();
-    holder.await.unwrap().unwrap();
     tokio::time::timeout(DEADLINE, file_list).await.unwrap().unwrap();
+    assert!(!holder.is_finished());
+    release_holder.send(()).unwrap();
+    holder.await.unwrap().unwrap();
     for (_, waiting) in queued_background {
         tokio::time::timeout(DEADLINE, waiting).await.unwrap().unwrap();
     }
-    assert_eq!(submitted_before_release, MIXED_RECORD_CAPACITY);
-    assert!(!file_was_registered);
+    assert_eq!(submitted_before_release, MIXED_RECORD_CAPACITY + 1);
+    assert!(file_was_registered);
 }
 
 #[tokio::test]
@@ -851,7 +852,7 @@ async fn queued_headless_job_cancellation_keeps_the_closure_unexecuted() {
 
 fn repository_concurrency(scheduler: &GitScheduler, kind: GitOperationKind) -> usize {
     match kind {
-        GitOperationKind::IndexedRead => scheduler.interactive_read_capacity(),
+        GitOperationKind::IndexedRead => scheduler.indexed_read_capacity(),
         GitOperationKind::BackgroundRead => scheduler.background_read_capacity(),
         _ => 1,
     }
@@ -1024,7 +1025,7 @@ async fn indexed_read_keeps_ordinary_reads_available_and_observes_shutdown() {
 }
 
 #[tokio::test]
-async fn indexed_reads_wait_for_global_admission() {
+async fn indexed_reads_keep_a_separate_admission_from_ordinary_reads() {
     let scheduler = GitScheduler::new(workspace_runtime::jobs::SchedulerLimits {
         admitted: 1,
         records: 8,
@@ -1048,7 +1049,7 @@ async fn indexed_reads_wait_for_global_admission() {
             )
             .await
     });
-    let started = tokio::time::timeout(DEADLINE, started).await;
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
     let called = Arc::new(AtomicBool::new(false));
     let executed = Arc::clone(&called);
     let waiting_scheduler = scheduler.clone();
@@ -1065,13 +1066,12 @@ async fn indexed_reads_wait_for_global_admission() {
             )
             .await
     });
-    assert_eq!(scheduler.admitted_count(), 1);
-    let _ = release.send(());
-    let result = held.await;
-    started.unwrap().unwrap();
-    result.unwrap().unwrap();
     tokio::time::timeout(DEADLINE, indexed).await.unwrap().unwrap().unwrap();
     assert!(called.load(Ordering::SeqCst));
+    assert!(!held.is_finished());
+    assert_eq!(scheduler.admitted_count(), 1);
+    release.send(()).unwrap();
+    held.await.unwrap().unwrap();
     assert_eq!(scheduler.admitted_count(), 0);
 }
 

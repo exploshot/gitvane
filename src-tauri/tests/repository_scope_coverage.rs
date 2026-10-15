@@ -50,9 +50,10 @@ const AGENT_TOOLING_SCOPED_COMMANDS: [(&str, &str, &str); 5] = [
     ("set_mcp_server_activation", "set_mcp_server_activation", "admit_path"),
     ("get_tooling_configuration_status", "get_tooling_configuration_status", "admit_path"),
 ];
-const CHOKEPOINTS: [&str; 18] = [
+const CHOKEPOINTS: [&str; 19] = [
     "admit_conflict_agent_repository",
     "run_repository_operation",
+    "run_repository_request_operation",
     "run_repository_identity_operation",
     "run_repository_identity_job_operation",
     "run_repository_workdir_operation",
@@ -3308,11 +3309,9 @@ fn provider_link_path_responses_require_repository_scope_admission() {
     let wrapper = dispatch_functions
         .get("admitted_worktree_for_common_directory")
         .expect("admission wrapper must exist");
-    assert!(history_call_names(&wrapper.block).contains("admitted_worktree_in_scope"));
-    let scoped = dispatch_functions
-        .get("admitted_worktree_in_scope")
-        .expect("scoped admission helper must exist");
-    assert!(history_call_names(&scoped.block).contains("admitted_worktree_for_common_directory"));
+    let wrapper_calls = history_call_names(&wrapper.block);
+    assert!(wrapper_calls.contains("repository_scope"));
+    assert!(wrapper_calls.contains("admitted_worktree_for_common_directory"));
     let scope = parse("../crates/workspace-runtime/src/repository_scope.rs");
     let admission =
         impl_method(&scope, "RepositoryScope", "admitted_worktree_for_common_directory");
@@ -5356,7 +5355,7 @@ fn history_index_keeps_original_admission_through_background_dispatch() {
                         !calls.contains("identity"),
                         "background worker must not refresh the captured grant"
                     );
-                    assert!(calls.contains("run"));
+                    assert!(calls.contains("run_owned_cancellable"));
                 }
                 found.insert(name);
             }
@@ -5690,8 +5689,12 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
         } else {
             assert!(cli_calls.variants.contains(variant), "{helper} must read {variant}");
         }
-        assert!(cli_calls.calls.iter().any(|call| call == "read"));
+        let read_call = if variant == "Diff" { "read_diff_with_progress" } else { "read" };
+        assert!(cli_calls.calls.iter().any(|call| call == read_call), "{helper}");
     }
+    let target = parse("../crates/cli/src/target.rs");
+    let local_diff = impl_method(&target, "Local", "read_diff_with_progress");
+    assert!(history_call_names(&local_diff.block).contains("execute_read"));
     let stash = parse("../crates/cli/src/commands/stash.rs");
     let snapshot = stash
         .items
@@ -5870,9 +5873,26 @@ fn verified_mutation_registry_commands() -> BTreeSet<String> {
     let mut admitted_calls = OrderedReadCalls::default();
     admitted_calls.visit_block(&functions["execute_admitted_guarded_mutation"].block);
     assert!(!admitted_calls.calls.iter().any(|call| call == "admit"));
+    let admission = parse("../crates/workspace-runtime/src/repository_scope.rs");
+    let admission_helpers = free_functions(&admission);
+    let shared_guard = admission_helpers
+        .get("admit_and_validate_scheduled_repository")
+        .expect("shared scheduled admission helper");
     let mut local_guard = OrderedReadCalls::default();
     local_guard.visit_block(&functions["execute_guarded_mutation"].block);
-    assert!(local_guard.calls.iter().any(|call| call == "admit"));
+    assert_eq!(
+        local_guard
+            .calls
+            .iter()
+            .filter(|call| *call == "admit_and_validate_scheduled_repository")
+            .count(),
+        1
+    );
+    let mut shared_calls = OrderedReadCalls::default();
+    shared_calls.visit_block(&shared_guard.block);
+    let shared_position = |name| shared_calls.calls.iter().position(|call| call == name).unwrap();
+    assert!(shared_position("admit") < shared_position("run"));
+    assert!(shared_position("run") < shared_position("validate_repository_admission"));
     assert_eq!(
         local_guard
             .calls
@@ -6023,6 +6043,9 @@ fn typed_mutations_preserve_admission_and_mutation_queue() {
     let mut delegation = OrderedReadCalls::default();
     delegation.visit_block(&execute.block);
     assert!(delegation.calls.iter().any(|call| call == "execute_admitted_guarded_mutation"));
+    let admission = parse("../crates/workspace-runtime/src/repository_scope.rs");
+    let admission_helpers = free_functions(&admission);
+    queue.visit_block(&admission_helpers["admit_and_validate_scheduled_repository"].block);
     queue.visit_block(&admitted.block);
     assert_eq!(queue.kinds, ["Read", "Mutation"]);
     let dispatch = parse("src/ipc/dispatch.rs");
@@ -6078,8 +6101,13 @@ fn verified_transport_registry_commands() -> BTreeSet<String> {
     assert!(matches!(functions["dispatch_transport"].vis, syn::Visibility::Inherited));
     let mut local_guard = OrderedReadCalls::default();
     local_guard.visit_block(&functions["execute_guarded_transport"].block);
+    let admission_source = parse("../crates/workspace-runtime/src/repository_scope.rs");
+    let admission_helpers = free_functions(&admission_source);
+    let shared_guard = admission_helpers
+        .get("admit_and_validate_scheduled_repository")
+        .expect("shared scheduled admission helper");
     let mut scheduled_admission = ScheduledReadClosures::default();
-    scheduled_admission.visit_block(&functions["execute_guarded_transport"].block);
+    scheduled_admission.visit_block(&shared_guard.block);
     assert_eq!(scheduled_admission.bodies.len(), 1);
 
     let mut scheduled_execution = ScheduledReadClosures::default();
@@ -6093,10 +6121,23 @@ fn verified_transport_registry_commands() -> BTreeSet<String> {
     assert!(!admission.calls.iter().any(|call| call == "admit"));
     assert!(!admission.calls.iter().any(|call| call == "dispatch_transport"));
 
+    let mut shared_calls = OrderedReadCalls::default();
+    shared_calls.visit_block(&shared_guard.block);
+    let shared_pos = |name| shared_calls.calls.iter().position(|call| call == name).unwrap();
+    assert!(shared_pos("admit") < shared_pos("run"));
     let guard_pos = |name| local_guard.calls.iter().position(|call| call == name).unwrap();
-    assert!(guard_pos("admit") < guard_pos("run"));
-    assert!(guard_pos("admit") < guard_pos("execute_admitted_guarded_transport"));
-    assert_eq!(local_guard.calls.iter().filter(|call| *call == "admit").count(), 1);
+    assert!(
+        guard_pos("admit_and_validate_scheduled_repository")
+            < guard_pos("execute_admitted_guarded_transport")
+    );
+    assert_eq!(
+        local_guard
+            .calls
+            .iter()
+            .filter(|call| *call == "admit_and_validate_scheduled_repository")
+            .count(),
+        1
+    );
     assert_eq!(
         local_guard
             .calls
@@ -7558,8 +7599,8 @@ fn issue_tracker_commands_reach_the_grant_chokepoint_before_the_core_uses_bindin
         .into_iter()
         .filter(|(name, _)| name.ends_with(CORE_ADMITTED_SUFFIX))
         .collect();
-    let delegating = ["list_assigned_admitted", "list_open_admitted"];
-    for wrapper in delegating {
+    let list_delegating = ["list_assigned_admitted", "list_open_admitted"];
+    for wrapper in list_delegating {
         let function = admitted.get(wrapper).expect("registered issue list wrapper");
         assert!(
             history_call_names(&function.block).contains("list_issues_admitted"),
@@ -7567,17 +7608,38 @@ fn issue_tracker_commands_reach_the_grant_chokepoint_before_the_core_uses_bindin
         );
     }
     referenced.insert("list_issues_admitted".to_owned());
+    let preview = admitted.get("preview_admitted").expect("registered preview entrypoint");
+    let request =
+        admitted.get("preview_request_admitted").expect("registered preview request entrypoint");
+    let warm = admitted.get("warm_previews_admitted").expect("registered warm preview entrypoint");
+    for function in [preview, request] {
+        assert!(history_call_names(&function.block).contains("preview_admitted_with_request"));
+    }
+    assert!(history_call_names(&warm.block).contains("warm_previews_inner"));
+    let core_functions = free_functions(&core);
+    for helper in ["preview_admitted_with_request", "warm_previews_inner"] {
+        let function = core_functions.get(helper).expect("preview admission delegate");
+        assert!(history_call_names(&function.block).contains("preview_connection_admitted"));
+    }
+    referenced.insert("preview_connection_admitted".to_owned());
     assert_eq!(
         admitted.keys().cloned().collect::<BTreeSet<String>>(),
         referenced,
         "every core {CORE_ISSUE_TRACKER_MODULE}::*{CORE_ADMITTED_SUFFIX} function must be reached \
          from a registered command, and every reference must resolve to one"
     );
+    let forwarding = [
+        "list_assigned_admitted",
+        "list_open_admitted",
+        "preview_admitted",
+        "preview_request_admitted",
+        "warm_previews_admitted",
+    ];
     let skipping: Vec<&String> = admitted
         .iter()
         .filter(|(name, function)| {
             let uses = NamedUses::of_block(CORE_ADMISSION_PARAMETER, &function.block);
-            let forwarded = delegating.contains(&name.as_str()) && uses.paths > 0;
+            let forwarded = forwarding.contains(&name.as_str()) && uses.paths > 0;
             !typed_parameter_names(&function.sig)
                 .iter()
                 .any(|name| name == CORE_ADMISSION_PARAMETER)

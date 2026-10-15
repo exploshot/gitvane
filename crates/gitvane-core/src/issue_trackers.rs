@@ -47,7 +47,6 @@ const MAX_PREFIX_BYTES: usize = 16;
 const MAX_ISSUE_DIGITS: usize = 10;
 pub const MAX_ISSUE_PREFIX_SCAN_BYTES: usize = 65_536;
 pub const MAX_DETECTED_ISSUE_PREFIXES: usize = 256;
-const PREVIEW_BINDING_CAPACITY: usize = 256;
 pub const PREVIEW_REQUEST_CAPACITY: usize = 64;
 const PREVIEW_REQUEST_ID_CAPACITY: usize = 64;
 
@@ -405,7 +404,6 @@ pub struct TrackerService {
     http: Arc<dyn TrackerHttpClient>,
     edits: Mutex<()>,
     cache: PreviewCache,
-    preview_bindings: Mutex<HashMap<(String, String, u64), PreviewBinding>>,
     preview_clients: Mutex<PreviewClients>,
     jira_preview_factory: Arc<JiraPreviewFactory>,
     preview_requests: StdMutex<PreviewRequests>,
@@ -414,7 +412,6 @@ pub struct TrackerService {
     assets: Arc<TrackerAssets>,
 }
 
-#[derive(Clone)]
 struct PreviewBinding {
     connection: TrackerConnection,
     prefixes: HashSet<String>,
@@ -533,7 +530,6 @@ impl TrackerService {
             http,
             edits: Mutex::new(()),
             cache: PreviewCache::default(),
-            preview_bindings: Mutex::new(HashMap::new()),
             preview_clients: Mutex::new(HashMap::new()),
             jira_preview_factory,
             preview_requests: StdMutex::new(PreviewRequests::default()),
@@ -549,7 +545,6 @@ impl TrackerService {
 
     async fn invalidate_connection(&self, connection_id: &str) -> Result<(), Error> {
         self.cache.invalidate_connection(connection_id)?;
-        self.preview_bindings.lock().await.retain(|(_, id, _), _| id != connection_id);
         self.preview_clients.lock().await.retain(|(id, _), _| id != connection_id);
         self.assets.invalidate_connection(connection_id)?;
         self.issue_lists.invalidate_connection(connection_id).await?;
@@ -1114,41 +1109,23 @@ where
     Fut: Future<Output = Result<Vec<RepositoryTrackerBinding>, E>>,
     E: From<Error>,
 {
+    let candidates = admitted(Arc::clone(&service.store), repo_path.clone()).await?;
     let generation = service.cache.snapshot(&connection_id)?;
-    let key = (repo_path.clone(), connection_id.clone(), generation.number());
-    let cached = service.preview_bindings.lock().await.get(&key).cloned();
-    let binding = if let Some(binding) = cached {
-        if !binding.prefixes.contains(prefix) {
-            return Err(E::from(invalid(PREFIX_NOT_CONFIGURED)));
-        }
-        binding
-    } else {
-        let candidates = admitted(Arc::clone(&service.store), repo_path.clone()).await?;
-        let relevant = candidates
-            .into_iter()
-            .filter(|binding| binding.connection_id == connection_id)
-            .collect();
-        let verified = service.verify_detected_bindings(&repo_path, relevant, false).await?;
-        let connection =
-            service.connection_for_prefix(&verified.bindings, &connection_id, prefix).await?;
-        if service.cache.snapshot(&connection_id)?.number() != generation.number() {
-            return Ok(None);
-        }
-        let prefixes = verified
-            .bindings
-            .into_iter()
-            .filter(|binding| binding.connection_id == connection_id)
-            .flat_map(|binding| binding.prefixes)
-            .collect();
-        let mut bindings = service.preview_bindings.lock().await;
-        if bindings.len() >= PREVIEW_BINDING_CAPACITY {
-            bindings.clear();
-        }
-        let binding = PreviewBinding { connection, prefixes };
-        bindings.insert(key, binding.clone());
-        binding
-    };
-    Ok(Some((binding, generation)))
+    let relevant =
+        candidates.into_iter().filter(|binding| binding.connection_id == connection_id).collect();
+    let verified = service.verify_detected_bindings(&repo_path, relevant, false).await?;
+    let connection =
+        service.connection_for_prefix(&verified.bindings, &connection_id, prefix).await?;
+    if service.cache.snapshot(&connection_id)?.number() != generation.number() {
+        return Ok(None);
+    }
+    let prefixes = verified
+        .bindings
+        .into_iter()
+        .filter(|binding| binding.connection_id == connection_id)
+        .flat_map(|binding| binding.prefixes)
+        .collect();
+    Ok(Some((PreviewBinding { connection, prefixes }, generation)))
 }
 
 pub async fn preview_admitted<F, Fut, E>(

@@ -43,9 +43,7 @@ pub enum JobLane {
 impl GitOperationKind {
     pub fn lane(self) -> JobLane {
         match self {
-            Self::BackgroundRead | Self::DiffFiles | Self::BackgroundTransportMutation => {
-                JobLane::Background
-            }
+            Self::BackgroundRead | Self::BackgroundTransportMutation => JobLane::Background,
             _ => JobLane::Interactive,
         }
     }
@@ -69,6 +67,7 @@ const BACKGROUND_SLOT_FLOOR: usize = 1;
 const BACKGROUND_SLOT_CAP: usize = 8;
 const BACKGROUND_SLOT_DIVISOR: usize = 4;
 const DIFF_FILES_SLOT_CAPACITY: usize = 1;
+const INDEXED_READ_SLOT_CAPACITY: usize = 2;
 const HEAVY_SLOT_CAPACITY: usize = 2;
 const INITIAL_GRAPH_SLOT_CAPACITY: usize = 2;
 const REFRESH_SLOT_CAPACITY: usize = 2;
@@ -141,6 +140,7 @@ struct State {
     interactive_waiters: VecDeque<Arc<Record>>,
     background_waiters: VecDeque<Arc<Record>>,
     diff_files_waiters: VecDeque<Arc<Record>>,
+    indexed_read_waiters: VecDeque<Arc<Record>>,
     repository_slots: HashMap<PathBuf, Weak<Semaphore>>,
     mutation_slots: HashMap<PathBuf, Weak<Semaphore>>,
     background_repository_slots: HashMap<PathBuf, Weak<Semaphore>>,
@@ -161,6 +161,7 @@ struct Inner {
     admission: Arc<Semaphore>,
     background_admission: Arc<Semaphore>,
     diff_files_admission: Arc<Semaphore>,
+    indexed_read_admission: Arc<Semaphore>,
     admission_changed: Arc<Notify>,
     reads: Arc<Semaphore>,
     interactive_capacity: usize,
@@ -213,14 +214,14 @@ struct Record {
 
 struct AdmissionLease {
     shared: Option<OwnedSemaphorePermit>,
-    background: Option<OwnedSemaphorePermit>,
+    dedicated: Option<OwnedSemaphorePermit>,
     changed: Arc<Notify>,
 }
 
 impl Drop for AdmissionLease {
     fn drop(&mut self) {
         drop(self.shared.take());
-        drop(self.background.take());
+        drop(self.dedicated.take());
         self.changed.notify_waiters();
     }
 }
@@ -395,12 +396,13 @@ impl GitScheduler {
                     limits.admitted,
                 ))),
                 diff_files_admission: Arc::new(Semaphore::new(DIFF_FILES_SLOT_CAPACITY)),
+                indexed_read_admission: Arc::new(Semaphore::new(INDEXED_READ_SLOT_CAPACITY)),
                 admission_changed: Arc::new(Notify::new()),
                 reads: Arc::new(Semaphore::new(interactive)),
                 interactive_capacity: interactive,
                 background_capacity: background,
                 refresh: Arc::new(Semaphore::new(REFRESH_SLOT_CAPACITY)),
-                indexed: Arc::new(Semaphore::new(interactive)),
+                indexed: Arc::new(Semaphore::new(INDEXED_READ_SLOT_CAPACITY)),
                 heavy: Arc::new(Semaphore::new(HEAVY_SLOT_CAPACITY)),
                 initial_graph: Arc::new(Semaphore::new(INITIAL_GRAPH_SLOT_CAPACITY)),
                 background: Arc::new(Semaphore::new(background)),
@@ -420,6 +422,7 @@ impl GitScheduler {
                     interactive_waiters: VecDeque::new(),
                     background_waiters: VecDeque::new(),
                     diff_files_waiters: VecDeque::new(),
+                    indexed_read_waiters: VecDeque::new(),
                     repository_slots: HashMap::new(),
                     mutation_slots: HashMap::new(),
                     background_repository_slots: HashMap::new(),
@@ -474,12 +477,18 @@ impl GitScheduler {
         self.inner.background_capacity
     }
 
+    pub fn indexed_read_capacity(&self) -> usize {
+        INDEXED_READ_SLOT_CAPACITY
+    }
+
     pub fn admitted_count(&self) -> usize {
         self.inner.limits.admitted - self.inner.admission.available_permits()
             + background_admission_capacity(self.inner.limits.admitted)
             - self.inner.background_admission.available_permits()
             + DIFF_FILES_SLOT_CAPACITY
             - self.inner.diff_files_admission.available_permits()
+            + INDEXED_READ_SLOT_CAPACITY
+            - self.inner.indexed_read_admission.available_permits()
     }
 
     #[cfg(feature = "test-support")]
@@ -607,6 +616,7 @@ impl GitScheduler {
         self.inner.admission.close();
         self.inner.background_admission.close();
         self.inner.diff_files_admission.close();
+        self.inner.indexed_read_admission.close();
         for record in state.records.values() {
             request_cancellation(
                 record,
@@ -644,7 +654,7 @@ impl GitScheduler {
     {
         let kind = if crate::review_precompute::background_lane_active()
             && !kind.is_mutation()
-            && kind != GitOperationKind::DiffFiles
+            && !matches!(kind, GitOperationKind::DiffFiles | GitOperationKind::IndexedRead)
         {
             GitOperationKind::BackgroundRead
         } else {
@@ -773,9 +783,9 @@ impl GitScheduler {
         if kind.is_mutation() {
             return Err(invalid("read submission cannot run a mutation"));
         }
-        let lane = if kind == GitOperationKind::DiffFiles
-            || crate::review_precompute::background_lane_active()
-        {
+        let lane = if matches!(kind, GitOperationKind::DiffFiles | GitOperationKind::IndexedRead) {
+            JobLane::Interactive
+        } else if crate::review_precompute::background_lane_active() {
             JobLane::Background
         } else {
             lane
@@ -1248,8 +1258,7 @@ impl GitScheduler {
             Ok::<_, Error>(
                 count
                     + usize::from(
-                        (kind != GitOperationKind::DiffFiles
-                            || record.kind == GitOperationKind::DiffFiles)
+                        record.lane == lane
                             && matches!(lock(&record.state)?.progress.phase, JobPhase::Queued),
                     ),
             )
@@ -1267,12 +1276,11 @@ impl GitScheduler {
                     + usize::from(
                         id.query_key == job.query_key
                             && record.repository == repository
+                            && record.lane == lane
                             && (kind.is_mutation()
                                 || (record.kind == kind
                                     && record.lane == lane
                                     && record.result_type == result_type))
-                            && (kind != GitOperationKind::DiffFiles
-                                || record.kind == GitOperationKind::DiffFiles)
                             && matches!(lock(&record.state)?.progress.phase, JobPhase::Queued),
                     ),
             )
@@ -1653,6 +1661,7 @@ fn try_admit(inner: &Inner, record: &Arc<Record>) -> Result<bool, Error> {
     prune_waiters(&mut registry.interactive_waiters)?;
     prune_waiters(&mut registry.background_waiters)?;
     prune_waiters(&mut registry.diff_files_waiters)?;
+    prune_waiters(&mut registry.indexed_read_waiters)?;
     if registry.background_waiters.is_empty() {
         registry.consecutive_interactive_admissions = 0;
     }
@@ -1668,6 +1677,9 @@ fn try_admit(inner: &Inner, record: &Arc<Record>) -> Result<bool, Error> {
             (_, GitOperationKind::DiffFiles) => {
                 registry.diff_files_waiters.push_back(Arc::clone(record));
             }
+            (_, GitOperationKind::IndexedRead) => {
+                registry.indexed_read_waiters.push_back(Arc::clone(record));
+            }
             (JobLane::Interactive, _) => {
                 registry.interactive_waiters.push_back(Arc::clone(record));
             }
@@ -1678,24 +1690,25 @@ fn try_admit(inner: &Inner, record: &Arc<Record>) -> Result<bool, Error> {
         state.admission_queued = true;
         inner.admission_changed.notify_waiters();
     }
-    if record.kind == GitOperationKind::DiffFiles {
-        if !registry.diff_files_waiters.front().is_some_and(|waiting| Arc::ptr_eq(waiting, record))
-        {
+    if matches!(record.kind, GitOperationKind::DiffFiles | GitOperationKind::IndexedRead) {
+        let (waiters, admission) = if record.kind == GitOperationKind::DiffFiles {
+            (&mut registry.diff_files_waiters, &inner.diff_files_admission)
+        } else {
+            (&mut registry.indexed_read_waiters, &inner.indexed_read_admission)
+        };
+        if !waiters.front().is_some_and(|waiting| Arc::ptr_eq(waiting, record)) {
             return Ok(false);
         }
-        let permit = match Arc::clone(&inner.diff_files_admission).try_acquire_owned() {
+        let permit = match Arc::clone(admission).try_acquire_owned() {
             Ok(permit) => permit,
             Err(tokio::sync::TryAcquireError::NoPermits) => return Ok(false),
             Err(tokio::sync::TryAcquireError::Closed) => return Err(ipc(CLOSED)),
         };
-        registry
-            .diff_files_waiters
-            .pop_front()
-            .ok_or_else(|| invalid("admission queue is inconsistent"))?;
+        waiters.pop_front().ok_or_else(|| invalid("admission queue is inconsistent"))?;
         state.admission_queued = false;
         state.admission = Some(AdmissionLease {
             shared: None,
-            background: Some(permit),
+            dedicated: Some(permit),
             changed: Arc::clone(&inner.admission_changed),
         });
         inner.admission_changed.notify_waiters();
@@ -1745,7 +1758,7 @@ fn try_admit(inner: &Inner, record: &Arc<Record>) -> Result<bool, Error> {
                 state.admission_queued = false;
                 state.admission = Some(AdmissionLease {
                     shared,
-                    background,
+                    dedicated: background,
                     changed: Arc::clone(&inner.admission_changed),
                 });
                 if record.lane == JobLane::Interactive {
@@ -1978,6 +1991,7 @@ fn prune_terminal_waiters(inner: &Inner, record: &Record) -> Result<(), Error> {
     prune_waiters(&mut registry.interactive_waiters)?;
     prune_waiters(&mut registry.background_waiters)?;
     prune_waiters(&mut registry.diff_files_waiters)?;
+    prune_waiters(&mut registry.indexed_read_waiters)?;
     inner.admission_changed.notify_waiters();
     Ok(())
 }

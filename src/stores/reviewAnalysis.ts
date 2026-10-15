@@ -145,6 +145,7 @@ export interface ReviewAnalysisRecord {
   pageErrorCodes: Record<number, string>
   pageErrorDetails: Record<number, string>
   pageRecoveries: Record<number, ReviewPageRecovery>
+  pageWaiting: Record<number, boolean>
   pageLoading: Record<number, boolean>
   pageExpansions: Record<number, Set<string>>
   nodePages: Map<string, { ordinal: number; fileId: string }>
@@ -383,6 +384,7 @@ function emptyRecord(): ReviewAnalysisRecord {
     pageErrorCodes: {},
     pageErrorDetails: {},
     pageRecoveries: {},
+    pageWaiting: {},
     pageLoading: {},
     pageExpansions: {},
     nodePages: markRaw(new Map()),
@@ -924,6 +926,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       record.pageErrorCodes = {}
       record.pageErrorDetails = {}
       record.pageRecoveries = {}
+      record.pageWaiting = {}
       record.pageLoading = {}
       record.pageExpansions = {}
       record.nodePages.clear()
@@ -1009,6 +1012,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         || !retry && record.pageErrors[ordinal] !== undefined) return
       const scopeKey = reviewAnalysisScopeKey(manifest.scope)
       const generation = record.pageGeneration
+      delete record.pageWaiting[ordinal]
       record.pageLoading[ordinal] = true
       const tasks = useBackgroundTasksStore()
       const account = useProvidersStore().accounts.find(candidate => candidate.connectionId === review.connectionId) ?? null
@@ -1064,6 +1068,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         delete record.pageErrorCodes[ordinal]
         delete record.pageErrorDetails[ordinal]
         delete record.pageRecoveries[ordinal]
+        delete record.pageWaiting[ordinal]
         clearFailure(record, failureSource(REVIEW_FAILURE_SOURCE.page, String(ordinal)))
         this.publishToastFailure({ kind: 'success', review, headOid: manifest.scope.headOid })
         tasks.report(taskId, REVIEW_PAGE_PROGRESS_TOTAL, REVIEW_PAGE_PROGRESS_TOTAL)
@@ -1074,6 +1079,17 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             await this.restartForNewHead(review, null)
             return
           }
+          if (ipcErrorCode(reason) === CREDENTIAL_STORE_PENDING_CODE) {
+            record.pageWaiting[ordinal] = true
+            delete record.pageErrors[ordinal]
+            delete record.pageErrorCodes[ordinal]
+            delete record.pageErrorDetails[ordinal]
+            delete record.pageRecoveries[ordinal]
+            clearFailure(record, failureSource(REVIEW_FAILURE_SOURCE.page, String(ordinal)))
+            this.publishToastFailure({ kind: 'success', review, headOid: manifest.scope.headOid })
+            return
+          }
+          delete record.pageWaiting[ordinal]
           const reportedMessage = reviewAnalysisMessage(reason).message
           record.pageErrors[ordinal] = reportedMessage
           record.pageErrorCodes[ordinal] = ipcErrorCode(reason) ?? 'ipc'
@@ -1218,6 +1234,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.pageErrorCodes = {}
         record.pageErrorDetails = {}
         record.pageRecoveries = {}
+        record.pageWaiting = {}
         record.pageLoading = {}
         record.pageExpansions = {}
         record.nodePages.clear()
@@ -1381,6 +1398,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           record.pageErrorCodes = {}
           record.pageErrorDetails = {}
           record.pageRecoveries = {}
+          record.pageWaiting = {}
           record.pageLoading = {}
           record.pageExpansions = {}
           record.nodePages.clear()

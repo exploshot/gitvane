@@ -69,9 +69,10 @@ describe('GcPullRequestsView', () => {
     const wrapper = mount(GcPullRequestsView)
     await flushPromises()
 
-    expect(wrapper.find('[data-ui="pr-inbox.credential-store-unavailable"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="pr-inbox.credential-store-unavailable"]').exists()).toBe(false)
+    expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', identityKey: account.connectionId }])
     expect(mockCommands.listProviderAccounts).toHaveBeenCalledTimes(1)
-    await wrapper.get('[data-ui="pr-inbox.credential-store-unavailable"] button').trigger('click')
+    await providers.loadAccounts()
     await flushPromises()
     expect(mockCommands.listProviderAccounts).toHaveBeenCalledTimes(2)
   })
@@ -118,7 +119,7 @@ describe('GcPullRequestsView', () => {
     expect(useMessagesStore().items.some(item => item.key === restoreKey)).toBe(false)
   })
 
-  it('shows one keychain state in the inbox and retries saved accounts from its action', async () => {
+  it('queues one keychain approval without inline controls and retries saved accounts explicitly', async () => {
     mockCommands.listProviderAccounts.mockResolvedValue(ok({ accounts: [], unavailable: [{
       connectionId: account.connectionId, detail: CREDENTIAL_STORE_COPY.unavailable,
       canDisconnect: true, errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, credentialStoreReason: 'promptPending',
@@ -127,11 +128,10 @@ describe('GcPullRequestsView', () => {
     await flushPromises()
 
     expect(wrapper.find('.provider-unavailable').exists()).toBe(false)
-    expect(wrapper.findAll('[data-ui="pr-inbox.credential-store-unavailable"]')).toHaveLength(1)
-    const waiting = wrapper.get('[data-ui="pr-inbox.credential-store-unavailable"]')
-    expect(waiting.text()).toContain(CREDENTIAL_STORE_COPY.detail)
-    expect(waiting.element.closest('.pr-inbox-card')).not.toBeNull()
-    await wrapper.get('[data-ui="pr-inbox.credential-store-unavailable"] button').trigger('click')
+    expect(wrapper.findAll('[data-ui="pr-inbox.credential-store-unavailable"]')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain(CREDENTIAL_STORE_COPY.detail)
+    expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', identityKey: account.connectionId }])
+    await retryCredentialStore(() => useProvidersStore().loadAccounts())
     await flushPromises()
     expect(retryCredentialStore).toHaveBeenCalledTimes(1)
     expect(mockCommands.listProviderAccounts).toHaveBeenCalledTimes(2)
@@ -204,7 +204,8 @@ describe('GcPullRequestsView', () => {
     await flushPromises()
 
     expect(mockCommands.listLocalPullRequests).toHaveBeenCalledTimes(1)
-    expect(wrapper.find('[data-ui="pr-inbox.credential-store-unavailable"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="pr-inbox.credential-store-unavailable"]').exists()).toBe(false)
+    expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', identityKey: account.connectionId }])
     await wrapper.get('[data-bucket="local"]').trigger('click')
     expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(1)
     expect(wrapper.get('[data-bucket="local"] [data-ui="pr-inbox.count"]').text()).toBe('1')

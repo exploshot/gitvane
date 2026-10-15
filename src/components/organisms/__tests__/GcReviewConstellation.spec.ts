@@ -1647,6 +1647,7 @@ describe('constellation QA regressions', () => {
         analysis: { ...plan, stacks: [], files: [], fileTree: [] },
         density: '1x',
         selectedStackId: stackId,
+        pageWaiting: { 0: true },
         manifest: {
           schemaVersion: plan.schemaVersion, generation: 'test-generation', scope: plan.scope,
           intent: plan.intent, summary: plan.summary, confidence: plan.confidence,
@@ -1659,7 +1660,9 @@ describe('constellation QA regressions', () => {
     })
     expect(wrapper.find('.review-constellation-empty').exists()).toBe(true)
     expect(wrapper.find('[data-ui="review-constellation.page-progress"]').exists()).toBe(false)
+    expect(wrapper.find('.review-constellation-empty button').exists()).toBe(false)
     expect(wrapper.text()).not.toMatch(/Loading/i)
+    expect(wrapper.text()).not.toContain(REVIEW_CONSTELLATION_COPY.pageRetry)
     expect(wrapper.find('.review-stack-counts[role="status"]').exists()).toBe(false)
     await wrapper.setProps({ analysis: { ...plan, stacks: [reviewStack({ id: stackId, title: 'Pending', explanation: '', fileIds: plan.files.map(file => file.id) })] } })
     expect(wrapper.find('.review-constellation-empty').exists()).toBe(false)

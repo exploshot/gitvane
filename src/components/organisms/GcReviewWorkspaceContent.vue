@@ -78,7 +78,7 @@ const providerCredentialUnavailable = computed(() => props.providerTab !== null
     || props.account === null && (providers.accountLoadCode === CREDENTIAL_STORE_PENDING_CODE
       || providers.unavailable.some(account => account.connectionId === props.providerTab?.review.connectionId
         && 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE && account.credentialStoreReason === 'promptPending'))))
-useCredentialStoreFocusRetry(() => providerCredentialUnavailable.value,
+useCredentialStoreFocusRetry(() => providerCredentialUnavailable.value || Object.values(analysis.active.pageWaiting).some(Boolean),
 () => { emit('loadAnalysis') })
 const draft = computed(() => reviews.draft(props.tab?.id ?? ''))
 const showAnalysis = computed(() => analysis.active.analysis !== null)
@@ -216,6 +216,7 @@ defineExpose({
                 :analysis="analysis.active.analysis"
                 :manifest="analysis.active.manifest"
                 :page-errors="analysis.active.pageErrors"
+                :page-waiting="analysis.active.pageWaiting"
                 :page-loading="analysis.active.pageLoading"
                 :page-recoveries="analysis.active.pageRecoveries"
                 :density="analysis.active.density"
@@ -295,6 +296,7 @@ defineExpose({
             :analysis="analysis.active.analysis"
             :manifest="analysis.active.manifest"
             :page-errors="analysis.active.pageErrors"
+            :page-waiting="analysis.active.pageWaiting"
             :page-loading="analysis.active.pageLoading"
             :page-recoveries="analysis.active.pageRecoveries"
             :density="analysis.active.density"

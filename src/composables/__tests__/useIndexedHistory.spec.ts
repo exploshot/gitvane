@@ -230,38 +230,54 @@ it('retries a busy commit range without reporting an error', async () => {
   scope.stop()
 })
 
-it('publishes one retryable failure after busy index status attempts are exhausted', async () => {
-  commands.getCommitIndexStatus.mockResolvedValue({ status: 'error', error: {
-    code: INDEX_BUSY_ERROR_CODE, message: 'workers busy',
+it('keeps a busy index status in the background after repeated attempts', async () => {
+  for (let attempt = 0; attempt < INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS; attempt += 1) {
+    commands.getCommitIndexStatus.mockResolvedValueOnce({ status: 'error', error: {
+      code: INDEX_BUSY_ERROR_CODE, message: 'workers busy',
+    } })
+  }
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: {
+    refs: [], snapshot: 'ready', indexedCount: 0, totalCount: 0, isComplete: true,
   } })
   const scope = effectScope()
   const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
-  await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS * INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS)
+  await vi.advanceTimersByTimeAsync(INDEX_POLL_MS * INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS)
   expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS)
-  expect(history.error.value).toBe(INDEX_COPY.indexRetryExhausted)
-  expect(useBackgroundTasksStore().tasks).toHaveLength(0)
-  expect(useMessagesStore().items).toMatchObject([{ text: INDEX_COPY.indexRetryExhausted,
-    action: { label: INDEX_COPY.retry } }])
+  expect(history.error.value).toBeNull()
+  expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'indexing' }])
+  expect(useMessagesStore().items).toHaveLength(0)
   await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS)
-  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS)
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS + 1)
+  expect(history.error.value).toBeNull()
+  expect(useBackgroundTasksStore().queued).toHaveLength(0)
+  expect(useMessagesStore().items).toHaveLength(0)
   scope.stop()
 })
 
-it('publishes one retryable failure after cancelled range attempts are exhausted', async () => {
+it('keeps a cancelled range in the background after repeated attempts', async () => {
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'ready',
     indexedCount: 1, totalCount: 1, isComplete: true } })
-  commands.getCommitRange.mockResolvedValue({ status: 'error', error: {
-    code: 'job_cancelled', message: 'index worker stopped',
-  } })
+  for (let attempt = 0; attempt < INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS; attempt += 1) {
+    commands.getCommitRange.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'job_cancelled', message: 'index worker stopped',
+    } })
+  }
+  commands.getCommitRange.mockResolvedValue({ status: 'ok', data: { snapshot: 'ready', start: 0,
+    indexedCount: 1, isComplete: true, layoutPending: false, nodes: [childCommit],
+    layout: [{ sha: childCommit.sha, row: 0, lane: 0, edges: [] }] } })
   const scope = effectScope()
   const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
   await vi.advanceTimersByTimeAsync(INDEX_POLL_MS * (INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS + 1))
   expect(commands.getCommitRange).toHaveBeenCalledTimes(INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS)
-  expect(history.error.value).toBe(INDEX_COPY.rangeRetryExhausted)
-  expect(useMessagesStore().items).toMatchObject([{ text: INDEX_COPY.rangeRetryExhausted,
-    action: { label: INDEX_COPY.retry } }])
+  expect(history.error.value).toBeNull()
+  expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'indexing' }])
+  expect(useMessagesStore().items).toHaveLength(0)
   await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS)
-  expect(commands.getCommitRange).toHaveBeenCalledTimes(INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS)
+  expect(commands.getCommitRange).toHaveBeenCalledTimes(INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS + 1)
+  expect(history.error.value).toBeNull()
+  expect(history.nodes.value.get(0)?.sha).toBe(childCommit.sha)
+  expect(useBackgroundTasksStore().queued).toHaveLength(0)
+  expect(useMessagesStore().items).toHaveLength(0)
   scope.stop()
 })
 

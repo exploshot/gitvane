@@ -67,7 +67,9 @@ const tab = computed(() => workspace.activeTab?.kind === 'review' ? workspace.ac
 const providerTab = computed(() => tab.value?.reviewSource === 'provider' ? tab.value : null)
 const record = computed(() => providerTab.value === null ? null : reviews.records[providerTab.value.id] ?? null)
 useCredentialApprovalTask(() => providerTab.value !== null
-  && (analysis.active.errorCode === CREDENTIAL_STORE_PENDING_CODE || record.value?.unavailable?.kind === 'credentialPending'),
+  && (analysis.active.errorCode === CREDENTIAL_STORE_PENDING_CODE
+    || Object.values(analysis.active.pageWaiting).some(Boolean)
+    || record.value?.unavailable?.kind === 'credentialPending'),
   () => providerTab.value?.repoPath ?? null,
   () => providerTab.value?.review.connectionId ?? null)
 const localTab = computed(() => tab.value?.reviewSource === 'local' ? tab.value : null)

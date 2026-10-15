@@ -36,7 +36,7 @@ afterEach(() => { vi.restoreAllMocks() })
 describe('provider accounts', () => {
   it.each(['returned', 'rejected'] as const)('queues a direct %s credential approval without a message', async outcome => {
     const store = useProvidersStore()
-    const error = { code: CREDENTIAL_STORE_PENDING_CODE, message: 'Waiting for keychain approval' }
+    const error = { code: CREDENTIAL_STORE_PENDING_CODE, message: 'Waiting for keychain approval' } as const
     if (outcome === 'returned') commands.listProviderAccounts.mockResolvedValueOnce({ status: 'error', error })
     else commands.listProviderAccounts.mockRejectedValueOnce(new IpcApiError(error))
     await store.loadAccounts()

@@ -510,6 +510,27 @@ describe('review analysis store', () => {
     expect(useToastStore().items).toHaveLength(0)
   })
 
+  it('keeps pending page credentials out of page errors and messages', async () => {
+    const plan = analysis()
+    plan.stacks = ['first', 'second', 'third'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    mockCommands.getReviewAnalysisPage.mockRejectedValueOnce(new ReviewAnalysisApiError({
+      code: CREDENTIAL_STORE_PENDING_CODE, message: 'waiting for approval',
+    }))
+    await store.focusStack(2)
+    expect(store.active.pageWaiting[2]).toBe(true)
+    expect(store.active.pageErrors[2]).toBeUndefined()
+    expect(store.active.pageRecoveries[2]).toBeUndefined()
+    expect(useBackgroundTasksStore().failures.filter(task => task.kind === 'review-analysis-page')).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+    await store.requestPage(2)
+    expect(store.active.pageWaiting[2]).toBeUndefined()
+    expect(store.active.pages[2]).toBeDefined()
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
   it('dismisses the failed head when a new head becomes active', async () => {
     mockCommands.analyzePullRequest.mockRejectedValue(new ReviewAnalysisApiError({ code: 'transport', message: 'Connection lost' }))
     mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis('3'.repeat(headOid.length))))

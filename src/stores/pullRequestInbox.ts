@@ -73,8 +73,8 @@ function publishAccountFailures(pages: readonly PrInboxPage[]): void {
     const subject = prInboxAccountMessageKey(status.connectionId, status.bucket)
     const failureSubject = prInboxAccountFailureMessageKey(status.connectionId)
     if (status.state.kind === 'credentialPending' || status.state.kind === 'reconnectRequired'
-      && providers.unavailable.some(account => account.connectionId === status.connectionId
-        && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE && account.credentialStoreReason === 'promptPending')) {
+      && providers.accountStates.some(state => state.account.connectionId === status.connectionId
+        && state.kind === 'credentialPending')) {
       messages.dismissKey(subject)
       useToastStore().remove(subject)
       messages.dismissKey(failureSubject)

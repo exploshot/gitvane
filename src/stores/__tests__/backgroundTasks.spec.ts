@@ -38,7 +38,7 @@ describe('background tasks store', () => {
     }
     expect(useMessagesStore().items).toHaveLength(3)
     expect(useMessagesStore().items.map(item => item.failure?.code)).toEqual([
-      CREDENTIAL_STORE_UNAVAILABLE_CODE, CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_DENIED_CODE,
+      CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE,
     ])
     const pending = tasks.begin({ kind: 'credential-approval', repoPath: REPO })
     tasks.fail(pending, 'waiting for approval', null, true, CREDENTIAL_STORE_PENDING_CODE)

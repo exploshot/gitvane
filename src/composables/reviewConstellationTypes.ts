@@ -5,6 +5,7 @@ export interface ReviewConstellationProps {
   analysis: ReviewAnalysis | null
   manifest?: ReviewAnalysisManifest | null
   pageErrors?: Readonly<Record<number, string>>
+  pageWaiting?: Readonly<Record<number, boolean>>
   pageLoading?: Readonly<Record<number, boolean>>
   pageRecoveries?: Readonly<Record<number, ReviewPageRecovery>>
   density: ReviewDensity

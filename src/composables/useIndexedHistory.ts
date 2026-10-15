@@ -121,6 +121,10 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     progressFailure = tasks.fail(progressTask, message, retryAlways(retry), true, code)
     progressTask = null
   }
+  function queueProgress(): void {
+    if (progressTask !== null || path.value === null) return
+    progressTask = tasks.begin({ phase: 'queued', kind: 'indexing', repoPath: path.value })
+  }
   function retire(): void {
     if (nodes.value.size === 0) return
     retiredNodes.value = nodes.value
@@ -153,13 +157,11 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     return null
   }
   function retryRange(): void {
+    queueProgress()
     transientRangeAttempts += 1
     if (transientRangeAttempts >= INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS) {
-      transientRangeExhausted = true
-      layoutPending.value = false
-      rangeIpcError.value = null
-      rangeError.value = INDEX_COPY.rangeRetryExhausted
-      failProgress(INDEX_COPY.rangeRetryExhausted)
+      transientRangeAttempts = 0
+      rangeTimer ??= setTimeout(() => { rangeTimer = null; schedule() }, INDEX_RECOVERY_MS)
       return
     }
     rangeTimer ??= setTimeout(() => { rangeTimer = null; schedule() }, INDEX_POLL_MS)
@@ -230,6 +232,10 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       layout.value = nextLayout
       progressed = range.nodes.length > 0
       if (progressed && !range.layoutPending) clearRetired()
+      if (progressed && !range.layoutPending && isComplete.value && progressTask !== null) {
+        tasks.settle(progressTask)
+        progressTask = null
+      }
       layoutPending.value = range.layoutPending || (pinnedSha.value !== null && indexedCount.value > requestedIndexCount)
       rangeError.value = null
       rangeIpcError.value = null
@@ -275,11 +281,11 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   }
   function retryTransientStatus(owned: number): void {
     if (statusFailures >= INDEX_FAILURE_MAX_ATTEMPTS) return
+    queueProgress()
     transientStatusAttempts += 1
     if (transientStatusAttempts >= INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS) {
-      statusIpcError.value = null
-      statusError.value = INDEX_COPY.indexRetryExhausted
-      failProgress(INDEX_COPY.indexRetryExhausted)
+      transientStatusAttempts = 0
+      timer = setTimeout(() => { timer = null; void status(owned) }, INDEX_RECOVERY_MS)
       return
     }
     retryStatus(owned)

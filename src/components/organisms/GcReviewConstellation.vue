@@ -40,6 +40,7 @@ const props = withDefaults(defineProps<ReviewConstellationProps>(), {
   localAnalysisMode: false,
   manifest: null,
   pageErrors: () => ({}),
+  pageWaiting: () => ({}),
   pageLoading: () => ({}),
   pageRecoveries: () => ({}),
 })
@@ -90,6 +91,7 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
         :analysis="analysis"
         :manifest="manifest"
         :page-errors="pageErrors"
+        :page-waiting="pageWaiting"
         :page-loading="pageLoading"
         :page-recoveries="pageRecoveries"
         :selected-stack-id="selectedStackId"
@@ -112,10 +114,10 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
       </div>
       <div v-else-if="selectedStackId !== null && manifest?.stackIds.includes(selectedStackId) && !stacks.some(stack => stack.id === selectedStackId)"
         class="review-constellation-empty">
-        <GcEmptyState :icon="REVIEW_ANALYSIS_ICONS.noPlan" :line="emptyLine" />
-        <GcButton v-if="pageRecoveries[manifest?.stackIds.indexOf(selectedStackId) ?? -1] === 'retry'" variant="primary" @click="emit('requestOrdinal', manifest?.stackIds.indexOf(selectedStackId) ?? 0)">{{ copy.pageRetry }}</GcButton>
-        <GcButton v-else-if="pageRecoveries[manifest?.stackIds.indexOf(selectedStackId) ?? -1] === 'reanalyze'" variant="primary" @click="emit('analyze')">{{ REVIEW_ANALYSIS_COPY.reanalyze }}</GcButton>
-        <GcButton v-else variant="primary" :disabled="actionDisabled" @click="primaryAction">{{ actionLabel }}</GcButton>
+        <template v-if="!pageWaiting[manifest?.stackIds.indexOf(selectedStackId) ?? -1] && !pageErrors[manifest?.stackIds.indexOf(selectedStackId) ?? -1]">
+          <GcEmptyState :icon="REVIEW_ANALYSIS_ICONS.noPlan" :line="emptyLine" />
+          <GcButton variant="primary" :disabled="actionDisabled" @click="primaryAction">{{ actionLabel }}</GcButton>
+        </template>
       </div>
       <div
         v-else-if="layout.nodes.length === 0"

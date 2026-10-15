@@ -336,11 +336,11 @@ describe('GcPullRequestInbox', () => {
     expect(wrapper.find('[data-ui="pr-inbox.load-error"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain(PR_INBOX_COPY.operationFailed)
     expect(wrapper.text()).not.toContain('Provider outage details')
-    expect(useMessagesStore().items).toMatchObject([{ text: PR_INBOX_COPY.operationFailed,
+    expect(useMessagesStore().items.filter(item => item.key === PR_INBOX_LOAD_ERROR_TOAST_KEY)).toMatchObject([{ text: PR_INBOX_COPY.operationFailed,
       action: { label: PR_INBOX_COPY.refresh } }])
     expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(0)
     const callsBeforeRetry = mockCommands.listPullRequestInbox.mock.calls.length
-    const retryMessage = useMessagesStore().items[0]
+    const retryMessage = useMessagesStore().items.find(item => item.key === PR_INBOX_LOAD_ERROR_TOAST_KEY)
     if (retryMessage === undefined) throw new Error('Inbox retry message was not retained')
     await useMessagesStore().act(retryMessage.id)
     await flushPromises()

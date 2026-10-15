@@ -12,6 +12,7 @@ import { commands } from '@/api/ipcCommands'
 import { supersededJob } from '@/utils/jobSupersession'
 import { LOCAL_CLONE_COPY, LOCAL_CLONE_TASK_SCOPE } from '@/constants/localClone'
 import { DIFF_CONTEXT_COPY } from '@/constants/diffContext'
+import { STAGING_COPY } from '@/constants/staging'
 
 export type BackgroundTaskId = number
 export type BackgroundFailureId = number
@@ -554,7 +555,8 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
         identity: { kind: start.kind,
           subject: JSON.stringify([start.repoPath ?? null, start.subject ?? null, start.identityKey ?? null, code ?? null]) },
         failure: { kind: start.kind, code, repository: start.repoPath },
-        severity: 'error', source: start.kind === 'component-progress' ? MESSAGE_COPY.operationSource
+        severity: 'error', source: start.kind === 'component-progress' && start.subject !== STAGING_COPY.staging
+          && start.subject !== STAGING_COPY.unstaging ? MESSAGE_COPY.operationSource
           : BACKGROUND_TASK_COPY.label(start.kind, start.subject ?? null), text: message,
         detail: start.detail ?? undefined,
         action: retry === null ? undefined : {

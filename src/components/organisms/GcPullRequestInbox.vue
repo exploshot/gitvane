@@ -63,7 +63,8 @@ const credentialStoreWaiting = computed(() => !accountsLoading.value && (
   || (rows.value.length === 0 && inboxCredentialPending.value)
   || store.errorCode === CREDENTIAL_STORE_PENDING_CODE
 ))
-useCredentialApprovalTask(() => credentialStoreWaiting.value, () => null,
+useCredentialApprovalTask(() => credentialStoreWaiting.value && !providerCredentialUnavailable.value
+  && providerStore.accountLoadCode !== CREDENTIAL_STORE_PENDING_CODE, () => null,
   () => 'pull-request-inbox')
 useCredentialStoreFocusRetry(() => credentialStoreWaiting.value, () => store.retryLoad())
 const selectedTab = computed(() => localSelected.value ? 'local' : bucket.value ?? 'all')

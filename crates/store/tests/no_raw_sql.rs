@@ -8,6 +8,55 @@ use syn::{Expr, ExprCall, ImplItemFn, ItemFn, ItemUse, Lit, Macro, TypePath, Use
 
 const ALLOWED_RAW_SQL_CALLS: &[(&str, &str, &str, &str, &str)] = &[
     (
+        "crates/store/src/job_sequence_ledger.rs",
+        "with_capacity",
+        "sql_query",
+        "MAX_PAGE_COUNT_PRAGMA",
+        "SQLite page limit verification",
+    ),
+    (
+        "crates/store/src/job_sequence_ledger.rs",
+        "with_capacity",
+        "sql_query",
+        "ATTACH_HISTORY",
+        "SQLite attached ledger database",
+    ),
+    (
+        "crates/store/src/job_sequence_ledger.rs",
+        "with_capacity",
+        "sql_query",
+        "HISTORY_MAX_PAGE_COUNT_PRAGMA",
+        "SQLite attached page limit verification",
+    ),
+    (
+        "crates/store/src/job_sequence_ledger.rs",
+        "put",
+        "sql",
+        "rowid",
+        "SQLite implicit insertion order",
+    ),
+    (
+        "crates/store/src/job_sequence_ledger.rs",
+        "history_page_limit",
+        "sql_query",
+        "HISTORY_MAX_PAGE_COUNT_PRAGMA",
+        "SQLite attached page limit read",
+    ),
+    (
+        "crates/store/src/job_sequence_ledger.rs",
+        "history_page_count",
+        "sql_query",
+        "HISTORY_PAGE_COUNT_PRAGMA",
+        "SQLite attached page count read",
+    ),
+    (
+        "crates/store/src/job_sequence_ledger.rs",
+        "set_history_page_limit",
+        "sql_query",
+        "HISTORY_MAX_PAGE_COUNT_PRAGMA",
+        "SQLite attached page limit update verification",
+    ),
+    (
         "crates/store/src/advisory/queries.rs",
         "validate_migration_history",
         "sql_query",

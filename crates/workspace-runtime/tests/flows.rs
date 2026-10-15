@@ -672,7 +672,7 @@ async fn failed_stop_cleanup_cannot_turn_passed_gate_into_delivery_approval() {
     );
     assert_eq!(*runner.integrations.lock().expect("integration lock"), 0);
     assert_eq!(
-        store.get_flow_execution(unavailable.id).await.expect("stored execution"),
+        store.get_flow_execution(unavailable.id.clone()).await.expect("stored execution"),
         unavailable
     );
 }

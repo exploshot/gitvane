@@ -1638,6 +1638,7 @@ describe('review analysis store', () => {
     { name: 'retry and sync', recoveries: ['retry', 'syncAndRetry'], action: 'syncAndRetry' },
     { name: 'retry and link', recoveries: ['retry', 'linkLocalRepository'], action: 'linkLocalRepository' },
     { name: 'retry, sync and link', recoveries: ['retry', 'syncAndRetry', 'linkLocalRepository'], action: 'linkLocalRepository' },
+    { name: 'distant retry, sync and link pages', recoveries: ['retry', 'syncAndRetry', 'linkLocalRepository', 'retry', 'retry'], action: 'linkLocalRepository' },
   ] as const
 
   it.each(mixedPageFailures)('resolves every failed page after $name recovery', async ({ recoveries, action }) => {
@@ -1647,24 +1648,36 @@ describe('review analysis store', () => {
     }))
     mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
     const attempts = recoveries.map(() => 0)
+    let linked = false
+    let synced = false
     mockCommands.getReviewAnalysisPage.mockImplementation(async (_review, ordinal: number) => {
       attempts[ordinal] = (attempts[ordinal] ?? 0) + 1
-      if (attempts[ordinal] > 1) return ok(pages[ordinal])
       const recovery = recoveries[ordinal]
-      if (recovery === 'syncAndRetry') throw captureRefusal('changeRequestMismatch')
-      if (recovery === 'linkLocalRepository') {
+      if (recovery === 'syncAndRetry' && !synced) throw captureRefusal('changeRequestMismatch')
+      if (recovery === 'linkLocalRepository' && !linked) {
         return { status: 'error', error: { code: 'repository_not_in_session', message: 'Repository grant lost' } }
       }
-      return { status: 'error', error: { code: 'transport', message: 'Page transport failed' } }
+      if (recovery === 'retry' && attempts[ordinal] === 1) {
+        return { status: 'error', error: { code: 'transport', message: 'Page transport failed' } }
+      }
+      return ok(pages[ordinal])
     })
     const store = useReviewAnalysisStore()
     await store.load(review, headOid)
-    if (recoveries.length > 2) await store.focusStack(1)
+    if (recoveries.length > 2) await store.focusStack(recoveries.length - 2)
     expect(Object.keys(store.active.pageErrors)).toHaveLength(recoveries.length)
     expect(recoveries.map((_, ordinal) => store.active.pageRecoveries[ordinal])).toEqual(recoveries)
-    const reload = vi.fn(async () => { await store.load(review, headOid, true) })
-    const linkLocalRepository = action === 'linkLocalRepository' ? reload : vi.fn(async () => {})
-    const syncAndRetry = action === 'syncAndRetry' ? reload : vi.fn(async () => {})
+    const steps: string[] = []
+    const linkLocalRepository = vi.fn(async () => {
+      steps.push('link')
+      linked = true
+      await store.load(review, headOid, true)
+    })
+    const syncAndRetry = vi.fn(async () => {
+      steps.push('sync')
+      synced = true
+      await store.load(review, headOid, true)
+    })
     store.setRecoveryHandlers({ linkLocalRepository, syncAndRetry })
     const messages = useMessagesStore().items
     expect(messages).toHaveLength(1)
@@ -1672,11 +1685,40 @@ describe('review analysis store', () => {
       ? REVIEW_ANALYSIS_COPY.linkLocalRepository : REVIEW_RECOVERY_COPY.syncAndRetry)
     expect(messages[0]?.action?.disabled?.()).toBe(false)
     await messages[0]?.action?.run()
-    expect(reload).toHaveBeenCalledOnce()
-    expect(attempts).toEqual(recoveries.map(() => 2))
+    expect(steps).toEqual([
+      ...(recoveries.includes('linkLocalRepository') ? ['link'] : []),
+      ...(recoveries.includes('syncAndRetry') ? ['sync'] : []),
+    ])
+    expect(linkLocalRepository).toHaveBeenCalledTimes(recoveries.includes('linkLocalRepository') ? 1 : 0)
+    expect(syncAndRetry).toHaveBeenCalledTimes(recoveries.includes('syncAndRetry') ? 1 : 0)
+    expect(attempts.length).toBeGreaterThan(0)
+    expect(attempts.every(count => count >= 2)).toBe(true)
     expect(Object.keys(store.active.pageErrors)).toHaveLength(0)
-    expect(Object.keys(store.active.pages)).toHaveLength(recoveries.length)
+    expect(Object.keys(store.active.pages)).toHaveLength(Math.min(recoveries.length, REVIEW_PAGE_WINDOW_RADIUS * 2 + 1))
     expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it.each([false, true])('bounds failed page requests with retry=%s', async retry => {
+    const store = useReviewAnalysisStore()
+    const limit = REVIEW_PAGE_WINDOW_RADIUS * 2 + 1
+    const ordinals = Array.from({ length: limit + 2 }, (_, ordinal) => ordinal)
+    let inFlight = 0
+    let peak = 0
+    const requestPage = vi.spyOn(store, 'requestPage').mockImplementation(async () => {
+      inFlight += 1
+      peak = Math.max(peak, inFlight)
+      await new Promise<void>(resolve => queueMicrotask(resolve))
+      inFlight -= 1
+    })
+
+    await store.requestFailedPages(ordinals, retry)
+
+    expect(ordinals.length).toBeGreaterThan(limit)
+    expect(requestPage).toHaveBeenCalledTimes(ordinals.length)
+    expect(peak).toBe(limit)
+    expect(inFlight).toBe(0)
+    expect(requestPage.mock.calls.map(([ordinal, requestedRetry]) => [ordinal, requestedRetry]))
+      .toEqual(ordinals.map(ordinal => [ordinal, retry]))
   })
 
   it('offers sync recovery when a page load reports a recoverable capture refusal', async () => {
@@ -1939,9 +1981,9 @@ it('keeps both surfaces hidden while any file diff has a repository failure', as
   await store.ensureFileDiff('b')
   await flushPromises()
   expect(useMessagesStore().items).toMatchObject([{
-    failure: { kind: 'review-analysis', code: 'transport' },
-    text: REVIEW_ANALYSIS_COPY.connectionFailed,
-    detail: 'Second diff failed',
+    failure: { kind: 'review-analysis', code: 'repository_not_in_session' },
+    text: REVIEW_REPOSITORY_UNAVAILABLE,
+    detail: 'Repository grant lost',
   }])
   expect(store.active.error).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
   expect(store.active.errorDetails).toBe('Repository grant lost')
@@ -1950,8 +1992,8 @@ it('keeps both surfaces hidden while any file diff has a repository failure', as
   const panel = wrapper.getComponent(GcReviewAnalysisPanel)
   const constellation = wrapper.getComponent(GcReviewConstellation)
   const failureMessage = useMessagesStore().items[0]
-  expect(failureMessage?.action?.label).toBe(REVIEW_ANALYSIS_COPY.retry)
-  expect(failureMessage?.action?.disabled?.()).toBe(false)
+  expect(failureMessage?.action?.label).toBe(REVIEW_ANALYSIS_COPY.linkLocalRepository)
+  expect(failureMessage?.action?.disabled?.()).toBe(true)
   expect(panel.find('.review-analysis-empty button').exists()).toBe(false)
   expect(constellation.find('.review-constellation-empty button').exists()).toBe(false)
   expect(panel.emitted('linkRepository')).toBeUndefined()

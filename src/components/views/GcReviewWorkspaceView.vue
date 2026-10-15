@@ -192,12 +192,13 @@ function load(): void {
   if (providerTab.value) void reviews.load(providerTab.value.id)
   else if (localTab.value) void localPullRequests.loadReview(localTab.value.id)
 }
-async function trackAnalysis(review: WorkspaceReview, headOid: string | null, run: () => Promise<void>, retry: () => void): Promise<void> {
+async function trackAnalysis(review: WorkspaceReview, headOid: string | null, run: () => Promise<void>, retry: () => void,
+  replaceExisting = false): Promise<void> {
   const taskAccount = accountFor(review.connectionId)
   const ownerKey = providerReviewTaskKey(review, taskAccount)
   const existing = analysis.analysisTask(ownerKey)
-  if (existing?.headOid === headOid) {
-    await existing.promise
+  if (!replaceExisting && existing?.headOid === headOid) {
+    await (existing.ready ?? existing.promise)
     return
   }
   if (existing !== undefined) backgroundTasks.abandon(existing.taskId)
@@ -209,17 +210,23 @@ async function trackAnalysis(review: WorkspaceReview, headOid: string | null, ru
       && current.number === review.number && analysis.analysisTask(ownerKey)?.taskId === taskId
       && analysis.activeHeadOid === analysis.analysisTask(ownerKey)?.headOid
   }
+  const ready = (async () => {
+    let resolveHeadChange!: () => void
+    const headChanged = new Promise<void>(resolve => { resolveHeadChange = resolve })
+    const stopHeadWatch = watch(() => [analysis.analysisTask(ownerKey)?.headOid,
+      analysis.analysisTask(ownerKey)?.taskId] as const,
+    ([nextHeadOid, nextTaskId]) => {
+      if (nextHeadOid !== headOid || nextTaskId !== taskId) resolveHeadChange()
+    }, { flush: 'sync' })
+    try {
+      await Promise.race([run(), headChanged])
+    } finally {
+      stopHeadWatch()
+    }
+  })()
   const promise = (async () => {
     try {
-      let resolveHeadChange!: () => void
-      const headChanged = new Promise<void>(resolve => { resolveHeadChange = resolve })
-      const stopHeadWatch = watch(() => analysis.analysisTask(ownerKey)?.headOid,
-        nextHeadOid => { if (nextHeadOid !== headOid) resolveHeadChange() }, { flush: 'sync' })
-      try {
-        await Promise.race([run(), headChanged])
-      } finally {
-        stopHeadWatch()
-      }
+      await ready
       const pending = (): boolean => analysis.active.loading || analysis.active.analyzing || analysis.active.preferencesLoading
       if (isCurrentReview() && pending()) {
         await new Promise<void>((resolve) => {
@@ -242,8 +249,8 @@ async function trackAnalysis(review: WorkspaceReview, headOid: string | null, ru
       if (backgroundTasks.tasks.some(task => task.id === taskId)) backgroundTasks.abandon(taskId)
     }
   })()
-  analysis.registerAnalysisTask(ownerKey, { taskId, headOid, promise })
-  await promise
+  analysis.registerAnalysisTask(ownerKey, { taskId, headOid, promise, ready })
+  await ready
 }
 function loadAnalysis(): void {
   const current = providerTab.value
@@ -275,17 +282,17 @@ function analyze(): void {
   if (current === null || headOid === undefined || account.value === null) return
   void trackAnalysis(current.review, headOid, () => analysis.analyze(current.review, headOid), analyze)
 }
-async function linkRepository(): Promise<void> {
+async function linkRepository(): Promise<boolean> {
   const current = providerTab.value
-  if (current === null || shell.repositoryPickerOpen) return
+  if (current === null || shell.repositoryPickerOpen) return false
   shell.repositoryPickerOpen = true
   try {
     const selected = await reviews.pickRepositoryForReview()
-    if (selected.status === 'error') { toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: 'error', message: REVIEW_REPOSITORY_LINK_COPY.pickerFailed }); return }
-    if (selected.data === null) return
+    if (selected.status === 'error') { toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: 'error', message: REVIEW_REPOSITORY_LINK_COPY.pickerFailed }); return false }
+    if (selected.data === null) return false
     if (selected.data.kind !== 'local' || selected.data.path.length === 0) {
       toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: 'error', message: REVIEW_REPOSITORY_LINK_COPY.invalidSelection })
-      return
+      return false
     }
     const linked = await reviews.linkReviewRepository(
       selected.data.path, current.review.connectionId, current.review.remoteId
@@ -293,30 +300,34 @@ async function linkRepository(): Promise<void> {
     if (linked.status === 'error') {
       toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: linked.error.code === REVIEW_REPOSITORY_NOT_FOUND ? 'warning' : 'error',
         message: linked.error.code === REVIEW_REPOSITORY_NOT_FOUND ? REVIEW_REPOSITORY_LINK_COPY.noMatch : REVIEW_REPOSITORY_LINK_COPY.failed })
-      return
+      return false
     }
-    if (providerTab.value?.id !== current.id) return
+    if (providerTab.value?.id !== current.id) return false
     void drafts.refreshRepository(current.id)
     const headOid = record.value?.detail?.request.headOid ?? null
-    await trackAnalysis(current.review, headOid, () => analysis.load(current.review, headOid, true), loadAnalysis)
+    shell.repositoryPickerOpen = false
+    await trackAnalysis(current.review, headOid, () => analysis.load(current.review, headOid, true), loadAnalysis, true)
+    return true
   } catch {
     toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: 'error', message: REVIEW_REPOSITORY_LINK_COPY.failed })
+    return false
   } finally { shell.repositoryPickerOpen = false }
 }
-async function recover(): Promise<void> {
+async function recover(): Promise<boolean> {
   const current = providerTab.value
-  if (current === null || recovering.value) return
+  if (current === null || recovering.value) return false
   recovering.value = true
   try {
-    if (!await reviews.sync(current.id)) return
-    if (providerTab.value?.id !== current.id) return
+    if (!await reviews.sync(current.id)) return false
+    if (providerTab.value?.id !== current.id) return false
     await reviews.load(current.id)
-    if (providerTab.value?.id !== current.id) return
+    if (providerTab.value?.id !== current.id) return false
     const headOid = reviews.records[current.id]?.detail?.request.headOid
-    if (headOid !== undefined) await trackAnalysis(
-      current.review, headOid, () => analysis.analyze(current.review, headOid),
-      analyze,
-    )
+    if (headOid !== undefined) {
+      recovering.value = false
+      await trackAnalysis(current.review, headOid, () => analysis.analyze(current.review, headOid), analyze, true)
+    }
+    return true
   } finally { recovering.value = false }
 }
 function setSection(next: ReviewTabSection): void { if (record.value) record.value.section = next }

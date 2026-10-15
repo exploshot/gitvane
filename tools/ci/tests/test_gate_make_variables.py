@@ -24,6 +24,10 @@ CALL = re.compile(r'(?<!\$)\$\(call ([A-Za-z_.-][A-Za-z0-9_.-]*),')
 CONDITIONAL = re.compile(r'^(?:ifeq|ifneq|ifdef|ifndef)\b')
 INCLUDE = re.compile(r'^(?:include|-include|sinclude)\s+(.+)$')
 SIMPLE_INCLUDE = re.compile(r'^[A-Za-z0-9_./-]+$')
+GATED_INDIRECT_TARGETS = frozenset({
+    'install-cli', 'build', 'tauri-build', 'tauri-macos-experimental-build',
+    'test-e2e-auto-fast',
+})
 
 
 def references(value):
@@ -149,7 +153,83 @@ def gate_variables(path):
     return discovered, unprotected, assignments
 
 
+def dagger_recipe_targets(path):
+    source = path.read_text()
+    assignments, recipes = make_structure(path)
+    definitions = dict(re.findall(r'(?ms)^define ([A-Za-z0-9_-]+)\n(.*?)^endef$', source))
+    variables = {
+        name for name, entries in assignments.items()
+        if any(re.search(r'\bdagger\s+call\b', value) for _, value, _ in entries)
+    }
+    macros = {
+        name for name, body in definitions.items()
+        if re.search(r'\bdagger\s+call\b', body)
+    }
+    while True:
+        expanded_variables = variables | {
+            name for name, entries in assignments.items()
+            if any(references(value) & (variables | macros)
+                   for _, value, _ in entries)
+        }
+        expanded_macros = macros | {
+            name for name, body in definitions.items()
+            if references(body) & (variables | macros)
+        }
+        if expanded_variables == variables and expanded_macros == macros:
+            break
+        variables, macros = expanded_variables, expanded_macros
+    targets = {
+        name for name, lines in recipes.items()
+        if any(re.search(r'\bdagger\s+call\b', line)
+               or references(line) & (variables | macros) for line, _ in lines)
+    }
+    return targets
+
+
+def guarded_targets(source):
+    assignments = re.findall(r'(?m)^override GATED_TARGETS := (.+)$', source)
+    if len(assignments) != 1:
+        raise AssertionError('expected one protected GATED_TARGETS assignment')
+    names = assignments[0].split()
+    if len(names) != len(set(names)):
+        raise AssertionError('duplicate guarded target')
+    return set(names)
+
+
 class GateMakeVariableTests(unittest.TestCase):
+    def test_guarded_targets_equal_dagger_recipes_and_indirect_targets(self):
+        source = (ROOT / 'Makefile').read_text()
+        direct = dagger_recipe_targets(ROOT / 'Makefile')
+        guarded = guarded_targets(source)
+        self.assertGreater(len(direct), 0)
+        self.assertGreater(len(guarded), 0)
+        self.assertTrue(direct.isdisjoint(GATED_INDIRECT_TARGETS))
+        self.assertEqual(guarded, direct | GATED_INDIRECT_TARGETS)
+        self.assertIn('install-cli: build-cli', source)
+        for target in ('build', 'tauri-build', 'tauri-macos-experimental-build'):
+            recipe = source.split(f'\n{target}:\n', 1)[1].split('\n\n', 1)[0]
+            self.assertIn('$(MAKE)', recipe)
+        recipe = source.split('\ntest-e2e-auto-fast:\n', 1)[1].split('\n\n', 1)[0]
+        self.assertIn('python3 -m unittest discover -s tools/e2e', recipe)
+
+    def test_removing_each_guarded_target_is_caught(self):
+        source = (ROOT / 'Makefile').read_text()
+        guarded = guarded_targets(source)
+        self.assertGreater(len(guarded), 0)
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'Makefile'
+            for target in sorted(guarded):
+                with self.subTest(target=target):
+                    prefix, assignment = source.split('override GATED_TARGETS := ', 1)
+                    names, suffix = assignment.split('\n', 1)
+                    remaining = [name for name in names.split() if name != target]
+                    self.assertEqual(len(remaining), len(guarded) - 1)
+                    path.write_text(prefix + 'override GATED_TARGETS := '
+                                    + ' '.join(remaining) + '\n' + suffix)
+                    expected = dagger_recipe_targets(path) | GATED_INDIRECT_TARGETS
+                    self.assertNotEqual(guarded_targets(path.read_text()), expected)
+                    self.assertEqual(expected - guarded_targets(path.read_text()), {target})
+
     def test_gate_recipe_variables_are_protected(self):
         found, missing, _ = gate_variables(ROOT / 'Makefile')
         self.assertGreaterEqual(len(found), 41)

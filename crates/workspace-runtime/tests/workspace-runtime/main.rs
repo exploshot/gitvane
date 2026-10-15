@@ -76,6 +76,8 @@ mod interactive_reads;
 mod jobs;
 #[path = "../lease_gate.rs"]
 mod lease_gate;
+#[path = "../lease_repair.rs"]
+mod lease_repair;
 #[path = "../live_control.rs"]
 mod live_control;
 #[path = "../local_agent_review.rs"]

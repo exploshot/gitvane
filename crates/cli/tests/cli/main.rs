@@ -84,6 +84,8 @@ mod job_remote;
 mod json_payload;
 #[path = "../lease.rs"]
 mod lease;
+#[path = "../lease_repair.rs"]
+mod lease_repair;
 #[path = "../live_client.rs"]
 mod live_client;
 #[path = "../local_clone.rs"]

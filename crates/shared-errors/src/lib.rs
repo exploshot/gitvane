@@ -259,6 +259,8 @@ pub enum Error {
     RepositoryLeaseFenced { reason: LeaseError },
     #[error("repository lease control record is malformed: {reason}")]
     RepositoryLeaseMalformedControlRecord { reason: &'static str },
+    #[error("repository lease control record belongs to another repository")]
+    RepositoryLeaseForeignControlRecord,
     #[error("repository lease was not found")]
     RepositoryLeaseNotFound,
     #[error("repository lease owner belongs to a different runtime")]

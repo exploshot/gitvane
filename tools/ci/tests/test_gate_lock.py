@@ -31,6 +31,69 @@ EXPECTED_LOCK_FILES = 2
 
 
 class GateLockTests(unittest.TestCase):
+    def test_lock_open_failure_reports_error_without_waiting(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            lock = root / 'engine.lock'
+            evidence = root / 'evidence.lock'
+            lock.mkdir()
+            result = subprocess.run(self.command(lock, evidence, 90, 'true'),
+                                    capture_output=True, text=True, timeout=READY_SECONDS,
+                                    check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(str(lock), result.stderr)
+            self.assertNotIn('another build/verification owns the lock', result.stderr)
+
+    def test_existing_advisory_lock_keeps_contention_message(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            lock = root / 'engine.lock'
+            evidence = root / 'evidence.lock'
+            holder = self.holder(lock, evidence, root / 'ready')
+            try:
+                result = subprocess.run(self.command(lock, evidence, 0, 'true'),
+                                        capture_output=True, text=True,
+                                        timeout=READY_SECONDS, check=False)
+                self.assertEqual(result.returncode, BUSY_STATUS, result.stderr)
+                self.assertIn(f'another build/verification owns the lock at {evidence}',
+                              result.stderr)
+            finally:
+                self.finish(holder)
+
+    def test_persistent_lock_open_failure_does_not_retry(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            lock = root / 'engine.lock'
+            evidence = root / 'evidence.lock'
+            args = argparse.Namespace(lock=str(lock), evidence_lock=str(evidence), wait=90,
+                                      goal='verify-fast', command=['--', '-c', 'true'])
+            original_open = gate.os.open
+            attempted = []
+            def deny(path, *options, **keywords):
+                if path == str(lock):
+                    attempted.append(path)
+                    raise PermissionError(errno.EPERM, 'fixture denied', path)
+                return original_open(path, *options, **keywords)
+            with mock.patch.object(gate.os, 'open', side_effect=deny):
+                with mock.patch.object(gate.sys, 'stderr', new_callable=io.StringIO) as output:
+                    self.assertEqual(gate.locked_shell(args), 1)
+            self.assertEqual(attempted, [str(lock)])
+            self.assertIn('fixture denied', output.getvalue())
+            self.assertFalse(lock.exists())
+
+    def test_missing_advisory_lock_is_created_atomically(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            lock = root / 'engine.lock'
+            evidence = root / 'evidence.lock'
+            self.assertFalse(lock.exists())
+            result = subprocess.run(self.command(lock, evidence, 0, 'true'),
+                                    capture_output=True, text=True,
+                                    timeout=READY_SECONDS, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(lock.is_file())
+            self.assertTrue(evidence.is_file())
+
     def make_fixture(self, root):
         shutil.copyfile(ROOT / 'Makefile', root / 'Makefile')
         (root / 'tools/ci').mkdir(parents=True)

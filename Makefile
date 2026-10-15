@@ -10,13 +10,14 @@ override GATE_SCRIPT := tools/ci/gate.py
 override GATE_SILENCE_DEFAULT_SECONDS := 1500
 GATE_SILENCE_SECONDS ?= $(GATE_SILENCE_DEFAULT_SECONDS)
 export GATE_SILENCE_SECONDS
-override GATE_PRECOMMAND := python3 tools/ci/gate.py precommand --label make-recipe --silence-seconds "$${GATE_SILENCE_SECONDS}" --
 override shell-quote = '$(subst ','\'',$(1))'
+override parse-silence = $(if $(filter file,$(origin GATE_SILENCE_SECONDS)),$(value GATE_SILENCE_DEFAULT_SECONDS),$(value GATE_SILENCE_SECONDS))
+override GATE_PRECOMMAND := python3 tools/ci/gate.py precommand --label make-recipe --silence-seconds $(call shell-quote,$(parse-silence)) --
 
 override DAGGER_ENV_FILES := .env.dagger .env.dagger.local
-override read-dagger-var = $(strip $(shell python3 tools/ci/gate.py precommand --label dagger-settings --sentinel __INVALID_DAGGER_VAR__ --silence-seconds "$${GATE_SILENCE_SECONDS}" -- python3 tools/ci/read_dagger_var.py "$(1)" $(DAGGER_ENV_FILES)))
+override read-dagger-var = $(if $(wildcard .git $(DAGGER_ENV_FILES)),$(strip $(shell python3 tools/ci/gate.py precommand --label dagger-settings --sentinel __INVALID_DAGGER_VAR__ --silence-seconds $(call shell-quote,$(parse-silence)) -- python3 tools/ci/read_dagger_var.py "$(1)" $(DAGGER_ENV_FILES))))
 override GATE_PATH_RESULT :=
-override git-path = $(eval override GATE_PATH_RESULT := $(strip $(shell python3 tools/ci/gate.py precommand --label git-path --sentinel __INVALID_GIT_PATH__ --silence-seconds "$${GATE_SILENCE_SECONDS}" -- git rev-parse --git-path "$(1)")))$(if $(filter __INVALID_GIT_PATH__,$(GATE_PATH_RESULT)),$(error Cannot resolve Git path $(1)),$(if $(GATE_PATH_RESULT),$(GATE_PATH_RESULT),$(error Empty Git path $(1))))
+override git-path = $(eval override GATE_PATH_RESULT := $(strip $(shell python3 tools/ci/gate.py precommand --label git-path --sentinel __INVALID_GIT_PATH__ --silence-seconds $(call shell-quote,$(parse-silence)) -- git rev-parse --git-path "$(1)")))$(if $(filter __INVALID_GIT_PATH__,$(GATE_PATH_RESULT)),$(error Cannot resolve Git path $(1)),$(if $(GATE_PATH_RESULT),$(GATE_PATH_RESULT),$(error Empty Git path $(1))))
 
 DAGGER_ENGINE := $(if $(_EXPERIMENTAL_DAGGER_RUNNER_HOST),$(_EXPERIMENTAL_DAGGER_RUNNER_HOST),$(call read-dagger-var,_EXPERIMENTAL_DAGGER_RUNNER_HOST))
 DAGGER_DOCKER_HOST := $(if $(DOCKER_HOST),$(DOCKER_HOST),$(call read-dagger-var,DOCKER_HOST))
@@ -64,14 +65,14 @@ override WATCH_DAGGER_CALL := python3 $(GATE_SCRIPT) lane --managed --engine "$(
 override GATE_DAGGER_RUN := $(DAGGER_CALL) -m ci
 override LANE_CACHE_BUST := $(call read-dagger-var,LANE_CACHE_BUST)
 override LANE_RUN_ID := $(if $(LANE_CACHE_BUST),$(shell $(GATE_PRECOMMAND) python3 -c 'import uuid; print(uuid.uuid4())'),)
-override GATE_LOCK = $(strip $(shell python3 tools/ci/gate.py precommand --label lock-path --silence-seconds "$${GATE_SILENCE_SECONDS}" -- python3 $(GATE_SCRIPT) lock-path --engine $(call shell-quote,$(DAGGER_ENGINE)) --docker-host $(call shell-quote,$(DAGGER_DOCKER_HOST))))
+override GATE_LOCK = $(strip $(shell python3 tools/ci/gate.py precommand --label lock-path --silence-seconds $(call shell-quote,$(parse-silence)) -- python3 $(GATE_SCRIPT) lock-path --engine $(call shell-quote,$(DAGGER_ENGINE)) --docker-host $(call shell-quote,$(DAGGER_DOCKER_HOST))))
 override GATE_EVIDENCE_LOCK = $(call git-path,gate.evidence.lock)
 override GATE_RAW_LOG = $(call git-path,gate.raw.log)
 override GATE_LOG := .gate.log
 override GATE_SHA := .gate.sha
 override GATE_FAST_LOG := .gate.fast.log
 override GATE_FAST_SHA := .gate.fast.sha
-override GATE_HOST_OS := $(shell $(GATE_PRECOMMAND) uname -s)
+override GATE_HOST_OS = $(shell $(GATE_PRECOMMAND) uname -s)
 TE_GATE_LOCK_WAIT ?= 0
 export TE_GATE_LOCK_WAIT
 override GATE_CARGO_JOBS := $(call read-dagger-var,GATE_CARGO_JOBS)

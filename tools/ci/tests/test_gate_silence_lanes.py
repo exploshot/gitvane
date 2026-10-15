@@ -158,17 +158,19 @@ class GateSilenceLaneTests(unittest.TestCase):
                 ' pathlib.Path(sys.argv[1]).write_text("terminated")\n'
                 ' sys.exit(0)\n'
                 'signal.signal(signal.SIGTERM,stop)\n'
+                'print("dagger ready",flush=True)\n'
                 'time.sleep(30)\n'
             )
             result = subprocess.run(
                 [sys.executable, str(wrapper), 'develop', '--command', sys.executable,
-                 str(GATE), 'lane', '--silence-seconds', '0.2', '--',
+                 str(GATE), 'lane', '--silence-seconds', '1', '--',
                  sys.executable, '-c', child, str(killed)],
                 cwd=ROOT, capture_output=True, text=True, timeout=10, check=False,
             )
             self.assertNotEqual(result.returncode, 0)
             self.assertGreaterEqual(result.stdout.count('wrapper keepalive'), 3)
-            self.assertIn('gate-silence: GATE STALLED', result.stderr)
+            self.assertIn('dagger ready', result.stdout)
+            self.assertIn('gate-silence: GATE RED', result.stderr)
             self.assertTrue(killed.exists(), result.stderr)
 
     def test_invalid_silence_bounds_fail_before_spawning(self):
@@ -225,15 +227,28 @@ class GateSilenceLaneTests(unittest.TestCase):
             (root / 'tools/ci').mkdir(parents=True)
             for name in ('gate.py', 'read_dagger_var.py'):
                 shutil.copyfile(ROOT / 'tools/ci' / name, root / 'tools/ci' / name)
+            binary = root / 'bin'
+            binary.mkdir()
+            probes = ('git', 'nix', 'docker')
+            self.assertEqual(len(probes), 3)
+            for name in probes:
+                marker = root / f'{name}-called'
+                stub = binary / name
+                stub.write_text(f'#!{sys.executable}\nimport pathlib\n'
+                                f'pathlib.Path({str(marker)!r}).touch()\n'
+                                'raise SystemExit(91)\n')
+                stub.chmod(0o700)
             result = subprocess.run(
                 ['make', '-n', 'print-cli-target',
                  'DAGGER_ENGINE=tcp://fixture.invalid:1234'], cwd=root,
-                env=os.environ.copy(),
+                env={**os.environ, 'PATH': str(binary) + os.pathsep + os.environ['PATH']},
                 capture_output=True, text=True, timeout=5, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn('printf', result.stdout)
             self.assertFalse((root / '.git').exists())
             self.assertFalse((root / 'flake.nix').exists())
+            for name in probes:
+                self.assertFalse((root / f'{name}-called').exists(), name)
 
 
 if __name__ == '__main__':

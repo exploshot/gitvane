@@ -34,7 +34,6 @@ OUTPUT_CHUNK_BYTES = 65536
 FILE_PERMISSION_MASK = 0o777
 RED = 'GATE RED'
 GREEN = 'GATE GREEN'
-STALLED = 'GATE STALLED'
 ROOT = Path(__file__).resolve().parents[2]
 GATE_SUMMARY = ROOT / 'tools/agent-queue/agentq_gate.py'
 GIT_HOOKS_PATH = Path('.claude/hooks/git')
@@ -582,6 +581,7 @@ def silence_seconds(value):
 
 
 def run(args):
+    args.timed_out = False
     if not math.isfinite(args.silence_seconds) or args.silence_seconds <= 0:
         run_failure(args, 'Invalid silence bound; recover: set GATE_SILENCE_SECONDS to a finite positive number')
         return 1
@@ -657,11 +657,12 @@ def run(args):
                 if remaining <= 0:
                     termination_attempted = True
                     stop(process)
+                    args.timed_out = True
                     copier.join(timeout=STOP_SECONDS)
                     message = (f'No command output for {args.silence_seconds:g}s; '
                                'recover: check the Nix daemon and Dagger engine')
-                    verdict(args.log, STALLED, message)
-                    print(f'gate-silence: {STALLED}: {message}', file=sys.stderr)
+                    verdict(args.log, RED, message)
+                    print(f'gate-silence: {RED}: {message}', file=sys.stderr)
                     return 1
                 time.sleep(min(POLL_SECONDS, remaining))
             copier.join(timeout=STOP_SECONDS)
@@ -674,6 +675,7 @@ def run(args):
                 run_failure(args, f'Gate command exited {process.returncode}; inspect {raw}')
             return process.returncode
         except GateSilenceTimeout as error:
+            args.timed_out = True
             if process is not None and not termination_attempted:
                 try:
                     stop(process)
@@ -691,6 +693,7 @@ def run(args):
                     print(f'gate-silence: {RED}: {stop_error}', file=sys.stderr)
                     return 1
             if time.monotonic() >= deadline:
+                args.timed_out = True
                 verdict(args.log, RED, f'Gate silence bound expired during preflight ({error})')
                 print(f'gate-silence: {RED}: {error}', file=sys.stderr)
                 return 1
@@ -944,7 +947,7 @@ def verify_revision(args, finish_preparation):
         print(f'verify: {error}', file=sys.stderr)
         return 1
     if status:
-        if log.exists() and log.read_bytes().startswith(STALLED.encode()):
+        if getattr(gated, 'timed_out', False):
             return status
         summarize_failure(log, raw)
         print(RED)

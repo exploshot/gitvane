@@ -260,7 +260,14 @@ def shell_newlines(script):
 def shell_without_comments(script):
     quote = None
     escaped = False
+    rendered = []
+    comment = False
     for index, char in enumerate(script):
+        if comment:
+            if char == '\n':
+                comment = False
+                rendered.append(char)
+            continue
         if escaped:
             escaped = False
         elif char == '\\' and quote != "'":
@@ -272,8 +279,10 @@ def shell_without_comments(script):
             quote = char
         elif char == '#' and (index == 0 or script[index - 1].isspace()
                               or script[index - 1] in ';|&()'):
-            return script[:index]
-    return script
+            comment = True
+            continue
+        rendered.append(char)
+    return ''.join(rendered)
 
 
 def scan_script(script, target, line, invocations, variables, inherited=False,
@@ -414,7 +423,7 @@ class MakefilePrecommandTests(unittest.TestCase):
                             re.MULTILINE)
         self.assertIsNotNone(wrapper)
         self.assertIn('gate.py precommand', wrapper.group(1))
-        self.assertIn('--silence-seconds "$${GATE_SILENCE_SECONDS}"',
+        self.assertIn('--silence-seconds $(call shell-quote,$(parse-silence))',
                       wrapper.group(1))
         dispatches = [line for line in source.splitlines()
                       if '$(MAKE) --no-print-directory' in line]
@@ -557,8 +566,9 @@ class MakefilePrecommandTests(unittest.TestCase):
         scripts = (
             'GATE_PRECOMMAND git status >/dev/null\ngit status',
             'GATE_PRECOMMAND git status >/dev/null; \\\ngit status',
+            'GATE_PRECOMMAND git status >/dev/null # comment\ngit status',
         )
-        self.assertEqual(len(scripts), 2)
+        self.assertEqual(len(scripts), 3)
         for script in scripts:
             with self.subTest(script=script):
                 tokens = tokens_for(script)

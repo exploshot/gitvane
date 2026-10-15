@@ -54,8 +54,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-core', 'review_analysis', 15),
     ('review-analysis', 'ordering', 76),
 )
-TOOLS_CI_TEST_COUNT = 383
-TOOLS_CI_TEST_DIGEST = '337bca329a958d8a61e606b07812242b730a397de9a10ec56067b7162315da3f'
+TOOLS_CI_TEST_COUNT = 384
+TOOLS_CI_TEST_DIGEST = 'd807886b01840427ff9c37112955457e6eba53ebaf984e16097e49663e834837'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',
@@ -74,6 +74,71 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_target_is_preserved',
 )
 FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1204)
+EXPECTED_IGNORED_TESTS = {
+    'ngg/ngg': (
+        'review_analysis_commands::review_analysis_commands_tests::measures_ipc_card_read_budget_with_ticket_sized_analysis',
+    ),
+    'ngg/ngg_integration': ('local_clone::local_clone_repository_helper',),
+    'workspace-runtime/workspace_runtime_integration': (
+        'local_clone::clone_repository_helper',
+    ),
+    'providers/providers_integration': (
+        'egress::production_gateway_public_tls_denial_rebinding_and_redirect',
+    ),
+    'agents/agents_integration': (
+        'live_linux::live_linux_packaged_profile_guest_true_and_device_probe',
+        'os_sandbox::os_sandbox_denies_host_write_ssh_read_and_egress',
+        'os_sandbox::os_sandbox_descendant_denies_host_write_and_egress',
+        'os_sandbox::os_sandbox_denies_worktree_symlink_escape',
+        'os_sandbox::os_sandbox_denies_host_metadata_changes',
+        'overlay::live_guest_installed_package_is_absent_after_restart_and_layers_are_discarded',
+        'overlay::live_guest_refuses_writes_beyond_scratch_quota_without_growing_host_file',
+        'overlay::killed_native_guest_reconciles_layer_and_inventories_files',
+        'session::live_microvm_subscription_reaches_ready',
+        'session::live_guest_reads_embedded_manifest_from_base_image',
+        'session::live_guest_agent_reads_file_written_by_setup_overlay',
+        'session::live_guest_allocation_past_memory_ceiling_is_refused_and_vm_survives',
+        'session::live_guest_large_stdout_survives_delayed_reader_in_order',
+        'session::live_guest_egress_selected_model_package_and_denials_reach_run_stream',
+        'share::live_guest_share_preserves_bytes_mode_and_mtime_and_refuses_escape_after_removal',
+        'share::live_guest_share_transfer_times_real_repository_fixture',
+    ),
+    'agents/advisory_lifecycle': ('advisory_lock_holder',),
+    'agents/os_sandbox': (
+        'os_sandbox_denies_host_write_ssh_read_and_egress',
+        'os_sandbox_descendant_denies_host_write_and_egress',
+        'os_sandbox_denies_worktree_symlink_escape',
+        'os_sandbox_denies_host_metadata_changes',
+    ),
+    'review-analysis/reconciliation_scale': ('measures_reconciliation_scale_budgets',),
+    'review-analysis/analysis_scale': ('measures_analysis_scale_phase_budgets',),
+    'git-engine/git_engine_integration': (
+        'clone_process::clone_process_repository_helper',
+        'commit_identity::identity_fixture_child',
+        'commit_process_dates::process_date_child',
+        'commit_timezone::author_time_child',
+        'review_diff_scale::measures_review_diff_lookup_scale_budget',
+        'review_diff_scale::measures_small_card_diff_budget_without_traversing_unrelated_large_subtrees',
+        'signing::global_signing_configuration_child',
+        'stack_restack::representative::measure_project_histories',
+        'stack_restack_renames::measure_rename_detection_cost',
+        'tags::list_tags_limit_child',
+        'tags::missing_tag_identity_child',
+    ),
+    'providers-remote/live_remote': (
+        'production_connect_path_reaches_typed_rpc_and_matches_independent_ssh_ground_truth',
+        'killed_remote_daemon_process_ends_the_client_driver_and_a_fresh_connect_recovers',
+        'each_connect_reprovisions_from_scratch_so_a_deleted_daemon_binary_cannot_block_recovery',
+        'consented_stage_lifecycle_cleans_remote_resources',
+        'external_git_commit_over_ssh_surfaces_a_repository_invalidation_and_prints_delivery_latency',
+        'burst_of_working_tree_edits_coalesces_into_a_bounded_number_of_invalidations',
+    ),
+    'providers-remote/ssh_launcher': ('ssh_launcher_process_helper',),
+    'providers-remote/ssh_bootstrap': ('bootstrap_process_helper',),
+    'providers-remote/ssh_tunnel': ('ssh_process_helper',),
+    'providers-remote/ssh_probe': ('ssh_probe_helper',),
+    'providers-remote/ssh_connect': ('connect_process_helper',),
+}
 EXPECTED_NAME_DIGESTS = {
     'agent-mcp': '2f8f52427ee17a29e1f4cfc26fc7de3d2ea6db86b0f7342e4f5b7722ef1b905d',
     'git-engine': 'ab8133eb182577a1afc51707e0e10c53ba0610fcbfbaf383b53c0036a770a526',

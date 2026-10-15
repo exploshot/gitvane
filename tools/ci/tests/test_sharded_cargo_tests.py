@@ -72,7 +72,7 @@ class ShardedCargoTests(unittest.TestCase):
                           str(executable))
             item['cwd'] = directory
             self.assertEqual(shards.run_binary(item, ['one', 'two'], False),
-                             (True, 2))
+                             (True, 2, 0, 2))
 
     def test_workspace_feature_pin_is_selected_for_the_runtime_binary(self):
         runtime = binary('workspace-runtime', 'workspace_runtime_integration',
@@ -115,8 +115,33 @@ class ShardedCargoTests(unittest.TestCase):
             item = binary('store', 'store_integration', ['one', 'two', 'three'],
                           str(executable))
             item['cwd'] = directory
-            self.assertEqual(shards.run_binary(item, ['one', 'two'], False),
-                             (True, 2))
+            with mock.patch.dict(shards.lane_population.EXPECTED_IGNORED_TESTS,
+                                 {'store/store_integration': ('two',)}):
+                self.assertEqual(shards.run_binary(item, ['one', 'two'], False),
+                                 (True, 1, 1, 2))
+
+    def test_newly_ignored_test_fails_without_changing_discovery(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / 'harness'
+            executable.write_text(
+                '#!/usr/bin/env python3\n'
+                'print("test repository_leases::one ... ignored")\n'
+                'print("test repository_leases::two ... ok")\n'
+                'print("test result: ok. 1 passed; 0 failed; 1 ignored; '
+                '0 measured; 0 filtered out; finished in 0.00s")\n'
+            )
+            executable.chmod(0o755)
+            names = ['repository_leases::one', 'repository_leases::two']
+            item = binary('store', 'store_integration', names,
+                          str(executable))
+            item['cwd'] = directory
+            self.assertEqual(shards.run_binary(item, names, False),
+                             (False, 1, 1, 2))
+            path = Path(directory) / 'manifest.json'
+            path.write_text(json.dumps({'mode': 'lease', 'skips': [],
+                                        'selected': len(names), 'binaries': [item]}))
+            with self.assertRaisesRegex(ValueError, '1 binaries failed'):
+                shards.run(path, 0, 1)
 
     def test_same_summary_with_wrong_outcome_name_fails(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -130,7 +155,8 @@ class ShardedCargoTests(unittest.TestCase):
             executable.chmod(0o755)
             item = binary('store', 'store_integration', ['one'], str(executable))
             item['cwd'] = directory
-            self.assertEqual(shards.run_binary(item, ['one'], False), (False, 1))
+            self.assertEqual(shards.run_binary(item, ['one'], False),
+                             (False, 1, 0, 1))
 
     def test_same_name_in_separate_binaries_is_counted_twice(self):
         with tempfile.TemporaryDirectory() as directory:

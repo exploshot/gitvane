@@ -25,7 +25,7 @@ TEST_SUMMARY = re.compile(
     r'^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; '
     r'(\d+) ignored; (\d+) measured; (\d+) filtered out;', re.MULTILINE,
 )
-TEST_OUTCOME = re.compile(r'^test (.+?) \.\.\. (?:ok|FAILED|ignored|bench:)',
+TEST_OUTCOME = re.compile(r'^test (.+?) \.\.\. (ok|FAILED|ignored|bench:)',
                           re.MULTILINE)
 TARGET_ROOT = Path('/src/target').resolve()
 SOURCE_ROOT = Path('/src').resolve()
@@ -205,21 +205,33 @@ def run_binary(binary, names, unprivileged):
     print(f'Running {binary["package"]}/{binary["target"]}', flush=True)
     print(result.stdout, end='', flush=True)
     summaries = TEST_SUMMARY.findall(result.stdout)
-    if result.returncode or len(summaries) != 1:
-        return False, 0
+    if len(summaries) != 1:
+        return False, 0, 0, 0
     passed, failed, ignored, measured, filtered = map(int, summaries[0])
     accounted = passed + failed + ignored + measured
     outcomes = TEST_OUTCOME.findall(result.stdout)
     expected = names if names else binary['names']
+    outcome_names = [name for name, _ in outcomes]
+    outcome_counts = tuple(sum(status == outcome for _, outcome in outcomes)
+                           for status in ('ok', 'FAILED', 'ignored', 'bench:'))
     if (accounted != len(expected)
             or filtered != len(binary['names']) - len(expected)
             or len(outcomes) != accounted
-            or sorted(outcomes) != sorted(expected)):
+            or sorted(outcome_names) != sorted(expected)
+            or outcome_counts != (passed, failed, ignored, measured)):
         print(f'{binary["package"]}/{binary["target"]}: expected '
               f'{len(expected)} selected names, found {accounted} summary '
               f'and {len(outcomes)} outcomes', flush=True)
-        return False, accounted
-    return failed == 0, accounted
+        return False, passed, ignored, accounted
+    key = f'{binary["package"]}/{binary["target"]}'
+    pinned = lane_population.EXPECTED_IGNORED_TESTS.get(key, ())
+    expected_ignored = sorted(name for name in expected if name in pinned)
+    actual_ignored = sorted(name for name, status in outcomes if status == 'ignored')
+    if actual_ignored != expected_ignored:
+        print(f'{key}: expected ignored tests {expected_ignored}, '
+              f'found {actual_ignored}', flush=True)
+        return False, passed, ignored, accounted
+    return result.returncode == 0 and failed == 0, passed, ignored, accounted
 
 
 def run(path, shard, shard_count):
@@ -237,14 +249,20 @@ def run(path, shard, shard_count):
     if not any(names for _, names in chosen):
         raise ValueError(f'shard {shard} has no selected tests')
     accounted = 0
+    passed = 0
+    ignored = 0
     failures = 0
     for binary, names in chosen:
-        ok, count = run_binary(binary, names, manifest['mode'] == 'workspace')
+        ok, passed_count, ignored_count, count = run_binary(
+            binary, names, manifest['mode'] == 'workspace')
+        passed += passed_count
+        ignored += ignored_count
         accounted += count
         failures += not ok
     selected = sum(len(names) for _, names in chosen)
     print(f'LANE_POPULATION shard={shard} selected={selected} '
-          f'accounted={accounted} binaries={len(chosen)}', flush=True)
+          f'accounted={accounted} passed={passed} ignored={ignored} '
+          f'binaries={len(chosen)}', flush=True)
     if accounted != selected or failures:
         raise ValueError(f'shard {shard}: {accounted} tests accounted, '
                          f'expected {selected}; {failures} binaries failed')

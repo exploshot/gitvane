@@ -1,6 +1,6 @@
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::BTreeSet;
 
-use futures_util::stream::{self, StreamExt};
+use futures_util::stream::{self, Stream, StreamExt};
 use reqwest::StatusCode;
 use serde_json::Value;
 use shared_errors::{Error, Result};
@@ -11,14 +11,12 @@ use crate::contract::{
 };
 use crate::github::{GithubAdapter, borrow_path, page_query, positive_number};
 use crate::gitlab::GitlabAdapter;
-use crate::transport::pagination::{DEFAULT_PAGE_SIZE, PageCursor};
+use crate::transport::pagination::PageCursor;
 use crate::{github, gitlab, wire};
 
 pub const MAX_REVIEW_CAPTURE_INVENTORY_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_GITLAB_REVIEW_VERSION_PAGES: usize = 4;
 pub const GITHUB_REVIEW_FILES_PAGE_CEILING: usize = 3_000;
-pub const GITHUB_REVIEW_CAPTURE_PAGE_CONCURRENCY: usize = 4;
-pub const GITHUB_REVIEW_CAPTURE_CONCURRENT_PAGE_THRESHOLD: usize = 20;
 pub const GITHUB_CHANGE_REQUEST_HEAD_REF_PREFIX: &str = "refs/pull/";
 pub const GITLAB_CHANGE_REQUEST_HEAD_REF_PREFIX: &str = "refs/merge-requests/";
 pub const CHANGE_REQUEST_HEAD_REF_SUFFIX: &str = "/head";
@@ -667,52 +665,17 @@ async fn collect_github_files(
 ) -> Result<CollectedFiles> {
     let mut path = repository_path.to_vec();
     path.extend(["pulls".into(), positive_number(number)?, "files".into()]);
-    let page_count = expected_file_count.div_ceil(DEFAULT_PAGE_SIZE as usize);
-    if page_count > GITHUB_REVIEW_CAPTURE_CONCURRENT_PAGE_THRESHOLD {
-        let first =
-            adapter.client().page(&borrow_path(&path), &page_query(), PageCursor::First).await?;
-        let mut pages = VecDeque::from([first]);
-        if pages.front().and_then(|page| page.next.as_ref()).is_some() {
-            let remaining = stream::iter(2..=page_count)
-                .map(|number| {
-                    let path = &path;
-                    async move {
-                        let mut query = page_query();
-                        query.push(("page", number.to_string()));
-                        let url = adapter
-                            .scope()
-                            .instance()
-                            .origin()
-                            .resolve(&borrow_path(path), &query)?;
-                        adapter
-                            .client()
-                            .page(&borrow_path(path), &page_query(), PageCursor::Next(url))
-                            .await
-                    }
-                })
-                .buffered(GITHUB_REVIEW_CAPTURE_PAGE_CONCURRENCY)
-                .collect::<Vec<_>>()
-                .await;
-            for page in remaining {
-                pages.push_back(page?);
-            }
+    let pages = stream::try_unfold(Some(PageCursor::First), |cursor| {
+        let path = &path;
+        async move {
+            let Some(cursor) = cursor else { return Ok::<_, Error>(None) };
+            let page = adapter.client().page(&borrow_path(path), &page_query(), cursor).await?;
+            let next = page.cursor();
+            Ok(Some((page, next)))
         }
-        return collect_pages(
-            move |_| {
-                std::future::ready(pages.pop_front().ok_or_else(|| Error::Validation {
-                    reason:
-                        "provider review inventory ended before its declared file count".to_owned(),
-                }))
-            },
-            expected_file_count,
-            ReviewInventoryCountProvenance::GithubPullChangedFiles,
-            ReviewPatchProvenance::GithubFiles,
-            parse_github_file,
-        )
-        .await;
-    }
+    });
     collect_pages(
-        |cursor| async { adapter.client().page(&borrow_path(&path), &page_query(), cursor).await },
+        pages,
         expected_file_count,
         ReviewInventoryCountProvenance::GithubPullChangedFiles,
         ReviewPatchProvenance::GithubFiles,
@@ -833,25 +796,26 @@ fn collect_version_files(
     Ok(CollectedFiles { files, provenance, refusal })
 }
 
-async fn collect_pages<F, Fut>(
-    mut fetch: F,
+async fn collect_pages<S>(
+    pages: S,
     expected_file_count: usize,
     expected_file_count_provenance: ReviewInventoryCountProvenance,
     patch_provenance: ReviewPatchProvenance,
     parse: fn(&Value) -> Result<(ChangedFile, ReviewPatchCoverage)>,
 ) -> Result<CollectedFiles>
 where
-    F: FnMut(PageCursor) -> Fut,
-    Fut: core::future::Future<Output = Result<crate::transport::pagination::Page<Value>>>,
+    S: Stream<Item = Result<crate::transport::pagination::Page<Value>>>,
 {
-    let mut cursor = PageCursor::First;
+    let mut pages_stream = Box::pin(pages);
     let mut cursors = BTreeSet::new();
     let mut paths = BTreeSet::new();
     let mut inventory_bytes = 0usize;
     let mut pages = 0usize;
     let mut files = Vec::new();
     loop {
-        let page = fetch(cursor).await?;
+        let page = pages_stream.next().await.ok_or_else(|| Error::Validation {
+            reason: "provider review inventory ended before its declared file count".to_owned(),
+        })??;
         pages = pages.checked_add(1).ok_or_else(|| Error::Validation {
             reason: "provider review page count overflowed".to_owned(),
         })?;
@@ -912,7 +876,6 @@ where
                         ),
                     ));
                 }
-                cursor = next;
             }
             None => {
                 if patch_provenance == ReviewPatchProvenance::GithubFiles

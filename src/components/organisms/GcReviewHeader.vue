@@ -30,6 +30,7 @@ const props = withDefaults(defineProps<{
   busy?: boolean
   submitting?: boolean
   canAnalyze?: boolean
+  reanalyze?: boolean
   analyzing?: boolean
   draftNotice?: string | null
   draftSavedAt?: number | null
@@ -49,6 +50,7 @@ const props = withDefaults(defineProps<{
   busy: false,
   submitting: false,
   canAnalyze: false,
+  reanalyze: false,
   analyzing: false,
   draftNotice: null,
   draftSavedAt: null,
@@ -99,7 +101,7 @@ const selectedIssueRepository = computed({
         :draft-action-disabled="draftActionDisabled" @preview="emit('preview')" @review="emit('review')" @discard="emit('discard')">
         <template #menu>
           <GcMenuItem :disabled="busy || submitting" @click="emit('refresh')">{{ copy.refresh }}</GcMenuItem>
-          <GcMenuItem v-if="detail && canAnalyze" :disabled="busy || analyzing" @click="emit('analyze')">{{ REVIEW_ANALYSIS_COPY.analyze }}</GcMenuItem>
+          <GcMenuItem v-if="detail && canAnalyze" :disabled="busy || analyzing" @click="emit('analyze')">{{ reanalyze ? REVIEW_ANALYSIS_COPY.reanalyze : REVIEW_ANALYSIS_COPY.analyze }}</GcMenuItem>
           <GcMenuItem v-if="detail" :href="detail.request.webUrl">{{ copy.openProvider }}</GcMenuItem>
           <slot name="actions" />
         </template>

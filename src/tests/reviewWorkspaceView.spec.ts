@@ -415,7 +415,7 @@ describe('GcReviewWorkspaceView', () => {
         message: REVIEW_ANALYSIS_COPY.connectionFailed,
       })
       expect(toast?.details).toBe(REVIEW_ANALYSIS_COPY.progressLost)
-      expect(wrapper.find('.review-analysis-panel').exists()).toBe(false)
+      expect(wrapper.find('.review-analysis-panel').exists()).toBe(true)
       expect(wrapper.find('.review-analysis-error').exists()).toBe(false)
       expect(wrapper.text()).not.toContain(REVIEW_ANALYSIS_COPY.progressLost)
       expect(wrapper.text()).not.toContain(REVIEW_ANALYSIS_COPY.connectionFailed)
@@ -926,7 +926,7 @@ describe('GcReviewWorkspaceView', () => {
     finish({ status: 'error', error: { code: 'not_found', message: 'Opaque failure' } })
     await pending
     await flushPromises()
-    expect(wrapper.find('.review-analysis-panel').exists()).toBe(false)
+    expect(wrapper.find('.review-analysis-panel').exists()).toBe(true)
     expect(wrapper.text()).not.toContain('Opaque failure')
     const messages = useMessagesStore().items
     expect(messages).toHaveLength(1)
@@ -942,11 +942,46 @@ describe('GcReviewWorkspaceView', () => {
     expect(useReviewTabsStore().records[id].selectedPath).toBeNull()
     commands.openRepository.mockResolvedValue({ status: 'ok', data: { kind: 'local', path: '/selected' } })
     commands.linkReviewTabRepository.mockResolvedValue({ status: 'ok', data: null })
-    await useMessagesStore().act(messages[0]!.id)
+    useMessagesStore().dismiss(messages[0]!.id)
+    expect(useMessagesStore().items).toHaveLength(0)
+    await wrapper.get('.review-header [data-ui="menu-button.trigger"]').trigger('click')
+    const action = [...document.body.querySelectorAll<HTMLButtonElement>('[data-ui="menu-button.panel"] [role="menuitem"]')]
+      .find(item => item.textContent === REVIEW_ANALYSIS_COPY.analyze)
+    expect(action).toBeDefined()
+    expect(action?.disabled).toBe(false)
+    action?.click()
     await flushPromises()
     expect(commands.openRepository).toHaveBeenCalledOnce()
     expect(commands.linkReviewTabRepository).toHaveBeenCalledWith('/selected', account.connectionId, repository.remoteId)
     expect(commands.analyzePullRequest).toHaveBeenCalledOnce()
+    wrapper.unmount()
+  })
+
+  it('keeps the header Analyze action after a failure message is dismissed and retries analysis', async () => {
+    const id = openReviewWorkspace()
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    commands.analyzePullRequest.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'transport', message: 'Analysis unavailable',
+    } }).mockResolvedValueOnce({ status: 'ok', data: paged(analysis()) })
+    const store = useReviewAnalysisStore()
+    await store.analyze(useReviewTabsStore().records[id]!.context, HEAD)
+    await flushPromises()
+    expect(wrapper.find('.review-analysis-panel').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('Analysis unavailable')
+    const messages = useMessagesStore()
+    expect(messages.items).toHaveLength(1)
+    messages.dismiss(messages.items[0]!.id)
+    expect(messages.items).toHaveLength(0)
+    await wrapper.get('.review-header [data-ui="menu-button.trigger"]').trigger('click')
+    const action = [...document.body.querySelectorAll<HTMLButtonElement>('[data-ui="menu-button.panel"] [role="menuitem"]')]
+      .find(item => item.textContent === REVIEW_ANALYSIS_COPY.analyze)
+    expect(action).toBeDefined()
+    expect(action?.disabled).toBe(false)
+    action?.click()
+    await flushPromises()
+    expect(commands.analyzePullRequest).toHaveBeenCalledTimes(2)
+    expect(store.active.analysis).not.toBeNull()
     wrapper.unmount()
   })
 

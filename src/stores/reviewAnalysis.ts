@@ -599,6 +599,7 @@ const prefetchWorkers = new WeakMap<object, Promise<void>>()
 const diffRequests = new WeakMap<object, Map<string, ReviewDiffRequest>>()
 const pageGenerationReloads = new WeakMap<object, string>()
 const failurePublicationGenerations = new WeakMap<object, number>()
+const failureRecoveryRequests = new WeakSet<object>()
 
 function fileDiffStoreId(store: object): number {
   const existing = fileDiffStoreIds.get(store)
@@ -638,6 +639,52 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
   actions: {
     setRecoveryHandlers(handlers: ReviewAnalysisRecoveryHandlers | null): void {
       this.recoveryHandlers = handlers === null ? null : markRaw(handlers)
+    },
+    async recoverFailure(): Promise<void> {
+      const owner = toRaw(this)
+      const review = this.activeReview
+      const current = this.active
+      if (review === null || failureRecoveryRequests.has(owner)
+        || current.loading || current.analyzing || current.preferencesLoading
+        || reportableFailure(current) === undefined && reportableFailedPages(current).length === 0) return
+      const plan = recoveryPlan(current)
+      const headOid = current.manifest?.scope.headOid ?? this.activeHeadOid
+      failureRecoveryRequests.add(owner)
+      try {
+        const failure = reportableFailure(current)
+        if (plan.action !== null) {
+          const handlers = this.recoveryHandlers
+          if (handlers === null) return
+          const previousGeneration = this.requestGeneration
+          const previousHeadOid = current.manifest?.scope.headOid
+          if (plan.link) {
+            if (await handlers.linkLocalRepository() === false) return
+            if (this.active.error !== null || this.active.manifest === null) return
+          }
+          if (plan.sync && await handlers.syncAndRetry(plan.reanalyze) === false) return
+          if (plan.reanalyze) await this.retryTrackedAnalysis(review, this.activeHeadOid, 0, true)
+          if (this.active.error !== null || this.active.manifest === null) return
+          if (this.requestGeneration !== previousGeneration && this.activeReview !== null
+            && sameReview(this.activeReview, review) && this.active.manifest?.scope.headOid === previousHeadOid) {
+            await this.requestFailedPages(plan.pages.map(page => page.ordinal), true)
+          }
+          return
+        }
+        if (failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE) await clearCredentialStoreCooldown()
+        if (failure !== undefined || current.manifest === null || plan.reanalyze) {
+          const previousGeneration = this.requestGeneration
+          const previousHeadOid = current.manifest?.scope.headOid
+          await this.retryTrackedAnalysis(review, headOid, 0, plan.reanalyze)
+          if (this.active.error === null && this.active.manifest?.scope.headOid === previousHeadOid
+            && this.requestGeneration !== previousGeneration) {
+            await this.requestFailedPages(plan.pages.map(page => page.ordinal), true)
+          }
+        } else {
+          await this.requestFailedPages(plan.pages.map(page => page.ordinal), true)
+        }
+      } finally {
+        failureRecoveryRequests.delete(owner)
+      }
     },
     reportOwnershipUnavailable(path: string, reason: string): void {
       const messages = useMessagesStore()
@@ -719,41 +766,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             if (running || !canRetry()) return
             running = true
             try {
-              const current = this.active
-              const failure = reportableFailure(current)
-              const plan = recoveryPlan(current)
-              if (plan.action !== null) {
-                const handlers = this.recoveryHandlers
-                if (handlers === null) return
-                const previousGeneration = this.requestGeneration
-                const previousHeadOid = current.manifest?.scope.headOid
-                if (plan.link) {
-                  if (await handlers.linkLocalRepository() === false) return
-                  if (this.active.error !== null || this.active.manifest === null) return
-                }
-                if (plan.sync && await handlers.syncAndRetry(plan.reanalyze) === false) return
-                if (plan.reanalyze) {
-                  await this.retryTrackedAnalysis(review, this.activeHeadOid, 0, true)
-                }
-                if (this.active.error !== null || this.active.manifest === null) return
-                if (this.requestGeneration !== previousGeneration && this.activeReview !== null
-                  && sameReview(this.activeReview, review) && this.active.manifest?.scope.headOid === previousHeadOid) {
-                  await this.requestFailedPages(plan.pages.map(page => page.ordinal), true)
-                }
-                return
-              }
-              if (failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE) await clearCredentialStoreCooldown()
-              if (failure !== undefined || current.manifest === null || plan.reanalyze) {
-                const previousGeneration = this.requestGeneration
-                const previousHeadOid = current.manifest?.scope.headOid
-                await this.retryTrackedAnalysis(review, headOid, 0, plan.reanalyze)
-                if (this.active.error === null && this.active.manifest?.scope.headOid === previousHeadOid
-                  && this.requestGeneration !== previousGeneration) {
-                  await this.requestFailedPages(plan.pages.map(page => page.ordinal), true)
-                }
-              } else {
-                await this.requestFailedPages(plan.pages.map(page => page.ordinal), true)
-              }
+              await this.recoverFailure()
             } finally {
               running = false
             }

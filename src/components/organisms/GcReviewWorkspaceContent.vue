@@ -84,7 +84,8 @@ const providerCredentialUnavailable = computed(() => props.providerTab !== null 
 useCredentialStoreFocusRetry(() => providerCredentialUnavailable.value,
 () => { emit('loadAnalysis') })
 const draft = computed(() => reviews.draft(props.tab?.id ?? ''))
-const showAnalysis = computed(() => analysis.active.analysis !== null)
+const showAnalysis = computed(() => analysis.active.analysis !== null || analysis.active.error !== null
+  || Object.keys(analysis.active.pageErrors).length > 0)
 const localAnalysisMode = computed(() => analysis.selectedAnchor !== null)
 const mainGrid = computed(() => showAnalysis.value && props.mode === 'files' ? REVIEW_WORKSPACE_GRID.withPlan : REVIEW_WORKSPACE_GRID.withoutPlan)
 const previewRequest = computed(() => props.previewContext === null ? null : reviews.records[props.previewContext.tabId]?.detail?.request ?? null)
@@ -169,6 +170,7 @@ defineExpose({
           :draft-warning="!drafts.isDurable(providerTab.id) || sessionCommentsPending"
           :draft-can-link="drafts.records[providerTab.id]?.localRepositoryId === null"
           :can-analyze="canAnalyze"
+          :reanalyze="analysis.active.analysis !== null"
           :analyzing="analysis.active.analyzing"
           :can-recover="canRecover"
           :recovering="recovering"
@@ -317,9 +319,6 @@ defineExpose({
             :density="analysis.active.density"
             :density-busy="analysis.active.preferencesLoading"
             :expanded-node-keys-by-stack-id="expansionKeysByStackId"
-            :error="analysis.active.error"
-            :recovery="analysis.active.recovery"
-            :repository-unavailable="analysis.active.repositoryUnavailable"
             :loading="analysis.active.loading"
             :analyzing="analysis.active.analyzing"
             :selected-stack-id="selectedStackId"

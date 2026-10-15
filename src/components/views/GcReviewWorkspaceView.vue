@@ -141,10 +141,8 @@ const draftSavedAt = computed(() => {
   return state?.syncState === 'saved' ? state.draft?.updatedAt ?? null : null
 })
 const mode = computed<ReviewMode>(() => record.value?.section === 'constellation' ? 'constellation' : 'files')
-const canAnalyze = computed(() => account.value !== null && analysis.active.analysis === null
-  && analysis.active.error === null
-  && analysis.active.recovery !== 'linkLocalRepository'
-  && !analysis.active.loading && !analysis.active.analyzing)
+const canAnalyze = computed(() => account.value !== null && !analysis.active.loading
+  && !analysis.active.analyzing && !analysis.active.preferencesLoading)
 const canRecover = computed(() => analysis.active.recovery === 'syncAndRetry')
 const detailPaneVisible = computed(() => (detailPaneOpen.value || dependencyPaneOpen.value) && mode.value === 'constellation')
 const priorityByPath = computed<Readonly<Record<string, ReviewPriority>>>(() => {
@@ -280,6 +278,10 @@ function analyze(): void {
   const current = providerTab.value
   const headOid = record.value?.detail?.request.headOid
   if (current === null || headOid === undefined || account.value === null) return
+  if (analysis.active.error !== null || Object.keys(analysis.active.pageErrors).length > 0) {
+    void analysis.recoverFailure()
+    return
+  }
   void trackAnalysis(current.review, headOid, () => analysis.analyze(current.review, headOid), analyze)
 }
 async function linkRepository(): Promise<boolean> {

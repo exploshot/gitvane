@@ -14,10 +14,10 @@ use providers::contract::{
 use providers::github::GithubAdapter;
 use providers::gitlab::GitlabAdapter;
 use providers::review_capture::{
-    GITHUB_REVIEW_CAPTURE_PAGE_CONCURRENCY, GITHUB_REVIEW_FILES_PAGE_CEILING,
-    MAX_GITLAB_REVIEW_VERSION_PAGES, MAX_REVIEW_CAPTURE_INVENTORY_BYTES, ReviewCaptureOutcome,
-    ReviewCaptureRefusal, ReviewComparisonBaseSource, ReviewInventoryCompleteness,
-    ReviewInventoryTruncation, ReviewPatchCoverage,
+    GITHUB_REVIEW_FILES_PAGE_CEILING, MAX_GITLAB_REVIEW_VERSION_PAGES,
+    MAX_REVIEW_CAPTURE_INVENTORY_BYTES, ReviewCaptureOutcome, ReviewCaptureRefusal,
+    ReviewComparisonBaseSource, ReviewInventoryCompleteness, ReviewInventoryTruncation,
+    ReviewPatchCoverage,
 };
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::pagination::DEFAULT_PAGE_SIZE;
@@ -93,7 +93,7 @@ impl HttpTransport for ScriptedTransport {
 }
 
 #[tokio::test]
-async fn github_capture_fetches_large_inventory_pages_with_bounded_overlap() {
+async fn github_capture_streams_large_inventory_pages_in_order() {
     const FILE_COUNT: usize = 2_101;
     let scope = github_scope();
     let files: Vec<_> = (0..FILE_COUNT).map(|index| github_file(index, false)).collect();
@@ -111,11 +111,7 @@ async fn github_capture_fetches_large_inventory_pages_with_bounded_overlap() {
         panic!("large inventory capture must succeed")
     };
     assert_eq!(capture.files.len(), FILE_COUNT);
-    assert!(transport.max_file_pages_in_flight.load(Ordering::SeqCst) >= 2);
-    assert!(
-        transport.max_file_pages_in_flight.load(Ordering::SeqCst)
-            <= GITHUB_REVIEW_CAPTURE_PAGE_CONCURRENCY
-    );
+    assert_eq!(transport.max_file_pages_in_flight.load(Ordering::SeqCst), 1);
     transport.assert_consumed();
 }
 
@@ -493,6 +489,49 @@ async fn github_preserves_fences_when_cumulative_capture_bytes_exceed_the_invent
         .filter(|path| path.ends_with("/pulls/7/files"))
         .count();
     assert_eq!(file_requests, consumed_pages);
+    transport.assert_consumed();
+}
+
+#[tokio::test]
+async fn github_large_capture_stops_requests_at_the_page_exceeding_the_inventory_budget() {
+    const BUDGET_PAGE_COUNT: usize = 3;
+    const TEST_PATCH_BYTES: usize = 32 * 1024;
+    let scope = github_scope();
+    let page_size = DEFAULT_PAGE_SIZE as usize;
+    let expected_file_count = GITHUB_REVIEW_FILES_PAGE_CEILING - page_size + 1;
+    assert!(TEST_PATCH_BYTES * page_size < MAX_RESPONSE_BYTES);
+    let mut files: Vec<_> =
+        (0..BUDGET_PAGE_COUNT * page_size).map(|index| github_file(index, false)).collect();
+    for file in &mut files {
+        file["patch"] = Value::String("x".repeat(TEST_PATCH_BYTES));
+    }
+    let pages = github_file_pages(&files);
+    assert_eq!(pages.len(), BUDGET_PAGE_COUNT);
+    assert!(pages.iter().all(|page| page.as_ref().unwrap().body.len() < MAX_RESPONSE_BYTES));
+    let mut replies = vec![
+        response(github_repository()),
+        response(github_pull(expected_file_count as u64, HEAD)),
+        response(compare()),
+    ];
+    replies.extend(pages);
+    replies.push(response(github_pull(expected_file_count as u64, HEAD)));
+    let transport = ScriptedTransport::new(replies);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
+    let ReviewCaptureOutcome::Captured(capture) = outcome else {
+        panic!("byte-limited inventory must preserve its capture fence")
+    };
+    assert_eq!(
+        capture.inventory_completeness,
+        ReviewInventoryCompleteness::Truncated(ReviewInventoryTruncation::ProtocolBytesExceeded),
+    );
+    assert_eq!(capture.inventory_provenance.page_count, BUDGET_PAGE_COUNT);
+    let file_requests = transport
+        .request_paths()
+        .into_iter()
+        .filter(|path| path.ends_with("/pulls/7/files"))
+        .count();
+    assert_eq!(file_requests, BUDGET_PAGE_COUNT);
     transport.assert_consumed();
 }
 

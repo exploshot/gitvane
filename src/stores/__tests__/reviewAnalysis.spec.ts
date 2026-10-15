@@ -1799,7 +1799,8 @@ describe('review analysis store', () => {
     expect(attempts.length).toBeGreaterThan(0)
     expect(attempts.every(count => count >= 2)).toBe(true)
     expect(Object.keys(store.active.pageErrors)).toHaveLength(0)
-    expect(Object.keys(store.active.pages)).toHaveLength(Math.min(recoveries.length, REVIEW_PAGE_WINDOW_RADIUS * 2 + 1))
+    expect(Object.keys(store.active.pages)).toHaveLength(Math.min(recoveries.length,
+      recoveries.includes('reanalyze') ? REVIEW_PAGE_WINDOW_RADIUS + 1 : REVIEW_PAGE_WINDOW_RADIUS * 2 + 1))
     expect(useMessagesStore().items).toHaveLength(0)
   })
 
@@ -2558,7 +2559,7 @@ it('requires re-analysis when a stored stack page fails validation', async () =>
   const reanalyze = vi.spyOn(store, 'retryTrackedAnalysis').mockResolvedValue()
   if (pageMessage === undefined) throw new Error('Page failure message missing')
   await useMessagesStore().act(pageMessage.id)
-  expect(reanalyze).toHaveBeenCalledWith(review, headOid)
+  expect(reanalyze).toHaveBeenCalledWith(review, headOid, 0, true)
 })
 
 it('requires re-analysis when the manifest disappears during a page read', async () => {

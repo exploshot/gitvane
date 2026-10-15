@@ -1,9 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use diesel::deserialize::QueryableByName;
 use diesel::prelude::*;
-use diesel::sql_types::{Binary, Text};
+use diesel::sql_types::{BigInt, Binary, Integer};
 use redb::TableHandle;
 use serde::Serialize;
 use shared_errors::Error;
@@ -18,7 +17,33 @@ use crate::schema::{WORKTREE_VIEW_STATE_TABLE, worktree_view_state_key};
 use crate::sql::DURABLE_RECORD_LIST_LIMIT;
 use crate::sql::durable_records;
 use crate::sql::error::{sql_err, write_transaction};
+use crate::sql::schema::durable_worktree_view_state;
 use crate::sql::tables::DURABLE_WORKTREE_VIEW_STATE_TABLE;
+
+diesel::define_sql_function! {
+    fn substr(value: Binary, start: Integer, length: BigInt) -> Binary;
+}
+
+diesel::define_sql_function! {
+    #[sql_name = "hex"]
+    fn hex_binary(value: Binary) -> diesel::sql_types::Text;
+}
+
+diesel::define_sql_function! {
+    #[sql_name = "substr"]
+    fn substr_text(
+        value: diesel::sql_types::Text,
+        start: Integer,
+        length: BigInt,
+    ) -> diesel::sql_types::Text;
+}
+
+diesel::define_sql_function! {
+    fn unhex(value: diesel::sql_types::Text) -> Binary;
+}
+
+const SUBSTR_START: i32 = 1;
+const HEX_DIGITS_PER_BYTE: i64 = 2;
 
 const VIEW_STATE_ENCODING_VERSION: u8 = 1;
 const LAST_PERSISTED_NANOS_BYTES: usize = 8;
@@ -46,11 +71,9 @@ const LOAD_OPERATION: &str = "load_worktree_view_states";
 const READ_ROW_OPERATION: &str = "read_worktree_view_state_row";
 const READ_ROWS_OPERATION: &str = "read_worktree_view_state_rows";
 
-#[derive(QueryableByName)]
+#[derive(Queryable)]
 struct ViewStateRecord {
-    #[diesel(sql_type = Text)]
     record_key: String,
-    #[diesel(sql_type = Binary)]
     payload: Vec<u8>,
 }
 
@@ -404,32 +427,42 @@ fn read_view_state_row(
     connection: &mut diesel::sqlite::SqliteConnection,
     key: &str,
 ) -> Result<Option<Vec<u8>>, Error> {
-    diesel::sql_query(format!(
-        "SELECT substr(CAST(payload AS BLOB), 1, {}) AS payload FROM {DURABLE_WORKTREE_VIEW_STATE_TABLE} WHERE record_key = ?1",
-        durable_records::OVER_BUDGET_READ_BYTES
-    ))
-    .bind::<Text, _>(key)
-    .get_result::<ViewStatePayload>(connection)
-    .optional()
-    .map(|row| row.map(|value| value.payload))
-    .map_err(sql_err(READ_ROW_OPERATION, WORKTREE_VIEW_STATE_TABLE.name()))
-}
-
-#[derive(QueryableByName)]
-struct ViewStatePayload {
-    #[diesel(sql_type = Binary)]
-    payload: Vec<u8>,
+    let read_bytes = i64::try_from(durable_records::OVER_BUDGET_READ_BYTES)
+        .map_err(sql_err(READ_ROW_OPERATION, WORKTREE_VIEW_STATE_TABLE.name()))?;
+    let read_hex_digits = read_bytes * HEX_DIGITS_PER_BYTE;
+    durable_worktree_view_state::table
+        .filter(durable_worktree_view_state::record_key.eq(key))
+        // see NGG-1951
+        .select(unhex(substr_text(
+            hex_binary(substr(durable_worktree_view_state::payload, SUBSTR_START, read_bytes)),
+            SUBSTR_START,
+            read_hex_digits,
+        )))
+        .first::<Vec<u8>>(connection)
+        .optional()
+        .map_err(sql_err(READ_ROW_OPERATION, WORKTREE_VIEW_STATE_TABLE.name()))
 }
 
 fn read_view_state_rows(
     connection: &mut diesel::sqlite::SqliteConnection,
 ) -> Result<Vec<ViewStateRecord>, Error> {
-    diesel::sql_query(format!(
-        "SELECT record_key, substr(CAST(payload AS BLOB), 1, {}) AS payload FROM {DURABLE_WORKTREE_VIEW_STATE_TABLE} ORDER BY record_key LIMIT {DURABLE_RECORD_LIST_LIMIT}",
-        durable_records::OVER_BUDGET_READ_BYTES
-    ))
-    .load(connection)
-    .map_err(sql_err(READ_ROWS_OPERATION, WORKTREE_VIEW_STATE_TABLE.name()))
+    let read_bytes = i64::try_from(durable_records::OVER_BUDGET_READ_BYTES)
+        .map_err(sql_err(READ_ROWS_OPERATION, WORKTREE_VIEW_STATE_TABLE.name()))?;
+    let read_hex_digits = read_bytes * HEX_DIGITS_PER_BYTE;
+    durable_worktree_view_state::table
+        .order(durable_worktree_view_state::record_key.asc())
+        .limit(DURABLE_RECORD_LIST_LIMIT)
+        .select((
+            durable_worktree_view_state::record_key,
+            // see NGG-1951
+            unhex(substr_text(
+                hex_binary(substr(durable_worktree_view_state::payload, SUBSTR_START, read_bytes)),
+                SUBSTR_START,
+                read_hex_digits,
+            )),
+        ))
+        .load(connection)
+        .map_err(sql_err(READ_ROWS_OPERATION, WORKTREE_VIEW_STATE_TABLE.name()))
 }
 
 fn evict_beyond_row_limit(connection: &mut diesel::sqlite::SqliteConnection) -> Result<(), Error> {

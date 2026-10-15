@@ -1,8 +1,35 @@
-use rusqlite::{Connection, OptionalExtension, params};
+use std::cell::RefCell;
+
+use diesel::connection::SimpleConnection;
+use diesel::dsl::case_when;
+use diesel::prelude::*;
+use diesel::sql_types::{BigInt, Text};
+use diesel::upsert::excluded;
 use shared_errors::Error;
 use tempfile::TempDir;
 
 use crate::error::store_err;
+use crate::sql::error::transaction;
+
+mod ledger_schema {
+    diesel::table! {
+        job_sequences (query_key) {
+            query_key -> Text,
+            rowid -> BigInt,
+            sequence -> BigInt,
+        }
+    }
+
+    diesel::table! {
+        #[sql_name = "job_sequences"]
+        history.history_job_sequences (query_key) {
+            query_key -> Text,
+            sequence -> BigInt,
+        }
+    }
+}
+
+use ledger_schema::{history_job_sequences, job_sequences};
 
 const TABLE: &str = "job_sequences";
 const OPEN: &str = "open";
@@ -13,30 +40,45 @@ const WRITE: &str = "write";
 const INJECTED_WRITE_FAILURE: &str = "injected ledger failure";
 const DATABASE_FILE: &str = "sequences.sqlite";
 const HISTORY_FILE: &str = "sequence_history.sqlite";
-const HISTORY_SCHEMA: &str = "history";
 const MARK_CAPACITY: usize = 131_072;
 const DATABASE_PAGE_BYTES: i64 = 4_096;
 const MAX_DATABASE_PAGES: i64 = 32_768;
-const PAGE_SIZE_PRAGMA: &str = "page_size";
-const MAX_PAGE_COUNT_PRAGMA: &str = "max_page_count";
+// see NGG-1951
+const PAGE_SIZE_PRAGMA: &str = "PRAGMA page_size";
+// see NGG-1951
+const MAX_PAGE_COUNT_PRAGMA: &str = "PRAGMA max_page_count";
+// see NGG-1951
+const HISTORY_PAGE_SIZE_PRAGMA: &str = "PRAGMA history.page_size";
+// see NGG-1951
+const HISTORY_MAX_PAGE_COUNT_PRAGMA: &str = "PRAGMA history.max_page_count";
 #[cfg(feature = "test-fixtures")]
-const PAGE_COUNT_PRAGMA: &str = "page_count";
+// see NGG-1951
+const HISTORY_PAGE_COUNT_PRAGMA: &str = "PRAGMA history.page_count";
+// see NGG-1951
 const CREATE_TABLE: &str =
     "CREATE TABLE job_sequences (query_key TEXT NOT NULL UNIQUE, sequence INTEGER NOT NULL)";
+// see NGG-1951
 const CREATE_HISTORY_TABLE: &str = "CREATE TABLE history.job_sequences (query_key TEXT NOT NULL UNIQUE, sequence INTEGER NOT NULL)";
+// see NGG-1951
 const ATTACH_HISTORY: &str = "ATTACH DATABASE ?1 AS history";
+// see NGG-1951
 const TEMPORARY_LEDGER_PRAGMAS: &str = "PRAGMA journal_mode=MEMORY; PRAGMA synchronous=OFF; PRAGMA cache_size=-1024; PRAGMA mmap_size=0";
-const READ_SEQUENCE: &str = "SELECT sequence FROM job_sequences WHERE query_key = ?1";
-const READ_HISTORY_SEQUENCE: &str =
-    "SELECT sequence FROM history.job_sequences WHERE query_key = ?1";
-const READ_OLDEST_MARK: &str =
-    "SELECT query_key, sequence FROM job_sequences ORDER BY rowid LIMIT 1";
-const DELETE_OLDEST_MARK: &str = "DELETE FROM job_sequences WHERE rowid = (SELECT rowid FROM job_sequences ORDER BY rowid LIMIT 1)";
-const WRITE_SEQUENCE: &str = "INSERT INTO job_sequences (query_key, sequence) VALUES (?1, ?2) ON CONFLICT(query_key) DO UPDATE SET sequence = excluded.sequence";
-const WRITE_HISTORY_SEQUENCE: &str = "INSERT INTO history.job_sequences (query_key, sequence) VALUES (?1, ?2) ON CONFLICT(query_key) DO UPDATE SET sequence = MAX(sequence, excluded.sequence)";
+
+#[derive(QueryableByName)]
+struct MaxPageCount {
+    #[diesel(sql_type = BigInt)]
+    max_page_count: i64,
+}
+
+#[cfg(feature = "test-fixtures")]
+#[derive(QueryableByName)]
+struct PageCount {
+    #[diesel(sql_type = BigInt)]
+    page_count: i64,
+}
 
 pub struct JobSequenceLedger {
-    connection: Connection,
+    connection: RefCell<SqliteConnection>,
     capacity: i64,
     marks: i64,
     #[cfg(feature = "test-support")]
@@ -57,49 +99,55 @@ impl JobSequenceLedger {
         }
         let capacity = i64::try_from(capacity).map_err(store_err(CREATE, TABLE))?;
         let directory = tempfile::tempdir().map_err(store_err(OPEN, TABLE))?;
-        let connection = Connection::open(directory.path().join(DATABASE_FILE))
-            .map_err(store_err(OPEN, TABLE))?;
-        connection.execute_batch(TEMPORARY_LEDGER_PRAGMAS).map_err(store_err(CREATE, TABLE))?;
+        let database_path = directory.path().join(DATABASE_FILE);
+        let database_path = database_path.to_str().ok_or_else(|| Error::Validation {
+            reason: "job sequence database path is not UTF-8".to_owned(),
+        })?;
+        let mut connection =
+            SqliteConnection::establish(database_path).map_err(store_err(OPEN, TABLE))?;
+        connection.batch_execute(TEMPORARY_LEDGER_PRAGMAS).map_err(store_err(CREATE, TABLE))?;
         connection
-            .pragma_update(None, PAGE_SIZE_PRAGMA, DATABASE_PAGE_BYTES)
+            .batch_execute(&format!("{PAGE_SIZE_PRAGMA} = {DATABASE_PAGE_BYTES}"))
             .map_err(store_err(CREATE, TABLE))?;
-        let pages: i64 = connection
-            .pragma_update_and_check(None, MAX_PAGE_COUNT_PRAGMA, MAX_DATABASE_PAGES, |row| {
-                row.get(0)
-            })
+        connection
+            .batch_execute(&format!("{MAX_PAGE_COUNT_PRAGMA} = {MAX_DATABASE_PAGES}"))
             .map_err(store_err(CREATE, TABLE))?;
+        let pages = diesel::sql_query(MAX_PAGE_COUNT_PRAGMA)
+            .get_result::<MaxPageCount>(&mut connection)
+            .map_err(store_err(CREATE, TABLE))?
+            .max_page_count;
         if pages != MAX_DATABASE_PAGES {
             return Err(Error::Validation {
                 reason: "job sequence database page limit was not applied".to_owned(),
             });
         }
-        connection.execute_batch(CREATE_TABLE).map_err(store_err(CREATE, TABLE))?;
+        connection.batch_execute(CREATE_TABLE).map_err(store_err(CREATE, TABLE))?;
         let history_file = directory.path().join(HISTORY_FILE);
         let history_path = history_file.to_str().ok_or_else(|| Error::Validation {
             reason: "job sequence history path is not UTF-8".to_owned(),
         })?;
-        connection
-            .execute(ATTACH_HISTORY, params![history_path])
+        diesel::sql_query(ATTACH_HISTORY)
+            .bind::<Text, _>(history_path)
+            .execute(&mut connection)
             .map_err(store_err(CREATE, TABLE))?;
         connection
-            .pragma_update(Some(HISTORY_SCHEMA), PAGE_SIZE_PRAGMA, DATABASE_PAGE_BYTES)
+            .batch_execute(&format!("{HISTORY_PAGE_SIZE_PRAGMA} = {DATABASE_PAGE_BYTES}"))
             .map_err(store_err(CREATE, TABLE))?;
-        let history_pages: i64 = connection
-            .pragma_update_and_check(
-                Some(HISTORY_SCHEMA),
-                MAX_PAGE_COUNT_PRAGMA,
-                MAX_DATABASE_PAGES,
-                |row| row.get(0),
-            )
+        connection
+            .batch_execute(&format!("{HISTORY_MAX_PAGE_COUNT_PRAGMA} = {MAX_DATABASE_PAGES}"))
             .map_err(store_err(CREATE, TABLE))?;
+        let history_pages = diesel::sql_query(HISTORY_MAX_PAGE_COUNT_PRAGMA)
+            .get_result::<MaxPageCount>(&mut connection)
+            .map_err(store_err(CREATE, TABLE))?
+            .max_page_count;
         if history_pages != MAX_DATABASE_PAGES {
             return Err(Error::Validation {
                 reason: "job sequence history page limit was not applied".to_owned(),
             });
         }
-        connection.execute_batch(CREATE_HISTORY_TABLE).map_err(store_err(CREATE, TABLE))?;
+        connection.batch_execute(CREATE_HISTORY_TABLE).map_err(store_err(CREATE, TABLE))?;
         Ok(Self {
-            connection,
+            connection: RefCell::new(connection),
             capacity,
             marks: 0,
             #[cfg(feature = "test-support")]
@@ -109,14 +157,18 @@ impl JobSequenceLedger {
     }
 
     pub fn get(&self, query_key: &str) -> Result<Option<u32>, Error> {
-        let sequence: Option<i64> = self
-            .connection
-            .query_row(READ_SEQUENCE, params![query_key], |row| row.get(0))
+        let mut borrowed = self.connection.try_borrow_mut().map_err(store_err(READ, TABLE))?;
+        let connection = &mut *borrowed;
+        let sequence: Option<i64> = job_sequences::table
+            .filter(job_sequences::query_key.eq(query_key))
+            .select(job_sequences::sequence)
+            .first(connection)
             .optional()
             .map_err(store_err(READ, TABLE))?;
-        let history: Option<i64> = self
-            .connection
-            .query_row(READ_HISTORY_SEQUENCE, params![query_key], |row| row.get(0))
+        let history: Option<i64> = history_job_sequences::table
+            .filter(history_job_sequences::query_key.eq(query_key))
+            .select(history_job_sequences::sequence)
+            .first(connection)
             .optional()
             .map_err(store_err(READ, TABLE))?;
         match sequence.into_iter().chain(history).max() {
@@ -130,43 +182,65 @@ impl JobSequenceLedger {
         if std::mem::take(&mut self.fail_next_write) {
             return Err(store_err(WRITE, TABLE)(INJECTED_WRITE_FAILURE));
         }
-        let transaction = self.connection.transaction().map_err(store_err(WRITE, TABLE))?;
-        let existing: Option<i64> = transaction
-            .query_row(READ_SEQUENCE, params![query_key], |row| row.get(0))
-            .optional()
-            .map_err(store_err(WRITE, TABLE))?;
-        let new_mark = existing.is_none();
-        let evict = new_mark && self.marks >= self.capacity;
-        let removed_mark = if evict {
-            Some(
-                transaction
-                    .query_row(READ_OLDEST_MARK, [], |row| {
-                        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-                    })
-                    .map_err(store_err(WRITE, TABLE))?,
-            )
-        } else {
-            None
-        };
-        if evict {
-            let (key, sequence) = removed_mark.as_ref().ok_or_else(|| Error::Validation {
-                reason: "job sequence eviction mark is missing".to_owned(),
+        let marks = self.marks;
+        let capacity = self.capacity;
+        let (new_mark, evict) =
+            transaction(self.connection.get_mut(), WRITE, TABLE, |connection| {
+                let existing: Option<i64> = job_sequences::table
+                    .filter(job_sequences::query_key.eq(query_key))
+                    .select(job_sequences::sequence)
+                    .first(connection)
+                    .optional()
+                    .map_err(store_err(WRITE, TABLE))?;
+                let new_mark = existing.is_none();
+                let evict = new_mark && marks >= capacity;
+                if evict {
+                    // see NGG-1951
+                    let (key, previous_sequence): (String, i64) = job_sequences::table
+                        .order(job_sequences::rowid.asc())
+                        .select((job_sequences::query_key, job_sequences::sequence))
+                        .first(connection)
+                        .map_err(store_err(WRITE, TABLE))?;
+                    diesel::insert_into(history_job_sequences::table)
+                        .values((
+                            history_job_sequences::query_key.eq(&key),
+                            history_job_sequences::sequence.eq(previous_sequence),
+                        ))
+                        .on_conflict(history_job_sequences::query_key)
+                        .do_update()
+                        .set(
+                            history_job_sequences::sequence.eq(case_when(
+                                history_job_sequences::sequence
+                                    .lt(excluded(history_job_sequences::sequence)),
+                                excluded(history_job_sequences::sequence),
+                            )
+                            .otherwise(history_job_sequences::sequence)),
+                        )
+                        .execute(connection)
+                        .map_err(store_err(WRITE, TABLE))?;
+                    let removed = diesel::delete(
+                        job_sequences::table.filter(job_sequences::query_key.eq(&key)),
+                    )
+                    .execute(connection)
+                    .map_err(store_err(WRITE, TABLE))?;
+                    if removed != 1 {
+                        return Err(Error::Validation {
+                            reason: "job sequence ledger is inconsistent".to_owned(),
+                        });
+                    }
+                }
+                diesel::insert_into(job_sequences::table)
+                    .values((
+                        job_sequences::query_key.eq(query_key),
+                        job_sequences::sequence.eq(i64::from(sequence)),
+                    ))
+                    .on_conflict(job_sequences::query_key)
+                    .do_update()
+                    .set(job_sequences::sequence.eq(excluded(job_sequences::sequence)))
+                    .execute(connection)
+                    .map_err(store_err(WRITE, TABLE))?;
+                Ok((new_mark, evict))
             })?;
-            transaction
-                .execute(WRITE_HISTORY_SEQUENCE, params![key, sequence])
-                .map_err(store_err(WRITE, TABLE))?;
-            let removed =
-                transaction.execute(DELETE_OLDEST_MARK, []).map_err(store_err(WRITE, TABLE))?;
-            if removed != 1 {
-                return Err(Error::Validation {
-                    reason: "job sequence ledger is inconsistent".to_owned(),
-                });
-            }
-        }
-        transaction
-            .execute(WRITE_SEQUENCE, params![query_key, i64::from(sequence)])
-            .map_err(store_err(WRITE, TABLE))?;
-        transaction.commit().map_err(store_err(WRITE, TABLE))?;
         if new_mark && !evict {
             self.marks += 1;
         }
@@ -187,24 +261,34 @@ impl JobSequenceLedger {
 
     #[cfg(feature = "test-fixtures")]
     pub fn history_page_limit(&self) -> Result<i64, Error> {
-        self.connection
-            .pragma_query_value(Some(HISTORY_SCHEMA), MAX_PAGE_COUNT_PRAGMA, |row| row.get(0))
+        diesel::sql_query(HISTORY_MAX_PAGE_COUNT_PRAGMA)
+            .get_result::<MaxPageCount>(
+                &mut *self.connection.try_borrow_mut().map_err(store_err(READ, TABLE))?,
+            )
+            .map(|value| value.max_page_count)
             .map_err(store_err(READ, TABLE))
     }
 
     #[cfg(feature = "test-fixtures")]
     pub fn history_page_count(&self) -> Result<i64, Error> {
-        self.connection
-            .pragma_query_value(Some(HISTORY_SCHEMA), PAGE_COUNT_PRAGMA, |row| row.get(0))
+        diesel::sql_query(HISTORY_PAGE_COUNT_PRAGMA)
+            .get_result::<PageCount>(
+                &mut *self.connection.try_borrow_mut().map_err(store_err(READ, TABLE))?,
+            )
+            .map(|value| value.page_count)
             .map_err(store_err(READ, TABLE))
     }
 
     #[cfg(feature = "test-fixtures")]
     pub fn set_history_page_limit(&self, pages: i64) -> Result<i64, Error> {
-        self.connection
-            .pragma_update_and_check(Some(HISTORY_SCHEMA), MAX_PAGE_COUNT_PRAGMA, pages, |row| {
-                row.get(0)
-            })
+        let mut borrowed = self.connection.try_borrow_mut().map_err(store_err(WRITE, TABLE))?;
+        let connection = &mut *borrowed;
+        connection
+            .batch_execute(&format!("{HISTORY_MAX_PAGE_COUNT_PRAGMA} = {pages}"))
+            .map_err(store_err(WRITE, TABLE))?;
+        diesel::sql_query(HISTORY_MAX_PAGE_COUNT_PRAGMA)
+            .get_result::<MaxPageCount>(connection)
+            .map(|value| value.max_page_count)
             .map_err(store_err(WRITE, TABLE))
     }
 }

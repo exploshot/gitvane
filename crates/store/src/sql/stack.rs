@@ -22,22 +22,21 @@ pub const APPLY_STACK_IMPORT_OPERATION: &str = "apply_stack_import";
 pub const REPLACE_STACK_IF_UNCHANGED_OPERATION: &str = "replace_stack_if_unchanged";
 pub const RENAME_STACK_OPERATION: &str = "rename_stack";
 const READ_STACK_REVISION_OPERATION: &str = "read_stack_revision";
-const READ_STACK_REVISION_QUERY: &str = "SELECT COALESCE((SELECT revision FROM stack_revision WHERE repository_identity = ?), 0) AS revision";
-
-#[derive(QueryableByName)]
-struct StackRevisionRow {
-    #[diesel(sql_type = diesel::sql_types::BigInt)]
-    revision: i64,
-}
-
 pub fn stack_revision(connection: &mut SqliteConnection, repository_identity: &str) -> Result<i64> {
-    diesel::sql_query(READ_STACK_REVISION_QUERY)
-        .bind::<diesel::sql_types::Text, _>(repository_identity)
-        .get_result::<StackRevisionRow>(connection)
-        .map(|row| row.revision)
+    use crate::sql::schema::stack_revision::dsl;
+
+    let revision: Option<i64> = dsl::stack_revision
+        .filter(dsl::repository_identity.eq(repository_identity))
+        .select(dsl::revision)
+        .first(connection)
+        .optional()
         .map_err(|error| {
             map_backend_error(READ_STACK_REVISION_OPERATION, STACK_REVISION_TABLE, error)
-        })
+        })?;
+    match revision {
+        Some(revision) => Ok(revision),
+        None => Ok(0),
+    }
 }
 
 const NON_IMPORTED_PROVENANCE_REQUIRED: &str =

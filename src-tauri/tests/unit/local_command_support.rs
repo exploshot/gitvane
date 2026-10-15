@@ -8,6 +8,7 @@ struct StructuralUses {
     merge_path_literals: usize,
     provider_account_refs: usize,
     provider_account_literals: usize,
+    connection_unavailable_calls: usize,
     authorize_calls: usize,
     authority_calls: usize,
     authority_refusal_literals: usize,
@@ -23,6 +24,7 @@ impl<'ast> Visit<'ast> for StructuralUses {
             match path.path.segments.last().map(|segment| segment.ident.to_string()).as_deref() {
                 Some("repository_path_str") => self.repository_path_calls += 1,
                 Some("store_with_reason") => self.store_with_reason_calls += 1,
+                Some("connection_unavailable_error") => self.connection_unavailable_calls += 1,
                 _ => {}
             }
         }
@@ -183,7 +185,11 @@ fn provider_account_error_has_one_owner() {
             .unwrap();
     let mut owner = StructuralUses::default();
     owner.visit_file(&source);
-    assert!(owner.provider_account_refs >= 9, "provider account error call population shrank");
+    assert!(owner.connection_unavailable_calls >= 4, "provider account helper population shrank");
+    assert!(
+        owner.provider_account_refs + owner.connection_unavailable_calls >= 9,
+        "provider account error call population shrank"
+    );
     assert_eq!(owner.provider_account_literals, 1);
     assert_eq!(references, 0);
     assert_eq!(literals, 0);
@@ -194,7 +200,7 @@ fn remote_authority_errors_have_one_owner() {
     let modules = scan_named_modules(&["remote_connection_service.rs"]);
     let uses = &modules[0].1;
     assert!(uses.authorize_calls >= 8, "remote authorization call population shrank");
-    assert_eq!(uses.authority_calls, 3);
+    assert_eq!(uses.authority_calls, 5);
     assert_eq!(uses.authority_refusal_literals, 1);
     assert_eq!(uses.authority_refusal_refs, 1);
 }

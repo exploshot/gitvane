@@ -5,6 +5,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
+import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { useStacksStore } from '@/stores/stacks'
 import type { DiffFile, DiffFileSummary, IpcError, Result, Stack, StackProviderProjection } from '@/types/generated/bindings'
 
@@ -23,15 +24,26 @@ beforeEach(() => {
 })
 
 describe('repository pane read actions', () => {
-  it('abandons a cancelled file list without a failure message', async () => {
+  it('abandons a superseded file list without a failure message', async () => {
     commands.listDiffFiles.mockResolvedValueOnce({ status: 'error', error: {
-      code: 'job_cancelled', message: 'superseded file list',
+      code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'superseded file list',
     } })
     const result = await useRepositoryStore().listDiffFiles('/repo', { kind: 'indexToHead' })
     expect(result.status).toBe('error')
     expect(commands.listDiffFiles).toHaveBeenCalledOnce()
     expect(useBackgroundTasksStore().failures).toHaveLength(0)
     expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('reports a genuine file-list cancellation once', async () => {
+    commands.listDiffFiles.mockResolvedValueOnce({ status: 'error', error: {
+      code: IPC_JOB_CANCELLED_ERROR_CODE, message: 'requested by user',
+    } })
+    const result = await useRepositoryStore().listDiffFiles('/repo', { kind: 'indexToHead' })
+    expect(result.status).toBe('error')
+    expect(commands.listDiffFiles).toHaveBeenCalledOnce()
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.failure?.code).toBe(IPC_JOB_CANCELLED_ERROR_CODE)
   })
 
   it('forwards diff summary reads through the repository store', async () => {

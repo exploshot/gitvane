@@ -63,6 +63,14 @@ pub use subtree::{SubtreeMutationRefusal, SubtreeTrailerRejection};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobCancellationCause {
+    RequestedByUser,
+    SupersededByNewerRequest,
+    SchedulerShutdown,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreviewSourceUnavailableReason {
     NotFound,
     PermissionDenied,
@@ -599,7 +607,7 @@ pub enum Error {
     GraphCursorExpired { snapshot_id: String },
 
     #[error("job '{query_key}' sequence {sequence} was cancelled: {reason}")]
-    JobCancelled { query_key: String, sequence: u32, reason: String },
+    JobCancelled { query_key: String, sequence: u32, reason: String, cause: JobCancellationCause },
 
     #[error("review analysis was cancelled")]
     ReviewAnalysisCancelled,

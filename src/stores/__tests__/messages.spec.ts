@@ -5,6 +5,7 @@ import { MESSAGE_DEDUPE_WINDOW_MS, MESSAGE_LIMIT } from '@/constants/messages'
 import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
 import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { IPC_JOB_CANCELLED_ERROR_CODE } from '@/constants/ipcContract'
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -12,14 +13,14 @@ beforeEach(() => {
 })
 
 it.each(['overlap', 'stacks', 'history', 'file-list'])(
-  'drops typed %s cancellation at the message bridge', kind => {
+  'records typed %s cancellation at the message bridge', kind => {
     const messages = useMessagesStore()
     const add = vi.spyOn(messages, 'add')
-    messages.add({ key: kind, failure: { kind, code: 'job_cancelled' }, severity: 'error',
-      source: kind, text: 'superseded' })
+    messages.add({ key: kind, failure: { kind, code: IPC_JOB_CANCELLED_ERROR_CODE }, severity: 'error',
+      source: kind, text: 'requested by user' })
     expect(add).toHaveBeenCalledOnce()
-    expect(messages.items).toHaveLength(0)
-    expect(useToastStore().items).toHaveLength(0)
+    expect(messages.items).toHaveLength(1)
+    expect(useToastStore().items).toHaveLength(1)
   },
 )
 

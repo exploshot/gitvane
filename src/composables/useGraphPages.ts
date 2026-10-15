@@ -1,6 +1,6 @@
 import { computed, markRaw, onScopeDispose, ref, shallowRef, watch } from 'vue'
 
-import { errorMessage, isJobCancelled } from '@/utils/ipcError'
+import { errorMessage, isJobSuperseded } from '@/utils/ipcError'
 import { appendPendingEdge } from '@/composables/graphPendingEdges'
 import { graphSeedFilterFor } from '@/composables/graphSeedFilter'
 import { graphPinFor } from '@/composables/graphPin'
@@ -92,9 +92,9 @@ export function useGraphPages() {
     try {
       const result = await commands.cancelJob({ job, reason: 'requestedByUser' })
       if (current() && result.status === 'error' && result.error.code !== 'job_not_found'
-        && !isJobCancelled(result.error)) reportFailure(result.error.message)
+        && !isJobSuperseded(result.error)) reportFailure(result.error.message)
     } catch (reason: unknown) {
-      if (current() && !isJobCancelled(reason)) reportFailure(errorMessage(reason, GRAPH_PAGES.cancelFailed))
+      if (current() && !isJobSuperseded(reason)) reportFailure(errorMessage(reason, GRAPH_PAGES.cancelFailed))
     }
   }
   function cancel(): Promise<void> { return stop(true) }
@@ -146,7 +146,7 @@ export function useGraphPages() {
         activeJob.value = null
         if (isSuperseded(result)) return false
         if (result.status === 'error') {
-          if (!isJobCancelled(result.error)) reportFailure(result.error.message)
+          if (!isJobSuperseded(result.error)) reportFailure(result.error.message)
           return false
         }
         const page = result.data
@@ -173,7 +173,7 @@ export function useGraphPages() {
             activeJob.value = null
             if (isSuperseded(refsResult)) return false
             if (refsResult.status === 'error') {
-              if (!isJobCancelled(refsResult.error)) reportFailure(refsResult.error.message)
+              if (!isJobSuperseded(refsResult.error)) reportFailure(refsResult.error.message)
               return false
             }
             const refsPage = refsResult.data
@@ -243,7 +243,7 @@ export function useGraphPages() {
       }
       return false
     } catch (reason: unknown) {
-      if (current() && !isJobCancelled(reason)) {
+      if (current() && !isJobSuperseded(reason)) {
         const message = errorMessage(reason, GRAPH_PAGES.invalid)
         reportFailure(message)
       }

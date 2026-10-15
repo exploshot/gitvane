@@ -1,7 +1,8 @@
 import { defineStore } from 'pinia'
 import { markRaw, toRaw } from 'vue'
 
-import { errorMessage, isBindingsOutOfDate, isJobCancelled, isSchedulerSaturated, toIpcError } from '@/utils/ipcError'
+import { errorMessage, isBindingsOutOfDate, isJobSuperseded, isSchedulerSaturated, toIpcError } from '@/utils/ipcError'
+import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { resolveGraphRefEntry } from '@/composables/useGraphRefMenu'
 import type { GraphRefRequest, GraphRefWorktree } from '@/composables/useGraphRefMenu'
 import { GRAPH_REF_MENU_COPY } from '@/constants/graphRefMenu'
@@ -842,13 +843,13 @@ export const useRepositoryStore = defineStore('repository', {
         const pending = commandsForOwner(this).listDiffFiles(repoPath, target, job)
         tasks.submitted(task, job)
         const result = await pending
-        if (result.status === 'error' && result.error.code === 'job_cancelled') tasks.abandon(task)
+        if (result.status === 'error' && result.error.code === IPC_JOB_SUPERSEDED_ERROR_CODE) tasks.abandon(task)
         else if (result.status === 'error') tasks.fail(task, result.error.message, null, true, result.error.code)
         else tasks.settle(task)
         return result
       } catch (reason: unknown) {
         const error = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
-        if (error.code === 'job_cancelled') tasks.abandon(task)
+        if (error.code === IPC_JOB_SUPERSEDED_ERROR_CODE) tasks.abandon(task)
         else tasks.fail(task, error.message, null, true, error.code)
         return { status: 'error', error }
       }
@@ -2201,7 +2202,7 @@ export const useRepositoryStore = defineStore('repository', {
         const live = current()
         if (live === null) return
         if (isSuperseded(result)) { live.state.commitDiffLoadState = 'idle'; return }
-        if (result.status === 'error' && result.error.code === 'job_cancelled') {
+        if (result.status === 'error' && result.error.code === IPC_JOB_SUPERSEDED_ERROR_CODE) {
           live.state.commitDiffLoadState = 'idle'; return
         }
         if (result.status === 'error') {
@@ -2222,7 +2223,7 @@ export const useRepositoryStore = defineStore('repository', {
         if (live.state.selectedPath !== null) await this.hydrateDiffFile('commit', scope)
       } catch (reason: unknown) {
         const live = current()
-        if (live !== null && isJobCancelled(reason)) live.state.commitDiffLoadState = 'idle'
+        if (live !== null && isJobSuperseded(reason)) live.state.commitDiffLoadState = 'idle'
         else if (live !== null) {
           live.state.commitDiffLoadState = 'error'; live.state.commitDiffError = toIpcError(reason, SHELL_COPY.ipcFailed)
         }
@@ -2301,7 +2302,7 @@ export const useRepositoryStore = defineStore('repository', {
           const live = current()
           if (live === null) return
           if (isSuperseded(result)) { live.state.diffLoadState = 'idle'; return }
-          if (result.status === 'error' && result.error.code === 'job_cancelled') {
+          if (result.status === 'error' && result.error.code === IPC_JOB_SUPERSEDED_ERROR_CODE) {
             live.state.diffLoadState = 'idle'; return
           }
           live.state.diffLoadedFor = loadedFor
@@ -2332,7 +2333,7 @@ export const useRepositoryStore = defineStore('repository', {
           if (live === null) return
           live.state.diffLoadedFor = loadedFor
           const error = toIpcError(reason, SHELL_COPY.ipcFailed)
-          if (error.code === 'job_cancelled') { live.state.diffLoadState = 'idle'; return }
+          if (error.code === IPC_JOB_SUPERSEDED_ERROR_CODE) { live.state.diffLoadState = 'idle'; return }
           live.state.diffLoadState = 'error'; live.state.diffError = error
           publishDiffFailure(repoPath, target, null, error)
         }

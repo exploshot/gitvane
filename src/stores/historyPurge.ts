@@ -15,7 +15,7 @@ import { toIpcError } from '@/utils/ipcError'
 import { issueJobId } from '@/utils/jobId'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
-import { IPC_JOB_CANCELLED_ERROR_CODE } from '@/constants/ipcContract'
+import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { isSuperseded } from '@/utils/superseded'
 
 const HEX = /^[0-9a-f]+$/u
@@ -396,7 +396,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
       void commands.getJobProgress(job).then(result => {
         if (purgeJob.value?.queryKey !== job.queryKey) return
         if (result.status === 'error') {
-          if (result.error.code !== 'job_not_found' && result.error.code !== IPC_JOB_CANCELLED_ERROR_CODE) {
+          if (result.error.code !== 'job_not_found' && result.error.code !== IPC_JOB_SUPERSEDED_ERROR_CODE) {
             reportProgressFailure(result.error)
           }
           return
@@ -414,7 +414,12 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
         ...request(false), expectedPlanFingerprint: fingerprint,
       }, job)
       if (result.status === 'error') {
-        if (result.error.code === IPC_JOB_CANCELLED_ERROR_CODE) backgroundTasks.finishClone(taskId, 'cancelled')
+        if (result.error.code === IPC_JOB_CANCELLED_ERROR_CODE) {
+          backgroundTasks.finishClone(taskId, 'cancelled')
+          if (!progressFailures.has(JSON.stringify([result.error.code, result.error.message]))) {
+            publishFailure('purge', path, result.error)
+          }
+        } else if (result.error.code === IPC_JOB_SUPERSEDED_ERROR_CODE) backgroundTasks.finishClone(taskId, 'cancelled')
         else {
           publishFailure('purge', path, result.error)
           backgroundTasks.fail(taskId, result.error.message, null, false, result.error.code)

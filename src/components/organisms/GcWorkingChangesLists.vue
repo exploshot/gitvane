@@ -4,7 +4,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import { computed, onScopeDispose, ref, shallowRef, useId, watch } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
 
-import { errorMessage, ipcErrorCode, isJobCancelled } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isJobSuperseded } from '@/utils/ipcError'
 import GcContextMenu from '@/components/molecules/GcContextMenu.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcCommitFileRow from '@/components/molecules/GcCommitFileRow.vue'
@@ -200,7 +200,7 @@ async function loadPeer(): Promise<void> {
     const result = await repository.listDiffFiles(path, { kind: comparison })
     if (!current()) return
     if (result.status === 'error') {
-      if (result.error.code === 'job_cancelled') return
+      if (isJobSuperseded(result.error)) return
       peerError.value = result.error.message
       peerErrorCode.value = result.error.code
       if (WORKTREE_MISSING_ERROR_CODES.has(result.error.code)) void repository.loadWorktrees()
@@ -212,7 +212,7 @@ async function loadPeer(): Promise<void> {
     if (!expanded.value[comparison]) peerCounts.pause()
     prioritizePeer()
   } catch (reason: unknown) {
-    if (current() && !isJobCancelled(reason)) {
+    if (current() && !isJobSuperseded(reason)) {
       peerError.value = errorMessage(reason, copy.diffFailed)
       peerErrorCode.value = ipcErrorCode(reason) ?? null
       if (peerErrorCode.value !== null && WORKTREE_MISSING_ERROR_CODES.has(peerErrorCode.value)) void repository.loadWorktrees()

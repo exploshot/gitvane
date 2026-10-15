@@ -8,6 +8,7 @@ import { isGraphPage, isGraphRefsPage, useGraphPages } from '@/composables/useGr
 import { graphDisplayRows, graphFilterDisplayRows } from '@/composables/useGraphDisplayRows'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { GRAPH_PAGES } from '@/constants/graphPages'
+import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { DEFAULT_PERFORMANCE_SETTINGS } from '@/constants/performance'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
@@ -40,15 +41,26 @@ beforeEach(() => { setActivePinia(createPinia()); clearGraphSeedFilters(); vi.re
 afterEach(() => { for (const scope of scopes.splice(0)) scope.stop() })
 
 describe('history snapshot paging', () => {
-  it('drops a cancelled history page without a message', async () => {
+  it('drops a superseded history page without a message', async () => {
     const { pages } = setup()
     getCommitGraphPage.mockResolvedValueOnce({ status: 'error', error: {
-      code: 'job_cancelled', message: 'superseded history request',
+      code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'superseded history request',
     } })
     expect(await pages.loadMore()).toBe(false)
     expect(getCommitGraphPage).toHaveBeenCalledOnce()
     expect(pages.error.value).toBeNull()
     expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('reports one genuine history cancellation', async () => {
+    const { pages } = setup()
+    getCommitGraphPage.mockResolvedValueOnce({ status: 'error', error: {
+      code: IPC_JOB_CANCELLED_ERROR_CODE, message: 'requested by user',
+    } })
+    expect(await pages.loadMore()).toBe(false)
+    expect(getCommitGraphPage).toHaveBeenCalledOnce()
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.text).toBe('requested by user')
   })
 
   it('records a graph-page IPC failure in Messages before showing Retry', async () => {
@@ -393,7 +405,7 @@ it.each(['refresh', 'dispose'])('sends an accepted cancellation when %s interrup
   getCommitGraphPage.mockImplementationOnce(() => new Promise(resolve => { complete = resolve }))
   cancelJob.mockImplementationOnce((request) => {
     if (request.reason !== 'requestedByUser') return Promise.resolve({ status: 'error', error: { code: 'validation', message: 'Unsupported cancellation reason' } })
-    complete({ status: 'error', error: { code: 'job_cancelled', message: 'Capture cancelled at a read checkpoint' } })
+    complete({ status: 'error', error: { code: IPC_JOB_CANCELLED_ERROR_CODE, message: 'Capture cancelled at a read checkpoint' } })
     return Promise.resolve({ status: 'ok', data: {} })
   })
   const loading = pages.loadMore()

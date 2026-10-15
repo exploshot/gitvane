@@ -18,7 +18,7 @@ import type { DiffFile, DiffFileSummary, IpcError } from '@/types/generated/bind
 import { commands, commandsForOwner } from '@/api/ipcCommands'
 import { isSuperseded } from '@/utils/superseded'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { isJobCancelled } from '@/utils/ipcError'
+import { isJobSuperseded } from '@/utils/ipcError'
 
 export function useWorktreeInspection() {
   const readCommands = commandsForOwner({})
@@ -214,7 +214,7 @@ export function useWorktreeInspection() {
         return
       }
       if (result.status === 'error') {
-        if (result.error.code !== 'job_cancelled') error.value = result.error
+        if (!isJobSuperseded(result.error)) error.value = result.error
         return
       }
       if (!isDiffFileSummaryArray(result.data)) { error.value = { code: 'ipc', message: WORKBENCH_COPY.invalidDiff }; return }
@@ -232,7 +232,7 @@ export function useWorktreeInspection() {
       if (selectedPath.value !== null) await selectFile(selectedPath.value, retain)
       else files.value = []
     } catch (reason: unknown) {
-      if (current() && !isJobCancelled(reason)) error.value = worktreeError(reason)
+      if (current() && !isJobSuperseded(reason)) error.value = worktreeError(reason)
     } finally {
       if (current()) loadedFor.value = listedFor
       if (request === generation) listLoading.value = false

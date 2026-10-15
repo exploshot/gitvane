@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { errorMessage, toIpcError } from '@/utils/ipcError'
-import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
+import { IPC_CONTRACT_COPY, IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { readStoredJson, writeStoredJson } from '@/utils/storedJson'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -19,8 +19,8 @@ describe('IPC rejection helpers', () => {
     expect(toIpcError('rejected', 'fallback').message).toBe('fallback')
   })
 
-  it('preserves typed job cancellation through IPC error conversion', () => {
-    const failure = { code: 'job_cancelled', message: 'superseded' }
+  it.each([IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE])('preserves typed %s through IPC error conversion', code => {
+    const failure = { code, message: 'cancelled' }
     expect(toIpcError(failure, 'fallback')).toEqual(failure)
   })
 })

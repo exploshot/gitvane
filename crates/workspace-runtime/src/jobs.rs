@@ -1863,6 +1863,7 @@ fn cancelled_error(job: &JobId, reason: JobCancellationReason) -> Error {
         query_key: job.query_key.clone(),
         sequence: job.sequence,
         reason: format!("{reason:?}"),
+        cause: reason.into(),
     }
 }
 fn lock<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>, Error> {

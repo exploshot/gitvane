@@ -1,5 +1,5 @@
 import type { IpcError } from '@/types/generated/bindings'
-import { IPC_CONTRACT_COPY, IPC_CONTRACT_MISMATCH_PATTERNS } from '@/constants/ipcContract'
+import { IPC_CONTRACT_COPY, IPC_CONTRACT_MISMATCH_PATTERNS, IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 
 export function errorMessage(reason: unknown, fallback: string): string
 export function errorMessage(reason: unknown, fallback: string | null): string | null
@@ -18,13 +18,16 @@ export function ipcErrorCode(reason: unknown): string | undefined {
 }
 
 export function isJobCancelled(reason: unknown): boolean {
-  return ipcErrorCode(reason) === 'job_cancelled'
+  return ipcErrorCode(reason) === IPC_JOB_CANCELLED_ERROR_CODE
+}
+
+export function isJobSuperseded(reason: unknown): boolean {
+  return ipcErrorCode(reason) === IPC_JOB_SUPERSEDED_ERROR_CODE
 }
 
 export function toIpcError(reason: unknown, fallback: string): IpcError {
-  if (isJobCancelled(reason)) {
-    return { code: 'job_cancelled', message: errorMessage(reason, fallback) }
-  }
+  if (isJobCancelled(reason)) return { code: IPC_JOB_CANCELLED_ERROR_CODE, message: errorMessage(reason, fallback) }
+  if (isJobSuperseded(reason)) return { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: errorMessage(reason, fallback) }
   if (isSchedulerSaturated(reason) && typeof reason.message === 'string') {
     return { code: 'scheduler_saturated', message: reason.message }
   }

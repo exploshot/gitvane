@@ -5,6 +5,7 @@ use agents::{
     RepositoryLeasePermit,
 };
 use std::io::{BufRead, Read, Write};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -15,6 +16,7 @@ use workspace_runtime::repository_scope::{
 
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
 const CONTROL: &str = "gitvane-lease-control";
+const LOCK: &str = "gitvane-lease.lock";
 const CHILD_PATH: &str = "NGG1966_CHILD_PATH";
 const HEADER_BYTES: usize = 512;
 const FRAME_BYTES: usize = 8192;
@@ -123,6 +125,73 @@ fn copied_repository_with_live_record_recovers_and_keeps_backup() {
     assert_eq!(backups.len(), 1);
     assert_eq!(std::fs::read(&backups[0]).unwrap(), old_control);
     new_holder.release().unwrap();
+}
+
+#[test]
+fn hardlinked_repository_copy_recovers_without_changing_source() {
+    let (_source_root, source) = repository();
+    let source_backend = backend(&source);
+    let holder = source_backend.try_acquire(request(&source)).unwrap();
+    let copy_root = tempfile::tempdir().unwrap();
+    let copy = copy_root.path().join("copy");
+    copy_directory(&source, &copy);
+    for name in [LOCK, CONTROL] {
+        let source_file = source.join(".git").join(name);
+        let copied_file = copy.join(".git").join(name);
+        std::fs::remove_file(&copied_file).unwrap();
+        std::fs::hard_link(&source_file, &copied_file).unwrap();
+        assert!(std::fs::metadata(&source_file).unwrap().nlink() > 1);
+    }
+    let copied_backend = backend(&copy);
+    assert_eq!(copied_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Foreign);
+    assert!(matches!(copied_backend.repair(false), Err(LeaseError::Occupied)));
+    holder.release().unwrap();
+    let source_lock = std::fs::read(source.join(".git").join(LOCK)).unwrap();
+    let source_control = std::fs::read(source.join(".git").join(CONTROL)).unwrap();
+
+    assert_eq!(copied_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Foreign);
+    let copied_holder = copied_backend.try_acquire(request(&copy)).unwrap();
+    copied_holder.release().unwrap();
+
+    assert_eq!(std::fs::read(source.join(".git").join(LOCK)).unwrap(), source_lock);
+    assert_eq!(std::fs::read(source.join(".git").join(CONTROL)).unwrap(), source_control);
+    assert_eq!(source_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Healthy);
+    assert_eq!(copied_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Healthy);
+    let backups = backups(&copy);
+    assert_eq!(backups.len(), 1);
+    assert_eq!(std::fs::read(&backups[0]).unwrap(), source_control);
+    assert_eq!(std::fs::metadata(&backups[0]).unwrap().nlink(), 1);
+    source_backend.try_acquire(request(&source)).unwrap().release().unwrap();
+}
+
+#[test]
+fn control_only_hardlink_recovers_with_independent_backup() {
+    let (_source_root, source) = repository();
+    let source_backend = backend(&source);
+    let holder = source_backend.try_acquire(request(&source)).unwrap();
+    let copy_root = tempfile::tempdir().unwrap();
+    let copy = copy_root.path().join("copy");
+    copy_directory(&source, &copy);
+    let source_control = source.join(".git").join(CONTROL);
+    let copied_control = copy.join(".git").join(CONTROL);
+    std::fs::remove_file(&copied_control).unwrap();
+    std::fs::hard_link(&source_control, &copied_control).unwrap();
+    let copied_backend = backend(&copy);
+    assert_eq!(copied_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Foreign);
+    assert!(matches!(copied_backend.repair(false), Err(LeaseError::Occupied)));
+    holder.release().unwrap();
+    let original = std::fs::read(&source_control).unwrap();
+
+    assert_eq!(copied_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Foreign);
+    copied_backend.try_acquire(request(&copy)).unwrap().release().unwrap();
+
+    assert_eq!(std::fs::read(&source_control).unwrap(), original);
+    assert_eq!(source_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Healthy);
+    assert_eq!(copied_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Healthy);
+    let backups = backups(&copy);
+    assert_eq!(backups.len(), 1);
+    assert_eq!(std::fs::read(&backups[0]).unwrap(), original);
+    assert_eq!(std::fs::metadata(&backups[0]).unwrap().nlink(), 1);
 }
 
 #[test]

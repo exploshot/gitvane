@@ -2,7 +2,8 @@ SHELL := bash
 .SHELLFLAGS := -eu -o pipefail -c
 
 DAGGER_ENV_FILES := .env.dagger .env.dagger.local
-read-dagger-var = $(strip $(shell python3 tools/ci/read_dagger_var.py "$(1)" $(DAGGER_ENV_FILES)))
+read-dagger-var = $(strip $(shell python3 tools/ci/gate.py precommand --label dagger-settings --sentinel __INVALID_DAGGER_VAR__ -- python3 tools/ci/read_dagger_var.py "$(1)" $(DAGGER_ENV_FILES)))
+git-path = $(eval GATE_PATH_RESULT := $(strip $(shell python3 tools/ci/gate.py precommand --label git-path --sentinel __INVALID_GIT_PATH__ -- git rev-parse --git-path "$(1)")))$(if $(filter __INVALID_GIT_PATH__,$(GATE_PATH_RESULT)),$(error Cannot resolve Git path $(1)),$(if $(GATE_PATH_RESULT),$(GATE_PATH_RESULT),$(error Empty Git path $(1))))
 
 DAGGER_ENGINE ?=
 DAGGER_DOCKER_HOST ?=
@@ -14,8 +15,8 @@ override WATCH_DAGGER_CALL := python3 tools/ci/gate.py lane --managed --engine "
 override GATE_DAGGER_RUN := dagger call --progress plain -m ci
 LANE_CACHE_BUST ?=
 LANE_RUN_ID = $(if $(LANE_CACHE_BUST),$(shell python3 -c 'import uuid; print(uuid.uuid4())'),)
-GATE_LOCK = $(shell git rev-parse --git-path gate.lock)
-GATE_RAW_LOG = $(shell git rev-parse --git-path gate.raw.log)
+GATE_LOCK = $(call git-path,gate.lock)
+GATE_RAW_LOG = $(call git-path,gate.raw.log)
 TE_GATE_LOCK_WAIT ?= 0
 GATE_LOCK_TOKEN ?= $(eval GATE_LOCK_TOKEN := $(shell python3 -c "import secrets; print(secrets.token_hex(16))"))$(GATE_LOCK_TOKEN)
 export GATE_LOCK_TOKEN
@@ -23,7 +24,7 @@ GATE_CARGO_JOBS ?= $(call read-dagger-var,GATE_CARGO_JOBS)
 GATE_LANES ?= $(call read-dagger-var,GATE_LANES)
 VERIFY_REPORT_ALL ?= 0
 GATE_REPORT_ALL_ARG := $(if $(filter 1,$(VERIFY_REPORT_ALL)),--report-all=true,)
-GATE_SIZING_ARGS = $(if $(findstring __INVALID_DAGGER_VAR__,$(GATE_CARGO_JOBS) $(GATE_LANES)),$(error Invalid .env.dagger assignment))$(if $(findstring __MISSING_DAGGER_MAIN_WORKTREE__,$(GATE_CARGO_JOBS) $(GATE_LANES)),$(error Dagger main worktree is unavailable))$(if $(GATE_CARGO_JOBS),--cargo-jobs="$(GATE_CARGO_JOBS)",) $(if $(GATE_LANES),--lane-concurrency="$(GATE_LANES)",)
+GATE_SIZING_ARGS = $(if $(findstring __INVALID_DAGGER_VAR__,$(GATE_CARGO_JOBS) $(GATE_LANES)),$(error Invalid .env.dagger assignment))$(if $(findstring __DAGGER_GIT_TIMEOUT__,$(GATE_CARGO_JOBS) $(GATE_LANES)),$(error Dagger settings Git lookup timed out))$(if $(findstring __MISSING_DAGGER_MAIN_WORKTREE__,$(GATE_CARGO_JOBS) $(GATE_LANES)),$(error Dagger main worktree is unavailable))$(if $(GATE_CARGO_JOBS),--cargo-jobs="$(GATE_CARGO_JOBS)",) $(if $(GATE_LANES),--lane-concurrency="$(GATE_LANES)",)
 ifneq ($(filter-out 0 1,$(VERIFY_REPORT_ALL)),)
 $(error VERIFY_REPORT_ALL must be 0 or 1)
 endif
@@ -382,13 +383,14 @@ verify-fast: gate-lock-acquire
 	@trap 'status=$$?; trap - EXIT; python3 tools/ci/gate.py release --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN" || status=1; rm -f "$(GATE_RAW_LOG).fast.verdict" || status=1; exit "$$status"' EXIT; \
 	set --; \
 	sdk="$${MACOS_SDK:-}"; \
-	if [ -z "$$sdk" ] && [ "$(CLI_HOST_OS)" = Darwin ]; then sdk=$$(xcrun --sdk macosx --show-sdk-path 2>/dev/null) || sdk=; fi; \
+	if [ -z "$$sdk" ] && [ "$(CLI_HOST_OS)" = Darwin ]; then sdk=$$(python3 tools/ci/gate.py precommand --label macos-sdk -- xcrun --sdk macosx --show-sdk-path); fi; \
 	if [ -n "$$sdk" ]; then \
 		test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { echo 'verify-fast: MACOS_SDK does not point to a complete macOS SDK directory' >&2; exit 1; }; \
 		set -- "--macos-sdk=$$sdk"; \
 	fi; \
 	rm -f .gate.fast.log .gate.fast.sha; \
-	if [ -z "$$(git status --porcelain --untracked-files=all)" ]; then \
+	status=$$(python3 tools/ci/gate.py precommand --label git-status -- git status --porcelain --untracked-files=all); \
+	if [ -z "$$status" ]; then \
 		python3 tools/ci/gate.py verify --managed --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --stream --log .gate.fast.log --stamp .gate.fast.sha --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) "$$@"; \
 	else \
 		python3 tools/ci/gate.py run --managed --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --stream --log "$(GATE_RAW_LOG).fast.verdict" --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) "$$@"; \
@@ -399,7 +401,7 @@ verify: gate-lock-acquire
 	rm -f .gate.log .gate.sha; \
 	set --; \
 	sdk="$${MACOS_SDK:-}"; \
-	if [ -z "$$sdk" ] && [ "$(CLI_HOST_OS)" = Darwin ]; then sdk=$$(xcrun --sdk macosx --show-sdk-path 2>/dev/null) || sdk=; fi; \
+	if [ -z "$$sdk" ] && [ "$(CLI_HOST_OS)" = Darwin ]; then sdk=$$(python3 tools/ci/gate.py precommand --label macos-sdk -- xcrun --sdk macosx --show-sdk-path); fi; \
 	if [ -n "$$sdk" ]; then \
 		test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { printf '%s\n' 'GATE RED' 'verify: MACOS_SDK does not point to a complete macOS SDK directory' > .gate.log; echo 'verify: MACOS_SDK does not point to a complete macOS SDK directory' >&2; exit 1; }; \
 		set -- "--macos-sdk=$$sdk"; \

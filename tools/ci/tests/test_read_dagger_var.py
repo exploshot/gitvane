@@ -15,6 +15,13 @@ SPEC.loader.exec_module(reader)
 
 
 class ReadDaggerVarTests(unittest.TestCase):
+    def test_hanging_git_lookup_fails_closed(self):
+        with mock.patch.object(reader.subprocess, 'run',
+                               side_effect=subprocess.TimeoutExpired(['git'], reader.GIT_SECONDS)) as run:
+            files = reader.env_files(['.env.dagger'])
+        self.assertEqual(files, [reader.GIT_TIMEOUT])
+        self.assertEqual(run.call_args.kwargs['timeout'], reader.GIT_SECONDS)
+
     def test_source_archive_without_git_metadata_reads_local_settings(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

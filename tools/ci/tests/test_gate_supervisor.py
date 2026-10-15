@@ -1,4 +1,5 @@
 import importlib.util
+from contextlib import redirect_stderr, redirect_stdout
 import io
 from pathlib import Path
 import sys
@@ -26,6 +27,44 @@ class Arguments:
 
 
 class GateSupervisorTests(unittest.TestCase):
+    def test_hanging_docker_probe_respects_silence_bound(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            docker = root / 'docker'
+            docker.write_text('#!/bin/sh\nexec sleep 10\n')
+            docker.chmod(0o755)
+            args = Arguments(action='run', log=root / 'gate.log', raw=root / 'gate.raw.log',
+                             silence_seconds=0.25, stream=False, managed=True,
+                             engine='docker-image://fixture', docker_host='',
+                             command=[sys.executable, '-c', 'print("started")'])
+            environment = {'PATH': str(root) + os.pathsep + os.environ['PATH'],
+                           'GATE_PROBE_SECONDS': '2'}
+            with mock.patch.dict(os.environ, environment):
+                with mock.patch.object(gate, 'hook_index_check', return_value=None):
+                    with mock.patch.object(gate, 'nix_check', return_value=None):
+                        with mock.patch.object(gate, 'dagger_variable', return_value=''):
+                            started = time.monotonic()
+                            self.assertEqual(gate.run(args), 1)
+                            elapsed = time.monotonic() - started
+            self.assertLess(elapsed, args.silence_seconds + 0.5)
+            self.assertEqual(args.log.read_text().splitlines()[0], gate.STALLED)
+            self.assertFalse(args.raw.read_bytes())
+
+    def test_precommand_times_out_and_emits_failure_sentinel(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            command = [sys.executable, '-c', 'import time; time.sleep(10)']
+            args = Arguments(command=command, label='git-path', sentinel='__INVALID_GIT_PATH__')
+            output = io.StringIO()
+            errors = io.StringIO()
+            with mock.patch.object(gate, 'PROBE_DEFAULT_SECONDS', 0.2):
+                with mock.patch.dict(os.environ, {'GATE_PROBE_SECONDS': '0.2'}):
+                    started = time.monotonic()
+                    with redirect_stdout(output), redirect_stderr(errors):
+                        self.assertEqual(gate.precommand(args), 1)
+                    self.assertLess(time.monotonic() - started, 1.5)
+            self.assertEqual(output.getvalue().strip(), args.sentinel)
+            self.assertIn('gate-precommand: git-path failed', errors.getvalue())
+
     def test_both_gate_targets_use_managed_supervisor(self):
         make = (SOURCE.parents[2] / 'Makefile').read_text()
         targets = {}
@@ -252,6 +291,16 @@ class GateSupervisorTests(unittest.TestCase):
             runner.assert_called_once()
             self.assertEqual((source / 'revision.txt').read_bytes(), b'captured tree')
 
+    def test_export_revision_times_out_closed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / 'source'
+            source.mkdir()
+            with mock.patch.object(gate.subprocess, 'run',
+                                   side_effect=subprocess.TimeoutExpired(['git', 'archive'], 5)) as run:
+                with self.assertRaisesRegex(ValueError, 'Git archive timed out'):
+                    gate.export_revision('captured-revision', source)
+            self.assertEqual(run.call_args.kwargs['timeout'], gate.PROBE_DEFAULT_SECONDS)
+
     def test_export_revision_rejects_unsafe_members(self):
         cases = (tarfile.TarInfo('/absolute.txt'),
                  tarfile.TarInfo('../traversal.txt'),
@@ -440,7 +489,8 @@ class GateSupervisorTests(unittest.TestCase):
                             self.assertEqual(gate.verify(args), 1)
             summary.assert_called_once_with(
                 [sys.executable, str(gate.GATE_SUMMARY), 'summary', str(args.raw)],
-                capture_output=True, check=True)
+                capture_output=True, check=True, timeout=mock.ANY)
+            self.assertGreater(summary.call_args.kwargs['timeout'], 0)
             log = args.log.read_text()
             self.assertTrue(log.startswith(gate.RED + '\n'))
             self.assertIn(failure, log)
@@ -453,7 +503,8 @@ class GateSupervisorTests(unittest.TestCase):
         with mock.patch.object(gate.subprocess, 'run', return_value=result) as runner:
             self.assertEqual(gate.git('rev-parse', 'HEAD'), 'captured-revision')
         runner.assert_called_once_with(['git', 'rev-parse', 'HEAD'], cwd=gate.ROOT,
-                                       capture_output=True, text=True, check=True)
+                                       capture_output=True, text=True, check=True,
+                                       timeout=gate.PROBE_DEFAULT_SECONDS)
 
     def test_dirty_tree_after_gate_rejects_green_stamp(self):
         with tempfile.TemporaryDirectory() as temporary:

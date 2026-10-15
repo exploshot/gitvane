@@ -940,6 +940,7 @@ describe('GcReviewWorkspaceView', () => {
     expect(store.active.analyzing).toBe(false)
     expect(store.active.recovery).toBe('linkLocalRepository')
     expect(useReviewTabsStore().records[id].selectedPath).toBeNull()
+    expect(commands.analyzePullRequest).toHaveBeenCalledOnce()
     commands.openRepository.mockResolvedValue({ status: 'ok', data: { kind: 'local', path: '/selected' } })
     commands.linkReviewTabRepository.mockResolvedValue({ status: 'ok', data: null })
     useMessagesStore().dismiss(messages[0]!.id)
@@ -953,7 +954,7 @@ describe('GcReviewWorkspaceView', () => {
     await flushPromises()
     expect(commands.openRepository).toHaveBeenCalledOnce()
     expect(commands.linkReviewTabRepository).toHaveBeenCalledWith('/selected', account.connectionId, repository.remoteId)
-    expect(commands.analyzePullRequest).toHaveBeenCalledOnce()
+    expect(commands.analyzePullRequest).toHaveBeenCalledTimes(2)
     wrapper.unmount()
   })
 

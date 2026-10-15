@@ -607,7 +607,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 179] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 178] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
@@ -735,7 +735,6 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 179] = [
     ("../crates/workspace-runtime/src/clone_operation.rs", "CloneJobRegistry::start_with_run"),
     // see NGG-367
     ("../crates/workspace-runtime/src/graph_cache.rs", "GraphCacheService::load_with"),
-    ("../crates/workspace-runtime/src/jobs.rs", "GitScheduler::submit"),
     // see NGG-243
     // see NGG-243
     ("../crates/workspace-runtime/src/agent_leases.rs", "list_repository_leases"),
@@ -5277,6 +5276,45 @@ fn history_call_names(block: &syn::Block) -> BTreeSet<String> {
     methods.0
 }
 
+struct SelectBranches(Vec<Expr>);
+
+impl syn::parse::Parse for SelectBranches {
+    fn parse(input: syn::parse::ParseStream<'_>) -> syn::Result<Self> {
+        let mut expressions = Vec::new();
+        while !input.is_empty() {
+            let _: syn::Ident = input.parse()?;
+            input.parse::<syn::Token![=]>()?;
+            expressions.push(input.parse()?);
+            input.parse::<syn::Token![=>]>()?;
+            expressions.push(input.parse()?);
+            if !input.is_empty() {
+                input.parse::<syn::Token![,]>()?;
+            }
+        }
+        Ok(Self(expressions))
+    }
+}
+
+fn select_branch_expressions(block: &Block) -> Vec<Expr> {
+    let Some(syn::Stmt::Expr(Expr::Macro(selected), _)) = block.stmts.last() else {
+        panic!("admitted preview must finish with a select expression");
+    };
+    assert_eq!(
+        selected
+            .mac
+            .path
+            .segments
+            .iter()
+            .map(|segment| segment.ident.to_string())
+            .collect::<Vec<_>>(),
+        vec!["tokio".to_owned(), "select".to_owned()]
+    );
+    let branches = syn::parse2::<SelectBranches>(selected.mac.tokens.clone())
+        .expect("admitted preview select branches must parse");
+    assert!(branches.0.len() >= 4);
+    branches.0
+}
+
 #[test]
 fn history_call_scan_includes_free_calls_inside_dispatch_closures() {
     let block: syn::Block = syn::parse_quote!({
@@ -7599,8 +7637,8 @@ fn issue_tracker_commands_reach_the_grant_chokepoint_before_the_core_uses_bindin
         .into_iter()
         .filter(|(name, _)| name.ends_with(CORE_ADMITTED_SUFFIX))
         .collect();
-    let list_delegating = ["list_assigned_admitted", "list_open_admitted"];
-    for wrapper in list_delegating {
+    let delegating = ["list_assigned_admitted", "list_open_admitted"];
+    for wrapper in delegating {
         let function = admitted.get(wrapper).expect("registered issue list wrapper");
         assert!(
             history_call_names(&function.block).contains("list_issues_admitted"),
@@ -7609,13 +7647,19 @@ fn issue_tracker_commands_reach_the_grant_chokepoint_before_the_core_uses_bindin
     }
     referenced.insert("list_issues_admitted".to_owned());
     let preview = admitted.get("preview_admitted").expect("registered preview entrypoint");
+    assert!(history_call_names(&preview.block).contains("preview_admitted_with_request"));
     let request =
         admitted.get("preview_request_admitted").expect("registered preview request entrypoint");
     let warm = admitted.get("warm_previews_admitted").expect("registered warm preview entrypoint");
-    for function in [preview, request] {
-        assert!(history_call_names(&function.block).contains("preview_admitted_with_request"));
+    for (function, delegate) in
+        [(request, "preview_admitted_with_request"), (warm, "warm_previews_inner")]
+    {
+        let mut calls = EngineScan::default();
+        for expression in select_branch_expressions(&function.block) {
+            calls.visit_expr(&expression);
+        }
+        assert!(calls.calls.contains(delegate));
     }
-    assert!(history_call_names(&warm.block).contains("warm_previews_inner"));
     let core_functions = free_functions(&core);
     for helper in ["preview_admitted_with_request", "warm_previews_inner"] {
         let function = core_functions.get(helper).expect("preview admission delegate");
@@ -7638,7 +7682,12 @@ fn issue_tracker_commands_reach_the_grant_chokepoint_before_the_core_uses_bindin
     let skipping: Vec<&String> = admitted
         .iter()
         .filter(|(name, function)| {
-            let uses = NamedUses::of_block(CORE_ADMISSION_PARAMETER, &function.block);
+            let mut uses = NamedUses::of_block(CORE_ADMISSION_PARAMETER, &function.block);
+            if matches!(name.as_str(), "preview_request_admitted" | "warm_previews_admitted") {
+                for expression in select_branch_expressions(&function.block) {
+                    uses.visit_expr(&expression);
+                }
+            }
             let forwarded = forwarding.contains(&name.as_str()) && uses.paths > 0;
             !typed_parameter_names(&function.sig)
                 .iter()

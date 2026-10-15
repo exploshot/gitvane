@@ -1596,8 +1596,13 @@ describe('review analysis store', () => {
     expect(store.active.error).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
     expect(store.active.recovery).toBe('linkLocalRepository')
     expect(store.active.repositoryUnavailable).toBe(true)
-    expect(useToastStore().items).toHaveLength(0)
-    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(1)
+    expect(useMessagesStore().items).toMatchObject([{
+      failure: { kind: 'review-analysis', code: 'not_found' },
+      text: REVIEW_REPOSITORY_UNAVAILABLE,
+      action: { label: REVIEW_ANALYSIS_COPY.retry },
+    }])
+    expect(useMessagesStore().items[0]?.action?.disabled?.()).toBe(false)
   })
 
   it('reports a validation page failure while another page has a repository unavailable state', async () => {
@@ -1809,7 +1814,6 @@ function mountAnalysisSurfaces(pinia: ReturnType<typeof createPinia>) {
         h(GcReviewConstellation, {
           analysis: store.active.analysis,
           density: store.active.density,
-          error: store.active.error,
           recovery: store.active.recovery,
           repositoryUnavailable: store.active.repositoryUnavailable,
         }),
@@ -1871,12 +1875,14 @@ it('keeps both surfaces hidden while any file diff has a repository failure', as
   expect(store.active.repositoryUnavailable).toBe(true)
   const panel = wrapper.getComponent(GcReviewAnalysisPanel)
   const constellation = wrapper.getComponent(GcReviewConstellation)
-  expect(panel.get('.review-analysis-empty button').text()).toContain('Link a local repository')
-  expect(constellation.get('.review-constellation-empty button').text()).toContain('Link a local repository')
-  await panel.get('.review-analysis-empty button').trigger('click')
-  await constellation.get('.review-constellation-empty button').trigger('click')
-  expect(panel.emitted('linkRepository')).toHaveLength(1)
-  expect(constellation.emitted('linkRepository')).toHaveLength(1)
+  const failureMessage = useMessagesStore().items[0]
+  expect(failureMessage?.action?.label).toBe(REVIEW_ANALYSIS_COPY.retry)
+  expect(failureMessage?.action?.disabled?.()).toBe(false)
+  expect(panel.find('.review-analysis-empty button').exists()).toBe(false)
+  expect(constellation.find('.review-constellation-empty button').exists()).toBe(false)
+  expect(panel.emitted('linkRepository')).toBeUndefined()
+  expect(constellation.emitted('linkRepository')).toBeUndefined()
+  expect(wrapper.text()).not.toContain('Repository grant lost')
   expect(wrapper.find('.review-rail').exists()).toBe(false)
 
   await store.ensureFileDiff('b', true)
@@ -1889,7 +1895,7 @@ it('keeps both surfaces hidden while any file diff has a repository failure', as
   wrapper.unmount()
 })
 
-it('hides retained cards and offers repository linking when a page load loses the repository', async () => {
+it('hides retained cards and offers message retry when a page load loses the repository', async () => {
   const pinia = createPinia()
   setActivePinia(pinia)
   const plan = visibleDiffAnalysis()
@@ -1903,6 +1909,7 @@ it('hides retained cards and offers repository linking when a page load loses th
     ? { status: 'error', error: { code: 'repository_not_in_session', message: 'Page grant lost' } }
     : ok(pages[ordinal]))
   const store = useReviewAnalysisStore()
+  store.publishToastFailure({ kind: 'mount' })
   await store.load(review, headOid)
   const wrapper = mountAnalysisSurfaces(pinia)
   await flushPromises()
@@ -1913,18 +1920,25 @@ it('hides retained cards and offers repository linking when a page load loses th
   expect(store.active.pageErrors[1]).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
   const panel = wrapper.getComponent(GcReviewAnalysisPanel)
   const constellation = wrapper.getComponent(GcReviewConstellation)
-  expect(panel.get('.review-analysis-empty button').text()).toContain('Link a local repository')
-  expect(constellation.get('.review-constellation-empty button').text()).toContain('Link a local repository')
+  expect(useMessagesStore().items).toMatchObject([{
+    failure: { kind: 'review-analysis', code: 'repository_not_in_session' },
+    text: REVIEW_REPOSITORY_UNAVAILABLE,
+    detail: 'Page grant lost',
+    action: { label: REVIEW_ANALYSIS_COPY.retry },
+  }])
+  expect(useMessagesStore().items[0]?.action?.disabled?.()).toBe(false)
+  expect(panel.find('.review-analysis-empty button').exists()).toBe(false)
+  expect(constellation.find('.review-constellation-empty button').exists()).toBe(false)
   expect(wrapper.find('.review-rail').exists()).toBe(false)
   mockCommands.getReviewFileDiff.mockRejectedValueOnce(new ReviewAnalysisApiError({ code: 'transport', message: 'Later diff failed' }))
   await store.ensureFileDiff('a')
   expect(store.active.error).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
   expect(store.active.errorDetails).toBe('Page grant lost')
   expect(store.active.recovery).toBe('linkLocalRepository')
-  await panel.get('.review-analysis-empty button').trigger('click')
-  await constellation.get('.review-constellation-empty button').trigger('click')
-  expect(panel.emitted('linkRepository')).toHaveLength(1)
-  expect(constellation.emitted('linkRepository')).toHaveLength(1)
+  expect(useMessagesStore().items[0]?.action?.label).toBe(REVIEW_ANALYSIS_COPY.retry)
+  expect(panel.emitted('linkRepository')).toBeUndefined()
+  expect(constellation.emitted('linkRepository')).toBeUndefined()
+  expect(wrapper.text()).not.toContain('Page grant lost')
   wrapper.unmount()
 })
 

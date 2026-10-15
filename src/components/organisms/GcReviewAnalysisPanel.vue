@@ -377,6 +377,7 @@ function updateRouteNode(request: SetReviewNodeExpandedRequest): void {
         <GcReviewStackRail
           :analysis="analysis"
           :manifest="manifest"
+          :page-errors="pageErrors"
           :page-loading="pageLoading"
           :selected-stack-id="selectedStackId"
           :show-files="false"

@@ -299,12 +299,20 @@ function currentFailure(record: ReviewAnalysisRecord): ReviewAnalysisFailureStat
 }
 
 function reportableFailure(record: ReviewAnalysisRecord): ReviewAnalysisFailureState | undefined {
-  return Object.values(record.failures).filter(failure => !failure.repositoryUnavailable).at(-1)
+  const failures = Object.values(record.failures)
+  const otherFailure = failures.filter(failure => !failure.repositoryUnavailable).at(-1)
+  if (otherFailure !== undefined) return otherFailure
+  if (Object.keys(record.pageErrors).some(ordinal =>
+    record.failures[failureSource(REVIEW_FAILURE_SOURCE.page, ordinal)]?.repositoryUnavailable !== true)) return undefined
+  return failures.at(-1)
 }
 
 function reportableFailedPages(record: ReviewAnalysisRecord): number[] {
-  return Object.keys(record.pageErrors).map(Number).filter(ordinal =>
-    record.failures[failureSource(REVIEW_FAILURE_SOURCE.page, String(ordinal))]?.repositoryUnavailable !== true)
+  const ordinals = Object.keys(record.pageErrors).map(Number)
+  return [
+    ...ordinals.filter(ordinal => record.failures[failureSource(REVIEW_FAILURE_SOURCE.page, String(ordinal))]?.repositoryUnavailable !== true),
+    ...ordinals.filter(ordinal => record.failures[failureSource(REVIEW_FAILURE_SOURCE.page, String(ordinal))]?.repositoryUnavailable === true),
+  ]
 }
 
 function syncFailure(record: ReviewAnalysisRecord): void {

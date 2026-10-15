@@ -361,7 +361,7 @@ function requestStack(ordinal: number): void {
   if (id === undefined) return
   selectedStackId.value = id
   scopedStackId.value = id
-  void analysis.focusStack(ordinal).then(() => analysis.requestPage(ordinal, true))
+  void analysis.focusStack(ordinal)
 }
 function fileIdForAnchor(anchor: ReviewAnchor): string | null {
   const file = analysis.active.analysis?.files

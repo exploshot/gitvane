@@ -89,6 +89,7 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
         class="review-rail-stacks"
         :analysis="analysis"
         :manifest="manifest"
+        :page-errors="pageErrors"
         :page-loading="pageLoading"
         :selected-stack-id="selectedStackId"
         :selected-file-id="selectedFileId"
@@ -120,7 +121,7 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
           :line="emptyLine"
           :detail="emptyDetail"
         />
-        <GcButton v-if="error === null && !canRecover"
+        <GcButton v-if="!canRecover"
           variant="primary"
           :disabled="actionDisabled"
           @click="primaryAction"

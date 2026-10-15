@@ -175,10 +175,7 @@ const emptyDetail = computed(() => {
   return copy.noPlanBody
 })
 const busy = computed(() => props.loading || props.analyzing)
-const actionLabel = computed(() => {
-  if (props.error !== null) return copy.retry
-  return props.analysis === null ? copy.analyze : copy.reanalyze
-})
+const actionLabel = computed(() => props.analysis === null ? copy.analyze : copy.reanalyze)
 const densityLabel = computed(() => REVIEW_DENSITY_OPTIONS.find((option) => option.value === props.density)?.label ?? props.density)
 const announcement = computed(() => copy.densityAnnouncement(densityLabel.value, view.visibleCount.value, view.foldedCount.value))
 
@@ -335,8 +332,6 @@ function updateRouteNode(request: SetReviewNodeExpandedRequest): void {
   emit('setNodeExpanded', request)
 }
 
-const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
-  : props.manifest?.stackIds.indexOf(props.selectedStackId) ?? -1)
 </script>
 
 <template>
@@ -357,8 +352,8 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
     </header>
     <div class="review-analysis-actions">
       <GcButton
-        v-if="!needsRepository && !canLinkRepository && (error === null || recovery !== null)"
-        :variant="error === null ? 'ghost' : 'primary'"
+        v-if="!needsRepository && !canLinkRepository && error === null && Object.keys(pageErrors).length === 0"
+        variant="ghost"
         :disabled="busy"
         @click="emit('analyze')"
       >{{ actionLabel }}</GcButton>
@@ -498,10 +493,6 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
           </div>
         </div>
         </template>
-        <p v-if="selectedStackId !== null && selectedStack === null && pageErrors[selectedPageOrdinal]" role="status">
-          <GcButton v-if="selectedPageOrdinal >= 0 && pageRecoveries[selectedPageOrdinal] === 'retry'" @click="emit('requestOrdinal', selectedPageOrdinal)">{{ copy.retry }}</GcButton>
-          <GcButton v-else-if="pageRecoveries[selectedPageOrdinal] === 'reanalyze'" @click="emit('analyze')">{{ copy.reanalyze }}</GcButton>
-        </p>
       </section>
     </template>
   </aside>

@@ -302,6 +302,7 @@ export const useProvidersStore = defineStore('providers', {
         this.accountLoadCode = null
         this.error = null
         toasts.remove(PROVIDER_ACCOUNT_LOAD_TOAST_KEY)
+        useMessagesStore().dismissKey(PROVIDER_ACCOUNT_LOAD_TOAST_KEY)
       } catch (reason: unknown) {
         if (request === this.accountLoadGeneration) {
           this.reportAccountLoadFailure(reason)

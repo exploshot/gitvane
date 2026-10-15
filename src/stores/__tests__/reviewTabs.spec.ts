@@ -11,6 +11,7 @@ import { useProvidersStore } from '@/stores/providers'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { BACKGROUND_TASK_COPY } from '@/constants/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
@@ -878,13 +879,16 @@ describe('auto-paging the files section', () => {
       && failure.message === 'Second refresh failed')).toBe(true)
   })
 
-  it('publishes one message and toast for a failed review load', async () => {
+  it('publishes one message-centre retry action for a failed review load', async () => {
     const reviews = useReviewTabsStore()
     const id = open()
     commands.getProviderReview.mockResolvedValueOnce({ status: 'error', error: { code: 'transport', message: 'Review unavailable' } })
 
     await reviews.load(id)
 
+    expect(useMessagesStore().items.filter(item => item.text === 'Review unavailable')).toMatchObject([
+      { action: { label: BACKGROUND_TASK_COPY.retry } },
+    ])
     expect(useMessagesStore().items.filter(item => item.text === 'Review unavailable')).toHaveLength(1)
     expect(useToastStore().items.filter(item => item.message === 'Review unavailable')).toHaveLength(1)
     expect(useBackgroundTasksStore().failures.filter(failure => failure.message === 'Review unavailable')).toHaveLength(1)

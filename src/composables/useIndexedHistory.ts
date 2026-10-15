@@ -98,6 +98,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     progressFailure = null
   }
   function trackProgress(repo: string, indexed: number, total: number | null, complete: boolean): void {
+    if (rangeError.value !== null || statusError.value !== null) return
     if (progressFailure !== null) tasks.dismiss(progressFailure)
     progressFailure = null
     useMessagesStore().dismissOperation('indexing', repo, null, null)

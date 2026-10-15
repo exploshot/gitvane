@@ -1031,9 +1031,10 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const tasks = useBackgroundTasksStore()
       const account = useProvidersStore().accounts.find(candidate => candidate.connectionId === review.connectionId) ?? null
       const ownerKey = providerReviewTaskKey(review, account)
-      record.pageTaskOwnerKeys.add(ownerKey)
+      const pageOwnerKey = JSON.stringify([ownerKey, ordinal])
+      record.pageTaskOwnerKeys.add(pageOwnerKey)
       const startedTaskId = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'review-analysis-page', subject: `${review.fullPath}#${review.number}`,
-        identityKey: ownerKey,
+        identityKey: pageOwnerKey,
         detail: REVIEW_CONSTELLATION_COPY.pageTaskDetail(ordinal, manifest.stackIds.length, REVIEW_REPOSITORY_PHASE_COPY.resolving) })
       record.pageTaskIds[ordinal] = startedTaskId
       const taskId = record.pageTaskIds[ordinal]
@@ -1127,8 +1128,8 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         }
         if (tasks.tasks.some(task => task.id === taskId)) tasks.abandon(taskId)
         const ownerHasPendingPage = Object.values(record.pageTaskIds).some(id =>
-          tasks.tasks.some(task => task.id === id && task.identityKey === ownerKey))
-        if (!ownerHasPendingPage) record.pageTaskOwnerKeys.delete(ownerKey)
+          tasks.tasks.some(task => task.id === id && task.identityKey === pageOwnerKey))
+        if (!ownerHasPendingPage) record.pageTaskOwnerKeys.delete(pageOwnerKey)
       }
     },
     evictPages(record: ReviewAnalysisRecord): void {

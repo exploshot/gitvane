@@ -2568,6 +2568,32 @@ it('keeps the toast when the first of two failed pages is retried successfully',
   expect(useToastStore().items[0]?.action?.disabled?.()).toBe(false)
 })
 
+it('keeps each failed page in Background jobs until that page recovers', async () => {
+  const plan = analysis()
+  plan.stacks = ['first', 'second'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+  mockCommands.getReviewAnalysisPage.mockResolvedValue({ status: 'error', error: { code: 'transport', message: 'Page unavailable' } })
+
+  const store = useReviewAnalysisStore()
+  const tasks = useBackgroundTasksStore()
+  await store.load(review, headOid)
+  const failed = tasks.failures.filter(task => task.kind === 'review-analysis-page')
+  expect(failed).toHaveLength(2)
+  expect(new Set(failed.map(task => task.identityKey)).size).toBe(plan.stacks.length)
+  expect(useMessagesStore().items.filter(item => item.failure?.kind === 'review-analysis')).toMatchObject([
+    { action: { label: REVIEW_ANALYSIS_COPY.retry } },
+  ])
+
+  mockCommands.getReviewAnalysisPage.mockImplementation(async (_review, ordinal: number) => ok(pages[ordinal]))
+  await store.requestPage(REVIEW_FIRST_PAGE_ORDINAL, true)
+  expect(tasks.failures.filter(task => task.kind === 'review-analysis-page')).toMatchObject([
+    { identityKey: failed.find(task => task.detail?.includes('Stack 2 of 2'))?.identityKey },
+  ])
+  expect(tasks.failures.filter(task => task.kind === 'review-analysis-page')).toHaveLength(1)
+  await store.requestPage(REVIEW_SECOND_PAGE_ORDINAL, true)
+  expect(tasks.failures.filter(task => task.kind === 'review-analysis-page')).toHaveLength(0)
+})
+
 it('dismisses the toast after the last failed page is retried successfully', async () => {
   const plan = analysis()
   plan.stacks = ['first', 'second'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))

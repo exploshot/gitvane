@@ -363,6 +363,36 @@ it('bounds invalid range responses and publishes one indexing failure', async ()
   scope.stop()
 })
 
+it('keeps an exhausted range failure through a successful status poll', async () => {
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'polling',
+    indexedCount: 1, totalCount: 2, isComplete: false } })
+  let finishProgress!: (value: unknown) => void
+  commands.getCommitIndexProgress.mockImplementation(() => new Promise(resolve => { finishProgress = resolve }))
+  commands.getCommitRange.mockResolvedValue({ status: 'error', error: {
+    code: 'git', message: 'History rows failed',
+  } })
+  const scope = effectScope()
+  const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
+  await vi.advanceTimersByTimeAsync(INDEX_POLL_MS + 32)
+  expect(commands.getCommitIndexProgress).toHaveBeenCalledTimes(1)
+  await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS * INDEX_FAILURE_MAX_ATTEMPTS)
+  expect(commands.getCommitRange).toHaveBeenCalledTimes(INDEX_FAILURE_MAX_ATTEMPTS)
+  expect(useMessagesStore().items).toHaveLength(1)
+  expect(useBackgroundTasksStore().failures).toHaveLength(1)
+
+  finishProgress({ status: 'ok', data: { refs: [], snapshot: 'polling',
+    indexedCount: 1, totalCount: 1, isComplete: true } })
+  await Promise.resolve()
+  await Promise.resolve()
+
+  expect(history.error.value).toBe('History rows failed')
+  expect(useMessagesStore().items).toMatchObject([{ text: 'History rows failed',
+    action: { label: INDEX_COPY.retry } }])
+  expect(useMessagesStore().items).toHaveLength(1)
+  expect(useBackgroundTasksStore().failures).toHaveLength(1)
+  scope.stop()
+})
+
 it('clears the range failure message and background failure after another range succeeds', async () => {
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'recovery',
     indexedCount: 2, totalCount: 2, isComplete: true } })

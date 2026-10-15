@@ -7,6 +7,7 @@ import GcReviewHeader from '@/components/organisms/GcReviewHeader.vue'
 import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.vue'
 import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.vue'
 import { CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { REVIEW_TAB_KIND } from '@/constants/workspace'
 import { useProvidersStore } from '@/stores/providers'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
@@ -188,5 +189,24 @@ describe('GcReviewWorkspaceContent', () => {
 
     expect(wrapper.find('[data-ui="review.credential-store-unavailable"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="review.card"]').exists()).toBe(false)
+  })
+
+  it('renders no inline retry for a failed review detail load', () => {
+    const wrapper = shallowMount(GcReviewWorkspaceContent, {
+      props: {
+        tab, providerTab: tab, localTab: null, localReview: null,
+        record: { ...record, detail: null, error: 'Review unavailable' }, account,
+        couplingRepoPath: null, couplingPaths: [], mode: 'files', draftNotice: null,
+        draftSavedAt: null, sessionCommentsPending: false, canAnalyze: false, canRecover: false,
+        recovering: false, priorityByPath: {}, stackScope: null, selectedAnchor: null,
+        selectedStackId: null, expansionKeysByStackId: new Map<string, ReadonlySet<string>>(), detailPaneVisible: false,
+        detailReviewNodeId: null, dependencyPaneOpen: false, dependencyReturnFocus: null,
+        previewOpen: false, previewContext: null, shortcutSheetOpen: false,
+      },
+    })
+
+    expect(wrapper.text()).not.toContain('Review unavailable')
+    expect(wrapper.text()).not.toContain(REVIEW_TAB_COPY.retry)
+    expect(wrapper.emitted('load')).toBeUndefined()
   })
 })

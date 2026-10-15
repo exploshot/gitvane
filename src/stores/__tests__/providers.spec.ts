@@ -294,17 +294,33 @@ describe('provider accounts', () => {
   it('clears the prior account restoration failure after a successful retry', async () => {
     const store = useProvidersStore()
     const toasts = useToastStore()
+    const messages = useMessagesStore()
     commands.listProviderAccounts.mockRejectedValueOnce(new Error('provider_profiles table read failed: disk detail'))
 
     await store.loadAccounts()
     expect(store.error).toBe(PROVIDER_COPY.operationFailed)
     expect(toasts.items).toHaveLength(1)
+    expect(messages.items).toMatchObject([{ text: PROVIDER_COPY.operationFailed }])
+    expect(messages.items).toHaveLength(1)
 
     await store.loadAccounts()
 
     expect(store.error).toBeNull()
     expect(store.accounts).toEqual([account])
     expect(toasts.items).toHaveLength(0)
+    expect(messages.items).toHaveLength(0)
+  })
+
+  it('resolves a returned account-load error in the message centre after recovery', async () => {
+    const store = useProvidersStore()
+    commands.listProviderAccounts.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Account load failed' } })
+    await store.loadAccounts()
+    expect(useMessagesStore().items).toMatchObject([{ text: PROVIDER_COPY.operationFailed }])
+    expect(useMessagesStore().items).toHaveLength(1)
+
+    await store.loadAccounts()
+    expect(store.accounts).toEqual([account])
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('retains only the latest account restoration result and its loading state', async () => {

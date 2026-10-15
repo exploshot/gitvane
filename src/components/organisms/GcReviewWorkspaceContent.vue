@@ -16,9 +16,7 @@ import GcCouplingWarnings from '@/components/organisms/GcCouplingWarnings.vue'
 import { useCredentialStoreFocusRetry } from '@/composables/useCredentialStoreFocusRetry'
 import { CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { DEPENDENCY_DETAIL_COPY } from '@/constants/dependencyInsights'
-import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { PROVIDER_COPY } from '@/constants/providers'
-import { LOCAL_PULL_REQUEST_COPY } from '@/constants/localPullRequests'
 import { PREVIEW_COMPARISON_WIDTH_PX } from '@/constants/preview'
 import { REVIEW_WORKSPACE_GRID } from '@/constants/reviewAnalysis'
 import type { ReviewMode } from '@/constants/reviewAnalysis'
@@ -117,7 +115,6 @@ defineExpose({
       class="review-content"
     >
       <template v-if="localTab && localReview">
-        <div v-if="localReview.error && localReview.record === null"><GcButton @click="emit('back')">{{ LOCAL_PULL_REQUEST_COPY.back }}</GcButton><GcButton :disabled="localReview.loading" @click="emit('load')">{{ REVIEW_TAB_COPY.retry }}</GcButton></div>
         <template v-if="localReview.record">
           <GcCouplingWarnings :repo-path="couplingRepoPath" :paths="couplingPaths" context="review" />
           <GcReviewHeader
@@ -131,15 +128,6 @@ defineExpose({
         </template>
       </template>
       <template v-else-if="record && providerTab">
-      <div v-if="record.detail === null && !providerCredentialUnavailable && record.unavailable?.kind !== 'rateLimited' && (!account || record.error)" class="flex flex-col gap-gc-12 p-gc-16">
-        <div class="flex gap-gc-8"><GcButton @click="emit('back')">
-          {{ REVIEW_TAB_COPY.accounts }}
-        </GcButton><GcButton
-          :disabled="record.busy || providers.accountsLoading"
-          @click="emit('load')"
-        >
-          {{ REVIEW_TAB_COPY.retry }}
-        </GcButton></div></div>
       <template v-if="record.detail">
         <GcCouplingWarnings :repo-path="couplingRepoPath" :paths="couplingPaths" context="review" />
         <GcReviewHeader

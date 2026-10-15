@@ -30,13 +30,6 @@ const ALLOWED_RAW_SQL_CALLS: &[(&str, &str, &str, &str, &str)] = &[
     ),
     (
         "crates/store/src/job_sequence_ledger.rs",
-        "put",
-        "sql",
-        "rowid",
-        "SQLite implicit insertion order",
-    ),
-    (
-        "crates/store/src/job_sequence_ledger.rs",
         "history_page_limit",
         "sql_query",
         "HISTORY_MAX_PAGE_COUNT_PRAGMA",

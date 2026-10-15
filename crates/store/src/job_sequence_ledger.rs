@@ -15,19 +15,21 @@ mod ledger_schema {
     diesel::table! {
         job_sequences (query_key) {
             query_key -> Text,
+            rowid -> BigInt,
             sequence -> BigInt,
         }
     }
 
     diesel::table! {
-        history.job_sequences (query_key) {
+        #[sql_name = "job_sequences"]
+        history.history_job_sequences (query_key) {
             query_key -> Text,
             sequence -> BigInt,
         }
     }
 }
 
-use ledger_schema::{history, job_sequences};
+use ledger_schema::{history_job_sequences, job_sequences};
 
 const TABLE: &str = "job_sequences";
 const OPEN: &str = "open";
@@ -163,9 +165,9 @@ impl JobSequenceLedger {
             .first(connection)
             .optional()
             .map_err(store_err(READ, TABLE))?;
-        let history: Option<i64> = history::job_sequences::table
-            .filter(history::job_sequences::query_key.eq(query_key))
-            .select(history::job_sequences::sequence)
+        let history: Option<i64> = history_job_sequences::table
+            .filter(history_job_sequences::query_key.eq(query_key))
+            .select(history_job_sequences::sequence)
             .first(connection)
             .optional()
             .map_err(store_err(READ, TABLE))?;
@@ -195,24 +197,24 @@ impl JobSequenceLedger {
                 if evict {
                     // see NGG-1951
                     let (key, previous_sequence): (String, i64) = job_sequences::table
-                        .order(diesel::dsl::sql::<BigInt>("rowid").asc())
+                        .order(job_sequences::rowid.asc())
                         .select((job_sequences::query_key, job_sequences::sequence))
                         .first(connection)
                         .map_err(store_err(WRITE, TABLE))?;
-                    diesel::insert_into(history::job_sequences::table)
+                    diesel::insert_into(history_job_sequences::table)
                         .values((
-                            history::job_sequences::query_key.eq(&key),
-                            history::job_sequences::sequence.eq(previous_sequence),
+                            history_job_sequences::query_key.eq(&key),
+                            history_job_sequences::sequence.eq(previous_sequence),
                         ))
-                        .on_conflict(history::job_sequences::query_key)
+                        .on_conflict(history_job_sequences::query_key)
                         .do_update()
                         .set(
-                            history::job_sequences::sequence.eq(case_when(
-                                history::job_sequences::sequence
-                                    .lt(excluded(history::job_sequences::sequence)),
-                                excluded(history::job_sequences::sequence),
+                            history_job_sequences::sequence.eq(case_when(
+                                history_job_sequences::sequence
+                                    .lt(excluded(history_job_sequences::sequence)),
+                                excluded(history_job_sequences::sequence),
                             )
-                            .otherwise(history::job_sequences::sequence)),
+                            .otherwise(history_job_sequences::sequence)),
                         )
                         .execute(connection)
                         .map_err(store_err(WRITE, TABLE))?;

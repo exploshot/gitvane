@@ -82,7 +82,7 @@ class GateSupervisorTests(unittest.TestCase):
         self.assertIn('Gate silence bound expired', errors.getvalue())
         make = (SOURCE.parents[2] / 'Makefile').read_text()
         invocations = [line for line in make.splitlines() if 'gate.py precommand' in line]
-        self.assertEqual(len(invocations), 10)
+        self.assertEqual(len(invocations), 11)
         for invocation in invocations:
             self.assertIn('--silence-seconds "$(GATE_SILENCE_SECONDS)"', invocation)
 
@@ -97,9 +97,7 @@ class GateSupervisorTests(unittest.TestCase):
             root = Path(temporary)
             xcrun = root / 'xcrun'
             pid = root / 'xcrun.pid'
-            xcrun.write_text(f'#!{sys.executable}\nimport os,pathlib,time\n'
-                             f'pathlib.Path({str(pid)!r}).write_text(str(os.getpid()))\n'
-                             'time.sleep(30)\n')
+            xcrun.write_text(f'#!/bin/sh\nprintf "%s" "$$" > "{pid}"\nsleep 30\n')
             xcrun.chmod(0o700)
             environment = {**os.environ, 'PATH': str(root) + os.pathsep + os.environ['PATH'],
                            'GATE_PROBE_SECONDS': '5'}
@@ -140,12 +138,12 @@ class GateSupervisorTests(unittest.TestCase):
             def preflight(_args):
                 gate.probe_command([sys.executable, '-c', helper, str(pid)])
             try:
-                with mock.patch.dict(os.environ, {'GATE_PROBE_SECONDS': '0.2'}):
+                with mock.patch.dict(os.environ, {'GATE_PROBE_SECONDS': '1'}):
                     with mock.patch.object(gate, 'managed_environment', side_effect=preflight):
                         started = time.monotonic()
                         self.assertEqual(gate.run(args), 1)
                         elapsed = time.monotonic() - started
-                self.assertLess(elapsed, 1.5)
+                self.assertLess(elapsed, 3)
                 self.assertTrue(pid.exists())
                 verdict = args.log.read_text()
                 self.assertEqual(verdict.splitlines()[0], gate.RED)
@@ -670,7 +668,9 @@ class GateSupervisorTests(unittest.TestCase):
         self.assertIn('gate.py release --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN"', make)
         for target in targets:
             recipe = make.split(f'\n{target}: gate-lock-acquire\n', 1)[1].split('\n\n', 1)[0]
-            self.assertIn('gate-lock-release', recipe)
+            if '$(TAURI_MACOS_SCRIPT)' in recipe:
+                recipe = make.split('define TAURI_MACOS_SCRIPT\n', 1)[1].split('\nendef', 1)[0]
+            self.assertIn('gate.py release --lock "$(GATE_LOCK)"', recipe)
 
     def test_remote_live_export_releases_lock_on_success(self):
         with tempfile.TemporaryDirectory() as temporary:

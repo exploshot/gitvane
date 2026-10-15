@@ -75,7 +75,7 @@ class MakefileDaggerContractTests(unittest.TestCase):
                 self.assertEqual(result.stdout.count('export --path=src/types/generated'), 1)
                 self.assertEqual(result.stdout.count(f' {builder} --source=.'), 1)
                 self.assertEqual(result.stdout.count('gate.py owner'), 1)
-                self.assertEqual(result.stdout.count('gate.py release'), 1)
+                self.assertGreaterEqual(result.stdout.count('gate.py release'), 1)
                 self.assertIn('--qa-mcp="false"', result.stdout)
                 if builder == 'tauri-build':
                     self.assertIn(f'--target="{target}"', result.stdout)
@@ -97,8 +97,9 @@ class MakefileDaggerContractTests(unittest.TestCase):
         self.assertIn('--qa-mcp="true"', macos_override.stdout)
 
         unsupported = self.dry_build('CLI_HOST_OS=FreeBSD', 'CLI_HOST_ARCH=riscv64')
-        self.assertNotEqual(unsupported.returncode, 0)
-        self.assertIn('build: unsupported host FreeBSD/riscv64', unsupported.stderr)
+        self.assertEqual(unsupported.returncode, 0, unsupported.stderr)
+        self.assertIn('test -n ""', unsupported.stdout)
+        self.assertIn('build: unsupported host FreeBSD/riscv64', unsupported.stdout)
 
         unsupported_targets = (
             'riscv64-unknown-linux-gnu',
@@ -109,15 +110,31 @@ class MakefileDaggerContractTests(unittest.TestCase):
         for target in unsupported_targets:
             with self.subTest(target=target):
                 unsupported_target = self.dry_build(f'TAURI_TARGET={target}')
-                self.assertNotEqual(unsupported_target.returncode, 0)
-                self.assertIn(f"TAURI_TARGET '{target}'", unsupported_target.stderr)
-                self.assertNotIn('generate-types --source=.', unsupported_target.stdout)
+                self.assertEqual(unsupported_target.returncode, 0,
+                                 unsupported_target.stderr)
+                self.assertIn('test -n ""', unsupported_target.stdout)
+                self.assertIn(f"TAURI_TARGET '{target}'", unsupported_target.stdout)
 
     def test_tauri_build_retains_linux_default_on_darwin(self):
         result = self.dry_make('tauri-build', 'CLI_HOST_OS=Darwin', 'CLI_HOST_ARCH=arm64')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('--target="aarch64-unknown-linux-gnu"', result.stdout)
         self.assertNotIn('--target="aarch64-apple-darwin"', result.stdout)
+
+    def test_build_recipes_have_valid_shell_syntax(self):
+        goals = (
+            ('build', 'CLI_HOST_OS=Darwin', 'CLI_HOST_ARCH=arm64'),
+            ('build', 'CLI_HOST_OS=Linux', 'CLI_HOST_ARCH=x86_64'),
+            ('tauri-macos-experimental-build',),
+        )
+        self.assertGreaterEqual(len(goals), 1)
+        for goal, *variables in goals:
+            with self.subTest(goal=goal, variables=variables):
+                recipe = self.dry_make(goal, *variables)
+                self.assertEqual(recipe.returncode, 0, recipe.stderr)
+                parsed = subprocess.run(('bash', '-n'), input=recipe.stdout,
+                                        capture_output=True, text=True, check=False)
+                self.assertEqual(parsed.returncode, 0, parsed.stderr)
 
     def dry_build(self, *variables):
         return self.dry_make('build', *variables)

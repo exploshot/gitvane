@@ -491,10 +491,13 @@ def git(*arguments):
 def precommand(args):
     command = args.command[1:] if args.command[:1] == ['--'] else args.command
     token = SILENCE_DEADLINE.set(time.monotonic() + args.silence_seconds)
+    result = None
     try:
         result = probe_command(command)
         result.check_returncode()
     except (OSError, subprocess.SubprocessError, ValueError, GateSilenceTimeout) as error:
+        if result is not None and result.stderr:
+            sys.stderr.buffer.write(result.stderr)
         print(f'gate-precommand: {args.label} failed ({error})', file=sys.stderr)
         if args.sentinel:
             print(args.sentinel)

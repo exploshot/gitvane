@@ -15,6 +15,9 @@ class CliTargetSelectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             shutil.copyfile(ROOT / 'Makefile', root / 'Makefile')
+            gate = root / 'tools/ci/gate.py'
+            gate.parent.mkdir(parents=True)
+            shutil.copyfile(ROOT / 'tools/ci/gate.py', gate)
             binary = root / 'bin'
             binary.mkdir()
             uname = binary / 'uname'

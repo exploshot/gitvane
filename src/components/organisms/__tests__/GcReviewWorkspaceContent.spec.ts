@@ -4,10 +4,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import GcReviewWorkspaceContent from '@/components/organisms/GcReviewWorkspaceContent.vue'
 import GcReviewHeader from '@/components/organisms/GcReviewHeader.vue'
+import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.vue'
+import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.vue'
 import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { REVIEW_TAB_KIND } from '@/constants/workspace'
 import { useProvidersStore } from '@/stores/providers'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
+import { reviewAnalysis } from '@/tests/support/reviewAnalysisFixtures'
 import type { ReviewTabState } from '@/stores/reviewTabs'
 import type { ProviderReviewWorkspaceTab } from '@/stores/workspace'
 import type { ProviderAccountUnavailable, ProviderAccountView, ProviderReviewDetail } from '@/types/generated/bindings'
@@ -46,6 +49,49 @@ enableAutoUnmount(afterEach)
 beforeEach(() => { setActivePinia(createPinia()) })
 
 describe('GcReviewWorkspaceContent', () => {
+  it.each(['files', 'constellation'] as const)('forwards pending pages in %s mode', mode => {
+    const analysis = useReviewAnalysisStore()
+    analysis.transient.analysis = reviewAnalysis({
+      scope: { providerKind: 'gitHub', providerAccountId: 'account', providerRepositoryId: 'repository',
+        pullRequestId: 'review', baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40) },
+      intent: 'Review', summary: 'Review', confidence: null,
+      stacks: [], files: [], fileTree: [],
+    })
+    analysis.transient.pageWaiting = { 1: true }
+    const wrapper = shallowMount(GcReviewWorkspaceContent, {
+      props: {
+        tab, providerTab: tab, localTab: null, localReview: null, record, account,
+        couplingRepoPath: null, couplingPaths: [], mode, draftNotice: null,
+        draftSavedAt: null, sessionCommentsPending: false, canAnalyze: true, canRecover: false,
+        recovering: false, priorityByPath: {}, stackScope: null, selectedAnchor: null,
+        selectedStackId: null, expansionKeysByStackId: new Map<string, ReadonlySet<string>>(), detailPaneVisible: false,
+        detailReviewNodeId: null, dependencyPaneOpen: false, dependencyReturnFocus: null,
+        previewOpen: false, previewContext: null, shortcutSheetOpen: false,
+      },
+      global: { stubs: { GcProviderReview: { template: '<div><slot name="constellation" /></div>' } } },
+    })
+    const child = mode === 'files' ? wrapper.getComponent(GcReviewAnalysisPanel) : wrapper.getComponent(GcReviewConstellation)
+    expect(child.props('pageWaiting')).toEqual({ 1: true })
+  })
+
+  it.each(['files', 'constellation'] as const)('renders no analysis empty state for pending credentials in %s mode', mode => {
+    useReviewAnalysisStore().transient.errorCode = CREDENTIAL_STORE_PENDING_CODE
+    const wrapper = shallowMount(GcReviewWorkspaceContent, {
+      props: {
+        tab, providerTab: tab, localTab: null, localReview: null, record, account,
+        couplingRepoPath: null, couplingPaths: [], mode, draftNotice: null,
+        draftSavedAt: null, sessionCommentsPending: false, canAnalyze: true, canRecover: false,
+        recovering: false, priorityByPath: {}, stackScope: null, selectedAnchor: null,
+        selectedStackId: null, expansionKeysByStackId: new Map<string, ReadonlySet<string>>(), detailPaneVisible: false,
+        detailReviewNodeId: null, dependencyPaneOpen: false, dependencyReturnFocus: null,
+        previewOpen: false, previewContext: null, shortcutSheetOpen: false,
+      },
+      global: { stubs: { GcProviderReview: { template: '<div><slot name="constellation" /></div>' } } },
+    })
+    expect(wrapper.findComponent(GcReviewAnalysisPanel).exists()).toBe(false)
+    expect(wrapper.findComponent(GcReviewConstellation).exists()).toBe(false)
+  })
+
   it('keeps a connected review visible while another account waits for credentials', () => {
     useProvidersStore().unavailable = [pending(otherConnectionId)]
     useReviewAnalysisStore().transient.errorCode = CREDENTIAL_STORE_UNAVAILABLE_CODE

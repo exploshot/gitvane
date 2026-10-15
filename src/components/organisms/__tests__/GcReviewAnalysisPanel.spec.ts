@@ -113,6 +113,26 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
 describe('GcReviewAnalysisPanel', () => {
+  it('hides the load page action while a files mode page waits for approval', async () => {
+    const plan = analysis()
+    const manifest: ReviewAnalysisManifest = {
+      schemaVersion: plan.schemaVersion, generation: 'pending-page', scope: plan.scope,
+      intent: plan.intent, summary: plan.summary, confidence: plan.confidence,
+      orderRuleVersion: plan.orderRuleVersion, orderRuleDigest: plan.orderRuleDigest,
+      relationsTruncated: plan.relationsTruncated, stackIds: ['request-path', 'waiting-stack'],
+      stackSummaries: [], fileIds: plan.files.map(file => file.id),
+      fileTreeStackIds: ['request-path', 'waiting-stack'], pendingStackIds: [], complete: true,
+    }
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: plan, manifest, density: '10x', pageWaiting: { 1: true },
+    } })
+    const waiting = wrapper.get('[data-review-stack="waiting-stack"]')
+    expect(waiting.attributes('aria-disabled')).toBe('true')
+    expect(waiting.find('.review-stack-counts').exists()).toBe(false)
+    await waiting.trigger('click')
+    expect(wrapper.emitted('requestOrdinal')).toBeUndefined()
+  })
+
   it('keeps the header above the full review route in one panel scroller', () => {
     const wrapper = panel()
     const scrollers = wrapper.findAll('.review-analysis-panel')

@@ -6,6 +6,7 @@ export function constellationProps(): Required<ReviewConstellationProps> {
     analysis: null,
     manifest: null,
     pageErrors: {},
+    pageWaiting: {},
     pageLoading: {},
     pageRecoveries: {},
     density: '10x',

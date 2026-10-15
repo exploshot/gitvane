@@ -92,24 +92,19 @@ const repositoryStore = useRepositoryStore()
 const snapshotRefsBySha = computed(() => graphPageRefsBySha(history.refs.value, repositoryStore.branches))
 const { commitIndexError } = storeToRefs(repositoryStore)
 const activeIndexError = computed(() => history.snapshot.value === null ? commitIndexError.value : null)
-watch([() => props.repositoryKey, history.error, activeIndexError], ([repositoryKey, historyError, indexError], previous) => {
+watch([() => props.repositoryKey, activeIndexError], ([repositoryKey, indexError], previous) => {
   const messages = useMessagesStore()
   if (previous !== undefined && previous[0] !== repositoryKey) {
     messages.dismissKey(`history-index:${previous[0]}`)
     toasts.remove(`history-index:${previous[0]}`)
   }
   const key = `history-index:${repositoryKey}`
-  const error = indexError?.message ?? historyError
-  if (error !== null && messages.items.some(item => item.failure?.kind === 'indexing'
-    && item.failure.repository === repositoryKey && item.text === error)) {
-    messages.dismissKey(key)
-    toasts.remove(key)
-  } else if (error !== null) {
+  if (indexError !== null) {
     messages.add({
       key,
-      failure: { kind: 'indexing', code: indexError?.code ?? history.ipcError.value?.code },
+      failure: { kind: 'indexing', code: indexError.code, repository: repositoryKey },
       severity: 'error', source: INDEX_COPY.historyLoadFailed,
-      text: error,
+      text: indexError.message,
       action: { label: INDEX_COPY.retry, run: async () => {
         await history.retry()
         if (repositoryKey !== null) repositoryStore.clearCommitIndexError(repositoryKey)

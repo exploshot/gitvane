@@ -51,6 +51,7 @@ const mockCommands = vi.hoisted(() => ({
   setReviewDensity: vi.fn(),
   getReviewNodeExpansions: vi.fn(),
   setReviewNodeExpanded: vi.fn(),
+  setReviewNodesExpanded: vi.fn(),
   listProviderAccounts: vi.fn(),
   rankPullRequestInbox: vi.fn(),
   getReviewFileDiff: vi.fn(),
@@ -262,6 +263,8 @@ it('retries review analysis and clears resolved messages when a pending credenti
   await flushPromises()
   const analysisStore = useReviewAnalysisStore()
   expect(analysisStore.active.errorCode).toBe(CREDENTIAL_STORE_PENDING_CODE)
+  expect(analysisStore.active.error).toBeNull()
+  expect(analysisStore.active.recovery).toBeNull()
   const analysisMessageKey = `${REVIEW_FAILURE_TOAST_PREFIX}${JSON.stringify([review.connectionId, review.remoteId, review.number])}`
   expect(messages.items.filter(item => item.key === analysisMessageKey)).toHaveLength(0)
   expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', identityKey: review.connectionId }])
@@ -284,6 +287,135 @@ it('retries review analysis and clears resolved messages when a pending credenti
 })
 
 describe('review analysis store', () => {
+  it('keeps pending manifest loading out of the active error', async () => {
+    mockCommands.fixtureAnalysis.mockRejectedValueOnce(new ReviewAnalysisApiError({
+      code: CREDENTIAL_STORE_PENDING_CODE, message: 'waiting for approval',
+    }))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    expect(mockCommands.fixtureAnalysis).toHaveBeenCalledTimes(1)
+    expect(store.active.error).toBeNull()
+    expect(store.active.recovery).toBeNull()
+    expect(store.active.errorCode).toBe(CREDENTIAL_STORE_PENDING_CODE)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('keeps pending analysis capture out of the active error', async () => {
+    mockCommands.analyzePullRequest.mockRejectedValueOnce(new ReviewAnalysisApiError({
+      code: CREDENTIAL_STORE_PENDING_CODE, message: 'waiting for approval',
+    }))
+    const store = useReviewAnalysisStore()
+    await store.analyze(review, headOid)
+    expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(1)
+    expect(store.active.error).toBeNull()
+    expect(store.active.recovery).toBeNull()
+    expect(store.active.errorCode).toBe(CREDENTIAL_STORE_PENDING_CODE)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('keeps pending publication polling out of the active error', async () => {
+    vi.useFakeTimers()
+    try {
+      mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
+      const store = useReviewAnalysisStore()
+      await store.load(review, headOid)
+      store.active.analyzing = true
+      mockCommands.getReviewPrecomputeProgress.mockRejectedValueOnce(new ReviewAnalysisApiError({
+        code: CREDENTIAL_STORE_PENDING_CODE, message: 'waiting for approval',
+      }))
+      const following = store.followPublication(review, headOid, store.activeKey!, store.requestGeneration, store.active)
+      await vi.advanceTimersByTimeAsync(REVIEW_PRECOMPUTE_POLL_MS)
+      await following
+      expect(mockCommands.getReviewPrecomputeProgress).toHaveBeenCalledTimes(2)
+      expect(store.active.error).toBeNull()
+      expect(store.active.errorCode).toBe(CREDENTIAL_STORE_PENDING_CODE)
+      expect(useMessagesStore().items).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps pending preference loading out of the active error', async () => {
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
+    mockCommands.getReviewDensity.mockRejectedValueOnce(new ReviewAnalysisApiError({
+      code: CREDENTIAL_STORE_PENDING_CODE, message: 'waiting for approval',
+    }))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    expect(mockCommands.getReviewDensity).toHaveBeenCalledTimes(1)
+    expect(store.active.error).toBeNull()
+    expect(store.active.errorCode).toBe(CREDENTIAL_STORE_PENDING_CODE)
+    expect(useMessagesStore().items).toHaveLength(0)
+    await store.restorePreferences(analysis().scope, store.activeKey!, store.requestGeneration)
+    expect(mockCommands.getReviewDensity).toHaveBeenCalledTimes(2)
+    expect(store.active.errorCode).toBeNull()
+  })
+
+  it('keeps pending density updates out of the active error', async () => {
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    mockCommands.setReviewDensity.mockRejectedValueOnce(new ReviewAnalysisApiError({
+      code: CREDENTIAL_STORE_PENDING_CODE, message: 'waiting for approval',
+    }))
+    await store.updateDensity({ providerAccountId: 'account-1', density: '10x' })
+    expect(mockCommands.setReviewDensity).toHaveBeenCalledTimes(1)
+    expect(store.active.error).toBeNull()
+    expect(store.active.errorCode).toBe(CREDENTIAL_STORE_PENDING_CODE)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('keeps pending file diffs out of inline and active errors', async () => {
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysisWithFile()))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    mockCommands.getReviewFileDiff.mockRejectedValueOnce(new ReviewAnalysisApiError({
+      code: CREDENTIAL_STORE_PENDING_CODE, message: 'waiting for approval',
+    }))
+    const diff = await store.ensureFileDiff('request', true)
+    expect(mockCommands.getReviewFileDiff).toHaveBeenCalledTimes(1)
+    expect(diff.error).toBeNull()
+    expect(store.active.error).toBeNull()
+    expect(store.active.errorCode).toBe(CREDENTIAL_STORE_PENDING_CODE)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('keeps a pending selected diff out of inline and background failures', async () => {
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysisWithFile()))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    mockCommands.getReviewFileDiff.mockRejectedValueOnce(new ReviewAnalysisApiError({
+      code: CREDENTIAL_STORE_PENDING_CODE, message: 'waiting for approval',
+    }))
+    await store.selectAnchor(anchor(), 'request')
+    expect(mockCommands.getReviewFileDiff).toHaveBeenCalledTimes(1)
+    expect(store.diffError).toBeNull()
+    expect(store.active.error).toBeNull()
+    expect(store.active.errorCode).toBe(CREDENTIAL_STORE_PENDING_CODE)
+    expect(useBackgroundTasksStore().failures.filter(task => task.kind === 'review-file-diff')).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it.each(['single', 'batch'] as const)('keeps pending %s expansion out of the active error', async kind => {
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysisWithFile()))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    const pending = new ReviewAnalysisApiError({ code: CREDENTIAL_STORE_PENDING_CODE, message: 'waiting for approval' })
+    const nodeId = { kind: 'file' as const, fileId: 'request' }
+    if (kind === 'single') {
+      mockCommands.setReviewNodeExpanded.mockRejectedValueOnce(pending)
+      await store.updateNodeExpanded({ scope: analysis().scope, nodeId, expanded: true })
+      expect(mockCommands.setReviewNodeExpanded).toHaveBeenCalledTimes(1)
+    } else {
+      mockCommands.setReviewNodesExpanded.mockRejectedValueOnce(pending)
+      await store.updateNodesExpanded({ scope: analysis().scope, nodeIds: [nodeId], expanded: true })
+      expect(mockCommands.setReviewNodesExpanded).toHaveBeenCalledTimes(1)
+    }
+    expect(store.active.error).toBeNull()
+    expect(store.active.errorCode).toBe(CREDENTIAL_STORE_PENDING_CODE)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
   it('keys file diffs by operation, repository, review scope, and file', async () => {
     const plan = visibleDiffAnalysis()
     const otherReview = { ...review, number: review.number + 1 }

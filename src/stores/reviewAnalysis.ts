@@ -170,6 +170,7 @@ export interface ReviewAnalysisRecord {
   errorDetails: string | null
   errorCode: string | null
   failures: Record<string, ReviewAnalysisFailureState>
+  credentialWaitingSources: Set<string>
   recovery: ReviewAnalysisRecovery | null
 }
 
@@ -313,20 +314,28 @@ function syncFailure(record: ReviewAnalysisRecord): void {
   const current = currentFailure(record)
   record.error = current?.message ?? null
   record.errorDetails = current?.details ?? null
-  record.errorCode = current?.code ?? null
+  record.errorCode = current?.code ?? (record.credentialWaitingSources.size > 0 ? CREDENTIAL_STORE_PENDING_CODE : null)
   record.recovery = current?.recovery ?? null
   record.repositoryRefusal = current?.repositoryRefusal ?? null
   record.repositoryUnavailable = current?.repositoryUnavailable === true
 }
 
 function clearFailure(record: ReviewAnalysisRecord, source: string): boolean {
-  if (!Object.hasOwn(record.failures, source)) return false
+  const waiting = record.credentialWaitingSources.delete(source)
+  if (!Object.hasOwn(record.failures, source) && !waiting) return false
   delete record.failures[source]
   syncFailure(record)
   return true
 }
 
 function fail(record: ReviewAnalysisRecord, reason: unknown, source: string, operation: ReviewAnalysisOperation = 'read'): void {
+  if (ipcErrorCode(reason) === CREDENTIAL_STORE_PENDING_CODE) {
+    clearFailure(record, source)
+    record.credentialWaitingSources.add(source)
+    syncFailure(record)
+    return
+  }
+  record.credentialWaitingSources.delete(source)
   const failure = reviewAnalysisMessage(reason, operation)
   delete record.failures[source]
   record.failures[source] = {
@@ -340,6 +349,10 @@ function fail(record: ReviewAnalysisRecord, reason: unknown, source: string, ope
 }
 
 function failTarget(record: ReviewAnalysisRecord, reason: unknown, operation: ReviewAnalysisOperation = 'read'): void {
+  if (ipcErrorCode(reason) === CREDENTIAL_STORE_PENDING_CODE) {
+    fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.analysis), operation)
+    return
+  }
   record.phase = null
   record.analysis = null
   record.manifest = null
@@ -409,6 +422,7 @@ function emptyRecord(): ReviewAnalysisRecord {
     errorDetails: null,
     errorCode: null,
     failures: {},
+    credentialWaitingSources: new Set(),
     recovery: null,
   }
 }
@@ -835,7 +849,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           }
         } catch (reason: unknown) {
           if (current() && !isJobSuperseded(reason)) {
-            state.error = reviewAnalysisMessage(reason).message
+            state.error = ipcErrorCode(reason) === CREDENTIAL_STORE_PENDING_CODE ? null : reviewAnalysisMessage(reason).message
             fail(record, reason, source)
             const review = record.review
             if (review !== null) this.publishToastFailure({ kind: 'failure', review, headOid: scope.headOid })
@@ -1248,8 +1262,10 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.loading = true
         record.analyzing = !manifest.complete || queuedProgress !== null
         record.error = null
+        record.errorCode = null
         record.errorDetails = null
         record.failures = {}
+        record.credentialWaitingSources.clear()
         record.repositoryUnavailable = false
         record.recovery = null
         try {
@@ -1411,8 +1427,10 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           record.analysis = assembledAnalysis(record)
           record.analyzing = true
           record.error = null
+          record.errorCode = null
           record.errorDetails = null
           record.failures = {}
+          record.credentialWaitingSources.clear()
           record.repositoryUnavailable = false
           record.recovery = null
           try {
@@ -1505,6 +1523,10 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           }
         } catch (reason: unknown) {
           if (this.activeScopeKey === scopeKey && this.records[scopeKey] === record) {
+            if (ipcErrorCode(reason) === CREDENTIAL_STORE_PENDING_CODE) {
+              fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.expansion))
+              return
+            }
             if (repositoryUnavailable(reason, 'read')) {
               fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.expansion))
               if (record.review !== null) this.publishToastFailure({ kind: 'failure', review: record.review, headOid: request.scope.headOid })
@@ -1542,6 +1564,10 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           }
         } catch (reason: unknown) {
           if (this.activeScopeKey === scopeKey && this.records[scopeKey] === record) {
+            if (ipcErrorCode(reason) === CREDENTIAL_STORE_PENDING_CODE) {
+              fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.expansion))
+              return
+            }
             if (repositoryUnavailable(reason, 'read')) {
               fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.expansion))
               if (record.review !== null) this.publishToastFailure({ kind: 'failure', review: record.review, headOid: request.scope.headOid })

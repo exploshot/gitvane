@@ -212,6 +212,7 @@ defineExpose({
           >
             <template #constellation>
               <GcReviewConstellation
+                v-if="analysis.active.analysis !== null || analysis.active.errorCode !== CREDENTIAL_STORE_PENDING_CODE"
                 ref="constellation"
                 :analysis="analysis.active.analysis"
                 :manifest="analysis.active.manifest"

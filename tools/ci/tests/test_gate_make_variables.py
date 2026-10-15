@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import re
@@ -128,6 +129,7 @@ def gate_variables(path):
         raise AssertionError('missing lane variable')
     pending = set(LANE_VARIABLES) | {
         'GATED_TARGETS', 'GATE_SILENCE_SECONDS', 'TE_GATE_LOCK_WAIT',
+        'SHELL', '.SHELLFLAGS',
     }
     for target in RECIPE_TARGETS:
         for _, found in recipes[target]:
@@ -150,16 +152,18 @@ def gate_variables(path):
 class GateMakeVariableTests(unittest.TestCase):
     def test_gate_recipe_variables_are_protected(self):
         found, missing, _ = gate_variables(ROOT / 'Makefile')
-        self.assertGreaterEqual(len(found), 36)
+        self.assertGreaterEqual(len(found), 41)
         self.assertEqual(missing, set())
         self.assertIn('GATE_WRAP', found)
+        self.assertIn('SHELL', found)
+        self.assertIn('.SHELLFLAGS', found)
 
     def test_each_protected_variable_mutation_is_caught(self):
         source = (ROOT / 'Makefile').read_text()
         found, missing, assignments = gate_variables(ROOT / 'Makefile')
         self.assertEqual(missing, set())
         protected = sorted(found - ALLOW_OVERRIDES)
-        self.assertGreaterEqual(len(protected), 30)
+        self.assertGreaterEqual(len(protected), 35)
         caught = set()
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / 'Makefile'
@@ -175,6 +179,84 @@ class GateMakeVariableTests(unittest.TestCase):
                     self.assertEqual(offenders, {variable})
                     caught.add(variable)
         self.assertEqual(len(caught), len(protected))
+
+    def test_lock_key_matches_exported_routing_for_override_combinations(self):
+        engine_cases = (
+            ({}, (), 'docker-container://file-engine'),
+            ({'_EXPERIMENTAL_DAGGER_RUNNER_HOST': 'docker-container://env-engine'},
+             (), 'docker-container://env-engine'),
+            ({}, ('_EXPERIMENTAL_DAGGER_RUNNER_HOST=docker-container://cli-route',),
+             'docker-container://cli-route'),
+            ({}, ('DAGGER_ENGINE=docker-container://cli-engine',),
+             'docker-container://cli-engine'),
+            ({'_EXPERIMENTAL_DAGGER_RUNNER_HOST': 'docker-container://env-engine'},
+             ('DAGGER_ENGINE=docker-container://cli-engine',
+              '_EXPERIMENTAL_DAGGER_RUNNER_HOST=docker-container://conflict-engine'),
+             'docker-container://cli-engine'),
+            ({'_EXPERIMENTAL_DAGGER_RUNNER_HOST': 'docker-container://env-engine'},
+             ('DAGGER_ENGINE=',), ''),
+        )
+        docker_cases = (
+            ({}, (), 'ssh://file-docker'),
+            ({'DOCKER_HOST': 'ssh://env-docker'}, (), 'ssh://env-docker'),
+            ({}, ('DOCKER_HOST=ssh://cli-docker',), 'ssh://cli-docker'),
+            ({}, ('DAGGER_DOCKER_HOST=ssh://cli-dagger-docker',),
+             'ssh://cli-dagger-docker'),
+            ({'DOCKER_HOST': 'ssh://env-docker'},
+             ('DAGGER_DOCKER_HOST=ssh://cli-dagger-docker',),
+             'ssh://cli-dagger-docker'),
+            ({}, ('DOCKER_HOST=ssh://cli-docker',
+                  'DAGGER_DOCKER_HOST=ssh://cli-dagger-docker'),
+             'ssh://cli-dagger-docker'),
+        )
+        self.assertEqual(len(engine_cases) * len(docker_cases), 36)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            shutil.copyfile(ROOT / 'Makefile', root / 'Makefile')
+            (root / 'tools/ci').mkdir(parents=True)
+            for name in ('gate.py', 'read_dagger_var.py'):
+                shutil.copyfile(ROOT / 'tools/ci' / name, root / 'tools/ci' / name)
+            (root / '.env.dagger').write_text(
+                '_EXPERIMENTAL_DAGGER_RUNNER_HOST=docker-container://file-engine\n'
+                'DOCKER_HOST=ssh://file-docker\n')
+            (root / 'probe.mk').write_text(
+                'route-probe:\n'
+                '\t@python3 -c \'import json, os, sys; print(json.dumps(['
+                'os.environ.get("_EXPERIMENTAL_DAGGER_RUNNER_HOST"), '
+                'os.environ.get("DOCKER_HOST"), sys.argv[1]]))\' '
+                "'$(GATE_LOCK)'\n")
+            subprocess.run(['git', 'init', '-q', str(root)], check=True)
+            environment = os.environ.copy()
+            for name in ('DAGGER_ENGINE', 'DAGGER_DOCKER_HOST', 'DOCKER_HOST',
+                         '_EXPERIMENTAL_DAGGER_RUNNER_HOST'):
+                environment.pop(name, None)
+            checked = 0
+            for engine_environment, engine_variables, expected_engine in engine_cases:
+                for docker_environment, docker_variables, expected_docker in docker_cases:
+                    with self.subTest(engine=engine_variables,
+                                      docker=docker_variables):
+                        routed_environment = {
+                            **environment, **engine_environment, **docker_environment,
+                        }
+                        result = subprocess.run(
+                            ['make', '--silent', '-f', 'Makefile', '-f', 'probe.mk',
+                             'route-probe', *engine_variables, *docker_variables],
+                            cwd=root, env=routed_environment, capture_output=True,
+                            text=True, check=False)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        engine, docker, lock = json.loads(result.stdout)
+                        self.assertEqual(engine, expected_engine)
+                        expected_route_docker = (
+                            expected_docker if expected_engine or docker_variables
+                            or 'DOCKER_HOST' in docker_environment else None)
+                        self.assertEqual(docker, expected_route_docker)
+                        expected = subprocess.run(
+                            ['python3', 'tools/ci/gate.py', 'lock-path',
+                             '--engine', engine, '--docker-host', docker or ''],
+                            cwd=root, capture_output=True, text=True, check=True)
+                        self.assertEqual(lock, expected.stdout.strip())
+                        checked += 1
+            self.assertEqual(checked, len(engine_cases) * len(docker_cases))
 
     def test_conditionals_functions_target_variables_and_includes_are_traversed(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -210,7 +292,7 @@ endif
                 'TARGET_VALUE', 'UNDEFINED_SWITCH', 'DAGGER_RUN', 'LANE_VALUE',
                 'WATCH_DAGGER_CALL', 'WATCH_VALUE', 'GATED_TARGETS',
                 'INCLUDE_GUARD', 'INCLUDED_VALUE', 'GATE_SILENCE_SECONDS',
-                'TE_GATE_LOCK_WAIT',
+                'TE_GATE_LOCK_WAIT', 'SHELL', '.SHELLFLAGS',
             }
             self.assertEqual(found, expected)
             self.assertEqual(missing, expected - {

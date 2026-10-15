@@ -30,16 +30,21 @@ override DAGGER_ENGINE := docker-image://registry.dagger.io/engine:v$(DAGGER_VER
 endif
 endif
 
-export _EXPERIMENTAL_DAGGER_RUNNER_HOST := $(DAGGER_ENGINE)
+override _EXPERIMENTAL_DAGGER_RUNNER_HOST := $(DAGGER_ENGINE)
+export _EXPERIMENTAL_DAGGER_RUNNER_HOST
 ifeq ($(DAGGER_LOCAL_DEFAULT),yes)
-ifneq ($(findstring environment,$(origin DOCKER_HOST)),)
+ifeq ($(origin DAGGER_DOCKER_HOST),command line)
+else ifneq ($(filter environment command line,$(origin DOCKER_HOST)),)
+override DAGGER_DOCKER_HOST := $(DOCKER_HOST)
+else
+override DAGGER_DOCKER_HOST :=
+endif
+endif
+override DOCKER_HOST := $(DAGGER_DOCKER_HOST)
+ifneq ($(DOCKER_HOST),)
 export DOCKER_HOST
 else
 unexport DOCKER_HOST
-override DAGGER_DOCKER_HOST :=
-endif
-else ifneq ($(DAGGER_DOCKER_HOST),)
-export DOCKER_HOST := $(DAGGER_DOCKER_HOST)
 endif
 
 override DAGGER_PREFLIGHT := $(if $(DAGGER_LOCAL_DEFAULT),docker info >/dev/null 2>&1 || { printf '%s\n' 'Docker is unavailable; start Docker or name an engine in .env.dagger.local.' >&2; exit 1; }; )

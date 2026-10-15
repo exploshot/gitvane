@@ -158,7 +158,7 @@ watch([() => repository.repoPath, () => repository.activeTabId, () => repository
       </div>
       <div class="gc-settings-row">
         <span class="gc-settings-label">{{ copy.remoteOid }}</span>
-        <span class="gc-settings-value" data-settings-engine-remote-oid>{{ pushOutcome.remoteOid }}</span>
+        <span class="gc-settings-value" data-settings-engine-remote-oid>{{ pushOutcome.remoteOid ?? copy.remoteOidUnknown }}</span>
       </div>
     </GcSettingsGroup>
   </template>

@@ -1586,13 +1586,9 @@ fn remove_worktree_internal(
             remove_removal_record(&record_path, REMOVE_OPERATION)?;
             return Err(worktree_err(REMOVE_OPERATION, &error.to_string()));
         }
-        if registration_only
-            && !matches!(observe_removal_directory(checkout)?, RemovalObservation::Missing)
+        if registration_only && removal_file_type(&staged_admin.join(MODULES_DIRECTORY))?.is_some()
         {
-            return Err(Error::WorktreeStagedDeletionFailed {
-                staging_path: staged_admin,
-                detail: WORKTREE_REGISTRATION_CHANGED.to_owned(),
-            });
+            return Err(worktree_err(REMOVE_OPERATION, NESTED_REPOSITORY_BLOCKER));
         }
         remove_staged_directory(&staged_admin).map_err(|error| {
             Error::WorktreeStagedDeletionFailed {
@@ -2526,8 +2522,10 @@ fn recover_staged_admin(
             remove_removal_record(marker, PRUNE_OPERATION)?;
             return Ok(Some(path_as_string(&record.staged_admin, PRUNE_OPERATION)?));
         }
-        if !matches!(observe_removal_directory(&record.checkout)?, RemovalObservation::Missing) {
-            return Ok(None);
+        if removal_file_type(&record.admin.join(MODULES_DIRECTORY))?.is_some()
+            || removal_file_type(&record.staged_admin.join(MODULES_DIRECTORY))?.is_some()
+        {
+            return Err(worktree_err(PRUNE_OPERATION, NESTED_REPOSITORY_BLOCKER));
         }
     }
     if admin == RemovalMatch::Present {

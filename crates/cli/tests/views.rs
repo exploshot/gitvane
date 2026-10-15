@@ -42,7 +42,7 @@ fn push_views_show_ignored_hook_warnings() {
         branch_name: "main".into(),
         local_oid: "a".repeat(40),
         advertised_remote_oid: None,
-        remote_oid: "a".repeat(40),
+        remote_oid: Some("a".repeat(40)),
         warnings: warnings.clone(),
     };
     let deleted = DeleteRemoteBranchOutcome {
@@ -62,7 +62,7 @@ fn push_views_and_json_report_stale_tracking_ref_after_success() {
         branch_name: "main".into(),
         local_oid: "a".repeat(40),
         advertised_remote_oid: None,
-        remote_oid: "a".repeat(40),
+        remote_oid: Some("a".repeat(40)),
         warnings: vec![PushWarning::TrackingRefStale],
     };
     let rendered = views::push(&pushed);
@@ -78,7 +78,7 @@ fn push_view_labels_old_and_new_remote_oids() {
         branch_name: "main".into(),
         local_oid: "b".repeat(40),
         advertised_remote_oid: Some("a".repeat(40)),
-        remote_oid: "b".repeat(40),
+        remote_oid: Some("b".repeat(40)),
         warnings: vec![],
     };
     let rendered = views::push(&pushed);
@@ -98,6 +98,24 @@ fn push_view_labels_old_and_new_remote_oids() {
     let json = serde_json::to_value(&pushed).unwrap();
     assert_eq!(json["advertisedRemoteOid"], "a".repeat(40));
     assert_eq!(json["remoteOid"], "b".repeat(40));
+}
+
+#[test]
+fn push_view_and_json_report_unknown_remote_oid() {
+    let pushed = PushOutcome {
+        remote_name: "origin".into(),
+        branch_name: "main".into(),
+        local_oid: "b".repeat(40),
+        advertised_remote_oid: Some("a".repeat(40)),
+        remote_oid: None,
+        warnings: vec![PushWarning::RemoteOidUnknown],
+    };
+    let rendered = views::push(&pushed);
+    assert!(rendered.contains("(unknown)"));
+    assert!(rendered.contains("could not be verified"));
+    let json = serde_json::to_value(&pushed).unwrap();
+    assert!(json["remoteOid"].is_null());
+    assert_eq!(json["warnings"], json!(["remoteOidUnknown"]));
 }
 
 #[test]

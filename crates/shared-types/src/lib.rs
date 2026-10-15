@@ -1307,7 +1307,7 @@ pub struct PushOutcome {
     pub branch_name: String,
     pub local_oid: String,
     pub advertised_remote_oid: Option<String>,
-    pub remote_oid: String,
+    pub remote_oid: Option<String>,
     pub warnings: Vec<PushWarning>,
 }
 
@@ -1316,6 +1316,7 @@ pub struct PushOutcome {
 pub enum PushWarning {
     IgnoredHook { path: String },
     TrackingRefStale,
+    RemoteOidUnknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

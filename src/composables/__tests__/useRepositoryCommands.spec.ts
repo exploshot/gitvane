@@ -7,6 +7,7 @@ import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
 import { TOAST_SUCCESS_MS } from '@/constants/toasts'
 import { READ_LANE } from '@/constants/repositoryRefresh'
 import { PULL_REFUSAL_COPY, REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
+import { PUSH_WARNING_COPY } from '@/constants/pushWarnings'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { PR_AUTO_SYNC } from '@/constants/pullRequestAutoSync'
@@ -408,6 +409,18 @@ it('surfaces a push IPC refusal and preserves the remote result state', async ()
   expect(refresh).not.toHaveBeenCalled()
 })
 
+it('accepts an unknown post-push remote commit only with the matching warning', async () => {
+  const { actions } = setup()
+  await withRemote(actions)
+  mocks.pushBranch.mockResolvedValue({ status: 'ok', data: {
+    remoteName: 'upstream', branchName: 'main', localOid: sha, advertisedRemoteOid: sha,
+    remoteOid: null, warnings: ['remoteOidUnknown'],
+  } })
+  expect(await actions.push('upstream')).toBe(true)
+  expect(actions.pushOutcome.value?.remoteOid).toBeNull()
+  expect(actions.pushWarnings.value).toContain(PUSH_WARNING_COPY.remoteOidUnknown)
+})
+
 it('rejects malformed remote outcomes rather than presenting unverified references', async () => {
   const { actions } = setup()
   await withRemote(actions)
@@ -422,6 +435,9 @@ it('rejects malformed remote outcomes rather than presenting unverified referenc
   expect(await actions.push('upstream')).toBe(false)
   expect(actions.pushOutcome.value).toBeNull()
   mocks.pushBranch.mockResolvedValue({ status: 'ok', data: { remoteName: 'upstream', branchName: 'main', localOid: sha, advertisedRemoteOid: null, warnings: [] } })
+  expect(await actions.push('upstream')).toBe(false)
+  expect(actions.pushOutcome.value).toBeNull()
+  mocks.pushBranch.mockResolvedValue({ status: 'ok', data: { remoteName: 'upstream', branchName: 'main', localOid: sha, advertisedRemoteOid: null, remoteOid: null, warnings: [] } })
   expect(await actions.push('upstream')).toBe(false)
   expect(actions.pushOutcome.value).toBeNull()
   mocks.pushBranch.mockResolvedValue({ status: 'ok', data: { remoteName: 'upstream', branchName: 'main', localOid: sha, advertisedRemoteOid: null, remoteOid: sha, warnings: [{ ignoredHook: { path: 1 } }] } })

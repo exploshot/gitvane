@@ -213,6 +213,18 @@ describe('GcSettingsEngine', () => {
     expect(wrapper.get('[data-settings-engine-remote-oid]').element.previousElementSibling?.textContent).toBe(SETTINGS_ENGINE_COPY.remoteOid)
   })
 
+  it('shows an unknown remote commit when read-back cannot verify the ref', async () => {
+    const { wrapper } = mountEngine()
+    await flushPromises()
+    mocks.pushBranch.mockResolvedValue({ status: 'ok', data: {
+      remoteName: origin.name, branchName: 'main', localOid: pushed, advertisedRemoteOid: head,
+      remoteOid: null, warnings: ['remoteOidUnknown'],
+    } })
+    await wrapper.get('[data-settings-engine-push]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-settings-engine-remote-oid]').text()).toBe(SETTINGS_ENGINE_COPY.remoteOidUnknown)
+  })
+
   it('shows the ignored hook hint returned with a successful push', async () => {
     const { wrapper } = mountEngine()
     await flushPromises()

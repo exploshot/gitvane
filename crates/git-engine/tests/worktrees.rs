@@ -1817,21 +1817,49 @@ fn registration_only_removal_preserves_inaccessible_checkout_and_admin_modules()
     assert!(admin.is_dir());
 
     std::fs::remove_dir_all(admin.join(MODULES_DIRECTORY)).unwrap();
-    let staged =
-        git_engine::remove_worktree_registration(repo_path(&fixture), &added.worktree.path)
-            .expect_err("inaccessible checkout must retain staged admin");
-    let staged_path = match staged {
-        Error::WorktreeStagedDeletionFailed { staging_path, .. } => staging_path,
-        other => panic!("unexpected removal error: {other}"),
-    };
-    assert!(staged_path.is_dir());
-    let result = git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
-    assert_eq!(result.unrecovered_staged_paths.len(), 1);
-    assert!(result.recovered_staged_paths.is_empty());
-    assert_eq!(result.unrecovered_staged_paths, vec![staged_path.to_str().unwrap().to_owned()]);
-    assert!(staged_path.is_dir());
+    git_engine::remove_worktree_registration(repo_path(&fixture), &added.worktree.path)
+        .expect("registration-only removal must complete");
+    assert!(!admin.exists());
     drop(restore);
     assert!(checkout.is_dir());
+    let records = git_engine::list_worktrees(repo_path(&fixture)).unwrap();
+    assert_eq!(records.len(), EXPECTED_PRUNED_WORKTREE_COUNT);
+    assert!(!records.iter().any(|record| record.path == added.worktree.path));
+}
+
+#[cfg(unix)]
+#[test]
+fn prune_refuses_registration_only_replay_with_admin_modules() {
+    let fixture = build_fixture("registration-only-replay-modules");
+    let outside = tempfile::tempdir().unwrap();
+    let checkout = outside.path().join(FEATURE_WORKTREE_PATH);
+    let removal = recorded_removal_at(&fixture, checkout.to_str().unwrap());
+    std::fs::remove_file(&removal.marker).unwrap();
+    std::fs::remove_dir(&removal.staging).unwrap();
+    let marker = removal.marker.parent().unwrap().join(removal.staged_admin.file_name().unwrap());
+    let record = serde_json::json!({
+        "version": REMOVAL_RECORD_VERSION,
+        "checkout": removal.checkout,
+        "admin": removal.admin,
+        "staged_admin": removal.staged_admin,
+        "admin_identity": removal_identity(&removal.admin),
+        "registration_only": true,
+    });
+    std::fs::write(&marker, serde_json::to_vec(&record).unwrap()).unwrap();
+    let module_file = removal.admin.join(MODULES_DIRECTORY).join(SUBMODULE_FILE);
+    std::fs::create_dir_all(module_file.parent().unwrap()).unwrap();
+    std::fs::write(&module_file, b"retained module object").unwrap();
+    let restore = RestorePermissions::deny(removal.checkout.clone());
+
+    let error = git_engine::prune_worktrees(repo_path(&fixture)).unwrap_err();
+
+    assert!(matches!(error, Error::Worktree { operation: "prune", detail }
+        if detail.contains("nested repository")));
+    assert_eq!(std::fs::read(&module_file).unwrap(), b"retained module object");
+    assert!(removal.admin.is_dir());
+    assert!(marker.is_file());
+    drop(restore);
+    assert!(removal.checkout.is_dir());
 }
 
 #[cfg(unix)]

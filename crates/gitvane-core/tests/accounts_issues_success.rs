@@ -882,6 +882,19 @@ async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust()
         },
     )
     .await?;
+    let denied = preview_admitted(
+        &service,
+        path.clone(),
+        connection.connection_id.clone(),
+        "NGG-7".to_owned(),
+        |_store, _path| async {
+            Err::<Vec<RepositoryTrackerBinding>, PreviewTestError>(PreviewTestError::from(
+                Error::RepositoryNotInSession { path: None },
+            ))
+        },
+    )
+    .await;
+    assert!(denied.is_err());
     assert!(!admitted_bindings(Arc::clone(&sql), path.clone()).await?.is_empty());
     let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
     let (release_tx, release_rx) = tokio::sync::oneshot::channel();

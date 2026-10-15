@@ -9,6 +9,7 @@ import { isWatchBudgetError, watchRepositoryPath } from '@/composables/repositor
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { useRepositoryStore } from '@/stores/repository'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
+import { useMessagesStore } from '@/stores/messages'
 import type { RepositoryTabSlice } from '@/stores/repository'
 
 export type OwnershipFreshness = { kind: 'live' } | { kind: 'degraded'; reason: OwnershipWatchReason }
@@ -25,6 +26,10 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
   watch(result, response => {
     const path = repositoryPath()
     if (path === null || path === undefined || response === null) return
+    if (response.state === 'available' || response.state === 'absent') {
+      useMessagesStore().dismissKey(`review-ownership:${path}`)
+      return
+    }
     if (response.state !== 'readError' && response.state !== 'repositoryUnavailable'
       && (response.state !== 'unavailable' || pathAvailability.value === 'available')) return
     useReviewAnalysisStore().reportOwnershipUnavailable(path, response.reason)

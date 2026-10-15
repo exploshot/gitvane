@@ -5,7 +5,7 @@ import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { REVIEW_ANALYSIS_COPY as copy } from '@/constants/reviewAnalysis'
 
-defineProps<{ result: OwnershipGaps | null; freshness?: OwnershipFreshness; showUnavailable?: boolean }>()
+defineProps<{ result: OwnershipGaps | null; freshness?: OwnershipFreshness }>()
 </script>
 
 <template>
@@ -22,17 +22,9 @@ defineProps<{ result: OwnershipGaps | null; freshness?: OwnershipFreshness; show
       </li>
     </ul>
   </section>
-  <p v-else-if="showUnavailable" class="review-analysis-owners-unavailable review-analysis-inline-hint" role="status">{{ copy.ownersUnavailable }}</p>
+  <GcEmptyState v-else-if="result?.state === 'absent'" icon="info" :line="copy.ownersAbsent" />
 </template>
 
 <style scoped>
 .review-analysis-owners { padding: var(--gc-size-10) var(--gc-size-12); }
-.review-analysis-inline-hint {
-  margin: 0;
-  padding: var(--gc-size-10) var(--gc-size-12);
-  border-bottom: var(--gc-size-1) solid var(--gc-bd2);
-  color: var(--gc-tx3);
-  font-size: var(--gc-size-11);
-  line-height: var(--gc-line-body);
-}
 </style>

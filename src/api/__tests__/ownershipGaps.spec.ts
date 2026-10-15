@@ -7,6 +7,14 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 beforeEach(() => vi.clearAllMocks())
 
 describe('repository ownership gaps IPC', () => {
+  it('classifies a missing CODEOWNERS file as an empty state', async () => {
+    vi.mocked(invoke).mockResolvedValueOnce({
+      state: 'available', since: 0, codeownersPath: null, files: [], directories: [],
+    })
+    expect(await getOwnershipGaps('/repository', 0)).toEqual({ state: 'absent' })
+    expect(invoke).toHaveBeenCalledOnce()
+  })
+
   it('accepts repository scoped uncovered files and directories', async () => {
     vi.mocked(invoke).mockResolvedValueOnce({
       state: 'available', since: 0, codeownersPath: 'CODEOWNERS',

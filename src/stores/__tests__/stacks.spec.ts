@@ -200,6 +200,29 @@ beforeEach(() => {
 })
 
 describe('useStacksStore', () => {
+  it('drops three consecutive superseded overlap requests before Messages', async () => {
+    const store = useStacksStore()
+    store.repoState(repoPath).discoveryState = 'available'
+    mockCommands.getWorktreeOverlaps.mockResolvedValue({ status: 'error', error: {
+      code: 'job_cancelled', message: 'superseded by a newer overlap request',
+    } })
+    for (let request = 0; request < 3; request += 1) await store.refreshOverlaps(repoPath)
+    expect(mockCommands.getWorktreeOverlaps).toHaveBeenCalledTimes(3)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('reports one genuine overlap failure', async () => {
+    const store = useStacksStore()
+    store.repoState(repoPath).discoveryState = 'available'
+    mockCommands.getWorktreeOverlaps.mockResolvedValue({ status: 'error', error: {
+      code: 'git', message: 'repository read failed',
+    } })
+    await store.refreshOverlaps(repoPath)
+    expect(mockCommands.getWorktreeOverlaps).toHaveBeenCalledOnce()
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.failure?.code).toBe('git')
+  })
+
   it('unlistens on disposal and registers one callback after re-init', async () => {
     tauri.isTauri.mockReturnValue(true)
     const handlers: Array<{ callback: (event: { payload: unknown }) => void; active: boolean }> = []

@@ -301,6 +301,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     const task = find(id)
     if (task === undefined || currentPoll(id, sequence, job) === undefined) return
     task.appliedPollSequence = sequence
+    if (code === 'job_cancelled') { remove(task.id); return }
     remove(task.id)
     publishFailure(task, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), null, true, code)
   }
@@ -592,6 +593,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
 
   function fail(id: BackgroundTaskId, message: string, retry: BackgroundTaskRetry | null,
     publishMessage = true, code?: string): BackgroundFailureId | null {
+    if (code === 'job_cancelled') { abandon(id); return null }
     const task = find(id)
     if (task === undefined) return null
     failedRows.add(task.id)

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 import { BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
 import { useStacksStore } from '@/stores/stacks'
 import type { DiffFile, DiffFileSummary, IpcError, Result, Stack, StackProviderProjection } from '@/types/generated/bindings'
@@ -22,6 +23,17 @@ beforeEach(() => {
 })
 
 describe('repository pane read actions', () => {
+  it('abandons a cancelled file list without a failure message', async () => {
+    commands.listDiffFiles.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'job_cancelled', message: 'superseded file list',
+    } })
+    const result = await useRepositoryStore().listDiffFiles('/repo', { kind: 'indexToHead' })
+    expect(result.status).toBe('error')
+    expect(commands.listDiffFiles).toHaveBeenCalledOnce()
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
   it('forwards diff summary reads through the repository store', async () => {
     const response: Result<DiffFileSummary[], IpcError> = { status: 'ok', data: [] }
     commands.listDiffFiles.mockResolvedValue(response)

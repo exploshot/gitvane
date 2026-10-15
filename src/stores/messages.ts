@@ -51,6 +51,7 @@ export const useMessagesStore = defineStore('messages', () => {
   }))
 
   function add(input: MessageInput, options: { toast?: boolean } = {}): number {
+    if (input.failure?.code === 'job_cancelled') return 0
     if (input.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE) {
       if (input.identity?.kind === 'provider-account') {
         if (credentialStoreReportedAccounts.value.includes(input.identity.subject)) {

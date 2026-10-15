@@ -11,6 +11,18 @@ beforeEach(() => {
   vi.useRealTimers()
 })
 
+it.each(['overlap', 'stacks', 'history', 'file-list'])(
+  'drops typed %s cancellation at the message bridge', kind => {
+    const messages = useMessagesStore()
+    const add = vi.spyOn(messages, 'add')
+    messages.add({ key: kind, failure: { kind, code: 'job_cancelled' }, severity: 'error',
+      source: kind, text: 'superseded' })
+    expect(add).toHaveBeenCalledOnce()
+    expect(messages.items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
+  },
+)
+
 it('records credential store unavailability once for the session across accounts', () => {
   const messages = useMessagesStore()
   for (const account of ['one', 'one', 'two']) messages.add({

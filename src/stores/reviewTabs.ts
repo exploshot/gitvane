@@ -18,7 +18,7 @@ import { isSuperseded } from '@/utils/superseded'
 import type { DiffFileSummary, ProviderChangedFile, ProviderCheck, ProviderJobLog, ProviderRepository, ProviderReviewAction, ProviderReviewDetail, ProviderReviewDiagnosticKind, ProviderReviewReceipt, ProviderReviewSection, WorkspaceReview } from '@/types/generated/bindings'
 import { diffFilePath } from '@/composables/useDiffStats'
 
-import { errorMessage } from '@/utils/ipcError'
+import { errorMessage, isJobCancelled } from '@/utils/ipcError'
 import { REVIEW_REPOSITORY_LINK_COPY, REVIEW_REPOSITORY_NOT_FOUND } from '@/constants/reviewRepository'
 
 export type ReviewTabSection = 'files' | 'comments' | 'checks' | 'constellation'
@@ -564,6 +564,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         }, null)
         if (!this.current(id, record, generation) || isSuperseded(diff)) return INCOMPLETE_LINKED_FILES
         if (diff.status === 'error') {
+          if (isJobCancelled(diff.error)) return INCOMPLETE_LINKED_FILES
           publishLinkedFilesFailure(id, 'diff', diff.error.message)
           return FAILED_LINKED_FILES
         }

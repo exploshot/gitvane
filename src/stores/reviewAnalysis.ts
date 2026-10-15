@@ -596,7 +596,10 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
   },
   actions: {
     reportOwnershipUnavailable(path: string, reason: string): void {
-      useMessagesStore().add({ key: `review-ownership:${path}`,
+      const messages = useMessagesStore()
+      const key = `review-ownership:${path}`
+      if (messages.items.some(item => item.key === key)) return
+      messages.add({ key,
         identity: { kind: 'review-ownership', subject: path }, severity: 'warning',
         source: REVIEW_ANALYSIS_COPY.ownersTitle, text: REVIEW_ANALYSIS_COPY.ownersUnavailable,
         detail: reason })

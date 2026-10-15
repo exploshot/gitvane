@@ -40,6 +40,17 @@ beforeEach(() => { setActivePinia(createPinia()); clearGraphSeedFilters(); vi.re
 afterEach(() => { for (const scope of scopes.splice(0)) scope.stop() })
 
 describe('history snapshot paging', () => {
+  it('drops a cancelled history page without a message', async () => {
+    const { pages } = setup()
+    getCommitGraphPage.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'job_cancelled', message: 'superseded history request',
+    } })
+    expect(await pages.loadMore()).toBe(false)
+    expect(getCommitGraphPage).toHaveBeenCalledOnce()
+    expect(pages.error.value).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
   it('records a graph-page IPC failure in Messages before showing Retry', async () => {
     const { repository, pages } = setup()
     const failure = { code: 'validation', message: 'Graph response exceeds its byte budget' }

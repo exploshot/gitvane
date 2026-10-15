@@ -17,7 +17,14 @@ export function ipcErrorCode(reason: unknown): string | undefined {
     ? nested.code : undefined
 }
 
+export function isJobCancelled(reason: unknown): boolean {
+  return ipcErrorCode(reason) === 'job_cancelled'
+}
+
 export function toIpcError(reason: unknown, fallback: string): IpcError {
+  if (isJobCancelled(reason)) {
+    return { code: 'job_cancelled', message: errorMessage(reason, fallback) }
+  }
   if (isSchedulerSaturated(reason) && typeof reason.message === 'string') {
     return { code: 'scheduler_saturated', message: reason.message }
   }

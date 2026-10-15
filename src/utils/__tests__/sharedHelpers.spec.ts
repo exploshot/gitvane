@@ -18,6 +18,11 @@ describe('IPC rejection helpers', () => {
     expect(toIpcError('unknown command get_commit_graph', 'fallback').message).toBe(IPC_CONTRACT_COPY.recovery)
     expect(toIpcError('rejected', 'fallback').message).toBe('fallback')
   })
+
+  it('preserves typed job cancellation through IPC error conversion', () => {
+    const failure = { code: 'job_cancelled', message: 'superseded' }
+    expect(toIpcError(failure, 'fallback')).toEqual(failure)
+  })
 })
 
 describe('stored JSON helpers', () => {

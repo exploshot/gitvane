@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { markRaw, toRaw } from 'vue'
 
-import { errorMessage, isBindingsOutOfDate, isSchedulerSaturated, toIpcError } from '@/utils/ipcError'
+import { errorMessage, isBindingsOutOfDate, isJobCancelled, isSchedulerSaturated, toIpcError } from '@/utils/ipcError'
 import { resolveGraphRefEntry } from '@/composables/useGraphRefMenu'
 import type { GraphRefRequest, GraphRefWorktree } from '@/composables/useGraphRefMenu'
 import { GRAPH_REF_MENU_COPY } from '@/constants/graphRefMenu'
@@ -842,12 +842,14 @@ export const useRepositoryStore = defineStore('repository', {
         const pending = commandsForOwner(this).listDiffFiles(repoPath, target, job)
         tasks.submitted(task, job)
         const result = await pending
-        if (result.status === 'error') tasks.fail(task, result.error.message, null, true, result.error.code)
+        if (result.status === 'error' && result.error.code === 'job_cancelled') tasks.abandon(task)
+        else if (result.status === 'error') tasks.fail(task, result.error.message, null, true, result.error.code)
         else tasks.settle(task)
         return result
       } catch (reason: unknown) {
         const error = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
-        tasks.fail(task, error.message, null, true, error.code)
+        if (error.code === 'job_cancelled') tasks.abandon(task)
+        else tasks.fail(task, error.message, null, true, error.code)
         return { status: 'error', error }
       }
     },
@@ -2199,6 +2201,9 @@ export const useRepositoryStore = defineStore('repository', {
         const live = current()
         if (live === null) return
         if (isSuperseded(result)) { live.state.commitDiffLoadState = 'idle'; return }
+        if (result.status === 'error' && result.error.code === 'job_cancelled') {
+          live.state.commitDiffLoadState = 'idle'; return
+        }
         if (result.status === 'error') {
           live.state.commitDiffLoadState = 'error'; live.state.commitDiffError = result.error; return
         }
@@ -2217,13 +2222,14 @@ export const useRepositoryStore = defineStore('repository', {
         if (live.state.selectedPath !== null) await this.hydrateDiffFile('commit', scope)
       } catch (reason: unknown) {
         const live = current()
-        if (live !== null) {
+        if (live !== null && isJobCancelled(reason)) live.state.commitDiffLoadState = 'idle'
+        else if (live !== null) {
           live.state.commitDiffLoadState = 'error'; live.state.commitDiffError = toIpcError(reason, SHELL_COPY.ipcFailed)
         }
       } finally {
         const settled = current()
         if (settled === null) tasks.abandon(task)
-        else if (isSchedulerSaturated(settled.state.commitDiffError)) tasks.abandon(task)
+        else if (settled.state.commitDiffLoadState === 'idle' || isSchedulerSaturated(settled.state.commitDiffError)) tasks.abandon(task)
         else if (settled.state.commitDiffError !== null) {
           tasks.fail(task, settled.state.commitDiffError.message, null, true, settled.state.commitDiffError.code)
           if (WORKTREE_MISSING_ERROR_CODES.has(settled.state.commitDiffError.code)) void this.loadWorktrees(scope)
@@ -2295,6 +2301,9 @@ export const useRepositoryStore = defineStore('repository', {
           const live = current()
           if (live === null) return
           if (isSuperseded(result)) { live.state.diffLoadState = 'idle'; return }
+          if (result.status === 'error' && result.error.code === 'job_cancelled') {
+            live.state.diffLoadState = 'idle'; return
+          }
           live.state.diffLoadedFor = loadedFor
           if (result.status === 'error') {
             live.state.diffLoadState = 'error'; live.state.diffError = result.error
@@ -2323,6 +2332,7 @@ export const useRepositoryStore = defineStore('repository', {
           if (live === null) return
           live.state.diffLoadedFor = loadedFor
           const error = toIpcError(reason, SHELL_COPY.ipcFailed)
+          if (error.code === 'job_cancelled') { live.state.diffLoadState = 'idle'; return }
           live.state.diffLoadState = 'error'; live.state.diffError = error
           publishDiffFailure(repoPath, target, null, error)
         }
@@ -2334,7 +2344,7 @@ export const useRepositoryStore = defineStore('repository', {
       } finally {
         const settled = current()
         if (settled === null) tasks.abandon(task)
-        else if (isSchedulerSaturated(settled.state.diffError)) tasks.abandon(task)
+        else if (settled.state.diffLoadState === 'idle' || isSchedulerSaturated(settled.state.diffError)) tasks.abandon(task)
         else if (settled.state.diffLoadState === 'error' && settled.state.diffError !== null) {
           tasks.fail(task, settled.state.diffError.message, retryAlways(() => { void this.loadDiff(true, scope) }),
             false, settled.state.diffError.code)

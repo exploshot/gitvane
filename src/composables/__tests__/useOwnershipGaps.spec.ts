@@ -96,6 +96,28 @@ afterEach(() => {
 })
 
 describe('linked review repository ownership without a repository tab', () => {
+  it('keeps missing CODEOWNERS in the panel without reporting a message', async () => {
+    vi.mocked(getOwnershipGaps).mockResolvedValue({ state: 'absent' })
+    const { wrapper } = render()
+    await flushPromises()
+    expect(getOwnershipGaps).toHaveBeenCalledOnce()
+    expect(wrapper.attributes('data-state')).toBe('absent')
+    expect(wrapper.text()).toContain(REVIEW_ANALYSIS_COPY.ownersAbsent)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('reports repeated ownership read failures once', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    vi.mocked(getOwnershipGaps).mockResolvedValue({ state: 'readError', reason: 'read failed' })
+    const { wrapper } = render()
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(2)
+    expect(wrapper.attributes('data-state')).toBe('readError')
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.count).toBe(1)
+  })
+
   it('reloads a same-path CODEOWNERS change and clears coverage when the repository disappears', async () => {
     vi.mocked(getOwnershipGaps)
       .mockResolvedValueOnce(available('src/original.ts'))

@@ -8,6 +8,8 @@ from pathlib import Path
 MAKEFILE = Path(__file__).resolve().parents[3] / 'Makefile'
 TARGET = re.compile(r'^([A-Za-z0-9_.-]+):(?!=)')
 ASSIGNMENT = re.compile(r'^[A-Za-z_][A-Za-z_0-9]*=')
+MAKE_ASSIGNMENT = re.compile(
+    r'^(?:(?:override|export) )?([A-Za-z_][A-Za-z_0-9]*)\s*(?::=|\?=|\+=|=)\s*(.*)$')
 KNOWN_SITES = (
     (64, 'build-cli', 'xcrun'),
     (110, 'capture-ipc-bindings-contract', 'git'),
@@ -30,6 +32,13 @@ KEYWORDS = {
 SUPERVISED = {'DAGGER_RUN', 'WATCH_DAGGER_CALL', 'GATE_DAGGER_RUN'}
 RECIPE_MACROS = {'export-lockfile', 'TAURI_MACOS_SCRIPT'}
 PUNCTUATION = set(';&|(){}')
+MAKE_FUNCTIONS = {
+    'addprefix', 'addsuffix', 'and', 'basename', 'call', 'dir', 'error',
+    'eval', 'filter', 'filter-out', 'findstring', 'firstword', 'foreach',
+    'if', 'join', 'lastword', 'notdir', 'or', 'origin', 'patsubst', 'shell',
+    'sort', 'strip', 'subst', 'suffix', 'value', 'warning', 'wildcard', 'word',
+    'words', 'wordlist'
+}
 
 
 @dataclass(frozen=True)
@@ -84,33 +93,110 @@ def closing(text, start):
     raise ValueError(f'Unclosed substitution: {text}')
 
 
-def make_words(script, target, line, invocations):
-    rendered = []
+def make_variables(source):
+    variables = {}
+    for line in source.splitlines():
+        match = MAKE_ASSIGNMENT.match(line)
+        if match:
+            variables[match.group(1)] = match.group(2)
+    return variables
+
+
+def make_arguments(expression):
+    arguments = []
+    start = 0
+    depth = 0
+    for index, char in enumerate(expression):
+        if char == '(':
+            depth += 1
+        elif char == ')':
+            depth -= 1
+        elif char == ',' and depth == 0:
+            arguments.append(expression[start:index])
+            start = index + 1
+    arguments.append(expression[start:])
+    return arguments
+
+
+def combine(prefixes, suffixes):
+    return [prefix + suffix for prefix in prefixes for suffix in suffixes]
+
+
+def make_words(script, target, line, invocations, variables, active=()):
+    rendered = ['']
     index = 0
+    quote = None
     while index < len(script):
         if script.startswith('$$((', index):
             end = closing(script, index + 3)
-            rendered.append('ARITHMETIC')
+            rendered = combine(rendered, ['ARITHMETIC'])
             index = end + 1
         elif script.startswith('$$(', index):
             end = closing(script, index + 3)
-            scan_script(script[index + 3:end], target, line, invocations)
-            rendered.append('SUBSTITUTION')
+            scan_script(script[index + 3:end], target, line, invocations,
+                        variables)
+            rendered = combine(rendered, ['SUBSTITUTION'])
             index = end + 1
         elif script.startswith('$(', index):
             end = closing(script, index + 2)
-            name = script[index + 2:end]
+            name = script[index + 2:end].strip()
             if name in SUPERVISED | {'GATE_PRECOMMAND', 'MAKE'}:
-                rendered.append(name)
-            elif name in RECIPE_MACROS or name.startswith('call export-lockfile,'):
-                rendered.append('RECIPE_MACRO')
+                values = [name]
+            elif name in RECIPE_MACROS:
+                values = ['RECIPE_MACRO']
+            elif name.startswith('shell '):
+                scan_script(name[len('shell '):], target, line, invocations,
+                            variables)
+                values = ['MAKE_VALUE']
+            elif name.startswith('if '):
+                condition, *branches = make_arguments(name[len('if '):])
+                make_words(condition, target, line, invocations, variables,
+                           active)
+                values = []
+                for branch in (branches + [''])[:2]:
+                    values.extend(make_words(branch, target, line,
+                                             invocations, variables, active))
+            elif name in variables and name not in active:
+                values = make_words(variables[name], target, line,
+                                    invocations, variables, active + (name,))
+            elif name.split(' ', 1)[0] in MAKE_FUNCTIONS:
+                function, arguments = name.split(' ', 1)
+                for argument in make_arguments(arguments):
+                    make_words(argument, target, line, invocations, variables,
+                               active)
+                if function == 'call' and arguments.split(',', 1)[0] in RECIPE_MACROS:
+                    values = ['RECIPE_MACRO']
+                else:
+                    values = ['MAKE_VALUE']
+            elif ' ' in name:
+                scan_script(name, target, line, invocations, variables)
+                values = ['SUBSTITUTION']
             else:
-                rendered.append('MAKE_VALUE')
+                values = ['MAKE_VALUE']
+            rendered = combine(rendered, values)
+            index = end + 1
+        elif script[index] == '`' and quote != "'":
+            end = index + 1
+            while end < len(script) and script[end] != '`':
+                if script[end] == '\\':
+                    end += 1
+                end += 1
+            if end == len(script):
+                raise ValueError(f'Unclosed backtick: {script}')
+            scan_script(script[index + 1:end], target, line, invocations,
+                        variables)
+            rendered = combine(rendered, ['SUBSTITUTION'])
             index = end + 1
         else:
-            rendered.append(script[index])
+            char = script[index]
+            if char in "'\"":
+                if quote == char:
+                    quote = None
+                elif quote is None:
+                    quote = char
+            rendered = combine(rendered, [char])
             index += 1
-    return ''.join(rendered)
+    return rendered
 
 
 def tokens_for(script):
@@ -127,11 +213,15 @@ def tokens_for(script):
     return result
 
 
-def scan_script(script, target, line, invocations, inherited=False):
+def scan_script(script, target, line, invocations, variables, inherited=False):
     stripped = script.strip()
     if re.match(r'^[^;()]+\)', stripped) and not stripped.startswith('case '):
         script = stripped.split(')', 1)[1]
-    rendered = make_words(script, target, line, invocations)
+    for rendered in make_words(script, target, line, invocations, variables):
+        scan_rendered(rendered, target, line, invocations, variables, inherited)
+
+
+def scan_rendered(rendered, target, line, invocations, variables, inherited):
     tokens = tokens_for(rendered)
     position = 0
     start = True
@@ -181,7 +271,8 @@ def scan_script(script, target, line, invocations, inherited=False):
             continue
         if word == 'trap':
             if position + 1 < len(tokens) and ' ' in tokens[position + 1]:
-                scan_script(tokens[position + 1], target, line, invocations)
+                scan_script(tokens[position + 1], target, line, invocations,
+                            variables)
             start = False
             position += 1
             continue
@@ -206,33 +297,31 @@ def scan_script(script, target, line, invocations, inherited=False):
             if word == 'bash' and '-c' in tokens[position + 1:]:
                 command = tokens.index('-c', position + 1) + 1
                 if command < len(tokens):
-                    scan_script(tokens[command], target, line, invocations, wrapped)
+                    scan_script(tokens[command], target, line, invocations,
+                                variables, wrapped)
         start = False
         position += 1
 
 
 def invocations_in(source):
     invocations = []
+    variables = make_variables(source)
     lines = list(recipe_lines(source))
+    recipes = {line: (target, script) for target, line, script in lines}
     definitions = {name: [(line, script) for target, line, script in lines
                           if target == name] for name in RECIPE_MACROS}
-    for target, line, script in lines:
-        scan_script(script, target, line, invocations)
-        if target in RECIPE_MACROS:
-            continue
-        for macro, body in definitions.items():
-            if f'$({macro})' in script or f'$(call {macro},' in script:
-                for _, expanded in body:
-                    scan_script(expanded, target, line, invocations)
     for line, script in enumerate(source.splitlines(), 1):
-        if script.startswith('\t'):
-            continue
-        index = script.find('$(shell ')
-        while index >= 0:
-            end = closing(script, index + 2)
-            scan_script(script[index + len('$(shell '):end],
-                        'make-variable', line, invocations)
-            index = script.find('$(shell ', end + 1)
+        if line in recipes:
+            target, recipe = recipes[line]
+            scan_script(recipe, target, line, invocations, variables)
+            if target in RECIPE_MACROS:
+                continue
+            for macro, body in definitions.items():
+                if f'$({macro})' in recipe or f'$(call {macro},' in recipe:
+                    for _, expanded in body:
+                        scan_script(expanded, target, line, invocations, variables)
+        elif '$(shell ' in script:
+            make_words(script, 'make-variable', line, invocations, variables)
     return invocations
 
 
@@ -262,16 +351,69 @@ class MakefilePrecommandTests(unittest.TestCase):
 
     def test_parser_finds_unwrapped_commands_in_nested_shell_sites(self):
         cases = (
-            'target:\n\t@status=$$(git status --porcelain); test -z "$$status"',
-            'target:\n\t@trap \'rm -f "$${temp}"\' EXIT; echo ready',
-            'target:\n\t@if [ -z "$$sdk" ]; then sdk=$$(xcrun --show-sdk-path); fi',
-            'target:\n\t@$(DAGGER_RUN) build; python3 helper.py',
-            'target:\n\t@curl https://example.invalid',
-            'target:\n\t@$(UNSAFE) command',
+            ('target:\n\t@status=$$(git status --porcelain); test -z "$$status"', 'git'),
+            ('target:\n\t@trap \'rm -f "$${temp}"\' EXIT; echo ready', 'rm'),
+            ('target:\n\t@if [ -z "$$sdk" ]; then sdk=$$(xcrun --show-sdk-path); fi', 'xcrun'),
+            ('target:\n\t@$(DAGGER_RUN) build; python3 helper.py', 'python3'),
+            ('target:\n\t@curl https://example.invalid', 'curl'),
+            ('target:\n\t@$(UNSAFE) command', 'MAKE_VALUE'),
+            ('target:\n\t@echo `git rev-parse HEAD`', 'git'),
+            ('target:\n\t@echo $(shell git rev-parse HEAD)', 'git'),
+            ('target:\n\t@echo $$(git rev-parse HEAD)', 'git'),
+            ('target:\n\t@$(if 1,$(GATE_PRECOMMAND),) git rev-parse HEAD', 'git'),
+            ('UNSAFE := git rev-parse HEAD\ntarget:\n\t@$(UNSAFE)', 'git'),
         )
         self.assertGreaterEqual(len(cases), len(KNOWN_SITES) // 2)
-        for source in cases:
+        for source, command in cases:
             with self.subTest(source=source):
                 calls = invocations_in(source)
                 self.assertTrue(calls)
-                self.assertTrue(any(not call.wrapped for call in calls))
+                self.assertTrue(any(call.command == command and not call.wrapped
+                                    for call in calls))
+
+    def test_makefile_mutations_expose_both_unwrapped_git_commands(self):
+        source = MAKEFILE.read_text()
+        marker = 'repin:\n\t$(GATE_PRECOMMAND) python3 tools/ci/repin.py'
+        self.assertEqual(source.count(marker), 1)
+        marker_line = source[:source.index(marker)].count('\n') + 1
+        mutated = source.replace(
+            marker,
+            'repin:\n\t@echo $(shell git rev-parse HEAD)\n'
+            '\t@git status --porcelain\n'
+            '\t$(GATE_PRECOMMAND) python3 tools/ci/repin.py')
+        baseline = invocations_in(source)
+        changed = invocations_in(mutated)
+        self.assertEqual(len(changed) - len(baseline), 2)
+        injected = {
+            marker_line + 1: 'git rev-parse HEAD',
+            marker_line + 2: 'git status --porcelain',
+        }
+        caught = {
+            call.line: injected[call.line]
+            for call in changed if call.target == 'repin'
+            and call.command == 'git' and not call.wrapped
+            and call.line in injected
+        }
+        self.assertEqual(caught, injected)
+
+    def test_export_lockfile_call_argument_exposes_unwrapped_git(self):
+        source = MAKEFILE.read_text()
+        marker = '$(call export-lockfile,pnpm-lock.yaml,lock)'
+        self.assertEqual(source.count(marker), 1)
+        line = source[:source.index(marker)].count('\n') + 1
+        baseline = invocations_in(source)
+        arguments = (
+            '$(shell git status --porcelain)',
+            '$(if 1,$(shell git status --porcelain),)',
+            '$(subst x,$(shell git status --porcelain),y)',
+        )
+        self.assertGreaterEqual(len(arguments), 2)
+        for argument in arguments:
+            with self.subTest(argument=argument):
+                changed = invocations_in(source.replace(
+                    marker, f'$(call export-lockfile,pnpm-lock.yaml,{argument})'))
+                self.assertEqual(len(changed) - len(baseline), 1)
+                injected = [call for call in changed if call.target == 'generate-lockfile'
+                            and call.line == line and call.command == 'git'
+                            and not call.wrapped]
+                self.assertEqual(len(injected), 1)

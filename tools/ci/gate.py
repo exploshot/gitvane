@@ -344,7 +344,10 @@ def stop(group):
         os.killpg(group.pid, signal.SIGKILL)
     except ProcessLookupError:
         pass
-    group.wait()
+    try:
+        group.wait(timeout=STOP_SECONDS)
+    except subprocess.TimeoutExpired as error:
+        raise GateSilenceTimeout('Gate command remained hung after SIGKILL') from error
 
 
 def run_failure(args, message):
@@ -453,14 +456,17 @@ def run(args):
                 run_failure(args, f'Gate command exited {process.returncode}; inspect {raw}')
             return process.returncode
         except GateSilenceTimeout as error:
-            if process is not None:
-                stop(process)
             verdict(args.log, STALLED, str(error))
             print(f'gate-silence: {STALLED}: {error}', file=sys.stderr)
             return 1
         except (OSError, subprocess.SubprocessError, ValueError) as error:
             if process is not None:
-                stop(process)
+                try:
+                    stop(process)
+                except GateSilenceTimeout as stop_error:
+                    verdict(args.log, STALLED, str(stop_error))
+                    print(f'gate-silence: {STALLED}: {stop_error}', file=sys.stderr)
+                    return 1
             if time.monotonic() >= deadline:
                 verdict(args.log, STALLED, f'Gate silence bound expired during preflight ({error})')
                 print(f'gate-silence: {STALLED}: {error}', file=sys.stderr)

@@ -16,6 +16,7 @@ DAGGER_REFERENCE = re.compile(r'\$\((?:DAGGER_RUN|WATCH_DAGGER_CALL|GATE_DAGGER_
 TARGET = re.compile(r'^([A-Za-z0-9_.-]+):(?!=)')
 MIN_DAGGER_TARGETS = 61
 OVERRIDE_VALUE = 'printf unwatched'
+STANDALONE_SILENCE_SECONDS = '1'
 
 
 def recipes(source):
@@ -120,7 +121,8 @@ class GateSilenceLaneTests(unittest.TestCase):
                 'child.wait()\n'
             )
             result = subprocess.run(
-                [sys.executable, str(GATE), 'lane', '--silence-seconds', '0.2', '--',
+                [sys.executable, str(GATE), 'lane', '--silence-seconds',
+                 STANDALONE_SILENCE_SECONDS, '--',
                  sys.executable, '-c', parent, str(killed), child,
                  '-m', 'ci', 'history-index-tests', '--source=.'],
                 cwd=ROOT, capture_output=True, text=True, timeout=10, check=False,

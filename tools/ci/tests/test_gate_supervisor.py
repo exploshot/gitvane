@@ -27,6 +27,37 @@ class Arguments:
 
 
 class GateSupervisorTests(unittest.TestCase):
+    def test_stop_bounds_wait_after_sigkill(self):
+        group = mock.Mock(pid=12345)
+        group.wait.side_effect = subprocess.TimeoutExpired(['fixture'], gate.STOP_SECONDS)
+        with mock.patch.object(gate.os, 'killpg') as kill:
+            with self.assertRaisesRegex(gate.GateSilenceTimeout,
+                                        'remained hung after SIGKILL'):
+                gate.stop(group)
+        self.assertEqual(group.wait.call_count, 2)
+        self.assertEqual(group.wait.call_args_list,
+                         [mock.call(timeout=gate.STOP_SECONDS)] * 2)
+        self.assertEqual(kill.call_count, 2)
+
+    def test_stop_timeout_reports_stalled_lane(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            args = Arguments(action='run', log=root / 'gate.log',
+                             raw=root / 'gate.raw.log', silence_seconds=0.2,
+                             stream=False, managed=False,
+                             command=[sys.executable, '-c',
+                                      'import time; time.sleep(30)'])
+            def hung_stop(group):
+                os.killpg(group.pid, signal.SIGKILL)
+                group.wait(timeout=gate.STOP_SECONDS)
+                raise gate.GateSilenceTimeout('Gate command remained hung after SIGKILL')
+            errors = io.StringIO()
+            with mock.patch.object(gate, 'stop', side_effect=hung_stop):
+                with redirect_stderr(errors):
+                    self.assertEqual(gate.run(args), 1)
+            self.assertEqual(args.log.read_text().splitlines()[0], gate.STALLED)
+            self.assertIn('Gate command remained hung after SIGKILL', errors.getvalue())
+
     def test_hanging_docker_probe_respects_silence_bound(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

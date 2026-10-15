@@ -22,6 +22,7 @@ use shared_types::{
 const UNKNOWN_TOTAL: u64 = u64::MAX;
 const MAX_INDEXERS: usize = 1;
 const PIN_COVERAGE_POLL: Duration = Duration::from_millis(25);
+const HISTORY_CANCEL_POLL: Duration = Duration::from_millis(25);
 const MAX_ENTRIES: usize = 16;
 const MAX_PIN_LAYOUT_WORKERS: usize = 16;
 const PIN_LAYOUT_WORKER_CAPACITY: &str = "pinned layout worker capacity reached";
@@ -1778,13 +1779,34 @@ impl HistoryIndexService {
                     let work = move |admission: &HistoryAdmission, context: &JobContext| {
                         index_snapshot(index_work, admission, context)
                     };
+                    let waiting_cancel = Arc::clone(&worker_cancel);
                     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        runtime.block_on(run_history_operation(
-                            &scheduler,
-                            GitOperationKind::BackgroundRead,
-                            admission,
-                            work,
-                        ))
+                        let operation = async {
+                            tokio::select! {
+                                biased;
+                                _ = async {
+                                    while !waiting_cancel.load(Ordering::Acquire) {
+                                        tokio::time::sleep(HISTORY_CANCEL_POLL).await;
+                                    }
+                                } => Err(invalid(INDEX_STOPPED)),
+                                result = run_history_operation(
+                                    &scheduler,
+                                    GitOperationKind::BackgroundRead,
+                                    admission,
+                                    work,
+                                ) => result,
+                            }
+                        };
+                        if runtime.runtime_flavor() == tokio::runtime::RuntimeFlavor::CurrentThread
+                        {
+                            tokio::runtime::Builder::new_current_thread()
+                                .enable_all()
+                                .build()
+                                .map_err(|error| invalid(error.to_string()))?
+                                .block_on(operation)
+                        } else {
+                            runtime.block_on(operation)
+                        }
                     }));
                     let mut error = match outcome {
                         Ok(Ok(())) => None,
@@ -1870,6 +1892,7 @@ impl HistoryIndexService {
             old.cancel.store(true, Ordering::Release);
             retired.push(old);
         }
+        let replacement_cancel = Arc::clone(&entry.cancel);
         entries.insert(live, entry);
         drop(entries);
         drop(shutdown);
@@ -1890,8 +1913,12 @@ impl HistoryIndexService {
             }
         }
         drop(retiring_pin_workers);
+        let retirement_result = settle(retirement_errors);
+        if retirement_result.is_err() || history_failure.is_some() {
+            replacement_cancel.store(true, Ordering::Release);
+        }
         drop(start_gate);
-        settle(retirement_errors)?;
+        retirement_result?;
         if let Some(message) = history_failure {
             return Err(invalid(message));
         }

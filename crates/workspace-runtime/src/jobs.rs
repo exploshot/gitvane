@@ -1,4 +1,4 @@
-use std::any::Any;
+use std::any::{Any, TypeId};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::{Future, poll_fn};
 use std::io::{self, Write};
@@ -202,6 +202,7 @@ struct Record {
     state: Mutex<RecordState>,
     repository: Option<PathBuf>,
     kind: GitOperationKind,
+    result_type: TypeId,
     lane: JobLane,
     interruption: MutationInterruption,
     notify: Notify,
@@ -770,14 +771,17 @@ impl GitScheduler {
     {
         let submitted_job = job.clone();
         let RegisteredJob { record, joined, .. } = self
-            .register_waiting(JobSubmission {
-                kind,
-                lane: kind.lane(),
-                interruption: MutationInterruption::Unsupported,
-                repository,
-                job: Some(job),
-                submitted_at: Instant::now(),
-            })
+            .register_waiting(
+                JobSubmission {
+                    kind,
+                    lane: kind.lane(),
+                    interruption: MutationInterruption::Unsupported,
+                    repository,
+                    job: Some(job),
+                    submitted_at: Instant::now(),
+                },
+                TypeId::of::<T>(),
+            )
             .await?;
         if joined {
             return join_result(&record, &submitted_job, &self.inner).await;
@@ -883,7 +887,7 @@ impl GitScheduler {
         let submitted_job =
             submission.job.clone().ok_or_else(|| invalid("job identity is required"))?;
         let RegisteredJob { record, joined, mutation_slot, repository_slot, read_slot } =
-            self.register_waiting(submission).await?;
+            self.register_waiting(submission, TypeId::of::<T>()).await?;
         if joined {
             return join_result(&record, &submitted_job, &self.inner).await;
         }
@@ -1029,12 +1033,16 @@ impl GitScheduler {
             .map_err(|_| ipc(FAILED_WORKER))?
     }
 
-    async fn register_waiting(&self, submission: JobSubmission) -> Result<RegisteredJob, Error> {
+    async fn register_waiting(
+        &self,
+        submission: JobSubmission,
+        result_type: TypeId,
+    ) -> Result<RegisteredJob, Error> {
         loop {
             let notified = self.inner.admission_changed.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            match self.register(submission.clone()) {
+            match self.register(submission.clone(), result_type) {
                 Err(Error::SchedulerSaturated { .. }) if submission.lane == JobLane::Background => {
                     notified.await;
                 }
@@ -1043,7 +1051,11 @@ impl GitScheduler {
         }
     }
 
-    fn register(&self, submission: JobSubmission) -> Result<RegisteredJob, Error> {
+    fn register(
+        &self,
+        submission: JobSubmission,
+        result_type: TypeId,
+    ) -> Result<RegisteredJob, Error> {
         let JobSubmission { kind, lane, interruption, repository, job, submitted_at } = submission;
         let mut state = lock(&self.inner.state)?;
         if state.closed {
@@ -1086,6 +1098,7 @@ impl GitScheduler {
                     (id.query_key == job.query_key
                         && existing.repository == repository
                         && existing.kind == kind
+                        && existing.result_type == result_type
                         && existing.lane == lane)
                         .then_some(existing)
                         .and_then(|existing| match lock(&existing.state) {
@@ -1152,6 +1165,10 @@ impl GitScheduler {
                     + usize::from(
                         id.query_key == job.query_key
                             && record.repository == repository
+                            && (kind.is_mutation()
+                                || (record.kind == kind
+                                    && record.lane == lane
+                                    && record.result_type == result_type))
                             && (kind != GitOperationKind::DiffFiles
                                 || record.kind == GitOperationKind::DiffFiles)
                             && matches!(lock(&record.state)?.progress.phase, JobPhase::Queued),
@@ -1184,6 +1201,10 @@ impl GitScheduler {
                 if old_state.finished
                     || (id.query_key == job.query_key
                         && old.repository == repository
+                        && (kind.is_mutation()
+                            || (old.kind == kind
+                                && old.lane == lane
+                                && old.result_type == result_type))
                         && matches!(old_state.progress.phase, JobPhase::Queued))
                 {
                     removable.push(id.clone());
@@ -1233,6 +1254,7 @@ impl GitScheduler {
         let record = Arc::new(Record {
             repository: repository.clone(),
             kind,
+            result_type,
             lane,
             interruption,
             notify: Notify::new(),

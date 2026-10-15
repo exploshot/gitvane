@@ -112,7 +112,9 @@ export const useMessagesStore = defineStore('messages', () => {
     if (item === undefined || item.busy || item.action === undefined || item.action.disabled?.()) return
     item.busy = true
     try { await item.action.run() }
-    catch { add({ key: `message-action:${item.key}`, severity: 'error', source: item.source, text: TOAST_COPY.actionFailed }) }
+    catch (reason: unknown) {
+      if (!isJobSuperseded(reason)) add({ key: `message-action:${item.key}`, severity: 'error', source: item.source, text: TOAST_COPY.actionFailed })
+    }
     finally { item.busy = false }
   }
   return { items, sequence, credentialStoreReported, credentialStoreReportedAccounts, unread,

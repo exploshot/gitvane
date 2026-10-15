@@ -1,6 +1,10 @@
 import { invoke } from '@tauri-apps/api/core'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 import { getOwnershipGaps } from '@/api/ownershipGaps'
+import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
+import { useMessagesStore } from '@/stores/messages'
+import { useToastStore } from '@/stores/toasts'
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 
@@ -35,6 +39,18 @@ describe('repository ownership gaps IPC', () => {
     expect((await getOwnershipGaps('/repository', 0)).state).toBe('readError')
     vi.mocked(invoke).mockResolvedValueOnce({ state: 'available', files: [] })
     expect((await getOwnershipGaps('/repository', 0)).state).toBe('readError')
+  })
+
+  it.each([
+    { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'Older ownership request was superseded' },
+    { ipcError: { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'Older ownership request was superseded' } },
+  ])('rethrows a superseded ownership rejection without publishing a message', async reason => {
+    setActivePinia(createPinia())
+    vi.mocked(invoke).mockRejectedValueOnce(reason)
+    await expect(getOwnershipGaps('/repository', 0)).rejects.toBe(reason)
+    expect(invoke).toHaveBeenCalledOnce()
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
   })
 
   it('preserves typed repository loss from the ownership IPC preflight', async () => {

@@ -407,7 +407,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
         progressFailures.clear()
         backgroundTasks.report(taskId, result.data.completedUnits, result.data.totalUnits)
       }).catch((reason: unknown) => {
-        if (purgeJob.value?.queryKey === job.queryKey) {
+        if (purgeJob.value?.queryKey === job.queryKey && !isJobSuperseded(reason)) {
           reportProgressFailure(toIpcError(reason, HISTORY_PURGE_COPY.failed))
         }
       }).finally(() => { pollPending = false })
@@ -446,9 +446,9 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
       }
       return true
     } catch (reason: unknown) {
-      const failure = toIpcError(reason, HISTORY_PURGE_COPY.failed)
-      if (isJobSuperseded(failure)) backgroundTasks.finishClone(taskId, 'cancelled')
+      if (isJobSuperseded(reason)) backgroundTasks.finishClone(taskId, 'cancelled')
       else {
+        const failure = toIpcError(reason, HISTORY_PURGE_COPY.failed)
         publishFailure('purge', path, failure)
         backgroundTasks.fail(taskId, failure.message, null, false, failure.code)
       }

@@ -35,6 +35,19 @@ it('drops a typed superseded failure before the message and toast bridges', () =
   expect(useToastStore().items).toHaveLength(0)
 })
 
+it('silently releases a rejected superseded message action', async () => {
+  const messages = useMessagesStore()
+  const action = vi.fn().mockRejectedValue({ code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'Older request was superseded' })
+  const id = messages.add({ key: 'retry', severity: 'error', source: 'History', text: 'Retry available',
+    action: { label: 'Retry', run: action } })
+  expect(id).toBeGreaterThan(0)
+  await messages.act(id)
+  expect(action).toHaveBeenCalledOnce()
+  expect(messages.items).toHaveLength(1)
+  expect(messages.items[0]?.busy).toBe(false)
+  expect(useToastStore().items).toHaveLength(1)
+})
+
 it('records credential store unavailability once for the session across accounts', () => {
   const messages = useMessagesStore()
   for (const account of ['one', 'one', 'two']) messages.add({

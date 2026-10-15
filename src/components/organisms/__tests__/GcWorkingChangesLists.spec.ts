@@ -10,6 +10,7 @@ import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcContextMenu from '@/components/molecules/GcContextMenu.vue'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
 import { DIFF_FILE_STATS } from '@/constants/diffFileStats'
+import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import { STAGING_COPY, WORKING_CHANGES_OVERSCAN_ROWS } from '@/constants/staging'
 import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
@@ -26,7 +27,7 @@ const { listDiffFiles, getDiffFileStats, openWorkdirFile, revealWorkdirFile, ref
 vi.mock('@/types/generated/bindings', () => ({ commands: { getDiffFileStats, openWorkdirFile, revealWorkdirFile } }))
 vi.mock('@/composables/useDiffStatsViewport', () => ({ useDiffStatsViewport: viewport }))
 
-type Pending = { resolve: (value: Result<DiffFileSummary[], IpcError>) => void }
+type Pending = { resolve: (value: Result<DiffFileSummary[], IpcError>) => void; reject: (reason: unknown) => void }
 let pending: Pending[] = []
 let wrappers: VueWrapper[] = []
 const file = (path: string): DiffFileSummary => ({ oldPath: path, newPath: path, status: 'modified', identity: `content:${path}` })
@@ -58,7 +59,7 @@ beforeEach(() => {
   listDiffFiles.mockReset(); getDiffFileStats.mockReset(); refresh.mockReset(); viewport.mockReset()
   openWorkdirFile.mockReset(); revealWorkdirFile.mockReset()
   viewport.mockImplementation(() => ({ refresh }))
-  listDiffFiles.mockImplementation(() => new Promise<Result<DiffFileSummary[], IpcError>>(resolve => pending.push({ resolve })))
+  listDiffFiles.mockImplementation(() => new Promise<Result<DiffFileSummary[], IpcError>>((resolve, reject) => pending.push({ resolve, reject })))
   getDiffFileStats.mockImplementation(async (_path: string, _target: unknown, paths: string[]) => ({ status: 'ok', data: paths.map(path => ({ kind: 'ready', path, additions: 3, deletions: 1, binary: false })) }))
 })
 afterEach(async () => {
@@ -92,6 +93,39 @@ describe('working changes groups', () => {
     expect(wrapper.text()).not.toContain(WORKBENCH_COPY.loading)
     await resolve(0, [])
     expect(tasks.tasks.filter(task => task.subject === WORKBENCH_COPY.loading)).toHaveLength(0)
+  })
+
+  it.each(['returned', 'rejected'] as const)('leaves an unfilled peer list unsettled after a superseded %s result', async outcome => {
+    const wrapper = create()
+    const reason = { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'Older file list was superseded' }
+    expect(pending).toHaveLength(1)
+    if (outcome === 'returned') pending[0].resolve({ status: 'error', error: reason })
+    else pending[0].reject(reason)
+    await flushPromises()
+    const peer = wrapper.get(groupSelector('indexToHead'))
+    expect(peer.get('.changes-disclosure').attributes('aria-busy')).toBe('true')
+    expect(peer.find('[data-changes-empty]').exists()).toBe(false)
+    expect(useMessagesStore().items).toHaveLength(0)
+    await wrapper.setProps({ revision: 2 })
+    expect(pending).toHaveLength(2)
+    await resolve(1, [])
+    expect(peer.get('.changes-disclosure').attributes('aria-busy')).not.toBe('true')
+    expect(peer.get('[data-changes-empty]').text()).toBe(WORKBENCH_COPY.stagedEmpty)
+  })
+
+  it('retains loaded peer rows while a superseded refresh stays unsettled', async () => {
+    const wrapper = create()
+    await resolve(0, [file('peer.ts')])
+    await wrapper.setProps({ revision: 2 })
+    expect(pending).toHaveLength(2)
+    pending[1].resolve({ status: 'error', error: {
+      code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'Older file list was superseded',
+    } })
+    await flushPromises()
+    const peer = wrapper.get(groupSelector('indexToHead'))
+    expect(rows(wrapper, 'indexToHead')).toHaveLength(1)
+    expect(peer.get('.changes-disclosure').attributes('aria-busy')).toBe('true')
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('bounds mounted file rows and menus while scrolling and filtering both groups', async () => {

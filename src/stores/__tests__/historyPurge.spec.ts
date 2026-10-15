@@ -151,6 +151,7 @@ describe('history purge wizard state', () => {
 
   it('silently settles a rejected superseded purge job', async () => {
     const store = await confirmedPurge()
+    useMessagesStore().clear()
     commands.purgeHistory.mockRejectedValueOnce({ code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'Older purge was superseded' })
 
     expect(await store.purge()).toBe(false)

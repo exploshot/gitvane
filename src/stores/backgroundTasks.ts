@@ -159,14 +159,18 @@ export async function trackFeedbackTask<T>(tasks: ReturnType<typeof useBackgroun
       return { kind: 'superseded' }
     }
     if (result.status === 'error') {
+      if (isJobSuperseded(result.error)) {
+        tasks.abandon(id)
+        return { kind: 'superseded' }
+      }
       tasks.fail(id, result.error.message, null, false)
       options.onFailure(result.error.message)
       return { kind: 'failed' }
     }
     tasks.settle(id)
     return { kind: 'completed', value: result.data }
-  } catch {
-    if (!options.isCurrent()) {
+  } catch (reason: unknown) {
+    if (!options.isCurrent() || isJobSuperseded(reason)) {
       tasks.abandon(id)
       return { kind: 'superseded' }
     }

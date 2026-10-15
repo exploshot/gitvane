@@ -3,7 +3,7 @@ import { onScopeDispose, shallowRef } from 'vue'
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundStatusSource } from '@/stores/backgroundTasks'
-import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isJobSuperseded } from '@/utils/ipcError'
 
 export function useBackgroundStatusTask(source: BackgroundStatusSource): void {
   onScopeDispose(useBackgroundTasksStore().observeStatus(source))
@@ -74,6 +74,7 @@ export function useBackgroundStatusRequest<T>(source: StatusRequestSource<T>) {
       phase.value = result === source.unavailable ? 'unavailable' : 'ready'
     } catch (reason) {
       if (disposed || sequence !== requestSequence || queued || identityKey !== source.identityKey()) return
+      if (isJobSuperseded(reason)) return
       value.value = null
       failure.value = errorMessage(reason, source.failureMessage)
       failureCode.value = ipcErrorCode(reason) ?? null

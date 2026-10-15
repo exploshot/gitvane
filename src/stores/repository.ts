@@ -2129,6 +2129,7 @@ export const useRepositoryStore = defineStore('repository', {
           if (live === null) return
           if (isSuperseded(result)) { live.state[loadStateKey] = 'idle'; return }
           if (result.status === 'error') {
+            if (isJobSuperseded(result.error)) { live.state[loadStateKey] = 'idle'; return }
             const error: IpcError = { ...result.error, message: WORKBENCH_COPY.fileDiffError(path, result.error.message) }
             live.state[errorKey] = error
             live.state[loadStateKey] = 'error'
@@ -2150,6 +2151,7 @@ export const useRepositoryStore = defineStore('repository', {
         } catch (reason: unknown) {
           const live = current()
           if (live === null) return
+          if (isJobSuperseded(reason)) { live.state[loadStateKey] = 'idle'; return }
           const ipcError = toIpcError(reason, SHELL_COPY.ipcFailed)
           const error: IpcError = { ...ipcError, message: WORKBENCH_COPY.fileDiffError(path, ipcError.message) }
           live.state[errorKey] = error
@@ -2716,7 +2718,8 @@ export const useRepositoryStore = defineStore('repository', {
         const live = current()
         if (result.status === 'ok' && live !== null && startupStatusGeneration === live.handles.statusGeneration
           && !isSuperseded(result)) statusTasks.submitted(statusTask, job)
-        if (live === null || startupStatusGeneration !== live.handles.statusGeneration || isSuperseded(result)) {
+        if (live === null || startupStatusGeneration !== live.handles.statusGeneration || isSuperseded(result)
+          || (result.status === 'error' && isJobSuperseded(result.error))) {
           statusTasks.abandon(statusTask)
           return
         }
@@ -2748,6 +2751,7 @@ export const useRepositoryStore = defineStore('repository', {
         }
       }).catch((reason: unknown) => {
         const live = current()
+        if (isJobSuperseded(reason)) { statusTasks.abandon(statusTask); return }
         if (live !== null && startupStatusGeneration === live.handles.statusGeneration) {
           const error = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
           failRepositoryStatus(live.state, error)

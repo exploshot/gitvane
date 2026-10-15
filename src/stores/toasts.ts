@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { MESSAGE_COPY } from '@/constants/messages'
 import { TOAST_COPY, TOAST_DURATION_MS, TOAST_LIMIT } from '@/constants/toasts'
 import { useMessagesStore, type MessageFailure } from '@/stores/messages'
+import { isJobSuperseded } from '@/utils/ipcError'
 export { TOAST_COPY, TOAST_SUCCESS_MS, TOAST_NOTICE_MS, TOAST_ERROR_MS, TOAST_VISIBLE_LIMIT, TOAST_LIMIT } from '@/constants/toasts'
 
 export type ToastKind = 'error' | 'warning' | 'success'
@@ -46,7 +47,11 @@ export const useToastStore = defineStore('toasts', {
       if (toast === undefined || toast.busy || toast.action === undefined || toast.action.disabled?.()) return
       toast.busy = true
       try { await toast.action.run() }
-      catch { if (this.items.some(item => item.id === id)) this.show({ key: toast.key, kind: 'error', message: TOAST_COPY.actionFailed, action: toast.action }) }
+      catch (reason: unknown) {
+        if (!isJobSuperseded(reason) && this.items.some(item => item.id === id)) {
+          this.show({ key: toast.key, kind: 'error', message: TOAST_COPY.actionFailed, action: toast.action })
+        }
+      }
       finally { const current = this.items.find(item => item.id === id); if (current !== undefined) current.busy = false }
     },
   },

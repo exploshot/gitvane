@@ -1,6 +1,8 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { TOAST_LIMIT } from '@/constants/toasts'
+import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
+import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
 beforeEach(() => setActivePinia(createPinia()))
 it('deduplicates notification keys and does not let stale dismissals remove replacements', () => {
@@ -38,4 +40,16 @@ it('runs retry only once while pending and preserves a replacement notification'
   await action
   expect(store.items[0]?.id).toBe(replacement)
   expect(store.items[0]?.busy).toBe(false)
+})
+it('silently releases a rejected superseded toast action', async () => {
+  const store = useToastStore()
+  const run = vi.fn().mockRejectedValue({ code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'Older retry was superseded' })
+  const id = store.show({ key: 'retry', kind: 'error', message: 'Retry available', journaled: true,
+    action: { label: 'Retry', run } })
+  expect(id).toBeGreaterThan(0)
+  await store.act(id)
+  expect(run).toHaveBeenCalledOnce()
+  expect(store.items).toHaveLength(1)
+  expect(store.items[0]?.busy).toBe(false)
+  expect(useMessagesStore().items).toHaveLength(0)
 })

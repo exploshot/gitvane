@@ -1,7 +1,7 @@
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { computed, onScopeDispose, ref, unref, watch } from 'vue'
 
-import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isJobSuperseded } from '@/utils/ipcError'
 import { isRecord as record } from '@/composables/validation'
 import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_LOCK, PULL_REFUSAL_COPY, PULL_STATUS_COPY } from '@/constants/repositoryCommands'
 import { isPullOutcome } from '@/composables/usePullOutcome'
@@ -128,7 +128,9 @@ export function useRepositoryCommands() {
       if (slice === null) return false
       if (result.status === 'error') {
         releaseLock()
-        if (epoch === requestEpoch) { error.value = result.error.message; errorCode.value = result.error.code }
+        if (epoch === requestEpoch && !isJobSuperseded(result.error)) {
+          error.value = result.error.message; errorCode.value = result.error.code
+        }
         return false
       }
       if (!repository.validateCommandData(result.data, validate, path, epoch === requestEpoch)) {
@@ -161,7 +163,9 @@ export function useRepositoryCommands() {
       notice.value = copy.completed
       return true
     } catch (reason: unknown) {
-      if (epoch === requestEpoch) { error.value = errorMessage(reason, copy.error); errorCode.value = ipcErrorCode(reason) ?? null }
+      if (epoch === requestEpoch && !isJobSuperseded(reason)) {
+        error.value = errorMessage(reason, copy.error); errorCode.value = ipcErrorCode(reason) ?? null
+      }
       return false
     } finally {
       stopRefreshWatch?.()
@@ -291,10 +295,11 @@ export function useRepositoryCommands() {
     try {
       const result = await commands.cancelJob({ job, reason: 'requestedByUser' })
       if (requestEpoch !== epoch) return
-      if (result.status === 'error') error.value = result.error.message
-      else notice.value = copy.cancellingPull
+      if (result.status === 'error') {
+        if (!isJobSuperseded(result.error)) error.value = result.error.message
+      } else notice.value = copy.cancellingPull
     } catch (reason: unknown) {
-      if (requestEpoch === epoch) error.value = errorMessage(reason, copy.error)
+      if (requestEpoch === epoch && !isJobSuperseded(reason)) error.value = errorMessage(reason, copy.error)
     }
   }
   return { pending, busy, error, errorCode, notice, remotes, remotesLoading, remotesLoaded, stagedCount, deletableBranches, clearFeedback, loadRemotes, commit, canCommitStaged, createBranch, deleteBranch, fetch, push, pull, cancelPull, pullOutcome, pullJob, fetchOutcome, pushOutcome, pushWarnings }

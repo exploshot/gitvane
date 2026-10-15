@@ -110,11 +110,11 @@ fn unreadable_linked_base_requests_complete_provider_inventory() {
     let (prefix, suffix) = fence.base_oid.split_at(2);
     let object = directory.path().join(".git/objects").join(prefix).join(suffix);
     assert!(object.is_file());
+    fs::remove_file(&object).expect("remove linked base object");
     fs::write(object, b"invalid commit object").expect("corrupt linked base");
-    assert_eq!(
+    assert!(
         git_engine::review_head_commit_present(path, &fence.before.head_oid)
-            .expect("linked head remains readable"),
-        true
+            .expect("linked head remains readable")
     );
     assert!(matches!(
         select_review_inventory(&fence, Some(path)),

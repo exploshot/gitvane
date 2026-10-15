@@ -957,6 +957,33 @@ describe('GcReviewWorkspaceView', () => {
     wrapper.unmount()
   })
 
+  it('starts analysis after repository-link recovery when no manifest exists', async () => {
+    const id = openReviewWorkspace()
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    commands.analyzePullRequest.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'not_found', message: 'Repository unavailable',
+    } }).mockResolvedValueOnce({ status: 'ok', data: paged(analysis()) })
+    const store = useReviewAnalysisStore()
+    await store.analyze(useReviewTabsStore().records[id]!.context, HEAD)
+    expect(store.active.manifest).toBeNull()
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(1)
+    commands.openRepository.mockResolvedValue({ status: 'ok', data: { kind: 'local', path: '/selected' } })
+    commands.linkReviewTabRepository.mockResolvedValue({ status: 'ok', data: null })
+
+    await messages[0]!.action!.run()
+    await flushPromises()
+
+    expect(commands.linkReviewTabRepository).toHaveBeenCalledOnce()
+    expect(commands.analyzePullRequest).toHaveBeenCalledTimes(2)
+    expect(store.active.manifest).not.toBeNull()
+    expect(store.active.analysis).not.toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(wrapper.text()).not.toContain('Repository unavailable')
+    wrapper.unmount()
+  })
+
   it('keeps the header Analyze action after a failure message is dismissed and retries analysis', async () => {
     const id = openReviewWorkspace()
     const wrapper = mountWorkspace()
@@ -1226,6 +1253,27 @@ describe('GcReviewWorkspaceView', () => {
     expect(commands.linkReviewTabRepository).toHaveBeenCalledWith('/other', account.connectionId, repository.remoteId)
     expect(commands.resolveRepositoryProviderLink).not.toHaveBeenCalled()
     expect(useToastStore().items.find(item => item.key === REVIEW_REPOSITORY_LINK_COPY.toastKey)?.message).toBe(REVIEW_REPOSITORY_LINK_COPY.noMatch)
+    wrapper.unmount()
+  })
+
+  it('reloads an existing manifest after linking a repository without restarting analysis', async () => {
+    fixtureAnalysis.mockResolvedValue({ status: 'ok', data: analysis() })
+    commands.resolveReviewTabRepository.mockResolvedValue({ status: 'error', error: { code: 'not_found', message: 'Unlinked' } })
+    commands.openRepository.mockResolvedValue({ status: 'ok', data: { kind: 'local', path: '/selected' } })
+    commands.linkReviewTabRepository.mockResolvedValue({ status: 'ok', data: null })
+    openReviewWorkspace()
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    expect(useReviewAnalysisStore().active.manifest).not.toBeNull()
+    const manifestReads = commands.getReviewAnalysisManifest.mock.calls.length
+
+    await wrapper.get('.review-draft-warning button').trigger('click')
+    await flushPromises()
+
+    expect(commands.linkReviewTabRepository).toHaveBeenCalledOnce()
+    expect(commands.getReviewAnalysisManifest).toHaveBeenCalledTimes(manifestReads + 1)
+    expect(commands.analyzePullRequest).not.toHaveBeenCalled()
+    expect(useReviewAnalysisStore().active.analysis).not.toBeNull()
     wrapper.unmount()
   })
 

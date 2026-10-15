@@ -305,10 +305,13 @@ async function linkRepository(): Promise<boolean> {
       return false
     }
     if (providerTab.value?.id !== current.id) return false
+    const hasManifest = analysis.active.manifest !== null
     void drafts.refreshRepository(current.id)
     const headOid = record.value?.detail?.request.headOid ?? null
     shell.repositoryPickerOpen = false
-    await trackAnalysis(current.review, headOid, () => analysis.load(current.review, headOid, true), loadAnalysis, true)
+    await trackAnalysis(current.review, headOid,
+      () => hasManifest ? analysis.load(current.review, headOid, true) : analysis.analyze(current.review, headOid),
+      loadAnalysis, true)
     return true
   } catch {
     toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: 'error', message: REVIEW_REPOSITORY_LINK_COPY.failed })

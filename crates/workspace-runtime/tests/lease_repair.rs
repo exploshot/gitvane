@@ -1,15 +1,19 @@
 #![cfg(unix)]
 
 use agents::{
-    LeaseError, LeaseId, RepositoryLeaseAcquire, RepositoryLeaseBackend, RepositoryLeaseHolder,
-    RepositoryLeasePermit,
+    LeaseError, LeaseId, LeaseService, RepositoryLeaseAcquire, RepositoryLeaseBackend,
+    RepositoryLeaseHolder, RepositoryLeasePermit, SystemLeaseClock,
 };
+use sha2::{Digest, Sha256};
 use std::io::{BufRead, Read, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
+use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::repository_leases::{RepositoryLeaseDiagnosis, RepositoryLocalLeaseBackend};
+#[cfg(feature = "lease-test-support")]
+use workspace_runtime::repository_leases::{RepositoryLeaseTestHook, RepositoryLeaseTestPhase};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
@@ -21,6 +25,7 @@ const CHILD_PATH: &str = "NGG1966_CHILD_PATH";
 const HEADER_BYTES: usize = 512;
 const FRAME_BYTES: usize = 8192;
 const CHECKSUM_BYTES: usize = 32;
+const LENGTH_BYTES: usize = size_of::<u32>();
 
 fn repository() -> (tempfile::TempDir, PathBuf) {
     let root = tempfile::tempdir().unwrap();
@@ -101,6 +106,102 @@ fn corrupt_frame_checksums(control: &Path) {
     std::fs::write(control, bytes).unwrap();
 }
 
+fn change_header_lock_identity(control: &Path) {
+    let mut bytes = std::fs::read(control).unwrap();
+    let length = u32::from_be_bytes(bytes[..LENGTH_BYTES].try_into().unwrap()) as usize;
+    assert!(length + LENGTH_BYTES + CHECKSUM_BYTES <= HEADER_BYTES);
+    let mut header: serde_json::Value =
+        serde_json::from_slice(&bytes[LENGTH_BYTES..LENGTH_BYTES + length]).unwrap();
+    let old = header["lock"]["ino"].as_u64().unwrap();
+    header["lock"]["ino"] = serde_json::Value::from(old.checked_add(1).unwrap());
+    let payload = serde_json::to_vec(&header).unwrap();
+    assert!(payload.len() + LENGTH_BYTES + CHECKSUM_BYTES <= HEADER_BYTES);
+    bytes[..HEADER_BYTES].fill(0);
+    bytes[..LENGTH_BYTES].copy_from_slice(&u32::try_from(payload.len()).unwrap().to_be_bytes());
+    bytes[LENGTH_BYTES..LENGTH_BYTES + payload.len()].copy_from_slice(&payload);
+    bytes[LENGTH_BYTES + payload.len()..LENGTH_BYTES + payload.len() + CHECKSUM_BYTES]
+        .copy_from_slice(&Sha256::digest(&payload));
+    std::fs::write(control, bytes).unwrap();
+}
+
+#[cfg(feature = "lease-test-support")]
+struct StopAt(RepositoryLeaseTestPhase);
+
+#[cfg(feature = "lease-test-support")]
+impl RepositoryLeaseTestHook for StopAt {
+    fn reached(&self, phase: RepositoryLeaseTestPhase) {
+        if phase == self.0 {
+            panic!("lease stage captured");
+        }
+    }
+}
+
+#[test]
+fn inconsistent_valid_header_is_malformed_and_not_rebuilt() {
+    let (_root, path) = repository();
+    let backend = backend(&path);
+    backend.try_acquire(request(&path)).unwrap().release().unwrap();
+    let control = path.join(".git").join(CONTROL);
+    change_header_lock_identity(&control);
+    let original = std::fs::read(&control).unwrap();
+
+    assert_eq!(backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Malformed);
+    assert!(matches!(
+        backend.try_acquire(request(&path)),
+        Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. })
+    ));
+    assert_eq!(std::fs::read(&control).unwrap(), original);
+    assert!(backups(&path).is_empty());
+}
+
+#[cfg(feature = "lease-test-support")]
+#[test]
+fn hardlinked_early_stage_copies_never_change_source_files() {
+    use RepositoryLeaseTestPhase::{ControlBoundWritten, NoControlWritten};
+
+    let mut observed = 0;
+    for phase in [NoControlWritten, ControlBoundWritten] {
+        let (_source_root, source) = repository();
+        let stopped = backend(&source).with_test_hook(Arc::new(StopAt(phase)));
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _ = stopped.try_acquire(request(&source));
+            }))
+            .is_err()
+        );
+        let copy_root = tempfile::tempdir().unwrap();
+        let copy = copy_root.path().join("copy");
+        copy_directory(&source, &copy);
+        let names: &[&str] = if phase == NoControlWritten { &[LOCK] } else { &[LOCK, CONTROL] };
+        for name in names {
+            let source_file = source.join(".git").join(name);
+            let copied_file = copy.join(".git").join(name);
+            std::fs::remove_file(&copied_file).unwrap();
+            std::fs::hard_link(&source_file, &copied_file).unwrap();
+            assert_eq!(std::fs::metadata(&source_file).unwrap().nlink(), 2);
+        }
+        let source_lock = std::fs::read(source.join(".git").join(LOCK)).unwrap();
+        let source_control = if phase == ControlBoundWritten {
+            Some(std::fs::read(source.join(".git").join(CONTROL)).unwrap())
+        } else {
+            None
+        };
+        let copied_backend = backend(&copy);
+        assert_eq!(copied_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Malformed);
+        assert!(matches!(
+            copied_backend.try_acquire(request(&copy)),
+            Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. })
+        ));
+        assert_eq!(std::fs::read(source.join(".git").join(LOCK)).unwrap(), source_lock);
+        if let Some(source_control) = source_control {
+            assert_eq!(std::fs::read(source.join(".git").join(CONTROL)).unwrap(), source_control);
+        }
+        assert!(backups(&copy).is_empty());
+        observed += 1;
+    }
+    assert_eq!(observed, 2);
+}
+
 #[test]
 fn copied_repository_with_live_record_recovers_and_keeps_backup() {
     let (_source_root, source) = repository();
@@ -125,6 +226,34 @@ fn copied_repository_with_live_record_recovers_and_keeps_backup() {
     assert_eq!(backups.len(), 1);
     assert_eq!(std::fs::read(&backups[0]).unwrap(), old_control);
     new_holder.release().unwrap();
+}
+
+#[test]
+fn copied_checkout_record_repairs_before_run_lease_acquisition() {
+    let (_source_root, source) = repository();
+    let source_backend = backend(&source);
+    source_backend.try_acquire(request(&source)).unwrap().release().unwrap();
+    let copy_root = tempfile::tempdir().unwrap();
+    let copy = copy_root.path().join("copy");
+    copy_directory(&source, &copy);
+
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&copy).unwrap(),
+            &copy,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let admission = Arc::new(scope.admit(&copy).unwrap());
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let gate = LeaseMutationAdmission::new(Arc::clone(&scope), leases);
+    let run_path = admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(LEASE_ID);
+    let run = gate.acquire_run_lease(admission, "agent", "task", &run_path).unwrap();
+
+    assert_eq!(run.grant().record().worktree_path(), run_path.as_path());
+    assert_eq!(backups(&copy).len(), 1);
+    run.release().unwrap();
 }
 
 #[test]

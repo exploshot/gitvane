@@ -622,11 +622,16 @@ impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
         let coordination = coordinate_checkout(self, self.run_worktree)?;
         let coordination_guard = if self.run_worktree {
             let mut checkout = self.copy();
+            checkout.canonical = self.admission.canonical().to_path_buf();
             checkout.lock_name = LOCK.to_owned();
+            checkout.control_name = CONTROL.to_owned();
+            checkout.rotating_lock_prefix = ROTATING_LOCK.to_owned();
+            checkout.run_worktree = false;
             let recovery = repair_under_arbiter(&checkout, true)?;
             if let Some(backup) = recovery.backup {
                 report_reinitialization(backup);
             }
+            ensure_healthy(&checkout)?;
             let (lock, _) = lock_state(&checkout, request.holder().lease_id().to_hex())?;
             match flock(&lock, FlockOperation::NonBlockingLockShared) {
                 Ok(()) => Some(coordination),
@@ -640,6 +645,7 @@ impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
         if let Some(backup) = recovery.backup {
             report_reinitialization(backup);
         }
+        ensure_healthy(self)?;
         let (mut lock, state) = lock_state(self, request.holder().lease_id().to_hex())?;
         match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
             Ok(()) => {
@@ -894,6 +900,7 @@ fn diagnose_under_arbiter(
         });
     };
     regular(&lock_file)?;
+    let lock_stat = fstat(&lock_file).map_err(io)?;
     let state = match lock(&lock_file) {
         Ok(state) => state,
         Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. }) => {
@@ -901,9 +908,10 @@ fn diagnose_under_arbiter(
         }
         Err(error) => return Err(error),
     };
+    let local_lock = state.lock == id(&lock_file)? && lock_stat.st_nlink == 1;
     match &state.stage {
         Stage::NoControl => {
-            return Ok(if control_file.is_none() {
+            return Ok(if local_lock && control_file.is_none() {
                 RepositoryLeaseDiagnosis::Healthy
             } else {
                 RepositoryLeaseDiagnosis::Malformed
@@ -911,7 +919,14 @@ fn diagnose_under_arbiter(
         }
         Stage::Bound(expected) => {
             return match control_file.as_ref() {
-                Some(control) if *expected == id(control)? => Ok(RepositoryLeaseDiagnosis::Healthy),
+                Some(control)
+                    if local_lock
+                        && *expected == id(control)?
+                        && fstat(control).map_err(io)?.st_nlink == 1 =>
+                {
+                    regular(control)?;
+                    Ok(RepositoryLeaseDiagnosis::Healthy)
+                }
                 _ => Ok(RepositoryLeaseDiagnosis::Malformed),
             };
         }
@@ -960,21 +975,19 @@ fn diagnose_under_arbiter(
     let own_repository = if own_run_worktree {
         true
     } else {
-        let Some(path) = frame.record.worktree_path().to_str() else {
-            return Ok(RepositoryLeaseDiagnosis::Foreign);
-        };
-        let identity = match git_engine::repository_identity(path) {
-            Ok(identity) => identity,
-            Err(_) => return Ok(RepositoryLeaseDiagnosis::Foreign),
-        };
-        identity == backend.common
+        match frame.record.worktree_path().to_str().map(git_engine::repository_identity) {
+            Some(Ok(identity)) => identity == backend.common,
+            Some(Err(_)) | None => false,
+        }
     };
-    if state.lock != id(&lock_file)?
-        || header.lock != state.lock && frame.record.status() != RepositoryLeaseStatus::Broken
-        || !own_repository
-    {
+    if header.lock != state.lock && frame.record.status() != RepositoryLeaseStatus::Broken {
+        Ok(RepositoryLeaseDiagnosis::Malformed)
+    } else if !own_repository && header.lock == state.lock {
         Ok(RepositoryLeaseDiagnosis::Foreign)
-    } else if *expected_control != id(&control_file)? {
+    } else if *expected_control != id(&control_file)?
+        || !local_lock
+        || fstat(&control_file).map_err(io)?.st_nlink != 1
+    {
         Ok(RepositoryLeaseDiagnosis::Malformed)
     } else {
         Ok(RepositoryLeaseDiagnosis::Healthy)

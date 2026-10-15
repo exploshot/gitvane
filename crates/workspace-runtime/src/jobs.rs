@@ -436,7 +436,7 @@ impl GitScheduler {
     pub fn poll(&self, job: &JobId) -> Result<JobProgress, Error> {
         let record = self.record(job)?;
         let state = lock(&record.state)?;
-        let mut progress = if state.detached.contains(job) {
+        let mut progress = if state.detached.contains(job) && !record.kind.is_mutation() {
             cancelled_progress(job, JobCancellationReason::RequestedByUser)
         } else {
             state.progress.clone()
@@ -452,7 +452,7 @@ impl GitScheduler {
     ) -> Result<JobProgress, Error> {
         let record = self.record_for_repository(job, repository)?;
         let state = lock(&record.state)?;
-        let mut progress = if state.detached.contains(job) {
+        let mut progress = if state.detached.contains(job) && !record.kind.is_mutation() {
             cancelled_progress(job, JobCancellationReason::RequestedByUser)
         } else {
             state.progress.clone()

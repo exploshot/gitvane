@@ -453,7 +453,7 @@ fn current_status(
 
 #[cfg(feature = "lease-test-support")]
 #[test]
-fn stale_stored_device_is_foreign_and_reinitialized() -> LeaseTestResult<()> {
+fn stale_stored_device_is_malformed_and_requires_explicit_repair() -> LeaseTestResult<()> {
     let (_root, scope, path) = setup();
     let original = lease_backend(scope.clone(), &path);
     original.try_acquire(request(&path))?.release()?;
@@ -463,8 +463,14 @@ fn stale_stored_device_is_foreign_and_reinitialized() -> LeaseTestResult<()> {
     let backend = lease_backend(scope, &path);
     assert_eq!(
         backend.diagnose()?,
-        workspace_runtime::repository_leases::RepositoryLeaseDiagnosis::Foreign
+        workspace_runtime::repository_leases::RepositoryLeaseDiagnosis::Malformed
     );
+    assert!(matches!(
+        backend.try_acquire(request(&path)),
+        Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. })
+    ));
+    let repair = backend.repair(false)?;
+    assert!(repair.repaired);
     let permit = backend.try_acquire(request(&path))?;
     assert_eq!(current_status(&backend, &path)?, agents::RepositoryLeaseStatus::Active);
     let publication = permit.enter_publication()?;

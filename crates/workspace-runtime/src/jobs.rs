@@ -4,7 +4,7 @@ use std::future::{Future, poll_fn};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
@@ -85,6 +85,7 @@ const JOB_CAPACITY: usize = 512;
 const INTERACTIVE_RECORD_RESERVE: usize = 1;
 const CANCELLATION_TOMBSTONE_CAPACITY: usize = 512;
 const CANCELLATION_TOMBSTONE_EXPIRY: Duration = Duration::from_secs(60);
+const OWNED_CANCEL_POLL: Duration = Duration::from_millis(25);
 pub const BACKGROUND_STARVATION_LIMIT: usize = 4;
 const SEQUENCE_MARKS_PER_RECORD: usize = 256;
 const RESULT_BYTES: usize = 32 * 1024 * 1024;
@@ -663,6 +664,84 @@ impl GitScheduler {
         .await
     }
 
+    pub async fn run_owned_cancellable<T, F>(
+        &self,
+        kind: GitOperationKind,
+        repository: Option<PathBuf>,
+        job: Option<JobId>,
+        cancel: &AtomicBool,
+        operation: F,
+    ) -> Result<T, Error>
+    where
+        T: Serialize + Clone + Send + 'static,
+        F: FnOnce(JobContext) -> Result<T, Error> + Send + 'static,
+    {
+        let submitted_job = job.ok_or_else(|| invalid("job identity is required"))?;
+        let submission = JobSubmission {
+            kind,
+            lane: kind.lane(),
+            interruption: MutationInterruption::Unsupported,
+            repository: repository.clone(),
+            job: Some(submitted_job.clone()),
+            submitted_at: Instant::now(),
+        };
+        let RegisteredJob { record, joined, mutation_slot, repository_slot, read_slot } = self
+            .register_waiting_with_cancel(submission, TypeId::of::<T>(), Some(cancel), false)
+            .await?;
+        if !joined {
+            lock(&record.state)?.joiners += 1;
+        }
+        let _joiner = JoinGuard {
+            record: Arc::clone(&record),
+            job: submitted_job.clone(),
+            inner: Arc::clone(&self.inner),
+        };
+        if joined {
+            return Err(invalid("owned job joined an existing execution"));
+        }
+        let execution = self.execute_registered(
+            Arc::clone(&record),
+            RegisteredExecution {
+                kind,
+                lane: kind.lane(),
+                submitted_job: submitted_job.clone(),
+                slots: ExecutionSlots {
+                    mutation: mutation_slot,
+                    repository: repository_slot,
+                    read: read_slot,
+                },
+            },
+            operation,
+        );
+        tokio::pin!(execution);
+        let cancelled = async {
+            while !cancel.load(Ordering::Acquire) {
+                tokio::time::sleep(OWNED_CANCEL_POLL).await;
+            }
+        };
+        let result = tokio::select! {
+            biased;
+            _ = cancelled => {
+                let request = JobCancelRequest {
+                    job: submitted_job,
+                    reason: JobCancellationReason::RequestedByUser,
+                };
+                let cancel_error = match repository.as_deref() {
+                    Some(repository) => self.cancel_for_repository(&request, repository).err(),
+                    None => self.cancel(&request).err(),
+                };
+                let result = execution.await;
+                match cancel_error {
+                    Some(error) => Err(error),
+                    None => result,
+                }
+            }
+            result = &mut execution => result,
+        };
+        finish_if_pending(&self.inner, &record, &result);
+        result
+    }
+
     pub async fn run_read_in_lane<T, F>(
         &self,
         kind: GitOperationKind,
@@ -1038,13 +1117,35 @@ impl GitScheduler {
         submission: JobSubmission,
         result_type: TypeId,
     ) -> Result<RegisteredJob, Error> {
+        self.register_waiting_with_cancel(submission, result_type, None, true).await
+    }
+
+    async fn register_waiting_with_cancel(
+        &self,
+        submission: JobSubmission,
+        result_type: TypeId,
+        cancel: Option<&AtomicBool>,
+        allow_join: bool,
+    ) -> Result<RegisteredJob, Error> {
         loop {
+            if cancel.is_some_and(|cancel| cancel.load(Ordering::Acquire)) {
+                let job =
+                    submission.job.as_ref().ok_or_else(|| invalid("job identity is required"))?;
+                return Err(cancelled_error(job, JobCancellationReason::RequestedByUser));
+            }
             let notified = self.inner.admission_changed.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            match self.register(submission.clone(), result_type) {
+            match self.register(submission.clone(), result_type, allow_join) {
                 Err(Error::SchedulerSaturated { .. }) if submission.lane == JobLane::Background => {
-                    notified.await;
+                    if cancel.is_some() {
+                        tokio::select! {
+                            _ = notified => {},
+                            _ = tokio::time::sleep(OWNED_CANCEL_POLL) => {},
+                        }
+                    } else {
+                        notified.await;
+                    }
                 }
                 result => return result,
             }
@@ -1055,6 +1156,7 @@ impl GitScheduler {
         &self,
         submission: JobSubmission,
         result_type: TypeId,
+        allow_join: bool,
     ) -> Result<RegisteredJob, Error> {
         let JobSubmission { kind, lane, interruption, repository, job, submitted_at } = submission;
         let mut state = lock(&self.inner.state)?;
@@ -1088,7 +1190,7 @@ impl GitScheduler {
                     .as_deref()
                     .is_none_or(|scope| Some(scope) == repository.as_deref())
         });
-        let matching_read = if kind.is_mutation() || tombstoned.is_some() {
+        let matching_read = if !allow_join || kind.is_mutation() || tombstoned.is_some() {
             None
         } else {
             state

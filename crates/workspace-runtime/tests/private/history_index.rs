@@ -2019,10 +2019,12 @@ mod dispatch {
     where
         F: FnOnce(&HistoryAdmission, &JobContext) -> Result<()> + Send + 'static,
     {
+        let cancel = AtomicBool::new(false);
         super::super::run_history_operation(
             &scheduler(),
             GitOperationKind::BackgroundRead,
             admission,
+            &cancel,
             operation,
         )
         .await
@@ -2120,6 +2122,97 @@ async fn revoked_worker_is_owned_until_join_and_cannot_publish_held_population()
     assert_eq!(status.indexed_count, 0);
     assert!(!status.is_complete);
     assert_eq!(deliveries.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn cancelled_history_worker_retires_after_blocking_index_operation_finishes() {
+    let root = tempfile::tempdir().expect("repo directory");
+    let path = root.path().canonicalize().expect("canonical repo");
+    git(&path, &["init", "-b", "main"]);
+    git(&path, &["config", "user.name", "Fixture"]);
+    git(&path, &["config", "user.email", "fixture@example.test"]);
+    for message in ["one", "two", "three"] {
+        git(&path, &["commit", "--allow-empty", "-m", message]);
+    }
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = crate::repository_scope::repository_identity_from_directory(&path)
+        .expect("repository identity");
+    scope
+        .grant_repository_identity(
+            identity,
+            &path,
+            crate::repository_scope::GrantSource::UserDialog,
+        )
+        .expect("grant");
+    let admission = HistoryAdmission::new(
+        Arc::clone(&scope),
+        Arc::new(scope.admit(&path).expect("admission")),
+        HistoryOwner::in_process(),
+    )
+    .expect("history admission");
+    let db = Arc::new(store::open_in_memory().expect("store"));
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let entered = Mutex::new(Some(entered));
+    let (release, released) = std::sync::mpsc::channel();
+    let released = Mutex::new(released);
+    let operation_finished = Arc::new(AtomicBool::new(false));
+    let observed_finished = Arc::clone(&operation_finished);
+    let service = Arc::new(HistoryIndexService::new(
+        Arc::clone(&db),
+        scope,
+        GitScheduler::new(Default::default()).expect("scheduler"),
+        tokio::runtime::Handle::current(),
+        Arc::new(move |progress| {
+            if progress.indexed_count > 0
+                && !progress.is_complete
+                && let Some(entered) = entered.lock().expect("entered lock").take()
+            {
+                entered.send(()).expect("entered operation");
+                released
+                    .lock()
+                    .expect("release lock")
+                    .recv_timeout(Duration::from_secs(10))
+                    .expect("release operation");
+                observed_finished.store(true, Ordering::Release);
+            }
+            Ok(())
+        }),
+    ));
+    let repo = path.to_str().expect("repo path").to_owned();
+    let snapshot =
+        git_engine::capture_commit_history_snapshot(&repo, None, || Ok(())).expect("snapshot");
+    let status =
+        service.start_snapshot(repo, None, snapshot, admission, false).expect("start index");
+    assert_eq!(status.indexed_count, 0);
+    tokio::time::timeout(Duration::from_secs(10), started)
+        .await
+        .expect("blocking operation started")
+        .expect("blocking operation signal");
+    assert_eq!(service.scheduler.admitted_count(), 1);
+    let stopping = Arc::clone(&service);
+    let mut retired = tokio::task::spawn_blocking(move || {
+        stopping.stop_owner_scope(HistoryOwner::in_process().key())
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let retiring = service.retiring.lock().expect("retiring registry").len();
+        if retiring > 0 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "worker was not marked retiring");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(!operation_finished.load(Ordering::Acquire));
+    assert!(tokio::time::timeout(Duration::from_millis(100), &mut retired).await.is_err());
+    release.send(()).expect("release blocking operation");
+    tokio::time::timeout(Duration::from_secs(10), retired)
+        .await
+        .expect("retirement finished")
+        .expect("retirement task")
+        .expect("retirement result");
+    assert!(operation_finished.load(Ordering::Acquire));
+    assert_eq!(service.scheduler.admitted_count(), 0);
+    assert!(service.retiring.lock().expect("retiring registry").is_empty());
 }
 
 #[tokio::test]

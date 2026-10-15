@@ -22,7 +22,6 @@ use shared_types::{
 const UNKNOWN_TOTAL: u64 = u64::MAX;
 const MAX_INDEXERS: usize = 1;
 const PIN_COVERAGE_POLL: Duration = Duration::from_millis(25);
-const HISTORY_CANCEL_POLL: Duration = Duration::from_millis(25);
 const MAX_ENTRIES: usize = 16;
 const MAX_PIN_LAYOUT_WORKERS: usize = 16;
 const PIN_LAYOUT_WORKER_CAPACITY: &str = "pinned layout worker capacity reached";
@@ -102,16 +101,18 @@ async fn run_history_operation<F>(
     scheduler: &GitScheduler,
     kind: GitOperationKind,
     admission: HistoryAdmission,
+    cancel: &AtomicBool,
     operation: F,
 ) -> Result<()>
 where
     F: FnOnce(&HistoryAdmission, &JobContext) -> Result<()> + Send + 'static,
 {
     scheduler
-        .run(
+        .run_owned_cancellable(
             kind,
             Some(admission.admission.common().to_path_buf()),
             Some(history_job(admission.admission.common())?),
+            cancel,
             move |context| {
                 context.checkpoint()?;
                 admission.checkpoint()?;
@@ -1692,11 +1693,6 @@ impl HistoryIndexService {
         let has_retirees = entries.contains_key(&live) || victim.is_some();
         let status = match store::get_commit_index_status(&self.db, &store_key)? {
             Some(status) if status.snapshot == token => status,
-            Some(status) if status.is_complete => CommitIndexStatus {
-                snapshot: token.clone(),
-                indexed_count: status.indexed_count,
-                is_complete: false,
-            },
             _ => {
                 CommitIndexStatus { snapshot: token.clone(), indexed_count: 0, is_complete: false }
             }
@@ -1779,23 +1775,16 @@ impl HistoryIndexService {
                     let work = move |admission: &HistoryAdmission, context: &JobContext| {
                         index_snapshot(index_work, admission, context)
                     };
-                    let waiting_cancel = Arc::clone(&worker_cancel);
                     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         let operation = async {
-                            tokio::select! {
-                                biased;
-                                _ = async {
-                                    while !waiting_cancel.load(Ordering::Acquire) {
-                                        tokio::time::sleep(HISTORY_CANCEL_POLL).await;
-                                    }
-                                } => Err(invalid(INDEX_STOPPED)),
-                                result = run_history_operation(
-                                    &scheduler,
-                                    GitOperationKind::BackgroundRead,
-                                    admission,
-                                    work,
-                                ) => result,
-                            }
+                            run_history_operation(
+                                &scheduler,
+                                GitOperationKind::BackgroundRead,
+                                admission,
+                                &worker_cancel,
+                                work,
+                            )
+                            .await
                         };
                         if runtime.runtime_flavor() == tokio::runtime::RuntimeFlavor::CurrentThread
                         {

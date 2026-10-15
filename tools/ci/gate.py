@@ -294,6 +294,7 @@ def run(args):
         run_failure(args, 'Invalid silence bound; recover: set GATE_SILENCE_SECONDS to a finite positive number')
         return 1
     raw = Path(args.raw)
+    inherited = os.environ.get('GATE_INHERITED_FDS')
     with raw.open('wb') as output:
         received = []
         previous = {}
@@ -312,8 +313,10 @@ def run(args):
             if received:
                 run_failure(args, f'Gate command interrupted by signal {received[0]}')
                 return 128 + received[0]
+            descriptors = tuple(int(value) for value in inherited.split(',')) if inherited is not None else ()
             process = subprocess.Popen(args.command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                       start_new_session=True, cwd=getattr(args, 'cwd', None))
+                                       pass_fds=descriptors, start_new_session=True,
+                                       cwd=getattr(args, 'cwd', None))
             if received:
                 try:
                     os.killpg(process.pid, received[0])

@@ -1,6 +1,7 @@
 import fcntl
 import os
 from pathlib import Path
+import shlex
 import signal
 import subprocess
 import sys
@@ -68,21 +69,37 @@ class GateLockTests(unittest.TestCase):
             lock = root / 'engine.lock'
             evidence = root / 'evidence.lock'
             child = root / 'child'
-            script = (f'sleep {HOLDER_SECONDS} & '
-                      f'printf "%s" "$!" > "{child}"; '
-                      f'printf ready > "{root / "ready"}"; wait')
+            ancestors = root / 'ancestors'
+            command = [sys.executable, str(SOURCE), 'run', '--log', str(root / 'gate.log'),
+                       '--raw', str(root / 'raw.log'), '--silence-seconds',
+                       str(HOLDER_SECONDS * 2), '--', sys.executable, '-c',
+                       f'import os, time; from pathlib import Path; '
+                       f'Path({str(child)!r}).write_text(str(os.getpid())); '
+                       f'time.sleep({HOLDER_SECONDS})']
+            script = (f'{shlex.join(command)} & supervisor=$!; '
+                      f'printf "%s %s" "$BASHPID" "$supervisor" > '
+                      f'{shlex.quote(str(ancestors))}; wait')
             holder = subprocess.Popen(self.command(lock, evidence, 0, script),
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             deadline = time.monotonic() + READY_SECONDS
-            while not child.exists() and holder.poll() is None and time.monotonic() < deadline:
+            while (not child.exists() or not ancestors.exists()) and holder.poll() is None and time.monotonic() < deadline:
                 time.sleep(POLL_SECONDS)
             self.assertTrue(child.exists())
+            self.assertTrue(ancestors.exists())
+            shell_pid, supervisor_pid = map(int, ancestors.read_text().split())
+            self.assertEqual(len({shell_pid, supervisor_pid, holder.pid}), 3)
             selected = list(root.glob('*.lock'))
             self.assertEqual(len(selected), EXPECTED_LOCK_FILES)
             identities = {path: path.stat().st_ino for path in selected}
             try:
                 holder.send_signal(signal.SIGKILL)
                 holder.wait(timeout=READY_SECONDS)
+                os.kill(shell_pid, signal.SIGKILL)
+                os.kill(supervisor_pid, signal.SIGKILL)
+                for path in (evidence, lock):
+                    with path.open('rb') as stream:
+                        with self.assertRaises(BlockingIOError):
+                            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 blocked = subprocess.run(self.command(lock, evidence, 0, 'true'),
                                          capture_output=True, text=True, check=False)
                 self.assertEqual(blocked.returncode, BUSY_STATUS, blocked.stderr)

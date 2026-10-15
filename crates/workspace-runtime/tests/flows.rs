@@ -400,6 +400,60 @@ fn package() -> FlowPackage {
     }
 }
 
+struct UntrustedPlanRunner {
+    plan: Vec<String>,
+}
+
+impl FlowNodeRunner for UntrustedPlanRunner {
+    fn execute<'a>(
+        &'a self,
+        node: &'a FlowNode,
+        _execution: &'a mut FlowExecution,
+        _progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<FlowNodeResult>> + Send + 'a>> {
+        Box::pin(async move {
+            let mut result = FlowNodeResult::new("completed");
+            if node.kind == FlowNodeType::AgentsPlan {
+                result.plan = Some(self.plan.clone());
+            }
+            Ok(result)
+        })
+    }
+
+    fn integrate<'a>(
+        &'a self,
+        _execution: &'a FlowExecution,
+        _progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[tokio::test]
+async fn execution_rejects_untrusted_plan_that_exceeds_task_and_text_caps() {
+    let plans = [
+        vec!["task".to_owned(); MAX_FLOW_AGENTS as usize + 1],
+        vec!["x".repeat(flow_execution::MAX_PACKAGE_TEXT_BYTES + 1)],
+    ];
+    assert_eq!(plans.len(), 2);
+    for (index, plan) in plans.into_iter().enumerate() {
+        let runner = UntrustedPlanRunner { plan };
+        let mut execution = flow_execution::start(
+            format!("invalid-plan-{index}"),
+            1,
+            built_in_definition(),
+            package(),
+            10,
+        )
+        .expect("start execution");
+        assert_flow_rejection(
+            flow_execution::drive(&runner, &mut execution, 11).await,
+            FlowRejection::Package,
+        );
+        assert!(execution.plan.is_empty());
+    }
+}
+
 #[tokio::test]
 async fn execution_retries_review_then_waits_for_explicit_delivery_approval() {
     let runner = StubFlowRunner::new(&[

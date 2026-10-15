@@ -220,11 +220,14 @@ pub use sql::agent_tooling::{
     MAX_TOOL_CALLS_PER_RUN, append_tool_call, list_tool_calls, put_model_provenance,
     set_server_activation,
 };
+pub use sql::flow_executions::{
+    FLOW_EXECUTION_PAGE_SIZE, create_flow_execution, get_flow_execution,
+    get_flow_execution_for_run, list_flow_executions, list_flow_executions_page,
+    list_running_flow_executions, update_flow_execution,
+};
 pub use sql::flows::{
-    FLOW_EXECUTION_PAGE_SIZE, create_flow, create_flow_execution, get_flow, get_flow_execution,
-    get_flow_execution_for_run, list_flow_executions, list_flow_executions_page, list_flows,
-    list_running_flow_executions, record_flow_simulation, save_flow_draft, save_flow_version,
-    set_flow_archived, update_flow_execution,
+    create_flow, get_flow, list_flows, record_flow_simulation, save_flow_draft, save_flow_version,
+    set_flow_archived,
 };
 pub use sql::microvm::{MicroVmRecord, MicroVmRepository, NewMicroVmRecord};
 pub use sql::network_mount::{

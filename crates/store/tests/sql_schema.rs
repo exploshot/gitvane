@@ -1618,7 +1618,7 @@ fn every_declared_column_survives_the_applied_migrations() {
         .expect("flow simulations projection");
     covered += 1;
 
-    let _: Vec<(String, String, i64, i32, String)> = flow_executions::table
+    let _: Vec<(String, String, i64, i64, String)> = flow_executions::table
         .select((
             flow_executions::id,
             flow_executions::flow_id,

@@ -21,7 +21,7 @@ const OUTCOME_TASK_COMPLETED: &str = "task_completed";
 const OUTCOME_INTERRUPTED: &str = "interrupted";
 const OUTCOME_INTERRUPTED_BEFORE_START: &str = "interrupted_before_start";
 const OUTCOME_RESUMED: &str = "resumed";
-const MAX_PACKAGE_TEXT_BYTES: usize = 65_536;
+pub const MAX_PACKAGE_TEXT_BYTES: usize = 65_536;
 
 fn rejected(reason: FlowRejection) -> Error {
     Error::Flow { reason }
@@ -420,6 +420,22 @@ pub async fn drive_with_progress(
                 if !flows::outcomes(node.kind).contains(&result.outcome.as_str()) {
                     return Err(rejected(FlowRejection::UnknownOutcome));
                 }
+                if let Some(plan) = &result.plan {
+                    if plan.is_empty()
+                        || plan.len() > flows::MAX_FLOW_AGENTS as usize
+                        || plan.iter().any(|task| {
+                            task.trim().is_empty() || task.len() > MAX_PACKAGE_TEXT_BYTES
+                        })
+                    {
+                        return Err(rejected(FlowRejection::Package));
+                    }
+                }
+                for run_id in &result.agent_run_ids {
+                    shared_types::agent_runtime::AgentRunId::try_from(run_id.clone())?;
+                }
+                for pull_request_id in &result.local_pull_request_ids {
+                    git_engine::LocalPullRequestId::parse(pull_request_id)?;
+                }
                 let entry = execution
                     .nodes
                     .iter_mut()
@@ -428,9 +444,6 @@ pub async fn drive_with_progress(
                 entry.agent_run_ids.extend(result.agent_run_ids);
                 entry.local_pull_request_ids.extend(result.local_pull_request_ids);
                 if let Some(plan) = result.plan {
-                    if plan.is_empty() || plan.iter().any(|task| task.trim().is_empty()) {
-                        return Err(rejected(FlowRejection::Settings));
-                    }
                     execution.plan = plan;
                 }
                 if let Some(verdict) = result.review_verdict {

@@ -29,16 +29,16 @@ CONSOLIDATED_TESTS = {
     'git-engine': ('git_engine_integration', 2228),
     'agents': ('agents_integration', 346),
     'gitvane-core': ('issue_tracker_origin', 32),
-    'store': ('store_integration', 1036),
+    'store': ('store_integration', 1037),
     'ngg': ('ngg_integration', 666),
     'providers': ('providers_integration', 949),
     'shared-errors': ('shared_errors_integration', 30),
     'shared-types': ('shared_types_integration', 456),
-    'workspace-runtime': ('workspace_runtime_integration', 1183),
+    'workspace-runtime': ('workspace_runtime_integration', 1184),
     'gitvane-cli': ('gitvane_cli_integration', 1331),
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 330, 'git-engine': 2225, 'ngg': 665, 'shared-types': 457, 'workspace-runtime': 1189, 'gitvane-cli': 1333}
-MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1210}
+MACOS_CONSOLIDATED_TESTS = {'agents': 330, 'git-engine': 2225, 'ngg': 665, 'shared-types': 457, 'workspace-runtime': 1190, 'gitvane-cli': 1333}
+MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1211}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_consent', 12),
     ('gitvane-core', 'stack_land', 27),
@@ -73,7 +73,7 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
-FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1204)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1205)
 EXPECTED_NAME_DIGESTS = {
     'agent-mcp': '2f8f52427ee17a29e1f4cfc26fc7de3d2ea6db86b0f7342e4f5b7722ef1b905d',
     'git-engine': 'ab8133eb182577a1afc51707e0e10c53ba0610fcbfbaf383b53c0036a770a526',
@@ -112,7 +112,7 @@ MACOS_NAME_DIGESTS = {
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2227),
-    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1035),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1036),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (
@@ -135,6 +135,7 @@ ADDED_TEST_NAMES = {
     ),
     'store': (
         'sql_migration_jira_tracker_source::jira_source_migration_rewrites_a_legacy_tracker_and_keeps_it_readable',
+        'sql_flows::execution_rejects_rewritten_plan_and_node_evidence',
     ),
     'providers': (
         'jira::adf_nested_lists_indent_from_their_parent_markers',
@@ -146,6 +147,7 @@ ADDED_TEST_NAMES = {
     ),
     'workspace-runtime': (
         'reads::retained_plain_log_cursor_round_trips_through_admitted_reads',
+        'flows::execution_rejects_untrusted_plan_that_exceeds_task_and_text_caps',
     ),
     'gitvane-cli': (
         'log::emitted_log_cursor_pages_large_history_to_the_unpaged_log',

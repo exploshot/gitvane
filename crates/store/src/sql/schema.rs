@@ -98,7 +98,7 @@ diesel::table! {
         id -> Text,
         flow_id -> Text,
         created_at_ms -> BigInt,
-        revision -> Integer,
+        revision -> BigInt,
         execution_json -> Text,
     }
 }

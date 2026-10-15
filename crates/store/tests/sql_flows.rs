@@ -6,13 +6,15 @@ use diesel::sql_types::{BigInt, Text};
 use diesel::{Connection, QueryableByName, RunQueryDsl, SqliteConnection, sql_query};
 use shared_errors::{Error, FlowRejection};
 use shared_types::flow::{
-    FlowDefinition, FlowEdge, FlowExecution, FlowExecutionState, FlowLimits, FlowNode,
-    FlowNodeSettings, FlowNodeType, FlowPackage, FlowPosition, FlowSimulation, FlowSimulationEvent,
+    FlowDefinition, FlowEdge, FlowExecution, FlowExecutionEvent, FlowExecutionState, FlowLimits,
+    FlowNode, FlowNodeExecution, FlowNodeSettings, FlowNodeState, FlowNodeType, FlowPackage,
+    FlowPosition, FlowSimulation, FlowSimulationEvent,
 };
 use store::{
     FLOW_EXECUTION_PAGE_SIZE, create_flow, create_flow_execution, get_flow, list_flow_executions,
     list_flow_executions_page, list_running_flow_executions, record_flow_simulation,
     save_flow_draft, save_flow_version, set_flow_archived, sql_database_path,
+    update_flow_execution,
 };
 
 use crate::sql_support::{open_in, scratch};
@@ -220,6 +222,61 @@ fn running_execution_recovery_scans_all_pages_and_archived_flows() {
     assert!(running.iter().all(|item| item.state == FlowExecutionState::Running));
     assert!(running.iter().any(|item| item.id == "archived-run-000"));
     assert!(running.iter().any(|item| item.id == "active-run"));
+}
+
+#[test]
+fn execution_rejects_rewritten_plan_and_node_evidence() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let flow = definition();
+    create_flow(&mut connection, &flow).expect("create flow");
+    save_flow_version(&mut connection, &flow.id, |_| Ok(())).expect("save version");
+    let mut original = execution(&flow, "evidence-run".to_owned(), 10, FlowExecutionState::Running);
+    original.plan = vec!["original task".to_owned()];
+    original.nodes = vec![FlowNodeExecution {
+        node_id: "worker".to_owned(),
+        state: FlowNodeState::Waiting,
+        attempts: 1,
+        started_at_ms: Some(10),
+        finished_at_ms: None,
+        agent_run_ids: Vec::new(),
+        local_pull_request_ids: Vec::new(),
+        review_verdicts: vec!["accepted".to_owned()],
+        gate_results: vec!["green".to_owned()],
+    }];
+    assert!(!original.plan.is_empty());
+    assert!(!original.nodes.is_empty());
+    create_flow_execution(&mut connection, &original).expect("create execution");
+    let mut changed = original.clone();
+    changed.revision = 1;
+    changed.events.push(FlowExecutionEvent {
+        sequence: 1,
+        node_id: "worker".to_owned(),
+        state: FlowNodeState::Completed,
+        outcome: Some("completed".to_owned()),
+        attempt: 1,
+        at_ms: 11,
+    });
+    let mut rewrites = Vec::new();
+    let mut plan = changed.clone();
+    plan.plan[0] = "rewritten task".to_owned();
+    rewrites.push(plan);
+    let mut review = changed.clone();
+    review.nodes[0].review_verdicts[0] = "changes_needed".to_owned();
+    rewrites.push(review);
+    let mut gate = changed;
+    gate.nodes[0].gate_results[0] = "red".to_owned();
+    rewrites.push(gate);
+    assert_eq!(rewrites.len(), 3);
+    for rewrite in rewrites {
+        assert!(matches!(
+            update_flow_execution(&mut connection, &rewrite, 0),
+            Err(Error::Flow { reason: FlowRejection::ExecutionChanged })
+        ));
+    }
+    let persisted =
+        store::get_flow_execution(&mut connection, &original.id).expect("read unchanged execution");
+    assert_eq!(persisted, original);
 }
 
 #[cfg(unix)]

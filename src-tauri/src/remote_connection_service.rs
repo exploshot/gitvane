@@ -147,6 +147,10 @@ impl RegisteredRemoteWindow {
     pub fn retire(&self) {
         self.0.retire();
     }
+
+    pub(super) fn is_retired(&self) -> bool {
+        self.0.owner.closed.load(Ordering::Acquire)
+    }
 }
 struct WindowScope {
     service: Arc<()>,

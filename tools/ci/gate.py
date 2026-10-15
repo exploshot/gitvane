@@ -125,7 +125,8 @@ def start_child(command, **options):
     bounded_seconds()
     process = None
     try:
-        inherited = os.environ.get('GATE_INHERITED_FDS')
+        environment = options.get('env')
+        inherited = (os.environ if environment is None else environment).get('GATE_INHERITED_FDS')
         if inherited is not None:
             options['pass_fds'] = tuple(int(value) for value in inherited.split(','))
         previous = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
@@ -269,8 +270,25 @@ def engine_check(engine, docker_host, environment=None):
         return None
     if parsed.scheme in {'tcp', 'http', 'https'}:
         try:
-            with socket.create_connection((parsed.hostname, parsed.port), bounded_seconds()):
-                return None
+            timeout = bounded_seconds()
+            completed = threading.Event()
+            failures = []
+
+            def connect():
+                try:
+                    with socket.create_connection((parsed.hostname, parsed.port), timeout):
+                        pass
+                except BaseException as error:
+                    failures.append(error)
+                finally:
+                    completed.set()
+
+            threading.Thread(target=connect, daemon=True).start()
+            if not completed.wait(timeout):
+                raise GateSilenceTimeout('Gate silence bound expired during engine resolution')
+            if failures:
+                raise failures[0]
+            return None
         except (OSError, ValueError, TypeError) as error:
             return f'Dagger engine unreachable at {engine} ({error}); recover: verify the runner host and restart the engine'
     if parsed.scheme == 'unix':
@@ -320,7 +338,7 @@ def hook_index_check(root=ROOT):
 def preflight(args):
     try:
         failure = hook_index_check() or nix_check() or engine_check(args.engine, args.docker_host)
-    except (OSError, subprocess.SubprocessError, ValueError) as error:
+    except (OSError, subprocess.SubprocessError, ValueError, GateSilenceTimeout) as error:
         failure = f'Gate preflight failed ({error}); recover: check the Nix daemon and Dagger engine'
     if failure:
         verdict(args.log, RED, failure)
@@ -345,8 +363,8 @@ def locked_shell(args):
         print('gate-lock: TE_GATE_LOCK_WAIT must be nonnegative', file=sys.stderr)
         return 1
     descriptors = []
-    process = None
     previous = {}
+    supervised = None
     deadline = time.monotonic() + args.wait
     try:
         for path in (args.evidence_lock, args.lock):
@@ -385,27 +403,56 @@ def locked_shell(args):
 
         for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             previous[signum] = signal.signal(signum, interrupted)
-        process = subprocess.Popen(['bash', *command], pass_fds=tuple(descriptors),
-                                   start_new_session=True, env=environment)
-        return process.wait()
+        selected_log = getattr(args, 'log', None)
+        log = Path(selected_log) if selected_log else Path(f'{args.lock}.verdict.log')
+        raw = Path(f'{args.lock}.raw.log')
+        wrapper_log = Path(f'{args.lock}.supervisor.log')
+        make_options = os.environ.get('MAKEFLAGS', '').split(' ', 1)[0]
+        dry_run = not make_options.startswith('-') and 'n' in make_options
+        if selected_log and not dry_run and args.goal in ('verify', 'verify-fast'):
+            stamp = Path('.gate.fast.sha' if args.goal == 'verify-fast' else '.gate.sha')
+            stamp.unlink(missing_ok=True)
+            verdict(log, RED, 'Gate verification has not completed')
+        supervised = argparse.Namespace(log=wrapper_log, raw=raw,
+                                        silence_seconds=getattr(args, 'silence_seconds',
+                                                                PROBE_DEFAULT_SECONDS),
+                                        stream=True, preserve_stderr=True, managed=False,
+                                        command=['bash', *command], environment=environment)
+        status = run(supervised)
+        if getattr(supervised, 'process', None) is not None:
+            stop(supervised.process)
+        if supervised.timed_out:
+            verdict(log, RED, wrapper_log.read_text().splitlines()[1])
+        if status == 0:
+            raw.unlink(missing_ok=True)
+            wrapper_log.unlink(missing_ok=True)
+        return status
     except GateInterrupted as error:
         return 128 + error.signum
+    except GateSilenceTimeout as error:
+        selected_log = getattr(args, 'log', None)
+        log = Path(selected_log) if selected_log else Path(f'{args.lock}.verdict.log')
+        verdict(log, RED, str(error))
+        print(f'gate-silence: {RED}: {error}', file=sys.stderr)
+        return 1
+    except PermissionError as error:
+        selected_log = getattr(args, 'log', None)
+        log = Path(selected_log) if selected_log else Path(f'{args.lock}.verdict.log')
+        verdict(log, RED, str(error))
+        if supervised is not None and getattr(supervised, 'process_pid', None) is not None:
+            print(f'gate-lock: failed to stop process group {supervised.process_pid}: {error}',
+                  file=sys.stderr)
+        else:
+            print(f'gate-lock: failed at {path}: {error}', file=sys.stderr)
+        return 1
     except (OSError, ValueError) as error:
         print(f'gate-lock: failed at {path}: {error}', file=sys.stderr)
         return 1
     finally:
-        try:
-            if process is not None:
-                stop(process)
-        except OSError as error:
-            print(f'gate-lock: failed to stop process group {process.pid}: {error}',
-                  file=sys.stderr)
-            return 1
-        finally:
-            for signum, handler in previous.items():
-                signal.signal(signum, handler)
-            for descriptor in reversed(descriptors):
-                os.close(descriptor)
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+        for descriptor in reversed(descriptors):
+            os.close(descriptor)
 
 
 def lock_held(args):
@@ -441,7 +488,9 @@ def lock_held(args):
                     return 1
                 raise
         return 0
-    except (KeyError, OSError, ValueError):
+    except (KeyError, OSError, ValueError) as error:
+        print(f'gate-lock: cannot inspect inherited lock descriptors ({error})',
+              file=sys.stderr)
         return 1
 
 
@@ -615,9 +664,13 @@ def run(args):
             bounded_seconds()
             previous_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
             try:
+                stderr = (subprocess.PIPE if getattr(args, 'preserve_stderr', False)
+                          else subprocess.STDOUT)
                 process = start_child(args.command, stdout=subprocess.PIPE,
-                                      stderr=subprocess.STDOUT, cwd=getattr(args, 'cwd', None),
+                                      stderr=stderr, cwd=getattr(args, 'cwd', None),
                                       env=getattr(args, 'environment', None))
+                args.process = process
+                args.process_pid = process.pid
             finally:
                 signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
             if received:
@@ -625,28 +678,39 @@ def run(args):
                     os.killpg(process.pid, received[0])
                 except ProcessLookupError:
                     pass
-            def copy_output():
+            output_lock = threading.Lock()
+
+            def copy_output(stream, terminal):
                 live = Path(args.log).open('ab') if getattr(args, 'live_log', False) else None
                 try:
-                    with process.stdout:
-                        while chunk := process.stdout.read1(OUTPUT_CHUNK_BYTES):
-                            output.write(chunk)
-                            output.flush()
-                            if live is not None:
-                                live.write(chunk)
-                                live.flush()
+                    with stream:
+                        while chunk := stream.read1(OUTPUT_CHUNK_BYTES):
+                            with output_lock:
+                                output.write(chunk)
+                                output.flush()
+                                if live is not None:
+                                    live.write(chunk)
+                                    live.flush()
                             if args.stream:
-                                sys.stdout.buffer.write(chunk)
-                                sys.stdout.buffer.flush()
+                                terminal.write(chunk)
+                                terminal.flush()
                 finally:
                     if live is not None:
                         live.close()
 
-            copier = threading.Thread(target=copy_output, daemon=True)
-            copier.start()
+            copiers = [threading.Thread(target=copy_output,
+                                        args=(process.stdout, sys.stdout.buffer), daemon=True)]
+            if getattr(args, 'preserve_stderr', False):
+                copiers.append(threading.Thread(target=copy_output,
+                                                args=(process.stderr,
+                                                      getattr(sys.stderr, 'buffer',
+                                                              sys.stdout.buffer)),
+                                                daemon=True))
+            for copier in copiers:
+                copier.start()
             last_size = 0
             last_growth = deadline - args.silence_seconds
-            while (process.poll() is None or copier.is_alive()) and not received:
+            while (process.poll() is None or any(copier.is_alive() for copier in copiers)) and not received:
                 size = raw.stat().st_size
                 if size > last_size:
                     last_size = size
@@ -658,14 +722,16 @@ def run(args):
                     termination_attempted = True
                     stop(process)
                     args.timed_out = True
-                    copier.join(timeout=STOP_SECONDS)
+                    for copier in copiers:
+                        copier.join(timeout=STOP_SECONDS)
                     message = (f'No command output for {args.silence_seconds:g}s; '
                                'recover: check the Nix daemon and Dagger engine')
                     verdict(args.log, RED, message)
                     print(f'gate-silence: {RED}: {message}', file=sys.stderr)
                     return 1
                 time.sleep(min(POLL_SECONDS, remaining))
-            copier.join(timeout=STOP_SECONDS)
+            for copier in copiers:
+                copier.join(timeout=STOP_SECONDS)
             if received:
                 termination_attempted = True
                 stop(process)
@@ -991,6 +1057,9 @@ def main():
     hold.add_argument('--evidence-lock', required=True)
     hold.add_argument('--wait', required=True, type=int)
     hold.add_argument('--goal', required=True)
+    hold.add_argument('--log')
+    hold.add_argument('--silence-seconds', type=silence_seconds,
+                      default=PROBE_DEFAULT_SECONDS)
     hold.add_argument('command', nargs=argparse.REMAINDER)
     inherited = commands.add_parser('lock-held')
     inherited.add_argument('--lock', required=True)

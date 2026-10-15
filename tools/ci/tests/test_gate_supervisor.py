@@ -101,6 +101,40 @@ class GateSupervisorTests(unittest.TestCase):
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
             self.assertFalse(args.raw.read_bytes())
 
+    def test_stalled_tcp_resolution_marks_red_within_silence_bound(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            args = Arguments(action='run', log=root / 'gate.log', raw=root / 'gate.raw.log',
+                             silence_seconds=0.25, stream=False, managed=True,
+                             engine='tcp://fixture.invalid:1234', docker_host='',
+                             command=[sys.executable, '-c', 'print("started")'])
+            entered = threading.Event()
+            release = threading.Event()
+
+            def stalled_resolver(*_args):
+                entered.set()
+                release.wait(5)
+                raise OSError('resolver stalled')
+
+            try:
+                with mock.patch.object(gate, 'hook_index_check', return_value=None):
+                    with mock.patch.object(gate, 'nix_check', return_value=None):
+                        with mock.patch.object(gate, 'dagger_variable', return_value=''):
+                            with mock.patch.object(gate.socket, 'create_connection',
+                                                   side_effect=stalled_resolver):
+                                with mock.patch.object(gate, 'start_child') as child:
+                                    started = time.monotonic()
+                                    self.assertEqual(gate.run(args), 1)
+                                    elapsed = time.monotonic() - started
+                                    child.assert_not_called()
+            finally:
+                release.set()
+            self.assertTrue(entered.is_set())
+            self.assertLess(elapsed, args.silence_seconds + 0.5)
+            self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
+            self.assertIn('engine resolution', args.log.read_text())
+            self.assertFalse(args.raw.read_bytes())
+
     def test_precommand_times_out_and_emits_failure_sentinel(self):
         with tempfile.TemporaryDirectory() as temporary:
             command = [sys.executable, '-c', 'import time; time.sleep(10)']

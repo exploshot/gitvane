@@ -101,10 +101,41 @@ class GateLockTests(unittest.TestCase):
             shutil.copyfile(ROOT / 'tools/ci' / name, root / 'tools/ci' / name)
         subprocess.run(['git', 'init', '-q', str(root)], check=True)
 
-    def command(self, lock, evidence, wait, script, goal='verify-fast'):
+    def command(self, lock, evidence, wait, script, goal='verify-fast', silence_seconds=None):
+        silence = (['--silence-seconds', str(silence_seconds)]
+                   if silence_seconds is not None else [])
         return [sys.executable, str(SOURCE), 'locked-shell', '--lock', str(lock),
                 '--evidence-lock', str(evidence), '--wait', str(wait), '--goal', goal,
-                '--', '-eu', '-o', 'pipefail', '-c', script]
+                *silence, '--', '-eu', '-o', 'pipefail', '-c', script]
+
+    def test_silent_locked_shell_kills_group_marks_red_and_releases_locks(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            lock = root / 'engine.lock'
+            evidence = root / 'evidence.lock'
+            marker = root / 'child.pid'
+            child = ('import os,pathlib,signal,sys,time; '
+                     'pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); '
+                     'signal.signal(signal.SIGTERM, lambda *_: sys.exit(0)); '
+                     'time.sleep(30)')
+            script = shlex.join([sys.executable, '-c', child, str(marker)])
+            started = time.monotonic()
+            result = subprocess.run(self.command(lock, evidence, 0, script,
+                                                 silence_seconds=1),
+                                    cwd=root, capture_output=True, text=True,
+                                    timeout=READY_SECONDS, check=False)
+            elapsed = time.monotonic() - started
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertLess(elapsed, READY_SECONDS)
+            self.assertTrue(marker.exists())
+            self.assertFalse(gate.group_alive(int(marker.read_text())))
+            self.assertEqual((root / f'{lock.name}.verdict.log').read_text().splitlines()[0],
+                             gate.RED)
+            self.assertIn('No command output', result.stderr)
+            acquired = subprocess.run(self.command(lock, evidence, 0, 'true'),
+                                      cwd=root, capture_output=True, text=True,
+                                      timeout=READY_SECONDS, check=False)
+            self.assertEqual(acquired.returncode, 0, acquired.stderr)
 
     def holder(self, lock, evidence, marker, cwd=None):
         script = f'printf ready > "{marker}"; sleep {HOLDER_SECONDS}'
@@ -234,16 +265,27 @@ class GateLockTests(unittest.TestCase):
             lock = root / 'engine.lock'
             evidence = root / 'evidence.lock'
             args = argparse.Namespace(lock=str(lock), evidence_lock=str(evidence), wait=0,
-                                      goal='verify-fast', command=['--', '-c', 'true'])
-            group = mock.Mock(pid=123)
-            group.poll.return_value = None
-            group.wait.return_value = 0
+                                      goal='verify-fast', silence_seconds=0.1,
+                                      command=['--', '-c', 'sleep 30'])
             denied = PermissionError(errno.EPERM, 'active process group')
-            with mock.patch.object(gate.subprocess, 'Popen', return_value=group):
-                with mock.patch.object(gate.os, 'killpg', side_effect=denied):
-                    with mock.patch.object(gate.sys, 'stderr', new_callable=io.StringIO) as output:
-                        self.assertEqual(gate.locked_shell(args), 1)
-            self.assertIn('gate-lock: failed to stop process group 123:', output.getvalue())
+            groups = []
+
+            def denied_stop(group):
+                groups.append(group.pid)
+                try:
+                    os.killpg(group.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                group.wait(timeout=READY_SECONDS)
+                raise denied
+
+            with mock.patch.object(gate, 'stop', side_effect=denied_stop):
+                with mock.patch.object(gate.sys, 'stderr', new_callable=io.StringIO) as output:
+                    self.assertEqual(gate.locked_shell(args), 1)
+            self.assertTrue(groups)
+            self.assertEqual(set(groups), {groups[0]})
+            self.assertIn(f'gate-lock: failed to stop process group {groups[0]}:',
+                          output.getvalue())
             self.assertNotIn('Traceback', output.getvalue())
             self.assertEqual(len(list(root.glob('*.lock'))), EXPECTED_LOCK_FILES)
             for path in (evidence, lock):

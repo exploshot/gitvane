@@ -66,7 +66,7 @@ class RustTestUserTests(unittest.TestCase):
         self.assertNotIn('...ROOT_OWNERSHIP_TEST_ARGS', verify_lane)
         self.assertIn('...ROOT_SSH_OWNERSHIP_TEST_ARGS', verify_lane)
         self.assertIn("SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'workspace', ROOT_OWNERSHIP_TEST, ROOT_SSH_OWNERSHIP_TEST", verify_lane)
-        self.assertIn('this.runPreparedTestShards(rustTestShards, RUST_TEST_MANIFEST, RUST_TEST_SHARDS)', verify_lane)
+        self.assertIn('this.runPreparedTestShards(preparedShards, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs)', verify_lane)
         self.assertIn("'runuser', '-u', 'rust-test'", (ROOT / 'tools/ci/sharded_cargo_tests.py').read_text())
         self.assertLess(verify_lane.index('...ROOT_SSH_OWNERSHIP_TEST_ARGS'), verify_lane.index('this.rustTestContainer(rust)'))
         self.assertIn('...ROOT_OWNERSHIP_TEST_ARGS', package_lane)

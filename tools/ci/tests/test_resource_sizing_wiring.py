@@ -246,7 +246,8 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertEqual(source.count("'debug-mcp'"), 1)
         self.assertEqual(source.count("'release-default'"), 1)
         self.assertIn('CARGO_GENERATED_TYPES_VOLUME', self.method(source, 'rawGeneratedTypes'))
-        self.assertIn('this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs))', self.method(source, 'repositoryLeaseTests'))
+        self.assertIn('const jobs = await this.probedCargoJobs(source, cargoJobs)', self.method(source, 'repositoryLeaseTests'))
+        self.assertIn('this.rustToolchainContainer(source, jobs)', self.method(source, 'repositoryLeaseTests'))
         verify = self.method(source, 'verify')
         self.assertIn(
             'let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs)), runId)',
@@ -262,21 +263,22 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertIn('laneTiming(name, started)', verify)
         self.assertEqual(source.count('ci_lane_time lane=${name} elapsed_s='), 1)
 
-    def test_real_snapshot_acceptance_runs_beside_the_workspace_tests(self):
+    def test_real_snapshot_acceptance_shares_the_rust_lane_budget(self):
         source = SOURCE.read_text()
         verify = self.method(source, 'verify')
         self.assertIn("const CARGO_REAL_ACCEPTANCE = 'tools/ci/acceptance/run_parallel.py'", source)
         self.assertIn("const CARGO_REAL_ACCEPTANCE_JOBS = '1'", source)
         self.assertIn("acceptanceRust = rust.withEnvVariable('CARGO_BUILD_JOBS', CARGO_REAL_ACCEPTANCE_JOBS)", verify)
         self.assertIn(".withExec(['python3', CARGO_REAL_ACCEPTANCE])", verify)
-        self.assertIn('return completedOutputs([', verify)
-        self.assertIn('rust.stdout(),', verify)
-        self.assertIn('acceptanceRust.stdout()', verify)
+        self.assertIn('return verifyLanes([', verify)
+        self.assertIn("{ name: 'workspace', run: () => rust.stdout() }", verify)
+        self.assertIn("{ name: 'acceptance', run: () => acceptance.stdout() }", verify)
+        self.assertIn('maxConcurrent: 1, reportAll: true', verify)
         self.assertNotIn(".withExec(['python3', 'tools/ci/acceptance/cargo_snapshot_real.py'])", verify)
         precompile = ".withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'workspace', ROOT_OWNERSHIP_TEST, ROOT_SSH_OWNERSHIP_TEST])"
         lease_compile = ".withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease'])"
         discovery = ".withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST"
-        execution = 'this.runPreparedTestShards(rustTestShards, RUST_TEST_MANIFEST, RUST_TEST_SHARDS)'
+        execution = 'this.runPreparedTestShards(preparedShards, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs)'
         self.assertEqual(verify.count(precompile), 1)
         self.assertEqual(verify.count(lease_compile), 1)
         self.assertLess(verify.index(precompile), verify.index(lease_compile))
@@ -285,6 +287,16 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertLess(verify.index(discovery), verify.index('rust = this.rustTestContainer(rust)'))
         self.assertLess(verify.index(discovery), verify.index(execution))
         self.assertIn('mcpRust = rust', verify)
+
+    def test_shard_concurrency_uses_the_cargo_job_budget(self):
+        source = SOURCE.read_text()
+        shards = self.method(source, 'runPreparedTestShards')
+        self.assertIn('const output = await verifyLanes(', shards)
+        self.assertIn('maxConcurrent: Math.min(count, cargoJobs)', shards)
+        self.assertIn('reportAll: true', shards)
+        self.assertIn('Number(population[3]) !== Number(population[2])', shards)
+        runner = (ROOT / 'tools/ci/sharded_cargo_tests.py').read_text()
+        self.assertIn("command.append('--test-threads=1')", runner)
 
     def test_tauri_mcp_rust_uses_its_isolated_volume(self):
         source = SOURCE.read_text()

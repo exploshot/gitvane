@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'sharded_cargo_tests.py'
@@ -59,8 +60,10 @@ class ShardedCargoTests(unittest.TestCase):
             executable.write_text(
                 '#!/usr/bin/env python3\n'
                 'import sys\n'
-                'names = [value for value in sys.argv[1:] if value != "--exact"]\n'
-                'print(f"running {len(names)} tests")\n'
+                'names = [value for value in sys.argv[1:] '
+                'if not value.startswith("--")]\n'
+                'assert "--test-threads=1" in sys.argv\n'
+                'for name in names: print(f"test {name} ... ok")\n'
                 'print(f"test result: ok. {len(names)} passed; 0 failed; '
                 '0 ignored; 0 measured; 0 filtered out; finished in 0.00s")\n'
             )
@@ -70,6 +73,93 @@ class ShardedCargoTests(unittest.TestCase):
             item['cwd'] = directory
             self.assertEqual(shards.run_binary(item, ['one', 'two'], False),
                              (True, 2))
+
+    def test_workspace_feature_pin_is_selected_for_the_runtime_binary(self):
+        runtime = binary('workspace-runtime', 'workspace_runtime_integration',
+                         ['lease_gate::one', 'other::two', 'repository_leases::three'])
+        other = binary('workspace-runtime', 'runtime_extra', ['other::two'])
+        with mock.patch.dict(shards.lane_population.CONSOLIDATED_TESTS,
+                             {'workspace-runtime': ('workspace_runtime_integration', 2)},
+                             clear=True), mock.patch.object(shards.lane_population,
+                                                            'FEATURE_TESTS',
+                                                            ('workspace-runtime',
+                                                             'workspace_runtime_integration',
+                                                             'lease-test-support', 3)), \
+                mock.patch.object(shards.lane_population, 'FILTERED_TESTS', {}), \
+                mock.patch.object(shards.lane_population, 'ADDITIONAL_TESTS', ()), \
+                mock.patch.object(shards.lane_population, 'check_discovered_names') as check:
+            shards.check_pinned_inventory([runtime, other], 'workspace', [])
+        check.assert_called_once_with('workspace-runtime',
+                                      'workspace_runtime_integration', 3,
+                                      runtime['names'], [('3', '0')],
+                                      'lease-test-support', None)
+
+    def test_binary_pin_still_rejects_a_genuine_mismatch(self):
+        item = binary('unlisted-package', 'integration', ['one'])
+        with self.assertRaisesRegex(ValueError, 'expected 2 discovered tests'):
+            shards.check_inventory(item, 2)
+
+    def test_ignored_test_and_filtered_name_are_accounted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / 'harness'
+            executable.write_text(
+                '#!/usr/bin/env python3\n'
+                'import sys\n'
+                'assert "--test-threads=1" in sys.argv\n'
+                'print("test one ... ok")\n'
+                'print("test two ... ignored")\n'
+                'print("test result: ok. 1 passed; 0 failed; 1 ignored; '
+                '0 measured; 1 filtered out; finished in 0.00s")\n'
+            )
+            executable.chmod(0o755)
+            item = binary('store', 'store_integration', ['one', 'two', 'three'],
+                          str(executable))
+            item['cwd'] = directory
+            self.assertEqual(shards.run_binary(item, ['one', 'two'], False),
+                             (True, 2))
+
+    def test_same_summary_with_wrong_outcome_name_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / 'harness'
+            executable.write_text(
+                '#!/usr/bin/env python3\n'
+                'print("test other ... ok")\n'
+                'print("test result: ok. 1 passed; 0 failed; 0 ignored; '
+                '0 measured; 0 filtered out; finished in 0.00s")\n'
+            )
+            executable.chmod(0o755)
+            item = binary('store', 'store_integration', ['one'], str(executable))
+            item['cwd'] = directory
+            self.assertEqual(shards.run_binary(item, ['one'], False), (False, 1))
+
+    def test_same_name_in_separate_binaries_is_counted_twice(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / 'harness'
+            executable.write_text(
+                '#!/usr/bin/env python3\n'
+                'print("test repository_leases::one ... ok")\n'
+                'print("test result: ok. 1 passed; 0 failed; 0 ignored; '
+                '0 measured; 0 filtered out; finished in 0.00s")\n'
+            )
+            executable.chmod(0o755)
+            first = binary('package', 'first', ['repository_leases::one'],
+                           str(executable))
+            second = binary('package', 'second', ['repository_leases::one'],
+                            str(executable))
+            first['cwd'] = second['cwd'] = directory
+            manifest = {'mode': 'lease', 'skips': [], 'selected': 2,
+                        'binaries': [first, second]}
+            path = Path(directory) / 'manifest.json'
+            path.write_text(json.dumps(manifest))
+            shards.run(path, 0, 1)
+
+    def test_empty_population_fails_before_execution(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'manifest.json'
+            path.write_text(json.dumps({'mode': 'workspace', 'skips': [],
+                                        'selected': 0, 'binaries': []}))
+            with self.assertRaisesRegex(ValueError, 'has no selected tests'):
+                shards.run(path, 0, 1)
 
     def test_empty_shard_fails_before_execution(self):
         item = binary('agents', 'worker', ['worker::one'])

@@ -219,21 +219,6 @@ function laneTiming(name: string, started: number): string {
   return `ci_lane_time lane=${name} elapsed_s=${((Date.now() - started) / MILLISECONDS_PER_SECOND).toFixed(LANE_TIMING_DECIMAL_PLACES)}`
 }
 
-async function completedOutputs(tasks: Promise<string>[]): Promise<string> {
-  const settled = await Promise.allSettled(tasks)
-  const output = settled.map((result, index) => {
-    if (result.status === 'fulfilled') return result.value
-    const cause = result.reason
-    if (typeof cause === 'object' && cause !== null && 'stdout' in cause && 'stderr' in cause
-      && typeof cause.stdout === 'string' && typeof cause.stderr === 'string') {
-      return `task ${index} failed: ${String(cause)}\n${cause.stdout}\n${cause.stderr}`
-    }
-    return `task ${index} failed: ${String(cause)}`
-  })
-  if (settled.some(result => result.status === 'rejected')) throw new Error(output.join('\n'))
-  return output.join('\n')
-}
-
 function remoteLiveTestExecutablePath(buildLog: string, testName: string): string {
   for (const line of buildLog.split('\n')) {
     const trimmed = line.trim()
@@ -1068,22 +1053,25 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   private async repositoryLeaseTestsBody(source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
-    const prepared = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs))), runId)
+    const jobs = await this.probedCargoJobs(source, cargoJobs)
+    const prepared = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, jobs)), runId)
       .withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease'])
-    return this.runPreparedTestShards(prepared, LEASE_TEST_MANIFEST, LEASE_TEST_SHARDS)
+    return this.runPreparedTestShards(prepared, LEASE_TEST_MANIFEST, LEASE_TEST_SHARDS, jobs)
   }
 
-  private async runPreparedTestShards(prepared: Container, manifest: string, count: number): Promise<string> {
-    const output = await completedOutputs(Array.from({ length: count }, (_, index) => prepared
-      .withExec(['python3', SHARDED_CARGO_TESTS, 'run', manifest, String(index), String(count)])
-      .stdout()))
+  private async runPreparedTestShards(prepared: Container, manifest: string, count: number, cargoJobs: number): Promise<string> {
+    const output = await verifyLanes(Array.from({ length: count }, (_, index) => ({
+      name: `shard-${index}`,
+      run: () => prepared.withExec(['python3', SHARDED_CARGO_TESTS, 'run', manifest, String(index), String(count)]).stdout(),
+    })), { maxConcurrent: Math.min(count, cargoJobs), reportAll: true })
     const inventory = JSON.parse(await prepared.file(manifest).contents()) as { selected: number }
-    const populations = [...output.matchAll(/^LANE_POPULATION shard=(\d+) selected=(\d+) ran=(\d+) binaries=(\d+)$/gm)]
+    const populations = [...output.matchAll(/^LANE_POPULATION shard=(\d+) selected=(\d+) accounted=(\d+) binaries=(\d+)$/gm)]
     if (!Number.isSafeInteger(inventory.selected) || inventory.selected < 1
       || populations.length !== count
       || new Set(populations.map(population => Number(population[1]))).size !== count
-      || populations.some(population => Number(population[2]) < 1 || Number(population[3]) < 1)
-      || populations.reduce((total, population) => total + Number(population[2]), 0) !== inventory.selected) {
+      || populations.some(population => Number(population[2]) < 1
+        || Number(population[3]) !== Number(population[2]) || Number(population[4]) < 1)
+      || populations.reduce((total, population) => total + Number(population[3]), 0) !== inventory.selected) {
       throw new Error('shard populations do not equal the pinned test inventory')
     }
     return output
@@ -1091,7 +1079,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private async verifyRepositoryLeaseTests(source: Directory, runId: string, cargoJobs: number, prepared?: Container): Promise<string> {
     if (prepared === undefined) return this.repositoryLeaseTestsBody(source, runId, cargoJobs)
-    return this.runPreparedTestShards(prepared, LEASE_TEST_MANIFEST, LEASE_TEST_SHARDS)
+    return this.runPreparedTestShards(prepared, LEASE_TEST_MANIFEST, LEASE_TEST_SHARDS, cargoJobs)
   }
 
   @func()
@@ -1434,12 +1422,15 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--features', 'mcp-bridge', '--test', 'ngg_integration', '--', 'mcp_authentication::'])
     }
     const runRust = async (): Promise<string> => {
-      return completedOutputs([
-        rust.stdout(),
-        ...(rustTestShards === undefined ? [] : [this.runPreparedTestShards(rustTestShards, RUST_TEST_MANIFEST, RUST_TEST_SHARDS)]),
-        ...(mcpRust === undefined ? [] : [mcpRust.stdout()]),
-        ...(acceptanceRust === undefined ? [] : [acceptanceRust.stdout()]),
-      ])
+      const preparedShards = rustTestShards
+      const mcp = mcpRust
+      const acceptance = acceptanceRust
+      return verifyLanes([
+        ...(preparedShards === undefined ? [] : [{ name: 'shards', run: () => this.runPreparedTestShards(preparedShards, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs) }]),
+        { name: 'workspace', run: () => rust.stdout() },
+        ...(mcp === undefined ? [] : [{ name: 'mcp', run: () => mcp.stdout() }]),
+        ...(acceptance === undefined ? [] : [{ name: 'acceptance', run: () => acceptance.stdout() }]),
+      ], { maxConcurrent: 1, reportAll: true })
     }
 
     const laneRunners: Record<(typeof VERIFY_LANE_NAMES)[number], () => Promise<string>> = {

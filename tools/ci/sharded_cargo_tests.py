@@ -25,6 +25,8 @@ TEST_SUMMARY = re.compile(
     r'^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; '
     r'(\d+) ignored; (\d+) measured; (\d+) filtered out;', re.MULTILINE,
 )
+TEST_OUTCOME = re.compile(r'^test (.+?) \.\.\. (?:ok|FAILED|ignored|bench:)',
+                          re.MULTILINE)
 TARGET_ROOT = Path('/src/target').resolve()
 SOURCE_ROOT = Path('/src').resolve()
 
@@ -81,6 +83,31 @@ def check_inventory(binary, expected, features=None, skip=None):
     )
 
 
+def check_pinned_inventory(ordered, mode, skips):
+    if mode == 'lease':
+        feature = lane_population.FEATURE_TESTS
+        check_inventory(matching_binary(ordered, feature[0], feature[1]),
+                        feature[3], features=feature[2])
+        return
+    for package, (target, expected) in lane_population.CONSOLIDATED_TESTS.items():
+        binary = matching_binary(ordered, package, target)
+        feature = lane_population.FEATURE_TESTS
+        if (package, target) == feature[:2]:
+            check_inventory(binary, feature[3], features=feature[2])
+        else:
+            check_inventory(binary, expected)
+        if package in lane_population.FILTERED_TESTS:
+            skip, filtered_expected = lane_population.FILTERED_TESTS[package]
+            check_inventory(binary, filtered_expected, skip=skip)
+    for package, target, expected in lane_population.ADDITIONAL_TESTS:
+        check_inventory(matching_binary(ordered, package, target), expected)
+    for skip in skips:
+        matches = sum(name.rsplit('::', 1)[-1] == skip
+                      for binary in ordered for name in binary['names'])
+        if matches != 1:
+            raise ValueError(f'{skip}: expected one ownership test, found {matches}')
+
+
 def prepare(path, mode, skips):
     if mode not in ('workspace', 'lease'):
         raise ValueError(f'unknown test mode: {mode}')
@@ -124,24 +151,7 @@ def prepare(path, mode, skips):
         raise ValueError('Cargo compiled no test binaries')
     ordered = sorted(binaries.values(), key=lambda binary:
                      (binary['package'], binary['target'], binary['executable']))
-    if mode == 'lease':
-        feature = lane_population.FEATURE_TESTS
-        check_inventory(matching_binary(ordered, feature[0], feature[1]),
-                        feature[3], features=feature[2])
-    else:
-        for package, (target, expected) in lane_population.CONSOLIDATED_TESTS.items():
-            binary = matching_binary(ordered, package, target)
-            check_inventory(binary, expected)
-            if package in lane_population.FILTERED_TESTS:
-                skip, filtered_expected = lane_population.FILTERED_TESTS[package]
-                check_inventory(binary, filtered_expected, skip=skip)
-        for package, target, expected in lane_population.ADDITIONAL_TESTS:
-            check_inventory(matching_binary(ordered, package, target), expected)
-        for skip in skips:
-            matches = sum(name.rsplit('::', 1)[-1] == skip
-                          for binary in binaries.values() for name in binary['names'])
-            if matches != 1:
-                raise ValueError(f'{skip}: expected one ownership test, found {matches}')
+    check_pinned_inventory(ordered, mode, skips)
     selected = sum(len(selected_names(binary, mode, skips)) for binary in ordered)
     if selected == 0:
         raise ValueError('test inventory is empty')
@@ -180,7 +190,10 @@ def run_binary(binary, names, unprivileged):
         f'{TARGET_ROOT}/debug/deps:{TARGET_ROOT}/debug:'
         f'{environment.get("LD_LIBRARY_PATH", "")}'
     )
-    command = [binary['executable'], *names, '--exact'] if names else [binary['executable']]
+    command = [binary['executable'], *names]
+    if names:
+        command.append('--exact')
+    command.append('--test-threads=1')
     if unprivileged:
         command = ['runuser', '-u', 'rust-test', '--', 'env',
                    'HOME=/home/rust-test',
@@ -194,12 +207,19 @@ def run_binary(binary, names, unprivileged):
     summaries = TEST_SUMMARY.findall(result.stdout)
     if result.returncode or len(summaries) != 1:
         return False, 0
-    passed, failed, ignored, measured, _ = map(int, summaries[0])
-    if failed:
-        return False, passed + failed
-    if names and passed + failed + ignored + measured != len(names):
-        return False, passed + failed
-    return True, passed + failed
+    passed, failed, ignored, measured, filtered = map(int, summaries[0])
+    accounted = passed + failed + ignored + measured
+    outcomes = TEST_OUTCOME.findall(result.stdout)
+    expected = names if names else binary['names']
+    if (accounted != len(expected)
+            or filtered != len(binary['names']) - len(expected)
+            or len(outcomes) != accounted
+            or sorted(outcomes) != sorted(expected)):
+        print(f'{binary["package"]}/{binary["target"]}: expected '
+              f'{len(expected)} selected names, found {accounted} summary '
+              f'and {len(outcomes)} outcomes', flush=True)
+        return False, accounted
+    return failed == 0, accounted
 
 
 def run(path, shard, shard_count):
@@ -216,16 +236,18 @@ def run(path, shard, shard_count):
     chosen = selections[shard]
     if not any(names for _, names in chosen):
         raise ValueError(f'shard {shard} has no selected tests')
-    passed = 0
+    accounted = 0
     failures = 0
     for binary, names in chosen:
         ok, count = run_binary(binary, names, manifest['mode'] == 'workspace')
-        passed += count
+        accounted += count
         failures += not ok
-    print(f'LANE_POPULATION shard={shard} selected={sum(len(names) for _, names in chosen)} '
-          f'ran={passed} binaries={len(chosen)}', flush=True)
-    if passed == 0 or failures:
-        raise ValueError(f'shard {shard}: {passed} tests ran, {failures} binaries failed')
+    selected = sum(len(names) for _, names in chosen)
+    print(f'LANE_POPULATION shard={shard} selected={selected} '
+          f'accounted={accounted} binaries={len(chosen)}', flush=True)
+    if accounted != selected or failures:
+        raise ValueError(f'shard {shard}: {accounted} tests accounted, '
+                         f'expected {selected}; {failures} binaries failed')
 
 
 def main(arguments):

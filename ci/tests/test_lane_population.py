@@ -724,7 +724,7 @@ class LaneWiring(unittest.TestCase):
         body = self.lane('repositoryLeaseTests')
         self.assertEqual(body.count('.withExec('), 1)
         self.assertIn("SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease'", body)
-        self.assertIn('this.runPreparedTestShards(prepared, LEASE_TEST_MANIFEST, LEASE_TEST_SHARDS)', body)
+        self.assertIn('this.runPreparedTestShards(prepared, LEASE_TEST_MANIFEST, LEASE_TEST_SHARDS, jobs)', body)
         self.assertIn('const LEASE_TEST_SHARDS = 2', self.text)
         self.assertIn(".withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease'])", self.text)
 
@@ -742,10 +742,11 @@ class LaneWiring(unittest.TestCase):
         self.assertIn('mcpRust = rust', body)
         self.assertIn("mcpRust = rust\n        .withExec([...CARGO_SNAPSHOT, 'test'", body)
         self.assertEqual(runners.get('rust'), 'runRust()')
-        self.assertIn('return completedOutputs([', body)
-        self.assertIn('rust.stdout(),', body)
-        self.assertIn('mcpRust.stdout()', body)
-        self.assertIn('acceptanceRust.stdout()', body)
+        self.assertIn('return verifyLanes([', body)
+        self.assertIn("{ name: 'workspace', run: () => rust.stdout() }", body)
+        self.assertIn("{ name: 'mcp', run: () => mcp.stdout() }", body)
+        self.assertIn("{ name: 'acceptance', run: () => acceptance.stdout() }", body)
+        self.assertIn('maxConcurrent: 1, reportAll: true', body)
         for name, expression in runners.items():
             if name == 'rust':
                 continue

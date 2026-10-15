@@ -1926,6 +1926,9 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "repository_lease_malformed_control_record" => {
             Ok(IpcErrorCode::RepositoryLeaseMalformedControlRecord)
         }
+        "repository_lease_foreign_control_record" => {
+            Ok(IpcErrorCode::RepositoryLeaseForeignControlRecord)
+        }
         "repository_lease_not_found" => Ok(IpcErrorCode::RepositoryLeaseNotFound),
         "repository_lease_foreign_owner" => Ok(IpcErrorCode::RepositoryLeaseForeignOwner),
         "repository_lease_capacity" => Ok(IpcErrorCode::RepositoryLeaseCapacity),

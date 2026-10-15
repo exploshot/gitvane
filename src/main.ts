@@ -1,5 +1,7 @@
 import { createPinia } from 'pinia'
 import { createApp } from 'vue'
+import { listen } from '@tauri-apps/api/event'
+import { isTauri } from '@tauri-apps/api/core'
 
 import App from './App.vue'
 import { MESSAGE_COPY } from '@/constants/messages'
@@ -10,6 +12,7 @@ import './styles/tailwind.css'
 const pinia = createPinia()
 const app = createApp(App).use(pinia)
 const messages = useMessagesStore(pinia)
+const LEASE_REINITIALIZED_EVENT = 'repository-lease-reinitialized'
 function reportFailure(reason: unknown): void {
   const detail = errorMessage(reason, MESSAGE_COPY.runtimeFailure)
   messages.add({ key: `runtime:${detail}`, identity: { kind: 'message', subject: `runtime:${detail}` },
@@ -17,4 +20,10 @@ function reportFailure(reason: unknown): void {
 }
 app.config.errorHandler = reportFailure
 window.addEventListener('unhandledrejection', event => reportFailure(event.reason))
+if (isTauri()) void listen<unknown>(LEASE_REINITIALIZED_EVENT, event => {
+  if (typeof event.payload !== 'string' || event.payload.length === 0) return
+  messages.add({ key: `repository-lease-reinitialized:${event.payload}`, severity: 'info',
+    source: MESSAGE_COPY.runtimeSource, text: MESSAGE_COPY.leaseReinitialized,
+    detail: `${MESSAGE_COPY.leaseBackup}: ${event.payload}` })
+}).catch(reportFailure)
 app.mount('#app')

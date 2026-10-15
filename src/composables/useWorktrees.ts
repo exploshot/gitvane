@@ -34,7 +34,7 @@ export const IPC_ERROR_CODES = [
   'repository_path_unavailable', 'repository_not_in_session', 'repository_scope_busy',
   'advisory_corpus_sync_busy',
   'repository_lease_state_unavailable', 'repository_lease_closed', 'repository_lease_pending',
-  'repository_lease_fenced', 'repository_lease_malformed_control_record', 'repository_lease_not_found',
+  'repository_lease_fenced', 'repository_lease_malformed_control_record', 'repository_lease_foreign_control_record', 'repository_lease_not_found',
   'repository_lease_foreign_owner', 'repository_lease_capacity', 'repository_lease_invalid_input',
   'repository_lease_invalid_clock', 'repository_lease_generation_exhausted',
   'repository_lease_random_unavailable',

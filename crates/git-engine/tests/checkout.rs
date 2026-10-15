@@ -315,7 +315,7 @@ fn delete_unmerged_branch_requires_explicit_opt_in() {
     assert!(matches!(
         error,
         Error::BranchMutationRefused { branch_name, detail }
-            if branch_name == TOPIC && detail.contains("not merged")
+            if branch_name == TOPIC && detail.contains("not merged into HEAD")
     ));
     assert_eq!(
         fixture.local.find_branch(TOPIC, BranchType::Local).unwrap().get().target(),
@@ -326,6 +326,57 @@ fn delete_unmerged_branch_requires_explicit_opt_in() {
         fixture.local.find_branch(TOPIC, BranchType::Local).err().unwrap().code(),
         git2::ErrorCode::NotFound
     );
+}
+
+#[test]
+fn delete_uses_upstream_when_head_does_not_contain_branch() {
+    let fixture = BareRemoteFixture::new("branch-delete-upstream-merged");
+    let tip = remote_topic(&fixture);
+    assert_ne!(fixture.local.head().unwrap().target(), Some(tip));
+    fixture
+        .local
+        .find_branch(TOPIC, BranchType::Local)
+        .unwrap()
+        .set_upstream(Some("origin/main"))
+        .unwrap();
+    delete(&fixture, TOPIC, false).unwrap();
+    assert!(fixture.local.find_branch(TOPIC, BranchType::Local).is_err());
+}
+
+#[test]
+fn delete_refusal_names_upstream_when_neither_target_contains_branch() {
+    let fixture = BareRemoteFixture::new("branch-delete-upstream-unmerged");
+    let initial = fixture.local.head().unwrap().target().unwrap();
+    remote_topic(&fixture);
+    fixture
+        .local
+        .find_reference(TRACKING_REF)
+        .unwrap()
+        .set_target(initial, "fixture upstream behind topic")
+        .unwrap();
+    fixture
+        .local
+        .find_branch(TOPIC, BranchType::Local)
+        .unwrap()
+        .set_upstream(Some("origin/main"))
+        .unwrap();
+    let error = delete(&fixture, TOPIC, false).unwrap_err();
+    assert!(matches!(error, Error::BranchMutationRefused { detail, .. }
+        if detail.contains(TRACKING_REF)));
+    assert!(fixture.local.find_branch(TOPIC, BranchType::Local).is_ok());
+}
+
+#[test]
+fn delete_does_not_fall_back_to_head_for_missing_configured_upstream() {
+    let fixture = BareRemoteFixture::new("branch-delete-missing-upstream");
+    create(&fixture, TOPIC, MAIN_BRANCH).unwrap();
+    let mut branch = fixture.local.find_branch(TOPIC, BranchType::Local).unwrap();
+    branch.set_upstream(Some("origin/main")).unwrap();
+    fixture.local.config().unwrap().set_str("branch.topic.merge", "refs/heads/missing").unwrap();
+    let error = delete(&fixture, TOPIC, false).unwrap_err();
+    assert!(matches!(error, Error::BranchMutationRefused { detail, .. }
+        if detail.contains("refs/heads/missing")));
+    assert!(fixture.local.find_branch(TOPIC, BranchType::Local).is_ok());
 }
 
 #[test]

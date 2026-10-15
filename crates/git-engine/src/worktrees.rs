@@ -31,7 +31,7 @@ use crate::{
         git_err, open_admitted_linked_worktree, open_repository, repository_directory_error,
         with_admitted_worktree,
     },
-    status::{get_repository_status, worktree_ignored_path_count},
+    status::get_repository_status,
     validation::{local_branch_name_is_valid, validated_oid, validated_repo_path},
 };
 
@@ -1300,28 +1300,45 @@ pub fn remove_worktree(
     worktree_path: &str,
     force: u8,
 ) -> Result<WorktreeState, Error> {
-    remove_worktree_internal(repo_path, worktree_path, force, false, false)
+    remove_worktree_internal(repo_path, worktree_path, force, false)
 }
 
 pub fn remove_worktree_registration(
     repo_path: &str,
     worktree_path: &str,
 ) -> Result<WorktreeState, Error> {
-    remove_worktree_internal(repo_path, worktree_path, 0, false, true)
+    remove_worktree_internal(repo_path, worktree_path, 0, true)
 }
 
 pub(crate) fn remove_ignored_only_worktree(
     repo_path: &str,
     worktree_path: &str,
 ) -> Result<WorktreeState, Error> {
-    remove_worktree_internal(repo_path, worktree_path, 0, true, false)
+    remove_worktree_internal(repo_path, worktree_path, 0, false)
+}
+
+fn worktree_removal_counts(repo: &Repository) -> Result<(usize, usize), Error> {
+    let mut options = StatusOptions::new();
+    options.include_untracked(true).recurse_untracked_dirs(false).include_ignored(false);
+    let statuses =
+        repo.statuses(Some(&mut options)).map_err(|err| git_err(REMOVE_OPERATION, err))?;
+    let mut modified = 0;
+    let mut untracked = 0;
+    for entry in statuses.iter() {
+        let status = entry.status();
+        if status.contains(GitStatus::WT_NEW) {
+            untracked += 1;
+        } else if status != GitStatus::CURRENT {
+            modified += 1;
+        }
+    }
+    Ok((modified, untracked))
 }
 
 fn remove_worktree_internal(
     repo_path: &str,
     worktree_path: &str,
     force: u8,
-    allow_ignored: bool,
     registration_only: bool,
 ) -> Result<WorktreeState, Error> {
     let repo = open_repository(repo_path)?;
@@ -1389,17 +1406,14 @@ fn remove_worktree_internal(
         return Err(Error::WorktreeRemoveLocked { worktree_path: worktree_path.to_string() });
     }
 
-    if force < FORCE_OVERRIDE_DIRTY && !state.status.entries.is_empty() {
-        return Err(Error::WorktreeRemoveDirty { worktree_path: worktree_path.to_string() });
-    }
-    if checkout_exists && force < FORCE_OVERRIDE_DIRTY && !allow_ignored {
-        let linked =
-            open_admitted_linked_worktree(Path::new(&state.worktree.path), REMOVE_OPERATION)?;
-        let count = worktree_ignored_path_count(&linked)?;
-        if count > 0 {
-            return Err(Error::WorktreeRemoveIgnored {
-                worktree_path: state.worktree.path.clone(),
-                count,
+    if checkout_exists && force < FORCE_OVERRIDE_DIRTY {
+        let linked = open_admitted_linked_worktree(checkout, REMOVE_OPERATION)?;
+        let (modified, untracked) = worktree_removal_counts(&linked)?;
+        if modified + untracked > 0 {
+            return Err(Error::WorktreeRemoveDirtyCounts {
+                worktree_path: worktree_path.to_string(),
+                modified,
+                untracked,
             });
         }
     }
@@ -4091,7 +4105,8 @@ fn worktree_removal_blockers(
     if force < FORCE_OVERRIDE_DIRTY {
         let linked =
             open_admitted_linked_worktree(Path::new(&state.worktree.path), STATE_OPERATION)?;
-        if !state.status.entries.is_empty() || worktree_ignored_path_count(&linked)? > 0 {
+        let (modified, untracked) = worktree_removal_counts(&linked)?;
+        if modified + untracked > 0 {
             blockers.push(ConsequenceBlocker::DirtyWorktree);
         }
     }

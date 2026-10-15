@@ -29,7 +29,7 @@ const INVALID_STATE: &str =
     "branch mutation requires a repository without an operation in progress";
 const CURRENT_BRANCH: &str = "cannot delete the current HEAD branch";
 const BRANCH_EXISTS: &str = "branch already exists";
-const UNMERGED_BRANCH: &str = "branch is not merged into HEAD; explicit opt-in required";
+const UNMERGED_BRANCH: &str = "branch is not merged into";
 const NON_UTF8_REMOTE: &str = "remote name is not UTF-8";
 const WORKTREE_REQUIRED: &str = "checkout requires a working directory";
 const OCCUPIED_BRANCH: &str = "branch is checked out in another worktree";
@@ -220,11 +220,61 @@ pub fn delete_branch(repo_path: &str, request: &BranchDeleteRequest) -> Result<(
             detail: CURRENT_BRANCH.into(),
         });
     }
-    if !request.force && !branch_is_merged(&repo, &branch, DELETE)? {
-        return Err(Error::BranchMutationRefused {
-            branch_name: request.branch_name.clone(),
-            detail: UNMERGED_BRANCH.into(),
-        });
+    if !request.force {
+        let upstream = match branch.upstream() {
+            Ok(upstream) => Some(upstream),
+            Err(err) if err.code() == ErrorCode::NotFound => {
+                let config = repo.config().map_err(|err| git_err(DELETE, err))?;
+                let key = format!("branch.{}.merge", request.branch_name);
+                match config.get_string(&key) {
+                    Ok(configured) => {
+                        return Err(Error::BranchMutationRefused {
+                            branch_name: request.branch_name.clone(),
+                            detail: format!(
+                                "{UNMERGED_BRANCH} configured upstream {configured}; explicit opt-in required"
+                            ),
+                        });
+                    }
+                    Err(err) if err.code() == ErrorCode::NotFound => None,
+                    Err(err) => return Err(git_err(DELETE, err)),
+                }
+            }
+            Err(err) => return Err(git_err(DELETE, err)),
+        };
+        let (target, target_name) = match &upstream {
+            Some(upstream) => {
+                let name = upstream.get().name().map_err(|err| git_err(DELETE, err))?.to_owned();
+                (upstream.get().peel_to_commit().map_err(|err| git_err(DELETE, err))?, name)
+            }
+            None => {
+                let head = match repo.head() {
+                    Ok(head) => head,
+                    Err(err)
+                        if matches!(err.code(), ErrorCode::NotFound | ErrorCode::UnbornBranch) =>
+                    {
+                        return Err(Error::BranchMutationRefused {
+                            branch_name: request.branch_name.clone(),
+                            detail: format!(
+                                "{UNMERGED_BRANCH} {HEAD_REVISION}; explicit opt-in required"
+                            ),
+                        });
+                    }
+                    Err(err) => return Err(git_err(DELETE, err)),
+                };
+                (head.peel_to_commit().map_err(|err| git_err(DELETE, err))?, HEAD_REVISION.into())
+            }
+        };
+        let tip = branch.get().peel_to_commit().map_err(|err| git_err(DELETE, err))?;
+        let merged = target.id() == tip.id()
+            || repo
+                .graph_descendant_of(target.id(), tip.id())
+                .map_err(|err| git_err(DELETE, err))?;
+        if !merged {
+            return Err(Error::BranchMutationRefused {
+                branch_name: request.branch_name.clone(),
+                detail: format!("{UNMERGED_BRANCH} {target_name}; explicit opt-in required"),
+            });
+        }
     }
     if let Some(expected_tip_oid) = &request.expected_tip_oid {
         let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{}", request.branch_name);

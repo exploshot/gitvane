@@ -3561,12 +3561,13 @@ fn remove_worktree_rejects_dirty_files_and_preserves_them() {
     let expected_worktree_path = added.worktree.path.clone();
     assert!(matches!(
         &err,
-        Error::WorktreeRemoveDirty { worktree_path } if worktree_path == &expected_worktree_path
+        Error::WorktreeRemoveDirtyCounts { worktree_path, modified: 1, untracked: 1 }
+            if worktree_path == &expected_worktree_path
     ));
     assert_eq!(
         err.to_string(),
         format!(
-            "'{expected_worktree_path}' contains modified or untracked files, use --force to delete it"
+            "'{expected_worktree_path}' contains 1 modified and 1 untracked paths, use --force to delete it"
         )
     );
     assert_eq!(
@@ -3582,6 +3583,65 @@ fn remove_worktree_rejects_dirty_files_and_preserves_them() {
         .expect("forced removal of a dirty worktree must succeed");
     assert_eq!(removed.worktree.branch_name.as_deref(), Some(FEATURE_BRANCH));
     assert!(!linked_path.exists());
+}
+
+#[test]
+fn remove_worktree_allows_ignored_tree_without_force() {
+    let fixture = build_fixture("remove-ignored-only");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    std::fs::write(fixture.repo.path().join("info/exclude"), "build/\n").unwrap();
+    let ignored = Path::new(&added.worktree.path).join("build/deep/output");
+    std::fs::create_dir_all(ignored.parent().unwrap()).unwrap();
+    std::fs::write(&ignored, "generated").unwrap();
+    let removed =
+        git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0).unwrap();
+    assert_eq!(removed.worktree.path, added.worktree.path);
+    assert!(!Path::new(&added.worktree.path).exists());
+}
+
+#[test]
+fn remove_worktree_refuses_untracked_file_with_kind_counts() {
+    let fixture = build_fixture("remove-untracked-count");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let untracked = Path::new(&added.worktree.path).join(DIRTY_FILE);
+    std::fs::write(&untracked, "untracked").unwrap();
+    let error =
+        git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0).unwrap_err();
+    assert!(matches!(error, Error::WorktreeRemoveDirtyCounts { modified: 0, untracked: 1, .. }));
+    assert!(untracked.exists());
+}
+
+#[test]
+fn remove_worktree_refuses_modified_file_with_kind_counts() {
+    let fixture = build_fixture("remove-modified-count");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let tracked = Path::new(&added.worktree.path).join(README_FILE);
+    std::fs::write(&tracked, "modified").unwrap();
+    let error =
+        git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0).unwrap_err();
+    assert!(matches!(error, Error::WorktreeRemoveDirtyCounts { modified: 1, untracked: 0, .. }));
+    assert!(tracked.exists());
 }
 
 #[test]

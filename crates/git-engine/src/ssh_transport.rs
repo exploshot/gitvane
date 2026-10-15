@@ -875,6 +875,7 @@ pub(super) fn push(
                     branch_name: branch_name.to_owned(),
                     local_oid: local_oid.to_string(),
                     advertised_remote_oid: Some(remote_oid.to_string()),
+                    remote_oid: remote_oid.to_string(),
                     warnings: Vec::new(),
                 });
             }
@@ -933,6 +934,7 @@ pub(super) fn push(
         branch_name: branch_name.to_owned(),
         local_oid: local_oid.to_string(),
         advertised_remote_oid: advertised_oid.map(|oid| oid.to_string()),
+        remote_oid: local_oid.to_string(),
         warnings: warning.into_iter().collect(),
     })
 }

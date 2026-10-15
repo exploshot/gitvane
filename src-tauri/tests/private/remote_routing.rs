@@ -240,6 +240,7 @@ impl Script {
                 branch_name: request.branch_name,
                 local_oid: ADVANCED_SHA.to_owned(),
                 advertised_remote_oid: Some(COMMIT_SHA.to_owned()),
+                remote_oid: COMMIT_SHA.to_owned(),
                 warnings: vec![],
             }),
             TransportOperation::PushRefspec { request } => {
@@ -248,6 +249,7 @@ impl Script {
                     branch_name: request.destination_branch,
                     local_oid: ADVANCED_SHA.to_owned(),
                     advertised_remote_oid: Some(COMMIT_SHA.to_owned()),
+                    remote_oid: COMMIT_SHA.to_owned(),
                     warnings: vec![],
                 })
             }

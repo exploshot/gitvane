@@ -7,7 +7,7 @@ use shared_types::{
 const FETCH_HEADERS: [&str; 3] = ["REF", "OLD", "NEW"];
 const NO_UPDATES: &str = "No updates.\n";
 const PUSH_TITLE: &str = "Pushed";
-const PUSH_HEADERS: [&str; 4] = ["REMOTE", "BRANCH", "LOCAL", "REMOTE_OID"];
+const PUSH_HEADERS: [&str; 5] = ["REMOTE", "BRANCH", "LOCAL", "OLD_REMOTE_OID", "REMOTE_OID"];
 const NO_REMOTE_OID: &str = "(none)";
 const DELETE_TITLE: &str = "Deleted remote branch";
 const IGNORED_HOOK_WARNING: &str = "was ignored because it's not set as executable";
@@ -83,6 +83,7 @@ pub fn push(outcome: &PushOutcome) -> String {
         sanitize(&outcome.branch_name),
         sanitize(&outcome.local_oid),
         remote_oid,
+        sanitize(&outcome.remote_oid),
     ];
     format!("{}{}", render_table(PUSH_TITLE, PUSH_HEADERS, vec![row]), warnings(&outcome.warnings))
 }

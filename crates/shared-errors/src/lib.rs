@@ -717,6 +717,11 @@ pub enum Error {
     #[error("'{worktree_path}' contains modified or untracked files, use --force to delete it")]
     WorktreeRemoveDirty { worktree_path: String },
 
+    #[error(
+        "'{worktree_path}' contains {modified} modified and {untracked} untracked paths, use --force to delete it"
+    )]
+    WorktreeRemoveDirtyCounts { worktree_path: String, modified: usize, untracked: usize },
+
     #[error("'{worktree_path}' contains {count} ignored paths")]
     WorktreeRemoveIgnored { worktree_path: String, count: usize },
 

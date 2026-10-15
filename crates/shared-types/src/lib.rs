@@ -1306,6 +1306,7 @@ pub struct PushOutcome {
     pub branch_name: String,
     pub local_oid: String,
     pub advertised_remote_oid: Option<String>,
+    pub remote_oid: String,
     pub warnings: Vec<PushWarning>,
 }
 

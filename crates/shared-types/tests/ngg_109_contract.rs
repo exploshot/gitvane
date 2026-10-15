@@ -647,9 +647,10 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             branch_name: "main".into(),
             local_oid: "a".repeat(40),
             advertised_remote_oid: Some("b".repeat(40)),
+            remote_oid: "a".repeat(40),
             warnings: vec![]
         },
-        ["advertisedRemoteOid", "branchName", "localOid", "remoteName", "warnings"]
+        ["advertisedRemoteOid", "branchName", "localOid", "remoteName", "remoteOid", "warnings"]
     );
     checked.insert("PushWarning");
     let patch = WorktreeViewPatch {
@@ -673,9 +674,10 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             branch_name: "main".into(),
             local_oid: "a".repeat(40),
             advertised_remote_oid: None,
+            remote_oid: "a".repeat(40),
             warnings: vec![]
         },
-        ["advertisedRemoteOid", "branchName", "localOid", "remoteName", "warnings"]
+        ["advertisedRemoteOid", "branchName", "localOid", "remoteName", "remoteOid", "warnings"]
     );
     check!(
         BranchCreateRequest,

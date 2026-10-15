@@ -1149,6 +1149,10 @@ fn fast_forward_push_updates_the_remote_branch() {
     assert_eq!(outcome.branch_name, MAIN_BRANCH);
     assert_eq!(outcome.local_oid, local.to_string());
     assert_eq!(outcome.advertised_remote_oid, Some(initial.to_string()));
+    assert_eq!(outcome.remote_oid, local.to_string());
+    let json = serde_json::to_value(&outcome).unwrap();
+    assert_eq!(json["advertisedRemoteOid"], initial.to_string());
+    assert_eq!(json["remoteOid"], local.to_string());
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), local);
     assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
 }
@@ -1777,6 +1781,7 @@ fn first_push_to_an_empty_bare_remote_advertises_no_previous_oid() {
         )
         .unwrap();
         assert_eq!(outcome.advertised_remote_oid, None);
+        assert_eq!(outcome.remote_oid, local.to_string());
         assert_eq!(outcome.local_oid, local.to_string());
         assert_eq!(remote.refname_to_id(MAIN_REF).unwrap(), local);
         assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);

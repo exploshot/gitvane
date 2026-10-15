@@ -15,7 +15,6 @@ import { diffFile, mixedHunk } from '@/components/molecules/__tests__/diffFixtur
 import { expansionNodeKey, useReviewDensity } from '@/composables/useReviewDensity'
 import {
   REVIEW_ANALYSIS_COPY,
-  REVIEW_RECOVERY_COPY,
   REVIEW_CANVAS_ARIA,
   REVIEW_CANVAS_NODE_COPY,
   REVIEW_CONSTELLATION_COPY,
@@ -841,19 +840,16 @@ describe('GcReviewConstellation', () => {
     expect(wrapper.emitted('analyze')).toHaveLength(1)
   })
 
-  it('treats a missing local clone as an empty state with a link action', async () => {
+  it('keeps a missing local clone neutral and leaves recovery to Messages', () => {
     const wrapper = mount(GcReviewConstellation, { props: {
       analysis: null, density: '1x', recovery: 'linkLocalRepository', repositoryUnavailable: true,
     } })
     expect(wrapper.find('.review-constellation-error').exists()).toBe(false)
     expect(wrapper.get('.review-constellation-empty').text()).not.toContain('Local clone required')
     const buttons = wrapper.findAll('.review-constellation-empty button')
-    expect(buttons).toHaveLength(1)
-    expect(buttons[0]?.text()).toBe(REVIEW_ANALYSIS_COPY.linkLocalRepository)
-    expect(buttons[0]?.classes()).toContain('bg-ac')
+    expect(buttons).toHaveLength(0)
     expect(wrapper.text()).not.toContain(REVIEW_ANALYSIS_COPY.retry)
-    await buttons[0]?.trigger('click')
-    expect(wrapper.emitted('linkRepository')).toHaveLength(1)
+    expect(wrapper.emitted('linkRepository')).toBeUndefined()
     expect(wrapper.emitted('analyze')).toBeUndefined()
   })
 
@@ -877,14 +873,13 @@ describe('GcReviewConstellation', () => {
     expect(wrapper.find('.review-constellation-empty').exists()).toBe(false)
   })
 
-  it('offers sync-and-retry instead of retry once the store flags the plan as recoverable', async () => {
+  it('leaves sync recovery to Messages', () => {
     const wrapper = mount(GcReviewConstellation, {
       props: { analysis: null, density: '1x', canRecover: true },
     })
-    const action = wrapper.get('.review-constellation-empty button')
-    expect(action.text()).toBe(REVIEW_RECOVERY_COPY.syncAndRetry)
-    await action.trigger('click')
-    expect(wrapper.emitted('recover')).toHaveLength(1)
+    expect(wrapper.findAll('.review-constellation-empty button')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain(REVIEW_ANALYSIS_COPY.retry)
+    expect(wrapper.emitted('recover')).toBeUndefined()
     expect(wrapper.emitted('analyze')).toBeUndefined()
   })
 
@@ -1650,13 +1645,21 @@ describe('constellation QA regressions', () => {
           relationsTruncated: plan.relationsTruncated,
           stackIds: [stackId], fileIds: [], fileTreeStackIds: [stackId],
         },
+        pageErrors: { 0: 'Stack page unavailable.' },
+        pageLoading: { 0: false },
+        pageRecoveries: { 0: 'retry' },
       },
-      attrs: { 'page-loading': { 0: true } },
     })
     expect(wrapper.find('.review-constellation-empty').exists()).toBe(true)
+    expect(wrapper.findAll('.review-constellation-empty button')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain('Stack page unavailable.')
+    expect(wrapper.text()).not.toContain(REVIEW_ANALYSIS_COPY.retry)
     expect(wrapper.find('[data-ui="review-constellation.page-progress"]').exists()).toBe(false)
     expect(wrapper.text()).not.toMatch(/Loading/i)
     expect(wrapper.find('.review-stack-counts[role="status"]').exists()).toBe(false)
+    await wrapper.setProps({ pageRecoveries: { 0: 'reanalyze' } })
+    expect(wrapper.findAll('.review-constellation-empty button')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain(REVIEW_ANALYSIS_COPY.reanalyze)
     await wrapper.setProps({ analysis: { ...plan, stacks: [reviewStack({ id: stackId, title: 'Pending', explanation: '', fileIds: plan.files.map(file => file.id) })] } })
     expect(wrapper.find('.review-constellation-empty').exists()).toBe(false)
   })

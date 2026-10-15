@@ -2297,6 +2297,13 @@ it('requires re-analysis when a stored stack page fails validation', async () =>
   expect(mockCommands.getReviewAnalysisPage).toHaveBeenCalledTimes(1)
   const failure = useBackgroundTasksStore().failures.find(candidate => candidate.kind === 'review-analysis-page')
   expect(failure?.retry).toBeNull()
+  const pageMessage = useMessagesStore().items.find(item => item.identity.kind === 'review-analysis')
+  expect(pageMessage?.action).toBeDefined()
+  expect(pageMessage?.action?.disabled?.()).toBe(false)
+  const reanalyze = vi.spyOn(store, 'retryTrackedAnalysis').mockResolvedValue()
+  if (pageMessage === undefined) throw new Error('Page failure message missing')
+  await useMessagesStore().act(pageMessage.id)
+  expect(reanalyze).toHaveBeenCalledWith(review, headOid)
 })
 
 it('requires re-analysis when the manifest disappears during a page read', async () => {

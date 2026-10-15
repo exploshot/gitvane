@@ -11,7 +11,6 @@ import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
-import type { ReviewPageRecovery } from '@/stores/reviewAnalysis'
 import type { ReviewAnalysis, ReviewAnalysisManifest, ReviewFile, ReviewNodeId, ReviewPriority, ReviewStack } from '@/types/generated/bindings'
 
 interface StackRow {
@@ -31,14 +30,12 @@ interface StackRow {
 const props = withDefaults(defineProps<{
   analysis: ReviewAnalysis
   manifest?: ReviewAnalysisManifest | null
-  pageErrors?: Readonly<Record<number, string>>
   pageLoading?: Readonly<Record<number, boolean>>
-  pageRecoveries?: Readonly<Record<number, ReviewPageRecovery>>
   selectedStackId: string | null
   showFiles?: boolean
   selectedFileId?: string | null
   foldedSectionIds?: readonly string[]
-}>(), { showFiles: true, selectedFileId: null, foldedSectionIds: () => [], manifest: null, pageErrors: () => ({}), pageLoading: () => ({}), pageRecoveries: () => ({}) })
+}>(), { showFiles: true, selectedFileId: null, foldedSectionIds: () => [], manifest: null, pageLoading: () => ({}) })
 
 const marks = useReviewMarksStore()
 const backgroundTasks = useBackgroundTasksStore()
@@ -206,9 +203,9 @@ watch(() => props.selectedStackId, (id) => {
         :data-review-stack="row.id"
         :data-review-priority="row.priority"
         :selected="row.id === selectedStackId"
-        :aria-label="row.stack ? copy.selectStack(row.stack.title) : row.pending || pageLoading[row.index] ? row.summary?.title ?? row.id : pageRecoveries[row.index] === 'reanalyze' || pageErrors[row.index] ? routeCopy.pageRetry : routeCopy.pageLoad"
+        :aria-label="row.stack ? copy.selectStack(row.stack.title) : row.pending || pageLoading[row.index] ? row.summary?.title ?? row.id : routeCopy.pageLoad"
         :aria-busy="row.stack === null && (row.pending || pageLoading[row.index])"
-        :disabled="row.stack === null && (row.pending || pageRecoveries[row.index] === 'reanalyze')"
+        :disabled="row.stack === null && row.pending"
         :style="{ height: `${REVIEW_STACK_ROW_HEIGHT_PX}px` }"
         @click="row.stack ? emit('select', row.stack) : emit('requestOrdinal', row.index)"
       >

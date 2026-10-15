@@ -64,7 +64,7 @@ const ABBREVIATED_OID_LENGTH: usize = 8;
 const MINIMUM_LARGE_REVIEW_FILES: usize = 3_001;
 const STARTUP_REPOSITORY_COUNT: usize = 2;
 const MISSING_FIXTURE_ANALYSIS: &str = "fixture review analysis is unavailable";
-const DISCONNECTED_ACCOUNT_ID: &str = "disconnected-account";
+const DISCONNECTED_ACCOUNT_ID: &str = "00000000000000000000000000000000";
 const HEAD_FILE: &str = "HEAD";
 const RELINK_TIMESTAMP_INCREMENT: i64 = 1;
 const RELINK_RECONCILIATION_DIGEST: &str =
@@ -986,6 +986,13 @@ fn provider_refusal_cases()
 -> Vec<(ReviewCaptureRefusal, ReviewCaptureRejection, IpcReviewCaptureRefusal)> {
     vec![
         (
+            ReviewCaptureRefusal::InventoryTruncated(
+                ReviewInventoryTruncation::LocalInventorySelected,
+            ),
+            ReviewCaptureRejection::LocalRepositoryRequired,
+            IpcReviewCaptureRefusal::LocalRepositoryRequired,
+        ),
+        (
             ReviewCaptureRefusal::CandidateBaseUnavailable,
             ReviewCaptureRejection::CandidateBaseUnavailable,
             IpcReviewCaptureRefusal::CandidateBaseUnavailable,
@@ -1782,7 +1789,7 @@ async fn inactive_account_is_refused_before_preference_persistence() {
     let provider = ProviderService::new(Arc::clone(&store), Arc::clone(&store)).unwrap();
     let result = set_review_density_impl(
         SetReviewDensityRequest {
-            provider_account_id: "00000000000000000000000000".to_owned(),
+            provider_account_id: DISCONNECTED_ACCOUNT_ID.to_owned(),
             density: ReviewDensity::Ten,
         },
         &store,
@@ -1795,7 +1802,7 @@ async fn inactive_account_is_refused_before_preference_persistence() {
     }
     let scope = ReviewAnalysisScope {
         provider_kind: DtoProviderKind::GitHub,
-        provider_account_id: "00000000000000000000000000".to_owned(),
+        provider_account_id: DISCONNECTED_ACCOUNT_ID.to_owned(),
         provider_repository_id: "00000000000000000000000000".to_owned(),
         pull_request_id: "00000000000000000000000000".to_owned(),
         base_oid: BASE_OID.to_owned(),

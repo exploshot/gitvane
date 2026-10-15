@@ -496,7 +496,8 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       const record = this.records[id]
       const detail = record?.detail
       const cursor = detail?.files.nextCursor
-      if (!record || !detail || cursor === null || cursor === undefined || total === null || record.filesPaging) return false
+      if (!record || !detail || cursor === null || cursor === undefined || record.filesPaging) return false
+      if (total === null) return this.more(id, 'files')
       const remaining = Math.max(0, total - detail.files.items.length)
       const count = Math.min(GITHUB_CHANGED_FILES_PAGE_CONCURRENCY,
         Math.ceil(remaining / GITHUB_CHANGED_FILES_PAGE_SIZE))

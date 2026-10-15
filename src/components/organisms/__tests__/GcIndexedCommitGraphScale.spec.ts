@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import GcIndexedCommitGraph from '@/components/organisms/GcIndexedCommitGraph.vue'
 import { GRAPH_COLUMN_DEFAULTS } from '@/constants/graphWorkspace'
 import { INDEX_VISIBLE_ROW_PADDING } from '@/constants/indexedHistory'
-import { INDEX_CACHE_LIMIT, INDEX_RANGE_LIMIT, INDEX_ROW_HEIGHT, INDEX_TRACK_LIMIT, physicalScroll } from '@/composables/useIndexedHistory'
+import { INDEX_CACHE_LIMIT, INDEX_POLL_MS, INDEX_RANGE_LIMIT, INDEX_ROW_HEIGHT, INDEX_TRACK_LIMIT, physicalScroll } from '@/composables/useIndexedHistory'
 import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
@@ -21,7 +21,8 @@ const VIEWPORT_HEIGHT = 560
 const EXPECTED_MOUNTED_ROWS = Math.ceil(VIEWPORT_HEIGHT / INDEX_ROW_HEIGHT) + INDEX_VISIBLE_ROW_PADDING
 
 it('seeks into million-commit history with bounded IPC ranges and mounted rows', async () => {
-  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'scale', indexedCount: COMMIT_COUNT, totalCount: COMMIT_COUNT, isComplete: true } })
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'scale', indexedCount: 0, totalCount: COMMIT_COUNT, isComplete: false } })
+  commands.getCommitIndexProgress.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'scale', indexedCount: COMMIT_COUNT, totalCount: COMMIT_COUNT, isComplete: true } })
   commands.getCommitRange.mockImplementation(async (_path, { snapshot, start, count }) => ({ status: 'ok', data: {
     snapshot, start, layoutPending: false, indexedCount: COMMIT_COUNT, isComplete: true,
     nodes: Array.from({ length: count }, (_, offset) => ({ ...childCommit, sha: (start + offset).toString(16).padStart(40, '0'), parents: [], summary: `Commit ${start + offset}` })),
@@ -44,12 +45,14 @@ it('seeks into million-commit history with bounded IPC ranges and mounted rows',
     } },
   })
   const indexing = () => tasks.tasks.filter(task => task.kind === 'indexing' && task.repoPath === '/repo')
-  expect(indexing()).toHaveLength(1)
   const viewport = wrapper.get<HTMLElement>('[data-ui="indexed-history-scroll"]')
   expect(viewport.attributes('data-repo-path')).toBe('/repo')
   expect(viewport.attributes('data-indexed-count')).toBe('0')
   expect(viewport.attributes('data-index-complete')).toBe('false')
-  await vi.advanceTimersByTimeAsync(250)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(indexing()).toHaveLength(1)
+  expect(indexing()[0]?.progress).toEqual({ completed: 0, total: COMMIT_COUNT })
+  await vi.advanceTimersByTimeAsync(INDEX_POLL_MS)
   const track = wrapper.get<HTMLElement>('[data-ui="indexed-history-track"]')
   expect(viewport.attributes('data-indexed-count')).toBe(String(COMMIT_COUNT))
   expect(viewport.attributes('data-index-complete')).toBe('true')
@@ -72,6 +75,13 @@ it('seeks into million-commit history with bounded IPC ranges and mounted rows',
   expect(ranges.some(([, { start, count }]) => start <= DEEP_ROW && start + count > DEEP_ROW)).toBe(true)
   expect(ranges.every(([, { count }]) => count > 0 && count <= INDEX_RANGE_LIMIT)).toBe(true)
   expect(ranges.reduce((total, [, { count }]) => total + count, 0)).toBeLessThanOrEqual(INDEX_CACHE_LIMIT)
+  commands.getCommitIndexStatus.mockResolvedValueOnce({ status: 'ok', data: {
+    refs: [], snapshot: 'small-update', indexedCount: COMMIT_COUNT, totalCount: COMMIT_COUNT + 1, isComplete: false,
+  } })
+  await wrapper.setProps({ contextKey: 'small-update' })
+  await vi.advanceTimersByTimeAsync(0)
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(2)
+  expect(indexing()).toHaveLength(0)
 })
 
 it('draws indexed rows with snapshot refs while repository refs are stale', async () => {

@@ -218,7 +218,7 @@ describe('GcDestructiveConfirmation', () => {
       consequence: CONSEQUENCES.removeWorktreeWithBranch, error,
     })
 
-    expect(wrapper.get('[data-ui="destructive-confirmation.confirm"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="destructive-confirmation.confirm"]').exists()).toBe(true)
     expect(useMessagesStore().items.filter(item => item.text === error.message)).toHaveLength(0)
   })
 

@@ -1,7 +1,6 @@
 use diesel::dsl::{max, min};
 use diesel::prelude::*;
 use diesel::result::{DatabaseErrorKind, Error as DieselError};
-use diesel::sql_types::{BigInt, Integer, Text};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::{AgentRunError, Error, Result};
@@ -15,7 +14,8 @@ use shared_types::agent_tooling::CliSessionId;
 use crate::sql::bus::sync_session_principal;
 use crate::sql::error::write_transaction;
 use crate::sql::schema::{
-    agent_run_process_identity, agent_run_steps, agent_run_unread_output, agent_runs,
+    agent_run_inbox_wakes, agent_run_process_identity, agent_run_steps, agent_run_unread_output,
+    agent_runs, bus_deliveries, bus_principals,
 };
 use crate::sql::tables::AGENT_RUNS_TABLE;
 use crate::sql::worker::SqlStore;
@@ -53,21 +53,12 @@ struct TransitionOutputPolicy {
     requeue_output: bool,
     admission_capacity: Option<usize>,
 }
-const PENDING_INBOX_WAKE: &str = "SELECT d.id AS delivery_id FROM bus_deliveries d JOIN bus_principals p ON p.id = d.recipient_id JOIN agent_runs r ON r.run_id = p.run_id LEFT JOIN agent_run_inbox_wakes w ON w.run_id = ? AND w.delivery_id = d.id WHERE p.run_id = ? AND p.retired_at_ms IS NULL AND ((p.kind = 'agent_run' AND p.id = r.run_id) OR (p.kind = 'agent_session' AND p.session_id = r.resume_session_id)) AND d.state = 'pending' AND (w.delivery_id IS NULL OR w.wake_revision = ?) ORDER BY d.message_seq DESC LIMIT 1";
-const RECORD_INBOX_WAKE: &str = "INSERT INTO agent_run_inbox_wakes (run_id, delivery_id, wake_revision) VALUES (?, ?, ?) ON CONFLICT (run_id, delivery_id) DO UPDATE SET wake_revision = excluded.wake_revision";
-const ACTIVE_INBOX_WAKE: &str = "SELECT EXISTS(SELECT 1 FROM agent_run_steps idle JOIN agent_run_steps resumed ON resumed.run_id = idle.run_id AND resumed.revision = idle.revision + 1 AND resumed.run_state = 'queued' WHERE idle.run_id = ? AND idle.run_state = 'idle' AND idle.revision = (SELECT MAX(revision) FROM agent_run_steps WHERE run_id = ? AND run_state = 'idle')) AS active";
-
-#[derive(QueryableByName)]
-struct InboxWakeRow {
-    #[diesel(sql_type = Text)]
-    delivery_id: String,
-}
-
-#[derive(QueryableByName)]
-struct ActiveInboxWakeRow {
-    #[diesel(sql_type = Integer)]
-    active: i32,
-}
+const AGENT_RUN_PRINCIPAL: &str = "agent_run";
+const AGENT_SESSION_PRINCIPAL: &str = "agent_session";
+const PENDING_BUS_DELIVERY: &str = "pending";
+const IDLE_RUN_STATE: &str = "idle";
+const QUEUED_RUN_STATE: &str = "queued";
+const NEXT_INBOX_REVISION: i64 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentRunRecord {
@@ -1416,13 +1407,38 @@ impl SqlStore {
         let revision = positive_i64(revision)?;
         let run_id = run_id.to_hex();
         self.call(move |connection| {
-            diesel::sql_query(PENDING_INBOX_WAKE)
-                .bind::<Text, _>(&run_id)
-                .bind::<Text, _>(&run_id)
-                .bind::<BigInt, _>(revision)
-                .get_result::<InboxWakeRow>(connection)
+            bus_deliveries::table
+                .inner_join(
+                    bus_principals::table.on(bus_principals::id.eq(bus_deliveries::recipient_id)),
+                )
+                .inner_join(
+                    agent_runs::table.on(bus_principals::run_id.eq(agent_runs::run_id.nullable())),
+                )
+                .left_join(
+                    agent_run_inbox_wakes::table.on(agent_run_inbox_wakes::run_id
+                        .eq(&run_id)
+                        .and(agent_run_inbox_wakes::delivery_id.eq(bus_deliveries::id))),
+                )
+                .filter(bus_principals::run_id.eq(&run_id))
+                .filter(bus_principals::retired_at_ms.is_null())
+                .filter(
+                    bus_principals::kind
+                        .eq(AGENT_RUN_PRINCIPAL)
+                        .and(bus_principals::id.eq(agent_runs::run_id))
+                        .or(bus_principals::kind
+                            .eq(AGENT_SESSION_PRINCIPAL)
+                            .and(bus_principals::session_id.eq(agent_runs::resume_session_id))),
+                )
+                .filter(bus_deliveries::state.eq(PENDING_BUS_DELIVERY))
+                .filter(
+                    agent_run_inbox_wakes::delivery_id
+                        .is_null()
+                        .or(agent_run_inbox_wakes::wake_revision.eq(revision)),
+                )
+                .order(bus_deliveries::message_seq.desc())
+                .select(bus_deliveries::id)
+                .first::<String>(connection)
                 .optional()
-                .map(|row| row.map(|row| row.delivery_id))
                 .map_err(|_| persistence())
         })
         .await
@@ -1437,10 +1453,15 @@ impl SqlStore {
     ) -> Result<()> {
         let revision = positive_i64(revision)?;
         self.call(move |connection| {
-            diesel::sql_query(RECORD_INBOX_WAKE)
-                .bind::<Text, _>(run_id.to_hex())
-                .bind::<Text, _>(delivery_id)
-                .bind::<BigInt, _>(revision)
+            diesel::insert_into(agent_run_inbox_wakes::table)
+                .values((
+                    agent_run_inbox_wakes::run_id.eq(run_id.to_hex()),
+                    agent_run_inbox_wakes::delivery_id.eq(delivery_id),
+                    agent_run_inbox_wakes::wake_revision.eq(revision),
+                ))
+                .on_conflict((agent_run_inbox_wakes::run_id, agent_run_inbox_wakes::delivery_id))
+                .do_update()
+                .set(agent_run_inbox_wakes::wake_revision.eq(revision))
                 .execute(connection)
                 .map(|_| ())
                 .map_err(|_| persistence())
@@ -1451,12 +1472,24 @@ impl SqlStore {
 
     pub async fn agent_run_has_active_inbox_wake(&self, run_id: AgentRunId) -> Result<bool> {
         self.call(move |connection| {
-            diesel::sql_query(ACTIVE_INBOX_WAKE)
-                .bind::<Text, _>(run_id.to_hex())
-                .bind::<Text, _>(run_id.to_hex())
-                .get_result::<ActiveInboxWakeRow>(connection)
-                .map(|row| row.active != 0)
-                .map_err(|_| persistence())
+            let run_id = run_id.to_hex();
+            let idle_revision: Option<i64> = agent_run_steps::table
+                .filter(agent_run_steps::run_id.eq(&run_id))
+                .filter(agent_run_steps::run_state.eq(IDLE_RUN_STATE))
+                .select(max(agent_run_steps::revision))
+                .first(connection)
+                .map_err(|_| persistence())?;
+            let Some(idle_revision) = idle_revision else { return Ok(false) };
+            let resumed_revision =
+                idle_revision.checked_add(NEXT_INBOX_REVISION).ok_or_else(persistence)?;
+            diesel::select(diesel::dsl::exists(
+                agent_run_steps::table
+                    .filter(agent_run_steps::run_id.eq(run_id))
+                    .filter(agent_run_steps::revision.eq(resumed_revision))
+                    .filter(agent_run_steps::run_state.eq(QUEUED_RUN_STATE)),
+            ))
+            .get_result(connection)
+            .map_err(|_| persistence())
         })
         .await
         .map_err(typed_store_error)

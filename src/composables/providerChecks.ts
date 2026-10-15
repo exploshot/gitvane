@@ -28,7 +28,7 @@ export function groupChecks(checks: readonly ProviderCheck[], statuses: readonly
       const state = checkState(check)
       group.rows.push({ check, source: canHaveLog ? 'check' : 'status', state,
         jobId: canHaveLog && (check.status === 'running' || check.status === 'completed')
-          && state !== 'skipped' ? check.jobId : null })
+          && state !== 'skipped' ? check.jobId ?? null : null })
       group.counts[state] += 1
     }
   }
@@ -38,13 +38,13 @@ export function groupChecks(checks: readonly ProviderCheck[], statuses: readonly
 }
 
 export function checkDuration(check: ProviderCheck): string | null {
-  if (check.startedAt === null || check.completedAt === null) return null
+  if (check.startedAt == null || check.completedAt == null) return null
   const seconds = Math.floor((Date.parse(check.completedAt) - Date.parse(check.startedAt)) / MILLISECONDS_PER_SECOND)
   return Number.isFinite(seconds) && seconds >= 0 ? PROVIDER_COPY.checkDuration(seconds) : null
 }
 
 export function checkFinished(check: ProviderCheck): string {
-  if (check.completedAt === null) return ''
+  if (check.completedAt == null) return ''
   const date = new Date(check.completedAt)
   return Number.isNaN(date.getTime()) ? '' : PROVIDER_COPY.checkFinished(date.toLocaleString())
 }

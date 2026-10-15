@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { ForeignStackDetection, StackForeignStackSource } from '@/composables/useStackPlan'
+import type { ForeignStackDetection, ForeignStackProbeResult, StackForeignStackSource } from '@/composables/useStackPlan'
 import { stackUpstreamMergeProbes } from '@/composables/useStackPlan'
 import { STACK_COPY, STACK_NODE_VERDICT_LABELS, STACK_REFUSAL_COPY, STACK_UPSTREAM_MERGE_SCAN_LIMIT } from '@/constants/stacks'
 import { isStaleCheckoutRefusal, stackRefusalMessage, upstreamMergeReparentOffered, useStacksStore } from '@/stores/stacks'
@@ -1495,7 +1495,7 @@ describe('useStacksStore', () => {
     setActivePinia(pinia)
     const messages = useMessagesStore(pinia)
     const source: StackForeignStackSource = {
-      detect: vi.fn(async () => {
+      detect: vi.fn(async (): Promise<ForeignStackProbeResult[]> => {
         setActivePinia(createPinia())
         return [{ kind: 'unsupportedVersion', tool: GRAPHITE_TOOL, detail }]
       }),

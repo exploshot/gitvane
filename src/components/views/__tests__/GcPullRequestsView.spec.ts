@@ -69,7 +69,7 @@ describe('GcPullRequestsView', () => {
     const wrapper = mount(GcPullRequestsView)
     await flushPromises()
 
-    expect(wrapper.get('[data-ui="pr-inbox.credential-store-unavailable"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="pr-inbox.credential-store-unavailable"]').exists()).toBe(true)
     expect(mockCommands.listProviderAccounts).toHaveBeenCalledTimes(1)
     await wrapper.get('[data-ui="pr-inbox.credential-store-unavailable"] button').trigger('click')
     await flushPromises()
@@ -202,7 +202,7 @@ describe('GcPullRequestsView', () => {
     await flushPromises()
 
     expect(mockCommands.listLocalPullRequests).toHaveBeenCalledTimes(1)
-    expect(wrapper.get('[data-ui="pr-inbox.credential-store-unavailable"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="pr-inbox.credential-store-unavailable"]').exists()).toBe(true)
     await wrapper.get('[data-bucket="local"]').trigger('click')
     expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(1)
     expect(wrapper.get('[data-bucket="local"] [data-ui="pr-inbox.count"]').text()).toBe('1')

@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
+use diesel::sql_types::{BigInt, Binary};
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderKind;
 use shared_types::{
@@ -36,6 +37,10 @@ use crate::sql::tables::{
     REVIEW_ANALYSIS_NODE_EXPANSION_TABLE, REVIEW_ANALYSIS_SECTIONS_TABLE,
     REVIEW_ANALYSIS_SETTINGS_TABLE, REVIEW_ANALYSIS_TABLE,
 };
+
+diesel::define_sql_function! {
+    fn length(value: Binary) -> BigInt;
+}
 use crate::sql::types::{CommitOid, RecordId, StoredProviderKind};
 
 const REPLACE_OPERATION: &str = "review_analysis_replace_comparison";
@@ -1613,10 +1618,7 @@ fn fetch_review_analysis_file_header(
         .filter(review_analysis::effective_base_oid.eq(&owned.base_oid))
         .filter(review_analysis::head_oid.eq(&owned.head_oid))
         .filter(review_analysis::is_valid.eq(true))
-        .select((
-            DbReviewAnalysisFileHeader::as_select(),
-            diesel::dsl::sql::<diesel::sql_types::BigInt>("length(payload)"),
-        ))
+        .select((DbReviewAnalysisFileHeader::as_select(), length(review_analysis::payload)))
         .first(connection)
         .optional()
         .map_err(|error| map_backend_error(GET_OPERATION, REVIEW_ANALYSIS_TABLE, error))?;
@@ -1731,18 +1733,13 @@ fn decode_indexed_page(row: DbReviewAnalysisChunk, generation: &str) -> Result<R
 }
 
 #[derive(diesel::QueryableByName)]
-struct PendingReviewAnalysisId {
-    #[diesel(sql_type = diesel::sql_types::Text)]
-    id: String,
-}
-
-#[derive(diesel::QueryableByName)]
 struct SectionBackfillVersion {
     #[diesel(sql_type = diesel::sql_types::Integer)]
     user_version: i32,
 }
 
 pub fn backfill_review_analysis_sections(connection: &mut SqliteConnection) -> Result<()> {
+    // see NGG-1951
     let version: SectionBackfillVersion = diesel::sql_query("PRAGMA user_version")
         .get_result(connection)
         .map_err(sql_err(SECTION_BACKFILL_OPERATION, REVIEW_ANALYSIS_SECTIONS_TABLE))?;
@@ -1751,19 +1748,20 @@ pub fn backfill_review_analysis_sections(connection: &mut SqliteConnection) -> R
     }
     let mut last_id = String::new();
     loop {
-        let pending: Option<PendingReviewAnalysisId> = diesel::sql_query(
-            "SELECT id FROM review_analysis WHERE id > ?1 ORDER BY id ASC LIMIT 1",
-        )
-        .bind::<diesel::sql_types::Text, _>(&last_id)
-        .get_result(connection)
-        .optional()
-        .map_err(sql_err(SECTION_BACKFILL_OPERATION, REVIEW_ANALYSIS_TABLE))?;
+        let pending: Option<String> = review_analysis::table
+            .filter(review_analysis::id.gt(&last_id))
+            .order(review_analysis::id.asc())
+            .select(review_analysis::id)
+            .first(connection)
+            .optional()
+            .map_err(sql_err(SECTION_BACKFILL_OPERATION, REVIEW_ANALYSIS_TABLE))?;
         let Some(pending) = pending else { break };
-        last_id = pending.id.clone();
+        last_id = pending.clone();
         transaction(connection, SECTION_BACKFILL_OPERATION, REVIEW_ANALYSIS_TABLE, |connection| {
-            backfill_sections_for_analysis(connection, &pending.id)
+            backfill_sections_for_analysis(connection, &pending)
         })?;
     }
+    // see NGG-1951
     connection
         .batch_execute(&format!("PRAGMA user_version = {SECTION_BACKFILL_USER_VERSION}"))
         .map_err(sql_err(SECTION_BACKFILL_OPERATION, REVIEW_ANALYSIS_SECTIONS_TABLE))
@@ -1853,23 +1851,21 @@ fn delete_corrupt_section_analysis(connection: &mut SqliteConnection, id: &Recor
 pub fn backfill_review_analysis_file_index(connection: &mut SqliteConnection) -> Result<()> {
     let mut last_id = String::new();
     loop {
-        let pending: Option<PendingReviewAnalysisId> = diesel::sql_query(
-            "SELECT analysis.id FROM review_analysis AS analysis \
-             WHERE analysis.id > ?1 AND analysis.generation = ?2 AND NOT EXISTS \
-             (SELECT 1 FROM review_analysis_file_index AS file_index \
-             WHERE file_index.review_analysis_id = analysis.id) \
-             ORDER BY analysis.id ASC LIMIT 1",
-        )
-        .bind::<diesel::sql_types::Text, _>(&last_id)
-        .bind::<diesel::sql_types::Text, _>(PREINDEX_GENERATION)
-        .get_result(connection)
-        .optional()
-        .map_err(sql_err(BACKFILL_OPERATION, REVIEW_ANALYSIS_TABLE))?;
+        let pending: Option<String> = review_analysis::table
+            .left_join(review_analysis_file_index::table)
+            .filter(review_analysis::id.gt(&last_id))
+            .filter(review_analysis::generation.eq(PREINDEX_GENERATION))
+            .filter(review_analysis_file_index::review_analysis_id.nullable().is_null())
+            .order(review_analysis::id.asc())
+            .select(review_analysis::id)
+            .first(connection)
+            .optional()
+            .map_err(sql_err(BACKFILL_OPERATION, REVIEW_ANALYSIS_TABLE))?;
         let Some(pending) = pending else { return Ok(()) };
-        last_id = pending.id.clone();
+        last_id = pending.clone();
         match transaction(connection, BACKFILL_OPERATION, REVIEW_ANALYSIS_TABLE, |connection| {
             let row: DbPreindexReviewAnalysis = review_analysis::table
-                .find(&pending.id)
+                .find(&pending)
                 .select(DbPreindexReviewAnalysis::as_select())
                 .first(connection)
                 .map_err(|error| {
@@ -1891,13 +1887,11 @@ pub fn backfill_review_analysis_file_index(connection: &mut SqliteConnection) ->
             Ok(()) => {}
             Err(Error::Validation { .. }) => {
                 transaction(connection, BACKFILL_OPERATION, REVIEW_ANALYSIS_TABLE, |connection| {
-                    diesel::delete(
-                        review_analysis::table.filter(review_analysis::id.eq(&pending.id)),
-                    )
-                    .execute(connection)
-                    .map_err(|error| {
-                        map_backend_error(BACKFILL_OPERATION, REVIEW_ANALYSIS_TABLE, error)
-                    })?;
+                    diesel::delete(review_analysis::table.filter(review_analysis::id.eq(&pending)))
+                        .execute(connection)
+                        .map_err(|error| {
+                            map_backend_error(BACKFILL_OPERATION, REVIEW_ANALYSIS_TABLE, error)
+                        })?;
                     Ok(())
                 })?;
             }

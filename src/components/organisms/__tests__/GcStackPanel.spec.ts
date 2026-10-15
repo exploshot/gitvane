@@ -1,7 +1,7 @@
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { shortOid } from '@/constants/oid'
 import { graphData } from '@/tests/support/graphData'
-import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import type { Pinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -646,7 +646,7 @@ describe('GcStackPanel', () => {
     const actions = wrapper.get('[data-stack-empty]').findAllComponents(GcButton)
     expect(actions.length).toBeGreaterThan(0)
     expect(actions).toHaveLength(2)
-    expect(actions.map(action => action.text())).toEqual([STACK_VIEW_COPY.createStack, STACK_VIEW_COPY.importStack])
+    expect(actions.map((action: VueWrapper) => action.text())).toEqual([STACK_VIEW_COPY.createStack, STACK_VIEW_COPY.importStack])
     expect(wrapper.find('.sp-inspector').exists()).toBe(false)
     expect(wrapper.get('.sp-shell').classes()).not.toContain('sp-shell--with-inspector')
     await wrapper.get('[data-stack-create]').trigger('click')
@@ -667,7 +667,7 @@ describe('GcStackPanel', () => {
     const actions = wrapper.get('[data-stack-empty]').findAllComponents(GcButton)
     expect(actions.length).toBeGreaterThan(0)
     expect(actions).toHaveLength(2)
-    expect(actions.map(action => action.text())).toEqual([STACK_VIEW_COPY.createStack, STACK_VIEW_COPY.importStack])
+    expect(actions.map((action: VueWrapper) => action.text())).toEqual([STACK_VIEW_COPY.createStack, STACK_VIEW_COPY.importStack])
   })
 
   it('NGG-1940 publishes unsupported import format and does not show an inline error', async () => {
@@ -703,7 +703,7 @@ describe('GcStackPanel', () => {
     expect(failures.length).toBeGreaterThan(0)
     expect(failures).toHaveLength(1)
     expect(failures[0]?.severity).toBe('error')
-    expect(wrapper.get('[data-stack-load-error]').exists()).toBe(true)
+    expect(wrapper.find('[data-stack-load-error]').exists()).toBe(true)
     expect(wrapper.text()).not.toContain(failure)
     expect(wrapper.find('[data-stack-empty]').exists()).toBe(false)
   })

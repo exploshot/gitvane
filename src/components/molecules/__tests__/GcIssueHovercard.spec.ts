@@ -74,7 +74,7 @@ it('renders all new groups with safe Markdown and a hoverable linked issue chip'
   expect(enter).toHaveBeenCalledWith(expect.objectContaining({ issueId: 'NGG-22', connectionId: 'tracker' }), chip)
 })
 it('renders full tracker details and comments as untrusted data', async () => {
-  fixture({ kind: 'found', issue: { ...found.issue, details: {
+  fixture({ kind: 'found', issue: { ...found.issue, details: { partial: false,
     description: 'Fourth line <script>alert(1)</script>',
     comments: [{ body: 'Reply **bold** <img src=x>', author: 'reviewer', createdAtMillis: 1_800_000_123_456 }],
     linkedIssues: [{ source: 'youTrack', id: 'NGG-22', title: 'Dependency', relationship: 'blocks', webUrl: null }],
@@ -109,7 +109,7 @@ it('keeps provider detail labels and section order in the hovercard', async () =
     updatedAtMillis: null,
     description: 'Description content',
     commentCount: 1,
-    details: {
+    details: { partial: false,
       description: 'Description content',
       comments: [{ body: 'Comment content', author: 'reviewer', createdAtMillis: 1 }],
       linkedIssues: [{ source: 'gitHub', id: '42', title: 'Related issue', relationship: 'related', webUrl: null }],
@@ -134,7 +134,7 @@ it('keeps provider detail labels and section order in the hovercard', async () =
 it('shows full long tracker description and comment bodies safely', async () => {
   const description = `${'a'.repeat(SAFE_MARKDOWN_MAX_SOURCE_BYTES)} <script>alert(1)</script> Description end`
   const comment = `${'b'.repeat(SAFE_MARKDOWN_MAX_SOURCE_BYTES)} <img src=x> Comment end`
-  fixture({ kind: 'found', issue: { ...found.issue, details: {
+  fixture({ kind: 'found', issue: { ...found.issue, details: { partial: false,
     description, comments: [{ body: comment, author: 'reviewer', createdAtMillis: Date.now() }],
     linkedIssues: null, linkedPullRequests: null,
   } } })

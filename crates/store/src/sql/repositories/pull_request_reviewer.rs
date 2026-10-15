@@ -1,5 +1,4 @@
 use diesel::prelude::*;
-use diesel::sql_types::Text;
 use shared_errors::Result;
 
 use crate::sql::db_models::{DbNewPullRequestReviewer, DbPullRequestReviewer};
@@ -53,24 +52,12 @@ impl PullRequestReviewerRepository {
 
         let mut inserted = 0;
         for chunk in rows.chunks(MAX_REVIEWER_INSERT_ROWS) {
-            let mut query = diesel::sql_query(
-                "INSERT INTO pull_request_reviewer (pull_request_id, reviewer_kind, reviewer_login, review_state) VALUES ",
-            )
-            .into_boxed::<diesel::sqlite::Sqlite>();
-            for (index, row) in chunk.iter().enumerate() {
-                if index > 0 {
-                    query = query.sql(", ");
-                }
-                query = query
-                    .sql("(?, ?, ?, ?)")
-                    .bind::<Text, _>(row.pull_request_id.as_str())
-                    .bind::<Text, _>(row.reviewer_kind.as_str())
-                    .bind::<Text, _>(row.reviewer_login.as_str())
-                    .bind::<Text, _>(row.review_state.as_str());
-            }
-            inserted += query.execute(conn).map_err(|error| {
-                map_backend_error(REPLACE_OPERATION, PULL_REQUEST_REVIEWER_TABLE, error)
-            })?;
+            inserted += diesel::insert_into(reviewer_dsl::pull_request_reviewer)
+                .values(chunk)
+                .execute(conn)
+                .map_err(|error| {
+                    map_backend_error(REPLACE_OPERATION, PULL_REQUEST_REVIEWER_TABLE, error)
+                })?;
         }
         Ok(ReviewerReplacement { removed, inserted })
     }

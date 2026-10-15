@@ -1598,6 +1598,75 @@ fn default_run_retention_prunes_terminal_run_with_unreleased_binding() {
     assert_eq!(remaining_bindings.count, 0);
 }
 
+#[test]
+fn sqlite_json_lease_generation_equality_controls_retention() {
+    let generations = [
+        ("1", true),
+        ("1.0", true),
+        ("true", true),
+        ("\"1\"", true),
+        ("\"1.0\"", true),
+        ("\"01\"", true),
+        ("\"1x\"", false),
+        ("false", false),
+        ("null", false),
+    ];
+    for (generation, retained) in generations {
+        let directory = scratch();
+        let store = open_app_sql_store(directory.path()).expect("store");
+        let run = AgentRunId::from_bytes([RUN_SEED; 16]);
+        let mut connection = open_in(directory.path());
+        seed_run(&mut connection, run);
+        diesel::sql_query("UPDATE agent_runs SET state = 'completed' WHERE run_id = ?")
+            .bind::<Text, _>(run.to_hex())
+            .execute(&mut connection)
+            .expect("terminal run");
+        diesel::sql_query(
+            "INSERT INTO model_pool_bindings (run_id, generation, account_id, taken_at_ms) VALUES (?, ?, ?, ?)",
+        )
+        .bind::<Text, _>(run.to_hex())
+        .bind::<BigInt, _>(LEASE_GENERATION)
+        .bind::<Text, _>(ACCOUNT_IDS[0])
+        .bind::<BigInt, _>(OBSERVED_AT_MS)
+        .execute(&mut connection)
+        .expect("binding");
+        let pool_state = format!(
+            r#"{{"accounts":[],"leases":{{"{}":{{"generation":{generation}}}}}}}"#,
+            run.to_hex()
+        );
+        diesel::sql_query(
+            "INSERT INTO model_account_pool_state (record_key, state_json) VALUES (1, ?)",
+        )
+        .bind::<Text, _>(pool_state)
+        .execute(&mut connection)
+        .expect("generation lease");
+        drop(connection);
+
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
+        let sweep = runtime
+            .block_on(store.sweep_configured_agent_retention(
+                directory.path(),
+                OBSERVED_AT_MS + DEFAULT_POOL_HISTORY_RETENTION.terminal_run_age_ms + 1,
+                1,
+            ))
+            .expect("retention sweep");
+        assert_eq!(sweep.removed_runs, 0);
+        let mut connection = open_in(directory.path());
+        let run_count: CountRow =
+            diesel::sql_query("SELECT COUNT(*) AS count FROM agent_runs WHERE run_id = ?")
+                .bind::<Text, _>(run.to_hex())
+                .get_result(&mut connection)
+                .expect("remaining run");
+        assert_eq!(run_count.count, EXPECTED_SINGLE_ROW_COUNT);
+        let binding: CountRow =
+            diesel::sql_query("SELECT COUNT(*) AS count FROM model_pool_bindings WHERE run_id = ?")
+                .bind::<Text, _>(run.to_hex())
+                .get_result(&mut connection)
+                .expect("remaining binding");
+        assert_eq!(binding.count, i64::from(retained));
+    }
+}
+
 fn assert_terminal_sweep_waits_for_pool_settlement(
     now_ms: i64,
     expected_run_count: i64,

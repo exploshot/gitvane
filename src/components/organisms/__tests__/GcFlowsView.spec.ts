@@ -162,6 +162,25 @@ describe('GcFlowsView', () => {
     expect(mocks.startFlowExecution).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['permissionDenied', 'Permission denied while reading the packaged guest image.'],
+    ['timedOut', 'Reading the packaged guest image timed out.'],
+  ])('shows the guest image failure cause for %s', async (failure, message) => {
+    trackerIpc.getAgentSettingsStatus.mockResolvedValue({ status: 'ok', data: {
+      codexInstalled: true, claudeCodeInstalled: false, effectiveBackend: null,
+      fallbackReason: { guestImageUnreadable: failure }, mcpEndpointEnabled: false, mcpEndpointAddress: null,
+    } })
+    const saved = fixture()
+    saved.versions = [{ number: 1, definition: saved.draft }]
+    mocks.getFlow.mockResolvedValue(saved)
+    const wrapper = mount(GcFlowsView, { props: { repositoryPath: '/tmp/example' } })
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="flow.run"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-ui="flow.isolation-unavailable"]').text()).toContain(message)
+  })
+
   it('allows Run flow with OS sandbox isolation', async () => {
     trackerIpc.getAgentSettingsStatus.mockResolvedValue({ status: 'ok', data: {
       codexInstalled: true, claudeCodeInstalled: false, effectiveBackend: 'osSandbox',
@@ -401,7 +420,7 @@ describe('GcFlowsView', () => {
     await toggle().trigger('click')
     await flushPromises()
     expect(toggle().attributes('aria-expanded')).toBe('true')
-    expect(wrapper.get('.flow-tab-inspector-content').exists()).toBe(true)
+    expect(wrapper.find('.flow-tab-inspector-content').exists()).toBe(true)
   })
 
   it('collapses the active inspector when either flow canvas needs readable width', async () => {
@@ -504,7 +523,7 @@ describe('GcFlowsView', () => {
     const run = agentRun()
     const wrapper = mount(GcFlowsView, { props: {
       runId: run.runId,
-      runDetail: { run, worktreeAvailability: 'none', steps: [], artifacts: [],
+      runDetail: { run, userLayer: null, worktreeAvailability: 'none', steps: [], artifacts: [],
         nextStepSequence: null, nextArtifactId: null, egressDenials: [], egressDenialOverflow: 0 },
       runHistoryPhase: 'ready', showRun: true,
       workspaceReceiptsPhase: 'ready',
@@ -844,7 +863,7 @@ describe('GcFlowsView', () => {
   it('shows the selected recorded run path and artifacts separately from flow definitions', async () => {
     const run = agentRun()
     const detail: AgentRunDetail = {
-      run, worktreeAvailability: 'removed',
+      run, userLayer: null, worktreeAvailability: 'removed',
       steps: [{ runId: run.runId, sequence: 1, eventSequence: 1, attempt: 1, revision: 1,
         runState: 'running', kind: 'execution', state: 'succeeded', startedAtMs: 100, finishedAtMs: 150, failure: null }],
       artifacts: [{ id: 'a'.repeat(32), runId: run.runId, stepSequence: 1, kind: 'snapshot',
@@ -878,7 +897,7 @@ describe('GcFlowsView', () => {
       receipts: [{ id: 'receipt', recipient: run.runId, state: 'acked', ackedAtMs: 2, refusalReason: null }],
     }], nextSeq: 1, hasMore: false })
     const wrapper = mount(GcFlowsView, { props: {
-      runId: run.runId, runDetail: { run, worktreeAvailability: 'none', steps: [], artifacts: [],
+      runId: run.runId, runDetail: { run, userLayer: null, worktreeAvailability: 'none', steps: [], artifacts: [],
         nextStepSequence: null, nextArtifactId: null, egressDenials: [], egressDenialOverflow: 0 },
       runHistoryPhase: 'ready', showRun: true, busPrincipalId: 'gui',
     } })
@@ -896,7 +915,7 @@ describe('GcFlowsView', () => {
     const stale = agentRun()
     const selected = agentRun({ runId: '00000000000000000000000000000002' })
     const wrapper = mount(GcFlowsView, { props: {
-      runId: selected.runId, runDetail: { run: stale, worktreeAvailability: 'none',
+      runId: selected.runId, runDetail: { run: stale, userLayer: null, worktreeAvailability: 'none',
         steps: [], artifacts: [{ id: 'a'.repeat(32), runId: stale.runId, stepSequence: null,
           kind: 'stale-snapshot', sha256Hex: 'b'.repeat(64), sizeBytes: 12, createdAtMs: 1, expiresAtMs: null }],
         nextStepSequence: null, nextArtifactId: null, egressDenials: [], egressDenialOverflow: 0 },

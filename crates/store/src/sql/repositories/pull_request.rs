@@ -1,3 +1,4 @@
+use diesel::dsl::{case_when, exists};
 use diesel::prelude::*;
 use shared_errors::{Error, Result};
 
@@ -5,6 +6,7 @@ use crate::sql::db_models::DbPullRequest;
 use crate::sql::error::{bounded_value, list_limit_exceeded, map_backend_error};
 use crate::sql::limits::{LIST_OVERFLOW_PROBE_ROWS, PULL_REQUEST_LIST_LIMIT};
 use crate::sql::records::PullRequestRecord;
+use crate::sql::schema::pull_request;
 use crate::sql::tables::PULL_REQUEST_TABLE;
 use crate::sql::types::{AnchorState, CommitOid, PullRequestState, RecordId, ReviewDraftState};
 
@@ -14,7 +16,6 @@ const FIND_OPERATION: &str = "pull_request_find";
 const FIND_BY_NUMBER_OPERATION: &str = "pull_request_find_by_provider_repository_number";
 const RECONCILE_OPERATION: &str = "pull_request_reconcile_head";
 const RECOMPUTE_STACK_MEMBERSHIP_OPERATION: &str = "pull_request_recompute_stacks";
-const RECOMPUTE_STACK_MEMBERSHIP_SQL: &str = "UPDATE pull_request AS child SET is_stacked = CASE WHEN child.provider_is_stacked = 1 THEN 1 WHEN child.base_ref_name IS NULL THEN child.provider_is_stacked WHEN EXISTS (SELECT 1 FROM pull_request AS parent WHERE parent.provider_repository_id = child.provider_repository_id AND parent.id <> child.id AND parent.state = ? AND parent.head_ref_name = child.base_ref_name) THEN 1 ELSE 0 END WHERE child.provider_repository_id = ? AND (child.provider_is_stacked IS NOT NULL OR child.base_ref_name IS NOT NULL OR child.is_stacked IS NOT NULL)";
 const KEY_OWNED_ELSEWHERE: &str =
     "pull request natural key is already recorded against another record";
 const UNKNOWN_PULL_REQUEST: &str = "pull request does not exist";
@@ -362,13 +363,34 @@ impl PullRequestRepository {
         conn: &mut SqliteConnection,
         provider_repository_id: &RecordId,
     ) -> Result<()> {
-        diesel::sql_query(RECOMPUTE_STACK_MEMBERSHIP_SQL)
-            .bind::<diesel::sql_types::Text, _>(PullRequestState::Open.as_str())
-            .bind::<diesel::sql_types::Text, _>(provider_repository_id.as_str())
-            .execute(conn)
-            .map_err(|error| {
-                map_backend_error(RECOMPUTE_STACK_MEMBERSHIP_OPERATION, PULL_REQUEST_TABLE, error)
-            })?;
+        let parent = diesel::alias!(crate::sql::schema::pull_request as parent);
+        let parent_match = parent
+            .filter(
+                parent
+                    .field(pull_request::provider_repository_id)
+                    .eq(pull_request::provider_repository_id),
+            )
+            .filter(parent.field(pull_request::id).ne(pull_request::id))
+            .filter(parent.field(pull_request::state).eq(PullRequestState::Open.as_str()))
+            .filter(parent.field(pull_request::head_ref_name).eq(pull_request::base_ref_name));
+        let stacked = case_when(pull_request::provider_is_stacked.eq(Some(true)), Some(true))
+            .when(pull_request::base_ref_name.is_null(), pull_request::provider_is_stacked)
+            .otherwise(exists(parent_match).nullable());
+        diesel::update(
+            pull_request::table
+                .filter(pull_request::provider_repository_id.eq(provider_repository_id))
+                .filter(
+                    pull_request::provider_is_stacked
+                        .is_not_null()
+                        .or(pull_request::base_ref_name.is_not_null())
+                        .or(pull_request::is_stacked.is_not_null()),
+                ),
+        )
+        .set(pull_request::is_stacked.eq(stacked))
+        .execute(conn)
+        .map_err(|error| {
+            map_backend_error(RECOMPUTE_STACK_MEMBERSHIP_OPERATION, PULL_REQUEST_TABLE, error)
+        })?;
         Ok(())
     }
 

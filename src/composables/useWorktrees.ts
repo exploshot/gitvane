@@ -39,6 +39,7 @@ export const IPC_ERROR_CODES = [
   'repository_lease_random_unavailable',
   'repository_lease_handoff_refused',
   'store', 'migration', 'provider', 'youtrack_rate_limited', 'agent', 'ipc', 'validation', 'revision_invalid', 'not_found', 'unknown',
+  'provider_job_log_unavailable', 'repository_identity_changed',
   'repository_uri_invalid', 'repository_endpoint_unsupported', 'remote_protocol', 'remote_protocol_version_mismatch', 'remote_clone', 'worktree_locked_by_agent', 'worktree_occupied_by_agent',
   'refused', 'busy', 'internal',
   'agent_lease_not_found', 'agent_lease_advisory_busy', 'agent_lease_advisory_invalid_file',

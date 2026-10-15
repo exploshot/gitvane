@@ -1,6 +1,7 @@
 // see NGG-329
 
 use diesel::prelude::*;
+use diesel::sql_types::{BigInt, Text};
 use shared_types::{PR_INBOX_LIST_LIMIT, PrInboxFilter, PrQuery};
 use store::{
     CredentialReference, FIRST_INBOX_SWEEP_GENERATION, ProviderAccountRecord,
@@ -44,6 +45,9 @@ const OLDER_UPDATED_AT: i64 = 1_000;
 const TITLE_NEEDLE: &str = "needle";
 const MIN_POLL_SECONDS: u32 = 60;
 const EXTENDED_POLL_SECONDS: i64 = 300;
+const SQLITE_MAX_BIND_VARIABLES: usize = 32_766;
+const BULK_STALE_ROWS: usize = SQLITE_MAX_BIND_VARIABLES + 1;
+const BULK_PR_ID_PREFIX: &str = "bulk-pr-";
 
 fn second_account() -> ProviderAccountRecord {
     ProviderAccountRecord {
@@ -692,6 +696,94 @@ fn quiet_inbox_page_reports_only_data_or_membership_changes() {
     .expect("stale membership restored");
     assert_eq!(reentered.skipped_stale, 1);
     assert_eq!(reentered.changed_remote_ids, vec![FIRST_REPOSITORY_REMOTE_ID]);
+}
+
+#[test]
+fn complete_sweep_evicts_more_rows_than_sqlite_can_bind() {
+    use store::sql_schema::pull_request_inbox_entry::dsl as entry;
+
+    let directory = scratch();
+    let mut connection = open_with_accounts(directory.path());
+    let account = first_account_id();
+    let initial = open_item("initial-pr", 1, NEWER_UPDATED_AT);
+    sweep(
+        &mut connection,
+        &account,
+        PullRequestInboxBucket::Authored,
+        &[initial],
+        PullRequestInboxSweepOutcome::Complete,
+        BASE_TIMESTAMP,
+    );
+    let repository = store::find_provider_repository_by_remote_id(
+        &mut connection,
+        &account,
+        FIRST_REPOSITORY_REMOTE_ID,
+    )
+    .expect("repository lookup")
+    .expect("seeded repository");
+    let bulk_count = i64::try_from(BULK_STALE_ROWS).expect("bulk row count");
+    let head = seeded_oid(HEAD_SEED);
+    diesel::sql_query(
+        "WITH RECURSIVE numbered(value) AS (\
+            SELECT 0 UNION ALL SELECT value + 1 FROM numbered WHERE value + 1 < ?\
+         ) INSERT INTO pull_request (\
+            id, provider_repository_id, remote_pull_request_id, number, title, state, head_oid, fetched_at\
+         ) SELECT ? || value, ?, ? || value, value + 1, ? || value, 'open', ?, ? FROM numbered",
+    )
+    .bind::<BigInt, _>(bulk_count)
+    .bind::<Text, _>(BULK_PR_ID_PREFIX)
+    .bind::<Text, _>(repository.id.as_str())
+    .bind::<Text, _>(BULK_PR_ID_PREFIX)
+    .bind::<Text, _>(BULK_PR_ID_PREFIX)
+    .bind::<Text, _>(head.as_str())
+    .bind::<BigInt, _>(BASE_TIMESTAMP)
+    .execute(&mut connection)
+    .expect("bulk pull requests inserted");
+    diesel::sql_query(
+        "WITH RECURSIVE numbered(value) AS (\
+            SELECT 0 UNION ALL SELECT value + 1 FROM numbered WHERE value + 1 < ?\
+         ) INSERT INTO pull_request_inbox_entry (\
+            provider_account_id, bucket, pull_request_id, is_draft, sweep_generation\
+         ) SELECT ?, 'authored', ? || value, 0, ? FROM numbered",
+    )
+    .bind::<BigInt, _>(bulk_count)
+    .bind::<Text, _>(account.as_str())
+    .bind::<Text, _>(BULK_PR_ID_PREFIX)
+    .bind::<BigInt, _>(FIRST_INBOX_SWEEP_GENERATION)
+    .execute(&mut connection)
+    .expect("bulk inbox entries inserted");
+    let population: i64 = entry::pull_request_inbox_entry
+        .filter(entry::provider_account_id.eq(&account))
+        .filter(entry::bucket.eq(PullRequestInboxBucket::Authored))
+        .count()
+        .get_result(&mut connection)
+        .expect("seeded inbox count");
+    assert!(population > i64::try_from(SQLITE_MAX_BIND_VARIABLES).expect("variable limit"));
+    assert_eq!(population, bulk_count + 1);
+
+    let second = store::begin_pull_request_inbox_sweep(
+        &mut connection,
+        &account,
+        PullRequestInboxBucket::Authored,
+        BASE_TIMESTAMP + STEP,
+    )
+    .expect("second sweep begun");
+    let finished = store::finish_pull_request_inbox_sweep(
+        &mut connection,
+        &second,
+        PullRequestInboxSweepOutcome::Complete,
+        BASE_TIMESTAMP + STEP,
+    )
+    .expect("large sweep finished");
+    assert_eq!(finished.evicted, usize::try_from(population).expect("evicted count"));
+    assert_eq!(finished.changed_remote_ids, vec![FIRST_REPOSITORY_REMOTE_ID]);
+    let remaining: i64 = entry::pull_request_inbox_entry
+        .filter(entry::provider_account_id.eq(&account))
+        .filter(entry::bucket.eq(PullRequestInboxBucket::Authored))
+        .count()
+        .get_result(&mut connection)
+        .expect("remaining inbox count");
+    assert_eq!(remaining, 0);
 }
 
 #[test]

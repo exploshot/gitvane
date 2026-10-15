@@ -39,7 +39,7 @@ import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.
 import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.vue'
 import { providerReviewTaskKey, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { reviewAnalysis, reviewFile, reviewSection, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
-import type { DiffFile, DiffTarget, IpcError, ProviderAccountView, ProviderReviewDetail, ReviewAnalysis, ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnchor, ReviewRepositoryProgress, WorkspaceReview } from '@/types/generated/bindings'
+import type { DiffFile, DiffTarget, IpcError, ProviderAccountUnavailable, ProviderAccountView, ProviderReviewDetail, ReviewAnalysis, ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnchor, ReviewRepositoryProgress, WorkspaceReview } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
   analyzePullRequest: vi.fn(),
@@ -71,6 +71,10 @@ const review: WorkspaceReview = { connectionId: 'connection-1', remoteId: 'remot
 const baseOid = '1'.repeat(40)
 const headOid = '2'.repeat(40)
 let pages: ReviewAnalysisPage[] = []
+
+function activeAnalysisHeadOid(): string | undefined {
+  return useReviewAnalysisStore().active.analysis?.scope.headOid
+}
 
 function paged(plan: ReviewAnalysis): ReviewAnalysisManifest {
   const stacks = plan.stacks.length > 0 || plan.files.length === 0 ? plan.stacks
@@ -230,7 +234,7 @@ it('retries review analysis and clears resolved messages when a pending credenti
   workspace.activeTabId = 'provider-tab'
   const providers = useProvidersStore()
   providers.accountsLoading = true
-  const unavailable = { connectionId: review.connectionId, detail: 'waiting for approval',
+  const unavailable: ProviderAccountUnavailable = { connectionId: review.connectionId, detail: 'waiting for approval',
     errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, credentialStoreReason: 'promptPending', canDisconnect: true }
   providers.unavailable = [unavailable]
   providers.accountStates = [{ kind: 'credentialPending', account: unavailable }]
@@ -1030,7 +1034,7 @@ describe('review analysis store', () => {
     store.active.analysis = null
     await store.requestPage(REVIEW_FIRST_PAGE_ORDINAL, true)
     expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(1)
-    expect(store.active.analysis?.scope.headOid).toBe(nextHeadOid)
+    expect(activeAnalysisHeadOid()).toBe(nextHeadOid)
     expect(store.active.headRestartCount).toBe(1)
     expect(useMessagesStore().items).toHaveLength(0)
   })
@@ -1046,7 +1050,7 @@ describe('review analysis store', () => {
     store.active.analysis = null
     await store.requestPage(REVIEW_FIRST_PAGE_ORDINAL, true)
     expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(1)
-    expect(store.active.analysis?.scope.headOid).toBe(nextHeadOid)
+    expect(activeAnalysisHeadOid()).toBe(nextHeadOid)
     expect(store.active.headRestartCount).toBe(1)
     expect(useMessagesStore().items).toHaveLength(0)
   })

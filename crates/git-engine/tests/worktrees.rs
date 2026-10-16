@@ -100,6 +100,38 @@ const STAGED_DELETE_QUARANTINE_PREFIX: &str = "gitvane-staged-prune-";
 const QUARANTINE_STAGE_TOKEN_FILE: &str = "stage-token";
 #[cfg(unix)]
 const SAVED_QUARANTINE_NAME: &str = "saved-quarantine";
+#[cfg(unix)]
+const TEST_QUARANTINE_RECORD_FILE: &str = "quarantine-record";
+
+#[cfg(unix)]
+fn record_test_quarantine(
+    root: &Path,
+    path: &Path,
+    identity: git_engine::staged_directory_removal::StagedQuarantineIdentity,
+) -> std::io::Result<()> {
+    use std::io::Write;
+
+    let bytes = serde_json::to_vec(&serde_json::json!({
+        "path": path,
+        "staged": identity.staged,
+        "quarantine": identity.quarantine,
+        "stage_token": identity.stage_token,
+        "sidecar": identity.sidecar,
+        "holder": identity.holder.map(|holder| serde_json::json!({
+            "path": holder.path,
+            "identity": holder.identity,
+        })),
+    }))
+    .map_err(std::io::Error::other)?;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(root.join(TEST_QUARANTINE_RECORD_FILE))?;
+    file.write_all(&bytes)?;
+    file.sync_all()?;
+    std::fs::File::open(root)?.sync_all()
+}
 #[cfg(target_os = "linux")]
 const MAX_REMOVAL_PROVENANCE_BYTES: usize = 32 * 1024;
 #[cfg(target_os = "linux")]
@@ -113,8 +145,9 @@ const UNRECOVERABLE_STAGE_NAME: &str = "gitvane-worktree-removal-unrecoverable";
 const RECOVERABLE_STAGE_NAME: &str = "gitvane-worktree-removal-recoverable";
 const INVALID_UTF8_GITLINK: &[u8] = &[0xff];
 const EXPECTED_REMOVAL_MARKER_COUNT: usize = 2;
+const EXPECTED_LEGACY_ROOT_CHILDREN: usize = 4;
 #[cfg(unix)]
-const EXPECTED_UNRECOVERED_NON_DIRECTORY_STAGING_ENTRIES: usize = 6;
+const EXPECTED_UNRECOVERED_NON_DIRECTORY_STAGING_ENTRIES: usize = 4;
 #[cfg(unix)]
 const REMOVAL_RECORD_VERSION: u8 = 1;
 #[cfg(unix)]
@@ -744,26 +777,60 @@ fn prune_finishes_a_legacy_staging_root_with_only_finder_metadata() {
     let result = git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
 
     assert!(!root.exists());
-    assert_eq!(result.staged_path_outcomes.len(), 1);
-    assert_eq!(result.staged_path_outcomes[0].path, root.to_str().unwrap());
-    assert_eq!(result.staged_path_outcomes[0].status, git_engine::StagedPathStatus::Completed);
+    assert!(result.staged_path_outcomes.is_empty());
     assert!(result.unrecovered_staged_paths.is_empty());
+    #[cfg(unix)]
+    {
+        let siblings =
+            std::fs::read_dir(&fixture.path).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+        assert!(!siblings.is_empty());
+        assert!(siblings.iter().all(|entry| {
+            !entry.file_name().to_string_lossy().starts_with(STAGED_DELETE_QUARANTINE_PREFIX)
+        }));
+    }
+
+    std::fs::create_dir(&root).unwrap();
+    let replay = git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
+    assert!(!root.exists());
+    assert!(replay.staged_path_outcomes.is_empty());
 }
 
 #[test]
-fn prune_reports_a_legacy_staging_root_with_unrecorded_contents() {
+fn prune_reports_only_owned_children_of_a_legacy_staging_root() {
     let fixture = build_fixture("prune-legacy-unrecorded-root");
+    let foreign = build_fixture("prune-legacy-foreign-root");
     let root = fixture.path.join(REMOVAL_STAGING_DIRECTORY);
     std::fs::create_dir(&root).unwrap();
+    let owned = root.join(format!("{CHECKOUT_STAGING_PREFIX}owned"));
+    let foreign_child = root.join(format!("{CHECKOUT_STAGING_PREFIX}foreign"));
+    let unowned_child = root.join(format!("{CHECKOUT_STAGING_PREFIX}unowned"));
+    std::fs::create_dir(&owned).unwrap();
+    std::fs::create_dir(&foreign_child).unwrap();
+    std::fs::create_dir(&unowned_child).unwrap();
+    std::fs::write(
+        owned.join(REMOVAL_REPOSITORY_IDENTITY_FILE),
+        fixture.repo.commondir().canonicalize().unwrap().as_os_str().as_encoded_bytes(),
+    )
+    .unwrap();
+    std::fs::write(
+        foreign_child.join(REMOVAL_REPOSITORY_IDENTITY_FILE),
+        foreign.repo.commondir().canonicalize().unwrap().as_os_str().as_encoded_bytes(),
+    )
+    .unwrap();
     let untouched = root.join("keep");
     std::fs::write(&untouched, b"unrecorded").unwrap();
+    let root_population = std::fs::read_dir(&root).unwrap().count();
+    assert!(root_population >= EXPECTED_LEGACY_ROOT_CHILDREN);
 
     let result = git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
 
     assert_eq!(std::fs::read(&untouched).unwrap(), b"unrecorded");
-    assert_eq!(result.unrecovered_staged_paths, vec![root.to_str().unwrap()]);
+    assert!(foreign_child.is_dir());
+    assert!(unowned_child.is_dir());
+    assert!(owned.is_dir());
+    assert_eq!(result.unrecovered_staged_paths, vec![owned.to_str().unwrap()]);
     assert_eq!(result.staged_path_outcomes.len(), 1);
-    assert_eq!(result.staged_path_outcomes[0].path, root.to_str().unwrap());
+    assert_eq!(result.staged_path_outcomes[0].path, owned.to_str().unwrap());
     assert_eq!(
         result.staged_path_outcomes[0].status,
         git_engine::StagedPathStatus::RequiresAttention
@@ -868,6 +935,7 @@ fn prune_staging_preserves_replacement_inserted_during_directory_removal() {
             &staged,
             Some(REMOVAL_PROVENANCE_FILE),
             MACOS_FINDER_FILE,
+            |path, identity| record_test_quarantine(&fixture.path, path, identity),
             |directory, name| {
                 rustix::fs::unlinkat(directory, name, rustix::fs::AtFlags::empty())
                     .map_err(std::io::Error::from)
@@ -1007,6 +1075,7 @@ fn prune_staging_without_checkout_preserves_directory_added_after_validation() {
             &staged,
             Some(REMOVAL_PROVENANCE_FILE),
             MACOS_FINDER_FILE,
+            |path, identity| record_test_quarantine(&fixture.path, path, identity),
             |directory, name| {
                 rustix::fs::unlinkat(directory, name, rustix::fs::AtFlags::empty())?;
                 if name == std::ffi::OsStr::new(MACOS_FINDER_FILE) {
@@ -1064,6 +1133,7 @@ fn prune_staging_preserves_sidecar_replaced_after_type_check() {
             &staged,
             Some(REMOVAL_PROVENANCE_FILE),
             MACOS_FINDER_FILE,
+            |path, identity| record_test_quarantine(&fixture.path, path, identity),
             |directory, name| {
                 if name == std::ffi::OsStr::new(MACOS_FINDER_FILE) {
                     if sidecar.exists() {
@@ -1112,6 +1182,7 @@ fn prune_staging_without_checkout_does_not_delete_symlink_replacement_target() {
             &staged,
             Some(REMOVAL_PROVENANCE_FILE),
             MACOS_FINDER_FILE,
+            |path, identity| record_test_quarantine(&fixture.path, path, identity),
             |directory, name| {
                 if !swapped {
                     std::fs::rename(&staged, &moved)?;
@@ -1156,6 +1227,7 @@ fn prune_recorded_staging_does_not_delete_symlink_replacement_target() {
             &staged,
             None,
             MACOS_FINDER_FILE,
+            |path, identity| record_test_quarantine(&fixture.path, path, identity),
             |directory, name| {
                 if !swapped {
                     std::fs::rename(&staged, &moved)?;
@@ -1424,17 +1496,23 @@ fn prune_reports_unrecorded_staging_files_and_symlinks_without_following_them() 
     let kept = outside.path().join("keep");
     std::fs::write(&kept, b"unrelated").expect("outside file must be written");
     let mut expected = Vec::new();
+    let mut unowned = Vec::new();
     for (root, prefix) in [
         (fixture.repo.commondir().to_path_buf(), ADMIN_STAGING_PREFIX),
         (fixture.path.clone(), CHECKOUT_STAGING_PREFIX),
-        (staging_root, CHECKOUT_STAGING_PREFIX),
+        (staging_root.clone(), CHECKOUT_STAGING_PREFIX),
     ] {
         let file = root.join(format!("{prefix}file"));
         let link = root.join(format!("{prefix}link"));
         std::fs::write(&file, b"unrelated").expect("staging file must be written");
         std::os::unix::fs::symlink(outside.path(), &link).expect("staging link must be created");
-        expected.push(file.to_str().unwrap().to_owned());
-        expected.push(link.to_str().unwrap().to_owned());
+        if root != staging_root {
+            expected.push(file.to_str().unwrap().to_owned());
+            expected.push(link.to_str().unwrap().to_owned());
+        } else {
+            unowned.push(file.to_str().unwrap().to_owned());
+            unowned.push(link.to_str().unwrap().to_owned());
+        }
         assert_eq!(std::fs::read(&file).unwrap(), b"unrelated");
         assert_eq!(std::fs::read_link(&link).unwrap(), outside.path());
     }
@@ -1447,8 +1525,11 @@ fn prune_reports_unrecorded_staging_files_and_symlinks_without_following_them() 
         .iter()
         .filter(|path| expected.contains(path))
         .collect::<Vec<_>>();
+    assert!(!expected.is_empty());
     assert_eq!(reported.len(), EXPECTED_UNRECOVERED_NON_DIRECTORY_STAGING_ENTRIES);
     assert_eq!(reported, expected.iter().collect::<Vec<_>>());
+    assert!(!unowned.is_empty());
+    assert!(unowned.iter().all(|path| !result.unrecovered_staged_paths.contains(path)));
     assert!(result.recovered_staged_paths.is_empty());
     assert_eq!(std::fs::read(&kept).unwrap(), b"unrelated");
     for path in &expected {

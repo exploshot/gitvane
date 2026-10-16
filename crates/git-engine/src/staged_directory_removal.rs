@@ -846,12 +846,11 @@ pub fn remove_staged_directory_without_checkout(
     sidecar_name: &str,
     expected_identity: (u64, u64),
 ) -> io::Result<bool> {
-    remove_staged_directory_without_checkout_bound_with(
+    remove_staged_directory_direct_with(
         path,
         provenance_name,
         sidecar_name,
         Some(expected_identity),
-        |_, _| Ok(()),
         |directory, name| unlinkat(directory, name, AtFlags::empty()).map_err(io::Error::from),
         |parent, name| unlinkat(parent, name, AtFlags::REMOVEDIR).map_err(io::Error::from),
     )
@@ -878,11 +877,40 @@ pub fn remove_staged_directory_without_checkout_recorded(
 
 #[cfg(not(unix))]
 pub fn remove_staged_directory_without_checkout(
-    _path: &Path,
-    _provenance_name: Option<&str>,
-    _sidecar_name: &str,
+    path: &Path,
+    provenance_name: Option<&str>,
+    sidecar_name: &str,
 ) -> io::Result<bool> {
-    Ok(false)
+    if provenance_name.is_some() {
+        return Ok(false);
+    }
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_dir() => {}
+        Ok(_) => return Ok(false),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    }
+    let mut sidecar_present = false;
+    for entry in std::fs::read_dir(path)? {
+        let entry = entry?;
+        let entry_name = entry.file_name();
+        if entry_name == std::ffi::OsStr::new(sidecar_name) {
+            if !entry.file_type()?.is_file() {
+                return Ok(false);
+            }
+            sidecar_present = true;
+        } else {
+            return Ok(false);
+        }
+    }
+    if sidecar_present {
+        std::fs::remove_file(path.join(sidecar_name))?;
+    }
+    match std::fs::remove_dir(path) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 #[cfg(unix)]
@@ -890,6 +918,7 @@ pub fn remove_staged_directory_without_checkout_with(
     path: &Path,
     provenance_name: Option<&str>,
     sidecar_name: &str,
+    record_quarantine: impl FnMut(&Path, StagedQuarantineIdentity) -> io::Result<()>,
     remove_file: impl FnMut(&OwnedFd, &OsStr) -> io::Result<()>,
     remove_dir: impl FnMut(&OwnedFd, &OsStr) -> io::Result<()>,
 ) -> io::Result<bool> {
@@ -898,10 +927,148 @@ pub fn remove_staged_directory_without_checkout_with(
         provenance_name,
         sidecar_name,
         None,
-        |_, _| Ok(()),
+        record_quarantine,
         remove_file,
         remove_dir,
     )
+}
+
+#[cfg(unix)]
+fn remove_staged_directory_direct_with(
+    path: &Path,
+    provenance_name: Option<&str>,
+    sidecar_name: &str,
+    expected_identity: Option<(u64, u64)>,
+    mut remove_file: impl FnMut(&OwnedFd, &OsStr) -> io::Result<()>,
+    mut remove_dir: impl FnMut(&OwnedFd, &OsStr) -> io::Result<()>,
+) -> io::Result<bool> {
+    let parent_path = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let parent = open(parent_path, flags, Mode::empty()).map_err(io::Error::from)?;
+    let directory = match openat(&parent, name, flags, Mode::empty()) {
+        Ok(directory) => directory,
+        Err(Errno::NOENT | Errno::NOTDIR | Errno::LOOP) => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    let identity = stat_identity(&fstat(&directory).map_err(io::Error::from)?)?;
+    if expected_identity.is_some_and(|expected| expected != identity) {
+        return Ok(false);
+    }
+    let mut token_identity = None;
+    if let Some(provenance) = provenance_name {
+        let token = match openat(
+            &directory,
+            provenance,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        ) {
+            Ok(token) => token,
+            Err(Errno::NOENT | Errno::LOOP | Errno::ISDIR) => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        let metadata = fstat(&token).map_err(io::Error::from)?;
+        if !FileType::from_raw_mode(metadata.st_mode).is_file() {
+            return Ok(false);
+        }
+        let mut bytes = Vec::new();
+        std::fs::File::from(token)
+            .take(name.as_bytes().len() as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes != name.as_bytes() {
+            return Ok(false);
+        }
+        token_identity = Some(stat_identity(&metadata)?);
+    }
+    let mut sidecar_identity = None;
+    for entry in Dir::read_from(&directory).map_err(io::Error::from)? {
+        let entry = entry.map_err(io::Error::from)?;
+        let entry_name = OsStr::from_bytes(entry.file_name().to_bytes());
+        if entry_name.as_bytes() == CURRENT_DIRECTORY_ENTRY
+            || entry_name.as_bytes() == PARENT_DIRECTORY_ENTRY
+        {
+            continue;
+        }
+        if entry_name != OsStr::new(sidecar_name)
+            && !provenance_name.is_some_and(|provenance| entry_name == OsStr::new(provenance))
+        {
+            return Ok(false);
+        }
+        let metadata =
+            statat(&directory, entry_name, AtFlags::SYMLINK_NOFOLLOW).map_err(io::Error::from)?;
+        if !FileType::from_raw_mode(metadata.st_mode).is_file() {
+            return Ok(false);
+        }
+        if entry_name == OsStr::new(sidecar_name) {
+            sidecar_identity = Some(stat_identity(&metadata)?);
+        }
+    }
+    let current = match statat(&parent, name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(current) => current,
+        Err(Errno::NOENT | Errno::NOTDIR) => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    if stat_identity(&current)? != identity {
+        return Ok(false);
+    }
+    if let Some(sidecar_identity) = sidecar_identity {
+        let sidecar = OsStr::new(sidecar_name);
+        let current = match statat(&directory, sidecar, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(current) => current,
+            Err(Errno::NOENT) => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        if stat_identity(&current)? != sidecar_identity {
+            return Ok(false);
+        }
+        remove_file(&directory, sidecar)?;
+        match statat(&directory, sidecar, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(_) => return Ok(false),
+            Err(Errno::NOENT) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    if let Some(provenance) = provenance_name {
+        for entry in Dir::read_from(&directory).map_err(io::Error::from)? {
+            let entry = entry.map_err(io::Error::from)?;
+            let entry_name = OsStr::from_bytes(entry.file_name().to_bytes());
+            if entry_name.as_bytes() != CURRENT_DIRECTORY_ENTRY
+                && entry_name.as_bytes() != PARENT_DIRECTORY_ENTRY
+                && entry_name != OsStr::new(provenance)
+            {
+                return Ok(false);
+            }
+        }
+        let current = match statat(&directory, provenance, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(current) => current,
+            Err(Errno::NOENT) => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        if Some(stat_identity(&current)?) != token_identity {
+            return Ok(false);
+        }
+        remove_file(&directory, OsStr::new(provenance))?;
+    }
+    let current = match statat(&parent, name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(current) => current,
+        Err(Errno::NOENT | Errno::NOTDIR) => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    if stat_identity(&current)? != identity {
+        return Ok(false);
+    }
+    match remove_dir(&parent, name) {
+        Ok(()) => Ok(true),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::DirectoryNotEmpty | io::ErrorKind::NotFound
+            ) =>
+        {
+            Ok(false)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 #[cfg(unix)]

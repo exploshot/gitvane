@@ -1,6 +1,5 @@
 export const STACK_GRAPH = {
   rowHeight: 40,
-  importRowHeight: 64,
   richRowHeight: 148,
   expandedRowHeight: 220,
   laneWidth: 22,

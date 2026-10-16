@@ -4,18 +4,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcStackImportOffer from '@/components/organisms/GcStackImportOffer.vue'
 import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
-import firstRootMetadata from '../../../../crates/git-engine/tests/fixtures/stack_interop/graphite/branch_metadata/CI_add_report_generation.json'
-import firstTipMetadata from '../../../../crates/git-engine/tests/fixtures/stack_interop/graphite/branch_metadata/dependencies_try_overrides.json'
-import secondRootMetadata from '../../../../crates/git-engine/tests/fixtures/stack_interop/graphite/branch_metadata/fix-ci-with-package-feed.json'
-import reviewBranchMetadata from '../../../../crates/git-engine/tests/fixtures/stack_interop/graphite/branch_metadata/ABC-101-nested-report-hierarchy.json'
+import { GRAPHITE_CAPTURED_BRANCHES, graphiteForkImportPreviewFixture, graphiteLongNameImportPreviewFixture } from '@/components/molecules/__tests__/graphiteImportFixtures'
 import type { ForeignStackProbeResult } from '@/composables/useStackPlan'
 import { STACK_COPY } from '@/constants/stacks'
 import { ipcForeignStackSource, useStacksStore } from '@/stores/stacks'
 import { useMessagesStore } from '@/stores/messages'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import {
-  diamondStackFixture, graphiteImportPreviewFixture, GRAPHITE_TOOL, linearStackFixture,
-  partiallyRetainedImportPreviewFixture, stackEdge, stackNode, TRUNK_SHA, NODE_A_SHA,
+  diamondStackFixture, graphiteImportPreviewFixture, GRAPHITE_TOOL,
+  partiallyRetainedImportPreviewFixture,
 } from '@/tests/support/stackFixtures'
 import type { IpcError } from '@/types/generated/bindings'
 
@@ -373,22 +370,8 @@ describe('foreign stack import offer priority', () => {
   })
 
   it('NGG-1985 renders independent import stacks on one trunk-rooted preview', () => {
-    const firstRoot = 'CI_add_report_generation'
-    const firstTip = 'dependencies_try_overrides'
-    const secondRoot = 'fix-ci-with-package-feed'
-    expect(firstRootMetadata.parentBranchName).toBe('main')
-    expect(firstTipMetadata.parentBranchName).toBe(firstRoot)
-    expect(secondRootMetadata.parentBranchName).toBe('main')
-    const first = linearStackFixture({
-      id: 'graphite-first', nodes: [stackNode(firstRoot, NODE_A_SHA), stackNode(firstTip, NODE_A_SHA)],
-      edges: [stackEdge(firstRoot, firstRootMetadata.parentBranchName, TRUNK_SHA),
-        stackEdge(firstTip, firstTipMetadata.parentBranchName, NODE_A_SHA)],
-    })
-    const second = linearStackFixture({
-      id: 'graphite-second', nodes: [stackNode(secondRoot, NODE_A_SHA)],
-      edges: [stackEdge(secondRoot, secondRootMetadata.parentBranchName, TRUNK_SHA)],
-    })
-    const preview = graphiteImportPreviewFixture({ stacks: [first, second], unimportable: [] })
+    const { trunk, firstRoot, firstTip, secondRoot } = GRAPHITE_CAPTURED_BRANCHES
+    const preview = graphiteForkImportPreviewFixture()
     expect(preview.stacks).toHaveLength(2)
     useStacksStore().repoState(REPO_PATH).importDetection = { kind: 'importable', tool: GRAPHITE_TOOL, preview }
     const wrapper = mount(GcStackImportOffer, { props: { repoPath: REPO_PATH } })
@@ -396,37 +379,37 @@ describe('foreign stack import offer priority', () => {
     expect(mini.findAllComponents(GcStackLaneGraph)).toHaveLength(1)
     const rows = mini.findAll('[data-branch]')
     expect(rows).toHaveLength(4)
-    expect(rows.at(-1)?.attributes('data-branch')).toBe('main')
-    const trunkEdges = mini.findAll('[data-stack-edge-parent="main"]')
+    expect(rows.at(-1)?.attributes('data-branch')).toBe(trunk)
+    const trunkEdges = mini.findAll(`[data-stack-edge-parent="${trunk}"]`)
     expect(trunkEdges).toHaveLength(2)
     expect(trunkEdges.map((edge) => edge.attributes('data-stack-edge-child')).sort()).toEqual([firstRoot, secondRoot].sort())
+    expect(mini.get(`[data-stack-edge-child="${firstTip}"]`).attributes('data-stack-edge-parent')).toBe(firstRoot)
     expect(mini.text()).toContain(firstRoot)
     expect(mini.text()).toContain(firstTip)
     expect(mini.text()).toContain(secondRoot)
-    expect(mini.getComponent(GcStackLaneGraph).props('wrapNames')).toBe(true)
-    expect(mini.getComponent(GcStackLaneGraph).classes()).toContain('is-wrapped')
   })
 
-  it('NGG-1985 wraps the full captured branch name in the import review graph', async () => {
-    const branch = 'ABC-101-nested-report-hierarchy'
-    expect(reviewBranchMetadata.parentBranchName).toBe('main')
-    const stack = linearStackFixture({
-      id: 'graphite-review', nodes: [stackNode(branch, NODE_A_SHA)],
-      edges: [stackEdge(branch, reviewBranchMetadata.parentBranchName, TRUNK_SHA)],
-    })
-    const preview = graphiteImportPreviewFixture({ stacks: [stack], unimportable: [] })
+  it('NGG-1985 truncates the captured long branch on one line with its full name accessible', async () => {
+    const branch = GRAPHITE_CAPTURED_BRANCHES.longName
+    const preview = graphiteLongNameImportPreviewFixture()
+    expect(preview.stacks).toHaveLength(1)
+    const stack = preview.stacks[0]!
     useStacksStore().repoState(REPO_PATH).importDetection = { kind: 'importable', tool: GRAPHITE_TOOL, preview }
     const wrapper = mount(GcStackImportOffer, { props: { repoPath: REPO_PATH } })
 
-    expect(wrapper.get('[data-stack-import-mini]').getComponent(GcStackLaneGraph).props('wrapNames')).toBe(true)
+    const miniName = wrapper.get(`[data-stack-import-mini] [data-branch="${branch}"] .stack-lane-graph__name`)
+    expect(miniName.classes()).toContain('truncate')
+    expect(miniName.attributes('title')).toBe(branch)
+    expect(miniName.attributes('aria-label')).toBe(branch)
     await wrapper.get('[data-stack-open-import-preview]').trigger('click')
 
     const review = wrapper.get(`[data-stack-import-tree="${stack.id}"]`)
     expect(review.findAllComponents(GcStackLaneGraph)).toHaveLength(1)
-    const graph = review.getComponent(GcStackLaneGraph)
-    expect(graph.props('wrapNames')).toBe(true)
-    expect(graph.classes()).toContain('is-wrapped')
-    expect(review.get(`[data-branch="${branch}"] .stack-lane-graph__name`).text()).toBe(branch)
+    const reviewName = review.get(`[data-branch="${branch}"] .stack-lane-graph__name`)
+    expect(reviewName.classes()).toContain('truncate')
+    expect(reviewName.attributes('title')).toBe(branch)
+    expect(reviewName.attributes('aria-label')).toBe(branch)
+    expect(reviewName.text()).toBe(branch)
   })
 
   it('NGG-933 submits the selected existing or imported membership through the store', async () => {

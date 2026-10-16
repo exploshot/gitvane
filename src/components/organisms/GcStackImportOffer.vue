@@ -167,7 +167,7 @@ function dismissHandoff(): void {
       <p class="min-w-0 flex-1 text-gc-12_5 text-tx">{{ STACK_COPY.importOfferHeading(FOREIGN_STACK_TOOL_LABELS[detection.tool]) }}</p>
       <p class="text-gc-11_5 text-tx3">{{ detection.preview.snapshot.location }}</p>
       <div class="stack-import-mini" data-stack-import-mini>
-        <GcStackLaneGraph v-for="{ stack, excluded } in miniGraphs" :key="stack.trunkBranch" :stack="stack" :unimportable-items="excluded" compact fork-trunk-children wrap-names />
+        <GcStackLaneGraph v-for="{ stack, excluded } in miniGraphs" :key="stack.trunkBranch" :stack="stack" :unimportable-items="excluded" compact fork-trunk-children />
       </div>
       <div class="flex flex-wrap gap-gc-8">
         <GcButton data-stack-open-import-preview variant="primary" @click="openPreview">{{ STACK_COPY.importOfferAction }}</GcButton>
@@ -187,7 +187,7 @@ function dismissHandoff(): void {
             <span>{{ STACK_IMPORT_VIEW_COPY.membership }}</span>
             <span>{{ STACK_IMPORT_VIEW_COPY.providerBinding }}</span>
           </div>
-          <GcStackLaneGraph :stack="stack" :unimportable-items="excluded" wrap-names>
+          <GcStackLaneGraph :stack="stack" :unimportable-items="excluded">
             <template #state="{ row }">
               <span v-if="row.node !== null">
                 <span v-if="alreadyImported(stack.id, row.branchName)" :data-stack-import-retained="row.branchName" class="ml-gc-4 text-tx3">{{ STACK_COPY.importPreviewAlreadyImported }}</span>

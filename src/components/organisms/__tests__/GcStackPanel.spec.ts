@@ -3630,6 +3630,13 @@ describe('GcStackPanel', () => {
         `stack:${repoPath}:import`,
       ].sort())
     expect(wrapper.find('[data-ui="stacks.import-handoff"]').exists()).toBe(false)
+    expect(wrapper.get('.sp-main-content').isVisible()).toBe(true)
+    expect(wrapper.find('[data-ui="stacks.import-preview"]').exists()).toBe(false)
+    await wrapper.get('[data-stack-open-import-preview]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="stacks.import-preview"]').exists()).toBe(true)
+    const options = wrapper.findAll('[data-stack-import-membership-option]')
+    expect(options).toHaveLength(preview.membershipChoices.length * STACK_MEMBERSHIP_KEEP_OPTIONS.length)
   })
 
   it('renders the engine-derived join gate on the joining node only', async () => {

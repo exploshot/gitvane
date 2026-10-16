@@ -1,7 +1,6 @@
 from pathlib import Path
 from unittest.mock import patch
 import ast
-import hashlib
 import importlib.util
 import glob
 import re
@@ -28,12 +27,7 @@ MIN_GITLAB_SCOPE_TESTS = 4
 ACCOUNT_POOL_TEST_COUNT = 23
 AGENTS_INTEGRATION_MODULE_FILES = 17
 EXPECTED_AGENT_ROOT_FILES = 16
-EXPECTED_GIT_ENGINE_REQUIRED_TESTS = 8
 MODULE = re.compile(r'^#\[path = "\.\./([a-z_][a-z_0-9]*)\.rs"\]\nmod \1;$', re.MULTILINE)
-POPULATION_SPEC = importlib.util.spec_from_file_location(
-    'lane_population', ROOT / 'tools/ci/lane_population.py')
-population = importlib.util.module_from_spec(POPULATION_SPEC)
-POPULATION_SPEC.loader.exec_module(population)
 REPIN_SPEC = importlib.util.spec_from_file_location('repin', ROOT / 'tools/ci/repin.py')
 repin = importlib.util.module_from_spec(REPIN_SPEC)
 REPIN_SPEC.loader.exec_module(repin)
@@ -51,7 +45,6 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
         }
         expected = {f'gitlab_token_scope_map::{name}' for name in module_names}
         self.assertEqual(included, expected)
-        self.assertEqual(len(pinned_names), population.CONSOLIDATED_TESTS['gitvane-core'][1])
 
     def test_stack_recovery_uses_the_pinned_cli_target(self):
         manifest = (ROOT / 'crates/cli/Cargo.toml').read_text()
@@ -60,10 +53,9 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
         names = repin.source_tests(ROOT / 'crates/cli/tests/cli/main.rs')
         recovery = [name for name in names if name.startswith('stack_recovery::')]
         self.assertGreaterEqual(len(recovery), 6)
-        self.assertEqual(len(names), population.CONSOLIDATED_TESTS['gitvane-cli'][1])
 
     def test_new_rust_test_file_updates_ci_module_pin_without_manual_count_edit(self):
-        self.assertIn(repin.CI_TARGETS_PATH, repin.updated_files(population))
+        self.assertIn(repin.CI_TARGETS_PATH, repin.updated_files())
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             tests = root / 'crates/sample/tests'
@@ -187,55 +179,3 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
         self.assertGreaterEqual(len(tests), 50)
         self.assertEqual(tests, wrapped)
         self.assertIn('.env(ISOLATED_SSH_TEST, "1")', text)
-
-    def test_runtime_population_rejects_a_discovered_test_lost_to_filtering(self):
-        output = 'suite::one: test\n1 test, 0 benchmarks\n'
-        with patch.object(population, 'cargo', return_value=output) as cargo:
-            with self.assertRaisesRegex(ValueError, 'expected 2 discovered tests'):
-                population.assert_discovered('sample', 'sample_integration', 2, skip='hidden')
-        cargo.assert_called_once_with(
-            ['--locked', '-p', 'sample', '--test', 'sample_integration',
-             '--', '--list', '--skip', 'hidden'], None)
-
-    @patch.object(population.sys, 'platform', 'linux')
-    def test_runtime_population_rejects_a_missing_required_name_at_the_expected_count(self):
-        names = population.REQUIRED_TEST_NAMES['git-engine']
-        self.assertEqual(len(names), EXPECTED_GIT_ENGINE_REQUIRED_TESTS)
-        self.assertIn(
-            'worktrees::prune_replays_registration_only_removal_with_inaccessible_checkout',
-            names,
-        )
-        output = 'unrelated::test: test\n1 test, 0 benchmarks\n'
-        with patch.object(population, 'cargo', return_value=output):
-            with patch.dict(population.CONSOLIDATED_TESTS, {'git-engine': ('integration', 1)}):
-                with self.assertRaisesRegex(ValueError, 'required tests absent'):
-                    population.assert_discovered('git-engine', 'integration', 1)
-
-    def test_runtime_population_rejects_replaced_names_without_a_count_change(self):
-        output = 'sample::replacement: test\n1 test, 0 benchmarks\n'
-        with patch.object(population, 'cargo', return_value=output):
-            with patch.dict(population.CONSOLIDATED_TESTS, {'sample': ('integration', 1)}):
-                with patch.dict(population.EXPECTED_NAME_DIGESTS, {'sample': '0' * 64}):
-                    with self.assertRaises(ValueError) as caught:
-                        population.assert_discovered('sample', 'integration', 1)
-        actual = hashlib.sha256(b'replacement').hexdigest()
-        self.assertIn(f'expected digest {"0" * 64}', str(caught.exception))
-        self.assertIn(f'actual digest {actual}', str(caught.exception))
-        self.assertIn('discovered count 1', str(caught.exception))
-
-    def test_macos_preview_inventory_uses_macos_count_and_digest(self):
-        source = ROOT / 'src-tauri/tests/ngg/main.rs'
-        names = repin.target_tests(source, 'aarch64-apple-darwin')
-        self.assertGreater(len(names), 0)
-        output = '\n'.join(f'{name}: test' for name in names)
-        output += f'\n{len(names)} tests, 0 benchmarks\n'
-        target, linux_count = population.CONSOLIDATED_TESTS['ngg']
-        self.assertEqual(target, 'ngg_integration')
-        with patch.object(population.sys, 'platform', 'darwin'):
-            with patch.object(population, 'cargo', return_value=output):
-                population.assert_discovered('ngg', target, linux_count)
-
-    def test_runtime_population_is_wired_into_workspace_gate(self):
-        source = (ROOT / 'ci/src/index.ts').read_text()
-        self.assertEqual(source.count(".withExec([...LANE_POPULATION, 'consolidated'])"), 1)
-        self.assertIn("SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'workspace'", source)

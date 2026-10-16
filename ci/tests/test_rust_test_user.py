@@ -41,8 +41,19 @@ class RustTestUserTests(unittest.TestCase):
         self.assertIn("SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'workspace', JSON.stringify(ROOT_ONLY_TESTS)", lane)
         self.assertIn("SHARDED_CARGO_TESTS, 'run-root', RUST_TEST_MANIFEST", lane)
         self.assertLess(lane.index("SHARDED_CARGO_TESTS, 'run-root'"), lane.index('this.rustTestContainer(prepared)'))
-        self.assertLess(lane.index("SHARDED_CARGO_TESTS, 'run-root'"), lane.index('...UNPRIVILEGED_WORKSPACE_TEST_ARGS'))
-        self.assertNotIn('LANE_POPULATION_HEADERS', lane)
+        self.assertIn('this.runPreparedTestShards(unprivileged, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, jobs)', lane)
+
+    def test_workspace_entrypoints_share_shard_runner_without_legacy_execution(self):
+        source = CI_SOURCE.read_text()
+        test_lane = source.split('private async testBody(', 1)[1].split('  @func()', 1)[0]
+        verify_lane = source.split('private async verifyBody(', 1)[1].split('  @func()', 1)[0]
+        self.assertIn('this.runPreparedTestShards(unprivileged, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, jobs)', test_lane)
+        self.assertIn('this.runPreparedTestShards(preparedShards, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs)', verify_lane)
+        self.assertNotIn("LANE_POPULATION, 'consolidated'", source)
+        self.assertNotIn('UNPRIVILEGED_WORKSPACE_TEST_ARGS', source)
+        workspace_invocations = re.findall(r"\.withExec\(\[\.\.\.CARGO_SNAPSHOT, 'test', [^\n]*'--workspace'[^\n]*", source)
+        self.assertGreaterEqual(len(workspace_invocations), 2)
+        self.assertTrue(all("'--doc'" in invocation for invocation in workspace_invocations))
 
     def test_ci_lane_mounts_permission_test_sources(self):
         source = CI_SOURCE.read_text()
@@ -83,8 +94,8 @@ class RustTestUserTests(unittest.TestCase):
         self.assertIn('this.rustTestContainer(prepared)', test_lane)
         self.assertNotIn('...ROOT_OWNERSHIP_TEST_ARGS', test_lane)
         self.assertIn("SHARDED_CARGO_TESTS, 'run-root', RUST_TEST_MANIFEST", test_lane)
-        self.assertIn('...UNPRIVILEGED_WORKSPACE_TEST_ARGS', test_lane)
-        self.assertLess(test_lane.index("SHARDED_CARGO_TESTS, 'run-root'"), test_lane.index('...UNPRIVILEGED_WORKSPACE_TEST_ARGS'))
+        self.assertIn('this.runPreparedTestShards(unprivileged, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, jobs)', test_lane)
+        self.assertLess(test_lane.index("SHARDED_CARGO_TESTS, 'run-root'"), test_lane.index('this.runPreparedTestShards(unprivileged'))
         self.assertIn('this.rustTestContainer(rust)', verify_lane)
         self.assertNotIn('...ROOT_OWNERSHIP_TEST_ARGS', verify_lane)
         self.assertNotIn('...ROOT_SSH_OWNERSHIP_TEST_ARGS', verify_lane)
@@ -100,7 +111,7 @@ class RustTestUserTests(unittest.TestCase):
         self.assertIn("'--skip', ROOT_OWNERSHIP_TEST", store_sql_lane)
         self.assertIn("const ROOT_SSH_OWNERSHIP_TEST = 'stale_hook_gates_are_swept_before_the_next_push'", source)
         self.assertNotIn('ROOT_SSH_OWNERSHIP_TEST_ARGS', source)
-        self.assertIn("const UNPRIVILEGED_WORKSPACE_TEST_ARGS = ['--locked', '--workspace', '--no-fail-fast', '--', ...ROOT_ONLY_SKIP_ARGS]", source)
+        self.assertNotIn('UNPRIVILEGED_WORKSPACE_TEST_ARGS', source)
 
     def test_permission_tests_fail_as_root(self):
         contents = '\n'.join(path.read_text() for path in PERMISSION_TESTS)

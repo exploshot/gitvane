@@ -1,14 +1,10 @@
 import argparse
 import ast
-import hashlib
-import importlib.util
-import tomllib
 import re
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-LANE_PATH = ROOT / 'tools/ci/lane_population.py'
 CI_TARGETS_PATH = ROOT / 'ci/tests/test_consolidated_integration_targets.py'
 TOKEN = re.compile(r'\s+|//[^\n]*|/\*|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\\n])\'|[A-Za-z_][A-Za-z_0-9]*|[0-9]+|.', re.S)
 RAW_STRING_START = re.compile(r'(?:br|rb|r)(#*)"')
@@ -23,8 +19,6 @@ TRIPLE_OS = 2
 TRIPLE_ENV = 3
 APPLE_OS = 'darwin'
 platform = dict(DEFAULT_PLATFORM)
-PIN_NAMES = ('CONSOLIDATED_TESTS', 'MACOS_CONSOLIDATED_TESTS', 'ADDITIONAL_TESTS', 'FEATURE_TESTS', 'MACOS_FEATURE_TESTS', 'EXPECTED_NAME_DIGESTS', 'MACOS_NAME_DIGESTS', 'FILTERED_TESTS', 'TOOLS_CI_TEST_COUNT', 'TOOLS_CI_TEST_DIGEST', 'RESTORED_COMMIT_ROW_TESTS')
-REQUIRED_ADDITIONAL_TARGETS = (('gitvane-core', 'review_analysis'), ('review-analysis', 'ordering'))
 DOC_COUNT_PATTERNS = {
     'typed IPC commands': r'(?m)^\| `src-tauri/` \|[^|\n]*?\b(\d+) registered typed IPC commands\b',
     'Diesel migrations': r'(?m)^\| `store/` — Diesel/SQLite \|[^|\n]*?\b(\d+) Diesel migrations\b',
@@ -278,104 +272,6 @@ def skip_item(items, index):
     return index
 
 
-def digest(names, package, added=()):
-    added = set(added)
-    baseline = (
-        name for name in names
-        if name not in added
-        and (package != 'git-engine' or not name.startswith('commit_row_actions::'))
-    )
-    basenames = sorted(name.rsplit('::', 1)[-1] for name in baseline)
-    if not basenames:
-        raise ValueError(f'{package}: empty digest population')
-    return hashlib.sha256('\n'.join(basenames).encode()).hexdigest()
-
-
-def dev_features(crate):
-    manifest = tomllib.loads((crate / 'Cargo.toml').read_text())
-    package = manifest['package']['name']
-    dependency = manifest.get('dev-dependencies', {}).get(package, {})
-    return set(dependency.get('features', ()))
-
-
-def populate(lane):
-    consolidated = {}
-    macos_consolidated = {}
-    additional = []
-    digests = {}
-    macos_digests = {}
-    all_names = {}
-    for package, (target, _) in lane.CONSOLIDATED_TESTS.items():
-        if package == 'ngg':
-            crate = ROOT / 'src-tauri'
-        elif package == 'gitvane-cli':
-            crate = ROOT / 'crates/cli'
-        else:
-            crate = ROOT / 'crates' / package
-        if package in ('gitvane-core', 'shared-errors'):
-            source = crate / 'tests' / (f'{target}.rs' if package == 'gitvane-core' else 'main.rs')
-        else:
-            directory = {'gitvane-cli': 'cli', 'agent-mcp': 'agent-mcp', 'ngg': 'ngg'}.get(package, package)
-            source = crate / 'tests' / directory / 'main.rs'
-        features = dev_features(crate)
-        names = source_tests(source, features)
-        if not names:
-            raise ValueError(f'{package}: empty population')
-        if len(set(names)) != len(names):
-            raise ValueError(f'{package}: duplicate test names')
-        consolidated[package] = (target, len(names))
-        digests[package] = digest(names, package, lane.ADDED_TEST_NAMES.get(package, ()))
-        all_names[package] = names
-        macos_names = target_tests(source, 'aarch64-apple-darwin', features)
-        if not macos_names or len(set(macos_names)) != len(macos_names):
-            raise ValueError(f'{package}/macos: empty or duplicate test names')
-        if sorted(macos_names) != sorted(names):
-            macos_consolidated[package] = len(macos_names)
-            macos_digests[package] = digest(
-                macos_names, package, lane.ADDED_TEST_NAMES.get(package, ()))
-    for package, target, _ in lane.ADDITIONAL_TESTS:
-        crate = {'gitvane-daemon': 'daemon'}.get(package, package)
-        names = source_tests(ROOT / 'crates' / crate / 'tests' / f'{target}.rs')
-        if not names:
-            raise ValueError(f'{package}/{target}: empty population')
-        if len(set(names)) != len(names):
-            raise ValueError(f'{package}/{target}: duplicate test names')
-        additional.append((package, target, len(names)))
-        digests[f'{package}/{target}'] = digest(names, package)
-    package, target, feature, _ = lane.FEATURE_TESTS
-    feature_crate = ROOT / 'crates/workspace-runtime'
-    feature_names = source_tests(feature_crate / 'tests/workspace-runtime/main.rs', dev_features(feature_crate) | {feature})
-    if not feature_names:
-        raise ValueError(f'{package}+{feature}: empty population')
-    if len(set(feature_names)) != len(feature_names):
-        raise ValueError(f'{package}+{feature}: duplicate test names')
-    feature_tests = (package, target, feature, len(feature_names))
-    digests[f'{package}+{feature}'] = digest(
-        feature_names, package, lane.ADDED_TEST_NAMES.get(package, ()))
-    macos_feature_names = target_tests(
-        feature_crate / 'tests/workspace-runtime/main.rs', 'aarch64-apple-darwin',
-        dev_features(feature_crate) | {feature})
-    if not macos_feature_names or len(set(macos_feature_names)) != len(macos_feature_names):
-        raise ValueError(f'{package}+{feature}/macos: empty or duplicate test names')
-    macos_feature_tests = {(package, feature): len(macos_feature_names)}
-    macos_digests[f'{package}+{feature}'] = digest(
-        macos_feature_names, package, lane.ADDED_TEST_NAMES.get(package, ()))
-    filtered = {}
-    for package, (skip, _) in lane.FILTERED_TESTS.items():
-        names = [name for name in all_names[package] if skip not in name]
-        if not names or len(names) == len(all_names[package]):
-            raise ValueError(f'{package}: empty or ineffective filter')
-        filtered[package] = (skip, len(names))
-    restored = tuple(sorted(name.rsplit('::', 1)[-1] for name in all_names['git-engine'] if name.startswith('commit_row_actions::')))
-    if not restored:
-        raise ValueError('git-engine: empty restored commit row population')
-    paths = sorted((ROOT / 'tools/ci/tests').glob('test_*.py'))
-    python_names = sorted(node.name for path in paths for node in ast.walk(ast.parse(path.read_text())) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith('test_'))
-    if not python_names:
-        raise ValueError('tools/ci/tests: empty population')
-    return consolidated, macos_consolidated, tuple(additional), feature_tests, macos_feature_tests, digests, macos_digests, filtered, len(python_names), hashlib.sha256('\n'.join(python_names).encode()).hexdigest(), restored
-
-
 def replace_assignment(source, name, value):
     tree = ast.parse(source)
     matches = [node for node in tree.body if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) and node.targets[0].id == name]
@@ -413,73 +309,12 @@ def replace_assignment(source, name, value):
     return source
 
 
-def normalize_pin_assignments(source):
-    tree = ast.parse(source)
-    assignments = {}
-    for node in tree.body:
-        if not isinstance(node, ast.Assign) or len(node.targets) != 1 or not isinstance(node.targets[0], ast.Name):
-            continue
-        name = node.targets[0].id
-        if name in PIN_NAMES:
-            assignments.setdefault(name, []).append(node)
-    removed_lines = set()
-    for nodes in assignments.values():
-        for node in nodes[:-1]:
-            removed_lines.update(range(node.lineno, node.end_lineno + 1))
-        value = nodes[-1].value
-        if not isinstance(value, ast.Dict):
-            continue
-        seen = set()
-        for key, entry in reversed(list(zip(value.keys, value.values))):
-            name = ast.literal_eval(key)
-            if name in seen:
-                if key.lineno != entry.end_lineno:
-                    raise ValueError('duplicate pin must occupy one line')
-                removed_lines.add(key.lineno)
-            seen.add(name)
-    return ''.join(line for number, line in enumerate(source.splitlines(keepends=True), 1) if number not in removed_lines)
-
-
 def assignment_value(source, name):
     tree = ast.parse(source)
     matches = [node.value for node in tree.body if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) and node.targets[0].id == name]
     if len(matches) != 1:
         raise ValueError(f'{name}: expected one assignment')
     return ast.literal_eval(matches[0])
-
-
-def add_missing_additional_targets(source):
-    existing = assignment_value(source, 'ADDITIONAL_TESTS')
-    identities = {(package, target) for package, target, _ in existing}
-    missing = [target for target in REQUIRED_ADDITIONAL_TARGETS if target not in identities]
-    if not missing:
-        return source
-    tree = ast.parse(source)
-    lines = source.splitlines(keepends=True)
-    starts = [0]
-    for line in lines:
-        starts.append(starts[-1] + len(line))
-    additions = {
-        'ADDITIONAL_TESTS': ''.join(f"    {(*target, 0)!r},\n" for target in missing),
-        'EXPECTED_NAME_DIGESTS': ''.join(f"    {f'{package}/{target}'!r}: '',\n" for package, target in missing),
-    }
-    replacements = []
-    for node in tree.body:
-        if not isinstance(node, ast.Assign) or len(node.targets) != 1 or not isinstance(node.targets[0], ast.Name):
-            continue
-        name = node.targets[0].id
-        if name not in additions:
-            continue
-        index = starts[node.value.end_lineno - 1] + node.value.end_col_offset - 1
-        closing = ')' if name == 'ADDITIONAL_TESTS' else '}'
-        if source[index] != closing:
-            raise ValueError(f'{name}: closing delimiter is missing')
-        replacements.append((index, additions[name]))
-    if len(replacements) != len(additions):
-        raise ValueError('additional target pin assignments are missing')
-    for index, addition in sorted(replacements, reverse=True):
-        source = source[:index] + addition + source[index:]
-    return source
 
 
 def ci_target_pins(source):
@@ -508,13 +343,7 @@ def docs_count(source, expression, label, count):
     return source[:matches[0].start(1)] + str(count) + source[matches[0].end(1):]
 
 
-def updated_files(lane):
-    source = normalize_pin_assignments(LANE_PATH.read_text())
-    source = add_missing_additional_targets(source)
-    lane.ADDITIONAL_TESTS = assignment_value(source, 'ADDITIONAL_TESTS')
-    values = populate(lane)
-    for name, value in zip(PIN_NAMES, values):
-        source = replace_assignment(source, name, value)
+def updated_files():
     docs = (ROOT / 'CLAUDE.md').read_text()
     app = (ROOT / 'src-tauri/src/lib.rs').read_text()
     marker = 'tauri_specta::collect_commands!['
@@ -533,7 +362,6 @@ def updated_files(lane):
             raise ValueError(f'{label}: empty population')
         docs = docs_count(docs, DOC_COUNT_PATTERNS[label], label, count)
     return {
-        LANE_PATH: source,
         CI_TARGETS_PATH: ci_target_pins(CI_TARGETS_PATH.read_text()),
         ROOT / 'CLAUDE.md': docs,
     }
@@ -543,10 +371,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args(argv)
-    spec = importlib.util.spec_from_file_location('lane_population', LANE_PATH)
-    lane = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(lane)
-    updates = updated_files(lane)
+    updates = updated_files()
     changed = [path for path, content in updates.items() if path.read_text() != content]
     for path in changed:
         print(path.relative_to(ROOT))

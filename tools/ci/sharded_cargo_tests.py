@@ -19,6 +19,7 @@ LEASE_ARGS = ('--locked', '-p', 'workspace-runtime', '--features',
               '--no-fail-fast')
 LEASE_PREFIXES = ('repository_leases::', 'lease_gate::')
 TEST_NAME = re.compile(r'^(.+): (?:test|benchmark)$', re.MULTILINE)
+DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 TEST_SUMMARY = re.compile(
     r'^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; '
     r'(\d+) ignored; (\d+) measured; (\d+) filtered out;', re.MULTILINE,
@@ -51,7 +52,7 @@ def package_metadata():
 def test_names(executable, cwd):
     output = capture([executable, '--list'], cwd=cwd)
     names = TEST_NAME.findall(output)
-    summaries = lane_population.DISCOVERED_SUMMARY.findall(output)
+    summaries = DISCOVERED_SUMMARY.findall(output)
     if len(summaries) != 1 or sum(map(int, summaries[0])) != len(names):
         raise ValueError(f'{executable}: test list disagrees with its summary')
     if len(names) != len(set(names)):

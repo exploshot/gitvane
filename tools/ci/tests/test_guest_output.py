@@ -48,7 +48,8 @@ class GuestOutputTests(unittest.TestCase):
         setup = service.split('static int prepare_setup_workspace(', 1)[1].split(
             'static int valid_setup_overlay_directory(', 1)[0]
         self.assertIn('const char *suffix = stage + sizeof(SETUP_STAGE_PREFIX) - 1;', setup)
-        self.assertIn("if (*suffix == '\\0') { return -1; }", setup)
+        self.assertIn("if (*suffix == '\\0') {", setup)
+        self.assertIn('return setup_mount_failure("stage suffix");', setup)
         self.assertIn('for (const char *cursor = suffix;', setup)
         self.assertNotIn('for (const char *cursor = stage;', setup)
 

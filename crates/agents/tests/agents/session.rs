@@ -7151,6 +7151,7 @@ const LIVE_TRUE_PROGRAM: &str = "/bin/true";
 struct DelayedNativeBackend {
     armed: Arc<AtomicBool>,
     delayed: Arc<AtomicBool>,
+    console: Arc<Mutex<Option<Vec<u8>>>>,
 }
 
 impl SessionBackend for DelayedNativeBackend {
@@ -7177,6 +7178,7 @@ impl SessionBackend for DelayedNativeBackend {
             native,
             armed: Arc::clone(&self.armed),
             delayed: Arc::clone(&self.delayed),
+            console: Arc::clone(&self.console),
         })))
     }
 
@@ -7189,10 +7191,12 @@ struct DelayedNativeDriver {
     native: BackendHandle,
     armed: Arc<AtomicBool>,
     delayed: Arc<AtomicBool>,
+    console: Arc<Mutex<Option<Vec<u8>>>>,
 }
 
 impl BackendDriver for DelayedNativeDriver {
     fn stop(&self, grace: Duration) -> Result<GuestExit> {
+        *self.console.lock().expect("console capture") = self.native.console_tail()?;
         self.native.stop(grace)
     }
 
@@ -7229,6 +7233,53 @@ impl BackendDriver for DelayedNativeDriver {
     fn in_process_vm_active(&self) -> Result<bool> {
         self.native.in_process_vm_active()
     }
+}
+
+#[test]
+fn delayed_native_driver_captures_console_before_stop() {
+    struct StoppingConsoleDriver {
+        stopped: Arc<AtomicBool>,
+    }
+
+    impl BackendDriver for StoppingConsoleDriver {
+        fn stop(&self, _grace: Duration) -> Result<GuestExit> {
+            self.stopped.store(true, Ordering::Release);
+            Ok(GuestExit::Lost)
+        }
+
+        fn wait(&self) -> GuestExitFuture<'_> {
+            Box::pin(async { Ok(GuestExit::Lost) })
+        }
+
+        fn probe_liveness(&self) -> Result<bool> {
+            Ok(true)
+        }
+
+        fn connect_vsock(&self, _port: u32) -> Result<Box<dyn VmStream>> {
+            panic!("unused test connection")
+        }
+
+        fn console_tail(&self) -> Result<Option<Vec<u8>>> {
+            let bytes = if self.stopped.load(Ordering::Acquire) {
+                b"stopped".to_vec()
+            } else {
+                b"setup failure".to_vec()
+            };
+            Ok(Some(bytes))
+        }
+    }
+
+    let console = Arc::new(Mutex::new(None));
+    let driver = DelayedNativeDriver {
+        native: BackendHandle::from_driver(Box::new(StoppingConsoleDriver {
+            stopped: Arc::new(AtomicBool::new(false)),
+        })),
+        armed: Arc::new(AtomicBool::new(false)),
+        delayed: Arc::new(AtomicBool::new(false)),
+        console: Arc::clone(&console),
+    };
+    assert_eq!(driver.stop(STOP_GRACE).expect("stop"), GuestExit::Lost);
+    assert_eq!(console.lock().expect("console").as_deref(), Some(b"setup failure".as_slice()));
 }
 
 struct DelayedNativeStream {
@@ -7298,6 +7349,7 @@ async fn start_live_acceptance_session() -> (
     tokio::sync::mpsc::Receiver<SessionEvent>,
     Arc<AtomicBool>,
     Arc<AtomicBool>,
+    Arc<Mutex<Option<Vec<u8>>>>,
     PathBuf,
 ) {
     let Fixture { _root: root, worktree, scratch_root, gateway_service, .. } = Fixture::new(None);
@@ -7363,15 +7415,20 @@ async fn start_live_acceptance_session() -> (
     let sql = live_store(root.path(), run_id, LIVE_ACCEPTANCE_RUN_GROUP).await.expect("live store");
     let armed = Arc::new(AtomicBool::new(false));
     let delayed = Arc::new(AtomicBool::new(false));
+    let console = Arc::new(Mutex::new(None));
     let services = SessionServices::new(
-        Arc::new(DelayedNativeBackend { armed: Arc::clone(&armed), delayed: Arc::clone(&delayed) }),
+        Arc::new(DelayedNativeBackend {
+            armed: Arc::clone(&armed),
+            delayed: Arc::clone(&delayed),
+            console: Arc::clone(&console),
+        }),
         Arc::new(agents::microvm::session::SqlSessionRecords::new(sql)),
         gateway_service,
         Arc::new(agents::microvm::session::NativeGuestTransport::new()),
         Arc::new(agents::microvm::session::SystemSessionClock),
     );
     let (session, events) = MicroVmSession::start(spec, services).await.expect("live session");
-    (root, session, events, armed, delayed, worktree_path)
+    (root, session, events, armed, delayed, console, worktree_path)
 }
 
 fn live_acceptance_task(program: &str, arguments: &[&str]) -> GuestTask {
@@ -7397,7 +7454,7 @@ fn live_acceptance_task(program: &str, arguments: &[&str]) -> GuestTask {
 #[tokio::test]
 #[ignore]
 async fn live_guest_reads_embedded_manifest_from_base_image() {
-    let (_root, session, _events, _armed, _delayed, _worktree) =
+    let (_root, session, _events, _armed, _delayed, _console, _worktree) =
         start_live_acceptance_session().await;
     let task = live_acceptance_task(
         MEASURED_IO_PROGRAM,
@@ -7431,7 +7488,7 @@ async fn live_guest_agent_reads_file_written_by_setup_overlay() {
     const OUTPUT_CONTENT: &str = "setup dependency";
     const SETUP_SCRIPT: &str =
         "from pathlib import Path; Path('installed.txt').write_text('setup dependency')";
-    let (_root, session, _events, _armed, _delayed, worktree) =
+    let (_root, session, _events, _armed, _delayed, console, worktree) =
         start_live_acceptance_session().await;
     fs::create_dir(worktree.join(STAGE_NAME)).expect("staged setup directory");
     let setup_profile = WorkerProcessProfile::new(
@@ -7453,7 +7510,13 @@ async fn live_guest_agent_reads_file_written_by_setup_overlay() {
     .expect("setup task")
     .for_environment_setup();
     let setup_result = session.run_guest_task(&setup).await.expect("setup execution");
-    assert_eq!(setup_result.exit_code, 0);
+    let setup_console = if setup_result.exit_code == 0 {
+        Vec::new()
+    } else {
+        let _stop = session.stop(STOP_GRACE).await;
+        console.lock().expect("setup console capture").clone().expect("setup console tail")
+    };
+    assert_eq!(setup_result.exit_code, 0, "{}", String::from_utf8_lossy(&setup_console));
     assert!(!worktree.join(OUTPUT_FILE).exists());
     let plain = session
         .run_guest_task(&live_acceptance_task("/bin/cat", &[OUTPUT_FILE]))
@@ -7464,7 +7527,13 @@ async fn live_guest_agent_reads_file_written_by_setup_overlay() {
         .run_guest_task(&live_acceptance_task("/bin/cat", &[OUTPUT_FILE]).for_environment_agent())
         .await
         .expect("agent overlay task");
-    assert_eq!(agent.exit_code, 0);
+    let agent_console = if agent.exit_code == 0 {
+        Vec::new()
+    } else {
+        let _stop = session.stop(STOP_GRACE).await;
+        console.lock().expect("agent console capture").clone().expect("agent console tail")
+    };
+    assert_eq!(agent.exit_code, 0, "{}", String::from_utf8_lossy(&agent_console));
     assert_eq!(agent.stdout, OUTPUT_CONTENT.as_bytes());
     session.stop(STOP_GRACE).await.expect("live teardown");
 }
@@ -7472,7 +7541,7 @@ async fn live_guest_agent_reads_file_written_by_setup_overlay() {
 #[tokio::test]
 #[ignore]
 async fn live_guest_allocation_past_memory_ceiling_is_refused_and_vm_survives() {
-    let (_root, session, _events, _armed, _delayed, _worktree) =
+    let (_root, session, _events, _armed, _delayed, _console, _worktree) =
         start_live_acceptance_session().await;
     let limit_task = live_acceptance_task(
         MEASURED_IO_PROGRAM,
@@ -7510,7 +7579,7 @@ async fn live_guest_allocation_past_memory_ceiling_is_refused_and_vm_survives() 
 #[tokio::test]
 #[ignore]
 async fn live_guest_large_stdout_survives_delayed_reader_in_order() {
-    let (_root, session, _events, armed, delayed, _worktree) =
+    let (_root, session, _events, armed, delayed, _console, _worktree) =
         start_live_acceptance_session().await;
     armed.store(true, Ordering::Release);
     let size = LIVE_STDOUT_BYTES.to_string();

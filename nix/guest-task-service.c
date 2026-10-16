@@ -910,16 +910,46 @@ static int prepare_preview_workspace(void)
 
 static int prepare_setup_output_directory(const char *path)
 {
-    if (mkdir(path, 0700) != 0 && errno != EEXIST) { return -1; }
+    if (mkdir(path, 0700) != 0 && errno != EEXIST) {
+        dprintf(STDERR_FILENO, "gitvane-service: setup mkdir %s errno %d\n", path, errno);
+        return -1;
+    }
     int directory = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (directory < 0) { return -1; }
+    if (directory < 0) {
+        dprintf(STDERR_FILENO, "gitvane-service: setup open %s errno %d\n", path, errno);
+        return -1;
+    }
     struct stat metadata;
-    int valid = fstat(directory, &metadata) == 0 && S_ISDIR(metadata.st_mode)
-        && (metadata.st_uid == 0 || metadata.st_uid == PREVIEW_UID)
-        && (metadata.st_mode & 0777) == 0700;
-    int ownership = valid ? fchown(directory, PREVIEW_UID, PREVIEW_GID) : -1;
-    int closed = close(directory);
-    return valid && ownership == 0 && closed == 0 ? 0 : -1;
+    if (fstat(directory, &metadata) != 0) {
+        int failure = errno;
+        close(directory);
+        dprintf(STDERR_FILENO, "gitvane-service: setup stat %s errno %d\n", path, failure);
+        return -1;
+    }
+    if (!S_ISDIR(metadata.st_mode)
+        || (metadata.st_uid != 0 && metadata.st_uid != PREVIEW_UID)
+        || (metadata.st_mode & 0777) != 0700) {
+        close(directory);
+        dprintf(STDERR_FILENO, "gitvane-service: setup directory %s invalid\n", path);
+        return -1;
+    }
+    if (fchown(directory, PREVIEW_UID, PREVIEW_GID) != 0) {
+        int failure = errno;
+        close(directory);
+        dprintf(STDERR_FILENO, "gitvane-service: setup chown %s errno %d\n", path, failure);
+        return -1;
+    }
+    if (close(directory) != 0) {
+        dprintf(STDERR_FILENO, "gitvane-service: setup close %s errno %d\n", path, errno);
+        return -1;
+    }
+    return 0;
+}
+
+static int setup_mount_failure(const char *step)
+{
+    dprintf(STDERR_FILENO, "gitvane-service: setup %s errno %d\n", step, errno);
+    return -1;
 }
 
 static int prepare_setup_workspace(const struct task *task)
@@ -929,47 +959,88 @@ static int prepare_setup_workspace(const struct task *task)
     for (size_t index = 0; task->environment[index] != NULL; index++) {
         const char *entry = task->environment[index];
         if (strncmp(entry, SETUP_STAGE_NAME "=", key_length + 1) == 0) {
-            if (stage != NULL) { return -1; }
+            if (stage != NULL) {
+                errno = EINVAL;
+                return setup_mount_failure("stage duplicate");
+            }
             stage = entry + key_length + 1;
         }
     }
     if (stage == NULL || strncmp(stage, SETUP_STAGE_PREFIX,
-            sizeof(SETUP_STAGE_PREFIX) - 1) != 0) { return -1; }
+            sizeof(SETUP_STAGE_PREFIX) - 1) != 0) {
+        errno = EINVAL;
+        return setup_mount_failure("stage name");
+    }
     const char *suffix = stage + sizeof(SETUP_STAGE_PREFIX) - 1;
-    if (*suffix == '\0') { return -1; }
+    if (*suffix == '\0') {
+        errno = EINVAL;
+        return setup_mount_failure("stage suffix");
+    }
     for (const char *cursor = suffix; *cursor != '\0'; cursor++) {
         if ((*cursor < 'a' || *cursor > 'z')
             && (*cursor < 'A' || *cursor > 'Z')
             && (*cursor < '0' || *cursor > '9')
-            && *cursor != '-' && *cursor != '_') { return -1; }
+            && *cursor != '-' && *cursor != '_') {
+            errno = EINVAL;
+            return setup_mount_failure("stage suffix");
+        }
     }
     char path[SETUP_STAGE_PATH_BYTES];
     int length = snprintf(path, sizeof(path), TASK_ROOT "/%s", stage);
-    if (length < 0 || (size_t)length >= sizeof(path)) { return -1; }
+    if (length < 0 || (size_t)length >= sizeof(path)) {
+        errno = ENAMETOOLONG;
+        return setup_mount_failure("stage path");
+    }
     int directory = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (directory < 0) { return -1; }
+    if (directory < 0) { return setup_mount_failure("stage open"); }
     char source[SETUP_STAGE_PATH_BYTES];
     length = snprintf(source, sizeof(source), "/proc/self/fd/%d", directory);
-    if (length < 0 || (size_t)length >= sizeof(source)
-        || unshare(CLONE_NEWNS) != 0
-        || mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0
-        || mount(source, TASK_ROOT, NULL, MS_BIND | MS_REC, NULL) != 0
-        || mount(NULL, TASK_ROOT, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY, NULL) != 0) {
+    if (length < 0 || (size_t)length >= sizeof(source)) {
         close(directory);
-        return -1;
+        errno = ENAMETOOLONG;
+        return setup_mount_failure("stage descriptor");
     }
-    if (close(directory) != 0
-        || prepare_setup_output_directory(SETUP_OUTPUT_DIRECTORY) != 0
+    if (unshare(CLONE_NEWNS) != 0) {
+        int failure = errno;
+        close(directory);
+        errno = failure;
+        return setup_mount_failure("namespace");
+    }
+    if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0) {
+        int failure = errno;
+        close(directory);
+        errno = failure;
+        return setup_mount_failure("private mounts");
+    }
+    if (mount(source, TASK_ROOT, NULL, MS_BIND | MS_REC, NULL) != 0) {
+        int failure = errno;
+        close(directory);
+        errno = failure;
+        return setup_mount_failure("stage bind");
+    }
+    if (mount(NULL, TASK_ROOT, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY, NULL) != 0) {
+        int failure = errno;
+        close(directory);
+        errno = failure;
+        return setup_mount_failure("stage readonly");
+    }
+    if (close(directory) != 0) { return setup_mount_failure("stage close"); }
+    if (prepare_setup_output_directory(SETUP_OUTPUT_DIRECTORY) != 0
         || prepare_setup_output_directory(SETUP_OUTPUT_TMP) != 0
         || prepare_setup_output_directory(SETUP_OUTPUT_UPPER) != 0
-        || prepare_setup_output_directory(SETUP_OUTPUT_WORK) != 0
-        || mount(SETUP_OUTPUT_TMP, "/tmp", NULL, MS_BIND, NULL) != 0) { return -1; }
+        || prepare_setup_output_directory(SETUP_OUTPUT_WORK) != 0) { return -1; }
+    if (mount(SETUP_OUTPUT_TMP, "/tmp", NULL, MS_BIND, NULL) != 0) {
+        return setup_mount_failure("temporary bind");
+    }
     char options[SETUP_OVERLAY_OPTIONS_BYTES];
     length = snprintf(options, sizeof(options), "lowerdir=" TASK_ROOT
         ",upperdir=" SETUP_OUTPUT_UPPER ",workdir=" SETUP_OUTPUT_WORK);
-    if (length < 0 || (size_t)length >= sizeof(options)
-        || mount("overlay", TASK_ROOT, "overlay", MS_NODEV | MS_NOSUID, options) != 0) {
-        return -1;
+    if (length < 0 || (size_t)length >= sizeof(options)) {
+        errno = ENAMETOOLONG;
+        return setup_mount_failure("overlay options");
+    }
+    if (mount("overlay", TASK_ROOT, "overlay", MS_NODEV | MS_NOSUID, options) != 0) {
+        return setup_mount_failure("overlay mount");
     }
     return 0;
 }
@@ -1111,14 +1182,32 @@ static int execute(int channel, const struct task *task, int input_channel)
             && (size_t)pid_length < sizeof(pid_text)
             && write(member, pid_text, (size_t)pid_length) == pid_length;
         if (member >= 0) { close(member); }
-        if (!joined || setsid() < 0 || setrlimit(RLIMIT_NPROC, &process_limit) != 0
-            || (task->preview && prepare_preview_workspace() != 0)
-            || (task->setup && prepare_setup_workspace(task) != 0)
-            || ((task->preview || task->setup) && (setgroups(0, NULL) != 0
-                || setresgid(PREVIEW_GID, PREVIEW_GID, PREVIEW_GID) != 0
-                || setresuid(PREVIEW_UID, PREVIEW_UID, PREVIEW_UID) != 0
-                || prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0))
-            || chdir(task->preview ? PREVIEW_ROOT : TASK_ROOT) != 0) {
+        if (!joined || setsid() < 0 || setrlimit(RLIMIT_NPROC, &process_limit) != 0) {
+            dprintf(diagnostic, "gitvane-service: task process setup errno %d\n", errno);
+            _exit(126);
+        }
+        if (task->preview && prepare_preview_workspace() != 0) { _exit(126); }
+        if (task->setup && prepare_setup_workspace(task) != 0) { _exit(126); }
+        if (task->preview || task->setup) {
+            if (setgroups(0, NULL) != 0) {
+                dprintf(diagnostic, "gitvane-service: task setgroups errno %d\n", errno);
+                _exit(126);
+            }
+            if (setresgid(PREVIEW_GID, PREVIEW_GID, PREVIEW_GID) != 0) {
+                dprintf(diagnostic, "gitvane-service: task setresgid errno %d\n", errno);
+                _exit(126);
+            }
+            if (setresuid(PREVIEW_UID, PREVIEW_UID, PREVIEW_UID) != 0) {
+                dprintf(diagnostic, "gitvane-service: task setresuid errno %d\n", errno);
+                _exit(126);
+            }
+            if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) {
+                dprintf(diagnostic, "gitvane-service: task no new privileges errno %d\n", errno);
+                _exit(126);
+            }
+        }
+        if (chdir(task->preview ? PREVIEW_ROOT : TASK_ROOT) != 0) {
+            dprintf(diagnostic, "gitvane-service: task working directory errno %d\n", errno);
             _exit(126);
         }
         report_step("exec");

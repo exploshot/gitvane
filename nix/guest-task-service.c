@@ -1504,7 +1504,7 @@ static int serve_listener(int listener)
             else if (reaped < 0 && errno != EINTR) { close(listener); return 1; }
         }
         struct pollfd incoming[2] = {
-            { .fd = listener, .events = POLLIN },
+            { .fd = active == 0 ? listener : -1, .events = POLLIN },
             { .fd = control_channel, .events = POLLIN }
         };
         int ready = poll(incoming, 2, POLL_INTERVAL_MS);

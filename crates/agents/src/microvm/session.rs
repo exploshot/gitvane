@@ -1298,6 +1298,7 @@ pub trait GuestTransport: Send + Sync {
     }
     fn next(&self) -> Pin<Box<dyn Future<Output = Result<GuestFrame>> + Send + '_>>;
     fn close_stdin(&self, sequence: u64) -> Result<()>;
+    fn close(&self, id: &MicroVmSessionId) -> Result<()>;
     fn open_mcp(&self, backend: &BackendHandle) -> Result<Box<dyn VmStream>>;
     fn start_egress(
         &self,
@@ -1565,10 +1566,12 @@ impl StartupGuard {
         let records = match self.services.records.unsettled().await {
             Ok(records) => records,
             Err(error) => {
+                let closed = self.services.transport.close(&self.id);
                 let stopped = stop_unrecorded(&self.id, backend, scratch).await;
                 if let Some(cleanup_error) = challenge_error {
                     return Err(cleanup_error);
                 }
+                closed?;
                 stopped?;
                 return Err(error);
             }
@@ -1611,7 +1614,12 @@ impl StartupGuard {
                 )
                 .await
             }
-            None => stop_unrecorded(&self.id, backend, scratch).await,
+            None => {
+                let closed = self.services.transport.close(&self.id);
+                let stopped = stop_unrecorded(&self.id, backend, scratch).await;
+                closed?;
+                stopped
+            }
         };
         if let Some(error) = challenge_error {
             return Err(error);
@@ -3181,6 +3189,7 @@ async fn stop_inner_with_failure(
     if inner.services.gateway.revoke(id).is_err() {
         residue.push(residue_step(ResidueKind::Socket, id, GATEWAY_RESIDUE));
     }
+    let mut stdin_send_failed = false;
     if !inner.stdin_closed.swap(true, Ordering::AcqRel) {
         let transport = Arc::clone(&inner.services.transport);
         let closed = match inner.next_sequence() {
@@ -3194,10 +3203,9 @@ async fn stop_inner_with_failure(
             .and_then(|result| result),
             Err(error) => Err(error),
         };
-        if closed.is_err() {
-            residue.push(residue_step(ResidueKind::Socket, id, STDIN_RESIDUE));
-        }
+        stdin_send_failed = closed.is_err();
     }
+    let mut exit_send_failed = false;
     let exit_frame = inner.next_sequence().and_then(|sequence| {
         GuestFrame::new(
             GuestChannel::Control,
@@ -3219,13 +3227,12 @@ async fn stop_inner_with_failure(
             .map_err(|_| failed(MicroVmStage::Stop, id))
             .and_then(|result| result.map_err(|_| failed(MicroVmStage::Stop, id)))
             .and_then(|result| result);
-            if sent.is_err() {
-                residue.push(residue_step(ResidueKind::Socket, id, EXIT_REQUEST_RESIDUE));
-            }
+            exit_send_failed = sent.is_err();
         }
-        Err(_) => residue.push(residue_step(ResidueKind::Socket, id, EXIT_REQUEST_RESIDUE)),
+        Err(_) => exit_send_failed = true,
     }
     drop(traffic);
+    let transport_closed = inner.services.transport.close(id).is_ok();
     let state = if failure {
         if inner
             .services
@@ -3249,6 +3256,15 @@ async fn stop_inner_with_failure(
         .map_err(|_| failed(MicroVmStage::Stop, id))
         .and_then(|result| result);
     let guest_stopped = backend_exit.is_ok();
+    if !transport_closed {
+        residue.push(residue_item(ResidueKind::Socket, id));
+    }
+    if !guest_stopped && stdin_send_failed {
+        residue.push(residue_step(ResidueKind::Socket, id, STDIN_RESIDUE));
+    }
+    if !guest_stopped && exit_send_failed {
+        residue.push(residue_step(ResidueKind::Socket, id, EXIT_REQUEST_RESIDUE));
+    }
     if guest_stopped {
         lock(&inner.artifacts, id)?.take();
     }
@@ -3402,9 +3418,8 @@ async fn fail_start(
     .map_err(|_| failed(MicroVmStage::Stop, id))
     .and_then(|result| result.map_err(|_| failed(MicroVmStage::Stop, id)))
     .and_then(|result| result);
-    if close.is_err() {
-        residue.push(residue_step(ResidueKind::Socket, id, STDIN_RESIDUE));
-    }
+    let stdin_send_failed = close.is_err();
+    let transport_closed = services.transport.close(id).is_ok();
     if services.records.transition(id.clone(), state, MicroVmState::Failed).await.is_err() {
         residue.push(residue_item(ResidueKind::Record, id));
     }
@@ -3436,6 +3451,12 @@ async fn fail_start(
             }
             Err(_) => residue.push(residue_item(ResidueKind::VmProcess, id)),
         }
+    }
+    if !transport_closed {
+        residue.push(residue_item(ResidueKind::Socket, id));
+    }
+    if !backend_stopped && stdin_send_failed {
+        residue.push(residue_step(ResidueKind::Socket, id, STDIN_RESIDUE));
     }
     if backend_stopped {
         match scratch.discard() {
@@ -3889,6 +3910,8 @@ pub struct NativeGuestTransport {
     control: Mutex<Option<Box<dyn VmStream>>>,
     egress: Mutex<Option<Box<dyn VmStream>>>,
     control_abort: Mutex<Option<OwnedFd>>,
+    output_abort: Mutex<Option<OwnedFd>>,
+    egress_abort: Mutex<Option<OwnedFd>>,
     peer: Mutex<Option<(MicroVmSessionId, [u8; HOST_NONCE_BYTES])>>,
     output_tx: mpsc::Sender<Result<GuestFrame>>,
     output_rx: tokio::sync::Mutex<mpsc::Receiver<Result<GuestFrame>>>,
@@ -3902,6 +3925,8 @@ impl NativeGuestTransport {
             control: Mutex::new(None),
             egress: Mutex::new(None),
             control_abort: Mutex::new(None),
+            output_abort: Mutex::new(None),
+            egress_abort: Mutex::new(None),
             peer: Mutex::new(None),
             output_tx,
             output_rx: tokio::sync::Mutex::new(output_rx),
@@ -4761,6 +4786,15 @@ impl GuestTransport for NativeGuestTransport {
             .map_err(|_| failed(MicroVmStage::Handshake, &description.session_id))?;
         read_output_ready_bounded(output.as_mut(), &description.session_id, nonce)?;
         clear_idle_read_timeout(output.as_ref(), &description.session_id, MicroVmStage::Handshake)?;
+        let descriptor = guest_stream_descriptor(output.as_ref())
+            .ok_or_else(|| failed(MicroVmStage::Handshake, &description.session_id))?;
+        let borrowed = unsafe { BorrowedFd::borrow_raw(descriptor) };
+        let abort = rustix::io::dup(borrowed)
+            .map_err(|_| failed(MicroVmStage::Handshake, &description.session_id))?;
+        *self
+            .output_abort
+            .lock()
+            .map_err(|_| failed(MicroVmStage::Handshake, &description.session_id))? = Some(abort);
         let output_tx = self.output_tx.clone();
         std::thread::Builder::new()
             .name(OUTPUT_READER_NAME.to_owned())
@@ -4892,6 +4926,21 @@ impl GuestTransport for NativeGuestTransport {
         )?)
     }
 
+    fn close(&self, id: &MicroVmSessionId) -> Result<()> {
+        let control_abort =
+            self.control_abort.lock().map_err(|_| failed(MicroVmStage::Stop, id))?.take();
+        let output_abort =
+            self.output_abort.lock().map_err(|_| failed(MicroVmStage::Stop, id))?.take();
+        let egress_abort =
+            self.egress_abort.lock().map_err(|_| failed(MicroVmStage::Stop, id))?.take();
+        for descriptor in [control_abort, output_abort, egress_abort].into_iter().flatten() {
+            let _ = unsafe { libc::shutdown(descriptor.as_raw_fd(), libc::SHUT_RDWR) };
+        }
+        self.control.lock().map_err(|_| failed(MicroVmStage::Stop, id))?.take();
+        self.egress.lock().map_err(|_| failed(MicroVmStage::Stop, id))?.take();
+        Ok(())
+    }
+
     fn open_mcp(&self, backend: &BackendHandle) -> Result<Box<dyn VmStream>> {
         let (id, nonce) = self.peer()?;
         let mut stream = backend.connect_vsock(RELAY_PORT)?;
@@ -4945,6 +4994,11 @@ impl GuestTransport for NativeGuestTransport {
             .write_all(&bootstrap.encode(FrameLimits::default())?)
             .map_err(|_| failed(MicroVmStage::Egress, session))?;
         clear_idle_read_timeout(stream.as_ref(), session, MicroVmStage::Egress)?;
+        let descriptor = guest_stream_descriptor(stream.as_ref())
+            .ok_or_else(|| failed(MicroVmStage::Egress, session))?;
+        let borrowed = unsafe { BorrowedFd::borrow_raw(descriptor) };
+        let abort = rustix::io::dup(borrowed).map_err(|_| failed(MicroVmStage::Egress, session))?;
+        *self.egress_abort.lock().map_err(|_| failed(MicroVmStage::Egress, session))? = Some(abort);
         let mut reader =
             stream.try_clone_stream().map_err(|_| failed(MicroVmStage::Egress, session))?;
         *self.egress.lock().map_err(|_| failed(MicroVmStage::Egress, session))? = Some(stream);

@@ -775,6 +775,9 @@ impl GuestTransport for MeasuredTransport {
     fn close_stdin(&self, sequence: u64) -> Result<()> {
         self.inner.close_stdin(sequence)
     }
+    fn close(&self, id: &MicroVmSessionId) -> Result<()> {
+        self.inner.close(id)
+    }
     fn open_mcp(&self, backend: &BackendHandle) -> Result<Box<dyn VmStream>> {
         self.inner.open_mcp(backend)
     }

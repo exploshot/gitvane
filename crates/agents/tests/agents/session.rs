@@ -56,7 +56,8 @@ use shared_errors::{
 };
 use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::{
-    AgentRunId, AgentRunInput, BoundedText, IsolationClass, RunAttempt, WorktreeId,
+    AgentRun, AgentRunId, AgentRunInput, BoundedText, IsolationClass, RunAttempt, RunGroupId,
+    RunKind, RunState, WorktreeDisposition, WorktreeId,
 };
 use shared_types::agent_tooling::{CliSessionId, GitVaneTool, McpServerActivation, RunToolGrant};
 use shared_types::microvm::{
@@ -69,7 +70,7 @@ use shared_types::repository_configuration::{
     McpServerTransport, REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
 };
 use store::guest_layer_cache::{GuestLayerCache, InstalledGuestLayer};
-use store::{AgentEnvironmentCache, MicroVmRecord, NewMicroVmRecord};
+use store::{AgentEnvironmentCache, AgentRunRecord, MicroVmRecord, NewMicroVmRecord};
 use tempfile::TempDir;
 
 const PRIVATE_RUNTIME_MODE: u32 = 0o700;
@@ -2446,6 +2447,7 @@ impl SessionGateway for StreamingGateway {
 
 struct FakeTransport {
     log: Log,
+    stream_failed: Arc<AtomicBool>,
     failure: Option<Failure>,
     stream_frames: usize,
     empty_frame_channels: Vec<GuestChannel>,
@@ -2596,6 +2598,12 @@ impl GuestTransport for FakeTransport {
     }
 
     fn send(&self, frame: GuestFrame) -> Result<()> {
+        if self.stream_failed.load(Ordering::Acquire) {
+            return Err(Error::MicroVmFailed {
+                stage: MicroVmStage::Stream,
+                session_id: frame.session_id().clone(),
+            });
+        }
         if frame.channel() == GuestChannel::Egress {
             self.egress_replies
                 .lock()
@@ -2745,6 +2753,17 @@ impl GuestTransport for FakeTransport {
 
     fn close_stdin(&self, _sequence: u64) -> Result<()> {
         self.log.lock().expect("log").push("close_stdin");
+        if self.stream_failed.load(Ordering::Acquire) {
+            return Err(Error::MicroVmFailed {
+                stage: MicroVmStage::Stream,
+                session_id: session_id(),
+            });
+        }
+        Ok(())
+    }
+
+    fn close(&self, _id: &MicroVmSessionId) -> Result<()> {
+        self.log.lock().expect("log").push("transport_close");
         Ok(())
     }
 
@@ -2871,6 +2890,7 @@ struct Fixture {
     measured_io_complete: Arc<Notify>,
     blocked_guest_read: Arc<AtomicBool>,
     fail_cancel_write: Arc<AtomicBool>,
+    stream_failed: Arc<AtomicBool>,
     frames_drained: Arc<Notify>,
     frames: Arc<Mutex<VecDeque<GuestFrame>>>,
     frames_available: Arc<Notify>,
@@ -3042,6 +3062,7 @@ impl Fixture {
         let measured_io_complete = Arc::new(Notify::new());
         let blocked_guest_read = Arc::new(AtomicBool::new(false));
         let fail_cancel_write = Arc::new(AtomicBool::new(false));
+        let stream_failed = Arc::new(AtomicBool::new(false));
         let frames = Arc::new(Mutex::new(VecDeque::new()));
         let frames_drained = Arc::new(Notify::new());
         let frames_available = Arc::new(Notify::new());
@@ -3089,6 +3110,7 @@ impl Fixture {
         });
         let transport_service: Arc<dyn GuestTransport> = Arc::new(FakeTransport {
             log: Arc::clone(&log),
+            stream_failed: Arc::clone(&stream_failed),
             failure,
             stream_frames,
             empty_frame_channels,
@@ -3124,6 +3146,7 @@ impl Fixture {
             measured_io_complete,
             blocked_guest_read,
             fail_cancel_write,
+            stream_failed,
             frames_drained,
             frames,
             frames_available,
@@ -3513,6 +3536,21 @@ async fn stop_is_idempotent_and_emits_one_exit_after_revoke() {
     let backend = log.iter().position(|entry| *entry == "backend_stop").expect("backend stop");
     assert!(revoke < backend);
     assert_eq!(log.iter().filter(|entry| **entry == "backend_stop").count(), 1);
+}
+
+#[tokio::test]
+async fn failed_guest_stream_closes_transport_without_socket_residue() {
+    let fixture = Fixture::new(None);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    fixture.stream_failed.store(true, Ordering::Release);
+    let report = session.stop(STOP_GRACE).await.expect("teardown after stream failure");
+    assert!(report.guest_stopped);
+    assert!(report.residue.is_empty());
+    let log = fixture.log.lock().expect("log");
+    assert!(log.contains(&"close_stdin"));
+    assert!(log.contains(&"transport_close"));
+    assert!(log.contains(&"backend_stop"));
 }
 
 #[tokio::test]
@@ -6810,6 +6848,82 @@ async fn measured_cycle_rejects_public_session_residue() {
     assert!(matches!(result, Err(MeasurementError::Residue(items)) if !items.is_empty()));
 }
 
+const LIVE_RUN_CREATED_AT_MS: i64 = 1;
+const LIVE_ACCEPTANCE_RUN_GROUP: &str = "live-acceptance";
+
+fn live_agent_run_record(run_id: AgentRunId, run_label: &str, root: &Path) -> AgentRunRecord {
+    AgentRunRecord {
+        run: AgentRun {
+            run_id,
+            run_group_id: RunGroupId::new(run_label.to_owned()).expect("run group"),
+            repository_id: root.to_string_lossy().into_owned(),
+            display_name: None,
+            provider: None,
+            ticket_ref: None,
+            worktree_id: None,
+            worktree_path: None,
+            kind: RunKind::LocalTask,
+            state: RunState::Queued,
+            required_isolation: IsolationClass::MicroVm,
+            actual_isolation: None,
+            attempt: RunAttempt::new(0),
+            revision: 0,
+            disposition: WorktreeDisposition::None,
+            failure: None,
+            waiting_reset_at_ms: None,
+            created_at_ms: LIVE_RUN_CREATED_AT_MS,
+            updated_at_ms: LIVE_RUN_CREATED_AT_MS,
+        },
+        resume_session_id: None,
+        source_worktree_path: None,
+        task_ref: run_label.to_owned(),
+        input: None,
+        worktree_admin_identity: None,
+        lease_id: None,
+        lease_fence: None,
+        owner_instance_id: None,
+        ended_at_ms: None,
+    }
+}
+
+async fn live_store(
+    root: &Path,
+    run_id: AgentRunId,
+    run_label: &str,
+) -> Result<Arc<store::SqlStore>> {
+    let sql = Arc::new(store::open_app_sql_store(root)?);
+    sql.insert_agent_run(live_agent_run_record(run_id, run_label, root)).await?;
+    Ok(sql)
+}
+
+#[tokio::test]
+async fn live_store_fixture_inserts_parent_before_microvm_session() {
+    let root = tempfile::tempdir().expect("live fixture root");
+    let run_id = AgentRunId::generate().expect("run id");
+    let sql =
+        live_store(root.path(), run_id, LIVE_ACCEPTANCE_RUN_GROUP).await.expect("fixture store");
+    let session = SessionDescription::new(
+        run_id,
+        IsolationClass::MicroVm,
+        GuestArchitecture::X86_64,
+        MANIFEST_DIGEST.to_owned(),
+    )
+    .expect("session");
+    sql.record_microvm_preparing(NewMicroVmRecord {
+        session: session.clone(),
+        run_fence: FENCE,
+        sidecar_digest: None,
+        process_identity: "fixture-vm".to_owned(),
+        scratch_path: root.path().join("scratch").to_string_lossy().into_owned(),
+        worktree_identity: "fixture-worktree".to_owned(),
+        user_layer: None,
+    })
+    .await
+    .expect("session insert");
+    let stored = sql.get_microvm_record_for_run(run_id).await.expect("session lookup");
+    assert_eq!(stored.expect("session row").session.session_id, session.session_id);
+}
+
 #[tokio::test]
 #[ignore]
 async fn live_microvm_subscription_reaches_ready() {
@@ -6817,14 +6931,8 @@ async fn live_microvm_subscription_reaches_ready() {
         ArtifactDigests, MeasurementClock, MeasurementResult, MeasurementSpec, MicroVmCycle,
         MonotonicClock, NativeHostProbe, NativeResourceProbe, SessionCycle, measure_microvm,
     };
-    use shared_types::agent_runtime::{
-        AgentRun, RunAttempt, RunGroupId, RunKind, RunState, WorktreeDisposition,
-    };
-    use store::AgentRunRecord;
-
     const LIVE_CYCLES: usize = 10;
     const LIVE_SCRATCH_BYTES: u64 = 512 * 1024 * 1024;
-    const LIVE_RUN_CREATED_AT_MS: i64 = 1;
     const RECORD_DIRECTORY: &str = "tools/benchmarks/microvm/records";
 
     fn required(name: &str) -> String {
@@ -6920,47 +7028,14 @@ async fn live_microvm_subscription_reaches_ready() {
             SessionCapacity::new(fixture.scratch_root, limits),
             REVISION,
         )?;
-        let sql = Arc::new(store::open_app_sql_store(&root_path)?);
-        let run_record = AgentRunRecord {
-            run: AgentRun {
-                run_id,
-                run_group_id: RunGroupId::new(run_label.clone())?,
-                repository_id: root_path.to_string_lossy().into_owned(),
-                display_name: None,
-                provider: None,
-                ticket_ref: None,
-                worktree_id: None,
-                worktree_path: None,
-                kind: RunKind::LocalTask,
-                state: RunState::Queued,
-                required_isolation: IsolationClass::MicroVm,
-                actual_isolation: None,
-                attempt: RunAttempt::new(0),
-                revision: 0,
-                disposition: WorktreeDisposition::None,
-                failure: None,
-                waiting_reset_at_ms: None,
-                created_at_ms: LIVE_RUN_CREATED_AT_MS,
-                updated_at_ms: LIVE_RUN_CREATED_AT_MS,
-            },
-            resume_session_id: None,
-            source_worktree_path: None,
-            task_ref: run_label.clone(),
-            input: None,
-            worktree_admin_identity: None,
-            lease_id: None,
-            lease_fence: None,
-            owner_instance_id: None,
-            ended_at_ms: None,
-        };
         let handle = tokio::runtime::Handle::current();
-        let (sql, insert_result) = std::thread::spawn(move || {
-            let insert_result = handle.block_on(sql.insert_agent_run(run_record));
-            (sql, insert_result)
+        let insert_root = root_path.clone();
+        let insert_label = run_label.clone();
+        let sql = std::thread::spawn(move || {
+            handle.block_on(live_store(&insert_root, run_id, &insert_label))
         })
         .join()
-        .map_err(|_| measurement_harness::MeasurementError::Invalid("agent run insert thread"))?;
-        insert_result?;
+        .map_err(|_| measurement_harness::MeasurementError::Invalid("agent run insert thread"))??;
         resource_roots.lock().expect("resource roots").push(root_path);
         let probe: Arc<dyn measurement_harness::ResourceProbe> = resource_probe.clone();
         Ok(Box::new(
@@ -7221,8 +7296,9 @@ async fn start_live_acceptance_session() -> (
     } else {
         GuestArchitecture::X86_64
     };
+    let run_id = AgentRunId::generate().expect("run id");
     let description = SessionDescription::new(
-        AgentRunId::generate().expect("run id"),
+        run_id,
         IsolationClass::MicroVm,
         architecture,
         live_required("NGG_MICROVM_BENCH_MANIFEST_SHA256"),
@@ -7247,7 +7323,7 @@ async fn start_live_acceptance_session() -> (
         REVISION,
     )
     .expect("live spec");
-    let sql = Arc::new(store::open_app_sql_store(root.path()).expect("live store"));
+    let sql = live_store(root.path(), run_id, LIVE_ACCEPTANCE_RUN_GROUP).await.expect("live store");
     let armed = Arc::new(AtomicBool::new(false));
     let delayed = Arc::new(AtomicBool::new(false));
     let services = SessionServices::new(
@@ -7451,8 +7527,9 @@ print(json.dumps(results, sort_keys=True), flush=True)
         GuestArchitecture::X86_64
     };
     let artifacts = live_egress_artifacts(fixture._root.path());
+    let run_id = AgentRunId::from_bytes(RUN_BYTES);
     let description = SessionDescription::new(
-        AgentRunId::from_bytes(RUN_BYTES),
+        run_id,
         IsolationClass::MicroVm,
         architecture,
         std::env::var("NGG_MICROVM_BENCH_MANIFEST_SHA256").expect("manifest digest"),
@@ -7481,7 +7558,9 @@ print(json.dumps(results, sort_keys=True), flush=True)
     )
     .expect("spec")
     .with_egress_account_id(Some(account.clone()));
-    let sql = Arc::new(store::open_app_sql_store(fixture._root.path()).expect("sql store"));
+    let sql = live_store(fixture._root.path(), run_id, LIVE_ACCEPTANCE_RUN_GROUP)
+        .await
+        .expect("sql store");
     let (_, revision) = sql.load_configured_account_registry_revision().expect("registry");
     sql.mutate_configured_account_registry(
         revision,
@@ -7714,6 +7793,10 @@ impl GuestTransport for LiveEgressProbeTransport {
 
     fn close_stdin(&self, sequence: u64) -> Result<()> {
         self.inner.close_stdin(sequence)
+    }
+
+    fn close(&self, id: &MicroVmSessionId) -> Result<()> {
+        self.inner.close(id)
     }
 
     fn open_mcp(&self, backend: &BackendHandle) -> Result<Box<dyn VmStream>> {

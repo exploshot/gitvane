@@ -73,6 +73,26 @@ describe('useRemoteConnectionsStore connect', () => {
     expect(useMessagesStore().items).toHaveLength(0)
   })
 
+  it('ignores a forced second connect without clearing the active attempt or publishing a failure', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    let finishConnect!: (value: { status: 'ok'; data: RemoteConnectionCatalog }) => void
+    commands.connect.mockReturnValue(new Promise(resolve => { finishConnect = resolve }))
+    const store = useRemoteConnectionsStore()
+    const first = store.connect(DRAFT)
+    await vi.waitFor(() => expect(commands.connect).toHaveBeenCalledTimes(1))
+
+    expect(await store.connect({ ...DRAFT, path: '/home/ada/other' })).toBeNull()
+    expect(store.connecting).toBe(true)
+    expect(store.failureMessage).toBeNull()
+    expect(commands.connect).toHaveBeenCalledTimes(1)
+    expect(useMessagesStore().items).toHaveLength(0)
+
+    finishConnect({ status: 'ok', data: catalog() })
+    expect(await first).not.toBeNull()
+    expect(store.recordFor(ENDPOINT)).not.toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
   it('rejects a connection catalog without a typed bundle status', async () => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
     commands.connect.mockResolvedValue({ status: 'ok', data: { ...catalog(), resourceBundleStatus: undefined } })

@@ -26,7 +26,7 @@ import { hasFailedBundleVerification, useRemoteConnectionsStore } from '@/stores
 import { useRecentRepositories } from '@/stores/recentRepositories'
 import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
 import { useMessagesStore } from '@/stores/messages'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { errorMessage } from '@/utils/ipcError'
 import type { RemoteConnectDraft, RemoteConnectValidationField } from '@/stores/remoteConnections'
 import type { RemoteDeploymentTarget, SshConfigHost } from '@/types/generated/bindings'
@@ -49,7 +49,6 @@ const manualPort = ref<number | string>('')
 const path = ref('')
 const label = ref('')
 const labelTouched = ref(false)
-const emptyCatalog = ref(false)
 const legacyRecentPath = ref<string | null>(null)
 
 const hostListRoot = ref<HTMLElement | null>(null)
@@ -178,7 +177,6 @@ function resetForm(): void {
   path.value = ''
   label.value = ''
   labelTouched.value = false
-  emptyCatalog.value = false
   legacyRecentPath.value = null
   showConsentModal.value = false
   consentTarget.value = null
@@ -222,30 +220,36 @@ async function backToHosts(): Promise<void> {
   focusHostListEntry()
 }
 
-async function attemptConnect(): Promise<void> {
-  emptyCatalog.value = false
-  const legacyPath = legacyRecentPath.value
+async function attemptConnect(requestedDraft: RemoteConnectDraft = draft.value,
+  legacyPath: string | null = legacyRecentPath.value): Promise<void> {
+  if (connections.connecting) return
+  const attemptedDraft = { ...requestedDraft }
+  const catalogKey = `remote-catalog:${JSON.stringify([attemptedDraft.host, attemptedDraft.user, attemptedDraft.port])}`
   const task = backgroundTasks.begin({ phase: 'running', kind: 'component-progress', repoPath: legacyPath,
-    subject: copy.connecting, identityKey: legacyPath ?? JSON.stringify([draft.value.host, draft.value.port, draft.value.path]) })
-  const catalog = await connections.connect(draft.value, { reportFailure: legacyPath === null })
+    subject: copy.connecting, identityKey: legacyPath ?? JSON.stringify([attemptedDraft.host, attemptedDraft.port, attemptedDraft.path]) })
+  const catalog = await connections.connect(attemptedDraft, { reportFailure: legacyPath === null })
   if (catalog === null) {
-    if (legacyPath !== null) dashboard.reportRemoteReopenFailure(legacyPath, connections.failureMessage ?? copy.connectFailed, task)
+    if (legacyPath !== null) dashboard.reportRemoteReopenFailure(legacyPath, connections.failureMessage ?? copy.connectFailed, task, attemptedDraft)
     else backgroundTasks.fail(task, connections.failureMessage ?? copy.connectFailed, null, false)
     return
   }
   if (legacyPath !== null && hasFailedBundleVerification(catalog)) {
-    dashboard.reportRemoteReopenFailure(legacyPath, REMOTE_CONSENT_COPY.containedFailedVerification, task)
+    dashboard.reportRemoteReopenFailure(legacyPath, REMOTE_CONSENT_COPY.containedFailedVerification, task, attemptedDraft)
     return
   }
   const binding = catalog.repositories[0]
   if (binding === undefined) {
-    if (legacyPath !== null) dashboard.reportRemoteReopenFailure(legacyPath, copy.catalogEmpty, task)
+    if (legacyPath !== null) dashboard.reportRemoteReopenFailure(legacyPath, copy.catalogEmpty, task, attemptedDraft)
     else {
-      backgroundTasks.fail(task, copy.catalogEmpty, null, true)
-      emptyCatalog.value = true
+      const retry = () => attemptConnect(attemptedDraft, legacyPath)
+      backgroundTasks.fail(task, copy.catalogEmpty, retryAlways(() => { void retry() }), false)
+      useMessagesStore().add({ key: catalogKey, identity: { kind: 'remote-connect', subject: catalogKey },
+        severity: 'error', source: copy.connectFailed, text: copy.catalogEmpty,
+        action: { label: copy.retry, run: retry } }, { toast: false })
     }
     return
   }
+  if (legacyPath === null) useMessagesStore().dismissKey(catalogKey)
   const returningToClone = clones.consumeRemoteConnectReturn()
   resetForm()
   open.value = false
@@ -259,7 +263,7 @@ async function attemptConnect(): Promise<void> {
       : await navigation.openPath(binding.endpoint, null, { publishFailure: false, replaceRecentPath: legacyPath })
     if (legacyPath !== null) {
       if (result.status === 'unavailable') {
-        dashboard.reportRemoteReopenFailure(legacyPath, result.error?.message ?? copy.connectFailed, task)
+        dashboard.reportRemoteReopenFailure(legacyPath, result.error?.message ?? copy.connectFailed, task, attemptedDraft)
       } else {
         backgroundTasks.settle(task)
         recent.replaceLegacyRemoteRepository(legacyPath, binding.endpoint)
@@ -267,7 +271,7 @@ async function attemptConnect(): Promise<void> {
       }
     } else backgroundTasks.settle(task)
   } catch (reason: unknown) {
-    if (legacyPath !== null) dashboard.reportRemoteReopenFailure(legacyPath, errorMessage(reason, copy.connectFailed), task)
+    if (legacyPath !== null) dashboard.reportRemoteReopenFailure(legacyPath, errorMessage(reason, copy.connectFailed), task, attemptedDraft)
     else {
       backgroundTasks.fail(task, errorMessage(reason, copy.connectFailed), null, true)
       throw reason
@@ -345,7 +349,6 @@ defineExpose({ show, close })
 
         <GcSectionHeader :id="detailsHeadingId" variant="eyebrow" as="h3" :title="copy.repositoryDetailsHeading" />
         <form class="flex min-w-0 flex-col gap-gc-12" data-ui="remote-connect.form" @submit.prevent="submit">
-          <GcSurface v-if="emptyCatalog" role="status" data-ui="remote-connect.catalog-empty"><GcEmptyState icon="folder" :line="copy.catalogEmpty" /></GcSurface>
           <label class="flex flex-col gap-gc-4">{{ copy.path }}
             <GcRemoteDirectoryPathField
               ref="pathField" v-model="path" :disabled="connections.connecting" :invalid="invalid('path')"
@@ -380,7 +383,6 @@ defineExpose({ show, close })
           <GcButton size="textXs" variant="accent" type="button" data-ui="remote-connect.back-to-hosts"  @click="backToHosts">{{ copy.backToHosts }}</GcButton>
         </div>
         <form class="flex min-w-0 flex-col gap-gc-12" data-ui="remote-connect.form" @submit.prevent="submit">
-          <GcSurface v-if="emptyCatalog" role="status" data-ui="remote-connect.catalog-empty"><GcEmptyState icon="folder" :line="copy.catalogEmpty" /></GcSurface>
           <label class="flex flex-col gap-gc-4">{{ copy.host }}
             <GcTextInput
               ref="manualHostInput" v-model.trim="manualHost" type="text" required :placeholder="copy.hostPlaceholder" :disabled="connections.connecting"

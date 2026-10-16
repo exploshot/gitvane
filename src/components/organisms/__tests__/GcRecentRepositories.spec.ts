@@ -226,12 +226,49 @@ describe('GcRecentRepositories', () => {
     expect(tasks.tasks[0]).toMatchObject({ identityKey: REMOTE_RECENT_URI, phase: 'running' })
     expect(messages.items).toHaveLength(0)
     expect(wrapper.text()).not.toContain(REMOTE_CONNECT_COPY.connecting)
-    expect(wrapper.getComponent(GcRepoCard).props('disabled')).toBe(false)
+    expect(wrapper.getComponent(GcRepoCard).props('disabled')).toBe(true)
     expect(wrapper.find('[data-ui="repository-unavailable-badge"]').exists()).toBe(false)
 
     finishConnect({ status: 'error', error: { code: 'remote_connect', message: 'Host unreachable' } })
     await flushPromises()
     expect(tasks.tasks).toHaveLength(0)
+  })
+
+  it('disables every remote Open while a connection runs and ignores a forced second Open', async () => {
+    const { wrapper, recent, messages, toasts } = mountRecent()
+    const other = remoteRecentRepositoryUri({ ...REMOTE_DRAFT, path: '/home/ada/other', label: 'Other repo' })
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 2 }, { path: other, openedAt: 1 }]
+    let finishConnect!: (result: { status: 'error'; error: { code: string; message: string } }) => void
+    connect.mockReturnValue(new Promise(resolve => { finishConnect = resolve }))
+    await wrapper.vm.$nextTick()
+
+    await wrapper.findAll('.repo-open')[0]?.trigger('click')
+    await flushPromises()
+
+    const cards = wrapper.findAllComponents(GcRepoCard)
+    expect(cards).toHaveLength(2)
+    for (const card of cards) {
+      expect(card.props('disabled')).toBe(true)
+      expect((card.get('.repo-open').element as HTMLButtonElement).disabled).toBe(true)
+      expect(card.get('.repo-open').text()).toBe(WORKSPACE_COPY.openRecent)
+      expect(card.get('.repo-open').find('svg').exists()).toBe(false)
+    }
+    expect(wrapper.text()).not.toContain(REMOTE_CONNECT_COPY.connecting)
+    const tasks = useBackgroundTasksStore()
+    expect(tasks.tasks).toHaveLength(1)
+    await useDashboardRepositoriesStore().openRecentRepository(other)
+    expect(connect).toHaveBeenCalledTimes(1)
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.failures).toHaveLength(0)
+    expect(messages.items).toHaveLength(0)
+    expect(toasts.items).toHaveLength(0)
+
+    finishConnect({ status: 'error', error: { code: 'remote_connect', message: 'Host unreachable' } })
+    await flushPromises()
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.key).toBe(`remote-reopen:${REMOTE_RECENT_URI}`)
+    expect(tasks.failures).toHaveLength(1)
+    expect(wrapper.findAllComponents(GcRepoCard)[1]?.props('disabled')).toBe(false)
   })
 
   it('opens the remote connection dialog for an opaque recent without using the local picker', async () => {

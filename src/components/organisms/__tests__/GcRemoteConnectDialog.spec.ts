@@ -104,12 +104,22 @@ describe('GcRemoteConnectDialog manual entry', () => {
 
   it('keeps a failed opaque reconnect under one recent identity', async () => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
-    commands.connect.mockResolvedValue({ status: 'error', error: { code: 'remote_connect', message: 'Host unreachable' } })
+    const rejected = { status: 'error', error: { code: 'remote_connect', message: 'Host unreachable' } }
+    commands.connect.mockResolvedValueOnce(rejected).mockResolvedValueOnce(rejected).mockResolvedValueOnce({ status: 'ok', data: {
+      schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345',
+      daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'Old repo',
+        repositoryPath: '/home/ada/project' }],
+    } })
+    navigation.openPath.mockResolvedValue({ status: 'opened' })
     const wrapper = mountDialog()
+    useRecentRepositories().repositories = [{ path: ENDPOINT, openedAt: 1 }]
     wrapper.vm.show({ legacyRecentPath: ENDPOINT, label: 'Old repo' })
     await flushPromises()
     await wrapper.get('[data-ui="remote-connect.manual-entry"]').trigger('click')
     await wrapper.get('[data-ui="remote-connect.host"]').setValue('box-96core')
+    await wrapper.get('[data-ui="remote-connect.user"]').setValue('ada')
+    await wrapper.get('[data-ui="remote-connect.port"]').setValue(2222)
     await wrapper.get('[data-ui="remote-connect.path"]').setValue('/home/ada/project')
     await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
     await flushPromises()
@@ -121,6 +131,8 @@ describe('GcRemoteConnectDialog manual entry', () => {
     expect(messages.items).toHaveLength(1)
     expect(messages.items[0]).toMatchObject({ key: `remote-reopen:${ENDPOINT}`,
       identity: { kind: 'remote-connect', subject: ENDPOINT }, text: 'Host unreachable' })
+    expect(wrapper.text()).not.toContain('Host unreachable')
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
     expect(tasks.failures).toHaveLength(1)
     expect(tasks.failures[0]).toMatchObject({ repoPath: ENDPOINT, identityKey: ENDPOINT,
       message: 'Host unreachable' })
@@ -128,7 +140,32 @@ describe('GcRemoteConnectDialog manual entry', () => {
     if (failed === undefined) throw new Error('Opaque reconnect must have a Background jobs failure')
     tasks.retry(failed.id)
     await flushPromises()
-    expect(useDashboardRepositoriesStore().remoteConnectRequest?.path).toBe(ENDPOINT)
+    expect(commands.connect).toHaveBeenCalledTimes(2)
+    expect(commands.connect).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      host: 'box-96core', user: 'ada', port: 2222,
+      repository: { label: 'Old repo', path: '/home/ada/project' },
+    }))
+    expect(messages.items).toHaveLength(1)
+    expect(tasks.failures).toHaveLength(1)
+    expect(useDashboardRepositoriesStore().remoteConnectRequest).toBeNull()
+    const failureMessage = messages.items[0]
+    if (failureMessage === undefined) throw new Error('Opaque reconnect must have a message')
+    await messages.act(failureMessage.id)
+    await flushPromises()
+    expect(commands.connect).toHaveBeenCalledTimes(3)
+    expect(commands.connect).toHaveBeenNthCalledWith(3, expect.objectContaining({
+      host: 'box-96core', user: 'ada', port: 2222,
+      repository: { label: 'Old repo', path: '/home/ada/project' },
+    }))
+    expect(navigation.openPath).toHaveBeenCalledWith(ENDPOINT, null,
+      { publishFailure: false, replaceRecentPath: ENDPOINT })
+    expect(useRecentRepositories().repositories).toHaveLength(1)
+    expect(useRecentRepositories().repositories[0]?.path).toBe(remoteRecentRepositoryUri({
+      host: 'box-96core', user: 'ada', port: 2222, path: '/home/ada/project', label: 'Old repo',
+    }))
+    expect(useDashboardRepositoriesStore().remoteConnectRequest).toBeNull()
+    expect(tasks.failures).toHaveLength(1)
+    expect(messages.items).toHaveLength(0)
   })
 
   it('reports opaque bundle verification under the recent identity alone', async () => {
@@ -175,27 +212,48 @@ describe('GcRemoteConnectDialog manual entry', () => {
     expect(overlongLines).toEqual([])
   })
 
-  it('keeps the repository path form available and explains an empty catalog', async () => {
+  it('keeps an empty catalog out of the dialog and retries through one host catalog message', async () => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
-    commands.connect.mockResolvedValue({
+    commands.connect.mockResolvedValueOnce({
       status: 'ok',
       data: {
         schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
         repositories: [],
       },
-    })
+    }).mockResolvedValueOnce({ status: 'ok', data: {
+      schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
+    } })
     const wrapper = mountDialog()
     await openAndFill(wrapper)
     await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
     await flushPromises()
 
-    expect(wrapper.get('[data-ui="remote-connect.catalog-empty"]').text()).toBe(REMOTE_CONNECT_COPY.catalogEmpty)
+    expect(wrapper.find('[data-ui="remote-connect.catalog-empty"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(REMOTE_CONNECT_COPY.catalogEmpty)
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="remote-connect.path"]').exists()).toBe(true)
     expect(wrapper.find('[data-ui="remote-connect.form"]').exists()).toBe(true)
     expect(navigation.openPath).not.toHaveBeenCalled()
+    const messages = useMessagesStore()
+    const catalogKey = `remote-catalog:${JSON.stringify(['box-96core', '', 22])}`
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]).toMatchObject({ key: catalogKey, text: REMOTE_CONNECT_COPY.catalogEmpty,
+      action: { label: REMOTE_CONNECT_COPY.retry } })
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
     await wrapper.get('[data-ui="remote-connect.path"]').setValue('/home/ada/another-project')
     expect((wrapper.get('[data-ui="remote-connect.path"]').element as HTMLInputElement).value)
       .toBe('/home/ada/another-project')
+    const catalogMessage = messages.items[0]
+    if (catalogMessage === undefined) throw new Error('Empty catalog must have a message')
+    await messages.act(catalogMessage.id)
+    await flushPromises()
+    expect(commands.connect).toHaveBeenCalledTimes(2)
+    expect(commands.connect).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      host: 'box-96core', repository: { label: 'gitvane', path: '/home/ada/project' },
+    }))
+    expect(navigation.openPath).toHaveBeenCalledWith(ENDPOINT)
+    expect(messages.items).toHaveLength(0)
   })
 
   it('lets a manually entered alias inherit its configured SSH port', async () => {

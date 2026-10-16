@@ -242,6 +242,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       return attempt
     },
     async connect(draft: RemoteConnectDraft, options: { reportFailure?: boolean } = {}): Promise<RemoteConnectionCatalog | null> {
+      if (this.connecting) return null
       this.validationFailure = null
       this.connectFailure = null
       this.failureMessage = null
@@ -259,7 +260,6 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         if (options.reportFailure !== false) publishConnectFailure(draft, REMOTE_CONNECT_COPY.payloadTooLarge)
         return null
       }
-      if (this.connecting) return null
       this.connecting = true
       try {
         const registered = await this.ensureWindowRegistered(options.reportFailure !== false)

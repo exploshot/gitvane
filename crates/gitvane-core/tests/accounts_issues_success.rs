@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -11,7 +11,7 @@ use gitvane_core::issue_trackers::{
     PREVIEW_REQUEST_CAPACITY, TrackerPersistence, TrackerService, asset_admitted, connect_impl,
     disconnect_impl, list_assigned_admitted, list_connections_impl, list_open_admitted,
     preview_admitted, preview_request_admitted, put_binding_admitted, put_binding_impl,
-    warm_previews_admitted,
+    remove_binding_admitted, warm_previews_admitted,
 };
 use gitvane_core::provider_adapter::ProviderTransportFactory;
 use gitvane_core::provider_commands::{
@@ -29,11 +29,12 @@ use openssl::x509::extension::{BasicConstraints, SubjectAlternativeName};
 use openssl::x509::{X509, X509NameBuilder};
 use providers::contract::auth::{ApiCredentialStore, ApiToken};
 use providers::contract::identity::AccountScope;
+use providers::credential_store::{CREDENTIAL_STORE_DEADLINE, Keychain, read_with, retry_all};
 use providers::issue_tracker::{
     TrackerClient, TrackerCredentialStore, TrackerHttpClient, TrackerTrustRoots,
-    ValidatedTrackerConnection,
+    ValidatedTrackerConnection, credential_fingerprint,
 };
-use providers::jira::{JiraClient, JiraCredential};
+use providers::jira::{JiraClient, JiraCredential, OsJiraCredentialStore};
 use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};
 use shared_errors::{Error, Result};
 use shared_types::provider::{
@@ -46,13 +47,18 @@ use shared_types::{
 
 const PROVIDER_TOKEN: &str = "core-provider-secret-never-print";
 const TRACKER_TOKEN: &str = "core-tracker-secret-never-print";
+const ROTATED_TRACKER_TOKEN: &str = "core-tracker-rotated-secret-never-print";
 const SERVER_TIMEOUT: Duration = Duration::from_secs(20);
 const TRACKER_LOCK_WAIT: Duration = Duration::from_millis(100);
 const JIRA_PREVIEW_TEST_TIMEOUT: Duration = Duration::from_millis(100);
 const JIRA_PREVIEW_TEST_HOST: &str = "fixture.atlassian.net";
 const JIRA_PREVIEW_TEST_ENDPOINT: &str = "127.0.0.1:9";
+const JIRA_TEST_EMAIL: &str = "fixture@example.com";
+const JIRA_CACHE_WAIT: Duration = Duration::from_millis(500);
+const JIRA_TIMEOUT_MARGIN: Duration = Duration::from_millis(500);
 const MAX_REQUEST_HEADER_BYTES: usize = 16_384;
-const CERTIFICATE_SERIAL: u32 = 1538;
+const CERTIFICATE_SERIAL_START: u32 = 1538;
+static NEXT_CERTIFICATE_SERIAL: AtomicU32 = AtomicU32::new(CERTIFICATE_SERIAL_START);
 const LOOPBACK_NO_PROXY: &str = "localhost,127.0.0.1";
 const PNG: &[u8] = &[
     137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0,
@@ -61,19 +67,18 @@ const PNG: &[u8] = &[
 ];
 
 fn certificate() -> (SslAcceptor, Vec<u8>) {
+    let serial = NEXT_CERTIFICATE_SERIAL.fetch_add(1, Ordering::SeqCst);
     let key = PKey::from_ec_key(
         EcKey::generate(&EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap()).unwrap(),
     )
     .unwrap();
     let mut name = X509NameBuilder::new().unwrap();
-    name.append_entry_by_text("CN", "localhost").unwrap();
+    name.append_entry_by_text("CN", &format!("fixture-{serial}")).unwrap();
     let name = name.build();
     let mut certificate = X509::builder().unwrap();
     certificate.set_version(2).unwrap();
     certificate
-        .set_serial_number(
-            &BigNum::from_u32(CERTIFICATE_SERIAL).unwrap().to_asn1_integer().unwrap(),
-        )
+        .set_serial_number(&BigNum::from_u32(serial).unwrap().to_asn1_integer().unwrap())
         .unwrap();
     certificate.set_subject_name(&name).unwrap();
     certificate.set_issuer_name(&name).unwrap();
@@ -98,6 +103,7 @@ fn certificate() -> (SslAcceptor, Vec<u8>) {
 struct TlsFixture {
     origin: String,
     root: Vec<u8>,
+    requests: Arc<Mutex<Vec<(String, String)>>>,
     stop: mpsc::Sender<()>,
     thread: std::thread::JoinHandle<Vec<String>>,
 }
@@ -107,12 +113,21 @@ impl TlsFixture {
         token: &'static str,
         reply: impl Fn(&str, &str) -> (&'static str, Vec<u8>) + Send + 'static,
     ) -> Self {
+        Self::start_accepting(vec![token], reply)
+    }
+
+    fn start_accepting(
+        tokens: Vec<&'static str>,
+        reply: impl Fn(&str, &str) -> (&'static str, Vec<u8>) + Send + 'static,
+    ) -> Self {
         let (acceptor, root) = certificate();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let origin = format!("https://localhost:{}", listener.local_addr().unwrap().port());
         let server_origin = origin.clone();
         let (stop, stopped) = mpsc::channel();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let observed = Arc::clone(&requests);
         let thread = std::thread::spawn(move || {
             let deadline = Instant::now() + SERVER_TIMEOUT;
             let mut paths = Vec::new();
@@ -128,7 +143,8 @@ impl TlsFixture {
                             header.push(byte[0]);
                         }
                         let request = String::from_utf8(header).unwrap();
-                        assert!(request.contains(token));
+                        let token =
+                            tokens.iter().find(|token| request.contains(*token)).copied().unwrap();
                         let path = request
                             .lines()
                             .next()
@@ -138,6 +154,7 @@ impl TlsFixture {
                             .unwrap()
                             .to_owned();
                         let (content_type, body) = reply(&path, &server_origin);
+                        observed.lock().unwrap().push((path.clone(), token.to_owned()));
                         let response = format!(
                             "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                             body.len()
@@ -155,7 +172,7 @@ impl TlsFixture {
             }
             paths
         });
-        Self { origin, root, stop, thread }
+        Self { origin, root, requests, stop, thread }
     }
 
     fn finish(self) -> Vec<String> {
@@ -353,6 +370,48 @@ async fn provider_connect_restore_map_stateful_read_and_disconnect_use_injected_
 #[derive(Default)]
 struct TrackerCredentials(Mutex<HashMap<String, String>>);
 
+#[derive(Default)]
+struct MemoryKeychain {
+    records: Mutex<HashMap<(String, String), Vec<u8>>>,
+}
+
+impl MemoryKeychain {
+    fn identity(&self) -> (String, String, Vec<u8>) {
+        let records = self.records.lock().unwrap();
+        assert_eq!(records.len(), 1);
+        let ((service, account), bytes) = records.iter().next().unwrap();
+        (service.clone(), account.clone(), bytes.clone())
+    }
+}
+
+impl Keychain for MemoryKeychain {
+    fn read(
+        &self,
+        service: &str,
+        account: &str,
+    ) -> std::result::Result<Option<Vec<u8>>, keyring::Error> {
+        Ok(self.records.lock().unwrap().get(&(service.to_owned(), account.to_owned())).cloned())
+    }
+
+    fn write(
+        &self,
+        service: &str,
+        account: &str,
+        bytes: &[u8],
+    ) -> std::result::Result<(), keyring::Error> {
+        self.records
+            .lock()
+            .unwrap()
+            .insert((service.to_owned(), account.to_owned()), bytes.to_vec());
+        Ok(())
+    }
+
+    fn delete(&self, service: &str, account: &str) -> std::result::Result<(), keyring::Error> {
+        self.records.lock().unwrap().remove(&(service.to_owned(), account.to_owned()));
+        Ok(())
+    }
+}
+
 impl TrackerCredentialStore for TrackerCredentials {
     fn load(&self, connection: &ValidatedTrackerConnection) -> Result<Option<ApiToken>> {
         self.0
@@ -363,8 +422,19 @@ impl TrackerCredentialStore for TrackerCredentials {
             .transpose()
     }
 
-    fn save(&self, connection: &ValidatedTrackerConnection, _: &ApiToken) -> Result<()> {
-        self.0.lock().unwrap().insert(connection.credential_account(), TRACKER_TOKEN.to_owned());
+    fn save(&self, connection: &ValidatedTrackerConnection, token: &ApiToken) -> Result<()> {
+        let saved = if credential_fingerprint(token)
+            == credential_fingerprint(&ApiToken::new(TRACKER_TOKEN)?)
+        {
+            TRACKER_TOKEN
+        } else if credential_fingerprint(token)
+            == credential_fingerprint(&ApiToken::new(ROTATED_TRACKER_TOKEN)?)
+        {
+            ROTATED_TRACKER_TOKEN
+        } else {
+            return Err(Error::Validation { reason: "unexpected tracker credential".to_owned() });
+        };
+        self.0.lock().unwrap().insert(connection.credential_account(), saved.to_owned());
         Ok(())
     }
 
@@ -413,6 +483,22 @@ impl TrackerHttpClient for TrackerHttp {
     }
 }
 
+struct MultiTrackerHttp(Vec<Vec<u8>>);
+
+impl TrackerHttpClient for MultiTrackerHttp {
+    fn client(
+        &self,
+        connection: ValidatedTrackerConnection,
+        token: ApiToken,
+    ) -> Result<TrackerClient> {
+        TrackerClient::with_trust_roots(
+            connection,
+            token,
+            TrackerTrustRoots::from_pem(self.0.clone())?,
+        )
+    }
+}
+
 fn tracker_reply(path: &str, origin: &str) -> (&'static str, Vec<u8>) {
     if path.starts_with("/asset.png") {
         return ("image/png", PNG.to_vec());
@@ -431,6 +517,31 @@ fn tracker_reply(path: &str, origin: &str) -> (&'static str, Vec<u8>) {
         panic!("unexpected tracker path: {path}")
     };
     ("application/json", value.to_string().into_bytes())
+}
+
+fn tracker_issue_reply(path: &str, _origin: &str) -> (&'static str, Vec<u8>) {
+    let value = if path.starts_with("/api/users/me") {
+        serde_json::json!({"login": "fixture-user"})
+    } else if let Some(issue_id) = path.strip_prefix("/api/issues/") {
+        let issue_id = issue_id.split('?').next().unwrap();
+        serde_json::json!({
+            "idReadable": issue_id, "summary": "Tracker issue", "resolved": null,
+            "project": {"shortName": "NGG", "name": "GitVane"}
+        })
+    } else {
+        panic!("unexpected tracker path: {path}")
+    };
+    ("application/json", value.to_string().into_bytes())
+}
+
+fn tracker_project_reply(path: &str, origin: &str, project: &str) -> (&'static str, Vec<u8>) {
+    if path.starts_with("/api/admin/projects") {
+        return (
+            "application/json",
+            serde_json::json!([{"shortName": project}]).to_string().into_bytes(),
+        );
+    }
+    tracker_issue_reply(path, origin)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -538,6 +649,332 @@ async fn preview_test(
     .await
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn removed_binding_in_peer_service_blocks_cached_preview_and_warm_fetch()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    unsafe { std::env::set_var("NO_PROXY", LOOPBACK_NO_PROXY) };
+    let fixture = TlsFixture::start(TRACKER_TOKEN, tracker_issue_reply);
+    let root = tempfile::tempdir()?;
+    let repo = git2::Repository::init(root.path().join("repo"))?;
+    let path = repo
+        .workdir()
+        .ok_or("repository has no workdir")?
+        .to_str()
+        .ok_or("invalid repository path")?
+        .to_owned();
+    let primary_store = Arc::new(store::open_app_sql_store(root.path())?);
+    let peer_store = Arc::new(store::open_peer_sql_store(root.path())?);
+    let credentials = Arc::new(TrackerCredentials::default());
+    let http = Arc::new(TrackerHttp(fixture.root.clone()));
+    let primary = TrackerService::with_dependencies(
+        Arc::clone(&primary_store),
+        Arc::clone(&credentials) as Arc<dyn TrackerCredentialStore>,
+        Arc::clone(&http) as Arc<dyn TrackerHttpClient>,
+    );
+    let peer = TrackerService::with_dependencies(
+        peer_store,
+        Arc::clone(&credentials) as Arc<dyn TrackerCredentialStore>,
+        http as Arc<dyn TrackerHttpClient>,
+    );
+    let connection = TrackerConnection {
+        connection_id: "removed-binding-peer".to_owned(),
+        base_url: fixture.origin.clone(),
+        label: "Tracker".to_owned(),
+        source: Default::default(),
+    };
+    connect_impl(&primary, connection.clone(), TRACKER_TOKEN.to_owned()).await?;
+    store::put_repository_tracker_binding(
+        &primary_store,
+        &RepositoryTrackerBinding {
+            repository_path: path.clone(),
+            connection_id: connection.connection_id.clone(),
+            prefixes: vec!["NGG".to_owned()],
+        },
+    )?;
+    assert!(matches!(
+        preview_test(&primary, &path, &connection.connection_id, "NGG-7").await?,
+        TrackerIssueOutcome::Found { .. }
+    ));
+    let issue_fetches = || {
+        fixture
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(path, _)| path.starts_with("/api/issues/"))
+            .count()
+    };
+    let priming_fetches = issue_fetches();
+    assert!(priming_fetches >= 1);
+    remove_binding_admitted(
+        &peer,
+        path.clone(),
+        connection.connection_id.clone(),
+        |store, path, connection_id| async move {
+            store::remove_repository_tracker_binding(&store, Path::new(&path), &connection_id)
+                .map_err(PreviewTestError::from)
+        },
+    )
+    .await?;
+    assert!(matches!(
+        preview_test(&primary, &path, &connection.connection_id, "NGG-8").await,
+        Err(PreviewTestError { _error: Error::Validation { .. } })
+    ));
+    assert!(matches!(
+        warm_previews_admitted(
+            &primary,
+            path.clone(),
+            connection.connection_id.clone(),
+            vec!["NGG-9".to_owned()],
+            "removed-binding-warm".to_owned(),
+            |store, path| async move {
+                admitted_bindings(store, path).await.map_err(PreviewTestError::from)
+            },
+        )
+        .await,
+        Err(PreviewTestError { _error: Error::Validation { .. } })
+    ));
+    assert_eq!(issue_fetches(), priming_fetches);
+    fixture.finish();
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn peer_token_rotation_rebuilds_preview_client_for_uncached_issue()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    unsafe { std::env::set_var("NO_PROXY", LOOPBACK_NO_PROXY) };
+    let fixture = TlsFixture::start_accepting(
+        vec![TRACKER_TOKEN, ROTATED_TRACKER_TOKEN],
+        tracker_issue_reply,
+    );
+    let root = tempfile::tempdir()?;
+    let repo = git2::Repository::init(root.path().join("repo"))?;
+    let path = repo
+        .workdir()
+        .ok_or("repository has no workdir")?
+        .to_str()
+        .ok_or("invalid repository path")?
+        .to_owned();
+    let primary_store = Arc::new(store::open_app_sql_store(root.path())?);
+    let peer_store = Arc::new(store::open_peer_sql_store(root.path())?);
+    let credentials = Arc::new(TrackerCredentials::default());
+    let http = Arc::new(TrackerHttp(fixture.root.clone()));
+    let primary = TrackerService::with_dependencies(
+        Arc::clone(&primary_store),
+        Arc::clone(&credentials) as Arc<dyn TrackerCredentialStore>,
+        Arc::clone(&http) as Arc<dyn TrackerHttpClient>,
+    );
+    let peer = TrackerService::with_dependencies(
+        peer_store,
+        Arc::clone(&credentials) as Arc<dyn TrackerCredentialStore>,
+        http as Arc<dyn TrackerHttpClient>,
+    );
+    let connection = TrackerConnection {
+        connection_id: "rotated-token-peer".to_owned(),
+        base_url: fixture.origin.clone(),
+        label: "Tracker".to_owned(),
+        source: Default::default(),
+    };
+    connect_impl(&primary, connection.clone(), TRACKER_TOKEN.to_owned()).await?;
+    store::put_repository_tracker_binding(
+        &primary_store,
+        &RepositoryTrackerBinding {
+            repository_path: path.clone(),
+            connection_id: connection.connection_id.clone(),
+            prefixes: vec!["NGG".to_owned()],
+        },
+    )?;
+    assert!(matches!(
+        preview_test(&primary, &path, &connection.connection_id, "NGG-7").await?,
+        TrackerIssueOutcome::Found { .. }
+    ));
+    let old_issue_fetches = || {
+        fixture
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(path, token)| path.starts_with("/api/issues/") && token == TRACKER_TOKEN)
+            .count()
+    };
+    let priming_fetches = old_issue_fetches();
+    assert!(priming_fetches >= 1);
+    connect_impl(&peer, connection.clone(), ROTATED_TRACKER_TOKEN.to_owned()).await?;
+    assert!(matches!(
+        preview_test(&primary, &path, &connection.connection_id, "NGG-8").await?,
+        TrackerIssueOutcome::Found { .. }
+    ));
+    assert_eq!(old_issue_fetches(), priming_fetches);
+    let new_issue_fetches = fixture
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(path, token)| path.starts_with("/api/issues/") && token == ROTATED_TRACKER_TOKEN)
+        .count();
+    assert_eq!(new_issue_fetches, 1);
+    fixture.finish();
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn peer_same_id_recreate_with_new_origin_rebuilds_preview_client()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    unsafe { std::env::set_var("NO_PROXY", LOOPBACK_NO_PROXY) };
+    let old_fixture = TlsFixture::start(TRACKER_TOKEN, tracker_issue_reply);
+    let new_fixture = TlsFixture::start(TRACKER_TOKEN, tracker_issue_reply);
+    let root = tempfile::tempdir()?;
+    let repo = git2::Repository::init(root.path().join("repo"))?;
+    let path = repo
+        .workdir()
+        .ok_or("repository has no workdir")?
+        .to_str()
+        .ok_or("invalid repository path")?
+        .to_owned();
+    let primary_store = Arc::new(store::open_app_sql_store(root.path())?);
+    let peer_store = Arc::new(store::open_peer_sql_store(root.path())?);
+    let credentials = Arc::new(TrackerCredentials::default());
+    let http = Arc::new(MultiTrackerHttp(vec![old_fixture.root.clone(), new_fixture.root.clone()]));
+    let primary = TrackerService::with_dependencies(
+        Arc::clone(&primary_store),
+        Arc::clone(&credentials) as Arc<dyn TrackerCredentialStore>,
+        Arc::clone(&http) as Arc<dyn TrackerHttpClient>,
+    );
+    let peer = TrackerService::with_dependencies(
+        peer_store,
+        Arc::clone(&credentials) as Arc<dyn TrackerCredentialStore>,
+        http as Arc<dyn TrackerHttpClient>,
+    );
+    let connection = TrackerConnection {
+        connection_id: "recreated-origin-peer".to_owned(),
+        base_url: old_fixture.origin.clone(),
+        label: "Tracker".to_owned(),
+        source: Default::default(),
+    };
+    connect_impl(&primary, connection.clone(), TRACKER_TOKEN.to_owned()).await?;
+    store::put_repository_tracker_binding(
+        &primary_store,
+        &RepositoryTrackerBinding {
+            repository_path: path.clone(),
+            connection_id: connection.connection_id.clone(),
+            prefixes: vec!["NGG".to_owned()],
+        },
+    )?;
+    assert!(matches!(
+        preview_test(&primary, &path, &connection.connection_id, "NGG-7").await?,
+        TrackerIssueOutcome::Found { .. }
+    ));
+    let old_issue_fetches = || {
+        old_fixture
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(path, _)| path.starts_with("/api/issues/"))
+            .count()
+    };
+    let priming_fetches = old_issue_fetches();
+    assert!(priming_fetches >= 1);
+    disconnect_impl(&peer, connection.clone()).await?;
+    let replacement = TrackerConnection { base_url: new_fixture.origin.clone(), ..connection };
+    connect_impl(&peer, replacement.clone(), TRACKER_TOKEN.to_owned()).await?;
+    store::put_repository_tracker_binding(
+        &primary_store,
+        &RepositoryTrackerBinding {
+            repository_path: path.clone(),
+            connection_id: replacement.connection_id.clone(),
+            prefixes: vec!["NGG".to_owned()],
+        },
+    )?;
+    assert!(matches!(
+        preview_test(&primary, &path, &replacement.connection_id, "NGG-8").await?,
+        TrackerIssueOutcome::Found { .. }
+    ));
+    assert_eq!(old_issue_fetches(), priming_fetches);
+    let new_issue_fetches = new_fixture
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(path, _)| path.starts_with("/api/issues/"))
+        .count();
+    assert_eq!(new_issue_fetches, 1);
+    old_fixture.finish();
+    new_fixture.finish();
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn peer_origin_change_rechecks_auto_detected_project_prefix()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    unsafe { std::env::set_var("NO_PROXY", LOOPBACK_NO_PROXY) };
+    let old_fixture =
+        TlsFixture::start(TRACKER_TOKEN, |path, origin| tracker_project_reply(path, origin, "NGG"));
+    let new_fixture = TlsFixture::start(TRACKER_TOKEN, |path, origin| {
+        tracker_project_reply(path, origin, "OTHER")
+    });
+    let root = tempfile::tempdir()?;
+    let repo = git2::Repository::init(root.path().join("repo"))?;
+    let path = repo
+        .workdir()
+        .ok_or("repository has no workdir")?
+        .to_str()
+        .ok_or("invalid repository path")?
+        .to_owned();
+    let primary_store = Arc::new(store::open_app_sql_store(root.path())?);
+    let peer_store = Arc::new(store::open_peer_sql_store(root.path())?);
+    let credentials = Arc::new(TrackerCredentials::default());
+    let http = Arc::new(MultiTrackerHttp(vec![old_fixture.root.clone(), new_fixture.root.clone()]));
+    let primary = TrackerService::with_dependencies(
+        Arc::clone(&primary_store),
+        Arc::clone(&credentials) as Arc<dyn TrackerCredentialStore>,
+        Arc::clone(&http) as Arc<dyn TrackerHttpClient>,
+    );
+    let peer = TrackerService::with_dependencies(
+        peer_store,
+        Arc::clone(&credentials) as Arc<dyn TrackerCredentialStore>,
+        http as Arc<dyn TrackerHttpClient>,
+    );
+    let connection = TrackerConnection {
+        connection_id: "detected-origin-peer".to_owned(),
+        base_url: old_fixture.origin.clone(),
+        label: "Tracker".to_owned(),
+        source: Default::default(),
+    };
+    connect_impl(&primary, connection.clone(), TRACKER_TOKEN.to_owned()).await?;
+    let candidate = RepositoryTrackerBinding {
+        repository_path: path.clone(),
+        connection_id: connection.connection_id.clone(),
+        prefixes: vec!["NGG".to_owned()],
+    };
+    let first = primary.verify_detected_bindings(&path, vec![candidate.clone()], false).await?;
+    assert_eq!(first.bindings.len(), 1);
+    let old_project_requests = old_fixture
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(path, _)| path.starts_with("/api/admin/projects"))
+        .count();
+    assert_eq!(old_project_requests, 1);
+    disconnect_impl(&peer, connection.clone()).await?;
+    let replacement = TrackerConnection { base_url: new_fixture.origin.clone(), ..connection };
+    connect_impl(&peer, replacement, TRACKER_TOKEN.to_owned()).await?;
+    let second = primary.verify_detected_bindings(&path, vec![candidate], false).await?;
+    let new_project_requests = new_fixture
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(path, _)| path.starts_with("/api/admin/projects"))
+        .count();
+    assert_eq!(new_project_requests, 1);
+    assert!(second.bindings.is_empty());
+    old_fixture.finish();
+    new_fixture.finish();
+    Ok(())
+}
+
 #[tokio::test]
 async fn jira_preview_client_construction_is_reused_across_hovers()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -572,16 +1009,21 @@ async fn jira_preview_client_construction_is_reused_across_hovers()
         .build()?;
     let constructions = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&constructions);
-    let service = TrackerService::with_jira_preview_factory(
+    let jira_credentials =
+        Arc::new(OsJiraCredentialStore::with_keychain(Arc::new(MemoryKeychain::default())));
+    jira_credentials.save(
+        &ValidatedTrackerConnection::new(&connection)?,
+        &JiraCredential::new(JIRA_TEST_EMAIL, ApiToken::new(TRACKER_TOKEN)?)?,
+    )?;
+    let service = TrackerService::with_jira_preview_dependencies(
         Arc::clone(&sql),
         Arc::new(TrackerCredentials::default()),
         Arc::new(TrackerHttp(Vec::new())),
-        Arc::new(move |connection| {
+        jira_credentials,
+        Arc::new(move |connection, credential| {
             counted.fetch_add(1, Ordering::SeqCst);
             let validated = ValidatedTrackerConnection::new(connection)?;
-            let credential =
-                JiraCredential::new("fixture@example.com", ApiToken::new(TRACKER_TOKEN)?)?;
-            JiraClient::with_client(validated, credential, transport.clone()).map(Some)
+            JiraClient::with_client(validated, credential, transport.clone())
         }),
     );
     let requested = ["PC-2243", "PC-2244"];
@@ -597,6 +1039,124 @@ async fn jira_preview_client_construction_is_reused_across_hovers()
     assert!(!bindings.is_empty());
     assert!(hover_count > 1);
     assert_eq!(constructions.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn jira_peer_rotation_after_timed_out_read_revalidates_cached_preview_client()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let repo = git2::Repository::init(root.path().join("repo"))?;
+    let path = repo
+        .workdir()
+        .ok_or("repository has no workdir")?
+        .to_str()
+        .ok_or("invalid repository path")?
+        .to_owned();
+    let primary_store = Arc::new(store::open_app_sql_store(root.path())?);
+    let peer_store = Arc::new(store::open_peer_sql_store(root.path())?);
+    let connection = TrackerConnection {
+        connection_id: "jira-credential-peer".to_owned(),
+        base_url: format!("https://{JIRA_PREVIEW_TEST_HOST}/"),
+        label: "Jira".to_owned(),
+        source: shared_types::TrackerSource::Jira,
+    };
+    store::put_tracker_connection(&primary_store, &connection)?;
+    store::put_repository_tracker_binding(
+        &primary_store,
+        &RepositoryTrackerBinding {
+            repository_path: path.clone(),
+            connection_id: connection.connection_id.clone(),
+            prefixes: vec!["PC".to_owned()],
+        },
+    )?;
+    let transport = reqwest::Client::builder()
+        .no_proxy()
+        .resolve(JIRA_PREVIEW_TEST_HOST, JIRA_PREVIEW_TEST_ENDPOINT.parse()?)
+        .timeout(JIRA_PREVIEW_TEST_TIMEOUT)
+        .build()?;
+    let keychain = Arc::new(MemoryKeychain::default());
+    let primary_credentials =
+        Arc::new(OsJiraCredentialStore::with_keychain(Arc::clone(&keychain) as Arc<dyn Keychain>));
+    let peer_credentials =
+        Arc::new(OsJiraCredentialStore::with_keychain(Arc::clone(&keychain) as Arc<dyn Keychain>));
+    let validated = ValidatedTrackerConnection::new(&connection)?;
+    primary_credentials
+        .save(&validated, &JiraCredential::new(JIRA_TEST_EMAIL, ApiToken::new(TRACKER_TOKEN)?)?)?;
+    let observed = Arc::new(Mutex::new(Vec::<[u8; 32]>::new()));
+    let recorded = Arc::clone(&observed);
+    let primary_transport = transport.clone();
+    let primary = TrackerService::with_jira_preview_dependencies(
+        primary_store,
+        Arc::new(TrackerCredentials::default()),
+        Arc::new(TrackerHttp(Vec::new())),
+        primary_credentials,
+        Arc::new(move |connection, credential| {
+            recorded.lock().unwrap().push(credential.fingerprint());
+            JiraClient::with_client(
+                ValidatedTrackerConnection::new(connection)?,
+                credential,
+                primary_transport.clone(),
+            )
+        }),
+    );
+    let peer = TrackerService::with_jira_preview_dependencies(
+        peer_store,
+        Arc::new(TrackerCredentials::default()),
+        Arc::new(TrackerHttp(Vec::new())),
+        Arc::clone(&peer_credentials),
+        Arc::new(move |connection, credential| {
+            JiraClient::with_client(
+                ValidatedTrackerConnection::new(connection)?,
+                credential,
+                transport.clone(),
+            )
+        }),
+    );
+    assert!(matches!(
+        preview_test(&primary, &path, &connection.connection_id, "PC-2243").await?,
+        TrackerIssueOutcome::Unavailable { .. }
+    ));
+    let first = JiraCredential::new(JIRA_TEST_EMAIL, ApiToken::new(TRACKER_TOKEN)?)?.fingerprint();
+    let second =
+        JiraCredential::new(JIRA_TEST_EMAIL, ApiToken::new(ROTATED_TRACKER_TOKEN)?)?.fingerprint();
+    assert_eq!(observed.lock().unwrap().as_slice(), &[first]);
+    let (service_name, account_name, old_record) = keychain.identity();
+    peer_credentials.save(
+        &validated,
+        &JiraCredential::new(JIRA_TEST_EMAIL, ApiToken::new(ROTATED_TRACKER_TOKEN)?)?,
+    )?;
+    let (release, held) = mpsc::channel::<()>();
+    let started = Instant::now();
+    let timed_out = read_with(&service_name, &account_name, move || {
+        held.recv().expect("release late Jira credential read");
+        Ok(Some(old_record))
+    });
+    assert!(matches!(
+        timed_out,
+        Err(Error::CredentialStoreUnavailable {
+            reason: shared_errors::CredentialStoreUnavailableReason::PromptPending,
+        })
+    ));
+    assert!(started.elapsed() < CREDENTIAL_STORE_DEADLINE + JIRA_TIMEOUT_MARGIN);
+    release.send(())?;
+    std::thread::sleep(JIRA_CACHE_WAIT);
+    retry_all()?;
+    assert!(matches!(
+        preview_test(&primary, &path, &connection.connection_id, "PC-2244").await?,
+        TrackerIssueOutcome::Unavailable { .. }
+    ));
+    assert_eq!(observed.lock().unwrap().as_slice(), &[first, second]);
+    assert!(matches!(
+        preview_test(&peer, &path, &connection.connection_id, "PC-2246").await?,
+        TrackerIssueOutcome::Unavailable { .. }
+    ));
+    peer_credentials.disconnect(&validated)?;
+    assert!(matches!(
+        preview_test(&primary, &path, &connection.connection_id, "PC-2245").await?,
+        TrackerIssueOutcome::SignInRequired { .. }
+    ));
+    assert_eq!(observed.lock().unwrap().as_slice(), &[first, second]);
     Ok(())
 }
 

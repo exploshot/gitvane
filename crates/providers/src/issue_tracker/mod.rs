@@ -22,6 +22,7 @@ use crate::issue_retry_after;
 use crate::wire;
 use reqwest::{Client, Response, StatusCode, header::AUTHORIZATION, redirect::Policy};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 use shared_types::{
     TrackerConnection, TrackerIssueListFailure, TrackerIssueOutcome, TrackerIssuePreview,
@@ -63,6 +64,10 @@ pub trait TrackerCredentialStore: Send + Sync {
     fn load(&self, connection: &ValidatedTrackerConnection) -> Result<Option<ApiToken>>;
     fn save(&self, connection: &ValidatedTrackerConnection, token: &ApiToken) -> Result<()>;
     fn disconnect(&self, connection: &ValidatedTrackerConnection) -> Result<()>;
+}
+
+pub fn credential_fingerprint(token: &ApiToken) -> [u8; 32] {
+    Sha256::digest(token.expose_bytes()).into()
 }
 
 pub struct OsTrackerCredentialStore;

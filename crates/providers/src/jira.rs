@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine;
@@ -8,6 +9,7 @@ use reqwest::{
     redirect::Policy,
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 use shared_types::{
     IssueComment, IssueDetails, IssueRelation, IssueSource, JiraTransition, TrackerAssignee,
@@ -76,6 +78,14 @@ impl JiraCredential {
         Ok(Self { email: email.to_owned(), token })
     }
 
+    pub fn fingerprint(&self) -> [u8; 32] {
+        let mut digest = Sha256::new();
+        digest.update(self.email.len().to_be_bytes());
+        digest.update(self.email.as_bytes());
+        digest.update(self.token.expose_bytes());
+        digest.finalize().into()
+    }
+
     fn authorization(&self) -> Result<reqwest::header::HeaderValue> {
         let mut raw = Vec::with_capacity(self.email.len() + self.token.expose_bytes().len() + 1);
         raw.extend_from_slice(self.email.as_bytes());
@@ -95,7 +105,15 @@ impl JiraCredential {
     }
 }
 
-pub struct OsJiraCredentialStore;
+pub struct OsJiraCredentialStore {
+    keychain: Arc<dyn credential_store::Keychain>,
+}
+
+impl Default for OsJiraCredentialStore {
+    fn default() -> Self {
+        Self::with_keychain(Arc::new(credential_store::SystemKeychain))
+    }
+}
 
 pub trait JiraCredentialBackend {
     fn read(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>>;
@@ -105,15 +123,15 @@ pub trait JiraCredentialBackend {
 
 impl JiraCredentialBackend for OsJiraCredentialStore {
     fn read(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>> {
-        credential_store::read(service, account)
+        credential_store::read_fresh_with(service, account, Arc::clone(&self.keychain))
     }
 
     fn write(&self, service: &str, account: &str, bytes: &[u8]) -> Result<()> {
-        credential_store::write(service, account, bytes)
+        credential_store::write_with(service, account, bytes, Arc::clone(&self.keychain))
     }
 
     fn delete(&self, service: &str, account: &str) -> Result<()> {
-        credential_store::delete(service, account)
+        credential_store::delete_with(service, account, Arc::clone(&self.keychain))
     }
 }
 
@@ -161,19 +179,24 @@ pub fn delete_credential(
 }
 
 impl OsJiraCredentialStore {
-    pub fn load(connection: &ValidatedTrackerConnection) -> Result<Option<JiraCredential>> {
-        load_credential(&Self, connection)
+    pub fn with_keychain(keychain: Arc<dyn credential_store::Keychain>) -> Self {
+        Self { keychain }
+    }
+
+    pub fn load(&self, connection: &ValidatedTrackerConnection) -> Result<Option<JiraCredential>> {
+        load_credential(self, connection)
     }
 
     pub fn save(
+        &self,
         connection: &ValidatedTrackerConnection,
         credential: &JiraCredential,
     ) -> Result<()> {
-        save_credential(&Self, connection, credential)
+        save_credential(self, connection, credential)
     }
 
-    pub fn disconnect(connection: &ValidatedTrackerConnection) -> Result<()> {
-        delete_credential(&Self, connection)
+    pub fn disconnect(&self, connection: &ValidatedTrackerConnection) -> Result<()> {
+        delete_credential(self, connection)
     }
 }
 
@@ -240,7 +263,8 @@ impl JiraClient {
 
     pub fn from_keychain(connection: &TrackerConnection) -> Result<Option<Self>> {
         let connection = ValidatedTrackerConnection::new(connection)?;
-        OsJiraCredentialStore::load(&connection)?
+        OsJiraCredentialStore::default()
+            .load(&connection)?
             .map(|credential| Self::new(connection, credential))
             .transpose()
     }

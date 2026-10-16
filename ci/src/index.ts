@@ -106,7 +106,6 @@ const SHARDED_CARGO_TESTS = '/src/tools/ci/sharded_cargo_tests.py'
 const RUST_TEST_MANIFEST = '/tmp/rust-test-manifest.json'
 const LEASE_TEST_MANIFEST = '/tmp/lease-test-manifest.json'
 const RUST_TEST_SHARDS = 4
-const LEASE_TEST_SHARDS = 2
 const MAX_CONCURRENT_TEST_SHARDS = 2
 const RUST_TEST_USER = 'rust-test'
 const RUST_TEST_HOME = `/home/${RUST_TEST_USER}`
@@ -1058,18 +1057,23 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const jobs = await this.probedCargoJobs(source, cargoJobs)
     const prepared = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, jobs, CARGO_SHARDED_TEST_VOLUME)), runId)
       .withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease'])
-    return this.runPreparedTestShards(prepared, LEASE_TEST_MANIFEST, LEASE_TEST_SHARDS, jobs)
+    return this.runPreparedTestShards(prepared, LEASE_TEST_MANIFEST, RUST_TEST_SHARDS, jobs)
   }
 
-  private async runPreparedTestShards(prepared: Container, manifest: string, count: number, cargoJobs: number): Promise<string> {
+  private async runPreparedTestShards(prepared: Container, manifest: string, requestedCount: number, cargoJobs: number): Promise<string> {
+    const inventory = JSON.parse(await prepared.file(manifest).contents()) as { selected: number, selectedBinaries: number, binaries: unknown[] }
+    if (!Number.isSafeInteger(inventory.selected) || inventory.selected < 1
+      || !Number.isSafeInteger(inventory.selectedBinaries) || inventory.selectedBinaries < 1
+      || !Array.isArray(inventory.binaries) || inventory.selectedBinaries > inventory.binaries.length) {
+      throw new Error('invalid shard inventory')
+    }
+    const count = Math.min(requestedCount, inventory.selectedBinaries)
     const output = await verifyLanes(Array.from({ length: count }, (_, index) => ({
       name: `shard-${index}`,
       run: () => prepared.withExec(['python3', SHARDED_CARGO_TESTS, 'run', manifest, String(index), String(count)]).stdout(),
     })), { maxConcurrent: Math.min(count, cargoJobs, MAX_CONCURRENT_TEST_SHARDS), reportAll: true })
-    const inventory = JSON.parse(await prepared.file(manifest).contents()) as { selected: number }
     const populations = [...output.matchAll(/^LANE_POPULATION shard=(\d+) selected=(\d+) accounted=(\d+) passed=(\d+) ignored=(\d+) binaries=(\d+)$/gm)]
-    if (!Number.isSafeInteger(inventory.selected) || inventory.selected < 1
-      || populations.length !== count
+    if (populations.length !== count
       || new Set(populations.map(population => Number(population[1]))).size !== count
       || populations.some(population => Number(population[2]) < 1
         || Number(population[3]) !== Number(population[2])
@@ -1083,7 +1087,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private async verifyRepositoryLeaseTests(source: Directory, runId: string, cargoJobs: number, prepared?: Container): Promise<string> {
     if (prepared === undefined) return this.repositoryLeaseTestsBody(source, runId, cargoJobs)
-    return this.runPreparedTestShards(prepared, LEASE_TEST_MANIFEST, LEASE_TEST_SHARDS, cargoJobs)
+    return this.runPreparedTestShards(prepared, LEASE_TEST_MANIFEST, RUST_TEST_SHARDS, cargoJobs)
   }
 
   @func()

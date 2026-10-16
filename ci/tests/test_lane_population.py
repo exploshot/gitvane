@@ -720,12 +720,13 @@ class LaneWiring(unittest.TestCase):
         self.assertIn('test-review-scale: gate-lock-acquire', makefile)
         self.assertIn('review-scale-tests --source=. --run-id="$(LANE_RUN_ID)"', makefile)
 
-    def test_repository_lease_lane_compiles_once_and_runs_two_shards(self):
+    def test_repository_lease_lane_compiles_once_and_derives_shards(self):
         body = self.lane('repositoryLeaseTests')
         self.assertEqual(body.count('.withExec('), 1)
         self.assertIn("SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease'", body)
-        self.assertIn('this.runPreparedTestShards(prepared, LEASE_TEST_MANIFEST, LEASE_TEST_SHARDS, jobs)', body)
-        self.assertIn('const LEASE_TEST_SHARDS = 2', self.text)
+        self.assertIn('this.runPreparedTestShards(prepared, LEASE_TEST_MANIFEST, RUST_TEST_SHARDS, jobs)', body)
+        self.assertIn('const count = Math.min(requestedCount, inventory.selectedBinaries)', self.text)
+        self.assertNotIn('LEASE_TEST_SHARDS', self.text)
         self.assertIn(".withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease'])", self.text)
 
     def test_every_verify_lane_is_run_id_threaded(self):

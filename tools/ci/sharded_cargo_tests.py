@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-import hashlib
 import json
 import os
 from collections import Counter
@@ -154,23 +153,35 @@ def prepare(path, mode, skips):
     ordered = sorted(binaries, key=lambda binary:
                      (binary['package'], binary['target'], binary['executable']))
     selected = check_discovery(list(built.values()), ordered, mode, skips)
+    selected_binaries = sum(bool(selected_names(binary, mode, skips))
+                            for binary in ordered)
     Path(path).write_text(json.dumps({'mode': mode, 'skips': skips,
                                       'selected': selected, 'built': list(built.values()),
+                                      'selectedBinaries': selected_binaries,
                                       'binaries': ordered}))
     print(f'LANE_POPULATION prepared={selected} binaries={len(ordered)} mode={mode}')
 
 
-def shard_for(binary, shard_count):
-    key = '/'.join(binary_identity(binary))
-    return int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], 'big') % shard_count
-
-
 def shard_selections(manifest, shard_count):
-    selections = [[] for _ in range(shard_count)]
-    for binary in manifest['binaries']:
-        names = selected_names(binary, manifest['mode'], manifest['skips'])
-        shard = shard_for(binary, shard_count)
+    if shard_count < 1:
+        raise ValueError('invalid shard count')
+    entries = [(binary, selected_names(binary, manifest['mode'],
+                                       manifest['skips']))
+               for binary in manifest['binaries']]
+    active = [(binary, names) for binary, names in entries if names]
+    if not active:
+        raise ValueError('no binaries with selected tests')
+    count = min(shard_count, len(active))
+    selections = [[] for _ in range(count)]
+    loads = [0] * count
+    for binary, names in sorted(active, key=lambda entry:
+                                (-len(entry[1]), binary_identity(entry[0]))):
+        shard = min(range(count), key=lambda index: (loads[index], index))
         selections[shard].append((binary, names))
+        loads[shard] += len(names)
+    for binary, names in entries:
+        if not names:
+            selections[0].append((binary, names))
     return selections
 
 
@@ -276,12 +287,12 @@ def run_binary(binary, names, unprivileged, shard_env=None):
 
 
 def run(path, shard, shard_count):
-    if shard_count < 1 or shard < 0 or shard >= shard_count:
-        raise ValueError('invalid shard index or count')
     manifest = json.loads(Path(path).read_text())
     if manifest['mode'] not in ('workspace', 'lease'):
         raise ValueError('unknown test mode in shard manifest')
     selections = shard_selections(manifest, shard_count)
+    if shard < 0 or shard >= len(selections):
+        raise ValueError('invalid shard index')
     check_partition(manifest, selections)
     chosen = selections[shard]
     if not any(names for _, names in chosen):

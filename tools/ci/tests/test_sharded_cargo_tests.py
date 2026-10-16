@@ -1,5 +1,7 @@
 import importlib.util
+import io
 import json
+from contextlib import redirect_stdout
 from pathlib import Path
 import re
 import sys
@@ -134,13 +136,86 @@ class ShardedCargoTests(unittest.TestCase):
 
     def test_skipped_only_binary_is_not_executed(self):
         data = manifest('workspace', [binary('store', 'store_integration',
-                                            ['sql_permissions::requires_root'])],
+                                            ['sql_permissions::requires_root']),
+                                      binary('agents', 'worker', ['worker::one'])],
                         ['requires_root'])
         selections = shards.shard_selections(data, 2)
-        self.assertEqual(sum(len(selection) for selection in selections), 1)
+        self.assertEqual(len(selections), 1)
+        self.assertEqual(sum(len(selection) for selection in selections), 2)
         self.assertEqual(sum(len(names) for selection in selections
-                             for _, names in selection), 0)
+                             for _, names in selection), 1)
         shards.check_partition(data, selections)
+
+    def test_one_binary_with_two_requested_shards_executes_every_test(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / 'harness'
+            executable.write_text(
+                '#!/usr/bin/env python3\n'
+                'import sys\n'
+                'names = [value for value in sys.argv[1:] '
+                'if not value.startswith("--")]\n'
+                'assert "--exact" in sys.argv\n'
+                'for name in names: print(f"test {name} ... ok")\n'
+                'print(f"test result: ok. {len(names)} passed; 0 failed; '
+                '0 ignored; 0 measured; 0 filtered out; finished in 0.00s")\n'
+            )
+            executable.chmod(0o755)
+            item = binary('workspace-runtime', 'workspace_runtime_integration',
+                          ['repository_leases::one', 'lease_gate::two'],
+                          str(executable))
+            item['cwd'] = directory
+            data = manifest('lease', [item])
+            selections = shards.shard_selections(data, 2)
+            self.assertEqual(len(selections), 1)
+            self.assertEqual([sum(len(names) for _, names in selection)
+                              for selection in selections], [2])
+            shards.check_partition(data, selections)
+            path = Path(directory) / 'manifest.json'
+            path.write_text(json.dumps(data))
+            output = io.StringIO()
+            with redirect_stdout(output):
+                shards.run(path, 0, 2)
+            self.assertIn('test repository_leases::one ... ok', output.getvalue())
+            self.assertIn('test lease_gate::two ... ok', output.getvalue())
+            self.assertIn('shard=0 selected=2 accounted=2 passed=2', output.getvalue())
+
+    def test_n_binaries_with_more_requested_shards_yields_n_nonempty_shards(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / 'harness'
+            executable.write_text(
+                '#!/usr/bin/env python3\n'
+                'import sys\n'
+                'names = [value for value in sys.argv[1:] '
+                'if not value.startswith("--")]\n'
+                'for name in names: print(f"test {name} ... ok")\n'
+                'print(f"test result: ok. {len(names)} passed; 0 failed; '
+                '0 ignored; 0 measured; 0 filtered out; finished in 0.00s")\n'
+            )
+            executable.chmod(0o755)
+            items = [binary('workspace-runtime', f'lease_{index}',
+                            [f'repository_leases::test_{index}'], str(executable))
+                     for index in range(3)]
+            for item in items:
+                item['cwd'] = directory
+            data = manifest('lease', items)
+            selections = shards.shard_selections(data, 5)
+            self.assertEqual(len(selections), len(items))
+            self.assertEqual([sum(len(names) for _, names in selection)
+                              for selection in selections], [1] * len(items))
+            shards.check_partition(data, selections)
+            path = Path(directory) / 'manifest.json'
+            path.write_text(json.dumps(data))
+            outputs = []
+            for index in range(len(items)):
+                output = io.StringIO()
+                with redirect_stdout(output):
+                    shards.run(path, index, 5)
+                outputs.append(output.getvalue())
+            for item in items:
+                self.assertEqual(sum(f'test {item["names"][0]} ... ok' in output
+                                     for output in outputs), 1)
+            self.assertEqual(sum('selected=1 accounted=1 passed=1' in output
+                                 for output in outputs), len(items))
 
     def test_exact_filters_are_passed_together(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -255,18 +330,17 @@ class ShardedCargoTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'manifest.json'
             path.write_text(json.dumps(manifest('workspace', [])))
-            with self.assertRaisesRegex(ValueError, 'has no selected tests'):
+            with self.assertRaisesRegex(ValueError, 'no binaries with selected tests'):
                 shards.run(path, 0, 1)
 
-    def test_empty_shard_fails_before_execution(self):
+    def test_shard_index_above_effective_count_fails_before_execution(self):
         item = binary('agents', 'worker', ['worker::one'])
         data = manifest('workspace', [item])
-        selected = shards.shard_for(item, 2)
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'manifest.json'
             path.write_text(json.dumps(data))
-            with self.assertRaisesRegex(ValueError, 'has no selected tests'):
-                shards.run(path, 1 - selected, 2)
+            with self.assertRaisesRegex(ValueError, 'invalid shard index'):
+                shards.run(path, 1, 2)
 
 
 if __name__ == '__main__':

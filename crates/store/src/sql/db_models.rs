@@ -191,6 +191,7 @@ pub(crate) struct DbPullRequestReviewer {
 #[derive(Debug, Insertable)]
 #[diesel(table_name = pull_request_reviewer)]
 #[diesel(check_for_backend(diesel::sqlite::Sqlite))]
+#[diesel(treat_none_as_default_value = false)]
 pub(crate) struct DbNewPullRequestReviewer {
     pub(crate) pull_request_id: RecordId,
     pub(crate) reviewer_kind: PullRequestReviewerKind,

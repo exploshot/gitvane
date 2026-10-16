@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcRepoCard from '@/components/molecules/GcRepoCard.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcRecentRepositories from '@/components/organisms/GcRecentRepositories.vue'
+import GcRemoteConnectionBanner from '@/components/organisms/GcRemoteConnectionBanner.vue'
 import GcTopBar from '@/components/organisms/GcTopBar.vue'
 import { useRecentRepositories } from '@/stores/recentRepositories'
 import { WORKSPACE_COPY } from '@/constants/dashboard'
@@ -282,6 +283,48 @@ describe('GcRecentRepositories', () => {
     expect(messages.items).toHaveLength(1)
     expect(messages.items[0]?.key).toBe(`remote-reopen:${REMOTE_RECENT_URI}`)
     expect(messages.items.some(item => item.key === `repository-remotes:${REMOTE_ENDPOINT}`)).toBe(false)
+  })
+
+  it('keeps a failed repository load under the recent URI and routes Connect again through its retry', async () => {
+    const { wrapper, recent, repository, messages, pinia } = mountRecent()
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
+    connect.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      repositories: [{ endpoint: REMOTE_ENDPOINT, grantId: 'grant_12345678901',
+        label: REMOTE_DRAFT.label, repositoryPath: REMOTE_DRAFT.path }] } })
+    const refused = { code: 'repository_not_in_session' as const, message: 'Remote session closed' }
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementationOnce(async (repoPath) => {
+      repository.$patch({ repoPath, loadState: 'error', error: refused })
+      return { status: 'unavailable', error: refused }
+    }).mockImplementationOnce(async (repoPath) => {
+      repository.$patch({ repoPath, loadState: 'ready', error: null })
+      return { status: 'ready' }
+    })
+    await wrapper.vm.$nextTick()
+
+    await wrapper.get('.repo-open').trigger('click')
+    await flushPromises()
+
+    const tab = useWorkspaceStore(pinia).repositoryTabFor(REMOTE_ENDPOINT)
+    expect(tab?.kind).toBe('repository')
+    if (tab?.kind !== 'repository') throw new Error('Recent reopen must have a repository tab')
+    expect(tab.recentPath).toBe(REMOTE_RECENT_URI)
+    expect(recent.repositories).toEqual([{ path: REMOTE_RECENT_URI, openedAt: 1 }])
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]).toMatchObject({ key: `remote-reopen:${REMOTE_RECENT_URI}`,
+      failure: { kind: 'remote-connect', repository: REMOTE_RECENT_URI }, text: refused.message })
+    const connections = useRemoteConnectionsStore(pinia)
+    const endpointOnlyRetry = vi.spyOn(connections, 'connectAgain')
+    const banner = mount(GcRemoteConnectionBanner, { props: { repoPath: REMOTE_ENDPOINT,
+      unavailableReason: refused.code }, global: { plugins: [pinia] } })
+    await banner.get('[data-ui="remote-connection.connect-again"]').trigger('click')
+    await flushPromises()
+
+    expect(endpointOnlyRetry).not.toHaveBeenCalled()
+    expect(connect).toHaveBeenCalledTimes(2)
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(recent.repositories).toEqual([{ path: REMOTE_RECENT_URI, openedAt: 1 }])
+    expect(messages.items).toHaveLength(0)
   })
 
   it('shows remote reconnect progress only in Background jobs', async () => {

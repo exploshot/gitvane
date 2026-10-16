@@ -99,10 +99,11 @@ export function useRepositoryNavigation() {
 
   async function openPath(path: string, parent: TabId | null = null,
     options: { deferNavigation?: boolean; reloadGranted?: boolean; grantConfirmed?: boolean;
-      publishFailure?: boolean; replaceRecentPath?: string } = {}): Promise<OpenRepositoryPathResult> {
+      publishFailure?: boolean; replaceRecentPath?: string; recentPath?: string } = {}): Promise<OpenRepositoryPathResult> {
     const repoPath = canonicalRepositoryPath(path)
     const origin = parent !== null && workspace.activeTabId === parent ? parent : null
     const tabId = workspace.openRepositoryTab(repoPath)
+    if (options.recentPath !== undefined) workspace.setRepositoryTabRecentPath(tabId, options.recentPath)
     if (origin !== null) workspace.linkParentTab(tabId, origin)
     const target = repository.resolveTab(tabId)
     if (target === null) return { status: 'unavailable', error: null }

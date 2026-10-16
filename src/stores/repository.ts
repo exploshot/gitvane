@@ -2356,7 +2356,8 @@ export const useRepositoryStore = defineStore('repository', {
       }
     },
     // see NGG-294
-    async loadRemoteEntries(tabId: TabId | null = null, publishFailure = true): Promise<IpcError | null> {
+    async loadRemoteEntries(tabId: TabId | null = null, publishFailure = true,
+      retainError = true): Promise<IpcError | null> {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
       if (tab === null) return null
@@ -2379,12 +2380,13 @@ export const useRepositoryStore = defineStore('repository', {
         const live = current()
         if (live === null) return null
         if (result.status === 'error') {
-          live.state.remoteEntriesError = result.error
+          if (retainError) live.state.remoteEntriesError = result.error
           return report(result.error)
         }
         if (!isRemoteEntryArray(result.data)) {
-          live.state.remoteEntriesError = { code: 'validation', message: SHELL_COPY.invalidDto }
-          return report(live.state.remoteEntriesError)
+          const error: IpcError = { code: 'validation', message: SHELL_COPY.invalidDto }
+          if (retainError) live.state.remoteEntriesError = error
+          return report(error)
         }
         live.state.remoteEntries = result.data
         live.state.remoteEntriesLoaded = true
@@ -2393,8 +2395,9 @@ export const useRepositoryStore = defineStore('repository', {
       } catch (reason: unknown) {
         const live = current()
         if (live !== null) {
-          live.state.remoteEntriesError = toIpcError(reason, SHELL_COPY.ipcFailed)
-          return report(live.state.remoteEntriesError)
+          const error = toIpcError(reason, SHELL_COPY.ipcFailed)
+          if (retainError) live.state.remoteEntriesError = error
+          return report(error)
         }
       }
       return null
@@ -2689,6 +2692,7 @@ export const useRepositoryStore = defineStore('repository', {
       tab.state.branches = []
       tab.state.remoteEntries = []
       tab.state.remoteEntriesError = null
+      if (!publishFailure) useMessagesStore().dismissKey(`repository-remotes:${repoPath}`)
       tab.state.status = null
 
       const recordIndexFailure = (error: IpcError): void => {
@@ -2848,7 +2852,7 @@ export const useRepositoryStore = defineStore('repository', {
         live.state.branches = result.data
         live.state.branchesLoaded = true
       })
-      const remoteEntries = this.loadRemoteEntries(scope, false)
+      const remoteEntries = this.loadRemoteEntries(scope, false, publishFailure)
       await Promise.all([graphPromise, branchesPromise])
       if (publishFailure) void statusPromise
       else await statusPromise

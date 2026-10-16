@@ -97,7 +97,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
     const replacement = remoteRecentRepositoryUri({ host: 'box-96core', user: '', port: SSH_CONFIG_PORT,
       path: '/home/ada/project', label: 'Old repo' })
     expect(navigation.openPath).toHaveBeenCalledWith(ENDPOINT, null,
-      { publishFailure: false, replaceRecentPath: ENDPOINT })
+      { publishFailure: false, replaceRecentPath: ENDPOINT, recentPath: ENDPOINT })
     expect(recent.repositories).toHaveLength(1)
     expect(recent.repositories[0]?.path).toBe(replacement)
     expect(commands.replaceRecentRepositories).toHaveBeenCalledWith(expect.anything(), [expect.objectContaining({ path: replacement })])
@@ -159,7 +159,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
       repository: { label: 'Old repo', path: '/home/ada/project' },
     }))
     expect(navigation.openPath).toHaveBeenCalledWith(ENDPOINT, null,
-      { publishFailure: false, replaceRecentPath: ENDPOINT })
+      { publishFailure: false, replaceRecentPath: ENDPOINT, recentPath: ENDPOINT })
     expect(useRecentRepositories().repositories).toHaveLength(1)
     expect(useRecentRepositories().repositories[0]?.path).toBe(remoteRecentRepositoryUri({
       host: 'box-96core', user: 'ada', port: 2222, path: '/home/ada/project', label: 'Old repo',
@@ -221,7 +221,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
     await flushPromises()
     expect(commands.connect).toHaveBeenCalledTimes(2)
     expect(navigation.openPath).toHaveBeenCalledWith(ENDPOINT, null,
-      { publishFailure: false, replaceRecentPath: ENDPOINT })
+      { publishFailure: false, replaceRecentPath: ENDPOINT, recentPath: ENDPOINT })
     expect(useRecentRepositories().repositories).toHaveLength(1)
     expect(useRecentRepositories().repositories[0]?.path).toBe(remoteRecentRepositoryUri({
       host: 'box-96core', user: '', port: SSH_CONFIG_PORT, path: '/home/ada/project', label: 'Old repo',
@@ -827,7 +827,7 @@ describe('GcRemoteConnectDialog consent recovery', () => {
       expect(commands.grantRemoteDeploymentConsent).toHaveBeenCalledWith(CONSENT_REQUEST)
       expect(commands.connect).toHaveBeenCalledTimes(2)
       expect(navigation.openPath).toHaveBeenCalledWith(ENDPOINT, null, { publishFailure: false,
-        replaceRecentPath: undefined })
+        replaceRecentPath: undefined, recentPath })
       expect(messages.items).toHaveLength(0)
       expect(useBackgroundTasksStore().failures).toHaveLength(0)
       expect(useRecentRepositories().repositories).toEqual([{ path: recentPath, openedAt: 1 }])

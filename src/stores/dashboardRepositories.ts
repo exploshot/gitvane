@@ -7,7 +7,7 @@ import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { dashboardRepositorySummary, isDashboardBranches, isDashboardRepositoryStatus } from '@/composables/dashboardRepositorySummary'
 import type { DashboardRepositorySnapshot } from '@/composables/dashboardRepositorySummary'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
-import { parseRemoteRecentRepositoryUri, REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
+import { parseRemoteRecentRepositoryUri, remoteRecentRepositoryUri, REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
 import { buildRemoteDeploymentTarget, REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useOpenRepositoryStore } from '@/stores/openRepository'
@@ -17,6 +17,7 @@ import { fetchBranches, fetchRepositoryStatus } from '@/composables/useRepositor
 import { useRecentRepositories } from '@/stores/recentRepositories'
 import { isRecord } from '@/composables/validation'
 import { DASHBOARD_ATTENTION_COPY, DASHBOARD_SUMMARY_CONCURRENCY, WORKSPACE_COPY } from '@/constants/dashboard'
+import { REPOSITORY_TAB_KIND } from '@/constants/workspace'
 import { REPOSITORY_UNAVAILABLE_ERROR_CODES, REPOSITORY_UNAVAILABLE_REASON_COPY, TRANSIENT_READ_CODES, TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { hasFailedBundleVerification, useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import type { RemoteConnectDraft } from '@/stores/remoteConnections'
@@ -87,6 +88,7 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
   let disposed = false
   let stopNativeFocus: (() => void) | null = null
   const reopeningPaths = new Set<string>()
+  const recentRetryActions = new Map<string, () => Promise<void>>()
   const remoteConnectRequest = ref<{ path: string; label: string } | null>(null)
   const remoteConsentRequest = ref<{ target: RemoteDeploymentTarget; code: ConsentFailureCode } | null>(null)
   let remoteConsentResume: (() => Promise<void>) | null = null
@@ -185,16 +187,38 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
   function reportRemoteReopenFailure(path: string, message: string, task: BackgroundTaskId,
     attemptedDraft: RemoteConnectDraft, reviewApproval: (() => void) | null = null): void {
     const retry = () => openRecentRepository(path, { remoteDraft: attemptedDraft })
+    const action = reviewApproval === null ? retry : async () => { reviewApproval() }
+    recentRetryActions.set(path, action)
     backgroundTasks.fail(task, message, retryAlways(() => {
-      if (reviewApproval === null) void retry()
-      else reviewApproval()
+      void action()
     }), false)
     messages.add({ key: `remote-reopen:${path}`, identity: { kind: 'remote-connect', subject: path },
       failure: { kind: 'remote-connect', repository: path }, severity: 'error',
       source: REMOTE_CONNECT_COPY.connectFailed, text: message,
-      action: reviewApproval === null ? { label: REMOTE_CONNECT_COPY.retry, run: retry }
-        : { label: REMOTE_CONNECT_COPY.reviewApproval, run: async () => { reviewApproval() } },
+      action: { label: reviewApproval === null ? REMOTE_CONNECT_COPY.retry : REMOTE_CONNECT_COPY.reviewApproval,
+        run: action },
     }, { toast: false })
+  }
+
+  async function retryRemoteRecent(path: string): Promise<void> {
+    const action = recentRetryActions.get(path)
+    if (action === undefined) await openRecentRepository(path)
+    else await action()
+  }
+
+  function settleRemoteReopen(path: string, endpoint: string, task: BackgroundTaskId): void {
+    const legacy = parseRemoteRecentRepositoryUri(path) === null
+    if (legacy) recent.replaceLegacyRemoteRepository(path, endpoint)
+    const record = connections.recordFor(endpoint)
+    const replacement = record === null ? path : remoteRecentRepositoryUri({
+      host: record.host, user: record.user ?? '', port: record.port, path: record.path, label: record.label,
+    })
+    const recentPath = legacy && recent.repositories.some(entry => entry.path === replacement) ? replacement : path
+    const tab = workspace.repositoryTabFor(endpoint)
+    if (tab?.kind === REPOSITORY_TAB_KIND) workspace.setRepositoryTabRecentPath(tab.id, recentPath)
+    backgroundTasks.settle(task)
+    messages.dismissKey(`remote-reopen:${path}`)
+    recentRetryActions.delete(path)
   }
 
   async function openRecentRepository(path: string,
@@ -219,16 +243,12 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
       const attemptedDraft = { host: existingRecord.host, user: existingRecord.user ?? '',
         port: existingRecord.port, path: existingRecord.path, label: existingRecord.label }
       try {
-        const opened = await openPath(existing, null, { publishFailure: false,
+        const opened = await openPath(existing, null, { publishFailure: false, recentPath: path,
           replaceRecentPath: storedDraft === null ? path : undefined })
         if (opened.status === 'unavailable') reportRemoteReopenFailure(path,
           opened.error?.message ?? WORKSPACE_COPY.remoteReopenFailed, task, attemptedDraft)
         else if (opened.status === 'pending') backgroundTasks.abandon(task)
-        else {
-          if (storedDraft === null) recent.replaceLegacyRemoteRepository(path, existing)
-          backgroundTasks.settle(task)
-          messages.dismissKey(`remote-reopen:${path}`)
-        }
+        else settleRemoteReopen(path, existing, task)
       } catch (reason: unknown) {
         reportRemoteReopenFailure(path, errorMessage(reason, WORKSPACE_COPY.remoteReopenFailed), task, attemptedDraft)
       } finally {
@@ -258,7 +278,7 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
         reportRemoteReopenFailure(path, connections.failureMessage ?? WORKSPACE_COPY.remoteReopenFailed, task, draft, review)
         return
       }
-      const opened = await openPath(endpoint, null, { publishFailure: false,
+      const opened = await openPath(endpoint, null, { publishFailure: false, recentPath: path,
         replaceRecentPath: storedDraft === null ? path : undefined })
       if (opened.status === 'unavailable') {
         reportRemoteReopenFailure(path, opened.error?.message ?? WORKSPACE_COPY.remoteReopenFailed, task, draft)
@@ -268,9 +288,7 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
         backgroundTasks.abandon(task)
         return
       }
-      if (storedDraft === null) recent.replaceLegacyRemoteRepository(path, endpoint)
-      backgroundTasks.settle(task)
-      messages.dismissKey(`remote-reopen:${path}`)
+      settleRemoteReopen(path, endpoint, task)
     } catch (reason: unknown) {
       reportRemoteReopenFailure(path, errorMessage(reason, WORKSPACE_COPY.remoteReopenFailed), task, draft)
     } finally {
@@ -515,7 +533,8 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
 
   return { snapshots, rows, statusIssues, statusIssueRequest, remoteConnectRequest, remoteConsentRequest,
     requestRemoteConsent, declineRemoteConsent, approveRemoteConsent, showStatusIssues, refreshing,
-    active, activate, deactivate, refresh, reportAttentionOpenFailure, reportRemoteReopenFailure, openRecentRepository }
+    active, activate, deactivate, refresh, reportAttentionOpenFailure, reportRemoteReopenFailure,
+    openRecentRepository, retryRemoteRecent, settleRemoteReopen }
 })
 
 if (import.meta.hot) {

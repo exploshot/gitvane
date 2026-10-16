@@ -23,7 +23,6 @@ import {
 import { REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
 import { useRemoteCloneStore } from '@/stores/remoteClone'
 import { hasFailedBundleVerification, useRemoteConnectionsStore } from '@/stores/remoteConnections'
-import { useRecentRepositories } from '@/stores/recentRepositories'
 import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
 import { useMessagesStore } from '@/stores/messages'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -57,7 +56,6 @@ const manualHostInput = ref<InstanceType<typeof GcTextInput> | null>(null)
 const pathField = ref<InstanceType<typeof GcRemoteDirectoryPathField> | null>(null)
 
 const connections = useRemoteConnectionsStore()
-const recent = useRecentRepositories()
 const dashboard = useDashboardRepositoriesStore()
 const backgroundTasks = useBackgroundTasksStore()
 const clones = useRemoteCloneStore()
@@ -243,16 +241,13 @@ async function attemptConnect(requestedDraft: RemoteConnectDraft = draft.value,
   }
   try {
     const result = legacyPath === null ? await navigation.openPath(binding.endpoint)
-      : await navigation.openPath(binding.endpoint, null, { publishFailure: false, replaceRecentPath: legacyPath })
+      : await navigation.openPath(binding.endpoint, null, { publishFailure: false,
+        replaceRecentPath: legacyPath, recentPath: legacyPath })
     if (legacyPath !== null) {
       if (result.status === 'unavailable') {
         dashboard.reportRemoteReopenFailure(legacyPath, result.error?.message ?? copy.connectFailed, task, attemptedDraft)
       } else if (result.status === 'pending') backgroundTasks.abandon(task)
-      else {
-        backgroundTasks.settle(task)
-        recent.replaceLegacyRemoteRepository(legacyPath, binding.endpoint)
-        useMessagesStore().dismissKey(`remote-reopen:${legacyPath}`)
-      }
+      else dashboard.settleRemoteReopen(legacyPath, binding.endpoint, task)
     } else backgroundTasks.settle(task)
   } catch (reason: unknown) {
     if (legacyPath !== null) dashboard.reportRemoteReopenFailure(legacyPath, errorMessage(reason, copy.connectFailed), task, attemptedDraft)

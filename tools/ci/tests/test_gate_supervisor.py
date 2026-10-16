@@ -79,6 +79,21 @@ class GateSupervisorTests(unittest.TestCase):
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
             self.assertIn('Gate command remained hung after SIGKILL', errors.getvalue())
 
+    def test_failed_command_with_open_pipe_marks_red_promptly(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            parent = ('import subprocess,sys; '
+                      'subprocess.Popen([sys.executable,"-c","import time; time.sleep(30)"]); '
+                      'sys.exit(2)')
+            args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
+                             silence_seconds=30, stream=False,
+                             command=[sys.executable, '-c', parent])
+            started = time.monotonic()
+            self.assertEqual(gate.run(args), 2)
+            self.assertLess(time.monotonic() - started, 5)
+            self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
+            self.assert_group_stopped(args.process_pid)
+
     def test_hanging_docker_probe_respects_silence_bound(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -360,6 +375,9 @@ class GateSupervisorTests(unittest.TestCase):
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
             self.assertIn('fixture timeout', args.log.read_text())
             self.assertFalse(args.stamp.exists())
+
+    def test_stalled_full_gate_keeps_raw_log(self):
+        self.test_silence_timeout_full_gate_keeps_raw_log()
 
     def test_command_override_cannot_stamp_green(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -1363,3 +1381,6 @@ class GateSupervisorTests(unittest.TestCase):
             self.assertIn('ready', args.raw.read_text())
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
             self.assertFalse(gate.group_alive(args.process_pid))
+
+    def test_silent_process_is_stopped_and_marked_stalled(self):
+        self.test_silent_process_stops_descendant_group()

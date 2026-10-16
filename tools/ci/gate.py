@@ -130,17 +130,13 @@ def start_child(command, **options):
         record_session = options.pop('record_session', True)
         environment = options.get('env')
         child_environment = os.environ if environment is None else environment
+        sessions = child_environment.get('GATE_CHILD_SESSIONS') if record_session else None
+        if sessions is not None:
+            command = [sys.executable, str(Path(__file__).resolve()), 'session-exec',
+                       '--sessions', sessions, '--', *command]
         previous = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
         try:
             process = subprocess.Popen(command, start_new_session=True, **options)
-            sessions = child_environment.get('GATE_CHILD_SESSIONS')
-            if sessions is not None and record_session:
-                descriptor = os.open(sessions, os.O_WRONLY | os.O_APPEND | os.O_CLOEXEC |
-                                     os.O_NOFOLLOW)
-                try:
-                    os.write(descriptor, f'{process.pid}\n'.encode())
-                finally:
-                    os.close(descriptor)
         finally:
             signal.pthread_sigmask(signal.SIG_SETMASK, previous)
         return process
@@ -378,6 +374,7 @@ def locked_shell(args):
     log_token = None
     session_directory = None
     deadline = time.monotonic() + args.wait
+    owner_identity = f'{os.getpid()}:{uuid.uuid4().hex}'
     try:
         for path in (args.evidence_lock, args.lock):
             descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW,
@@ -400,7 +397,7 @@ def locked_shell(args):
                               f'TE_GATE_LOCK_WAIT=1800 make {args.goal}', file=sys.stderr)
                         return BUSY_STATUS
                     time.sleep(min(POLL_SECONDS, remaining))
-            metadata = (f'pid={os.getpid()} worktree={Path.cwd().resolve()} '
+            metadata = (f'owner={owner_identity} worktree={Path.cwd().resolve()} '
                         f'target={args.goal} started={time.time()}\n').encode()
             os.ftruncate(descriptor, 0)
             os.write(descriptor, metadata)
@@ -408,6 +405,7 @@ def locked_shell(args):
         if not command:
             raise ValueError('Missing shell command')
         environment = os.environ.copy()
+        environment['GATE_LOCK_OWNER'] = owner_identity
         environment['GATE_INHERITED_FDS'] = ','.join(map(str, descriptors))
         session_directory = tempfile.TemporaryDirectory(prefix='gate-sessions-')
         sessions = Path(session_directory.name) / 'children'
@@ -483,40 +481,34 @@ def locked_shell(args):
 
 def lock_held(args):
     try:
-        raw = os.environ['GATE_INHERITED_FDS'].split(',')
-        if len(raw) != 2:
+        identity = os.environ['GATE_LOCK_OWNER']
+        pid_text, token = identity.split(':', 1)
+        pid = int(pid_text)
+        if pid <= 0 or not token or not alive(pid):
             return 1
-        descriptors = tuple(int(value) for value in raw)
-        if len(set(descriptors)) != 2:
-            return 1
-        for descriptor, path in zip(descriptors, (args.evidence_lock, args.lock)):
-            held = os.fstat(descriptor)
-            current = os.stat(path, follow_symlinks=False)
-            if not stat.S_ISREG(held.st_mode) or (held.st_dev, held.st_ino) != (current.st_dev, current.st_ino):
-                return 1
+        for path in (args.evidence_lock, args.lock):
             independent = os.open(path, os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW)
             try:
+                if not stat.S_ISREG(os.fstat(independent).st_mode):
+                    return 1
+                metadata = os.read(independent, 4096).decode()
+                if f'owner={identity}' not in metadata.split():
+                    print(f'gate-lock: owner identity does not match {path}', file=sys.stderr)
+                    return 1
                 try:
                     fcntl.flock(independent, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except OSError as error:
                     if error.errno not in (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK):
                         raise
                 else:
-                    print(f'gate-lock: inherited descriptor does not hold {path}', file=sys.stderr)
+                    fcntl.flock(independent, fcntl.LOCK_UN)
+                    print(f'gate-lock: owner does not hold {path}', file=sys.stderr)
                     return 1
             finally:
                 os.close(independent)
-            try:
-                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except OSError as error:
-                if error.errno in (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK):
-                    print(f'gate-lock: inherited descriptor does not own {path}', file=sys.stderr)
-                    return 1
-                raise
         return 0
     except (KeyError, OSError, ValueError) as error:
-        print(f'gate-lock: cannot inspect inherited lock descriptors ({error})',
-              file=sys.stderr)
+        print(f'gate-lock: cannot inspect lock owner ({error})', file=sys.stderr)
         return 1
 
 
@@ -608,8 +600,35 @@ def release(args):
     return 0
 
 
-def stop_registered_sessions(path):
-    groups = {int(line) for line in path.read_text().splitlines()}
+def session_exec(args):
+    command = args.command[1:] if args.command[:1] == ['--'] else args.command
+    if not command:
+        raise ValueError('Missing session command')
+    descriptor = os.open(args.sessions, os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        with os.fdopen(descriptor, 'r+', closefd=False) as registry:
+            if 'closed' in registry.read().splitlines():
+                return 1
+            registry.write(f'{os.getpid()}\n')
+            registry.flush()
+    finally:
+        os.close(descriptor)
+    os.execvpe(command[0], command, os.environ)
+
+
+def stop_registered_sessions(path, close=False):
+    descriptor = os.open(path, os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        with os.fdopen(descriptor, 'r+', closefd=False) as registry:
+            lines = registry.read().splitlines()
+            if close and 'closed' not in lines:
+                registry.write('closed\n')
+                registry.flush()
+    finally:
+        os.close(descriptor)
+    groups = {int(line) for line in lines if line != 'closed'}
     for signum in (signal.SIGTERM, signal.SIGKILL):
         for group in groups:
             try:
@@ -761,6 +780,16 @@ def run(args):
             last_size = 0
             last_growth = deadline - args.silence_seconds
             while (process.poll() is None or any(copier.is_alive() for copier in copiers)) and not received:
+                if process.returncode:
+                    termination_attempted = True
+                    sessions = getattr(args, 'sessions', None)
+                    if sessions is not None:
+                        stop_registered_sessions(sessions, close=True)
+                    stop(process, deadline=time.monotonic(), red_written=True)
+                    for copier in copiers:
+                        copier.join(timeout=KILL_WAIT_SECONDS)
+                    run_failure(args, f'Gate command exited {process.returncode}; inspect {raw}')
+                    return process.returncode
                 size = raw.stat().st_size
                 if size > last_size:
                     last_size = size
@@ -776,12 +805,14 @@ def run(args):
                     verdict(args.log, RED, message)
                     sessions = getattr(args, 'sessions', None)
                     if sessions is not None:
-                        stop_registered_sessions(sessions)
+                        stop_registered_sessions(sessions, close=True)
                     try:
                         stop(process, deadline=deadline, red_written=True)
                     except GateSilenceTimeout as error:
                         print(f'gate-silence: {RED}: {error}', file=sys.stderr)
                         return 1
+                    if sessions is not None:
+                        stop_registered_sessions(sessions)
                     for copier in copiers:
                         copier.join(timeout=STOP_SECONDS)
                     print(f'gate-silence: {RED}: {message}', file=sys.stderr)
@@ -1124,6 +1155,9 @@ def main():
     inherited = commands.add_parser('lock-held')
     inherited.add_argument('--lock', required=True)
     inherited.add_argument('--evidence-lock', required=True)
+    session = commands.add_parser('session-exec')
+    session.add_argument('--sessions', required=True)
+    session.add_argument('command', nargs=argparse.REMAINDER)
     for action in ('owner', 'stale', 'release'):
         sub = commands.add_parser(action)
         sub.add_argument('--lock', required=True)
@@ -1156,7 +1190,8 @@ def main():
             parser.error(f'{args.action} requires a command')
     return {'precommand': precommand, 'preflight': preflight, 'owner': owner, 'stale': stale,
             'release': release, 'lock-path': lock_path, 'locked-shell': locked_shell,
-            'lock-held': lock_held, 'run': run, 'verify': verify, 'lane': lane}[args.action](args)
+            'lock-held': lock_held, 'session-exec': session_exec, 'run': run,
+            'verify': verify, 'lane': lane}[args.action](args)
 
 
 if __name__ == '__main__':

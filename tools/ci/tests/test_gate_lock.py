@@ -183,6 +183,53 @@ class GateLockTests(unittest.TestCase):
                 with path.open('rb') as stream:
                     fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
+    def test_closed_session_registry_prevents_late_child_exec(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            sessions = root / 'sessions'
+            sessions.touch()
+            marker = root / 'child-ran'
+            child = ['session-exec', '--sessions', str(sessions), '--', sys.executable,
+                     '-c', 'import pathlib,sys; pathlib.Path(sys.argv[1]).touch()',
+                     str(marker)]
+            blocked = subprocess.run([sys.executable, str(SOURCE), *child],
+                                     capture_output=True, text=True, check=False)
+            self.assertEqual(blocked.returncode, 0, blocked.stderr)
+            self.assertTrue(marker.exists())
+            registered = sessions.read_text().splitlines()
+            self.assertEqual(len(registered), 1)
+            self.assertGreater(int(registered[0]), 0)
+            marker.unlink()
+            gate.stop_registered_sessions(sessions, close=True)
+            late = subprocess.run([sys.executable, str(SOURCE), *child],
+                                  capture_output=True, text=True, check=False)
+            self.assertEqual(late.returncode, 1, late.stderr)
+            self.assertFalse(marker.exists())
+            self.assertEqual(sessions.read_text().splitlines()[-1], 'closed')
+            racing = root / 'racing'
+            racing.touch()
+            descriptor = os.open(racing, os.O_RDWR)
+            process = None
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX)
+                racing_child = [sys.executable, str(SOURCE), 'session-exec',
+                                '--sessions', str(racing), '--', sys.executable,
+                                '-c', 'import pathlib,sys; pathlib.Path(sys.argv[1]).touch()',
+                                str(marker)]
+                process = subprocess.Popen(racing_child, stdout=subprocess.PIPE,
+                                           stderr=subprocess.PIPE, text=True)
+                os.write(descriptor, b'closed\n')
+                fcntl.flock(descriptor, fcntl.LOCK_UN)
+                _, stderr = process.communicate(timeout=READY_SECONDS)
+                self.assertEqual(process.returncode, 1, stderr)
+                self.assertFalse(marker.exists())
+                self.assertEqual(racing.read_text().splitlines(), ['closed'])
+            finally:
+                os.close(descriptor)
+                if process is not None and process.poll() is None:
+                    process.kill()
+                    process.wait(timeout=READY_SECONDS)
+
     def holder(self, lock, evidence, marker, cwd=None):
         script = f'printf ready > "{marker}"; sleep {HOLDER_SECONDS}'
         process = subprocess.Popen(self.command(lock, evidence, 0, script), cwd=cwd,
@@ -269,6 +316,9 @@ class GateLockTests(unittest.TestCase):
                     except ProcessLookupError:
                         pass
                 self.finish(holder)
+
+    def test_sigkill_keeps_both_locks_until_child_exits(self):
+        self.test_sigkill_releases_both_locks_despite_surviving_lane_child()
 
     def test_child_process_cannot_keep_lock_after_holder_exits(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -465,15 +515,31 @@ class GateLockTests(unittest.TestCase):
             descriptors = [os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
                            for path in (evidence, lock)]
             try:
+                identity = f'{os.getpid()}:fixture'
                 for descriptor in descriptors:
                     fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    os.write(descriptor, f'owner={identity}\n'.encode())
                 environment = os.environ.copy()
-                environment['GATE_INHERITED_FDS'] = ','.join(map(str, descriptors))
+                environment['GATE_LOCK_OWNER'] = identity
+                environment.pop('GATE_INHERITED_FDS', None)
                 result = subprocess.run([sys.executable, str(SOURCE), 'lock-held',
                                          '--lock', str(lock), '--evidence-lock', str(evidence)],
-                                        pass_fds=descriptors, env=environment,
+                                        env=environment,
                                         capture_output=True, text=True, check=False)
                 self.assertEqual(result.returncode, 0, result.stderr)
+                fd_cases = ('999999,999998', '1,2')
+                checked = 0
+                for inherited in fd_cases:
+                    with self.subTest(inherited=inherited):
+                        environment['GATE_INHERITED_FDS'] = inherited
+                        result = subprocess.run([sys.executable, str(SOURCE), 'lock-held',
+                                                 '--lock', str(lock),
+                                                 '--evidence-lock', str(evidence)],
+                                                env=environment,
+                                                capture_output=True, text=True, check=False)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        checked += 1
+                self.assertGreater(checked, 1)
             finally:
                 for descriptor in descriptors:
                     os.close(descriptor)
@@ -485,7 +551,11 @@ class GateLockTests(unittest.TestCase):
             self.assertEqual(len(paths), EXPECTED_LOCK_FILES)
             descriptors = [os.open(path, os.O_RDWR | os.O_CREAT, 0o600) for path in paths]
             try:
+                identity = f'{os.getpid()}:fixture'
+                for descriptor in descriptors:
+                    os.write(descriptor, f'owner={identity}\n'.encode())
                 environment = os.environ.copy()
+                environment['GATE_LOCK_OWNER'] = identity
                 environment['GATE_INHERITED_FDS'] = ','.join(map(str, descriptors))
                 for unlocked_index in range(len(descriptors)):
                     with self.subTest(unlocked_index=unlocked_index):
@@ -494,23 +564,24 @@ class GateLockTests(unittest.TestCase):
                         result = subprocess.run([sys.executable, str(SOURCE), 'lock-held',
                                                  '--lock', str(paths[1]),
                                                  '--evidence-lock', str(paths[0])],
-                                                pass_fds=descriptors, env=environment,
+                                                env=environment,
                                                 capture_output=True, text=True, check=False)
                         self.assertEqual(result.returncode, 1, result.stderr)
-                        self.assertIn(f'inherited descriptor does not hold {paths[unlocked_index]}',
+                        self.assertIn(f'owner does not hold {paths[unlocked_index]}',
                                       result.stderr)
                         with paths[unlocked_index].open('r+b') as independent:
                             fcntl.flock(independent, fcntl.LOCK_EX | fcntl.LOCK_NB)
                         fcntl.flock(descriptors[held_index], fcntl.LOCK_UN)
                 with paths[0].open('r+b') as external:
                     fcntl.flock(external, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    environment['GATE_LOCK_OWNER'] = f'{os.getpid()}:wrong'
                     result = subprocess.run([sys.executable, str(SOURCE), 'lock-held',
                                              '--lock', str(paths[1]),
                                              '--evidence-lock', str(paths[0])],
-                                            pass_fds=descriptors, env=environment,
+                                            env=environment,
                                             capture_output=True, text=True, check=False)
                     self.assertEqual(result.returncode, 1, result.stderr)
-                    self.assertIn(f'inherited descriptor does not own {paths[0]}', result.stderr)
+                    self.assertIn(f'owner identity does not match {paths[0]}', result.stderr)
             finally:
                 for descriptor in descriptors:
                     os.close(descriptor)

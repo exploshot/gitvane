@@ -247,6 +247,10 @@ struct RemovalQuarantine {
     sidecar_identity: Option<(u64, u64)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     holder: Option<crate::staged_directory_removal::StagedQuarantineHolder>,
+    #[serde(default)]
+    snapshot_tree: bool,
+    #[serde(default)]
+    snapshot_checkout: bool,
 }
 
 struct ValidatedRemovalProvenance {
@@ -1709,9 +1713,11 @@ fn remove_worktree_internal(
             detail: format!("{}: {error}", staged_admin.display()),
         }
     })?;
-    remove_recorded_checkout(&record).map_err(|error| Error::WorktreeStagedDeletionFailed {
-        staging_path: staged.clone(),
-        detail: format!("{}: {error}", staged.display()),
+    remove_recorded_checkout(&record, &record_path).map_err(|error| {
+        Error::WorktreeStagedDeletionFailed {
+            staging_path: staged.clone(),
+            detail: format!("{}: {error}", staged.display()),
+        }
     })?;
     if !remove_recorded_staging_directory(&record, &record_path)? {
         return Err(Error::WorktreeStagedDeletionFailed {
@@ -1728,23 +1734,92 @@ fn remove_staged_directory(path: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(unix)]
-fn remove_recorded_checkout(record: &RemovalRecord) -> std::io::Result<()> {
-    let staged = record.staging.join(STAGED_CHECKOUT_DIRECTORY);
+fn remove_recorded_checkout(record: &RemovalRecord, marker: &Path) -> std::io::Result<()> {
+    remove_recorded_checkout_with(record, marker, &mut |_| Ok(()))
+}
+
+#[cfg(unix)]
+fn remove_recorded_checkout_with(
+    record: &RemovalRecord,
+    marker: &Path,
+    before_attempt: &mut impl FnMut(&Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    remove_checkout_with_retry(
+        &record.staging,
+        (record.staging_identity.device, record.staging_identity.inode),
+        (record.checkout_identity.device, record.checkout_identity.inode),
+        None,
+        marker,
+        before_attempt,
+    )
+}
+
+#[cfg(unix)]
+fn remove_checkout_with_retry(
+    staging: &Path,
+    staging_identity: (u64, u64),
+    checkout_identity: (u64, u64),
+    initial_entries: Option<&[crate::staged_directory_removal::SnapshotEntry]>,
+    marker: &Path,
+    before_attempt: &mut impl FnMut(&Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let staged = staging.join(STAGED_CHECKOUT_DIRECTORY);
     let removed = crate::staged_directory_removal::remove_staged_directory_until_done(|| {
-        let attempt = || -> std::io::Result<()> {
-            let entries = crate::staged_directory_removal::record_staged_checkout_snapshot(
-                &record.staging,
-                STAGED_CHECKOUT_DIRECTORY,
-                (record.staging_identity.device, record.staging_identity.inode),
-                (record.checkout_identity.device, record.checkout_identity.inode),
-            )?;
-            crate::staged_directory_removal::remove_snapshot_directory_bound(
-                &staged,
-                &entries,
-                (record.staging_identity.device, record.staging_identity.inode),
-                (record.checkout_identity.device, record.checkout_identity.inode),
-                GITLINK_FILE,
-            )
+        let mut attempt = || -> std::io::Result<()> {
+            let recorded = match read_removal_record(marker) {
+                RemovalRecordRead::Checkout(record) => record.quarantine,
+                RemovalRecordRead::Provenance(provenance) => provenance.quarantine,
+                _ => return Err(std::io::ErrorKind::InvalidData.into()),
+            };
+            if let Some(quarantine) = recorded
+                && quarantine.snapshot_tree
+                && quarantine.snapshot_checkout
+            {
+                if (quarantine.staging_device, quarantine.staging_inode) != checkout_identity {
+                    return Err(std::io::ErrorKind::InvalidData.into());
+                }
+                match crate::staged_directory_removal::reconcile_snapshot_quarantine(
+                    &staged,
+                    &quarantine.path,
+                    &recorded_quarantine_identity(&quarantine),
+                    None,
+                    initial_entries.is_some(),
+                )? {
+                    crate::staged_directory_removal::QuarantineReconciliation::Removed => {
+                        return Ok(());
+                    }
+                    crate::staged_directory_removal::QuarantineReconciliation::Staged => {}
+                    crate::staged_directory_removal::QuarantineReconciliation::Unrecovered => {
+                        return Err(std::io::ErrorKind::InvalidData.into());
+                    }
+                }
+            }
+            before_attempt(&staged)?;
+            if let Some(entries) = initial_entries {
+                crate::staged_directory_removal::remove_snapshot_directory_bound_all_recorded(
+                    &staged,
+                    entries,
+                    staging_identity,
+                    checkout_identity,
+                    Some(GITLINK_FILE),
+                    |path, identity| record_snapshot_quarantine(marker, path, identity, true),
+                )
+            } else {
+                let entries = crate::staged_directory_removal::record_staged_checkout_snapshot(
+                    staging,
+                    STAGED_CHECKOUT_DIRECTORY,
+                    staging_identity,
+                    checkout_identity,
+                )?;
+                crate::staged_directory_removal::remove_snapshot_directory_bound_all_recorded(
+                    &staged,
+                    &entries,
+                    staging_identity,
+                    checkout_identity,
+                    Some(GITLINK_FILE),
+                    |path, identity| record_snapshot_quarantine(marker, path, identity, true),
+                )
+            }
         };
         match attempt() {
             Ok(()) => Ok(true),
@@ -1761,11 +1836,20 @@ fn remove_recorded_checkout(record: &RemovalRecord) -> std::io::Result<()> {
             Err(error) => Err(error),
         }
     })?;
-    if removed { Ok(()) } else { Err(std::io::ErrorKind::DirectoryNotEmpty.into()) }
+    if removed {
+        clear_snapshot_checkout_quarantine(
+            marker,
+            &staged,
+            checkout_identity,
+            initial_entries.is_some(),
+        )
+    } else {
+        Err(std::io::ErrorKind::DirectoryNotEmpty.into())
+    }
 }
 
 #[cfg(not(unix))]
-fn remove_recorded_checkout(record: &RemovalRecord) -> std::io::Result<()> {
+fn remove_recorded_checkout(record: &RemovalRecord, _marker: &Path) -> std::io::Result<()> {
     remove_staged_directory(&record.staging.join(STAGED_CHECKOUT_DIRECTORY))
 }
 
@@ -1975,7 +2059,7 @@ fn record_removal_quarantine(
     identity: crate::staged_directory_removal::StagedQuarantineIdentity,
 ) -> std::io::Result<()> {
     let mut record = provenance.clone();
-    record.quarantine = Some(removal_quarantine(path, identity));
+    record.quarantine = Some(removal_quarantine(path, identity, false, false));
     let bytes = serde_json::to_vec(&record).map_err(std::io::Error::other)?;
     persist_removal_marker(marker, &bytes, MAX_REMOVAL_PROVENANCE_BYTES)
 }
@@ -1988,7 +2072,7 @@ fn record_removal_record_quarantine(
     identity: crate::staged_directory_removal::StagedQuarantineIdentity,
 ) -> std::io::Result<()> {
     let mut updated = record.clone();
-    updated.quarantine = Some(removal_quarantine(path, identity));
+    updated.quarantine = Some(removal_quarantine(path, identity, false, false));
     let bytes = serde_json::to_vec(&updated).map_err(std::io::Error::other)?;
     persist_removal_marker(marker, &bytes, MAX_REMOVAL_RECORD_BYTES)
 }
@@ -1997,6 +2081,8 @@ fn record_removal_record_quarantine(
 fn removal_quarantine(
     path: &Path,
     identity: crate::staged_directory_removal::StagedQuarantineIdentity,
+    snapshot_tree: bool,
+    snapshot_checkout: bool,
 ) -> RemovalQuarantine {
     RemovalQuarantine {
         path: path.to_path_buf(),
@@ -2007,7 +2093,93 @@ fn removal_quarantine(
         stage_token_identity: identity.stage_token,
         sidecar_identity: identity.sidecar,
         holder: identity.holder,
+        snapshot_tree,
+        snapshot_checkout,
     }
+}
+
+#[cfg(unix)]
+fn record_snapshot_quarantine(
+    marker: &Path,
+    path: &Path,
+    identity: crate::staged_directory_removal::StagedQuarantineIdentity,
+    snapshot_checkout: bool,
+) -> std::io::Result<()> {
+    match read_removal_record(marker) {
+        RemovalRecordRead::Checkout(mut record) => {
+            record.quarantine = Some(removal_quarantine(path, identity, true, snapshot_checkout));
+            let bytes = serde_json::to_vec(&record).map_err(std::io::Error::other)?;
+            persist_removal_marker(marker, &bytes, MAX_REMOVAL_RECORD_BYTES)
+        }
+        RemovalRecordRead::Provenance(mut provenance) => {
+            provenance.quarantine =
+                Some(removal_quarantine(path, identity, true, snapshot_checkout));
+            let bytes = serde_json::to_vec(&provenance).map_err(std::io::Error::other)?;
+            persist_removal_marker(marker, &bytes, MAX_REMOVAL_PROVENANCE_BYTES)
+        }
+        _ => Err(std::io::ErrorKind::InvalidData.into()),
+    }
+}
+
+#[cfg(unix)]
+fn clear_snapshot_checkout_quarantine(
+    marker: &Path,
+    staged: &Path,
+    checkout_identity: (u64, u64),
+    preserve_present: bool,
+) -> std::io::Result<()> {
+    match read_removal_record(marker) {
+        RemovalRecordRead::Checkout(mut record) => {
+            if let Some(quarantine) = &record.quarantine
+                && quarantine.snapshot_tree
+                && quarantine.snapshot_checkout
+            {
+                if (quarantine.staging_device, quarantine.staging_inode) != checkout_identity
+                    || !matches!(
+                        crate::staged_directory_removal::reconcile_snapshot_quarantine(
+                            staged,
+                            &quarantine.path,
+                            &recorded_quarantine_identity(quarantine),
+                            None,
+                            preserve_present,
+                        )?,
+                        crate::staged_directory_removal::QuarantineReconciliation::Removed
+                    )
+                {
+                    return Err(std::io::ErrorKind::InvalidData.into());
+                }
+                record.quarantine = None;
+                let bytes = serde_json::to_vec(&record).map_err(std::io::Error::other)?;
+                persist_removal_marker(marker, &bytes, MAX_REMOVAL_RECORD_BYTES)?;
+            }
+        }
+        RemovalRecordRead::Provenance(mut provenance) => {
+            if let Some(quarantine) = &provenance.quarantine
+                && quarantine.snapshot_tree
+                && quarantine.snapshot_checkout
+            {
+                if (quarantine.staging_device, quarantine.staging_inode) != checkout_identity
+                    || !matches!(
+                        crate::staged_directory_removal::reconcile_snapshot_quarantine(
+                            staged,
+                            &quarantine.path,
+                            &recorded_quarantine_identity(quarantine),
+                            None,
+                            preserve_present,
+                        )?,
+                        crate::staged_directory_removal::QuarantineReconciliation::Removed
+                    )
+                {
+                    return Err(std::io::ErrorKind::InvalidData.into());
+                }
+                provenance.quarantine = None;
+                let bytes = serde_json::to_vec(&provenance).map_err(std::io::Error::other)?;
+                persist_removal_marker(marker, &bytes, MAX_REMOVAL_PROVENANCE_BYTES)?;
+            }
+        }
+        _ => return Err(std::io::ErrorKind::InvalidData.into()),
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -2033,6 +2205,20 @@ fn reconcile_recorded_removal_quarantine(
     quarantine: &RemovalQuarantine,
 ) -> std::io::Result<crate::staged_directory_removal::QuarantineReconciliation> {
     let identity = recorded_quarantine_identity(quarantine);
+    if quarantine.snapshot_tree {
+        let root = if quarantine.snapshot_checkout {
+            provenance.staging_directory.join(STAGED_CHECKOUT_DIRECTORY)
+        } else {
+            provenance.staging_directory.clone()
+        };
+        return crate::staged_directory_removal::reconcile_snapshot_quarantine(
+            &root,
+            &quarantine.path,
+            &identity,
+            (!quarantine.snapshot_checkout).then_some(STAGED_CHECKOUT_DIRECTORY),
+            quarantine.snapshot_checkout,
+        );
+    }
     crate::staged_directory_removal::reconcile_staged_directory_quarantine(
         &provenance.staging_directory,
         &quarantine.path,
@@ -2053,10 +2239,20 @@ fn reconcile_recorded_checkout_quarantine(
     record: &RemovalRecord,
     quarantine: &RemovalQuarantine,
 ) -> Result<crate::staged_directory_removal::QuarantineReconciliation, Error> {
-    if !record.provenance_file
-        || (quarantine.staging_device, quarantine.staging_inode)
-            != (record.staging_identity.device, record.staging_identity.inode)
-        || quarantine.path.parent() != record.staging.parent()
+    let root = if quarantine.snapshot_checkout {
+        record.staging.join(STAGED_CHECKOUT_DIRECTORY)
+    } else {
+        record.staging.clone()
+    };
+    let expected_identity = if quarantine.snapshot_checkout {
+        (record.checkout_identity.device, record.checkout_identity.inode)
+    } else {
+        (record.staging_identity.device, record.staging_identity.inode)
+    };
+    if (!record.provenance_file && !quarantine.snapshot_tree)
+        || (quarantine.snapshot_checkout && !quarantine.snapshot_tree)
+        || (quarantine.staging_device, quarantine.staging_inode) != expected_identity
+        || quarantine.path.parent() != root.parent()
         || !absolute_normal_path(&quarantine.path)
         || !quarantine.path.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
             name.starts_with(crate::staged_directory_removal::STAGED_DELETE_QUARANTINE_PREFIX)
@@ -2064,7 +2260,7 @@ fn reconcile_recorded_checkout_quarantine(
         || quarantine.quarantine_device == 0
         || quarantine.quarantine_inode == 0
         || quarantine.holder.as_ref().is_some_and(|holder| {
-            holder.path.parent() != record.staging.parent()
+            holder.path.parent() != root.parent()
                 || !absolute_normal_path(&holder.path)
                 || !holder.path.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
                     name.starts_with(crate::staged_directory_removal::QUARANTINE_CLEANUP_PREFIX)
@@ -2076,6 +2272,16 @@ fn reconcile_recorded_checkout_quarantine(
         return Ok(crate::staged_directory_removal::QuarantineReconciliation::Unrecovered);
     }
     let identity = recorded_quarantine_identity(quarantine);
+    if quarantine.snapshot_tree {
+        return crate::staged_directory_removal::reconcile_snapshot_quarantine(
+            &root,
+            &quarantine.path,
+            &identity,
+            (!quarantine.snapshot_checkout).then_some(STAGED_CHECKOUT_DIRECTORY),
+            quarantine.snapshot_checkout,
+        )
+        .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()));
+    }
     crate::staged_directory_removal::reconcile_staged_directory_quarantine(
         &record.staging,
         &quarantine.path,
@@ -2464,7 +2670,7 @@ fn recover_staged_removals(
                 checkout_parents.insert(parent.to_path_buf());
                 before_recovery(&record.staging)
                     .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
-                let result = recover_staged_removal(&record, &marker)?;
+                let result = recover_staged_removal(&record, &marker, before_recovery)?;
                 #[cfg(unix)]
                 if result.is_none()
                     && let Some(quarantine) = &record.quarantine
@@ -2723,15 +2929,32 @@ fn recover_staged_admin(
     Ok(Some(path_as_string(&record.staged_admin, PRUNE_OPERATION)?))
 }
 
-fn recover_staged_removal(record: &RemovalRecord, marker: &Path) -> Result<Option<String>, Error> {
+fn recover_staged_removal(
+    record: &RemovalRecord,
+    marker: &Path,
+    before_attempt: &mut impl FnMut(&Path) -> std::io::Result<()>,
+) -> Result<Option<String>, Error> {
+    #[cfg(not(unix))]
+    let _ = before_attempt;
     #[cfg(unix)]
-    if let Some(quarantine) = &record.quarantine
-        && matches!(
-            reconcile_recorded_checkout_quarantine(marker, record, quarantine)?,
-            crate::staged_directory_removal::QuarantineReconciliation::Unrecovered
-        )
-    {
-        return Ok(None);
+    if let Some(quarantine) = &record.quarantine {
+        match reconcile_recorded_checkout_quarantine(marker, record, quarantine)? {
+            crate::staged_directory_removal::QuarantineReconciliation::Unrecovered => {
+                return Ok(None);
+            }
+            crate::staged_directory_removal::QuarantineReconciliation::Removed
+                if quarantine.snapshot_checkout =>
+            {
+                clear_snapshot_checkout_quarantine(
+                    marker,
+                    &record.staging.join(STAGED_CHECKOUT_DIRECTORY),
+                    (record.checkout_identity.device, record.checkout_identity.inode),
+                    true,
+                )
+                .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+            }
+            _ => {}
+        }
     }
     let staged = record.staging.join(STAGED_CHECKOUT_DIRECTORY);
     let checkout = match_removal_directory(&record.checkout, &record.checkout_identity)?;
@@ -2791,20 +3014,21 @@ fn recover_staged_removal(record: &RemovalRecord, marker: &Path) -> Result<Optio
             .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
     }
     if staged_checkout == RemovalMatch::Present {
-        let removal = if record.provenance_file {
-            remove_recorded_checkout(record)
-        } else {
-            remove_staged_directory(&staged)
-        };
+        #[cfg(unix)]
+        let removal = remove_recorded_checkout_with(record, marker, before_attempt);
+        #[cfg(not(unix))]
+        let removal = remove_recorded_checkout(record, marker);
         match removal {
             Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::DirectoryNotEmpty => {
+                return Err(Error::WorktreePruneRequiresAttention { path: staged });
+            }
             Err(error)
                 if matches!(
                     error.kind(),
                     std::io::ErrorKind::InvalidData
                         | std::io::ErrorKind::NotFound
                         | std::io::ErrorKind::NotADirectory
-                        | std::io::ErrorKind::DirectoryNotEmpty
                 ) =>
             {
                 return Ok(None);
@@ -2896,37 +3120,25 @@ fn remove_recorded_staging_directory(record: &RemovalRecord, marker: &Path) -> R
     #[cfg(not(unix))]
     let _ = marker;
     #[cfg(unix)]
-    let snapshot_removed = !staging_contents_match(
-        &record.staging,
-        record.provenance_file.then_some(REMOVAL_PROVENANCE_FILE),
-    )?;
+    let snapshot_removed = !record.provenance_file
+        || !staging_contents_match(&record.staging, Some(REMOVAL_PROVENANCE_FILE))?;
     #[cfg(unix)]
     let removed = if snapshot_removed {
         remove_identity_bound_staging_tree(
             &record.staging,
             (record.staging_identity.device, record.staging_identity.inode),
             record.provenance_file.then_some(REMOVAL_PROVENANCE_FILE),
+            marker,
         )
     } else {
         crate::staged_directory_removal::remove_staged_directory_until_done(|| {
-            if record.provenance_file {
-                crate::staged_directory_removal::remove_staged_directory_without_checkout_recorded(
-                    &record.staging,
-                    REMOVAL_PROVENANCE_FILE,
-                    MACOS_FINDER_FILE,
-                    (record.staging_identity.device, record.staging_identity.inode),
-                    |path, identity| {
-                        record_removal_record_quarantine(marker, record, path, identity)
-                    },
-                )
-            } else {
-                crate::staged_directory_removal::remove_staged_directory_without_checkout(
-                    &record.staging,
-                    None,
-                    MACOS_FINDER_FILE,
-                    (record.staging_identity.device, record.staging_identity.inode),
-                )
-            }
+            crate::staged_directory_removal::remove_staged_directory_without_checkout_recorded(
+                &record.staging,
+                REMOVAL_PROVENANCE_FILE,
+                MACOS_FINDER_FILE,
+                (record.staging_identity.device, record.staging_identity.inode),
+                |path, identity| record_removal_record_quarantine(marker, record, path, identity),
+            )
         })
     };
     #[cfg(not(unix))]
@@ -2937,18 +3149,17 @@ fn remove_recorded_staging_directory(record: &RemovalRecord, marker: &Path) -> R
     );
     let removed = removed.map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
     #[cfg(unix)]
-    if removed && record.provenance_file && !snapshot_removed {
+    if removed {
         let RemovalRecordRead::Checkout(updated) = read_removal_record(marker) else {
             return Ok(false);
         };
-        let Some(quarantine) = &updated.quarantine else {
-            return Ok(false);
-        };
-        if !matches!(
-            reconcile_recorded_checkout_quarantine(marker, &updated, quarantine)?,
-            crate::staged_directory_removal::QuarantineReconciliation::Removed
-        ) {
-            return Ok(false);
+        if let Some(quarantine) = &updated.quarantine {
+            if !matches!(
+                reconcile_recorded_checkout_quarantine(marker, &updated, quarantine)?,
+                crate::staged_directory_removal::QuarantineReconciliation::Removed
+            ) {
+                return Ok(false);
+            }
         }
     }
     Ok(removed)
@@ -2959,6 +3170,7 @@ fn remove_identity_bound_staging_tree(
     staging: &Path,
     stage_identity: (u64, u64),
     protected: Option<&str>,
+    marker: &Path,
 ) -> std::io::Result<bool> {
     let parent = staging.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
     let name = staging
@@ -2967,6 +3179,34 @@ fn remove_identity_bound_staging_tree(
         .ok_or(std::io::ErrorKind::InvalidInput)?;
     crate::staged_directory_removal::remove_staged_directory_until_done(|| {
         let attempt = || -> std::io::Result<()> {
+            let recorded = match read_removal_record(marker) {
+                RemovalRecordRead::Checkout(record) => record.quarantine,
+                RemovalRecordRead::Provenance(provenance) => provenance.quarantine,
+                _ => return Err(std::io::ErrorKind::InvalidData.into()),
+            };
+            if let Some(quarantine) = recorded
+                && quarantine.snapshot_tree
+                && !quarantine.snapshot_checkout
+            {
+                if (quarantine.staging_device, quarantine.staging_inode) != stage_identity {
+                    return Err(std::io::ErrorKind::InvalidData.into());
+                }
+                match crate::staged_directory_removal::reconcile_snapshot_quarantine(
+                    staging,
+                    &quarantine.path,
+                    &recorded_quarantine_identity(&quarantine),
+                    Some(STAGED_CHECKOUT_DIRECTORY),
+                    false,
+                )? {
+                    crate::staged_directory_removal::QuarantineReconciliation::Removed => {
+                        return Ok(());
+                    }
+                    crate::staged_directory_removal::QuarantineReconciliation::Staged => {}
+                    crate::staged_directory_removal::QuarantineReconciliation::Unrecovered => {
+                        return Err(std::io::ErrorKind::InvalidData.into());
+                    }
+                }
+            }
             let parent_metadata = std::fs::symlink_metadata(parent)?;
             if !parent_metadata.is_dir() {
                 return Err(std::io::ErrorKind::InvalidData.into());
@@ -2978,12 +3218,13 @@ fn remove_identity_bound_staging_tree(
                 parent_identity,
                 stage_identity,
             )?;
-            crate::staged_directory_removal::remove_snapshot_directory_bound_all(
+            crate::staged_directory_removal::remove_snapshot_directory_bound_all_recorded(
                 staging,
                 &entries,
                 parent_identity,
                 stage_identity,
                 protected,
+                |path, identity| record_snapshot_quarantine(marker, path, identity, false),
             )
         };
         match attempt() {
@@ -3052,8 +3293,21 @@ fn recover_provenance_removal(
         {
             crate::staged_directory_removal::QuarantineReconciliation::Staged => {}
             crate::staged_directory_removal::QuarantineReconciliation::Removed => {
-                remove_removal_record(marker, PRUNE_OPERATION)?;
-                return Ok(Some(path_as_string(&provenance.staging_directory, PRUNE_OPERATION)?));
+                if quarantine.snapshot_checkout {
+                    clear_snapshot_checkout_quarantine(
+                        marker,
+                        &provenance.staging_directory.join(STAGED_CHECKOUT_DIRECTORY),
+                        (quarantine.staging_device, quarantine.staging_inode),
+                        true,
+                    )
+                    .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+                } else {
+                    remove_removal_record(marker, PRUNE_OPERATION)?;
+                    return Ok(Some(path_as_string(
+                        &provenance.staging_directory,
+                        PRUNE_OPERATION,
+                    )?));
+                }
             }
             crate::staged_directory_removal::QuarantineReconciliation::Unrecovered => {
                 return Ok(None);
@@ -3067,9 +3321,12 @@ fn recover_provenance_removal(
         .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
     if validated.staged_checkout_present {
         #[cfg(unix)]
-        if !recover_staged_checkout(&provenance.staging_directory, &validated)? {
-            return Ok(None);
-        }
+        recover_staged_checkout(
+            &provenance.staging_directory,
+            &validated,
+            marker,
+            before_recovery,
+        )?;
         #[cfg(not(unix))]
         return Ok(None);
     }
@@ -3093,6 +3350,7 @@ fn recover_provenance_removal(
             &provenance.staging_directory,
             validated.staging_identity,
             Some(REMOVAL_PROVENANCE_FILE),
+            marker,
         )
     } else {
         crate::staged_directory_removal::remove_staged_directory_until_done(|| {
@@ -3136,29 +3394,34 @@ fn recover_provenance_removal(
 fn recover_staged_checkout(
     staging: &Path,
     validated: &ValidatedRemovalProvenance,
-) -> Result<bool, Error> {
-    let Some(checkout_identity) = validated.checkout_identity else {
-        return Ok(false);
-    };
+    marker: &Path,
+    before_attempt: &mut impl FnMut(&Path) -> std::io::Result<()>,
+) -> Result<(), Error> {
     let checkout = staging.join(STAGED_CHECKOUT_DIRECTORY);
-    match crate::staged_directory_removal::remove_snapshot_directory_bound(
-        &checkout,
-        &validated.checkout_entries,
+    let checkout_identity = validated
+        .checkout_identity
+        .ok_or_else(|| Error::WorktreePruneRequiresAttention { path: checkout.clone() })?;
+    match remove_checkout_with_retry(
+        staging,
         validated.staging_identity,
         checkout_identity,
-        GITLINK_FILE,
+        Some(&validated.checkout_entries),
+        marker,
+        before_attempt,
     ) {
-        Ok(()) => Ok(true),
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::DirectoryNotEmpty => {
+            Err(Error::WorktreePruneRequiresAttention { path: checkout })
+        }
         Err(error)
             if matches!(
                 error.kind(),
                 std::io::ErrorKind::InvalidData
                     | std::io::ErrorKind::NotFound
                     | std::io::ErrorKind::NotADirectory
-                    | std::io::ErrorKind::DirectoryNotEmpty
             ) =>
         {
-            Ok(false)
+            Err(Error::WorktreePruneRequiresAttention { path: checkout })
         }
         Err(error) => Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
     }
@@ -3187,7 +3450,13 @@ fn provenance_paths_match(
         || !absolute_normal_path(&provenance.admin)
         || !absolute_normal_path(&provenance.staging_directory)
         || provenance.quarantine.as_ref().is_some_and(|quarantine| {
-            quarantine.path.parent() != provenance.staging_directory.parent()
+            quarantine.path.parent()
+                != if quarantine.snapshot_checkout {
+                    Some(provenance.staging_directory.as_path())
+                } else {
+                    provenance.staging_directory.parent()
+                }
+                || (quarantine.snapshot_checkout && !quarantine.snapshot_tree)
                 || !quarantine.path.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
                     name.starts_with(
                         crate::staged_directory_removal::STAGED_DELETE_QUARANTINE_PREFIX,
@@ -3195,6 +3464,7 @@ fn provenance_paths_match(
                 })
                 || !absolute_normal_path(&quarantine.path)
                 || quarantine.path == provenance.staging_directory
+                || quarantine.path == provenance.staging_directory.join(STAGED_CHECKOUT_DIRECTORY)
                 || quarantine.staging_device == 0
                 || quarantine.staging_inode == 0
                 || quarantine.quarantine_device == 0
@@ -3206,7 +3476,7 @@ fn provenance_paths_match(
                     .sidecar_identity
                     .is_some_and(|(device, inode)| device == 0 || inode == 0)
                 || quarantine.holder.as_ref().is_some_and(|holder| {
-                    holder.path.parent() != provenance.staging_directory.parent()
+                    holder.path.parent() != quarantine.path.parent()
                         || !holder.path.file_name().and_then(|name| name.to_str()).is_some_and(
                             |name| {
                                 name.starts_with(
@@ -3293,6 +3563,9 @@ fn quarantine_provenance_is_verifiable(
     provenance: &RemovalProvenance,
     quarantine: &RemovalQuarantine,
 ) -> Result<bool, Error> {
+    if quarantine.snapshot_tree {
+        return Ok(true);
+    }
     let expected = (quarantine.staging_device, quarantine.staging_inode);
     let staged = &provenance.staging_directory;
     if validated_removal_provenance_at(provenance, staged, staged)?
@@ -3499,14 +3772,12 @@ fn list_unrecovered_staged_removals(
         .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?
     {
         let entry = entry.map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
-        if entry.file_name().to_string_lossy().starts_with(REMOVAL_ADMIN_STAGING_PREFIX) {
-            paths.insert(path_as_string(&entry.path(), PRUNE_OPERATION)?);
-        } else if entry.file_name().to_string_lossy().starts_with(REMOVAL_STAGING_PREFIX)
-            && listed_staging_belongs_to_repository(
-                common,
-                &entry.path(),
-                &entry.file_name().to_string_lossy(),
-            )?
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(REMOVAL_ADMIN_STAGING_PREFIX)
+            || (name != REMOVAL_RECOVERY_DIRECTORY
+                && name.starts_with(REMOVAL_STAGING_PREFIX)
+                && listed_staging_belongs_to_repository(common, &entry.path(), &name)?)
         {
             paths.insert(path_as_string(&entry.path(), PRUNE_OPERATION)?);
         }

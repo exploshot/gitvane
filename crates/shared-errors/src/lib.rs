@@ -739,6 +739,9 @@ pub enum Error {
     #[error("worktree was removed, but staged directory remains at {staging_path}: {detail}")]
     WorktreeStagedDeletionFailed { staging_path: PathBuf, detail: String },
 
+    #[error("worktree prune requires attention at {path}")]
+    WorktreePruneRequiresAttention { path: PathBuf },
+
     #[error("branch '{branch_name}' is already checked out in worktree '{worktree_path}'")]
     WorktreeBranchCheckedOut { branch_name: String, worktree_path: String },
 

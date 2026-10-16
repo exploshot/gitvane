@@ -1143,9 +1143,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           record.pageErrorDetails[ordinal] = errorMessage(reason, REVIEW_ANALYSIS_COPY.loadFailed)
           const recovery = pageRecovery(reason)
           record.pageRecoveries[ordinal] = recovery
-          if (repositoryUnavailable(reason, 'read')) {
-            fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.page, String(ordinal)))
-          }
+          fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.page, String(ordinal)))
           this.publishToastFailure({ kind: 'failure', review, headOid: manifest.scope.headOid,
             source: failureSource(REVIEW_FAILURE_SOURCE.page, String(ordinal)) })
           tasks.fail(taskId, record.pageErrors[ordinal], recovery === 'retry' ? {

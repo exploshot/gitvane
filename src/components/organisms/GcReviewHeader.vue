@@ -7,7 +7,7 @@ import { computed, inject } from 'vue'
 
 import GcMenuItem from '@/components/atoms/GcMenuItem.vue'
 import GcOidToken from '@/components/atoms/GcOidToken.vue'
-import { reportOidCopyFailure } from '@/composables/reportOidCopyFailure'
+import { dismissOidCopyFailure, reportOidCopyFailure } from '@/composables/reportOidCopyFailure'
 import GcIssueText from '@/components/molecules/GcIssueText.vue'
 import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
 import GcReviewHeaderActions from '@/components/molecules/GcReviewHeaderActions.vue'
@@ -108,7 +108,7 @@ const selectedIssueRepository = computed({
     </p>
     <p v-else-if="context" class="review-meta">{{ context.fullPath }}</p>
     <div class="review-supporting-meta">
-      <span v-if="detail" class="review-head-oid">{{ copy.head }} <GcOidToken @copy-error="reportOidCopyFailure" :oid="detail.request.headOid" /></span>
+      <span v-if="detail" class="review-head-oid">{{ copy.head }} <GcOidToken @copy-error="reportOidCopyFailure" @copy-success="dismissOidCopyFailure" :oid="detail.request.headOid" /></span>
       <span v-else-if="localRecord">{{ LOCAL_PULL_REQUEST_COPY.baseLabel }} <GcOidToken :oid="localRecord.base_oid" mode="short" /></span>
       <span v-if="localRecord">{{ LOCAL_PULL_REQUEST_COPY.headLabel }} <GcOidToken :oid="localRecord.head_oid" mode="short" /></span>
       <GcButton v-if="detail" size="micro" variant="softLink" @click="emit('linkRepository')">{{ REVIEW_ANALYSIS_COPY.linkLocalRepository }}</GcButton>

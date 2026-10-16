@@ -3,7 +3,8 @@ import type { ComputedRef, Ref } from 'vue'
 
 import { resolveDiffSide, resolveLineNumber } from '@/composables/useAnchorContext'
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
-import { useReviewDraftsStore } from '@/stores/reviewDrafts'
+import { reviewDraftCommentFailureKey, useReviewDraftsStore } from '@/stores/reviewDrafts'
+import { useMessagesStore } from '@/stores/messages'
 import type { ReviewDraftTabState } from '@/stores/reviewDrafts'
 import type { ReviewSessionComment } from '@/stores/reviewDrafts'
 import type { DiffLine, DraftCommentDto, ProviderReviewComment } from '@/types/generated/bindings'
@@ -240,6 +241,7 @@ export function useReviewLineComments(input: ReviewLineCommentsInput): ReviewLin
         fail(draftRecord.value?.error ?? draftCopy.saveFailed, path)
         return
       }
+      useMessagesStore().dismissKey(reviewDraftCommentFailureKey(reviewTabId, path))
       clearSubmittedComposer(path, line, body)
       closeReply()
       return
@@ -270,6 +272,7 @@ export function useReviewLineComments(input: ReviewLineCommentsInput): ReviewLin
       fail(draftsUnavailable.value ? (draftRecord.value?.error ?? draftCopy.unavailable) : draftCopy.saveFailed, path)
       return
     }
+    useMessagesStore().dismissKey(reviewDraftCommentFailureKey(reviewTabId, path))
     clearSubmittedComposer(path, line, body)
     closeReply()
   }

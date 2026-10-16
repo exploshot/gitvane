@@ -51,6 +51,7 @@ export const useLocalCloneStore = defineStore('localClone', {
             source: CLONE_MODAL_COPY.title, text: result.error.message })
           return null
         }
+        useMessagesStore().dismissKey('clone:browse')
         return result.data
       } catch (reason: unknown) {
         if (isCurrent()) useMessagesStore().add({ key: 'clone:browse', severity: 'error',
@@ -64,8 +65,8 @@ export const useLocalCloneStore = defineStore('localClone', {
         subject: LOCAL_CLONE_COPY.progressListener, identityKey: LOCAL_CLONE_LISTENER_TASK_KEY })
       tasks.finishClone(taskId, 'failed', LOCAL_CLONE_COPY.notificationsUnavailable)
     },
-    reportStartFailure(error: IpcError): void {
-      useMessagesStore().add({ key: 'clone:local-start', severity: 'error', source: CLONE_MODAL_COPY.title,
+    reportStartFailure(error: IpcError, draft: LocalCloneDraft): void {
+      useMessagesStore().add({ key: JSON.stringify(['clone:local-start', draft.url, draft.destination]), severity: 'error', source: CLONE_MODAL_COPY.title,
         text: remoteCloneErrorMessage(error.remoteClone?.code, error.message) })
     },
     async startClone(draft: LocalCloneDraft): Promise<string | null> {
@@ -75,7 +76,7 @@ export const useLocalCloneStore = defineStore('localClone', {
       try {
         const result = await commands.startLocalClone(buildCloneRequest(draft))
         if (result.status === 'error') {
-          this.reportStartFailure(result.error)
+          this.reportStartFailure(result.error, draft)
           return null
         }
         const jobId = result.data.jobId
@@ -96,6 +97,7 @@ export const useLocalCloneStore = defineStore('localClone', {
         this.backgroundTaskIds[jobId] = taskId
         const activeTaskId = this.backgroundTaskIds[jobId]
         if (activeTaskId === undefined) throw new Error(LOCAL_CLONE_COPY.backgroundTaskInsertMissing)
+        useMessagesStore().dismissKey(JSON.stringify(['clone:local-start', draft.url, draft.destination]))
         const buffered = this.pendingEvents[jobId]
         if (buffered !== undefined) {
           delete this.pendingEvents[jobId]
@@ -112,7 +114,7 @@ export const useLocalCloneStore = defineStore('localClone', {
         }
         return jobId
       } catch (reason: unknown) {
-        this.reportStartFailure(toIpcError(reason, String(reason)))
+        this.reportStartFailure(toIpcError(reason, String(reason)), draft)
         return null
       } finally {
         this.pendingEvents = {}

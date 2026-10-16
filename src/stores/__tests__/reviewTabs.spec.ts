@@ -28,7 +28,7 @@ import { CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from
 import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { reviewFilesCountLabel } from '@/constants/reviewDiff'
 import type { ProviderAccountView, ProviderChangeRequest, ProviderRepository, ProviderReviewDetail, ProviderReviewSection } from '@/types/generated/bindings'
-const commands = vi.hoisted(() => ({ getProviderReview: vi.fn(), loadProviderReviewPage: vi.fn(), submitProviderReview: vi.fn(), resolveReviewTabRepository: vi.fn(), resolveReviewPullRequestId: vi.fn(), resolveMergeBase: vi.fn(), syncPullRequests: vi.fn(), listProviderAccounts: vi.fn(), listDiffFiles: vi.fn(), openRepository: vi.fn(), linkReviewTabRepository: vi.fn(), getDiffFile: vi.fn(), getRepositoryCoupling: vi.fn() }))
+const commands = vi.hoisted(() => ({ getProviderReview: vi.fn(), getProviderJobLog: vi.fn(), loadProviderReviewPage: vi.fn(), submitProviderReview: vi.fn(), resolveReviewTabRepository: vi.fn(), resolveReviewPullRequestId: vi.fn(), resolveMergeBase: vi.fn(), syncPullRequests: vi.fn(), listProviderAccounts: vi.fn(), listDiffFiles: vi.fn(), openRepository: vi.fn(), linkReviewTabRepository: vi.fn(), getDiffFile: vi.fn(), getRepositoryCoupling: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
 const HEAD = 'a'.repeat(40)
 const account: ProviderAccountView = { connectionId: 'github|account-1', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
@@ -100,6 +100,19 @@ describe('independent provider review tabs', () => {
     expect(path).toBeNull()
     expect(entries).toHaveLength(1)
     expect(useMessagesStore().items.some(item => item.text === 'Private repository detail')).toBe(false)
+  })
+  it('dismisses a coupling lookup failure after that lookup succeeds', async () => {
+    const reviews = useReviewTabsStore()
+    commands.resolveReviewTabRepository.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'internal', message: 'Repository lookup failed',
+    } })
+
+    expect(await reviews.resolveCouplingRepositoryPath(account.connectionId, repository.remoteId, () => true)).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
+    expect(await reviews.resolveCouplingRepositoryPath(account.connectionId, repository.remoteId, () => true)).toBe('/repo')
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
   })
   it('does not publish a coupling lookup failure after switching reviews', async () => {
     const first = open()
@@ -881,6 +894,39 @@ describe('auto-paging the files section', () => {
     const messages = useMessagesStore().items.filter(item => item.text.includes('HTTP 500'))
     expect(messages.length).toBe(1)
     expect(messages[0]?.identity.kind).toBe('pr-checks')
+  })
+
+  it('dismisses a resolved check failure and successful enrichment for the same review', async () => {
+    const reviews = useReviewTabsStore()
+    const id = open()
+    const failed = review()
+    failed.checks.items = [{ id: 'check-1', name: 'build', workflow: null, jobId: null,
+      status: 'completed', conclusion: 'failure', headOid: HEAD, webUrl: null, startedAt: null, completedAt: null }]
+    failed.checks.diagnostics = ['Workflow lookup failed']
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: failed })
+    expect(await reviews.load(id)).toBe(true)
+    expect(useMessagesStore().items).toHaveLength(2)
+
+    const recovered = review()
+    recovered.checks.items = [{ ...failed.checks.items[0]!, conclusion: 'success' }]
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: recovered })
+    expect(await reviews.load(id)).toBe(true)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('dismisses only the successful job log request for the same check and job', async () => {
+    const reviews = useReviewTabsStore()
+    const id = open()
+    commands.getProviderJobLog.mockResolvedValueOnce({ status: 'error', error: { code: 'transport', message: 'First log failed' } })
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'transport', message: 'Second log failed' } })
+      .mockResolvedValueOnce({ status: 'ok', data: { checkId: 'job-1', lines: [], truncated: false,
+        byteLength: 0, ansiStripped: false, searchHits: [], searchHitsTruncated: false } })
+
+    await reviews.openJobLog(id, 'check-1', 'job-1')
+    await reviews.openJobLog(id, 'check-1', 'job-2')
+    expect(useMessagesStore().items).toHaveLength(2)
+    await reviews.openJobLog(id, 'check-1', 'job-1')
+    expect(useMessagesStore().items).toMatchObject([{ text: 'Second log failed' }])
   })
 
   it('preserves section failures while a refresh fails again', async () => {

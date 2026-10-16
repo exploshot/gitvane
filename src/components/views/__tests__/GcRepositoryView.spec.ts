@@ -4,6 +4,7 @@ import { graphData } from '@/tests/support/graphData'
 import App from '@/App.vue'
 import { TOAST_COPY, useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
+import { currentRecentRepositoriesProfile } from '@/constants/shell'
 import { installLazyFileResponses, summaries } from '@/stores/__tests__/lazyDiffFixtures'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
@@ -214,8 +215,9 @@ it('publishes one store failure when removing an unavailable repository cannot p
   expect(commands.replaceRecentRepositories.mock.calls.length).toBeGreaterThan(0)
   expect(recent.repositories.map(candidate => candidate.path)).toContain('/repo')
   expect(messages.items.length).toBeGreaterThan(0)
-  expect(messages.items.filter(item => item.key === 'recent-repository-persist')).toMatchObject([
-    { key: 'recent-repository-persist', text: 'Storage blocked', count: 1 },
+  const persistKey = JSON.stringify(['recent-repository', currentRecentRepositoriesProfile(), 'persist'])
+  expect(messages.items.filter(item => item.key === persistKey)).toMatchObject([
+    { key: persistKey, text: 'Storage blocked', count: 1 },
   ])
 })
 

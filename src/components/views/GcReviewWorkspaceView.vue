@@ -19,6 +19,7 @@ import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { providerReviewTaskKey, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
 import { REVIEW_REPOSITORY_LINK_COPY, REVIEW_REPOSITORY_NOT_FOUND } from '@/constants/reviewRepository'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { COUPLING_COPY, COUPLING_RENAMED_FILE_KIND } from '@/constants/repositoryCoupling'
@@ -280,29 +281,35 @@ function analyze(): void {
 async function linkRepository(): Promise<void> {
   const current = providerTab.value
   if (current === null || shell.repositoryPickerOpen) return
+  const pickerKey = JSON.stringify([REVIEW_REPOSITORY_LINK_COPY.toastKey, current.id, 'picker'])
+  let linkKey: string | null = null
   shell.repositoryPickerOpen = true
   try {
     const selected = await reviews.pickRepositoryForReview()
-    if (selected.status === 'error') { toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: 'error', message: REVIEW_REPOSITORY_LINK_COPY.pickerFailed }); return }
+    if (selected.status === 'error') { toasts.show({ key: pickerKey, kind: 'error', message: REVIEW_REPOSITORY_LINK_COPY.pickerFailed }); return }
     if (selected.data === null) return
     if (selected.data.kind !== 'local' || selected.data.path.length === 0) {
-      toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: 'error', message: REVIEW_REPOSITORY_LINK_COPY.invalidSelection })
+      toasts.show({ key: pickerKey, kind: 'error', message: REVIEW_REPOSITORY_LINK_COPY.invalidSelection })
       return
     }
+    useMessagesStore().dismissKey(pickerKey)
+    const key = JSON.stringify([REVIEW_REPOSITORY_LINK_COPY.toastKey, current.id, 'link', selected.data.path])
+    linkKey = key
     const linked = await reviews.linkReviewRepository(
       selected.data.path, current.review.connectionId, current.review.remoteId
     )
     if (linked.status === 'error') {
-      toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: linked.error.code === REVIEW_REPOSITORY_NOT_FOUND ? 'warning' : 'error',
+      toasts.show({ key, kind: linked.error.code === REVIEW_REPOSITORY_NOT_FOUND ? 'warning' : 'error',
         message: linked.error.code === REVIEW_REPOSITORY_NOT_FOUND ? REVIEW_REPOSITORY_LINK_COPY.noMatch : REVIEW_REPOSITORY_LINK_COPY.failed })
       return
     }
     if (providerTab.value?.id !== current.id) return
+    useMessagesStore().dismissKey(key)
     void drafts.refreshRepository(current.id)
     const headOid = record.value?.detail?.request.headOid ?? null
     void trackAnalysis(current.review, headOid, () => analysis.load(current.review, headOid, true), loadAnalysis)
   } catch {
-    toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: 'error', message: REVIEW_REPOSITORY_LINK_COPY.failed })
+    toasts.show({ key: linkKey ?? pickerKey, kind: 'error', message: REVIEW_REPOSITORY_LINK_COPY.failed })
   } finally { shell.repositoryPickerOpen = false }
 }
 async function recover(): Promise<void> {

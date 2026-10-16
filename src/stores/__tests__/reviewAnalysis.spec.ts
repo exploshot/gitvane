@@ -2674,6 +2674,26 @@ it('updates one page failure across codes and keeps its message and Background j
   expect(useToastStore().items).toHaveLength(0)
 })
 
+it('publishes an ordinary page failure and dismisses it when that page succeeds', async () => {
+  const plan = analysis()
+  plan.stacks = [reviewStack({ id: 'first', title: 'First', explanation: '', fileIds: [] })]
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+  mockCommands.getReviewAnalysisPage.mockResolvedValueOnce({ status: 'error', error: {
+    code: 'transport', message: 'Page unavailable',
+  } }).mockImplementationOnce(async (_review, ordinal: number) => ok(pages[ordinal]))
+  const store = useReviewAnalysisStore()
+  store.publishToastFailure({ kind: 'mount' })
+
+  await store.load(review, headOid)
+  expect(mockCommands.getReviewAnalysisPage).toHaveBeenCalledTimes(1)
+  expect(useMessagesStore().items).toMatchObject([{ failure: { kind: 'review-analysis', code: 'transport' } }])
+  expect(useBackgroundTasksStore().failures.filter(failure => failure.kind === 'review-analysis-page')).toHaveLength(1)
+
+  await store.requestPage(0, true)
+  expect(useMessagesStore().items).toHaveLength(0)
+  expect(useBackgroundTasksStore().failures.filter(failure => failure.kind === 'review-analysis-page')).toHaveLength(0)
+})
+
 it('dismisses the toast after the last failed page is retried successfully', async () => {
   const plan = analysis()
   plan.stacks = ['first', 'second'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))

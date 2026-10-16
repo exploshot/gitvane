@@ -550,6 +550,17 @@ describe('useStacksStore', () => {
     expect(store.stateFor(repoPath).stacks).toEqual([])
   })
 
+  it('dismisses a stack load failure after the same repository loads', async () => {
+    mockCommands.listStacksForRepository.mockResolvedValueOnce(err('boom')).mockResolvedValueOnce(listing([]))
+    const store = useStacksStore()
+
+    await store.load(repoPath)
+    expect(useMessagesStore().items.some(message => message.text === 'boom')).toBe(true)
+    await store.load(repoPath)
+    expect(store.stateFor(repoPath).loadState).toBe('ready')
+    expect(useMessagesStore().items.some(message => message.text === 'boom')).toBe(false)
+  })
+
   it('clears stale stacks when the repository becomes unavailable', async () => {
     const stack = diamondStackFixture()
     mockCommands.listStacksForRepository.mockResolvedValueOnce(listing([stack]))

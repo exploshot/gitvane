@@ -16,12 +16,13 @@ import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import { isPrInboxChangedEvent, PR_INBOX_CHANGED_EVENT } from '@/api/pullRequestInbox'
 import { relativeShort } from '@/composables/useRelativeTime'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
-import { DASHBOARD_PR_ALL_ID, DASHBOARD_PR_BUCKETS, DASHBOARD_PR_COPY as copy } from '@/constants/dashboardPullRequests'
+import { DASHBOARD_PR_ALL_ID, DASHBOARD_PR_BUCKETS, DASHBOARD_PR_COPY as copy, DASHBOARD_PR_EVENT_ERROR_KEY } from '@/constants/dashboardPullRequests'
 import { DASHBOARD_CARD_ROW_LIMIT } from '@/constants/dashboard'
 import { DASHBOARD_POLISH_COPY } from '@/constants/dashboardPolish'
 import { PR_REVIEW_DECISION_COPY, PR_REVIEW_DECISION_TONE } from '@/constants/pullRequestDashboard'
 import { useProvidersStore } from '@/stores/providers'
 import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
+import { useMessagesStore } from '@/stores/messages'
 import { useShellStore } from '@/stores/shell'
 import type { PrInboxBucket, PrInboxPage } from '@/types/generated/bindings'
 
@@ -89,10 +90,12 @@ onMounted(() => {
   void listen<unknown>(PR_INBOX_CHANGED_EVENT, event => {
     if (!alive) return
     if (!isPrInboxChangedEvent(event.payload)) { store.reportDashboardEventError(copy.invalidEvent); return }
+    useMessagesStore().dismissKey(DASHBOARD_PR_EVENT_ERROR_KEY)
     void store.loadDashboard()
   }).then(stop => {
     if (!alive) { stop(); return }
     unlisten = stop
+    useMessagesStore().dismissKey(DASHBOARD_PR_EVENT_ERROR_KEY)
   }).catch(() => {
     if (alive) store.reportDashboardEventError(copy.eventsUnavailable)
   })

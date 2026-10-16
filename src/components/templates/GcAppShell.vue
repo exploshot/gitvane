@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import GcWindowResizeHandles from '@/components/atoms/GcWindowResizeHandles.vue'
 import { reservesMacOsChromeInset } from '@/composables/usePlatform'
+import type { WINDOW_RESIZE_EDGES } from '@/constants/windowChrome'
 
 withDefaults(defineProps<{ edgeToEdge?: boolean }>(), { edgeToEdge: false })
-const emit = defineEmits<{ windowFailure: [message: string] }>()
+const emit = defineEmits<{ windowFailure: [detail: { edge: typeof WINDOW_RESIZE_EDGES[number]; message: string }]; windowSuccess: [edge: typeof WINDOW_RESIZE_EDGES[number]] }>()
 </script>
 
 <template>
@@ -13,7 +14,7 @@ const emit = defineEmits<{ windowFailure: [message: string] }>()
       <div class="shell-rail w-gc-72"><slot name="rail" /></div>
       <main :class="{ 'shell-scroll': !edgeToEdge }" class="shell-stage"><slot /></main>
     </div>
-    <GcWindowResizeHandles @failure="emit('windowFailure', $event)" />
+    <GcWindowResizeHandles @failure="emit('windowFailure', $event)" @success="emit('windowSuccess', $event)" />
     <div class="shell-status"><slot name="statusbar" /></div>
   </div>
 </template>

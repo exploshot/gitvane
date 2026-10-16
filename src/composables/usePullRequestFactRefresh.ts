@@ -37,10 +37,9 @@ export function usePullRequestFactRefresh(): Promise<void> {
   const inbox = usePullRequestInboxStore()
   const views = useSavedPrViewsStore()
   const messages = useMessagesStore()
-  const reportFailure = (subject: string, outcome: 'syncFailed' | 'targetListingFailed' | 'listener', errorCode?: string): void => {
-    const failureSubject = JSON.stringify([subject, outcome, errorCode ?? null])
-    messages.add({ key: `${PR_FACT_REFRESH_ERROR_KEY}:${failureSubject}`,
-      identity: { kind: 'pr-fact-refresh', subject: failureSubject },
+  const reportFailure = (subject: string, errorCode?: string): void => {
+    messages.add({ key: `${PR_FACT_REFRESH_ERROR_KEY}:${subject}`,
+      identity: { kind: 'pr-fact-refresh', subject },
       failure: errorCode === undefined ? undefined : { kind: 'pr-fact-refresh', code: errorCode },
       severity: 'error', source: PR_DASHBOARD_COPY.heading, text: PR_DASHBOARD_COPY.syncError }, { toast: false })
   }
@@ -56,10 +55,12 @@ export function usePullRequestFactRefresh(): Promise<void> {
       if (event.payload.outcome !== 'succeeded') {
         const errorCode = typeof event.payload.outcome === 'object'
           ? event.payload.outcome.syncFailed.errorCode ?? undefined : undefined
-        reportFailure(event.payload.providerAccountId,
-          typeof event.payload.outcome === 'object' ? 'syncFailed' : 'targetListingFailed', errorCode)
+        reportFailure(event.payload.providerAccountId, errorCode)
       }
-      if (event.payload.outcome === 'succeeded') void inbox.load()
+      if (event.payload.outcome === 'succeeded') {
+        messages.dismissKey(`${PR_FACT_REFRESH_ERROR_KEY}:${event.payload.providerAccountId}`)
+        void inbox.load()
+      }
       if (views.providerAccountId === event.payload.providerAccountId) void views.refreshMatchCounts()
       if (dashboard.activeView?.accountId === event.payload.providerAccountId || dashboard.repository !== null) {
         void dashboard.reload()
@@ -67,9 +68,10 @@ export function usePullRequestFactRefresh(): Promise<void> {
     }).then(stop => {
       if (!alive) { stop(); listenerReady(); return }
       unlisten = stop
+      messages.dismissKey(`${PR_FACT_REFRESH_ERROR_KEY}:${PR_FACT_REFRESH_LISTENER_SUBJECT}`)
       listenerReady()
     }).catch(() => {
-      if (alive) reportFailure(PR_FACT_REFRESH_LISTENER_SUBJECT, 'listener')
+      if (alive) reportFailure(PR_FACT_REFRESH_LISTENER_SUBJECT)
       listenerReady()
     })
   })

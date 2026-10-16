@@ -25,6 +25,7 @@ async function retryWaitingSurfaces(): Promise<void> {
   const request = retryCredentialStore(async () => {
     await useProvidersStore().loadAccounts()
     await Promise.all(waiting.filter(surface => surfaces.has(surface)).map(surface => surface.reload()))
+    useMessagesStore().dismissKey('credential-store:focus-retry')
   }).catch((reason: unknown) => {
     useMessagesStore().add({ key: 'credential-store:focus-retry',
       failure: { kind: 'provider-account', code: CREDENTIAL_STORE_UNAVAILABLE_CODE },

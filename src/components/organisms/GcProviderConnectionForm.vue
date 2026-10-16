@@ -75,7 +75,11 @@ function startCountdown(seconds: number): void {
 async function copyUserCode(code: string): Promise<void> {
   try {
     await writeText(code)
-    if (copiedForCode === code) copyState.value = 'copied'
+    if (copiedForCode === code) {
+      copyState.value = 'copied'
+      backgroundTasks.resolveFailure({ kind: 'component-progress', repoPath: null,
+        subject: copy.signInTitle, identityKey: 'copy-sign-in-code' })
+    }
   } catch {
     if (copiedForCode === code) backgroundTasks.recordFailure({ kind: 'component-progress',
       subject: copy.signInTitle, identityKey: 'copy-sign-in-code' }, copy.signInCopyFailed, null)

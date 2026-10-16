@@ -9,6 +9,7 @@ export function useIndexedCommitReveal(
   path: Ref<string | null>, snapshot: Ref<string | null>, indexedCount: Ref<number>,
   complete: Ref<boolean>, target: Ref<{ sha: string } | null>,
   reveal: (index: number) => void, report: (message: string | null) => void,
+  resolved?: () => void,
 ): void {
   let generation = 0
   let busy = false
@@ -48,6 +49,7 @@ export function useIndexedCommitReveal(
         if (index >= count) return
         revealed = { target: request.selection, snapshot: request.token }
         report(null)
+        resolved?.()
         reveal(index)
       } catch (reason: unknown) {
         if (owned !== generation) return

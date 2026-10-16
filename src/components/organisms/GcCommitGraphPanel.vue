@@ -187,12 +187,13 @@ async function openGraphWorktree(request: { path: string; repositoryKey: string 
   const epoch = refScopeEpoch
   const tabId = store.activeTabId
   const ownsOpenTab = () => epoch === refScopeEpoch && tabId !== null && workspace.tabFor(tabId)?.repoPath === repositoryKey
+  const key = `worktree-open:${JSON.stringify([repositoryKey, request.path])}`
   refOperationPending.value = true
   try {
     const failure = await navigation.openWorktree(repositoryKey, request.path)
-    if (failure !== null && ownsOpenTab()) toasts.show({ key: `worktree-open:${repositoryKey}`, kind: 'error', message: failure.message })
+    if (failure !== null && ownsOpenTab()) toasts.show({ key, kind: 'error', message: failure.message })
   } catch (reason: unknown) {
-    if (ownsOpenTab()) toasts.show({ key: `worktree-open:${repositoryKey}`, kind: 'error', message: errorMessage(reason, GRAPH_REF_MENU_COPY.failed) })
+    if (ownsOpenTab()) toasts.show({ key, kind: 'error', message: errorMessage(reason, GRAPH_REF_MENU_COPY.failed) })
   } finally {
     if (epoch === refScopeEpoch) refOperationPending.value = false
   }

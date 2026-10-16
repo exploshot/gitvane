@@ -678,5 +678,5 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     if (task !== undefined && (task.subject === null || Number(task.subject) < revision)) task.subject = String(revision)
   }
 
-  return { tasks, failures: history, running, queued, completed, begin, reveal, setPhase, observeStatus, observeNotices, observeGaps, setJob, submitted, report, setCancelling, describe, settle, abandon, finishClone, abandonOwner, fail, warn, recordFailure: publishFailure, recordIndexingFailure, openCompletedClone, cancel, dismiss, retry, track, trackMailboxRefresh, updateMailboxRefreshRevision }
+  return { tasks, failures: history, running, queued, completed, begin, reveal, setPhase, observeStatus, observeNotices, observeGaps, setJob, submitted, report, setCancelling, describe, settle, abandon, finishClone, abandonOwner, resolveFailure: clearFailures, fail, warn, recordFailure: publishFailure, recordIndexingFailure, openCompletedClone, cancel, dismiss, retry, track, trackMailboxRefresh, updateMailboxRefreshRevision }
 })

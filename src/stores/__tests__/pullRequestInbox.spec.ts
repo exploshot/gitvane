@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PR_INBOX_BUCKETS, PR_INBOX_COPY, PR_INBOX_COUNT_ONLY_LIMIT, PR_INBOX_DELETE_FILTER_ERROR_TOAST_KEY, PR_INBOX_LAST_USED_FILTER_ERROR_TOAST_KEY, PR_INBOX_LIST_LIMIT, PR_INBOX_LOAD_ERROR_TOAST_KEY, PR_INBOX_SAVE_FILTER_ERROR_TOAST_KEY, PR_INBOX_SERVER_STAMPED_AT, PR_INBOX_SYNC_ERROR_TOAST_KEY } from '@/constants/pullRequestInbox'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
-import { DASHBOARD_PR_LOAD_ERROR_KEY } from '@/constants/dashboardPullRequests'
+import { DASHBOARD_PR_EVENT_ERROR_KEY, DASHBOARD_PR_LOAD_ERROR_KEY } from '@/constants/dashboardPullRequests'
 import { prInboxAccountFailureMessageKey } from '@/constants/pullRequestInboxMessages'
 import { isPrInboxPage } from '@/api/pullRequestInbox'
 import { prInboxFieldsFromFilter, prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
@@ -242,6 +242,25 @@ describe('pull request inbox store', () => {
     expect(store.dashboardError).not.toBeNull()
   })
 
+  it('dismisses only the recovered dashboard load failure after a successful reload', async () => {
+    const store = usePullRequestInboxStore()
+    mockCommands.listPullRequestInbox.mockRejectedValueOnce(new Error('offline'))
+    await store.loadDashboard()
+    store.reportDashboardEventError('event offline')
+    const messages = useMessagesStore()
+    const toasts = useToastStore()
+    expect(messages.items).toHaveLength(2)
+    expect(toasts.items).toHaveLength(2)
+
+    await store.loadDashboard()
+
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(4)
+    expect(store.dashboardError).toBeNull()
+    expect(messages.items.map(item => item.key)).toEqual([DASHBOARD_PR_EVENT_ERROR_KEY])
+    expect(toasts.items.map(item => item.key)).toEqual([DASHBOARD_PR_EVENT_ERROR_KEY])
+    expect(messages.items.some(item => item.key === DASHBOARD_PR_LOAD_ERROR_KEY)).toBe(false)
+  })
+
   it('publishes a failed account once when both dashboard buckets report it', async () => {
     const failed = inboxAccountStatus({ state: { kind: 'failed', reason: 'authentication' } })
     mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
@@ -456,6 +475,28 @@ describe('pull request inbox store', () => {
     expect(useMessagesStore().items.find(message => message.key === 'pr-inbox-status-refresh')?.count).toBe(2)
     expect(toastStore.items.find(toast => toast.key === 'pr-inbox-status-refresh')?.message)
       .toBe(`${PR_INBOX_COPY.operationFailed} (${MESSAGE_COPY.repeated(2)})`)
+  })
+
+  it('dismisses only the recovered account-status refresh failure', async () => {
+    const store = usePullRequestInboxStore()
+    await store.load()
+    mockCommands.listPullRequestInbox.mockRejectedValueOnce(new Error('offline'))
+    await store.refreshAccountStatuses()
+    const messages = useMessagesStore()
+    const toasts = useToastStore()
+    messages.add({ key: 'unrelated-status-refresh',
+      identity: { kind: 'pr-inbox-status-refresh', subject: 'reviewRequested' },
+      severity: 'error', source: PR_INBOX_COPY.tabs, text: PR_INBOX_COPY.operationFailed })
+    expect(messages.items).toHaveLength(2)
+    expect(toasts.items).toHaveLength(2)
+
+    await store.refreshAccountStatuses()
+
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(3)
+    expect(store.statusRefreshError).toBeNull()
+    expect(messages.items).toMatchObject([{ identity: { kind: 'pr-inbox-status-refresh', subject: 'reviewRequested' } }])
+    expect(toasts.items).toHaveLength(1)
+    expect(toasts.items[0]?.key).toBe(messages.items[0]?.key)
   })
 
   it('discards account status returned after a newer full load', async () => {

@@ -66,11 +66,21 @@ function publishDiffFailure(repoPath: string | null, target: DiffTarget, path: s
     failure: { kind: 'diff', code: error.code, repository: repoPath } }, { toast: !isSchedulerSaturated(error) })
 }
 
+function resolveDiffFailure(repoPath: string | null, target: DiffTarget, path: string | null): void {
+  useMessagesStore().dismissIdentity({ kind: 'diff', subject: JSON.stringify([repoPath, target, path]) },
+    { kind: 'diff', repository: repoPath })
+}
+
 function publishRemoteEntriesFailure(repoPath: string, failure: IpcError): void {
   useMessagesStore().add({ key: `repository-remotes:${repoPath}`,
     identity: { kind: 'component-progress', subject: JSON.stringify([repoPath, WORKBENCH_COPY.remoteLoading]) },
     severity: 'error', source: WORKBENCH_COPY.remoteLoading, text: failure.message,
     failure: { kind: 'repository-remotes', code: failure.code, repository: repoPath } })
+}
+
+function resolveRemoteEntriesFailure(repoPath: string): void {
+  useMessagesStore().dismissIdentity({ kind: 'component-progress', subject: JSON.stringify([repoPath, WORKBENCH_COPY.remoteLoading]) },
+    { kind: 'repository-remotes', repository: repoPath })
 }
 
 async function fetchWorktreeRows(repoPath: string, worktrees: Worktree[], lane: ReadLane = READ_LANE.interactive): Promise<Result<WorktreeRow[], IpcError>> {
@@ -279,8 +289,13 @@ function sameRepositoryFailure(left: IpcError | null, right: IpcError): boolean 
 
 function publishStagingFailure(repoPath: string | null, key: string, error: IpcError): void {
   useBackgroundTasksStore().recordFailure({ kind: 'component-progress', repoPath,
-    subject: STAGING_COPY.staging, identityKey: JSON.stringify([key, error.code, error.message]) },
+    subject: STAGING_COPY.staging, identityKey: key },
     error.message, null, true, error.code)
+}
+
+function resolveStagingFailure(repoPath: string | null, key: string): void {
+  useBackgroundTasksStore().resolveFailure({ kind: 'component-progress', repoPath,
+    subject: STAGING_COPY.staging, identityKey: key })
 }
 
 const repositoryLoads = new WeakMap<object, Map<TabId, RepositoryLoadEntry>>()
@@ -750,7 +765,10 @@ export const useRepositoryStore = defineStore('repository', {
   },
   actions: {
     validateCommandData(data: unknown, valid: (data: unknown) => boolean, path: string, publish: boolean): boolean {
-      if (valid(data)) return true
+      if (valid(data)) {
+        useMessagesStore().dismissKey(`repository-command:${path}:invalid`)
+        return true
+      }
       if (publish) useMessagesStore().add({ key: `repository-command:${path}:invalid`, severity: 'error',
         source: REPOSITORY_COMMAND_COPY.error, text: REPOSITORY_COMMAND_COPY.invalid })
       return false
@@ -785,8 +803,9 @@ export const useRepositoryStore = defineStore('repository', {
       openWorktree: (parentRepoPath: string, worktreePath: string) => Promise<IpcError | null>,
       isCurrent: () => boolean): Promise<{ failure: string | null; selectedSha: string | null }> {
       const messages = useMessagesStore()
+      const failureKey = `graph-ref:${JSON.stringify([request.repositoryKey, action, request])}`
       const reject = (failure: string): { failure: string; selectedSha: null } => {
-        if (isCurrent()) messages.add({ key: `graph-ref:${JSON.stringify([request.repositoryKey, action, request])}`, severity: 'error',
+        if (isCurrent()) messages.add({ key: failureKey, severity: 'error',
           source: GRAPH_REF_MENU_COPY.heading, text: failure })
         return { failure, selectedSha: null }
       }
@@ -801,11 +820,13 @@ export const useRepositoryStore = defineStore('repository', {
           if (parentRepoPath === null) return reject(GRAPH_REF_MENU_COPY.unavailable)
           const failure = await openWorktree(parentRepoPath, entry.worktreePath)
           if (!isCurrent()) return { failure: null, selectedSha: null }
+          if (failure === null) messages.dismissKey(failureKey)
           return failure === null ? { failure: null, selectedSha: null } : reject(failure.message)
         }
         if (action === 'switch' && await this.checkoutBranch(entry.fullName)) {
           const currentBranch = this.currentBranch
           if (!isCurrent() || currentBranch === undefined || currentBranch.fullName !== entry.fullName) return { failure: null, selectedSha: null }
+          messages.dismissKey(failureKey)
           return { failure: null, selectedSha: currentBranch.targetSha }
         }
         if (!isCurrent()) return { failure: null, selectedSha: null }
@@ -1041,6 +1062,7 @@ export const useRepositoryStore = defineStore('repository', {
           this.publishBranchCheckoutFailure(scope, { code: 'git', message: SWITCHER_COPY.changedDuringReload })
           return false
         }
+        useMessagesStore().dismissKey(JSON.stringify(['branch-checkout', repoPath]))
         return true
       } catch (reason: unknown) {
         const live = this.resolveTab(scope)
@@ -1285,6 +1307,7 @@ export const useRepositoryStore = defineStore('repository', {
         void this.loadDiff(false, scope).catch(refreshFailed)
         if (waitForRefresh) await statusRefresh
         else void statusRefresh.catch(refreshFailed)
+        resolveStagingFailure(repoPath, messageOperation)
         return true
       } catch (reason: unknown) {
         const live = this.resolveTab(scope)
@@ -1440,7 +1463,8 @@ export const useRepositoryStore = defineStore('repository', {
       }
       const key = stagingKey('file', path)
       const completed = await this.mutateStaging(key, () => verb === 'stage'
-        ? commands.stageFile(repoPath, path) : commands.unstageFile(repoPath, path), scope, true, publishFailure)
+        ? commands.stageFile(repoPath, path) : commands.unstageFile(repoPath, path), scope, true, publishFailure,
+      JSON.stringify([verb, key]))
       if (!completed) {
         const live = this.resolveTab(scope)
         if (live !== null && previousStatus !== null
@@ -1541,9 +1565,11 @@ export const useRepositoryStore = defineStore('repository', {
         return
       }
       const key = stagingKey('hunk', confirmation.id)
-      await this.mutateStaging(key,
+      const completed = await this.mutateStaging(key,
         () => commands.discardHunk(confirmation.repoPath, { id: confirmation.id, lines: copyHunkLines(confirmation.lines) }),
         scope, false, true, JSON.stringify([STAGING_COPY.discard, key]))
+      if (completed) useBackgroundTasksStore().resolveFailure({ kind: 'component-progress', repoPath: confirmation.repoPath,
+        subject: STAGING_COPY.discard, identityKey: confirmation.id })
     },
 
     resetWorktrees(tabId: TabId | null = null): void {
@@ -1662,6 +1688,10 @@ export const useRepositoryStore = defineStore('repository', {
         }
         settled.state.worktreeRows = rows.data
         settled.state.worktreeLoadState = 'ready'
+        useMessagesStore().dismissKey(JSON.stringify(['worktree-status', repoPath, null]))
+        for (const row of rows.data) {
+          if (row.error === null) useMessagesStore().dismissKey(JSON.stringify(['worktree-status', repoPath, row.worktree.path]))
+        }
         const rowFailure = rows.data.find(row => row.error !== null)?.error ?? null
         if (rowFailure === null) tasks.settle(task)
         else tasks.fail(task, rowFailure.message, null, true, rowFailure.code)
@@ -1719,6 +1749,7 @@ export const useRepositoryStore = defineStore('repository', {
         this.publishLazyWorktreeFailure(repoPath, null, updates.error)
         return
       }
+      useMessagesStore().dismissKey(JSON.stringify(['worktree-status', repoPath, null]))
       for (const [position, item] of pending.entries()) {
         const row = settled.state.worktreeRows[item.index]
         if (row?.state === null && row.error === null) {
@@ -1726,6 +1757,7 @@ export const useRepositoryStore = defineStore('repository', {
           if (update === undefined) continue
           settled.state.worktreeRows[item.index] = update
           if (update.error !== null) this.publishLazyWorktreeFailure(repoPath, item.worktree.path, update.error)
+          else useMessagesStore().dismissKey(JSON.stringify(['worktree-status', repoPath, item.worktree.path]))
         }
       }
     },
@@ -1765,6 +1797,8 @@ export const useRepositoryStore = defineStore('repository', {
         }
         live.state.worktreeRows = live.state.worktreeRows.map(item => item.worktree.path === path
           ? { worktree: result.data.worktree, state: result.data, error: null } : item)
+        useBackgroundTasksStore().resolveFailure({ kind: 'component-progress', repoPath,
+          subject: WORKTREE_COPY.heading, identityKey: path })
         this.requestWorktreeRemoval(path, scope)
       } catch (reason: unknown) {
         const live = current()
@@ -1913,6 +1947,7 @@ export const useRepositoryStore = defineStore('repository', {
         if (result.status === 'ok' && isAgentWorktreeLeaseList(result.data)) {
           live.state.agentWorktreeLeases = result.data
           live.state.agentWorktreeLeasesUnavailable = false
+          useMessagesStore().dismissKey(`agent-worktree-leases:${repoPath}`)
         } else {
           live.state.agentWorktreeLeasesUnavailable = true
           useMessagesStore().add({ key: `agent-worktree-leases:${repoPath}`,
@@ -1944,7 +1979,10 @@ export const useRepositoryStore = defineStore('repository', {
         this.publishWorktreeActionFailure(tab.state.worktreeError, null, path)
         return false
       }
-      return this.mutateWorktree(() => commands.addWorktree(repoPath, name, path, branch), isWorktreeState, scope)
+      const completed = await this.mutateWorktree(() => commands.addWorktree(repoPath, name, path, branch), isWorktreeState, scope)
+      if (completed) useBackgroundTasksStore().resolveFailure({ kind: 'component-progress', repoPath,
+        subject: WORKTREE_COPY.heading, identityKey: path })
+      return completed
     },
     async mutateWorktree(
       operation: () => Promise<Result<unknown, IpcError>>,
@@ -2151,6 +2189,7 @@ export const useRepositoryStore = defineStore('repository', {
           }
           settled.state[filesKey] = markRaw([result.data])
           settled.state[loadStateKey] = 'ready'
+          if (!history) resolveDiffFailure(repoPath, target, path)
         } catch (reason: unknown) {
           const live = current()
           if (live === null) return
@@ -2328,6 +2367,7 @@ export const useRepositoryStore = defineStore('repository', {
           live.state.workingDiffPath = result.data.some(file => diffFilePath(file) === wantedPath)
             ? wantedPath : first === undefined ? null : diffFilePath(first)
           live.state.diffLoadState = 'ready'
+          resolveDiffFailure(repoPath, target, null)
           if (live.state.workingDiffPath === null) live.state.diffFiles = []
           else if (live.handles.diffFileGeneration === initialFileGeneration || live.state.workingDiffPath !== wantedPath) {
             pendingHydration.promise = this.hydrateDiffFile('working', scope, preserve)
@@ -2389,6 +2429,7 @@ export const useRepositoryStore = defineStore('repository', {
         live.state.remoteEntries = result.data
         live.state.remoteEntriesLoaded = true
         live.state.remoteEntriesError = null
+        resolveRemoteEntriesFailure(repoPath)
       } catch (reason: unknown) {
         const live = current()
         if (live !== null) {
@@ -2460,8 +2501,12 @@ export const useRepositoryStore = defineStore('repository', {
           return { status: 'unavailable', error: null }
         }
         if (loaded.state.loadState === 'ready') {
+          useMessagesStore().dismissKey(`repository-contract:${repoPath}`)
           if (useSettingsStore().settings.worktrees.pruneStaleOnOpen) void this.pruneStaleWorktreesOnOpen(repoPath)
-          if (loaded.state.graphLoadError === null) tasks.settle(task)
+          if (loaded.state.graphLoadError === null) {
+            tasks.resolveFailure({ kind: 'repository-load', repoPath, subject: null, identityKey: null })
+            tasks.settle(task)
+          }
           else if (TRANSIENT_READ_CODES.has(loaded.state.graphLoadError.code)) {
             if (isSchedulerSaturated(loaded.state.graphLoadError)) tasks.recordFailure(
               { kind: 'repository-load', repoPath }, loaded.state.graphLoadError.message,
@@ -2591,6 +2636,7 @@ export const useRepositoryStore = defineStore('repository', {
       }
       if (failure !== null && current()) useMessagesStore().add({ key: `submodule-open:${repoPath}:${workdirPath}`,
         severity: 'error', source: SUBMODULE_COPY.inspector, text: failure.message })
+      if (failure === null && current()) useMessagesStore().dismissKey(`submodule-open:${repoPath}:${workdirPath}`)
       return failure
     },
     publishWorktreeActionNotice(repoPath: string, notice: string): void {

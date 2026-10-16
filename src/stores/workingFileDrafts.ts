@@ -132,6 +132,7 @@ export const useWorkingFileDraftsStore = defineStore('workingFileDrafts', {
           return { kind: 'unavailable', message, draft: draft ?? null }
         }
         if (draft === undefined || sameVersion(draft.version, data.version)) {
+          useMessagesStore().dismissKey(JSON.stringify([repoPath, path, EDITOR_FAILURE_SCOPE]))
           return { kind: 'editable', content: draft?.content ?? data.content,
             original: data.content, version: data.version, stale: false }
         }

@@ -59,8 +59,12 @@ export const useAgentBusStore = defineStore('agentBus', () => {
   function publishDeliveryRefusals(entries: readonly BusConversationEntry[]): void {
     for (const entry of entries) {
       for (const receipt of entry.receipts) {
-        if (receipt.refusalReason === null) continue
         const id = String(receipt.id)
+        if (receipt.refusalReason === null) {
+          reportedRefusals.delete(id)
+          useMessagesStore().dismissKey(`agent-bus-delivery:${receipt.id}`)
+          continue
+        }
         if (reportedRefusals.get(id) === receipt.refusalReason) continue
         reportedRefusals.set(id, receipt.refusalReason)
         useMessagesStore().add({ key: `agent-bus-delivery:${receipt.id}`,
@@ -100,9 +104,12 @@ export const useAgentBusStore = defineStore('agentBus', () => {
     generation += 1
     reportedRefusals.clear()
     const old = unsubscribe
+    const previousPrincipal = principalId.value
     unsubscribe = null
-    if (old !== null) void old().catch(reason => {
-      useMessagesStore().add({ key: `agent-bus:unsubscribe:${String(reason)}`, severity: 'error',
+    if (old !== null) void old().then(() => {
+      if (previousPrincipal !== null) useMessagesStore().dismissKey(`agent-bus:unsubscribe:${previousPrincipal}`)
+    }).catch(reason => {
+      useMessagesStore().add({ key: `agent-bus:unsubscribe:${previousPrincipal}`, severity: 'error',
         source: AGENT_BUS_COPY.title, text: reason instanceof Error ? reason.message : String(reason) })
     })
     principalId.value = null
@@ -171,6 +178,7 @@ export const useAgentBusStore = defineStore('agentBus', () => {
         const earliestUnread = probe.rows[0]
         hasMore.value = earliestUnread !== undefined && earliestUnread.message.seq < oldestRecent.message.seq
       }
+      useMessagesStore().dismissKey(`agent-bus:refresh:${principal}`)
     })()
     pageRequest = request
     try { await request } finally { if (pageRequest === request) pageRequest = null }
@@ -191,7 +199,7 @@ export const useAgentBusStore = defineStore('agentBus', () => {
           if (!current(principal, epoch)) return
           await refresh(principal, epoch)
         })().catch(reason => {
-          publishFailure(reason, principal, epoch, `agent-bus:refresh:${principal}:${String(reason)}`)
+          publishFailure(reason, principal, epoch, `agent-bus:refresh:${principal}`)
         })
       })
       if (!current(principal, epoch)) {
@@ -214,8 +222,9 @@ export const useAgentBusStore = defineStore('agentBus', () => {
       }
       if (failedPhase()) return
       phase.value = 'ready'
+      useMessagesStore().dismissKey(`agent-bus:open:${principal}`)
     } catch (reason) {
-      publishFailure(reason, principal, epoch, `agent-bus:open:${principal}:${String(reason)}`)
+      publishFailure(reason, principal, epoch, `agent-bus:open:${principal}`)
     }
   }
 
@@ -236,13 +245,15 @@ export const useAgentBusStore = defineStore('agentBus', () => {
   }
 
   async function bridgeReviewThread(id: string, reviewRef: string, comments: readonly ProviderReviewComment[]): Promise<boolean> {
+    const failureKey = JSON.stringify(['review-bridge', id, reviewRef, comments.map(comment => comment.id)])
     try {
       let bridge: BusReviewBridge | null = null
       for (const comment of comments) bridge = await bridgeReviewBusComment(reviewRef, comment.id, comment.body)
       if (bridge !== null) focusBridge(bridge)
+      useMessagesStore().dismissKey(failureKey)
       return true
     } catch (reason) {
-      useMessagesStore().add({ key: `review:bridge:${id}`, severity: 'error', source: PROVIDER_COPY.title,
+      useMessagesStore().add({ key: failureKey, severity: 'error', source: PROVIDER_COPY.title,
         text: reason instanceof Error ? reason.message : AGENT_BUS_COPY.reviewBridgeFailed })
       return false
     }
@@ -250,7 +261,7 @@ export const useAgentBusStore = defineStore('agentBus', () => {
 
   function reportMailboxFailure(runId: string, message: string,
     operation?: 'mode' | 'page' | 'release', principalId?: string): void {
-    const key = operation === undefined ? `agent-mailbox:${runId}:${message}`
+    const key = operation === undefined ? `agent-mailbox:refresh:${runId}`
       : `agent-mailbox:${operation}:${runId}:${principalId}`
     useMessagesStore().add({ key, severity: 'error', source: AGENT_BUS_COPY.runMailboxes, text: message })
   }
@@ -259,9 +270,12 @@ export const useAgentBusStore = defineStore('agentBus', () => {
     const principal = principalId.value
     if (principal === null || !hasMore.value) return
     const epoch = generation
-    try { await load(principal, epoch) }
+    try {
+      await load(principal, epoch)
+      if (current(principal, epoch)) useMessagesStore().dismissKey(`agent-bus:page:${principal}`)
+    }
     catch (reason) {
-      publishFailure(reason, principal, epoch, `agent-bus:page:${principal}:${String(reason)}`)
+      publishFailure(reason, principal, epoch, `agent-bus:page:${principal}`)
     }
   }
 
@@ -272,9 +286,12 @@ export const useAgentBusStore = defineStore('agentBus', () => {
     pending.value = true
     try {
       await setBusMailboxMode(principal, mode)
-      if (current(principal, epoch)) mailboxMode.value = mode
+      if (current(principal, epoch)) {
+        mailboxMode.value = mode
+        useMessagesStore().dismissKey(`agent-bus:mode:${principal}:${mode}`)
+      }
     } catch (reason) {
-      publishFailure(reason, principal, epoch, `agent-bus:mode:${principal}:${String(reason)}`)
+      publishFailure(reason, principal, epoch, `agent-bus:mode:${principal}:${mode}`)
     }
     finally { if (current(principal, epoch)) pending.value = false }
   }
@@ -289,8 +306,9 @@ export const useAgentBusStore = defineStore('agentBus', () => {
       if (!current(principal, epoch)) return
       const row = rows.value.find(item => item.delivery?.id === deliveryId)
       if (row?.delivery !== undefined && row.delivery !== null) row.delivery.state = 'pending'
+      useMessagesStore().dismissKey(`agent-bus:release:${deliveryId}`)
     } catch (reason) {
-      publishFailure(reason, principal, epoch, `agent-bus:release:${deliveryId}:${String(reason)}`)
+      publishFailure(reason, principal, epoch, `agent-bus:release:${deliveryId}`)
     }
     finally { if (current(principal, epoch)) pending.value = false }
   }
@@ -307,8 +325,9 @@ export const useAgentBusStore = defineStore('agentBus', () => {
         idempotencyKey: crypto.randomUUID(), parentMessageId: last.message.id,
       })
       if (current(principal, epoch)) await refresh(principal, epoch)
+      if (current(principal, epoch)) useMessagesStore().dismissKey(`agent-bus:reply:${last.message.id}`)
     } catch (reason) {
-      publishFailure(reason, principal, epoch, `agent-bus:reply:${last.message.id}:${String(reason)}`)
+      publishFailure(reason, principal, epoch, `agent-bus:reply:${last.message.id}`)
     }
     finally { if (current(principal, epoch)) pending.value = false }
   }

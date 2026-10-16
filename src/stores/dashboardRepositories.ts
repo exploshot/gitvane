@@ -165,6 +165,7 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
       const snapshot: DashboardRepositorySnapshot = { phase: 'ready', status: status.data, branches: null,
         checkedAt: Date.now(), message: WORKSPACE_COPY.branchUnavailable, detail: null }
       snapshots.value[path] = snapshot
+      messages.dismissKey(`repository-status:${path}`)
       try {
         const branches = await retryRead(() => fetchBranches(path))
         if (!current()) return
@@ -179,6 +180,7 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
             source: WORKSPACE_COPY.identityChangedSource, text: WORKSPACE_COPY.invalidBranchesResponse })
         } else {
           snapshots.value[path] = { ...snapshot, branches: branches.data, message: null }
+          messages.dismissKey(`repository-branches:${path}`)
         }
       } catch (reason: unknown) {
         if (current()) {
@@ -310,6 +312,7 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
       if (disposed) stop()
       else {
         stopNativeFocus = stop
+        messages.dismissKey(FOCUS_REFRESH_TOAST_KEY)
         toasts.remove(FOCUS_REFRESH_TOAST_KEY)
       }
     }).catch((reason: unknown) => {

@@ -4,7 +4,9 @@ import { onBeforeUnmount, onMounted } from 'vue'
 
 import { isLocalCloneProgressEvent } from '@/composables/remoteCloneEvents'
 import { LOCAL_CLONE_PROGRESS_EVENT } from '@/constants/remoteClone'
+import { LOCAL_CLONE_COPY, LOCAL_CLONE_LISTENER_TASK_KEY } from '@/constants/localClone'
 import { useLocalCloneStore } from '@/stores/localClone'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
 // see NGG-335/NGG-346: local_clone.rs has no session/window-registration
 // step, so this listener's lifecycle is the mounted component's, unlike
@@ -21,7 +23,11 @@ export function useLocalCloneWindow(): void {
       clones.applyProgressEvent(event.payload)
     }).then(stop => {
       if (!alive) stop()
-      else unlisten = stop
+      else {
+        unlisten = stop
+        useBackgroundTasksStore().resolveFailure({ kind: 'component-progress', repoPath: null,
+          subject: LOCAL_CLONE_COPY.progressListener, identityKey: LOCAL_CLONE_LISTENER_TASK_KEY })
+      }
     }).catch(() => {
       if (alive) clones.reportListenerFailure()
     })

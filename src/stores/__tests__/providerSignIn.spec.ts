@@ -104,7 +104,7 @@ describe('browser sign-in lifecycle', () => {
     await vi.advanceTimersByTimeAsync(1000)
     await starting
     expect(store.error).toBe('IPC unavailable')
-    expect(useMessagesStore().items.filter(item => item.key === 'provider-account:sign-in-poll')).toHaveLength(1)
+    expect(useMessagesStore().items.filter(item => item.key === JSON.stringify(['provider-account', 'sign-in-poll', 'attempt-a']))).toHaveLength(1)
     expect(store.signIn?.attemptId).toBe('attempt-a')
     expect(store.signingIn).toBe(true)
     commands.cancelProviderSignIn.mockResolvedValue({ status: 'ok', data: status('cancelled') })
@@ -119,7 +119,7 @@ describe('browser sign-in lifecycle', () => {
     await store.cancelSignIn()
     expect(store.signIn?.state).toBe('exchanging')
     expect(store.error).toBe('IPC disconnected')
-    expect(useMessagesStore().items.filter(item => item.key === 'provider-account:sign-in-cancel')).toHaveLength(1)
+    expect(useMessagesStore().items.filter(item => item.key === JSON.stringify(['provider-account', 'sign-in-cancel', 'attempt-a']))).toHaveLength(1)
     expect(store.signInCancelling).toBe(false)
   })
 

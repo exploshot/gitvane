@@ -40,7 +40,10 @@ export const useAgentEnvironmentStore = defineStore('agentEnvironment', () => {
       if (action === 'rebuild') await rebuildAgentEnvironment(path)
       if (action === 'prune') await pruneAgentEnvironments()
       const fresh = await getAgentEnvironmentStatus(path)
-      if (generation === epoch) status.value = fresh
+      if (generation === epoch) {
+        status.value = fresh
+        useMessagesStore().dismissKey(`agent-environment:${action}:${path}`)
+      }
       tasks.settle(task)
     } catch (reason: unknown) {
       tasks.abandon(task)

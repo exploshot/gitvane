@@ -51,7 +51,7 @@ describe('provider browser connection form', () => {
     await flushPromises()
     await wrapper.findAll('button').find(button => button.text() === copy.signInGithub)!.trigger('click')
     await flushPromises()
-    expect(useMessagesStore(pinia).items.filter(item => item.key === 'provider-account:sign-in')).toHaveLength(1)
+    expect(useMessagesStore(pinia).items.filter(item => item.key === JSON.stringify(['provider-account', 'sign-in', JSON.stringify(['gitHub', 'full'])]))).toHaveLength(1)
   })
   it('defaults to browser actions with manual credentials collapsed and scopes explicit', async () => {
     const { wrapper, start } = setup()

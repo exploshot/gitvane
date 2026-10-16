@@ -14,6 +14,7 @@ import { isSuperseded } from '@/utils/superseded'
 import { HISTORY_SEARCH_COPY as copy, HISTORY_SEARCH_JOB_KEY, HISTORY_SEARCH_MAX_EXAMINED, HISTORY_SEARCH_MAX_HITS, HISTORY_SEARCH_MAX_PATTERN_BYTES, HISTORY_SEARCH_POLL_MS } from '@/constants/historySearch'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
 import { commands } from '@/types/generated/bindings'
 import type { HistorySearchHit, HistorySearchOutcome, JobId } from '@/types/generated/bindings'
 import { issueJobId } from '@/utils/jobId'
@@ -94,6 +95,7 @@ async function submit(): Promise<void> {
     toasts.show({ key: `${queryKey}:invalid`, kind: 'error', message: copy.invalid })
     return
   }
+  useMessagesStore().dismissKey(`${queryKey}:invalid`)
   generation += 1
   clear()
   const run = generation

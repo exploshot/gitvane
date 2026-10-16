@@ -6,6 +6,7 @@ import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { commands } from '@/api/ipcCommands'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRemoteWorkersStore } from '@/stores/remoteWorkers'
+import { useMessagesStore } from '@/stores/messages'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import type {
   IpcError, RemoteDeploymentConsentGrant, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
@@ -73,6 +74,7 @@ export function useRemoteDeploymentConsent() {
       if (result.data.resourceBundleStatus === 'failedVerification') {
         useRemoteWorkersStore().reportConsentBundleFailure(remoteDeploymentConsentKey(target))
       }
+      else useMessagesStore().dismissKey(`remote-consent:bundle:${remoteDeploymentConsentKey(target)}`)
       useBackgroundTasksStore().settle(taskId)
       return result.data
     } catch (reason: unknown) {
@@ -103,6 +105,7 @@ export function useRemoteDeploymentConsent() {
         return null
       }
       useBackgroundTasksStore().settle(taskId)
+      useMessagesStore().dismissKey(`remote-consent:grant:${identityKey}`)
       return result.data
     } catch (reason: unknown) {
       const error = worktreeError(reason)
@@ -134,6 +137,9 @@ export function useRemoteDeploymentConsent() {
       const result = await commands.listRemoteDeploymentConsent()
       if (result.status === 'error') { listError.value = result.error; return }
       grants.value = result.data.grants
+      for (const message of useMessagesStore().items) {
+        if (message.key.startsWith('remote-consent-grants:unreadable:')) useMessagesStore().dismiss(message.id)
+      }
       if (result.data.unreadableCount > 0) useRemoteWorkersStore().reportUnreadableRemoteConsentGrants(result.data.unreadableCount)
     } catch (reason: unknown) {
       listError.value = worktreeError(reason)
@@ -155,6 +161,7 @@ export function useRemoteDeploymentConsent() {
       }
       if (!result.data) staleKey.value = key
       await list()
+      if (result.data) useMessagesStore().dismissKey(`remote-consent-grants:revoke:${key}`)
       return result.data
     } catch (reason: unknown) {
       listError.value = worktreeError(reason)

@@ -359,7 +359,7 @@ it('toasts a rejected branch IPC failure for a live remote session', async () =>
 
   expect(ipc.listBranches).toHaveBeenCalledWith(endpoint)
   expect(useToastStore().items).toEqual([expect.objectContaining({
-    key: `repository-issues:${endpoint}`, kind: 'error', message: copy.loadFailed,
+    key: `repository-issues:branches:${endpoint}:`, kind: 'error', message: copy.loadFailed,
   })])
 })
 
@@ -385,7 +385,7 @@ it('toasts a remote protocol refusal from listBranches', async () => {
   await flushPromises()
 
   expect(useToastStore().items).toEqual([expect.objectContaining({
-    key: `repository-issues:${endpoint}`, kind: 'error', message: copy.loadFailed,
+    key: `repository-issues:branches:${endpoint}:`, kind: 'error', message: copy.loadFailed,
   })])
 })
 

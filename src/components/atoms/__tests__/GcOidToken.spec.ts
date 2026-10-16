@@ -23,7 +23,21 @@ describe('GcOidToken', () => {
     await flushPromises()
 
     expect(wrapper.emitted('copyError')).toHaveLength(1)
+    expect(wrapper.emitted('copyError')?.[0]).toEqual(['b'.repeat(40)])
     expect(wrapper.text()).not.toContain(SUBMODULE_COPY.copyFailed)
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  })
+
+  it('reports the copied OID when the clipboard succeeds', async () => {
+    vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } })
+    const oid = 'c'.repeat(40)
+    const wrapper = mount(GcOidToken, { props: { oid } })
+
+    await wrapper.get('[data-ui="oid-token.copy"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.emitted('copySuccess')).toEqual([[oid]])
     wrapper.unmount()
     vi.unstubAllGlobals()
   })

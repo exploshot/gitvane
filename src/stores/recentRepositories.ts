@@ -5,6 +5,7 @@ import { readStoredJson } from '@/utils/storedJson'
 import { invalidateProviderMapping } from '@/composables/providerRepositoryMappingCache'
 import { canonicalRepositoryPath, repositoryDisplay } from '@/composables/useRepositoryPath'
 import { currentRecentRepositoriesKey, currentRecentRepositoriesProfile, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSITORY_PENDING_LIMIT, RECENT_REPOSITORY_PATH_MAX_BYTES } from '@/constants/shell'
+import type { RecentRepositoryProfile } from '@/constants/shell'
 import { commands } from '@/api/ipcCommands'
 import { useMessagesStore } from '@/stores/messages'
 import { WORKSPACE_COPY } from '@/constants/dashboard'
@@ -88,10 +89,14 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
   let flushing: Promise<void> | null = null
   const pending: Mutation[] = []
 
-  function reportFailure(kind: string, reason: unknown): void {
+  function failureKey(profile: RecentRepositoryProfile, kind: string): string {
+    return JSON.stringify(['recent-repository', profile, kind])
+  }
+
+  function reportFailure(profile: RecentRepositoryProfile, kind: string, reason: unknown): void {
     const code = ipcErrorCode(reason) ?? 'ipc'
     const message = errorMessage(reason, WORKSPACE_COPY.accessUnavailable)
-    messages.add({ key: `recent-repository-${kind}`, severity: 'error',
+    messages.add({ key: failureKey(profile, kind), severity: 'error',
       source: WORKSPACE_COPY.identityChangedSource,
       text: message,
       failure: { kind, code } })
@@ -125,20 +130,23 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
         const result = await commands.loadRecentRepositories(profile, readRecentRepositories())
         if (result.status === 'error' || !Array.isArray(result.data) || !result.data.every(isRecentRepository)) {
           storageUnavailable.value = true
-          reportFailure('load', result.status === 'error' ? result.error
+          reportFailure(profile, 'load', result.status === 'error' ? result.error
             : { code: 'validation', message: WORKSPACE_COPY.invalidGrantResponse })
           return
         }
         persisted = normalize(result.data)
         repositories.value = pending.reduce(applyMutation, persisted)
+        messages.dismissKey(failureKey(profile, 'load'))
         const reported = new Set<string>()
         const reportMismatch = (path: string) => {
           if (reported.has(path)) return
           reported.add(path)
-          if (messages.items.some((item) => item.key === `repository-identity-changed:${path}`)) return
-          messages.add({ key: `repository-identity-changed:${path}`, severity: 'error',
+          const subject = JSON.stringify([profile, path])
+          if (messages.items.some(item => item.identity.kind === 'repository-open' && item.identity.subject === subject
+            && item.failure?.kind === 'repository-identity')) return
+          messages.add({ key: JSON.stringify(['repository-identity-changed', profile, path]), severity: 'error',
             source: WORKSPACE_COPY.identityChangedSource, text: REPOSITORY_UNAVAILABLE_REASON_COPY.identityChanged,
-            detail: path, identity: { kind: 'repository-open', subject: path },
+            detail: path, identity: { kind: 'repository-open', subject },
             failure: { kind: 'repository-identity', code: 'repository_identity_changed', repository: path } })
         }
         for (const entry of persisted) if (entry.availability === 'identityChanged') reportMismatch(entry.path)
@@ -146,7 +154,7 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
           const grants = await commands.listRepositoryGrants()
           if (grants.status === 'error' || !isRecord(grants.data) || !Array.isArray(grants.data.grants)) {
             storageUnavailable.value = true
-            reportFailure('grant-list', grants.status === 'error' ? grants.error
+            reportFailure(profile, 'grant-list', grants.status === 'error' ? grants.error
               : { code: 'validation', message: WORKSPACE_COPY.invalidGrantResponse })
             return
           }
@@ -154,21 +162,28 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
             if (!isRecord(grant) || typeof grant.identityChanged !== 'boolean'
               || typeof grant.canonicalPath !== 'string') {
               storageUnavailable.value = true
-              reportFailure('grant-list', { code: 'validation', message: WORKSPACE_COPY.invalidGrantResponse })
+              reportFailure(profile, 'grant-list', { code: 'validation', message: WORKSPACE_COPY.invalidGrantResponse })
               return
             }
             if (grant.identityChanged) reportMismatch(grant.canonicalPath)
           }
+          messages.dismissKey(failureKey(profile, 'grant-list'))
         } catch (reason: unknown) {
           storageUnavailable.value = true
-          reportFailure('grant-list', reason)
+          reportFailure(profile, 'grant-list', reason)
           return
         }
         loaded = true
         storageUnavailable.value = false
+        for (const item of messages.items) {
+          if (item.failure?.kind === 'repository-identity' && item.failure.repository !== null
+            && item.failure.repository !== undefined
+            && item.identity.subject === JSON.stringify([profile, item.failure.repository])
+            && !reported.has(item.failure.repository)) messages.dismiss(item.id)
+        }
       } catch (reason: unknown) {
         storageUnavailable.value = true
-        reportFailure('load', reason)
+        reportFailure(profile, 'load', reason)
       } finally {
         loading = null
       }
@@ -193,15 +208,16 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
           const result = await commands.replaceRecentRepositories(profile, entries)
           if (result.status === 'error') {
             storageUnavailable.value = true
-            reportFailure('persist', result.error)
+            reportFailure(profile, 'persist', result.error)
             return
           }
         } catch (reason: unknown) {
           storageUnavailable.value = true
-          reportFailure('persist', reason)
+          reportFailure(profile, 'persist', reason)
           return
         }
         persisted = entries
+        messages.dismissKey(failureKey(profile, 'persist'))
         const flushed = new Set(flushingMutations)
         const remaining = pending.filter((mutation) => !flushed.has(mutation))
         pending.splice(0, pending.length, ...remaining)

@@ -160,6 +160,7 @@ export const useSettingsStore = defineStore('settings', {
         const result = await commands.getAgentSettingsStatus()
         if (result.status === 'error') throw result.error
         this.agentStatus = result.data
+        useMessagesStore().dismissKey(SETTINGS_TOAST_KEYS.agentStatus)
         toasts.remove(SETTINGS_TOAST_KEYS.agentStatus)
       } catch {
         this.agentStatus = null
@@ -172,16 +173,19 @@ export const useSettingsStore = defineStore('settings', {
       return this.persist(current => ({ ...current, agents: { ...current.agents, [role]: cli } }))
     },
     setMaxConcurrentAgents(value: number): Promise<boolean> {
+      const key = JSON.stringify([SETTINGS_TOAST_KEYS.save, 'maxConcurrentAgents'])
       if (!Number.isInteger(value) || value < AGENT_SETTINGS_MIN_CONCURRENCY || value > AGENT_SETTINGS_MAX_CONCURRENCY) {
-        useToastStore().show({ key: SETTINGS_TOAST_KEYS.save, kind: 'error', message: AGENT_SETTINGS_COPY.invalidValue })
+        useToastStore().show({ key, kind: 'error', message: AGENT_SETTINGS_COPY.invalidValue })
         return Promise.resolve(false)
       }
       return this.persist(current => ({ ...current, agents: { ...current.agents, maxConcurrentAgents: value } }))
+        .then(saved => { if (saved) useMessagesStore().dismissKey(key); return saved })
     },
     setAgentNetworkPolicy(value: ResolvedAppSettings['sandboxing']['networkPolicy']): Promise<boolean> {
       return this.persist(current => ({ ...current, sandboxing: { ...current.sandboxing, networkPolicy: value } }))
     },
     setSandboxLimit(key: 'cpuCount' | 'memoryBytes' | 'runtimeSeconds' | 'outputBytes', value: number): Promise<boolean> {
+      const failureKey = JSON.stringify([SETTINGS_TOAST_KEYS.save, 'sandboxLimit', key])
       const bounds = {
         cpuCount: [SANDBOX_MIN_CPU, SANDBOX_MAX_CPU],
         memoryBytes: [SANDBOX_MIN_MEMORY_BYTES, SANDBOX_MAX_MEMORY_BYTES],
@@ -190,10 +194,11 @@ export const useSettingsStore = defineStore('settings', {
       } as const
       const [minimum, maximum] = bounds[key]
       if (!Number.isSafeInteger(value) || value < minimum || value > maximum) {
-        useToastStore().show({ key: SETTINGS_TOAST_KEYS.save, kind: 'error', message: AGENT_SETTINGS_COPY.invalidValue })
+        useToastStore().show({ key: failureKey, kind: 'error', message: AGENT_SETTINGS_COPY.invalidValue })
         return Promise.resolve(false)
       }
       return this.persist(current => ({ ...current, sandboxing: { ...current.sandboxing, [key]: value } }))
+        .then(saved => { if (saved) useMessagesStore().dismissKey(failureKey); return saved })
     },
     initializeAppearance(): void {
       applyAppearance(this.settings.appearance, this.interfaceScaleTargetPercent)
@@ -219,6 +224,7 @@ export const useSettingsStore = defineStore('settings', {
           this.interfaceScaleTargetPercent = resolved.appearance.scalePercent ?? DEFAULT_INTERFACE_SCALE_PERCENT
           this.loaded = true
           this.error = null
+          messages.dismissKey(SETTINGS_TOAST_KEYS.load)
           toasts.remove(SETTINGS_TOAST_KEYS.load)
           applyAppearance(this.settings.appearance, this.interfaceScaleTargetPercent)
           await this.migrateReviewDiffLayout()
@@ -252,7 +258,10 @@ export const useSettingsStore = defineStore('settings', {
         this.application = null
         identityErrors.push(SETTINGS_COPY.identityFailed)
       } else this.application = application.value.data
-      if (identityErrors.length === 0) toasts.remove(SETTINGS_TOAST_KEYS.identityRead)
+      if (identityErrors.length === 0) {
+        useMessagesStore().dismissKey(SETTINGS_TOAST_KEYS.identityRead)
+        toasts.remove(SETTINGS_TOAST_KEYS.identityRead)
+      }
       else {
         const message = identityErrors.join(' ')
         this.publishIdentityFailure(message)
@@ -293,6 +302,7 @@ export const useSettingsStore = defineStore('settings', {
           return false
         }
         this.error = null
+        useMessagesStore().dismissKey(SETTINGS_TOAST_KEYS.save)
         toasts.remove(SETTINGS_TOAST_KEYS.save)
         return true
       } catch {
@@ -333,8 +343,10 @@ export const useSettingsStore = defineStore('settings', {
       }
       try {
         globalThis.localStorage.removeItem(LEGACY_REVIEW_DIFF_PREFERENCES_KEY)
+        useMessagesStore().dismissKey(JSON.stringify([SETTINGS_TOAST_KEYS.save, 'reviewDiffMigration']))
       } catch {
-        useToastStore().show({ key: SETTINGS_TOAST_KEYS.save, kind: 'error', message: SETTINGS_COPY.saveFailed })
+        useToastStore().show({ key: JSON.stringify([SETTINGS_TOAST_KEYS.save, 'reviewDiffMigration']),
+          kind: 'error', message: SETTINGS_COPY.saveFailed })
       }
     },
     setDiffLayout(diffLayout: DiffMode): Promise<boolean> {
@@ -381,12 +393,14 @@ export const useSettingsStore = defineStore('settings', {
       return this.persist(current => ({ ...current, appearance: { ...current.appearance, contentWidth } }))
     },
     setPerformanceValue(key: PerformanceKey, value: number): Promise<boolean> {
+      const failureKey = JSON.stringify([SETTINGS_TOAST_KEYS.save, 'performance', key])
       const field = PERFORMANCE_FIELDS.find(candidate => candidate.key === key)
       if (field === undefined || !Number.isSafeInteger(value) || value < field.min || value > field.max) {
-        useToastStore().show({ key: SETTINGS_TOAST_KEYS.save, kind: 'error', message: PERFORMANCE_COPY.invalid })
+        useToastStore().show({ key: failureKey, kind: 'error', message: PERFORMANCE_COPY.invalid })
         return Promise.resolve(false)
       }
       return this.persist(current => ({ ...current, performance: { ...current.performance, [key]: value } }))
+        .then(saved => { if (saved) useMessagesStore().dismissKey(failureKey); return saved })
     },
     resetPerformanceValue(key: PerformanceKey): Promise<boolean> {
       const field = PERFORMANCE_FIELDS.find(candidate => candidate.key === key)
@@ -394,16 +408,18 @@ export const useSettingsStore = defineStore('settings', {
       return this.setPerformanceValue(key, field.defaultValue)
     },
     setKeyboardBinding(id: string, chord: string): Promise<boolean> {
+      const failureKey = JSON.stringify([SETTINGS_TOAST_KEYS.save, 'keyboard', id])
       if (!KEYBOARD_SHORTCUTS.some(shortcut => shortcut.id === id) || !validKeyboardChord(chord)) {
-        useToastStore().show({ key: SETTINGS_TOAST_KEYS.save, kind: 'error', message: KEYBOARD_BINDING_COPY.unknown })
+        useToastStore().show({ key: failureKey, kind: 'error', message: KEYBOARD_BINDING_COPY.unknown })
         return Promise.resolve(false)
       }
       const conflict = keyboardBindingConflict(id, chord, this.settings.keyboard.bindings)
       if (conflict !== null) {
-        useToastStore().show({ key: SETTINGS_TOAST_KEYS.save, kind: 'error', message: conflict })
+        useToastStore().show({ key: failureKey, kind: 'error', message: conflict })
         return Promise.resolve(false)
       }
       return this.persist(current => ({ ...current, keyboard: { bindings: { ...current.keyboard.bindings, [id]: chord } } }))
+        .then(saved => { if (saved) useMessagesStore().dismissKey(failureKey); return saved })
     },
     resetKeyboardBinding(id: string): Promise<boolean> {
       if (!KEYBOARD_SHORTCUTS.some(shortcut => shortcut.id === id)) return Promise.resolve(false)
@@ -422,8 +438,7 @@ export const useSettingsStore = defineStore('settings', {
     setSavedWorkspaceTabCount(count: number): void {
       this.savedWorkspaceTabSequence += 1
       this.savedWorkspaceTabCount = count
-      this.clearSessionError()
-      this.clearSessionReadError()
+      this.clearSessionError('save')
     },
     setBranchIntegrationDefault(defaultOperation: BranchIntegrationDefault): Promise<boolean> {
       return this.persist(current => ({ ...current, branchIntegration: { ...current.branchIntegration, defaultOperation } }))
@@ -449,9 +464,10 @@ export const useSettingsStore = defineStore('settings', {
         },
       })
     },
-    clearSessionError(): void {
-      useToastStore().remove(SETTINGS_TOAST_KEYS.sessionSave)
-      useToastStore().remove(SETTINGS_TOAST_KEYS.sessionRestore)
+    clearSessionError(operation: 'save' | 'restore'): void {
+      const key = operation === 'save' ? SETTINGS_TOAST_KEYS.sessionSave : SETTINGS_TOAST_KEYS.sessionRestore
+      useMessagesStore().dismissKey(key)
+      useToastStore().remove(key)
     },
     publishSessionReadFailure(): void {
       useToastStore().show({
@@ -465,6 +481,7 @@ export const useSettingsStore = defineStore('settings', {
       })
     },
     clearSessionReadError(): void {
+      useMessagesStore().dismissKey(SETTINGS_TOAST_KEYS.sessionRead)
       useToastStore().remove(SETTINGS_TOAST_KEYS.sessionRead)
     },
     dismissError(): void {

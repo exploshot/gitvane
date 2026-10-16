@@ -31,9 +31,13 @@ watch(() => [props.repoPath, props.connectionId, props.issueId], () => {
   transitions.value = []; transitionId.value = ''; commentBody.value = ''
   pullRequestUrl.value = ''; pullRequestTitle.value = ''
 })
-function report(text: string, detail?: string): void {
+type IssueAction = 'load' | 'transition' | 'comment' | 'link'
+function failureKey(action: IssueAction): string {
+  return `jira:${props.repoPath}:${props.connectionId}:${props.issueId}:${action}`
+}
+function report(action: IssueAction, text: string, detail?: string): void {
   failure.value = text
-  messages.add({ key: `jira:${props.connectionId}:${props.issueId}`, severity: 'error',
+  messages.add({ key: failureKey(action), severity: 'error',
     source: copy.actions, text, detail })
 }
 async function loadTransitions(): Promise<void> {
@@ -46,10 +50,11 @@ async function loadTransitions(): Promise<void> {
   try {
     const result = await commands.getJiraTransitions(repoPath, connectionId, issueId)
     if (version !== selectionVersion) return
-    if (result.status === 'error') { report(copy.transitionFailed, result.error.message); return }
+    if (result.status === 'error') { report('load', copy.transitionFailed, result.error.message); return }
     transitions.value = result.data
     transitionId.value = result.data[0]?.id ?? ''
-  } catch (error) { if (version === selectionVersion) report(copy.transitionFailed, String(error)) }
+    messages.dismissKey(failureKey('load'))
+  } catch (error) { if (version === selectionVersion) report('load', copy.transitionFailed, String(error)) }
   finally { if (version === selectionVersion) busy.value = false }
 }
 async function write(action: 'transition' | 'comment' | 'link'): Promise<void> {
@@ -57,7 +62,7 @@ async function write(action: 'transition' | 'comment' | 'link'): Promise<void> {
   if (action === 'transition' && !transitionId.value
     || action === 'comment' && !commentBody.value.trim()
     || action === 'link' && (!pullRequestUrl.value.trim() || !pullRequestTitle.value.trim())) {
-    report(copy.required); return
+    report(action, copy.required); return
   }
   const version = selectionVersion
   const repoPath = props.repoPath
@@ -75,12 +80,13 @@ async function write(action: 'transition' | 'comment' | 'link'): Promise<void> {
         ? await commands.commentOnJiraIssue(repoPath, connectionId, issueId, submittedComment)
         : await commands.linkJiraPullRequest(repoPath, connectionId, issueId, submittedUrl, submittedTitle)
     if (version !== selectionVersion) return
-    if (result.status === 'error') { report(copy.writeFailed, result.error.message); return }
+    if (result.status === 'error') { report(action, copy.writeFailed, result.error.message); return }
+    messages.dismissKey(failureKey(action))
     commentBody.value = ''; pullRequestUrl.value = ''; pullRequestTitle.value = ''
     messages.add({ key: `jira:${props.connectionId}:${props.issueId}:updated`, severity: 'info',
       source: copy.actions, text: copy.updated })
     emit('updated')
-  } catch (error) { if (version === selectionVersion) report(copy.writeFailed, String(error)) }
+  } catch (error) { if (version === selectionVersion) report(action, copy.writeFailed, String(error)) }
   finally { if (version === selectionVersion) busy.value = false }
 }
 </script>

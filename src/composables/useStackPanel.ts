@@ -11,6 +11,7 @@ import { STACK_OUTCOME_LABELS } from '@/constants/stackView';
 import { isStackScopeExclusion, computeStackNextSteps, orderStackTreeNodes, stackNodeDepth, skippedStackBranches } from '@/composables/useStackPlan';
 import { STACK_ABORTABLE_OPERATION_STATES, STACK_COPY, STACK_JOIN_GATE_LABELS, STACK_JOIN_GATE_TONES, STACK_OPERATION_STATE_TONES, STACK_OPERATION_HISTORY_LIMIT, STACK_RESTORE_POINT_CHECKOUT_STALE, STACK_RESTORE_POINT_REFUSAL_COPY, STACK_UNDOABLE_OPERATION_STATES } from '@/constants/stacks';
 import { useRepositoryStore } from '@/stores/repository';
+import { useMessagesStore } from '@/stores/messages';
 import { useProvidersStore } from '@/stores/providers';
 import { openChangeRequestInBrowser } from '@/api/remoteBranchReview';
 import { isStaleCheckoutRefusal, useStacksStore } from '@/stores/stacks';
@@ -111,6 +112,8 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
       reportComponentFailure(backgroundTasks, { repoPath: props.repoPath, subject: STACK_ROW_COPY.checkout, identityKey: branchName }, STACK_ROW_COPY.checkoutFailed)
       return
     }
+    backgroundTasks.resolveFailure({ kind: 'component-progress', repoPath: props.repoPath,
+      subject: STACK_ROW_COPY.checkout, identityKey: branchName })
     if (props.repoPath !== null && stack.value !== null) await stacks.readBranchSummaries(props.repoPath, stack.value)
   }
 
@@ -168,6 +171,8 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
   async function copyBranchName(branchName: string): Promise<void> {
     try {
       await navigator.clipboard.writeText(branchName)
+      backgroundTasks.resolveFailure({ kind: 'component-progress', repoPath: props.repoPath,
+        subject: STACK_ROW_COPY.copyName, identityKey: branchName })
     } catch {
       reportComponentFailure(backgroundTasks, { repoPath: props.repoPath, subject: STACK_ROW_COPY.copyName, identityKey: branchName }, STACK_ROW_COPY.copyFailed)
     }
@@ -190,6 +195,7 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
         return
       }
       nativeChildByBranch.value = result.data.nativeChildByBranch
+      useMessagesStore().dismissKey(`stack-projection:${repoPath}`)
     } catch (reason: unknown) {
       if (current && stacks.stateFor(repoPath).repositoryLoadGeneration === repositoryLoadGeneration) {
         stacks.recordRepositoryFailure(repoPath, reason, repositoryLoadGeneration)
@@ -248,6 +254,10 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
       reportComponentFailure(backgroundTasks, { repoPath: props.repoPath, subject: STACK_VIEW_COPY.createStackProgress, identityKey: 'branch' }, STACK_VIEW_COPY.createStackBranchRequired)
       return
     }
+    backgroundTasks.resolveFailure({ kind: 'component-progress', repoPath: props.repoPath,
+      subject: STACK_VIEW_COPY.createStackProgress, identityKey: 'name' })
+    backgroundTasks.resolveFailure({ kind: 'component-progress', repoPath: props.repoPath,
+      subject: STACK_VIEW_COPY.createStackProgress, identityKey: 'branch' })
     if (await stacks.createStack(props.repoPath, name, createStackTrunk.value, createStackBranch.value)) {
       createStackOpen.value = false
     }

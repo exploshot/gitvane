@@ -117,10 +117,12 @@ export function useDependencyPopover(context: Readonly<Ref<string>>, fetchInsigh
           if (status !== 'clear' || detail !== '') messages.add({ key: `dependency-popover:${subject}`,
             identity: { kind: 'dependency-popover', subject }, severity: 'warning',
             source: DEPENDENCY_DETAIL_COPY.security, text: DEPENDENCY_STATUS_COPY[status], detail: detail || undefined })
+          else messages.dismissKey(`dependency-popover:${subject}`)
           if (result.releases.state === 'offline' || result.releases.state === 'unsupported') messages.add({
             key: `dependency-popover:${subject}:releases`,
             identity: { kind: 'dependency-popover', subject: `${subject}:releases` }, severity: 'warning',
             source: DEPENDENCY_DETAIL_COPY.releases, text: DEPENDENCY_RELEASE_COPY[result.releases.state] })
+          else messages.dismissKey(`dependency-popover:${subject}:releases`)
         } else {
           failure.value = 'invalid'
           messages.add({ key: `dependency-popover:${subject}`, identity: { kind: 'dependency-popover', subject },

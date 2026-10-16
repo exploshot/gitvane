@@ -3,6 +3,7 @@ import { useRebaseStore } from '@/stores/rebase'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
 import { DIFF_COPY } from '@/constants/diff'
 import { errorMessage } from '@/utils/ipcError'
 import { commands } from '@/api/ipcCommands'
@@ -54,17 +55,19 @@ export function useRepositoryModes() {
   async function compareCommits(first: string, second: string): Promise<void> {
     const path = repository.repoPath
     if (path === null) return
+    const key = `${COMPARE_COMMITS_TOAST_KEY}:${JSON.stringify([path, [first, second].sort()])}`
     const tabId = repository.activeTabId
     const generation = repository.loadGeneration
     const isCurrent = () => repository.repoPath === path
       && repository.activeTabId === tabId && repository.loadGeneration === generation
     const fail = (message: string) => {
-      if (isCurrent()) toasts.show({ key: COMPARE_COMMITS_TOAST_KEY, kind: 'error', message })
+      if (isCurrent()) toasts.show({ key, kind: 'error', message })
     }
     const loadedFirst = repository.commitGraph.findIndex(node => node.sha === first)
     const loadedSecond = repository.commitGraph.findIndex(node => node.sha === second)
     if (loadedFirst >= 0 && loadedSecond >= 0) {
       const [older, newer] = loadedFirst > loadedSecond ? [first, second] : [second, first]
+      useMessagesStore().dismissKey(key)
       compareRevisions(older, newer)
       return
     }
@@ -85,6 +88,7 @@ export function useRepositoryModes() {
         return
       }
       const [older, newer] = firstPosition.data > secondPosition.data ? [first, second] : [second, first]
+      useMessagesStore().dismissKey(key)
       compareRevisions(older, newer)
     } catch (reason) {
       fail(errorMessage(reason, DIFF_COPY.compareUnavailable))

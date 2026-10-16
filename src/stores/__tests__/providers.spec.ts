@@ -53,7 +53,20 @@ describe('provider accounts', () => {
     if (outcome === 'returned') commands.connectProvider.mockResolvedValue({ status: 'error', error: { code: 'provider', message: diagnostic } })
     else commands.connectProvider.mockRejectedValue(new Error(diagnostic))
     expect(await useProvidersStore().connect(connectRequest)).toBe(false)
-    expect(useMessagesStore().items.filter(item => item.key === 'provider-account:connect')).toHaveLength(1)
+    expect(useMessagesStore().items.filter(item => item.key === JSON.stringify(['provider-account', 'connect',
+      JSON.stringify([connectRequest.kind, connectRequest.apiOrigin, connectRequest.webOrigin])]))).toHaveLength(1)
+  })
+  it('dismisses a provider connect failure only for the successful endpoint', async () => {
+    const other = { ...connectRequest, apiOrigin: 'https://other.example', webOrigin: 'https://other.example' }
+    commands.connectProvider.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'first failed' } })
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'second failed' } })
+      .mockResolvedValueOnce({ status: 'ok', data: account })
+    const store = useProvidersStore()
+    expect(await store.connect(connectRequest)).toBe(false)
+    expect(await store.connect(other)).toBe(false)
+    expect(await store.connect(connectRequest)).toBe(true)
+    expect(useMessagesStore().items.map(item => item.key)).toEqual([JSON.stringify(['provider-account', 'connect',
+      JSON.stringify([other.kind, other.apiOrigin, other.webOrigin])])])
   })
   it('reports a new pending credential after a resolved credential warning', async () => {
     const store = useProvidersStore()
@@ -370,7 +383,7 @@ describe('provider accounts', () => {
     expect(store.unavailable).toEqual([unavailable])
     expect(store.error).toBe(diagnostic)
     expect(store.busy).toBe(false)
-    expect(useMessagesStore().items.filter(item => item.key === 'provider-account:disconnect')).toHaveLength(1)
+    expect(useMessagesStore().items.filter(item => item.key === JSON.stringify(['provider-account', 'disconnect', account.connectionId]))).toHaveLength(1)
   })
 
   it('keeps usable saved accounts visible alongside credential restoration failures', async () => {

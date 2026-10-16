@@ -58,7 +58,10 @@ export const useCommitOperationsStore = defineStore('commitOperations', {
       }
     },
     canCommitStaged(repo: string | null, stagedCount: number, amend: boolean): boolean {
-      if (amend || stagedCount > 0) return true
+      if (amend || stagedCount > 0) {
+        useMessagesStore().dismissKey(`${repo}:commit-empty`)
+        return true
+      }
       useMessagesStore().add({ key: `${repo}:commit-empty`, severity: 'error',
         source: REPOSITORY_COMMAND_COPY.commit, text: REPOSITORY_COMMAND_COPY.invalidInput })
       return false
@@ -76,10 +79,12 @@ export const useCommitOperationsStore = defineStore('commitOperations', {
         onCommitted?.(result.data.commitOid)
         if (!current()) return result
         useMessagesStore().dismissKey(JSON.stringify(['commit-action', repo, amend ? 'amend-commit' : 'create-commit', null]))
+        useMessagesStore().dismissIdentity({ kind: 'message', subject: JSON.stringify(['commit-hook', repo]) })
         for (const output of [result.data.stdout, result.data.stderr]) {
           if (typeof output !== 'string') continue
           const text = output.trim()
           if (text) useMessagesStore().add({ key: `${repo}:hook:${text}`,
+            identity: { kind: 'message', subject: JSON.stringify(['commit-hook', repo]) },
             severity: 'warning', source: REPOSITORY_COMMAND_COPY.commit, text })
         }
         return result

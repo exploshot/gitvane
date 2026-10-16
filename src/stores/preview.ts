@@ -143,14 +143,24 @@ function unsavedDraft(state: PreviewState): boolean {
 export const usePreviewStore = defineStore('preview', () => {
   const records = ref<Record<string, PreviewState>>({})
 
+  function previewMessageKey(tabId: string, operation: 'repository' | 'save-draft' | 'approve' | 'export' | 'refresh'): string {
+    const state = records.value[tabId]
+    if (state === undefined) throw new Error(PREVIEW_COPY.error)
+    return JSON.stringify(['preview', tabId, state.key, operation])
+  }
+
   function publishRepositoryFailure(tabId: string): void {
-    useMessagesStore().add({ key: `preview:repository:${tabId}`,
+    useMessagesStore().add({ key: previewMessageKey(tabId, 'repository'),
       severity: 'error', source: PREVIEW_COPY.title, text: PREVIEW_COPY.unavailableReason('repository') })
   }
 
   function publishPreviewFailure(tabId: string, operation: 'save-draft' | 'approve' | 'export' | 'refresh', message: string): void {
-    useMessagesStore().add({ key: JSON.stringify(['preview', tabId, operation]),
+    useMessagesStore().add({ key: previewMessageKey(tabId, operation),
       severity: 'error', source: PREVIEW_COPY.title, text: message })
+  }
+
+  function dismissPreviewFailure(tabId: string, operation: 'save-draft' | 'approve' | 'export' | 'refresh'): void {
+    useMessagesStore().dismissKey(previewMessageKey(tabId, operation))
   }
 
   function readUnavailable(tabId: string, state: PreviewState, reason: PreviewUnavailable): void {
@@ -237,6 +247,7 @@ export const usePreviewStore = defineStore('preview', () => {
         state.settings = configuration.value
       }
       if (state.settings === null) { state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'unavailable', reason: 'configuration' } }); return }
+      useMessagesStore().dismissKey(previewMessageKey(tabId, 'repository'))
       if (state.source === 'detected') state.draftText = JSON.stringify(state.settings.proposal, null, 2)
       state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'configured', session: null } })
       await refresh(tabId)
@@ -296,6 +307,7 @@ export const usePreviewStore = defineStore('preview', () => {
       }
       state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'configured', session: previewSession(state.status) } })
       state.error = null
+      dismissPreviewFailure(tabId, 'save-draft')
     } catch (error) {
       if (latestSave(tabId, state, sequence)) {
         if (supersededSave(error)) {
@@ -339,6 +351,7 @@ export const usePreviewStore = defineStore('preview', () => {
         state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'configured', session: previewSession(state.status) } })
       } else readUnavailable(tabId, state, result.value)
       state.error = null
+      dismissPreviewFailure(tabId, 'approve')
     } catch (error) {
       if (current(tabId, state)) {
         if (staleProposal(error)) {
@@ -368,6 +381,7 @@ export const usePreviewStore = defineStore('preview', () => {
         return null
       }
       state.error = null
+      dismissPreviewFailure(tabId, 'export')
       return yaml
     } catch {
       if (current(tabId, state)) {
@@ -438,6 +452,10 @@ export const usePreviewStore = defineStore('preview', () => {
       }
       if (outcome.kind === 'unavailable' && outcome.value === 'repository' && state.liveGeneration !== null) {
         await stop(tabId)
+      }
+      if (outcome.kind === 'session' || outcome.kind === 'absent') {
+        dismissPreviewFailure(tabId, 'refresh')
+        useMessagesStore().dismissKey(previewMessageKey(tabId, 'repository'))
       }
     } catch (error) {
       if (current(tabId, state) && previewSession(state.status) === observed

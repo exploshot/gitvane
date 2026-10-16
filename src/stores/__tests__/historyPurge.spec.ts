@@ -58,6 +58,17 @@ beforeEach(() => {
 })
 
 describe('history purge wizard state', () => {
+  it('dismisses a failed preview after the same preview succeeds', async () => {
+    const store = useHistoryPurgeStore()
+    store.open(REPO, ['.env'])
+    commands.purgeHistory.mockResolvedValueOnce({ status: 'error', error: IPC_ERROR })
+      .mockResolvedValueOnce({ status: 'ok', data: PREVIEW })
+    expect(await store.preview()).toBe(false)
+    expectPublishedError(IPC_ERROR.message)
+    expect(await store.preview()).toBe(true)
+    expect(useMessagesStore().items.some(item => item.text === IPC_ERROR.message)).toBe(false)
+  })
+
   it('keeps audited filenames with glob characters exact through the purge request', () => {
     const store = useHistoryPurgeStore()
     store.open(REPO)

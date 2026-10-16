@@ -16,6 +16,7 @@ export * from '@/composables/submoduleValidation'
 
 export function useSubmodules() {
   const repository = useRepositoryStore()
+  const messages = useMessagesStore()
   const readOwner = {}
   const entries = shallowRef<SubmoduleEntry[]>([])
   const issues = shallowRef<SubmoduleIssue[]>([])
@@ -195,25 +196,42 @@ export function useSubmodules() {
       }
       entries.value = result.data.entries
       issues.value = result.data.issues
-      for (const issue of result.data.issues) useMessagesStore().add({
-        key: `submodule-issue:${path}:${issue.path ?? ''}:${issue.reason}`,
-        identity: { kind: 'submodule-inspection', subject: `${path}:issue:${issue.path ?? ''}:${issue.reason}` },
-        severity: 'warning', source: SUBMODULE_COPY.heading, text: SUBMODULE_ISSUE_LABELS[issue.reason],
-        detail: issue.path ?? undefined,
-      })
-      for (const entry of result.data.entries) if (entry.presence.kind === 'refused') useMessagesStore().add({
-        key: `submodule-presence:${path}:${entry.path}`,
-        identity: { kind: 'submodule-inspection', subject: `${path}:presence:${entry.path}` },
-        severity: 'warning', source: SUBMODULE_COPY.heading, text: SUBMODULE_REFUSAL_LABELS[entry.presence.reason],
-        detail: entry.path,
-      })
+      const activeWarnings = new Set<string>()
+      for (const issue of result.data.issues) {
+        activeWarnings.add(`${path}:issue:${issue.path ?? ''}:${issue.reason}`)
+        messages.add({
+          key: `submodule-issue:${path}:${issue.path ?? ''}:${issue.reason}`,
+          identity: { kind: 'submodule-inspection', subject: `${path}:issue:${issue.path ?? ''}:${issue.reason}` },
+          severity: 'warning', source: SUBMODULE_COPY.heading, text: SUBMODULE_ISSUE_LABELS[issue.reason],
+          detail: issue.path ?? undefined,
+        })
+      }
+      for (const entry of result.data.entries) if (entry.presence.kind === 'refused') {
+        activeWarnings.add(`${path}:presence:${entry.path}`)
+        messages.add({
+          key: `submodule-presence:${path}:${entry.path}`,
+          identity: { kind: 'submodule-inspection', subject: `${path}:presence:${entry.path}` },
+          severity: 'warning', source: SUBMODULE_COPY.heading, text: SUBMODULE_REFUSAL_LABELS[entry.presence.reason],
+          detail: entry.path,
+        })
+      }
       truncation.value = result.data.truncation
-      if (result.data.truncation !== null) useMessagesStore().add({
-        key: `submodule-truncation:${path}`,
-        identity: { kind: 'submodule-inspection', subject: `${path}:truncation` },
-        severity: 'warning', source: SUBMODULE_COPY.heading,
-        text: SUBMODULE_TRUNCATION_LABELS[result.data.truncation],
-      })
+      if (result.data.truncation !== null) {
+        activeWarnings.add(`${path}:truncation`)
+        messages.add({
+          key: `submodule-truncation:${path}`,
+          identity: { kind: 'submodule-inspection', subject: `${path}:truncation` },
+          severity: 'warning', source: SUBMODULE_COPY.heading,
+          text: SUBMODULE_TRUNCATION_LABELS[result.data.truncation],
+        })
+      }
+      for (const message of messages.items) {
+        if (message.identity.kind === 'submodule-inspection'
+          && (message.identity.subject.startsWith(`${path}:issue:`)
+            || message.identity.subject.startsWith(`${path}:presence:`)
+            || message.identity.subject === `${path}:truncation`)
+          && !activeWarnings.has(message.identity.subject)) messages.dismiss(message.id)
+      }
       if (listError.value === null) listState.value = 'ready'
       if (selectedPath.value !== null && !result.data.entries.some(entry => entry.path === selectedPath.value)) clearInspection()
     } catch (reason: unknown) {
@@ -285,6 +303,7 @@ export function useSubmodules() {
         identity: { kind: 'submodule-inspection', subject: `${repoPath}:checkout:${path}` },
         severity: 'warning', source: SUBMODULE_COPY.heading, text: reason, detail: path,
       })
+      else messages.dismissKey(`submodule-checkout:${repoPath}:${path}`)
       inspectState.value = 'ready'
     } catch (reason: unknown) {
       if (!current()) return

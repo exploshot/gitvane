@@ -4,6 +4,7 @@ import { getActivePinia } from 'pinia'
 import { worktreeError } from '@/composables/useWorktrees'
 import { commands } from '@/api/ipcCommands'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import type { IpcError, RepositoryGrantView } from '@/types/generated/bindings'
 
 export function useRepositoryGrants() {
@@ -31,6 +32,9 @@ export function useRepositoryGrants() {
       }
       grants.value = result.data.grants
       unreadableCount.value = result.data.unreadableCount
+      for (const message of useMessagesStore().items) {
+        if (message.key.startsWith('repository-grants:unreadable:')) useMessagesStore().dismiss(message.id)
+      }
       if (pinia !== undefined && result.data.unreadableCount > 0) useRepositoryStore(pinia).reportUnreadableRepositoryGrants(result.data.unreadableCount)
     } catch (reason: unknown) {
       if (request !== generation) return
@@ -70,6 +74,7 @@ export function useRepositoryGrants() {
       }
       if (!result.data) staleIdentity.value = identity
       await load()
+      if (result.data) useMessagesStore().dismissKey(`repository-grants:revoke:${identity}`)
       return result.data
     } catch (reason: unknown) {
       error.value = worktreeError(reason)

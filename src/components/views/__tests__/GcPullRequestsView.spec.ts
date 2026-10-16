@@ -387,7 +387,7 @@ describe('GcPullRequestsView', () => {
     expect(useLocalPullRequestsStore().createError).toBeNull()
     expect(useToastStore().items).toEqual(expect.arrayContaining([
       expect.objectContaining({
-        key: PULL_REQUEST_ERROR_TOAST_KEYS.localCreate,
+        key: expect.stringContaining(PULL_REQUEST_ERROR_TOAST_KEYS.localCreate),
         kind: 'error',
         message: PULL_REQUEST_ERROR_COPY.localCreate,
         details,

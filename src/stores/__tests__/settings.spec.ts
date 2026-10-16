@@ -94,6 +94,17 @@ describe('settings store', () => {
     expect(settings.settings.performance.graphPageSize).toBe(5000)
   })
 
+  it('dismisses only the corrected settings validation failure', async () => {
+    const settings = useSettingsStore()
+    expect(await settings.setPerformanceValue('graphPageSize', 0)).toBe(false)
+    expect(await settings.setSandboxLimit('cpuCount', SANDBOX_MAX_CPU + 1)).toBe(false)
+    expect(useMessagesStore().items).toHaveLength(2)
+    expect(await settings.setPerformanceValue('graphPageSize', 1000)).toBe(true)
+    expect(useMessagesStore().items.map(item => item.key)).toEqual([
+      JSON.stringify([SETTINGS_TOAST_KEYS.save, 'sandboxLimit', 'cpuCount']),
+    ])
+  })
+
   it('persists, rejects a conflicting binding, and resets shortcuts', async () => {
     const settings = useSettingsStore()
     await settings.load()
@@ -374,22 +385,28 @@ describe('settings store', () => {
     expect(settings.savedWorkspaceTabCount).toBe(1)
   })
 
-  it('clears both session failures after a successful session save', async () => {
+  it('clears only the session save failure after a successful session save', async () => {
     commands.getWorkspaceSession.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'locked' } })
     const settings = useSettingsStore()
     const toasts = useToastStore()
     await settings.loadIdentities()
 
     settings.reportSessionError('restore')
+    settings.reportSessionError('save')
     expect(toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRestore)?.message).toBe(SETTINGS_COPY.sessionRestoreFailed)
     expect(toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRead)?.message).toBe(SETTINGS_COPY.sessionReadFailed)
-    expect(toasts.items.map(toast => toast.key)).toEqual([SETTINGS_TOAST_KEYS.sessionRead, SETTINGS_TOAST_KEYS.sessionRestore])
+    expect(toasts.items.map(toast => toast.key)).toEqual([SETTINGS_TOAST_KEYS.sessionRead,
+      SETTINGS_TOAST_KEYS.sessionRestore, SETTINGS_TOAST_KEYS.sessionSave])
 
     settings.setSavedWorkspaceTabCount(1)
 
     expect(settings.savedWorkspaceTabCount).toBe(1)
-    expect(toasts.items.some(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRestore)).toBe(false)
-    expect(toasts.items.some(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRead)).toBe(false)
+    expect(toasts.items.some(toast => toast.key === SETTINGS_TOAST_KEYS.sessionSave)).toBe(false)
+    expect(toasts.items.some(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRestore)).toBe(true)
+    expect(toasts.items.some(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRead)).toBe(true)
+    expect(useMessagesStore().items.some(item => item.key === SETTINGS_TOAST_KEYS.sessionSave)).toBe(false)
+    expect(useMessagesStore().items.some(item => item.key === SETTINGS_TOAST_KEYS.sessionRestore)).toBe(true)
+    expect(useMessagesStore().items.some(item => item.key === SETTINGS_TOAST_KEYS.sessionRead)).toBe(true)
   })
 
   it('keeps a persistence failure when a Settings session read succeeds', async () => {

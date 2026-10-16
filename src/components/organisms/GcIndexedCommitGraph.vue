@@ -117,9 +117,8 @@ watch([() => props.repositoryKey, activeIndexError], ([repositoryKey, indexError
 const groups = useWorktreeRowGroups(toRef(props, 'repositoryKey'), history.snapshot, history.indexedCount, history.isComplete,
   toRef(props, 'worktrees'), toRef(props, 'commits'), message => {
     const key = `history-wip-positions:${props.repositoryKey}`
-    if (message === null) toasts.remove(key)
-    else toasts.show({ key, kind: 'error', message })
-  })
+    if (message !== null) toasts.show({ key, kind: 'error', message })
+  }, () => useMessagesStore().dismissKey(`history-wip-positions:${props.repositoryKey}`))
 const mapping = computed(() => buildIndexedRowMapping(groups.value))
 const activeMapping = computed(() => dateWindow.value === null ? mapping.value : buildIndexedRowMapping([]))
 function commitIndexForDisplayRow(index: number): number {
@@ -373,9 +372,10 @@ watch([revealSha, () => props.commits, () => props.worktrees, history.indexedCou
 }, { immediate: true })
 useIndexedCommitReveal(toRef(props, 'repositoryKey'), history.snapshot, history.indexedCount, history.isComplete, revealSha,
   index => revealRow(mapping.value.toDisplayRow(index)), message => {
-    const key = `history-reveal:${props.repositoryKey}`
-    if (message === null) toasts.remove(key)
-    else toasts.show({ key, kind: 'error', message })
+    if (message !== null && revealSha.value !== null) toasts.show({
+      key: `history-reveal:${JSON.stringify([props.repositoryKey, revealSha.value.sha])}`, kind: 'error', message })
+  }, () => {
+    if (revealSha.value !== null) useMessagesStore().dismissKey(`history-reveal:${JSON.stringify([props.repositoryKey, revealSha.value.sha])}`)
   })
 let revealedWorktree: { target: unknown; path: string; context: string; repository: string | null; headOid: string | null } | null = null
 const revealedWorktreeHead = computed(() => {

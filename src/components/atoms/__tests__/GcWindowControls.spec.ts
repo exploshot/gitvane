@@ -54,7 +54,7 @@ describe('Linux window chrome', () => {
     native.minimize.mockRejectedValue(new Error('<blocked>'))
     await wrapper.get(button(copy.minimize)).trigger('click')
     await flushPromises()
-    expect(wrapper.emitted('failure')?.at(-1)?.[0]).toBe('<blocked>')
+    expect(wrapper.emitted('failure')?.at(-1)?.[0]).toEqual({ operation: 'minimize', message: '<blocked>' })
     expect(wrapper.find('blocked').exists()).toBe(false)
     wrapper.unmount()
     const stop = vi.fn()
@@ -70,9 +70,8 @@ describe('Linux window chrome', () => {
     )
     await wrapper.get(button(copy.minimize)).trigger('click')
     await flushPromises()
-    expect(wrapper.emitted('failure')?.at(-1)?.[0]).toBe(
-      'window.toggle_maximize not allowed. Permissions associated with this command: core:window:allow-toggle-maximize',
-    )
+    expect(wrapper.emitted('failure')?.at(-1)?.[0]).toEqual({ operation: 'minimize',
+      message: 'window.toggle_maximize not allowed. Permissions associated with this command: core:window:allow-toggle-maximize' })
   })
   it('extracts the message from an object rejection instead of stringifying the whole object', async () => {
     native.onResized.mockReturnValue(new Promise(() => {}))
@@ -80,7 +79,7 @@ describe('Linux window chrome', () => {
     native.minimize.mockRejectedValue({ code: 'ipc', message: 'window.minimize not allowed' })
     await wrapper.get(button(copy.minimize)).trigger('click')
     await flushPromises()
-    expect(wrapper.emitted('failure')?.at(-1)?.[0]).toBe('window.minimize not allowed')
+    expect(wrapper.emitted('failure')?.at(-1)?.[0]).toEqual({ operation: 'minimize', message: 'window.minimize not allowed' })
   })
   it('falls back to the generic copy only for a genuinely empty rejection', async () => {
     native.onResized.mockReturnValue(new Promise(() => {}))
@@ -88,7 +87,7 @@ describe('Linux window chrome', () => {
     native.minimize.mockRejectedValue('   ')
     await wrapper.get(button(copy.minimize)).trigger('click')
     await flushPromises()
-    expect(wrapper.emitted('failure')?.at(-1)?.[0]).toBe(copy.failed)
+    expect(wrapper.emitted('failure')?.at(-1)?.[0]).toEqual({ operation: 'minimize', message: copy.failed })
   })
   it('bounds an over-long rejection instead of rendering it unbounded', async () => {
     native.onResized.mockReturnValue(new Promise(() => {}))
@@ -96,7 +95,7 @@ describe('Linux window chrome', () => {
     native.minimize.mockRejectedValue('x'.repeat(WINDOW_CHROME_REASON_MAX_LENGTH + 50))
     await wrapper.get(button(copy.minimize)).trigger('click')
     await flushPromises()
-    const text = wrapper.emitted('failure')?.at(-1)?.[0]
+    const text = (wrapper.emitted('failure')?.at(-1)?.[0] as { message: string } | undefined)?.message
     expect(typeof text).toBe('string')
     if (typeof text !== 'string') throw new Error('Expected a failure message')
     expect(text.length).toBe(WINDOW_CHROME_REASON_MAX_LENGTH + 1)

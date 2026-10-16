@@ -119,9 +119,23 @@ function setup() {
 it('publishes one window control failure from the shell store', async () => {
   const { wrapper } = setup()
   const failure = 'Window unavailable'
-  wrapper.getComponent(GcWindowControls).vm.$emit('failure', failure)
+  wrapper.getComponent(GcWindowControls).vm.$emit('failure', { operation: 'minimize', message: failure })
   await nextTick()
   expect(useMessagesStore().items.filter(item => item.text === failure)).toHaveLength(1)
+})
+
+it('dismisses only the successful window control failure', async () => {
+  const { wrapper } = setup()
+  const controls = wrapper.getComponent(GcWindowControls)
+  controls.vm.$emit('failure', { operation: 'minimize', message: 'Minimize unavailable' })
+  controls.vm.$emit('failure', { operation: 'close', message: 'Close unavailable' })
+  await nextTick()
+  expect(useMessagesStore().items).toHaveLength(2)
+
+  controls.vm.$emit('success', 'minimize')
+  await nextTick()
+
+  expect(useMessagesStore().items.map(item => item.text)).toEqual(['Close unavailable'])
 })
 
 function readRepositoryFile(path: string): string {

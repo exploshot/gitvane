@@ -52,8 +52,8 @@ dependencyInsights.startCorpusEvents()
 const factRefreshReady = usePullRequestFactRefresh()
 const shell = useShellStore()
 const messages = useMessagesStore()
-function reportWindowFailure(failure: string): void {
-  messages.add({ key: 'window:controls', severity: 'error', source: WINDOW_CHROME_COPY.controls, text: failure })
+function reportWindowFailure(failure: { edge: string; message: string }): void {
+  messages.add({ key: `window:resize:${failure.edge}`, severity: 'error', source: WINDOW_CHROME_COPY.controls, text: failure.message })
 }
 const settings = useSettingsStore()
 const providers = useProvidersStore()
@@ -156,7 +156,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <GcAppShell :edge-to-edge="activeView !== 'agents' && activeView !== 'settings'" @window-failure="reportWindowFailure">
+  <GcAppShell :edge-to-edge="activeView !== 'agents' && activeView !== 'settings'" @window-failure="reportWindowFailure" @window-success="messages.dismissKey(`window:resize:${$event}`)">
     <template #rail><GcNavigationRail /></template>
     <template #topbar><GcTopBar /></template>
     <GcIssueHoverWorkspace :view="activeView">

@@ -20,6 +20,8 @@ function failure(reason: unknown): AgentToolingFailure {
   return { message, refusal }
 }
 
+type AgentToolingOperation = 'preview' | 'audit' | 'scope' | 'configuration' | 'scope-change' | 'approve' | 'activation'
+
 export const useAgentToolingStore = defineStore('agentTooling', () => {
   const repositoryPath = ref<string | null>(null)
   const runId = ref<AgentRunId | null>(null)
@@ -41,11 +43,20 @@ export const useAgentToolingStore = defineStore('agentTooling', () => {
   let scopeRequest = 0
   let configurationRequest = 0
 
-  function reportFailure(kind: string, reason: unknown): AgentToolingFailure {
+  function failureKey(kind: AgentToolingOperation, subject: string | null = null): string {
+    const globalScope = kind === 'scope' || kind === 'scope-change'
+    return JSON.stringify([globalScope ? null : repositoryPath.value, globalScope ? null : runId.value, kind, subject])
+  }
+
+  function reportFailure(kind: AgentToolingOperation, reason: unknown, subject: string | null = null): AgentToolingFailure {
     const failed = failure(reason)
-    useMessagesStore().add({ key: JSON.stringify([repositoryPath.value, runId.value, kind, failed.refusal]),
+    useMessagesStore().add({ key: failureKey(kind, subject),
       severity: 'error', source: AGENT_TOOLING_COPY.loading, text: agentToolingFailureLabel(failed) })
     return failed
+  }
+
+  function dismissFailure(kind: AgentToolingOperation, subject: string | null = null): void {
+    useMessagesStore().dismissKey(failureKey(kind, subject))
   }
 
   const grantState = computed<'absent' | 'stale' | 'expired' | 'current'>(() => {
@@ -117,6 +128,7 @@ export const useAgentToolingStore = defineStore('agentTooling', () => {
       if (!current(path, selectedRun, epoch) || request !== previewRequest) return
       if (result.runId !== selectedRun) throw new Error(AGENT_TOOLING_COPY.failed)
       preview.value = result
+      dismissFailure('preview')
     } catch (reason) {
       if (current(path, selectedRun, epoch) && request === previewRequest) reportFailure('preview', reason)
     }
@@ -134,6 +146,7 @@ export const useAgentToolingStore = defineStore('agentTooling', () => {
       if (!current(path, selectedRun, epoch) || request !== auditRequest) return
       if (result.some(call => call.runId !== selectedRun)) throw new Error(AGENT_TOOLING_COPY.failed)
       calls.value = result
+      dismissFailure('audit')
     } catch (reason) {
       if (current(path, selectedRun, epoch) && request === auditRequest) reportFailure('audit', reason)
     }
@@ -146,7 +159,10 @@ export const useAgentToolingStore = defineStore('agentTooling', () => {
     scopeError.value = null
     try {
       const result = await getToolApprovalScope()
-      if (generation === epoch && request === scopeRequest) scope.value = result
+      if (generation === epoch && request === scopeRequest) {
+        scope.value = result
+        dismissFailure('scope')
+      }
     } catch (reason) {
       if (generation === epoch && request === scopeRequest) scopeError.value = reportFailure('scope', reason)
     }
@@ -162,7 +178,10 @@ export const useAgentToolingStore = defineStore('agentTooling', () => {
     configurationError.value = null
     try {
       const result = await getToolingConfigurationStatus(path, selectedRun)
-      if (current(path, selectedRun, epoch) && request === configurationRequest) configuration.value = result
+      if (current(path, selectedRun, epoch) && request === configurationRequest) {
+        configuration.value = result
+        dismissFailure('configuration')
+      }
     } catch (reason) {
       if (current(path, selectedRun, epoch) && request === configurationRequest) configurationError.value = reportFailure('configuration', reason)
     }
@@ -186,9 +205,12 @@ export const useAgentToolingStore = defineStore('agentTooling', () => {
     busy.value = true
     try {
       const result = await setToolApprovalScope(next)
-      if (generation === epoch) scope.value = result
+      if (generation === epoch) {
+        scope.value = result
+        dismissFailure('scope-change', JSON.stringify(next))
+      }
     } catch (reason) {
-      if (generation === epoch) reportFailure('scope-change', reason)
+      if (generation === epoch) reportFailure('scope-change', reason, JSON.stringify(next))
     } finally {
       if (generation === epoch) busy.value = false
     }
@@ -209,8 +231,9 @@ export const useAgentToolingStore = defineStore('agentTooling', () => {
       if (result.runId !== selectedRun || result.fence !== inspected.fence
         || result.configurationDigest !== inspected.configurationDigest) throw new Error(AGENT_TOOLING_COPY.grantStale)
       setGrant(result)
+      dismissFailure('approve', JSON.stringify([...tools].sort()))
     } catch (reason) {
-      if (current(path, selectedRun, epoch)) reportFailure('approve', reason)
+      if (current(path, selectedRun, epoch)) reportFailure('approve', reason, JSON.stringify([...tools].sort()))
     } finally {
       if (current(path, selectedRun, epoch)) busy.value = false
     }
@@ -240,8 +263,9 @@ export const useAgentToolingStore = defineStore('agentTooling', () => {
       preview.value = null
       setGrant(null)
       await Promise.all([refreshPreview(), refreshConfiguration()])
+      if (current(path, selectedRun, epoch)) dismissFailure('activation', JSON.stringify([serverId, definitionDigest, active]))
     } catch (reason) {
-      if (generation === epoch) reportFailure('activation', reason)
+      if (generation === epoch) reportFailure('activation', reason, JSON.stringify([serverId, definitionDigest, active]))
     } finally {
       if (generation === epoch) busy.value = false
     }

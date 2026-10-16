@@ -7,6 +7,7 @@ import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { useBackgroundStatusRequest, useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useAgentRunsStore } from '@/stores/agentRuns'
+import { useMessagesStore } from '@/stores/messages'
 import { getAgentRunDetail, getModelPoolObservability, readAgentArtifactChunk } from '@/api/agentRuns'
 import {
   AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_HISTORY_DOWNLOAD_URL_LIFETIME_MS,
@@ -151,6 +152,7 @@ async function download(artifact: AgentArtifact): Promise<void> {
     anchor.click()
     anchor.remove()
     setTimeout(() => URL.revokeObjectURL(url), AGENT_HISTORY_DOWNLOAD_URL_LIFETIME_MS)
+    useMessagesStore().dismissKey(`${props.runId}:artifact:${artifact.id}`)
   } catch {
     agentRuns.reportArtifactDownloadFailure(props.runId, artifact.id)
   } finally {

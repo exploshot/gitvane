@@ -139,7 +139,7 @@ export async function restoreSession(): Promise<boolean> {
   if (session === undefined) return false
   if (session === null || session.tabs.length === 0) {
     restoreSettled = true
-    settings.clearSessionError()
+    settings.clearSessionError('restore')
     return false
   }
   if (session.tabs.some((tab) => {
@@ -181,7 +181,7 @@ export async function restoreSession(): Promise<boolean> {
     } else restoredAvailable = false
   }
   restoreSettled = true
-  if (restoredAvailable) settings.clearSessionError()
+  if (restoredAvailable) settings.clearSessionError('restore')
   else settings.reportSessionError('restore', SETTINGS_COPY.sessionRestoredTabUnavailable)
   return true
 }

@@ -46,7 +46,10 @@ export const useToastStore = defineStore('toasts', {
       const toast = this.items.find(item => item.id === id)
       if (toast === undefined || toast.busy || toast.action === undefined || toast.action.disabled?.()) return
       toast.busy = true
-      try { await toast.action.run() }
+      try {
+        await toast.action.run()
+        useMessagesStore().dismissIdentity({ kind: 'toast', subject: toast.key })
+      }
       catch (reason: unknown) {
         if (!isJobSuperseded(reason) && this.items.some(item => item.id === id)) {
           this.show({ key: toast.key, kind: 'error', message: TOAST_COPY.actionFailed, action: toast.action })

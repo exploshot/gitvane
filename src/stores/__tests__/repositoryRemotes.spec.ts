@@ -77,6 +77,17 @@ describe('repository remote entries', () => {
     expect(published[0]?.count).toBe(1)
   })
 
+  it('dismisses a remote listing failure after the same repository loads remotes', async () => {
+    commands.listRemotes.mockResolvedValueOnce({ status: 'error', error: { code: 'ipc', message: 'no remotes' } })
+    const store = useRepositoryStore()
+    await store.loadRepository(repoPath)
+    await vi.waitFor(() => expect(store.remoteEntriesError?.message).toBe('no remotes'))
+    expect(useMessagesStore().items.some(item => item.text === 'no remotes')).toBe(true)
+    await store.loadRemoteEntries()
+    expect(store.remoteEntries).toEqual([origin])
+    expect(useMessagesStore().items.some(item => item.text === 'no remotes')).toBe(false)
+  })
+
   it('reports invalid remote metadata and clears the error after retry succeeds', async () => {
     commands.listRemotes.mockResolvedValueOnce({ status: 'ok', data: [{ name: 'origin', sanitizedUrl: 42 }] })
     const store = useRepositoryStore()

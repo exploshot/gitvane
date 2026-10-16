@@ -134,8 +134,12 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
 
   function publishFailure(kind: keyof typeof HISTORY_PURGE_MESSAGE_KIND, path: string, failure: IpcError): void {
     if (isJobSuperseded(failure)) return
-    useMessagesStore().add({ key: `history-purge:${HISTORY_PURGE_MESSAGE_KIND[kind]}:${path}`,
+    useMessagesStore().add({ key: failureKey(kind, path),
       severity: 'error', source: HISTORY_PURGE_COPY.title, text: failure.message })
+  }
+
+  function failureKey(kind: keyof typeof HISTORY_PURGE_MESSAGE_KIND, path: string): string {
+    return `history-purge:${HISTORY_PURGE_MESSAGE_KIND[kind]}:${path}`
   }
 
   watch([pathsText, refsText, allRefs, secretsText, keepEmpty, addToGitignore], () => {
@@ -172,6 +176,10 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
         return false
       }
       pushedRefs.value = [...pushedRefs.value, remote.refName]
+      useMessagesStore().dismissKey(`history-purge:push:${path}:${remote.refName}`)
+      if (report.value !== null && report.value.remotesContaining.every(candidate => pushedRefs.value.includes(candidate.refName))) {
+        useMessagesStore().dismissKey(`history-purge:force-push:${path}`)
+      }
       return true
     } catch (reason: unknown) {
       if (session === activeSession && repoPath.value === path && !isJobSuperseded(reason)) {
@@ -190,11 +198,12 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     const activeSession = session
     const activeScopeVersion = auditScopeVersion
     const scope = request(true).refs
+    const messageKey = `history-purge:size:${JSON.stringify([path, scope])}`
     sizeAuditBusy.value = true
     const current = () => session === activeSession && repoPath.value === path && auditScopeVersion === activeScopeVersion
     const publish = (severity: 'error' | 'warning', text: string) => {
-      useMessagesStore().add({ key: `history-purge:size:${path}`,
-        identity: { kind: 'history-purge', subject: `${path}:size` }, severity,
+      useMessagesStore().add({ key: messageKey,
+        identity: { kind: 'history-purge', subject: messageKey }, severity,
         source: HISTORY_PURGE_COPY.title, text })
     }
     try {
@@ -209,6 +218,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
       } else if (isHistorySizeOutcome(result.data)) {
         sizeAudit.value = result.data
         if (result.data.status === 'unavailable') publish('warning', HISTORY_PURGE_COPY.sizeAuditUnavailable)
+        else useMessagesStore().dismissKey(messageKey)
       } else {
         sizeAudit.value = null
         publish('error', HISTORY_PURGE_COPY.failed)
@@ -343,6 +353,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
       }
       previewReport.value = result.data
       step.value = 'preview'
+      useMessagesStore().dismissKey(failureKey('preview', path))
       return true
     } catch (reason: unknown) {
       if (!isJobSuperseded(reason)) publishFailure('preview', path, toIpcError(reason, HISTORY_PURGE_COPY.failed))
@@ -406,6 +417,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
           return
         }
         progressFailures.clear()
+        useMessagesStore().dismissKey(`history-purge:progress:${job.queryKey}`)
         backgroundTasks.report(taskId, result.data.completedUnits, result.data.totalUnits)
       }).catch((reason: unknown) => {
         if (purgeJob.value?.queryKey === job.queryKey && !isJobSuperseded(reason)) {
@@ -442,9 +454,10 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
       publishResultWarnings(path)
       secretsText.value = ''
       backgroundTasks.finishClone(taskId, 'finished')
+      useMessagesStore().dismissKey(failureKey('purge', path))
       if (!await useRepositoryStore().refreshRepository()) {
         publishFailure('refresh', path, { code: 'validation', message: HISTORY_PURGE_COPY.refreshed })
-      }
+      } else useMessagesStore().dismissKey(failureKey('refresh', path))
       return true
     } catch (reason: unknown) {
       if (isJobSuperseded(reason)) backgroundTasks.finishClone(taskId, 'cancelled')
@@ -477,6 +490,9 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
         cancelling.value = false
         return false
       }
+      const backgroundTasks = useBackgroundTasksStore()
+      const task = backgroundTasks.tasks.find(candidate => candidate.id === taskId)
+      if (task !== undefined) backgroundTasks.resolveFailure(task)
       return true
     } catch (reason: unknown) {
       if (isJobSuperseded(reason)) { cancelling.value = false; return false }
@@ -502,6 +518,10 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
       if (unacknowledgedReports.value.get(path)?.purgeId === id) unacknowledgedReports.value.delete(path)
       report.value = null
       existing.value = null
+      useMessagesStore().dismissKey(failureKey('undo', path))
+      for (const kind of ['backup', 'force-push', 'finalize'] as const) {
+        useMessagesStore().dismissKey(`history-purge:${kind}:${path}`)
+      }
       close()
       await useRepositoryStore().refreshRepository()
       return true
@@ -527,6 +547,8 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
       if (unacknowledgedReports.value.get(path)?.purgeId === id) unacknowledgedReports.value.delete(path)
       report.value = null
       existing.value = null
+      useMessagesStore().dismissKey(failureKey('finalize', path))
+      useMessagesStore().dismissKey(`history-purge:finalize:${path}`)
       close()
       return true
     } catch (reason: unknown) {
@@ -549,6 +571,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
         return false
       }
       purges.value = result.data
+      useMessagesStore().dismissKey(failureKey('list', path))
       return true
     } catch (reason: unknown) {
       publishFailure('list', path, toIpcError(reason, HISTORY_PURGE_COPY.failed))

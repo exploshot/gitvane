@@ -227,6 +227,7 @@ export function useGraphPages() {
         repository.commitGraph = ownedGraph
         repository.commitGraphLayout = markRaw(layout)
         initialized.value = true
+        useMessagesStore().dismissKey(`history-pages:${path}`)
         if (target !== null && ids.has(target)) return true
         if (repository.commitGraph.length >= performance.graphNodeLimit && page.hasMore) {
           more.value = false

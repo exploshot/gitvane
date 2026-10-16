@@ -301,6 +301,8 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
       providerSource.value = account?.kind === 'gitLab' ? ISSUE_SOURCE_IDS.gitlab : ISSUE_SOURCE_IDS.github
       providerLogin.value = account?.login ?? null
       state.value = { kind: 'ready' }
+      useMessagesStore().dismissKey(`repository-issues:state:${path}`)
+      useMessagesStore().dismissKey(`repository-issues:link:${path}`)
       await loadPage(null, owner)
       if (owner === generation.value && isRemoteRepository(path)) void loadMentions(path, owner)
     } catch (error) {
@@ -347,11 +349,11 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
     try {
       const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, ISSUE_WORK_SLUG_MAX_LENGTH).replace(/^-+|-+$/g, '') || ISSUE_WORK_EMPTY_SLUG
       const branchName = issueWorkBranchName(id, slug)
-      if (branchName === null) { useProvidersStore().reportIssueBranch(path, 'invalid'); return }
+      if (branchName === null) { useProvidersStore().reportIssueBranch(path, 'invalid', id); return }
       const result = await commands.createBranch(path, { branchName, startPoint: ISSUE_WORK_START_POINT })
       if (owner !== generation.value || path !== props.repoPath || !active) return
-      if (result.status === 'error') { useProvidersStore().reportIssueBranch(path, 'failed'); return }
-      useProvidersStore().reportIssueBranch(path, 'created')
+      if (result.status === 'error') { useProvidersStore().reportIssueBranch(path, 'failed', id); return }
+      useProvidersStore().reportIssueBranch(path, 'created', id)
       mentionRequest.value += 1
       mentioned.value = new Set([...mentioned.value, ...parseIssueReferences(branchName).map(reference => reference.issueId)])
       void loadMentionedIssues(path, owner)
@@ -360,7 +362,7 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
       refresh()
     } catch {
       if (owner === generation.value && path === props.repoPath) {
-        useProvidersStore().reportIssueBranch(path, 'failed')
+        useProvidersStore().reportIssueBranch(path, 'failed', id)
       }
     } finally { starting.value = false }
   }
@@ -391,24 +393,26 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
   async function open(issue: ProviderIssue): Promise<void> {
     const target = repository
     if (target === null || opening.value) return
+    const scope = JSON.stringify([target.connectionId, target.remoteId])
     opening.value = true
     try {
       const result = await commands.openProviderIssueInBrowser(target, issue.number)
-      if (result.status === 'error') useProvidersStore().reportIssueOpenFailure()
+      if (result.status === 'error') useProvidersStore().reportIssueOpenFailure(scope, issue.number)
     } catch {
-      useProvidersStore().reportIssueOpenFailure()
+      useProvidersStore().reportIssueOpenFailure(scope, issue.number)
     } finally { opening.value = false }
   }
 
   async function openTracker(issue: TrackerIssuePreview): Promise<void> {
     const path = props.repoPath
     if (path === null || opening.value) return
+    const scope = JSON.stringify([path, issue.connectionId])
     opening.value = true
     try {
       const result = await commands.openIssueTrackerIssue(path, issue.connectionId, issue.issueId)
-      if (result.status === 'error') useProvidersStore().reportIssueOpenFailure()
+      if (result.status === 'error') useProvidersStore().reportIssueOpenFailure(scope, issue.issueId)
     } catch {
-      useProvidersStore().reportIssueOpenFailure()
+      useProvidersStore().reportIssueOpenFailure(scope, issue.issueId)
     } finally { opening.value = false }
   }
 

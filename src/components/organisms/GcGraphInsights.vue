@@ -13,6 +13,7 @@ import type { GraphDateMap, GraphDateSelection, GraphHeatMetric } from '@/compos
 import type { IpcError } from '@/types/generated/bindings'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
 import { ephemeralJobId } from '@/utils/jobId'
 import { errorMessage, isJobSuperseded } from '@/utils/ipcError'
 
@@ -205,6 +206,7 @@ watch([insightsState, insightsError], ([state, error]) => {
   if (state === 'error' && error !== null && props.historyError === null) {
     toasts.show({ key: `graph-insights:${props.repositoryKey}`, kind: 'error', message: GRAPH_INSIGHTS_COPY.failed, details: error })
   }
+  if (state === 'ready' && props.repositoryKey !== null) useMessagesStore().dismissKey(`graph-insights:${props.repositoryKey}`)
 })
 watch([() => props.visibleStart, () => props.visibleCount, heatMetric, heatValues, insightsState, () => props.snapshot, () => props.repositoryKey], (_, __, onCleanup) => {
   if (insightsState.value !== 'ready' || heatMetric.value === 'off' || props.repositoryKey === null || props.snapshot === null) return

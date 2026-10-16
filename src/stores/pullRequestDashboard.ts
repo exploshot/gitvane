@@ -23,6 +23,7 @@ import {
 } from '@/constants/pullRequestDashboard'
 import type { PrEmptyStateKind, PrFilterPillId, PrSortOptionId } from '@/constants/pullRequestDashboard'
 import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
 import type {
   NormalizedPullRequest,
   PrCacheFreshness,
@@ -268,6 +269,8 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
     async loadPage(page: number): Promise<void> {
       const repository = this.repository
       if (repository === null && this.activeView === null) return
+      const failureKey = JSON.stringify([PR_LIST_ERROR_TOAST_KEY, this.activeView?.accountId ?? repository?.connectionId,
+        this.activeView?.filter ?? repository?.remoteId, page])
       if (page === 0) this.generation++
       const generation = this.generation
       this.loadState = 'loading'
@@ -286,6 +289,7 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
           this.hasMore = false
           this.page = 0
           this.loadState = 'ready'
+          useMessagesStore().dismissKey(failureKey)
           this.selectedIndex = Math.min(this.selectedIndex, Math.max(0, this.displayItems.length - 1))
           return
         }
@@ -330,12 +334,13 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
         this.hasMore = response.returned === response.limit && (page + 1) * response.limit <= PR_LIST_WINDOW_LIMIT
         this.page = page
         this.loadState = 'ready'
+        useMessagesStore().dismissKey(failureKey)
         this.selectedIndex = Math.min(this.selectedIndex, Math.max(0, this.displayItems.length - 1))
       } catch (reason: unknown) {
         if (generation !== this.generation) return
         this.loadState = 'error'
         this.listError = mappedListFailure(reason)
-        useToastStore().show({ key: PR_LIST_ERROR_TOAST_KEY, kind: 'error', message: this.listError })
+        useToastStore().show({ key: failureKey, kind: 'error', message: this.listError })
       } finally {
         if (generation === this.generation && this.loadState === 'ready' && this.repository !== null) {
           const schedule = this.syncSchedules[repositoryKey(this.repository)]

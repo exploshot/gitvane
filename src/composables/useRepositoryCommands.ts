@@ -163,6 +163,7 @@ export function useRepositoryCommands() {
           severity: 'error', source: copy.error, text: copy.refreshFailed })
         return true
       }
+      messages.dismissKey(`${path}:${copy.refreshFailed}`)
       notice.value = copy.completed
       return true
     } catch (reason: unknown) {

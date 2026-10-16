@@ -99,6 +99,14 @@ export const useMessagesStore = defineStore('messages', () => {
     items.value = items.value.filter(item => item.key !== key)
     toasts.remove(key)
   }
+  function dismissIdentity(identity: MessageIdentity, failure?: MessageFailure): void {
+    const matching = items.value.filter(item => item.identity.kind === identity.kind
+      && item.identity.subject === identity.subject
+      && (failure === undefined ? item.failure === undefined : item.failure !== undefined
+        && item.failure.kind === failure.kind && item.failure.provider === failure.provider
+        && item.failure.repository === failure.repository))
+    for (const item of matching) dismiss(item.id)
+  }
   function dismissOperation(kind: MessageOperationKind, repoPath: string | null, subject: string | null,
     identityKey: string | null): void {
     const matching = items.value.filter(item => item.identity.kind === kind
@@ -115,11 +123,14 @@ export const useMessagesStore = defineStore('messages', () => {
     const item = items.value.find(message => message.id === id)
     if (item === undefined || item.busy || item.action === undefined || item.action.disabled?.()) return
     item.busy = true
-    try { await item.action.run() }
+    try {
+      await item.action.run()
+      dismissKey(`message-action:${item.key}`)
+    }
     catch (reason: unknown) {
       if (!isPendingOperation(reason)) add({ key: `message-action:${item.key}`, severity: 'error', source: item.source, text: TOAST_COPY.actionFailed })
     }
     finally { item.busy = false }
   }
-  return { items, sequence, unread, add, markRead, dismiss, dismissKey, dismissOperation, clear, act }
+  return { items, sequence, unread, add, markRead, dismiss, dismissKey, dismissIdentity, dismissOperation, clear, act }
 })

@@ -139,6 +139,7 @@ export const useRemoteWorkersStore = defineStore('remoteWorkers', {
         else state.profiles = result.data
         if (state.error !== null) useMessagesStore().add({ key: `remote-worker:profiles:${endpoint}`,
           severity: 'error', source: WORKER_COPY.loading, text: state.error })
+        else useMessagesStore().dismissKey(`remote-worker:profiles:${endpoint}`)
       } catch {
         if (current()) {
           state.error = WORKER_COPY.failed
@@ -277,6 +278,7 @@ export const useRemoteWorkersStore = defineStore('remoteWorkers', {
         }
         tasks.settle(provisioning)
         provisioning = null
+        useMessagesStore().dismissKey(`remote-worker:bundle:${endpoint}`)
         const live = useRemoteConnectionsStore().recordFor(endpoint)
         if (live !== null) live.resourceBundleStatus = 'available'
         starting = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE,
@@ -319,6 +321,7 @@ export const useRemoteWorkersStore = defineStore('remoteWorkers', {
           subject: WORKER_COPY.running, identityKey: endpoint })
         this.finishTask(endpoint, insertedRun)
         this.refreshLeases(endpoint)
+        useMessagesStore().dismissKey(`remote-worker:launch:${endpoint}`)
         return true
       } catch {
         if (provisioning !== null) {

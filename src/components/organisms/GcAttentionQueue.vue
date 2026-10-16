@@ -14,6 +14,7 @@ import { DASHBOARD_ATTENTION_COPY, DASHBOARD_CARD_ROW_LIMIT, WORKSPACE_COPY } fr
 import { DASHBOARD_POLISH_COPY } from '@/constants/dashboardPolish'
 import { useRepositoryStore } from '@/stores/repository'
 import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
+import { useMessagesStore } from '@/stores/messages'
 import { useShellStore } from '@/stores/shell'
 import { errorMessage } from '@/utils/ipcError'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
@@ -56,6 +57,7 @@ async function act(path: string, action: DashboardAction, stale: boolean): Promi
       return
     }
     if (shell.navigationRevision !== navigationRevision) return
+    useMessagesStore().dismissKey(`dashboard-attention:${path}`)
     if (stale) {
       shell.navigate({ view: 'repository', surface: 'graph' })
       return

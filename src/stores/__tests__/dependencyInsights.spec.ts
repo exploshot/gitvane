@@ -31,6 +31,18 @@ beforeEach(() => {
 })
 
 describe('dependencyInsights store', () => {
+  it('dismisses a detail failure when the same selection loads', async () => {
+    const selection = dependencySelection()
+    vi.mocked(api.getDependencyInsight).mockRejectedValueOnce(new Error('detail unavailable'))
+      .mockResolvedValueOnce(dependencyInsight())
+    const store = useDependencyInsightsStore()
+    await store.select(selection)
+    expect(useMessagesStore().items.some(item => item.text === 'detail unavailable')).toBe(true)
+    await store.select(selection)
+    expect(store.detail.data).toEqual(dependencyInsight())
+    expect(useMessagesStore().items.some(item => item.text === 'detail unavailable')).toBe(false)
+  })
+
   it('registers each module HMR disposal before listeners start', () => {
     const stores = new Set<{ stopCorpusEvents(): void; startCorpusEvents(): void }>()
     const callbacks: Array<{ dispose?: () => void; accept?: () => void }> = []

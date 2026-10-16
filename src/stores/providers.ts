@@ -14,7 +14,7 @@ import {
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { REPOSITORY_ISSUES_COPY, trackerIssueToastKey } from '@/constants/repositoryIssues'
+import { REPOSITORY_ISSUES_COPY } from '@/constants/repositoryIssues'
 import { commands } from '@/api/ipcCommands'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
 import { BRANCH_ACTION_COPY } from '@/constants/branchActions'
@@ -56,6 +56,18 @@ type AccountState =
   | { kind: 'unavailable'; account: ProviderAccountUnavailable; code: string }
 
 type ProviderFailureOperation = 'connect' | 'sign-in' | 'sign-in-poll' | 'sign-in-cancel' | 'disconnect'
+
+export function issueOpenFailureKey(scope: string, issueId: string | number): string {
+  return JSON.stringify(['repository-issue-open', scope, issueId])
+}
+
+export function startPullRequestFailureKey(repoPath: string | null, subject: string | null): string {
+  return JSON.stringify(['start-pull-request', repoPath, subject])
+}
+
+function accountFailureKey(operation: ProviderFailureOperation, subject: string): string {
+  return JSON.stringify(['provider-account', operation, subject])
+}
 
 function unavailableAccountState(account: ProviderAccountUnavailable): AccountState {
   if (account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE) {
@@ -130,38 +142,26 @@ export const useProvidersStore = defineStore('providers', {
       useMessagesStore().add({ key: PROVIDER_ACCOUNT_LOAD_TOAST_KEY, severity: 'error',
         source: PROVIDER_COPY.operationFailedTitle, text: message, detail: this.accountLoadDetails })
     },
-    publishAccountFailure(operation: ProviderFailureOperation, message: string): void {
+    publishAccountFailure(operation: ProviderFailureOperation, subject: string, message: string): void {
       this.error = message
-      useMessagesStore().add({ key: `provider-account:${operation}`, severity: 'error',
+      useMessagesStore().add({ key: accountFailureKey(operation, subject), severity: 'error',
         source: PROVIDER_COPY.operationFailedTitle, text: message })
-    },
-    reportIssueLoadFailure(path: string, code: string | undefined, detail: string): void {
-      useMessagesStore().add({ key: `repository-issues:${path}`,
-        failure: { kind: 'issues', repository: path, code }, severity: 'error',
-        source: REPOSITORY_ISSUES_COPY.title, text: REPOSITORY_ISSUES_COPY.loadFailed, detail })
-    },
-    reportTrackerIssueFailure(path: string, connectionId: string, detail: string): void {
-      useMessagesStore().add({ key: trackerIssueToastKey(path, connectionId), severity: 'error',
-        source: REPOSITORY_ISSUES_COPY.title, text: REPOSITORY_ISSUES_COPY.trackerFailed, detail })
-    },
-    reportIssueMentionLimit(path: string): void {
-      useMessagesStore().add({ key: `repository-issues:mentions:${path}`, severity: 'error',
-        source: REPOSITORY_ISSUES_COPY.title, text: REPOSITORY_ISSUES_COPY.loadFailed,
-        detail: REPOSITORY_ISSUES_COPY.mentionLimit })
     },
     reportIssueLink(path: string, message: string): void {
       useMessagesStore().add({ key: `repository-issues:link:${path}`,
         identity: { kind: 'repository-provider-link', subject: path }, severity: 'warning',
         source: REPOSITORY_ISSUES_COPY.title, text: message })
     },
-    reportIssueBranch(path: string, outcome: 'invalid' | 'failed' | 'created'): void {
+    reportIssueBranch(path: string, outcome: 'invalid' | 'failed' | 'created', issueId: string): void {
       const copy = REPOSITORY_ISSUES_COPY
-      useMessagesStore().add({ key: `issue-branch:${path}`, severity: outcome === 'created' ? 'info' : 'error',
+      const key = JSON.stringify(['issue-branch', path, issueId])
+      if (outcome === 'created') useMessagesStore().dismissKey(key)
+      useMessagesStore().add({ key, severity: outcome === 'created' ? 'info' : 'error',
         source: copy.title, text: outcome === 'created' ? copy.branchCreated : copy.branchFailed,
         detail: outcome === 'invalid' ? copy.invalidIssueId : undefined })
     },
-    reportIssueOpenFailure(): void {
-      useMessagesStore().add({ key: 'repository-issue-open', severity: 'error',
+    reportIssueOpenFailure(scope: string, issueId: string | number): void {
+      useMessagesStore().add({ key: issueOpenFailureKey(scope, issueId), severity: 'error',
         source: REPOSITORY_ISSUES_COPY.title, text: REPOSITORY_ISSUES_COPY.openFailed })
     },
     reportTrackerUnconfigured(path: string): void {
@@ -170,18 +170,19 @@ export const useProvidersStore = defineStore('providers', {
         severity: 'warning', source: REPOSITORY_ISSUES_COPY.title,
         text: REPOSITORY_ISSUES_COPY.trackerUnconfigured })
     },
-    reportStartPullRequestFailure(repoPath: string | null, failure: string): void {
-      useMessagesStore().add({ key: `start-pull-request:${repoPath}`, severity: 'error',
+    reportStartPullRequestFailure(repoPath: string | null, failure: string, subject: string | null = null): void {
+      useMessagesStore().add({ key: startPullRequestFailureKey(repoPath, subject), severity: 'error',
         source: CONTEXT_MENU_COPY.labels.startPullRequest, text: failure })
     },
     async startPullRequestInBrowser(candidate: ResolveRemoteBranchReviewRequest, isCurrent: () => boolean) {
+      const subject = JSON.stringify([candidate.remoteRefName, candidate.expectedOid])
       try {
         const result = await commands.startPullRequestInBrowser(candidate)
-        if (isCurrent() && result.status === 'error') this.reportStartPullRequestFailure(candidate.repoPath, result.error.message)
+        if (isCurrent() && result.status === 'error') this.reportStartPullRequestFailure(candidate.repoPath, result.error.message, subject)
         return result
       } catch (reason: unknown) {
         if (isCurrent()) this.reportStartPullRequestFailure(candidate.repoPath,
-          reason instanceof Error && reason.message.length > 0 ? reason.message : CONTEXT_MENU_COPY.unavailable.startPrCheckFailed)
+          reason instanceof Error && reason.message.length > 0 ? reason.message : CONTEXT_MENU_COPY.unavailable.startPrCheckFailed, subject)
         throw reason
       }
     },
@@ -214,6 +215,8 @@ export const useProvidersStore = defineStore('providers', {
         delete this.pendingCredentialTasks[connectionId]
       }
       if (next?.kind === 'available') {
+        messages.dismissIdentity({ kind: 'provider-account', subject: connectionId },
+          { kind: 'provider-account', provider: connectionId })
         messages.dismissKey(key)
         useToastStore().remove(key)
         const restoreKey = `${PULL_REQUEST_ERROR_TOAST_KEYS.providerAccountRestore}:${connectionId}`
@@ -260,6 +263,7 @@ export const useProvidersStore = defineStore('providers', {
           return
         }
         this.clearAccountLoadApproval()
+        const previousAccountViews = [...this.accounts]
         const previousAccounts = JSON.stringify(this.accounts)
         const hadLoadedAccounts = this.accountsLoaded
         const listedIds = new Set([...result.data.accounts, ...result.data.unavailable].map(account => account.connectionId))
@@ -283,6 +287,17 @@ export const useProvidersStore = defineStore('providers', {
           severity: 'warning', source: PROVIDER_COPY.gitLabVerdictSource,
           text: PROVIDER_COPY.gitLabVerdictUnavailable,
         })
+        for (const account of previousAccountViews) {
+          const next = result.data.accounts.find(candidate => candidate.connectionId === account.connectionId)
+          for (const capability of account.compatibility?.unavailableCapabilities ?? []) {
+            if (next?.compatibility?.unavailableCapabilities?.includes(capability) !== true) useMessagesStore().dismissIdentity({
+              kind: 'provider-account', subject: `${account.connectionId}:capability:${capability}`,
+            })
+          }
+          if (account.kind === 'gitLab' && next?.kind !== 'gitLab') useMessagesStore().dismissIdentity({
+            kind: 'provider-account', subject: `${account.connectionId}:gitlab-verdict`,
+          })
+        }
         if (hadLoadedAccounts && previousAccounts !== JSON.stringify(this.accounts)) invalidateProviderMapping()
         this.accountsLoaded = true
         this.accountLoadDetails = null
@@ -303,6 +318,7 @@ export const useProvidersStore = defineStore('providers', {
     },
     async connect(request: ProviderConnectRequest): Promise<boolean> {
       if (this.connecting || this.signingIn) return false
+      const subject = JSON.stringify([request.kind, request.apiOrigin, request.webOrigin])
       ++this.accountLoadGeneration
       const generation = ++this.accountMutationGeneration
       this.accountsLoading = false
@@ -314,14 +330,15 @@ export const useProvidersStore = defineStore('providers', {
           if (result.status === 'ok') await this.loadAccounts()
           return result.status === 'ok'
         }
-        if (result.status === 'error') { this.publishAccountFailure('connect', result.error.message); return false }
+        if (result.status === 'error') { this.publishAccountFailure('connect', subject, result.error.message); return false }
         ++this.accountLoadGeneration
         this.transitionAccount(result.data.connectionId, { kind: 'available', account: result.data })
+        useMessagesStore().dismissKey(accountFailureKey('connect', subject))
         this.accountChangeRevision += 1
         invalidateProviderMapping()
         return true
       } catch {
-        if (generation === this.accountMutationGeneration) this.publishAccountFailure('connect', PROVIDER_COPY.connectFailed)
+        if (generation === this.accountMutationGeneration) this.publishAccountFailure('connect', subject, PROVIDER_COPY.connectFailed)
         return false
       }
       finally { this.connecting = false }
@@ -337,13 +354,22 @@ export const useProvidersStore = defineStore('providers', {
             text: result.error.message })
           return
         }
+        const previousProviders = this.availability?.providers ?? []
         this.availability = result.data
+        this.error = null
+        useMessagesStore().dismissIdentity({ kind: 'provider-account', subject: 'oauth-availability' })
         for (const provider of result.data.providers) if (provider.configurationError !== null) useMessagesStore().add({
           key: `provider-account:oauth-availability:${provider.kind}`,
           identity: { kind: 'provider-account', subject: `oauth-availability:${provider.kind}` },
           severity: 'warning', source: PROVIDER_COPY.signInTitle,
           text: provider.configurationError,
         })
+        for (const provider of result.data.providers) if (provider.configurationError === null) useMessagesStore().dismissIdentity({
+          kind: 'provider-account', subject: `oauth-availability:${provider.kind}`,
+        })
+        for (const provider of previousProviders) if (!result.data.providers.some(candidate => candidate.kind === provider.kind)) {
+          useMessagesStore().dismissIdentity({ kind: 'provider-account', subject: `oauth-availability:${provider.kind}` })
+        }
       } catch (reason: unknown) {
         this.error = errorMessage(reason, PROVIDER_COPY.operationFailed)
         useMessagesStore().add({ key: 'provider-account:oauth-availability',
@@ -353,6 +379,7 @@ export const useProvidersStore = defineStore('providers', {
     },
     async startSignIn(kind: ProviderKind, scopeProfile: ProviderScopeProfile): Promise<void> {
       if (this.signingIn || this.connecting) return
+      const subject = JSON.stringify([kind, scopeProfile])
       const generation = ++this.signInGeneration
       this.signInStarting = generation
       this.error = null
@@ -364,12 +391,13 @@ export const useProvidersStore = defineStore('providers', {
           if (result.status === 'ok') await this.cancelAttempt(result.data)
           return
         }
-        if (result.status === 'error') { this.publishAccountFailure('sign-in', result.error.message); return }
+        if (result.status === 'error') { this.publishAccountFailure('sign-in', subject, result.error.message); return }
         this.signIn = result.data
+        useMessagesStore().dismissKey(accountFailureKey('sign-in', subject))
         if (this.signInStarting === generation) this.signInStarting = null
         await this.followSignIn(generation, result.data.attemptId)
       } catch (reason: unknown) {
-        if (generation === this.signInGeneration) this.publishAccountFailure('sign-in', errorMessage(reason, PROVIDER_COPY.operationFailed))
+        if (generation === this.signInGeneration) this.publishAccountFailure('sign-in', subject, errorMessage(reason, PROVIDER_COPY.operationFailed))
       } finally {
         if (this.signInStarting === generation) this.signInStarting = null
       }
@@ -384,19 +412,20 @@ export const useProvidersStore = defineStore('providers', {
             return
           }
           if (!active(current.state)) {
-            if (current.failure !== null) this.publishAccountFailure('sign-in-poll', current.failure.message)
+            if (current.failure !== null) this.publishAccountFailure('sign-in-poll', attemptId, current.failure.message)
             return
           }
           await pause(pollDelay(current))
           if (generation !== this.signInGeneration) return
           const result = await commands.pollProviderSignIn(attemptId)
           if (generation !== this.signInGeneration) return
-          if (result.status === 'error') { this.publishAccountFailure('sign-in-poll', result.error.message); return }
-          if (result.data.attemptId !== attemptId) { this.publishAccountFailure('sign-in-poll', PROVIDER_COPY.signInMismatch); return }
+          if (result.status === 'error') { this.publishAccountFailure('sign-in-poll', attemptId, result.error.message); return }
+          if (result.data.attemptId !== attemptId) { this.publishAccountFailure('sign-in-poll', attemptId, PROVIDER_COPY.signInMismatch); return }
           this.signIn = result.data
+          useMessagesStore().dismissKey(accountFailureKey('sign-in-poll', attemptId))
         }
       } catch (reason: unknown) {
-        if (generation === this.signInGeneration) this.publishAccountFailure('sign-in-poll', errorMessage(reason, PROVIDER_COPY.operationFailed))
+        if (generation === this.signInGeneration) this.publishAccountFailure('sign-in-poll', attemptId, errorMessage(reason, PROVIDER_COPY.operationFailed))
       }
     },
     adoptSignedInAccount(account: ProviderAccountView): void {
@@ -411,13 +440,14 @@ export const useProvidersStore = defineStore('providers', {
       try {
         const result = await commands.cancelProviderSignIn(current.attemptId)
         if (generation !== this.signInGeneration) return
-        if (result.status === 'error') { this.publishAccountFailure('sign-in-cancel', result.error.message); return }
-        if (result.data.attemptId !== current.attemptId) { this.publishAccountFailure('sign-in-cancel', PROVIDER_COPY.signInMismatch); return }
+        if (result.status === 'error') { this.publishAccountFailure('sign-in-cancel', current.attemptId, result.error.message); return }
+        if (result.data.attemptId !== current.attemptId) { this.publishAccountFailure('sign-in-cancel', current.attemptId, PROVIDER_COPY.signInMismatch); return }
         this.signIn = result.data
+        useMessagesStore().dismissKey(accountFailureKey('sign-in-cancel', current.attemptId))
         this.signInCancelling = false
         await this.followSignIn(generation, current.attemptId)
       } catch (reason: unknown) {
-        if (generation === this.signInGeneration) this.publishAccountFailure('sign-in-cancel', errorMessage(reason, PROVIDER_COPY.operationFailed))
+        if (generation === this.signInGeneration) this.publishAccountFailure('sign-in-cancel', current.attemptId, errorMessage(reason, PROVIDER_COPY.operationFailed))
       } finally {
         if (generation === this.signInGeneration) this.signInCancelling = false
       }
@@ -457,7 +487,7 @@ export const useProvidersStore = defineStore('providers', {
         const result = await commands.disconnectProvider(connectionId)
         if (result.status === 'error') {
           if (mutationGeneration === this.accountMutationGeneration) await this.loadAccounts()
-          this.publishAccountFailure('disconnect', result.error.message)
+          this.publishAccountFailure('disconnect', connectionId, result.error.message)
           return
         }
         if (mutationGeneration !== this.accountMutationGeneration) {
@@ -466,11 +496,12 @@ export const useProvidersStore = defineStore('providers', {
         }
         ++this.accountLoadGeneration
         this.transitionAccount(connectionId, null)
+        useMessagesStore().dismissKey(accountFailureKey('disconnect', connectionId))
         this.accountChangeRevision += 1
         invalidateProviderMapping()
       } catch (reason: unknown) {
         if (mutationGeneration === this.accountMutationGeneration) await this.loadAccounts()
-        this.publishAccountFailure('disconnect', errorMessage(reason, PROVIDER_COPY.operationFailed))
+        this.publishAccountFailure('disconnect', connectionId, errorMessage(reason, PROVIDER_COPY.operationFailed))
       }
       finally { this.busy = false }
     },

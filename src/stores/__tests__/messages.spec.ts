@@ -70,6 +70,22 @@ it('keeps identical coded repository failures separate and repeats only within o
   expect(useToastStore().items).toHaveLength(2)
 })
 
+it('dismisses only the matching failure scope after its operation succeeds', () => {
+  const messages = useMessagesStore()
+  const identity = { kind: 'repository-open' as const, subject: 'load' }
+  for (const repository of ['/first', '/second']) messages.add({ key: 'repository-load', identity,
+    failure: { kind: 'repository-load', code: 'git', repository },
+    severity: 'error', source: 'Repository', text: 'History failed' })
+  expect(messages.items).toHaveLength(2)
+  expect(useToastStore().items).toHaveLength(2)
+
+  messages.dismissIdentity(identity, { kind: 'repository-load', code: 'provider', repository: '/first' })
+
+  expect(messages.items).toMatchObject([{ failure: { repository: '/second' } }])
+  expect(useToastStore().items).toHaveLength(1)
+  expect(useToastStore().items[0]?.key).toBe(messages.items[0]?.key)
+})
+
 it.each([REPOSITORY_PROVIDER_LEASE_BUSY_CODE])(
   'does not globally discard a forwarded operation refusal %s', code => {
     const messages = useMessagesStore()

@@ -16,7 +16,10 @@ export type AgentRunAction = 'pause' | 'resume' | 'checkInbox' | 'cancel'
 
 function publishRunFailure(run: AgentRun): void {
   const message = agentRunUnavailableReason(run.failure)
-  if (message === null) return
+  if (message === null) {
+    useMessagesStore().dismissIdentity({ kind: 'agent-run', subject: run.runId }, { kind: 'agent-run' })
+    return
+  }
   useMessagesStore().add({ key: `agent-run:${run.runId}`,
     identity: { kind: 'agent-run', subject: run.runId }, severity: 'error',
     failure: { kind: 'agent-run', code: String(run.failure) },
@@ -124,6 +127,7 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
       return
     }
     owners.value = snapshot.value.rows
+    useMessagesStore().dismissKey(`agent-runs:${path}:ownership`)
   }
 
   async function refetch(path: string, epoch: number): Promise<void> {
@@ -224,7 +228,10 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
         reason => { publishOperationFailure(reason, path, epoch) },
         async () => {
           await enqueue(() => replay(path, epoch), path, epoch)
-          if (current(path, epoch) && currentPhase() !== 'repositoryUnavailable' && currentPhase() !== 'authorization') phase.value = 'ready'
+          if (current(path, epoch) && currentPhase() !== 'repositoryUnavailable' && currentPhase() !== 'authorization') {
+            phase.value = 'ready'
+            useMessagesStore().dismissKey(`agent-runs:${path}:load`)
+          }
           return lastSequence.value
         },
       )
@@ -235,6 +242,7 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
       }
       unsubscribe = stopSubscription
       phase.value = 'ready'
+      useMessagesStore().dismissKey(`agent-runs:${path}:load`)
     } catch (reason) { publishOperationFailure(reason, path, epoch) }
   }
 

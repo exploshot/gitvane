@@ -17,6 +17,7 @@ export function useWorktreeRowGroups(
   worktrees: Ref<readonly GraphWorktree[]>,
   seedCommits: Ref<readonly CommitNode[]>,
   report: (message: string | null) => void,
+  resolved?: () => void,
 ): Ref<readonly WorktreeRowGroup[]> {
   const positions = shallowRef(new Map<string, number>())
   const notFound = new Set<string>()
@@ -147,6 +148,7 @@ export function useWorktreeRowGroups(
           }
         }
         reportResolved()
+        if (!hasExhausted() && [...dirtyHeads.value].every(candidate => positions.value.has(candidate) || notFound.has(candidate))) resolved?.()
         return
       }
       if (!Number.isSafeInteger(index) || index < 0) throw new Error(INDEX_COPY.invalidPosition)
@@ -156,6 +158,7 @@ export function useWorktreeRowGroups(
       next.set(head, index)
       positions.value = next
       reportResolved()
+      if (!hasExhausted() && [...dirtyHeads.value].every(candidate => positions.value.has(candidate) || notFound.has(candidate))) resolved?.()
     } catch (reason: unknown) {
       if (disposed || owned !== generation) return
       const desired = dirtyHeads.value

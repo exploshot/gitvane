@@ -30,6 +30,7 @@ async function clearAll(): Promise<void> {
 async function copyDetail(item: Message): Promise<void> {
   try {
     await navigator.clipboard.writeText(item.detail ?? item.text)
+    store.dismissKey('messages:clipboard')
   } catch {
     store.add({ key: 'messages:clipboard', severity: 'error', source: copy.heading, text: copy.copyFailed })
   }

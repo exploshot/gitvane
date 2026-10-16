@@ -9,6 +9,7 @@ import GcNumericSetting from '@/components/molecules/GcNumericSetting.vue'
 import { AGENT_NETWORK_OPTIONS, GUEST_LAYER_COPY as layerCopy, GUEST_LAYER_ROWS, NUMERIC_SETTING_COPY, SANDBOX_FALLBACK_REASONS, SANDBOX_DEFAULT_CPU, SANDBOX_DEFAULT_MEMORY_BYTES, SANDBOX_DEFAULT_OUTPUT_BYTES, SANDBOX_DEFAULT_RUNTIME_SECONDS, SANDBOX_MAX_CPU, SANDBOX_MAX_MEMORY_BYTES, SANDBOX_MAX_OUTPUT_BYTES, SANDBOX_MAX_RUNTIME_SECONDS, SANDBOX_MIN_CPU, SANDBOX_MIN_MEMORY_BYTES, SANDBOX_MIN_OUTPUT_BYTES, SANDBOX_MIN_RUNTIME_SECONDS, SANDBOX_SETTINGS_COPY as copy, SETTINGS_TOAST_KEYS } from '@/constants/settings'
 import { useSettingsStore } from '@/stores/settings'
 import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import GcSettingsUserLayers from '@/components/organisms/GcSettingsUserLayers.vue'
 import { useGuestLayers } from '@/composables/useGuestLayers'
@@ -52,8 +53,14 @@ const effectiveDescription = computed(() => {
     ? copy.fallbackSummary(fallback.value) : fallback.value
   return settings.agentStatus?.effectiveBackend === 'osSandbox' ? copy.osSandboxHint : undefined
 })
-function invalid(): void {
-  toasts.show({ key: SETTINGS_TOAST_KEYS.save, kind: 'error', message: NUMERIC_SETTING_COPY.invalid })
+function failureKey(key: typeof fields[number]['key']): string {
+  return JSON.stringify([SETTINGS_TOAST_KEYS.save, 'numeric', 'sandbox', key])
+}
+function invalid(key: typeof fields[number]['key']): void {
+  toasts.show({ key: failureKey(key), kind: 'error', message: NUMERIC_SETTING_COPY.invalid })
+}
+function valid(key: typeof fields[number]['key']): void {
+  useMessagesStore().dismissKey(failureKey(key))
 }
 </script>
 
@@ -92,7 +99,7 @@ function invalid(): void {
       :description="field.key === 'runtimeSeconds' ? copy.processRuntime : undefined"
       :value="settings.settings.sandboxing[field.key]" :default-value="field.defaultValue" :min="field.min" :max="field.max"
       :unit="field.unit" :disabled="!ready || (settings.agentStatus?.effectiveBackend !== 'microVm' && field.key !== 'runtimeSeconds')"
-      @change="settings.setSandboxLimit(field.key, $event)" @invalid="invalid" />
+      @change="settings.setSandboxLimit(field.key, $event)" @invalid="invalid(field.key)" @valid="valid(field.key)" />
   </GcSettingsGroup>
   <GcSettingsUserLayers />
 </template>

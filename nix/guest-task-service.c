@@ -1715,7 +1715,7 @@ static int serve_listener(int listener)
             } else {
                 uint64_t launch_deadline_ms = launch_started_ms + LAUNCH_RETRY_WINDOW_MS;
                 for (;;) {
-                    int input_pair[2];
+                    int input_pair[2] = { -1, -1 };
                     if (socketpair(AF_UNIX, SOCK_DGRAM, 0, input_pair) != 0) {
                         int failure = errno;
                         uint64_t now_ms;

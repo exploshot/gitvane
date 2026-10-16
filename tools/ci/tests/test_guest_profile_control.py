@@ -417,7 +417,7 @@ class GuestProfileControlTests(unittest.TestCase):
                 root = Path(directory)
                 program = root / 'listener'
                 built = subprocess.run(
-                    [compiler, '-std=c11', '-Wall', '-Wextra', '-Werror', '-x', 'c', '-', '-o', str(program)],
+                    [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-x', 'c', '-', '-o', str(program)],
                     input=listener_harness_source(root, root, launch_failure=failure), text=True,
                     capture_output=True, check=False,
                 )

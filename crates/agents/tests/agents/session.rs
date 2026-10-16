@@ -1743,6 +1743,7 @@ enum Failure {
     HostIoMismatch,
     GuestIoProtocol,
     GuestIoTimeout,
+    TransportClose,
 }
 
 struct FakeBackend {
@@ -2764,6 +2765,12 @@ impl GuestTransport for FakeTransport {
 
     fn close(&self, _id: &MicroVmSessionId) -> Result<()> {
         self.log.lock().expect("log").push("transport_close");
+        if self.failure == Some(Failure::TransportClose) {
+            return Err(Error::MicroVmFailed {
+                stage: MicroVmStage::Stop,
+                session_id: session_id(),
+            });
+        }
         Ok(())
     }
 
@@ -3551,6 +3558,30 @@ async fn failed_guest_stream_closes_transport_without_socket_residue() {
     assert!(log.contains(&"close_stdin"));
     assert!(log.contains(&"transport_close"));
     assert!(log.contains(&"backend_stop"));
+}
+
+#[test]
+fn native_transport_reports_shutdown_failure() {
+    let transport = agents::microvm::session::NativeGuestTransport::new();
+    let file = tempfile::tempfile().expect("regular file");
+    transport
+        .install_abort_descriptor_for_test(&session_id(), file.into())
+        .expect("install abort descriptor");
+    assert!(matches!(
+        transport.close(&session_id()),
+        Err(Error::MicroVmFailed { stage: MicroVmStage::Stop, .. })
+    ));
+}
+
+#[tokio::test]
+async fn failed_transport_shutdown_is_recorded_as_socket_residue() {
+    let fixture = Fixture::new(Some(Failure::TransportClose));
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let report = session.stop(STOP_GRACE).await.expect("teardown report");
+    assert!(report.guest_stopped);
+    assert!(!report.residue.is_empty());
+    assert!(report.residue.iter().any(|item| item.kind == ResidueKind::Socket));
 }
 
 #[tokio::test]
@@ -6787,13 +6818,23 @@ async fn signaled_guest_task_reports_nonzero_exit_and_keeps_vm_alive() {
 fn measurement_resource_probe_excludes_persistent_vz_snapshot_cache() {
     use measurement_harness::{NativeResourceProbe, ResourceProbe};
 
+    const TEMPLATE_KEY_LENGTH: usize = 64;
     let root = tempfile::tempdir().expect("resource root");
     let scratch = root.path().join("scratch");
     let snapshot = scratch.join(agents::microvm::MACOS_SNAPSHOT_DIRECTORY);
+    let template = snapshot.join("a".repeat(TEMPLATE_KEY_LENGTH));
     let leaked = scratch.join("active-session");
-    fs::create_dir_all(&snapshot).expect("snapshot cache");
+    fs::create_dir_all(template.join("empty-share")).expect("snapshot share");
+    fs::set_permissions(&snapshot, fs::Permissions::from_mode(0o700)).expect("cache mode");
+    fs::set_permissions(&template, fs::Permissions::from_mode(0o700)).expect("template mode");
+    fs::set_permissions(template.join("empty-share"), fs::Permissions::from_mode(0o700))
+        .expect("share mode");
+    for name in ["state.vzvmsave", "scratch.raw"] {
+        let path = template.join(name);
+        fs::write(&path, b"cached state").expect("snapshot file");
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).expect("snapshot mode");
+    }
     fs::create_dir(&leaked).expect("leaked session");
-    fs::write(snapshot.join("state.vzvmsave"), b"cached state").expect("snapshot state");
     fs::write(leaked.join("scratch.raw"), b"leaked scratch").expect("leaked file");
     let roots = Arc::new(Mutex::new(vec![root.path().to_path_buf()]));
     let probe = NativeResourceProbe { roots };
@@ -6804,6 +6845,23 @@ fn measurement_resource_probe_excludes_persistent_vz_snapshot_cache() {
     );
     assert!(measured.scratch_dirs.iter().all(|path| !path.contains("vm-snapshots")));
     assert!(measured.scratch_files.iter().all(|path| !path.contains("vm-snapshots")));
+
+    fs::write(snapshot.join("stray"), b"residue").expect("stray snapshot file");
+    let measured = probe.snapshot().expect("resource snapshot with residue");
+    assert!(measured.scratch_dirs.iter().any(|path| path == "0/scratch/vm-snapshots"));
+    assert!(measured.scratch_files.iter().any(|path| path == "0/scratch/vm-snapshots/stray"));
+
+    fs::remove_file(snapshot.join("stray")).expect("remove stray file");
+    fs::write(template.join("unexpected"), b"residue").expect("stray template file");
+    let measured = probe.snapshot().expect("resource snapshot with template residue");
+    assert!(measured.scratch_dirs.iter().any(|path| path == "0/scratch/vm-snapshots"));
+    let unexpected =
+        format!("0/scratch/vm-snapshots/{}/unexpected", "a".repeat(TEMPLATE_KEY_LENGTH));
+    assert!(measured.scratch_files.iter().any(|path| path == &unexpected));
+    fs::remove_file(template.join("unexpected")).expect("remove template residue");
+    fs::remove_file(template.join("state.vzvmsave")).expect("remove template state");
+    let measured = probe.snapshot().expect("resource snapshot with incomplete template");
+    assert!(measured.scratch_dirs.iter().any(|path| path == "0/scratch/vm-snapshots"));
 }
 
 #[tokio::test]
@@ -7481,7 +7539,7 @@ async fn live_guest_reads_embedded_manifest_from_base_image() {
 }
 
 #[tokio::test]
-#[ignore]
+#[ignore = "NGG-70 live acceptance requires a real VM and rebuilt guest image"]
 async fn live_guest_agent_reads_file_written_by_setup_overlay() {
     const STAGE_NAME: &str = ".gitvane-setup-overlay";
     const OUTPUT_FILE: &str = "installed.txt";

@@ -3950,6 +3950,16 @@ impl NativeGuestTransport {
         }
     }
 
+    #[cfg(feature = "test-support")]
+    pub fn install_abort_descriptor_for_test(
+        &self,
+        id: &MicroVmSessionId,
+        descriptor: OwnedFd,
+    ) -> Result<()> {
+        *self.control_abort.lock().map_err(|_| failed(MicroVmStage::Stop, id))? = Some(descriptor);
+        Ok(())
+    }
+
     fn peer(&self) -> Result<(MicroVmSessionId, [u8; HOST_NONCE_BYTES])> {
         self.peer
             .lock()
@@ -4949,11 +4959,19 @@ impl GuestTransport for NativeGuestTransport {
             self.output_abort.lock().map_err(|_| failed(MicroVmStage::Stop, id))?.take();
         let egress_abort =
             self.egress_abort.lock().map_err(|_| failed(MicroVmStage::Stop, id))?.take();
+        let mut shutdown_failed = false;
         for descriptor in [control_abort, output_abort, egress_abort].into_iter().flatten() {
-            let _ = unsafe { libc::shutdown(descriptor.as_raw_fd(), libc::SHUT_RDWR) };
+            if unsafe { libc::shutdown(descriptor.as_raw_fd(), libc::SHUT_RDWR) } != 0
+                && std::io::Error::last_os_error().kind() != std::io::ErrorKind::NotConnected
+            {
+                shutdown_failed = true;
+            }
         }
         self.control.lock().map_err(|_| failed(MicroVmStage::Stop, id))?.take();
         self.egress.lock().map_err(|_| failed(MicroVmStage::Stop, id))?.take();
+        if shutdown_failed {
+            return Err(failed(MicroVmStage::Stop, id));
+        }
         Ok(())
     }
 

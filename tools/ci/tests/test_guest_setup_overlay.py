@@ -1,0 +1,209 @@
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[3]
+SERVICE = ROOT / 'nix/guest-task-service.c'
+
+
+def setup_harness_source():
+    service = SERVICE.read_text()
+    start = service.index('static int prepare_setup_output_directory(')
+    end = service.index('static int task_memory_ceiling(', start)
+    setup = service[start:end]
+    defines = '\n'.join(line for line in service.splitlines()
+                        if line.startswith(('#define TASK_ROOT ', '#define SETUP_STAGE_NAME ',
+                                            '#define SETUP_STAGE_PREFIX ',
+                                            '#define SETUP_OUTPUT_DIRECTORY ',
+                                            '#define SETUP_OUTPUT_TMP ', '#define SETUP_OUTPUT_UPPER ',
+                                            '#define SETUP_OUTPUT_WORK ',
+                                            '#define SETUP_OVERLAY_OPTIONS_BYTES ',
+                                            '#define SETUP_STAGE_PATH_BYTES ')))
+    return '\n'.join((defines, r'''
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#define CLONE_NEWNS 1
+#define MS_REC 2
+#define MS_PRIVATE 4
+#define MS_BIND 8
+#define MS_REMOUNT 16
+#define MS_RDONLY 32
+#define MS_NODEV 64
+#define MS_NOSUID 128
+#define PREVIEW_UID getuid()
+#define PREVIEW_GID getgid()
+struct task { char *environment[2]; };
+static const char *host_root;
+static int mount_namespace;
+static int overlay_namespace;
+static int stage_descriptor = -1;
+static int stage_namespace;
+static int saw_stage_bind;
+static int saw_readonly;
+static int saw_tmp_bind;
+static int saw_overlay;
+static int mapped_path(const char *guest, char *host, size_t size)
+{
+    int length = snprintf(host, size, "%s%s", host_root, guest);
+    return length > 0 && (size_t)length < size ? 0 : -1;
+}
+static int fake_open(const char *path, int flags)
+{
+    char host[4096];
+    if (mapped_path(path, host, sizeof(host)) != 0) { return -1; }
+    int descriptor = open(host, flags);
+    if (descriptor >= 0 && strncmp(path, TASK_ROOT "/" SETUP_STAGE_PREFIX,
+            sizeof(TASK_ROOT "/" SETUP_STAGE_PREFIX) - 1) == 0) {
+        stage_descriptor = descriptor;
+        stage_namespace = mount_namespace;
+    }
+    return descriptor;
+}
+static int fake_mkdir(const char *path, mode_t mode)
+{
+    char host[4096];
+    return mapped_path(path, host, sizeof(host)) == 0 ? mkdir(host, mode) : -1;
+}
+static int fake_fchown(int descriptor, uid_t uid, gid_t gid)
+{
+    (void)descriptor; (void)uid; (void)gid;
+    return 0;
+}
+static int fake_unshare(int flags)
+{
+    if (flags != CLONE_NEWNS) { return -1; }
+    mount_namespace++;
+    return 0;
+}
+static int fake_mount(const char *source, const char *target,
+    const char *filesystem, unsigned long flags, const void *data)
+{
+    if (source == NULL && strcmp(target, "/") == 0
+        && flags == (MS_REC | MS_PRIVATE)) { return 0; }
+    if (source != NULL && strcmp(target, TASK_ROOT) == 0
+        && flags == (MS_BIND | MS_REC)) {
+        int descriptor = -1;
+        if (sscanf(source, "/proc/self/fd/%d", &descriptor) != 1
+            || descriptor != stage_descriptor || stage_namespace != mount_namespace) {
+            return -1;
+        }
+        saw_stage_bind++;
+        return 0;
+    }
+    if (source == NULL && strcmp(target, TASK_ROOT) == 0
+        && flags == (MS_BIND | MS_REMOUNT | MS_RDONLY)) {
+        saw_readonly++;
+        return 0;
+    }
+    if (source != NULL && strcmp(source, SETUP_OUTPUT_TMP) == 0
+        && strcmp(target, "/tmp") == 0 && flags == MS_BIND) {
+        saw_tmp_bind++;
+        return 0;
+    }
+    if (source != NULL && strcmp(source, "overlay") == 0
+        && strcmp(target, TASK_ROOT) == 0 && filesystem != NULL
+        && strcmp(filesystem, "overlay") == 0 && flags == (MS_NODEV | MS_NOSUID)
+        && data != NULL && strcmp(data, "lowerdir=" TASK_ROOT
+            ",upperdir=" SETUP_OUTPUT_UPPER ",workdir=" SETUP_OUTPUT_WORK) == 0) {
+        overlay_namespace = mount_namespace;
+        saw_overlay++;
+        return 0;
+    }
+    return -1;
+}
+#define open fake_open
+#define mkdir fake_mkdir
+#define fchown fake_fchown
+#define unshare fake_unshare
+#define mount fake_mount
+''', setup, r'''
+#undef open
+#undef mkdir
+#undef fchown
+#undef unshare
+#undef mount
+static int guest_path(const char *name, char *host, size_t size)
+{
+    if (overlay_namespace != mount_namespace) { return -1; }
+    int length = snprintf(host, size, "%s" SETUP_OUTPUT_UPPER "/%s", host_root, name);
+    return length > 0 && (size_t)length < size ? 0 : -1;
+}
+static int guest_write(const char *name, const char *content)
+{
+    char host[4096];
+    if (guest_path(name, host, sizeof(host)) != 0) { return -1; }
+    int descriptor = open(host, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (descriptor < 0) { return -1; }
+    size_t length = strlen(content);
+    int written = write(descriptor, content, length) == (ssize_t)length;
+    return close(descriptor) == 0 && written ? 0 : -1;
+}
+static int guest_read(const char *name, const char *content)
+{
+    char host[4096];
+    if (guest_path(name, host, sizeof(host)) != 0) { return -1; }
+    int descriptor = open(host, O_RDONLY);
+    if (descriptor < 0) { return -1; }
+    char bytes[128] = { 0 };
+    ssize_t count = read(descriptor, bytes, sizeof(bytes) - 1);
+    return close(descriptor) == 0 && count >= 0 && strcmp(bytes, content) == 0 ? 0 : -1;
+}
+int main(int argc, char **argv)
+{
+    if (argc != 2) { return 2; }
+    host_root = argv[1];
+    char environment[] = SETUP_STAGE_NAME "=" SETUP_STAGE_PREFIX "overlay";
+    struct task task = { .environment = { environment, NULL } };
+    if (prepare_setup_workspace(&task) != 0 || mount_namespace != 1
+        || saw_stage_bind != 1 || saw_readonly != 1 || saw_tmp_bind != 1
+        || saw_overlay != 1 || guest_write("installed.txt", "setup dependency") != 0) {
+        return 3;
+    }
+    if (prepare_agent_workspace() != 0 || mount_namespace != 2
+        || saw_overlay != 2 || guest_read("installed.txt", "setup dependency") != 0) {
+        return 4;
+    }
+    char base[4096];
+    if (mapped_path(TASK_ROOT "/" SETUP_STAGE_PREFIX "overlay/installed.txt",
+            base, sizeof(base)) != 0 || access(base, F_OK) == 0) {
+        return 5;
+    }
+    return 0;
+}
+'''))
+
+
+class GuestSetupOverlayTests(unittest.TestCase):
+    def test_setup_and_agent_namespace_overlay_keeps_worktree_unmodified(self):
+        compiler = shutil.which('cc')
+        self.assertIsNotNone(compiler)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'worktree/.gitvane-setup-overlay').mkdir(parents=True)
+            (root / 'scratch').mkdir()
+            program = root / 'overlay-harness'
+            built = subprocess.run(
+                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+                 '-x', 'c', '-', '-o', str(program)],
+                input=setup_harness_source(), text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(built.returncode, 0, built.stderr)
+            result = subprocess.run([str(program), str(root)], capture_output=True,
+                                    text=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((root / 'scratch/agent-setup-output/upper/installed.txt').read_text(),
+                             'setup dependency')
+            self.assertFalse((root / 'worktree/.gitvane-setup-overlay/installed.txt').exists())
+
+
+if __name__ == '__main__':
+    unittest.main()

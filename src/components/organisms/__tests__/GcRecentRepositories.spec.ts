@@ -415,6 +415,44 @@ describe('GcRecentRepositories', () => {
     expect(messages.items).toHaveLength(0)
   })
 
+  it('keeps the recent failure while a live opaque tab is still loading', async () => {
+    const { wrapper, recent, repository, messages } = mountRecent()
+    recent.repositories = [{ path: REMOTE_ENDPOINT, openedAt: 1 }]
+    useRemoteConnectionsStore().connections[REMOTE_ENDPOINT] = {
+      ...REMOTE_DRAFT, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+      resourceBundleStatus: 'available', health: { status: 'connected' },
+    }
+    const tabId = useWorkspaceStore().openRepositoryTab(REMOTE_ENDPOINT)
+    const tab = repository.resolveTab(tabId)
+    if (tab === null) throw new Error('Live remote must have a repository tab')
+    tab.state.repoPath = REMOTE_ENDPOINT
+    tab.state.loadState = 'loading'
+    const load = vi.spyOn(repository, 'loadRepository')
+    const dashboard = useDashboardRepositoriesStore()
+    const tasks = useBackgroundTasksStore()
+    const failedTask = tasks.begin({ phase: 'running', kind: 'component-progress', repoPath: REMOTE_ENDPOINT,
+      subject: REMOTE_CONNECT_COPY.connecting, identityKey: REMOTE_ENDPOINT })
+    dashboard.reportRemoteReopenFailure(REMOTE_ENDPOINT, WORKSPACE_COPY.remoteReopenFailed, failedTask, REMOTE_DRAFT)
+    const failure = tasks.failures[0]
+    const message = messages.items[0]
+    if (failure === undefined || message === undefined) throw new Error('Recent reopen failure must be journaled')
+    await wrapper.vm.$nextTick()
+
+    await wrapper.get('.repo-open').trigger('click')
+    await flushPromises()
+
+    expect(connect).not.toHaveBeenCalled()
+    expect(load).not.toHaveBeenCalled()
+    expect(repository.loadState).toBe('loading')
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(1)
+    expect(tasks.failures[0]?.id).toBe(failure.id)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.id).toBe(message.id)
+    expect(recent.repositories).toEqual([{ path: REMOTE_ENDPOINT, openedAt: 1 }])
+  })
+
   it('keeps local unavailable Open on the grant picker path', async () => {
     const path = '/work/missing'
     const { wrapper, recent } = mountRecent()

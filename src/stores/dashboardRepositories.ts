@@ -8,7 +8,7 @@ import { dashboardRepositorySummary, isDashboardBranches, isDashboardRepositoryS
 import type { DashboardRepositorySnapshot } from '@/composables/dashboardRepositorySummary'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { parseRemoteRecentRepositoryUri, REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
-import { REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
+import { buildRemoteDeploymentTarget, REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useOpenRepositoryStore } from '@/stores/openRepository'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -25,13 +25,14 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
 import { commands } from '@/api/ipcCommands'
-import type { RepositoryGrantList } from '@/types/generated/bindings'
+import type { RemoteDeploymentTarget, RepositoryGrantList } from '@/types/generated/bindings'
 import { errorMessage } from '@/utils/ipcError'
 import { isSuperseded } from '@/utils/superseded'
 import type { IpcError, Result } from '@/types/generated/bindings'
 
 const FOCUS_REFRESH_TOAST_KEY = 'dashboard-focus-refresh'
 const disposeInstances = new Set<() => void>()
+type ConsentFailureCode = 'consentMissing' | 'consentArtifactUnapproved'
 
 function unavailable(message: string, detail: string | null = null): DashboardRepositorySnapshot {
   return { phase: 'unavailable', status: null, branches: null, checkedAt: null, message, detail }
@@ -87,6 +88,30 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
   let stopNativeFocus: (() => void) | null = null
   const reopeningPaths = new Set<string>()
   const remoteConnectRequest = ref<{ path: string; label: string } | null>(null)
+  const remoteConsentRequest = ref<{ target: RemoteDeploymentTarget; code: ConsentFailureCode } | null>(null)
+  let remoteConsentResume: (() => Promise<void>) | null = null
+
+  function requestRemoteConsent(draft: RemoteConnectDraft, code: ConsentFailureCode,
+    resume: () => Promise<void>): void {
+    remoteConsentResume = resume
+    remoteConsentRequest.value = { target: buildRemoteDeploymentTarget(draft), code }
+  }
+
+  function declineRemoteConsent(): void {
+    remoteConsentRequest.value = null
+    remoteConsentResume = null
+  }
+
+  async function approveRemoteConsent(): Promise<void> {
+    const resume = remoteConsentResume
+    remoteConsentRequest.value = null
+    remoteConsentResume = null
+    if (resume !== null) await resume()
+  }
+
+  function reviewRemoteConsent(path: string, draft: RemoteConnectDraft, code: ConsentFailureCode): () => void {
+    return () => requestRemoteConsent(draft, code, () => openRecentRepository(path, { remoteDraft: draft }))
+  }
 
   function openState(path: string) {
     const endpoint = isRemoteRepository(path) ? connections.endpointForRecent(path) : path
@@ -198,8 +223,9 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
           replaceRecentPath: storedDraft === null ? path : undefined })
         if (opened.status === 'unavailable') reportRemoteReopenFailure(path,
           opened.error?.message ?? WORKSPACE_COPY.remoteReopenFailed, task, attemptedDraft)
+        else if (opened.status === 'pending') backgroundTasks.abandon(task)
         else {
-          if (storedDraft === null && opened.status === 'opened') recent.replaceLegacyRemoteRepository(path, existing)
+          if (storedDraft === null) recent.replaceLegacyRemoteRepository(path, existing)
           backgroundTasks.settle(task)
           messages.dismissKey(`remote-reopen:${path}`)
         }
@@ -226,13 +252,20 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
       }
       const endpoint = catalog?.repositories[0]?.endpoint
       if (endpoint === undefined) {
-        reportRemoteReopenFailure(path, connections.failureMessage ?? WORKSPACE_COPY.remoteReopenFailed, task, draft)
+        const code = connections.connectFailure?.code
+        const review = code === 'consentMissing' || code === 'consentArtifactUnapproved'
+          ? reviewRemoteConsent(path, draft, code) : null
+        reportRemoteReopenFailure(path, connections.failureMessage ?? WORKSPACE_COPY.remoteReopenFailed, task, draft, review)
         return
       }
       const opened = await openPath(endpoint, null, { publishFailure: false,
         replaceRecentPath: storedDraft === null ? path : undefined })
       if (opened.status === 'unavailable') {
         reportRemoteReopenFailure(path, opened.error?.message ?? WORKSPACE_COPY.remoteReopenFailed, task, draft)
+        return
+      }
+      if (opened.status === 'pending') {
+        backgroundTasks.abandon(task)
         return
       }
       if (storedDraft === null) recent.replaceLegacyRemoteRepository(path, endpoint)
@@ -480,7 +513,8 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
   disposeInstances.add(dispose)
   onScopeDispose(dispose)
 
-  return { snapshots, rows, statusIssues, statusIssueRequest, remoteConnectRequest, showStatusIssues, refreshing,
+  return { snapshots, rows, statusIssues, statusIssueRequest, remoteConnectRequest, remoteConsentRequest,
+    requestRemoteConsent, declineRemoteConsent, approveRemoteConsent, showStatusIssues, refreshing,
     active, activate, deactivate, refresh, reportAttentionOpenFailure, reportRemoteReopenFailure, openRecentRepository }
 })
 

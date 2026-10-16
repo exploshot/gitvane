@@ -20,7 +20,7 @@ import {
   deriveRemoteRepositoryLabel, describeSshConfigHost, REMOTE_CONNECT_COPY as copy,
   REMOTE_CONNECT_PORT, SSH_CONFIG_PORT, SSH_HOST_FILTER_MIN_COUNT,
 } from '@/constants/remoteConnect'
-import { buildRemoteDeploymentTarget, REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
+import { REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
 import { useRemoteCloneStore } from '@/stores/remoteClone'
 import { hasFailedBundleVerification, useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRecentRepositories } from '@/stores/recentRepositories'
@@ -29,7 +29,7 @@ import { useMessagesStore } from '@/stores/messages'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { errorMessage } from '@/utils/ipcError'
 import type { RemoteConnectDraft, RemoteConnectValidationField } from '@/stores/remoteConnections'
-import type { RemoteDeploymentTarget, SshConfigHost } from '@/types/generated/bindings'
+import type { SshConfigHost } from '@/types/generated/bindings'
 
 defineOptions({ inheritAttrs: false })
 
@@ -103,36 +103,6 @@ const pathFieldCoordinates = computed<RemoteHostCoordinates | null>(() => {
   return null
 })
 
-// see NGG-277
-type ConsentFailureCode = 'consentMissing' | 'consentArtifactUnapproved'
-const consentRecovery = ref<{ draft: RemoteConnectDraft; legacyPath: string | null;
-  code: ConsentFailureCode } | null>(null)
-const showConsentModal = ref(false)
-const consentTarget = ref<RemoteDeploymentTarget | null>(null)
-const consentReapproval = computed(() => consentRecovery.value?.code === 'consentArtifactUnapproved')
-
-function openConsent(requestedDraft: RemoteConnectDraft, legacyPath: string | null, code: ConsentFailureCode): void {
-  consentRecovery.value = { draft: requestedDraft, legacyPath, code }
-  consentTarget.value = buildRemoteDeploymentTarget(requestedDraft)
-  showConsentModal.value = true
-}
-
-function declineConsent(): void {
-  showConsentModal.value = false
-  consentTarget.value = null
-  consentRecovery.value = null
-}
-
-async function approveConsent(): Promise<void> {
-  const recovery = consentRecovery.value
-  showConsentModal.value = false
-  consentTarget.value = null
-  consentRecovery.value = null
-  if (recovery === null) return
-  if (recovery.legacyPath === null) await attemptConnect(recovery.draft, null)
-  else await dashboard.openRecentRepository(recovery.legacyPath, { remoteDraft: recovery.draft })
-}
-
 function invalid(field: RemoteConnectValidationField): boolean {
   return connections.validationFailure?.field === field
 }
@@ -182,9 +152,7 @@ function resetForm(): void {
   label.value = ''
   labelTouched.value = false
   legacyRecentPath.value = null
-  showConsentModal.value = false
-  consentTarget.value = null
-  consentRecovery.value = null
+  dashboard.declineRemoteConsent()
 }
 
 function show(options: { legacyRecentPath?: string; label?: string } = {}): void {
@@ -233,12 +201,15 @@ async function attemptConnect(requestedDraft: RemoteConnectDraft = draft.value,
   const task = backgroundTasks.begin({ phase: 'running', kind: 'component-progress', repoPath: legacyPath,
     subject: copy.connecting, identityKey: legacyPath ?? JSON.stringify([attemptedDraft.host, attemptedDraft.port, attemptedDraft.path]) })
   const catalog = await connections.connect(attemptedDraft, { reportFailure: legacyPath === null,
-    reviewApproval: code => openConsent(attemptedDraft, legacyPath, code) })
+    reviewApproval: code => dashboard.requestRemoteConsent(attemptedDraft, code,
+      () => legacyPath === null ? attemptConnect(attemptedDraft, null)
+        : dashboard.openRecentRepository(legacyPath, { remoteDraft: attemptedDraft })) })
   if (catalog === null) {
     if (legacyPath !== null) {
       const code = connections.connectFailure?.code
       const review = code === 'consentMissing' || code === 'consentArtifactUnapproved'
-        ? () => openConsent(attemptedDraft, legacyPath, code) : null
+        ? () => dashboard.requestRemoteConsent(attemptedDraft, code,
+          () => dashboard.openRecentRepository(legacyPath, { remoteDraft: attemptedDraft })) : null
       dashboard.reportRemoteReopenFailure(legacyPath, connections.failureMessage ?? copy.connectFailed,
         task, attemptedDraft, review)
     }
@@ -276,7 +247,8 @@ async function attemptConnect(requestedDraft: RemoteConnectDraft = draft.value,
     if (legacyPath !== null) {
       if (result.status === 'unavailable') {
         dashboard.reportRemoteReopenFailure(legacyPath, result.error?.message ?? copy.connectFailed, task, attemptedDraft)
-      } else {
+      } else if (result.status === 'pending') backgroundTasks.abandon(task)
+      else {
         backgroundTasks.settle(task)
         recent.replaceLegacyRemoteRepository(legacyPath, binding.endpoint)
         useMessagesStore().dismissKey(`remote-reopen:${legacyPath}`)
@@ -442,7 +414,8 @@ defineExpose({ show, close })
     </div>
   </GcModal>
   <GcRemoteConsentModal
-    :open="showConsentModal" :target="consentTarget" :reapproval="consentReapproval"
-    @approve="approveConsent" @decline="declineConsent"
+    :open="dashboard.remoteConsentRequest !== null" :target="dashboard.remoteConsentRequest?.target ?? null"
+    :reapproval="dashboard.remoteConsentRequest?.code === 'consentArtifactUnapproved'"
+    @approve="dashboard.approveRemoteConsent" @decline="dashboard.declineRemoteConsent"
  />
 </template>

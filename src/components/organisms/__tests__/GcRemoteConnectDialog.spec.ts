@@ -165,7 +165,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
       host: 'box-96core', user: 'ada', port: 2222, path: '/home/ada/project', label: 'Old repo',
     }))
     expect(useDashboardRepositoriesStore().remoteConnectRequest).toBeNull()
-    expect(tasks.failures).toHaveLength(1)
+    expect(tasks.failures).toHaveLength(0)
     expect(messages.items).toHaveLength(0)
   })
 
@@ -787,6 +787,52 @@ describe('GcRemoteConnectDialog consent recovery', () => {
       repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
     },
   }
+
+  it.each(['consentMissing', 'consentArtifactUnapproved'] as const)(
+    'reviews %s from automatic reopen and resumes the same recent', async code => {
+      commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+      commands.prepareRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: CONSENT_REQUEST })
+      commands.grantRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: {
+        schemaVersion: 1, host: 'box-96core', user: null, port: SSH_CONFIG_PORT,
+        artifacts: CONSENT_REQUEST.artifacts, grantedAtUnixSeconds: 1_700_000_000,
+      } })
+      commands.connect.mockResolvedValueOnce({ status: 'error', error: {
+        code: 'remote_connect', message: 'raw', remoteConnect: {
+          schemaVersion: 2, code, phase: null, exitCode: null, cleanupCode: null, stagingPath: null,
+        },
+      } }).mockResolvedValueOnce(SUCCESS_CATALOG)
+      navigation.openPath.mockResolvedValue({ status: 'opened' })
+      const wrapper = mountDialog()
+      const recentPath = remoteRecentRepositoryUri({ host: 'box-96core', user: '', port: SSH_CONFIG_PORT,
+        path: '/home/ada/project', label: 'gitvane' })
+      useRecentRepositories().repositories = [{ path: recentPath, openedAt: 1 }]
+
+      await useDashboardRepositoriesStore().openRecentRepository(recentPath)
+      const messages = useMessagesStore()
+      expect(messages.items).toHaveLength(1)
+      expect(messages.items[0]).toMatchObject({ key: `remote-reopen:${recentPath}`,
+        identity: { kind: 'remote-connect', subject: recentPath },
+        action: { label: REMOTE_CONNECT_COPY.reviewApproval } })
+      const failure = messages.items[0]
+      if (failure === undefined) throw new Error('Automatic reopen must publish consent recovery')
+      await messages.act(failure.id)
+      await flushPromises()
+      expect(commands.prepareRemoteDeploymentConsent).toHaveBeenCalledWith({
+        schemaVersion: 1, host: 'box-96core', user: null, port: SSH_CONFIG_PORT,
+      })
+      expect(wrapper.get('[data-ui="remote-consent.intro"]').text()).toBe(code === 'consentMissing'
+        ? REMOTE_CONSENT_COPY.firstApprovalIntro : REMOTE_CONSENT_COPY.reapprovalIntro)
+      await wrapper.get('[data-ui="remote-consent.approve"]').trigger('click')
+      await flushPromises()
+      expect(commands.grantRemoteDeploymentConsent).toHaveBeenCalledWith(CONSENT_REQUEST)
+      expect(commands.connect).toHaveBeenCalledTimes(2)
+      expect(navigation.openPath).toHaveBeenCalledWith(ENDPOINT, null, { publishFailure: false,
+        replaceRecentPath: undefined })
+      expect(messages.items).toHaveLength(0)
+      expect(useBackgroundTasksStore().failures).toHaveLength(0)
+      expect(useRecentRepositories().repositories).toEqual([{ path: recentPath, openedAt: 1 }])
+      expect(useDashboardRepositoriesStore().remoteConsentRequest).toBeNull()
+    })
 
   async function failWithConsentCode(wrapper: ReturnType<typeof mountDialog>, code: 'consentMissing' | 'consentArtifactUnapproved') {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })

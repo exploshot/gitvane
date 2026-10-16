@@ -86,7 +86,7 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
     } else {
       phase.value = 'error'
     }
-    useMessagesStore().add({ key: `agent-runs:${path}:${detail}`, severity: 'error',
+    useMessagesStore().add({ key: `agent-runs:${path}:load`, severity: 'error',
       source: AGENT_RUN_COPY.failed, text: detail })
   }
 

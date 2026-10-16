@@ -61,8 +61,8 @@ function clearRebaseError(session: RebaseSession): void {
 }
 
 function publishRebaseFailure(repoPath: string, error: IpcError, source: string): void {
-  useMessagesStore().add({ key: `rebase:${repoPath}:${source}:${error.code}`,
-    identity: { kind: 'message', subject: JSON.stringify([repoPath, source, error.code]) },
+  useMessagesStore().add({ key: `rebase:${repoPath}:${source}`,
+    identity: { kind: 'message', subject: JSON.stringify([repoPath, source]) },
     failure: { kind: 'rebase', code: error.code, repository: repoPath },
     severity: 'error', source, text: error.message, detail: error.code })
 }

@@ -72,6 +72,7 @@ export interface BackgroundTaskFailure {
   message: string
   failedAt: number
   retry: BackgroundTaskRetry | null
+  messageKey: string | null
 }
 
 export interface BackgroundTaskRetry {
@@ -94,6 +95,7 @@ interface BackgroundStatusDetails {
   repoPath?: () => string | null
   subject?: () => string | null
   identityKey?: () => string | null
+  linkedMessageKey?: () => string | null
   retry?: () => BackgroundTaskRetry | null
   publishMessage?: boolean
   job?: () => JobId | null
@@ -217,6 +219,10 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   const messages = useMessagesStore()
   const tasks = ref<BackgroundTask[]>([])
   const history = ref<BackgroundTaskFailure[]>([])
+  watch(() => messages.items.map(item => item.key), keys => {
+    const retained = new Set(keys)
+    history.value = history.value.filter(entry => entry.messageKey === null || retained.has(entry.messageKey))
+  }, { flush: 'sync' })
   const revealTimers = new Map<BackgroundTaskId, ReturnType<typeof setTimeout>>()
   const jobTimers = new Map<BackgroundTaskId, ReturnType<typeof setInterval>>()
   const owners = new Map<BackgroundTaskId, { rowId: BackgroundTaskId; cancel: (() => void) | null }>()
@@ -369,7 +375,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
         if (status.cancelled === true) store.abandon(active.id)
         else if (status.error === null) store.settle(active.id)
         else store.fail(active.id, status.error, source.retry?.() ?? null,
-          source.publishMessage !== false, status.code ?? undefined)
+          source.publishMessage !== false, status.code ?? undefined, source.linkedMessageKey?.() ?? undefined)
         active = null
       }
     }, { immediate: true, flush: 'sync' })
@@ -533,7 +539,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     }
   }
 
-  function abandonOwner(identityKey: string, kinds?: readonly BackgroundTaskKind[], clearFailures = true): void {
+  function abandonOwner(identityKey: string, kinds?: readonly BackgroundTaskKind[]): void {
     const owns = (entry: { identityKey: string | null; kind: BackgroundTaskKind }): boolean =>
       entry.identityKey === identityKey && (kinds === undefined || kinds.includes(entry.kind))
     const owned = tasks.value.filter(owns)
@@ -541,14 +547,13 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       remove(task.id)
       failedRows.delete(task.id)
     }
-    if (clearFailures) history.value = history.value.filter(entry => !owns(entry))
   }
 
   function publishFailure(start: Omit<BackgroundTaskStart, 'job'>, message: string, retry: BackgroundTaskRetry | null,
-    publishMessage = true, code?: string): BackgroundFailureId {
+    publishMessage = true, code?: string, linkedMessageKey?: string): BackgroundFailureId {
     if (isPendingOperation({ code })) return 0
+    const sourceKey = JSON.stringify([start.kind, start.repoPath, start.subject, start.identityKey])
     if (publishMessage) {
-      const sourceKey = JSON.stringify([start.kind, start.repoPath, start.subject, start.identityKey])
       messages.add({ key: sourceKey,
         identity: { kind: start.kind,
           subject: JSON.stringify([start.repoPath ?? null, start.subject ?? null, start.identityKey ?? null]) },
@@ -570,10 +575,13 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     const failure: BackgroundTaskFailure = {
       id: existing?.id ?? ++nextId, kind: start.kind, repoPath: start.repoPath ?? null, subject: start.subject ?? null,
       identityKey: start.identityKey ?? null, detail: start.detail ?? null,
-      message, failedAt: Date.now(), retry,
+      message, failedAt: Date.now(), retry, messageKey: publishMessage ? sourceKey : linkedMessageKey ?? null,
     }
-    history.value = [failure, ...history.value.filter(existing => !sameSource(existing, failure))]
+    const retained = [failure, ...history.value.filter(existing => !sameSource(existing, failure))]
       .slice(0, BACKGROUND_TASK_FAILURE_LIMIT)
+    const evicted = history.value.filter(entry => !retained.some(candidate => candidate.id === entry.id))
+    history.value = retained
+    for (const entry of evicted) if (entry.messageKey !== null) messages.dismissKey(entry.messageKey)
     return failure.id
   }
 
@@ -604,13 +612,13 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   }
 
   function fail(id: BackgroundTaskId, message: string, retry: BackgroundTaskRetry | null,
-    publishMessage = true, code?: string): BackgroundFailureId | null {
+    publishMessage = true, code?: string, linkedMessageKey?: string): BackgroundFailureId | null {
     if (isPendingOperation({ code })) { abandon(id); return null }
     const task = find(id)
     if (task === undefined) return null
     failedRows.add(task.id)
     if (release(id) !== undefined) failedRows.delete(task.id)
-    const failureId = publishFailure(task, message, retry, publishMessage, code)
+    const failureId = publishFailure(task, message, retry, publishMessage, code, linkedMessageKey)
     return failureId
   }
 
@@ -624,6 +632,8 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   }
 
   function dismiss(id: BackgroundFailureId): void {
+    const entry = history.value.find(candidate => candidate.id === id)
+    if (entry?.messageKey !== null && entry?.messageKey !== undefined) messages.dismissKey(entry.messageKey)
     history.value = history.value.filter(entry => entry.id !== id)
   }
 

@@ -255,7 +255,7 @@ describe('local pull requests', () => {
     })])
   })
 
-  it('clears local pull request failures when a repository closes after leaving PRs', async () => {
+  it('retains local pull request failures when a repository closes after leaving PRs', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const workspace = useWorkspaceStore()
@@ -274,8 +274,8 @@ describe('local pull requests', () => {
     expect(store.repoPath).toBeNull()
     expect(store.loading).toBe(false)
     expect(useBackgroundTasksStore().tasks).toEqual([])
-    expect(useBackgroundTasksStore().failures).toEqual([])
-    expect(useToastStore().items).toEqual([])
+    expect(useBackgroundTasksStore().failures).toHaveLength(LOCAL_PULL_REQUEST_POPULATION_FLOOR)
+    expect(useToastStore().items).toHaveLength(LOCAL_PULL_REQUEST_POPULATION_FLOOR)
 
     const reopenedTab = workspace.openRepositoryTab(REPO_PATH)
     repository.repoPath = REPO_PATH
@@ -288,8 +288,8 @@ describe('local pull requests', () => {
     resolveLoad(failure)
     await flushPromises()
     expect(store.error).toBeNull()
-    expect(useBackgroundTasksStore().failures).toEqual([])
-    expect(useToastStore().items).toEqual([])
+    expect(useBackgroundTasksStore().failures).toHaveLength(LOCAL_PULL_REQUEST_POPULATION_FLOOR)
+    expect(useToastStore().items).toHaveLength(LOCAL_PULL_REQUEST_POPULATION_FLOOR)
   })
 
   it('creates a branch-backed local pull request and exposes a refusal', async () => {

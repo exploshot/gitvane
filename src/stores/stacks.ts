@@ -342,8 +342,8 @@ function publishUpstreamMergeReparentFailure(repoPath: string, stackId: string, 
 
 function publishStackFailure(repoPath: string, subject: string, source: string, error: IpcError,
   action?: MessageInput['action']): void {
-  useMessagesStore().add({ key: subject === 'load' ? `stack:${repoPath}:${subject}:${error.code}` : `stack:${repoPath}:${subject}`,
-    identity: { kind: 'message', subject: JSON.stringify([repoPath, subject, error.code]) },
+  useMessagesStore().add({ key: `stack:${repoPath}:${subject}`,
+    identity: { kind: 'message', subject: JSON.stringify([repoPath, subject]) },
     failure: { kind: 'stack', code: error.code, repository: repoPath },
     severity: 'error', source, text: stackRefusalMessage(error), action })
 }

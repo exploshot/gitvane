@@ -220,7 +220,7 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
       this.schedulerFailed = snapshot.error !== null
       if (snapshot.error !== null) {
         const failure = failed(snapshot.error).message
-        if (failure !== null) useMessagesStore().add({ key: failure, severity: 'error', source: DEPENDENCY_INTEGRATION_COPY.title, text: failure })
+        if (failure !== null) useMessagesStore().add({ key: 'dependency-corpus:scheduled', severity: 'error', source: DEPENDENCY_INTEGRATION_COPY.title, text: failure })
       }
       this.completeCorpusSync(snapshot.error === null
         ? { kind: 'succeeded' } : { kind: 'refused', status: failed(snapshot.error).status })

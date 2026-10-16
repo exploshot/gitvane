@@ -40,7 +40,7 @@ function sameVersion(left: WorkingFileVersion, right: WorkingFileVersion): boole
 }
 
 function publishEditorFailure(repoPath: string | null, path: string | null, message: string): void {
-  useMessagesStore().add({ key: JSON.stringify([repoPath, path, EDITOR_FAILURE_SCOPE, message]),
+  useMessagesStore().add({ key: JSON.stringify([repoPath, path, EDITOR_FAILURE_SCOPE]),
     severity: 'error', source: SOURCE_EDIT_COPY.label, text: message })
 }
 

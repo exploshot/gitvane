@@ -355,7 +355,7 @@ describe('pull request inbox store', () => {
     expect(toasts.items[0]?.id).not.toBe(toastId)
   })
 
-  it('dismisses the account failure entry and toast while credentials are pending', async () => {
+  it('retains an account failure entry and toast while credentials are pending', async () => {
     const connectionId = 'github|account-1'
     const failureKey = prInboxAccountFailureMessageKey(connectionId, 'authored')
     let credentialsPending = false
@@ -372,8 +372,8 @@ describe('pull request inbox store', () => {
 
     await store.loadDashboard()
 
-    expect(useMessagesStore().items.some(message => message.key === failureKey)).toBe(false)
-    expect(useToastStore().items.some(toast => toast.key === failureKey)).toBe(false)
+    expect(useMessagesStore().items.some(message => message.key === failureKey)).toBe(true)
+    expect(useToastStore().items.some(toast => toast.key === failureKey)).toBe(true)
   })
 
   it('reloads account status after an unchanged sweep so a new failure becomes visible', async () => {
@@ -835,7 +835,7 @@ describe('pull request inbox store', () => {
     expect(store.failedAccounts).toHaveLength(1)
   })
 
-  it('removes reconnect guidance when the account is waiting for keychain approval', async () => {
+  it('retains reconnect guidance while the account is waiting for keychain approval', async () => {
     const connectionId = 'github|pending'
     const status = inboxAccountStatus({ connectionId, bucket: null, state: { kind: 'reconnectRequired' } })
     mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [], [status])))
@@ -849,13 +849,13 @@ describe('pull request inbox store', () => {
     } })
     await store.load()
 
-    expect(useMessagesStore().items.some(message => message.text === PR_INBOX_COPY.reconnect)).toBe(false)
-    expect(useToastStore().items.some(toast => toast.message === PR_INBOX_COPY.reconnect)).toBe(false)
+    expect(useMessagesStore().items.some(message => message.text === PR_INBOX_COPY.reconnect)).toBe(true)
+    expect(useToastStore().items.some(toast => toast.message === PR_INBOX_COPY.reconnect)).toBe(true)
     expect(useMessagesStore().items.some(message => message.text === CREDENTIAL_STORE_COPY.unavailable)).toBe(false)
     expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', identityKey: connectionId }])
   })
 
-  it('dismisses the account failure entry when the provider account transitions to pending credentials', async () => {
+  it('retains the account failure entry when the provider account transitions to pending credentials', async () => {
     const connectionId = 'github|transition-pending'
     const failureKey = prInboxAccountFailureMessageKey(connectionId, 'authored')
     mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
@@ -868,8 +868,8 @@ describe('pull request inbox store', () => {
       connectionId, errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, detail: CREDENTIAL_STORE_COPY.unavailable, canDisconnect: true,
     } })
 
-    expect(useMessagesStore().items.filter(item => item.key === failureKey)).toHaveLength(0)
-    expect(useToastStore().items.filter(toast => toast.key === failureKey)).toHaveLength(0)
+    expect(useMessagesStore().items.filter(item => item.key === failureKey)).toHaveLength(1)
+    expect(useToastStore().items.filter(toast => toast.key === failureKey)).toHaveLength(1)
   })
 
   it('keeps a typed pending credential out of reconnect account results', async () => {

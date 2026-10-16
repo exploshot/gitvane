@@ -5,7 +5,7 @@ import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import { INDEX_BACKGROUND_MIN_NEW_COMMITS, INDEX_BUSY_ERROR_CODE, INDEX_COPY, INDEX_FAILURE_MAX_ATTEMPTS, INDEX_RETRY_MULTIPLIER, INDEX_STATUS_RETRIES, INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS, INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS } from '@/constants/indexedHistory'
 import { isCommitNodeArray } from '@/stores/repository'
 import { isGraphPageRef } from '@/composables/graphPageRefs'
-import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import type { BackgroundFailureId, BackgroundTaskId } from '@/stores/backgroundTasks'
@@ -94,19 +94,11 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
 
   function releaseProgress(): void {
     if (progressTask !== null) tasks.abandon(progressTask)
-    if (progressFailure !== null) tasks.dismiss(progressFailure)
-    if (progressPath !== null) {
-      useMessagesStore().dismissOperation('indexing', progressPath, null, null)
-      clearRanges(progressPath)
-    }
+    clearRanges()
     progressTask = null
     progressFailure = null
   }
-  function clearRanges(repo: string): void {
-    for (const [rangeKey, failed] of failedRanges) {
-      if (failed.failureId !== null) tasks.dismiss(failed.failureId)
-      useMessagesStore().dismissOperation('indexing', repo, null, rangeKey)
-    }
+  function clearRanges(): void {
     failedRanges.clear()
     syncRangeError()
     transientRangeKey = null
@@ -140,7 +132,11 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       progressTask = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'indexing', repoPath: progressPath })
     }
     if (progressTask === null) return
-    progressFailure = tasks.fail(progressTask, message, retryAlways(retry), true, code)
+    const repo = progressPath
+    progressFailure = tasks.fail(progressTask, message, {
+      available: () => !disposed && path.value === repo,
+      run: retry,
+    }, true, code)
     progressTask = null
   }
   function queueProgress(): void {
@@ -212,7 +208,10 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       progressTask = null
       const task = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'indexing', repoPath: progressPath,
         identityKey: rangeKey })
-      failed.failureId = tasks.fail(task, message, retryAlways(() => retryFailedRange(rangeKey)), true, code)
+      failed.failureId = tasks.fail(task, message, {
+        available: () => !disposed && path.value === progressPath && failedRanges.has(rangeKey),
+        run: () => retryFailedRange(rangeKey),
+      }, true, code)
     }
   }
   async function fetchRange(): Promise<void> {
@@ -280,6 +279,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
         progressTask = null
       }
       layoutPending.value = range.layoutPending || (pinnedSha.value !== null && indexedCount.value > requestedIndexCount)
+      useMessagesStore().dismissOperation('indexing', repo, null, rangeKey)
       for (const [failedKey, failed] of failedRanges) {
         if (range.layoutPending || !Array.from({ length: failed.count }, (_, offset) => failed.first + offset)
           .every(position => nodes.value.has(position))) continue
@@ -373,7 +373,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       if (progressFailure !== null) tasks.dismiss(progressFailure)
       progressFailure = null
       useMessagesStore().dismissOperation('indexing', repo, null, null)
-      if (snapshot.value !== null && snapshot.value !== value.snapshot) clearRanges(repo)
+      if (snapshot.value !== null && snapshot.value !== value.snapshot) clearRanges()
       if (snapshot.value !== value.snapshot || (value.isComplete && !isComplete.value)) {
         retire()
         nodesBySha.clear(); nodes.value = new Map(); layout.value = new Map()

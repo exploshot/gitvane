@@ -39,7 +39,8 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
   }
   function publishIssueTrackerFailure(operation: IssueTrackerOperation, code: IpcError['code'], failure: string): void {
     error.value = failure
-    useMessagesStore().add({ key: JSON.stringify(['issue-tracker', operation, code]),
+    useMessagesStore().add({ key: JSON.stringify(['issue-tracker', repoPath.value, operation]),
+      failure: { kind: 'issue-tracker', code, repository: repoPath.value },
       severity: 'error', source: copy.title, text: failure })
   }
   function invalidate(): void { revision.value += 1; bindings.value = []; lookupFailures.value = [] }
@@ -59,13 +60,13 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
       if (configured?.status === 'error') { publishIssueTrackerFailure('load', configured.error.code, message(configured.error)); return }
       const next = sanitizeIssueBindings(configured === null ? [] : configured.data.bindings)
       bindingFailure.value = next.failure
-      if (next.failure !== null) useMessagesStore().add({ key: JSON.stringify(['issue-tracker-bindings', path, next.failure]),
+      if (next.failure !== null) useMessagesStore().add({ key: JSON.stringify(['issue-tracker-bindings', path]),
         severity: 'error', source: copy.title,
         text: next.failure === 'tooManyPrefixes' ? copy.invalidPrefixes : copy.failed })
       bindings.value = next.bindings
       lookupFailures.value = configured === null ? [] : configured.data.lookupFailures
       for (const lookup of lookupFailures.value) useMessagesStore().add({
-        key: JSON.stringify(['issue-tracker-lookup', path, lookup]), severity: 'warning', source: copy.title,
+        key: JSON.stringify(['issue-tracker-lookup', path, lookup.connectionId, lookup.projectKey]), severity: 'warning', source: copy.title,
         text: copy.failed, detail: trackerFailureDetail(lookup.reason) })
     } catch (reason: unknown) {
       if (token === request) publishIssueTrackerFailure('load', reasonCode(reason), errorMessage(reason, copy.unavailable))

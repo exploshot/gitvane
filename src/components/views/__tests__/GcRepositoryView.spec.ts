@@ -2191,10 +2191,12 @@ it('registers one workspace restore task, fails it once, and preserves the retry
   expect(begin.mock.calls.filter(([start]) => start.kind === 'workspace-restore')).toHaveLength(1)
   expect(begin).toHaveBeenCalledWith(expect.objectContaining({ kind: 'workspace-restore', repoPath: '/toast-repo' }))
   const restoreCall = begin.mock.calls.findIndex(([start]) => start.kind === 'workspace-restore')
-  expect(fail).toHaveBeenCalledWith(begin.mock.results[restoreCall]?.value, expect.stringContaining('Storage offline'), null, true, undefined)
+  expect(fail).toHaveBeenCalledWith(begin.mock.results[restoreCall]?.value, expect.stringContaining('Storage offline'), null,
+    false, undefined, expect.stringContaining('/toast-repo'))
   expect(fail.mock.calls.filter(([id]) => id === begin.mock.results[restoreCall]?.value)).toHaveLength(1)
   expect(tasks.tasks.filter(task => task.kind === 'workspace-restore')).toHaveLength(0)
   expect(tasks.failures.filter(entry => entry.kind === 'workspace-restore')).toHaveLength(1)
+  expect(useMessagesStore(pinia).items.filter(item => item.key.startsWith('workspace-view:') && item.key.includes('/toast-repo'))).toHaveLength(1)
   expect(wrapper.find('.view-state-note').exists()).toBe(false)
   expect(restoreToasts()).toHaveLength(1)
   expect(restoreToasts()[0]?.kind).toBe('error')
@@ -2213,6 +2215,26 @@ it('registers one workspace restore task, fails it once, and preserves the retry
   expect(restoreToasts()[0]?.message).toBe(TOAST_COPY.recovered)
   wrapper.unmount()
   expect(restoreToasts()).toHaveLength(0)
+})
+
+it('retains a workspace restore failure after unmount until its message is dismissed', async () => {
+  const pinia = createPinia()
+  const repository = useRepositoryStore(pinia)
+  repository.$patch({ repoPath: '/restore-failure', loadState: 'ready', worktreeLoadState: 'ready' })
+  commands.getWorktreeViewState.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Storage offline' } })
+  const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
+  await flushPromises()
+  const messages = useMessagesStore(pinia)
+  const tasks = useBackgroundTasksStore(pinia)
+  const failure = messages.items.find(item => item.key.startsWith('workspace-view:') && item.key.includes('/restore-failure'))
+  expect(failure).toBeDefined()
+  expect(tasks.failures.filter(item => item.kind === 'workspace-restore')).toHaveLength(1)
+
+  wrapper.unmount()
+  expect(messages.items.find(item => item.id === failure?.id)).toBeDefined()
+  expect(tasks.failures.filter(item => item.kind === 'workspace-restore')).toHaveLength(1)
+  messages.dismiss(failure!.id)
+  expect(tasks.failures.filter(item => item.kind === 'workspace-restore')).toHaveLength(0)
 })
 
 it('keeps one workspace restore task for the full request and settles it on success', async () => {

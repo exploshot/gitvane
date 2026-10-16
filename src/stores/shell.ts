@@ -24,7 +24,9 @@ export type RepositoryPaletteAction = 'fetch' | 'pull' | 'push' | 'branch'
 
 function publishSurfaceFailure(kind: RepositoryPaletteAction | 'stash', code: RepositorySurfaceFailureCode): void {
   if (code === 'navigationSuperseded') return
-  useMessagesStore().add({ key: JSON.stringify(['repository-surface', kind, code]), severity: 'error',
+  useMessagesStore().add({ key: JSON.stringify(['repository-surface', useRepositoryStore().repoPath, kind]),
+    identity: { kind: 'message', subject: JSON.stringify(['repository-surface', useRepositoryStore().repoPath, kind]) },
+    failure: { kind: 'repository-surface', code, repository: useRepositoryStore().repoPath }, severity: 'error',
     source: REPOSITORY_COMMAND_COPY.error, text: REPOSITORY_COMMAND_COPY.unavailable })
 }
 
@@ -88,7 +90,7 @@ export const useShellStore = defineStore('shell', {
   },
   actions: {
     reportWindowFailure(failure: string): void {
-      useMessagesStore().add({ key: `window:${failure}`, severity: 'error',
+      useMessagesStore().add({ key: 'window:controls', severity: 'error',
         source: WINDOW_CHROME_COPY.controls, text: failure })
     },
     async openStashSave(): Promise<boolean> {

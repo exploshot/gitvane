@@ -230,7 +230,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
   }),
   actions: {
     publishCommentFailure(id: string, path: string | null, failure: string): void {
-      useMessagesStore().add({ key: `${id}:${path}:${failure}`, severity: 'error',
+      useMessagesStore().add({ key: `review-draft-comment:${id}:${path}`, severity: 'error',
         source: REVIEW_DRAFT_COPY.addComment, text: failure, detail: path ?? undefined })
     },
     publishReanchorFailure(id: string, failure: string): void {

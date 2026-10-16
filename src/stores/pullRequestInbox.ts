@@ -72,15 +72,16 @@ function publishAccountFailures(pages: readonly PrInboxPage[]): void {
   for (const status of pages.flatMap(page => page.accounts)) {
     const subject = prInboxAccountMessageKey(status.connectionId, status.bucket)
     const failureSubject = prInboxAccountFailureMessageKey(status.connectionId, status.bucket)
-    if (status.state.kind === 'complete' || status.state.kind === 'credentialPending' || status.state.kind === 'reconnectRequired'
-      && providers.accountStates.some(state => state.account.connectionId === status.connectionId
-        && state.kind === 'credentialPending')) {
+    if (status.state.kind === 'complete') {
       messages.dismissKey(subject)
       useToastStore().remove(subject)
       messages.dismissKey(failureSubject)
       useToastStore().remove(failureSubject)
       continue
     }
+    if (status.state.kind === 'credentialPending' || status.state.kind === 'reconnectRequired'
+      && providers.accountStates.some(state => state.account.connectionId === status.connectionId
+        && state.kind === 'credentialPending')) continue
     if (status.state.kind === 'failed') {
       if (!seenFailures.has(failureSubject)) {
         seenFailures.add(failureSubject)
@@ -384,8 +385,6 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       this.rankedRows = []
       this.unfilteredCounts = null
       this.unfilteredAllCount = null
-      useToastStore().remove(PR_INBOX_COUNT_ERROR_TOAST_KEY)
-      useToastStore().remove(PR_INBOX_LOAD_ERROR_TOAST_KEY)
       try {
         const pages = await Promise.all(buckets.map(selected =>
           listPullRequestInbox({ bucket: selected, filter, limit: PR_INBOX_LIST_LIMIT })))
@@ -456,8 +455,6 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
           if (code === CREDENTIAL_STORE_PENDING_CODE) {
             this.error = null
             this.errorCode = code
-            useMessagesStore().dismissKey(PR_INBOX_LOAD_ERROR_TOAST_KEY)
-            useToastStore().remove(PR_INBOX_LOAD_ERROR_TOAST_KEY)
             return
           }
           const message = code === CREDENTIAL_STORE_DENIED_CODE ? CREDENTIAL_STORE_COPY.denied

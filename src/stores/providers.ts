@@ -8,8 +8,6 @@ import {
   CREDENTIAL_STORE_UNAVAILABLE_CODE, CREDENTIAL_STORE_UNKNOWN_CODE,
 } from '@/constants/credentialStore'
 import { PULL_REQUEST_ERROR_TOAST_KEYS } from '@/constants/pullRequestErrors'
-import { prInboxAccountFailureMessageKey, prInboxAccountMessageKey } from '@/constants/pullRequestInboxMessages'
-import { PR_INBOX_BUCKETS } from '@/constants/pullRequestInbox'
 import {
   PROVIDER_ACCOUNT_LOAD_TOAST_KEY, PROVIDER_CAPABILITY_LABELS, PROVIDER_COPY, PROVIDER_SIGN_IN_ACTIVE, PROVIDER_SIGN_IN_POLL,
 } from '@/constants/providers'
@@ -118,8 +116,6 @@ export const useProvidersStore = defineStore('providers', {
       if (this.accountLoadCode === CREDENTIAL_STORE_PENDING_CODE) {
         this.accountLoadDetails = null
         this.error = null
-        useMessagesStore().dismissKey(PROVIDER_ACCOUNT_LOAD_TOAST_KEY)
-        useToastStore().remove(PROVIDER_ACCOUNT_LOAD_TOAST_KEY)
         if (this.accountLoadPendingTask === null) {
           const id = useBackgroundTasksStore().begin({ kind: 'credential-approval', phase: 'queued', identityKey: PROVIDER_ACCOUNT_LOAD_TOAST_KEY })
           useBackgroundTasksStore().reveal(id)
@@ -175,7 +171,7 @@ export const useProvidersStore = defineStore('providers', {
         text: REPOSITORY_ISSUES_COPY.trackerUnconfigured })
     },
     reportStartPullRequestFailure(repoPath: string | null, failure: string): void {
-      useMessagesStore().add({ key: `${repoPath}:${failure}`, severity: 'error',
+      useMessagesStore().add({ key: `start-pull-request:${repoPath}`, severity: 'error',
         source: CONTEXT_MENU_COPY.labels.startPullRequest, text: failure })
     },
     async startPullRequestInBrowser(candidate: ResolveRemoteBranchReviewRequest, isCurrent: () => boolean) {
@@ -205,14 +201,10 @@ export const useProvidersStore = defineStore('providers', {
     },
     reportIssueIntakeUnavailable(repoPath: string | null, message: string): void {
       const messages = useMessagesStore()
-      if (messages.items.some(item => item.text === message)) return
       messages.add({ key: `repository-issues:state:${repoPath ?? ''}`,
         severity: repoPath === null ? 'warning' : 'error', source: REPOSITORY_ISSUES_COPY.title, text: message })
     },
     transitionAccount(connectionId: string, next: AccountState | null): void {
-      const previous = this.accountStates.find(state => state.account.connectionId === connectionId)
-      const sameFailure = previous !== undefined && next !== null && next.kind !== 'available' && previous.kind === next.kind
-        && (previous.kind !== 'unavailable' || next.kind !== 'unavailable' || previous.code === next.code)
       const messages = useMessagesStore()
       const tasks = useBackgroundTasksStore()
       const key = accountMessageKey(connectionId)
@@ -221,7 +213,7 @@ export const useProvidersStore = defineStore('providers', {
         tasks.abandon(pendingTask)
         delete this.pendingCredentialTasks[connectionId]
       }
-      if (!sameFailure) {
+      if (next?.kind === 'available') {
         messages.dismissKey(key)
         useToastStore().remove(key)
         const restoreKey = `${PULL_REQUEST_ERROR_TOAST_KEYS.providerAccountRestore}:${connectionId}`
@@ -253,16 +245,6 @@ export const useProvidersStore = defineStore('providers', {
             : next.kind === 'credentialDenied' ? CREDENTIAL_STORE_COPY.denied : PROVIDER_COPY.operationFailed,
         detail: next.account.detail,
       })
-      if (next?.kind === 'credentialPending') {
-        for (const bucket of [null, ...PR_INBOX_BUCKETS]) {
-          const keys = [prInboxAccountMessageKey(connectionId, bucket),
-            prInboxAccountFailureMessageKey(connectionId, bucket)]
-          for (const key of keys) {
-            messages.dismissKey(key)
-            useToastStore().remove(key)
-          }
-        }
-      }
     },
     async loadAccounts(): Promise<void> {
       const request = ++this.accountLoadGeneration

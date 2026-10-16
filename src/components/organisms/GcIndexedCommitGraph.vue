@@ -92,35 +92,28 @@ const repositoryStore = useRepositoryStore()
 const snapshotRefsBySha = computed(() => graphPageRefsBySha(history.refs.value, repositoryStore.branches))
 const { commitIndexError } = storeToRefs(repositoryStore)
 const activeIndexError = computed(() => history.snapshot.value === null ? commitIndexError.value : null)
-watch([() => props.repositoryKey, activeIndexError], ([repositoryKey, indexError], previous) => {
+watch([() => props.repositoryKey, activeIndexError], ([repositoryKey, indexError]) => {
   const messages = useMessagesStore()
-  if (previous !== undefined && previous[0] !== repositoryKey) {
-    messages.dismissKey(`history-index:${previous[0]}`)
-    toasts.remove(`history-index:${previous[0]}`)
-  }
   const key = `history-index:${repositoryKey}`
-  if (indexError !== null) {
+  if (indexError !== null && repositoryKey !== null) {
     messages.add({
       key,
-      identity: { kind: 'indexing', subject: JSON.stringify([repositoryKey, null, null, indexError.code]) },
+      identity: { kind: 'indexing', subject: JSON.stringify([repositoryKey, null, null]) },
       failure: { kind: 'indexing', code: indexError.code, repository: repositoryKey },
       severity: 'error', source: INDEX_COPY.historyLoadFailed,
       text: indexError.message,
       action: { label: INDEX_COPY.retry, run: async () => {
         await history.retry()
-        if (repositoryKey !== null) repositoryStore.clearCommitIndexError(repositoryKey)
       } },
     })
   } else {
-    messages.dismissKey(key)
-    toasts.remove(key)
+    if (repositoryKey !== null && (commitIndexError.value === null || history.snapshot.value !== null)) {
+      if (history.snapshot.value !== null) repositoryStore.clearCommitIndexError(repositoryKey)
+      messages.dismissKey(key)
+      toasts.remove(key)
+    }
   }
 }, { immediate: true })
-onBeforeUnmount(() => {
-  const key = `history-index:${props.repositoryKey}`
-  useMessagesStore().dismissKey(key)
-  toasts.remove(key)
-})
 const groups = useWorktreeRowGroups(toRef(props, 'repositoryKey'), history.snapshot, history.indexedCount, history.isComplete,
   toRef(props, 'worktrees'), toRef(props, 'commits'), message => {
     const key = `history-wip-positions:${props.repositoryKey}`

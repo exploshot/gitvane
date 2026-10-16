@@ -56,7 +56,7 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
   const toasts = useToastStore()
   const messages = useMessagesStore()
   function reportAttentionOpenFailure(path: string, message: string): void {
-    messages.add({ key: `${path}:${message}`, severity: 'error',
+    messages.add({ key: `dashboard-attention:${path}`, severity: 'error',
       source: WORKSPACE_COPY.attention, text: message })
   }
   const snapshots = ref<Record<string, DashboardRepositorySnapshot>>({})

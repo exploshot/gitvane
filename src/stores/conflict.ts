@@ -20,7 +20,7 @@ interface ConflictAdmission {
 }
 
 function publishConflictFailure(repoPath: string | null, error: IpcError, source: string): void {
-  useMessagesStore().add({ key: `${repoPath}:${source}:${error.code}`, severity: 'error',
+  useMessagesStore().add({ key: `${repoPath}:${source}`, failure: { kind: 'conflict', code: error.code, repository: repoPath }, severity: 'error',
     source, text: error.message, detail: error.code })
 }
 

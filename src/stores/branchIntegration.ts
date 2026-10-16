@@ -82,7 +82,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
   actions: {
     publishFailure(message: string | null): void {
       this.error = message
-      if (message !== null) useMessagesStore().add({ key: `branch-integration:${message}`,
+      if (message !== null) useMessagesStore().add({ key: `branch-integration:${JSON.stringify([this.repositoryPath, this.choice])}`,
         severity: 'error', source: BRANCH_INTEGRATION_COPY.resultTitle, text: message })
     },
     recordOutcome(outcome: BranchIntegrationOutcome): void {
@@ -142,7 +142,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
         const result = await commands.listBranchIntegrationSessions(repoPath)
         if (generation !== this.recoveryGeneration || useRepositoryStore().repoPath !== repoPath) return
         if (result.status === 'error') {
-          useMessagesStore().add({ key: `${repoPath}:${result.error.message}`, severity: 'error', source: BRANCH_INTEGRATION_COPY.recoveryFailed, text: BRANCH_INTEGRATION_COPY.recoveryFailed, detail: result.error.message })
+          useMessagesStore().add({ key: `branch-integration-recovery:${repoPath}`, severity: 'error', source: BRANCH_INTEGRATION_COPY.recoveryFailed, text: BRANCH_INTEGRATION_COPY.recoveryFailed, detail: result.error.message })
           return
         }
         this.sessions = result.data
@@ -151,7 +151,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
       } catch (reason: unknown) {
         if (generation === this.recoveryGeneration && useRepositoryStore().repoPath === repoPath) {
           const detail = errorMessage(reason, String(reason))
-          useMessagesStore().add({ key: `${repoPath}:${detail}`, severity: 'error', source: BRANCH_INTEGRATION_COPY.recoveryFailed, text: BRANCH_INTEGRATION_COPY.recoveryFailed, detail })
+          useMessagesStore().add({ key: `branch-integration-recovery:${repoPath}`, severity: 'error', source: BRANCH_INTEGRATION_COPY.recoveryFailed, text: BRANCH_INTEGRATION_COPY.recoveryFailed, detail })
         }
       }
     },

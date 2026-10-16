@@ -36,6 +36,30 @@ it.each(['repository_not_in_session', 'index'])('publishes indexing failures by 
   scope.stop()
 })
 
+it('retains an indexing failure through repository navigation and unmount until its message is dismissed', async () => {
+  commands.getCommitIndexStatus.mockImplementation(async (repo: string) => repo === '/first'
+    ? { status: 'ok', data: { refs: [], snapshot: 'indexing', indexedCount: 0, totalCount: 1, isComplete: false } }
+    : new Promise(() => {}))
+  commands.getCommitIndexProgress.mockResolvedValue({ status: 'error', error: { code: 'index', message: 'Index failed' } })
+  const path = ref('/first')
+  const scope = effectScope()
+  scope.run(() => useIndexedHistory(path, ref('tab'), ref<GraphSeedFilter | null>(null)))
+  await vi.advanceTimersByTimeAsync(350)
+  const messages = useMessagesStore()
+  const tasks = useBackgroundTasksStore()
+  const entry = messages.items.find(item => item.failure?.kind === 'indexing' && item.failure.repository === '/first')
+  expect(entry).toBeDefined()
+  expect(tasks.failures.filter(item => item.repoPath === '/first')).toHaveLength(1)
+
+  path.value = '/second'
+  await nextTick()
+  scope.stop()
+  expect(messages.items.find(item => item.id === entry?.id)).toBeDefined()
+  expect(tasks.failures.filter(item => item.repoPath === '/first')).toHaveLength(1)
+  messages.dismiss(entry!.id)
+  expect(tasks.failures.filter(item => item.repoPath === '/first')).toHaveLength(0)
+})
+
 it('maps the complete million-row scroll track through CSS-safe physical coordinates', () => {
   const count = 1_000_000
   const viewport = 560

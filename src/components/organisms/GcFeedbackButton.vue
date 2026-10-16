@@ -103,7 +103,7 @@ function close(): void {
   open.value = false
   loadSequence += 1
   loading.value = false
-  tasks.abandonOwner(FEEDBACK_LOAD_TASK_IDENTITY, [FEEDBACK_TASK_KIND], false)
+  tasks.abandonOwner(FEEDBACK_LOAD_TASK_IDENTITY, [FEEDBACK_TASK_KIND])
 }
 
 function reportAttachmentError(message: string): void {
@@ -299,8 +299,8 @@ async function submit(): Promise<void> {
 onBeforeUnmount(() => {
   loadSequence += 1
   submitSequence += 1
-  tasks.abandonOwner(FEEDBACK_LOAD_TASK_IDENTITY, [FEEDBACK_TASK_KIND], false)
-  tasks.abandonOwner(FEEDBACK_SUBMIT_TASK_IDENTITY, [FEEDBACK_TASK_KIND], false)
+  tasks.abandonOwner(FEEDBACK_LOAD_TASK_IDENTITY, [FEEDBACK_TASK_KIND])
+  tasks.abandonOwner(FEEDBACK_SUBMIT_TASK_IDENTITY, [FEEDBACK_TASK_KIND])
 })
 </script>
 

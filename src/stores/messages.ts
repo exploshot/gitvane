@@ -33,6 +33,7 @@ function failureIdentity(input: MessageInput): MessageIdentity {
   if (input.identity !== undefined) return input.identity
   const text = input.text.trim().replace(/\s+/g, ' ').toLocaleLowerCase()
   if (input.failure !== undefined) return { kind: 'message', subject: JSON.stringify([input.failure.kind, input.key]) }
+  if (input.severity === 'error') return { kind: 'message', subject: input.key }
   return { kind: 'message', subject: JSON.stringify([input.severity, text]) }
 }
 
@@ -50,12 +51,13 @@ export const useMessagesStore = defineStore('messages', () => {
     if (isPendingOperation(input.failure)) return 0
     const timestamp = Date.now()
     const identity = failureIdentity(input)
-    const scoped = input.identity !== undefined || input.failure !== undefined
+    const scoped = input.identity !== undefined || input.failure !== undefined || input.severity === 'error'
     const previous = items.value.find(item => scoped
       ? item.identity.kind === identity.kind && item.identity.subject === identity.subject
         && (input.failure === undefined || item.failure !== undefined
           && item.failure.kind === input.failure.kind && item.failure.provider === input.failure.provider
           && item.failure.repository === input.failure.repository)
+        || input.identity === undefined && input.failure === undefined && item.key === input.key
       : item.key === input.key && timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
     if (previous !== undefined) {
       const sameFailureCode = previous.failure?.code === input.failure?.code
@@ -88,8 +90,15 @@ export const useMessagesStore = defineStore('messages', () => {
     return id
   }
   function markRead(): void { for (const item of items.value) item.read = true }
-  function dismiss(id: number): void { items.value = items.value.filter(item => item.id !== id) }
-  function dismissKey(key: string): void { items.value = items.value.filter(item => item.key !== key) }
+  function dismiss(id: number): void {
+    const item = items.value.find(candidate => candidate.id === id)
+    items.value = items.value.filter(candidate => candidate.id !== id)
+    if (item !== undefined) toasts.remove(item.key)
+  }
+  function dismissKey(key: string): void {
+    items.value = items.value.filter(item => item.key !== key)
+    toasts.remove(key)
+  }
   function dismissOperation(kind: MessageOperationKind, repoPath: string | null, subject: string | null,
     identityKey: string | null): void {
     const matching = items.value.filter(item => item.identity.kind === kind
@@ -98,7 +107,10 @@ export const useMessagesStore = defineStore('messages', () => {
     items.value = items.value.filter(item => !matching.includes(item))
     for (const item of matching) toasts.remove(item.key)
   }
-  function clear(): void { items.value = [] }
+  function clear(): void {
+    for (const item of items.value) toasts.remove(item.key)
+    items.value = []
+  }
   async function act(id: number): Promise<void> {
     const item = items.value.find(message => message.id === id)
     if (item === undefined || item.busy || item.action === undefined || item.action.disabled?.()) return

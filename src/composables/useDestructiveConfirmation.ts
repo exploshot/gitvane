@@ -71,7 +71,7 @@ export function useDestructiveConfirmation(repoPath: Ref<string>) {
     const operation = withMainline(opened.operation, opened.selectedMainlineIndex)
     const attempt = ++generation
     state.value = { ...opened, error: null, pending: true }
-    const result = await useDestructiveConfirmationStore().confirm(operation, handler,
+    const result = await useDestructiveConfirmationStore().confirm(repoPath.value, operation, handler,
       () => attempt === generation && state.value !== null)
     const live = state.value
     if (result === null || attempt !== generation || live === null) return

@@ -61,8 +61,9 @@ export function useWorktreeInspection() {
   const error = ref<IpcError | null>(null)
   backgroundTasks.observeNotices(() => [error.value, loading.value] as const, ([failure, pending]) => {
     if (failure === null || path.value === null || pending || WORKTREE_MISSING_ERROR_CODES.has(failure.code)) return []
-    return [{ kind: 'message', input: { key: `worktree-inspection:${store.repoPath}:${path.value}:${failure.code}`,
-      identity: { kind: 'worktree-inspection', subject: JSON.stringify([store.repoPath, path.value, failure.code]) },
+    return [{ kind: 'message', input: { key: `worktree-inspection:${store.repoPath}:${path.value}`,
+      identity: { kind: 'worktree-inspection', subject: JSON.stringify([store.repoPath, path.value]) },
+      failure: { kind: 'worktree-inspection', code: failure.code, repository: store.repoPath },
       severity: 'error', source: WORKTREE_COPY.heading, text: failure.message } }]
   }, { flush: 'sync' })
   const counts = useDiffFileStats()

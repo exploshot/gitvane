@@ -180,6 +180,37 @@ it('routes a history index failure to messages while keeping the graph surface',
   expect(useMessagesStore().items.some(item => item.text === 'Index service unavailable')).toBe(true)
 })
 
+it('retains one indexed history failure across code changes, navigation and unmount until indexing succeeds', async () => {
+  commands.getCommitIndexStatus.mockImplementation(() => new Promise(() => {}))
+  const pinia = createPinia()
+  const repository = useRepositoryStore(pinia)
+  repository.commitIndexError = { code: 'git', message: 'First index failure' }
+  const wrapper = graph(pinia)
+  await nextTick()
+  const messages = useMessagesStore(pinia)
+  const key = 'history-index:/repo'
+  const first = messages.items.find(item => item.key === key)
+  expect(first).toBeDefined()
+
+  repository.commitIndexError = { code: 'transport', message: 'Second index failure' }
+  await nextTick()
+  expect(messages.items.filter(item => item.key === key)).toMatchObject([{
+    id: first?.id, count: 2, text: 'Second index failure', failure: { code: 'transport' },
+  }])
+
+  await wrapper.setProps({ repositoryKey: '/other' })
+  expect(messages.items.filter(item => item.key === key)).toHaveLength(1)
+  wrapper.unmount()
+  expect(messages.items.filter(item => item.key === key)).toHaveLength(1)
+
+  const reopened = graph(pinia)
+  await nextTick()
+  repository.commitIndexError = null
+  await nextTick()
+  expect(messages.items.filter(item => item.key === key)).toHaveLength(0)
+  reopened.unmount()
+})
+
 it('shows reindexed history after an earlier startup index request fails', async () => {
   readyHistory()
   const pinia = createPinia()

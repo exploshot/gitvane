@@ -81,7 +81,7 @@ describe('provider accounts', () => {
     expect(toasts.items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(0)
   })
 
-  it('replaces pending and unavailable warnings when the account error code changes', async () => {
+  it('keeps one account failure through code changes and pending until account success', async () => {
     const store = useProvidersStore()
     const messages = useMessagesStore()
     const toasts = useToastStore()
@@ -105,21 +105,29 @@ describe('provider accounts', () => {
     expect(store.accountStates).toMatchObject([{ kind: 'unavailable', code: UNAVAILABLE_CODE }])
     expect(useBackgroundTasksStore().queued).toHaveLength(0)
     expect(messages.items.filter(item => item.key === key)).toMatchObject([{ failure: { code: UNAVAILABLE_CODE } }])
+    const unavailableMessageId = messages.items.find(item => item.key === key)?.id
+    expect(unavailableMessageId).toBeDefined()
     expect(toasts.items.filter(item => item.key === key)).toMatchObject([{ message: PROVIDER_COPY.operationFailed }])
     const unavailableToastId = toasts.items.find(item => item.key === key)?.id
     expect(unavailableToastId).toBeDefined()
 
     await loadUnavailable(CHANGED_UNAVAILABLE_CODE)
     expect(store.accountStates).toMatchObject([{ kind: 'unavailable', code: CHANGED_UNAVAILABLE_CODE }])
-    expect(messages.items.filter(item => item.key === key)).toMatchObject([{ failure: { code: CHANGED_UNAVAILABLE_CODE } }])
+    expect(messages.items.filter(item => item.key === key)).toMatchObject([{
+      id: unavailableMessageId, count: 2, failure: { code: CHANGED_UNAVAILABLE_CODE },
+    }])
     expect(toasts.items.filter(item => item.key === key)).toHaveLength(1)
     expect(toasts.items.find(item => item.key === key)?.id).not.toBe(unavailableToastId)
 
     await loadUnavailable(CREDENTIAL_STORE_UNAVAILABLE_CODE)
     expect(store.accountStates.map(state => state.kind)).toEqual(['credentialPending'])
+    expect(messages.items.filter(item => item.key === key)).toHaveLength(1)
+    expect(toasts.items.filter(item => item.key === key)).toHaveLength(1)
+    expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', identityKey: account.connectionId }])
+
+    await store.loadAccounts()
     expect(messages.items.filter(item => item.key === key)).toHaveLength(0)
     expect(toasts.items.filter(item => item.key === key)).toHaveLength(0)
-    expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', identityKey: account.connectionId }])
   })
 
   it.each([CREDENTIAL_STORE_UNAVAILABLE_CODE, UNAVAILABLE_CODE])(
@@ -185,7 +193,7 @@ describe('provider accounts', () => {
     expect(useMessagesStore().items).toMatchObject([{ failure: { code: CREDENTIAL_STORE_UNKNOWN_CODE } }])
   })
 
-  it.each(['available', 'absent'] as const)('clears an unavailable warning when the account becomes %s', async destination => {
+  it.each(['available', 'absent'] as const)('retains an unavailable warning unless the account becomes available: %s', async destination => {
     const store = useProvidersStore()
     const messages = useMessagesStore()
     const toasts = useToastStore()
@@ -202,8 +210,8 @@ describe('provider accounts', () => {
     expect(store.accounts).toEqual(destination === 'available' ? [account] : [])
     expect(store.unavailable).toEqual([])
     expect(store.accountStates.map(state => state.kind)).toEqual(destination === 'available' ? ['available'] : [])
-    expect(messages.items.some(item => item.key === `provider-account:${account.connectionId}`)).toBe(false)
-    expect(toasts.items.some(item => item.key === `provider-account:${account.connectionId}`)).toBe(false)
+    expect(messages.items.some(item => item.key === `provider-account:${account.connectionId}`)).toBe(destination === 'absent')
+    expect(toasts.items.some(item => item.key === `provider-account:${account.connectionId}`)).toBe(destination === 'absent')
   })
 
   it('keeps another account pending after one account reconnects', async () => {

@@ -7,7 +7,7 @@ export const useFeedbackStore = defineStore('feedback', {
   state: () => ({ successCount: 0 }),
   actions: {
     reportFailure(failure: string): void {
-      useMessagesStore().add({ key: `feedback:${failure}`, severity: 'error',
+      useMessagesStore().add({ key: 'feedback:submit', severity: 'error',
         source: FEEDBACK_COPY.title, text: failure })
     },
     reportInvalidEmail(): void {
@@ -15,7 +15,7 @@ export const useFeedbackStore = defineStore('feedback', {
         source: FEEDBACK_COPY.title, text: FEEDBACK_COPY.invalidEmail })
     },
     reportAttachmentFailure(message: string): void {
-      useMessagesStore().add({ key: `feedback:attachment:${message}`, severity: 'error',
+      useMessagesStore().add({ key: 'feedback:attachment', severity: 'error',
         source: FEEDBACK_COPY.title, text: message })
     },
     reportSuccess(issueId: string | null): void {

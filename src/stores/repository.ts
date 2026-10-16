@@ -60,15 +60,15 @@ const DIFF_JOB_PREFIX = 'repository-diff:'
 const WORKTREE_WIP_DIFF_JOB_PREFIX = 'worktree-wip-diff:'
 
 function publishDiffFailure(repoPath: string | null, target: DiffTarget, path: string | null, error: IpcError): void {
-  const subject = JSON.stringify([repoPath, target, path, error.code])
+  const subject = JSON.stringify([repoPath, target, path])
   useMessagesStore().add({ key: `diff-file:${subject}`, identity: { kind: 'diff', subject },
     severity: 'error', source: DIFF_COPY.heading, text: error.message,
     failure: { kind: 'diff', code: error.code, repository: repoPath } }, { toast: !isSchedulerSaturated(error) })
 }
 
 function publishRemoteEntriesFailure(repoPath: string, failure: IpcError): void {
-  useMessagesStore().add({ key: `repository-remotes:${repoPath}:${failure.code}`,
-    identity: { kind: 'component-progress', subject: JSON.stringify([repoPath, WORKBENCH_COPY.remoteLoading, failure.code]) },
+  useMessagesStore().add({ key: `repository-remotes:${repoPath}`,
+    identity: { kind: 'component-progress', subject: JSON.stringify([repoPath, WORKBENCH_COPY.remoteLoading]) },
     severity: 'error', source: WORKBENCH_COPY.remoteLoading, text: failure.message,
     failure: { kind: 'repository-remotes', code: failure.code, repository: repoPath } })
 }
@@ -786,7 +786,7 @@ export const useRepositoryStore = defineStore('repository', {
       isCurrent: () => boolean): Promise<{ failure: string | null; selectedSha: string | null }> {
       const messages = useMessagesStore()
       const reject = (failure: string): { failure: string; selectedSha: null } => {
-        if (isCurrent()) messages.add({ key: `graph-ref:${failure}`, severity: 'error',
+        if (isCurrent()) messages.add({ key: `graph-ref:${JSON.stringify([request.repositoryKey, action, request])}`, severity: 'error',
           source: GRAPH_REF_MENU_COPY.heading, text: failure })
         return { failure, selectedSha: null }
       }
@@ -943,18 +943,21 @@ export const useRepositoryStore = defineStore('repository', {
       applyTabHandles(this, initialTabHandles())
     },
     publishRepositoryContractFailure(path: string, issue: IpcError): void {
-      useMessagesStore().add({ key: `repository-contract:${path}:${issue.code}`, severity: 'error',
+      useMessagesStore().add({ key: `repository-contract:${path}`,
+        failure: { kind: 'repository-contract', code: issue.code, repository: path }, severity: 'error',
         source: SHELL_COPY.ipcFailed, text: issue.message })
     },
     publishBranchCheckoutFailure(tabId: TabId | null, issue: IpcError): void {
       const tab = this.resolveTab(tabId)
       if (tab === null) return
       tab.state.branchCheckoutError = issue
-      useMessagesStore().add({ key: JSON.stringify(['branch-checkout', tab.state.repoPath, issue.code]),
+      useMessagesStore().add({ key: JSON.stringify(['branch-checkout', tab.state.repoPath]),
+        failure: { kind: 'branch-checkout', code: issue.code, repository: tab.state.repoPath },
         severity: 'error', source: SWITCHER_COPY.failed, text: issue.message })
     },
     publishLazyWorktreeFailure(repoPath: string, path: string | null, issue: IpcError): void {
-      useMessagesStore().add({ key: JSON.stringify(['worktree-status', repoPath, path, issue.code]),
+      useMessagesStore().add({ key: JSON.stringify(['worktree-status', repoPath, path]),
+        failure: { kind: 'worktree-status', code: issue.code, repository: repoPath },
         severity: 'error', source: WORKTREE_COPY.heading, text: issue.message })
     },
     async checkoutBranch(target: string, tabId: TabId | null = null): Promise<boolean> {

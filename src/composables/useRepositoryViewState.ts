@@ -258,9 +258,12 @@ useStoreStatusTask({
   kind: 'workspace-restore',
   status: () => ({ state: restoringView.value, error: viewPersistence.restoreFailure.value,
     cancelled: viewPersistence.restoreOutcome.value === 'cancelled' }),
+  publishMessage: false,
   repoPath: () => viewPersistence.restoreTask.value?.path ?? null,
   identityKey: () => viewPersistence.restoreTask.value === null ? null
     : JSON.stringify([repository.activeTabId, viewPersistence.restoreTask.value.path]),
+  linkedMessageKey: () => viewPersistence.restoreTask.value === null ? null
+    : `workspace-view:${JSON.stringify([repository.activeTabId, viewPersistence.restoreTask.value.path])}`,
 })
 watch(() => [workspace.commitRevealRequest, repository.activeTabId, repoPath.value,
   repository.loadState, repository.worktreeLoadState, repository.loadGeneration] as const, () => {
@@ -273,8 +276,7 @@ watch(() => [workspace.commitRevealRequest, repository.activeTabId, repoPath.val
   selectRef(request.sha)
   if (workspace.commitRevealRequest === request) workspace.commitRevealRequest = null
 }, { immediate: true, flush: 'post' })
-const persistenceToastKey = `workspace-view:${useId()}`
-const persistenceNoticeKey = `${persistenceToastKey}:notice`
+const persistenceNoticeKey = `workspace-view:${useId()}:notice`
 const messages = useMessagesStore()
 let persistenceToastOwner = 0
 let persistenceDisposed = false
@@ -283,24 +285,31 @@ watch([tab, diffContextKey], ([surface, comparison], previous) => {
     viewPersistence.clearNotice()
   }
 })
-watch([viewStateError, viewStateNotice, repoPath, () => repository.activeTabId, () => repository.loadGeneration], ([error, notice]) => {
-  const owner = ++persistenceToastOwner
+watch([viewStateError, viewStateNotice, repoPath, () => repository.activeTabId, () => repository.loadGeneration,
+  () => viewPersistence.restoreOutcome.value], ([error, notice, path, tabId, generation], previous) => {
+  const persistenceToastKey = `workspace-view:${JSON.stringify([repository.activeTabId, repoPath.value])}`
   if (error) {
-    toasts.show({ key: persistenceToastKey, kind: 'error', message: error, action: {
-      label: VIEW_STATE_COPY.retry,
-      run: async () => {
-        if (owner !== persistenceToastOwner) return
-        const path = repoPath.value
-        const tabId = repository.activeTabId
-        const generation = repository.loadGeneration
-        await viewPersistence.retry()
-        await nextTick()
-        if (persistenceDisposed || repoPath.value !== path || repository.activeTabId !== tabId || repository.loadGeneration !== generation) return
-        if (viewStateError.value === null) toasts.show({ key: persistenceToastKey, kind: 'success', message: TOAST_COPY.recovered })
-      },
-    } })
-  } else {
-    toasts.remove(persistenceToastKey)
+    if (previous === undefined || previous[0] !== error || previous[2] !== path
+      || previous[3] !== tabId || previous[4] !== generation) {
+      const owner = ++persistenceToastOwner
+      const available = () => !persistenceDisposed && owner === persistenceToastOwner
+        && repoPath.value === path && repository.activeTabId === tabId && repository.loadGeneration === generation
+      toasts.show({ key: persistenceToastKey, kind: 'error', message: error, action: {
+        label: VIEW_STATE_COPY.retry,
+        disabled: () => !available(),
+        run: async () => {
+          if (!available()) return
+          await viewPersistence.retry()
+          await nextTick()
+          if (!available()) return
+          if (viewStateError.value === null) {
+            messages.dismissKey(persistenceToastKey)
+            toasts.show({ key: persistenceToastKey, kind: 'success', message: TOAST_COPY.recovered })
+          }
+        },
+      } })
+    }
+  } else if (viewPersistence.restoreOutcome.value === 'completed') {
     messages.dismissKey(persistenceToastKey)
   }
   if (notice) toasts.show({ key: persistenceNoticeKey, kind: 'warning', message: notice })
@@ -312,10 +321,10 @@ watch([viewStateError, viewStateNotice, repoPath, () => repository.activeTabId, 
 onBeforeUnmount(() => {
   persistenceDisposed = true
   persistenceToastOwner += 1
-  toasts.remove(persistenceToastKey)
   toasts.remove(persistenceNoticeKey)
-  messages.dismissKey(persistenceToastKey)
   messages.dismissKey(persistenceNoticeKey)
+  const key = `workspace-view:${JSON.stringify([repository.activeTabId, repoPath.value])}`
+  if (!messages.items.some(item => item.key === key)) toasts.remove(key)
 })
 watch(() => [repository.activeTabId, filePath.value, diffContextKey.value] as const, ([owner, path, context], [previousOwner, previousPath, previousContext]) => {
   if (owner === previousOwner && (path !== previousPath || context !== previousContext) && !restoringView.value) { diffScrollTop.value = 0; diffScrollLeft.value = 0 }

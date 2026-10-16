@@ -187,7 +187,7 @@ describe('GcCommitGraphPanel', () => {
     const entries = useMessagesStore().items
     expect(entries.length).toBeGreaterThan(0)
     expect(entries).toHaveLength(1)
-    expect(entries[0]).toMatchObject({ key: `rebase:${REPO_PATH}:${REBASE_COPY.discovering}:${code}`, severity: 'error', text: message, count: 1 })
+    expect(entries[0]).toMatchObject({ key: `rebase:${REPO_PATH}:${REBASE_COPY.discovering}`, severity: 'error', text: message, count: 1 })
   })
 
   it('publishes one plan execution failure for a reordered commit', async () => {
@@ -204,7 +204,7 @@ describe('GcCommitGraphPanel', () => {
     const entries = useMessagesStore().items
     expect(entries.length).toBeGreaterThan(0)
     expect(entries).toHaveLength(1)
-    expect(entries[0]).toMatchObject({ key: `rebase:${REPO_PATH}:${REBASE_COPY.busy}:${code}`, severity: 'error', text: message, count: 1 })
+    expect(entries[0]).toMatchObject({ key: `rebase:${REPO_PATH}:${REBASE_COPY.busy}`, severity: 'error', text: message, count: 1 })
   })
 
   it('passes real WIP snapshots into the virtualized list only when ready', async () => {
@@ -607,7 +607,7 @@ describe('graph commit actions', () => {
     const failures = useMessagesStore().items.filter(item => item.severity === 'error')
     expect(failures.length).toBeGreaterThan(0)
     expect(failures).toHaveLength(1)
-    expect(failures[0]).toMatchObject({ key: `${REPO_PATH}:${message}`, text: message, count: 1 })
+    expect(failures[0]).toMatchObject({ key: JSON.stringify(['commit-action', REPO_PATH, 'reset-branch', headBranch.name]), text: message, count: 1 })
   })
 
   it('refuses to drop a commit the engine reports blockers for, even when confirm is pressed', async () => {

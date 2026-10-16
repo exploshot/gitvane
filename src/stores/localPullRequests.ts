@@ -161,7 +161,6 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
   }),
   actions: {
     clearRepository(): void {
-      const path = this.repoPath
       const clearedGeneration = this.generation
       ++this.generation
       if (this.creatingGeneration === clearedGeneration) {
@@ -171,12 +170,6 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
       const tasks = useBackgroundTasksStore()
       if (this.activeTaskId !== null) tasks.abandon(this.activeTaskId)
       this.activeTaskId = null
-      if (path !== null) {
-        useToastStore().remove(`${LOCAL_PULL_REQUEST_LOAD_TOAST_KEY}:${path}`)
-        for (const failure of tasks.failures) {
-          if (failure.kind === 'localPullRequests' && failure.repoPath === path) tasks.dismiss(failure.id)
-        }
-      }
       this.repoPath = null
       this.records = []
       this.loading = false
@@ -203,7 +196,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         tasks.fail(taskId, message, {
           available: () => this.repoPath === repoPath,
           run: () => { void this.load(repoPath) },
-        }, false)
+        }, false, undefined, toastKey)
         toasts.show({ key: toastKey, kind: 'error', message, details, action: {
           label: LOCAL_PULL_REQUEST_COPY.refresh,
           run: async () => { await this.load(repoPath) },
@@ -213,7 +206,6 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
       this.loading = true
       this.loaded = false
       this.error = null
-      toasts.remove(toastKey)
       try {
         const result = await commandsForOwner(this).listLocalPullRequests({ repository_path: repoPath }, job)
         if (result.status === 'ok' && generation === this.generation && repoPath === this.repoPath
@@ -235,6 +227,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         }
         this.records = markRaw(result.data.data.records)
         this.loaded = true
+        useMessagesStore().dismissKey(toastKey)
         tasks.settle(taskId)
         return true
       } catch (reason: unknown) {

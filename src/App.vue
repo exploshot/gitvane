@@ -53,7 +53,7 @@ const factRefreshReady = usePullRequestFactRefresh()
 const shell = useShellStore()
 const messages = useMessagesStore()
 function reportWindowFailure(failure: string): void {
-  messages.add({ key: `window:${failure}`, severity: 'error', source: WINDOW_CHROME_COPY.controls, text: failure })
+  messages.add({ key: 'window:controls', severity: 'error', source: WINDOW_CHROME_COPY.controls, text: failure })
 }
 const settings = useSettingsStore()
 const providers = useProvidersStore()

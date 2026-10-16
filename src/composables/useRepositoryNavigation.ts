@@ -13,7 +13,6 @@ import type { RepositoryTabState } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import type { TabId } from '@/stores/workspace'
 import { useWorkspaceStore } from '@/stores/workspace'
-import { useToastStore } from '@/stores/toasts'
 import { commands } from '@/api/ipcCommands'
 import type { IpcError } from '@/types/generated/bindings'
 import { isJobSuperseded, toIpcError } from '@/utils/ipcError'
@@ -381,15 +380,7 @@ export function useRepositoryNavigation() {
   function closeTab(tabId: TabId): TabId | null {
     forgetSelection(repository, tabId)
     const closingActiveTab = workspace.activeTabId === tabId
-    const closingPath = workspace.tabFor(tabId)?.repoPath
     const successor = workspace.closeTab(tabId)
-    if (closingPath !== undefined && closingPath !== null) {
-      const toasts = useToastStore()
-      toasts.remove(`worktree-open:${closingPath}`)
-      toasts.remove(`submodule-open:${closingPath}`)
-      toasts.remove(`history-pages:${closingPath}`)
-      toasts.remove(`history-index:${closingPath}`)
-    }
     if (successor === null) shell.navigate({ view: 'home', surface: shell.repositorySurface })
     else if (workspace.activeTabId === successor && (shell.activeView === 'repository' || shell.activeView === 'review')) {
       shell.navigate({ view: workspace.tabFor(successor)?.kind === 'review' ? 'review' : 'repository', surface: shell.repositorySurface })

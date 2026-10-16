@@ -183,10 +183,11 @@ describe('background tasks store', () => {
     expect(tasks.tasks).toHaveLength(1)
     tasks.abandonOwner(MAILBOX_RUN, ['agent-mailbox-refresh'])
     expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(1)
     resolveLate(TASK_SETTLED)
     await late
     expect(tasks.tasks).toHaveLength(0)
-    expect(tasks.failures).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(1)
   })
 
   it('publishes a vanished-worktree task failure to the message centre', () => {
@@ -659,6 +660,35 @@ describe('background tasks store', () => {
     expect(tasks.failures.map(failure => failure.subject)).toEqual(['upstream'])
     expect(useMessagesStore().items.filter(item => item.text === 'again')).toHaveLength(0)
     expect(useMessagesStore().items.filter(item => item.text === 'other remote')).toHaveLength(1)
+  })
+
+  it('keeps linked background and message failures in sync through retry and dismissal', () => {
+    const tasks = useBackgroundTasksStore()
+    const messages = useMessagesStore()
+    const key = 'review-analysis:page:0'
+    const report = (code: string, text: string) => {
+      messages.add({ key, identity: { kind: 'review-analysis', subject: key },
+        failure: { kind: 'review-analysis', code }, severity: 'error', source: 'Review', text })
+      const task = tasks.begin({ kind: 'review-analysis-page', repoPath: REPO, subject: 'page:0' })
+      return tasks.fail(task, text, retryAlways(() => {}), false, code, key)
+    }
+    const first = report('store', 'First page failure')
+    expect(first).not.toBeNull()
+    expect(tasks.failures).toHaveLength(1)
+    expect(messages.items).toHaveLength(1)
+    tasks.retry(first!)
+    const second = report('transport', 'Second page failure')
+    expect(second).toBe(first)
+    expect(tasks.failures).toHaveLength(1)
+    expect(messages.items).toMatchObject([{ count: 2, failure: { code: 'transport' } }])
+    messages.dismissKey(key)
+    expect(tasks.failures).toHaveLength(0)
+
+    const renewed = report('store', 'Third page failure')
+    expect(renewed).not.toBeNull()
+    tasks.dismiss(renewed!)
+    expect(tasks.failures).toHaveLength(0)
+    expect(messages.items).toHaveLength(0)
   })
 
   it('keeps one failure per source and bounds the recent failures', () => {

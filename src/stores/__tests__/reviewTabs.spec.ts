@@ -60,6 +60,28 @@ beforeEach(() => {
   commands.getRepositoryCoupling.mockResolvedValue({ status: 'ok', data: { status: 'ready', windowCommits: 0, eligibleCommits: 0, observedPaths: ['first.ts'], unobservedPaths: [], relations: [], missing: [] } })
 })
 describe('independent provider review tabs', () => {
+  it('retains a provider review load failure in Background jobs and messages after tab close', () => {
+    const reviews = useReviewTabsStore()
+    const context = { connectionId: account.connectionId, remoteId: repository.remoteId,
+      fullPath: repository.fullPath, number: 7 }
+    reviews.register('failed-tab', context)
+    const identityKey = reviews.records['failed-tab']?.identityKey
+    if (identityKey === undefined || identityKey === null) throw new Error('Review identity missing')
+    const tasks = useBackgroundTasksStore()
+    const task = tasks.begin({ kind: 'pr-load', identityKey, subject: `${repository.fullPath}#7` })
+    tasks.fail(task, 'Review load failed', null)
+    const failure = tasks.failures[0]
+    const message = useMessagesStore().items[0]
+    expect(failure).toBeDefined()
+    expect(message).toBeDefined()
+
+    reviews.close('failed-tab')
+    expect(tasks.failures.map(item => item.id)).toEqual([failure!.id])
+    expect(useMessagesStore().items.map(item => item.id)).toEqual([message!.id])
+    useMessagesStore().dismiss(message!.id)
+    expect(tasks.failures).toHaveLength(0)
+  })
+
   it('reports a coupling repository request rejection once from its action', async () => {
     commands.resolveReviewTabRepository.mockRejectedValueOnce(new Error('Private repository detail'))
     const path = await useReviewTabsStore().resolveCouplingRepositoryPath(account.connectionId, repository.remoteId, () => true)
@@ -306,7 +328,7 @@ describe('independent provider review tabs', () => {
     navigation.closeTab(repo)
     expect(shell.activeView).toBe('home')
   })
-  it('removes provider errors owned by a review tab when that tab closes', async () => {
+  it('retains provider errors owned by a review tab when that tab closes', async () => {
     const reviews = useReviewTabsStore(), workspace = useWorkspaceStore(), toasts = useToastStore()
     const first = open(7), second = open(8)
     const firstDetail = review(7)
@@ -333,8 +355,8 @@ describe('independent provider review tabs', () => {
     workspace.closeTab(first)
 
     const remainingFailures = toasts.items.filter(toast => toast.key.startsWith('provider-review-'))
-    expect(remainingFailures.length).toBeGreaterThanOrEqual(1)
-    expect(remainingFailures.some(toast => firstFailureKeys.includes(toast.key))).toBe(false)
+    expect(remainingFailures.length).toBe(providerFailures.length)
+    expect(remainingFailures.filter(toast => firstFailureKeys.includes(toast.key))).toHaveLength(firstFailureKeys.length)
     expect(remainingFailures.some(toast => secondFailureKeys.includes(toast.key))).toBe(true)
   })
   it('preserves nonempty files/comments, pagination, selection, section and draft/action across tabs', async () => {

@@ -38,7 +38,8 @@ function isEntryMovedRefusal(error: IpcError): boolean {
 }
 
 function publishStashFailure(repoPath: string, operation: string, error: IpcError): void {
-  useMessagesStore().add({ key: `stash:${repoPath}:${operation}:${error.code}`,
+  useMessagesStore().add({ key: `stash:${repoPath}:${operation}`,
+    failure: { kind: 'stash', code: error.code, repository: repoPath },
     severity: 'error', source: STASH_COPY.heading, text: error.message, detail: error.code })
 }
 

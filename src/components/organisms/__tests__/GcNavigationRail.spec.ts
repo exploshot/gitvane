@@ -34,11 +34,8 @@ import { useProvidersStore } from '@/stores/providers'
 import { commands } from '@/types/generated/bindings'
 
 const TAURI_PLATFORM_ENV = 'TAURI_ENV_PLATFORM'
-const USER_AGENT_DATA_PROPERTY = 'userAgentData'
 const KNOWN_PLATFORM_TOKENS = ['darwin', 'macos', 'windows', 'linux', 'android', 'ios']
 const NON_MACOS_PLATFORMS = KNOWN_PLATFORM_TOKENS.filter((token) => !MACOS_PLATFORM_TOKENS.includes(token))
-const RUNTIME_MACOS_PLATFORM = 'macOS'
-const RUNTIME_WINDOWS_PLATFORM = 'Windows'
 const TOKENS_PATH = 'src/styles/tokens.css'
 const TAURI_CONFIG_PATH = 'src-tauri/tauri.conf.json'
 const MAIN_WINDOW_LABEL = 'main'
@@ -56,12 +53,7 @@ enableAutoUnmount(afterEach)
 afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllEnvs()
-  Reflect.deleteProperty(navigator, USER_AGENT_DATA_PROPERTY)
 })
-
-function stubRuntimePlatform(platform: string): void {
-  Object.defineProperty(navigator, USER_AGENT_DATA_PROPERTY, { value: { platform }, configurable: true })
-}
 
 function readRepositoryFile(path: string): string {
   return readFileSync(resolve(process.cwd(), path), 'utf8')
@@ -300,28 +292,23 @@ describe('navigation rail top inset', () => {
     }
   })
 
-  it('reserves the inset when neither the runtime nor the build names a platform', () => {
+  it('does not reserve the inset when Tauri does not name a platform', () => {
     expect(import.meta.env.TAURI_ENV_PLATFORM).toBeUndefined()
-    expect(navigator.userAgentData).toBeUndefined()
     const classes = railClasses()
-    expect(classes).toContain(NAVIGATION_RAIL_TOP_INSET_CLASS)
-    expect(classes).not.toContain(NAVIGATION_RAIL_BASE_TOP_INSET_CLASS)
+    expect(classes).toContain(NAVIGATION_RAIL_BASE_TOP_INSET_CLASS)
+    expect(classes).not.toContain(NAVIGATION_RAIL_TOP_INSET_CLASS)
   })
 
-  it('lets the runtime platform outrank a build-time platform in both directions', () => {
-    const buildMacOs = MACOS_PLATFORM_TOKENS[0]
-    const buildOther = NON_MACOS_PLATFORMS[0]
-    if (buildMacOs === undefined || buildOther === undefined) throw new Error('Missing platform fixture')
-
-    stubRuntimePlatform(RUNTIME_WINDOWS_PLATFORM)
-    const overriddenMacOs = railTopInsetClasses(buildMacOs)
-    expect(overriddenMacOs).toContain(NAVIGATION_RAIL_BASE_TOP_INSET_CLASS)
-    expect(overriddenMacOs).not.toContain(NAVIGATION_RAIL_TOP_INSET_CLASS)
-
-    stubRuntimePlatform(RUNTIME_MACOS_PLATFORM)
-    const overriddenOther = railTopInsetClasses(buildOther)
-    expect(overriddenOther).toContain(NAVIGATION_RAIL_TOP_INSET_CLASS)
-    expect(overriddenOther).not.toContain(NAVIGATION_RAIL_BASE_TOP_INSET_CLASS)
+  it('ignores a Macintosh user agent when Tauri names Linux', () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Macintosh; Intel Mac OS X)')
+    Object.defineProperty(navigator, 'userAgentData', { value: { platform: 'macOS' }, configurable: true })
+    try {
+      const classes = railTopInsetClasses('linux')
+      expect(classes).toContain(NAVIGATION_RAIL_BASE_TOP_INSET_CLASS)
+      expect(classes).not.toContain(NAVIGATION_RAIL_TOP_INSET_CLASS)
+    } finally {
+      Reflect.deleteProperty(navigator, 'userAgentData')
+    }
   })
 
   it('keeps the traffic lights in the titlebar above the rail content', () => {

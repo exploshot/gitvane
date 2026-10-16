@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   KEYBOARD_SHORTCUT_GROUP_ORDER,
   KEYBOARD_SHORTCUTS,
+  chordFromKeyboardEvent,
   keyboardBindingConflict,
   mergeKeyboardBindings,
   resolvedKeyboardShortcut,
@@ -16,6 +17,7 @@ import {
   VIEW_SHORTCUTS,
 } from '@/constants/keyboardShortcuts'
 import type { KeyboardShortcut, KeyboardShortcutGroup } from '@/constants/keyboardShortcuts'
+import { isMacOsPlatform } from '@/composables/usePlatform'
 
 const MINIMUM_SHORTCUT_POPULATION = 30
 const MINIMUM_SHORTCUT_GROUP_POPULATION = 4
@@ -29,7 +31,7 @@ function keydown(init: KeyboardEventInit): KeyboardEvent {
   return new KeyboardEvent('keydown', init)
 }
 
-afterEach(() => vi.unstubAllEnvs())
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
 
 describe('KEYBOARD_SHORTCUTS registry', () => {
   it('merges a binding and rejects unknown shortcuts and reserved chords', () => {
@@ -94,6 +96,30 @@ describe('KEYBOARD_SHORTCUTS registry', () => {
     expect(matchesKeyboardShortcut(keydown({ key: '/', ctrlKey: true }), shortcut!)).toBe(true)
     expect(matchesKeyboardShortcut(keydown({ key: '/', metaKey: true }), shortcut!)).toBe(false)
     expect(matchesKeyboardShortcut(keydown({ key: '/' }), shortcut!)).toBe(false)
+  })
+
+  it('uses the Tauri platform for glyphs and Mod matching when the user agent claims Macintosh', () => {
+    const shortcut = KEYBOARD_SHORTCUTS.find(item => item.id === 'workspace-open-shortcuts')
+    expect(shortcut).toBeDefined()
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Macintosh; Intel Mac OS X)')
+    Object.defineProperty(navigator, 'userAgentData', { value: { platform: 'macOS' }, configurable: true })
+    try {
+      vi.stubEnv('TAURI_ENV_PLATFORM', 'linux')
+      expect(keyboardShortcutChord(shortcut!, isMacOsPlatform())).toEqual(['Ctrl', '/'])
+      expect(matchesKeyboardShortcut(keydown({ key: '/', ctrlKey: true }), shortcut!)).toBe(true)
+      expect(matchesKeyboardShortcut(keydown({ key: '/', metaKey: true }), shortcut!)).toBe(false)
+      expect(chordFromKeyboardEvent(keydown({ key: 'k', code: 'KeyK', ctrlKey: true }))).toBe('Mod+KeyK')
+      expect(chordFromKeyboardEvent(keydown({ key: 'k', code: 'KeyK', metaKey: true }))).toBeNull()
+
+      vi.stubEnv('TAURI_ENV_PLATFORM', 'darwin')
+      expect(keyboardShortcutChord(shortcut!, isMacOsPlatform())).toEqual(['⌘', '/'])
+      expect(matchesKeyboardShortcut(keydown({ key: '/', metaKey: true }), shortcut!)).toBe(true)
+      expect(matchesKeyboardShortcut(keydown({ key: '/', ctrlKey: true }), shortcut!)).toBe(false)
+      expect(chordFromKeyboardEvent(keydown({ key: 'k', code: 'KeyK', metaKey: true }))).toBe('Mod+KeyK')
+      expect(chordFromKeyboardEvent(keydown({ key: 'k', code: 'KeyK', ctrlKey: true }))).toBeNull()
+    } finally {
+      Reflect.deleteProperty(navigator, 'userAgentData')
+    }
   })
 
   it('lists zoom chords and matches Cmd or Ctrl equals, minus, and zero', () => {

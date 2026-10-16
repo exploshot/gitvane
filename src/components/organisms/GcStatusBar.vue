@@ -10,7 +10,7 @@ import GcMessages from '@/components/organisms/GcMessages.vue'
 import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
 import { SHELL_COPY } from '@/constants/copy'
 import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
-import { reservesMacOsChromeInset } from '@/composables/usePlatform'
+import { isMacOsPlatform } from '@/composables/usePlatform'
 import { keyboardShortcutChord, KEYBOARD_SHORTCUTS_COPY, OPEN_SHORTCUTS_MODAL_SHORTCUT, resolvedKeyboardShortcut } from '@/constants/keyboardShortcuts'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
@@ -24,7 +24,7 @@ const { shortcutsModalOpen } = storeToRefs(shell)
 const settings = useSettingsStore()
 const shortcutsButtonLabel = computed(() => {
   const shortcut = resolvedKeyboardShortcut(OPEN_SHORTCUTS_MODAL_SHORTCUT, settings.settings.keyboard.bindings)
-  return `${keyboardShortcutChord(shortcut, reservesMacOsChromeInset()).join('')} ${KEYBOARD_SHORTCUTS_COPY.footerButtonLabel}`
+  return `${keyboardShortcutChord(shortcut, isMacOsPlatform()).join('')} ${KEYBOARD_SHORTCUTS_COPY.footerButtonLabel}`
 })
 
 function openShortcutsModal(): void {

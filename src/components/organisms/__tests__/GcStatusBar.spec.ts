@@ -20,9 +20,21 @@ import { useSettingsStore } from '@/stores/settings'
 import { useShellStore } from '@/stores/shell'
 
 enableAutoUnmount(afterEach)
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
 
 describe('GcStatusBar', () => {
+  it.each([
+    ['linux', 'Ctrl'],
+    ['darwin', '⌘'],
+  ])('shows the %s shortcut label from the Tauri target despite a Macintosh user agent', (platform, modifier) => {
+    vi.stubEnv('TAURI_ENV_PLATFORM', platform)
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Macintosh; Intel Mac OS X)')
+    const wrapper = mount(GcStatusBar, { global: { plugins: [createPinia()] } })
+    expect(wrapper.get('[data-ui="status-bar.shortcuts"]').text()).toBe(`${modifier}/ ${KEYBOARD_SHORTCUTS_COPY.footerButtonLabel}`)
+  })
+
   it('renders repository state and encoding without an agent counter', async () => {
+    vi.stubEnv('TAURI_ENV_PLATFORM', 'linux')
     const pinia = createPinia()
     const repository = useRepositoryStore(pinia)
     useShellStore(pinia).activeView = 'repository'
@@ -32,7 +44,7 @@ describe('GcStatusBar', () => {
     expect(wrapper.get('footer').element.children).toHaveLength(6)
     expect(wrapper.get('footer > :nth-last-child(2)').text()).toBe(SHELL_COPY.encoding)
     expect(wrapper.get('footer > :last-child').text()).toBe(
-      `${keyboardShortcutChord(OPEN_SHORTCUTS_MODAL_SHORTCUT, true).join('')} ${KEYBOARD_SHORTCUTS_COPY.footerButtonLabel}`,
+      `${keyboardShortcutChord(OPEN_SHORTCUTS_MODAL_SHORTCUT, false).join('')} ${KEYBOARD_SHORTCUTS_COPY.footerButtonLabel}`,
     )
 
     repository.$patch({

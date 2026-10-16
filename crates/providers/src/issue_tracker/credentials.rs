@@ -6,7 +6,7 @@ use shared_errors::Result;
 const KEYCHAIN_SERVICE: &str = "com.gitvane.issue-tracker.youtrack.v1";
 
 pub(super) fn load(connection: &ValidatedTrackerConnection) -> Result<Option<ApiToken>> {
-    match credential_store::read(KEYCHAIN_SERVICE, &connection.credential_account())? {
+    match credential_store::read_fresh(KEYCHAIN_SERVICE, &connection.credential_account())? {
         Some(bytes) => ApiToken::from_secret(bytes).map(Some),
         None => Ok(None),
     }

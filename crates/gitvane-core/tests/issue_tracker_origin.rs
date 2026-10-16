@@ -9,8 +9,8 @@ use std::thread;
 use std::time::Duration;
 
 use gitvane_core::issue_trackers::{
-    JiraIssueAction, PROJECT_LIST_CACHE_CAPACITY, ProjectListCache, TrackerService,
-    branch_issue_short_name, connect_impl, detected_prefixes, get_bindings_impl,
+    JiraIssueAction, PROJECT_LIST_CACHE_CAPACITY, ProjectListCache, ProjectListVersion,
+    TrackerService, branch_issue_short_name, connect_impl, detected_prefixes, get_bindings_impl,
     jira_action_admitted, limit_verified_bindings, matched_projects, resolve_bindings,
 };
 use keyring::credential::{Credential, CredentialApi, CredentialBuilderApi};
@@ -36,6 +36,10 @@ const HEALTHY_BASE_URL: &str = "https://healthy.example/";
 const HEALTHY_TOKEN: &[u8] = b"healthy-token";
 const INDEPENDENT_FETCH_TIMEOUT: Duration = Duration::from_secs(5);
 const UNVERIFIED_PREFIX_MESSAGE: &str = "issue prefix is not configured for this repository";
+
+fn project_list_version() -> ProjectListVersion {
+    ProjectListVersion::new(TrackerSource::YouTrack, "https://tracker.example/", None)
+}
 
 struct TrackerCredentialFixture;
 
@@ -409,7 +413,7 @@ async fn sixteen_detected_keys_fetch_one_project_list_per_connection() {
     for connection_id in ["work", "personal"] {
         for key in &keys {
             let available = cache
-                .get_or_fetch(connection_id, &keys, false, || {
+                .get_or_fetch(connection_id, &project_list_version(), &keys, false, || {
                     calls += 1;
                     std::future::ready(Ok(Ok(projects.clone())))
                 })
@@ -426,7 +430,7 @@ async fn sixteen_detected_keys_fetch_one_project_list_per_connection() {
     assert_eq!(calls, 2);
     cache.invalidate("work").await;
     let _ = cache
-        .get_or_fetch("work", &keys, false, || {
+        .get_or_fetch("work", &project_list_version(), &keys, false, || {
             calls += 1;
             std::future::ready(Ok(Err(TrackerIssueListFailure::Network)))
         })
@@ -445,7 +449,7 @@ async fn project_list_cache_evicts_least_recently_used_connection_at_capacity() 
 
     for connection_id in &connection_ids[..PROJECT_LIST_CACHE_CAPACITY] {
         cache
-            .get_or_fetch(connection_id, &[], false, || {
+            .get_or_fetch(connection_id, &project_list_version(), &[], false, || {
                 calls.fetch_add(1, Ordering::SeqCst);
                 std::future::ready(Ok(Ok(HashSet::new())))
             })
@@ -455,7 +459,7 @@ async fn project_list_cache_evicts_least_recently_used_connection_at_capacity() 
     }
 
     cache
-        .get_or_fetch(&connection_ids[0], &[], false, || {
+        .get_or_fetch(&connection_ids[0], &project_list_version(), &[], false, || {
             calls.fetch_add(1, Ordering::SeqCst);
             std::future::ready(Ok(Ok(HashSet::new())))
         })
@@ -464,16 +468,22 @@ async fn project_list_cache_evicts_least_recently_used_connection_at_capacity() 
         .unwrap();
 
     cache
-        .get_or_fetch(&connection_ids[PROJECT_LIST_CACHE_CAPACITY], &[], false, || {
-            calls.fetch_add(1, Ordering::SeqCst);
-            std::future::ready(Ok(Ok(HashSet::new())))
-        })
+        .get_or_fetch(
+            &connection_ids[PROJECT_LIST_CACHE_CAPACITY],
+            &project_list_version(),
+            &[],
+            false,
+            || {
+                calls.fetch_add(1, Ordering::SeqCst);
+                std::future::ready(Ok(Ok(HashSet::new())))
+            },
+        )
         .await
         .unwrap()
         .unwrap();
 
     cache
-        .get_or_fetch(&connection_ids[0], &[], false, || {
+        .get_or_fetch(&connection_ids[0], &project_list_version(), &[], false, || {
             calls.fetch_add(1, Ordering::SeqCst);
             std::future::ready(Ok(Ok(HashSet::new())))
         })
@@ -483,7 +493,7 @@ async fn project_list_cache_evicts_least_recently_used_connection_at_capacity() 
     assert_eq!(calls.load(Ordering::SeqCst), PROJECT_LIST_CACHE_CAPACITY + 1);
 
     cache
-        .get_or_fetch(&connection_ids[1], &[], false, || {
+        .get_or_fetch(&connection_ids[1], &project_list_version(), &[], false, || {
             calls.fetch_add(1, Ordering::SeqCst);
             std::future::ready(Ok(Ok(HashSet::new())))
         })
@@ -505,7 +515,7 @@ async fn evicted_in_flight_project_list_returns_successful_fetch() {
     let slow_id = connection_ids[0].clone();
     let slow = tokio::spawn(async move {
         slow_cache
-            .get_or_fetch(&slow_id, &[], false, || async move {
+            .get_or_fetch(&slow_id, &project_list_version(), &[], false, || async move {
                 started_sender.send(()).unwrap();
                 release_receiver.await.unwrap();
                 let fetched: Result<Result<HashSet<String>, TrackerIssueListFailure>, Error> =
@@ -518,7 +528,7 @@ async fn evicted_in_flight_project_list_returns_successful_fetch() {
 
     for connection_id in &connection_ids[1..PROJECT_LIST_CACHE_CAPACITY] {
         cache
-            .get_or_fetch(connection_id, &[], false, || -> std::future::Ready<
+            .get_or_fetch(connection_id, &project_list_version(), &[], false, || -> std::future::Ready<
                     Result<Result<HashSet<String>, TrackerIssueListFailure>, Error>,
                 > {
                 std::future::ready(Ok(Ok(HashSet::new())))
@@ -528,7 +538,7 @@ async fn evicted_in_flight_project_list_returns_successful_fetch() {
             .unwrap();
     }
     cache
-        .get_or_fetch(&connection_ids[PROJECT_LIST_CACHE_CAPACITY], &[], false, || -> std::future::Ready<
+        .get_or_fetch(&connection_ids[PROJECT_LIST_CACHE_CAPACITY], &project_list_version(), &[], false, || -> std::future::Ready<
                 Result<Result<HashSet<String>, TrackerIssueListFailure>, Error>,
             > {
             std::future::ready(Ok(Ok(HashSet::new())))
@@ -550,7 +560,7 @@ async fn slow_project_list_fetch_does_not_block_another_connection() {
     let slow_cache = Arc::clone(&cache);
     let slow = tokio::spawn(async move {
         slow_cache
-            .get_or_fetch("slow", &[], false, || async move {
+            .get_or_fetch("slow", &project_list_version(), &[], false, || async move {
                 started_sender.send(()).unwrap();
                 release_receiver.await.unwrap();
                 Ok(Ok(HashSet::from(["SLOW".to_owned()])))
@@ -563,7 +573,7 @@ async fn slow_project_list_fetch_does_not_block_another_connection() {
     let shared_cache = Arc::clone(&cache);
     let shared = tokio::spawn(async move {
         shared_cache
-            .get_or_fetch("slow", &[], false, || async {
+            .get_or_fetch("slow", &project_list_version(), &[], false, || async {
                 Ok(Ok(HashSet::from(["DUPLICATE".to_owned()])))
             })
             .await
@@ -573,7 +583,7 @@ async fn slow_project_list_fetch_does_not_block_another_connection() {
     tokio::task::yield_now().await;
     let fast = tokio::time::timeout(
         INDEPENDENT_FETCH_TIMEOUT,
-        cache.get_or_fetch("fast", &[], false, || async {
+        cache.get_or_fetch("fast", &project_list_version(), &[], false, || async {
             Ok(Ok(HashSet::from(["FAST".to_owned()])))
         }),
     )
@@ -597,7 +607,7 @@ async fn invalidated_project_list_fetch_does_not_return_stale_projects() {
     let fetch_cache = Arc::clone(&cache);
     let request = tokio::spawn(async move {
         fetch_cache
-            .get_or_fetch("work", &[], false, || async move {
+            .get_or_fetch("work", &project_list_version(), &[], false, || async move {
                 started_sender.send(()).unwrap();
                 release_receiver.await.unwrap();
                 Ok(Ok(HashSet::from(["STALE".to_owned()])))
@@ -622,7 +632,7 @@ async fn invalidated_project_list_waiter_does_not_refetch() {
     let fetch_cache = Arc::clone(&cache);
     let request = tokio::spawn(async move {
         fetch_cache
-            .get_or_fetch("work", &[], false, || async move {
+            .get_or_fetch("work", &project_list_version(), &[], false, || async move {
                 started_sender.send(()).unwrap();
                 release_receiver.await.unwrap();
                 let fetched: Result<Result<HashSet<String>, TrackerIssueListFailure>, Error> =
@@ -640,7 +650,7 @@ async fn invalidated_project_list_waiter_does_not_refetch() {
     let waiter = tokio::spawn(async move {
         waiter_started_sender.send(()).unwrap();
         waiter_cache
-            .get_or_fetch("work", &[], false, || -> std::future::Ready<
+            .get_or_fetch("work", &project_list_version(), &[], false, || -> std::future::Ready<
                 Result<Result<HashSet<String>, TrackerIssueListFailure>, Error>,
             > {
                 waiter_call_count.fetch_add(1, Ordering::SeqCst);
@@ -664,7 +674,7 @@ async fn newly_created_project_refreshes_cached_connection_once_for_all_missing_
     let mut calls = 0;
     let old = HashSet::from(["OLD".to_owned()]);
     let initial = cache
-        .get_or_fetch("work", &["OLD".to_owned()], true, || {
+        .get_or_fetch("work", &project_list_version(), &["OLD".to_owned()], true, || {
             calls += 1;
             std::future::ready(Ok(Ok(old)))
         })
@@ -675,7 +685,7 @@ async fn newly_created_project_refreshes_cached_connection_once_for_all_missing_
     let created = HashSet::from(["OLD".to_owned(), "NGG".to_owned(), "NEW".to_owned()]);
     let detected = ["NGG".to_owned(), "NEW".to_owned()];
     let refreshed = cache
-        .get_or_fetch("work", &detected, true, || {
+        .get_or_fetch("work", &project_list_version(), &detected, true, || {
             calls += 1;
             std::future::ready(Ok(Ok(created)))
         })
@@ -684,7 +694,7 @@ async fn newly_created_project_refreshes_cached_connection_once_for_all_missing_
         .unwrap();
     assert_eq!(matched_projects(detected.clone(), &refreshed), detected.to_vec());
     let retained = cache
-        .get_or_fetch("work", &["NGG".to_owned()], false, || {
+        .get_or_fetch("work", &project_list_version(), &["NGG".to_owned()], false, || {
             calls += 1;
             std::future::ready(Ok(Err(TrackerIssueListFailure::Network)))
         })
@@ -700,14 +710,16 @@ async fn explicit_issues_refresh_discovers_project_created_after_initial_lookup(
     let cache = ProjectListCache::new();
     let old = HashSet::from(["OLD".to_owned()]);
     let first = cache
-        .get_or_fetch("work", &["NGG".to_owned()], false, || std::future::ready(Ok(Ok(old))))
+        .get_or_fetch("work", &project_list_version(), &["NGG".to_owned()], false, || {
+            std::future::ready(Ok(Ok(old)))
+        })
         .await
         .unwrap()
         .unwrap();
     assert!(!first.contains("NGG"));
     cache.invalidate_all(["work"]).await;
     let refreshed = cache
-        .get_or_fetch("work", &["NGG".to_owned()], false, || {
+        .get_or_fetch("work", &project_list_version(), &["NGG".to_owned()], false, || {
             std::future::ready(Ok(Ok(HashSet::from(["OLD".to_owned(), "NGG".to_owned()]))))
         })
         .await

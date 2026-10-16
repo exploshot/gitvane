@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 use shared_errors::{CredentialStoreUnavailableReason, Error, Result};
@@ -22,6 +22,7 @@ const TEST_STORE_CREDENTIAL: &[u8] = b"test@example.com\ntest-token";
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AccessKind {
     Read,
+    FreshRead,
     Mutation,
 }
 
@@ -37,6 +38,64 @@ struct Gate {
 
 static GATES: OnceLock<Mutex<HashMap<String, Gate>>> = OnceLock::new();
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+pub trait Keychain: Send + Sync {
+    fn read(
+        &self,
+        service: &str,
+        account: &str,
+    ) -> std::result::Result<Option<Vec<u8>>, keyring::Error>;
+    fn write(
+        &self,
+        service: &str,
+        account: &str,
+        bytes: &[u8],
+    ) -> std::result::Result<(), keyring::Error>;
+    fn delete(&self, service: &str, account: &str) -> std::result::Result<(), keyring::Error>;
+}
+
+pub struct SystemKeychain;
+
+impl Keychain for SystemKeychain {
+    fn read(
+        &self,
+        service: &str,
+        account: &str,
+    ) -> std::result::Result<Option<Vec<u8>>, keyring::Error> {
+        #[cfg(feature = "test-support")]
+        match std::env::var(TEST_STORE_MODE) {
+            Ok(mode) if mode == TEST_STORE_UNAVAILABLE => return Err(keyring::Error::NoEntry),
+            Ok(mode) if mode == TEST_STORE_AVAILABLE => {
+                return Ok(Some(TEST_STORE_CREDENTIAL.to_vec()));
+            }
+            Ok(_) => return Err(keyring::Error::NoEntry),
+            Err(std::env::VarError::NotPresent) => {}
+            Err(_) => return Err(keyring::Error::NoEntry),
+        }
+        let entry = keyring::Entry::new(service, account)?;
+        match entry.get_secret() {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn write(
+        &self,
+        service: &str,
+        account: &str,
+        bytes: &[u8],
+    ) -> std::result::Result<(), keyring::Error> {
+        keyring::Entry::new(service, account)?.set_secret(bytes)
+    }
+
+    fn delete(&self, service: &str, account: &str) -> std::result::Result<(), keyring::Error> {
+        match keyring::Entry::new(service, account)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+}
 
 fn gates() -> &'static Mutex<HashMap<String, Gate>> {
     GATES.get_or_init(|| Mutex::new(HashMap::new()))
@@ -84,28 +143,32 @@ pub fn retry_all() -> Result<()> {
 }
 
 pub fn read(service: &str, account: &str) -> Result<Option<Vec<u8>>> {
+    read_kind(service, account, AccessKind::Read, Arc::new(SystemKeychain))
+}
+
+pub fn read_fresh(service: &str, account: &str) -> Result<Option<Vec<u8>>> {
+    read_fresh_with(service, account, Arc::new(SystemKeychain))
+}
+
+pub fn read_fresh_with(
+    service: &str,
+    account: &str,
+    keychain: Arc<dyn Keychain>,
+) -> Result<Option<Vec<u8>>> {
+    read_kind(service, account, AccessKind::FreshRead, keychain)
+}
+
+fn read_kind(
+    service: &str,
+    account: &str,
+    kind: AccessKind,
+    keychain: Arc<dyn Keychain>,
+) -> Result<Option<Vec<u8>>> {
     let service = service.to_owned();
     let account = account.to_owned();
     let service_for_call = service.clone();
     let account_for_call = account.clone();
-    read_with(&service, &account, move || {
-        #[cfg(feature = "test-support")]
-        match std::env::var(TEST_STORE_MODE) {
-            Ok(mode) if mode == TEST_STORE_UNAVAILABLE => return Err(keyring::Error::NoEntry),
-            Ok(mode) if mode == TEST_STORE_AVAILABLE => {
-                return Ok(Some(TEST_STORE_CREDENTIAL.to_vec()));
-            }
-            Ok(_) => return Err(keyring::Error::NoEntry),
-            Err(std::env::VarError::NotPresent) => {}
-            Err(_) => return Err(keyring::Error::NoEntry),
-        }
-        let entry = keyring::Entry::new(&service_for_call, &account_for_call)?;
-        match entry.get_secret() {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(error) => Err(error),
-        }
-    })
+    access(&service, &account, kind, move || keychain.read(&service_for_call, &account_for_call))
 }
 
 pub fn read_with<F>(service: &str, account: &str, call: F) -> Result<Option<Vec<u8>>>
@@ -116,26 +179,35 @@ where
 }
 
 pub fn write(service: &str, account: &str, bytes: &[u8]) -> Result<()> {
+    write_with(service, account, bytes, Arc::new(SystemKeychain))
+}
+
+pub fn write_with(
+    service: &str,
+    account: &str,
+    bytes: &[u8],
+    keychain: Arc<dyn Keychain>,
+) -> Result<()> {
     let service_for_call = service.to_owned();
     let account_for_call = account.to_owned();
     let bytes = bytes.to_vec();
     access(service, account, AccessKind::Mutation, move || {
-        let entry = keyring::Entry::new(&service_for_call, &account_for_call)?;
-        entry.set_secret(&bytes)?;
+        keychain.write(&service_for_call, &account_for_call, &bytes)?;
         Ok(None)
     })?;
     Ok(())
 }
 
 pub fn delete(service: &str, account: &str) -> Result<()> {
+    delete_with(service, account, Arc::new(SystemKeychain))
+}
+
+pub fn delete_with(service: &str, account: &str, keychain: Arc<dyn Keychain>) -> Result<()> {
     let service_for_call = service.to_owned();
     let account_for_call = account.to_owned();
     access(service, account, AccessKind::Mutation, move || {
-        let entry = keyring::Entry::new(&service_for_call, &account_for_call)?;
-        match entry.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(None),
-            Err(error) => Err(error),
-        }
+        keychain.delete(&service_for_call, &account_for_call)?;
+        Ok(None)
     })?;
     Ok(())
 }
@@ -152,7 +224,9 @@ where
         let workers = if let Some(gate) = state.get_mut(&account_key) {
             if kind == AccessKind::Mutation {
                 gate.cached = None;
-            } else if let Some(bytes) = gate.cached.take() {
+            } else if kind == AccessKind::Read
+                && let Some(bytes) = gate.cached.take()
+            {
                 return Ok(bytes);
             }
             if gate.pending

@@ -13,7 +13,7 @@ import {
 import GcRepositoryPullRequestsPanel from '@/components/organisms/GcRepositoryPullRequestsPanel.vue'
 import GcPullRequestDashboard from '@/components/organisms/GcPullRequestDashboard.vue'
 import { PROVIDER_REVALIDATION_TASK_IDENTITY, REPOSITORY_PULL_REQUESTS_PANEL_COPY as COPY } from '@/constants/repositoryPullRequestsPanel'
-import { LOCAL_PULL_REQUEST_COPY } from '@/constants/localPullRequests'
+import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_LOAD_MESSAGE_KEY } from '@/constants/localPullRequests'
 import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { PROVIDER_REPOSITORY_IDENTITY_CHANGED_CODE } from '@/constants/providerRepositoryErrors'
@@ -37,6 +37,8 @@ const bindings = vi.hoisted(() => ({
   mapLinkedProviderRepository: vi.fn(),
   listProviderAccounts: vi.fn(),
   listLocalPullRequests: vi.fn(),
+  issueJobSequence: vi.fn(),
+  getJobProgress: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands: bindings,
   PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
@@ -133,6 +135,9 @@ beforeEach(() => {
   vi.resetAllMocks()
   resetProviderAccountsBootstrap()
   resetProviderMappingCache()
+  let jobSequence = 0
+  bindings.issueJobSequence.mockImplementation(async () => ok(++jobSequence))
+  bindings.getJobProgress.mockImplementation(async job => ok({ job, phase: { kind: 'running' }, completedUnits: 0, totalUnits: null }))
   bindings.listProviderAccounts.mockResolvedValue(ok(accountListing([account])))
 })
 
@@ -216,6 +221,10 @@ describe('GcRepositoryPullRequestsPanel', () => {
         targetSha: 'b'.repeat(40), isHead: false, upstream: null, ahead: 0, behind: 0 },
     ]
     await vi.waitFor(() => expect(wrapper.attributes('data-pr-panel-state')).toBe('noProvider'))
+    expect(bindings.listLocalPullRequests).not.toHaveBeenCalled()
+    expect(bindings.listProviderAccounts).not.toHaveBeenCalled()
+    expect(bindings.mapLinkedProviderRepository).not.toHaveBeenCalled()
+    await wrapper.get('[data-ui="pr-panel.refresh-local"]').trigger('click')
     await vi.waitFor(() => expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(1))
     expect(bindings.listLocalPullRequests).toHaveBeenCalledTimes(1)
     expect(wrapper.get('[data-ui="pr-panel.create-local"]').attributes('disabled')).toBeUndefined()
@@ -228,11 +237,47 @@ describe('GcRepositoryPullRequestsPanel', () => {
 
   it('shows the local empty state and create entry point without remotes', async () => {
     bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'noRemote' })))
-    bindings.listLocalPullRequests.mockResolvedValue(ok({ kind: 'Listed', data: { records: [] } }))
     const { wrapper } = mountPanel('/repos/constellation')
-    await vi.waitFor(() => expect(wrapper.text()).toContain(LOCAL_PULL_REQUEST_COPY.empty))
+    await vi.waitFor(() => expect(wrapper.text()).toContain(LOCAL_PULL_REQUEST_COPY.refreshToLoad))
+    expect(bindings.listLocalPullRequests).not.toHaveBeenCalled()
+    expect(bindings.listProviderAccounts).not.toHaveBeenCalled()
+    expect(bindings.mapLinkedProviderRepository).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-ui="pr-panel.refresh-local"]').text()).toBe(LOCAL_PULL_REQUEST_COPY.refresh)
     expect(wrapper.get('[data-ui="pr-panel.create-local"]').text()).toBe(LOCAL_PULL_REQUEST_COPY.create)
     expect(wrapper.find('[data-pr-panel-loading]').exists()).toBe(false)
+  })
+
+  it('publishes one retryable local list failure after an explicit refresh', async () => {
+    const path = '/repos/constellation'
+    const detail = 'local pull request list is unavailable'
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'noRemote' })))
+    bindings.listLocalPullRequests.mockResolvedValueOnce({ status: 'error',
+      error: { code: 'storage', message: detail } })
+    const { wrapper, pinia } = mountPanel(path)
+    await vi.waitFor(() => expect(wrapper.attributes('data-pr-panel-state')).toBe('noProvider'))
+    expect(bindings.listLocalPullRequests).not.toHaveBeenCalled()
+
+    await wrapper.get('[data-ui="pr-panel.refresh-local"]').trigger('click')
+    const messages = useMessagesStore(pinia)
+    await vi.waitFor(() => expect(messages.items.filter(item => item.identity.kind === 'localPullRequests')).toHaveLength(1))
+    const failure = messages.items.find(item => item.identity.kind === 'localPullRequests')
+    expect(failure).toMatchObject({
+      key: `${LOCAL_PULL_REQUEST_LOAD_MESSAGE_KEY}:${path}`,
+      identity: { kind: 'localPullRequests', subject: JSON.stringify([path, LOCAL_PULL_REQUEST_LOAD_MESSAGE_KEY]) },
+      text: LOCAL_PULL_REQUEST_COPY.loadFailed(detail), detail,
+      action: expect.objectContaining({ label: LOCAL_PULL_REQUEST_COPY.refresh }),
+    })
+    expect(wrapper.text()).not.toContain(detail)
+    expect(useToastStore(pinia).items).toEqual([])
+    expect(useBackgroundTasksStore(pinia).failures.filter(item => item.kind === 'localPullRequests' && item.repoPath === path)).toHaveLength(1)
+
+    bindings.listLocalPullRequests.mockResolvedValueOnce(ok({ kind: 'Listed', data: { records: [] } }))
+    if (failure === undefined) throw new Error('local list failure is missing')
+    await messages.act(failure.id)
+    await wrapper.vm.$nextTick()
+    expect(messages.items.filter(item => item.identity.kind === 'localPullRequests')).toHaveLength(0)
+    expect(useBackgroundTasksStore(pinia).failures.filter(item => item.kind === 'localPullRequests' && item.repoPath === path)).toHaveLength(0)
+    expect(wrapper.text()).toContain(LOCAL_PULL_REQUEST_COPY.empty)
   })
 
   it('renders a warm mapping before any provider call on a repeat visit', async () => {

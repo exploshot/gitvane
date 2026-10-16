@@ -42,6 +42,9 @@ const workspace = useWorkspaceStore()
 const localPullRequests = useLocalPullRequestsStore()
 const createLocalOpen = ref(false)
 const canCreateLocal = computed(() => repository.localBranches.length >= LOCAL_PULL_REQUEST_MIN_BRANCHES)
+function refreshLocal(): void {
+  if (props.repoPath !== null) void localPullRequests.load(props.repoPath)
+}
 function openLocal(id: string, title: string): void {
   const repoPath = props.repoPath
   if (repoPath === null) return
@@ -195,7 +198,7 @@ watch(providerMappingInvalidationRevision, () => {
 })
 watch(() => [state.value.kind, props.repoPath] as const, ([kind, repoPath]) => {
   createLocalOpen.value = false
-  if (kind === 'noProvider' && repoPath !== null) void localPullRequests.load(repoPath)
+  if (kind === 'noProvider' && repoPath !== null) localPullRequests.selectRepository(repoPath)
 }, { immediate: true })
 onUnmounted(() => { generation += 1; clearExpiryTimer() })
 </script>
@@ -208,12 +211,15 @@ onUnmounted(() => { generation += 1; clearExpiryTimer() })
     <GcSurface v-else-if="state.kind === 'noProvider'" variant="island" class="flex min-h-0 flex-1 flex-col" data-ui="pr-panel.local">
       <div class="flex items-center justify-between gap-gc-8 p-gc-12">
         <span>{{ LOCAL_PULL_REQUEST_COPY.title }}</span>
-        <GcButton data-ui="pr-panel.create-local" :disabled="!canCreateLocal"
+        <div class="flex items-center gap-gc-8">
+          <GcButton data-ui="pr-panel.refresh-local" @click="refreshLocal">{{ LOCAL_PULL_REQUEST_COPY.refresh }}</GcButton>
+          <GcButton data-ui="pr-panel.create-local" :disabled="!canCreateLocal"
           :title="canCreateLocal ? undefined : LOCAL_PULL_REQUEST_COPY.noBranches"
           @click="createLocalOpen = true">{{ LOCAL_PULL_REQUEST_COPY.create }}</GcButton>
+        </div>
       </div>
-      <GcEmptyState v-if="localPullRequests.repoPath === repoPath && localPullRequests.loaded && localPullRequests.records.length === 0"
-        icon="pullRequests" :line="LOCAL_PULL_REQUEST_COPY.empty" />
+      <GcEmptyState v-if="localPullRequests.repoPath === repoPath && localPullRequests.records.length === 0"
+        icon="pullRequests" :line="localPullRequests.loaded ? LOCAL_PULL_REQUEST_COPY.empty : LOCAL_PULL_REQUEST_COPY.refreshToLoad" />
       <ul v-else-if="localPullRequests.repoPath === repoPath" class="min-h-0 flex-1 overflow-y-auto">
         <li v-for="record in localPullRequests.records" :key="record.id">
           <GcPullRequestRow :local="record" @open="openLocal(record.id, record.title)" />

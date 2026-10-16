@@ -50,7 +50,6 @@ import { DEPENDENCY_INSIGHTS_SCHEMA_VERSION } from '@/constants/dependencyInsigh
 import { workingListScope } from '@/composables/useDiffTarget'
 import { FILE_INSPECTION_COPY } from '@/constants/fileInspection'
 import { BRANCH_INTEGRATION_COPY } from '@/constants/branchIntegration'
-import { INDEX_COPY } from '@/constants/indexedHistory'
 import { REPO_LAYOUT, WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
 import { REFRESH_COPY, REPOSITORY_UNAVAILABLE_REASON_COPY } from '@/constants/repositoryRefresh'
 import { BACKGROUND_TASK_COPY } from '@/constants/backgroundTasks'
@@ -736,9 +735,8 @@ describe('GcRepositoryView', () => {
     store.$patch({ repoPath: path, loadState: 'ready' })
     store.commitIndexError = { code, message: 'History failed' }
     await flushPromises()
-    expect(useMessagesStore(pinia).items.filter(item => item.source === INDEX_COPY.historyLoadFailed
-      && item.text === 'History failed'))
-      .toHaveLength(1)
+    expect(useMessagesStore(pinia).items.filter(item => item.key === `history-index:${path}`
+      && item.text === 'History failed' && item.failure?.code === code)).toHaveLength(1)
   })
 
   it('shows a branch-list failure without presenting empty or detached branch data and retries it', async () => {

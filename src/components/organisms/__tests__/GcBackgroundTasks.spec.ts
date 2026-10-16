@@ -84,7 +84,7 @@ describe('GcBackgroundTasks', () => {
     publish?.({ payload: { ...progress, snapshot: 'two', activityIndexedCount: 0,
       lineIndexedCount: 0 } })
     expect(tasks.tasks).toHaveLength(1)
-    expect(tasks.tasks[0]?.identityKey).toBe('two')
+    expect(tasks.tasks[0]?.identityKey).toBeNull()
     publish?.({ payload: { ...progress, snapshot: 'two', activityFailure: 'diff failed' } })
     expect(tasks.tasks).toHaveLength(0)
     expect(messages.items[0]?.text).toBe('diff failed')
@@ -110,6 +110,36 @@ describe('GcBackgroundTasks', () => {
     expect(tasks.tasks).toHaveLength(0)
     expect(tasks.failures).toEqual([expect.objectContaining({ kind: 'indexing', repoPath: '/repo', message: 'Index failed' })])
     expect(messages.items).toEqual([expect.objectContaining({ text: 'Index failed', count: 1 })])
+    wrapper.unmount()
+    vi.mocked(isTauri).mockReturnValue(false)
+  })
+
+  it('shares one indexing failure and retry between the graph and backend progress', async () => {
+    vi.mocked(isTauri).mockReturnValue(true)
+    let publish: ((event: { payload: unknown }) => void) | undefined
+    vi.mocked(listen).mockImplementation(async (_name, handler) => {
+      publish = handler as (event: { payload: unknown }) => void
+      return vi.fn()
+    })
+    const { tasks, messages, wrapper } = setup()
+    await flushPromises()
+    const retry = vi.fn()
+    const firstId = tasks.recordFailure({ kind: 'indexing', repoPath: '/repo' }, 'Graph failed', retryAlways(retry))
+    expect(tasks.failures).toHaveLength(1)
+    expect(messages.items).toHaveLength(1)
+    const messageId = messages.items[0]!.id
+    const progress = { repoPath: '/repo', snapshot: 'backend-snapshot', totalCount: 1,
+      activityIndexedCount: 0, lineIndexedCount: 0, activityComplete: false,
+      activityCancelled: false, activityFailure: null }
+    publish?.({ payload: progress })
+    expect(tasks.tasks).toHaveLength(1)
+    publish?.({ payload: { ...progress, activityFailure: 'Backend failed' } })
+
+    expect(tasks.failures).toMatchObject([{ id: firstId, identityKey: null, message: 'Backend failed' }])
+    expect(messages.items).toMatchObject([{ id: messageId, key: 'history-index:/repo', text: 'Backend failed' }])
+    expect(tasks.failures[0]?.retry).not.toBeNull()
+    tasks.retry(firstId)
+    expect(retry).toHaveBeenCalledOnce()
     wrapper.unmount()
     vi.mocked(isTauri).mockReturnValue(false)
   })

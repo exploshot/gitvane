@@ -1321,21 +1321,20 @@ describe('GcReviewWorkspaceView', () => {
     await flushPromises()
     let finishDraftRefresh!: () => void
     vi.spyOn(useReviewDraftsStore(), 'refreshRepository').mockReturnValue(new Promise<void>(resolve => { finishDraftRefresh = resolve }))
-    commands.getReviewAnalysisManifest.mockClear()
-    let finishManifest!: (value: { status: 'ok'; data: ReviewAnalysisManifest }) => void
-    commands.getReviewAnalysisManifest.mockReturnValue(new Promise(resolve => { finishManifest = resolve }))
+    let finishAnalysis!: (value: { status: 'ok'; data: ReviewAnalysisManifest }) => void
+    commands.analyzePullRequest.mockReturnValue(new Promise(resolve => { finishAnalysis = resolve }))
 
     wrapper.getComponent(GcReviewWorkspaceContent).vm.$emit('linkRepository')
-    await vi.waitFor(() => expect(commands.getReviewAnalysisManifest).toHaveBeenCalled())
+    await vi.waitFor(() => expect(commands.analyzePullRequest).toHaveBeenCalledOnce())
     await flushPromises()
     expect(commands.linkReviewTabRepository).toHaveBeenCalledWith('/selected', account.connectionId, repository.remoteId)
     expect(useWorkspaceStore().activeTabId).toBe(id)
-    expect(useReviewAnalysisStore().active.loading).toBe(true)
+    expect(useReviewAnalysisStore().active.analyzing).toBe(true)
     expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'review-analysis')).toHaveLength(1)
     expect(useShellStore().repositoryPickerOpen).toBe(false)
 
     finishDraftRefresh()
-    finishManifest({ status: 'ok', data: paged(analysis()) })
+    finishAnalysis({ status: 'ok', data: paged(analysis()) })
     await flushPromises()
     wrapper.unmount()
   })

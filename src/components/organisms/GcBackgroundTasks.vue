@@ -92,8 +92,7 @@ function handleHistoryProgress(value: unknown): void {
     }
     return
   }
-  const id = existing?.id ?? store.begin({ kind: 'indexing', phase: 'running',
-    repoPath: value.repoPath, identityKey: value.snapshot })
+  const id = existing?.id ?? store.begin({ kind: 'indexing', phase: 'running', repoPath: value.repoPath })
   if (existing === undefined) historyTasks.set(key, { id, repoPath: value.repoPath })
   const total = value.totalCount === null ? null : value.totalCount * 2
   const completed = value.totalCount !== null && value.activityIndexedCount === value.totalCount

@@ -59,6 +59,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   let progressFilter: string | null = null
   let progressTask: BackgroundTaskId | null = null
   let progressFailure: BackgroundFailureId | null = null
+  let retainedSnapshot: string | null = null
   const failedRanges = new Map<string, { first: number; count: number; message: string; ipc: IpcError | null; attempts: number; failureId: BackgroundFailureId | null }>()
   let previousCompleteCount: number | null = null
   const nodes = shallowRef(new Map<number, CommitNode>())
@@ -92,13 +93,19 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   let busy = false
   let disposed = false
 
-  function releaseProgress(): void {
+  function releaseProgress(retainRanges = false): void {
     if (progressTask !== null) tasks.abandon(progressTask)
-    clearRanges()
+    if (!retainRanges) clearRanges()
     progressTask = null
     progressFailure = null
   }
-  function clearRanges(): void {
+  function clearRanges(resolve = false, repo: string | null = null): void {
+    if (resolve && repo !== null) {
+      for (const [key, failed] of failedRanges) {
+        if (failed.failureId !== null) tasks.dismiss(failed.failureId)
+        useMessagesStore().dismissOperation('indexing', repo, null, key)
+      }
+    }
     failedRanges.clear()
     syncRangeError()
     transientRangeKey = null
@@ -127,16 +134,21 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     progressTask = null
   }
   function failProgress(message: string, code?: string): void {
-    if (progressFailure !== null) return
+    const repo = progressPath
+    if (repo === null) return
+    const retryOwner = {
+      available: () => !disposed && path.value === repo,
+      run: retry,
+    }
+    if (progressFailure !== null) {
+      progressFailure = tasks.recordFailure({ kind: 'indexing', repoPath: repo }, message, retryOwner, true, code)
+      return
+    }
     if (progressTask === null && progressPath !== null) {
       progressTask = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'indexing', repoPath: progressPath })
     }
     if (progressTask === null) return
-    const repo = progressPath
-    progressFailure = tasks.fail(progressTask, message, {
-      available: () => !disposed && path.value === repo,
-      run: retry,
-    }, true, code)
+    progressFailure = tasks.fail(progressTask, message, retryOwner, true, code)
     progressTask = null
   }
   function queueProgress(): void {
@@ -279,10 +291,10 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
         progressTask = null
       }
       layoutPending.value = range.layoutPending || (pinnedSha.value !== null && indexedCount.value > requestedIndexCount)
-      useMessagesStore().dismissOperation('indexing', repo, null, rangeKey)
       for (const [failedKey, failed] of failedRanges) {
-        if (range.layoutPending || !Array.from({ length: failed.count }, (_, offset) => failed.first + offset)
-          .every(position => nodes.value.has(position))) continue
+        const overlaps = first < failed.first + failed.count && first + range.nodes.length > failed.first
+        if (range.layoutPending || !overlaps || !Array.from({ length: failed.count }, (_, offset) => failed.first + offset)
+          .every(position => nodes.value.has(position) && layout.value.has(position))) continue
         if (failed.failureId !== null) tasks.dismiss(failed.failureId)
         useMessagesStore().dismissOperation('indexing', repo, null, failedKey)
         failedRanges.delete(failedKey)
@@ -298,8 +310,8 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     } finally {
       if (owned === generation) {
         busy = false
-        if (rangeError.value !== null && !transientRangeExhausted && rangeTimer === null) rangeTimer = setTimeout(() => { rangeTimer = null; schedule() }, INDEX_RECOVERY_MS)
-        else if (layoutPending.value && rangeTimer === null) rangeTimer = setTimeout(() => { rangeTimer = null; schedule() }, INDEX_LAYOUT_POLL_MS)
+        if (layoutPending.value && rangeTimer === null) rangeTimer = setTimeout(() => { rangeTimer = null; schedule() }, INDEX_LAYOUT_POLL_MS)
+        else if (rangeError.value !== null && !transientRangeExhausted && rangeTimer === null) rangeTimer = setTimeout(() => { rangeTimer = null; schedule() }, INDEX_RECOVERY_MS)
         if (token !== snapshot.value || desired.first !== viewportFirst || desired.count !== viewportCount
           || (progressed && !layoutPending.value && missingRange() !== null)) schedule()
       }
@@ -373,7 +385,13 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       if (progressFailure !== null) tasks.dismiss(progressFailure)
       progressFailure = null
       useMessagesStore().dismissOperation('indexing', repo, null, null)
-      if (snapshot.value !== null && snapshot.value !== value.snapshot) clearRanges()
+      if (snapshot.value !== null && snapshot.value !== value.snapshot
+        || retainedSnapshot !== null && retainedSnapshot !== value.snapshot) clearRanges(true, repo)
+      else if (retainedSnapshot !== null) {
+        for (const failed of failedRanges.values()) failed.attempts = 0
+        syncRangeError()
+      }
+      retainedSnapshot = null
       if (snapshot.value !== value.snapshot || (value.isComplete && !isComplete.value)) {
         retire()
         nodesBySha.clear(); nodes.value = new Map(); layout.value = new Map()
@@ -407,9 +425,11 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   function reset(retryFailed: boolean): void {
     generation += 1
     const filterKey = JSON.stringify(filter.value)
+    const retainRanges = retryFailed && progressPath === path.value && snapshot.value !== null
+    retainedSnapshot = retainRanges ? snapshot.value : null
     if (progressPath !== path.value || progressFilter !== filterKey) previousCompleteCount = null
     else if (isComplete.value) previousCompleteCount = indexedCount.value
-    releaseProgress()
+    releaseProgress(retainRanges)
     if (progressPath === path.value) retire()
     else clearRetired()
     progressPath = path.value

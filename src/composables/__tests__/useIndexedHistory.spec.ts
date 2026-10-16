@@ -36,6 +36,26 @@ it.each(['repository_not_in_session', 'index'])('publishes indexing failures by 
   scope.stop()
 })
 
+it('updates one indexing failure when a later status poll changes its code and message', async () => {
+  commands.getCommitIndexStatus.mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'First failure' } })
+    .mockResolvedValue({ status: 'error', error: { code: 'index', message: 'Second failure' } })
+  const scope = effectScope()
+  scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))
+  await vi.advanceTimersByTimeAsync(32)
+  const messages = useMessagesStore()
+  const tasks = useBackgroundTasksStore()
+  expect(messages.items).toHaveLength(1)
+  expect(tasks.failures).toHaveLength(1)
+  const messageId = messages.items[0]!.id
+  const failureId = tasks.failures[0]!.id
+
+  await vi.advanceTimersByTimeAsync(INDEX_POLL_MS + 32)
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(2)
+  expect(messages.items).toMatchObject([{ id: messageId, count: 2, text: 'Second failure', failure: { code: 'index' } }])
+  expect(tasks.failures).toMatchObject([{ id: failureId, message: 'Second failure' }])
+  scope.stop()
+})
+
 it('retains an indexing failure through repository navigation and unmount until its message is dismissed', async () => {
   commands.getCommitIndexStatus.mockImplementation(async (repo: string) => repo === '/first'
     ? { status: 'ok', data: { refs: [], snapshot: 'indexing', indexedCount: 0, totalCount: 1, isComplete: false } }
@@ -446,6 +466,73 @@ it('clears the range failure message and background failure after that range rec
   expect(useMessagesStore().items).toHaveLength(0)
   expect(useBackgroundTasksStore().failures).toHaveLength(0)
   expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+  scope.stop()
+})
+
+it('retains a failed range identity until layout is ready for the whole range', async () => {
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'layout-recovery',
+    indexedCount: 2, totalCount: 2, isComplete: true } })
+  for (let attempt = 0; attempt < INDEX_FAILURE_MAX_ATTEMPTS; attempt += 1) {
+    commands.getCommitRange.mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'Range failed' } })
+  }
+  commands.getCommitRange.mockResolvedValueOnce({ status: 'ok', data: { snapshot: 'layout-recovery', start: 0,
+    layoutPending: true, nodes: [childCommit], layout: [{ sha: childCommit.sha, row: 0, lane: 0, edges: [] }] } })
+    .mockResolvedValueOnce({ status: 'ok', data: { snapshot: 'layout-recovery', start: 0,
+      layoutPending: false, nodes: [childCommit], layout: [{ sha: childCommit.sha, row: 0, lane: 0, edges: [] }] } })
+  let finishCoverage!: (value: unknown) => void
+  commands.getCommitRange.mockReturnValueOnce(new Promise(resolve => { finishCoverage = resolve }))
+  const scope = effectScope()
+  const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
+  await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS * INDEX_FAILURE_MAX_ATTEMPTS)
+  const tasks = useBackgroundTasksStore()
+  const messages = useMessagesStore()
+  expect(tasks.failures).toHaveLength(1)
+  expect(messages.items).toHaveLength(1)
+  const failureId = tasks.failures[0]!.id
+  const messageId = messages.items[0]!.id
+
+  tasks.retry(failureId)
+  await vi.advanceTimersByTimeAsync(32)
+  expect(history.layoutPending.value).toBe(true)
+  expect(tasks.failures).toMatchObject([{ id: failureId }])
+  expect(messages.items).toMatchObject([{ id: messageId, text: 'Range failed' }])
+
+  await vi.advanceTimersByTimeAsync(INDEX_LAYOUT_POLL_MS + 32)
+  expect(history.layoutPending.value).toBe(false)
+  expect(history.nodes.value.has(1)).toBe(false)
+  expect(tasks.failures).toMatchObject([{ id: failureId }])
+  expect(messages.items).toMatchObject([{ id: messageId, text: 'Range failed' }])
+
+  finishCoverage({ status: 'ok', data: { snapshot: 'layout-recovery', start: 1,
+    layoutPending: false, nodes: [childCommit], layout: [{ sha: childCommit.sha, row: 1, lane: 0, edges: [] }] } })
+  await vi.advanceTimersByTimeAsync(32)
+  expect(tasks.failures).toHaveLength(0)
+  expect(messages.items).toHaveLength(0)
+  scope.stop()
+})
+
+it('resolves a failed range from both surfaces when its snapshot is replaced', async () => {
+  commands.getCommitIndexStatus.mockResolvedValueOnce({ status: 'ok', data: { refs: [], snapshot: 'old-range',
+    indexedCount: 1, totalCount: 2, isComplete: false } })
+    .mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'new-range',
+      indexedCount: 0, totalCount: 0, isComplete: true } })
+  commands.getCommitIndexProgress.mockReturnValue(new Promise(() => {}))
+  commands.getCommitRange.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Old range failed' } })
+  const scope = effectScope()
+  const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
+  await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS * INDEX_FAILURE_MAX_ATTEMPTS)
+  const tasks = useBackgroundTasksStore()
+  const messages = useMessagesStore()
+  expect(tasks.failures).toHaveLength(1)
+  expect(messages.items).toHaveLength(1)
+  const failedId = tasks.failures[0]!.id
+
+  history.retry()
+  await vi.advanceTimersByTimeAsync(32)
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(2)
+  expect(history.snapshot.value).toBe('new-range')
+  expect(tasks.failures.find(item => item.id === failedId)).toBeUndefined()
+  expect(messages.items.filter(item => item.text === 'Old range failed')).toHaveLength(0)
   scope.stop()
 })
 

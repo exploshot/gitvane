@@ -60,7 +60,7 @@ const statusId = useId()
       <GcMenuButton v-if="removable" :label="`${DASHBOARD_ROW_COPY.moreActions}: ${name}`" :disabled="disabled" trigger-class="repo-overflow" @click.stop>
         <GcIcon name="moreHorizontal" size="control" />
         <template #panel>
-          <GcButton unstyled type="button" role="menuitem" class="repo-remove" :aria-label="`${WORKSPACE_COPY.removeRecent}: ${name}`" @click.stop="$emit('remove')">{{ WORKSPACE_COPY.removeRecent }}</GcButton>
+          <GcButton unstyled type="button" role="menuitem" data-destructive :aria-label="`${WORKSPACE_COPY.removeRecent}: ${name}`" @click.stop="$emit('remove')">{{ WORKSPACE_COPY.removeRecent }}</GcButton>
         </template>
       </GcMenuButton>
     </span>
@@ -87,7 +87,6 @@ const statusId = useId()
 .repo-freshness { color: var(--gc-tx2); font-size: var(--gc-size-11); text-align: right; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .repo-overflow { width: var(--gc-size-24); height: var(--gc-size-24); border-radius: var(--gc-size-4); }
 .repo-overflow:hover { background: var(--gc-elev2); }
-.repo-remove { padding: var(--gc-size-6) var(--gc-size-8); white-space: nowrap; font-size: var(--gc-size-12); }
 
 @media (prefers-reduced-motion: reduce) {
   .repo-row, .repo-open { transition: none; }

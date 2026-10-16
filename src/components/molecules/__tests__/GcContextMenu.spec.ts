@@ -75,6 +75,8 @@ describe('GcContextMenu', () => {
     expect(wrapper.find('[data-ui="context-menu"]').exists()).toBe(false)
     const invoker = await open(wrapper)
     const panel = wrapper.get('[data-ui="context-menu"]')
+    expect(panel.classes()).toContain('gc-surface--menu')
+    expect(panel.classes()).toContain('shadow-lg')
     expect(panel.attributes('aria-label')).toBe(CONTEXT_MENU_COPY.label)
     expect(ITEM_COUNT).toBeGreaterThan(0)
     expect(wrapper.findAll('[role="menuitem"]')).toHaveLength(ITEM_COUNT)

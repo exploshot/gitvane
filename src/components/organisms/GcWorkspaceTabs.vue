@@ -234,7 +234,7 @@ function moveTabByDelta(tabId: TabId, delta: number): void {
           role="menuitem"
           :data-tab-id="tab.id"
           :selected="isTabCurrent(tab.id)"
-          density="compact" class="rounded-gc-4"
+          density="compact"
           @click="selectTab(tab.id)"
         >
           <template #title>{{ tabDisplayLabel(tab) }}</template>

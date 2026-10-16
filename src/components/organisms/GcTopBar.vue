@@ -55,21 +55,18 @@ function reopenCloneOnRemoteTab(): void {
       <GcMenuButton :label="SHELL_COPY.repositorySourceMenu" trigger-class="!h-full !w-gc-30 !rounded-none !border-0 !px-0 text-tx2 hover:bg-elev2" panel-class="min-w-gc-258">
         <GcIcon name="chevron" size="tiny" />
         <template #panel>
-          <div class="flex flex-col gap-gc-2" role="none">
-            <GcButton unstyled
-              type="button" role="menuitem" data-ui="repo-source.remote"
-              :title="REMOTE_CONNECT_COPY.triggerLabel" :aria-label="REMOTE_CONNECT_COPY.triggerLabel"
-              class="flex h-gc-34 w-full items-center gap-gc-9 rounded-gc-8 px-gc-15 text-left text-gc-13 font-semibold text-tx2 hover:bg-elev"
-              @click="openRemoteConnect"
-            >
-              <GcIcon name="remote" size="control" />
-              {{ REMOTE_CONNECT_COPY.trigger }}
-            </GcButton>
-            <GcButton variant="ghost" align="start" role="menuitem" data-ui="repo-source.clone" class="w-full" @click="openClone">
-              <GcIcon name="clone" size="control" />
-              {{ SHELL_COPY.clone }}
-            </GcButton>
-          </div>
+          <GcButton unstyled
+            type="button" role="menuitem" data-ui="repo-source.remote"
+            :title="REMOTE_CONNECT_COPY.triggerLabel" :aria-label="REMOTE_CONNECT_COPY.triggerLabel"
+            @click="openRemoteConnect"
+          >
+            <GcIcon name="remote" size="control" />
+            {{ REMOTE_CONNECT_COPY.trigger }}
+          </GcButton>
+          <GcButton unstyled role="menuitem" data-ui="repo-source.clone" @click="openClone">
+            <GcIcon name="clone" size="control" />
+            {{ SHELL_COPY.clone }}
+          </GcButton>
         </template>
       </GcMenuButton>
     </GcSurface>

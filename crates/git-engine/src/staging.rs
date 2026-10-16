@@ -12,6 +12,7 @@ use git2::{
     IndexAddOption, Oid, Patch, Pathspec, PathspecFlags, Repository, Status, StatusOptions,
     StatusShow,
 };
+use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::{HunkLineSelection, HunkSelection};
 
@@ -60,8 +61,21 @@ const PATHSPEC_DIRECTORY_MARKER: char = '/';
 const INDEX_STAGES: [i32; 4] = [0, 1, 2, 3];
 const INDEX_STAGE_MASK: u16 = 0x3000;
 const SKIP_INDEX_ENTRY: i32 = 1;
+const GITLINK_MODE: u32 = 0o160_000;
 
 type IndexEntryStates = BTreeMap<(Vec<u8>, u16), (Oid, u32)>;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StagePathspecOutcome {
+    pub paths: Vec<String>,
+    pub warnings: Vec<StagePathspecWarning>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum StagePathspecWarning {
+    EmbeddedRepository { path: String },
+}
 
 pub fn stage_file(repo_path: &str, path: &str) -> Result<(), Error> {
     stage_file_with_retry(repo_path, path, &mut SystemIndexLockWait, || Ok(()))
@@ -197,7 +211,7 @@ pub fn stage_pathspec_with_retry(
     force: bool,
     policy: &mut impl IndexLockWait,
     checkpoint: impl Fn() -> Result<(), Error>,
-) -> Result<Vec<String>, Error> {
+) -> Result<StagePathspecOutcome, Error> {
     let repo = open_repository(repo_path)?;
     let specs =
         pathspecs.iter().map(|raw| validated_pathspec(raw)).collect::<Result<Vec<_>, _>>()?;
@@ -229,12 +243,15 @@ pub fn stage_pathspec_with_retry(
             }
         }
         let mut touched: Vec<String> = Vec::new();
+        let mut warnings = Vec::new();
         let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
         for (((raw, spec), compiled), literal) in
             pathspecs.iter().zip(specs.iter()).zip(compiled.iter()).zip(literal_identities.iter())
         {
             let spec_touched = if spec.is_empty() {
-                stage_whole_repository(&mut index, add_option)?
+                let outcome = stage_whole_repository(&mut index, add_option)?;
+                warnings.extend(outcome.warnings);
+                outcome.paths.into_iter().collect()
             } else {
                 let option = if *literal {
                     add_option | IndexAddOption::DISABLE_PATHSPEC_MATCH
@@ -258,7 +275,7 @@ pub fn stage_pathspec_with_retry(
         }
         checkpoint()?;
         match index.write() {
-            Ok(()) => Ok(IndexAttempt::Complete(touched)),
+            Ok(()) => Ok(IndexAttempt::Complete(StagePathspecOutcome { paths: touched, warnings })),
             Err(error) if error.code() == git2::ErrorCode::Locked => Ok(IndexAttempt::Locked),
             Err(error) => Err(staging_err("index_write", error)),
         }
@@ -300,11 +317,35 @@ fn literal_pathspec_covers(spec: &[u8], path: &[u8]) -> bool {
 fn stage_whole_repository(
     index: &mut Index,
     add_option: IndexAddOption,
-) -> Result<std::collections::BTreeSet<String>, Error> {
+) -> Result<StagePathspecOutcome, Error> {
     let before = index_entry_states(index);
+    let mut embedded = BTreeSet::new();
+    let mut defer_embedded = |path: &Path, _matched: &[u8]| -> i32 {
+        let bytes = path.as_os_str().as_bytes();
+        if bytes.ends_with(&[PATHSPEC_DIRECTORY_MARKER as u8]) {
+            embedded.insert(bytes[..bytes.len() - 1].to_vec());
+            return SKIP_INDEX_ENTRY;
+        }
+        0
+    };
     index
-        .add_all(std::iter::empty::<&str>(), add_option, None)
+        .add_all(std::iter::empty::<&str>(), add_option, Some(&mut defer_embedded))
         .map_err(|err| staging_err("index_add_all", err))?;
+    let mut warnings = Vec::new();
+    for bytes in embedded {
+        let relative = Path::new(OsStr::from_bytes(&bytes));
+        let newly_added = index.get_path(relative, 0).is_none();
+        index.add_path(relative).map_err(|err| staging_err("index_add_path", err))?;
+        let entry = index.get_path(relative, 0).ok_or_else(|| Error::Staging {
+            operation: "index_add_path",
+            detail: format!("index entry missing after staging {}", relative.display()),
+        })?;
+        if newly_added && entry.mode == GITLINK_MODE {
+            warnings.push(StagePathspecWarning::EmbeddedRepository {
+                path: crate::path_identity::encode(&bytes),
+            });
+        }
+    }
     let after = index_entry_states(index);
     let changed = before
         .iter()
@@ -312,7 +353,7 @@ fn stage_whole_repository(
         .chain(after.iter().filter(|(key, _)| !before.contains_key(*key)))
         .map(|((path, _), _)| crate::path_identity::encode(path))
         .collect();
-    Ok(changed)
+    Ok(StagePathspecOutcome { paths: changed, warnings })
 }
 
 fn index_entry_states(index: &Index) -> IndexEntryStates {

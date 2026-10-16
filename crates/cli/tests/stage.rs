@@ -13,6 +13,20 @@ const NEW_FILE: &str = "new.txt";
 const UNMATCHED_FILE: &str = "absent.txt";
 const ROOT_README: &str = "README.md";
 const GIT_PATHSPEC_EXIT: i32 = 128;
+const EMBEDDED_PATH: &str = "scratch/deep/checkout";
+
+fn add_embedded_repository(path: &Path) {
+    let nested = path.join(EMBEDDED_PATH);
+    fs::create_dir_all(&nested).unwrap();
+    let repo = git2::Repository::init(&nested).unwrap();
+    fs::write(nested.join("inner.txt"), "inner\n").unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(Path::new("inner.txt")).unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    repo.commit(Some("HEAD"), &signature, &signature, "embedded", &tree, &[]).unwrap();
+}
 
 #[test]
 fn hunk_mutations_reject_a_different_successful_mutation_result() {
@@ -747,6 +761,32 @@ fn dot_pathspec_stages_whole_repository_like_stock_git() {
     assert!(gv_staged.iter().any(|path| path == "nested/child.txt"));
     assert!(gv_staged.iter().any(|path| path == ".gitignore"));
     assert!(!gv_staged.iter().any(|path| path == "ignored.log"));
+}
+
+#[test]
+fn stage_dot_reports_typed_embedded_repository_warning_in_json_and_text() {
+    let json_fixture = repository();
+    fs::write(json_fixture.path.join(TRACKED), "changed\n").unwrap();
+    add_embedded_repository(&json_fixture.path);
+    let (exit, reply) = json_in(&json_fixture.path, ["stage", "."]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_eq!(reply["status"], "success");
+    assert_eq!(reply["result"]["warnings"].as_array().unwrap().len(), 1);
+    assert_eq!(reply["result"]["warnings"][0]["kind"], "embedded_repository");
+    assert_eq!(reply["result"]["warnings"][0]["path"], EMBEDDED_PATH);
+    assert!(reply["warning"].as_str().unwrap().contains(EMBEDDED_PATH));
+    let staged = indexed_paths(&json_fixture.repo);
+    assert_eq!(staged.len(), 2);
+    assert!(staged.iter().any(|path| path == TRACKED));
+    assert!(staged.iter().any(|path| path == EMBEDDED_PATH));
+
+    let text_fixture = repository();
+    add_embedded_repository(&text_fixture.path);
+    let output = gv_in(&text_fixture.path, ["stage", "."]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("warning: adding embedded git repository"), "{stderr}");
+    assert!(stderr.contains(EMBEDDED_PATH), "{stderr}");
 }
 
 #[test]

@@ -31,6 +31,38 @@ def manifest(mode, binaries, skips=()):
 
 
 class ShardedCargoTests(unittest.TestCase):
+    def test_root_only_exclusion_requires_discovered_lane_identity(self):
+        item = binary('store', 'store_integration',
+                      ['sql_permissions::requires_root', 'sql_permissions::ordinary'])
+        roots = [{'package': 'store', 'target': 'store_integration',
+                  'name': 'sql_permissions::requires_root'}]
+        with mock.patch.object(shards, 'MIN_TEST_BINARIES', {'workspace': 1}), \
+                mock.patch.object(shards, 'MIN_SELECTED_TESTS', {'workspace': 1}), \
+                mock.patch.dict(shards.lane_population.REQUIRED_TEST_NAMES, {}, clear=True):
+            self.assertEqual(shards.check_discovery([item], [item], 'workspace',
+                                                    ['requires_root'], roots), 1)
+            with self.assertRaisesRegex(ValueError, 'root-only test identities differ'):
+                shards.check_discovery([item], [item], 'workspace',
+                                       ['requires_root'], [])
+
+    def test_root_only_ignored_or_missing_outcome_fails(self):
+        item = binary('store', 'store_integration',
+                      ['sql_permissions::requires_root'])
+        data = manifest('workspace', [item], ['requires_root'])
+        data['rootTests'] = [{'package': 'store', 'target': 'store_integration',
+                              'name': 'sql_permissions::requires_root'}]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'manifest.json'
+            path.write_text(json.dumps(data))
+            for result in ((True, 0, 1, 1), (True, 0, 0, 0)):
+                with self.subTest(result=result), \
+                        mock.patch.object(shards, 'run_binary', return_value=result), \
+                        mock.patch.object(shards, 'MIN_TEST_BINARIES', {'workspace': 1}), \
+                        mock.patch.object(shards, 'MIN_SELECTED_TESTS', {'workspace': 0}), \
+                        mock.patch.dict(shards.lane_population.REQUIRED_TEST_NAMES, {}, clear=True):
+                    with self.assertRaises(ValueError):
+                        shards.run_root(path)
+
     def test_ci_parser_accepts_passed_and_ignored_population(self):
         source = (SCRIPT.parents[2] / 'ci/src/index.ts').read_text()
         matcher = re.search(r'output\.matchAll\(/(\^LANE_POPULATION.+\$)/gm\)', source)

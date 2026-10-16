@@ -76,7 +76,7 @@ def selected_identities(binaries, mode, skips):
                    for name in selected_names(binary, mode, skips))
 
 
-def check_discovery(built, discovered, mode, skips):
+def check_discovery(built, discovered, mode, skips, root_tests=None):
     built_ids = Counter(binary_identity(binary) for binary in built)
     discovered_ids = Counter(binary_identity(binary) for binary in discovered)
     if built_ids != discovered_ids or any(count != 1 for count in built_ids.values()):
@@ -102,12 +102,21 @@ def check_discovery(built, discovered, mode, skips):
                       for binary in discovered for name in binary['names'])
         if matches != 1:
             raise ValueError(f'{skip}: expected one ownership test, found {matches}')
+    if root_tests is not None:
+        roots = Counter(((test['package'], test['target']), test['name'])
+                        for test in root_tests)
+        excluded = Counter(((binary['package'], binary['target']), name)
+                           for binary in discovered for name in binary['names']
+                           if name.rsplit('::', 1)[-1] in skips)
+        if not roots or roots != excluded or any(count != 1 for count in roots.values()):
+            raise ValueError('root-only test identities differ from excluded workspace tests')
     return sum(selected.values())
 
 
-def prepare(path, mode, skips):
+def prepare(path, mode, root_tests=()):
     if mode not in ('workspace', 'lease'):
         raise ValueError(f'unknown test mode: {mode}')
+    skips = [test['name'].rsplit('::', 1)[-1] for test in root_tests]
     packages = package_metadata()
     args = WORKSPACE_ARGS if mode == 'workspace' else LEASE_ARGS
     command = ['cargo', 'test', *args, '--no-run', '--message-format=json']
@@ -152,10 +161,12 @@ def prepare(path, mode, skips):
         binaries.append(discovered)
     ordered = sorted(binaries, key=lambda binary:
                      (binary['package'], binary['target'], binary['executable']))
-    selected = check_discovery(list(built.values()), ordered, mode, skips)
+    selected = check_discovery(list(built.values()), ordered, mode, skips,
+                               root_tests if mode == 'workspace' else None)
     selected_binaries = sum(bool(selected_names(binary, mode, skips))
                             for binary in ordered)
     Path(path).write_text(json.dumps({'mode': mode, 'skips': skips,
+                                      'rootTests': root_tests,
                                       'selected': selected, 'built': list(built.values()),
                                       'selectedBinaries': selected_binaries,
                                       'binaries': ordered}))
@@ -363,13 +374,47 @@ def run(path, shard, shard_count):
                          f'expected {selected}; {failures} binaries failed')
 
 
+def run_root(path):
+    manifest = json.loads(Path(path).read_text())
+    if manifest['mode'] != 'workspace':
+        raise ValueError('root-only tests require a workspace manifest')
+    root_tests = manifest['rootTests']
+    if not root_tests:
+        raise ValueError('root-only test inventory is empty')
+    check_discovery(manifest['built'], manifest['binaries'], 'workspace',
+                    manifest['skips'], root_tests)
+    passed = 0
+    for test in root_tests:
+        matches = [binary for binary in manifest['binaries']
+                   if binary['package'] == test['package']
+                   and binary['target'] == test['target']
+                   and test['name'] in binary['names']]
+        if len(matches) != 1:
+            raise ValueError(f'root-only test identity missing: {test}')
+        ok, passed_count, ignored, accounted = run_binary(
+            matches[0], [test['name']], False)
+        if not ok or passed_count != 1 or ignored != 0 or accounted != 1:
+            raise ValueError(f'root-only test did not pass: {test}')
+        passed += passed_count
+    if passed != len(root_tests):
+        raise ValueError(f'{passed} root-only tests passed, expected {len(root_tests)}')
+    print(f'LANE_POPULATION root-only={len(root_tests)} passed={passed}')
+
+
 def main(arguments):
     if len(arguments) >= 3 and arguments[0] == 'prepare':
-        prepare(arguments[1], arguments[2], arguments[3:])
+        if arguments[2] == 'workspace' and len(arguments) == 4:
+            prepare(arguments[1], arguments[2], json.loads(arguments[3]))
+        elif arguments[2] == 'lease' and len(arguments) == 3:
+            prepare(arguments[1], arguments[2])
+        else:
+            raise ValueError('invalid prepare arguments')
     elif len(arguments) == 4 and arguments[0] == 'run':
         run(arguments[1], int(arguments[2]), int(arguments[3]))
+    elif len(arguments) == 2 and arguments[0] == 'run-root':
+        run_root(arguments[1])
     else:
-        raise ValueError('usage: sharded_cargo_tests.py prepare PATH MODE [SKIP...] | run PATH INDEX COUNT')
+        raise ValueError('usage: sharded_cargo_tests.py prepare PATH MODE [ROOT_TESTS_JSON] | run PATH INDEX COUNT | run-root PATH')
 
 
 if __name__ == '__main__':

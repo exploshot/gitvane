@@ -276,15 +276,15 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertIn("{ name: 'acceptance', run: () => acceptance.withEnvVariable", verify)
         self.assertIn('maxConcurrent: 1, reportAll: true', verify)
         self.assertNotIn(".withExec(['python3', 'tools/ci/acceptance/cargo_snapshot_real.py'])", verify)
-        precompile = ".withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'workspace', ROOT_OWNERSHIP_TEST, ROOT_SSH_OWNERSHIP_TEST])"
+        precompile = ".withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'workspace', JSON.stringify(ROOT_ONLY_TESTS)])"
         lease_compile = ".withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease'])"
         discovery = ".withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST"
         execution = 'this.runPreparedTestShards(preparedShards, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs)'
         self.assertEqual(verify.count(precompile), 1)
         self.assertEqual(verify.count(lease_compile), 1)
         self.assertLess(verify.index(precompile), verify.index(lease_compile))
-        self.assertLess(verify.index(precompile), verify.index('...ROOT_SSH_OWNERSHIP_TEST_ARGS'))
-        self.assertLess(verify.index('...ROOT_SSH_OWNERSHIP_TEST_ARGS'), verify.index('rust = this.rustTestContainer(rust)'))
+        self.assertLess(verify.index(precompile), verify.index("SHARDED_CARGO_TESTS, 'run-root'"))
+        self.assertLess(verify.index("SHARDED_CARGO_TESTS, 'run-root'"), verify.index('rust = this.rustTestContainer(rust)'))
         self.assertLess(verify.index(discovery), verify.index('rust = this.rustTestContainer(rust)'))
         self.assertLess(verify.index(discovery), verify.index(execution))
         self.assertIn('const workspaceRust = (): Container => tests', verify)

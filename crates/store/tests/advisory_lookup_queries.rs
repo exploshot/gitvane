@@ -10,6 +10,7 @@ use tempfile::TempDir;
 
 const FETCHED_AT: i64 = 1_000_000;
 const PACKAGE_NAME: &str = "shared-package";
+// see NGG-1972
 const RANGE_QUERY: &str = "affected_ranges";
 const ALIAS_QUERY: &str = "aliases";
 const EXPECTED_QUERIES_PER_RELATION: usize = 1;

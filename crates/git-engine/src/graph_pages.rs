@@ -74,6 +74,9 @@ const STREAMED_CURSOR_FIXED_BYTES: usize =
     TOKEN_PART_LENGTH + STREAMED_CURSOR_SEPARATOR_COUNT + STREAMED_CURSOR_MAC_BYTES * 2;
 const MAX_STREAMED_CURSOR_PAYLOAD_BYTES: usize =
     (MAX_STREAMED_LOG_CURSOR_BYTES - STREAMED_CURSOR_FIXED_BYTES) / 2;
+// see NGG-1828
+const MAX_WALK_STATE_BYTES: usize =
+    (MAX_RESPONSE_BYTES - RESPONSE_ENVELOPE_BYTES - STREAMED_CURSOR_FIXED_BYTES) / 2;
 const SHA256_BLOCK_BYTES: usize = 64;
 const HMAC_INNER_PAD: u8 = 0x36;
 const HMAC_OUTER_PAD: u8 = 0x5c;
@@ -2123,7 +2126,7 @@ fn rooted_cursor_fits_dated(dated: &DatedWalk) -> Result<bool, Error> {
         next_graph_commit: None,
         walk: Some(ResumeWalk::Dated(dated.clone())),
     };
-    Ok(encoded_size(&position)? <= MAX_STREAMED_CURSOR_PAYLOAD_BYTES)
+    Ok(encoded_size(&position)? <= MAX_WALK_STATE_BYTES)
 }
 
 fn popped_frontier_ancestry(
@@ -4107,7 +4110,7 @@ fn encode_streamed_position(
         / 2;
     let mut state_bytes = serde_json::to_vec(state)
         .map_err(|error| invalid(&format!("log cursor serialization failed: {error}")))?;
-    if state_bytes.len() > MAX_STREAMED_CURSOR_PAYLOAD_BYTES && state.walk.is_some() {
+    if state_bytes.len() > MAX_WALK_STATE_BYTES && state.walk.is_some() {
         let mut replay = state.clone();
         replay.walk = Some(ResumeWalk::Replay);
         let replay_bytes = serde_json::to_vec(&replay)

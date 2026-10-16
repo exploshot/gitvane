@@ -2588,6 +2588,8 @@ pub fn prune_worktrees_with(
             } else {
                 unrecovered_staged_paths.push(path_as_string(&root, PRUNE_OPERATION)?);
             }
+        } else {
+            unrecovered_staged_paths.push(path_as_string(&root, PRUNE_OPERATION)?);
         }
     }
     recovered_staged_paths.sort();
@@ -3153,13 +3155,13 @@ fn remove_recorded_staging_directory(record: &RemovalRecord, marker: &Path) -> R
         let RemovalRecordRead::Checkout(updated) = read_removal_record(marker) else {
             return Ok(false);
         };
-        if let Some(quarantine) = &updated.quarantine {
-            if !matches!(
+        if let Some(quarantine) = &updated.quarantine
+            && !matches!(
                 reconcile_recorded_checkout_quarantine(marker, &updated, quarantine)?,
                 crate::staged_directory_removal::QuarantineReconciliation::Removed
-            ) {
-                return Ok(false);
-            }
+            )
+        {
+            return Ok(false);
         }
     }
     Ok(removed)

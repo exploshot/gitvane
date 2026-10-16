@@ -751,6 +751,26 @@ fn prune_finishes_a_legacy_staging_root_with_only_finder_metadata() {
 }
 
 #[test]
+fn prune_reports_a_legacy_staging_root_with_unrecorded_contents() {
+    let fixture = build_fixture("prune-legacy-unrecorded-root");
+    let root = fixture.path.join(REMOVAL_STAGING_DIRECTORY);
+    std::fs::create_dir(&root).unwrap();
+    let untouched = root.join("keep");
+    std::fs::write(&untouched, b"unrecorded").unwrap();
+
+    let result = git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
+
+    assert_eq!(std::fs::read(&untouched).unwrap(), b"unrecorded");
+    assert_eq!(result.unrecovered_staged_paths, vec![root.to_str().unwrap()]);
+    assert_eq!(result.staged_path_outcomes.len(), 1);
+    assert_eq!(result.staged_path_outcomes[0].path, root.to_str().unwrap());
+    assert_eq!(
+        result.staged_path_outcomes[0].status,
+        git_engine::StagedPathStatus::RequiresAttention
+    );
+}
+
+#[test]
 fn prune_finishes_a_recorded_orphan_with_finder_metadata() {
     let fixture = build_fixture("prune-recorded-orphan-finder");
     let added = git_engine::add_worktree(

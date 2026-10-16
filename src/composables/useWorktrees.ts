@@ -59,7 +59,7 @@ export const IPC_ERROR_CODES = [
   'dependency_insights_rejected', 'pull_request_start_refused', 'branch_integration', 'review_partially_submitted',
   'credential_file_refused',
   'worktree_remove_dirty', 'worktree_remove_ignored', 'worktree_not_a_working_tree', 'worktree_remove_locked',
-  'worktree_remove_symlink', 'worktree_staged_deletion_failed',
+  'worktree_remove_symlink', 'worktree_staged_deletion_failed', 'worktree_prune_requires_attention',
   'agent_environment_configuration_invalid', 'agent_environment_configuration_version',
   'agent_environment_repository_unavailable', 'agent_environment_setup_unsupported',
   'agent_environment_setup_failed', 'agent_environment_setup_timed_out', 'agent_environment_network_unavailable',

@@ -14,11 +14,10 @@ import { isSuperseded } from '@/utils/superseded'
 import { HISTORY_SEARCH_COPY as copy, HISTORY_SEARCH_JOB_KEY, HISTORY_SEARCH_MAX_EXAMINED, HISTORY_SEARCH_MAX_HITS, HISTORY_SEARCH_MAX_PATTERN_BYTES, HISTORY_SEARCH_POLL_MS } from '@/constants/historySearch'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
-import { useMessagesStore } from '@/stores/messages'
 import { commands } from '@/types/generated/bindings'
 import type { HistorySearchHit, HistorySearchOutcome, JobId } from '@/types/generated/bindings'
 import { issueJobId } from '@/utils/jobId'
-import { isJobSuperseded } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isPendingOperation } from '@/utils/ipcError'
 
 const props = defineProps<{ repoPath: string | null; available: boolean }>()
 const emit = defineEmits<{ reveal: [sha: string]; close: [] }>()
@@ -95,41 +94,47 @@ async function submit(): Promise<void> {
     toasts.show({ key: `${queryKey}:invalid`, kind: 'error', message: copy.invalid })
     return
   }
-  useMessagesStore().dismissKey(`${queryKey}:invalid`)
   generation += 1
   clear()
   const run = generation
   const repoPath = props.repoPath
   const searchMode = mode.value
   const searchPath = path.value.length === 0 ? null : path.value
+  const identityKey = JSON.stringify([searchMode, input, searchPath])
+  const start = { kind: 'history-search' as const, repoPath, identityKey }
   hits.value = []
   state.value = 'running'
   try {
     const job = await issueJobId(queryKey)
     if (generation !== run) { void commands.cancelJob({ job, reason: 'requestedByUser' }).catch(() => undefined); return }
     activeJob = job
-    const task = tasks.begin({ kind: 'history-search', repoPath, phase: 'queued', cancel: () => { generation += 1; clear(); state.value = 'idle' } })
+    const task = tasks.begin({ ...start, phase: 'queued', cancel: () => { generation += 1; clear(); state.value = 'idle' } })
     taskId = task
     timer = setInterval(() => { void poll(job, task, run) }, HISTORY_SEARCH_POLL_MS)
     const result = await searchHistory(repoPath, { mode: searchMode, pattern: input, path: searchPath }, job, requestOwner)
     if (generation !== run) return
     if (isSuperseded(result)) { clear(); state.value = 'idle'; return }
-    if (result.status === 'error' && isJobSuperseded(result.error)) { clear(); state.value = 'idle'; return }
+    if (result.status === 'error' && isPendingOperation(result.error)) { clear(); state.value = 'idle'; return }
     if (result.status === 'error' || !valid(result.data)) {
       state.value = 'unavailable'
-      tasks.fail(task, result.status === 'error' ? result.error.message : copy.invalidResult, null)
+      tasks.fail(task, result.status === 'error' ? result.error.message : copy.invalidResult, null, true,
+        result.status === 'error' ? result.error.code : 'validation')
       taskId = null
       return
     }
     hits.value = result.data.hits
-    if (result.data.truncated) tasks.warn({ kind: 'history-search', repoPath,
-      subject: copy.search, identityKey: HISTORY_SEARCH_JOB_KEY }, copy.truncated)
+    if (result.data.truncated) tasks.warn({ ...start, subject: copy.search }, copy.truncated)
     state.value = 'ready'
     tasks.settle(task)
     taskId = null
   } catch (reason: unknown) {
-    if (generation === run && isJobSuperseded(reason)) { clear(); state.value = 'idle'; return }
-    if (generation === run) { state.value = 'unavailable'; if (taskId !== null) tasks.fail(taskId, copy.failed, null); taskId = null }
+    if (generation === run && isPendingOperation(reason)) { clear(); state.value = 'idle'; return }
+    if (generation === run) {
+      state.value = 'unavailable'
+      if (taskId !== null) tasks.fail(taskId, errorMessage(reason, copy.failed), null, true, ipcErrorCode(reason))
+      else tasks.recordFailure(start, errorMessage(reason, copy.failed), null, true, ipcErrorCode(reason))
+      taskId = null
+    }
   } finally {
     if (generation === run) {
       if (timer !== null) clearInterval(timer)

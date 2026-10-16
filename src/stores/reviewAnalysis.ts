@@ -751,12 +751,13 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const recoveryLabel = (recovery: ReviewAnalysisRecovery | null): string =>
         recovery === 'linkLocalRepository' ? REVIEW_ANALYSIS_COPY.linkLocalRepository
           : recovery === 'syncAndRetry' ? REVIEW_RECOVERY_COPY.syncAndRetry : REVIEW_ANALYSIS_COPY.retry
-      const runRecovery = async (recovery: ReviewAnalysisRecovery | null): Promise<boolean> => {
-        if (recovery === null) return false
-        if (this.recoveryHandlers === null) return true
-        if (recovery === 'linkLocalRepository') await this.recoveryHandlers.linkLocalRepository()
-        else await this.recoveryHandlers.syncAndRetry()
-        return true
+      const runRecovery = async (recovery: ReviewAnalysisRecovery | null): Promise<'not-required' | 'failed' | 'succeeded'> => {
+        if (recovery === null) return 'not-required'
+        if (this.recoveryHandlers === null) return 'failed'
+        const result = recovery === 'linkLocalRepository'
+          ? await this.recoveryHandlers.linkLocalRepository()
+          : await this.recoveryHandlers.syncAndRetry(true)
+        return result === false ? 'failed' : 'succeeded'
       }
       const action = kind === REVIEW_FAILURE_SOURCE.page && subject !== null ? {
         label: recoveryLabel(failure.recovery),
@@ -767,7 +768,9 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           const ordinal = Number(subject)
           if (this.active.manifest === null) await this.load(review, headOid, true)
           if (!canRetry() || this.active.manifest === null) return
-          if (await runRecovery(failure.recovery)) {
+          const recovery = await runRecovery(failure.recovery)
+          if (recovery === 'failed') return
+          if (recovery === 'succeeded') {
             if (!canRetry()) return
             if (this.active.manifest === null) await this.load(review, headOid, true)
             if (this.active.manifest !== null && canRetry()) await this.requestPage(ordinal, true, true)
@@ -784,7 +787,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           || !canRecover(failure.recovery),
         run: async () => {
           if (!canRetry() || this.active.failures[source] === undefined) return
-          if (await runRecovery(failure.recovery)) return
+          if (await runRecovery(failure.recovery) !== 'not-required') return
           await this.ensureFileDiff(subject, true)
         },
       } : kind === REVIEW_FAILURE_SOURCE.analysis ? {
@@ -793,7 +796,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           || !canRecover(failure.recovery),
         run: async () => {
           if (!canRetry() || this.active.failures[source] === undefined) return
-          if (await runRecovery(failure.recovery)) return
+          if (await runRecovery(failure.recovery) !== 'not-required') return
           await this.retryTrackedAnalysis(review, headOid)
         },
       } : undefined
@@ -1215,6 +1218,9 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           for (const section of file.sectionTree?.sections ?? []) {
             record.nodePages.set(reviewNodeKey({ kind: 'section', fileId: file.id, sectionId: section.id }), { ordinal, fileId: file.id })
           }
+        }
+        if (retry && Math.abs(ordinal - record.activeOrdinal) > REVIEW_PAGE_WINDOW_RADIUS) {
+          record.pinnedOrdinals = [...new Set([...record.pinnedOrdinals, ordinal])].slice(-REVIEW_PAGE_PIN_LIMIT)
         }
         this.evictPages(record)
         record.analysis = assembledAnalysis(record)

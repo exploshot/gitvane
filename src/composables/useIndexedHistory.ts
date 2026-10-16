@@ -139,9 +139,17 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     progressTask = null
   }
   function reportStartupFailure(failure: IpcError): void {
-    if (progressPath === null || progressPath !== path.value || snapshot.value !== null) return
+    const repo = path.value
+    if (repo === null || snapshot.value !== null) return
     statusError.value = failure.message
     statusIpcError.value = failure
+    if (progressPath !== repo) {
+      progressFailure = tasks.recordFailure({ kind: 'indexing', repoPath: repo }, failure.message, {
+        available: () => !disposed && path.value === repo,
+        run: retry,
+      }, true, failure.code)
+      return
+    }
     failProgress(failure.message, failure.code)
   }
   function queueProgress(): void {

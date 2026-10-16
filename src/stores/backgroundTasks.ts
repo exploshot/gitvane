@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, onScopeDispose, ref, watch } from 'vue'
 
-import { errorMessage, ipcErrorCode, isJobSuperseded, isPendingOperation } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isPendingOperation } from '@/utils/ipcError'
 import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_FAILURE_LIMIT, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_TERMINAL_LIMIT, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import type { MessageInput } from '@/stores/messages'
@@ -151,7 +151,7 @@ interface FeedbackTaskOptions {
   onFailure: (message: string) => void
 }
 
-type FeedbackIpcResult<T> = { status: 'ok'; data: T } | { status: 'error'; error: { message: string } }
+type FeedbackIpcResult<T> = { status: 'ok'; data: T } | { status: 'error'; error: { message: string; code?: string } }
 
 export async function trackFeedbackTask<T>(tasks: ReturnType<typeof useBackgroundTasksStore>, start: BackgroundTaskStart,
   run: () => Promise<FeedbackIpcResult<T>>, options: FeedbackTaskOptions): Promise<FeedbackTaskResult<T>> {
@@ -163,23 +163,23 @@ export async function trackFeedbackTask<T>(tasks: ReturnType<typeof useBackgroun
       return { kind: 'superseded' }
     }
     if (result.status === 'error') {
-      if (isJobSuperseded(result.error)) {
+      if (isPendingOperation(result.error)) {
         tasks.abandon(id)
         return { kind: 'superseded' }
       }
-      tasks.fail(id, result.error.message, null, false)
+      tasks.fail(id, result.error.message, null, false, ipcErrorCode(result.error))
       options.onFailure(result.error.message)
       return { kind: 'failed' }
     }
     tasks.settle(id)
     return { kind: 'completed', value: result.data }
   } catch (reason: unknown) {
-    if (!options.isCurrent() || isJobSuperseded(reason)) {
+    if (!options.isCurrent() || isPendingOperation(reason)) {
       tasks.abandon(id)
       return { kind: 'superseded' }
     }
     const message = options.caught()
-    tasks.fail(id, message, null, false)
+    tasks.fail(id, message, null, false, ipcErrorCode(reason))
     options.onFailure(message)
     return { kind: 'failed' }
   }

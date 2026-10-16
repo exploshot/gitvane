@@ -23,6 +23,7 @@ pub mod local_merge_commands;
 pub mod local_pull_request_commands;
 pub mod local_review_thread_commands;
 pub mod oauth_commands;
+pub mod platform_commands;
 pub mod preview_commands;
 pub mod provider_commands;
 pub mod pull_request_commands;
@@ -128,6 +129,7 @@ pub fn specta_typescript_config() -> specta_typescript::Typescript {
 pub fn specta_builder() -> StableSpectaBuilder {
     let inner = tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
+            platform_commands::get_host_platform,
             guest_layer_commands::get_guest_layer_status,
             guest_layer_commands::fetch_guest_layer,
             guest_layer_commands::remove_guest_layer,

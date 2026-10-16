@@ -2,7 +2,11 @@ import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
+import type { App } from 'vue'
 
+import { queryHostPlatform } from '@/api/hostPlatform'
+import GcWindowResizeHandles from '@/components/atoms/GcWindowResizeHandles.vue'
+import { provideHostPlatform } from '@/composables/usePlatform'
 import GcAheadBehind from '@/components/molecules/GcAheadBehind.vue'
 import GcBackgroundTasks from '@/components/organisms/GcBackgroundTasks.vue'
 import GcMessages from '@/components/organisms/GcMessages.vue'
@@ -18,23 +22,35 @@ import { useMessagesStore } from '@/stores/messages'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 import { useShellStore } from '@/stores/shell'
+import { commands } from '@/types/generated/bindings'
 
 enableAutoUnmount(afterEach)
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
+afterEach(() => { vi.restoreAllMocks() })
 
 describe('GcStatusBar', () => {
   it.each([
     ['linux', 'Ctrl'],
-    ['darwin', '⌘'],
-  ])('shows the %s shortcut label from the Tauri target despite a Macintosh user agent', (platform, modifier) => {
-    vi.stubEnv('TAURI_ENV_PLATFORM', platform)
+    ['macos', '⌘'],
+  ] as const)('shows the %s IPC platform shortcut label and chrome despite a Macintosh user agent', async (platform, modifier) => {
+    vi.spyOn(commands, 'getHostPlatform').mockResolvedValue({ status: 'ok', data: platform })
     vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Macintosh; Intel Mac OS X)')
-    const wrapper = mount(GcStatusBar, { global: { plugins: [createPinia()] } })
-    expect(wrapper.get('[data-ui="status-bar.shortcuts"]').text()).toBe(`${modifier}/ ${KEYBOARD_SHORTCUTS_COPY.footerButtonLabel}`)
+    const previousUserAgentData = Object.getOwnPropertyDescriptor(navigator, 'userAgentData')
+    Object.defineProperty(navigator, 'userAgentData', { value: { platform: 'macOS' }, configurable: true })
+    try {
+      const hostPlatform = await queryHostPlatform()
+      const platformPlugin = { install(app: App) { provideHostPlatform(app, hostPlatform) } }
+      const wrapper = mount(GcStatusBar, { global: { plugins: [createPinia(), platformPlugin] } })
+      const chrome = mount(GcWindowResizeHandles, { global: { plugins: [platformPlugin] } })
+      expect(commands.getHostPlatform).toHaveBeenCalledTimes(1)
+      expect(wrapper.get('[data-ui="status-bar.shortcuts"]').text()).toBe(`${modifier}/ ${KEYBOARD_SHORTCUTS_COPY.footerButtonLabel}`)
+      expect(chrome.find('.window-resize').exists()).toBe(platform === 'linux')
+    } finally {
+      if (previousUserAgentData === undefined) Reflect.deleteProperty(navigator, 'userAgentData')
+      else Object.defineProperty(navigator, 'userAgentData', previousUserAgentData)
+    }
   })
 
   it('renders repository state and encoding without an agent counter', async () => {
-    vi.stubEnv('TAURI_ENV_PLATFORM', 'linux')
     const pinia = createPinia()
     const repository = useRepositoryStore(pinia)
     useShellStore(pinia).activeView = 'repository'

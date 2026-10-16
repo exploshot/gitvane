@@ -1,3 +1,4 @@
+async getHostPlatform() : Promise<Result<HostPlatform, IpcError>> {
 async getGuestLayerStatus(job: JobId) : Promise<Result<GuestLayerStatus[], IpcError>> {
 async fetchGuestLayer(name: string, job: JobId) : Promise<Result<GuestLayerStatus, IpcError>> {
 async removeGuestLayer(name: string | null, job: JobId) : Promise<Result<number, IpcError>> {

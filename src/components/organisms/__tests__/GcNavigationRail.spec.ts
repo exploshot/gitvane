@@ -20,8 +20,9 @@ import GcAppShell from '@/components/templates/GcAppShell.vue'
 import { SHELL_COPY } from '@/constants/copy'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { SETTINGS_COPY } from '@/constants/settings'
+import { setTestHostPlatform } from '@/tests/support/hostPlatform'
+import type { HostPlatform } from '@/types/generated/bindings'
 import {
-  MACOS_PLATFORM_TOKENS,
   MIN_HIT_TARGET_CLASSES,
   NAVIGATION_RAIL_BASE_TOP_INSET_CLASS,
   NAVIGATION_RAIL_TOP_INSET_CLASS,
@@ -33,9 +34,8 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { useProvidersStore } from '@/stores/providers'
 import { commands } from '@/types/generated/bindings'
 
-const TAURI_PLATFORM_ENV = 'TAURI_ENV_PLATFORM'
-const KNOWN_PLATFORM_TOKENS = ['darwin', 'macos', 'windows', 'linux', 'android', 'ios']
-const NON_MACOS_PLATFORMS = KNOWN_PLATFORM_TOKENS.filter((token) => !MACOS_PLATFORM_TOKENS.includes(token))
+const MACOS_PLATFORM: HostPlatform = 'macos'
+const NON_MACOS_PLATFORMS: readonly HostPlatform[] = ['linux', 'windows']
 const TOKENS_PATH = 'src/styles/tokens.css'
 const TAURI_CONFIG_PATH = 'src-tauri/tauri.conf.json'
 const MAIN_WINDOW_LABEL = 'main'
@@ -52,7 +52,6 @@ type TauriConfig = { app: { windows: WindowConfig[] } }
 enableAutoUnmount(afterEach)
 afterEach(() => {
   vi.restoreAllMocks()
-  vi.unstubAllEnvs()
 })
 
 function readRepositoryFile(path: string): string {
@@ -76,8 +75,8 @@ function railClasses(): string[] {
   return mount(GcNavigationRail, { global: { plugins: [createPinia()] } }).get('nav').classes()
 }
 
-function railTopInsetClasses(platform: string): string[] {
-  vi.stubEnv(TAURI_PLATFORM_ENV, platform)
+function railTopInsetClasses(platform: HostPlatform): string[] {
+  setTestHostPlatform(platform)
   return railClasses()
 }
 
@@ -278,13 +277,10 @@ describe('GcNavigationRail', () => {
 
 describe('navigation rail top inset', () => {
   it('reserves the traffic light inset on macOS hosts and drops it everywhere else', () => {
-    expect(MACOS_PLATFORM_TOKENS.length).toBeGreaterThan(0)
     expect(NON_MACOS_PLATFORMS.length).toBeGreaterThan(0)
-    for (const platform of MACOS_PLATFORM_TOKENS) {
-      const classes = railTopInsetClasses(platform)
-      expect(classes).toContain(NAVIGATION_RAIL_TOP_INSET_CLASS)
-      expect(classes).not.toContain(NAVIGATION_RAIL_BASE_TOP_INSET_CLASS)
-    }
+    const macosClasses = railTopInsetClasses(MACOS_PLATFORM)
+    expect(macosClasses).toContain(NAVIGATION_RAIL_TOP_INSET_CLASS)
+    expect(macosClasses).not.toContain(NAVIGATION_RAIL_BASE_TOP_INSET_CLASS)
     for (const platform of NON_MACOS_PLATFORMS) {
       const classes = railTopInsetClasses(platform)
       expect(classes).toContain(NAVIGATION_RAIL_BASE_TOP_INSET_CLASS)
@@ -292,14 +288,13 @@ describe('navigation rail top inset', () => {
     }
   })
 
-  it('does not reserve the inset when Tauri does not name a platform', () => {
-    expect(import.meta.env.TAURI_ENV_PLATFORM).toBeUndefined()
+  it('uses the Linux platform provided by the test bootstrap', () => {
     const classes = railClasses()
     expect(classes).toContain(NAVIGATION_RAIL_BASE_TOP_INSET_CLASS)
     expect(classes).not.toContain(NAVIGATION_RAIL_TOP_INSET_CLASS)
   })
 
-  it('ignores a Macintosh user agent when Tauri names Linux', () => {
+  it('ignores a Macintosh user agent when the backend names Linux', () => {
     vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Macintosh; Intel Mac OS X)')
     Object.defineProperty(navigator, 'userAgentData', { value: { platform: 'macOS' }, configurable: true })
     try {
@@ -312,9 +307,7 @@ describe('navigation rail top inset', () => {
   })
 
   it('keeps the traffic lights in the titlebar above the rail content', () => {
-    const macos = MACOS_PLATFORM_TOKENS[0]
-    if (macos === undefined) throw new Error('Missing macOS platform token')
-    const topInsetPx = tokenPixels(classToken(railTopInsetClasses(macos), TOP_INSET_CLASS_PREFIX))
+    const topInsetPx = tokenPixels(classToken(railTopInsetClasses(MACOS_PLATFORM), TOP_INSET_CLASS_PREFIX))
     const railColumn = mount(GcAppShell).get('.shell-rail').element
     if (railColumn === null) throw new Error('Missing rail column in GcAppShell')
     const railWidthPx = tokenPixels(classToken(Array.from(railColumn.classList), RAIL_WIDTH_CLASS_PREFIX))

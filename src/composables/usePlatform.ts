@@ -1,11 +1,20 @@
-import { MACOS_PLATFORM_TOKENS } from '@/constants/shell'
+import { hasInjectionContext, inject } from 'vue'
+import type { App, InjectionKey } from 'vue'
+import type { HostPlatform } from '@/types/generated/bindings'
 
-const EMPTY_PLATFORM_LENGTH = 0
+const HOST_PLATFORM_KEY: InjectionKey<HostPlatform> = Symbol('hostPlatform')
+const HOST_PLATFORM_UNAVAILABLE = 'Host platform was not provided'
+let providedPlatform: HostPlatform | null = null
 
-function hostPlatform(): string | undefined {
-  const platform = import.meta.env.TAURI_ENV_PLATFORM
-  if (platform === undefined || platform.length === EMPTY_PLATFORM_LENGTH) return undefined
-  return platform.toLowerCase()
+export function provideHostPlatform(app: App, platform: HostPlatform): void {
+  providedPlatform = platform
+  app.provide(HOST_PLATFORM_KEY, platform)
+}
+
+function hostPlatform(): HostPlatform {
+  const platform = hasInjectionContext() ? inject(HOST_PLATFORM_KEY, providedPlatform) : providedPlatform
+  if (platform === null) throw new Error(HOST_PLATFORM_UNAVAILABLE)
+  return platform
 }
 
 export function reservesMacOsChromeInset(): boolean {
@@ -13,8 +22,7 @@ export function reservesMacOsChromeInset(): boolean {
 }
 
 export function isMacOsPlatform(): boolean {
-  const platform = hostPlatform()
-  return platform !== undefined && MACOS_PLATFORM_TOKENS.includes(platform)
+  return hostPlatform() === 'macos'
 }
 
 export function isLinuxPlatform(): boolean {

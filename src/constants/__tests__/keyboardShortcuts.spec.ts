@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { setTestHostPlatform } from '@/tests/support/hostPlatform'
 
 import {
   KEYBOARD_SHORTCUT_GROUP_ORDER,
@@ -31,7 +32,7 @@ function keydown(init: KeyboardEventInit): KeyboardEvent {
   return new KeyboardEvent('keydown', init)
 }
 
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
+afterEach(() => { vi.restoreAllMocks() })
 
 describe('KEYBOARD_SHORTCUTS registry', () => {
   it('merges a binding and rejects unknown shortcuts and reserved chords', () => {
@@ -89,10 +90,10 @@ describe('KEYBOARD_SHORTCUTS registry', () => {
   it('matches Mod to Cmd on macOS and Ctrl elsewhere', () => {
     const shortcut = KEYBOARD_SHORTCUTS.find(item => item.id === 'workspace-open-shortcuts')
     expect(shortcut).toBeDefined()
-    vi.stubEnv('TAURI_ENV_PLATFORM', 'darwin')
+    setTestHostPlatform('macos')
     expect(matchesKeyboardShortcut(keydown({ key: '/', metaKey: true }), shortcut!)).toBe(true)
     expect(matchesKeyboardShortcut(keydown({ key: '/', ctrlKey: true }), shortcut!)).toBe(false)
-    vi.stubEnv('TAURI_ENV_PLATFORM', 'linux')
+    setTestHostPlatform('linux')
     expect(matchesKeyboardShortcut(keydown({ key: '/', ctrlKey: true }), shortcut!)).toBe(true)
     expect(matchesKeyboardShortcut(keydown({ key: '/', metaKey: true }), shortcut!)).toBe(false)
     expect(matchesKeyboardShortcut(keydown({ key: '/' }), shortcut!)).toBe(false)
@@ -104,14 +105,14 @@ describe('KEYBOARD_SHORTCUTS registry', () => {
     vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Macintosh; Intel Mac OS X)')
     Object.defineProperty(navigator, 'userAgentData', { value: { platform: 'macOS' }, configurable: true })
     try {
-      vi.stubEnv('TAURI_ENV_PLATFORM', 'linux')
+      setTestHostPlatform('linux')
       expect(keyboardShortcutChord(shortcut!, isMacOsPlatform())).toEqual(['Ctrl', '/'])
       expect(matchesKeyboardShortcut(keydown({ key: '/', ctrlKey: true }), shortcut!)).toBe(true)
       expect(matchesKeyboardShortcut(keydown({ key: '/', metaKey: true }), shortcut!)).toBe(false)
       expect(chordFromKeyboardEvent(keydown({ key: 'k', code: 'KeyK', ctrlKey: true }))).toBe('Mod+KeyK')
       expect(chordFromKeyboardEvent(keydown({ key: 'k', code: 'KeyK', metaKey: true }))).toBeNull()
 
-      vi.stubEnv('TAURI_ENV_PLATFORM', 'darwin')
+      setTestHostPlatform('macos')
       expect(keyboardShortcutChord(shortcut!, isMacOsPlatform())).toEqual(['⌘', '/'])
       expect(matchesKeyboardShortcut(keydown({ key: '/', metaKey: true }), shortcut!)).toBe(true)
       expect(matchesKeyboardShortcut(keydown({ key: '/', ctrlKey: true }), shortcut!)).toBe(false)
@@ -127,8 +128,8 @@ describe('KEYBOARD_SHORTCUTS registry', () => {
       expect(KEYBOARD_SHORTCUTS).toContain(shortcut)
       expect(shortcut.group).toBe('Workspace')
     }
-    for (const [platform, modifier] of [['darwin', 'metaKey'], ['linux', 'ctrlKey']] as const) {
-      vi.stubEnv('TAURI_ENV_PLATFORM', platform)
+    for (const [platform, modifier] of [['macos', 'metaKey'], ['linux', 'ctrlKey']] as const) {
+      setTestHostPlatform(platform)
       for (const [shortcut, key] of [[ZOOM_IN_SHORTCUT, '='], [ZOOM_OUT_SHORTCUT, '-'], [ZOOM_RESET_SHORTCUT, '0']] as const) {
         expect(matchesKeyboardShortcut(keydown({ key, [modifier]: true }), shortcut, true)).toBe(true)
         expect(matchesKeyboardShortcut(keydown({ key }), shortcut, true)).toBe(false)
@@ -139,8 +140,8 @@ describe('KEYBOARD_SHORTCUTS registry', () => {
   it('matches zoom in when the layout needs Shift for equals or plus', () => {
     const layouts = [{ key: '=', shiftKey: true }, { key: '+', shiftKey: true }, { key: '+', shiftKey: false }] as const
     let cases = 0
-    for (const [platform, modifier] of [['darwin', 'metaKey'], ['linux', 'ctrlKey']] as const) {
-      vi.stubEnv('TAURI_ENV_PLATFORM', platform)
+    for (const [platform, modifier] of [['macos', 'metaKey'], ['linux', 'ctrlKey']] as const) {
+      setTestHostPlatform(platform)
       for (const layout of layouts) {
         expect(matchesKeyboardShortcut(keydown({ ...layout, [modifier]: true }), ZOOM_IN_SHORTCUT, true)).toBe(true)
         cases += 1
@@ -181,7 +182,7 @@ describe('KEYBOARD_SHORTCUTS registry', () => {
     menu.append(menuitem)
     targets.push(menu, menuitem)
     expect(targets.length).toBeGreaterThan(4)
-    vi.stubEnv('TAURI_ENV_PLATFORM', 'linux')
+    setTestHostPlatform('linux')
     const shortcut = KEYBOARD_SHORTCUTS.find(item => item.id === 'navigation-close-tab')
     expect(shortcut).toBeDefined()
     for (const target of targets) {
@@ -193,7 +194,7 @@ describe('KEYBOARD_SHORTCUTS registry', () => {
   })
 
   it('keeps the Push binding clear of the Linux Unicode input chord', () => {
-    vi.stubEnv('TAURI_ENV_PLATFORM', 'linux')
+    setTestHostPlatform('linux')
     expect(matchesKeyboardShortcut(keydown({ key: 'u', code: 'KeyU', ctrlKey: true, shiftKey: true }), PUSH_SHORTCUT)).toBe(false)
     expect(matchesKeyboardShortcut(keydown({ key: 'p', code: 'KeyP', ctrlKey: true, altKey: true }), PUSH_SHORTCUT)).toBe(true)
   })
@@ -217,10 +218,10 @@ describe('KEYBOARD_SHORTCUTS registry', () => {
   it('matches the global search shortcut on Mod+K from any surface', () => {
     const shortcut = KEYBOARD_SHORTCUTS.find(item => item.id === 'navigation-open-global-search')
     expect(shortcut).toBeDefined()
-    vi.stubEnv('TAURI_ENV_PLATFORM', 'darwin')
+    setTestHostPlatform('macos')
     expect(matchesKeyboardShortcut(keydown({ key: 'k', metaKey: true }), shortcut!)).toBe(true)
     expect(matchesKeyboardShortcut(keydown({ key: 'k', ctrlKey: true }), shortcut!)).toBe(false)
-    vi.stubEnv('TAURI_ENV_PLATFORM', 'linux')
+    setTestHostPlatform('linux')
     expect(matchesKeyboardShortcut(keydown({ key: 'k', ctrlKey: true }), shortcut!)).toBe(true)
     expect(matchesKeyboardShortcut(keydown({ key: 'k' }), shortcut!)).toBe(false)
   })
@@ -252,7 +253,7 @@ describe('KEYBOARD_SHORTCUTS registry', () => {
   })
 
   it('requires shift for a Shift shortcut and matches by physical key code', () => {
-    vi.stubEnv('TAURI_ENV_PLATFORM', 'darwin')
+    setTestHostPlatform('macos')
     const fetch = KEYBOARD_SHORTCUTS.find(item => item.id === 'repo-fetch')
     expect(fetch).toBeDefined()
     expect(matchesKeyboardShortcut(keydown({ key: 'F', code: 'KeyF', metaKey: true, shiftKey: true }), fetch!)).toBe(true)
@@ -262,7 +263,7 @@ describe('KEYBOARD_SHORTCUTS registry', () => {
   })
 
   it('matches Mod+Enter for commit and not a bare Enter', () => {
-    vi.stubEnv('TAURI_ENV_PLATFORM', 'darwin')
+    setTestHostPlatform('macos')
     const commit = KEYBOARD_SHORTCUTS.find(item => item.id === 'repo-commit')
     expect(commit).toBeDefined()
     expect(matchesKeyboardShortcut(keydown({ key: 'Enter', metaKey: true }), commit!)).toBe(true)
@@ -277,7 +278,7 @@ describe('KEYBOARD_SHORTCUTS registry', () => {
   })
 
   it('allows a scoped commit chord in an editor while keeping global shortcuts blocked there', () => {
-    vi.stubEnv('TAURI_ENV_PLATFORM', 'darwin')
+    setTestHostPlatform('macos')
     const editor = document.createElement('textarea')
     const event = keydown({ key: 'Enter', metaKey: true })
     editor.dispatchEvent(event)

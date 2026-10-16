@@ -451,12 +451,10 @@ fn clone_process_cancel_preserves_a_foreign_destination() {
     let process = fixture.process();
     let cancel = process.cancel_handle();
     let result = process.run(|update| {
-        if update.stage == CloneStage::Counting {
-            if !destination.exists() {
-                std::fs::create_dir(&destination).unwrap();
-                std::fs::write(&foreign, b"keep").unwrap();
-                cancel.cancel();
-            }
+        if update.stage == CloneStage::Counting && !destination.exists() {
+            std::fs::create_dir(&destination).unwrap();
+            std::fs::write(&foreign, b"keep").unwrap();
+            cancel.cancel();
         }
     });
     assert_eq!(result.unwrap(), CloneCompletion::Cancelled);

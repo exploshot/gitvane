@@ -858,11 +858,19 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(wrapper.emitted('toggleCollapsed')).toHaveLength(2)
   })
 
-  it('moves repository settings and worktree management into the header menu and branches off HEAD', async () => {
+  it('renders the sidebar actions on the shared menu surface and branches off HEAD', async () => {
     const { wrapper } = mountSidebar(true)
     await flushPromises()
     const openMenu = () => wrapper.get(`${ui('explorer-more')} ${ui('menu-button.trigger')}`).trigger('click')
     await openMenu()
+    const menu = document.querySelector<HTMLElement>(ui('menu-button.panel'))
+    if (menu === null) throw new Error('sidebar menu panel is not rendered')
+    expect(menu.classList.contains('gc-surface--menu')).toBe(true)
+    const items = menu.querySelectorAll('[role="menuitem"]')
+    expect(items.length).toBeGreaterThan(0)
+    expect([...items].map(item => item.getAttribute('data-ui'))).toEqual([
+      'explorer-settings', 'explorer-release', 'explorer-more.manage-worktrees', 'explorer-more.refresh-submodules',
+    ])
     await wrapper.get(ui('explorer-settings')).trigger('click')
     expect(wrapper.emitted('settings')).toEqual([[]])
     if (!wrapper.find(ui('explorer-more.manage-worktrees')).exists()) await openMenu()

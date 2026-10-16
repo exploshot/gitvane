@@ -5,7 +5,7 @@ import { PROVIDER_COPY, PROVIDER_FAILURE_CHECK_OUTCOMES, PROVIDER_JOB_LOG_UNAVAI
 import { CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { GITHUB_CHANGED_FILES_LIMIT, GITHUB_CHANGED_FILES_PAGE_LIMIT, GITHUB_CHANGED_FILES_PAGE_SIZE, GITHUB_CHANGED_FILES_PAGE_CONCURRENCY, REVIEW_RATE_LIMIT_PATTERN, REVIEW_RATE_LIMIT_RETRY_PATTERN, REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { providerReviewTaskKey, useBackgroundTasksStore, retryAlways } from '@/stores/backgroundTasks'
-import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
+import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import { useProvidersStore } from '@/stores/providers'
@@ -18,7 +18,7 @@ import { isSuperseded } from '@/utils/superseded'
 import type { DiffFileSummary, ProviderChangedFile, ProviderCheck, ProviderJobLog, ProviderRepository, ProviderReviewAction, ProviderReviewDetail, ProviderReviewDiagnosticKind, ProviderReviewReceipt, ProviderReviewSection, WorkspaceReview } from '@/types/generated/bindings'
 import { diffFilePath } from '@/composables/useDiffStats'
 
-import { errorMessage, ipcErrorCode, isJobSuperseded, isPendingOperation } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isJobCancelled, isJobSuperseded, isPendingOperation } from '@/utils/ipcError'
 import { REVIEW_REPOSITORY_LINK_COPY, REVIEW_REPOSITORY_NOT_FOUND } from '@/constants/reviewRepository'
 
 export type ReviewTabSection = 'files' | 'comments' | 'checks' | 'constellation'
@@ -75,15 +75,29 @@ function publishCheckEnrichmentDiagnostics(id: string, context: WorkspaceReview,
   }
 }
 
-function jobLogFailureKey(id: string, checkId: string, jobId: string): string {
-  return `provider-job-log:${JSON.stringify([id, checkId, jobId])}`
+function jobLogScopePrefix(record: ReviewTabState): string {
+  const review = record.context
+  return `provider-job-log:${JSON.stringify([
+    review.connectionId, review.remoteId, review.fullPath, review.number,
+    record.detail?.request.baseOid ?? null, record.detail?.request.headOid ?? null,
+  ])}:`
 }
 
-function publishJobLogFailure(id: string, checkId: string, jobId: string, message: string, code: string): void {
-  useMessagesStore().add({ key: jobLogFailureKey(id, checkId, jobId),
-    identity: { kind: 'component-progress', subject: JSON.stringify([id, checkId, jobId]) },
+function jobLogFailureKey(record: ReviewTabState, checkId: string, jobId: string): string {
+  return `${jobLogScopePrefix(record)}${JSON.stringify([checkId, jobId])}`
+}
+
+function publishJobLogFailure(id: string, record: ReviewTabState, checkId: string, jobId: string,
+  failureKey: string, message: string, code: string): void {
+  useMessagesStore().add({ key: failureKey,
+    identity: { kind: 'component-progress', subject: JSON.stringify([null, PROVIDER_COPY.jobLogLoading, failureKey]) },
     severity: 'error', source: PROVIDER_COPY.jobLogLoading, text: message,
-    failure: { kind: 'provider-job-log', code } }, { toast: false })
+    failure: { kind: 'provider-job-log', code }, action: {
+      label: BACKGROUND_TASK_COPY.retry,
+      disabled: () => useReviewTabsStore().records[id] !== record
+        || jobLogFailureKey(record, checkId, jobId) !== failureKey,
+      run: async () => { await useReviewTabsStore().openJobLog(id, checkId, jobId, true) },
+    } }, { toast: false })
 }
 
 function linkedFilesFailureKey(id: string, detail: ProviderReviewDetail, operation: string): string {
@@ -254,36 +268,61 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
     closeJobLog(id: string): void {
       delete this.jobLogs[id]
     },
-    async openJobLog(id: string, checkId: string, jobId: string): Promise<void> {
+    async openJobLog(id: string, checkId: string, jobId: string, force = false): Promise<void> {
       const record = this.records[id]
-      if (record === undefined || record.unavailableJobLogs[jobId]) return
+      if (record === undefined || record.unavailableJobLogs[jobId] && !force) return
+      if (force) delete record.unavailableJobLogs[jobId]
       const state: ReviewJobLogState = { checkId, log: null, loading: true, error: null }
       this.jobLogs[id] = state
       const current = this.jobLogs[id]
+      const tasks = useBackgroundTasksStore()
+      const failureKey = jobLogFailureKey(record, checkId, jobId)
+      const source = { kind: 'component-progress' as const, repoPath: null,
+        subject: PROVIDER_COPY.jobLogLoading, identityKey: failureKey }
+      const taskId = tasks.begin({ ...source, phase: BACKGROUND_TASK_UNSCHEDULED_PHASE })
+      const failLog = (message: string, code: string): void => {
+        publishJobLogFailure(id, record, checkId, jobId, failureKey, message, code)
+        tasks.fail(taskId, message, {
+          available: () => this.records[id] === record && jobLogFailureKey(record, checkId, jobId) === failureKey,
+          run: () => { void this.openJobLog(id, checkId, jobId, true) },
+        },
+          false, code, failureKey)
+      }
       try {
         const result = await commands.getProviderJobLog({ repository: repository(record.context), checkId: jobId, searchQuery: null })
-        if (this.records[id] !== record || this.jobLogs[id] !== current) return
+        if (this.records[id] !== record || this.jobLogs[id] !== current) { tasks.abandon(taskId); return }
         if (result.status === 'error') {
+          if (isPendingOperation(result.error)) {
+            if (isJobCancelled(result.error)) tasks.finishClone(taskId, 'cancelled')
+            else tasks.abandon(taskId)
+            return
+          }
           if (String(result.error.code) === PROVIDER_JOB_LOG_UNAVAILABLE_CODE) record.unavailableJobLogs[jobId] = true
           current.error = result.error.message
-          publishJobLogFailure(id, checkId, jobId, current.error, result.error.code)
+          failLog(current.error, result.error.code)
           return
         }
         if (result.data.checkId !== jobId) {
           current.error = PROVIDER_COPY.jobLogMismatch
-          publishJobLogFailure(id, checkId, jobId, current.error, 'validation')
+          failLog(current.error, 'validation')
           return
         }
         current.log = result.data
-        useMessagesStore().dismissKey(jobLogFailureKey(id, checkId, jobId))
+        tasks.settle(taskId)
         if (result.data.truncated) useBackgroundTasksStore().warn({ kind: 'component-progress',
           repoPath: null, subject: PROVIDER_COPY.jobLogLoading, identityKey: `${id}:${checkId}` }, PROVIDER_COPY.jobLogTruncated)
       } catch (reason: unknown) {
         if (this.records[id] === record && this.jobLogs[id] === current) {
+          if (isPendingOperation(reason)) {
+            if (isJobCancelled(reason)) tasks.finishClone(taskId, 'cancelled')
+            else tasks.abandon(taskId)
+            return
+          }
           current.error = errorMessage(reason, PROVIDER_COPY.jobLogFailed)
-          publishJobLogFailure(id, checkId, jobId, current.error, 'ipc')
+          failLog(current.error, ipcErrorCode(reason) ?? 'ipc')
         }
       } finally {
+        if (tasks.tasks.some(task => task.id === taskId && task.outcome === null)) tasks.abandon(taskId)
         if (this.jobLogs[id] === current) {
           current.loading = false
         }
@@ -403,7 +442,19 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           record.linkedMergeBaseOid = null
           record.linkedMergeBaseKey = null
         }
-        if (record.detail?.request.headOid !== result.data.request.headOid) {
+        if ((record.detail?.request.baseOid ?? null) !== result.data.request.baseOid
+          || (record.detail?.request.headOid ?? null) !== result.data.request.headOid) {
+          const prefix = jobLogScopePrefix(record)
+          for (const failure of [...tasks.failures]) {
+            if (failure.identityKey?.startsWith(prefix)) tasks.dismiss(failure.id)
+          }
+          const messages = useMessagesStore()
+          for (const item of [...messages.items]) {
+            if (item.key.startsWith(prefix)) messages.dismiss(item.id)
+          }
+        }
+        if (record.detail?.request.headOid !== result.data.request.headOid
+          || record.detail?.request.baseOid !== result.data.request.baseOid) {
           delete this.jobLogs[id]
           record.unavailableJobLogs = {}
         }

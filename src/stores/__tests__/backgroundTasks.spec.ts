@@ -2,7 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, ref } from 'vue'
 
-import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_FAILURE_LIMIT, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
+import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
 import { retryAlways, TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
@@ -688,14 +688,31 @@ describe('background tasks store', () => {
     expect(messages.items).toHaveLength(0)
   })
 
-  it('keeps one failure per source and bounds the recent failures', () => {
+  it('keeps one failure per source without evicting unresolved units', async () => {
     const tasks = useBackgroundTasksStore()
-    const sources = BACKGROUND_TASK_FAILURE_LIMIT + 2
+    const sources = 7
+    const runs = Array.from({ length: sources }, () => vi.fn())
     for (let index = 0; index < sources; index += 1) {
-      tasks.recordFailure({ kind: 'refresh', repoPath: `/repo-${index}` }, `failure ${index}`, null)
+      tasks.recordFailure({ kind: 'refresh', repoPath: `/repo-${index}` }, `failure ${index}`,
+        retryAlways(runs[index]!))
     }
-    tasks.recordFailure({ kind: 'refresh', repoPath: `/repo-${sources - 1}` }, 'replaced', null)
-    expect(tasks.failures).toHaveLength(BACKGROUND_TASK_FAILURE_LIMIT)
+    const messages = useMessagesStore()
+    expect(tasks.failures).toHaveLength(sources)
+    expect(messages.items).toHaveLength(sources)
+    for (let index = 0; index < sources; index += 1) {
+      const failure = tasks.failures.find(entry => entry.repoPath === `/repo-${index}`)
+      const message = messages.items.find(entry => entry.key === failure?.messageKey)
+      expect(failure).toBeDefined()
+      expect(message?.action?.disabled?.()).toBe(false)
+      await messages.act(message!.id)
+      expect(runs[index]).toHaveBeenCalledOnce()
+      tasks.retry(failure!.id)
+      expect(runs[index]).toHaveBeenCalledTimes(2)
+    }
+    tasks.recordFailure({ kind: 'refresh', repoPath: `/repo-${sources - 1}` }, 'replaced',
+      retryAlways(runs[sources - 1]!))
+    expect(tasks.failures).toHaveLength(sources)
+    expect(messages.items).toHaveLength(sources)
     expect(tasks.failures[0]?.message).toBe('replaced')
     expect(tasks.failures.filter(failure => failure.repoPath === `/repo-${sources - 1}`)).toHaveLength(1)
   })

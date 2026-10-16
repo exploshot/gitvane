@@ -137,7 +137,12 @@ export const useMessagesStore = defineStore('messages', () => {
     const key = scoped && items.value.some(item => item.key === input.key)
       ? JSON.stringify([input.key, identity.kind, identity.subject, input.failure?.provider ?? null,
         input.failure?.repository ?? null]) : input.key
-    items.value = [...items.value, { ...input, key, identity, id, count: 1, timestamp, read: false, busy: false }].slice(-MESSAGE_LIMIT)
+    const next = [...items.value, { ...input, key, identity, id, count: 1, timestamp, read: false, busy: false }]
+    const notices = next.filter(item => item.severity !== 'error' && item.failure === undefined
+      && item.action === undefined)
+    const excess = Math.max(0, notices.length - MESSAGE_LIMIT)
+    const obsolete = new Set(notices.slice(0, excess).map(item => item.id))
+    items.value = next.filter(item => !obsolete.has(item.id))
     if (options.toast !== false) toasts.show({ key, kind: input.severity === 'info' ? 'success' : input.severity,
       message: input.text, details: input.detail, action: input.action, journaled: true })
     return id

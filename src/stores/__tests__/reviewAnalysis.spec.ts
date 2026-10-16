@@ -33,7 +33,6 @@ import { REVIEW_PAGE_WINDOW_RADIUS } from '@/constants/reviewAnalysis'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
-import { MESSAGE_COPY } from '@/constants/messages'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -1287,7 +1286,7 @@ describe('review analysis store', () => {
     expect(useMessagesStore().items).toHaveLength(0)
   })
 
-  it('keeps the message centre Retry job until a replacement head finishes', async () => {
+  it('retires the old head failure when a replacement head starts', async () => {
     const nextHeadOid = '3'.repeat(headOid.length)
     const plan = analysisWithFile()
     const nextPlan = { ...plan, scope: { ...plan.scope, headOid: nextHeadOid } }
@@ -1309,13 +1308,16 @@ describe('review analysis store', () => {
     expect(taskId).toBeDefined()
 
     const replacement = store.restartForNewHead(review, nextHeadOid)
+    // see NGG-1964
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(message?.action?.disabled?.()).toBe(true)
     finishRetry(ok(paged(analysis())))
     await flushPromises()
     expect(store.active.analyzing).toBe(true)
     expect(store.active.headRestartCount).toBe(1)
     expect(tasks.tasks.filter(task => task.kind === 'review-analysis').map(task => task.id)).toEqual([taskId])
     expect(tasks.tasks.find(task => task.id === taskId)?.detail).toContain(REVIEW_ANALYSIS_COPY.headRestarted)
-    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items).toHaveLength(0)
 
     finishReplacement(ok(paged(nextPlan)))
     await flushPromises()
@@ -1611,15 +1613,25 @@ describe('review analysis store', () => {
     expect(store.active.analyzing).toBe(false)
     expect(useToastStore().items[0]).toMatchObject({ kind: 'error', message: REVIEW_ANALYSIS_COPY.headRestartLimit,
       action: { label: REVIEW_ANALYSIS_COPY.retry } })
+    const messages = useMessagesStore()
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]).toMatchObject({ text: REVIEW_ANALYSIS_COPY.headRestartLimit,
+      action: { label: REVIEW_ANALYSIS_COPY.retry } })
+    const retiredId = messages.items[0]!.id
     const backendText = "store operation 'review_analysis_save' failed: review_analysis has no column"
     mockCommands.analyzePullRequest.mockRejectedValueOnce(new ReviewAnalysisApiError({ code: 'store', message: backendText }))
     await store.analyze(review, headOid)
     expect(store.active.error).toBe(REVIEW_ANALYSIS_COPY.storageFailed)
+    // see NGG-1964
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]).toMatchObject({ text: REVIEW_ANALYSIS_COPY.storageFailed,
+      count: 1, action: { label: REVIEW_ANALYSIS_COPY.retry } })
+    expect(messages.items[0]?.id).not.toBe(retiredId)
     expect(useToastStore().items).toHaveLength(1)
-    expect(useToastStore().items[0]).toMatchObject({ kind: 'error', message: `${REVIEW_ANALYSIS_COPY.storageFailed} (${MESSAGE_COPY.repeated(2)})`,
+    expect(useToastStore().items[0]).toMatchObject({ kind: 'error', message: REVIEW_ANALYSIS_COPY.storageFailed,
       action: { label: REVIEW_ANALYSIS_COPY.retry } })
     mockCommands.analyzePullRequest.mockResolvedValue(ok(paged(analysis())))
-    await useToastStore().items[0]?.action?.run()
+    await messages.items[0]?.action?.run()
     expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(REVIEW_HEAD_RESTART_LIMIT + 3)
     expect(store.active.analysis).not.toBeNull()
   })
@@ -1806,7 +1818,7 @@ describe('review analysis store', () => {
     expect(store.activeReview).toEqual(nextReview)
   })
 
-  it('retains an earlier head failure until the same review loads successfully', async () => {
+  it('retires an earlier head failure when the next head starts loading', async () => {
     const nextHeadOid = '3'.repeat(headOid.length)
     mockCommands.analyzePullRequest.mockRejectedValue(new ReviewAnalysisApiError({ code: 'transport', message: 'Connection lost' }))
     const store = useReviewAnalysisStore()
@@ -1817,7 +1829,9 @@ describe('review analysis store', () => {
     let finishLoad!: (value: unknown) => void
     mockCommands.fixtureAnalysis.mockImplementation(() => new Promise(resolve => { finishLoad = resolve }))
     const loading = store.load(review, nextHeadOid)
-    expect(useToastStore().items).toHaveLength(1)
+    // see NGG-1964
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(toast?.action?.disabled?.()).toBe(true)
     await toast?.action?.run()
     expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(1)
 
@@ -2622,7 +2636,7 @@ it('ignores a late page response after its scope is evicted', async () => {
 })
 
 // see NGG-1964
-it.each(['message', 'background'] as const)('retries an evicted distant page through its retained %s entry', async retrySurface => {
+it.each(['message', 'background'] as const)('retries a retained distant page through its %s entry after the cache fills', async retrySurface => {
   const contexts = Array.from({ length: REVIEW_RECORD_LIMIT + 1 }, (_, index) => ({ ...review, number: index + 1 }))
   mockCommands.fixtureAnalysis.mockImplementation(async (context: WorkspaceReview) => {
     const plan = analysis()
@@ -2649,7 +2663,8 @@ it.each(['message', 'background'] as const)('retries an evicted distant page thr
 
   for (const context of contexts.slice(1)) await store.load(context, headOid)
   expect(Object.keys(store.records)).toHaveLength(REVIEW_RECORD_LIMIT)
-  expect(store.records[scopeKey]).toBeUndefined()
+  // see NGG-1964
+  expect(store.records[scopeKey]?.pageErrors[failedOrdinal]).toBeDefined()
   expect(messages.items).toMatchObject([{ id: messageId, key: messageKey }])
   expect(tasks.failures.find(failure => failure.id === failureId)).toBeDefined()
 

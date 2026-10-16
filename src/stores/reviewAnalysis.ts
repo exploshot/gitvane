@@ -854,6 +854,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         run: async () => {
           if (!canRetry() || this.active.failures[source] === undefined) return
           if (await runRecovery(failure.recovery) === 'failed' || !canRetry()) return
+          if (failure.recovery === 'linkLocalRepository') return
           await this.retryTrackedAnalysis(review, headOid)
         },
       } : {
@@ -1166,7 +1167,8 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     },
     closeReview(review: WorkspaceReview): void {
       for (const [key, record] of Object.entries(this.records)) {
-        if (record.review !== null && sameReview(record.review, review)) this.evictRecord(key)
+        if (record.review !== null && sameReview(record.review, review)
+          && !Object.values(this.failureScopes).some(failure => failure.scopeKey === key)) this.evictRecord(key)
       }
       if (this.activeReview !== null && sameReview(this.activeReview, review)) {
         this.activeKey = null
@@ -1237,8 +1239,9 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       delete this.records[key]
       this.records[key] = record
       while (Object.keys(this.records).length > REVIEW_RECORD_LIMIT) {
-        const oldest = Object.keys(this.records).find(candidate => candidate !== key)
-        if (oldest === undefined) throw new Error('Review record limit has no eviction candidate')
+        const oldest = Object.keys(this.records).find(candidate => candidate !== key
+          && !Object.values(this.failureScopes).some(failure => failure.scopeKey === candidate))
+        if (oldest === undefined) break
         this.evictRecord(oldest)
       }
       return this.records[key]!
@@ -1587,9 +1590,18 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       this.activeReview = review
       this.clearSelectedDiff()
       this.invalidateFileDiffRequests()
-      if (this.activeScopeKey !== null) this.invalidatePageRequests(this.active)
-      this.activeScopeKey = null
-      this.transient = { ...emptyRecord(), analyzing: true, phase: 'resolving', headRestartCount: initialHeadRestartCount }
+      const retained = this.activeScopeKey !== null && this.active.review !== null
+        && sameReview(this.active.review, review) && reviewScopeHeadOid(this.activeScopeKey) === headOid
+        ? this.active : null
+      if (retained !== null) {
+        this.invalidatePageRequests(retained)
+        retained.analyzing = true
+        retained.phase = 'resolving'
+        retained.headRestartCount = initialHeadRestartCount
+      } else {
+        this.activeScopeKey = null
+        this.transient = { ...emptyRecord(), analyzing: true, phase: 'resolving', headRestartCount: initialHeadRestartCount }
+      }
       let expectedHeadOid = headOid
       let restartCount = initialHeadRestartCount
       const restart = (nextHeadOid: string | null): void => {
@@ -1599,9 +1611,9 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         key = reviewKey(review, nextHeadOid)
         this.activeKey = key
         this.activeHeadOid = nextHeadOid
+        this.activeScopeKey = null
+        this.transient = { ...emptyRecord(), analyzing: true, phase: 'resolving', headRestartCount: restartCount }
         this.recordHeadRestart(review, nextHeadOid, restartCount)
-        this.transient.phase = 'resolving'
-        this.transient.progress = null
       }
       if (restartCount > REVIEW_HEAD_RESTART_LIMIT) {
         failTarget(this.active, new ReviewAnalysisLocalError('headRestartLimit'), 'analysis')

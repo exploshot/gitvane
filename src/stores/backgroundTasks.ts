@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, onScopeDispose, ref, watch } from 'vue'
 
 import { errorMessage, ipcErrorCode, isPendingOperation } from '@/utils/ipcError'
-import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_FAILURE_LIMIT, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_TERMINAL_LIMIT, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
+import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_TERMINAL_LIMIT, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import type { MessageInput } from '@/stores/messages'
 import { MESSAGE_COPY } from '@/constants/messages'
@@ -581,11 +581,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       identityKey: start.identityKey ?? null, detail: start.detail ?? null,
       message, failedAt: Date.now(), retry: ownedRetry, messageKey: publishMessage ? sourceKey : linkedMessageKey ?? null,
     }
-    const retained = [failure, ...history.value.filter(existing => !sameSource(existing, failure))]
-      .slice(0, BACKGROUND_TASK_FAILURE_LIMIT)
-    const evicted = history.value.filter(entry => !retained.some(candidate => candidate.id === entry.id))
-    history.value = retained
-    for (const entry of evicted) if (entry.messageKey !== null) messages.dismissKey(entry.messageKey)
+    history.value = [failure, ...history.value.filter(existing => !sameSource(existing, failure))]
     return failure.id
   }
 

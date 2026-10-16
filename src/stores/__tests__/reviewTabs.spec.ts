@@ -25,7 +25,7 @@ import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
 import { COUPLING_COPY } from '@/constants/repositoryCoupling'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
-import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
+import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { reviewFilesCountLabel } from '@/constants/reviewDiff'
 import type { ProviderAccountView, ProviderChangeRequest, ProviderRepository, ProviderReviewDetail, ProviderReviewSection } from '@/types/generated/bindings'
 const commands = vi.hoisted(() => ({ getProviderReview: vi.fn(), getProviderJobLog: vi.fn(), loadProviderReviewPage: vi.fn(), submitProviderReview: vi.fn(), resolveReviewTabRepository: vi.fn(), resolveReviewPullRequestId: vi.fn(), resolveMergeBase: vi.fn(), syncPullRequests: vi.fn(), listProviderAccounts: vi.fn(), listDiffFiles: vi.fn(), openRepository: vi.fn(), linkReviewTabRepository: vi.fn(), getDiffFile: vi.fn(), getRepositoryCoupling: vi.fn() }))
@@ -932,6 +932,73 @@ describe('auto-paging the files section', () => {
     await reviews.openJobLog(id, 'check-1', 'job-1')
     expect(useMessagesStore().items).toMatchObject([{ text: 'Second log failed' }])
   })
+
+  it('keeps a failed job in Background jobs and messages when another job succeeds', async () => {
+    const reviews = useReviewTabsStore()
+    const tasks = useBackgroundTasksStore()
+    const messages = useMessagesStore()
+    const id = open()
+    commands.getProviderJobLog.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'transport', message: 'Job A failed',
+    } }).mockResolvedValueOnce({ status: 'ok', data: { checkId: 'job-b', lines: [], truncated: false,
+      byteLength: 0, ansiStripped: false, searchHits: [], searchHitsTruncated: false,
+    } }).mockResolvedValueOnce({ status: 'ok', data: { checkId: 'job-a', lines: [], truncated: false,
+      byteLength: 0, ansiStripped: false, searchHits: [], searchHitsTruncated: false,
+    } })
+
+    await reviews.openJobLog(id, 'check-a', 'job-a')
+    const failure = tasks.failures.find(item => item.message === 'Job A failed')
+    const message = messages.items.find(item => item.text === 'Job A failed')
+    expect(failure).toBeDefined()
+    expect(message).toBeDefined()
+    expect(failure?.messageKey).toBe(message?.key)
+    expect(message?.identity.subject).toBe(JSON.stringify([failure?.repoPath, failure?.subject, failure?.identityKey]))
+    expect(failure?.retry?.available()).toBe(true)
+    expect(message?.action?.disabled?.()).toBe(false)
+
+    await reviews.openJobLog(id, 'check-b', 'job-b')
+    expect(tasks.failures.map(item => item.id)).toEqual([failure!.id])
+    expect(messages.items.map(item => item.id)).toEqual([message!.id])
+    await messages.act(message!.id)
+    expect(commands.getProviderJobLog).toHaveBeenCalledTimes(3)
+    expect(tasks.failures).toHaveLength(0)
+    expect(messages.items).toHaveLength(0)
+  })
+
+  it('retires a job-log failure when the review head moves', async () => {
+    const reviews = useReviewTabsStore()
+    const tasks = useBackgroundTasksStore()
+    const messages = useMessagesStore()
+    const id = open()
+    reviews.records[id]!.detail = review()
+    commands.getProviderJobLog.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'transport', message: 'Old head log failed',
+    } })
+    await reviews.openJobLog(id, 'check-a', 'job-a')
+    const failure = tasks.failures.find(item => item.message === 'Old head log failed')
+    expect(failure).toBeDefined()
+    expect(messages.items.filter(item => item.key === failure?.messageKey)).toHaveLength(1)
+
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: review(7, 'b'.repeat(40)) })
+    expect(await reviews.load(id)).toBe(true)
+    expect(tasks.failures.find(item => item.id === failure?.id)).toBeUndefined()
+    expect(messages.items.filter(item => item.key === failure?.messageKey)).toHaveLength(0)
+  })
+
+  it.each([IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE])(
+    'settles a %s job-log request without a failure', async code => {
+      const reviews = useReviewTabsStore()
+      const id = open()
+      commands.getProviderJobLog.mockResolvedValueOnce({ status: 'error', error: { code, message: 'Job stopped' } })
+      await reviews.openJobLog(id, 'check-a', 'job-a')
+      const tasks = useBackgroundTasksStore()
+      if (code === IPC_JOB_CANCELLED_ERROR_CODE) {
+        expect(tasks.completed).toMatchObject([{ outcome: 'cancelled' }])
+      } else expect(tasks.tasks).toHaveLength(0)
+      expect(tasks.failures).toHaveLength(0)
+      expect(useMessagesStore().items).toHaveLength(0)
+    },
+  )
 
   it('preserves section failures while a refresh fails again', async () => {
     const reviews = useReviewTabsStore(), tasks = useBackgroundTasksStore()

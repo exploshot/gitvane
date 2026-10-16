@@ -50,9 +50,6 @@ const drafts = useReviewDraftsStore()
 const reviews = useReviewTabsStore()
 const jobLog = computed(() => reviews.jobLogs[props.id] ?? null)
 const unavailableJobLogs = computed(() => reviews.records[props.id]?.unavailableJobLogs ?? {})
-useBackgroundStatusTask({ kind: 'component-progress', active: () => jobLog.value?.loading === true,
-  repoPath: () => props.linkedRepositoryPath ?? null, subject: () => copy.jobLogLoading,
-  identityKey: () => props.id, failure: () => jobLog.value?.error ?? null, publishMessage: false })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => {
   const state = drafts.records[props.id]?.syncState
   return state === 'resolving' || state === 'saving'

@@ -138,6 +138,18 @@ it('raises a new toast for a repeat at the dedupe window boundary and bounds ret
   expect(messages.items).toHaveLength(0)
 })
 
+it('retains every unresolved failure beyond the informational display limit', () => {
+  const messages = useMessagesStore()
+  const failures = MESSAGE_LIMIT + 1
+  for (let index = 0; index < failures; index += 1) {
+    messages.add({ key: `failure:${index}`, severity: 'error', source: 'Repository',
+      text: `Failure ${index}`, action: { label: 'Retry', run: async () => {} } })
+  }
+  expect(messages.items).toHaveLength(failures)
+  expect(new Set(messages.items.map(item => item.key)).size).toBe(failures)
+  expect(messages.items.filter(item => item.action?.label === 'Retry')).toHaveLength(failures)
+})
+
 it('shows informational messages in a toast and the footer history', () => {
   const messages = useMessagesStore()
   const toasts = useToastStore()

@@ -11,20 +11,30 @@ import { currentRecentRepositoriesKey, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSIT
 import { useRepositoryStore } from '@/stores/repository'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { remoteRecentRepositoryUri, REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
+import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 
-const { loadRecentRepositories, replaceRecentRepositories, openRepository, canonicalizeRepositoryPath, listRepositoryGrants } = vi.hoisted(() => ({
+const { loadRecentRepositories, replaceRecentRepositories, openRepository, canonicalizeRepositoryPath, listRepositoryGrants,
+  registerWindow, connect } = vi.hoisted(() => ({
   loadRecentRepositories: vi.fn(),
   replaceRecentRepositories: vi.fn(),
   openRepository: vi.fn(),
   canonicalizeRepositoryPath: vi.fn(),
   listRepositoryGrants: vi.fn(),
+  registerWindow: vi.fn(),
+  connect: vi.fn(),
 }))
 
 vi.mock('@/types/generated/bindings', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/types/generated/bindings')>()
   return { ...original, commands: { ...original.commands, loadRecentRepositories, replaceRecentRepositories,
-    openRepository, canonicalizeRepositoryPath, listRepositoryGrants } }
+    openRepository, canonicalizeRepositoryPath, listRepositoryGrants, registerWindow, connect } }
 })
+
+const REMOTE_DRAFT = { host: 'remote-host', user: 'ada', port: 22, path: '/home/ada/repo', label: 'Remote repo' }
+const REMOTE_RECENT_URI = remoteRecentRepositoryUri(REMOTE_DRAFT)
+const REMOTE_ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_12345678901'
 
 enableAutoUnmount(afterEach)
 beforeEach(() => {
@@ -34,6 +44,8 @@ beforeEach(() => {
   openRepository.mockReset()
   canonicalizeRepositoryPath.mockReset()
   listRepositoryGrants.mockReset().mockResolvedValue({ status: 'ok', data: { grants: [], unreadableCount: 0 } })
+  registerWindow.mockReset().mockResolvedValue({ status: 'ok', data: null })
+  connect.mockReset()
 })
 afterEach(() => vi.restoreAllMocks())
 
@@ -47,6 +59,124 @@ function mountRecent() {
 }
 
 describe('GcRecentRepositories', () => {
+  it('reconnects a saved remote URI and opens the returned endpoint without a local picker', async () => {
+    const { wrapper, recent, repository } = mountRecent()
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
+    connect.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, sessionId: 'session_a_1234567',
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      repositories: [{ endpoint: REMOTE_ENDPOINT, grantId: 'grant_12345678901',
+        label: REMOTE_DRAFT.label, repositoryPath: REMOTE_DRAFT.path }] } })
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async (repoPath) => {
+      repository.$patch({ repoPath, loadState: 'ready' })
+      return { status: 'ready' }
+    })
+    await wrapper.vm.$nextTick()
+
+    const card = wrapper.getComponent(GcRepoCard)
+    expect(card.props('regrant')).toBe(false)
+    expect(card.get('.repo-open').text()).toBe(WORKSPACE_COPY.openRecent)
+    expect(wrapper.find('[data-ui="repository-unavailable-badge"]').exists()).toBe(false)
+    await card.get('.repo-open').trigger('click')
+    await flushPromises()
+
+    expect(openRepository).not.toHaveBeenCalled()
+    expect(connect).toHaveBeenCalledWith(expect.objectContaining({ host: REMOTE_DRAFT.host,
+      user: REMOTE_DRAFT.user, port: REMOTE_DRAFT.port,
+      repository: { label: REMOTE_DRAFT.label, path: REMOTE_DRAFT.path } }))
+    expect(load).toHaveBeenCalledWith(REMOTE_ENDPOINT, expect.any(String))
+    expect(useRemoteConnectionsStore().recordFor(REMOTE_ENDPOINT)).not.toBeNull()
+  })
+
+  it('sends a failed remote reconnect to one message with a retry and no inline error', async () => {
+    const { wrapper, recent, messages, toasts } = mountRecent()
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
+    connect.mockResolvedValue({ status: 'error', error: { code: 'remote_connect', message: 'Host unreachable' } })
+    await wrapper.vm.$nextTick()
+
+    await wrapper.get('.repo-open').trigger('click')
+    await flushPromises()
+
+    expect(openRepository).not.toHaveBeenCalled()
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]).toMatchObject({ key: `remote-reopen:${REMOTE_RECENT_URI}`,
+      identity: { kind: 'remote-connect', subject: REMOTE_RECENT_URI }, text: 'Host unreachable',
+      action: { label: REMOTE_CONNECT_COPY.retry } })
+    expect(toasts.items).toHaveLength(0)
+    expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+    expect(useBackgroundTasksStore().history).toHaveLength(0)
+    expect(wrapper.text()).not.toContain('Host unreachable')
+    const message = messages.items[0]
+    if (message === undefined) throw new Error('Remote failure must have a message')
+    await messages.act(message.id)
+    await flushPromises()
+    expect(connect).toHaveBeenCalledTimes(2)
+    expect(messages.items).toHaveLength(1)
+  })
+
+  it('shows remote reconnect progress only in Background jobs', async () => {
+    const { wrapper, recent, messages } = mountRecent()
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
+    let finishConnect!: (result: { status: 'error'; error: { code: string; message: string } }) => void
+    connect.mockReturnValue(new Promise(resolve => { finishConnect = resolve }))
+    await wrapper.vm.$nextTick()
+
+    await wrapper.get('.repo-open').trigger('click')
+    await flushPromises()
+
+    const tasks = useBackgroundTasksStore()
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]).toMatchObject({ identityKey: REMOTE_RECENT_URI, phase: 'running' })
+    expect(messages.items).toHaveLength(0)
+    expect(wrapper.text()).not.toContain(REMOTE_CONNECT_COPY.connecting)
+    expect(wrapper.getComponent(GcRepoCard).props('disabled')).toBe(false)
+    expect(wrapper.find('[data-ui="repository-unavailable-badge"]').exists()).toBe(false)
+
+    finishConnect({ status: 'error', error: { code: 'remote_connect', message: 'Host unreachable' } })
+    await flushPromises()
+    expect(tasks.tasks).toHaveLength(0)
+  })
+
+  it('keeps an opaque remote session recent out of the local picker', async () => {
+    const { wrapper, recent, messages } = mountRecent()
+    recent.repositories = [{ path: REMOTE_ENDPOINT, openedAt: 1 }]
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.getComponent(GcRepoCard).props('regrant')).toBe(false)
+    await wrapper.get('.repo-open').trigger('click')
+    await flushPromises()
+
+    expect(openRepository).not.toHaveBeenCalled()
+    expect(connect).not.toHaveBeenCalled()
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]).toMatchObject({ key: `remote-reopen:${REMOTE_ENDPOINT}`,
+      text: WORKSPACE_COPY.remoteReconnectDetailsMissing,
+      action: { label: REMOTE_CONNECT_COPY.retry } })
+    expect(wrapper.text()).not.toContain(WORKSPACE_COPY.remoteReconnectDetailsMissing)
+  })
+
+  it('keeps local unavailable Open on the grant picker path', async () => {
+    const path = '/work/missing'
+    const { wrapper, recent } = mountRecent()
+    recent.repositories = [{ path, openedAt: 2, availability: 'missing' },
+      { path: REMOTE_RECENT_URI, openedAt: 1 }]
+    openRepository.mockResolvedValue({ status: 'ok', data: null })
+    connect.mockResolvedValue({ status: 'error', error: { code: 'remote_connect', message: 'Host unreachable' } })
+    await wrapper.vm.$nextTick()
+
+    const cards = wrapper.findAllComponents(GcRepoCard)
+    expect(cards).toHaveLength(2)
+    expect(cards[0]!.props('regrant')).toBe(true)
+    await cards[0]!.get('.repo-open').trigger('click')
+    await flushPromises()
+
+    expect(openRepository).toHaveBeenCalledTimes(1)
+    expect(connect).not.toHaveBeenCalled()
+    await cards[1]!.get('.repo-open').trigger('click')
+    await flushPromises()
+    expect(openRepository).toHaveBeenCalledTimes(1)
+    expect(connect).toHaveBeenCalledTimes(1)
+  })
+
   it('regrants an identity-changed card, reloads grants, then opens the repository', async () => {
     const path = '/work/replaced'
     const { wrapper, recent, repository } = mountRecent()

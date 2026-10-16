@@ -11,6 +11,9 @@ import { WORKSPACE_COPY } from '@/constants/dashboard'
 import { REPOSITORY_UNAVAILABLE_REASON_COPY } from '@/constants/repositoryRefresh'
 import { isRecord } from '@/composables/validation'
 import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
+import { parseRemoteRecentRepositoryUri, remoteRecentRepositoryUri } from '@/constants/remoteConnect'
+import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
+import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 
 export interface RecentRepository {
   path: string
@@ -79,6 +82,8 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
   const repositories = ref<RecentRepository[]>([])
   const storageUnavailable = ref(false)
   const displayRepositories = computed<DisplayRecentRepository[]>(() => repositories.value.map((entry) => {
+    const remote = parseRemoteRecentRepositoryUri(entry.path)
+    if (remote !== null) return { ...entry, displayPath: `${remote.host}:${remote.path}`, displayName: remote.label }
     const display = repositoryDisplay(entry.path)
     return { ...entry, displayPath: display.displayPath, displayName: display.displayName ?? display.displayPath }
   }))
@@ -213,7 +218,10 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
   }
 
   function recordRepository(path: string, openedAt = Date.now()): void {
-    const entry = { path: canonicalRepositoryPath(path), openedAt }
+    const record = isRemoteRepository(path) ? useRemoteConnectionsStore().recordFor(path) : null
+    const entry = { path: record === null ? canonicalRepositoryPath(path)
+      : remoteRecentRepositoryUri({ host: record.host, user: record.user ?? '', port: record.port,
+        path: record.path, label: record.label }), openedAt }
     if (!isRecentRepository(entry)) return
     const mutation: Mutation = { kind: 'record', entry }
     repositories.value = applyMutation(repositories.value, mutation)

@@ -2,7 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { RemoteConnectionCatalog, RemoteHostSpecs, RemoteRepositoryEvent, ResourceBundleStatus } from '@/types/generated/bindings'
-import { REMOTE_CONNECT_FAILURE_COPY, SSH_CONFIG_PORT } from '@/constants/remoteConnect'
+import { parseRemoteRecentRepositoryUri, remoteRecentRepositoryUri, REMOTE_CONNECT_FAILURE_COPY, SSH_CONFIG_PORT } from '@/constants/remoteConnect'
 import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 
 const commands = vi.hoisted(() => ({
@@ -34,6 +34,16 @@ beforeEach(() => {
 })
 
 describe('useRemoteConnectionsStore connect', () => {
+  it('round trips a reconnectable recent URI without treating a session endpoint as a host', () => {
+    const uri = remoteRecentRepositoryUri(DRAFT)
+    expect(parseRemoteRecentRepositoryUri(uri)).toEqual(DRAFT)
+    expect(parseRemoteRecentRepositoryUri(ENDPOINT)).toBeNull()
+    expect(parseRemoteRecentRepositoryUri('remote://box-96core:2222/home/ada/project')).toEqual({
+      host: DRAFT.host, user: '', port: 2222, path: DRAFT.path, label: 'project',
+    })
+    expect(parseRemoteRecentRepositoryUri('remote://box-96core/home/ada/../other?user=ada&port=22&label=gitvane')).toBeNull()
+  })
+
   it('uses the connected daemon bundle status for a preapproved verified bundle', async () => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
     commands.connect.mockResolvedValue({ status: 'ok', data: { ...catalog(), resourceBundleStatus: 'available' } })

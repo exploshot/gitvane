@@ -6,7 +6,7 @@ import {
   isRemotePort, isRemoteProtocolText, isRemoteRepositoryPath, isRemoteSshLabel,
   REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY, REMOTE_CONNECTION_BANNER_COPY, REMOTE_CONNECT_LIMITS, REMOTE_CONNECT_SCHEMA_VERSION,
   REMOTE_HOST_SPECS_SCHEMA_VERSION, REMOTE_REPOSITORY_LISTENER_TASK_KEY, SSH_CONFIG_PORT,
-  remoteConnectFailureDetails,
+  remoteConnectFailureDetails, remoteRecentRepositoryUri,
 } from '@/constants/remoteConnect'
 import { isRemoteRepository, remoteInvalidationAllowed } from '@/composables/remoteRepositoryEvents'
 import { remoteLossDetails } from '@/composables/remoteConnectionPresentation'
@@ -146,6 +146,7 @@ interface RemoteConnectionsState {
   windowRegistrationGeneration: number
   validationFailure: RemoteConnectValidationFailure | null
   connectFailure: RemoteConnectFailure | null
+  failureMessage: string | null
 }
 
 export const useRemoteConnectionsStore = defineStore('remoteConnections', {
@@ -157,11 +158,23 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
     windowRegistrationGeneration: 0,
     validationFailure: null,
     connectFailure: null,
+    failureMessage: null,
   }),
   getters: {
     recordFor(state) {
       return (endpoint: string | null): RemoteConnectionRecord | null =>
         endpoint === null ? null : state.connections[endpoint] ?? null
+    },
+    endpointForRecent(state) {
+      return (path: string): string | null => {
+        const existing = state.connections[path]
+        if (existing !== undefined && existing.health.status !== 'disconnected') return path
+        const record = Object.values(state.connections).find(candidate => remoteRecentRepositoryUri({
+          host: candidate.host, user: candidate.user ?? '', port: candidate.port,
+          path: candidate.path, label: candidate.label,
+        }) === path && candidate.health.status !== 'disconnected')
+        return record?.endpoint ?? null
+      }
     },
     // see NGG-244: siblings are other repositories bound to the same daemon
     // session - the honest, IPC-backed proxy for "active worktree count".
@@ -190,7 +203,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         subject: REMOTE_CONNECT_COPY.notificationsUnavailable, identityKey: REMOTE_REPOSITORY_LISTENER_TASK_KEY })
       tasks.finishClone(taskId, 'failed', REMOTE_CONNECT_COPY.notificationsUnavailable)
     },
-    async ensureWindowRegistered(): Promise<boolean> {
+    async ensureWindowRegistered(reportFailure = true): Promise<boolean> {
       if (this.windowRegistered) return true
       const pending = windowRegistrations.get(toRaw(this))
       if (pending !== undefined) return pending
@@ -203,16 +216,18 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           const result = await commands.registerWindow()
           if (generation !== this.windowRegistrationGeneration) return false
           if (result.status === 'error') {
-            useMessagesStore().add({ key: REMOTE_WINDOW_REGISTRATION_MESSAGE_KEY, severity: 'error',
+            this.failureMessage = result.error.message
+            if (reportFailure) useMessagesStore().add({ key: REMOTE_WINDOW_REGISTRATION_MESSAGE_KEY, severity: 'error',
               source: REMOTE_CONNECT_COPY.registrationFailed, text: result.error.message })
             return false
           }
           this.windowRegistered = true
           return true
         } catch (reason: unknown) {
-          if (generation === this.windowRegistrationGeneration) useMessagesStore().add({
+          this.failureMessage = errorMessage(reason, REMOTE_CONNECT_COPY.registrationFailed)
+          if (reportFailure && generation === this.windowRegistrationGeneration) useMessagesStore().add({
             key: REMOTE_WINDOW_REGISTRATION_MESSAGE_KEY, severity: 'error', source: REMOTE_CONNECT_COPY.registrationFailed,
-            text: errorMessage(reason, REMOTE_CONNECT_COPY.registrationFailed) })
+            text: this.failureMessage })
           return false
         }
       })()
@@ -222,25 +237,28 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       })
       return attempt
     },
-    async connect(draft: RemoteConnectDraft): Promise<RemoteConnectionCatalog | null> {
+    async connect(draft: RemoteConnectDraft, options: { reportFailure?: boolean } = {}): Promise<RemoteConnectionCatalog | null> {
       this.validationFailure = null
       this.connectFailure = null
+      this.failureMessage = null
       const failure = validateDraft(draft)
       if (failure !== null) {
         this.validationFailure = failure
-        publishConnectFailure(draft, failure.message)
+        this.failureMessage = failure.message
+        if (options.reportFailure !== false) publishConnectFailure(draft, failure.message)
         return null
       }
       const intent = buildIntent(draft)
       if (payloadTooLarge(intent)) {
         this.validationFailure = { field: 'payload', message: REMOTE_CONNECT_COPY.payloadTooLarge }
-        publishConnectFailure(draft, REMOTE_CONNECT_COPY.payloadTooLarge)
+        this.failureMessage = REMOTE_CONNECT_COPY.payloadTooLarge
+        if (options.reportFailure !== false) publishConnectFailure(draft, REMOTE_CONNECT_COPY.payloadTooLarge)
         return null
       }
       if (this.connecting) return null
       this.connecting = true
       try {
-        const registered = await this.ensureWindowRegistered()
+        const registered = await this.ensureWindowRegistered(options.reportFailure !== false)
         if (!registered) return null
         const generation = this.windowRegistrationGeneration
         const result = await commands.connect(intent)
@@ -249,7 +267,8 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           this.connectFailure = result.error.remoteConnect ?? null
           const message = this.connectFailure === null
             ? result.error.message : remoteConnectFailureDetails(this.connectFailure)
-          publishConnectFailure(draft, message)
+          this.failureMessage = message
+          if (options.reportFailure !== false) publishConnectFailure(draft, message)
           return null
         }
         const connectedResourceBundleStatus = catalogResourceBundleStatus(result.data)
@@ -286,7 +305,8 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         }
         return catalog
       } catch (reason: unknown) {
-        publishConnectFailure(draft, errorMessage(reason, REMOTE_CONNECT_COPY.connectFailed))
+        this.failureMessage = errorMessage(reason, REMOTE_CONNECT_COPY.connectFailed)
+        if (options.reportFailure !== false) publishConnectFailure(draft, this.failureMessage)
         return null
       } finally {
         this.connecting = false

@@ -17,6 +17,75 @@ export const REMOTE_CONNECT_LIMITS = {
 } as const
 export const REMOTE_CONNECT_PORT = { min: 1, max: 65535, default: 22 } as const
 export const SSH_CONFIG_PORT = 0
+const REMOTE_RECENT_SCHEME = 'remote:'
+const REMOTE_RECENT_PARAMETERS = { user: 'user', port: 'port', label: 'label' } as const
+const REMOTE_SESSION_AUTHORITY = /^([1-9][0-9]*)-([^/]+)$/
+const REMOTE_SESSION_IDENTIFIER = /^[A-Za-z0-9_-]+$/
+const REMOTE_SESSION_GRANT = /^\/[A-Za-z0-9_-]+$/
+const REMOTE_SESSION_IDENTIFIER_MIN = 16
+const REMOTE_SESSION_IDENTIFIER_MAX = 128
+
+function isRemoteSessionUri(uri: URL): boolean {
+  const match = REMOTE_SESSION_AUTHORITY.exec(uri.hostname)
+  if (match === null) return false
+  const length = Number(match[1])
+  const suffix = match[2]
+  const incarnation = suffix?.slice(length + 1) ?? ''
+  const grant = uri.pathname.slice(1)
+  return suffix !== undefined && Number.isSafeInteger(length)
+    && length >= REMOTE_SESSION_IDENTIFIER_MIN && length <= REMOTE_SESSION_IDENTIFIER_MAX
+    && REMOTE_SESSION_IDENTIFIER.test(suffix.slice(0, length))
+    && suffix[length] === '-' && REMOTE_SESSION_IDENTIFIER.test(incarnation)
+    && incarnation.length >= REMOTE_SESSION_IDENTIFIER_MIN && incarnation.length <= REMOTE_SESSION_IDENTIFIER_MAX
+    && REMOTE_SESSION_GRANT.test(uri.pathname)
+    && grant.length >= REMOTE_SESSION_IDENTIFIER_MIN && grant.length <= REMOTE_SESSION_IDENTIFIER_MAX
+}
+
+export interface RemoteRecentConnection {
+  host: string
+  user: string
+  port: number
+  path: string
+  label: string
+}
+
+export function remoteRecentRepositoryUri(connection: RemoteRecentConnection): string {
+  const uri = new URL(`${REMOTE_RECENT_SCHEME}//${connection.host}${connection.path}`)
+  uri.searchParams.set(REMOTE_RECENT_PARAMETERS.user, connection.user)
+  uri.searchParams.set(REMOTE_RECENT_PARAMETERS.port, String(connection.port))
+  uri.searchParams.set(REMOTE_RECENT_PARAMETERS.label, encodeURIComponent(connection.label))
+  return uri.href
+}
+
+export function parseRemoteRecentRepositoryUri(path: string): RemoteRecentConnection | null {
+  let uri: URL
+  try { uri = new URL(path) }
+  catch { return null }
+  const user = uri.searchParams.get(REMOTE_RECENT_PARAMETERS.user)
+  const portText = uri.searchParams.get(REMOTE_RECENT_PARAMETERS.port)
+  const encodedLabel = uri.searchParams.get(REMOTE_RECENT_PARAMETERS.label)
+  let label: string | null = null
+  try { label = encodedLabel === null ? null : decodeURIComponent(encodedLabel) }
+  catch { return null }
+  const queryStart = path.indexOf('?')
+  if (uri.protocol !== REMOTE_RECENT_SCHEME || uri.username.length > 0 || uri.password.length > 0
+    || uri.hash.length > 0 || path.slice(0, queryStart < 0 ? path.length : queryStart) !== `${REMOTE_RECENT_SCHEME}//${uri.host}${uri.pathname}`
+    || !isRemoteSshLabel(uri.hostname, REMOTE_CONNECT_LIMITS.hostBytes)
+    || !isRemoteRepositoryPath(uri.pathname) || isRemoteSessionUri(uri)) return null
+  if (queryStart < 0) {
+    const port = uri.port.length === 0 ? SSH_CONFIG_PORT : Number(uri.port)
+    const derivedLabel = deriveRemoteRepositoryLabel(uri.pathname)
+    if (uri.port.length > 0 && !isRemotePort(port) || !isRemoteProtocolText(derivedLabel)) return null
+    return { host: uri.hostname, user: '', port, path: uri.pathname, label: derivedLabel }
+  }
+  const port = portText === null ? NaN : Number(portText)
+  if (uri.port.length > 0 || uri.searchParams.size !== Object.keys(REMOTE_RECENT_PARAMETERS).length
+    || user === null || user.length > 0 && !isRemoteSshLabel(user, REMOTE_CONNECT_LIMITS.userBytes)
+    || portText === null || !/^(0|[1-9][0-9]*)$/.test(portText)
+    || port !== SSH_CONFIG_PORT && !isRemotePort(port)
+    || label === null || !isRemoteProtocolText(label)) return null
+  return { host: uri.hostname, user, port, path: uri.pathname, label }
+}
 // see NGG-272: below this host count the list stays scannable without a filter.
 export const SSH_HOST_FILTER_MIN_COUNT = 6
 export const REMOTE_DIRECTORY_HOME = '~'

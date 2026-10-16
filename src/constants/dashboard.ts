@@ -33,6 +33,8 @@ export const WORKSPACE_COPY = {
   openToCheck: 'Access not granted. Reopen this repository to continue.',
   identityChangedSource: 'Repository access',
   remoteClosed: 'Open this remote repository to load status',
+  remoteReconnectDetailsMissing: 'Connection details are no longer available. Connect to this repository from Remote.',
+  remoteReopenFailed: 'Could not reopen this remote repository.',
   accessUnavailable: 'Repository access is unavailable',
   stale: 'Showing the last saved status.',
   branchUnavailable: 'Branch comparison unavailable',

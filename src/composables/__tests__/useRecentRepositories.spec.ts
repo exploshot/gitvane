@@ -6,6 +6,8 @@ import { currentRecentRepositoriesKey, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSIT
 import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
 import { REPOSITORY_UNAVAILABLE_REASON_COPY } from '@/constants/repositoryRefresh'
+import { remoteRecentRepositoryUri } from '@/constants/remoteConnect'
+import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 
 const { loadRecentRepositories, replaceRecentRepositories, listRepositoryGrants } = vi.hoisted(() => ({
   loadRecentRepositories: vi.fn(),
@@ -38,6 +40,24 @@ afterEach(() => {
 })
 
 describe('useRecentRepositories', () => {
+  it('persists a reconnectable URI for a remote session endpoint', async () => {
+    const endpoint = 'remote://16-session_a_1234567-incarnation_12345/grant_12345678901'
+    const draft = { host: 'box-96core', user: 'ada', port: 22, path: '/home/ada/project', label: 'project' }
+    useRemoteConnectionsStore().connections[endpoint] = {
+      ...draft, endpoint, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
+      daemonVersion: 'daemon-1', resourceBundleStatus: 'available', health: { status: 'connected' },
+    }
+    const recent = useRecentRepositories()
+    recent.recordRepository(endpoint, 1)
+    await recent.flush()
+
+    const uri = remoteRecentRepositoryUri(draft)
+    expect(recent.repositories).toEqual([{ path: uri, openedAt: 1 }])
+    expect(replaceRecentRepositories).toHaveBeenCalledWith(expect.any(String), [{ path: uri, openedAt: 1 }])
+    expect(recent.displayRepositories[0]).toMatchObject({ displayName: draft.label,
+      displayPath: `${draft.host}:${draft.path}` })
+  })
+
   it('reports a restored identity mismatch once with its path', async () => {
     const path = '/replaced/repository'
     loadRecentRepositories.mockResolvedValue({ status: 'ok', data: [

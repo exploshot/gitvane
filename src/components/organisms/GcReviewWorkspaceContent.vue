@@ -77,7 +77,8 @@ const providerCredentialUnavailable = computed(() => props.providerTab !== null
 useCredentialStoreFocusRetry(() => providerCredentialUnavailable.value || Object.values(analysis.active.pageWaiting).some(Boolean),
 () => { emit('loadAnalysis') })
 const draft = computed(() => reviews.draft(props.tab?.id ?? ''))
-const showAnalysis = computed(() => analysis.active.analysis !== null)
+const showAnalysis = computed(() => analysis.active.analysis !== null || analysis.active.error !== null
+  || Object.keys(analysis.active.pageErrors).length > 0)
 const localAnalysisMode = computed(() => analysis.selectedAnchor !== null)
 const mainGrid = computed(() => showAnalysis.value && props.mode === 'files' ? REVIEW_WORKSPACE_GRID.withPlan : REVIEW_WORKSPACE_GRID.withoutPlan)
 const previewRequest = computed(() => props.previewContext === null ? null : reviews.records[props.previewContext.tabId]?.detail?.request ?? null)
@@ -112,6 +113,9 @@ defineExpose({
       v-if="tab"
       class="review-content"
     >
+      <GcReviewHeader v-if="providerCredentialUnavailable && record?.detail == null && providerTab"
+        :context="providerTab.review" :fallback-title="providerTab.label"
+        :busy="record?.busy" @refresh="emit('load')" />
       <template v-if="localTab && localReview">
         <template v-if="localReview.record">
           <GcCouplingWarnings :repo-path="couplingRepoPath" :paths="couplingPaths" context="review" />
@@ -137,6 +141,7 @@ defineExpose({
           :draft-saved-at="draftSavedAt"
           :draft-warning="!drafts.isDurable(providerTab.id) || sessionCommentsPending"
           :can-analyze="canAnalyze"
+          :reanalyze="analysis.active.analysis !== null"
           :analyzing="analysis.active.analyzing"
           :has-draft="drafts.isDurable(providerTab.id) || drafts.pendingCount(providerTab.id) > 0"
           :draft-count="drafts.pendingCount(providerTab.id)"
@@ -205,6 +210,8 @@ defineExpose({
                 :density="analysis.active.density"
                 :density-busy="analysis.active.preferencesLoading"
                 :expanded-node-keys-by-stack-id="expansionKeysByStackId"
+                :recovery="analysis.active.recovery"
+                :has-failure="analysis.active.error !== null || Object.keys(analysis.active.pageErrors).length > 0"
                 :repository-unavailable="analysis.active.repositoryUnavailable"
                 :loading="analysis.active.loading"
                 :analyzing="analysis.active.analyzing"
@@ -275,7 +282,6 @@ defineExpose({
             :density="analysis.active.density"
             :density-busy="analysis.active.preferencesLoading"
             :expanded-node-keys-by-stack-id="expansionKeysByStackId"
-            :error="analysis.active.error"
             :repository-unavailable="analysis.active.repositoryUnavailable"
             :loading="analysis.active.loading"
             :analyzing="analysis.active.analyzing"

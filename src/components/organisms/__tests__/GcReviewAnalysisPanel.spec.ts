@@ -761,7 +761,7 @@ describe('GcReviewAnalysisPanel', () => {
     expect(detail()).toContain(first.path)
   })
 
-  it('keeps failed page recovery out of the analysis panel', async () => {
+  it('keeps failed stack pages free of inline recovery', async () => {
     const plan = analysis()
     const manifest: ReviewAnalysisManifest = {
       schemaVersion: plan.schemaVersion, generation: 'test-generation', scope: plan.scope, intent: plan.intent,
@@ -778,13 +778,17 @@ describe('GcReviewAnalysisPanel', () => {
       pageErrors: { 1: 'The saved page is missing.' }, pageRecoveries: { 1: 'reanalyze' },
     } })
     expect(wrapper.find('.review-analysis-files [role="status"]').exists()).toBe(false)
+    const failedRow = wrapper.get('[data-review-stack="missing-stack"]')
+    expect(failedRow.attributes('disabled')).toBeDefined()
+    await failedRow.trigger('click')
     expect(wrapper.text()).not.toContain('The saved page is missing.')
-    expect(wrapper.text()).not.toContain(REVIEW_ANALYSIS_COPY.reanalyze)
+    expect(wrapper.text()).not.toContain(REVIEW_ANALYSIS_COPY.retry)
+    expect(wrapper.emitted('requestOrdinal')).toBeUndefined()
     await wrapper.setProps({ pageErrors: { 1: 'Network unavailable.' }, pageRecoveries: { 1: 'retry' } })
+    expect(wrapper.get('[data-review-stack="missing-stack"]').attributes('disabled')).toBeDefined()
     expect(wrapper.find('.review-analysis-files [role="status"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('Network unavailable.')
     expect(wrapper.text()).not.toContain(REVIEW_ANALYSIS_COPY.retry)
-    expect(wrapper.emitted('requestOrdinal')).toBeUndefined()
   })
   it('disables density selection while preferences load', async () => {
     const wrapper = mount(GcReviewAnalysisPanel, { props: { analysis: analysis(), density: '1x', densityBusy: true } })
@@ -912,57 +916,62 @@ describe('GcReviewAnalysisPanel', () => {
     expect(files[0]?.attributes('data-review-analysis-file')).toBe('assets/logo.png')
   })
 
-  it('shows the no-plan Analyze action without rendering failed-plan recovery', async () => {
+  it('keeps the empty plan neutral with an Analyze action', async () => {
     const empty = mount(GcReviewAnalysisPanel, { props: { analysis: null, density: '1x' } })
     expect(empty.text()).toContain(REVIEW_ANALYSIS_COPY.noPlanTitle)
     expect(empty.text()).toContain(REVIEW_ANALYSIS_COPY.analyze)
-    await empty.get('.review-analysis-empty button').trigger('click')
+    expect(empty.find('.review-analysis-error').exists()).toBe(false)
+    expect(empty.find('[role="alert"]').exists()).toBe(false)
+    await empty.get('.review-analysis-actions button').trigger('click')
     expect(empty.emitted('analyze')).toHaveLength(1)
-    const unavailable = mount(GcReviewAnalysisPanel, { props: { analysis: null, density: '1x', error: "store operation 'review_analysis_save' has no column" } })
-    expect(unavailable.find('.review-analysis-error').exists()).toBe(false)
-    expect(unavailable.find('[role="alert"]').exists()).toBe(false)
-    expect(unavailable.text()).not.toContain('review_analysis_save')
-    expect(unavailable.text()).not.toContain(REVIEW_ANALYSIS_COPY.unavailableBody)
-    expect(unavailable.findAll('button').some(button => button.text() === REVIEW_ANALYSIS_COPY.retry)).toBe(false)
   })
 
-  it('renders no inline repository link for a non-retryable refusal', () => {
-    const linked = mount(GcReviewAnalysisPanel, { props: {
-      analysis: null, density: '1x', error: 'Link a local repository.', repositoryUnavailable: true,
-    } })
-    expect(linked.text()).not.toContain(REVIEW_ANALYSIS_COPY.retry)
-    expect(linked.find('[role="alert"]').exists()).toBe(false)
-    expect(linked.get('.review-analysis-empty').findAll('button')).toHaveLength(0)
-    const refused = mount(GcReviewAnalysisPanel, { props: { analysis: null, density: '1x', error: 'Invalid review data.' } })
-    expect(refused.find('.review-analysis-actions button').exists()).toBe(false)
-  })
-
-  it('hides retained analysis while repository linking is required and restores it after recovery', async () => {
+  it('keeps a failed empty plan free of inline error and retry controls', async () => {
     const wrapper = mount(GcReviewAnalysisPanel, { props: {
-      analysis: twoStackAnalysis(), density: '1x', error: null,
+      analysis: null, density: '1x', pageErrors: { 0: 'Invalid review data.' },
+    } })
+    expect(wrapper.text()).not.toContain('Invalid review data.')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(REVIEW_ANALYSIS_COPY.retry)
+    await wrapper.get('.review-analysis-actions button').trigger('click')
+    expect(wrapper.emitted('analyze')).toHaveLength(1)
+  })
+
+  it('renders no inline repository link when the local clone is unavailable', () => {
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: null, density: '1x', repositoryUnavailable: true,
+    } })
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.findAll('.review-analysis-empty button')).toHaveLength(0)
+    expect(wrapper.find('.review-analysis-actions button').exists()).toBe(false)
+  })
+
+  it('keeps retained analysis and Reanalyze visible with a failed page', async () => {
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: twoStackAnalysis(), density: '1x',
     } })
     expect(wrapper.text()).toContain('Start with the request path, then verify the binary asset has no line evidence.')
-    await wrapper.setProps({ error: 'Link a local repository.', repositoryUnavailable: true })
-    expect(wrapper.find('.review-analysis-intent').exists()).toBe(false)
-    expect(wrapper.text()).not.toContain('Start with the request path, then verify the binary asset has no line evidence.')
-    expect(wrapper.get('.review-analysis-empty').findAll('button')).toHaveLength(0)
-    await wrapper.setProps({ error: null, repositoryUnavailable: false })
+    await wrapper.setProps({ pageErrors: { 0: 'Link a local repository.' } })
+    expect(wrapper.text()).not.toContain('Link a local repository.')
     expect(wrapper.text()).toContain('Start with the request path, then verify the binary asset has no line evidence.')
+    expect(wrapper.get('.review-analysis-actions button').text()).toBe(REVIEW_ANALYSIS_COPY.reanalyze)
   })
 
-  it.each(['over-budget preparation', 'inventory refusal'])('keeps retained analysis visible for %s', async error => {
+  it.each(['over-budget preparation', 'inventory refusal'])('keeps retained analysis visible for %s', error => {
     const wrapper = mount(GcReviewAnalysisPanel, { props: {
-      analysis: twoStackAnalysis(), density: '1x', error, repositoryUnavailable: false,
+      analysis: twoStackAnalysis(), density: '1x', pageErrors: { 0: error },
     } })
     expect(wrapper.get('.review-analysis-intent').text()).toContain('Start with the request path')
     expect(wrapper.find('.review-analysis-empty').exists()).toBe(false)
-    expect(wrapper.text()).not.toContain(REVIEW_ANALYSIS_COPY.reanalyze)
+    expect(wrapper.findAll('.review-analysis-actions button')).toHaveLength(1)
+    expect(wrapper.text()).not.toContain(error)
+    expect(wrapper.emitted('linkRepository')).toBeUndefined()
   })
 
-  it('keeps re-analysis out of the panel beside a loaded plan', () => {
+  it('keeps the normal Reanalyze action beside a loaded plan', () => {
     const labels = panel().findAll('button').map((button) => button.text())
     expect(labels.length).toBeGreaterThan(0)
-    expect(labels).not.toContain(REVIEW_ANALYSIS_COPY.reanalyze)
+    expect(labels).toContain(REVIEW_ANALYSIS_COPY.reanalyze)
   })
 
   it('omits inline analysis progress while preserving available stacks', () => {

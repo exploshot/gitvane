@@ -986,6 +986,13 @@ fn provider_refusal_cases()
 -> Vec<(ReviewCaptureRefusal, ReviewCaptureRejection, IpcReviewCaptureRefusal)> {
     vec![
         (
+            ReviewCaptureRefusal::InventoryTruncated(
+                ReviewInventoryTruncation::LocalInventorySelected,
+            ),
+            ReviewCaptureRejection::LocalRepositoryRequired,
+            IpcReviewCaptureRefusal::LocalRepositoryRequired,
+        ),
+        (
             ReviewCaptureRefusal::CandidateBaseUnavailable,
             ReviewCaptureRejection::CandidateBaseUnavailable,
             IpcReviewCaptureRefusal::CandidateBaseUnavailable,
@@ -2045,9 +2052,14 @@ const EXPECTED_MANAGED_WANTS: usize = 2;
 const EXPECTED_MANAGED_FETCHES: usize = 1;
 const EXPECTED_MANAGED_CHANGED_FILES: u64 = 1;
 const EXPECTED_CAPTURE_REQUESTS: usize = 5;
+const EXPECTED_FAST_CAPTURE_REQUESTS: usize = 4;
+const EXPECTED_STALE_HEAD_CAPTURE_REQUESTS: usize = EXPECTED_FAST_CAPTURE_REQUESTS + 2;
+const EXPECTED_RETRY_CAPTURE_REQUESTS: usize =
+    EXPECTED_FAST_CAPTURE_REQUESTS + EXPECTED_CAPTURE_REQUESTS;
 const FIXTURE_TRANSFER_BYTES: usize = 128;
 const MANAGED_FIXTURE_PATH: &str = "review-sandboxes-v1/github.com/42";
 const SHARED_START_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+const LARGE_LINKED_START_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
 
 #[tokio::test]
 async fn shared_start_publishes_cached_review_without_analysis() {
@@ -2076,6 +2088,171 @@ async fn shared_start_publishes_cached_review_without_analysis() {
     assert_eq!(manifest.scope.head_oid, fixture.head);
     assert_eq!(manifest.scope.base_oid, fixture.base);
     assert!(!manifest.file_ids.is_empty());
+}
+
+#[tokio::test]
+async fn shared_start_uses_complete_provider_inventory_when_linked_head_cannot_be_read() {
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    fixture.prepare_managed_repository().await;
+    let _grant = link_admitted_repository(
+        &fixture.store,
+        fixture.target.repository.clone(),
+        &fixture.worktree,
+    )
+    .await;
+    let (prefix, suffix) = fixture.head.split_at(2);
+    let object = fixture.worktree.join(".git/objects").join(prefix).join(suffix);
+    assert!(object.is_file());
+    std::fs::remove_file(&object).expect("remove linked head object");
+    std::fs::write(&object, b"invalid commit object").expect("corrupt linked head");
+    assert!(
+        git_engine::review_head_commit_present(
+            fixture.worktree.to_str().expect("linked path"),
+            &fixture.head,
+        )
+        .is_err()
+    );
+
+    let manifest = gitvane_core::review_analysis_start::start_review_analysis(
+        workspace_review(),
+        fixture.directory.path().join("app"),
+        &fixture.store,
+        &fixture.provider,
+        crate::ipc::dispatch::repository_scope_handle(),
+        Arc::new(|_| Ok(())),
+        None,
+    )
+    .await
+    .expect("complete provider inventory remains usable");
+    assert!(manifest.complete);
+    assert_eq!(manifest.scope.head_oid, fixture.head);
+    assert_eq!(manifest.scope.base_oid, fixture.base);
+    assert!(manifest.file_ids.len() >= MINIMUM_MANAGED_FILE_POPULATION);
+    fixture.assert_captured_requests();
+}
+
+#[tokio::test]
+async fn shared_start_retries_complete_provider_inventory_when_linked_base_cannot_be_read() {
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    fixture.prepare_managed_repository().await;
+    let _grant = link_admitted_repository(
+        &fixture.store,
+        fixture.target.repository.clone(),
+        &fixture.worktree,
+    )
+    .await;
+    let (prefix, suffix) = fixture.base.split_at(2);
+    let object = fixture.worktree.join(".git/objects").join(prefix).join(suffix);
+    assert!(object.is_file());
+    std::fs::remove_file(&object).expect("remove linked base object");
+    std::fs::write(&object, b"invalid commit object").expect("corrupt linked base");
+    let linked_path = fixture.worktree.to_str().expect("linked path");
+    assert!(
+        git_engine::review_head_commit_present(linked_path, &fixture.head)
+            .expect("linked head remains readable")
+    );
+    assert!(
+        git_engine::review_commit_pair_present(linked_path, &fixture.base, &fixture.head).is_err()
+    );
+    *fixture.transport.replies.lock().unwrap() = vec![
+        response(github_repository_for_capture()),
+        response(github_pull_for_capture(&fixture.head, EXPECTED_MANAGED_CHANGED_FILES)),
+        response(json!({"merge_base_commit":{"sha":fixture.base}})),
+        response(github_pull_for_capture(&fixture.head, EXPECTED_MANAGED_CHANGED_FILES)),
+        response(github_repository_for_capture()),
+        response(github_pull_for_capture(&fixture.head, EXPECTED_MANAGED_CHANGED_FILES)),
+        response(json!({"merge_base_commit":{"sha":fixture.base}})),
+        response(json!([github_changed_file()])),
+        response(github_pull_for_capture(&fixture.head, EXPECTED_MANAGED_CHANGED_FILES)),
+    ]
+    .into();
+
+    let manifest = gitvane_core::review_analysis_start::start_review_analysis(
+        workspace_review(),
+        fixture.directory.path().join("app"),
+        &fixture.store,
+        &fixture.provider,
+        crate::ipc::dispatch::repository_scope_handle(),
+        Arc::new(|_| Ok(())),
+        None,
+    )
+    .await
+    .expect("complete provider inventory remains usable");
+    assert!(manifest.complete);
+    assert_eq!(manifest.scope.head_oid, fixture.head);
+    assert_eq!(manifest.scope.base_oid, fixture.base);
+    assert!(manifest.file_ids.len() >= MINIMUM_MANAGED_FILE_POPULATION);
+    let expected = [
+        "/repos/fixture/repository".to_owned(),
+        "/repositories/42/pulls/7".to_owned(),
+        format!("/repos/fixture/repository/compare/{}...{}", TARGET_TIP_OID, fixture.head),
+        "/repositories/42/pulls/7".to_owned(),
+        "/repos/fixture/repository".to_owned(),
+        "/repositories/42/pulls/7".to_owned(),
+        format!("/repos/fixture/repository/compare/{}...{}", TARGET_TIP_OID, fixture.head),
+        "/repositories/42/pulls/7/files".to_owned(),
+        "/repositories/42/pulls/7".to_owned(),
+    ];
+    let requests = fixture.transport.paths();
+    assert_eq!(requests.len(), EXPECTED_RETRY_CAPTURE_REQUESTS);
+    fixture.transport.assert_paths(&expected);
+}
+
+#[tokio::test]
+async fn shared_start_uses_current_local_head_when_cached_head_is_stale() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let worktree = directory.path().join("worktree");
+    std::fs::create_dir(&worktree).expect("worktree directory");
+    let (base, head) = committed_pair(&worktree);
+    let store = Arc::new(store::open_app_sql_store(&directory.path().join("app")).expect("store"));
+    let target = target_with_head(HEAD_OID.to_owned());
+    store.upsert_provider_account(target.account.clone()).await.expect("account");
+    store.upsert_provider_repository(target.repository.clone()).await.expect("repository");
+    store.upsert_pull_request(target.pull_request.clone()).await.expect("pull request");
+    let _grant = link_admitted_repository(&store, target.repository.clone(), &worktree).await;
+    let path = worktree.to_str().expect("linked path");
+    assert!(!git_engine::review_head_commit_present(path, HEAD_OID).expect("cached head probe"));
+    assert!(git_engine::review_head_commit_present(path, &head).expect("current head probe"));
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository_for_capture()),
+        response(github_pull_for_capture(&head, EXPECTED_MANAGED_CHANGED_FILES)),
+        response(github_repository_for_capture()),
+        response(github_pull_for_capture(&head, EXPECTED_MANAGED_CHANGED_FILES)),
+        response(json!({"merge_base_commit":{"sha":base}})),
+        response(github_pull_for_capture(&head, EXPECTED_MANAGED_CHANGED_FILES)),
+    ]);
+    let provider = connected_service(
+        Arc::clone(&store),
+        &target.account,
+        connection_with_transport(&scope(), Arc::clone(&transport)),
+    )
+    .await;
+    let manifest = gitvane_core::review_analysis_start::start_review_analysis(
+        workspace_review(),
+        directory.path().join("app"),
+        &store,
+        &provider,
+        crate::ipc::dispatch::repository_scope_handle(),
+        Arc::new(|_| Ok(())),
+        None,
+    )
+    .await
+    .expect("local current head analysis");
+    assert!(manifest.complete);
+    assert_eq!(manifest.scope.head_oid, head);
+    assert_eq!(manifest.scope.base_oid, base);
+    assert!(manifest.file_ids.len() >= MINIMUM_MANAGED_FILE_POPULATION);
+    let paths = transport.paths();
+    assert_eq!(paths.len(), EXPECTED_STALE_HEAD_CAPTURE_REQUESTS);
+    transport.assert_paths(&[
+        "/repos/fixture/repository".to_owned(),
+        "/repositories/42/pulls/7".to_owned(),
+        "/repos/fixture/repository".to_owned(),
+        "/repositories/42/pulls/7".to_owned(),
+        format!("/repos/fixture/repository/compare/{}...{}", TARGET_TIP_OID, head),
+        "/repositories/42/pulls/7".to_owned(),
+    ]);
+    assert!(!directory.path().join("app").join(MANAGED_FIXTURE_PATH).exists());
 }
 
 #[tokio::test]
@@ -2372,6 +2549,91 @@ async fn gui_precompute_uses_shared_start_for_managed_review() {
         .await
         .expect("current scope");
     assert!(published.is_some());
+}
+
+#[tokio::test]
+async fn gui_precompute_uses_linked_inventory_without_provider_files() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let worktree = directory.path().join("worktree");
+    std::fs::create_dir(&worktree).expect("worktree directory");
+    let (base, head) = committed_large_pair(&worktree);
+    let store = Arc::new(store::open_app_sql_store(&directory.path().join("app")).expect("store"));
+    let target = target_with_head(head.clone());
+    store.upsert_provider_account(target.account.clone()).await.expect("account");
+    store.upsert_provider_repository(target.repository.clone()).await.expect("repository");
+    store.upsert_pull_request(target.pull_request.clone()).await.expect("pull request");
+    let _grant = link_admitted_repository(&store, target.repository.clone(), &worktree).await;
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository_for_capture()),
+        response(github_pull_for_capture(&head, LARGE_REVIEW_FILE_COUNT as u64)),
+        response(json!({"merge_base_commit":{"sha":base}})),
+        response(github_pull_for_capture(&head, LARGE_REVIEW_FILE_COUNT as u64)),
+    ]);
+    let provider = Arc::new(
+        connected_service(
+            Arc::clone(&store),
+            &target.account,
+            connection_with_transport(&scope(), Arc::clone(&transport)),
+        )
+        .await,
+    );
+    let queue = ReviewPrecomputeQueue::default();
+    let service = Arc::new(ReviewRepositoryService::new(directory.path().join("app")));
+    let work_store = Arc::clone(&store);
+    let mut status = queue
+        .enqueue_with_subscription(
+            target.account.id.as_str().to_owned(),
+            target.pull_request.id.as_str().to_owned(),
+            head.clone(),
+            ReviewOrderRuleTable::default().digest(),
+            move |sink, cancellation| {
+                review_precompute_work(
+                    workspace_review(),
+                    sink,
+                    cancellation,
+                    work_store,
+                    provider,
+                    credentials(),
+                    service,
+                )
+            },
+        )
+        .expect("precompute queued");
+    tokio::time::timeout(LARGE_LINKED_START_DEADLINE, async {
+        loop {
+            let current = status.borrow_and_update().clone();
+            match current {
+                ReviewPrecomputeStatus::Finished(result) => break result,
+                ReviewPrecomputeStatus::Cancelled => panic!("precompute cancelled"),
+                ReviewPrecomputeStatus::Progress(_) => status.changed().await.expect("status"),
+            }
+        }
+    })
+    .await
+    .expect("precompute deadline")
+    .expect("linked analysis published");
+    let scope = ReviewAnalysisScope {
+        provider_kind: DtoProviderKind::GitHub,
+        provider_account_id: target.account.id.as_str().to_owned(),
+        provider_repository_id: target.repository.id.as_str().to_owned(),
+        pull_request_id: target.pull_request.id.as_str().to_owned(),
+        base_oid: base,
+        head_oid: head.clone(),
+    };
+    let manifest =
+        store.get_review_analysis_manifest(scope).await.expect("manifest").expect("published");
+    assert!(manifest.complete);
+    assert!(manifest.file_ids.len() >= MINIMUM_LARGE_REVIEW_FILES);
+    assert_eq!(manifest.file_ids.len(), LARGE_REVIEW_FILE_COUNT);
+    let paths = transport.paths();
+    assert_eq!(paths.len(), EXPECTED_FAST_CAPTURE_REQUESTS);
+    transport.assert_paths(&[
+        "/repos/fixture/repository".to_owned(),
+        "/repositories/42/pulls/7".to_owned(),
+        format!("/repos/fixture/repository/compare/{}...{}", TARGET_TIP_OID, head),
+        "/repositories/42/pulls/7".to_owned(),
+    ]);
+    assert!(!directory.path().join("app").join(MANAGED_FIXTURE_PATH).exists());
 }
 
 #[test]

@@ -1,4 +1,4 @@
-import type { ReviewPageRecovery, ReviewFileDiffState } from '@/stores/reviewAnalysis'
+import type { ReviewAnalysisRecovery, ReviewPageRecovery, ReviewFileDiffState } from '@/stores/reviewAnalysis'
 import type { ProviderReviewComment, ReviewAnalysis, ReviewAnalysisManifest, ReviewAnchor, ReviewDensity, ReviewNodeId, ReviewStack, SetReviewDensityRequest, SetReviewNodeExpandedRequest, SetReviewNodesExpandedRequest } from '@/types/generated/bindings'
 
 export interface ReviewConstellationProps {
@@ -14,6 +14,8 @@ export interface ReviewConstellationProps {
   selectedStackId?: string | null
   loading?: boolean
   analyzing?: boolean
+  recovery?: ReviewAnalysisRecovery | null
+  hasFailure?: boolean
   repositoryUnavailable?: boolean
   fileDiffs?: Readonly<Record<string, ReviewFileDiffState>>
   reviewTabId?: string | null

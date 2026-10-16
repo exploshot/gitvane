@@ -75,6 +75,8 @@ describe('stack review navigation', () => {
     await store.associate(id, stack().id)
     expect(store.records[id].repositoryUnavailable).toBe(true)
     expect(store.records[id].error).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
+    const associationFailure = useMessagesStore().items.find(item => item.failure?.kind === 'stack-review')
+    expect(associationFailure?.failure?.code).toBe('repository_path_unavailable')
     expect(useMessagesStore().items.filter(item => item.text === REVIEW_REPOSITORY_UNAVAILABLE)).toHaveLength(1)
     commands.getStackNavigationView.mockResolvedValueOnce({ status: 'error', error: {
       code: 'transport', message: 'Later transport failure',
@@ -82,6 +84,9 @@ describe('stack review navigation', () => {
     await store.associate(id, stack().id)
     expect(store.records[id].repositoryUnavailable).toBe(true)
     expect(store.records[id].error).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.id).toBe(associationFailure?.id)
+    expect(useMessagesStore().items[0]?.failure?.code).toBe('transport')
   })
 
   it('switches the mounted review diff through a parent or child button', async () => {
@@ -222,5 +227,27 @@ describe('stack review navigation', () => {
     expect(store.records[id].navigation).toBeNull()
     expect(store.records[id].error).not.toBeNull()
     await flushPromises()
+  })
+
+  it('drops late navigation results and failures after the review tab closes', async () => {
+    const workspace = useWorkspaceStore()
+    const store = useStackReviewStore()
+    for (const response of [
+      { status: 'ok', data: navigation('one') },
+      { status: 'error', error: { code: 'transport', message: 'Navigation failed' } },
+    ]) {
+      const id = await open()
+      await store.discover(id)
+      let finish!: (value: typeof response) => void
+      commands.getStackNavigationView.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+
+      const pending = store.associate(id, stack().id)
+      workspace.closeTab(id)
+      finish(response)
+
+      await expect(pending).resolves.toBeUndefined()
+      expect(store.records[id].navigation).toBeNull()
+      expect(useMessagesStore().items).toHaveLength(0)
+    }
   })
 })

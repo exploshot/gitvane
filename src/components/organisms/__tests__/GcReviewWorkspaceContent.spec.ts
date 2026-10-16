@@ -10,6 +10,7 @@ import { CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from
 import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { REVIEW_TAB_KIND } from '@/constants/workspace'
 import { useProvidersStore } from '@/stores/providers'
+import { useMessagesStore } from '@/stores/messages'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { reviewAnalysis } from '@/tests/support/reviewAnalysisFixtures'
 import type { ReviewTabState } from '@/stores/reviewTabs'
@@ -170,6 +171,8 @@ describe('GcReviewWorkspaceContent', () => {
     expect(wrapper.find('[data-ui="review.credential-store-unavailable"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="cached-provider-review"]').exists()).toBe(true)
     expect(wrapper.getComponent(GcReviewHeader).props('context')).toEqual(tab.review)
+    expect(wrapper.getComponent(GcReviewHeader).props('canAnalyze')).toBe(false)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('renders no inline waiting state before review details load', () => {
@@ -189,6 +192,7 @@ describe('GcReviewWorkspaceContent', () => {
 
     expect(wrapper.find('[data-ui="review.credential-store-unavailable"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="review.card"]').exists()).toBe(false)
+    expect(wrapper.getComponent(GcReviewHeader).props('context')).toEqual(tab.review)
   })
 
   it('renders no inline retry for a failed review detail load', () => {

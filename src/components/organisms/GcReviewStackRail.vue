@@ -207,11 +207,11 @@ watch(() => props.selectedStackId, (id) => {
         :data-review-stack="row.id"
         :data-review-priority="row.priority"
         :selected="row.id === selectedStackId"
-        :aria-label="row.stack ? copy.selectStack(row.stack.title) : row.pending || pageLoading[row.index] || pageWaiting[row.index] || pageErrors[row.index] ? row.summary?.title ?? row.id : routeCopy.pageLoad"
+        :aria-label="row.stack ? copy.selectStack(row.stack.title) : row.pending || pageLoading[row.index] || pageWaiting[row.index] || pageErrors[row.index] !== undefined ? row.summary?.title ?? row.id : routeCopy.pageLoad"
         :aria-busy="row.stack === null && (row.pending || pageLoading[row.index])"
         :disabled="row.stack === null && (row.pending || pageWaiting[row.index] === true || pageErrors[row.index] !== undefined || pageRecoveries[row.index] === 'reanalyze')"
         :style="{ height: `${REVIEW_STACK_ROW_HEIGHT_PX}px` }"
-        @click="row.stack ? emit('select', row.stack) : emit('requestOrdinal', row.index)"
+        @click="row.stack ? emit('select', row.stack) : pageErrors[row.index] === undefined && emit('requestOrdinal', row.index)"
       >
         <span class="review-stack-bar h-gc-32 shrink-0" aria-hidden="true" />
         <span class="review-stack-copy flex-1">
@@ -219,7 +219,7 @@ watch(() => props.selectedStackId, (id) => {
             <span class="review-stack-ordinal" aria-hidden="true">{{ row.ordinal }}</span>{{ row.stack?.title ?? row.summary?.title ?? row.id }}
           </span>
           <span v-if="row.stack && row.id === selectedStackId" class="review-stack-explanation">{{ row.stack.explanation }}</span>
-          <span v-if="row.stack === null && !row.pending && !pageLoading[row.index] && !pageWaiting[row.index] && !pageErrors[row.index]" class="review-stack-counts" :title="routeCopy.pageLoad">{{ routeCopy.pageLoad }}</span>
+          <span v-if="row.stack === null && !row.pending && !pageLoading[row.index] && !pageWaiting[row.index] && pageErrors[row.index] === undefined" class="review-stack-counts" :title="routeCopy.pageLoad">{{ routeCopy.pageLoad }}</span>
           <span v-if="row.stack" class="review-stack-meta">
             <GcStatusPill :tone="REVIEW_PRIORITY_TONES[row.priority]" :label="REVIEW_PRIORITY_LABELS[row.priority]" :data-review-priority="row.priority" />
             <GcCountBadge :title="copy.stackCounts(row.fileCount, row.changedLineCount)" :count="copy.stackCounts(row.fileCount, row.changedLineCount)" />

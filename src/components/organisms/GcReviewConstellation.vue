@@ -25,6 +25,8 @@ const props = withDefaults(defineProps<ReviewConstellationProps>(), {
   densityBusy: false,
   loading: false,
   analyzing: false,
+  recovery: null,
+  hasFailure: false,
   repositoryUnavailable: false,
   fileDiffs: () => ({}),
   reviewTabId: null,
@@ -45,7 +47,6 @@ const state = useReviewConstellationController(props, emit)
 provide(reviewConstellationKey, state)
 const { canvasRef, announcement, steps, stepCounter, stepTotal, foldedCount, currentStepId, stacks,
   positionLabel, actionLabel, actionDisabled, emptyLine, emptyDetail, primaryAction, layout,
-  busy,
   minimapVisible, minimapOpen, viewport, selectedFileId, foldedSectionIds,
   chooseDensity, selectFile, chooseStack,
   centerFromMinimap, zoomPercent, zoomOut, zoomIn, toggleMinimap, minimapNodes,
@@ -100,18 +101,13 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
     <GcCanvasHost
       ref="canvasRef"
       class="review-canvas"
-      :aria-busy="busy"
     >
-      <div v-if="busy && analysis === null" class="review-constellation-empty" aria-hidden="true" />
-      <div v-else-if="repositoryUnavailable" class="review-constellation-empty">
+      <div v-if="repositoryUnavailable" class="review-constellation-empty">
         <GcEmptyState :icon="REVIEW_ANALYSIS_ICONS.noPlan" :line="emptyLine" :detail="emptyDetail" />
       </div>
       <div v-else-if="selectedStackId !== null && manifest?.stackIds.includes(selectedStackId) && !stacks.some(stack => stack.id === selectedStackId)"
         class="review-constellation-empty">
-        <template v-if="!pageWaiting[manifest?.stackIds.indexOf(selectedStackId) ?? -1] && !pageErrors[manifest?.stackIds.indexOf(selectedStackId) ?? -1]">
-          <GcEmptyState :icon="REVIEW_ANALYSIS_ICONS.noPlan" :line="emptyLine" />
-          <GcButton variant="primary" :disabled="actionDisabled" @click="primaryAction">{{ actionLabel }}</GcButton>
-        </template>
+        <GcEmptyState :icon="REVIEW_ANALYSIS_ICONS.noPlan" :line="emptyLine" />
       </div>
       <div
         v-else-if="layout.nodes.length === 0"
@@ -122,7 +118,7 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
           :line="emptyLine"
           :detail="emptyDetail"
         />
-        <GcButton
+        <GcButton v-if="!hasFailure"
           variant="primary"
           :disabled="actionDisabled"
           @click="primaryAction"

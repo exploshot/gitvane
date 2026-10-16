@@ -2310,6 +2310,10 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
             "repository_lease_malformed_control_record",
             IpcErrorCode::RepositoryLeaseMalformedControlRecord,
         ),
+        (
+            "repository_lease_foreign_control_record",
+            IpcErrorCode::RepositoryLeaseForeignControlRecord,
+        ),
         ("repository_lease_not_found", IpcErrorCode::RepositoryLeaseNotFound),
         ("repository_lease_foreign_owner", IpcErrorCode::RepositoryLeaseForeignOwner),
         ("repository_lease_capacity", IpcErrorCode::RepositoryLeaseCapacity),
@@ -2333,7 +2337,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
     assert!(cases.len() >= shared_errors::ERROR_CODES.len());
     assert_eq!(cases.len(), shared_errors::ERROR_CODES.len());
     for code in shared_errors::ERROR_CODES {
-        assert!(cases.iter().any(|(candidate, _)| candidate == code));
+        assert_eq!(cases.iter().filter(|(candidate, _)| candidate == code).count(), 1);
     }
     for (code, expected) in cases {
         let class = shared_errors::error_class_for_code(code).unwrap();

@@ -200,6 +200,9 @@ fn capture_refusal(refusal: &ReviewCaptureRefusal) -> ReviewCaptureRejection {
             ReviewInventoryTruncation::ProviderTruncated => {
                 ReviewCaptureRejection::InventoryProviderTruncated
             }
+            ReviewInventoryTruncation::LocalInventorySelected => {
+                ReviewCaptureRejection::LocalRepositoryRequired
+            }
             ReviewInventoryTruncation::ProtocolBytesExceeded => {
                 ReviewCaptureRejection::InventoryProtocolBytesExceeded
             }
@@ -222,12 +225,13 @@ fn accepted_capture(outcome: ReviewCaptureOutcome) -> Result<CapturedReview, Err
 
 async fn capture(
     review: &WorkspaceReview,
+    mut target: ReviewTarget,
     store: &store::SqlStore,
     provider: &ProviderService,
     connection: &Connection,
     cancellation: Option<&ReviewPrecomputeCancellation>,
+    local_inventory: bool,
 ) -> Result<(ReviewTarget, CapturedReview), Error> {
-    let mut target = resolve_target(review, store, provider).await?;
     let repository = identity::RepositoryIdentity::new(
         connection.adapter.scope().clone(),
         identity::RemoteRepositoryId::new(&target.repository.remote_repository_id)?,
@@ -236,7 +240,11 @@ async fn capture(
     let mut retries = 0usize;
     loop {
         checkpoint(cancellation)?;
-        let request = connection.adapter.capture_review_inventory(&repository, review.number);
+        let request = connection.adapter.capture_review_inventory_with_local(
+            &repository,
+            review.number,
+            local_inventory,
+        );
         let outcome = match cancellation {
             Some(cancellation) => cancellation.race(request).await??,
             None => request.await?,
@@ -798,6 +806,37 @@ async fn revalidate_link(
     Ok(())
 }
 
+enum LinkedHeadProbe {
+    Present,
+    Missing,
+    Unavailable(Error),
+}
+
+async fn probe_linked_head(
+    admission: RepositoryAdmission,
+    scope: Arc<RepositoryScope>,
+    head_oid: String,
+) -> Result<LinkedHeadProbe, Error> {
+    tokio::task::spawn_blocking(move || {
+        scope.validate_repository_admission(&admission)?;
+        admission.with_binding(|| {
+            let path = admission
+                .canonical()
+                .to_str()
+                .ok_or_else(|| invalid(REVIEW_REPOSITORY_PATH_UNAVAILABLE))?;
+            let probe = match git_engine::review_head_commit_present(path, &head_oid) {
+                Ok(true) => LinkedHeadProbe::Present,
+                Ok(false) => LinkedHeadProbe::Missing,
+                Err(error) => LinkedHeadProbe::Unavailable(error),
+            };
+            scope.validate_repository_admission(&admission)?;
+            Ok(probe)
+        })
+    })
+    .await
+    .map_err(|_| interrupted())?
+}
+
 pub async fn start_review_analysis(
     review: WorkspaceReview,
     app_data_dir: PathBuf,
@@ -810,9 +849,68 @@ pub async fn start_review_analysis(
     checkpoint(cancellation)?;
     progress(&sink, ReviewRepositoryPhase::Resolving)?;
     let connection = provider.review_capture_connection(&review.connection_id).await?;
-    let (target, captured) = capture(&review, store, provider, &connection, cancellation).await?;
+    let initial_target = resolve_target(&review, store, provider).await?;
     let linked =
-        admitted_linked_review_repository(&target.repository.id, store, &repository_scope).await?;
+        admitted_linked_review_repository(&initial_target.repository.id, store, &repository_scope)
+            .await?;
+    let local_inventory = if let Some((_, admission)) = linked.as_ref() {
+        probe_linked_head(
+            admission.clone(),
+            Arc::clone(&repository_scope),
+            initial_target.pull_request.head_oid.as_str().to_owned(),
+        )
+        .await?
+    } else {
+        LinkedHeadProbe::Missing
+    };
+    let local_inventory = match (local_inventory, linked.as_ref()) {
+        (LinkedHeadProbe::Present, _) => true,
+        (LinkedHeadProbe::Missing, Some((_, admission))) => {
+            let repository = identity::RepositoryIdentity::new(
+                connection.adapter.scope().clone(),
+                identity::RemoteRepositoryId::new(&initial_target.repository.remote_repository_id)?,
+                identity::RepositoryLocator::parse(&initial_target.repository.full_path)?,
+            );
+            let request = connection.adapter.request(&repository, review.number);
+            let current = match cancellation {
+                Some(cancellation) => cancellation.race(request).await??,
+                None => request.await?,
+            };
+            checkpoint(cancellation)?;
+            if current.id != initial_target.pull_request.remote_pull_request_id {
+                return Err(rejected(ReviewCaptureRejection::ChangeRequestMismatch));
+            }
+            match probe_linked_head(
+                admission.clone(),
+                Arc::clone(&repository_scope),
+                current.head_oid,
+            )
+            .await?
+            {
+                LinkedHeadProbe::Present => true,
+                LinkedHeadProbe::Missing => false,
+                LinkedHeadProbe::Unavailable(error) => {
+                    eprintln!("linked repository unavailable for review capture: {error}");
+                    false
+                }
+            }
+        }
+        (LinkedHeadProbe::Missing, None) => false,
+        (LinkedHeadProbe::Unavailable(error), _) => {
+            eprintln!("linked repository unavailable for review capture: {error}");
+            false
+        }
+    };
+    let (mut target, mut captured) = capture(
+        &review,
+        initial_target,
+        store,
+        provider,
+        &connection,
+        cancellation,
+        local_inventory,
+    )
+    .await?;
     if linked.is_none()
         && !matches!(
             captured.inventory_completeness,
@@ -822,26 +920,41 @@ pub async fn start_review_analysis(
         ensure_stored_review_link_available(&target.repository.id, store, &repository_scope)
             .await?;
     }
-    let selection = if let Some((_, admission)) = linked.as_ref() {
-        let fence = inventory_fence(&captured);
-        let admission = admission.clone();
-        let scope = Arc::clone(&repository_scope);
-        tokio::task::spawn_blocking(move || {
-            scope.validate_repository_admission(&admission)?;
-            admission.with_binding(|| {
-                let path = admission
-                    .canonical()
-                    .to_str()
-                    .ok_or_else(|| invalid(REVIEW_REPOSITORY_PATH_UNAVAILABLE))?;
-                let selection = select_review_inventory(&fence, Some(path))?;
+    let mut fast_capture = local_inventory;
+    let selection = loop {
+        let selected = if let Some((_, admission)) = linked.as_ref() {
+            let fence = inventory_fence(&captured);
+            let admission = admission.clone();
+            let scope = Arc::clone(&repository_scope);
+            tokio::task::spawn_blocking(move || {
                 scope.validate_repository_admission(&admission)?;
-                Ok(selection)
+                admission.with_binding(|| {
+                    let path = admission
+                        .canonical()
+                        .to_str()
+                        .ok_or_else(|| invalid(REVIEW_REPOSITORY_PATH_UNAVAILABLE))?;
+                    let selection = select_review_inventory(&fence, Some(path))?;
+                    scope.validate_repository_admission(&admission)?;
+                    Ok(selection)
+                })
             })
-        })
-        .await
-        .map_err(|_| interrupted())??
-    } else {
-        select_review_inventory(&inventory_fence(&captured), None)?
+            .await
+            .map_err(|_| interrupted())?
+        } else {
+            select_review_inventory(&inventory_fence(&captured), None)
+        };
+        match selected {
+            Ok(selection) => break selection,
+            Err(Error::ReviewCapture {
+                reason: ReviewCaptureRejection::LocalComparisonUnavailable,
+            }) if fast_capture => {
+                (target, captured) =
+                    capture(&review, target, store, provider, &connection, cancellation, false)
+                        .await?;
+                fast_capture = false;
+            }
+            Err(error) => return Err(error),
+        }
     };
     let (capture, _) = review_capture(
         &target,

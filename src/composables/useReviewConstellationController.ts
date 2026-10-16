@@ -64,7 +64,9 @@ const actionDisabled = computed(() => busy.value)
 const emptyLine = computed(() => props.analysis === null ? REVIEW_ANALYSIS_COPY.noPlanTitle : copy.noSteps)
 const emptyDetail = computed(() => props.analysis === null ? REVIEW_ANALYSIS_COPY.noPlanBody : undefined)
 
-function primaryAction(): void { emit('analyze') }
+function primaryAction(): void {
+  emit('analyze')
+}
 watch(() => ({ scope: props.analysis?.scope, fileIds: previewFileIds.value }), (current, previous) => {
   if (previous !== undefined && current.scope === previous.scope
     && current.fileIds.length === previous.fileIds.length

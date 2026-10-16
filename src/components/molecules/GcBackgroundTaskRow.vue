@@ -53,6 +53,11 @@ const terminalIcon = {
       <span class="shrink-0 font-mono text-gc-11 text-tx3" aria-hidden="true">{{ copy.percent(percent) }}</span>
       <span v-if="task.progress !== null" class="shrink-0 font-mono text-gc-11 text-tx3" data-ui="background-tasks.count">{{ copy.count(task.progress.completed, task.progress.total) }}</span>
     </span>
+    <span v-else-if="task.kind === 'review-analysis'" role="progressbar" :aria-label="copy.progress(label)"
+      :aria-valuemin="0" :aria-valuemax="BACKGROUND_TASK_PERCENT" data-ui="background-tasks.indeterminate"
+      class="h-1 overflow-hidden rounded-full bg-bd">
+      <span class="block h-full w-1/3 rounded-full bg-ac motion-safe:animate-pulse" aria-hidden="true" />
+    </span>
   </li>
   <li v-else data-ui="background-tasks.queued-task" class="flex min-w-0 items-center gap-gc-6 rounded-gc-4 px-gc-4 py-gc-6">
     <span class="min-w-0 flex-1 truncate">{{ label }}</span>

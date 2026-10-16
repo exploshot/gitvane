@@ -27,7 +27,7 @@ import { couplingFilePaths } from '@/utils/repositoryCoupling'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { BACKGROUND_TASK_PERCENT, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
-import { reviewProgressFraction, reviewProgressTaskDetail } from '@/constants/reviewAnalysis'
+import { reviewTaskProgress, reviewProgressTaskDetail } from '@/constants/reviewAnalysis'
 import type { ReviewMode } from '@/constants/reviewAnalysis'
 import type { ReviewStackScope } from '@/constants/reviewFileTree'
 const workspace = useWorkspaceStore()
@@ -82,8 +82,11 @@ watch(() => [activeAnalysisOwnerKey.value, analysis.active.phase, analysis.activ
     const task = analysis.analysisTask(ownerKey)
     if (task === undefined) return
     backgroundTasks.describe(task.taskId, reviewProgressTaskDetail(phase, progress, analyzing, analysis.active.headRestartCount))
-    if (phase !== null) backgroundTasks.report(task.taskId,
-      Math.round(reviewProgressFraction(progress, phase) * BACKGROUND_TASK_PERCENT), BACKGROUND_TASK_PERCENT)
+    if (phase !== null) {
+      const fraction = reviewTaskProgress(progress, phase)
+      backgroundTasks.report(task.taskId, Math.round((fraction ?? 0) * BACKGROUND_TASK_PERCENT),
+        fraction === null ? null : BACKGROUND_TASK_PERCENT)
+    }
   })
 const localReview = computed(() => localTab.value === null ? null : localPullRequests.reviews[localTab.value.id] ?? null)
 const providerCouplingPath = ref<string | null>(null)
@@ -146,8 +149,8 @@ const draftSavedAt = computed(() => {
   return state?.syncState === 'saved' ? state.draft?.updatedAt ?? null : null
 })
 const mode = computed<ReviewMode>(() => record.value?.section === 'constellation' ? 'constellation' : 'files')
-const canAnalyze = computed(() => account.value !== null && analysis.active.analysis === null
-  && !analysis.active.loading && !analysis.active.analyzing)
+const canAnalyze = computed(() => !analysis.active.loading
+  && !analysis.active.analyzing && !analysis.active.preferencesLoading)
 const detailPaneVisible = computed(() => (detailPaneOpen.value || dependencyPaneOpen.value) && mode.value === 'constellation')
 const priorityByPath = computed<Readonly<Record<string, ReviewPriority>>>(() => {
   const priorities = Object.create(null) as Record<string, ReviewPriority>
@@ -194,12 +197,13 @@ function load(): void {
   if (providerTab.value) void reviews.load(providerTab.value.id)
   else if (localTab.value) void localPullRequests.loadReview(localTab.value.id)
 }
-async function trackAnalysis(review: WorkspaceReview, headOid: string | null, run: () => Promise<void>, retry: () => void): Promise<void> {
+async function trackAnalysis(review: WorkspaceReview, headOid: string | null, run: () => Promise<void>, retry: () => void,
+  replaceExisting = false): Promise<void> {
   const taskAccount = accountFor(review.connectionId)
   const ownerKey = providerReviewTaskKey(review, taskAccount)
   const existing = analysis.analysisTask(ownerKey)
-  if (existing?.headOid === headOid) {
-    await existing.promise
+  if (!replaceExisting && existing?.headOid === headOid) {
+    await (existing.ready ?? existing.promise)
     return
   }
   if (existing !== undefined) backgroundTasks.abandon(existing.taskId)
@@ -211,17 +215,23 @@ async function trackAnalysis(review: WorkspaceReview, headOid: string | null, ru
       && current.number === review.number && analysis.analysisTask(ownerKey)?.taskId === taskId
       && analysis.activeHeadOid === analysis.analysisTask(ownerKey)?.headOid
   }
+  const ready = (async () => {
+    let resolveHeadChange!: () => void
+    const headChanged = new Promise<void>(resolve => { resolveHeadChange = resolve })
+    const stopHeadWatch = watch(() => [analysis.analysisTask(ownerKey)?.headOid,
+      analysis.analysisTask(ownerKey)?.taskId] as const,
+    ([nextHeadOid, nextTaskId]) => {
+      if (nextHeadOid !== headOid || nextTaskId !== taskId) resolveHeadChange()
+    }, { flush: 'sync' })
+    try {
+      await Promise.race([run(), headChanged])
+    } finally {
+      stopHeadWatch()
+    }
+  })()
   const promise = (async () => {
     try {
-      let resolveHeadChange!: () => void
-      const headChanged = new Promise<void>(resolve => { resolveHeadChange = resolve })
-      const stopHeadWatch = watch(() => analysis.analysisTask(ownerKey)?.headOid,
-        nextHeadOid => { if (nextHeadOid !== headOid) resolveHeadChange() }, { flush: 'sync' })
-      try {
-        await Promise.race([run(), headChanged])
-      } finally {
-        stopHeadWatch()
-      }
+      await ready
       const pending = (): boolean => analysis.active.loading || analysis.active.analyzing || analysis.active.preferencesLoading
       if (isCurrentReview() && pending()) {
         await new Promise<void>((resolve) => {
@@ -232,6 +242,7 @@ async function trackAnalysis(review: WorkspaceReview, headOid: string | null, ru
         })
       }
       if (!isCurrentReview()) { backgroundTasks.abandon(taskId); return }
+      if (analysis.active.credentialWaitingSources.size > 0) { backgroundTasks.abandon(taskId); return }
       const message = analysis.active.error
       if (message !== null && analysis.active.errorCode !== CREDENTIAL_STORE_PENDING_CODE) backgroundTasks.fail(taskId, message, {
         available: () => activeAnalysisOwnerKey.value === ownerKey,
@@ -245,8 +256,8 @@ async function trackAnalysis(review: WorkspaceReview, headOid: string | null, ru
       if (backgroundTasks.tasks.some(task => task.id === taskId)) backgroundTasks.abandon(taskId)
     }
   })()
-  analysis.registerAnalysisTask(ownerKey, { taskId, headOid, promise })
-  await promise
+  analysis.registerAnalysisTask(ownerKey, { taskId, headOid, promise, ready })
+  await ready
 }
 function loadAnalysis(): void {
   const current = providerTab.value
@@ -275,22 +286,26 @@ function loadAnalysis(): void {
 function analyze(): void {
   const current = providerTab.value
   const headOid = record.value?.detail?.request.headOid
-  if (current === null || headOid === undefined || account.value === null) return
+  if (current === null || headOid === undefined) return
+  if (analysis.active.error !== null || Object.keys(analysis.active.pageErrors).length > 0) {
+    void analysis.recoverFailure()
+    return
+  }
   void trackAnalysis(current.review, headOid, () => analysis.analyze(current.review, headOid), analyze)
 }
-async function linkRepository(): Promise<void> {
+async function linkRepository(): Promise<boolean> {
   const current = providerTab.value
-  if (current === null || shell.repositoryPickerOpen) return
+  if (current === null || shell.repositoryPickerOpen) return false
   const pickerKey = JSON.stringify([REVIEW_REPOSITORY_LINK_COPY.toastKey, current.id, 'picker'])
   let linkKey: string | null = null
   shell.repositoryPickerOpen = true
   try {
     const selected = await reviews.pickRepositoryForReview()
-    if (selected.status === 'error') { toasts.show({ key: pickerKey, kind: 'error', message: REVIEW_REPOSITORY_LINK_COPY.pickerFailed }); return }
-    if (selected.data === null) return
+    if (selected.status === 'error') { toasts.show({ key: pickerKey, kind: 'error', message: REVIEW_REPOSITORY_LINK_COPY.pickerFailed }); return false }
+    if (selected.data === null) return false
     if (selected.data.kind !== 'local' || selected.data.path.length === 0) {
       toasts.show({ key: pickerKey, kind: 'error', message: REVIEW_REPOSITORY_LINK_COPY.invalidSelection })
-      return
+      return false
     }
     useMessagesStore().dismissKey(pickerKey)
     const key = JSON.stringify([REVIEW_REPOSITORY_LINK_COPY.toastKey, current.id, 'link', selected.data.path])
@@ -301,31 +316,38 @@ async function linkRepository(): Promise<void> {
     if (linked.status === 'error') {
       toasts.show({ key, kind: linked.error.code === REVIEW_REPOSITORY_NOT_FOUND ? 'warning' : 'error',
         message: linked.error.code === REVIEW_REPOSITORY_NOT_FOUND ? REVIEW_REPOSITORY_LINK_COPY.noMatch : REVIEW_REPOSITORY_LINK_COPY.failed })
-      return
+      return false
     }
-    if (providerTab.value?.id !== current.id) return
+    if (providerTab.value?.id !== current.id) return false
+    const hasManifest = analysis.active.manifest !== null
     useMessagesStore().dismissKey(key)
     void drafts.refreshRepository(current.id)
     const headOid = record.value?.detail?.request.headOid ?? null
-    void trackAnalysis(current.review, headOid, () => analysis.load(current.review, headOid, true), loadAnalysis)
+    shell.repositoryPickerOpen = false
+    await trackAnalysis(current.review, headOid,
+      () => hasManifest ? analysis.load(current.review, headOid, true) : analysis.analyze(current.review, headOid),
+      loadAnalysis, true)
+    return true
   } catch {
     toasts.show({ key: linkKey ?? pickerKey, kind: 'error', message: REVIEW_REPOSITORY_LINK_COPY.failed })
+    return false
   } finally { shell.repositoryPickerOpen = false }
 }
-async function recover(): Promise<void> {
+async function recover(deferAnalysis = false): Promise<boolean> {
   const current = providerTab.value
-  if (current === null || recovering.value) return
+  if (current === null || recovering.value) return false
   recovering.value = true
   try {
-    if (!await reviews.sync(current.id)) return
-    if (providerTab.value?.id !== current.id) return
-    await reviews.load(current.id)
-    if (providerTab.value?.id !== current.id) return
+    if (!await reviews.sync(current.id)) return false
+    if (providerTab.value?.id !== current.id) return false
+    if (!await reviews.load(current.id, undefined, { suppressFailureMessage: true })) return false
+    if (providerTab.value?.id !== current.id) return false
     const headOid = reviews.records[current.id]?.detail?.request.headOid
-    if (headOid !== undefined) void trackAnalysis(
-      current.review, headOid, () => analysis.analyze(current.review, headOid),
-      analyze,
-    )
+    if (headOid === undefined) return false
+    if (deferAnalysis) return true
+    recovering.value = false
+    await trackAnalysis(current.review, headOid, () => analysis.analyze(current.review, headOid), analyze, true)
+    return true
   } finally { recovering.value = false }
 }
 function setSection(next: ReviewTabSection): void { if (record.value) record.value.section = next }
@@ -371,7 +393,7 @@ function requestStack(ordinal: number): void {
   if (id === undefined) return
   selectedStackId.value = id
   scopedStackId.value = id
-  void analysis.focusStack(ordinal).then(() => analysis.requestPage(ordinal, true))
+  void analysis.focusStack(ordinal)
 }
 function fileIdForAnchor(anchor: ReviewAnchor): string | null {
   const file = analysis.active.analysis?.files
@@ -464,7 +486,7 @@ useReviewKeyboard({
   composerOpen: (target) => reviewComposerOpen.value && isReviewKeyboardTargetEditable(target),
 })
 onMounted(() => {
-  analysis.setRecoveryActions({ linkRepository, syncAndRetry: recover })
+  analysis.setRecoveryHandlers({ linkLocalRepository: linkRepository, syncAndRetry: recover })
   analysis.publishToastFailure({ kind: 'mount' })
   if (providerTab.value && !providers.accounts.length && !providers.accountsLoading
     && !providers.unavailable.some(account => account.connectionId === providerTab.value?.review.connectionId
@@ -472,7 +494,7 @@ onMounted(() => {
   if (localTab.value && localReview.value?.record === null) load()
 })
 onUnmounted(() => {
-  analysis.setRecoveryActions(null)
+  analysis.setRecoveryHandlers(null)
   analysis.publishToastFailure({ kind: 'unmount' })
 })
 watch(() => [tab.value?.id, account.value?.connectionId, providers.accountsLoading], () => {

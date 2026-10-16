@@ -2,9 +2,10 @@ import { isSuperseded } from '@/utils/superseded'
 import { defineStore } from 'pinia'
 import { markRaw, toRaw, watch } from 'vue'
 import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_NOT_IN_SESSION, REVIEW_REPOSITORY_PATH_UNAVAILABLE, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
-import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { clearCredentialStoreCooldown } from '@/api/credentialStore'
 
-import { errorMessage, ipcErrorCode, isJobSuperseded } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isJobSuperseded, isPendingOperation } from '@/utils/ipcError'
 import { ephemeralJobId } from '@/utils/jobId'
 import { useMessagesStore } from '@/stores/messages'
 import {
@@ -42,7 +43,7 @@ import {
   REVIEW_HEAD_RESTART_LIMIT,
   REVIEW_PAGE_PROGRESS_TOTAL,
   REVIEW_PROGRESS_PHASES,
-  reviewProgressFraction,
+  reviewTaskProgress,
   reviewProgressTaskDetail,
 } from '@/constants/reviewAnalysis'
 import type { ReviewCaptureRefusal } from '@/constants/reviewAnalysis'
@@ -75,9 +76,9 @@ const REVIEW_FAILURE_SOURCE = {
   page: 'page',
   expansion: 'expansion',
 } as const
-const recoveryActions = new WeakMap<object, { linkRepository: () => Promise<void>; syncAndRetry: () => Promise<void> }>()
 export const REVIEW_PAGE_PIN_LIMIT = 1
 export const REVIEW_RECORD_LIMIT = 8
+const REVIEW_PAGE_CONCURRENCY = REVIEW_PAGE_WINDOW_RADIUS * 2 + 1
 function monotonicReviewProgress(
   previous: ReviewRepositoryProgress | null,
   next: ReviewRepositoryProgress,
@@ -99,9 +100,16 @@ function monotonicReviewProgress(
   }
 }
 export type ReviewAnalysisRecovery = 'syncAndRetry' | 'linkLocalRepository'
-export type ReviewPageRecovery = 'retry' | 'reanalyze'
+export type ReviewPageRecovery = 'retry' | 'reanalyze' | ReviewAnalysisRecovery
+
+export interface ReviewAnalysisRecoveryHandlers {
+  linkLocalRepository: () => Promise<boolean | void>
+  syncAndRetry: (deferAnalysis?: boolean) => Promise<boolean | void>
+}
 
 function pageRecovery(reason: unknown): ReviewPageRecovery {
+  const recovery = reviewAnalysisMessage(reason).recovery
+  if (recovery !== null) return recovery
   if (!(reason instanceof ReviewAnalysisApiError)) return 'reanalyze'
   const code = reason.ipcError.code
   return code === 'transport' || code === 'busy' || code === 'scheduler_saturated'
@@ -176,6 +184,7 @@ export interface ReviewAnalysisRecord {
 
 interface ReviewAnalysisState {
   reviewViewMounted: boolean
+  recoveryHandlers: ReviewAnalysisRecoveryHandlers | null
   visibleDiffFileIds: string[]
   fileDiffGeneration: number
   records: Record<string, ReviewAnalysisRecord>
@@ -199,6 +208,7 @@ export interface ReviewAnalysisTask {
   taskId: BackgroundTaskId
   headOid: string | null
   promise: Promise<void>
+  ready?: Promise<void>
 }
 
 function captureRefusal(reason: unknown): ReviewCaptureRefusal | null {
@@ -232,7 +242,7 @@ function repositoryUnavailable(reason: unknown, operation: ReviewAnalysisOperati
 }
 
 export function reviewAnalysisMessage(reason: unknown, operation: ReviewAnalysisOperation = 'read'): ReviewAnalysisFailure {
-  if (ipcErrorCode(reason) === CREDENTIAL_STORE_PENDING_CODE) {
+  if (isPendingOperation(reason)) {
     return { message: CREDENTIAL_STORE_COPY.unavailable, recovery: null }
   }
   if (reason instanceof ReviewAnalysisLocalError) return { message: reason.message, recovery: null }
@@ -310,14 +320,31 @@ function currentFailureSource(record: ReviewAnalysisRecord): string {
 }
 
 function reportableFailure(record: ReviewAnalysisRecord): ReviewAnalysisFailureState | undefined {
-  return Object.entries(record.failures).filter(([source, failure]) => !Object.keys(record.pageErrors)
-    .some(ordinal => source === failureSource(REVIEW_FAILURE_SOURCE.page, ordinal))
+  return Object.entries(record.failures).filter(([source, failure]) =>
+    !Object.keys(record.pageErrors).some(ordinal => source === failureSource(REVIEW_FAILURE_SOURCE.page, ordinal))
     && failure.code !== CREDENTIAL_STORE_PENDING_CODE).at(-1)?.[1]
 }
 
 function reportableFailedPages(record: ReviewAnalysisRecord): number[] {
-  return Object.keys(record.pageErrors).map(Number).filter(ordinal =>
-    record.pageErrorCodes[ordinal] !== CREDENTIAL_STORE_PENDING_CODE)
+  return Object.keys(record.pageErrors).map(Number)
+    .filter(ordinal => record.pageErrorCodes[ordinal] !== CREDENTIAL_STORE_PENDING_CODE)
+    .sort((left, right) => left - right)
+}
+
+function recoveryPlan(record: ReviewAnalysisRecord): {
+  pages: { ordinal: number; recovery: ReviewPageRecovery }[]
+  link: boolean
+  sync: boolean
+  reanalyze: boolean
+  action: ReviewAnalysisRecovery | null
+} {
+  const pages = reportableFailedPages(record).map(ordinal => ({ ordinal, recovery: record.pageRecoveries[ordinal] }))
+  const recoveries = [...pages.map(page => page.recovery), ...Object.values(record.failures)
+    .filter(failure => failure.code !== CREDENTIAL_STORE_PENDING_CODE).map(failure => failure.recovery)]
+  const link = recoveries.includes('linkLocalRepository')
+  const sync = recoveries.includes('syncAndRetry')
+  return { pages, link, sync, reanalyze: pages.some(page => page.recovery === 'reanalyze'),
+    action: link ? 'linkLocalRepository' : sync ? 'syncAndRetry' : null }
 }
 
 function syncFailure(record: ReviewAnalysisRecord): void {
@@ -339,7 +366,7 @@ function clearFailure(record: ReviewAnalysisRecord, source: string): boolean {
 }
 
 function fail(record: ReviewAnalysisRecord, reason: unknown, source: string, operation: ReviewAnalysisOperation = 'read'): void {
-  if (ipcErrorCode(reason) === CREDENTIAL_STORE_PENDING_CODE) {
+  if (isPendingOperation(reason)) {
     record.credentialWaitingSources.add(source)
     syncFailure(record)
     return
@@ -358,7 +385,7 @@ function fail(record: ReviewAnalysisRecord, reason: unknown, source: string, ope
 }
 
 function failTarget(record: ReviewAnalysisRecord, reason: unknown, operation: ReviewAnalysisOperation = 'read'): void {
-  if (ipcErrorCode(reason) === CREDENTIAL_STORE_PENDING_CODE) {
+  if (isPendingOperation(reason)) {
     fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.analysis), operation)
     return
   }
@@ -585,6 +612,7 @@ let nextFileDiffStoreId = 0
 const prefetchWorkers = new WeakMap<object, Promise<void>>()
 const diffRequests = new WeakMap<object, Map<string, ReviewDiffRequest>>()
 const pageGenerationReloads = new WeakMap<object, string>()
+const failureRecoveryRequests = new WeakSet<object>()
 
 function fileDiffStoreId(store: object): number {
   const existing = fileDiffStoreIds.get(store)
@@ -597,6 +625,7 @@ function fileDiffStoreId(store: object): number {
 export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
   state: (): ReviewAnalysisState => ({
     reviewViewMounted: false,
+    recoveryHandlers: null,
     visibleDiffFileIds: [],
     fileDiffGeneration: 0,
     records: {},
@@ -624,9 +653,54 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     activeFailureMessageKey(review: WorkspaceReview): string {
       return failureMessageKey(review, currentFailureSource(this.active))
     },
-    setRecoveryActions(actions: { linkRepository: () => Promise<void>; syncAndRetry: () => Promise<void> } | null): void {
-      if (actions === null) recoveryActions.delete(toRaw(this))
-      else recoveryActions.set(toRaw(this), actions)
+    setRecoveryHandlers(handlers: ReviewAnalysisRecoveryHandlers | null): void {
+      this.recoveryHandlers = handlers === null ? null : markRaw(handlers)
+    },
+    async recoverFailure(): Promise<void> {
+      const owner = toRaw(this)
+      const review = this.activeReview
+      const current = this.active
+      if (review === null || failureRecoveryRequests.has(owner)
+        || current.loading || current.analyzing || current.preferencesLoading
+        || reportableFailure(current) === undefined && reportableFailedPages(current).length === 0) return
+      const plan = recoveryPlan(current)
+      const headOid = current.manifest?.scope.headOid ?? this.activeHeadOid
+      failureRecoveryRequests.add(owner)
+      try {
+        const failure = reportableFailure(current)
+        if (plan.action !== null) {
+          const handlers = this.recoveryHandlers
+          if (handlers === null) return
+          const previousGeneration = this.requestGeneration
+          const previousHeadOid = current.manifest?.scope.headOid
+          if (plan.link) {
+            if (await handlers.linkLocalRepository() === false) return
+            if (this.active.manifest === null || this.active.failures[failureSource(REVIEW_FAILURE_SOURCE.analysis)] !== undefined) return
+          }
+          if (plan.sync && await handlers.syncAndRetry(plan.reanalyze) === false) return
+          if (plan.reanalyze) await this.retryTrackedAnalysis(review, this.activeHeadOid, 0, true)
+          if (this.active.manifest === null || this.active.failures[failureSource(REVIEW_FAILURE_SOURCE.analysis)] !== undefined) return
+          if (this.requestGeneration !== previousGeneration && this.activeReview !== null
+            && sameReview(this.activeReview, review) && this.active.manifest?.scope.headOid === previousHeadOid) {
+            await this.requestFailedPages(plan.pages.map(page => page.ordinal), true)
+          }
+          return
+        }
+        if (failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE) await clearCredentialStoreCooldown()
+        if (failure !== undefined || current.manifest === null || plan.reanalyze) {
+          const previousGeneration = this.requestGeneration
+          const previousHeadOid = current.manifest?.scope.headOid
+          await this.retryTrackedAnalysis(review, headOid, 0, plan.reanalyze)
+          if (this.active.error === null && this.active.manifest?.scope.headOid === previousHeadOid
+            && this.requestGeneration !== previousGeneration) {
+            await this.requestFailedPages(plan.pages.map(page => page.ordinal), true)
+          }
+        } else {
+          await this.requestFailedPages(plan.pages.map(page => page.ordinal), true)
+        }
+      } finally {
+        failureRecoveryRequests.delete(owner)
+      }
     },
     reportOwnershipUnavailable(path: string, reason: string): void {
       const messages = useMessagesStore()
@@ -662,22 +736,19 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const generation = this.requestGeneration
       const canRetry = (): boolean => this.reviewViewMounted && this.activeReview !== null && sameReview(this.activeReview, review)
         && this.requestGeneration === generation
-        && (this.activeKey === reviewKey(review, headOid) || this.active.manifest?.scope.headOid === headOid)
         && !this.active.loading && !this.active.analyzing && !this.active.preferencesLoading
-        && !Object.values(this.active.pageLoading).some(Boolean)
-        && Object.keys(this.active.pageTaskIds).length === 0
-        && (reportableFailure(this.active) !== undefined || reportableFailedPages(this.active).length > 0)
+        && (this.activeKey === reviewKey(review, headOid) || this.active.manifest?.scope.headOid === headOid)
+        && this.active.failures[source] !== undefined && !this.active.credentialWaitingSources.has(source)
       const canRecover = (recovery: ReviewAnalysisRecovery | null): boolean =>
-        recovery === null || recoveryActions.has(toRaw(this))
+        recovery === null || this.recoveryHandlers !== null
       const recoveryLabel = (recovery: ReviewAnalysisRecovery | null): string =>
         recovery === 'linkLocalRepository' ? REVIEW_ANALYSIS_COPY.linkLocalRepository
           : recovery === 'syncAndRetry' ? REVIEW_RECOVERY_COPY.syncAndRetry : REVIEW_ANALYSIS_COPY.retry
       const runRecovery = async (recovery: ReviewAnalysisRecovery | null): Promise<boolean> => {
         if (recovery === null) return false
-        const action = recoveryActions.get(toRaw(this))
-        if (action === undefined) return true
-        if (recovery === 'linkLocalRepository') await action.linkRepository()
-        else await action.syncAndRetry()
+        if (this.recoveryHandlers === null) return true
+        if (recovery === 'linkLocalRepository') await this.recoveryHandlers.linkLocalRepository()
+        else await this.recoveryHandlers.syncAndRetry()
         return true
       }
       const action = kind === REVIEW_FAILURE_SOURCE.page && subject !== null ? {
@@ -716,6 +787,18 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         severity: 'error', source: REVIEW_ANALYSIS_COPY.title, text: failure.message,
         detail: failure.details, action })
     },
+    async requestFailedPages(ordinals: readonly number[], retry: boolean): Promise<void> {
+      let next = 0
+      const worker = async (): Promise<void> => {
+        for (;;) {
+          const ordinal = ordinals[next]
+          next += 1
+          if (ordinal === undefined) return
+          await this.requestPage(ordinal, retry)
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(REVIEW_PAGE_CONCURRENCY, ordinals.length) }, () => worker()))
+    },
     analysisTask(ownerKey: string): ReviewAnalysisTask | undefined {
       return this.analysisTasks[ownerKey]
     },
@@ -747,11 +830,12 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       if (task !== undefined) await this.analyze(review, headOid, count)
       else await this.retryTrackedAnalysis(review, headOid, count)
     },
-    async retryTrackedAnalysis(review: WorkspaceReview, headOid: string | null, initialHeadRestartCount = 0): Promise<void> {
+    async retryTrackedAnalysis(review: WorkspaceReview, headOid: string | null, initialHeadRestartCount = 0,
+      replaceExisting = false): Promise<void> {
       const account = useProvidersStore().accounts.find(candidate => candidate.connectionId === review.connectionId) ?? null
       const ownerKey = providerReviewTaskKey(review, account)
       const existing = this.analysisTask(ownerKey)
-      if (existing?.headOid === headOid) { await existing.promise; return }
+      if (!replaceExisting && existing?.headOid === headOid) { await existing.promise; return }
       const tasks = useBackgroundTasksStore()
       if (existing !== undefined) tasks.abandon(existing.taskId)
       const taskId = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'review-analysis', subject: `${review.fullPath}#${review.number}`,
@@ -784,6 +868,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             || this.activeHeadOid !== this.analysisTask(ownerKey)?.headOid) {
             tasks.abandon(taskId)
           } else {
+            if (this.active.credentialWaitingSources.size > 0) { tasks.abandon(taskId); return }
             const message = this.active.error
             if (message !== null) tasks.fail(taskId, message, {
               available: () => this.activeReview !== null && sameReview(this.activeReview, review),
@@ -887,10 +972,10 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           }
         } catch (reason: unknown) {
           if (current() && !isJobSuperseded(reason)) {
-            state.error = ipcErrorCode(reason) === CREDENTIAL_STORE_PENDING_CODE ? null : reviewAnalysisMessage(reason).message
+            state.error = isPendingOperation(reason) ? null : reviewAnalysisMessage(reason).message
             fail(record, reason, source)
             const review = record.review
-            if (review !== null && ipcErrorCode(reason) !== CREDENTIAL_STORE_PENDING_CODE) {
+            if (review !== null && !isPendingOperation(reason)) {
               this.publishToastFailure({ kind: 'failure', review, headOid: scope.headOid, source })
             }
           }
@@ -1029,7 +1114,9 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       if (task === undefined) return
       const tasks = useBackgroundTasksStore()
       tasks.describe(task.taskId, reviewProgressTaskDetail(accepted.phase, accepted, this.active.analyzing, this.active.headRestartCount))
-      tasks.report(task.taskId, Math.round(reviewProgressFraction(accepted, accepted.phase) * BACKGROUND_TASK_PERCENT), BACKGROUND_TASK_PERCENT)
+      const fraction = reviewTaskProgress(accepted, accepted.phase)
+      tasks.report(task.taskId, Math.round((fraction ?? 0) * BACKGROUND_TASK_PERCENT),
+        fraction === null ? null : BACKGROUND_TASK_PERCENT)
     },
     activate(scope: ReviewAnalysisScope): ReviewAnalysisRecord {
       const key = reviewAnalysisScopeKey(scope)
@@ -1059,7 +1146,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       if (manifest === null || review === null || !Number.isSafeInteger(ordinal) || ordinal < 0 || ordinal >= manifest.stackIds.length
         || manifest.pendingStackIds?.includes(manifest.stackIds[ordinal])
         || record.pageLoading[ordinal] || record.pages[ordinal] !== undefined
-        || record.pageRecoveries[ordinal] === 'reanalyze'
+        || record.pageRecoveries[ordinal] !== undefined && record.pageRecoveries[ordinal] !== 'retry'
         || !retry && record.pageErrors[ordinal] !== undefined) return
       const scopeKey = reviewAnalysisScopeKey(manifest.scope)
       const generation = record.pageGeneration
@@ -1132,7 +1219,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             await this.restartForNewHead(review, null)
             return
           }
-          if (ipcErrorCode(reason) === CREDENTIAL_STORE_PENDING_CODE) {
+          if (isPendingOperation(reason)) {
             record.pageWaiting[ordinal] = true
             return
           }
@@ -1188,7 +1275,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         this.evictPages(record)
         record.analysis = assembledAnalysis(record)
       }
-      await Promise.all(Array.from({ length: REVIEW_PAGE_WINDOW_RADIUS * 2 + 1 }, (_, offset) =>
+      await Promise.all(Array.from({ length: REVIEW_PAGE_CONCURRENCY }, (_, offset) =>
         this.requestPage(ordinal + offset - REVIEW_PAGE_WINDOW_RADIUS)))
     },
     pinPage(ordinal: number, pinned: boolean): void {
@@ -1220,7 +1307,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         if (this.isCurrent(key, generation) && this.activeScopeKey === reviewAnalysisScopeKey(scope)) {
           fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.preferences))
           const review = record.review
-          if (review !== null && ipcErrorCode(reason) !== CREDENTIAL_STORE_PENDING_CODE) {
+          if (review !== null && !isPendingOperation(reason)) {
             this.publishToastFailure({ kind: 'failure', review, headOid: scope.headOid,
               source: failureSource(REVIEW_FAILURE_SOURCE.preferences) })
           }
@@ -1319,7 +1406,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           this.transient.loading = false
           this.transient.phase = null
           failTarget(this.transient, reason)
-          if (ipcErrorCode(reason) !== CREDENTIAL_STORE_PENDING_CODE) this.publishToastFailure({
+          if (!isPendingOperation(reason)) this.publishToastFailure({
             kind: 'failure', review, headOid, source: failureSource(REVIEW_FAILURE_SOURCE.analysis),
           })
         }
@@ -1371,7 +1458,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.analysis))
           record.analyzing = false
           record.phase = null
-          if (ipcErrorCode(reason) !== CREDENTIAL_STORE_PENDING_CODE) this.publishToastFailure({
+          if (!isPendingOperation(reason)) this.publishToastFailure({
             kind: 'failure', review, headOid, source: failureSource(REVIEW_FAILURE_SOURCE.analysis),
           })
         }
@@ -1493,7 +1580,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             this.active.loading = false
             this.active.analyzing = false
             this.active.phase = null
-            if (ipcErrorCode(reason) !== CREDENTIAL_STORE_PENDING_CODE) this.publishToastFailure({
+            if (!isPendingOperation(reason)) this.publishToastFailure({
               kind: 'failure', review, headOid: expectedHeadOid, source: failureSource(REVIEW_FAILURE_SOURCE.analysis),
             })
           }
@@ -1524,7 +1611,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             record.density = record.savedDensity
             fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.density))
             const review = record.review
-            if (review !== null && ipcErrorCode(reason) !== CREDENTIAL_STORE_PENDING_CODE) {
+            if (review !== null && !isPendingOperation(reason)) {
               this.publishToastFailure({ kind: 'failure', review, headOid,
                 source: failureSource(REVIEW_FAILURE_SOURCE.density) })
             }
@@ -1567,7 +1654,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           }
         } catch (reason: unknown) {
           if (this.activeScopeKey === scopeKey && this.records[scopeKey] === record) {
-            if (ipcErrorCode(reason) === CREDENTIAL_STORE_PENDING_CODE) {
+            if (isPendingOperation(reason)) {
               fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.expansion))
               return
             }
@@ -1607,7 +1694,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           }
         } catch (reason: unknown) {
           if (this.activeScopeKey === scopeKey && this.records[scopeKey] === record) {
-            if (ipcErrorCode(reason) === CREDENTIAL_STORE_PENDING_CODE) {
+            if (isPendingOperation(reason)) {
               fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.expansion))
               return
             }

@@ -321,9 +321,26 @@ impl Adapter {
         repository: &identity::RepositoryIdentity,
         number: u64,
     ) -> Result<ReviewCaptureOutcome, Error> {
+        self.capture_review_inventory_with_local(repository, number, false).await
+    }
+
+    pub async fn capture_review_inventory_with_local(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+        local_inventory: bool,
+    ) -> Result<ReviewCaptureOutcome, Error> {
         match self {
-            Self::GitHub(adapter) => adapter.capture_review_inventory(repository, number).await,
-            Self::GitLab(adapter) => adapter.capture_review_inventory(repository, number).await,
+            Self::GitHub(adapter) => {
+                adapter
+                    .capture_review_inventory_with_local(repository, number, local_inventory)
+                    .await
+            }
+            Self::GitLab(adapter) => {
+                adapter
+                    .capture_review_inventory_with_local(repository, number, local_inventory)
+                    .await
+            }
         }
     }
 

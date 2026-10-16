@@ -48,7 +48,6 @@ const props = withDefaults(defineProps<{
   expandedNodeKeysByStackId?: ReadonlyMap<string, ReadonlySet<string>>
   selectedStackId?: string | null
   selectedAnchor?: ReviewAnchor | null
-  error?: string | null
   repositoryUnavailable?: boolean
   loading?: boolean
   analyzing?: boolean
@@ -57,7 +56,6 @@ const props = withDefaults(defineProps<{
   densityBusy: false,
   selectedStackId: null,
   selectedAnchor: null,
-  error: null,
   repositoryUnavailable: false,
   loading: false,
   analyzing: false,
@@ -163,14 +161,9 @@ const expandedNodeKeysByStackId = computed(() => props.expandedNodeKeysByStackId
 const confidence = computed(() => props.analysis?.confidence === null || props.analysis?.confidence === undefined
   ? null
   : `${Math.round(props.analysis.confidence * 100)}%`)
-const needsRepository = computed(() => props.repositoryUnavailable)
-const panelTitle = computed(() => needsRepository.value ? copy.noPlanTitle
-  : props.analysis?.intent ?? copy.noPlanTitle)
-const emptyDetail = computed(() => {
-  if (needsRepository.value || props.error !== null) return undefined
-  return copy.noPlanBody
-})
+const panelTitle = computed(() => props.repositoryUnavailable ? copy.noPlanTitle : props.analysis?.intent ?? copy.noPlanTitle)
 const busy = computed(() => props.loading || props.analyzing)
+const actionLabel = computed(() => props.analysis === null ? copy.analyze : copy.reanalyze)
 const densityLabel = computed(() => REVIEW_DENSITY_OPTIONS.find((option) => option.value === props.density)?.label ?? props.density)
 const announcement = computed(() => copy.densityAnnouncement(densityLabel.value, view.visibleCount.value, view.foldedCount.value))
 
@@ -337,7 +330,7 @@ function updateRouteNode(request: SetReviewNodeExpandedRequest): void {
         <GcSectionHeader variant="panel" :title="panelTitle" wrap-title />
       </div>
       <GcTabs
-        v-if="!needsRepository"
+        v-if="analysis !== null && !repositoryUnavailable"
         :label="copy.density"
         :model-value="density"
         :tabs="REVIEW_DENSITY_OPTIONS"
@@ -345,16 +338,23 @@ function updateRouteNode(request: SetReviewNodeExpandedRequest): void {
         @update:model-value="chooseDensity"
       />
     </header>
-    <p class="review-analysis-announcement" aria-live="polite">{{ analysis === null || needsRepository ? '' : announcement }}</p>
-    <div v-if="(analysis === null || needsRepository) && !busy" class="review-analysis-empty">
+    <div class="review-analysis-actions">
+      <GcButton
+        v-if="!repositoryUnavailable"
+        variant="ghost"
+        :disabled="busy"
+        @click="emit('analyze')"
+      >{{ actionLabel }}</GcButton>
+      <p class="review-analysis-announcement" aria-live="polite">{{ analysis === null || repositoryUnavailable ? '' : announcement }}</p>
+    </div>
+    <div v-if="(analysis === null || repositoryUnavailable) && !busy" class="review-analysis-empty">
       <GcEmptyState
         :icon="REVIEW_ANALYSIS_ICONS.noPlan"
         :line="copy.noPlanTitle"
-        :detail="emptyDetail"
+        :detail="repositoryUnavailable ? undefined : copy.noPlanBody"
       />
-      <GcButton v-if="analysis === null && !needsRepository" variant="primary" @click="emit('analyze')">{{ copy.analyze }}</GcButton>
     </div>
-    <template v-if="analysis !== null && !needsRepository">
+    <template v-if="analysis !== null && !repositoryUnavailable">
       <GcOwnershipGaps :result="ownership.result.value" :freshness="ownership.freshness.value" :repository-available="ownership.repositoryAvailable.value" />
       <GcReviewAnalysisIntent :summary="analysis.summary" :confidence="confidence" />
       <section class="review-analysis-route" :aria-label="copy.stacks">

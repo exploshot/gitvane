@@ -473,25 +473,13 @@ function lastAnchor(wrapper: Canvas) {
 }
 
 describe('GcReviewConstellation', () => {
-  it('states the empty, busy and unavailable canvases', () => {
+  it('states the empty and busy canvases without a skeleton', () => {
     const empty = mount(GcReviewConstellation, { props: { analysis: null, density: '1x' } })
     expect(empty.get('.review-constellation-empty').text()).toContain(REVIEW_ANALYSIS_COPY.noPlanBody)
     expect(empty.find('.review-canvas-stage').exists()).toBe(false)
     const busy = mount(GcReviewConstellation, { props: { analysis: null, density: '1x', analyzing: true } })
-    expect(busy.find('.gc-skeleton').exists()).toBe(false)
-    const unavailable = mount(GcReviewConstellation, { props: { analysis: null, density: '1x', repositoryUnavailable: true } })
-    expect(unavailable.get('.review-constellation-empty').findAll('button')).toHaveLength(0)
-    expect(unavailable.text()).not.toContain(REVIEW_ANALYSIS_COPY.unavailableBody)
-  })
-
-  it('keeps the normal Analyze action in the empty canvas', async () => {
-    const wrapper = mount(GcReviewConstellation, { props: { analysis: null, density: '1x' } })
-    expect(wrapper.findAll('.review-constellation-empty button')).toHaveLength(1)
-    expect(wrapper.get('.review-constellation-empty').text()).toContain(REVIEW_ANALYSIS_COPY.noPlanTitle)
-    expect(wrapper.get('.review-constellation-empty button').text()).toBe(REVIEW_ANALYSIS_COPY.analyze)
-    await wrapper.get('.review-constellation-empty button').trigger('click')
-    expect(wrapper.emitted('analyze')).toHaveLength(1)
-    expect(wrapper.text()).not.toContain(REVIEW_ANALYSIS_COPY.retry)
+    expect(busy.find('[data-ui="review-constellation.skeleton"]').exists()).toBe(false)
+    expect(busy.get('.review-constellation-empty button').attributes('disabled')).toBeDefined()
   })
 
   it('draws section trees with the entry above its children and labelled arrows', async () => {
@@ -795,12 +783,9 @@ describe('GcReviewConstellation', () => {
     expect(empty.get('.review-constellation-empty').text()).toContain(REVIEW_ANALYSIS_COPY.noPlanBody)
     expect(empty.find('.review-canvas-stage').exists()).toBe(false)
     const busy = mount(GcReviewConstellation, { props: { analysis: null, density: '1x', analyzing: true } })
-    expect(busy.find('.gc-skeleton').exists()).toBe(false)
-    const unavailable = mount(GcReviewConstellation, { props: { analysis: null, density: '1x', repositoryUnavailable: true } })
-    expect(unavailable.find('.review-constellation-error').exists()).toBe(false)
-    expect(unavailable.find('[role="alert"]').exists()).toBe(false)
-    expect(unavailable.get('.review-constellation-empty').findAll('button')).toHaveLength(0)
-    expect(unavailable.get('.review-constellation-empty').text()).not.toContain(REVIEW_ANALYSIS_COPY.unavailableBody)
+    expect(busy.find('[data-ui="review-constellation.skeleton"]').exists()).toBe(false)
+    expect(empty.find('.review-constellation-error').exists()).toBe(false)
+    expect(empty.find('[role="alert"]').exists()).toBe(false)
   })
 
   it('keeps loaded cards visible without inline progress while saving stacks', () => {
@@ -809,9 +794,20 @@ describe('GcReviewConstellation', () => {
     } })
     expect(wrapper.find('.review-canvas-stage').exists()).toBe(true)
     expect(wrapper.find('[data-ui="review-constellation.progress"]').exists()).toBe(false)
-    expect(wrapper.get('.review-canvas').attributes('aria-busy')).toBe('true')
+    expect(wrapper.get('.review-canvas').attributes('aria-busy')).toBeUndefined()
     expect(wrapper.find('.gc-skeleton').exists()).toBe(false)
     expect(wrapper.find('.review-constellation-busy').exists()).toBe(false)
+  })
+
+  it('keeps a partial stack free of inline progress until cards arrive', () => {
+    const plan = analysis()
+    const wrapper = mount(GcReviewConstellation, { props: {
+      analysis: { ...plan, stacks: [], files: [], fileTree: [], relations: [] },
+      density: '1x', analyzing: true,
+    } })
+    expect(wrapper.find('[data-ui="review-constellation.skeleton"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="review-constellation.progress"]').exists()).toBe(false)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   })
 
   it('omits inline sync precompute progress', () => {
@@ -819,16 +815,15 @@ describe('GcReviewConstellation', () => {
       analysis: null, density: '1x', analyzing: false,
     } })
     expect(wrapper.find('[data-ui="review-constellation.progress"]').exists()).toBe(false)
-    expect(wrapper.get('.review-canvas').attributes('aria-busy')).toBe('false')
+    expect(wrapper.get('.review-canvas').attributes('aria-busy')).toBeUndefined()
   })
 
   it('keeps analysis progress in Background jobs', () => {
     const wrapper = mount(GcReviewConstellation, { props: { analysis: null, density: '1x', analyzing: true } })
-    const state = wrapper.get('.review-constellation-empty')
-    expect(state.attributes('aria-hidden')).toBe('true')
-    expect(state.text()).toBe('')
-    expect(state.find('progress').exists()).toBe(false)
-    expect(state.findAll('button')).toHaveLength(0)
+    expect(wrapper.find('[data-ui="review-constellation.skeleton"]').exists()).toBe(false)
+    expect(wrapper.find('progress').exists()).toBe(false)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.get('.review-constellation-empty button').attributes('disabled')).toBeDefined()
   })
 
   it('gives the empty state a primary action that analyzes the pull request', async () => {
@@ -836,42 +831,65 @@ describe('GcReviewConstellation', () => {
     const action = wrapper.get('.review-constellation-empty button')
     expect(action.text()).toBe(REVIEW_ANALYSIS_COPY.analyze)
     expect(action.classes()).toContain('bg-ac')
+    expect(wrapper.text()).not.toContain(REVIEW_ANALYSIS_COPY.retry)
     expect(wrapper.find('.review-rail').exists()).toBe(false)
     await action.trigger('click')
     expect(wrapper.emitted('analyze')).toHaveLength(1)
   })
 
-  it('renders no inline recovery for a missing local clone', () => {
+  it('keeps a missing local clone neutral and leaves recovery to Messages', () => {
     const wrapper = mount(GcReviewConstellation, { props: {
-      analysis: null, density: '1x', repositoryUnavailable: true,
+      analysis: null, density: '1x', recovery: 'linkLocalRepository', repositoryUnavailable: true,
     } })
     expect(wrapper.find('.review-constellation-error').exists()).toBe(false)
-    expect(wrapper.get('.review-constellation-empty').findAll('button')).toHaveLength(0)
+    expect(wrapper.get('.review-constellation-empty').text()).not.toContain('Local clone required')
+    const buttons = wrapper.findAll('.review-constellation-empty button')
+    expect(buttons).toHaveLength(0)
     expect(wrapper.text()).not.toContain(REVIEW_ANALYSIS_COPY.retry)
+    expect(wrapper.emitted('linkRepository')).toBeUndefined()
+    expect(wrapper.emitted('analyze')).toBeUndefined()
   })
 
   it('hides retained review cards while repository linking is required and restores them after recovery', async () => {
-    const wrapper = mount(GcReviewConstellation, { props: { analysis: analysis(), density: '1x' } })
+    const wrapper = mount(GcReviewConstellation, { props: { analysis: analysis(), density: '1x', recovery: null } })
     expect(wrapper.find('.review-rail-stacks').exists()).toBe(true)
-    await wrapper.setProps({ repositoryUnavailable: true })
+    await wrapper.setProps({ recovery: 'linkLocalRepository', repositoryUnavailable: true })
     expect(wrapper.find('.review-rail-stacks').exists()).toBe(false)
     expect(wrapper.find('.review-canvas-stage').exists()).toBe(false)
-    expect(wrapper.get('.review-constellation-empty').findAll('button')).toHaveLength(0)
-    await wrapper.setProps({ repositoryUnavailable: false })
+    expect(wrapper.get('.review-constellation-empty').text()).not.toContain('Local clone required')
+    await wrapper.setProps({ recovery: null, repositoryUnavailable: false })
     expect(wrapper.find('.review-rail-stacks').exists()).toBe(true)
   })
 
-  it.each(['over-budget preparation', 'inventory refusal'])('keeps retained review cards visible with %s', error => {
+  it.each([null, 'linkLocalRepository'] as const)('keeps retained review cards visible when recovery is %s', recovery => {
     const wrapper = mount(GcReviewConstellation, { props: {
-      analysis: analysis(), density: '1x', repositoryUnavailable: false,
-      fileDiffs: { docs: { diff: null, loading: false, error } },
+      analysis: analysis(), density: '1x', recovery, repositoryUnavailable: false,
     } })
     expect(wrapper.find('.review-rail-stacks').exists()).toBe(true)
     expect(wrapper.find('.review-canvas-stage').exists()).toBe(true)
     expect(wrapper.find('.review-constellation-empty').exists()).toBe(false)
   })
 
-  it('keeps the canvas action focused on analysis', async () => {
+  it('leaves sync recovery to Messages', () => {
+    const wrapper = mount(GcReviewConstellation, {
+      props: { analysis: null, density: '1x', recovery: 'syncAndRetry', hasFailure: true },
+    })
+    expect(wrapper.findAll('.review-constellation-empty button')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain(REVIEW_ANALYSIS_COPY.retry)
+    expect(wrapper.emitted('recover')).toBeUndefined()
+    expect(wrapper.emitted('analyze')).toBeUndefined()
+  })
+
+  it('leaves failures without a recovery type to Messages', () => {
+    const wrapper = mount(GcReviewConstellation, {
+      props: { analysis: null, density: '1x', recovery: null, hasFailure: true },
+    })
+    expect(wrapper.find('.review-constellation-empty').exists()).toBe(true)
+    expect(wrapper.findAll('.review-constellation-empty button')).toHaveLength(0)
+    expect(wrapper.emitted('analyze')).toBeUndefined()
+  })
+
+  it('keeps the canvas action focused on analysis while recovery is pending', async () => {
     const wrapper = mount(GcReviewConstellation, {
       props: { analysis: null, density: '1x' },
     })
@@ -879,6 +897,11 @@ describe('GcReviewConstellation', () => {
     expect(action.text()).toBe(REVIEW_ANALYSIS_COPY.analyze)
     await action.trigger('click')
     expect(wrapper.emitted('analyze')).toHaveLength(1)
+    expect(wrapper.emitted('recover')).toBeUndefined()
+    await wrapper.setProps({ analyzing: true })
+    expect(wrapper.get('.review-constellation-empty button').text()).toBe(REVIEW_ANALYSIS_COPY.analyze)
+    expect(wrapper.get('.review-constellation-empty button').attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).not.toContain(REVIEW_ANALYSIS_COPY.retry)
   })
 
   it('keeps failed file diff text out of collapsed and expanded canvas cards', async () => {
@@ -1631,15 +1654,29 @@ describe('constellation QA regressions', () => {
           relationsTruncated: plan.relationsTruncated,
           stackIds: [stackId], fileIds: [], fileTreeStackIds: [stackId],
         },
+        pageErrors: { 0: 'Stack page unavailable.' },
+        pageLoading: { 0: false },
+        pageRecoveries: { 0: 'retry' },
       },
-      attrs: { 'page-loading': { 0: true } },
     })
     expect(wrapper.find('.review-constellation-empty').exists()).toBe(true)
+    expect(wrapper.findAll('.review-constellation-empty button')).toHaveLength(0)
+    const failedRow = wrapper.get(`[data-review-stack="${stackId}"]`)
+    expect(failedRow.attributes('disabled')).toBeDefined()
+    expect(failedRow.attributes('aria-label')).not.toBe(REVIEW_CONSTELLATION_COPY.pageLoad)
+    await failedRow.trigger('click')
+    expect(wrapper.emitted('requestOrdinal')).toBeUndefined()
+    expect(wrapper.text()).not.toContain('Stack page unavailable.')
+    expect(wrapper.text()).not.toContain(REVIEW_ANALYSIS_COPY.retry)
     expect(wrapper.find('[data-ui="review-constellation.page-progress"]').exists()).toBe(false)
     expect(wrapper.find('.review-constellation-empty button').exists()).toBe(false)
     expect(wrapper.text()).not.toMatch(/Loading/i)
     expect(wrapper.text()).not.toContain(REVIEW_CONSTELLATION_COPY.pageRetry)
     expect(wrapper.find('.review-stack-counts[role="status"]').exists()).toBe(false)
+    await wrapper.setProps({ pageRecoveries: { 0: 'reanalyze' } })
+    expect(wrapper.get(`[data-review-stack="${stackId}"]`).attributes('disabled')).toBeDefined()
+    expect(wrapper.findAll('.review-constellation-empty button')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain(REVIEW_ANALYSIS_COPY.reanalyze)
     await wrapper.setProps({ analysis: { ...plan, stacks: [reviewStack({ id: stackId, title: 'Pending', explanation: '', fileIds: plan.files.map(file => file.id) })] } })
     expect(wrapper.find('.review-constellation-empty').exists()).toBe(false)
   })

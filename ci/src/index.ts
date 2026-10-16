@@ -1742,13 +1742,13 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const sidecarArch = TAURI_LINUX_SIDECAR_ARCH[target]
     if (sidecarArch === undefined) throw new Error(TAURI_LINUX_TARGET_UNSUPPORTED)
     const sidecars = await sidecarBundle(source, sidecarArch)
-    const daemonBundles = new Map<string, Directory>()
+    const daemonArtifacts = new Map<string, Directory>()
     for (const daemonTarget of DAEMON_LINUX_TARGETS) {
-      daemonBundles.set(daemonTarget, await this.daemonBuildBody(source, daemonTarget))
+      daemonArtifacts.set(daemonTarget, await this.daemonBuildBody(source, daemonTarget))
     }
     const cargoJobs = await this.probedReleaseCargoJobs(source)
     const bundles = `${CARGO_TARGET_PATH}/${target}/release/bundle`
-    const builder = this.linuxTauriBuilder(source, target, cargoJobs, 'release', [TAURI_LINUX_BUNDLES], [], sidecars, daemonBundles)
+    const builder = this.linuxTauriBuilder(source, target, cargoJobs, 'release', [TAURI_LINUX_BUNDLES], [], sidecars, daemonArtifacts)
       .withExec(['sh', '-ec', [
         `mkdir -p ${TAURI_BUNDLE_OUTPUT}`,
         `set -- ${bundles}/deb/*.deb; test "$#" -eq 1 && test -f "$1"; install -m 0644 "$1" ${TAURI_BUNDLE_OUTPUT}/`,
@@ -1815,7 +1815,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     if (!SOURCE_REVISION_PATTERN.test(sourceRevision)) throw new Error(SOURCE_REVISION_INVALID)
   }
 
-  private linuxTauriBuilder(source: Directory, target: string, cargoJobs: number, profile: string, bundles: string[], flags: string[], sidecars?: Directory, daemonBundles?: Map<string, Directory>): Container {
+  private linuxTauriBuilder(source: Directory, target: string, cargoJobs: number, profile: string, bundles: string[], flags: string[], sidecars?: Directory, daemonArtifacts?: Map<string, Directory>): Container {
     const frontend = this.frontendContainer(source, cargoJobs)
       .withExec(['pnpm', 'install', '--frozen-lockfile'])
       .withExec(['pnpm', 'build'])
@@ -1850,8 +1850,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withFile('/src/src-tauri/resources/sidecar-manifest.json', sidecars.file('manifest.json'))
       .withDirectory('/src/src-tauri/resources/sidecars', sidecars)
     let resources = packaged
-    if (daemonBundles !== undefined) {
-      for (const [daemonTarget, bundle] of daemonBundles) {
+    if (daemonArtifacts !== undefined) {
+      for (const [daemonTarget, bundle] of daemonArtifacts) {
         resources = resources.withDirectory(`/src/src-tauri/resources/daemon-bundles/${daemonTarget}`, bundle)
       }
     }
@@ -1954,7 +1954,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     sourceRevision: string,
   ): Promise<Directory> {
     const executable = await this.tauriMacosExperimentalBuildBody(source, macosSdk, sourceRevision, false, target)
-    const daemonBundle = await this.daemonMacosBuildBody(source, macosSdk)
+    const daemonArtifact = await this.daemonMacosBuildBody(source, macosSdk)
     const assembler = dag.container()
       .from(YOUTRACK_IMAGE)
       .withFile('/app/ngg', executable.file('ngg'))
@@ -1965,7 +1965,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withFile('/app/resources/NOTICE', source.file('NOTICE'))
       .withFile('/app/resources/THIRD_PARTY_NOTICES.txt', source.file('THIRD_PARTY_NOTICES.txt'))
       .withFile('/app/resources/LIBGIT2_COPYING', source.file('vendor/libgit2-sys/libgit2/COPYING'))
-      .withDirectory(`/app/resources/daemon-bundles/${DAEMON_MACOS_TARGET}`, daemonBundle)
+      .withDirectory(`/app/resources/daemon-bundles/${DAEMON_MACOS_TARGET}`, daemonArtifact)
       .withFile('/app/macos_app_bundle.py', source.file(MACOS_APP_BUNDLE))
       .withExec([
         'python3', '/app/macos_app_bundle.py',

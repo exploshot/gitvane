@@ -32,7 +32,6 @@ export const WORKSPACE_COPY = {
   notChecked: 'Status not checked',
   openToCheck: 'Access not granted. Reopen this repository to continue.',
   identityChangedSource: 'Repository access',
-  remoteClosed: 'Open this remote repository to load status',
   remoteReopenFailed: 'Could not reopen this remote repository.',
   accessUnavailable: 'Repository access is unavailable',
   stale: 'Showing the last saved status.',

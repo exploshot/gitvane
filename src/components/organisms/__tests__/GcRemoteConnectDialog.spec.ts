@@ -11,6 +11,8 @@ import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 import { REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRecentRepositories } from '@/stores/recentRepositories'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
 import { expectNoClippingAncestor } from '@/tests/harness/invariants'
 
 const commands = vi.hoisted(() => ({
@@ -22,7 +24,8 @@ vi.mock('@/types/generated/bindings', () => ({ commands }))
 const navigation = vi.hoisted(() => ({ openPath: vi.fn() }))
 vi.mock('@/composables/useRepositoryNavigation', () => ({ useRepositoryNavigation: () => navigation }))
 
-const ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_12345678901'
+const REMOTE_SESSION_ID = 'session_a_1234567'
+const ENDPOINT = `remote://${REMOTE_SESSION_ID.length}-${REMOTE_SESSION_ID}-incarnation_12345/grant_12345678901`
 
 enableAutoUnmount(afterEach)
 beforeEach(() => {
@@ -72,7 +75,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
   it('replaces an opaque recent after its dialog connection opens the repository', async () => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
     commands.connect.mockResolvedValue({ status: 'ok', data: {
-      schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
+      schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345',
       daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
       repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'Old repo',
         repositoryPath: '/home/ada/project' }],
@@ -92,10 +95,39 @@ describe('GcRemoteConnectDialog manual entry', () => {
 
     const replacement = remoteRecentRepositoryUri({ host: 'box-96core', user: '', port: SSH_CONFIG_PORT,
       path: '/home/ada/project', label: 'Old repo' })
-    expect(navigation.openPath).toHaveBeenCalledWith(ENDPOINT)
+    expect(navigation.openPath).toHaveBeenCalledWith(ENDPOINT, null, { publishFailure: false })
     expect(recent.repositories).toHaveLength(1)
     expect(recent.repositories[0]?.path).toBe(replacement)
     expect(commands.replaceRecentRepositories).toHaveBeenCalledWith(expect.anything(), [expect.objectContaining({ path: replacement })])
+  })
+
+  it('keeps a failed opaque reconnect under one recent identity', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({ status: 'error', error: { code: 'remote_connect', message: 'Host unreachable' } })
+    const wrapper = mountDialog()
+    wrapper.vm.show({ legacyRecentPath: ENDPOINT, label: 'Old repo' })
+    await flushPromises()
+    await wrapper.get('[data-ui="remote-connect.manual-entry"]').trigger('click')
+    await wrapper.get('[data-ui="remote-connect.host"]').setValue('box-96core')
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue('/home/ada/project')
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+
+    const messages = useMessagesStore()
+    const tasks = useBackgroundTasksStore()
+    expect(commands.connect).toHaveBeenCalledTimes(1)
+    expect(navigation.openPath).not.toHaveBeenCalled()
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]).toMatchObject({ key: `remote-reopen:${ENDPOINT}`,
+      identity: { kind: 'remote-connect', subject: ENDPOINT }, text: 'Host unreachable' })
+    expect(tasks.failures).toHaveLength(1)
+    expect(tasks.failures[0]).toMatchObject({ repoPath: ENDPOINT, identityKey: ENDPOINT,
+      message: 'Host unreachable' })
+    const failed = tasks.failures[0]
+    if (failed === undefined) throw new Error('Opaque reconnect must have a Background jobs failure')
+    tasks.retry(failed.id)
+    await flushPromises()
+    expect(useDashboardRepositoriesStore().remoteConnectRequest?.path).toBe(ENDPOINT)
   })
 
   it('keeps the NGG-272 host focus note within the comment rule', () => {
@@ -118,7 +150,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
     commands.connect.mockResolvedValue({
       status: 'ok',
       data: {
-        schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+        schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
         repositories: [],
       },
     })
@@ -187,7 +219,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
     commands.connect.mockResolvedValue({
       status: 'ok',
       data: {
-        schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+        schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
         repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
       },
     })
@@ -269,9 +301,8 @@ describe('GcRemoteConnectDialog manual entry', () => {
     expect(error).not.toContain('only to 64-bit Linux')
   })
 
-  // see NGG-62: marc reported no visual feedback while connecting - the
-  // submit control must go busy in flight and clear on every outcome.
-  it('marks the submit control busy while connecting and clears it on success', async () => {
+  // see NGG-62
+  it('disables submit without inline progress while Background jobs tracks connection', async () => {
     const pinia = createPinia()
     const connections = useRemoteConnectionsStore(pinia)
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
@@ -285,16 +316,23 @@ describe('GcRemoteConnectDialog manual entry', () => {
     await vi.waitFor(() => { expect(connections.connecting).toBe(true) })
     const submit = wrapper.get('[data-ui="remote-connect.submit"]')
     await vi.waitFor(() => { expect((submit.element as HTMLButtonElement).disabled).toBe(true) })
-    expect(submit.attributes('aria-busy')).toBe('true')
+    expect(submit.attributes('aria-busy')).toBeUndefined()
+    expect(submit.text()).toBe(REMOTE_CONNECT_COPY.connect)
+    expect(submit.find('svg').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(REMOTE_CONNECT_COPY.connecting)
+    const tasks = useBackgroundTasksStore(pinia)
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]).toMatchObject({ phase: 'running', subject: REMOTE_CONNECT_COPY.connecting })
     resolveConnect({
       status: 'ok',
       data: {
-        schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+        schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
         repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
       },
     })
     await submitted
     await vi.waitFor(() => { expect(connections.connecting).toBe(false) })
+    expect(tasks.tasks).toHaveLength(0)
   })
 
   it('clears the busy submit control after a failed connect attempt', async () => {
@@ -307,6 +345,12 @@ describe('GcRemoteConnectDialog manual entry', () => {
     await openAndFill(wrapper)
     const submitted = wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
     await vi.waitFor(() => { expect(connections.connecting).toBe(true) })
+    const pendingSubmit = wrapper.get('[data-ui="remote-connect.submit"]')
+    expect((pendingSubmit.element as HTMLButtonElement).disabled).toBe(true)
+    expect(pendingSubmit.text()).toBe(REMOTE_CONNECT_COPY.connect)
+    expect(pendingSubmit.attributes('aria-busy')).toBeUndefined()
+    expect(wrapper.text()).not.toContain(REMOTE_CONNECT_COPY.connecting)
+    expect(useBackgroundTasksStore(pinia).tasks).toHaveLength(1)
     resolveConnect({
       status: 'error',
       error: { code: 'remote_connect', message: 'raw transport detail', remoteConnect: { schemaVersion: 2, code: 'tunnelFailed', phase: 'launch', exitCode: null, cleanupCode: null, stagingPath: null } },
@@ -315,7 +359,9 @@ describe('GcRemoteConnectDialog manual entry', () => {
     await vi.waitFor(() => { expect(connections.connecting).toBe(false) })
     const submit = wrapper.get('[data-ui="remote-connect.submit"]')
     expect((submit.element as HTMLButtonElement).disabled).toBe(false)
-    expect(submit.attributes('aria-busy')).toBe('false')
+    expect(submit.attributes('aria-busy')).toBeUndefined()
+    expect(useBackgroundTasksStore(pinia).tasks).toHaveLength(0)
+    expect(useBackgroundTasksStore(pinia).failures).toHaveLength(1)
   })
 })
 
@@ -408,7 +454,7 @@ describe('GcRemoteConnectDialog host list states', () => {
     commands.connect.mockResolvedValue({
       status: 'ok',
       data: {
-        schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+        schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
         repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
       },
     })
@@ -438,7 +484,7 @@ describe('GcRemoteConnectDialog host list states', () => {
     commands.connect.mockResolvedValue({
       status: 'ok',
       data: {
-        schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+        schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
         repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
       },
     })
@@ -588,7 +634,7 @@ describe('GcRemoteConnectDialog consent recovery', () => {
   const SUCCESS_CATALOG = {
     status: 'ok' as const,
     data: {
-      schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'missing',
+      schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'missing',
       repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
     },
   }

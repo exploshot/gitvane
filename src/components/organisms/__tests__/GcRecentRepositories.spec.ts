@@ -36,7 +36,8 @@ vi.mock('@/types/generated/bindings', async (importOriginal) => {
 
 const REMOTE_DRAFT = { host: 'remote-host', user: 'ada', port: 22, path: '/home/ada/repo', label: 'Remote repo' }
 const REMOTE_RECENT_URI = remoteRecentRepositoryUri(REMOTE_DRAFT)
-const REMOTE_ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_12345678901'
+const REMOTE_SESSION_ID = 'session_a_1234567'
+const REMOTE_ENDPOINT = `remote://${REMOTE_SESSION_ID.length}-${REMOTE_SESSION_ID}-incarnation_12345/grant_12345678901`
 
 enableAutoUnmount(afterEach)
 beforeEach(() => {
@@ -65,7 +66,7 @@ describe('GcRecentRepositories', () => {
   it('reconnects a saved remote URI and opens the returned endpoint without a local picker', async () => {
     const { wrapper, recent, repository } = mountRecent()
     recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
-    connect.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, sessionId: 'session_a_1234567',
+    connect.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, sessionId: REMOTE_SESSION_ID,
       incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
       repositories: [{ endpoint: REMOTE_ENDPOINT, grantId: 'grant_12345678901',
         label: REMOTE_DRAFT.label, repositoryPath: REMOTE_DRAFT.path }] } })
@@ -78,6 +79,11 @@ describe('GcRecentRepositories', () => {
     const card = wrapper.getComponent(GcRepoCard)
     expect(card.props('regrant')).toBe(false)
     expect(card.get('.repo-open').text()).toBe(WORKSPACE_COPY.openRecent)
+    expect(card.text()).toContain(REMOTE_DRAFT.label)
+    expect(card.text()).toContain(`${REMOTE_DRAFT.host}:${REMOTE_DRAFT.path}`)
+    expect(card.get('.repo-identity').text().replace(/\s+/g, ''))
+      .toBe(`${REMOTE_DRAFT.label}${REMOTE_DRAFT.host}:${REMOTE_DRAFT.path}`.replace(/\s+/g, ''))
+    expect(card.find('[role="status"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="repository-unavailable-badge"]').exists()).toBe(false)
     await card.get('.repo-open').trigger('click')
     await flushPromises()
@@ -86,7 +92,7 @@ describe('GcRecentRepositories', () => {
     expect(connect).toHaveBeenCalledWith(expect.objectContaining({ host: REMOTE_DRAFT.host,
       user: REMOTE_DRAFT.user, port: REMOTE_DRAFT.port,
       repository: { label: REMOTE_DRAFT.label, path: REMOTE_DRAFT.path } }))
-    expect(load).toHaveBeenCalledWith(REMOTE_ENDPOINT, expect.any(String))
+    expect(load).toHaveBeenCalledWith(REMOTE_ENDPOINT, expect.any(String), false, false)
     expect(useRemoteConnectionsStore().recordFor(REMOTE_ENDPOINT)).not.toBeNull()
   })
 
@@ -100,13 +106,17 @@ describe('GcRecentRepositories', () => {
     await flushPromises()
 
     expect(openRepository).not.toHaveBeenCalled()
+    expect(connect).toHaveBeenCalledTimes(1)
     expect(messages.items).toHaveLength(1)
     expect(messages.items[0]).toMatchObject({ key: `remote-reopen:${REMOTE_RECENT_URI}`,
       identity: { kind: 'remote-connect', subject: REMOTE_RECENT_URI }, text: 'Host unreachable',
       action: { label: REMOTE_CONNECT_COPY.retry } })
     expect(toasts.items).toHaveLength(0)
-    expect(useBackgroundTasksStore().tasks).toHaveLength(0)
-    expect(useBackgroundTasksStore().history).toHaveLength(0)
+    const tasks = useBackgroundTasksStore()
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(1)
+    expect(tasks.failures[0]).toMatchObject({ repoPath: REMOTE_RECENT_URI, identityKey: REMOTE_RECENT_URI,
+      message: 'Host unreachable' })
     expect(wrapper.text()).not.toContain('Host unreachable')
     const message = messages.items[0]
     if (message === undefined) throw new Error('Remote failure must have a message')
@@ -114,6 +124,37 @@ describe('GcRecentRepositories', () => {
     await flushPromises()
     expect(connect).toHaveBeenCalledTimes(2)
     expect(messages.items).toHaveLength(1)
+  })
+
+  it('keeps a failed remote repository load under the recent identity and retries reconnect', async () => {
+    const { wrapper, recent, repository, messages } = mountRecent()
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
+    connect.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      repositories: [{ endpoint: REMOTE_ENDPOINT, grantId: 'grant_12345678901',
+        label: REMOTE_DRAFT.label, repositoryPath: REMOTE_DRAFT.path }] } })
+    const failure = { code: 'repository_not_in_session', message: 'Repository load failed' }
+    vi.spyOn(repository, 'loadRepository').mockResolvedValue({ status: 'unavailable', error: failure })
+    await wrapper.vm.$nextTick()
+
+    await wrapper.get('.repo-open').trigger('click')
+    await flushPromises()
+
+    const tasks = useBackgroundTasksStore()
+    expect(connect).toHaveBeenCalledTimes(1)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]).toMatchObject({ key: `remote-reopen:${REMOTE_RECENT_URI}`,
+      identity: { kind: 'remote-connect', subject: REMOTE_RECENT_URI }, text: failure.message })
+    expect(tasks.failures).toHaveLength(1)
+    expect(tasks.failures[0]).toMatchObject({ repoPath: REMOTE_RECENT_URI,
+      identityKey: REMOTE_RECENT_URI, message: failure.message })
+    const failed = tasks.failures[0]
+    if (failed === undefined) throw new Error('Remote reopen must have a Background jobs failure')
+    tasks.retry(failed.id)
+    await flushPromises()
+    expect(connect).toHaveBeenCalledTimes(2)
+    expect(messages.items).toHaveLength(1)
+    expect(tasks.failures).toHaveLength(1)
   })
 
   it('shows remote reconnect progress only in Background jobs', async () => {
@@ -127,6 +168,7 @@ describe('GcRecentRepositories', () => {
     await flushPromises()
 
     const tasks = useBackgroundTasksStore()
+    expect(connect).toHaveBeenCalledTimes(1)
     expect(tasks.tasks).toHaveLength(1)
     expect(tasks.tasks[0]).toMatchObject({ identityKey: REMOTE_RECENT_URI, phase: 'running' })
     expect(messages.items).toHaveLength(0)

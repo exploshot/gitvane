@@ -42,7 +42,8 @@ const filteredRepositories = computed(() => {
   return (statusIssuesOnly.value ? statusIssues.value : repositories.value)
     .filter((recent) => !props.attentionOnly || attentionPathSet.value.has(recent.path))
     .filter((recent) => recent.displayName.toLocaleLowerCase().includes(search) || recent.displayPath.toLocaleLowerCase().includes(search))
-    .sort((left, right) => Number(right.endpoint === repoPath.value) - Number(left.endpoint === repoPath.value))
+    .sort((left, right) => Number(right.endpoint !== null && right.endpoint === repoPath.value)
+      - Number(left.endpoint !== null && left.endpoint === repoPath.value))
 })
 const visibleRepositories = computed(() => (showAll.value || statusIssuesOnly.value || props.attentionOnly || query.value.length > 0) ? filteredRepositories.value : filteredRepositories.value.slice(0, RECENT_REPOSITORIES_PREVIEW))
 const dateFormatter = new Intl.DateTimeFormat(UI_LOCALE, OPENED_DATE_FORMAT)
@@ -145,7 +146,7 @@ defineExpose({ showAllRepositories })
       >
         <template #status>
           <GcStatusPill v-if="recent.phase === 'unavailable'" data-ui="repository-unavailable-badge" role="status" tone="neutral" :label="WORKSPACE_COPY.attentionBadge" />
-          <span v-else-if="recent.phase !== 'ready'" role="status">{{ recent.phase === 'loading' ? WORKSPACE_COPY.checking : recent.message ?? WORKSPACE_COPY.notChecked }}</span>
+          <span v-else-if="recent.phase !== 'ready' && recent.phase !== 'remoteClosed'" role="status">{{ recent.phase === 'loading' ? WORKSPACE_COPY.checking : recent.message ?? WORKSPACE_COPY.notChecked }}</span>
         </template>
         <template #branch>
           <template v-if="recent.summary">

@@ -225,41 +225,49 @@ async function backToHosts(): Promise<void> {
 async function attemptConnect(): Promise<void> {
   emptyCatalog.value = false
   const legacyPath = legacyRecentPath.value
-  const task = legacyPath === null ? null : backgroundTasks.begin({ phase: 'running', kind: 'component-progress',
-    subject: copy.connecting, identityKey: legacyPath })
+  const task = backgroundTasks.begin({ phase: 'running', kind: 'component-progress', repoPath: legacyPath,
+    subject: copy.connecting, identityKey: legacyPath ?? JSON.stringify([draft.value.host, draft.value.port, draft.value.path]) })
   const catalog = await connections.connect(draft.value, { reportFailure: legacyPath === null })
   if (catalog === null) {
-    if (task !== null) backgroundTasks.abandon(task)
-    if (legacyPath !== null) dashboard.reportRemoteReopenFailure(legacyPath, connections.failureMessage ?? copy.connectFailed)
+    if (legacyPath !== null) dashboard.reportRemoteReopenFailure(legacyPath, connections.failureMessage ?? copy.connectFailed, task)
+    else backgroundTasks.fail(task, connections.failureMessage ?? copy.connectFailed, null, false)
     return
   }
   const binding = catalog.repositories[0]
   if (binding === undefined) {
-    if (task !== null) backgroundTasks.abandon(task)
-    if (legacyPath !== null) dashboard.reportRemoteReopenFailure(legacyPath, copy.catalogEmpty)
-    else emptyCatalog.value = true
+    if (legacyPath !== null) dashboard.reportRemoteReopenFailure(legacyPath, copy.catalogEmpty, task)
+    else {
+      backgroundTasks.fail(task, copy.catalogEmpty, null, true)
+      emptyCatalog.value = true
+    }
     return
   }
   const returningToClone = clones.consumeRemoteConnectReturn()
   resetForm()
   open.value = false
-  if (returningToClone && legacyPath === null) { emit('return-to-clone'); return }
+  if (returningToClone && legacyPath === null) {
+    backgroundTasks.settle(task)
+    emit('return-to-clone')
+    return
+  }
   try {
-    const result = await navigation.openPath(binding.endpoint)
+    const result = legacyPath === null ? await navigation.openPath(binding.endpoint)
+      : await navigation.openPath(binding.endpoint, null, { publishFailure: false })
     if (legacyPath !== null) {
       if (result.status === 'unavailable') {
-        if (task !== null) backgroundTasks.abandon(task)
-        dashboard.reportRemoteReopenFailure(legacyPath, result.error?.message ?? copy.connectFailed)
+        dashboard.reportRemoteReopenFailure(legacyPath, result.error?.message ?? copy.connectFailed, task)
       } else {
-        if (task !== null) backgroundTasks.settle(task)
+        backgroundTasks.settle(task)
         recent.replaceLegacyRemoteRepository(legacyPath, binding.endpoint)
         useMessagesStore().dismissKey(`remote-reopen:${legacyPath}`)
       }
-    }
+    } else backgroundTasks.settle(task)
   } catch (reason: unknown) {
-    if (task !== null) backgroundTasks.abandon(task)
-    if (legacyPath !== null) dashboard.reportRemoteReopenFailure(legacyPath, errorMessage(reason, copy.connectFailed))
-    else throw reason
+    if (legacyPath !== null) dashboard.reportRemoteReopenFailure(legacyPath, errorMessage(reason, copy.connectFailed), task)
+    else {
+      backgroundTasks.fail(task, errorMessage(reason, copy.connectFailed), null, true)
+      throw reason
+    }
   }
 }
 
@@ -355,10 +363,8 @@ defineExpose({ show, close })
             <GcButton size="sm" type="button" data-ui="remote-connect.cancel" :disabled="connections.connecting" @click="close">{{ copy.cancel }}</GcButton>
             <GcButton size="sm" variant="primary"
               type="submit" data-ui="remote-connect.submit" :disabled="connections.connecting"
-              :aria-busy="connections.connecting"
             >
-              <GcIcon v-if="connections.connecting" name="spinner" size="control" class="animate-spin" />
-              {{ connections.connecting ? copy.connecting : copy.connect }}
+              {{ copy.connect }}
             </GcButton>
           </div>
         </form>
@@ -413,10 +419,8 @@ defineExpose({ show, close })
             <GcButton size="sm" type="button" data-ui="remote-connect.cancel" :disabled="connections.connecting" @click="close">{{ copy.cancel }}</GcButton>
             <GcButton size="sm" variant="primary"
               type="submit" data-ui="remote-connect.submit" :disabled="connections.connecting"
-              :aria-busy="connections.connecting"
             >
-              <GcIcon v-if="connections.connecting" name="spinner" size="control" class="animate-spin" />
-              {{ connections.connecting ? copy.connecting : copy.connect }}
+              {{ copy.connect }}
             </GcButton>
           </div>
         </form>

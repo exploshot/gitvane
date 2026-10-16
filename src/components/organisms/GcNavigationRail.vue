@@ -85,12 +85,12 @@ function navigate(view: ShellView): void {
           :label="connectedAccount?.login ?? PROVIDER_COPY.accountMenu"
        />
         <template #panel>
-          <div class="flex flex-col gap-gc-2" role="none">
+          <div role="none">
             <div v-for="account in accounts" :key="account.connectionId" class="flex items-center gap-gc-8 px-gc-8 py-gc-6 text-gc-12 text-tx2" role="presentation">
               <GcProviderIcon :kind="account.kind" />
               <span class="min-w-0 truncate">{{ account.login }}</span>
             </div>
-            <GcButton unstyled type="button" role="menuitem" class="rounded-gc-6 px-gc-8 py-gc-7 text-left text-gc-12 text-tx hover:bg-elev" @click="shell.openSettings('accounts')">
+            <GcButton unstyled type="button" role="menuitem" @click="shell.openSettings('accounts')">
               {{ PROVIDER_COPY.manageAccounts }}
             </GcButton>
           </div>

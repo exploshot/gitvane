@@ -428,6 +428,7 @@ async fn the_request_the_gate_enforces_states_the_destination_the_digest_and_the
     assert_eq!(request.artifacts()[0].binary_version, env!("CARGO_PKG_VERSION"));
     let rendered = serde_json::to_value(request).unwrap();
     assert_eq!(rendered["remoteExecutableName"], REMOTE_CONSENT_EXECUTABLE_NAME);
+    // see NGG-1817
     assert_eq!(rendered["remoteRuntimePath"], "/tmp/gv-1000");
     assert_eq!(rendered["runsAsInvokingSshUser"], true);
     assert_eq!(rendered["stagingRemovedAfterLaunch"], true);
@@ -441,8 +442,7 @@ fn consent_request(artifact: &Arc<VerifiedDaemonArtifact>) -> RemoteDeploymentCo
         .unwrap()
 }
 
-// NGG-278: the only public route to a DeploymentConsentToken is a granted
-// DaemonDeploymentConsent::authorize call; the type has no public constructor.
+// see NGG-278
 #[test]
 fn a_refusing_authority_never_yields_a_consent_token() {
     let fixture = Fixture::new();
@@ -469,18 +469,9 @@ async fn a_granted_authorize_call_yields_a_token_that_discover_ssh_host_accepts(
         pinned_proxy_command: None,
         pinned_proxy_jump: None,
     };
-    let outcome = discover_ssh_host(&staging, &token).await;
-    match &outcome {
-        Ok(_) => panic!("the fixture ssh shim always exits nonzero; success is unexpected"),
-        Err(RemoteConnectError::ConsentMissing)
-        | Err(RemoteConnectError::ConsentArtifactUnapproved)
-        | Err(RemoteConnectError::ConsentUnreadable) => {
-            panic!("discover_ssh_host must trust the already-granted token, not re-run consent")
-        }
-        Err(_) => {}
-    }
-    assert!(
-        fixture.ssh_marker().exists(),
-        "a real token must let discover_ssh_host reach the ssh binary"
-    );
+    // see NGG-1817
+    let capabilities = discover_ssh_host(&staging, &token).await.unwrap();
+    assert_eq!(capabilities.target(), host_target());
+    assert_eq!(capabilities.uid(), 1000);
+    assert_eq!(capabilities.runtime_base(), "/tmp/gv-1000");
 }

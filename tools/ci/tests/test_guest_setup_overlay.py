@@ -20,6 +20,9 @@ def setup_harness_source():
                                             '#define SETUP_OUTPUT_DIRECTORY ',
                                             '#define SETUP_OUTPUT_TMP ', '#define SETUP_OUTPUT_UPPER ',
                                             '#define SETUP_OUTPUT_WORK ',
+                                            '#define SETUP_COMPLETE_MARKER ',
+                                            '#define SETUP_COMPLETE_VALUE ',
+                                            '#define SETUP_DEPENDENCY_ROOT ',
                                             '#define SETUP_OVERLAY_OPTIONS_BYTES ',
                                             '#define SETUP_STAGE_PATH_BYTES ')))
     return '\n'.join((defines, r'''
@@ -110,7 +113,9 @@ static int fake_mount(const char *source, const char *target,
         return 0;
     }
     if (source != NULL && strcmp(source, "overlay") == 0
-        && strcmp(target, TASK_ROOT) == 0 && filesystem != NULL
+        && strcmp(target, saw_stage_bind > saw_overlay
+            ? TASK_ROOT : SETUP_DEPENDENCY_ROOT) == 0
+        && filesystem != NULL
         && strcmp(filesystem, "overlay") == 0 && flags == (MS_NODEV | MS_NOSUID)
         && data != NULL && strcmp(data, "lowerdir=" TASK_ROOT
             ",upperdir=" SETUP_OUTPUT_UPPER ",workdir=" SETUP_OUTPUT_WORK) == 0) {
@@ -157,19 +162,51 @@ static int guest_read(const char *name, const char *content)
     ssize_t count = read(descriptor, bytes, sizeof(bytes) - 1);
     return close(descriptor) == 0 && count >= 0 && strcmp(bytes, content) == 0 ? 0 : -1;
 }
+static int agent_write(const char *name, const char *content)
+{
+    char host[4096];
+    char guest[4096];
+    int length = snprintf(guest, sizeof(guest), TASK_ROOT "/%s", name);
+    if (length < 0 || (size_t)length >= sizeof(guest)
+        || mapped_path(guest, host, sizeof(host)) != 0) { return -1; }
+    int descriptor = open(host, O_WRONLY | O_TRUNC);
+    if (descriptor < 0) { return -1; }
+    size_t size = strlen(content);
+    int written = write(descriptor, content, size) == (ssize_t)size;
+    return close(descriptor) == 0 && written ? 0 : -1;
+}
+static int record_marker(void)
+{
+    char host[4096];
+    if (mapped_path(SETUP_COMPLETE_MARKER, host, sizeof(host)) != 0) { return -1; }
+    int descriptor = open(host, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (descriptor < 0) { return -1; }
+    char value = SETUP_COMPLETE_VALUE;
+    int written = write(descriptor, &value, 1) == 1;
+    return close(descriptor) == 0 && written ? 0 : -1;
+}
 int main(int argc, char **argv)
 {
-    if (argc != 2) { return 2; }
+    if (argc != 2 && argc != 3) { return 2; }
     host_root = argv[1];
+    if (argc == 3 && strcmp(argv[2], "restore") == 0) {
+        if (prepare_agent_workspace() != 0) { return 61; }
+        if (mount_namespace != 1 || saw_overlay != 1) { return 62; }
+        if (guest_read("installed.txt", "setup dependency") != 0) { return 63; }
+        if (agent_write("tracked.txt", "restored agent edit") != 0) { return 64; }
+        return 0;
+    }
     char environment[] = SETUP_STAGE_NAME "=" SETUP_STAGE_PREFIX "overlay";
     struct task task = { .environment = { environment, NULL } };
     if (prepare_setup_workspace(&task) != 0 || mount_namespace != 1
         || saw_stage_bind != 1 || saw_readonly != 1 || saw_tmp_bind != 1
-        || saw_overlay != 1 || guest_write("installed.txt", "setup dependency") != 0) {
+        || saw_overlay != 1 || guest_write("installed.txt", "setup dependency") != 0
+        || record_marker() != 0) {
         return 3;
     }
     if (prepare_agent_workspace() != 0 || mount_namespace != 2
-        || saw_overlay != 2 || guest_read("installed.txt", "setup dependency") != 0) {
+        || saw_overlay != 2 || guest_read("installed.txt", "setup dependency") != 0
+        || agent_write("tracked.txt", "agent edit") != 0) {
         return 4;
     }
     char base[4096];
@@ -183,12 +220,14 @@ int main(int argc, char **argv)
 
 
 class GuestSetupOverlayTests(unittest.TestCase):
-    def test_setup_and_agent_namespace_overlay_keeps_worktree_unmodified(self):
+    def test_setup_output_stays_isolated_and_agent_edit_survives_teardown(self):
         compiler = shutil.which('cc')
         self.assertIsNotNone(compiler)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'worktree/.gitvane-setup-overlay').mkdir(parents=True)
+            (root / 'worktree/tracked.txt').write_text('original')
+            (root / 'run/gitvane').mkdir(parents=True)
             (root / 'scratch').mkdir()
             program = root / 'overlay-harness'
             built = subprocess.run(
@@ -203,6 +242,58 @@ class GuestSetupOverlayTests(unittest.TestCase):
             self.assertEqual((root / 'scratch/agent-setup-output/upper/installed.txt').read_text(),
                              'setup dependency')
             self.assertFalse((root / 'worktree/.gitvane-setup-overlay/installed.txt').exists())
+            self.assertFalse((root / 'worktree/installed.txt').exists())
+            self.assertEqual((root / 'worktree/tracked.txt').read_text(), 'agent edit')
+
+    def test_restored_setup_prepares_fresh_mount_and_reaches_agent(self):
+        compiler = shutil.which('cc')
+        self.assertIsNotNone(compiler)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'worktree').mkdir()
+            (root / 'worktree/tracked.txt').write_text('original')
+            (root / 'run/gitvane').mkdir(parents=True)
+            upper = root / 'scratch/agent-setup-output/upper'
+            upper.mkdir(parents=True, mode=0o700)
+            upper.parent.chmod(0o700)
+            (upper / 'installed.txt').write_text('setup dependency')
+            (upper.parent / 'complete').write_text('1')
+            program = root / 'overlay-harness'
+            built = subprocess.run(
+                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+                 '-x', 'c', '-', '-o', str(program)],
+                input=setup_harness_source(), text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(built.returncode, 0, built.stderr)
+            result = subprocess.run([str(program), str(root), 'restore'],
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue((root / 'scratch/agent-setup-output/work').is_dir())
+            self.assertEqual((root / 'worktree/tracked.txt').read_text(), 'restored agent edit')
+            self.assertFalse((root / 'worktree/installed.txt').exists())
+
+    def test_restored_setup_without_recorded_output_refuses_agent(self):
+        compiler = shutil.which('cc')
+        self.assertIsNotNone(compiler)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'worktree').mkdir()
+            (root / 'worktree/tracked.txt').write_text('original')
+            (root / 'run/gitvane').mkdir(parents=True)
+            output = root / 'scratch/agent-setup-output'
+            output.mkdir(parents=True, mode=0o700)
+            (output / 'complete').write_text('1')
+            program = root / 'overlay-harness'
+            built = subprocess.run(
+                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+                 '-x', 'c', '-', '-o', str(program)],
+                input=setup_harness_source(), text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(built.returncode, 0, built.stderr)
+            result = subprocess.run([str(program), str(root), 'restore'],
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 61, result.stderr)
+            self.assertEqual((root / 'worktree/tracked.txt').read_text(), 'original')
 
 
 if __name__ == '__main__':

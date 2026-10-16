@@ -4607,6 +4607,100 @@ async fn non_subscription_runner_passes_toolchain_path_to_setup_and_agent() {
     runner.stop(&handle).await.expect("stop");
 }
 
+#[tokio::test]
+async fn restored_setup_image_skips_setup_and_launches_agent() {
+    const EXT4_MAGIC_OFFSET: usize = 1080;
+    const EXT4_MAGIC: [u8; 2] = [0x53, 0xef];
+    let fixture = Fixture::new(None);
+    *fixture.doorbell_reply.lock().expect("reply") = guest_frame(GUEST_ACK);
+    let requests = Arc::clone(&fixture.doorbell_requests);
+    let (_lease, worktree_handle) = contained_service(&fixture);
+    let cache = Arc::new(AgentEnvironmentCache::open(fixture._root.path()).expect("cache"));
+    let snapshot_key = "d".repeat(64);
+    let image = fixture._root.path().join("recorded-setup.img");
+    let mut bytes = vec![0; SCRATCH_BYTES as usize];
+    bytes[EXT4_MAGIC_OFFSET..EXT4_MAGIC_OFFSET + EXT4_MAGIC.len()].copy_from_slice(&EXT4_MAGIC);
+    fs::write(&image, bytes).expect("recorded setup image");
+    cache.publish(&snapshot_key, &image).expect("publish setup image");
+    cache.record_setup(&snapshot_key).expect("record setup key");
+    let context = RunContext {
+        run_id: fixture.spec.description().run_id,
+        attempt: RunAttempt::new(1),
+        account_lease: None,
+        egress_account_id: None,
+        worktree: fixture.worktree.clone(),
+        required_isolation: IsolationClass::MicroVm,
+        lease_fence: RepositoryLeaseFence::new(FENCE).expect("fence"),
+        repository_path: fixture
+            ._root
+            .path()
+            .join("checkout")
+            .to_str()
+            .expect("checkout")
+            .to_owned(),
+        worktree_handle,
+        owner: CONTAINED_OWNER.to_owned(),
+        task: CONTAINED_TASK.to_owned(),
+        input: AgentRunInput::new(
+            BoundedText::new(CONTAINED_TASK.to_owned()).expect("text"),
+            Vec::new(),
+        )
+        .expect("input"),
+        timing: contained_timing(),
+        launch: WorkerProcessLaunch {
+            profile: Arc::new(
+                WorkerProcessProfile::new(PathBuf::from(CONTAINED_PROFILE), Vec::new(), Vec::new())
+                    .expect("profile"),
+            ),
+            input: None,
+            limits: WorkerProcessLimits {
+                max_runtime: CONTAINED_RUNTIME,
+                termination_grace: CONTAINED_WAIT,
+                drain_deadline: CONTAINED_WAIT,
+                output_updates: CONTAINED_OUTPUT_CAPACITY,
+            },
+        },
+        lane_launch: None,
+        guest_mcp: None,
+        environment: Some(AgentEnvironmentRun {
+            snapshot_key: snapshot_key.clone(),
+            setup: vec![AgentEnvironmentCommand {
+                executable: "true".to_owned(),
+                args: Vec::new(),
+            }],
+            setup_network: Vec::new(),
+            agent_network: Vec::new(),
+            toolchain_layers: Vec::new(),
+            cli_layers: Vec::new(),
+            prepared_key: Some(agents::PreparedEnvironmentKey {
+                architecture: GuestArchitecture::X86_64,
+                base_image_digest: sha2::Sha256::digest(BASE_BYTES).into(),
+                mounted_layers: Vec::new(),
+            }),
+            cache: Arc::clone(&cache),
+            staged_inputs: None,
+        }),
+        restored_environment_key: Some(snapshot_key.clone()),
+    };
+    let runner = MicroVmRunner::new(
+        GuestArchitecture::X86_64,
+        MANIFEST_DIGEST.to_owned(),
+        fixture.artifacts,
+        fixture.scratch_root,
+        fixture.limits,
+        REVISION,
+        fixture.services,
+    )
+    .expect("runner");
+    let handle = runner.start(context).await.expect("restored setup launch");
+    let sent = requests.lock().expect("requests");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0][GUEST_REQUEST_WORKSPACE_INDEX], GUEST_REQUEST_AGENT_OVERLAY_MODE);
+    drop(sent);
+    assert_eq!(cache.last_setup_skipped(&snapshot_key).expect("setup decision"), Some(true));
+    runner.stop(&handle).await.expect("stop");
+}
+
 async fn setup_start_refusal(reply: Vec<u8>, stop_fails: bool) -> Error {
     let fixture = Fixture::new(None);
     fixture.stop_fails.store(stop_fails, Ordering::Release);
@@ -7544,8 +7638,10 @@ async fn live_guest_agent_reads_file_written_by_setup_overlay() {
     const STAGE_NAME: &str = ".gitvane-setup-overlay";
     const OUTPUT_FILE: &str = "installed.txt";
     const OUTPUT_CONTENT: &str = "setup dependency";
+    const AGENT_EDIT: &str = "agent-edit.txt";
     const SETUP_SCRIPT: &str =
         "from pathlib import Path; Path('installed.txt').write_text('setup dependency')";
+    const AGENT_SCRIPT: &str = "from pathlib import Path; print(Path('/run/gitvane/setup/installed.txt').read_text(), end=''); Path('agent-edit.txt').write_text('agent edit')";
     let (_root, session, _events, _armed, _delayed, console, worktree) =
         start_live_acceptance_session().await;
     fs::create_dir(worktree.join(STAGE_NAME)).expect("staged setup directory");
@@ -7582,7 +7678,10 @@ async fn live_guest_agent_reads_file_written_by_setup_overlay() {
         .expect("plain task");
     assert_ne!(plain.exit_code, 0);
     let agent = session
-        .run_guest_task(&live_acceptance_task("/bin/cat", &[OUTPUT_FILE]).for_environment_agent())
+        .run_guest_task(
+            &live_acceptance_task(MEASURED_IO_PROGRAM, &[LIVE_PYTHON_COMMAND_OPTION, AGENT_SCRIPT])
+                .for_environment_agent(),
+        )
         .await
         .expect("agent overlay task");
     let agent_console = if agent.exit_code == 0 {
@@ -7594,6 +7693,8 @@ async fn live_guest_agent_reads_file_written_by_setup_overlay() {
     assert_eq!(agent.exit_code, 0, "{}", String::from_utf8_lossy(&agent_console));
     assert_eq!(agent.stdout, OUTPUT_CONTENT.as_bytes());
     session.stop(STOP_GRACE).await.expect("live teardown");
+    assert_eq!(fs::read_to_string(worktree.join(AGENT_EDIT)).expect("agent edit"), "agent edit");
+    assert!(!worktree.join(OUTPUT_FILE).exists());
 }
 
 #[tokio::test]

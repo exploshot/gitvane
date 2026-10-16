@@ -83,6 +83,9 @@
 #define SETUP_OUTPUT_TMP "/scratch/agent-setup-output/tmp"
 #define SETUP_OUTPUT_UPPER "/scratch/agent-setup-output/upper"
 #define SETUP_OUTPUT_WORK "/scratch/agent-setup-output/work"
+#define SETUP_COMPLETE_MARKER "/scratch/agent-setup-output/complete"
+#define SETUP_COMPLETE_VALUE '1'
+#define SETUP_DEPENDENCY_ROOT "/run/gitvane/setup"
 #define SETUP_OVERLAY_OPTIONS_BYTES 512
 #define SETUP_STAGE_PATH_BYTES 256
 #define WORKSPACE_PREVIEW 1
@@ -1051,18 +1054,42 @@ static int valid_setup_overlay_directory(const char *path)
     return valid && closed == 0 ? 0 : -1;
 }
 
+static int setup_complete(void)
+{
+    int marker = open(SETUP_COMPLETE_MARKER, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (marker < 0) { return -1; }
+    struct stat metadata;
+    char value;
+    int valid = fstat(marker, &metadata) == 0 && S_ISREG(metadata.st_mode)
+        && metadata.st_size == (off_t)sizeof(value)
+        && read(marker, &value, sizeof(value)) == (ssize_t)sizeof(value)
+        && value == SETUP_COMPLETE_VALUE;
+    int closed = close(marker);
+    return valid && closed == 0 ? 0 : -1;
+}
+
 static int prepare_agent_workspace(void)
 {
-    if (valid_setup_overlay_directory(SETUP_OUTPUT_DIRECTORY) != 0
+    if (setup_complete() != 0
+        || valid_setup_overlay_directory(SETUP_OUTPUT_UPPER) != 0
+        || prepare_setup_output_directory(SETUP_OUTPUT_DIRECTORY) != 0
+        || prepare_setup_output_directory(SETUP_OUTPUT_UPPER) != 0
+        || prepare_setup_output_directory(SETUP_OUTPUT_WORK) != 0
+        || valid_setup_overlay_directory(SETUP_OUTPUT_DIRECTORY) != 0
         || valid_setup_overlay_directory(SETUP_OUTPUT_UPPER) != 0
         || valid_setup_overlay_directory(SETUP_OUTPUT_WORK) != 0
         || unshare(CLONE_NEWNS) != 0
         || mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0) { return -1; }
+    if (mkdir(SETUP_DEPENDENCY_ROOT, 0700) != 0 && errno != EEXIST) { return -1; }
+    int target = open(SETUP_DEPENDENCY_ROOT,
+        O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (target < 0 || close(target) != 0) { return -1; }
     char options[SETUP_OVERLAY_OPTIONS_BYTES];
     int length = snprintf(options, sizeof(options), "lowerdir=" TASK_ROOT
         ",upperdir=" SETUP_OUTPUT_UPPER ",workdir=" SETUP_OUTPUT_WORK);
     if (length < 0 || (size_t)length >= sizeof(options)
-        || mount("overlay", TASK_ROOT, "overlay", MS_NODEV | MS_NOSUID, options) != 0) {
+        || mount("overlay", SETUP_DEPENDENCY_ROOT, "overlay",
+            MS_NODEV | MS_NOSUID, options) != 0) {
         return -1;
     }
     return 0;
@@ -1228,6 +1255,10 @@ static int execute(int channel, const struct task *task, int input_channel)
             if (installed != 0) {
                 _exit(126);
             }
+        }
+        if (task->agent_overlay
+            && setenv("GITVANE_SETUP_OUTPUT", SETUP_DEPENDENCY_ROOT, 1) != 0) {
+            _exit(126);
         }
         if (setenv("PATH", GUEST_COMMAND_PATH, 1) != 0) { _exit(126); }
         if (signal(SIGPIPE, SIG_DFL) == SIG_ERR) { _exit(126); }
@@ -1402,6 +1433,20 @@ static int execute(int channel, const struct task *task, int input_channel)
     int code = WIFEXITED(status) ? WEXITSTATUS(status)
         : WIFSIGNALED(status) ? -WTERMSIG(status) : -1;
     if (process_cap_exceeded(cgroup) != 0) { code = PROCESS_CAP_EXIT_CODE; }
+    if (task->setup && code == 0) {
+        int marker = open(SETUP_COMPLETE_MARKER,
+            O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
+        char value = SETUP_COMPLETE_VALUE;
+        int recorded = marker >= 0
+            && write(marker, &value, sizeof(value)) == (ssize_t)sizeof(value)
+            && fsync(marker) == 0;
+        int closed = marker >= 0 && close(marker) == 0;
+        if (!recorded || !closed) {
+            code = 126;
+        } else {
+            sync();
+        }
+    }
     report_exit(code);
     put32(terminal + 1, (uint32_t)code);
     int result = send_frame(channel, terminal, sizeof(terminal), terminal_deadline_ms);

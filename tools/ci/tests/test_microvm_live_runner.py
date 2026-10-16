@@ -18,7 +18,7 @@ EXECUTABLE_MODE = 0o755
 STAGED_DIRECTORY_MODE = 0o555
 WRITABLE_FILE_MODE = 0o644
 IGNORED_LIVE_TEST = re.compile(
-    r'(?m)^#\[tokio::test(?:\([^\n]*\))?\]\n#\[ignore\]\nasync fn (live_[a-z_]+)\('
+    r'(?m)^#\[tokio::test(?:\([^\n]*\))?\]\n#\[ignore(?: = "[^"\n]+")?\]\nasync fn (live_[a-z_]+)\('
 )
 
 

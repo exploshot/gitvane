@@ -26,7 +26,7 @@ use shared_types::microvm::{
     SessionEvent, TeardownReport, TeardownResidue, read_bounded_sha256,
 };
 use shared_types::user_guest_layer::UserLayerAttachment;
-use store::{MicroVmRecord, NewMicroVmRecord, SqlStore};
+use store::{AgentEnvironmentCache, MicroVmRecord, NewMicroVmRecord, SqlStore};
 use tokio::sync::{Semaphore, mpsc, watch};
 
 use crate::guest_mcp::{GuestMcpLaunch, GuestMcpRun, GuestMcpVm, prepare_guest_servers};
@@ -1050,6 +1050,7 @@ pub struct SessionSpec {
     egress_account_id: Option<shared_types::account_registry::AccountId>,
     network_policy: Option<Vec<String>>,
     selected_cli_profile: Option<SelectedCliProfile>,
+    restored_environment: Option<(Arc<AgentEnvironmentCache>, String)>,
 }
 
 #[derive(Clone)]
@@ -1094,11 +1095,17 @@ impl SessionSpec {
             egress_account_id: None,
             network_policy: None,
             selected_cli_profile: None,
+            restored_environment: None,
         })
     }
 
     pub fn with_selected_cli_profile(mut self, profile: SelectedCliProfile) -> Self {
         self.selected_cli_profile = Some(profile);
+        self
+    }
+
+    fn with_restored_environment(mut self, cache: Arc<AgentEnvironmentCache>, key: String) -> Self {
+        self.restored_environment = Some((cache, key));
         self
     }
 
@@ -1691,6 +1698,16 @@ impl MicroVmSession {
             share,
             scratch,
         );
+        if let Some((cache, key)) = spec.restored_environment.as_ref() {
+            let restored = guard
+                .scratch
+                .as_ref()
+                .ok_or_else(|| failed(MicroVmStage::Preflight, &preflight_id))?
+                .restore_environment(cache, key);
+            if let Err(error) = restored {
+                return guard.abort(error).await;
+            }
+        }
         let scratch_path = guard.scratch_path()?;
         let record = NewMicroVmRecord {
             session: spec.description.clone(),
@@ -2032,6 +2049,21 @@ impl MicroVmSession {
         )?;
         *lock(&self.inner.profile_cli, id)? = Some(profile.cli.clone());
         Ok(())
+    }
+
+    async fn publish_environment(
+        &self,
+        cache: Arc<AgentEnvironmentCache>,
+        key: String,
+    ) -> Result<()> {
+        let id = &self.inner.description.session_id;
+        let scratch = lock(&self.inner.scratch, id)?
+            .as_ref()
+            .ok_or_else(|| failed(MicroVmStage::Stream, id))?
+            .clone();
+        tokio::task::spawn_blocking(move || scratch.publish_environment(&cache, &key))
+            .await
+            .map_err(|_| failed(MicroVmStage::Stream, id))?
     }
 
     pub async fn run_guest_task(&self, task: &GuestTask) -> Result<GuestTaskResult> {
@@ -4443,6 +4475,15 @@ impl AgentRunner for MicroVmRunner {
                 _ => Vec::new(),
             };
             let setup_skipped = environment.is_some() && !setup_required;
+            if setup_skipped
+                && let Some(environment) = environment.as_ref()
+                && !environment.setup.is_empty()
+            {
+                spec = spec.with_restored_environment(
+                    Arc::clone(&environment.cache),
+                    environment.snapshot_key.clone(),
+                );
+            }
             let attempt = context.attempt;
             let (session, events) = MicroVmSession::start(spec, services).await?;
             let session = Arc::new(session);
@@ -4478,6 +4519,17 @@ impl AgentRunner for MicroVmRunner {
                             return Err(stop_after_launch_failure(&session, primary).await);
                         }
                     }
+                }
+                if !setup_skipped
+                    && !setup_tasks.is_empty()
+                    && let Err(error) = session
+                        .publish_environment(
+                            Arc::clone(&environment.cache),
+                            environment.snapshot_key.clone(),
+                        )
+                        .await
+                {
+                    return Err(stop_after_launch_failure(&session, error).await);
                 }
                 if !setup_skipped
                     && let Err(error) = environment.cache.record_setup(&environment.snapshot_key)

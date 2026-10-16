@@ -26,6 +26,8 @@ let
   previewGid = 1000;
   previewScratchMode = "0700";
   temporaryMode = "1777";
+  scratchMagicOffset = 1080;
+  scratchMagicHex = "53ef";
   claudeCode = pkgsUnstable.claude-code.overrideAttrs (_: { doInstallCheck = false; });
   codex = pkgsUnstable.codex;
   commandPackages = {
@@ -280,8 +282,13 @@ let
     printf '+pids +memory' > /sys/fs/cgroup/cgroup.subtree_control
     step loopback
     ${busybox}/bin/ip link set lo up
-    step scratch-format
-    ${pkgs.e2fsprogs}/bin/mkfs.ext4 -F -q /dev/vdb
+    scratchMagic=$(${busybox}/bin/dd if=/dev/vdb bs=1 skip=${toString scratchMagicOffset} count=2 2>/dev/null | ${busybox}/bin/od -An -tx1 | ${busybox}/bin/tr -d '[:space:]')
+    if [ "$scratchMagic" = "${scratchMagicHex}" ]; then
+      step scratch-restore
+    else
+      step scratch-format
+      ${pkgs.e2fsprogs}/bin/mkfs.ext4 -F -q /dev/vdb
+    fi
     step scratch-mount
     ${busybox}/bin/mount -t ext4 /dev/vdb /scratch
     step scratch-permissions

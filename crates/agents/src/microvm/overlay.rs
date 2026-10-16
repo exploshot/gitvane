@@ -15,9 +15,10 @@ use rustix::fs::{
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{
-    Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result, TeardownResidue,
+    AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result, TeardownResidue,
     microvm::ResidueKind,
 };
+use store::AgentEnvironmentCache;
 
 const MAX_BASE_IMAGE_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 const MAX_SCRATCH_BYTES: u64 = 64 * 1024 * 1024 * 1024;
@@ -277,6 +278,46 @@ impl ScratchLayer {
 
     pub fn scratch_device(&self) -> BlockDevice {
         BlockDevice { file: self.scratch.clone(), read_only: false }
+    }
+
+    pub fn restore_environment(&self, cache: &AgentEnvironmentCache, key: &str) -> Result<()> {
+        let unavailable =
+            || Error::AgentRun { reason: AgentRunError::EnvironmentRestoreUnavailable };
+        let mut destination = self.scratch.try_clone().map_err(|_| unavailable())?;
+        if !cache.restore_into(key, &mut destination).map_err(|_| unavailable())? {
+            return Err(unavailable());
+        }
+        let mut magic = [0_u8; EXT4_MAGIC.len()];
+        let count = self
+            .scratch
+            .read_at(&mut magic, EXT4_SUPERBLOCK_OFFSET + EXT4_MAGIC_OFFSET as u64)
+            .map_err(|_| unavailable())?;
+        if count != magic.len() || magic != EXT4_MAGIC {
+            return Err(unavailable());
+        }
+        Ok(())
+    }
+
+    pub fn publish_environment(&self, cache: &AgentEnvironmentCache, key: &str) -> Result<()> {
+        let length = self.scratch.metadata().map_err(|_| failed(MicroVmStage::Stream))?.len();
+        let mut snapshot =
+            tempfile::NamedTempFile::new().map_err(|_| failed(MicroVmStage::Stream))?;
+        let mut offset = 0;
+        let mut buffer = [0_u8; HASH_BUFFER_BYTES];
+        while offset < length {
+            let remaining = (length - offset).min(buffer.len() as u64) as usize;
+            let count = self
+                .scratch
+                .read_at(&mut buffer[..remaining], offset)
+                .map_err(|_| failed(MicroVmStage::Stream))?;
+            if count == 0 {
+                return Err(failed(MicroVmStage::Stream));
+            }
+            snapshot.write_all(&buffer[..count]).map_err(|_| failed(MicroVmStage::Stream))?;
+            offset += count as u64;
+        }
+        snapshot.as_file().sync_all().map_err(|_| failed(MicroVmStage::Stream))?;
+        cache.publish(key, snapshot.path())
     }
 
     pub fn used_bytes(&self) -> Result<u64> {

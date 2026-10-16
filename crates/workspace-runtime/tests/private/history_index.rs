@@ -5,6 +5,9 @@ use std::sync::atomic::AtomicUsize;
 use std::time::{Duration, Instant};
 
 const UNRELATED_RETIREMENT_WAIT: Duration = Duration::from_millis(100);
+const CAPACITY_CHILD: &str = "GITVANE_HISTORY_CAPACITY_TEST_CHILD";
+const CAPACITY_TEST: &str =
+    "history_index::tests::history_index_worker_leaves_capacity_for_foreground_reads";
 
 #[tokio::test]
 async fn history_retry_job_identity_survives_submission_reordering() {
@@ -671,6 +674,19 @@ fn cancelled_unregistered_worker_is_joined() {
 async fn history_index_worker_leaves_capacity_for_foreground_reads() {
     use dispatch::GitOperationKind;
 
+    if std::env::var_os(CAPACITY_CHILD).is_none() {
+        let output = Command::new(std::env::current_exe().expect("test executable"))
+            .arg("--exact")
+            .arg(CAPACITY_TEST)
+            .arg("--nocapture")
+            .env(CAPACITY_CHILD, "1")
+            .output()
+            .expect("isolated capacity test");
+        let stdout = String::from_utf8(output.stdout).expect("capacity test output");
+        assert!(output.status.success(), "{stdout} {}", String::from_utf8_lossy(&output.stderr));
+        assert!(stdout.contains("1 passed; 0 failed"), "{stdout}");
+        return;
+    }
     let root = tempfile::tempdir().expect("repo directory");
     let path = root.path().canonicalize().expect("canonical repo");
     git(&path, &["init", "-b", "main"]);

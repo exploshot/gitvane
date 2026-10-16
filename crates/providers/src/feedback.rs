@@ -192,7 +192,10 @@ fn decode_attachment(attachment: &FeedbackAttachment) -> Result<Vec<u8>> {
     let bytes = STANDARD
         .decode(&attachment.data_base64)
         .map_err(|_| Error::FeedbackAttachmentInvalid { reason: "base64 data" })?;
-    if bytes.is_empty() || bytes.len() > FEEDBACK_MAX_FILE_BYTES {
+    // see NGG-1970
+    if (bytes.is_empty() && attachment.kind != FeedbackAttachmentKind::Logs)
+        || bytes.len() > FEEDBACK_MAX_FILE_BYTES
+    {
         return Err(Error::FeedbackAttachmentLimit { reason: "file size" });
     }
     match attachment.kind {

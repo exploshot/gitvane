@@ -156,24 +156,21 @@ fn outcome_steps(
     latest_released_at_ms: i64,
 ) -> Result<Vec<StepRow>> {
     let run_id = run_id.to_hex();
-    let first_transition: Option<i64> = agent_run_steps::table
+    let (first_transition, last_revision): (Option<i64>, Option<i64>) = agent_run_steps::table
         .filter(agent_run_steps::run_id.eq(&run_id))
-        .filter(agent_run_steps::run_state.ne(RUNNING_STATE))
-        .filter(agent_run_steps::started_at_ms.ge(latest_released_at_ms))
-        .select(min(agent_run_steps::revision))
+        .select((
+            min(case_when::<_, _, BigInt>(
+                agent_run_steps::run_state
+                    .ne(RUNNING_STATE)
+                    .and(agent_run_steps::started_at_ms.ge(latest_released_at_ms)),
+                agent_run_steps::revision,
+            )),
+            max(agent_run_steps::revision),
+        ))
         .first(connection)
         .map_err(|_| unavailable())?;
-    let cutoff = match first_transition {
-        Some(revision) => revision,
-        None => {
-            let last_revision: Option<i64> = agent_run_steps::table
-                .filter(agent_run_steps::run_id.eq(&run_id))
-                .select(max(agent_run_steps::revision))
-                .first(connection)
-                .map_err(|_| unavailable())?;
-            let Some(revision) = last_revision else { return Ok(Vec::new()) };
-            revision
-        }
+    let Some(cutoff) = first_transition.or(last_revision) else {
+        return Ok(Vec::new());
     };
     agent_run_steps::table
         .filter(agent_run_steps::run_id.eq(run_id))
@@ -241,28 +238,19 @@ impl SqlStore {
     ) -> Result<ModelPoolObservability> {
         let window_start_ms = now_ms.checked_sub(MODEL_POOL_WINDOW_MS).ok_or_else(unavailable)?;
         self.call(move |connection| {
-            let state: Vec<String> = model_account_pool_state::table
-                .filter(
-                    model_account_pool_state::record_key
-                        .eq(crate::sql::model_account_pool::RECORD_KEY),
-                )
-                .select(model_account_pool_state::state_json)
-                .load(connection)
-                .map_err(|_| unavailable())?;
-            if state.len() > 1 {
-                return Err(unavailable());
-            }
-            let known = agent_runs::table
+            let state: Option<Option<String>> = agent_runs::table
                 .filter(agent_runs::run_id.eq(run_id.to_hex()))
-                .count()
-                .get_result::<i64>(connection)
+                .left_join(
+                    model_account_pool_state::table.on(model_account_pool_state::record_key
+                        .eq(crate::sql::model_account_pool::RECORD_KEY)),
+                )
+                .select(model_account_pool_state::state_json.nullable())
+                .first(connection)
+                .optional()
                 .map_err(|_| unavailable())?;
-            if known == 0 {
+            let Some(state) = state else {
                 return Ok(ModelPoolObservability::Unavailable);
-            }
-            if known != 1 {
-                return Err(unavailable());
-            }
+            };
             let mut bindings = Vec::new();
             let mut last_generation = 0_i64;
             let mut last_runner_revision = 0_i64;
@@ -339,8 +327,6 @@ impl SqlStore {
                 }
             }
             let state = state
-                .into_iter()
-                .next()
                 .map(|json| serde_json::from_str::<PoolView>(&json).map_err(|_| unavailable()))
                 .transpose()?;
             if state.is_none() && bindings.is_empty() {

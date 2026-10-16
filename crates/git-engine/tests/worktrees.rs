@@ -318,6 +318,45 @@ fn add_list_and_get_state_report_the_created_worktree() {
 
 #[cfg(unix)]
 #[test]
+fn unreadable_checkout_with_malformed_admin_head_remains_listed() {
+    let fixture = build_fixture("unreadable-malformed-admin-head");
+    let checkout_path = scratch_repo_path("unreadable-malformed-checkout");
+    let _ = std::fs::remove_dir_all(&checkout_path);
+    let _checkout_cleanup = RemoveDirectory(checkout_path.clone());
+    let added = git_engine::add_worktree_with_placement(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        checkout_path.to_str().expect("checkout path must be UTF-8"),
+        FEATURE_BRANCH,
+        git_engine::WorktreePlacement::OutsideRepository,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("linked worktree must be created");
+    let admin_head = fixture
+        .repo
+        .commondir()
+        .join(WORKTREE_ADMIN_DIRECTORY)
+        .join(FEATURE_WORKTREE_NAME)
+        .join(HEAD_FILE);
+    std::fs::write(admin_head, CORRUPT_WORKTREE_HEAD).expect("malformed admin head");
+    let _restore = RestorePermissions::deny(checkout_path);
+    let worktrees = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
+    assert_population_and_count(
+        worktrees.len(),
+        EXPECTED_WORKTREE_COUNT_AFTER_ADD,
+        EXPECTED_PRIMARY_WORKTREE_COUNT,
+    );
+    let linked = worktrees
+        .iter()
+        .find(|worktree| worktree.path == added.worktree.path)
+        .expect("linked worktree must remain listed");
+    assert_eq!(linked.unavailable_reason, Some(WorktreeUnavailableReason::PermissionDenied));
+    assert!(linked.branch_name.is_none());
+    assert!(linked.head_oid.is_none());
+}
+
+#[cfg(unix)]
+#[test]
 fn unreadable_linked_checkout_and_admin_remain_listed_with_typed_state() {
     let fixture = build_fixture("unreadable-linked-worktree");
     let checkout_path = scratch_repo_path("unreadable-linked-checkout");
@@ -1758,7 +1797,11 @@ fn prune_replays_registration_only_removal_with_inaccessible_checkout() {
             let fixture =
                 build_fixture(&format!("registration-only-admin-{access_restored}-{admin_staged}"));
             let outside = tempfile::tempdir().expect("outside parent must be created");
-            let checkout = outside.path().join(FEATURE_WORKTREE_PATH);
+            let checkout = outside
+                .path()
+                .canonicalize()
+                .expect("canonical outside parent")
+                .join(FEATURE_WORKTREE_PATH);
             let removal = recorded_removal_at(&fixture, checkout.to_str().unwrap());
             std::fs::remove_file(&removal.marker).expect("checkout record must be removed");
             std::fs::remove_dir(&removal.staging).expect("empty staging must be removed");

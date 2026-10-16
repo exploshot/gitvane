@@ -827,7 +827,7 @@ async fn closed_session_cancels_host_grant_while_initial_admission_is_queued() {
     let mut releases = Vec::new();
     let read_workers = scheduler.interactive_read_capacity();
     assert!(read_workers > 0);
-    for _ in 0..read_workers {
+    for index in 0..read_workers {
         let (entered, started) = tokio::sync::oneshot::channel();
         let (release, wait) = std::sync::mpsc::channel();
         let current = scheduler.clone();
@@ -837,7 +837,8 @@ async fn closed_session_cancels_host_grant_while_initial_admission_is_queued() {
                     GitOperationKind::Read,
                     None,
                     Some(
-                        workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job"),
+                        workspace_runtime::jobs::named_job(&format!("test-scheduler-job-{index}"))
+                            .expect("test job"),
                     ),
                     move |_| {
                         entered.send(()).unwrap();

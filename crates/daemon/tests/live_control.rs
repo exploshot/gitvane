@@ -140,8 +140,7 @@ async fn guest_layer_controls_use_daemon_data_directory() {
     let LiveResult::LayerStatus(statuses) = statuses else {
         panic!("layer status was not returned");
     };
-    assert_eq!(statuses.len(), 4);
-    assert!(statuses.len() >= 3);
+    assert_eq!(statuses.len(), 5);
     assert!(statuses.iter().all(|status| !status.installed));
     let removed = request(&client, LiveOperation::LayerRemove { name: None }).await;
     assert!(matches!(removed, LiveResult::LayerRemoved(0)));

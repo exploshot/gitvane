@@ -97,13 +97,46 @@ impl Visit for LogVisitor {
 }
 
 pub struct RollingSubscriber {
-    file: Mutex<LogFile>,
+    file: Mutex<Option<LogFile>>,
+    directory: Option<PathBuf>,
     next_id: AtomicU64,
 }
 
 impl RollingSubscriber {
     pub fn open(directory: &Path) -> Result<Self> {
-        Ok(Self { file: Mutex::new(LogFile::open(directory)?), next_id: AtomicU64::new(1) })
+        Ok(Self {
+            file: Mutex::new(Some(LogFile::open(directory)?)),
+            directory: Some(directory.to_path_buf()),
+            next_id: AtomicU64::new(1),
+        })
+    }
+
+    pub fn deferred(directory: &Path) -> Self {
+        Self {
+            file: Mutex::new(None),
+            directory: Some(directory.to_path_buf()),
+            next_id: AtomicU64::new(1),
+        }
+    }
+
+    fn app_data() -> Self {
+        Self { file: Mutex::new(None), directory: None, next_id: AtomicU64::new(1) }
+    }
+
+    fn append(&self, bytes: &[u8]) -> Result<()> {
+        let mut file =
+            self.file.lock().map_err(|_| Error::FeedbackLogUnavailable { reason: LOG_IO })?;
+        if file.is_none() {
+            let directory = match &self.directory {
+                Some(directory) => directory.clone(),
+                None => workspace_runtime::app_data::app_data_dir()?,
+            };
+            file.insert(LogFile::open(&directory)?);
+        }
+        file.as_mut()
+            .ok_or(Error::FeedbackLogUnavailable { reason: LOG_IO })?
+            .append(bytes)
+            .map_err(|_| Error::FeedbackLogUnavailable { reason: LOG_IO })
     }
 }
 
@@ -125,13 +158,8 @@ impl Subscriber for RollingSubscriber {
         event.record(&mut visitor);
         let line =
             format!("{} {}{}\n", event.metadata().level(), event.metadata().target(), visitor.0);
-        match self.file.lock() {
-            Ok(mut file) => {
-                if let Err(error) = file.append(line.as_bytes()) {
-                    eprintln!("app log write failed: {error}");
-                }
-            }
-            Err(error) => eprintln!("app log lock failed: {error}"),
+        if let Err(error) = self.append(line.as_bytes()) {
+            eprintln!("app log write failed: {error}");
         }
     }
 
@@ -145,6 +173,17 @@ pub fn initialize() -> Result<()> {
     let subscriber = RollingSubscriber::open(&directory)?;
     tracing::subscriber::set_global_default(subscriber)
         .map_err(|_| Error::FeedbackLogUnavailable { reason: LOG_INIT })
+}
+
+pub fn initialize_deferred() -> Result<()> {
+    tracing::subscriber::set_global_default(RollingSubscriber::app_data())
+        .map_err(|_| Error::FeedbackLogUnavailable { reason: LOG_INIT })
+}
+
+pub fn prepare_preview() -> Result<()> {
+    let directory = workspace_runtime::app_data::app_data_dir()?;
+    LogFile::open(&directory)?;
+    Ok(())
 }
 
 pub fn preview() -> Result<FeedbackLogPreview> {

@@ -1782,7 +1782,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "remote_protocol_version_mismatch" => Ok(IpcErrorCode::RemoteProtocolVersionMismatch),
         "remote_watch_retries_exhausted" => Ok(IpcErrorCode::RemoteProtocol),
         "remote_cleanup_lock_poisoned" => Ok(IpcErrorCode::RemoteProtocol),
-        "remote_clone" => Ok(IpcErrorCode::RemoteClone),
+        "remote_clone" | "remote_clone_invalid_destination" => Ok(IpcErrorCode::RemoteClone),
         "account_registry" => Ok(IpcErrorCode::AccountRegistry),
         "remote_daemon_artifact_unavailable" => Ok(IpcErrorCode::RemoteDaemonArtifactUnavailable),
         "repo" => Ok(IpcErrorCode::Repo),

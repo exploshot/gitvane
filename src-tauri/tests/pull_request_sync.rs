@@ -198,6 +198,7 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
     }
     let shared_worktree_code_variants = ["WorktreeRemoveDirty", "WorktreeRemoveDirtyCounts"];
     for variant in shared_worktree_code_variants {
+        // see NGG-1968
         assert_eq!(error_variants.iter().filter(|candidate| *candidate == variant).count(), 1);
     }
     let dynamic_remote_call_count =
@@ -214,6 +215,11 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
         .matches("Error::MicroVmRefused {")
         .count();
     assert!(micro_vm_refused_code_count > 1, "MicroVmRefused splits the microVM code");
+    let remote_clone_code_count = include_str!("../../crates/shared-errors/src/code.rs")
+        .matches("Error::RemoteClone {")
+        .count();
+    // see NGG-1974
+    assert!(remote_clone_code_count > 1, "RemoteClone splits the clone code");
     let transport_cause_count = enum_variants(source, TRANSPORT_CAUSE_ENUM).len();
     assert!(transport_cause_count > 1, "{TRANSPORT_CAUSE_ENUM} splits the transport code");
     let agent_run_source = include_str!("../../crates/shared-errors/src/agent_run.rs");
@@ -239,11 +245,15 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
         error_variant_count
             - split_variants.len()
             - (repository_loss_variants.len() - 1)
+            // see NGG-1968
             - (shared_worktree_code_variants.len() - 1)
             - dynamic_remote_call_count
             - provider_response_variant_count
             + provider_response_code_count
             + micro_vm_refused_code_count
+            - 1
+            // see NGG-1974
+            + remote_clone_code_count
             - 1
             + transport_cause_count
             + agent_run_reason_count

@@ -98,7 +98,9 @@ class SidecarBundleTests(unittest.TestCase):
 
     def test_apparmor_attachment_and_guarded_postinst(self):
         profile = PROFILE.read_text()
-        attachments = re.findall(r'^profile [^ ]+ (/usr/bin/[^ ]+) \{', profile, re.MULTILINE)
+        attachments = re.findall(
+            r'^profile [^ ]+ (/usr/bin/[^ ]+) flags=\(attach_disconnected\) \{',
+            profile, re.MULTILINE)
         self.assertEqual(len(attachments), 3)
         self.assertEqual(set(attachments), {
             '/usr/bin/{ngg,gv}', '/usr/bin/cloud-hypervisor', '/usr/bin/virtiofsd'
@@ -117,7 +119,7 @@ class SidecarBundleTests(unittest.TestCase):
         self.assertIn('change_profile -> gitvane-virtiofsd,', profile)
         self.assertEqual(profile.count('ptrace (read) peer=gitvane-'), 2)
         self.assertEqual(profile.count('ptrace (readby) peer=gitvane,'), 2)
-        self.assertEqual(profile.count('ptrace (readby) peer=unconfined,'), 2)
+        self.assertNotRegex(profile, r'\bpeer\s*=\s*unconfined\b')
         self.assertEqual(profile.count('  dbus,'), 1)
         self.assertEqual(profile.count('  signal,'), 3)
 
@@ -136,7 +138,7 @@ class SidecarBundleTests(unittest.TestCase):
         self.assertTrue(launchers <= packaged)
 
         profile = PROFILE.read_text()
-        parent = re.findall(r'^profile gitvane (/usr/bin/[^ ]+) \{([^}]+)\}',
+        parent = re.findall(r'^profile gitvane (/usr/bin/[^ ]+) flags=\(attach_disconnected\) \{([^}]+)\}',
                             profile, re.MULTILINE | re.DOTALL)
         self.assertEqual(len(parent), 1)
         attachment, rules = parent[0]

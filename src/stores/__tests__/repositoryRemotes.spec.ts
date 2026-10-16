@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
-import { SHELL_COPY } from '@/constants/copy'
+import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
 import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
 import type { CommitNode, RemoteEntry } from '@/types/generated/bindings'
 
@@ -79,29 +79,41 @@ describe('repository remote entries', () => {
     expect(published[0]?.count).toBe(1)
   })
 
-  it('publishes one repository remotes failure during a remote reopen and retries the listing', async () => {
+  it('returns a remotes failure to the caller during a remote reopen without publishing', async () => {
     const sessionId = 'session_a_1234567'
     const remoteEndpoint = `remote://${sessionId.length}-${sessionId}-incarnation_12345/grant_12345678901`
     const failure = { code: 'ipc', message: 'Remote config unavailable' }
-    commands.listRemotes.mockResolvedValueOnce({ status: 'error', error: failure })
-      .mockResolvedValueOnce({ status: 'ok', data: [origin] })
+    commands.listRemotes.mockResolvedValue({ status: 'error', error: failure })
     const store = useRepositoryStore()
     const loaded = await store.loadRepository(remoteEndpoint, TEST_TAB_ID, false, false)
+    expect(loaded).toEqual({ status: 'unavailable', error: failure })
+    expect(store.remoteEntriesError).toEqual(failure)
+    expect(commands.listRemotes).toHaveBeenCalledTimes(1)
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
+  })
+
+  it('publishes a repository remotes failure outside a reopen and retries the listing', async () => {
+    const failure = { code: 'ipc', message: 'Remote config unavailable' }
+    const store = useRepositoryStore()
+    await store.loadRepository(repoPath)
     await flushPromises()
-    expect(loaded).toEqual({ status: 'ready' })
+    commands.listRemotes.mockResolvedValueOnce({ status: 'error', error: failure })
+      .mockResolvedValueOnce({ status: 'ok', data: [origin] })
+    expect(await store.loadRemoteEntries(TEST_TAB_ID)).toEqual(failure)
     expect(store.remoteEntriesError).toEqual(failure)
     const messages = useMessagesStore()
     expect(messages.items).toHaveLength(1)
-    expect(messages.items[0]).toMatchObject({ key: `repository-remotes:${remoteEndpoint}`,
-      identity: { kind: 'component-progress', subject: JSON.stringify([remoteEndpoint, WORKBENCH_COPY.remoteLoading]) },
-      failure: { kind: 'repository-remotes', code: failure.code, repository: remoteEndpoint },
-      text: failure.message, action: { label: SHELL_COPY.retry } })
+    expect(messages.items[0]).toMatchObject({ key: `repository-remotes:${repoPath}`,
+      identity: { kind: 'component-progress', subject: JSON.stringify([repoPath, WORKBENCH_COPY.remoteLoading]) },
+      failure: { kind: 'repository-remotes', code: failure.code, repository: repoPath },
+      text: failure.message, action: { label: REPOSITORY_COPY.retry } })
     expect(useToastStore().items).toHaveLength(0)
     const message = messages.items[0]
     if (message === undefined) throw new Error('Remote listing failure must have a message')
     await messages.act(message.id)
     await flushPromises()
-    expect(commands.listRemotes).toHaveBeenCalledTimes(2)
+    expect(commands.listRemotes).toHaveBeenCalledTimes(3)
     expect(store.remoteEntries).toEqual([origin])
     expect(store.remoteEntriesError).toBeNull()
     expect(messages.items).toHaveLength(0)

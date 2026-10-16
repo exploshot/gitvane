@@ -1,7 +1,7 @@
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { createPinia } from 'pinia'
+import { createPinia, setActivePinia } from 'pinia'
 import { useMessagesStore } from '@/stores/messages'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -44,6 +44,7 @@ afterEach(() => { document.body.innerHTML = '' })
 
 function mountDialog() {
   const pinia = createPinia()
+  setActivePinia(pinia)
   return mount(GcRemoteConnectDialog, { attachTo: document.body, global: { plugins: [pinia], stubs: { teleport: true } } })
 }
 
@@ -171,7 +172,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
   it('reviews consent from the opaque recent message and retries the whole reopen', async () => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
     commands.prepareRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: {
-      schemaVersion: 1, host: 'box-96core', user: null, port: 22,
+      schemaVersion: 1, host: 'box-96core', user: null, port: SSH_CONFIG_PORT,
       remoteStagingPath: '~/.gitvane-stage-abcd1234abcd1234abcd1234abcd1234',
       remoteExecutableName: 'gitvane-daemon', remoteRuntimePath: '/tmp/gv-1000',
       artifacts: [{ target: 'x86_64-unknown-linux-gnu', binaryVersion: '0.9.0',
@@ -180,7 +181,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
       stagingRemovedAfterLaunch: true, stagingMayRemainAfterInterruptedUpload: true,
     } })
     commands.grantRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: {
-      schemaVersion: 1, host: 'box-96core', user: null, port: 22, artifacts: [], grantedAtUnixSeconds: 1_700_000_000,
+      schemaVersion: 1, host: 'box-96core', user: null, port: SSH_CONFIG_PORT, artifacts: [], grantedAtUnixSeconds: 1_700_000_000,
     } })
     commands.connect.mockResolvedValueOnce({ status: 'error', error: { code: 'remote_connect', message: 'raw',
       remoteConnect: { schemaVersion: 2, code: 'consentMissing', phase: null, exitCode: null,
@@ -215,7 +216,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
     await messages.act(failure.id)
     await flushPromises()
     expect(commands.prepareRemoteDeploymentConsent).toHaveBeenCalledWith({ schemaVersion: 1,
-      host: 'box-96core', user: null, port: 22 })
+      host: 'box-96core', user: null, port: SSH_CONFIG_PORT })
     await wrapper.get('[data-ui="remote-consent.approve"]').trigger('click')
     await flushPromises()
     expect(commands.connect).toHaveBeenCalledTimes(2)
@@ -223,7 +224,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
       { publishFailure: false, replaceRecentPath: ENDPOINT })
     expect(useRecentRepositories().repositories).toHaveLength(1)
     expect(useRecentRepositories().repositories[0]?.path).toBe(remoteRecentRepositoryUri({
-      host: 'box-96core', user: '', port: 22, path: '/home/ada/project', label: 'Old repo',
+      host: 'box-96core', user: '', port: SSH_CONFIG_PORT, path: '/home/ada/project', label: 'Old repo',
     }))
     expect(messages.items).toHaveLength(0)
   })

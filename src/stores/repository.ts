@@ -66,12 +66,12 @@ function publishDiffFailure(repoPath: string | null, target: DiffTarget, path: s
     failure: { kind: 'diff', code: error.code, repository: repoPath } }, { toast: !isSchedulerSaturated(error) })
 }
 
-function publishRemoteEntriesFailure(repoPath: string, failure: IpcError, retry: () => void): void {
+function publishRemoteEntriesFailure(repoPath: string, failure: IpcError, retry: () => Promise<void>): void {
   useMessagesStore().add({ key: `repository-remotes:${repoPath}`,
     identity: { kind: 'component-progress', subject: JSON.stringify([repoPath, WORKBENCH_COPY.remoteLoading]) },
     severity: 'error', source: WORKBENCH_COPY.remoteLoading, text: failure.message,
     failure: { kind: 'repository-remotes', code: failure.code, repository: repoPath },
-    action: { label: SHELL_COPY.retry, run: retry } }, { toast: false })
+    action: { label: REPOSITORY_COPY.retry, run: retry } }, { toast: false })
 }
 
 async function fetchWorktreeRows(repoPath: string, worktrees: Worktree[], lane: ReadLane = READ_LANE.interactive): Promise<Result<WorktreeRow[], IpcError>> {
@@ -2371,7 +2371,7 @@ export const useRepositoryStore = defineStore('repository', {
           && repoPath === live.state.repoPath ? live : null
       }
       const report = (error: IpcError): IpcError => {
-        if (publishFailure) publishRemoteEntriesFailure(repoPath, error, () => { void this.loadRemoteEntries(scope) })
+        if (publishFailure) publishRemoteEntriesFailure(repoPath, error, async () => { await this.loadRemoteEntries(scope) })
         return error
       }
       try {
@@ -2852,13 +2852,22 @@ export const useRepositoryStore = defineStore('repository', {
       await Promise.all([graphPromise, branchesPromise])
       if (publishFailure) void statusPromise
       else await statusPromise
+      if (!publishFailure) {
+        const remoteError = await remoteEntries
+        const settled = current()
+        if (remoteError !== null && settled !== null && settled.state.loadState === 'ready'
+          && settled.state.graphLoadError === null) {
+          settled.state.error = remoteError
+          settled.state.loadState = 'error'
+        }
+      }
       const live = current()
       if (live === null || live.state.loadState !== 'ready' || live.state.graphLoadError !== null) return
-      void remoteEntries.then(error => {
+      if (publishFailure) void remoteEntries.then(error => {
         const settled = current()
         if (error !== null && settled !== null && settled.state.loadState === 'ready'
           && settled.state.graphLoadError === null) {
-          publishRemoteEntriesFailure(repoPath, error, () => { void this.loadRemoteEntries(scope) })
+          publishRemoteEntriesFailure(repoPath, error, async () => { await this.loadRemoteEntries(scope) })
         }
       })
       if (replaceRecentPath === null) useRecentRepositories().recordRepository(repoPath)

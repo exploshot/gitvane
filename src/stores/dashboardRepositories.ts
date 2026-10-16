@@ -168,7 +168,7 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
       failure: { kind: 'remote-connect', repository: path }, severity: 'error',
       source: REMOTE_CONNECT_COPY.connectFailed, text: message,
       action: reviewApproval === null ? { label: REMOTE_CONNECT_COPY.retry, run: retry }
-        : { label: REMOTE_CONNECT_COPY.reviewApproval, run: reviewApproval },
+        : { label: REMOTE_CONNECT_COPY.reviewApproval, run: async () => { reviewApproval() } },
     }, { toast: false })
   }
 

@@ -69,7 +69,8 @@ function publishConnectFailure(draft: RemoteConnectDraft, message: string,
   useMessagesStore().add({ key: `remote-connect:${subject}`,
     identity: { kind: 'remote-connect', subject }, severity: 'error',
     source: REMOTE_CONNECT_COPY.connectFailed, text: message,
-    action: reviewApproval === null ? undefined : { label: REMOTE_CONNECT_COPY.reviewApproval, run: reviewApproval } })
+    action: reviewApproval === null ? undefined
+      : { label: REMOTE_CONNECT_COPY.reviewApproval, run: async () => { reviewApproval() } } })
 }
 
 function publishBundleVerificationFailure(host: string, user: string | null, port: number): void {

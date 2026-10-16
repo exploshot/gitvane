@@ -38,10 +38,33 @@ describe('useRemoteConnectionsStore connect', () => {
     const uri = remoteRecentRepositoryUri(DRAFT)
     expect(parseRemoteRecentRepositoryUri(uri)).toEqual(DRAFT)
     expect(parseRemoteRecentRepositoryUri(ENDPOINT)).toBeNull()
+    expect(parseRemoteRecentRepositoryUri('remote://16-abcdefghijklmnop-abcdefghijklmnop/abcdefghijklmnop')).toBeNull()
     expect(parseRemoteRecentRepositoryUri('remote://box-96core:2222/home/ada/project')).toEqual({
       host: DRAFT.host, user: '', port: 2222, path: DRAFT.path, label: 'project',
     })
     expect(parseRemoteRecentRepositoryUri('remote://box-96core/home/ada/../other?user=ada&port=22&label=gitvane')).toBeNull()
+    expect(parseRemoteRecentRepositoryUri(`${uri}&user=other`)).toBeNull()
+    expect(parseRemoteRecentRepositoryUri(`${uri}#fragment`)).toBeNull()
+  })
+
+  it.each(['HOST-A', '256.256.256.256'])('preserves the accepted SSH host %s in a recent URI', host => {
+    const draft = { ...DRAFT, host, label: 'A + B % 💾' }
+    expect(parseRemoteRecentRepositoryUri(remoteRecentRepositoryUri(draft))).toEqual(draft)
+  })
+
+  it('round trips a valid host that has the shape of a session authority', async () => {
+    const draft = { ...DRAFT, host: '16-abcdefghijklmnop-abcdefghijklmnop', path: '/abcdefghijklmnop' }
+    const uri = remoteRecentRepositoryUri(draft)
+    const parsed = parseRemoteRecentRepositoryUri(uri)
+    expect(parsed).toEqual(draft)
+    if (parsed === null) throw new Error('Reconnectable recent URI must parse')
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({ status: 'ok', data: catalog({ repositories: [
+      { endpoint: ENDPOINT, grantId: 'grant_12345678901', label: draft.label, repositoryPath: draft.path },
+    ] }) })
+    expect(await useRemoteConnectionsStore().connect(parsed)).not.toBeNull()
+    expect(commands.connect).toHaveBeenCalledWith(expect.objectContaining({ host: draft.host,
+      repository: { label: draft.label, path: draft.path } }))
   })
 
   it('uses the connected daemon bundle status for a preapproved verified bundle', async () => {

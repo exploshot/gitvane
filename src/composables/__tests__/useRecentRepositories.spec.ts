@@ -41,8 +41,10 @@ afterEach(() => {
 })
 
 describe('useRecentRepositories', () => {
+  const sessionId = 'session_a_1234567'
+  const endpoint = `remote://${sessionId.length}-${sessionId}-incarnation_12345/grant_12345678901`
+
   it('persists a reconnectable URI for a remote session endpoint', async () => {
-    const endpoint = 'remote://16-session_a_1234567-incarnation_12345/grant_12345678901'
     const draft = { host: 'box-96core', user: 'ada', port: 22, path: '/home/ada/project', label: 'project' }
     useRemoteConnectionsStore().connections[endpoint] = {
       ...draft, endpoint, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
@@ -73,7 +75,6 @@ describe('useRecentRepositories', () => {
   })
 
   it('replaces a legacy remote at its position with one persisted write', async () => {
-    const endpoint = 'remote://16-session_a_1234567-incarnation_12345/grant_12345678901'
     const draft = { host: 'box-96core', user: 'ada', port: 22, path: '/home/ada/project', label: 'project' }
     const before = [{ path: '/alpha', openedAt: 30 }, { path: endpoint, openedAt: 20 },
       { path: '/omega', openedAt: 10 }]
@@ -101,7 +102,6 @@ describe('useRecentRepositories', () => {
   })
 
   it('records a live opaque endpoint through atomic replacement', async () => {
-    const endpoint = 'remote://16-session_a_1234567-incarnation_12345/grant_12345678901'
     const draft = { host: 'box-96core', user: 'ada', port: 22, path: '/home/ada/project', label: 'project' }
     loadRecentRepositories.mockResolvedValue({ status: 'ok', data: [{ path: endpoint, openedAt: 1 }] })
     useRemoteConnectionsStore().connections[endpoint] = {

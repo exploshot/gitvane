@@ -2926,6 +2926,24 @@ it('keeps each failed page in Messages and Background jobs until that page recov
   expect(useMessagesStore().items.filter(item => item.failure?.kind === 'review-analysis')).toHaveLength(0)
 })
 
+it('records a tracked page failure once in Background jobs', async () => {
+  const plan = analysis()
+  plan.stacks = [reviewStack({ id: 'first', title: 'First', explanation: '', fileIds: [] })]
+  mockCommands.analyzePullRequest.mockResolvedValue(ok(paged(plan)))
+  mockCommands.getReviewAnalysisPage.mockResolvedValue({ status: 'error', error: {
+    code: 'transport', message: 'Page unavailable',
+  } })
+  const store = useReviewAnalysisStore()
+  await store.retryTrackedAnalysis(review, headOid)
+  const tasks = useBackgroundTasksStore()
+  const failures = tasks.failures.filter(failure => failure.kind === 'review-analysis-page'
+    || failure.kind === 'review-analysis')
+  expect(failures).toHaveLength(1)
+  expect(failures[0]?.kind).toBe('review-analysis-page')
+  expect(useMessagesStore().items.filter(item => item.failure?.kind === 'review-analysis')).toHaveLength(1)
+  expect(store.active.pageErrors[REVIEW_FIRST_PAGE_ORDINAL]).toBe(REVIEW_ANALYSIS_COPY.connectionFailed)
+})
+
 it('updates one page failure across codes and keeps its message and Background jobs IDs', async () => {
   const plan = analysis()
   plan.stacks = [reviewStack({ id: 'first', title: 'First', explanation: '', fileIds: [] })]

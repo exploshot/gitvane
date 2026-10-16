@@ -55,12 +55,12 @@ export function pruneIndexCache(cache: Map<number, CommitNode>, center: number, 
 
 export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>, filter: Ref<GraphSeedFilter | null>, pinnedSha: Ref<string | null> = ref(null)) {
   const tasks = useBackgroundTasksStore()
+  const messages = useMessagesStore()
+  const rangeOwner = Symbol()
   let progressPath: string | null = null
   let progressFilter: string | null = null
   let progressTask: BackgroundTaskId | null = null
   let progressFailure: BackgroundFailureId | null = null
-  let retainedSnapshot: string | null = null
-  const failedRanges = new Map<string, { first: number; count: number; message: string; ipc: IpcError | null; attempts: number; failureId: BackgroundFailureId | null }>()
   let previousCompleteCount: number | null = null
   const nodes = shallowRef(new Map<number, CommitNode>())
   const nodesBySha = new Map<string, CommitNode>()
@@ -93,27 +93,13 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   let busy = false
   let disposed = false
 
-  function releaseProgress(retainRanges = false): void {
+  function releaseProgress(): void {
     if (progressTask !== null) tasks.abandon(progressTask)
-    if (!retainRanges) clearRanges()
     progressTask = null
     progressFailure = null
   }
-  function clearRanges(resolve = false, repo: string | null = null): void {
-    if (resolve && repo !== null) {
-      for (const [key, failed] of failedRanges) {
-        if (failed.failureId !== null) tasks.dismiss(failed.failureId)
-        useMessagesStore().dismissOperation('indexing', repo, null, key)
-      }
-    }
-    failedRanges.clear()
-    syncRangeError()
-    transientRangeKey = null
-    rangeFailures = 0
-    transientRangeExhausted = false
-  }
   function syncRangeError(): void {
-    const failed = failedRanges.values().next().value
+    const failed = progressPath === null ? undefined : messages.indexedRangeFailures(progressPath)[0]
     rangeError.value = failed?.message ?? null
     rangeIpcError.value = failed?.ipc ?? null
   }
@@ -197,7 +183,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     rangeTimer ??= setTimeout(() => { rangeTimer = null; schedule() }, INDEX_POLL_MS)
   }
   function retryFailedRange(rangeKey: string): void {
-    const failed = failedRanges.get(rangeKey)
+    const failed = progressPath === null ? undefined : messages.indexedRangeFailure(progressPath, rangeKey)
     if (failed === undefined) return
     desired = { first: failed.first, count: failed.count }
     failed.attempts = 0
@@ -209,21 +195,24 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   function failRange(rangeKey: string, first: number, count: number, message: string, ipc: IpcError | null, code?: string): void {
     layoutPending.value = false
     if (progressPath === null) return
-    const previous = failedRanges.get(rangeKey)
-    rangeFailures = (previous?.attempts ?? 0) + 1
-    const failed = { first, count, message, ipc, attempts: rangeFailures, failureId: previous?.failureId ?? null }
-    failedRanges.set(rangeKey, failed)
-    syncRangeError()
+    const repo = progressPath
+    const previous = messages.indexedRangeFailure(repo, rangeKey)
+    rangeFailures = (previous?.attempts ?? rangeFailures) + 1
+    rangeError.value = message
+    rangeIpcError.value = ipc
     if (rangeFailures >= INDEX_FAILURE_MAX_ATTEMPTS) {
       transientRangeExhausted = true
       if (progressTask !== null) tasks.abandon(progressTask)
       progressTask = null
-      const task = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'indexing', repoPath: progressPath,
+      const task = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'indexing', repoPath: repo,
         identityKey: rangeKey })
-      failed.failureId = tasks.fail(task, message, {
-        available: () => !disposed && path.value === progressPath && failedRanges.has(rangeKey),
-        run: () => retryFailedRange(rangeKey),
+      const failureId = tasks.fail(task, message, {
+        available: () => messages.canRetryIndexedRange(repo, rangeKey),
+        run: () => messages.retryIndexedRange(repo, rangeKey),
       }, true, code)
+      messages.rememberIndexedRangeFailure({ repo, key: rangeKey, first: previous?.first ?? first,
+        count: previous?.count ?? count, message, ipc,
+        attempts: rangeFailures, failureId })
     }
   }
   async function fetchRange(): Promise<void> {
@@ -237,12 +226,12 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     const owned = generation
     const token = snapshot.value
     const repo = path.value
-    const rangeKey = [...failedRanges].find(([, failed]) => failed.first === first && failed.count >= count)?.[0]
+    const rangeKey = messages.indexedRangeFailures(repo).find(failed => failed.first === first && failed.count >= count)?.key
       ?? JSON.stringify([token, first, count, pinnedSha.value])
     if (transientRangeKey !== rangeKey) {
       transientRangeKey = rangeKey
       transientRangeAttempts = 0
-      rangeFailures = failedRanges.get(rangeKey)?.attempts ?? 0
+      rangeFailures = messages.indexedRangeFailure(repo, rangeKey)?.attempts ?? 0
       transientRangeExhausted = rangeFailures >= INDEX_FAILURE_MAX_ATTEMPTS
     }
     if (transientRangeExhausted) return
@@ -291,13 +280,13 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
         progressTask = null
       }
       layoutPending.value = range.layoutPending || (pinnedSha.value !== null && indexedCount.value > requestedIndexCount)
-      for (const [failedKey, failed] of failedRanges) {
+      for (const failed of messages.indexedRangeFailures(repo)) {
         const overlaps = first < failed.first + failed.count && first + range.nodes.length > failed.first
-        if (range.layoutPending || !overlaps || !Array.from({ length: failed.count }, (_, offset) => failed.first + offset)
+        if (layoutPending.value || !overlaps || !Array.from({ length: failed.count }, (_, offset) => failed.first + offset)
           .every(position => nodes.value.has(position) && layout.value.has(position))) continue
         if (failed.failureId !== null) tasks.dismiss(failed.failureId)
-        useMessagesStore().dismissOperation('indexing', repo, null, failedKey)
-        failedRanges.delete(failedKey)
+        messages.dismissOperation('indexing', repo, null, failed.key)
+        messages.resolveIndexedRangeFailure(repo, failed.key)
       }
       syncRangeError()
     } catch (reason: unknown) {
@@ -385,13 +374,11 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       if (progressFailure !== null) tasks.dismiss(progressFailure)
       progressFailure = null
       useMessagesStore().dismissOperation('indexing', repo, null, null)
-      if (snapshot.value !== null && snapshot.value !== value.snapshot
-        || retainedSnapshot !== null && retainedSnapshot !== value.snapshot) clearRanges(true, repo)
-      else if (retainedSnapshot !== null) {
-        for (const failed of failedRanges.values()) failed.attempts = 0
-        syncRangeError()
+      if (snapshot.value !== null && snapshot.value !== value.snapshot) {
+        for (const failed of messages.indexedRangeFailures(repo)) failed.attempts = 0
+        transientRangeKey = null
       }
-      retainedSnapshot = null
+      syncRangeError()
       if (snapshot.value !== value.snapshot || (value.isComplete && !isComplete.value)) {
         retire()
         nodesBySha.clear(); nodes.value = new Map(); layout.value = new Map()
@@ -425,14 +412,17 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   function reset(retryFailed: boolean): void {
     generation += 1
     const filterKey = JSON.stringify(filter.value)
-    const retainRanges = retryFailed && progressPath === path.value && snapshot.value !== null
-    retainedSnapshot = retainRanges ? snapshot.value : null
+    if (progressPath !== null) messages.unregisterIndexedRangeRetry(progressPath, rangeOwner)
+    if (path.value !== null) {
+      for (const failed of messages.indexedRangeFailures(path.value)) failed.attempts = 0
+    }
     if (progressPath !== path.value || progressFilter !== filterKey) previousCompleteCount = null
     else if (isComplete.value) previousCompleteCount = indexedCount.value
-    releaseProgress(retainRanges)
+    releaseProgress()
     if (progressPath === path.value) retire()
     else clearRetired()
     progressPath = path.value
+    if (progressPath !== null) messages.registerIndexedRangeRetry(progressPath, rangeOwner, retryFailedRange)
     progressFilter = filterKey
     if (rangeTimer !== null) clearTimeout(rangeTimer)
     rangeTimer = null
@@ -440,6 +430,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     if (frame !== null) cancelAnimationFrame(frame)
     timer = null; frame = null; busy = false
     nodesBySha.clear(); nodes.value = new Map(); layout.value = new Map(); snapshot.value = null; refs.value = []; indexedCount.value = 0; totalCount.value = null; isComplete.value = false; statusError.value = null; rangeError.value = null; statusIpcError.value = null; rangeIpcError.value = null; layoutPending.value = false; statusFailures = 0; transientStatusAttempts = 0; transientRangeAttempts = 0; rangeFailures = 0; transientRangeKey = null; transientRangeExhausted = false
+    syncRangeError()
     desired = { first: 0, count: 60 }
     if (path.value !== null && previousCompleteCount === null) {
       progressTask = tasks.begin({ phase: 'queued', kind: 'indexing', repoPath: path.value })
@@ -451,6 +442,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   watch([path, context, () => JSON.stringify(filter.value), pinnedSha], restart, { immediate: true })
   onScopeDispose(() => {
     disposed = true; generation += 1
+    if (progressPath !== null) messages.unregisterIndexedRangeRetry(progressPath, rangeOwner)
     releaseProgress()
     if (rangeTimer !== null) clearTimeout(rangeTimer)
     rangeTimer = null

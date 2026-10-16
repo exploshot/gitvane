@@ -515,9 +515,12 @@ it('resolves a failed range from both surfaces when its snapshot is replaced', a
   commands.getCommitIndexStatus.mockResolvedValueOnce({ status: 'ok', data: { refs: [], snapshot: 'old-range',
     indexedCount: 1, totalCount: 2, isComplete: false } })
     .mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'new-range',
-      indexedCount: 0, totalCount: 0, isComplete: true } })
+      indexedCount: 1, totalCount: 1, isComplete: true } })
   commands.getCommitIndexProgress.mockReturnValue(new Promise(() => {}))
-  commands.getCommitRange.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Old range failed' } })
+  commands.getCommitRange.mockImplementation(async (_repo, { snapshot }) => snapshot === 'old-range'
+    ? { status: 'error', error: { code: 'git', message: 'Old range failed' } }
+    : { status: 'ok', data: { snapshot, start: 0, layoutPending: false, nodes: [childCommit],
+      layout: [{ sha: childCommit.sha, row: 0, lane: 0, edges: [] }] } })
   const scope = effectScope()
   const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
   await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS * INDEX_FAILURE_MAX_ATTEMPTS)
@@ -534,6 +537,89 @@ it('resolves a failed range from both surfaces when its snapshot is replaced', a
   expect(tasks.failures.find(item => item.id === failedId)).toBeUndefined()
   expect(messages.items.filter(item => item.text === 'Old range failed')).toHaveLength(0)
   scope.stop()
+})
+
+it('retains a failed range through snapshot replacement until replacement layout is ready', async () => {
+  commands.getCommitIndexStatus.mockResolvedValueOnce({ status: 'ok', data: { refs: [], snapshot: 'old-range',
+    indexedCount: 1, totalCount: 1, isComplete: true } })
+    .mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'new-range',
+      indexedCount: 1, totalCount: 1, isComplete: true } })
+  let releaseRange!: (value: unknown) => void
+  commands.getCommitRange.mockImplementation((_repo, { snapshot }) => snapshot === 'old-range'
+    ? Promise.resolve({ status: 'error', error: { code: 'git', message: 'Old range failed' } })
+    : new Promise(resolve => { releaseRange = resolve }))
+  const scope = effectScope()
+  const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
+  await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS * INDEX_FAILURE_MAX_ATTEMPTS)
+  const tasks = useBackgroundTasksStore()
+  const messages = useMessagesStore()
+  expect(tasks.failures).toHaveLength(1)
+  expect(messages.items).toHaveLength(1)
+  const failureId = tasks.failures[0]!.id
+  const messageId = messages.items[0]!.id
+
+  history.retry()
+  await vi.advanceTimersByTimeAsync(32)
+  expect(history.snapshot.value).toBe('new-range')
+  expect(history.nodes.value.size).toBe(0)
+  expect(tasks.failures).toMatchObject([{ id: failureId }])
+  expect(messages.items).toMatchObject([{ id: messageId }])
+
+  releaseRange({ status: 'ok', data: { snapshot: 'new-range', start: 0,
+    layoutPending: true, nodes: [childCommit], layout: [{ sha: childCommit.sha, row: 0, lane: 0, edges: [] }] } })
+  await vi.advanceTimersByTimeAsync(32)
+  expect(tasks.failures).toMatchObject([{ id: failureId }])
+  expect(messages.items).toMatchObject([{ id: messageId }])
+  await vi.advanceTimersByTimeAsync(INDEX_LAYOUT_POLL_MS + 32)
+  releaseRange({ status: 'ok', data: { snapshot: 'new-range', start: 0,
+    layoutPending: false, nodes: [childCommit], layout: [{ sha: childCommit.sha, row: 0, lane: 0, edges: [] }] } })
+  await vi.advanceTimersByTimeAsync(32)
+  expect(history.nodes.value.size).toBe(1)
+  expect(tasks.failures).toHaveLength(0)
+  expect(messages.items).toHaveLength(0)
+  scope.stop()
+})
+
+it('resolves a retained range after navigation, unmount and remount of the same repository', async () => {
+  let repoStatuses = 0
+  commands.getCommitIndexStatus.mockImplementation(async (repo: string) => repo === '/repo'
+    ? { status: 'ok', data: { refs: [], snapshot: ++repoStatuses === 1 ? 'old-range' : 'new-range',
+      indexedCount: 1, totalCount: 1, isComplete: true } }
+    : new Promise(() => {}))
+  let releaseRange!: (value: unknown) => void
+  commands.getCommitRange.mockImplementation((_repo, { snapshot }) => snapshot === 'old-range'
+    ? Promise.resolve({ status: 'error', error: { code: 'git', message: 'Old range failed' } })
+    : new Promise(resolve => { releaseRange = resolve }))
+  const path = ref('/repo')
+  const firstScope = effectScope()
+  firstScope.run(() => useIndexedHistory(path, ref('first-tab'), ref<GraphSeedFilter | null>(null)))
+  await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS * INDEX_FAILURE_MAX_ATTEMPTS)
+  const tasks = useBackgroundTasksStore()
+  const messages = useMessagesStore()
+  expect(tasks.failures).toHaveLength(1)
+  expect(messages.items).toHaveLength(1)
+  const failureId = tasks.failures[0]!.id
+  const messageId = messages.items[0]!.id
+
+  path.value = '/other'
+  await nextTick()
+  firstScope.stop()
+  expect(tasks.failures).toMatchObject([{ id: failureId }])
+  expect(messages.items).toMatchObject([{ id: messageId }])
+
+  const secondScope = effectScope()
+  secondScope.run(() => useIndexedHistory(ref('/repo'), ref('second-tab'), ref<GraphSeedFilter | null>(null)))
+  await vi.advanceTimersByTimeAsync(32)
+  expect(tasks.failures).toMatchObject([{ id: failureId }])
+  expect(messages.items).toMatchObject([{ id: messageId, action: { label: INDEX_COPY.retry } }])
+  expect(messages.items[0]?.action?.disabled?.()).toBe(false)
+
+  releaseRange({ status: 'ok', data: { snapshot: 'new-range', start: 0,
+    layoutPending: false, nodes: [childCommit], layout: [{ sha: childCommit.sha, row: 0, lane: 0, edges: [] }] } })
+  await vi.advanceTimersByTimeAsync(32)
+  expect(tasks.failures).toHaveLength(0)
+  expect(messages.items).toHaveLength(0)
+  secondScope.stop()
 })
 
 it('keeps range A failed when range B succeeds', async () => {

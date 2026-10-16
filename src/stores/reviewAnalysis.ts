@@ -313,12 +313,6 @@ function currentFailure(record: ReviewAnalysisRecord): ReviewAnalysisFailureStat
   return repositoryFailure ?? failures.at(-1)
 }
 
-function currentFailureSource(record: ReviewAnalysisRecord): string {
-  const failures = Object.entries(record.failures)
-  return failures.find(([, failure]) => failure.repositoryUnavailable)?.[0]
-    ?? failures.at(-1)?.[0] ?? failureSource(REVIEW_FAILURE_SOURCE.analysis)
-}
-
 function reportableFailure(record: ReviewAnalysisRecord): ReviewAnalysisFailureState | undefined {
   return Object.entries(record.failures).filter(([source, failure]) =>
     !Object.keys(record.pageErrors).some(ordinal => source === failureSource(REVIEW_FAILURE_SOURCE.page, ordinal))
@@ -650,9 +644,6 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     },
   },
   actions: {
-    activeFailureMessageKey(review: WorkspaceReview): string {
-      return failureMessageKey(review, currentFailureSource(this.active))
-    },
     setRecoveryHandlers(handlers: ReviewAnalysisRecoveryHandlers | null): void {
       this.recoveryHandlers = handlers === null ? null : markRaw(handlers)
     },
@@ -870,11 +861,12 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             tasks.abandon(taskId)
           } else {
             if (this.active.credentialWaitingSources.size > 0) { tasks.abandon(taskId); return }
-            const message = this.active.error
-            if (message !== null) tasks.fail(taskId, message, {
+            const analysisSource = failureSource(REVIEW_FAILURE_SOURCE.analysis)
+            const failure = this.active.failures[analysisSource]
+            if (failure !== undefined && failure.code !== CREDENTIAL_STORE_PENDING_CODE) tasks.fail(taskId, failure.message, {
               available: () => this.activeReview !== null && sameReview(this.activeReview, review),
               run: () => { void this.retryTrackedAnalysis(review, headOid) },
-            }, false, this.active.errorCode ?? undefined, this.activeFailureMessageKey(review))
+            }, false, failure.code, failureMessageKey(review, analysisSource))
             else tasks.settle(taskId)
           }
         } finally {

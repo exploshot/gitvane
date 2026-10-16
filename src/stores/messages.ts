@@ -4,6 +4,7 @@ import { MESSAGE_COPY, MESSAGE_DEDUPE_WINDOW_MS, MESSAGE_LIMIT } from '@/constan
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import { TOAST_COPY, useToastStore, type ToastInput } from '@/stores/toasts'
 import { isPendingOperation } from '@/utils/ipcError'
+import type { IpcError } from '@/types/generated/bindings'
 
 export type MessageSeverity = 'error' | 'warning' | 'info'
 export type MessageOperationKind = BackgroundTaskKind
@@ -28,6 +29,16 @@ export interface Message extends MessageInput {
   read: boolean
   busy: boolean
 }
+export interface IndexedRangeFailure {
+  repo: string
+  key: string
+  first: number
+  count: number
+  message: string
+  ipc: IpcError | null
+  attempts: number
+  failureId: number | null
+}
 
 function failureIdentity(input: MessageInput): MessageIdentity {
   if (input.identity !== undefined) return input.identity
@@ -43,6 +54,46 @@ export const useMessagesStore = defineStore('messages', () => {
   const items = ref<Message[]>([])
   const sequence = ref(0)
   const toasts = useToastStore()
+  const indexedRanges = new Map<string, IndexedRangeFailure>()
+  const indexedRangeRetryOwners = new Map<string, Map<symbol, (key: string) => void>>()
+  function rangeIdentity(repo: string, key: string): string {
+    return JSON.stringify([repo, null, key])
+  }
+  function indexedRangeFailures(repo: string): IndexedRangeFailure[] {
+    for (const [identity, range] of indexedRanges) {
+      if (!items.value.some(item => item.identity.kind === 'indexing'
+        && item.identity.subject === rangeIdentity(range.repo, range.key))) indexedRanges.delete(identity)
+    }
+    return [...indexedRanges.values()].filter(range => range.repo === repo)
+  }
+  function indexedRangeFailure(repo: string, key: string): IndexedRangeFailure | undefined {
+    return indexedRangeFailures(repo).find(range => range.key === key)
+  }
+  function rememberIndexedRangeFailure(failure: IndexedRangeFailure): void {
+    indexedRanges.set(rangeIdentity(failure.repo, failure.key), failure)
+  }
+  function resolveIndexedRangeFailure(repo: string, key: string): void {
+    indexedRanges.delete(rangeIdentity(repo, key))
+  }
+  function registerIndexedRangeRetry(repo: string, owner: symbol, retry: (key: string) => void): void {
+    const owners = indexedRangeRetryOwners.get(repo) ?? new Map<symbol, (key: string) => void>()
+    owners.set(owner, retry)
+    indexedRangeRetryOwners.set(repo, owners)
+  }
+  function unregisterIndexedRangeRetry(repo: string, owner: symbol): void {
+    const owners = indexedRangeRetryOwners.get(repo)
+    owners?.delete(owner)
+    if (owners?.size === 0) indexedRangeRetryOwners.delete(repo)
+  }
+  function canRetryIndexedRange(repo: string, key: string): boolean {
+    return indexedRangeFailure(repo, key) !== undefined && (indexedRangeRetryOwners.get(repo)?.size ?? 0) > 0
+  }
+  function retryIndexedRange(repo: string, key: string): void {
+    if (!canRetryIndexedRange(repo, key)) return
+    const owners = indexedRangeRetryOwners.get(repo)
+    const retry = owners === undefined ? undefined : [...owners.values()].at(-1)
+    retry?.(key)
+  }
   const unread = computed(() => ({
     error: items.value.filter(item => !item.read && item.severity === 'error').length,
     warning: items.value.filter(item => !item.read && item.severity === 'warning').length,
@@ -120,6 +171,7 @@ export const useMessagesStore = defineStore('messages', () => {
   function clear(): void {
     for (const item of items.value) toasts.remove(item.key)
     items.value = []
+    indexedRanges.clear()
   }
   async function act(id: number): Promise<void> {
     const item = items.value.find(message => message.id === id)
@@ -134,5 +186,7 @@ export const useMessagesStore = defineStore('messages', () => {
     }
     finally { item.busy = false }
   }
-  return { items, sequence, unread, add, markRead, dismiss, dismissKey, dismissIdentity, dismissOperation, clear, act }
+  return { items, sequence, unread, add, markRead, dismiss, dismissKey, dismissIdentity, dismissOperation,
+    indexedRangeFailures, indexedRangeFailure, rememberIndexedRangeFailure, resolveIndexedRangeFailure,
+    registerIndexedRangeRetry, unregisterIndexedRangeRetry, canRetryIndexedRange, retryIndexedRange, clear, act }
 })

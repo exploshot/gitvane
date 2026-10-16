@@ -12,7 +12,8 @@ import {
 } from '@/composables/providerRepositoryMappingCache'
 import GcRepositoryPullRequestsPanel from '@/components/organisms/GcRepositoryPullRequestsPanel.vue'
 import GcPullRequestDashboard from '@/components/organisms/GcPullRequestDashboard.vue'
-import { REPOSITORY_PULL_REQUESTS_PANEL_COPY as COPY } from '@/constants/repositoryPullRequestsPanel'
+import { PROVIDER_REVALIDATION_TASK_IDENTITY, REPOSITORY_PULL_REQUESTS_PANEL_COPY as COPY } from '@/constants/repositoryPullRequestsPanel'
+import { LOCAL_PULL_REQUEST_COPY } from '@/constants/localPullRequests'
 import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { PROVIDER_REPOSITORY_IDENTITY_CHANGED_CODE } from '@/constants/providerRepositoryErrors'
@@ -35,6 +36,7 @@ const bindings = vi.hoisted(() => ({
   resolveRepositoryProviderLink: vi.fn(),
   mapLinkedProviderRepository: vi.fn(),
   listProviderAccounts: vi.fn(),
+  listLocalPullRequests: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands: bindings }))
 
@@ -167,12 +169,11 @@ describe('GcRepositoryPullRequestsPanel', () => {
     const settle = vi.spyOn(tasks, 'settle')
     const wrapper = mount(GcRepositoryPullRequestsPanel, { props: { repoPath: '/repos/group/project' }, global: { plugins: [pinia] } })
     await vi.waitFor(() => expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledTimes(1))
-    expect(begin.mock.calls.filter(([start]) => start.subject === COPY.loading)).toHaveLength(1)
+    expect(begin.mock.calls.filter(([start]) => start.subject === COPY.heading)).toHaveLength(1)
     expect(wrapper.attributes('data-pr-panel-state')).toBe('loading')
-    expect(wrapper.text()).not.toContain(COPY.loading)
     expect(wrapper.find('[data-pr-panel-loading]').exists()).toBe(false)
     expect(wrapper.find('.animate-pulse').exists()).toBe(false)
-    const task = tasks.tasks.find(item => item.subject === COPY.loading)
+    const task = tasks.tasks.find(item => item.subject === COPY.heading)
     finish(ok({ repository: providerRepository }))
     await vi.waitFor(() => expect(wrapper.attributes('data-pr-panel-state')).toBe('resolved'))
     await wrapper.vm.$nextTick()
@@ -197,6 +198,40 @@ describe('GcRepositoryPullRequestsPanel', () => {
     const rows = wrapper.findAll('[data-pr-id]')
     expect(rows).toHaveLength(1)
     expect(rows[0]?.text()).toContain('Ship the panel')
+  })
+
+  it('shows local pull requests and creation for a repository without remotes', async () => {
+    const path = '/repos/constellation'
+    const record = { repository_identity: 'repository-1', id: 'local-review-1', title: 'Local change',
+      state: 'open' as const, base_oid: 'a'.repeat(40), head_oid: 'b'.repeat(40),
+      revision: 0, revision_oid: 'c'.repeat(40) }
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'noRemote' })))
+    bindings.listLocalPullRequests.mockResolvedValue(ok({ kind: 'Listed', data: { records: [record] } }))
+    const { wrapper, pinia } = mountPanel(path)
+    useRepositoryStore(pinia).branches = [
+      { name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', remoteName: null,
+        targetSha: 'a'.repeat(40), isHead: true, upstream: null, ahead: 0, behind: 0 },
+      { name: 'feature', fullName: 'refs/heads/feature', kind: 'localBranch', remoteName: null,
+        targetSha: 'b'.repeat(40), isHead: false, upstream: null, ahead: 0, behind: 0 },
+    ]
+    await vi.waitFor(() => expect(wrapper.attributes('data-pr-panel-state')).toBe('noProvider'))
+    await vi.waitFor(() => expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(1))
+    expect(bindings.listLocalPullRequests).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('[data-ui="pr-panel.create-local"]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.text()).toContain('Local change')
+    expect(wrapper.text()).not.toContain(COPY.notLinkedHeading)
+    expect(useMessagesStore(pinia).items.filter(item => item.severity === 'error')).toHaveLength(0)
+    await wrapper.get('[data-ui="pr-inbox.row"]').trigger('click')
+    expect(useShellStore(pinia).activeView).toBe('review')
+  })
+
+  it('shows the local empty state and create entry point without remotes', async () => {
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'noRemote' })))
+    bindings.listLocalPullRequests.mockResolvedValue(ok({ kind: 'Listed', data: { records: [] } }))
+    const { wrapper } = mountPanel('/repos/constellation')
+    await vi.waitFor(() => expect(wrapper.text()).toContain(LOCAL_PULL_REQUEST_COPY.empty))
+    expect(wrapper.get('[data-ui="pr-panel.create-local"]').text()).toBe(LOCAL_PULL_REQUEST_COPY.create)
+    expect(wrapper.find('[data-pr-panel-loading]').exists()).toBe(false)
   })
 
   it('renders a warm mapping before any provider call on a repeat visit', async () => {
@@ -407,12 +442,12 @@ describe('GcRepositoryPullRequestsPanel', () => {
     await vi.advanceTimersByTimeAsync(1)
     expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledTimes(2)
     expect(wrapper.attributes('data-pr-panel-state')).toBe('resolved')
-    const tasks = useBackgroundTasksStore(pinia).tasks.filter(task => task.subject === COPY.revalidating)
+    const tasks = useBackgroundTasksStore(pinia).tasks.filter(task => task.identityKey === PROVIDER_REVALIDATION_TASK_IDENTITY)
     expect(tasks.length).toBeGreaterThan(0)
     expect(tasks).toHaveLength(1)
     finish(ok({ repository: providerRepository }))
     await vi.advanceTimersByTimeAsync(0)
-    expect(useBackgroundTasksStore(pinia).tasks.some(task => task.subject === COPY.revalidating)).toBe(false)
+    expect(useBackgroundTasksStore(pinia).tasks.some(task => task.identityKey === PROVIDER_REVALIDATION_TASK_IDENTITY)).toBe(false)
     wrapper.unmount()
     await vi.advanceTimersByTimeAsync(PROVIDER_REPOSITORY_REVALIDATION_TTL_MS)
     expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledTimes(2)
@@ -458,9 +493,8 @@ describe('GcRepositoryPullRequestsPanel', () => {
     const second = mount(GcRepositoryPullRequestsPanel, { props: { repoPath: '/repos/group/project' }, global: { plugins: [pinia] } })
     expect(second.attributes('data-pr-panel-state')).toBe('resolved')
     await vi.waitFor(() => expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledTimes(2))
-    expect(second.text()).not.toContain(COPY.revalidating)
     const tasks = useBackgroundTasksStore(pinia)
-    const revalidationTasks = tasks.tasks.filter(task => task.subject === COPY.revalidating)
+    const revalidationTasks = tasks.tasks.filter(task => task.identityKey === PROVIDER_REVALIDATION_TASK_IDENTITY)
     expect(revalidationTasks.length).toBeGreaterThan(0)
     expect(revalidationTasks).toHaveLength(1)
     const third = mount(GcRepositoryPullRequestsPanel, { props: { repoPath: '/repos/group/project' }, global: { plugins: [pinia] } })
@@ -600,7 +634,7 @@ describe('GcRepositoryPullRequestsPanel', () => {
     expect(wrapper.text()).not.toContain(COPY.repositoryUnavailable)
     expect(bindings.mapLinkedProviderRepository).not.toHaveBeenCalled()
     expect(useMessagesStore(pinia).items.some(item => item.text === COPY.repositoryUnavailable)).toBe(true)
-    expect(useToastStore(pinia).items.some(item => item.message === COPY.repositoryUnavailable)).toBe(true)
+    expect(useToastStore(pinia).items.some(item => item.message === COPY.repositoryUnavailable)).toBe(false)
   })
 
   it('renders an unavailable state when a mapped provider repository disappears', async () => {
@@ -624,7 +658,10 @@ describe('GcRepositoryPullRequestsPanel', () => {
 
     expect(wrapper.text()).not.toContain(COPY.errorHeading)
     expect(wrapper.text()).not.toContain(message)
-    expect(useMessagesStore().items.some(item => item.text === message)).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === message)).toMatchObject([
+      { source: COPY.heading, severity: 'error' },
+    ])
+    expect(useToastStore().items).toHaveLength(0)
   })
 
   it.each(['error result', 'IPC rejection'] as const)('renders unavailable when link resolution reports a missing repository by %s', async failure => {

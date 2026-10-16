@@ -30,14 +30,14 @@ CONSOLIDATED_TESTS = {
     'agents': ('agents_integration', 346),
     'gitvane-core': ('issue_tracker_origin', 32),
     'store': ('store_integration', 1058),
-    'ngg': ('ngg_integration', 667),
+    'ngg': ('ngg_integration', 668),
     'providers': ('providers_integration', 953),
     'shared-errors': ('shared_errors_integration', 32),
     'shared-types': ('shared_types_integration', 456),
     'workspace-runtime': ('workspace_runtime_integration', 1206),
     'gitvane-cli': ('gitvane_cli_integration', 1336),
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 330, 'git-engine': 2254, 'ngg': 666, 'shared-types': 457, 'workspace-runtime': 1212, 'gitvane-cli': 1338}
+MACOS_CONSOLIDATED_TESTS = {'agents': 330, 'git-engine': 2254, 'ngg': 667, 'shared-types': 457, 'workspace-runtime': 1212, 'gitvane-cli': 1338}
 MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1234}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_consent', 12),
@@ -78,7 +78,7 @@ EXPECTED_NAME_DIGESTS = {
     'agent-mcp': '2f8f52427ee17a29e1f4cfc26fc7de3d2ea6db86b0f7342e4f5b7722ef1b905d',
     'git-engine': 'f4985aa5920c19a489a359afdce2f2453283cfb2dba595e3e90b9f83760ed194',
     'agents': '31c9b2f604aa1faadadaeda1eaae3e11390b6c70a533b4c7340ad46489f7901f',
-    'ngg': 'd66ca5c93492505167f7985538e9b0161a45401e2e285d853b7da878b002c50c',
+    'ngg': '8eb848f6690ee8398f38922c7824810b5d94dca833282a86e0f68e9b0a39247a',
     'gitvane-core': 'b414d745436f127d94cdfeb4dce3ac6b50bc9941ce8b3bb726e8574e33079480',
     'gitvane-core/remote_consent': 'aeee09e0d1756c4e0403481fbf27e7d4d109d98ce360b35ce3b8fff59da09ca0',
     'gitvane-core/review_analysis': '9a9f53c062aa55690e903be28388164a4ecbf8ad82cf1f4cc025d7ea3fc43e32',
@@ -104,7 +104,7 @@ EXPECTED_NAME_DIGESTS = {
 MACOS_NAME_DIGESTS = {
     'agents': '5097ae5bf68f94cfe21e913e0bae46e09ea1536213c47716b5ca1b778f39e61d',
     'git-engine': '6477760a91a5ef30d98d20459edef65a9b304629c183b958a0d01f9d4d33a092',
-    'ngg': '97e8f213f13fb43c589c60cfaf1f519e1797c38b7ab739f434c3ad6e5ab7de22',
+    'ngg': '16ded8197ba63830baec7834dbead5ca2d0c0b5896a07022700cb6b286e4d09d',
     'shared-types': '7564bad9609c7d9a4ca0f942b2745b3dea57d8885230945d236f724f83f90527',
     'workspace-runtime': '066ab296d6a0d10db9541ca045e8e7b3c839ca9965762ea64850cb863c411c9d',
     'workspace-runtime+lease-test-support': '4ba07f2df08a4db679a3b5bf7046cbb776975b1802421d51b6ad8259dcb49ac1',

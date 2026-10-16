@@ -56,7 +56,7 @@ function onJiraUpdated(): void {
             @retry="retryCredentialStore(async () => { await useProvidersStore().loadAccounts(); await resolve(repoPath) })"
             @open-settings="shell.openSettings('accounts')" />
           <template v-else-if="state.kind === 'unavailable' || state.kind === 'authorization'"></template>
-          <div v-else-if="state.kind === 'notLinked'" class="issue-message">
+          <div v-else-if="state.kind === 'notLinked' || state.kind === 'noProvider'" class="issue-message">
             <GcButton size="sm" v-if="state.reason === 'unconnectedHost' || state.reason === 'unconnectedAccount'" type="button" @click="shell.openSettings('accounts')">{{ copy.connect }}</GcButton>
           </div>
           <p v-if="!loading && loadError === null && issues.length === 0 && nextCursor !== null" role="status" class="issue-notice">{{ copy.continue }}</p>

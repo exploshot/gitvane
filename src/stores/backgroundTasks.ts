@@ -94,6 +94,7 @@ interface BackgroundStatusDetails {
   identityKey?: () => string | null
   retry?: () => BackgroundTaskRetry | null
   publishMessage?: boolean
+  toast?: boolean
   job?: () => JobId | null
 }
 
@@ -367,7 +368,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
         if (status.cancelled === true) store.abandon(active.id)
         else if (status.error === null) store.settle(active.id)
         else store.fail(active.id, status.error, source.retry?.() ?? null,
-          source.publishMessage !== false, status.code ?? undefined)
+          source.publishMessage !== false, status.code ?? undefined, source.toast !== false)
         active = null
       }
     }, { immediate: true, flush: 'sync' })
@@ -542,7 +543,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   }
 
   function publishFailure(start: Omit<BackgroundTaskStart, 'job'>, message: string, retry: BackgroundTaskRetry | null,
-    publishMessage = true, code?: string): BackgroundFailureId {
+    publishMessage = true, code?: string, toast = true): BackgroundFailureId {
     if (isJobSuperseded({ code })) return 0
     if (publishMessage) {
       const sourceKey = JSON.stringify([start.kind, start.repoPath, start.subject, start.identityKey])
@@ -558,7 +559,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
           label: BACKGROUND_TASK_COPY.retry,
           disabled: () => !retry.available(),
           run: async () => { retry.run() },
-        } })
+        } }, { toast })
     }
     const failure: BackgroundTaskFailure = {
       id: ++nextId, kind: start.kind, repoPath: start.repoPath ?? null, subject: start.subject ?? null,
@@ -597,13 +598,13 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   }
 
   function fail(id: BackgroundTaskId, message: string, retry: BackgroundTaskRetry | null,
-    publishMessage = true, code?: string): BackgroundFailureId | null {
+    publishMessage = true, code?: string, toast = true): BackgroundFailureId | null {
     if (isJobSuperseded({ code })) { abandon(id); return null }
     const task = find(id)
     if (task === undefined) return null
     failedRows.add(task.id)
     if (release(id) !== undefined) failedRows.delete(task.id)
-    const failureId = publishFailure(task, message, retry, publishMessage, code)
+    const failureId = publishFailure(task, message, retry, publishMessage, code, toast)
     return failureId
   }
 

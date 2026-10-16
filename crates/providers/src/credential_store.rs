@@ -22,6 +22,7 @@ const TEST_STORE_CREDENTIAL: &[u8] = b"test@example.com\ntest-token";
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AccessKind {
     Read,
+    FreshRead,
     Mutation,
 }
 
@@ -84,11 +85,19 @@ pub fn retry_all() -> Result<()> {
 }
 
 pub fn read(service: &str, account: &str) -> Result<Option<Vec<u8>>> {
+    read_kind(service, account, AccessKind::Read)
+}
+
+pub fn read_fresh(service: &str, account: &str) -> Result<Option<Vec<u8>>> {
+    read_kind(service, account, AccessKind::FreshRead)
+}
+
+fn read_kind(service: &str, account: &str, kind: AccessKind) -> Result<Option<Vec<u8>>> {
     let service = service.to_owned();
     let account = account.to_owned();
     let service_for_call = service.clone();
     let account_for_call = account.clone();
-    read_with(&service, &account, move || {
+    access(&service, &account, kind, move || {
         #[cfg(feature = "test-support")]
         match std::env::var(TEST_STORE_MODE) {
             Ok(mode) if mode == TEST_STORE_UNAVAILABLE => return Err(keyring::Error::NoEntry),
@@ -152,8 +161,10 @@ where
         let workers = if let Some(gate) = state.get_mut(&account_key) {
             if kind == AccessKind::Mutation {
                 gate.cached = None;
-            } else if let Some(bytes) = gate.cached.take() {
-                return Ok(bytes);
+            } else if kind == AccessKind::Read {
+                if let Some(bytes) = gate.cached.take() {
+                    return Ok(bytes);
+                }
             }
             if gate.pending
                 || Instant::now() < gate.retry_at

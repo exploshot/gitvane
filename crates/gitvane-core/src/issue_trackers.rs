@@ -54,7 +54,13 @@ pub type JiraPreviewFactory =
     dyn Fn(&TrackerConnection) -> Result<Option<JiraClient>, Error> + Send + Sync;
 
 pub type IssueListKey = (String, String, String, String, TrackerIssueQuery, u32);
-type PreviewClients = HashMap<(String, u64), Option<Arc<dyn PreviewFetcher>>>;
+type PreviewClients = HashMap<String, PreviewClientEntry>;
+
+struct PreviewClientEntry {
+    generation: u64,
+    fingerprint: Option<[u8; 32]>,
+    client: Option<Arc<dyn PreviewFetcher>>,
+}
 
 pub fn matched_projects(
     prefixes: impl IntoIterator<Item = String>,
@@ -545,7 +551,7 @@ impl TrackerService {
 
     async fn invalidate_connection(&self, connection_id: &str) -> Result<(), Error> {
         self.cache.invalidate_connection(connection_id)?;
-        self.preview_clients.lock().await.retain(|(id, _), _| id != connection_id);
+        self.preview_clients.lock().await.remove(connection_id);
         self.assets.invalidate_connection(connection_id)?;
         self.issue_lists.invalidate_connection(connection_id).await?;
         self.project_lists.invalidate(connection_id).await;
@@ -566,25 +572,58 @@ impl TrackerService {
     async fn preview_client(
         &self,
         connection: &TrackerConnection,
-        generation: u64,
-    ) -> Result<Option<Arc<dyn PreviewFetcher>>, Error> {
-        let key = (connection.connection_id.clone(), generation);
+        mut generation: PreviewGeneration,
+    ) -> Result<(Option<Arc<dyn PreviewFetcher>>, PreviewGeneration), Error> {
+        let credential = match connection.source {
+            TrackerSource::YouTrack => {
+                self.credentials.load(&ValidatedTrackerConnection::new(connection)?)?
+            }
+            TrackerSource::Jira => None,
+        };
+        let fingerprint = credential.as_ref().map(issue_tracker::credential_fingerprint);
         let mut clients = self.preview_clients.lock().await;
-        if let Some(client) = clients.get(&key) {
-            return Ok(client.clone());
+        if let Some(entry) = clients.get(&connection.connection_id) {
+            if entry.generation == generation.number() && entry.fingerprint == fingerprint {
+                return Ok((entry.client.clone(), generation));
+            }
+            if entry.fingerprint != fingerprint {
+                self.cache.invalidate_connection(&connection.connection_id)?;
+                self.assets.invalidate_connection(&connection.connection_id)?;
+                generation = self.cache.snapshot(&connection.connection_id)?;
+            }
+            clients.remove(&connection.connection_id);
         }
         let client: Option<Arc<dyn PreviewFetcher>> = match connection.source {
             TrackerSource::Jira => (self.jira_preview_factory)(connection)?
                 .map(|client| Arc::new(client) as Arc<dyn PreviewFetcher>),
-            TrackerSource::YouTrack => {
-                self.client(connection)?.map(|client| Arc::new(client) as Arc<dyn PreviewFetcher>)
-            }
+            TrackerSource::YouTrack => credential
+                .map(|token| {
+                    self.http
+                        .client(ValidatedTrackerConnection::new(connection)?, token)
+                        .map(|client| client.with_assets(Arc::clone(&self.assets)))
+                })
+                .transpose()?
+                .map(|client| Arc::new(client) as Arc<dyn PreviewFetcher>),
         };
         if clients.len() >= issue_tracker::PREVIEW_CONNECTION_CAPACITY {
-            clients.clear();
+            let old_id = clients
+                .keys()
+                .next()
+                .cloned()
+                .ok_or_else(|| invalid("issue preview client state invalid"))?;
+            self.cache.invalidate_connection(&old_id)?;
+            self.assets.invalidate_connection(&old_id)?;
+            clients.remove(&old_id);
         }
-        clients.insert(key, client.clone());
-        Ok(client)
+        clients.insert(
+            connection.connection_id.clone(),
+            PreviewClientEntry {
+                generation: generation.number(),
+                fingerprint,
+                client: client.clone(),
+            },
+        );
+        Ok((client, generation))
     }
 
     pub async fn verify_detected_bindings(
@@ -1168,7 +1207,8 @@ where
             reason: shared_types::TrackerUnavailableReason::ConnectionUnavailable,
         });
     };
-    match service.preview_client(&binding.connection, generation.number()).await? {
+    let (client, generation) = service.preview_client(&binding.connection, generation).await?;
+    match client {
         Some(client) => service
             .cache
             .lookup_with_request(client, &issue_id, generation, request_id)
@@ -1253,7 +1293,8 @@ where
             return Err(E::from(invalid(PREFIX_NOT_CONFIGURED)));
         }
     }
-    match service.preview_client(&binding.connection, generation.number()).await? {
+    let (client, generation) = service.preview_client(&binding.connection, generation).await?;
+    match client {
         Some(client) => service.cache.warm(client, &issue_ids, generation).await.map_err(E::from),
         None => Ok(0),
     }

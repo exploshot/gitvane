@@ -11,7 +11,7 @@ use gitvane_core::issue_trackers::{
     PREVIEW_REQUEST_CAPACITY, TrackerPersistence, TrackerService, asset_admitted, connect_impl,
     disconnect_impl, list_assigned_admitted, list_connections_impl, list_open_admitted,
     preview_admitted, preview_request_admitted, put_binding_admitted, put_binding_impl,
-    warm_previews_admitted,
+    remove_binding_admitted, warm_previews_admitted,
 };
 use gitvane_core::provider_adapter::ProviderTransportFactory;
 use gitvane_core::provider_commands::{
@@ -31,7 +31,7 @@ use providers::contract::auth::{ApiCredentialStore, ApiToken};
 use providers::contract::identity::AccountScope;
 use providers::issue_tracker::{
     TrackerClient, TrackerCredentialStore, TrackerHttpClient, TrackerTrustRoots,
-    ValidatedTrackerConnection,
+    ValidatedTrackerConnection, credential_fingerprint,
 };
 use providers::jira::{JiraClient, JiraCredential};
 use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};
@@ -46,6 +46,7 @@ use shared_types::{
 
 const PROVIDER_TOKEN: &str = "core-provider-secret-never-print";
 const TRACKER_TOKEN: &str = "core-tracker-secret-never-print";
+const ROTATED_TRACKER_TOKEN: &str = "core-tracker-rotated-secret-never-print";
 const SERVER_TIMEOUT: Duration = Duration::from_secs(20);
 const TRACKER_LOCK_WAIT: Duration = Duration::from_millis(100);
 const JIRA_PREVIEW_TEST_TIMEOUT: Duration = Duration::from_millis(100);
@@ -98,6 +99,7 @@ fn certificate() -> (SslAcceptor, Vec<u8>) {
 struct TlsFixture {
     origin: String,
     root: Vec<u8>,
+    requests: Arc<Mutex<Vec<(String, String)>>>,
     stop: mpsc::Sender<()>,
     thread: std::thread::JoinHandle<Vec<String>>,
 }
@@ -107,12 +109,21 @@ impl TlsFixture {
         token: &'static str,
         reply: impl Fn(&str, &str) -> (&'static str, Vec<u8>) + Send + 'static,
     ) -> Self {
+        Self::start_accepting(vec![token], reply)
+    }
+
+    fn start_accepting(
+        tokens: Vec<&'static str>,
+        reply: impl Fn(&str, &str) -> (&'static str, Vec<u8>) + Send + 'static,
+    ) -> Self {
         let (acceptor, root) = certificate();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let origin = format!("https://localhost:{}", listener.local_addr().unwrap().port());
         let server_origin = origin.clone();
         let (stop, stopped) = mpsc::channel();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let observed = Arc::clone(&requests);
         let thread = std::thread::spawn(move || {
             let deadline = Instant::now() + SERVER_TIMEOUT;
             let mut paths = Vec::new();
@@ -128,7 +139,8 @@ impl TlsFixture {
                             header.push(byte[0]);
                         }
                         let request = String::from_utf8(header).unwrap();
-                        assert!(request.contains(token));
+                        let token =
+                            tokens.iter().find(|token| request.contains(*token)).copied().unwrap();
                         let path = request
                             .lines()
                             .next()
@@ -138,6 +150,7 @@ impl TlsFixture {
                             .unwrap()
                             .to_owned();
                         let (content_type, body) = reply(&path, &server_origin);
+                        observed.lock().unwrap().push((path.clone(), token.to_owned()));
                         let response = format!(
                             "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                             body.len()
@@ -155,7 +168,7 @@ impl TlsFixture {
             }
             paths
         });
-        Self { origin, root, stop, thread }
+        Self { origin, root, requests, stop, thread }
     }
 
     fn finish(self) -> Vec<String> {
@@ -363,8 +376,19 @@ impl TrackerCredentialStore for TrackerCredentials {
             .transpose()
     }
 
-    fn save(&self, connection: &ValidatedTrackerConnection, _: &ApiToken) -> Result<()> {
-        self.0.lock().unwrap().insert(connection.credential_account(), TRACKER_TOKEN.to_owned());
+    fn save(&self, connection: &ValidatedTrackerConnection, token: &ApiToken) -> Result<()> {
+        let saved = if credential_fingerprint(token)
+            == credential_fingerprint(&ApiToken::new(TRACKER_TOKEN)?)
+        {
+            TRACKER_TOKEN
+        } else if credential_fingerprint(token)
+            == credential_fingerprint(&ApiToken::new(ROTATED_TRACKER_TOKEN)?)
+        {
+            ROTATED_TRACKER_TOKEN
+        } else {
+            return Err(Error::Validation { reason: "unexpected tracker credential".to_owned() });
+        };
+        self.0.lock().unwrap().insert(connection.credential_account(), saved.to_owned());
         Ok(())
     }
 
@@ -427,6 +451,21 @@ fn tracker_reply(path: &str, origin: &str) -> (&'static str, Vec<u8>) {
         issue
     } else if path.starts_with("/api/issues?") {
         serde_json::json!([issue])
+    } else {
+        panic!("unexpected tracker path: {path}")
+    };
+    ("application/json", value.to_string().into_bytes())
+}
+
+fn tracker_issue_reply(path: &str, _origin: &str) -> (&'static str, Vec<u8>) {
+    let value = if path.starts_with("/api/users/me") {
+        serde_json::json!({"login": "fixture-user"})
+    } else if let Some(issue_id) = path.strip_prefix("/api/issues/") {
+        let issue_id = issue_id.split('?').next().unwrap();
+        serde_json::json!({
+            "idReadable": issue_id, "summary": "Tracker issue", "resolved": null,
+            "project": {"shortName": "NGG", "name": "GitVane"}
+        })
     } else {
         panic!("unexpected tracker path: {path}")
     };
@@ -536,6 +575,174 @@ async fn preview_test(
         },
     )
     .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn removed_binding_in_peer_service_blocks_cached_preview_and_warm_fetch()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    unsafe { std::env::set_var("NO_PROXY", LOOPBACK_NO_PROXY) };
+    let fixture = TlsFixture::start(TRACKER_TOKEN, tracker_issue_reply);
+    let root = tempfile::tempdir()?;
+    let repo = git2::Repository::init(root.path().join("repo"))?;
+    let path = repo
+        .workdir()
+        .ok_or("repository has no workdir")?
+        .to_str()
+        .ok_or("invalid repository path")?
+        .to_owned();
+    let primary_store = Arc::new(store::open_app_sql_store(root.path())?);
+    let peer_store = Arc::new(store::open_peer_sql_store(root.path())?);
+    let credentials = Arc::new(TrackerCredentials::default());
+    let http = Arc::new(TrackerHttp(fixture.root.clone()));
+    let primary = TrackerService::with_dependencies(
+        Arc::clone(&primary_store),
+        Arc::clone(&credentials) as Arc<dyn TrackerCredentialStore>,
+        Arc::clone(&http) as Arc<dyn TrackerHttpClient>,
+    );
+    let peer = TrackerService::with_dependencies(
+        peer_store,
+        Arc::clone(&credentials) as Arc<dyn TrackerCredentialStore>,
+        http as Arc<dyn TrackerHttpClient>,
+    );
+    let connection = TrackerConnection {
+        connection_id: "removed-binding-peer".to_owned(),
+        base_url: fixture.origin.clone(),
+        label: "Tracker".to_owned(),
+        source: Default::default(),
+    };
+    connect_impl(&primary, connection.clone(), TRACKER_TOKEN.to_owned()).await?;
+    store::put_repository_tracker_binding(
+        &primary_store,
+        &RepositoryTrackerBinding {
+            repository_path: path.clone(),
+            connection_id: connection.connection_id.clone(),
+            prefixes: vec!["NGG".to_owned()],
+        },
+    )?;
+    assert!(matches!(
+        preview_test(&primary, &path, &connection.connection_id, "NGG-7").await?,
+        TrackerIssueOutcome::Found { .. }
+    ));
+    let issue_fetches = || {
+        fixture
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(path, _)| path.starts_with("/api/issues/"))
+            .count()
+    };
+    let priming_fetches = issue_fetches();
+    assert!(priming_fetches >= 1);
+    remove_binding_admitted(
+        &peer,
+        path.clone(),
+        connection.connection_id.clone(),
+        |store, path, connection_id| async move {
+            store::remove_repository_tracker_binding(&store, Path::new(&path), &connection_id)
+                .map_err(PreviewTestError::from)
+        },
+    )
+    .await?;
+    assert!(matches!(
+        preview_test(&primary, &path, &connection.connection_id, "NGG-8").await,
+        Err(PreviewTestError { _error: Error::Validation { .. } })
+    ));
+    assert!(matches!(
+        warm_previews_admitted(
+            &primary,
+            path.clone(),
+            connection.connection_id.clone(),
+            vec!["NGG-9".to_owned()],
+            "removed-binding-warm".to_owned(),
+            |store, path| async move {
+                admitted_bindings(store, path).await.map_err(PreviewTestError::from)
+            },
+        )
+        .await,
+        Err(PreviewTestError { _error: Error::Validation { .. } })
+    ));
+    assert_eq!(issue_fetches(), priming_fetches);
+    fixture.finish();
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn peer_token_rotation_rebuilds_preview_client_for_uncached_issue()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    unsafe { std::env::set_var("NO_PROXY", LOOPBACK_NO_PROXY) };
+    let fixture = TlsFixture::start_accepting(
+        vec![TRACKER_TOKEN, ROTATED_TRACKER_TOKEN],
+        tracker_issue_reply,
+    );
+    let root = tempfile::tempdir()?;
+    let repo = git2::Repository::init(root.path().join("repo"))?;
+    let path = repo
+        .workdir()
+        .ok_or("repository has no workdir")?
+        .to_str()
+        .ok_or("invalid repository path")?
+        .to_owned();
+    let primary_store = Arc::new(store::open_app_sql_store(root.path())?);
+    let peer_store = Arc::new(store::open_peer_sql_store(root.path())?);
+    let credentials = Arc::new(TrackerCredentials::default());
+    let http = Arc::new(TrackerHttp(fixture.root.clone()));
+    let primary = TrackerService::with_dependencies(
+        Arc::clone(&primary_store),
+        Arc::clone(&credentials) as Arc<dyn TrackerCredentialStore>,
+        Arc::clone(&http) as Arc<dyn TrackerHttpClient>,
+    );
+    let peer = TrackerService::with_dependencies(
+        peer_store,
+        Arc::clone(&credentials) as Arc<dyn TrackerCredentialStore>,
+        http as Arc<dyn TrackerHttpClient>,
+    );
+    let connection = TrackerConnection {
+        connection_id: "rotated-token-peer".to_owned(),
+        base_url: fixture.origin.clone(),
+        label: "Tracker".to_owned(),
+        source: Default::default(),
+    };
+    connect_impl(&primary, connection.clone(), TRACKER_TOKEN.to_owned()).await?;
+    store::put_repository_tracker_binding(
+        &primary_store,
+        &RepositoryTrackerBinding {
+            repository_path: path.clone(),
+            connection_id: connection.connection_id.clone(),
+            prefixes: vec!["NGG".to_owned()],
+        },
+    )?;
+    assert!(matches!(
+        preview_test(&primary, &path, &connection.connection_id, "NGG-7").await?,
+        TrackerIssueOutcome::Found { .. }
+    ));
+    let old_issue_fetches = || {
+        fixture
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(path, token)| path.starts_with("/api/issues/") && token == TRACKER_TOKEN)
+            .count()
+    };
+    let priming_fetches = old_issue_fetches();
+    assert!(priming_fetches >= 1);
+    connect_impl(&peer, connection.clone(), ROTATED_TRACKER_TOKEN.to_owned()).await?;
+    assert!(matches!(
+        preview_test(&primary, &path, &connection.connection_id, "NGG-8").await?,
+        TrackerIssueOutcome::Found { .. }
+    ));
+    assert_eq!(old_issue_fetches(), priming_fetches);
+    let new_issue_fetches = fixture
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(path, token)| path.starts_with("/api/issues/") && token == ROTATED_TRACKER_TOKEN)
+        .count();
+    assert_eq!(new_issue_fetches, 1);
+    fixture.finish();
+    Ok(())
 }
 
 #[tokio::test]

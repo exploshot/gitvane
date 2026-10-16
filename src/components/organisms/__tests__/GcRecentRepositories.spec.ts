@@ -8,12 +8,14 @@ import GcRecentRepositories from '@/components/organisms/GcRecentRepositories.vu
 import GcTopBar from '@/components/organisms/GcTopBar.vue'
 import { useRecentRepositories } from '@/stores/recentRepositories'
 import { WORKSPACE_COPY } from '@/constants/dashboard'
-import { currentRecentRepositoriesKey, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSITORIES_PREVIEW } from '@/constants/shell'
+import { currentRecentRepositoriesKey, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSITORIES_PREVIEW,
+  RECENT_REPOSITORY_PATH_MAX_BYTES } from '@/constants/shell'
 import { useRepositoryStore } from '@/stores/repository'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { remoteRecentRepositoryUri, REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
+import { parseRemoteRecentRepositoryUri, remoteRecentRepositoryUri, REMOTE_CONNECT_COPY,
+  REMOTE_CONNECT_LIMITS } from '@/constants/remoteConnect'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -101,6 +103,43 @@ describe('GcRecentRepositories', () => {
       repository: { label: REMOTE_DRAFT.label, path: REMOTE_DRAFT.path } }))
     expect(load).toHaveBeenCalledWith(REMOTE_ENDPOINT, expect.any(String), false, false)
     expect(useRemoteConnectionsStore().recordFor(REMOTE_ENDPOINT)).not.toBeNull()
+  })
+
+  it('records and reopens a remote with the longest accepted path, host, and user', async () => {
+    const draft = { host: 'h'.repeat(REMOTE_CONNECT_LIMITS.hostBytes),
+      user: 'u'.repeat(REMOTE_CONNECT_LIMITS.userBytes), port: 65535,
+      path: `/${'p'.repeat(REMOTE_CONNECT_LIMITS.pathBytes - 1)}`, label: 'Long remote' }
+    const { wrapper, recent, repository, messages } = mountRecent()
+    useRemoteConnectionsStore().connections[REMOTE_ENDPOINT] = {
+      ...draft, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+      resourceBundleStatus: 'available', health: { status: 'connected' },
+    }
+    recent.recordRepository(REMOTE_ENDPOINT, 1)
+    await recent.flush()
+    const uri = remoteRecentRepositoryUri(draft)
+    expect(new TextEncoder().encode(draft.path)).toHaveLength(REMOTE_CONNECT_LIMITS.pathBytes)
+    expect(new TextEncoder().encode(uri).length).toBeGreaterThan(REMOTE_CONNECT_LIMITS.pathBytes)
+    expect(new TextEncoder().encode(uri).length).toBeLessThanOrEqual(RECENT_REPOSITORY_PATH_MAX_BYTES)
+    expect(recent.repositories).toEqual([{ path: uri, openedAt: 1 }])
+    expect(replaceRecentRepositories).toHaveBeenCalledWith(expect.anything(), [{ path: uri, openedAt: 1 }])
+    expect(parseRemoteRecentRepositoryUri(uri)).toEqual(draft)
+    connect.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      repositories: [{ endpoint: REMOTE_ENDPOINT, grantId: 'grant_12345678901',
+        label: draft.label, repositoryPath: draft.path }] } })
+    vi.spyOn(repository, 'loadRepository').mockImplementation(async repoPath => {
+      repository.$patch({ repoPath, loadState: 'ready' })
+      return { status: 'ready' }
+    })
+    await wrapper.vm.$nextTick()
+    await wrapper.get('.repo-open').trigger('click')
+    await flushPromises()
+    expect(openRepository).not.toHaveBeenCalled()
+    expect(connect).toHaveBeenCalledWith(expect.objectContaining({ host: draft.host,
+      user: draft.user, port: draft.port,
+      repository: { label: draft.label, path: draft.path } }))
+    expect(messages.items).toHaveLength(0)
   })
 
   it('sends a failed remote reconnect to one message with a retry and no inline error', async () => {

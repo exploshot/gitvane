@@ -58,6 +58,7 @@ export const WORKSPACE_COPY = {
   recentRemoved: 'Repository removed from recents.',
   recentRemoveFailed: 'Could not remove this repository from recents. Check storage access and try again.',
   recentRestoreFailed: 'Could not restore this repository to recents. Check storage access and try again.',
+  recentEntryInvalid: 'This repository could not be saved to recents because its entry is invalid.',
 } as const
 
 export const DASHBOARD_SUMMARY_CONCURRENCY = 2

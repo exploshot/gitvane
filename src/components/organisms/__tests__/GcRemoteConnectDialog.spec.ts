@@ -168,6 +168,66 @@ describe('GcRemoteConnectDialog manual entry', () => {
     expect(messages.items).toHaveLength(0)
   })
 
+  it('reviews consent from the opaque recent message and retries the whole reopen', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.prepareRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: {
+      schemaVersion: 1, host: 'box-96core', user: null, port: 22,
+      remoteStagingPath: '~/.gitvane-stage-abcd1234abcd1234abcd1234abcd1234',
+      remoteExecutableName: 'gitvane-daemon', remoteRuntimePath: '/tmp/gv-1000',
+      artifacts: [{ target: 'x86_64-unknown-linux-gnu', binaryVersion: '0.9.0',
+        protocolVersion: REMOTE_PROTOCOL_VERSION, sha256: 'a'.repeat(64), byteLength: 14_088_336 }],
+      resources: [], resourceBundleStatus: 'missing', runsAsInvokingSshUser: true,
+      stagingRemovedAfterLaunch: true, stagingMayRemainAfterInterruptedUpload: true,
+    } })
+    commands.grantRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: {
+      schemaVersion: 1, host: 'box-96core', user: null, port: 22, artifacts: [], grantedAtUnixSeconds: 1_700_000_000,
+    } })
+    commands.connect.mockResolvedValueOnce({ status: 'error', error: { code: 'remote_connect', message: 'raw',
+      remoteConnect: { schemaVersion: 2, code: 'consentMissing', phase: null, exitCode: null,
+        cleanupCode: null, stagingPath: null } } }).mockResolvedValueOnce({ status: 'ok', data: {
+      schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345',
+      daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'Old repo',
+        repositoryPath: '/home/ada/project' }],
+    } })
+    navigation.openPath.mockResolvedValue({ status: 'opened' })
+    const wrapper = mountDialog()
+    useRecentRepositories().repositories = [{ path: ENDPOINT, openedAt: 1 }]
+    wrapper.vm.show({ legacyRecentPath: ENDPOINT, label: 'Old repo' })
+    await flushPromises()
+    await wrapper.get('[data-ui="remote-connect.manual-entry"]').trigger('click')
+    await wrapper.get('[data-ui="remote-connect.host"]').setValue('box-96core')
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue('/home/ada/project')
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+
+    const messages = useMessagesStore()
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]).toMatchObject({ key: `remote-reopen:${ENDPOINT}`,
+      identity: { kind: 'remote-connect', subject: ENDPOINT },
+      text: REMOTE_CONNECT_FAILURE_COPY.consentMissing,
+      action: { label: REMOTE_CONNECT_COPY.reviewApproval } })
+    expect(wrapper.find('[data-ui="remote-connect.review-consent"]').exists()).toBe(false)
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(REMOTE_CONNECT_FAILURE_COPY.consentMissing)
+    const failure = messages.items[0]
+    if (failure === undefined) throw new Error('Consent failure must have a message')
+    await messages.act(failure.id)
+    await flushPromises()
+    expect(commands.prepareRemoteDeploymentConsent).toHaveBeenCalledWith({ schemaVersion: 1,
+      host: 'box-96core', user: null, port: 22 })
+    await wrapper.get('[data-ui="remote-consent.approve"]').trigger('click')
+    await flushPromises()
+    expect(commands.connect).toHaveBeenCalledTimes(2)
+    expect(navigation.openPath).toHaveBeenCalledWith(ENDPOINT, null,
+      { publishFailure: false, replaceRecentPath: ENDPOINT })
+    expect(useRecentRepositories().repositories).toHaveLength(1)
+    expect(useRecentRepositories().repositories[0]?.path).toBe(remoteRecentRepositoryUri({
+      host: 'box-96core', user: '', port: 22, path: '/home/ada/project', label: 'Old repo',
+    }))
+    expect(messages.items).toHaveLength(0)
+  })
+
   it('reports opaque bundle verification under the recent identity alone', async () => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
     commands.connect.mockResolvedValue({ status: 'ok', data: {
@@ -738,12 +798,23 @@ describe('GcRemoteConnectDialog consent recovery', () => {
     await flushPromises()
   }
 
-  it('offers approval right there on consentMissing instead of dead-ending', async () => {
+  async function reviewConsentMessage(): Promise<void> {
+    const messages = useMessagesStore()
+    expect(messages.items).toHaveLength(1)
+    const message = messages.items[0]
+    if (message === undefined) throw new Error('Consent failure must have a message')
+    expect(message.action?.label).toBe(REMOTE_CONNECT_COPY.reviewApproval)
+    await messages.act(message.id)
+    await flushPromises()
+  }
+
+  it('offers approval on the failure message without an inline control', async () => {
     const wrapper = mountDialog()
     await failWithConsentCode(wrapper, 'consentMissing')
     expect(wrapper.find('[data-ui="remote-connect.error"]').exists()).toBe(false)
     expect(useMessagesStore().items.some(item => item.text === REMOTE_CONNECT_FAILURE_COPY.consentMissing)).toBe(true)
-    expect(wrapper.get('[data-ui="remote-connect.review-consent"]').text()).toBe(REMOTE_CONNECT_COPY.reviewApproval)
+    expect(wrapper.find('[data-ui="remote-connect.review-consent"]').exists()).toBe(false)
+    expect(useMessagesStore().items[0]?.action?.label).toBe(REMOTE_CONNECT_COPY.reviewApproval)
   })
 
   it('does not offer an approval action for a failure code consent cannot resolve', async () => {
@@ -763,8 +834,7 @@ describe('GcRemoteConnectDialog consent recovery', () => {
     commands.prepareRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: CONSENT_REQUEST })
     const wrapper = mountDialog()
     await failWithConsentCode(wrapper, 'consentArtifactUnapproved')
-    await wrapper.get('[data-ui="remote-connect.review-consent"]').trigger('click')
-    await flushPromises()
+    await reviewConsentMessage()
     expect(commands.prepareRemoteDeploymentConsent).toHaveBeenCalledWith({ schemaVersion: 1, host: 'box-96core', user: null, port: 22 })
     expect(wrapper.get('[data-ui="remote-consent.host"]').text()).toBe('box-96core')
     expect(wrapper.get('[data-ui="remote-consent.intro"]').text()).toBe(REMOTE_CONSENT_COPY.reapprovalIntro)
@@ -779,8 +849,7 @@ describe('GcRemoteConnectDialog consent recovery', () => {
     const wrapper = mountDialog()
     await failWithConsentCode(wrapper, 'consentMissing')
     commands.connect.mockResolvedValueOnce(SUCCESS_CATALOG)
-    await wrapper.get('[data-ui="remote-connect.review-consent"]').trigger('click')
-    await flushPromises()
+    await reviewConsentMessage()
     await wrapper.get('[data-ui="remote-consent.approve"]').trigger('click')
     await flushPromises()
     expect(commands.grantRemoteDeploymentConsent).toHaveBeenCalledWith(CONSENT_REQUEST)
@@ -802,8 +871,7 @@ describe('GcRemoteConnectDialog consent recovery', () => {
     const wrapper = mountDialog()
     await failWithConsentCode(wrapper, 'consentMissing')
     commands.connect.mockResolvedValueOnce(SUCCESS_CATALOG)
-    await wrapper.get('[data-ui="remote-connect.review-consent"]').trigger('click')
-    await flushPromises()
+    await reviewConsentMessage()
     expect(wrapper.get('[data-ui="remote-consent.host"]').text()).toBe(resolved.host)
     await wrapper.get('[data-ui="remote-consent.approve"]').trigger('click')
     await flushPromises()
@@ -814,8 +882,7 @@ describe('GcRemoteConnectDialog consent recovery', () => {
     commands.prepareRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: CONSENT_REQUEST })
     const wrapper = mountDialog()
     await failWithConsentCode(wrapper, 'consentMissing')
-    await wrapper.get('[data-ui="remote-connect.review-consent"]').trigger('click')
-    await flushPromises()
+    await reviewConsentMessage()
     await wrapper.get('[data-ui="remote-consent.decline"]').trigger('click')
     await flushPromises()
     expect(commands.grantRemoteDeploymentConsent).not.toHaveBeenCalled()
@@ -829,8 +896,7 @@ describe('GcRemoteConnectDialog consent recovery', () => {
     commands.prepareRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: CONSENT_REQUEST })
     const wrapper = mountDialog()
     await failWithConsentCode(wrapper, 'consentMissing')
-    await wrapper.get('[data-ui="remote-connect.review-consent"]').trigger('click')
-    await flushPromises()
+    await reviewConsentMessage()
     const consentDialog = wrapper.find('[role="alertdialog"]')
     expect(consentDialog.exists()).toBe(true)
     await consentDialog.trigger('keydown', { key: 'Escape' })

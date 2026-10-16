@@ -104,6 +104,13 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
       failure: { kind, code } })
   }
 
+  function reportInvalidEntry(path: string): void {
+    messages.add({ key: `recent-repository-invalid:${path}`,
+      identity: { kind: 'message', subject: `recent-repository-invalid:${path}` },
+      severity: 'error', source: WORKSPACE_COPY.recent, text: WORKSPACE_COPY.recentEntryInvalid,
+      failure: { kind: 'recent-repository', code: 'validation', repository: path } }, { toast: false })
+  }
+
   function queueMutation(mutation: Mutation): void {
     if (mutation.kind === 'snapshot') {
       pending.splice(0, pending.length, mutation)
@@ -226,7 +233,7 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
     const entry = { path: record === null ? canonicalRepositoryPath(path)
       : remoteRecentRepositoryUri({ host: record.host, user: record.user ?? '', port: record.port,
         path: record.path, label: record.label }), openedAt }
-    if (!isRecentRepository(entry)) return
+    if (!isRecentRepository(entry)) { reportInvalidEntry(entry.path); return }
     const mutation: Mutation = { kind: 'record', entry }
     repositories.value = applyMutation(repositories.value, mutation)
     queueMutation(mutation)
@@ -240,7 +247,7 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
     const path = remoteRecentRepositoryUri({ host: record.host, user: record.user ?? '', port: record.port,
       path: record.path, label: record.label })
     const entry = { path, openedAt: legacy.openedAt }
-    if (!isRecentRepository(entry)) return false
+    if (!isRecentRepository(entry)) { reportInvalidEntry(entry.path); return false }
     const entries = repositories.value.filter((candidate) => candidate.path !== path || candidate.path === legacyPath)
     const index = entries.findIndex((candidate) => candidate.path === legacyPath)
     if (index === MISSING_MUTATION_INDEX) return false
@@ -264,7 +271,7 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
   function restoreRepository(entry: RecentRepository, restoredAt = Date.now()): boolean {
     const restored = { path: canonicalRepositoryPath(entry.path),
       openedAt: Math.max(restoredAt, ...repositories.value.map((candidate) => candidate.openedAt)) }
-    if (!isRecentRepository(restored)) return false
+    if (!isRecentRepository(restored)) { reportInvalidEntry(restored.path); return false }
     const mutation: Mutation = { kind: 'record', entry: restored }
     repositories.value = applyMutation(repositories.value, mutation)
     queueMutation(mutation)

@@ -63,11 +63,13 @@ export function hasFailedBundleVerification(catalog: RemoteConnectionCatalog): b
   return catalogResourceBundleStatus(catalog) === 'failedVerification'
 }
 
-function publishConnectFailure(draft: RemoteConnectDraft, message: string): void {
+function publishConnectFailure(draft: RemoteConnectDraft, message: string,
+  reviewApproval: (() => void) | null = null): void {
   const subject = JSON.stringify([draft.host, draft.port, draft.path])
   useMessagesStore().add({ key: `remote-connect:${subject}`,
     identity: { kind: 'remote-connect', subject }, severity: 'error',
-    source: REMOTE_CONNECT_COPY.connectFailed, text: message })
+    source: REMOTE_CONNECT_COPY.connectFailed, text: message,
+    action: reviewApproval === null ? undefined : { label: REMOTE_CONNECT_COPY.reviewApproval, run: reviewApproval } })
 }
 
 function publishBundleVerificationFailure(host: string, user: string | null, port: number): void {
@@ -241,7 +243,8 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       })
       return attempt
     },
-    async connect(draft: RemoteConnectDraft, options: { reportFailure?: boolean } = {}): Promise<RemoteConnectionCatalog | null> {
+    async connect(draft: RemoteConnectDraft, options: { reportFailure?: boolean;
+      reviewApproval?: (code: 'consentMissing' | 'consentArtifactUnapproved') => void } = {}): Promise<RemoteConnectionCatalog | null> {
       if (this.connecting) return null
       this.validationFailure = null
       this.connectFailure = null
@@ -272,7 +275,14 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           const message = this.connectFailure === null
             ? result.error.message : remoteConnectFailureDetails(this.connectFailure)
           this.failureMessage = message
-          if (options.reportFailure !== false) publishConnectFailure(draft, message)
+          if (options.reportFailure !== false) {
+            const code = this.connectFailure?.code
+            const reviewApproval = options.reviewApproval
+            const review = reviewApproval !== undefined
+              && (code === 'consentMissing' || code === 'consentArtifactUnapproved')
+              ? () => reviewApproval(code) : null
+            publishConnectFailure(draft, message, review)
+          }
           return null
         }
         const connectedResourceBundleStatus = catalogResourceBundleStatus(result.data)

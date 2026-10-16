@@ -66,11 +66,12 @@ function publishDiffFailure(repoPath: string | null, target: DiffTarget, path: s
     failure: { kind: 'diff', code: error.code, repository: repoPath } }, { toast: !isSchedulerSaturated(error) })
 }
 
-function publishRemoteEntriesFailure(repoPath: string, failure: IpcError): void {
-  useMessagesStore().add({ key: `repository-remotes:${repoPath}:${failure.code}`,
-    identity: { kind: 'component-progress', subject: JSON.stringify([repoPath, WORKBENCH_COPY.remoteLoading, failure.code]) },
+function publishRemoteEntriesFailure(repoPath: string, failure: IpcError, retry: () => void): void {
+  useMessagesStore().add({ key: `repository-remotes:${repoPath}`,
+    identity: { kind: 'component-progress', subject: JSON.stringify([repoPath, WORKBENCH_COPY.remoteLoading]) },
     severity: 'error', source: WORKBENCH_COPY.remoteLoading, text: failure.message,
-    failure: { kind: 'repository-remotes', code: failure.code, repository: repoPath } })
+    failure: { kind: 'repository-remotes', code: failure.code, repository: repoPath },
+    action: { label: SHELL_COPY.retry, run: retry } }, { toast: false })
 }
 
 async function fetchWorktreeRows(repoPath: string, worktrees: Worktree[], lane: ReadLane = READ_LANE.interactive): Promise<Result<WorktreeRow[], IpcError>> {
@@ -2355,12 +2356,12 @@ export const useRepositoryStore = defineStore('repository', {
       }
     },
     // see NGG-294
-    async loadRemoteEntries(tabId: TabId | null = null): Promise<void> {
+    async loadRemoteEntries(tabId: TabId | null = null, publishFailure = true): Promise<IpcError | null> {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
-      if (tab === null) return
+      if (tab === null) return null
       const repoPath = tab.state.repoPath
-      if (repoPath === null) return
+      if (repoPath === null) return null
       const generation = tab.handles.loadGeneration
       const remoteGeneration = ++tab.handles.remoteEntriesGeneration
       const current = (): RepositoryTabSlice | null => {
@@ -2369,30 +2370,34 @@ export const useRepositoryStore = defineStore('repository', {
           && remoteGeneration === live.handles.remoteEntriesGeneration
           && repoPath === live.state.repoPath ? live : null
       }
+      const report = (error: IpcError): IpcError => {
+        if (publishFailure) publishRemoteEntriesFailure(repoPath, error, () => { void this.loadRemoteEntries(scope) })
+        return error
+      }
       try {
         const result = await commands.listRemotes(repoPath)
         const live = current()
-        if (live === null) return
+        if (live === null) return null
         if (result.status === 'error') {
           live.state.remoteEntriesError = result.error
-          publishRemoteEntriesFailure(repoPath, result.error)
-          return
+          return report(result.error)
         }
         if (!isRemoteEntryArray(result.data)) {
           live.state.remoteEntriesError = { code: 'validation', message: SHELL_COPY.invalidDto }
-          publishRemoteEntriesFailure(repoPath, live.state.remoteEntriesError)
-          return
+          return report(live.state.remoteEntriesError)
         }
         live.state.remoteEntries = result.data
         live.state.remoteEntriesLoaded = true
         live.state.remoteEntriesError = null
+        useMessagesStore().dismissKey(`repository-remotes:${repoPath}`)
       } catch (reason: unknown) {
         const live = current()
         if (live !== null) {
           live.state.remoteEntriesError = toIpcError(reason, SHELL_COPY.ipcFailed)
-          publishRemoteEntriesFailure(repoPath, live.state.remoteEntriesError)
+          return report(live.state.remoteEntriesError)
         }
       }
+      return null
     },
     clearCommitIndexError(repoPath: string, tabId: TabId | null = null): void {
       const tab = this.resolveTab(tabId ?? this.activeTabId)
@@ -2843,12 +2848,19 @@ export const useRepositoryStore = defineStore('repository', {
         live.state.branches = result.data
         live.state.branchesLoaded = true
       })
-      void this.loadRemoteEntries(scope)
+      const remoteEntries = this.loadRemoteEntries(scope, false)
       await Promise.all([graphPromise, branchesPromise])
       if (publishFailure) void statusPromise
       else await statusPromise
       const live = current()
       if (live === null || live.state.loadState !== 'ready' || live.state.graphLoadError !== null) return
+      void remoteEntries.then(error => {
+        const settled = current()
+        if (error !== null && settled !== null && settled.state.loadState === 'ready'
+          && settled.state.graphLoadError === null) {
+          publishRemoteEntriesFailure(repoPath, error, () => { void this.loadRemoteEntries(scope) })
+        }
+      })
       if (replaceRecentPath === null) useRecentRepositories().recordRepository(repoPath)
       else useRecentRepositories().replaceLegacyRemoteRepository(replaceRecentPath, repoPath)
     },

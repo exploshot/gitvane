@@ -5,7 +5,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
+import { useToastStore } from '@/stores/toasts'
 import { SHELL_COPY } from '@/constants/copy'
+import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
 import type { CommitNode, RemoteEntry } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -75,6 +77,34 @@ describe('repository remote entries', () => {
     const published = useMessagesStore().items.filter(item => item.text === 'no remotes')
     expect(published).toHaveLength(1)
     expect(published[0]?.count).toBe(1)
+  })
+
+  it('publishes one repository remotes failure during a remote reopen and retries the listing', async () => {
+    const sessionId = 'session_a_1234567'
+    const remoteEndpoint = `remote://${sessionId.length}-${sessionId}-incarnation_12345/grant_12345678901`
+    const failure = { code: 'ipc', message: 'Remote config unavailable' }
+    commands.listRemotes.mockResolvedValueOnce({ status: 'error', error: failure })
+      .mockResolvedValueOnce({ status: 'ok', data: [origin] })
+    const store = useRepositoryStore()
+    const loaded = await store.loadRepository(remoteEndpoint, TEST_TAB_ID, false, false)
+    await flushPromises()
+    expect(loaded).toEqual({ status: 'ready' })
+    expect(store.remoteEntriesError).toEqual(failure)
+    const messages = useMessagesStore()
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]).toMatchObject({ key: `repository-remotes:${remoteEndpoint}`,
+      identity: { kind: 'component-progress', subject: JSON.stringify([remoteEndpoint, WORKBENCH_COPY.remoteLoading]) },
+      failure: { kind: 'repository-remotes', code: failure.code, repository: remoteEndpoint },
+      text: failure.message, action: { label: SHELL_COPY.retry } })
+    expect(useToastStore().items).toHaveLength(0)
+    const message = messages.items[0]
+    if (message === undefined) throw new Error('Remote listing failure must have a message')
+    await messages.act(message.id)
+    await flushPromises()
+    expect(commands.listRemotes).toHaveBeenCalledTimes(2)
+    expect(store.remoteEntries).toEqual([origin])
+    expect(store.remoteEntriesError).toBeNull()
+    expect(messages.items).toHaveLength(0)
   })
 
   it('reports invalid remote metadata and clears the error after retry succeeds', async () => {

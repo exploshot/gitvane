@@ -158,13 +158,17 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
   }
 
   function reportRemoteReopenFailure(path: string, message: string, task: BackgroundTaskId,
-    attemptedDraft: RemoteConnectDraft): void {
+    attemptedDraft: RemoteConnectDraft, reviewApproval: (() => void) | null = null): void {
     const retry = () => openRecentRepository(path, { remoteDraft: attemptedDraft })
-    backgroundTasks.fail(task, message, retryAlways(() => { void retry() }), false)
+    backgroundTasks.fail(task, message, retryAlways(() => {
+      if (reviewApproval === null) void retry()
+      else reviewApproval()
+    }), false)
     messages.add({ key: `remote-reopen:${path}`, identity: { kind: 'remote-connect', subject: path },
       failure: { kind: 'remote-connect', repository: path }, severity: 'error',
       source: REMOTE_CONNECT_COPY.connectFailed, text: message,
-      action: { label: REMOTE_CONNECT_COPY.retry, run: retry },
+      action: reviewApproval === null ? { label: REMOTE_CONNECT_COPY.retry, run: retry }
+        : { label: REMOTE_CONNECT_COPY.reviewApproval, run: reviewApproval },
     }, { toast: false })
   }
 

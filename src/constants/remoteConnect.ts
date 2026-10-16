@@ -19,6 +19,20 @@ export const REMOTE_CONNECT_PORT = { min: 1, max: 65535, default: 22 } as const
 export const SSH_CONFIG_PORT = 0
 const REMOTE_RECENT_SCHEME = 'remote:'
 const REMOTE_RECENT_PARAMETERS = { user: 'user', port: 'port', label: 'label' } as const
+const REMOTE_RECENT_AUTHORITY_SEPARATOR = '//'
+const REMOTE_RECENT_QUERY_PREFIX = `?${REMOTE_RECENT_PARAMETERS.user}=`
+const REMOTE_RECENT_PORT_SEPARATOR = `&${REMOTE_RECENT_PARAMETERS.port}=`
+const REMOTE_RECENT_LABEL_SEPARATOR = `&${REMOTE_RECENT_PARAMETERS.label}=`
+const UTF8_MAX_BYTES_PER_CHARACTER = 4
+const PERCENT_ENCODED_BYTE_LENGTH = 3
+const REMOTE_RECENT_LABEL_MAX_BYTES = REMOTE_CONNECT_LIMITS.labelCharacters
+  * UTF8_MAX_BYTES_PER_CHARACTER * PERCENT_ENCODED_BYTE_LENGTH ** 2
+export const REMOTE_RECENT_URI_MAX_BYTES = REMOTE_CONNECT_LIMITS.pathBytes
+  + REMOTE_RECENT_SCHEME.length + REMOTE_RECENT_AUTHORITY_SEPARATOR.length
+  + REMOTE_CONNECT_LIMITS.hostBytes + REMOTE_RECENT_QUERY_PREFIX.length
+  + REMOTE_CONNECT_LIMITS.userBytes + REMOTE_RECENT_PORT_SEPARATOR.length
+  + String(REMOTE_CONNECT_PORT.max).length + REMOTE_RECENT_LABEL_SEPARATOR.length
+  + REMOTE_RECENT_LABEL_MAX_BYTES
 const REMOTE_SESSION_AUTHORITY = /^([1-9][0-9]*)-([^/]+)$/
 const REMOTE_SESSION_IDENTIFIER = /^[A-Za-z0-9_-]+$/
 const REMOTE_SESSION_GRANT = /^\/[A-Za-z0-9_-]+$/
@@ -50,7 +64,7 @@ export interface RemoteRecentConnection {
 }
 
 export function remoteRecentRepositoryUri(connection: RemoteRecentConnection): string {
-  const uri = new URL(`${REMOTE_RECENT_SCHEME}//${connection.host}${connection.path}`)
+  const uri = new URL(`${REMOTE_RECENT_SCHEME}${REMOTE_RECENT_AUTHORITY_SEPARATOR}${connection.host}${connection.path}`)
   uri.searchParams.set(REMOTE_RECENT_PARAMETERS.user, connection.user)
   uri.searchParams.set(REMOTE_RECENT_PARAMETERS.port, String(connection.port))
   uri.searchParams.set(REMOTE_RECENT_PARAMETERS.label, encodeURIComponent(connection.label))
@@ -69,7 +83,7 @@ export function parseRemoteRecentRepositoryUri(path: string): RemoteRecentConnec
   catch { return null }
   const queryStart = path.indexOf('?')
   if (uri.protocol !== REMOTE_RECENT_SCHEME || uri.username.length > 0 || uri.password.length > 0
-    || uri.hash.length > 0 || path.slice(0, queryStart < 0 ? path.length : queryStart) !== `${REMOTE_RECENT_SCHEME}//${uri.host}${uri.pathname}`
+    || uri.hash.length > 0 || path.slice(0, queryStart < 0 ? path.length : queryStart) !== `${REMOTE_RECENT_SCHEME}${REMOTE_RECENT_AUTHORITY_SEPARATOR}${uri.host}${uri.pathname}`
     || !isRemoteSshLabel(uri.hostname, REMOTE_CONNECT_LIMITS.hostBytes)
     || !isRemoteRepositoryPath(uri.pathname) || isRemoteSessionUri(uri)) return null
   if (queryStart < 0) {

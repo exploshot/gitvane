@@ -2,7 +2,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { readRecentRepositories, useRecentRepositories } from '@/stores/recentRepositories'
-import { currentRecentRepositoriesKey, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSITORY_PENDING_LIMIT, recentRepositoriesKey } from '@/constants/shell'
+import { currentRecentRepositoriesKey, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSITORY_PENDING_LIMIT,
+  RECENT_REPOSITORY_PATH_MAX_BYTES, recentRepositoriesKey } from '@/constants/shell'
 import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
 import { REPOSITORY_UNAVAILABLE_REASON_COPY } from '@/constants/repositoryRefresh'
@@ -56,6 +57,19 @@ describe('useRecentRepositories', () => {
     expect(replaceRecentRepositories).toHaveBeenCalledWith(expect.any(String), [{ path: uri, openedAt: 1 }])
     expect(recent.displayRepositories[0]).toMatchObject({ displayName: draft.label,
       displayPath: `${draft.host}:${draft.path}` })
+  })
+
+  it('publishes one typed failure when a recent entry is too long to persist', () => {
+    const path = `/${'a'.repeat(RECENT_REPOSITORY_PATH_MAX_BYTES)}`
+    const recent = useRecentRepositories()
+    recent.recordRepository(path, 1)
+    recent.recordRepository(path, 1)
+    expect(recent.repositories).toHaveLength(0)
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({ key: `recent-repository-invalid:${path}`,
+      failure: { kind: 'recent-repository', code: 'validation', repository: path }, count: 2 })
+    expect(replaceRecentRepositories).not.toHaveBeenCalled()
   })
 
   it('replaces a legacy remote at its position with one persisted write', async () => {

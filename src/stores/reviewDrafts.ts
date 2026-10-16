@@ -546,9 +546,11 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
           baseOid,
           headOid,
         })
+        if (this.records[id] !== record) return null
         if (result.status === 'error') throw new IpcApiError(result.error)
         return result.data
       } catch (reason) {
+        if (this.records[id] !== record) return null
         publishDraftFailure(id, `anchor:${path}`, errorMessage(reason, REVIEW_DRAFT_COPY.anchorCheckFailed))
         throw reason
       }

@@ -979,10 +979,12 @@ fn diagnose_under_arbiter(
     let own_repository = if own_run_worktree {
         true
     } else {
-        match frame.record.worktree_path().to_str().map(git_engine::repository_identity) {
-            Some(Ok(identity)) => identity == backend.common,
-            Some(Err(_)) | None => false,
-        }
+        backend
+            .scope
+            .granted_common_for_path(frame.record.worktree_path())
+            .map_err(|_| LeaseError::AuthorityRefused)?
+            .as_deref()
+            == Some(backend.common.as_path())
     };
     if header.lock != state.lock {
         Ok(RepositoryLeaseDiagnosis::Malformed)

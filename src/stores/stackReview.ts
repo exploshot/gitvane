@@ -99,8 +99,9 @@ export const useStackReviewStore = defineStore('stackReview', {
     },
     async associate(id: string, stackId: string): Promise<void> {
       const state = this.records[id]
+      const review = useReviewTabsStore().records[id]
       const stack = state?.choices.find(item => item.id === stackId)
-      if (!state) return
+      if (!state || review === undefined) return
       const node = stack === undefined ? null : currentNode(stack, id)
       if (!stack || !node || state.repoPath === null) {
         if (!state.repositoryUnavailable) publishUnexpectedAssociationFailure(id, state, new Error(copy.invalid))
@@ -108,13 +109,15 @@ export const useStackReviewStore = defineStore('stackReview', {
       }
       const generation = ++this.sequence
       state.generation = generation
+      const current = () => this.records[id] === state && state.generation === generation
+        && review !== undefined && useReviewTabsStore().records[id] === review
       state.busy = true
       state.error = state.repositoryUnavailable ? REVIEW_REPOSITORY_UNAVAILABLE : null
       state.navigation = null
       state.stack = null
       try {
         const result = await commands.getStackNavigationView(state.repoPath, stack, node.branchName)
-        if (this.records[id]?.generation !== generation) return
+        if (!current()) return
         if (result.status === 'error') { publishAssociationFailure(id, state, result.error); return }
         if (!isStackNavigationView(result.data) || result.data.stackId !== stack.id
           || result.data.branchName !== node.branchName
@@ -127,8 +130,8 @@ export const useStackReviewStore = defineStore('stackReview', {
           subject: copy.title, identityKey: id }, copy.gateClosed)
         state.repositoryUnavailable = false
         state.error = null
-      } catch (error) { if (this.records[id]?.generation === generation) publishUnexpectedAssociationFailure(id, state, error) }
-      finally { if (this.records[id]?.generation === generation) state.busy = false }
+      } catch (error) { if (current()) publishUnexpectedAssociationFailure(id, state, error) }
+      finally { if (current()) state.busy = false }
     },
     target(id: string, branch: string): StackNode | null {
       const state = this.records[id]

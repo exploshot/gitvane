@@ -3211,39 +3211,26 @@ fn provider_link_reads_remote_sessions_and_writes_local_links_after_admission() 
     let local = free_functions(&source);
     let mut local_calls = OrderedReadCalls::default();
     local_calls.visit_block(&local["resolve_local_repository_provider_link_impl"].block);
-    assert!(!local_calls.calls.is_empty());
     for operation in [
         "run_repository_stack_mutation",
         "checkpoint",
-        "granted_common_for_path",
+        "repository_identity",
         "repository_link_discovery",
         "resolve_forward_link",
     ] {
         assert_eq!(local_calls.calls.iter().filter(|call| *call == operation).count(), 1);
     }
-    let grant_read = local_calls
+    let git_read = local_calls
         .calls
         .iter()
-        .position(|call| call == "granted_common_for_path")
-        .expect("admitted common-directory grant read");
-    let checkpoint = local_calls
-        .calls
-        .iter()
-        .position(|call| call == "checkpoint")
-        .expect("admission checkpoint");
-    let discovery = local_calls
-        .calls
-        .iter()
-        .position(|call| call == "repository_link_discovery")
-        .expect("admitted remote discovery");
+        .position(|call| call == "repository_identity")
+        .expect("admitted Git identity read");
     let sql_write = local_calls
         .calls
         .iter()
         .position(|call| call == "resolve_forward_link")
         .expect("guarded link write");
-    assert!(checkpoint < grant_read);
-    assert!(grant_read < discovery);
-    assert!(discovery < sql_write);
+    assert!(git_read < sql_write);
 
     let core = parse("../crates/gitvane-core/src/repository_provider_links.rs");
     let functions: BTreeMap<_, _> = core

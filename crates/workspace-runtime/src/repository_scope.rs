@@ -427,20 +427,12 @@ impl RepositoryScope {
     }
 
     pub fn granted_common_for_path(&self, path: &Path) -> shared_errors::Result<Option<PathBuf>> {
-        let identity = match RepositoryIdentity::from_directory(path) {
-            Ok(identity) => Some(identity),
-            Err(RepositoryIdentityError::Metadata {
-                kind: std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory,
-                ..
-            }) => None,
-            Err(error) => return Err(map_repository_identity_error(error)),
-        };
         let entries = self.entries.read().map_err(|_| scope_lock_poisoned())?;
-        Ok(match identity {
-            Some(identity) => entries.entries.get(&identity),
-            None => entries.entries.values().find(|grant| grant.entry.canonical == path),
-        }
-        .and_then(|grant| grant.granted_common.clone()))
+        Ok(entries
+            .entries
+            .values()
+            .find(|grant| grant.entry.canonical == path)
+            .and_then(|grant| grant.granted_common.clone()))
     }
 
     pub fn has_grant_for_common_directory(

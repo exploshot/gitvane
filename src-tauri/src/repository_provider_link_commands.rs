@@ -188,9 +188,7 @@ pub async fn resolve_local_repository_provider_link_impl(
 ) -> Result<ForwardRepositoryLinkOutcome, IpcError> {
     run_repository_stack_mutation(None, repo_path, None, move |canonical, context| {
         context.checkpoint()?;
-        let identity = repository_scope()
-            .granted_common_for_path(&canonical)?
-            .ok_or_else(|| Error::RepositoryNotInSession { path: Some(canonical.clone()) })?;
+        let identity = git_engine::repository_identity(repository_path_str(&canonical)?)?;
         let discovery = gitvane_core::repository_provider_links::repository_link_discovery(
             &canonical, &identity,
         )?;

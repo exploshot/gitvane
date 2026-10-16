@@ -1,4 +1,5 @@
 import { pluralNoun } from '@/utils/pluralize'
+import type { WorkspaceReview } from '@/types/generated/bindings'
 
 export const REVIEW_REPOSITORY_NOT_FOUND = 'not_found'
 export const REVIEW_REPOSITORY_NOT_IN_SESSION = 'repository_not_in_session'
@@ -6,7 +7,8 @@ export const REVIEW_REPOSITORY_PATH_UNAVAILABLE = 'repository_path_unavailable'
 
 export const REVIEW_REPOSITORY_UNAVAILABLE = 'Link a local repository to save drafts and build a review plan.'
 export const REVIEW_REPOSITORY_AUTHORIZATION = 'Access to this repository has not been granted in this session. Reopen it to continue.'
-export const reviewRepositoryUnavailableMessageKey = (id: string): string => `review-repository-unavailable:${id}`
+export const reviewRepositoryUnavailableMessageKey = (review: WorkspaceReview): string =>
+  `review-repository-unavailable:${JSON.stringify([review.connectionId, review.remoteId, review.number])}`
 
 export const REVIEW_REPOSITORY_LINK_COPY = {
   toastKey: 'review-repository-link',

@@ -7,6 +7,7 @@ import GcReviewHeader from '@/components/organisms/GcReviewHeader.vue'
 import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { REVIEW_TAB_KIND } from '@/constants/workspace'
 import { useProvidersStore } from '@/stores/providers'
+import { useMessagesStore } from '@/stores/messages'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import type { ReviewTabState } from '@/stores/reviewTabs'
 import type { ProviderReviewWorkspaceTab } from '@/stores/workspace'
@@ -101,13 +102,13 @@ describe('GcReviewWorkspaceContent', () => {
     expect(wrapper.find('[data-ui="review.credential-store-unavailable"]').exists()).toBe(false)
   })
 
-  it('keeps cached PR header and content beside the pending credential status', () => {
-    useProvidersStore().unavailable = [pending(connectionId)]
+  it('keeps cached PR header and content while reporting credential failure only in Messages', () => {
+    useProvidersStore().transitionAccount(connectionId, { kind: 'credentialPending', account: pending(connectionId) })
     const wrapper = shallowMount(GcReviewWorkspaceContent, {
       props: {
         tab, providerTab: tab, localTab: null, localReview: null, record, account: null,
         couplingRepoPath: null, couplingPaths: [], mode: 'files', draftNotice: null,
-        draftSavedAt: null, sessionCommentsPending: false, canAnalyze: false, canRecover: false,
+        draftSavedAt: null, sessionCommentsPending: false, canAnalyze: true, canRecover: false,
         recovering: false, priorityByPath: {}, stackScope: null, selectedAnchor: null,
         selectedStackId: null, expansionKeysByStackId: new Map<string, ReadonlySet<string>>(), detailPaneVisible: false,
         detailReviewNodeId: null, dependencyPaneOpen: false, dependencyReturnFocus: null,
@@ -119,9 +120,13 @@ describe('GcReviewWorkspaceContent', () => {
       } },
     })
 
-    expect(wrapper.find('[data-ui="review.credential-store-unavailable"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="review.credential-store-unavailable"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="cached-provider-review"]').exists()).toBe(true)
     expect(wrapper.getComponent(GcReviewHeader).props('context')).toEqual(tab.review)
+    expect(wrapper.getComponent(GcReviewHeader).props('canAnalyze')).toBe(true)
+    expect(useMessagesStore().items).toMatchObject([{ failure: {
+      kind: 'provider-account', code: CREDENTIAL_STORE_UNAVAILABLE_CODE, provider: connectionId,
+    } }])
   })
 
   it('shows the tab identity when credentials are pending before details load', () => {

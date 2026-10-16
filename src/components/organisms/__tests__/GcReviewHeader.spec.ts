@@ -89,6 +89,17 @@ describe('GcReviewHeader', () => {
     wrapper.unmount()
   })
 
+  it('leaves analysis recovery in Messages when the header has a recovery type', async () => {
+    const wrapper = mount(GcReviewHeader, {
+      props: { detail, canRecover: true, canAnalyze: false },
+      attachTo: document.body,
+    })
+    await wrapper.get('[data-ui="menu-button.trigger"]').trigger('click')
+    expect(wrapper.find('[data-review-recover]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-ui="menu-button.trigger"]')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
   it('shows Review without discard for a provider review without a draft', () => {
     const wrapper = mount(GcReviewHeader, { props: { detail } })
     expect(wrapper.get('[data-ui="review.action"]').text()).toBe(PROVIDER_COPY.review)

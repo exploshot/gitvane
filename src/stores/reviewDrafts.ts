@@ -64,8 +64,10 @@ function publishSubmitFailure(id: string, record: ReviewDraftTabState): void {
 
 function publishDraftFailure(id: string, operation: string, message: string): void {
   const messages = useMessagesStore()
+  const context = useReviewDraftsStore().records[id]?.context
+  if (context === undefined) throw new Error(`Missing review draft context for ${id}`)
   const key = message === REVIEW_REPOSITORY_UNAVAILABLE
-    ? reviewRepositoryUnavailableMessageKey(id) : `review-draft:${operation}:${id}`
+    ? reviewRepositoryUnavailableMessageKey(context) : `review-draft:${operation}:${id}`
   if (message === REVIEW_REPOSITORY_UNAVAILABLE
     && messages.items.some(item => item.key === key && item.text === message)) return
   messages.add({ key,
@@ -544,9 +546,11 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
           baseOid,
           headOid,
         })
+        if (this.records[id] !== record) return null
         if (result.status === 'error') throw new IpcApiError(result.error)
         return result.data
       } catch (reason) {
+        if (this.records[id] !== record) return null
         publishDraftFailure(id, `anchor:${path}`, errorMessage(reason, REVIEW_DRAFT_COPY.anchorCheckFailed))
         throw reason
       }

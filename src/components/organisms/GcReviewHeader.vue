@@ -15,7 +15,7 @@ import GcReviewHeaderActions from '@/components/molecules/GcReviewHeaderActions.
 import { REVIEW_ISSUE_REPOSITORY_CONTEXT } from '@/composables/reviewIssueRepository'
 import { ISSUE_TRACKER_COPY as issueCopy } from '@/constants/issueTracker'
 import { PROVIDER_COPY as copy } from '@/constants/providers'
-import { REVIEW_ANALYSIS_COPY, REVIEW_RECOVERY_COPY } from '@/constants/reviewAnalysis'
+import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
 import { REVIEW_TITLE_ISSUE_SUFFIX_PATTERN } from '@/constants/issueTracker'
 import { LOCAL_PULL_REQUEST_COPY } from '@/constants/localPullRequests'
 import { REVIEW_DRAFT_COPY, REVIEW_DRAFT_SAVED_TIME_FORMAT } from '@/constants/reviewDrafts'
@@ -30,6 +30,7 @@ const props = withDefaults(defineProps<{
   busy?: boolean
   submitting?: boolean
   canAnalyze?: boolean
+  reanalyze?: boolean
   analyzing?: boolean
   draftNotice?: string | null
   draftSavedAt?: number | null
@@ -49,6 +50,7 @@ const props = withDefaults(defineProps<{
   busy: false,
   submitting: false,
   canAnalyze: false,
+  reanalyze: false,
   analyzing: false,
   draftNotice: null,
   draftSavedAt: null,
@@ -99,10 +101,7 @@ const selectedIssueRepository = computed({
         :draft-action-disabled="draftActionDisabled" @preview="emit('preview')" @review="emit('review')" @discard="emit('discard')">
         <template #menu>
           <GcMenuItem :disabled="busy || submitting" @click="emit('refresh')">{{ copy.refresh }}</GcMenuItem>
-          <GcMenuItem v-if="detail && canAnalyze" :disabled="busy || analyzing" @click="emit('analyze')">{{ REVIEW_ANALYSIS_COPY.analyze }}</GcMenuItem>
-          <GcMenuItem v-if="canRecover" :disabled="recovering" data-review-recover @click="emit('recover')">
-            {{ recovering ? REVIEW_RECOVERY_COPY.syncing : REVIEW_RECOVERY_COPY.syncAndRetry }}
-          </GcMenuItem>
+          <GcMenuItem v-if="detail && canAnalyze" :disabled="busy || analyzing" @click="emit('analyze')">{{ reanalyze ? REVIEW_ANALYSIS_COPY.reanalyze : REVIEW_ANALYSIS_COPY.analyze }}</GcMenuItem>
           <GcMenuItem v-if="detail" :href="detail.request.webUrl">{{ copy.openProvider }}</GcMenuItem>
           <slot name="actions" />
         </template>

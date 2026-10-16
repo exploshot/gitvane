@@ -3,6 +3,7 @@ import { pluralize, pluralNoun } from '@/utils/pluralize'
 export const GITHUB_CHANGED_FILES_LIMIT = 3_000
 export const GITHUB_CHANGED_FILES_PAGE_SIZE = 100
 export const GITHUB_CHANGED_FILES_PAGE_LIMIT = Math.ceil(GITHUB_CHANGED_FILES_LIMIT / GITHUB_CHANGED_FILES_PAGE_SIZE)
+export const GITHUB_CHANGED_FILES_PAGE_CONCURRENCY = 4
 export const REVIEW_RATE_LIMIT_RETRY_PATTERN = /retry in (\d+) seconds/i
 export const REVIEW_RATE_LIMIT_PATTERN = /rate limit/i
 

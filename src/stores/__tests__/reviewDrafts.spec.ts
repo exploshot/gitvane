@@ -149,6 +149,25 @@ describe('review draft failure publication', () => {
       .rejects.toBeInstanceOf(IpcApiError)
     expect(useMessagesStore().items).toMatchObject([{ text: 'Anchor failed', count: 1 }])
   })
+
+  it('drops late anchor results and failures after the draft tab closes', async () => {
+    const store = useReviewDraftsStore()
+    for (const response of [
+      { status: 'ok', data: 'late hash' },
+      { status: 'error', error: { code: 'storage', message: 'Anchor failed' } },
+    ]) {
+      seedAvailableRecord(store, { repoPath: '/path' })
+      let finish!: (value: typeof response) => void
+      commands.computeAnchorContextHash.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+
+      const pending = store.resolveAnchorContextHash(TAB_ID, 'src/index.ts', 'new', 1, 'a'.repeat(40), 'b'.repeat(40))
+      await store.close(TAB_ID)
+      finish(response)
+
+      await expect(pending).resolves.toBeNull()
+      expect(useMessagesStore().items).toHaveLength(0)
+    }
+  })
 })
 
 describe('review draft head reconciliation', () => {

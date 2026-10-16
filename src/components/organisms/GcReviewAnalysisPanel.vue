@@ -14,7 +14,7 @@ import GcReviewAnalysisIntent from '@/components/molecules/GcReviewAnalysisInten
 import GcReviewFoldCard from '@/components/molecules/GcReviewFoldCard.vue'
 import GcReviewStackRail from '@/components/organisms/GcReviewStackRail.vue'
 import GcTabs from '@/components/molecules/GcTabs.vue'
-import type { ReviewAnalysisRecovery, ReviewPageRecovery } from '@/stores/reviewAnalysis'
+import type { ReviewPageRecovery } from '@/stores/reviewAnalysis'
 import { expansionNodeKey, useReviewDensity, type ReviewFoldGroup } from '@/composables/useReviewDensity'
 import { REVIEW_ANALYSIS_COPY as copy, REVIEW_ANALYSIS_ICONS, REVIEW_DENSITY_OPTIONS, REVIEW_NODE_EXPANSION_BATCH_LIMIT, REVIEW_TREE_INDENT_PX, REVIEW_ROUTE_FILE_ROW_HEIGHT_PX, REVIEW_ROUTE_FILE_WINDOW_OVERSCAN, REVIEW_ROUTE_FILE_WINDOW_THRESHOLD, REVIEW_ROUTE_FILE_LIST_MAX_HEIGHT_PX, REVIEW_VIRTUAL_LIST_MAX_VIEWPORT_HEIGHT, REVIEW_HOTSPOT_WINDOW_SECONDS, REVIEW_HOTSPOT_INDEX_POLL_MS } from '@/constants/reviewAnalysis'
 import {
@@ -47,8 +47,6 @@ const props = withDefaults(defineProps<{
   expandedNodeKeysByStackId?: ReadonlyMap<string, ReadonlySet<string>>
   selectedStackId?: string | null
   selectedAnchor?: ReviewAnchor | null
-  error?: string | null
-  recovery?: ReviewAnalysisRecovery | null
   repositoryUnavailable?: boolean
   loading?: boolean
   analyzing?: boolean
@@ -57,8 +55,6 @@ const props = withDefaults(defineProps<{
   densityBusy: false,
   selectedStackId: null,
   selectedAnchor: null,
-  error: null,
-  recovery: null,
   repositoryUnavailable: false,
   loading: false,
   analyzing: false,
@@ -164,19 +160,9 @@ const expandedNodeKeysByStackId = computed(() => props.expandedNodeKeysByStackId
 const confidence = computed(() => props.analysis?.confidence === null || props.analysis?.confidence === undefined
   ? null
   : `${Math.round(props.analysis.confidence * 100)}%`)
-const needsRepository = computed(() => props.repositoryUnavailable)
-const canLinkRepository = computed(() => props.recovery === 'linkLocalRepository')
-const panelTitle = computed(() => needsRepository.value ? copy.noPlanTitle
-  : props.analysis?.intent ?? copy.noPlanTitle)
-const emptyDetail = computed(() => {
-  if (needsRepository.value || props.error !== null) return undefined
-  return copy.noPlanBody
-})
+const panelTitle = computed(() => props.repositoryUnavailable ? copy.noPlanTitle : props.analysis?.intent ?? copy.noPlanTitle)
 const busy = computed(() => props.loading || props.analyzing)
-const actionLabel = computed(() => {
-  if (props.error !== null) return copy.retry
-  return props.analysis === null ? copy.analyze : copy.reanalyze
-})
+const actionLabel = computed(() => props.analysis === null ? copy.analyze : copy.reanalyze)
 const densityLabel = computed(() => REVIEW_DENSITY_OPTIONS.find((option) => option.value === props.density)?.label ?? props.density)
 const announcement = computed(() => copy.densityAnnouncement(densityLabel.value, view.visibleCount.value, view.foldedCount.value))
 
@@ -333,8 +319,6 @@ function updateRouteNode(request: SetReviewNodeExpandedRequest): void {
   emit('setNodeExpanded', request)
 }
 
-const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
-  : props.manifest?.stackIds.indexOf(props.selectedStackId) ?? -1)
 </script>
 
 <template>
@@ -345,7 +329,7 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
         <GcSectionHeader variant="panel" :title="panelTitle" wrap-title />
       </div>
       <GcTabs
-        v-if="!needsRepository"
+        v-if="analysis !== null && !repositoryUnavailable"
         :label="copy.density"
         :model-value="density"
         :tabs="REVIEW_DENSITY_OPTIONS"
@@ -355,23 +339,20 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
     </header>
     <div class="review-analysis-actions">
       <GcButton
-        v-if="!needsRepository && !canLinkRepository && (error === null || recovery !== null)"
-        :variant="error === null ? 'ghost' : 'primary'"
+        variant="ghost"
         :disabled="busy"
         @click="emit('analyze')"
       >{{ actionLabel }}</GcButton>
-      <GcButton v-if="!needsRepository && canLinkRepository && analysis !== null" variant="primary" @click="emit('linkRepository')">{{ copy.linkLocalRepository }}</GcButton>
-      <p class="review-analysis-announcement" aria-live="polite">{{ analysis === null || needsRepository ? '' : announcement }}</p>
+      <p class="review-analysis-announcement" aria-live="polite">{{ analysis === null || repositoryUnavailable ? '' : announcement }}</p>
     </div>
-    <div v-if="(analysis === null || needsRepository) && !busy" class="review-analysis-empty">
+    <div v-if="(analysis === null || repositoryUnavailable) && !busy" class="review-analysis-empty">
       <GcEmptyState
         :icon="REVIEW_ANALYSIS_ICONS.noPlan"
         :line="copy.noPlanTitle"
-        :detail="emptyDetail"
+        :detail="repositoryUnavailable ? undefined : copy.noPlanBody"
       />
-      <GcButton v-if="canLinkRepository" variant="primary" @click="emit('linkRepository')">{{ copy.linkLocalRepository }}</GcButton>
     </div>
-    <template v-if="analysis !== null && !needsRepository">
+    <template v-if="analysis !== null && !repositoryUnavailable">
       <GcOwnershipGaps :result="ownership.result.value" :freshness="ownership.freshness.value" :repository-available="ownership.repositoryAvailable.value" />
       <GcReviewAnalysisIntent :summary="analysis.summary" :confidence="confidence" />
       <section class="review-analysis-route" :aria-label="copy.stacks">
@@ -387,7 +368,6 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
           :manifest="manifest"
           :page-errors="pageErrors"
           :page-loading="pageLoading"
-          :page-recoveries="pageRecoveries"
           :selected-stack-id="selectedStackId"
           :show-files="false"
           @select="emit('selectStack', $event)"
@@ -495,10 +475,6 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
           </div>
         </div>
         </template>
-        <p v-if="selectedStackId !== null && selectedStack === null && pageErrors[selectedPageOrdinal]" role="status">
-          <GcButton v-if="selectedPageOrdinal >= 0 && pageRecoveries[selectedPageOrdinal] === 'retry'" @click="emit('requestOrdinal', selectedPageOrdinal)">{{ copy.retry }}</GcButton>
-          <GcButton v-else-if="pageRecoveries[selectedPageOrdinal] === 'reanalyze'" @click="emit('analyze')">{{ copy.reanalyze }}</GcButton>
-        </p>
       </section>
     </template>
   </aside>

@@ -9,11 +9,11 @@ import GcReviewDetailPane from '@/components/organisms/GcReviewDetailPane.vue'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import { REVIEW_DIFF_COPY, REVIEW_OPEN_HUNK_LIMIT, reviewOpenHunkCount } from '@/constants/reviewDiff'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
-import { REVIEW_ANALYSIS_COPY, REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS, REVIEW_CONSTELLATION_COPY, REVIEW_REPOSITORY_PHASE_COPY } from '@/constants/reviewAnalysis'
+import { REVIEW_ANALYSIS_COPY, REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS, REVIEW_CAPTURE_REFUSAL_FIELDS, REVIEW_CAPTURE_REFUSAL_KIND, REVIEW_CONSTELLATION_COPY, REVIEW_RECOVERY_COPY, REVIEW_REPOSITORY_PHASE_COPY } from '@/constants/reviewAnalysis'
 import { REVIEW_SHORTCUT_KEYS } from '@/constants/reviewShortcuts'
 import { PREVIEW_COPY } from '@/constants/preview'
 import { useProvidersStore } from '@/stores/providers'
-import { REVIEW_REPOSITORY_LINK_COPY, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
+import { REVIEW_REPOSITORY_LINK_COPY, REVIEW_REPOSITORY_UNAVAILABLE, reviewRepositoryUnavailableMessageKey } from '@/constants/reviewRepository'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
@@ -415,7 +415,7 @@ describe('GcReviewWorkspaceView', () => {
         message: REVIEW_ANALYSIS_COPY.connectionFailed,
       })
       expect(toast?.details).toBe(REVIEW_ANALYSIS_COPY.progressLost)
-      expect(wrapper.find('.review-analysis-panel').exists()).toBe(false)
+      expect(wrapper.find('.review-analysis-panel').exists()).toBe(true)
       expect(wrapper.find('.review-analysis-error').exists()).toBe(false)
       expect(wrapper.text()).not.toContain(REVIEW_ANALYSIS_COPY.progressLost)
       expect(wrapper.text()).not.toContain(REVIEW_ANALYSIS_COPY.connectionFailed)
@@ -494,9 +494,9 @@ describe('GcReviewWorkspaceView', () => {
     expect(useReviewTabsStore().records[id]!.section).toBe('constellation')
     expect(wrapper.get('[data-review-mode="constellation"]').attributes('aria-selected')).toBe('true')
     expect(wrapper.find('.review-constellation-host').exists()).toBe(true)
-    expect(useBackgroundTasksStore().tasks.some(task => task.kind === 'review-analysis')).toBe(true)
+    expect(useBackgroundTasksStore().tasks.some(task => task.kind === 'review-analysis' && task.phase === 'running')).toBe(true)
     expect(wrapper.find('[data-ui="review-constellation.progress"]').exists()).toBe(false)
-    expect(wrapper.get('.review-canvas').attributes('aria-busy')).toBe('true')
+    expect(wrapper.get('.review-canvas').text()).not.toContain(REVIEW_ANALYSIS_COPY.analyzing)
     expect(commands.analyzePullRequest).toHaveBeenCalled()
     wrapper.unmount()
   })
@@ -926,13 +926,187 @@ describe('GcReviewWorkspaceView', () => {
     finish({ status: 'error', error: { code: 'not_found', message: 'Opaque failure' } })
     await pending
     await flushPromises()
-    expect(wrapper.find('.review-analysis-panel').exists()).toBe(false)
+    expect(wrapper.find('.review-analysis-panel').exists()).toBe(true)
     expect(wrapper.text()).not.toContain('Opaque failure')
-    expect(useToastStore().items).toHaveLength(0)
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({
+      failure: { kind: 'review-analysis', code: 'not_found' },
+      text: REVIEW_REPOSITORY_UNAVAILABLE,
+      action: { label: REVIEW_ANALYSIS_COPY.linkLocalRepository },
+    })
+    expect(messages[0]?.action?.run).toEqual(expect.any(Function))
     expect(store.active.repositoryUnavailable).toBe(true)
     expect(store.active.analyzing).toBe(false)
     expect(store.active.recovery).toBe('linkLocalRepository')
     expect(useReviewTabsStore().records[id].selectedPath).toBeNull()
+    expect(commands.analyzePullRequest).toHaveBeenCalledOnce()
+    commands.openRepository.mockResolvedValue({ status: 'ok', data: { kind: 'local', path: '/selected' } })
+    commands.linkReviewTabRepository.mockResolvedValue({ status: 'ok', data: null })
+    useMessagesStore().dismiss(messages[0]!.id)
+    expect(useMessagesStore().items).toHaveLength(0)
+    await wrapper.get('.review-header [data-ui="menu-button.trigger"]').trigger('click')
+    const action = [...document.body.querySelectorAll<HTMLButtonElement>('[data-ui="menu-button.panel"] [role="menuitem"]')]
+      .find(item => item.textContent === REVIEW_ANALYSIS_COPY.analyze)
+    expect(action).toBeDefined()
+    expect(action?.disabled).toBe(false)
+    action?.click()
+    await flushPromises()
+    expect(commands.openRepository).toHaveBeenCalledOnce()
+    expect(commands.linkReviewTabRepository).toHaveBeenCalledWith('/selected', account.connectionId, repository.remoteId)
+    expect(commands.analyzePullRequest).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('starts analysis after repository-link recovery when no manifest exists', async () => {
+    const id = openReviewWorkspace()
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    commands.analyzePullRequest.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'not_found', message: 'Repository unavailable',
+    } }).mockResolvedValueOnce({ status: 'ok', data: paged(analysis()) })
+    const store = useReviewAnalysisStore()
+    await store.analyze(useReviewTabsStore().records[id]!.context, HEAD)
+    expect(store.active.manifest).toBeNull()
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(1)
+    commands.openRepository.mockResolvedValue({ status: 'ok', data: { kind: 'local', path: '/selected' } })
+    commands.linkReviewTabRepository.mockResolvedValue({ status: 'ok', data: null })
+
+    await messages[0]!.action!.run()
+    await flushPromises()
+
+    expect(commands.linkReviewTabRepository).toHaveBeenCalledOnce()
+    expect(commands.analyzePullRequest).toHaveBeenCalledTimes(2)
+    expect(store.active.manifest).not.toBeNull()
+    expect(store.active.analysis).not.toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(wrapper.text()).not.toContain('Repository unavailable')
+    wrapper.unmount()
+  })
+
+  it('keeps the header Analyze action after a failure message is dismissed and retries analysis', async () => {
+    const id = openReviewWorkspace()
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    commands.analyzePullRequest.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'transport', message: 'Analysis unavailable',
+    } }).mockResolvedValueOnce({ status: 'ok', data: paged(analysis()) })
+    const store = useReviewAnalysisStore()
+    await store.analyze(useReviewTabsStore().records[id]!.context, HEAD)
+    await flushPromises()
+    expect(wrapper.find('.review-analysis-panel').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('Analysis unavailable')
+    const messages = useMessagesStore()
+    expect(messages.items).toHaveLength(1)
+    messages.dismiss(messages.items[0]!.id)
+    expect(messages.items).toHaveLength(0)
+    await wrapper.get('.review-header [data-ui="menu-button.trigger"]').trigger('click')
+    const action = [...document.body.querySelectorAll<HTMLButtonElement>('[data-ui="menu-button.panel"] [role="menuitem"]')]
+      .find(item => item.textContent === REVIEW_ANALYSIS_COPY.analyze)
+    expect(action).toBeDefined()
+    expect(action?.disabled).toBe(false)
+    action?.click()
+    await flushPromises()
+    expect(commands.analyzePullRequest).toHaveBeenCalledTimes(2)
+    expect(store.active.analysis).not.toBeNull()
+    wrapper.unmount()
+  })
+
+  it.each(['header', 'panel'] as const)(
+    'retries analysis from cached review details through the %s action after account loss and message dismissal', async surface => {
+      const id = openReviewWorkspace()
+      const wrapper = mountWorkspace()
+      await flushPromises()
+      const reviews = useReviewTabsStore()
+      expect(reviews.records[id]?.detail?.request.headOid).toBe(HEAD)
+      const providers = useProvidersStore()
+      providers.accounts = []
+      providers.unavailable = [{ connectionId: account.connectionId, detail: 'waiting for approval',
+        errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, credentialStoreReason: 'promptPending', canDisconnect: true }]
+      await flushPromises()
+      expect(wrapper.find('[data-ui="review.credential-store-unavailable"]').exists()).toBe(false)
+      commands.analyzePullRequest.mockResolvedValueOnce({ status: 'error', error: {
+        code: 'transport', message: 'Analysis unavailable',
+      } }).mockResolvedValueOnce({ status: 'ok', data: paged(analysis()) })
+      const store = useReviewAnalysisStore()
+      await store.analyze(reviews.records[id]!.context, HEAD)
+      await flushPromises()
+      const messages = useMessagesStore()
+      expect(messages.items).toHaveLength(1)
+      expect(wrapper.text()).not.toContain('Analysis unavailable')
+      messages.dismiss(messages.items[0]!.id)
+      expect(messages.items).toHaveLength(0)
+      if (surface === 'header') {
+        await wrapper.get('.review-header [data-ui="menu-button.trigger"]').trigger('click')
+        const action = [...document.body.querySelectorAll<HTMLButtonElement>('[data-ui="menu-button.panel"] [role="menuitem"]')]
+          .find(item => item.textContent === REVIEW_ANALYSIS_COPY.analyze)
+        expect(action).toBeDefined()
+        expect(action?.disabled).toBe(false)
+        action?.click()
+      } else {
+        const action = wrapper.get('.review-analysis-actions button')
+        expect(action.attributes('disabled')).toBeUndefined()
+        await action.trigger('click')
+      }
+      await flushPromises()
+      expect(commands.analyzePullRequest).toHaveBeenCalledTimes(2)
+      expect(store.active.analysis).not.toBeNull()
+      expect(useProvidersStore().accounts).toHaveLength(0)
+      wrapper.unmount()
+    })
+
+  it('syncs the provider before retrying a recoverable analysis failure from Messages', async () => {
+    const id = openReviewWorkspace()
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    commands.analyzePullRequest.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'provider', message: 'Head changed', refusal: {
+        [REVIEW_CAPTURE_REFUSAL_FIELDS.kind]: REVIEW_CAPTURE_REFUSAL_KIND,
+        [REVIEW_CAPTURE_REFUSAL_FIELDS.reason]: 'changeRequestMismatch',
+      },
+    } }).mockResolvedValue({ status: 'ok', data: paged(analysis()) })
+    const reviews = useReviewTabsStore()
+    await useReviewAnalysisStore().analyze(reviews.records[id]!.context, HEAD)
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.action?.label).toBe(REVIEW_RECOVERY_COPY.syncAndRetry)
+    const sync = vi.spyOn(reviews, 'sync').mockResolvedValue(true)
+    const load = vi.spyOn(reviews, 'load').mockResolvedValue(true)
+    await useMessagesStore().act(messages[0]!.id)
+    await flushPromises()
+    expect(sync).toHaveBeenCalledWith(id)
+    expect(load).toHaveBeenCalledWith(id, undefined, { suppressFailureMessage: true })
+    expect(commands.analyzePullRequest).toHaveBeenCalledTimes(2)
+    expect(sync.mock.invocationCallOrder[0]!).toBeLessThan(load.mock.invocationCallOrder[0]!)
+    expect(load.mock.invocationCallOrder[0]!).toBeLessThan(commands.analyzePullRequest.mock.invocationCallOrder[1]!)
+    wrapper.unmount()
+  })
+
+  it('keeps a sync recovery failure in Messages when provider reload fails', async () => {
+    const id = openReviewWorkspace()
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    commands.analyzePullRequest.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'provider', message: 'Head changed', refusal: {
+        [REVIEW_CAPTURE_REFUSAL_FIELDS.kind]: REVIEW_CAPTURE_REFUSAL_KIND,
+        [REVIEW_CAPTURE_REFUSAL_FIELDS.reason]: 'changeRequestMismatch',
+      },
+    } })
+    const reviews = useReviewTabsStore()
+    await useReviewAnalysisStore().analyze(reviews.records[id]!.context, HEAD)
+    const messages = useMessagesStore()
+    expect(messages.items).toHaveLength(1)
+    const sync = vi.spyOn(reviews, 'sync').mockResolvedValue(true)
+    const load = vi.spyOn(reviews, 'load')
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'error', error: { code: 'transport', message: 'Reload failed' } })
+    await messages.act(messages.items[0]!.id)
+    expect(sync).toHaveBeenCalledOnce()
+    expect(load).toHaveBeenCalledWith(id, undefined, { suppressFailureMessage: true })
+    expect(commands.analyzePullRequest).toHaveBeenCalledOnce()
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.action?.label).toBe(REVIEW_RECOVERY_COPY.syncAndRetry)
+    expect(messages.items[0]?.action?.disabled?.()).toBe(false)
     wrapper.unmount()
   })
 
@@ -957,7 +1131,13 @@ describe('GcReviewWorkspaceView', () => {
     const store = useReviewAnalysisStore()
     expect(store.active.recovery).toBe('linkLocalRepository')
     expect(store.active.analysis).toBeNull()
-    expect(useMessagesStore().items.filter(item => item.text === REVIEW_REPOSITORY_UNAVAILABLE)).toHaveLength(1)
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({
+      key: reviewRepositoryUnavailableMessageKey(record.context),
+      text: REVIEW_REPOSITORY_UNAVAILABLE,
+      action: { label: REVIEW_ANALYSIS_COPY.linkLocalRepository },
+    })
     expect(wrapper.text()).not.toContain(refusal.error.message)
     const resolutions = commands.resolveReviewTabRepository.mock.calls.length
     const loads = fixtureAnalysis.mock.calls.length
@@ -1074,6 +1254,27 @@ describe('GcReviewWorkspaceView', () => {
     expect(commands.linkReviewTabRepository).toHaveBeenCalledWith('/other', account.connectionId, repository.remoteId)
     expect(commands.resolveRepositoryProviderLink).not.toHaveBeenCalled()
     expect(useToastStore().items.find(item => item.key === REVIEW_REPOSITORY_LINK_COPY.toastKey)?.message).toBe(REVIEW_REPOSITORY_LINK_COPY.noMatch)
+    wrapper.unmount()
+  })
+
+  it('reloads an existing manifest after linking a repository without restarting analysis', async () => {
+    fixtureAnalysis.mockResolvedValue({ status: 'ok', data: analysis() })
+    commands.resolveReviewTabRepository.mockResolvedValue({ status: 'error', error: { code: 'not_found', message: 'Unlinked' } })
+    commands.openRepository.mockResolvedValue({ status: 'ok', data: { kind: 'local', path: '/selected' } })
+    commands.linkReviewTabRepository.mockResolvedValue({ status: 'ok', data: null })
+    openReviewWorkspace()
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    expect(useReviewAnalysisStore().active.manifest).not.toBeNull()
+    const manifestReads = commands.getReviewAnalysisManifest.mock.calls.length
+
+    await wrapper.get('.review-draft-warning button').trigger('click')
+    await flushPromises()
+
+    expect(commands.linkReviewTabRepository).toHaveBeenCalledOnce()
+    expect(commands.getReviewAnalysisManifest).toHaveBeenCalledTimes(manifestReads + 1)
+    expect(commands.analyzePullRequest).not.toHaveBeenCalled()
+    expect(useReviewAnalysisStore().active.analysis).not.toBeNull()
     wrapper.unmount()
   })
 

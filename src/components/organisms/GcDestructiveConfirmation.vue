@@ -51,7 +51,7 @@ backgroundTasks.observeNotices(() => [props.operation, props.consequence] as con
     identityKey: props.operation.kind }, message: DESTRUCTIVE_CONFIRMATION_COPY.warning }]
   if (props.operation.kind === 'deleteLocalBranch' && !props.operation.merged) notices.push({
     kind: 'warning', start: { kind: 'component-progress', subject: title.value,
-      identityKey: props.operation.branchName }, message: LOCAL_DELETE_COPY.unmerged(props.operation.branchName),
+      identityKey: props.operation.branchName }, message: LOCAL_DELETE_COPY.unmerged(props.operation.branchName, props.operation.checkedRef),
   })
   if (truncated.value) notices.push({ kind: 'warning', start: { kind: 'component-progress', subject: title.value,
     identityKey: 'truncated' }, message: DESTRUCTIVE_CONFIRMATION_COPY.truncated })

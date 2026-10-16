@@ -42,6 +42,7 @@ fn push_views_show_ignored_hook_warnings() {
         branch_name: "main".into(),
         local_oid: "a".repeat(40),
         advertised_remote_oid: None,
+        remote_oid: "a".repeat(40),
         warnings: warnings.clone(),
     };
     let deleted = DeleteRemoteBranchOutcome {
@@ -61,12 +62,42 @@ fn push_views_and_json_report_stale_tracking_ref_after_success() {
         branch_name: "main".into(),
         local_oid: "a".repeat(40),
         advertised_remote_oid: None,
+        remote_oid: "a".repeat(40),
         warnings: vec![PushWarning::TrackingRefStale],
     };
     let rendered = views::push(&pushed);
     assert!(rendered.contains("Pushed"));
     assert!(rendered.contains("local remote-tracking ref is stale"));
     assert_eq!(serde_json::to_value(&pushed).unwrap()["warnings"], json!(["trackingRefStale"]));
+}
+
+#[test]
+fn push_view_labels_old_and_new_remote_oids() {
+    let pushed = PushOutcome {
+        remote_name: "origin".into(),
+        branch_name: "main".into(),
+        local_oid: "b".repeat(40),
+        advertised_remote_oid: Some("a".repeat(40)),
+        remote_oid: "b".repeat(40),
+        warnings: vec![],
+    };
+    let rendered = views::push(&pushed);
+    let lines: Vec<_> = rendered.lines().collect();
+    assert_eq!(lines.len(), 3);
+    assert_eq!(
+        lines[1].split_whitespace().collect::<Vec<_>>(),
+        ["REMOTE", "BRANCH", "LOCAL", "OLD_REMOTE_OID", "REMOTE_OID"]
+    );
+    let row: Vec<_> = lines[2].split_whitespace().collect();
+    assert_eq!(row.len(), 5);
+    assert_eq!(row[0], "origin");
+    assert_eq!(row[1], "main");
+    assert_eq!(row[2], "b".repeat(40));
+    assert_eq!(row[3], "a".repeat(40));
+    assert_eq!(row[4], "b".repeat(40));
+    let json = serde_json::to_value(&pushed).unwrap();
+    assert_eq!(json["advertisedRemoteOid"], "a".repeat(40));
+    assert_eq!(json["remoteOid"], "b".repeat(40));
 }
 
 #[test]

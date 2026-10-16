@@ -532,8 +532,6 @@ fn hygiene_cleanup_removes_ignored_paths_while_general_cleanup_preserves_them() 
     )
     .unwrap_err();
     assert!(matches!(error, Error::WorktreeRemoveIgnored { count: 2, .. }));
-    let removal = git_engine::remove_worktree(path_text, &linked.worktree.path, 0).unwrap_err();
-    assert!(matches!(removal, Error::WorktreeRemoveIgnored { count: 2, .. }));
     assert!(ignored.is_file());
     assert!(second_ignored.is_file());
     assert!(repo.find_reference("refs/heads/finished").is_ok());

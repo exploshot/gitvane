@@ -22,7 +22,7 @@ fn cases() -> Vec<(Value, Value)> {
         ),
         (
             request("push", json!({"remoteName":"origin","branchName":"main","force":false})),
-            json!({"operation":"push","data":{"remoteName":"origin","branchName":"main","localOid":"2222222222222222222222222222222222222222","advertisedRemoteOid":null,"warnings":[]}}),
+            json!({"operation":"push","data":{"remoteName":"origin","branchName":"main","localOid":"2222222222222222222222222222222222222222","advertisedRemoteOid":"1111111111111111111111111111111111111111","remoteOid":"2222222222222222222222222222222222222222","warnings":[]}}),
         ),
     ]
 }
@@ -35,6 +35,9 @@ fn dedicated_method_roundtrips_three_operations_and_exact_result_variants() {
     );
     let cases = cases();
     assert_eq!(cases.len(), 3);
+    let push = &cases[2].1["data"];
+    assert_eq!(push["advertisedRemoteOid"], json!("1111111111111111111111111111111111111111"));
+    assert_eq!(push["remoteOid"], json!("2222222222222222222222222222222222222222"));
     let operations: Vec<RepositoryOperation> =
         cases.iter().map(|(value, _)| serde_json::from_value(value.clone()).unwrap()).collect();
     let mut checked_operations = 0;

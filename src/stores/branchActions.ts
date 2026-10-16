@@ -79,7 +79,7 @@ export const useBranchActionsStore = defineStore('branchActions', {
       const prompt = ref<BranchActionPrompt | null>(null)
       const remoteDelete = ref<RemoteDeleteOperation | null>(null)
       const localDelete = ref<{
-        branchName: string; targetOid: string; merged: boolean; path: string
+        branchName: string; targetOid: string; merged: boolean; checkedRef: string; path: string
         tabId: string | null; tabEpoch: number; loadGeneration: number
       } | null>(null)
       const branchRemoval = ref<{ baseRef: string; request: BranchRemovalRequest; worktreePath: string } | null>(null)
@@ -270,6 +270,7 @@ export const useBranchActionsStore = defineStore('branchActions', {
         const path = repoPath.value
         if (path === null || branch.value.kind !== 'localBranch' || branch.value.isHead
           || target === null || typeof target.branchMerged !== 'boolean'
+          || typeof target.branchMergeTarget !== 'string'
           || target.branchCheckedOut !== false || pending.value) {
           error.value = copy.deleteLocalBranchChanged
           return
@@ -278,6 +279,7 @@ export const useBranchActionsStore = defineStore('branchActions', {
         notice.value = null
         localDelete.value = {
           branchName: branch.value.name, targetOid: branch.value.targetSha, merged: target.branchMerged,
+          checkedRef: target.branchMergeTarget,
           path, tabId: repository.activeTabId, tabEpoch: repository.activeTabEpoch, loadGeneration: loadGeneration.value,
         }
       }
@@ -303,7 +305,9 @@ export const useBranchActionsStore = defineStore('branchActions', {
             throw new BranchActionFailure({ code: 'validation', message: copy.deleteLocalBranchChanged })
           }
           if (checked.status === 'error') return checked
-          if (checked.data.branchMerged !== opened.merged || checked.data.branchCheckedOut !== false) {
+          if (checked.data.branchMerged !== opened.merged
+            || checked.data.branchMergeTarget !== opened.checkedRef
+            || checked.data.branchCheckedOut !== false) {
             throw new BranchActionFailure({ code: 'validation', message: copy.deleteLocalBranchChanged })
           }
           return commands.deleteBranch(path, {

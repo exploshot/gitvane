@@ -458,6 +458,7 @@ pub fn remove_clean_agent_worktree(
     let result = remove_worktree(repo_path, path_text, CLEAN_REMOVAL_FORCE);
     result.map_err(|error| match error {
         Error::WorktreeRemoveDirty { .. }
+        | Error::WorktreeRemoveDirtyCounts { .. }
         | Error::WorktreeRemoveIgnored { .. }
         | Error::WorktreeRemoveLocked { .. }
         | Error::WorktreeStagedDeletionFailed { .. }

@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 use serde_json::Value;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Write};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -84,20 +84,20 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
+    let arguments: Vec<OsString> =
+        arguments.into_iter().map(|argument| argument.as_ref().to_os_string()).collect();
     let output = Command::new(env!("CARGO_BIN_EXE_gv"))
         .arg("--repo")
         .arg(repository)
         .arg("--json")
-        .args(arguments)
+        .args(&arguments)
         .output()
         .unwrap();
-    let stderr = std::str::from_utf8(&output.stderr).unwrap();
-    for line in stderr.lines() {
-        let progress = line.strip_prefix("Diff progress: ").unwrap();
-        let (completed, total) = progress.split_once('/').unwrap();
-        assert!(completed.parse::<u64>().is_ok(), "{line}");
-        assert!(total.parse::<u64>().is_ok(), "{line}");
-    }
+    let diff = arguments
+        .first()
+        .is_some_and(|argument| matches!(argument.to_str(), Some("diff" | "show" | "stash")));
+    // see NGG-1925
+    assert_json_stderr(&output.stderr, diff);
     (output.status.code().unwrap(), serde_json::from_slice(&output.stdout).unwrap())
 }
 
@@ -120,8 +120,23 @@ where
         .env("GIT_INDEX_FILE", other.join(".git/index"))
         .output()
         .unwrap();
-    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_json_stderr(&output.stderr, false);
     (output.status.code().unwrap(), serde_json::from_slice(&output.stdout).unwrap())
+}
+
+fn assert_json_stderr(stderr: &[u8], diff: bool) {
+    if !diff {
+        assert!(stderr.is_empty(), "{}", String::from_utf8_lossy(stderr));
+        return;
+    }
+    let text = std::str::from_utf8(stderr).expect("UTF-8 stderr");
+    for line in text.lines() {
+        let progress = line.strip_prefix("Diff progress: ").expect("unexpected JSON stderr");
+        let (completed, total) = progress.split_once('/').expect("diff progress fraction");
+        let completed: u32 = completed.parse().expect("completed diff units");
+        let total: u32 = total.parse().expect("total diff units");
+        assert!(completed <= total, "{line}");
+    }
 }
 
 #[cfg(unix)]

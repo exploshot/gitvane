@@ -1455,6 +1455,50 @@ fn feedback_rejects_invalid_draft_before_network_or_repository_access() {
 }
 
 #[test]
+fn feedback_logs_creates_the_log_before_previewing_a_clean_data_directory() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path().join("app-data");
+    assert!(!data_dir.exists());
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["feedback", "logs", "--json"])
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, &data_dir)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(output.stderr.is_empty());
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["status"], "success");
+    assert_eq!(reply["schemaVersion"], 1);
+    assert_eq!(reply["command"], "feedback.logs");
+    assert_eq!(reply["result"], "");
+    assert!(data_dir.join("gitvane.log").is_file());
+}
+
+#[test]
+fn feedback_submit_with_logs_previews_a_clean_data_directory_before_draft_validation() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path().join("app-data");
+    let draft = serde_json::json!({
+        "reporter": {"kind": "anonymous"},
+        "summary": "",
+        "description": "Problem details",
+        "kindId": "157-44"
+    })
+    .to_string();
+    assert!(!data_dir.exists());
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["feedback", "submit", "--draft", &draft, "--logs", "--yes", "--json"])
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, &data_dir)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stderr.is_empty());
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    common::assert_failure(&reply, "validation", "invalid_input");
+    assert!(data_dir.join("gitvane.log").is_file());
+}
+
+#[test]
 fn feedback_screenshot_is_gui_only() {
     let output = common::gv(["feedback", "submit", "--draft", "{}", "--screenshot", "--json"]);
     assert_eq!(output.status.code(), Some(9));

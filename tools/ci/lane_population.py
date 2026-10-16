@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import hashlib
 import importlib.util
 import json
 import re
@@ -86,6 +87,98 @@ EXPECTED_IGNORED_TESTS = {
     'providers-remote/ssh_probe': ('ssh_probe_helper',),
     'providers-remote/ssh_connect': ('connect_process_helper',),
 }
+DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
+DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
+CONSOLIDATED_TESTS = {
+    'agent-mcp': ('agent_mcp_integration', 81),
+    'git-engine': ('git_engine_integration', 2257),
+    'agents': ('agents_integration', 351),
+    'gitvane-core': ('issue_tracker_origin', 32),
+    'store': ('store_integration', 1058),
+    'ngg': ('ngg_integration', 667),
+    'providers': ('providers_integration', 953),
+    'shared-errors': ('shared_errors_integration', 32),
+    'shared-types': ('shared_types_integration', 456),
+    'workspace-runtime': ('workspace_runtime_integration', 1206),
+    'gitvane-cli': ('gitvane_cli_integration', 1336),
+}
+MACOS_CONSOLIDATED_TESTS = {'agents': 330, 'git-engine': 2254, 'ngg': 666, 'shared-types': 457, 'workspace-runtime': 1212, 'gitvane-cli': 1338}
+MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1234}
+ADDITIONAL_TESTS = (
+    ('gitvane-core', 'remote_consent', 12),
+    ('gitvane-core', 'stack_land', 27),
+    ('gitvane-core', 'stack_import_binding', 23),
+    ('agents', 'process', 40),
+    ('agents', 'cli_driver', 37),
+    ('agents', 'run_output', 13),
+    ('agents', 'run_lifecycle', 25),
+    ('daemon-binding', 'worker_binding', 51),
+    ('daemon-binding', 'binding_unit', 59),
+    ('gitvane-daemon', 'daemon_unit', 31),
+    ('gitvane-daemon', 'owned_process', 21),
+    ('gitvane-core', 'review_analysis', 15),
+    ('review-analysis', 'ordering', 76),
+)
+TOOLS_CI_TEST_COUNT = 465
+TOOLS_CI_TEST_DIGEST = '835369600e4f5ebe30ae2a6ce1dcb71adc4ce5428b720478cb63cd4ee369587d'
+RESTORED_COMMIT_ROW_TESTS = (
+    'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
+    'checkout_arbitrary_commit_detaches_head_without_moving_branch',
+    'checkout_branch_runs_post_checkout_hook_with_attached_head',
+    'checkout_commit_ignores_a_branch_named_like_the_oid',
+    'checkout_commit_reports_failed_hook_after_updating_head',
+    'checkout_commit_runs_configured_post_checkout_hook_after_detaching_head',
+    'dirty_checkout_refuses_without_changing_head_or_bytes',
+    'empty_commit_does_not_export_a_header_only_patch',
+    'failed_partial_worktree_add_removes_filter_created_content',
+    'failed_worktree_checkout_removes_directory_registration_and_branch',
+    'failed_worktree_rollback_preserves_original_and_cleanup_errors',
+    'generated_commit_patch_contains_a_real_diff',
+    'oversized_worktree_gitlink_is_refused_during_failed_add_rollback',
+    'preexisting_worktree_admin_directory_is_preserved',
+    'preexisting_worktree_target_is_preserved',
+)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1228)
+EXPECTED_NAME_DIGESTS = {
+    'agent-mcp': '2f8f52427ee17a29e1f4cfc26fc7de3d2ea6db86b0f7342e4f5b7722ef1b905d',
+    'git-engine': 'f4985aa5920c19a489a359afdce2f2453283cfb2dba595e3e90b9f83760ed194',
+    'agents': '6eb2cf3f3d7e698778a91d7b5e6609d7e2ec2b85c6c0eb1fdf17ae5e53eb83df',
+    'ngg': 'd66ca5c93492505167f7985538e9b0161a45401e2e285d853b7da878b002c50c',
+    'gitvane-core': 'b414d745436f127d94cdfeb4dce3ac6b50bc9941ce8b3bb726e8574e33079480',
+    'gitvane-core/remote_consent': 'aeee09e0d1756c4e0403481fbf27e7d4d109d98ce360b35ce3b8fff59da09ca0',
+    'gitvane-core/review_analysis': '9a9f53c062aa55690e903be28388164a4ecbf8ad82cf1f4cc025d7ea3fc43e32',
+    'gitvane-core/stack_land': 'c8b4a542e9a3db9225fc7f6356103f9afdaffa62ed66305bc176240f647a0ec9',
+    'gitvane-core/stack_import_binding': '74fbd6048733c71e398f8e9adc448a3b880f6ed85f6a8c93509f71603ef963f7',
+    'agents/process': '095103a7346b2d521c5090df5747a7d0e2e0a8adbc686ec058ba620bf8d9963b',
+    'agents/cli_driver': '000750ea36bc7cbdec06d0665ec4f837900561801d52129ceb8c7d4fc9431263',
+    'agents/run_output': '727298134f42555c1495ec54c89aa8db5a22052ae8760766f81a52b753140cf5',
+    'agents/run_lifecycle': '45a05ff5b1f8f8ff2d8b14e5b2b13598d7b024ec3a0245ad0b51c436d125b15c',
+    'daemon-binding/worker_binding': '1d6030ebc0e9dc7439f52d83bb4292c3cf69f2931fd9b408ef78934fe7477ac5',
+    'daemon-binding/binding_unit': 'd66a479bb15f0bea244376adac9cc3caa1b131dccf7d2752dfcf507ebd06e6c5',
+    'gitvane-daemon/daemon_unit': 'd254c3c2d9243c23e58831a6a87f00b5ae95dcc4d518314a70db788d12319227',
+    'gitvane-daemon/owned_process': 'f4559a7b9205307af1380b46952a52c68912aea5085fa894a31c6304af07e983',
+    'store': 'be08e7bf12ada0271b2637abb7044c7625cd094e759ca6b5029198f0abb87e37',
+    'providers': '29fcc3e6c4ae99a29bc06486f75137b9895664dc79b96beda9e7b87a7557eb99',
+    'shared-errors': '7580c42ea544c96052208d779a6c1e8eb9c32628c71eb995d0f61293e20010e2',
+    'shared-types': '4804bcb43845de35f88d4e13e5cd99d2d56b39dc05e7da343a62bd4bf39c2aef',
+    'workspace-runtime': '575926cbe5e151c412c2d65f137ab30b383bbe50e06e849cc5f30973ae722d81',
+    'workspace-runtime+lease-test-support': '831f6f05c8821a0786463ca738dc581f7d4eeeed36624657d9e8df185099e157',
+    'gitvane-cli': '34255d32f2bf50f8b78344ae7ebda93855a2465a5cf9efe084da84a1817b3929',
+    'review-analysis/ordering': 'c61db2883734efc8e5ee8f6a188efcc43efda3dd967524f68830b6888f5881b4',
+}
+MACOS_NAME_DIGESTS = {
+    'agents': '5097ae5bf68f94cfe21e913e0bae46e09ea1536213c47716b5ca1b778f39e61d',
+    'git-engine': '6477760a91a5ef30d98d20459edef65a9b304629c183b958a0d01f9d4d33a092',
+    'ngg': '97e8f213f13fb43c589c60cfaf1f519e1797c38b7ab739f434c3ad6e5ab7de22',
+    'shared-types': '7564bad9609c7d9a4ca0f942b2745b3dea57d8885230945d236f724f83f90527',
+    'workspace-runtime': '066ab296d6a0d10db9541ca045e8e7b3c839ca9965762ea64850cb863c411c9d',
+    'workspace-runtime+lease-test-support': '4ba07f2df08a4db679a3b5bf7046cbb776975b1802421d51b6ad8259dcb49ac1',
+    'gitvane-cli': '1e7ab790c1bb14dc86df02b9088c51805f51f7eac00061e0d2f330c87c3869a3',
+}
+FILTERED_TESTS = {
+    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2256),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1057),
+}
 REQUIRED_TEST_NAMES = {
     'git-engine': (
         'repository_discovery::git_dir_discovery_does_not_pollute_the_shared_test_process',
@@ -98,6 +191,39 @@ REQUIRED_TEST_NAMES = {
         'worktrees::prune_replays_registration_only_removal_with_inaccessible_checkout',
     ),
 }
+ADDED_TEST_NAMES = {
+    'git-engine': (
+        'graph_pages::delayed_streamed_graph_render_retains_state_and_resume_reports_expiry',
+        'graph_pages::streamed_graph_externalizes_state_at_the_negotiated_cursor_budget',
+        'graph_pages::streamed_log_terminal_commit_uses_the_full_response_budget',
+        'graph_pages::streamed_wide_graph_externalizes_state_and_renders_across_pages',
+    ),
+    'store': (
+        'sql_migration_jira_tracker_source::jira_source_migration_rewrites_a_legacy_tracker_and_keeps_it_readable',
+    ),
+    'providers': (
+        'jira::adf_nested_lists_indent_from_their_parent_markers',
+        'jira::oversized_issue_lists_keep_issue_and_report_partial',
+        'jira::project_short_names_follow_fixture_pages',
+        'jira::account_verification_preserves_authentication_failure',
+        'jira::adf_link_parentheses_cannot_break_markdown_target',
+        'jira::transitions_return_entire_bounded_response',
+    ),
+    'workspace-runtime': (
+        'reads::retained_plain_log_cursor_round_trips_through_admitted_reads',
+    ),
+    'gitvane-cli': (
+        'log::emitted_log_cursor_pages_large_history_to_the_unpaged_log',
+        'log::long_ref_selection_emits_a_resumable_remote_cursor',
+        'log::path_log_cursor_rejects_foreign_repository_and_changed_history',
+        'log::remote_log_pages_with_reduced_limit_and_rejects_unresumable_minimum_limit',
+        'jira_commands::jira_list_renders_fixture_success_and_next_page',
+        'jira_commands::jira_show_renders_fixture_success',
+        'jira_commands::jira_search_renders_fixture_success',
+    ),
+}
+
+
 def selected_unit_names(arguments):
     names = []
     index = 0
@@ -270,6 +396,92 @@ def gated(source, arguments, launcher=None):
     print(f'lane population: {declared} declared tests compiled from {source} ({compiled[0]})')
 
 
+def assert_restored_commit_row_tests(names):
+    restored = {name.rsplit('::', 1)[-1] for name in names if name.startswith('commit_row_actions::')}
+    expected = set(RESTORED_COMMIT_ROW_TESTS)
+    if restored != expected:
+        missing = sorted(expected - restored)
+        extra = sorted(restored - expected)
+        raise ValueError(f'git-engine: commit row tests differ from approved inventory: missing {missing}, extra {extra}')
+
+
+def assert_discovered(package, target, expected, features=None, skip=None, launcher=None):
+    arguments = ['--locked', '-p', package]
+    if features is not None:
+        arguments.extend(['--features', features])
+    arguments.extend(['--test', target, '--', '--list'])
+    if skip is not None:
+        arguments.extend(['--skip', skip])
+    if sys.platform == 'darwin':
+        if features is not None:
+            expected = MACOS_FEATURE_TESTS.get((package, features), expected)
+        elif package in MACOS_CONSOLIDATED_TESTS:
+            expected = MACOS_CONSOLIDATED_TESTS[package]
+            if skip is not None:
+                unfiltered = CONSOLIDATED_TESTS[package][1]
+                filtered = FILTERED_TESTS[package][1]
+                expected -= unfiltered - filtered
+    output = cargo(arguments, launcher)
+    names = DISCOVERED_TEST.findall(output)
+    summaries = DISCOVERED_SUMMARY.findall(output)
+    if len(summaries) != 1 or len(names) != expected or int(summaries[0][0]) != expected:
+        raise ValueError(
+            f'{package}: expected {expected} discovered tests, '
+            f'found {len(names)} names and {summaries} summaries'
+        )
+    if len(set(names)) != expected:
+        raise ValueError(f'{package}: discovered test names are not unique')
+    missing = set(REQUIRED_TEST_NAMES.get(package, ())) - set(names)
+    if missing:
+        raise ValueError(f'{package}: required tests absent: {", ".join(sorted(missing))}')
+    missing_added = set(ADDED_TEST_NAMES.get(package, ())) - set(names)
+    if missing_added:
+        raise ValueError(f'{package}: added tests absent: {", ".join(sorted(missing_added))}')
+    if package == 'git-engine':
+        assert_restored_commit_row_tests(names)
+    if skip is None:
+        consolidated_target = CONSOLIDATED_TESTS.get(package)
+        identity = (
+            package
+            if consolidated_target is not None and target == consolidated_target[0]
+            else f'{package}/{target}'
+        )
+        if features is not None:
+            identity = f'{identity}+{features}'
+        expected_digest = EXPECTED_NAME_DIGESTS.get(identity)
+        if sys.platform == 'darwin':
+            expected_digest = MACOS_NAME_DIGESTS.get(identity, expected_digest)
+        if expected_digest is None:
+            raise ValueError(f'{identity}: no approved test inventory')
+        added = set(ADDED_TEST_NAMES.get(package, ()))
+        baseline_names = (
+            name for name in names
+            if name not in added
+            and (package != 'git-engine' or not name.startswith('commit_row_actions::'))
+        )
+        basenames = sorted(name.rsplit('::', 1)[-1] for name in baseline_names)
+        actual_digest = hashlib.sha256('\n'.join(basenames).encode()).hexdigest()
+        if actual_digest != expected_digest:
+            raise ValueError(
+                f'{identity}: discovered test names differ from approved inventory; '
+                f'expected digest {expected_digest}, actual digest {actual_digest}, '
+                f'discovered count {len(names)}'
+            )
+    print(f'lane population: {package} discovered {expected} tests')
+
+
+def consolidated(launcher=None):
+    for package, (target, expected) in CONSOLIDATED_TESTS.items():
+        assert_discovered(package, target, expected, launcher=launcher)
+        if package in FILTERED_TESTS:
+            skip, filtered_expected = FILTERED_TESTS[package]
+            assert_discovered(package, target, filtered_expected, skip=skip, launcher=launcher)
+    for package, target, expected in ADDITIONAL_TESTS:
+        assert_discovered(package, target, expected, launcher=launcher)
+    package, target, features, expected = FEATURE_TESTS
+    assert_discovered(package, target, expected, features=features, launcher=launcher)
+
+
 def main(argv, launcher=None):
     if not argv:
         raise ValueError('lane population requires a mode')
@@ -291,6 +503,10 @@ def main(argv, launcher=None):
         if len(rest) < 3:
             raise ValueError('platform mode requires a target triple, comma-separated sources and cargo arguments')
         target_platform(rest[0], rest[1].split(SOURCE_SEPARATOR), rest[2:], launcher)
+    elif mode == 'consolidated':
+        if rest:
+            raise ValueError('consolidated mode takes no arguments')
+        consolidated(launcher)
     else:
         raise ValueError(f'unknown lane population mode: {mode}')
 

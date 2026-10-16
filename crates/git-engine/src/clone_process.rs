@@ -9,7 +9,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
-use rustix::fs::{AtFlags, Dir, Mode, OFlags, fchmod, fstat, mkdirat, open, openat, unlinkat};
+use rustix::fs::{
+    AtFlags, Dir, Mode, OFlags, fchmod, fstat, mkdirat, open, openat, statat, unlinkat,
+};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use rustix::fs::{RenameFlags, renameat_with};
 use rustix::io::Errno;
@@ -214,6 +216,11 @@ impl CloneProcess {
         let parent = open_destination_parent(&self.destination)?;
         let segment = destination_segment(&self.destination)?;
         let spawn_guard = guard(&self.destination, &parent)?;
+        match statat(&parent, &segment, AtFlags::SYMLINK_NOFOLLOW) {
+            Err(Errno::NOENT) => {}
+            Ok(_) => return Err(invalid_destination()),
+            Err(error) => return Err(spawn_refusal(error.to_string())),
+        }
         let environment = scrubbed_environment()?;
 
         let (staging_name, staging) = create_staging_directory(&parent)?;

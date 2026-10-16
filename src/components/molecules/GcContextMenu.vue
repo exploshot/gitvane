@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, useId } from 'vue'
 
 import GcMenuItem from '@/components/atoms/GcMenuItem.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import { useMenuInteraction } from '@/composables/useMenuInteraction'
 import { CONTEXT_MENU_COPY, CONTEXT_MENU_GEOMETRY, CONTEXT_MENU_KEYS, withoutEmptySeparatorGroups } from '@/constants/contextMenu'
 import type { ContextMenuAction, ContextMenuCommand } from '@/constants/contextMenu'
@@ -14,15 +15,16 @@ const emit = defineEmits<{ select: [id: string]; open: []; close: [] }>()
 const open = ref(false)
 const left = ref(0)
 const top = ref(0)
-const panel = ref<HTMLElement | null>(null)
+const panel = ref<InstanceType<typeof GcSurface> | null>(null)
+const panelElement = computed(() => panel.value?.getElement() ?? null)
 const trigger = ref<HTMLElement | null>(null)
 const requested = ref({ x: 0, y: 0 })
 const reasonPrefix = `gc-menu-reason-${useId()}`
-const interaction = useMenuInteraction({ panel, invoker: () => trigger.value, dismiss: () => close(true) })
+const interaction = useMenuInteraction({ panel: panelElement, invoker: () => trigger.value, dismiss: () => close(true) })
 
 function place(): void {
   const margin = CONTEXT_MENU_GEOMETRY.viewportMargin
-  const element = panel.value
+  const element = panelElement.value
   const width = element === null ? CONTEXT_MENU_GEOMETRY.panelWidth : element.offsetWidth
   const height = element === null
     ? visibleActions.value.length * CONTEXT_MENU_GEOMETRY.estimatedItemHeight
@@ -45,7 +47,7 @@ function close(restore = false): void {
 }
 
 function onOutside(event: Event): void {
-  if (event.target instanceof Node && panel.value?.contains(event.target) === true) return
+  if (event.target instanceof Node && panelElement.value?.contains(event.target) === true) return
   close(true)
 }
 
@@ -98,10 +100,10 @@ onBeforeUnmount(() => close())
   <component :is="as" tabindex="-1" @mousedown.capture="onMouseDown" @contextmenu.capture="onContextMenu">
     <slot />
     <Teleport to="body">
-      <div
-        v-if="open" ref="panel" role="menu" tabindex="-1" :aria-label="menuLabel"
+      <GcSurface
+        v-if="open" ref="panel" variant="menu" role="menu" tabindex="-1" :aria-label="menuLabel"
         data-ui="context-menu"
-        class="fixed overflow-y-auto rounded-gc-6 border border-bd bg-panel p-gc-4 text-tx shadow-lg"
+        class="fixed overflow-y-auto"
         :style="{
           left: `${left}px`,
           top: `${top}px`,
@@ -112,21 +114,19 @@ onBeforeUnmount(() => close())
         }"
       >
         <template v-for="action in visibleActions" :key="action.id">
-          <div v-if="action.kind === 'separator'" role="separator" class="my-gc-4 border-t border-bd" />
-            <GcMenuItem v-else-if="action.kind === 'disabled'"
-              unavailable :aria-describedby="`${reasonPrefix}-${action.id}`"
-              class="block w-full cursor-not-allowed rounded-gc-4 px-gc-8 py-gc-6 text-left text-gc-12 opacity-dimmed"
-              :class="action.destructive ? 'text-red' : 'text-tx'"
-            >{{ action.label }}</GcMenuItem>
+          <div v-if="action.kind === 'separator'" role="separator" />
+          <GcMenuItem v-else-if="action.kind === 'disabled'"
+            unavailable :aria-describedby="`${reasonPrefix}-${action.id}`"
+            :data-destructive="action.destructive || undefined"
+          >{{ action.label }}</GcMenuItem>
           <GcMenuItem
             v-else
-            class="block w-full rounded-gc-4 px-gc-8 py-gc-6 text-left text-gc-12 hover:bg-elev"
-            :class="action.destructive ? 'text-red' : 'text-tx'"
+            :data-destructive="action.destructive || undefined"
             @click="choose(action)"
           >{{ action.label }}</GcMenuItem>
           <span v-if="action.kind === 'disabled'" :id="`${reasonPrefix}-${action.id}`" class="sr-only">{{ action.reason }}</span>
         </template>
-      </div>
+      </GcSurface>
     </Teleport>
   </component>
 </template>

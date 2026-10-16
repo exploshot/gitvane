@@ -10,6 +10,6 @@ withDefaults(defineProps<{ href?: string; disabled?: boolean; unavailable?: bool
 <style scoped>
 .gc-menu-item { display: block; width: 100%; padding: var(--gc-size-6) var(--gc-size-8); border-radius: var(--gc-size-4); color: var(--gc-tx2); text-align: left; white-space: nowrap; }
 .gc-menu-item:hover:not(:disabled), .gc-menu-item:focus-visible { background: var(--gc-elev); color: var(--gc-tx); }
-.gc-menu-item:disabled { cursor: not-allowed; opacity: var(--gc-opacity-disabled); }
-.gc-menu-item[aria-disabled="true"] { cursor: not-allowed; opacity: var(--gc-opacity-disabled); }
+.gc-menu-item:disabled { cursor: not-allowed; opacity: var(--gc-dimmed); }
+.gc-menu-item[aria-disabled="true"] { cursor: not-allowed; opacity: var(--gc-dimmed); }
 </style>

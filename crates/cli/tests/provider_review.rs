@@ -354,6 +354,7 @@ fn provider_review_read_without_a_checkout_reaches_the_account_resolver() {
 
 #[test]
 fn provider_review_human_summary_exposes_partial_page_diagnostics() {
+    // see NGG-1935
     let detail: ProviderReviewDetail = serde_json::from_value(json!({
         "request": {
             "id": "review", "number": 7, "title": "Review title", "body": "",

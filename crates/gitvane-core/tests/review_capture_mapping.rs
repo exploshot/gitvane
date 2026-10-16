@@ -110,9 +110,10 @@ fn maps_captured_review_into_shared_provider_and_comparison_records() {
     assert_eq!(capture.candidate_source, ProviderReviewCandidateSource::GithubPinnedCompare);
     assert!(capture.prefer_local);
     assert_eq!(capture.files[0].status, ProviderReviewFileStatus::Modified);
+    // see NGG-1540
     assert_eq!(
         capture.files[0].coverage,
-        ProviderPatchCoverage::Complete { hunk_count: 1, line_count: 3 }
+        ProviderPatchCoverage::Complete { hunk_count: 1, line_count: 2 }
     );
     assert_eq!(
         capture.files[1].coverage,

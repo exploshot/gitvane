@@ -49,7 +49,7 @@ class RustTestUserTests(unittest.TestCase):
         verify_lane = source.split('private async verifyBody(', 1)[1].split('  @func()', 1)[0]
         self.assertIn('this.runPreparedTestShards(unprivileged, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, jobs)', test_lane)
         self.assertIn('this.runPreparedTestShards(preparedShards, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs)', verify_lane)
-        self.assertNotIn("LANE_POPULATION, 'consolidated'", source)
+        self.assertEqual(source.count(".withExec([...LANE_POPULATION, 'consolidated'])"), 2)
         self.assertNotIn('UNPRIVILEGED_WORKSPACE_TEST_ARGS', source)
         workspace_invocations = re.findall(r"\.withExec\(\[\.\.\.CARGO_SNAPSHOT, 'test', [^\n]*'--workspace'[^\n]*", source)
         self.assertGreaterEqual(len(workspace_invocations), 2)

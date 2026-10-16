@@ -92,7 +92,9 @@ def check_discovery(built, discovered, mode, skips, root_tests=None):
         raise ValueError(f'{mode}: discovered {sum(selected.values())} selected tests; '
                          f'minimum {MIN_SELECTED_TESTS[mode]}')
     required = {(package, name)
-                for package, names in lane_population.REQUIRED_TEST_NAMES.items()
+                for inventory in (lane_population.REQUIRED_TEST_NAMES,
+                                  lane_population.ADDED_TEST_NAMES)
+                for package, names in inventory.items()
                 for name in names}
     executed = {(identity[0], name) for identity, name in selected}
     missing = required - executed if mode == 'workspace' else set()

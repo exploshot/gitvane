@@ -1,6 +1,6 @@
 use gitvane_cli::reply::{EXIT_BUSY, EXIT_INVALID_INPUT, Failure, Output, Reply, settle_live};
 use gitvane_core::live_jobs::connection_failure;
-use shared_errors::{Error, RemoteConnectError};
+use shared_errors::{Error, RemoteCloneRefusal, RemoteConnectError};
 use shared_types::remote_protocol::{
     JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId,
     RemoteSessionId, RequestId, RpcErrorResponse, RpcFailure, RpcFailureCode, RpcTypedFailure,
@@ -73,6 +73,13 @@ fn live_remote_and_consent_failures_keep_code_class_and_message_in_json() {
             "transport",
             "remote destination refused the clone",
         ),
+        // see NGG-1970
+        (
+            Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination },
+            "remote_clone_invalid_destination",
+            "refused",
+            "remote clone refused: clone destination is malformed or unsafe",
+        ),
         (
             connection_failure(RemoteConnectError::ConsentMissing),
             "remote_connect_consent_missing",
@@ -80,7 +87,7 @@ fn live_remote_and_consent_failures_keep_code_class_and_message_in_json() {
             "remote host has no recorded deployment consent",
         ),
     ];
-    assert_eq!(failures.len(), 2);
+    assert_eq!(failures.len(), 3);
     for (original, code, class, message) in failures {
         let failure = Failure::from_rpc(RpcErrorResponse {
             jsonrpc: JsonRpcVersion::V2,

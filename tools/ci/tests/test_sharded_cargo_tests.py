@@ -38,6 +38,7 @@ class ShardedCargoTests(unittest.TestCase):
                   'name': 'sql_permissions::requires_root'}]
         with mock.patch.object(shards, 'MIN_TEST_BINARIES', {'workspace': 1}), \
                 mock.patch.object(shards, 'MIN_SELECTED_TESTS', {'workspace': 1}), \
+                mock.patch.dict(shards.lane_population.ADDED_TEST_NAMES, {}, clear=True), \
                 mock.patch.dict(shards.lane_population.REQUIRED_TEST_NAMES, {}, clear=True):
             self.assertEqual(shards.check_discovery([item], [item], 'workspace',
                                                     ['requires_root'], roots), 1)
@@ -59,6 +60,7 @@ class ShardedCargoTests(unittest.TestCase):
                         mock.patch.object(shards, 'run_binary', return_value=result), \
                         mock.patch.object(shards, 'MIN_TEST_BINARIES', {'workspace': 1}), \
                         mock.patch.object(shards, 'MIN_SELECTED_TESTS', {'workspace': 0}), \
+                        mock.patch.dict(shards.lane_population.ADDED_TEST_NAMES, {}, clear=True), \
                         mock.patch.dict(shards.lane_population.REQUIRED_TEST_NAMES, {}, clear=True):
                     with self.assertRaises(ValueError):
                         shards.run_root(path)
@@ -298,12 +300,25 @@ class ShardedCargoTests(unittest.TestCase):
         item = binary('git-engine', 'integration', ['required::one', 'other::two'])
         with mock.patch.dict(shards.lane_population.REQUIRED_TEST_NAMES,
                              {'git-engine': ('required::one',)}, clear=True), \
+                mock.patch.dict(shards.lane_population.ADDED_TEST_NAMES, {}, clear=True), \
                 mock.patch.object(shards, 'MIN_TEST_BINARIES', {'workspace': 1}), \
                 mock.patch.object(shards, 'MIN_SELECTED_TESTS', {'workspace': 1}):
             self.assertEqual(shards.check_discovery([item], [item],
                                                     'workspace', []), 2)
             with self.assertRaisesRegex(ValueError, 'required tests absent'):
                 shards.check_discovery([item], [item], 'workspace', ['one'])
+
+    def test_phase4_added_test_must_be_selected(self):
+        item = binary('git-engine', 'integration', ['graph_pages::new', 'other::two'])
+        with mock.patch.dict(shards.lane_population.REQUIRED_TEST_NAMES, {}, clear=True), \
+                mock.patch.dict(shards.lane_population.ADDED_TEST_NAMES,
+                                {'git-engine': ('graph_pages::new',)}, clear=True), \
+                mock.patch.object(shards, 'MIN_TEST_BINARIES', {'workspace': 1}), \
+                mock.patch.object(shards, 'MIN_SELECTED_TESTS', {'workspace': 1}):
+            self.assertEqual(shards.check_discovery([item], [item],
+                                                    'workspace', []), 2)
+            with self.assertRaisesRegex(ValueError, 'required tests absent'):
+                shards.check_discovery([item], [item], 'workspace', ['new'])
 
     def test_ignored_test_and_filtered_name_are_accounted(self):
         with tempfile.TemporaryDirectory() as directory:

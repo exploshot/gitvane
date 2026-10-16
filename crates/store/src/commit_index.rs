@@ -460,6 +460,7 @@ where
     evict_commit_index_over_aggregate(db, &key, &mut checkpoint)?;
     checkpoint()?;
     let write = db.begin_write().map_err(failure)?;
+    let mut resumed = None;
     {
         write.delete_table(OLD_COMMIT_INDEX_ROWS).map_err(failure)?;
         write.delete_table(OLD_COMMIT_INDEX_META).map_err(failure)?;
@@ -481,28 +482,33 @@ where
         if let Some(value) = metadata.get(key.as_slice()).map_err(failure)? {
             let existing: CommitIndexStatus = decode(value.value(), MAX_METADATA_BYTES)?;
             if existing.snapshot == snapshot {
-                return Ok(existing);
+                resumed = Some(existing);
             }
         }
-        positions.insert((key.as_slice(), ""), 0).map_err(failure)?;
-        origins.insert(key.as_slice(), ROW_ORIGIN_CENTER).map_err(failure)?;
-        order
-            .insert(
-                key.as_slice(),
-                encode(
-                    &RowOrder { spans: Vec::new(), next: ROW_ORIGIN_CENTER },
-                    MAX_ROW_ORDER_BYTES,
-                )?
-                .as_slice(),
-            )
-            .map_err(failure)?;
-        if !replacing {
-            budgets.insert(key.as_slice(), 0).map_err(failure)?;
+        if resumed.is_none() {
+            positions.insert((key.as_slice(), ""), 0).map_err(failure)?;
+            origins.insert(key.as_slice(), ROW_ORIGIN_CENTER).map_err(failure)?;
+            order
+                .insert(
+                    key.as_slice(),
+                    encode(
+                        &RowOrder { spans: Vec::new(), next: ROW_ORIGIN_CENTER },
+                        MAX_ROW_ORDER_BYTES,
+                    )?
+                    .as_slice(),
+                )
+                .map_err(failure)?;
+            if !replacing {
+                budgets.insert(key.as_slice(), 0).map_err(failure)?;
+            }
+            metadata.insert(key.as_slice(), bytes.as_slice()).map_err(failure)?;
         }
-        metadata.insert(key.as_slice(), bytes.as_slice()).map_err(failure)?;
     }
     write.commit().map_err(failure)?;
-    Ok(status)
+    match resumed {
+        Some(existing) => Ok(existing),
+        None => Ok(status),
+    }
 }
 
 pub fn append_indexed_commits(

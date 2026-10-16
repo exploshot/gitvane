@@ -209,7 +209,7 @@ fn rebasing_k_commits_indexes_only_the_new_side() {
         );
     }
     let before = full(&snapshot(&directory));
-    repo.reference("refs/heads/topic", main, true, "rebase").expect("reset topic");
+    repo.reference("refs/heads/topic", main, true, "rebase").expect("reset topic for rebase");
     let mut rewritten_parent = main;
     for index in 0..REBASED {
         rewritten_parent = commit(

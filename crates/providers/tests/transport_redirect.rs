@@ -28,6 +28,7 @@ const ACTIONS_JOB_LOG: &str = include_str!("fixtures/github/actions-job-log.txt"
 const ACTIONS_RUN_FORBIDDEN: &str = include_str!("fixtures/github/actions-run-forbidden.json");
 const ACTIONS_RUN_ERROR: &str = include_str!("fixtures/github/actions-run-error.json");
 const ACTIONS_RUN_MISSING: &str = include_str!("fixtures/github/actions-run-missing.json");
+const EXPECTED_SERVER_ERROR_ATTEMPTS: usize = 4;
 
 struct ScriptedTransport {
     replies: Mutex<VecDeque<TransportResult>>,
@@ -271,11 +272,15 @@ async fn actions_run_not_found_keeps_the_check_and_app_fallback() {
 async fn actions_run_server_error_keeps_checks_and_reports_typed_error() {
     let mut check: Value = serde_json::from_str(ACTIONS_CHECK_RUN).unwrap();
     check.as_object_mut().unwrap().remove("workflow_name");
-    let transport = ScriptedTransport::new(vec![
+    let mut replies = vec![
         response(github_repository()),
         response(json!({"total_count":1,"check_runs":[check]})),
-        text_response(StatusCode::INTERNAL_SERVER_ERROR, ACTIONS_RUN_ERROR),
-    ]);
+    ];
+    replies.extend(
+        (0..EXPECTED_SERVER_ERROR_ATTEMPTS)
+            .map(|_| text_response(StatusCode::INTERNAL_SERVER_ERROR, ACTIONS_RUN_ERROR)),
+    );
+    let transport = ScriptedTransport::new(replies);
     let adapter = GithubAdapter::new(github_client(transport.clone())).unwrap();
     let outcome = adapter
         .check_runs(
@@ -288,8 +293,10 @@ async fn actions_run_server_error_keeps_checks_and_reports_typed_error() {
     assert_eq!(outcome.page.items.len(), 1);
     assert_eq!(outcome.page.items[0].workflow.as_deref(), Some("github-actions"));
     assert_eq!(outcome.errors.len(), 1);
-    assert!(matches!(&outcome.errors[0], Error::ProviderResponse { status_code: 500, .. }));
-    transport.assert_exhausted(3);
+    // see NGG-215
+    assert!(matches!(&outcome.errors[0], Error::Provider { provider, detail }
+        if provider == "github" && detail.contains("retry attempt ceiling")));
+    transport.assert_exhausted(2 + EXPECTED_SERVER_ERROR_ATTEMPTS);
 }
 
 #[tokio::test]

@@ -18,10 +18,13 @@ fn os_sandbox_setting_migration_is_additive_and_reversible() {
     assert!(before.iter().any(|name| name == SETTINGS_TABLE));
 
     crate::sql_support::revert_after(&mut connection, SETTINGS_VERSION);
+    let before_settings = user_table_names(&mut connection);
+    assert!(!before_settings.is_empty());
+    assert!(before_settings.iter().any(|name| name == SETTINGS_TABLE));
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert settings migration");
     assert_eq!(reverted.to_string(), SETTINGS_VERSION);
     let after = user_table_names(&mut connection);
-    assert_eq!(after, before);
+    assert_eq!(after, before_settings);
 
     let applied = connection.run_next_migration(MIGRATIONS).expect("apply settings migration");
     assert_eq!(applied.to_string(), SETTINGS_VERSION);

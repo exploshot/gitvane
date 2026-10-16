@@ -991,6 +991,12 @@ static int prepare_setup_workspace(const struct task *task)
         errno = ENAMETOOLONG;
         return setup_mount_failure("stage path");
     }
+    if (unshare(CLONE_NEWNS) != 0) {
+        return setup_mount_failure("namespace");
+    }
+    if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0) {
+        return setup_mount_failure("private mounts");
+    }
     int directory = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (directory < 0) { return setup_mount_failure("stage open"); }
     char source[SETUP_STAGE_PATH_BYTES];
@@ -999,18 +1005,6 @@ static int prepare_setup_workspace(const struct task *task)
         close(directory);
         errno = ENAMETOOLONG;
         return setup_mount_failure("stage descriptor");
-    }
-    if (unshare(CLONE_NEWNS) != 0) {
-        int failure = errno;
-        close(directory);
-        errno = failure;
-        return setup_mount_failure("namespace");
-    }
-    if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0) {
-        int failure = errno;
-        close(directory);
-        errno = failure;
-        return setup_mount_failure("private mounts");
     }
     if (mount(source, TASK_ROOT, NULL, MS_BIND | MS_REC, NULL) != 0) {
         int failure = errno;

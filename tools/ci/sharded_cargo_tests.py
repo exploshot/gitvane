@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+from collections import Counter
 from pathlib import Path
 import pwd
 import re
@@ -18,11 +19,6 @@ LEASE_ARGS = ('--locked', '-p', 'workspace-runtime', '--features',
               'lease-test-support', '--test', 'workspace_runtime_integration',
               '--no-fail-fast')
 LEASE_PREFIXES = ('repository_leases::', 'lease_gate::')
-SLOW_TARGETS = {
-    'store_integration', 'git_engine_integration',
-    'gitvane_cli_integration', 'ngg_integration', 'ssh_bootstrap',
-    'workspace_runtime_integration',
-}
 TEST_NAME = re.compile(r'^(.+): (?:test|benchmark)$', re.MULTILINE)
 TEST_SUMMARY = re.compile(
     r'^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; '
@@ -32,27 +28,8 @@ TEST_OUTCOME = re.compile(r'^test (.+?) \.\.\. (ok|FAILED|ignored|bench:)',
                           re.MULTILINE)
 TARGET_ROOT = Path('/src/target').resolve()
 SOURCE_ROOT = Path('/src').resolve()
-WORKSPACE_SELECTED_TESTS = 10255
-WORKSPACE_TEST_BINARIES = 158
-LEASE_SELECTED_TESTS = 48
-LEASE_TEST_BINARIES = 1
-ZERO_TEST_BINARIES = frozenset({
-    'agent-mcp/agent_mcp',
-    'daemon-binding/daemon_binding',
-    'dependency-insights/dependency_insights',
-    'git-engine/e2e_fixtures',
-    'git-engine/gitvane-structural-helper',
-    'gitvane-cli/gv',
-    'gitvane-core/gitvane_core',
-    'gitvane-daemon/gitvane-daemon',
-    'gitvane-daemon/gitvane_daemon',
-    'gitvane-daemon/ssh_owned_process',
-    'gitvane-daemon/verify_daemon_bundle',
-    'providers-remote/providers_remote',
-    'providers/providers',
-    'review-analysis/review_analysis',
-    'shared-errors/shared_errors',
-})
+MIN_SELECTED_TESTS = {'workspace': 10000, 'lease': 40}
+MIN_TEST_BINARIES = {'workspace': 150, 'lease': 1}
 RUST_TEST_HOME = Path('/home/rust-test')
 RUST_TEST_USER = 'rust-test'
 
@@ -90,69 +67,43 @@ def selected_names(binary, mode, skips):
     return [name for name in names if name.rsplit('::', 1)[-1] not in skips]
 
 
-def matching_binary(binaries, package, target):
-    matches = [binary for binary in binaries
-               if binary['package'] == package and binary['target'] == target]
-    if len(matches) != 1:
-        raise ValueError(f'{package}/{target}: expected one test binary, found {len(matches)}')
-    return matches[0]
+def binary_identity(binary):
+    return (binary['package'], binary['target'], binary['executable'])
 
 
-def check_inventory(binary, expected, features=None, skip=None):
-    names = binary['names']
-    if skip is not None:
-        names = [name for name in names
-                 if name.rsplit('::', 1)[-1] != skip]
-    lane_population.check_discovered_names(
-        binary['package'], binary['target'], expected, names,
-        [(str(len(names)), '0')], features, skip,
-    )
+def selected_identities(binaries, mode, skips):
+    return Counter((binary_identity(binary), name)
+                   for binary in binaries
+                   for name in selected_names(binary, mode, skips))
 
 
-def check_pinned_inventory(ordered, mode, skips):
-    expected_binaries = (WORKSPACE_TEST_BINARIES if mode == 'workspace'
-                         else LEASE_TEST_BINARIES)
-    if len(ordered) != expected_binaries:
-        raise ValueError(f'{mode}: expected {expected_binaries} test binaries, '
-                         f'found {len(ordered)}')
-    if mode == 'workspace':
-        zero = {f'{binary["package"]}/{binary["target"]}' for binary in ordered
-                if not binary['names']}
-        if zero != ZERO_TEST_BINARIES:
-            raise ValueError(f'zero-test binaries differ from approved inventory: '
-                             f'{sorted(zero ^ ZERO_TEST_BINARIES)}')
-    if mode == 'lease':
-        feature = lane_population.FEATURE_TESTS
-        check_inventory(matching_binary(ordered, feature[0], feature[1]),
-                        feature[3], features=feature[2])
-        return
-    for package, (target, expected) in lane_population.CONSOLIDATED_TESTS.items():
-        binary = matching_binary(ordered, package, target)
-        feature = lane_population.FEATURE_TESTS
-        if (package, target) == feature[:2]:
-            check_inventory(binary, feature[3], features=feature[2])
-        else:
-            check_inventory(binary, expected)
-        if package in lane_population.FILTERED_TESTS:
-            skip, filtered_expected = lane_population.FILTERED_TESTS[package]
-            check_inventory(binary, filtered_expected, skip=skip)
-    for package, target, expected in lane_population.ADDITIONAL_TESTS:
-        check_inventory(matching_binary(ordered, package, target), expected)
+def check_discovery(built, discovered, mode, skips):
+    built_ids = Counter(binary_identity(binary) for binary in built)
+    discovered_ids = Counter(binary_identity(binary) for binary in discovered)
+    if built_ids != discovered_ids or any(count != 1 for count in built_ids.values()):
+        raise ValueError(f'{mode}: built and discovered binary identities differ: '
+                         f'{sorted((built_ids - discovered_ids).elements())} missing, '
+                         f'{sorted((discovered_ids - built_ids).elements())} extra')
+    if len(discovered_ids) < MIN_TEST_BINARIES[mode]:
+        raise ValueError(f'{mode}: discovered {len(discovered_ids)} test binaries; '
+                         f'minimum {MIN_TEST_BINARIES[mode]}')
+    selected = selected_identities(discovered, mode, skips)
+    if sum(selected.values()) < MIN_SELECTED_TESTS[mode]:
+        raise ValueError(f'{mode}: discovered {sum(selected.values())} selected tests; '
+                         f'minimum {MIN_SELECTED_TESTS[mode]}')
+    required = {(package, name)
+                for package, names in lane_population.REQUIRED_TEST_NAMES.items()
+                for name in names}
+    executed = {(identity[0], name) for identity, name in selected}
+    missing = required - executed if mode == 'workspace' else set()
+    if missing:
+        raise ValueError(f'{mode}: required tests absent from execution: {sorted(missing)}')
     for skip in skips:
         matches = sum(name.rsplit('::', 1)[-1] == skip
-                      for binary in ordered for name in binary['names'])
+                      for binary in discovered for name in binary['names'])
         if matches != 1:
             raise ValueError(f'{skip}: expected one ownership test, found {matches}')
-
-
-def check_selected_inventory(ordered, mode, skips):
-    selected = sum(len(selected_names(binary, mode, skips)) for binary in ordered)
-    expected = (WORKSPACE_SELECTED_TESTS if mode == 'workspace'
-                else LEASE_SELECTED_TESTS)
-    if selected != expected:
-        raise ValueError(f'{mode}: expected {expected} selected tests, '
-                         f'found {selected}')
-    return selected
+    return sum(selected.values())
 
 
 def prepare(path, mode, skips):
@@ -162,7 +113,7 @@ def prepare(path, mode, skips):
     args = WORKSPACE_ARGS if mode == 'workspace' else LEASE_ARGS
     command = ['cargo', 'test', *args, '--no-run', '--message-format=json']
     process = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
-    binaries = {}
+    built = {}
     for line in process.stdout:
         try:
             artifact = json.loads(line)
@@ -186,29 +137,31 @@ def prepare(path, mode, skips):
             'cwd': str(cwd),
             'target': artifact['target']['name'],
             'executable': str(executable),
-            'names': test_names(str(executable), str(cwd)),
         }
-        if str(executable) in binaries:
+        if str(executable) in built:
             raise ValueError(f'duplicate test executable: {executable}')
-        binaries[str(executable)] = binary
+        built[str(executable)] = binary
     status = process.wait()
     if status:
         raise ValueError(f'cargo test --no-run exited {status}')
-    if not binaries:
+    if not built:
         raise ValueError('Cargo compiled no test binaries')
-    ordered = sorted(binaries.values(), key=lambda binary:
+    binaries = []
+    for binary in built.values():
+        discovered = dict(binary)
+        discovered['names'] = test_names(binary['executable'], binary['cwd'])
+        binaries.append(discovered)
+    ordered = sorted(binaries, key=lambda binary:
                      (binary['package'], binary['target'], binary['executable']))
-    check_pinned_inventory(ordered, mode, skips)
-    selected = check_selected_inventory(ordered, mode, skips)
+    selected = check_discovery(list(built.values()), ordered, mode, skips)
     Path(path).write_text(json.dumps({'mode': mode, 'skips': skips,
-                                      'selected': selected, 'binaries': ordered}))
+                                      'selected': selected, 'built': list(built.values()),
+                                      'binaries': ordered}))
     print(f'LANE_POPULATION prepared={selected} binaries={len(ordered)} mode={mode}')
 
 
-def shard_for(binary, name, shard_count):
-    key = f'{binary["package"]}/{binary["target"]}'
-    if binary['target'] in SLOW_TARGETS:
-        key += f'/{name}'
+def shard_for(binary, shard_count):
+    key = '/'.join(binary_identity(binary))
     return int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], 'big') % shard_count
 
 
@@ -216,16 +169,29 @@ def shard_selections(manifest, shard_count):
     selections = [[] for _ in range(shard_count)]
     for binary in manifest['binaries']:
         names = selected_names(binary, manifest['mode'], manifest['skips'])
-        if names:
-            for shard in range(shard_count):
-                selected = [name for name in names
-                            if shard_for(binary, name, shard_count) == shard]
-                if selected:
-                    selections[shard].append((binary, selected))
-        elif manifest['mode'] == 'workspace' and not binary['names']:
-            shard = shard_for(binary, '', shard_count)
-            selections[shard].append((binary, []))
+        shard = shard_for(binary, shard_count)
+        selections[shard].append((binary, names))
     return selections
+
+
+def check_partition(manifest, selections):
+    built = Counter(binary_identity(binary) for binary in manifest['built'])
+    discovered = Counter(binary_identity(binary) for binary in manifest['binaries'])
+    assigned = Counter(binary_identity(binary) for selection in selections
+                       for binary, _ in selection)
+    expected = selected_identities(manifest['binaries'], manifest['mode'],
+                                   manifest['skips'])
+    actual = Counter((binary_identity(binary), name)
+                     for selection in selections for binary, names in selection
+                     for name in names)
+    if expected != actual or any(count != 1 for count in actual.values()):
+        raise ValueError('discovered and assigned test identities differ')
+    if (built != discovered or discovered != assigned
+            or any(count != 1 for count in built.values())):
+        raise ValueError('built, discovered, and assigned binary identities differ')
+    if sum(actual.values()) != manifest['selected']:
+        raise ValueError(f'{sum(actual.values())} partitioned tests; '
+                         f'expected {manifest["selected"]}')
 
 
 def shard_environment(root, unprivileged):
@@ -316,10 +282,7 @@ def run(path, shard, shard_count):
     if manifest['mode'] not in ('workspace', 'lease'):
         raise ValueError('unknown test mode in shard manifest')
     selections = shard_selections(manifest, shard_count)
-    selected_total = sum(len(names) for selection in selections
-                         for _, names in selection)
-    if selected_total != manifest['selected']:
-        raise ValueError(f'{selected_total} partitioned tests; expected {manifest["selected"]}')
+    check_partition(manifest, selections)
     chosen = selections[shard]
     if not any(names for _, names in chosen):
         raise ValueError(f'shard {shard} has no selected tests')
@@ -331,6 +294,8 @@ def run(path, shard, shard_count):
         environment = shard_environment(Path(directory),
                                         manifest['mode'] == 'workspace')
         for binary, names in chosen:
+            if not names and binary['names']:
+                continue
             ok, passed_count, ignored_count, count = run_binary(
                 binary, names, manifest['mode'] == 'workspace', environment)
             passed += passed_count

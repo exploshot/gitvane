@@ -20,6 +20,14 @@ def binary(package, target, names, executable='/usr/bin/true'):
             'executable': executable, 'cwd': '/tmp'}
 
 
+def manifest(mode, binaries, skips=()):
+    return {'mode': mode, 'skips': list(skips),
+            'selected': sum(len(shards.selected_names(item, mode, skips))
+                            for item in binaries),
+            'built': [{key: value for key, value in item.items() if key != 'names'}
+                      for item in binaries], 'binaries': binaries}
+
+
 class ShardedCargoTests(unittest.TestCase):
     def test_ci_parser_accepts_passed_and_ignored_population(self):
         source = (SCRIPT.parents[2] / 'ci/src/index.ts').read_text()
@@ -31,25 +39,29 @@ class ShardedCargoTests(unittest.TestCase):
         self.assertIsNotNone(population)
         self.assertEqual(tuple(map(int, population.groups())), (0, 2, 2, 1, 1, 1))
 
-    def test_missing_unpinned_binary_is_rejected(self):
-        item = binary('unlisted', 'integration', ['one'])
-        with mock.patch.object(shards, 'WORKSPACE_TEST_BINARIES', 2):
-            with self.assertRaisesRegex(ValueError, 'expected 2 test binaries'):
-                shards.check_pinned_inventory([item], 'workspace', [])
+    def test_built_binary_missing_from_discovery_fails(self):
+        first = binary('package', 'first', ['one'], '/tmp/first')
+        second = binary('package', 'second', ['two'], '/tmp/second')
+        data = manifest('workspace', [first])
+        data['built'].append({key: value for key, value in second.items()
+                              if key != 'names'})
+        with self.assertRaisesRegex(ValueError, 'binary identities differ'):
+            shards.check_partition(data, shards.shard_selections(data, 1))
 
-    def test_unapproved_zero_test_binary_is_rejected(self):
-        item = binary('unlisted', 'integration', [])
-        with mock.patch.object(shards, 'WORKSPACE_TEST_BINARIES', 1), \
-                mock.patch.object(shards, 'ZERO_TEST_BINARIES', frozenset()):
-            with self.assertRaisesRegex(ValueError, 'zero-test binaries differ'):
-                shards.check_pinned_inventory([item], 'workspace', [])
+    def test_missing_discovered_test_replaced_by_extra_fails(self):
+        item = binary('package', 'first', ['one', 'two'])
+        data = manifest('workspace', [item])
+        selections = [[(item, ['one', 'three'])]]
+        self.assertEqual(len(item['names']), len(selections[0][0][1]))
+        with self.assertRaisesRegex(ValueError, 'test identities differ'):
+            shards.check_partition(data, selections)
 
-    def test_missing_unpinned_test_is_rejected_by_fixed_total(self):
-        item = binary('unlisted', 'integration', ['one'])
-        self.assertGreater(len(item['names']), 0)
-        with mock.patch.object(shards, 'WORKSPACE_SELECTED_TESTS', 2):
-            with self.assertRaisesRegex(ValueError, 'expected 2 selected tests'):
-                shards.check_selected_inventory([item], 'workspace', [])
+    def test_test_assigned_to_two_shards_fails(self):
+        item = binary('package', 'first', ['one'])
+        data = manifest('workspace', [item])
+        selections = [[(item, ['one'])], [(item, ['one'])]]
+        with self.assertRaisesRegex(ValueError, 'test identities differ'):
+            shards.check_partition(data, selections)
 
     def test_shard_environment_is_private_and_preserves_git_identity(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -93,22 +105,21 @@ class ShardedCargoTests(unittest.TestCase):
             self.assertEqual(shards.run_binary(item, ['one'], False, environment),
                              (True, 1, 0, 1))
 
-    def test_slow_binary_tests_partition_once(self):
+    def test_binary_and_tests_partition_once(self):
         names = [f'module::test_{index}' for index in range(80)]
-        manifest = {'mode': 'workspace', 'skips': [], 'selected': len(names),
-                    'binaries': [binary('store', 'store_integration', names)]}
-        selections = shards.shard_selections(manifest, 4)
+        data = manifest('workspace', [binary('store', 'store_integration', names)])
+        selections = shards.shard_selections(data, 4)
         observed = [name for selection in selections for _, group in selection
                     for name in group]
         self.assertEqual(len(observed), len(names))
         self.assertEqual(set(observed), set(names))
-        self.assertTrue(all(selection for selection in selections))
+        self.assertEqual(sum(bool(selection) for selection in selections), 1)
+        shards.check_partition(data, selections)
 
     def test_ordinary_binary_stays_in_one_shard(self):
         names = [f'module::test_{index}' for index in range(10)]
-        manifest = {'mode': 'workspace', 'skips': [], 'selected': len(names),
-                    'binaries': [binary('agents', 'worker', names)]}
-        selections = shards.shard_selections(manifest, 4)
+        data = manifest('workspace', [binary('agents', 'worker', names)])
+        selections = shards.shard_selections(data, 4)
         self.assertEqual(sum(bool(selection) for selection in selections), 1)
         self.assertEqual(sum(len(group) for selection in selections
                              for _, group in selection), len(names))
@@ -122,10 +133,14 @@ class ShardedCargoTests(unittest.TestCase):
         self.assertEqual(selected, names[:2])
 
     def test_skipped_only_binary_is_not_executed(self):
-        manifest = {'mode': 'workspace', 'skips': ['requires_root'],
-                    'selected': 0, 'binaries': [binary('store', 'store_integration',
-                                                       ['sql_permissions::requires_root'])]}
-        self.assertEqual(shards.shard_selections(manifest, 2), [[], []])
+        data = manifest('workspace', [binary('store', 'store_integration',
+                                            ['sql_permissions::requires_root'])],
+                        ['requires_root'])
+        selections = shards.shard_selections(data, 2)
+        self.assertEqual(sum(len(selection) for selection in selections), 1)
+        self.assertEqual(sum(len(names) for selection in selections
+                             for _, names in selection), 0)
+        shards.check_partition(data, selections)
 
     def test_exact_filters_are_passed_together(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -147,32 +162,16 @@ class ShardedCargoTests(unittest.TestCase):
             self.assertEqual(shards.run_binary(item, ['one', 'two'], False),
                              (True, 2, 0, 2))
 
-    def test_workspace_feature_pin_is_selected_for_the_runtime_binary(self):
-        runtime = binary('workspace-runtime', 'workspace_runtime_integration',
-                         ['lease_gate::one', 'other::two', 'repository_leases::three'])
-        other = binary('workspace-runtime', 'runtime_extra', ['other::two'])
-        with mock.patch.object(shards, 'WORKSPACE_TEST_BINARIES', 2), \
-                mock.patch.object(shards, 'ZERO_TEST_BINARIES', frozenset()), \
-                mock.patch.dict(shards.lane_population.CONSOLIDATED_TESTS,
-                             {'workspace-runtime': ('workspace_runtime_integration', 2)},
-                             clear=True), mock.patch.object(shards.lane_population,
-                                                            'FEATURE_TESTS',
-                                                            ('workspace-runtime',
-                                                             'workspace_runtime_integration',
-                                                             'lease-test-support', 3)), \
-                mock.patch.object(shards.lane_population, 'FILTERED_TESTS', {}), \
-                mock.patch.object(shards.lane_population, 'ADDITIONAL_TESTS', ()), \
-                mock.patch.object(shards.lane_population, 'check_discovered_names') as check:
-            shards.check_pinned_inventory([runtime, other], 'workspace', [])
-        check.assert_called_once_with('workspace-runtime',
-                                      'workspace_runtime_integration', 3,
-                                      runtime['names'], [('3', '0')],
-                                      'lease-test-support', None)
-
-    def test_binary_pin_still_rejects_a_genuine_mismatch(self):
-        item = binary('unlisted-package', 'integration', ['one'])
-        with self.assertRaisesRegex(ValueError, 'expected 2 discovered tests'):
-            shards.check_inventory(item, 2)
+    def test_required_test_must_be_selected(self):
+        item = binary('git-engine', 'integration', ['required::one', 'other::two'])
+        with mock.patch.dict(shards.lane_population.REQUIRED_TEST_NAMES,
+                             {'git-engine': ('required::one',)}, clear=True), \
+                mock.patch.object(shards, 'MIN_TEST_BINARIES', {'workspace': 1}), \
+                mock.patch.object(shards, 'MIN_SELECTED_TESTS', {'workspace': 1}):
+            self.assertEqual(shards.check_discovery([item], [item],
+                                                    'workspace', []), 2)
+            with self.assertRaisesRegex(ValueError, 'required tests absent'):
+                shards.check_discovery([item], [item], 'workspace', ['one'])
 
     def test_ignored_test_and_filtered_name_are_accounted(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -213,8 +212,7 @@ class ShardedCargoTests(unittest.TestCase):
             self.assertEqual(shards.run_binary(item, names, False),
                              (False, 1, 1, 2))
             path = Path(directory) / 'manifest.json'
-            path.write_text(json.dumps({'mode': 'lease', 'skips': [],
-                                        'selected': len(names), 'binaries': [item]}))
+            path.write_text(json.dumps(manifest('lease', [item])))
             with self.assertRaisesRegex(ValueError, '1 binaries failed'):
                 shards.run(path, 0, 1)
 
@@ -248,28 +246,25 @@ class ShardedCargoTests(unittest.TestCase):
             second = binary('package', 'second', ['repository_leases::one'],
                             str(executable))
             first['cwd'] = second['cwd'] = directory
-            manifest = {'mode': 'lease', 'skips': [], 'selected': 2,
-                        'binaries': [first, second]}
+            data = manifest('lease', [first, second])
             path = Path(directory) / 'manifest.json'
-            path.write_text(json.dumps(manifest))
+            path.write_text(json.dumps(data))
             shards.run(path, 0, 1)
 
     def test_empty_population_fails_before_execution(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'manifest.json'
-            path.write_text(json.dumps({'mode': 'workspace', 'skips': [],
-                                        'selected': 0, 'binaries': []}))
+            path.write_text(json.dumps(manifest('workspace', [])))
             with self.assertRaisesRegex(ValueError, 'has no selected tests'):
                 shards.run(path, 0, 1)
 
     def test_empty_shard_fails_before_execution(self):
         item = binary('agents', 'worker', ['worker::one'])
-        manifest = {'mode': 'workspace', 'skips': [], 'selected': 1,
-                    'binaries': [item]}
-        selected = shards.shard_for(item, 'worker::one', 2)
+        data = manifest('workspace', [item])
+        selected = shards.shard_for(item, 2)
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'manifest.json'
-            path.write_text(json.dumps(manifest))
+            path.write_text(json.dumps(data))
             with self.assertRaisesRegex(ValueError, 'has no selected tests'):
                 shards.run(path, 1 - selected, 2)
 

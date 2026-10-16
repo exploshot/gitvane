@@ -859,7 +859,7 @@ describe('GcWorkspaceSidebar Explorer', () => {
   })
 
   it('renders the sidebar actions on the shared menu surface and branches off HEAD', async () => {
-    const { wrapper } = mountSidebar(true)
+    const { wrapper } = mountSidebar(true, { attach: true })
     await flushPromises()
     const openMenu = () => wrapper.get(`${ui('explorer-more')} ${ui('menu-button.trigger')}`).trigger('click')
     await openMenu()

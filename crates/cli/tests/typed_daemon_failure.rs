@@ -73,6 +73,7 @@ fn live_remote_and_consent_failures_keep_code_class_and_message_in_json() {
             "transport",
             "remote destination refused the clone",
         ),
+        // see NGG-1970
         (
             Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination },
             "remote_clone_invalid_destination",

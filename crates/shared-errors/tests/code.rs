@@ -43,6 +43,7 @@ fn error_codes_are_unique_and_cover_every_variant() {
 #[test]
 fn remote_clone_destination_refusal_keeps_a_distinct_code_and_class() {
     let cases = [
+        // see NGG-1970
         (
             RemoteCloneRefusal::InvalidDestination,
             "remote_clone_invalid_destination",

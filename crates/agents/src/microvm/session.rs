@@ -2363,7 +2363,6 @@ impl MicroVmSession {
         if run_id != self.inner.description.run_id || fence != self.inner.fence {
             return Err(refused(MicroVmStage::Stream, MicroVmRefusal::StaleFence));
         }
-        let _traffic = self.inner.traffic_lock.lock().await;
         if self.inner.stopping.load(Ordering::Acquire)
             || lock(&self.inner.report, &self.inner.description.session_id)?.is_some()
         {

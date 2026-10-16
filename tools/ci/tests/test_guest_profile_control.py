@@ -1,6 +1,7 @@
 import json
 import hashlib
 import os
+from contextlib import contextmanager
 from pathlib import Path
 import re
 import shutil
@@ -38,6 +39,8 @@ MOUNT_FILE = '.gitvane-mount-nonce'
 SHARE_CHALLENGE_FILE = f'.gitvane-share-{NONCE.hex()}'
 MOUNTINFO_LINE = '1 0 0:1 / /worktree rw - virtiofs gitvane-worktree rw\n'
 SHORT_TASK_RUNTIME_MS = 1
+CONCURRENT_TASK_RUNTIME_MS = 2000
+DOORBELL_RESPONSE_SECONDS = 0.5
 
 
 def section(source, start, end):
@@ -125,10 +128,85 @@ def harness_source(directory):
     ])
 
 
-def listener_harness_source(directory, guest_worktree, launch_failure=None):
+def listener_harness_source(directory, guest_worktree, launch_failure=None, concurrent=False):
     source = SERVICE.read_text()
     header = HEADER.read_text()
     (directory / 'mountinfo').write_text(MOUNTINFO_LINE)
+    parser = [
+        'static int parse_task(uint8_t *bytes, uint32_t length, struct task *task) {',
+        '    if (length != HEADER_BYTES || bytes[0] != \'T\') { return -1; }',
+        '    task->program = "/bin/fake";',
+        f'    task->runtime_ms = {SHORT_TASK_RUNTIME_MS}; return 0;',
+        '}',
+    ]
+    doorbell = [
+        'static int serve_inbox_doorbell(int channel, const struct task *task) {',
+        '    (void)channel; (void)task; return -1;',
+        '}',
+    ]
+    task_service = [
+        'static int serve_task(int listener, int channel, int input_channel,',
+        '    uint8_t *bytes, struct task *task) {',
+        '    (void)listener; (void)bytes; (void)task;',
+        '    if (write(channel, "R", 1) != 1) { return 1; }',
+        '    int output = open(PROFILE_ROOT "/received-input",',
+        '        O_WRONLY | O_CREAT | O_TRUNC, 0600);',
+        '    if (output < 0) { return 1; }',
+        '    for (int index = 0; index < 2; index++) {',
+        '        uint8_t packet[PROFILE_FRAME_MAX_PAYLOAD_BYTES + 1];',
+        '        ssize_t received = recv(input_channel, packet, sizeof(packet), 0);',
+        '        if (received < 1 || packet[0] != INPUT_PACKET_DATA',
+        '            || write(output, packet + 1, (size_t)received - 1)',
+        '                != received - 1) { close(output); return 1; }',
+        '    }',
+        '    close(output); return 0;',
+        '}',
+    ]
+    if concurrent:
+        parser = [
+            'static int parse_task(uint8_t *bytes, uint32_t length, struct task *task) {',
+            '    if (length != HEADER_BYTES || (bytes[0] != \'T\' && bytes[0] != \'D\')) {',
+            '        return -1;',
+            '    }',
+            '    task->program = bytes[0] == \'D\' ? INBOX_DOORBELL_PROGRAM : "/bin/fake";',
+            '    task->arguments[1] = bytes[0] == \'D\' ? INBOX_DOORBELL_COMMAND "7" : NULL;',
+            f'    task->runtime_ms = {CONCURRENT_TASK_RUNTIME_MS}; return 0;',
+            '}',
+        ]
+        doorbell = [
+            'static int send_inbox_doorbell(const char *value) {',
+            '    int output = open(PROFILE_ROOT "/doorbell-revision",',
+            '        O_WRONLY | O_CREAT | O_TRUNC, 0600);',
+            '    if (output < 0) { return 1; }',
+            '    size_t length = strlen(value);',
+            '    int result = write(output, value, length) == (ssize_t)length ? 0 : 1;',
+            '    close(output); return result;',
+            '}',
+            section(source, 'static int serve_inbox_doorbell(', 'static int send_dispatch_failure('),
+        ]
+        task_service = [
+            'static int serve_task(int listener, int channel, int input_channel,',
+            '    uint8_t *bytes, struct task *task) {',
+            '    close(listener); close(input_channel);',
+            '    free_task(task); free(bytes);',
+            '    uint64_t now_ms;',
+            '    if (monotonic_ms(&now_ms) != 0) { close(channel); return 1; }',
+            '    uint64_t deadline_ms = now_ms + CONCURRENT_TASK_RUNTIME_MS;',
+            '    if (send_frame(channel, ACK_FRAME, ACK_FRAME_BYTES, deadline_ms) != 0',
+            '        || send_frame(channel, "\\001task output", 12, deadline_ms) != 0) {',
+            '        close(channel); return 1;',
+            '    }',
+            '    while (access(PROFILE_ROOT "/release-task", F_OK) != 0) {',
+            '        if (monotonic_ms(&now_ms) != 0 || now_ms >= deadline_ms) {',
+            '            close(channel); return 1;',
+            '        }',
+            '        poll(NULL, 0, POLL_INTERVAL_MS);',
+            '    }',
+            '    uint8_t terminal[EXIT_FRAME_BYTES] = { EXIT_FRAME_KIND };',
+            '    int result = send_frame(channel, terminal, sizeof(terminal), deadline_ms);',
+            '    close(channel); return result == 0 ? 0 : 1;',
+            '}',
+        ]
     return '\n'.join([
         '#define _GNU_SOURCE',
         '#include <errno.h>',
@@ -156,6 +234,8 @@ def listener_harness_source(directory, guest_worktree, launch_failure=None):
         f'#define PROFILE_WORKTREE_ROOT {json.dumps(str(guest_worktree))}',
         f'#define SESSION_MOUNTINFO {json.dumps(str(directory / "mountinfo"))}',
         '#define INBOX_DOORBELL_PROGRAM "/bin/doorbell"',
+        '#define INBOX_DOORBELL_COMMAND "notify:"',
+        f'#define CONCURRENT_TASK_RUNTIME_MS {CONCURRENT_TASK_RUNTIME_MS}' if concurrent else '',
         SHA_HEADER.read_text(),
         header,
         section(source, '#define MAX_REQUEST_BYTES', 'struct profile_state {'),
@@ -166,31 +246,10 @@ def listener_harness_source(directory, guest_worktree, launch_failure=None):
                 'static int monotonic_ms(uint64_t *millis)\n{'),
         section(source, 'static int monotonic_ms(uint64_t *millis)\n{', 'static int send_timeout_frame('),
         section(source, 'static void clear_profile(', 'static int valid_environment('),
-        'static int parse_task(uint8_t *bytes, uint32_t length, struct task *task) {',
-        '    if (length != HEADER_BYTES || bytes[0] != \'T\') { return -1; }',
-        '    task->program = "/bin/fake";',
-        f'    task->runtime_ms = {SHORT_TASK_RUNTIME_MS}; return 0;',
-        '}',
+        *parser,
         'static void free_task(struct task *task) { (void)task; }',
-        'static int serve_inbox_doorbell(int channel, const struct task *task) {',
-        '    (void)channel; (void)task; return -1;',
-        '}',
-        'static int serve_task(int listener, int channel, int input_channel,',
-        '    uint8_t *bytes, struct task *task) {',
-        '    (void)listener; (void)bytes; (void)task;',
-        '    if (write(channel, "R", 1) != 1) { return 1; }',
-        '    int output = open(PROFILE_ROOT "/received-input",',
-        '        O_WRONLY | O_CREAT | O_TRUNC, 0600);',
-        '    if (output < 0) { return 1; }',
-        '    for (int index = 0; index < 2; index++) {',
-        '        uint8_t packet[PROFILE_FRAME_MAX_PAYLOAD_BYTES + 1];',
-        '        ssize_t received = recv(input_channel, packet, sizeof(packet), 0);',
-        '        if (received < 1 || packet[0] != INPUT_PACKET_DATA',
-        '            || write(output, packet + 1, (size_t)received - 1)',
-        '                != received - 1) { close(output); return 1; }',
-        '    }',
-        '    close(output); return 0;',
-        '}',
+        *doorbell,
+        *task_service,
         section(source, 'static int send_dispatch_failure(', 'static int serve_task('),
         section(source, 'static int send_input_packet(', 'static int serve_listener(int listener)'),
         'static pid_t failed_task_fork(void) { errno = EAGAIN; return -1; }'
@@ -209,6 +268,33 @@ def listener_harness_source(directory, guest_worktree, launch_failure=None):
 
 
 class GuestProfileControlTests(unittest.TestCase):
+    @contextmanager
+    def running_listener(self):
+        compiler = shutil.which('cc')
+        self.assertIsNotNone(compiler)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            program = root / 'listener'
+            built = subprocess.run(
+                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+                 '-x', 'c', '-', '-o', str(program)],
+                input=listener_harness_source(root, root, concurrent=True), text=True,
+                capture_output=True, check=False,
+            )
+            self.assertEqual(built.returncode, 0, built.stderr)
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+                listener.bind(str(root / 'listener.sock'))
+                listener.listen(4)
+                with subprocess.Popen([str(program), str(listener.fileno())],
+                                      pass_fds=(listener.fileno(),),
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE) as guest:
+                    try:
+                        yield root
+                    finally:
+                        (root / 'release-task').touch()
+                        guest.terminate()
+                        guest.communicate(timeout=2)
+
     def build_parser(self, compiler, root):
         program = root / 'profile-parser'
         built = subprocess.run(
@@ -437,6 +523,68 @@ class GuestProfileControlTests(unittest.TestCase):
                         finally:
                             guest.terminate()
                             guest.communicate(timeout=2)
+
+    def test_doorbell_is_served_while_task_runs_without_changing_its_result(self):
+        with self.running_listener() as root:
+            endpoint = str(root / 'listener.sock')
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as task:
+                task.settimeout(2)
+                task.connect(endpoint)
+                task.sendall(record(b'T' + bytes(19)))
+                self.assertEqual(self.read_socket_frame(task), b'ACK1')
+                self.assertEqual(self.read_socket_frame(task), b'\x01task output')
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as doorbell:
+                    doorbell.settimeout(DOORBELL_RESPONSE_SECONDS)
+                    started = time.monotonic()
+                    doorbell.connect(endpoint)
+                    doorbell.sendall(record(b'D' + bytes(19)))
+                    self.assertEqual(self.read_socket_frame(doorbell), b'ACK1')
+                    self.assertEqual(self.read_socket_frame(doorbell), b'\x03' + bytes(5))
+                    self.assertLess(time.monotonic() - started, DOORBELL_RESPONSE_SECONDS)
+                self.assertEqual((root / 'doorbell-revision').read_text(), 'notify:7')
+                task.settimeout(0.1)
+                with self.assertRaises(socket.timeout):
+                    self.read_socket_frame(task)
+                (root / 'release-task').touch()
+                task.settimeout(2)
+                self.assertEqual(self.read_socket_frame(task), b'\x03' + bytes(5))
+                self.assertEqual(task.recv(1), b'')
+
+    def test_second_launch_gets_busy_refusal_while_task_runs(self):
+        with self.running_listener() as root:
+            endpoint = str(root / 'listener.sock')
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as task:
+                task.settimeout(2)
+                task.connect(endpoint)
+                task.sendall(record(b'T' + bytes(19)))
+                self.assertEqual(self.read_socket_frame(task), b'ACK1')
+                self.assertEqual(self.read_socket_frame(task), b'\x01task output')
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as second:
+                    second.settimeout(DOORBELL_RESPONSE_SECONDS)
+                    started = time.monotonic()
+                    second.connect(endpoint)
+                    second.sendall(record(b'T' + bytes(19)))
+                    self.assertEqual(self.read_socket_frame(second), b'BUS1')
+                    self.assertLess(time.monotonic() - started, DOORBELL_RESPONSE_SECONDS)
+                (root / 'release-task').touch()
+                self.assertEqual(self.read_socket_frame(task), b'\x03' + bytes(5))
+                self.assertEqual(task.recv(1), b'')
+                deadline = time.monotonic() + 1
+                while True:
+                    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as next_task:
+                        next_task.settimeout(1)
+                        next_task.connect(endpoint)
+                        next_task.sendall(record(b'T' + bytes(19)))
+                        reply = self.read_socket_frame(next_task)
+                        if reply == b'BUS1':
+                            self.assertLess(time.monotonic(), deadline)
+                            time.sleep(0.02)
+                            continue
+                        self.assertEqual(reply, b'ACK1')
+                        self.assertEqual(self.read_socket_frame(next_task), b'\x01task output')
+                        self.assertEqual(self.read_socket_frame(next_task), b'\x03' + bytes(5))
+                        self.assertEqual(next_task.recv(1), b'')
+                    break
 
     def test_handshake_rejects_missing_symlinked_and_fifo_mount_nonce(self):
         compiler = shutil.which('cc')

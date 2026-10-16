@@ -63,6 +63,8 @@
 #define OVERLAY_FAILED_FRAME_BYTES (sizeof(OVERLAY_FAILED_FRAME) - 1)
 #define DISPATCH_FAILED_FRAME "LCH1"
 #define DISPATCH_FAILED_FRAME_BYTES (sizeof(DISPATCH_FAILED_FRAME) - 1)
+#define BUSY_FRAME "BUS1"
+#define BUSY_FRAME_BYTES (sizeof(BUSY_FRAME) - 1)
 #define CANCEL_FRAME "\0\0\0\004CAN1"
 #define CANCEL_FRAME_BYTES (sizeof(CANCEL_FRAME) - 1)
 #define TASK_STREAM_COUNT 5
@@ -1515,6 +1517,14 @@ static int send_dispatch_failure(int channel)
         DISPATCH_FAILED_FRAME_BYTES, now_ms + ACK_TIMEOUT_MS);
 }
 
+static int send_busy(int channel)
+{
+    uint64_t now_ms;
+    if (monotonic_ms(&now_ms) != 0) { return -1; }
+    return send_frame(channel, BUSY_FRAME, BUSY_FRAME_BYTES,
+        now_ms + REQUEST_READ_DEADLINE_MS);
+}
+
 static int serve_task(int listener, int channel, int input_channel, uint8_t *bytes,
     struct task *task)
 {
@@ -1647,7 +1657,7 @@ static int serve_listener(int listener)
             else if (reaped < 0 && errno != EINTR) { close(listener); return 1; }
         }
         struct pollfd incoming[2] = {
-            { .fd = active == 0 ? listener : -1, .events = POLLIN },
+            { .fd = listener, .events = POLLIN },
             { .fd = control_channel, .events = POLLIN }
         };
         int ready = poll(incoming, 2, POLL_INTERVAL_MS);
@@ -1818,7 +1828,7 @@ static int serve_listener(int listener)
             }
         } else if (!is_control && !is_output && result == 0) {
             report_step("busy request refused");
-            result = send_dispatch_failure(channel);
+            result = send_busy(channel);
         }
         free_task(&task);
         wipe_bytes(bytes, length);

@@ -23,6 +23,7 @@ const DECLARED_COMMAND_COUNT: usize = 18;
 const UNAVAILABLE_REPLY: &[u8] = b"\0\0\0\x04UNA1";
 const OVERLAY_FAILED_REPLY: &[u8] = b"\0\0\0\x04MNT1";
 const DISPATCH_FAILED_REPLY: &[u8] = b"\0\0\0\x04LCH1";
+const TASK_BUSY_REPLY: &[u8] = b"\0\0\0\x04BUS1";
 const AGENT_OVERLAY_FLAG: u8 = 3;
 
 #[test]
@@ -68,6 +69,30 @@ fn guest_dispatch_failure_has_typed_refusal() {
         Error::MicroVmRefused {
             stage: MicroVmStage::Handshake,
             reason: MicroVmRefusal::GuestTaskLaunchFailed,
+        }
+    ));
+}
+
+#[test]
+fn running_guest_task_has_typed_busy_refusal() {
+    let mut reply = Cursor::new(TASK_BUSY_REPLY);
+    let error = GuestTaskProtocol::new().acknowledge(&mut reply).expect_err("busy task");
+    assert!(matches!(
+        error,
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Handshake,
+            reason: MicroVmRefusal::GuestTaskBusy,
+        }
+    ));
+    let mut reply = Cursor::new(TASK_BUSY_REPLY);
+    let error = GuestTaskProtocol::new()
+        .acknowledge_until(&mut reply, Instant::now() + TEST_WINDOW)
+        .expect_err("busy task with deadline");
+    assert!(matches!(
+        error,
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Handshake,
+            reason: MicroVmRefusal::GuestTaskBusy,
         }
     ));
 }

@@ -4693,10 +4693,9 @@ async fn restored_setup_image_skips_setup_and_launches_agent() {
     )
     .expect("runner");
     let handle = runner.start(context).await.expect("restored setup launch");
-    let sent = requests.lock().expect("requests");
+    let sent = requests.lock().expect("requests").clone();
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0][GUEST_REQUEST_WORKSPACE_INDEX], GUEST_REQUEST_AGENT_OVERLAY_MODE);
-    drop(sent);
     assert_eq!(cache.last_setup_skipped(&snapshot_key).expect("setup decision"), Some(true));
     runner.stop(&handle).await.expect("stop");
 }
@@ -7630,6 +7629,47 @@ async fn live_guest_reads_embedded_manifest_from_base_image() {
     assert_eq!(actual, expected);
     let packages = actual["packages"].as_array().expect("base package population");
     assert_eq!(packages.len(), LIVE_EXPECTED_BASE_PACKAGES);
+}
+
+#[tokio::test]
+#[ignore = "NGG-70 live acceptance requires a real VM and rebuilt guest image"]
+async fn live_guest_delivers_inbox_doorbell_during_running_task() {
+    const READY_FILE: &str = "doorbell-ready";
+    const RELEASE_FILE: &str = "doorbell-release";
+    const TASK_OUTPUT: &str = "task output";
+    const TASK_SCRIPT: &str = "from pathlib import Path\nimport time\nPath('doorbell-ready').write_text('ready')\nprint('task output', end='', flush=True)\ndeadline = time.monotonic() + 20\nwhile not Path('doorbell-release').exists():\n    if time.monotonic() >= deadline:\n        raise TimeoutError('release missing')\n    time.sleep(0.02)";
+    let (_root, session, _events, _armed, _delayed, _console, worktree) =
+        start_live_acceptance_session().await;
+    let session = Arc::new(session);
+    let run_id = session.description().run_id;
+    let task_session = Arc::clone(&session);
+    let running = tokio::spawn(async move {
+        task_session
+            .run_guest_task(&live_acceptance_task(
+                MEASURED_IO_PROGRAM,
+                &[LIVE_PYTHON_COMMAND_OPTION, TASK_SCRIPT],
+            ))
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !worktree.join(READY_FILE).exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("running guest task ready");
+    assert!(!running.is_finished());
+    session
+        .send_inbox_doorbell(run_id, RepositoryLeaseFence::new(FENCE).expect("fence"), REVISION)
+        .await
+        .expect("doorbell during task");
+    assert!(!running.is_finished());
+    fs::write(worktree.join(RELEASE_FILE), b"release").expect("release task");
+    let result = running.await.expect("task join").expect("guest task");
+    assert_eq!(result.stdout, TASK_OUTPUT.as_bytes());
+    assert_eq!(result.exit_code, 0);
+    let report = session.stop(STOP_GRACE).await.expect("live teardown");
+    assert!(report.guest_stopped);
 }
 
 #[tokio::test]

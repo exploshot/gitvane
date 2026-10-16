@@ -83,7 +83,6 @@ const CHILD_PATH: &str = "/usr/bin:/bin";
 const PROC_FD_PATH_PREFIX: &str = "/proc/self/fd/";
 const APPARMOR_ENABLED: &str = "/sys/module/apparmor/parameters/enabled";
 const APPARMOR_ENABLED_VALUE: &str = "Y";
-const APPARMOR_DISABLED_VALUE: &str = "N";
 const APPARMOR_CURRENT: &str = "/proc/self/attr/current";
 const APPARMOR_PARENT_PROFILE: &str = "gitvane (enforce)";
 const APPARMOR_CHANGE_PROFILE: &[u8] = b"/proc/self/attr/current\0";
@@ -273,8 +272,6 @@ impl LinuxHost for RealLinuxHost {
     fn apparmor_enabled(&self) -> Result<bool> {
         match std::fs::read_to_string(APPARMOR_ENABLED) {
             Ok(enabled) if enabled.trim_end() == APPARMOR_ENABLED_VALUE => Ok(true),
-            Ok(enabled) if enabled.trim_end() == APPARMOR_DISABLED_VALUE => Ok(false),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
             Ok(_) | Err(_) => {
                 Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation))
             }
@@ -321,15 +318,14 @@ impl LinuxBackend {
         }
         host.check_architecture(plan)?;
         let apparmor_enabled = host.apparmor_enabled()?;
-        if apparmor_enabled {
-            require_parent_profile(&host.current_apparmor_label()?)?;
+        if !apparmor_enabled {
+            return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation));
         }
+        require_parent_profile(&host.current_apparmor_label()?)?;
         host.check_kvm()?;
         host.check_user_namespace()?;
-        let virtio_profile_required =
-            apparmor_enabled && host.require_apparmor_profile(APPARMOR_VIRTIO)?;
-        let vm_profile_required =
-            apparmor_enabled && host.require_apparmor_profile(APPARMOR_CLOUD)?;
+        let virtio_profile_required = host.require_apparmor_profile(APPARMOR_VIRTIO)?;
+        let vm_profile_required = host.require_apparmor_profile(APPARMOR_CLOUD)?;
         let session_id = plan.session_id().clone();
         let snapshot = prepare_snapshot(
             plan,
@@ -354,7 +350,7 @@ impl LinuxBackend {
             Ok(()) => snapshot.start_kind(),
             Err(error) => {
                 driver.cleanup(Duration::ZERO, false)?;
-                if snapshot.path().is_none() {
+                if snapshot.path().is_none() || matches!(error, Error::MicroVmRefused { .. }) {
                     return Err(error);
                 }
                 let directory = private_runtime_dir(runtime_dir, session_id.as_str(), &session_id)?;
@@ -548,10 +544,13 @@ fn prepare_snapshot(
         directory: template_dir.path().to_path_buf(),
         state: Mutex::new(Children { vm: None, virtiofsd: None, exit: None, stopped: None }),
     };
+    let environment =
+        LaunchEnvironment { sidecars, host, virtio_profile_required, vm_profile_required };
+    if let Err(error) = template.launch(plan, &share, None, Some(&pristine_scratch), &environment) {
+        template.cleanup(Duration::ZERO, false)?;
+        return Err(error);
+    }
     let captured = (|| -> Result<()> {
-        let environment =
-            LaunchEnvironment { sidecars, host, virtio_profile_required, vm_profile_required };
-        template.launch(plan, &share, None, Some(&pristine_scratch), &environment)?;
         template.await_guest_ready()?;
         send_api_request(&template.paths.api, SNAPSHOT_PAUSE_REQUEST, plan.session_id())?;
         let destination = pending.path().join(SNAPSHOT_DATA);
@@ -588,8 +587,10 @@ fn prepare_snapshot(
         Ok(())
     })();
     template.cleanup(Duration::ZERO, false)?;
-    if captured.is_err() {
-        return Ok(SnapshotDecision::Fallback(SnapshotFallbackReason::CaptureFailed));
+    match captured {
+        Ok(()) => {}
+        Err(error @ Error::MicroVmRefused { .. }) => return Err(error),
+        Err(_) => return Ok(SnapshotDecision::Fallback(SnapshotFallbackReason::CaptureFailed)),
     }
     let pending_name =
         pending.path().file_name().ok_or_else(|| failed(MicroVmStage::Boot, plan.session_id()))?;

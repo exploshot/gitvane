@@ -365,8 +365,8 @@ fn provider_review_human_summary_exposes_partial_page_diagnostics() {
         },
         "files": {"items": [], "nextCursor": "next"},
         "comments": {"items": [], "nextCursor": null},
-        "checks": {"items": [], "nextCursor": null},
-        "statuses": {"items": [], "nextCursor": null},
+        "checks": {"items": [], "nextCursor": null, "diagnostics": []},
+        "statuses": {"items": [], "nextCursor": null, "diagnostics": []},
         "actions": ["comment"],
         "diagnostics": [{"kind": "files", "message": "files timed out"}]
     }))

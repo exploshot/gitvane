@@ -68,9 +68,15 @@ pub enum LayerCommand {
     #[command(about = USER_STATUS_ABOUT)]
     UserStatus,
     #[command(about = ACTIVATE_ABOUT)]
-    Activate { name: String },
+    Activate {
+        #[arg(help = NAME_HELP)]
+        name: String,
+    },
     #[command(about = USER_REMOVE_ABOUT)]
-    UserRemove { name: String },
+    UserRemove {
+        #[arg(help = NAME_HELP)]
+        name: String,
+    },
 }
 
 pub async fn run(command: LayerCommand, global: &GlobalArgs) -> Result<Output, Failure> {

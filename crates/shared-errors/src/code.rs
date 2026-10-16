@@ -1,6 +1,6 @@
 use crate::{
     AgentBusRejection, AgentHistoryRejection, AgentRunError, AgentToolingRejection, Error,
-    FlowRejection, TransportCause,
+    FlowRejection, RemoteCloneRefusal, TransportCause,
 };
 
 pub const PROVIDER_RESPONSE_FAILURE_CODE: &str = "provider_response";
@@ -358,6 +358,7 @@ define_error_codes! {
     Error::RemoteWatchRetriesExhausted { .. } => "remote_watch_retries_exhausted", Transport,
     Error::RemoteCleanupLockPoisoned => "remote_cleanup_lock_poisoned", Internal,
     Error::RemoteGrantRevoked => "remote_grant_revoked", Refused,
+    Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination } => "remote_clone", Refused,
     Error::RemoteClone { .. } => "remote_clone", Transport,
     Error::AccountRegistry { .. } => "account_registry", Refused,
     Error::RemoteDaemonArtifactUnavailable => "remote_daemon_artifact_unavailable", Transport,

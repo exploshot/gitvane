@@ -91,7 +91,7 @@ where
         .args(arguments)
         .output()
         .unwrap();
-    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_json_stderr(&output.stderr);
     (output.status.code().unwrap(), serde_json::from_slice(&output.stdout).unwrap())
 }
 
@@ -114,8 +114,19 @@ where
         .env("GIT_INDEX_FILE", other.join(".git/index"))
         .output()
         .unwrap();
-    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_json_stderr(&output.stderr);
     (output.status.code().unwrap(), serde_json::from_slice(&output.stdout).unwrap())
+}
+
+fn assert_json_stderr(stderr: &[u8]) {
+    let text = std::str::from_utf8(stderr).expect("UTF-8 stderr");
+    for line in text.lines() {
+        let progress = line.strip_prefix("Diff progress: ").expect("unexpected JSON stderr");
+        let (completed, total) = progress.split_once('/').expect("diff progress fraction");
+        let completed: u32 = completed.parse().expect("completed diff units");
+        let total: u32 = total.parse().expect("total diff units");
+        assert!(completed <= total, "{line}");
+    }
 }
 
 #[cfg(unix)]

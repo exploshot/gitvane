@@ -8,7 +8,11 @@ import type { ForeignStackProbeResult } from '@/composables/useStackPlan'
 import { STACK_COPY } from '@/constants/stacks'
 import { ipcForeignStackSource, useStacksStore } from '@/stores/stacks'
 import { useMessagesStore } from '@/stores/messages'
-import { diamondStackFixture, graphiteImportPreviewFixture, GRAPHITE_TOOL, partiallyRetainedImportPreviewFixture } from '@/tests/support/stackFixtures'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import {
+  diamondStackFixture, graphiteImportPreviewFixture, GRAPHITE_TOOL, linearStackFixture,
+  partiallyRetainedImportPreviewFixture, stackEdge, stackNode, TRUNK_SHA, NODE_A_SHA,
+} from '@/tests/support/stackFixtures'
 import type { IpcError } from '@/types/generated/bindings'
 
 const mocks = vi.hoisted(() => ({ previewStackImport: vi.fn(), confirmStackImport: vi.fn() }))
@@ -35,6 +39,19 @@ describe('foreign stack import offer priority', () => {
     setActivePinia(createPinia())
     mocks.previewStackImport.mockReset()
     mocks.confirmStackImport.mockReset()
+  })
+
+  it('tracks import detection in Background jobs without inline progress', async () => {
+    const pending = deferred<ForeignStackProbeResult[]>()
+    const store = useStacksStore()
+    const tasks = useBackgroundTasksStore()
+    const wrapper = mount(GcStackImportOffer, { props: { repoPath: REPO_PATH } })
+    const detection = store.detectImportable(REPO_PATH, { detect: () => pending.promise })
+    expect(tasks.tasks.filter((task) => task.subject === STACK_COPY.importDetectionProgress)).toHaveLength(1)
+    expect(wrapper.find('[data-ui="stacks.import-busy"]').exists()).toBe(false)
+    pending.resolve([])
+    await detection
+    expect(tasks.tasks.filter((task) => task.subject === STACK_COPY.importDetectionProgress)).toHaveLength(0)
   })
 
   it('shows a pending import before the handoff and exposes Dismiss when the offer is dismissed', async () => {
@@ -349,6 +366,37 @@ describe('foreign stack import offer priority', () => {
     expect(wrapper.find('[data-stack-import-unowned]').exists()).toBe(false)
     expect(wrapper.get(`[data-stack-edge-child="${excludedChild.branchName}"]`)
       .attributes('data-stack-edge-parent')).toBe(excludedChild.parentBranch)
+  })
+
+  it('NGG-1985 renders independent import stacks on one trunk-rooted preview', () => {
+    const firstRoot = 'fix_pc-cli_CI_build'
+    const firstTip = 'fix-ci-with-package-feed'
+    const secondRoot = 'pki-16-spec-and-combination-tests'
+    const first = linearStackFixture({
+      id: 'graphite-first', nodes: [stackNode(firstRoot, NODE_A_SHA), stackNode(firstTip, NODE_A_SHA)],
+      edges: [stackEdge(firstRoot, 'main', TRUNK_SHA), stackEdge(firstTip, firstRoot, NODE_A_SHA)],
+    })
+    const second = linearStackFixture({
+      id: 'graphite-second', nodes: [stackNode(secondRoot, NODE_A_SHA)],
+      edges: [stackEdge(secondRoot, 'main', TRUNK_SHA)],
+    })
+    const preview = graphiteImportPreviewFixture({ stacks: [first, second], unimportable: [] })
+    expect(preview.stacks).toHaveLength(2)
+    useStacksStore().repoState(REPO_PATH).importDetection = { kind: 'importable', tool: GRAPHITE_TOOL, preview }
+    const wrapper = mount(GcStackImportOffer, { props: { repoPath: REPO_PATH } })
+    const mini = wrapper.get('[data-stack-import-mini]')
+    expect(mini.findAllComponents(GcStackLaneGraph)).toHaveLength(1)
+    const rows = mini.findAll('[data-branch]')
+    expect(rows).toHaveLength(4)
+    expect(rows.at(-1)?.attributes('data-branch')).toBe('main')
+    const trunkEdges = mini.findAll('[data-stack-edge-parent="main"]')
+    expect(trunkEdges).toHaveLength(2)
+    expect(trunkEdges.map((edge) => edge.attributes('data-stack-edge-child')).sort()).toEqual([firstRoot, secondRoot].sort())
+    expect(mini.text()).toContain(firstRoot)
+    expect(mini.text()).toContain(firstTip)
+    expect(mini.text()).toContain(secondRoot)
+    expect(mini.getComponent(GcStackLaneGraph).props('wrapNames')).toBe(true)
+    expect(mini.getComponent(GcStackLaneGraph).classes()).toContain('is-wrapped')
   })
 
   it('NGG-933 submits the selected existing or imported membership through the store', async () => {

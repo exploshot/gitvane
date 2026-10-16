@@ -21,7 +21,9 @@ const props = withDefaults(defineProps<{
   showStep?: boolean
   showLegend?: boolean
   overview?: boolean
-}>(), { canonicalStepOrder: () => [], nativeChildByBranch: () => ({}), compact: false, nodeColors: () => ({}), selectedBranch: null, currentBranch: null, unimportableItems: () => [], expandedBranches: () => [], richRows: false, detailsHeader: STACK_GRAPH_COPY.details, showStep: true, showLegend: true, overview: false })
+  forkTrunkChildren?: boolean
+  wrapNames?: boolean
+}>(), { canonicalStepOrder: () => [], nativeChildByBranch: () => ({}), compact: false, nodeColors: () => ({}), selectedBranch: null, currentBranch: null, unimportableItems: () => [], expandedBranches: () => [], richRows: false, detailsHeader: STACK_GRAPH_COPY.details, showStep: true, showLegend: true, overview: false, forkTrunkChildren: false, wrapNames: false })
 const emit = defineEmits<{ select: [branchName: string] }>()
 const collapsed = ref<Set<string>>(new Set())
 const graph = ref<HTMLElement | null>(null)
@@ -43,7 +45,7 @@ watch(() => props.selectedBranch, (branchName) => {
   }
   collapsed.value = next
 })
-const layout = computed(() => computeStackLaneLayout(props.stack, collapsed.value, props.unimportableItems, props.nativeChildByBranch, props.canonicalStepOrder))
+const layout = computed(() => computeStackLaneLayout(props.stack, collapsed.value, props.unimportableItems, props.nativeChildByBranch, props.canonicalStepOrder, props.forkTrunkChildren))
 const tabBranch = computed(() => {
   const preferred = focusedBranch.value ?? props.selectedBranch
   return layout.value.rows.find((row) => row.branchName === preferred)?.branchName
@@ -83,7 +85,7 @@ const laneExtent = computed(() => STACK_GRAPH.inset * 2 + (layout.value.laneCoun
 const width = computed(() => props.overview
   ? Math.max(STACK_GRAPH.overviewLaneWidth, laneExtent.value + STACK_GRAPH.overviewWidthPadding)
   : laneExtent.value)
-const baseRowHeight = computed(() => props.overview ? STACK_GRAPH.overviewRowHeight : props.richRows ? STACK_GRAPH.richRowHeight : STACK_GRAPH.rowHeight)
+const baseRowHeight = computed(() => props.overview ? STACK_GRAPH.overviewRowHeight : props.richRows ? STACK_GRAPH.richRowHeight : props.wrapNames ? STACK_GRAPH.importRowHeight : STACK_GRAPH.rowHeight)
 const rowHeight = (branchName: string) => baseRowHeight.value + (props.expandedBranches.includes(branchName) ? STACK_GRAPH.expandedRowHeight : 0)
 const height = computed(() => layout.value.rows.reduce((total, row) => total + rowHeight(row.branchName), 0))
 const x = (lane: number) => STACK_GRAPH.inset + lane * STACK_GRAPH.laneWidth
@@ -112,7 +114,7 @@ function toggle(branchName: string): void {
 </script>
 
 <template>
-  <section ref="graph" role="treegrid" class="stack-lane-graph" :class="{ 'is-compact': compact, 'is-rich': richRows, 'is-step-hidden': !showStep, 'is-overview': overview }" :style="{ '--lane-width': `${width}px` }" :aria-label="STACK_GRAPH_COPY.label">
+  <section ref="graph" role="treegrid" class="stack-lane-graph" :class="{ 'is-compact': compact, 'is-rich': richRows, 'is-step-hidden': !showStep, 'is-overview': overview, 'is-wrapped': wrapNames }" :style="{ '--lane-width': `${width}px` }" :aria-label="STACK_GRAPH_COPY.label">
     <div v-if="overview" role="row" class="stack-lane-graph__header stack-lane-graph__overview-grid">
       <span role="columnheader">{{ STACK_GRAPH_COPY.graph }}</span>
       <span role="columnheader">{{ STACK_GRAPH_COPY.branch }}</span>
@@ -200,6 +202,7 @@ function toggle(branchName: string): void {
 .stack-lane-graph__step { width: 20px; flex-shrink: 0; text-align: center; opacity: .5; font-family: monospace; }
 .stack-lane-graph__branch { display: flex; align-items: center; gap: 5px; padding-left: var(--lane-width); flex: 1; min-width: 0; }
 .stack-lane-graph__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: monospace; text-align: left; }
+.stack-lane-graph.is-wrapped .stack-lane-graph__name { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
 .stack-lane-graph__toggle { width: 12px; flex-shrink: 0; opacity: .65; }
 .stack-lane-graph__folded { opacity: .65; white-space: nowrap; font-size: 10px; }
 .stack-lane-graph__state { flex: 1; min-width: 0; }

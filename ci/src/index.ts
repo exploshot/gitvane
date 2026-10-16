@@ -5,6 +5,7 @@ import { sidecarBundle } from './sidecar_bundle.js'
 import { AUTO_SIZING, sizeGate, sizeOptimizedTestJobs, sizeReleaseBuild, type EngineCapacity } from './resource-sizing.js'
 import { CARGO_LANE_NAMES, VERIFY_LANE_NAMES } from './verify-lane-names.js'
 import { verifyLanes } from './verify-lanes.js'
+import shardPaths from './sharded_cargo_paths.json' with { type: 'json' }
 
 const YOUTRACK_IMAGE = 'python:3.13-trixie'
 const E2E_SOURCE = 'tools/e2e'
@@ -103,6 +104,7 @@ const TAURI_WDIO_PACKAGES = ['xvfb', 'xauth', 'dbus', 'git', 'xdotool', 'python3
 const CARGO_RELEASE_DEFAULT_PROFILE = 'release-default'
 const CARGO_SNAPSHOT = ['python3', '/src/tools/ci/cargo_test_targets.py']
 const SHARDED_CARGO_TESTS = '/src/tools/ci/sharded_cargo_tests.py'
+const SHARDED_TEST_COPY_ROOT = shardPaths.copyRoot
 const RUST_TEST_MANIFEST = '/tmp/rust-test-manifest.json'
 const LEASE_TEST_MANIFEST = '/tmp/lease-test-manifest.json'
 const RUST_TEST_SHARDS = 4
@@ -124,7 +126,7 @@ const ROOT_ONLY_TESTS = [
   { package: 'git-engine', target: 'git_engine_integration', name: `ssh_transport::${ROOT_SSH_OWNERSHIP_TEST}` },
 ]
 const ROOT_ONLY_SKIP_ARGS = ROOT_ONLY_TESTS.flatMap(test => ['--skip', test.name])
-const RUST_SOURCE = ['CLAUDE.md', 'src/stores/**', 'ci/tests/test_consolidated_integration_targets.py', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'deny.toml', 'ci/tests/fixtures/gpl3/**', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'nix/guest-layer-build.py', 'nix/guest-commands.json', 'nix/guest-egress.py', 'nix/egress-timeouts.json', 'nix/guest-inbox.h', 'nix/guest-input.h', 'nix/guest-profile-control.h', 'nix/guest-sha256.h', 'nix/guest-mcp-relay.c', 'nix/guest-preview-proxy.c', 'nix/guest-task-service.c', 'nix/agent-guest-image.nix', 'src-tauri/**', 'tools/benchmarks/microvm/**', 'tools/e2e/**', 'tools/tauri-mcp/vendor/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'tools/ci/**', 'tools/agent-queue/agentq_gate.py', 'tools/macos-dev-codesign-runner.sh', 'ci/src/index.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', 'Makefile']
+const RUST_SOURCE = ['CLAUDE.md', 'src/stores/**', 'ci/tests/test_consolidated_integration_targets.py', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'deny.toml', 'ci/tests/fixtures/gpl3/**', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'nix/guest-layer-build.py', 'nix/guest-commands.json', 'nix/guest-egress.py', 'nix/egress-timeouts.json', 'nix/guest-inbox.h', 'nix/guest-input.h', 'nix/guest-profile-control.h', 'nix/guest-sha256.h', 'nix/guest-mcp-relay.c', 'nix/guest-preview-proxy.c', 'nix/guest-task-service.c', 'nix/agent-guest-image.nix', 'src-tauri/**', 'tools/benchmarks/microvm/**', 'tools/e2e/**', 'tools/tauri-mcp/vendor/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'tools/ci/**', 'tools/agent-queue/agentq_gate.py', 'tools/macos-dev-codesign-runner.sh', 'ci/src/index.ts', 'ci/src/sharded_cargo_paths.json', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', 'Makefile']
 const FRONTEND_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'vite.config.ts', 'tsconfig*', 'eslint*', 'postcss.config.cjs', 'tailwind.config.ts', 'src/**', 'qa/**/*.ts', 'index.html']
 const FRONTEND_TEST_SOURCE = ['crates/store/src/schema.rs', 'crates/workspace-runtime/src/preview_react_adapter.js', 'crates/workspace-runtime/src/vue_preview_adapter.js', 'crates/agents/src/microvm/preview_svelte_adapter.js', 'crates/agents/src/microvm/preview_svelte_plugin.mjs', 'crates/shared-types/src/**', 'src-tauri/src/**', 'src-tauri/capabilities/**', 'src-tauri/tauri*.conf.json', 'crates/shared-types/src/remote_connect.rs', 'crates/shared-types/src/remote_protocol.rs', 'crates/shared-types/src/remote_path.rs', 'crates/shared-types/src/review_order.rs', 'crates/shared-types/src/ipc_refusal.rs', 'crates/shared-types/src/dependency_insights.rs', 'crates/git-engine/src/stack_restack/replay.rs', 'crates/gitvane-core/src/stack_commands.rs', 'crates/shared-errors/src/stack.rs']
 const VITEST_FAILURE_SUMMARY = 'tools/ci/vitest_failure_summary.mjs'
@@ -1070,16 +1072,19 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   private async runPreparedTestShards(prepared: Container, manifest: string, requestedCount: number, cargoJobs: number): Promise<string> {
-    const inventory = JSON.parse(await prepared.file(manifest).contents()) as { selected: number, selectedBinaries: number, binaries: unknown[] }
+    const inventory = JSON.parse(await prepared.file(manifest).contents()) as { mode: string, selected: number, selectedBinaries: number, binaries: unknown[] }
     if (!Number.isSafeInteger(inventory.selected) || inventory.selected < 1
       || !Number.isSafeInteger(inventory.selectedBinaries) || inventory.selectedBinaries < 1
+      || !['workspace', 'lease'].includes(inventory.mode)
       || !Array.isArray(inventory.binaries) || inventory.selectedBinaries > inventory.binaries.length) {
       throw new Error('invalid shard inventory')
     }
     const count = Math.min(requestedCount, inventory.selectedBinaries)
+    const frozen = prepared.withoutMount(CARGO_TARGET_PATH)
+      .withDirectory(CARGO_TARGET_PATH, prepared.directory(`${SHARDED_TEST_COPY_ROOT}/${inventory.mode}`))
     const output = await verifyLanes(Array.from({ length: count }, (_, index) => ({
       name: `shard-${index}`,
-      run: () => prepared.withExec(['python3', SHARDED_CARGO_TESTS, 'run', manifest, String(index), String(count)]).stdout(),
+      run: () => frozen.withExec(['python3', SHARDED_CARGO_TESTS, 'run', manifest, String(index), String(count)]).stdout(),
     })), { maxConcurrent: Math.min(count, cargoJobs, MAX_CONCURRENT_TEST_SHARDS), reportAll: true })
     const populations = [...output.matchAll(/^LANE_POPULATION shard=(\d+) selected=(\d+) accounted=(\d+) passed=(\d+) ignored=(\d+) binaries=(\d+)$/gm)]
     if (populations.length !== count

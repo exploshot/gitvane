@@ -19,7 +19,7 @@ SPEC.loader.exec_module(shards)
 
 def binary(package, target, names, executable='/usr/bin/true'):
     return {'package': package, 'target': target, 'names': names,
-            'executable': executable, 'cwd': '/tmp'}
+            'executable': executable, 'cwd': '/tmp', 'runtimeRoot': '/tmp'}
 
 
 def manifest(mode, binaries, skips=()):
@@ -31,6 +31,139 @@ def manifest(mode, binaries, skips=()):
 
 
 class ShardedCargoTests(unittest.TestCase):
+    def test_copy_root_is_shared_with_ci_and_cache_is_unmounted(self):
+        root = SCRIPT.parents[2]
+        config = root / 'ci/src/sharded_cargo_paths.json'
+        source = (root / 'ci/src/index.ts').read_text()
+        self.assertEqual(shards.COPY_ROOT,
+                         Path(json.loads(config.read_text())['copyRoot']))
+        self.assertIn("import shardPaths from './sharded_cargo_paths.json'", source)
+        self.assertIn('const SHARDED_TEST_COPY_ROOT = shardPaths.copyRoot', source)
+        self.assertIn('.withoutMount(CARGO_TARGET_PATH)', source)
+        self.assertIn('prepared.directory(`${SHARDED_TEST_COPY_ROOT}/${inventory.mode}`)',
+                      source)
+        self.assertIn("'ci/src/sharded_cargo_paths.json'", source)
+
+    def test_prepare_records_copied_binaries_and_runtime_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            target = root / 'target'
+            deps = target / 'debug/deps'
+            deps.mkdir(parents=True)
+            executable = deps / 'store-hash'
+            executable.write_text('binary')
+            executable.chmod(0o755)
+            sidecar = target / 'debug/gv'
+            sidecar.write_text('sidecar')
+            sidecar.chmod(0o755)
+            library = deps / 'libsample.so'
+            library.write_text('library')
+            artifact = {'reason': 'compiler-artifact',
+                        'executable': str(executable),
+                        'profile': {'test': True},
+                        'package_id': 'store-id',
+                        'target': {'name': 'store_integration'}}
+            process = mock.Mock(stdout=[json.dumps(artifact)])
+            process.wait.return_value = 0
+            output = root / 'manifest.json'
+            copied = root / 'copied'
+            with mock.patch.object(shards, 'TARGET_ROOT', target), \
+                    mock.patch.object(shards, 'COPY_ROOT', copied), \
+                    mock.patch.object(shards, 'package_metadata', return_value={
+                        'store-id': {'name': 'store',
+                                     'manifest_path': '/src/crates/store/Cargo.toml'}}), \
+                    mock.patch.object(shards.subprocess, 'Popen', return_value=process), \
+                    mock.patch.object(shards, 'test_names',
+                                      return_value=['repository_leases::one']), \
+                    mock.patch.object(shards, 'MIN_TEST_BINARIES', {'lease': 1}), \
+                    mock.patch.object(shards, 'MIN_SELECTED_TESTS', {'lease': 1}):
+                shards.prepare(output, 'lease')
+                data = json.loads(output.read_text())
+                shards.validate_manifest_executables(data)
+            recorded = Path(data['binaries'][0]['executable'])
+            self.assertEqual(recorded, copied / 'lease/debug/deps/store-hash')
+            self.assertEqual(data['built'][0]['executable'], str(recorded))
+            self.assertFalse(recorded.is_relative_to(target))
+            self.assertEqual(recorded.read_text(), executable.read_text())
+            self.assertEqual((copied / 'lease/debug/gv').read_text(),
+                             sidecar.read_text())
+            self.assertEqual((copied / 'lease/debug/deps/libsample.so').read_text(),
+                             library.read_text())
+
+    def test_manifest_rejects_external_or_missing_copy_with_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            copied = root / 'copied'
+            runtime = copied / 'lease'
+            runtime.mkdir(parents=True)
+            external = root / 'outside'
+            external.write_text('binary')
+            missing = runtime / 'debug/deps/missing'
+            with mock.patch.object(shards, 'COPY_ROOT', copied):
+                for path in (external, missing):
+                    with self.subTest(path=path):
+                        item = binary('store', 'store_integration',
+                                      ['repository_leases::one'], str(path))
+                        item['runtimeRoot'] = str(runtime)
+                        with self.assertRaisesRegex(
+                                ValueError, re.escape(str(path))):
+                            shards.validate_manifest_executables(
+                                manifest('lease', [item]))
+
+    def test_empty_target_cache_runs_copied_binary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            target = root / 'empty-target'
+            target.mkdir()
+            copied = root / 'copied'
+            runtime = copied / 'lease'
+            executable = runtime / 'debug/deps/harness'
+            executable.parent.mkdir(parents=True)
+            executable.write_text(
+                '#!/usr/bin/env python3\n'
+                'import os\n'
+                'import sys\n'
+                'from pathlib import Path\n'
+                'assert not any(Path(os.environ["CACHE_PATH"]).iterdir())\n'
+                'assert os.environ["LD_LIBRARY_PATH"].startswith(os.environ["COPY_PATH"])\n'
+                'Path(sys.argv[sys.argv.index("--logfile") + 1]).write_text('
+                '"ok repository_leases::one\\n")\n'
+                'print("test result: ok. 1 passed; 0 failed; 0 ignored; '
+                '0 measured; 0 filtered out; finished in 0.00s")\n'
+            )
+            executable.chmod(0o755)
+            item = binary('store', 'store_integration',
+                          ['repository_leases::one'], str(executable))
+            item['runtimeRoot'] = str(runtime)
+            path = root / 'manifest.json'
+            path.write_text(json.dumps(manifest('lease', [item])))
+            with mock.patch.object(shards, 'COPY_ROOT', copied), \
+                    mock.patch.dict(shards.os.environ,
+                                    {'CACHE_PATH': str(target),
+                                     'COPY_PATH': str(runtime)}):
+                shards.run(path, 0, 1)
+
+    def test_zero_accounted_tests_fail(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            copied = root / 'copied'
+            runtime = copied / 'lease'
+            executable = runtime / 'debug/deps/harness'
+            executable.parent.mkdir(parents=True)
+            executable.write_text('binary')
+            executable.chmod(0o755)
+            item = binary('store', 'store_integration',
+                          ['repository_leases::one'], str(executable))
+            item['runtimeRoot'] = str(runtime)
+            path = root / 'manifest.json'
+            path.write_text(json.dumps(manifest('lease', [item])))
+            with mock.patch.object(shards, 'COPY_ROOT', copied), \
+                    mock.patch.object(shards, 'run_binary',
+                                      return_value=(True, 0, 0, 0)):
+                with self.assertRaisesRegex(ValueError,
+                                            '0 tests accounted, expected 1'):
+                    shards.run(path, 0, 1)
+
     def test_root_only_exclusion_requires_discovered_lane_identity(self):
         item = binary('store', 'store_integration',
                       ['sql_permissions::requires_root', 'sql_permissions::ordinary'])
@@ -230,7 +363,8 @@ class ShardedCargoTests(unittest.TestCase):
             path = Path(directory) / 'manifest.json'
             path.write_text(json.dumps(data))
             output = io.StringIO()
-            with redirect_stdout(output):
+            with redirect_stdout(output), \
+                    mock.patch.object(shards, 'validate_manifest_executables'):
                 shards.run(path, 0, 2)
             self.assertIn('test repository_leases::one ... ok', output.getvalue())
             self.assertIn('test lease_gate::two ... ok', output.getvalue())
@@ -266,7 +400,8 @@ class ShardedCargoTests(unittest.TestCase):
             outputs = []
             for index in range(len(items)):
                 output = io.StringIO()
-                with redirect_stdout(output):
+                with redirect_stdout(output), \
+                        mock.patch.object(shards, 'validate_manifest_executables'):
                     shards.run(path, index, 5)
                 outputs.append(output.getvalue())
             for item in items:
@@ -365,7 +500,8 @@ class ShardedCargoTests(unittest.TestCase):
                              (False, 1, 1, 2))
             path = Path(directory) / 'manifest.json'
             path.write_text(json.dumps(manifest('lease', [item])))
-            with self.assertRaisesRegex(ValueError, '1 binaries failed'):
+            with self.assertRaisesRegex(ValueError, '1 binaries failed'), \
+                    mock.patch.object(shards, 'validate_manifest_executables'):
                 shards.run(path, 0, 1)
 
     def test_same_summary_with_wrong_outcome_name_fails(self):
@@ -495,7 +631,8 @@ class ShardedCargoTests(unittest.TestCase):
             data = manifest('lease', [first, second])
             path = Path(directory) / 'manifest.json'
             path.write_text(json.dumps(data))
-            shards.run(path, 0, 1)
+            with mock.patch.object(shards, 'validate_manifest_executables'):
+                shards.run(path, 0, 1)
 
     def test_empty_population_fails_before_execution(self):
         with tempfile.TemporaryDirectory() as directory:

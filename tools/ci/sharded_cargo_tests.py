@@ -28,6 +28,10 @@ LOG_TIME = re.compile(r' <\d+\.\d{3}s>$')
 LOG_BENCH = re.compile(r'\s*\d[\d,]* ns/iter \(\+/- \d[\d,]*\)(?: = \d+ MB/s)?')
 TARGET_ROOT = Path('/src/target').resolve()
 SOURCE_ROOT = Path('/src').resolve()
+COPY_CONFIG = Path(__file__).resolve().parents[2] / 'ci/src/sharded_cargo_paths.json'
+COPY_ROOT = Path(json.loads(COPY_CONFIG.read_text())['copyRoot']).resolve()
+RUNTIME_LIBRARY_SUFFIXES = ('.so', '.dylib')
+RUNTIME_LIBRARY_VERSION_MARKER = '.so.'
 MIN_SELECTED_TESTS = {'workspace': 10000, 'lease': 40}
 MIN_TEST_BINARIES = {'workspace': 150, 'lease': 1}
 RUST_TEST_HOME = Path('/home/rust-test')
@@ -116,6 +120,50 @@ def check_discovery(built, discovered, mode, skips, root_tests=None):
     return sum(selected.values())
 
 
+def copy_runtime_binaries(binaries, mode):
+    if not COPY_ROOT.is_absolute() or COPY_ROOT.is_relative_to(TARGET_ROOT):
+        raise ValueError(f'test copy directory overlaps target cache: {COPY_ROOT}')
+    destination = COPY_ROOT / mode
+    if destination.exists():
+        shutil.rmtree(destination)
+    destination.mkdir(parents=True)
+    debug = TARGET_ROOT / 'debug'
+    for directory in (debug, debug / 'deps'):
+        if not directory.is_dir():
+            raise ValueError(f'missing Cargo runtime directory: {directory}')
+        for source in directory.iterdir():
+            if not source.is_file():
+                continue
+            executable = directory == debug and os.access(source, os.X_OK)
+            library = (source.name.endswith(RUNTIME_LIBRARY_SUFFIXES)
+                       or RUNTIME_LIBRARY_VERSION_MARKER in source.name)
+            if executable or library:
+                target = destination / source.relative_to(TARGET_ROOT)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, target)
+    copied = []
+    for binary in binaries:
+        source = Path(binary['executable'])
+        target = destination / source.relative_to(TARGET_ROOT)
+        if not target.is_file():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
+        copied.append({**binary, 'executable': str(target),
+                       'runtimeRoot': str(destination)})
+    return copied
+
+
+def validate_manifest_executables(manifest):
+    root = COPY_ROOT / manifest['mode']
+    for binary in (*manifest['built'], *manifest['binaries']):
+        path = Path(binary['executable'])
+        if (binary.get('runtimeRoot') != str(root)
+                or not path.is_absolute() or not path.is_relative_to(root)
+                or not path.resolve().is_relative_to(root)
+                or not path.is_file() or not os.access(path, os.X_OK)):
+            raise ValueError(f'invalid or missing copied test executable: {path}')
+
+
 def prepare(path, mode, root_tests=()):
     if mode not in ('workspace', 'lease'):
         raise ValueError(f'unknown test mode: {mode}')
@@ -168,9 +216,12 @@ def prepare(path, mode, root_tests=()):
                                root_tests if mode == 'workspace' else None)
     selected_binaries = sum(bool(selected_names(binary, mode, skips))
                             for binary in ordered)
+    ordered = copy_runtime_binaries(ordered, mode)
+    copied_built = [{key: value for key, value in binary.items() if key != 'names'}
+                    for binary in ordered]
     Path(path).write_text(json.dumps({'mode': mode, 'skips': skips,
                                       'rootTests': root_tests,
-                                      'selected': selected, 'built': list(built.values()),
+                                      'selected': selected, 'built': copied_built,
                                       'selectedBinaries': selected_binaries,
                                       'binaries': ordered}))
     print(f'LANE_POPULATION prepared={selected} binaries={len(ordered)} mode={mode}')
@@ -283,8 +334,9 @@ def run_binary(binary, names, unprivileged, shard_env=None):
     if shard_env is not None:
         environment.update(shard_env)
     environment['CARGO_MANIFEST_DIR'] = binary['cwd']
+    runtime = Path(binary['runtimeRoot'])
     environment['LD_LIBRARY_PATH'] = (
-        f'{TARGET_ROOT}/debug/deps:{TARGET_ROOT}/debug:'
+        f'{runtime}/debug/deps:{runtime}/debug:'
         f'{environment.get("LD_LIBRARY_PATH", "")}'
     )
     with tempfile.TemporaryDirectory(prefix='libtest-',
@@ -349,6 +401,7 @@ def run(path, shard, shard_count):
     selections = shard_selections(manifest, shard_count)
     if shard < 0 or shard >= len(selections):
         raise ValueError('invalid shard index')
+    validate_manifest_executables(manifest)
     check_partition(manifest, selections)
     chosen = selections[shard]
     if not any(names for _, names in chosen):
@@ -373,7 +426,7 @@ def run(path, shard, shard_count):
     print(f'LANE_POPULATION shard={shard} selected={selected} '
           f'accounted={accounted} passed={passed} ignored={ignored} '
           f'binaries={len(chosen)}', flush=True)
-    if accounted != selected or failures:
+    if accounted < 1 or accounted != selected or failures:
         raise ValueError(f'shard {shard}: {accounted} tests accounted, '
                          f'expected {selected}; {failures} binaries failed')
 
@@ -385,6 +438,7 @@ def run_root(path):
     root_tests = manifest['rootTests']
     if not root_tests:
         raise ValueError('root-only test inventory is empty')
+    validate_manifest_executables(manifest)
     check_discovery(manifest['built'], manifest['binaries'], 'workspace',
                     manifest['skips'], root_tests)
     passed = 0

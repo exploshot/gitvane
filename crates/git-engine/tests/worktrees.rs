@@ -625,15 +625,15 @@ fn remove_worktree_clears_checkout_registration_and_staging_directories() {
         .collect::<Result<Vec<_>, _>>()
         .expect("common git directory entries must be readable");
     assert!(!admin_entries.is_empty());
-    assert!(
-        !admin_entries
-            .iter()
-            .any(|entry| { entry.file_name().to_string_lossy().starts_with(ADMIN_STAGING_PREFIX) })
-    );
+    assert!(!admin_entries.iter().any(|entry| {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        name.starts_with(ADMIN_STAGING_PREFIX) || name.starts_with(CHECKOUT_STAGING_PREFIX)
+    }));
 }
 
 #[test]
-fn remove_worktree_stages_beside_checkout_under_a_different_directory_root() {
+fn remove_worktree_uses_a_unique_sibling_under_a_different_directory_root() {
     let fixture = build_fixture("remove-outside-root");
     let checkout_root = tempfile::tempdir().expect("checkout root must be creatable");
     let checkout = checkout_root.path().join(FEATURE_WORKTREE_PATH);
@@ -651,11 +651,99 @@ fn remove_worktree_stages_beside_checkout_under_a_different_directory_root() {
     git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
         .expect("external worktree must be removed");
 
-    let staging_root = checkout_root.path().join(REMOVAL_STAGING_DIRECTORY);
     assert!(!checkout.exists());
-    assert!(staging_root.is_dir());
-    assert!(std::fs::read_dir(&staging_root).unwrap().next().is_none());
+    let sibling_entries =
+        std::fs::read_dir(checkout_root.path()).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+    assert_eq!(sibling_entries.len(), 0);
     assert!(!fixture.repo.commondir().join(REMOVAL_STAGING_DIRECTORY).exists());
+}
+
+#[test]
+fn remove_worktree_finishes_after_a_concurrent_staged_file_write() {
+    let fixture = build_fixture("remove-concurrent-staged-file");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let recovery = fixture.repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
+    let (stage_tx, stage_rx) = std::sync::mpsc::channel::<PathBuf>();
+    let (written_tx, written_rx) = std::sync::mpsc::channel();
+    let writer = std::thread::spawn(move || {
+        let stage = stage_rx.recv().unwrap();
+        std::fs::write(stage.join(STAGED_CHECKOUT_DIRECTORY).join(MACOS_FINDER_FILE), b"finder")
+            .unwrap();
+        written_tx.send(stage).unwrap();
+    });
+    let mut staged = None;
+    git_engine::remove_worktree_with(repo_path(&fixture), &added.worktree.path, 0, |_| {
+        let markers = std::fs::read_dir(&recovery).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+        assert_eq!(markers.len(), 1);
+        let bytes = std::fs::read(markers[0].path()).unwrap();
+        let record: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let path = PathBuf::from(record["staging"].as_str().unwrap());
+        stage_tx.send(path).unwrap();
+        staged = Some(written_rx.recv().unwrap());
+    })
+    .unwrap();
+    writer.join().unwrap();
+    let staged = staged.unwrap();
+    assert!(!staged.exists());
+    assert!(!Path::new(&added.worktree.path).exists());
+    assert!(!recovery.exists());
+    assert!(!fixture.path.join(REMOVAL_STAGING_DIRECTORY).exists());
+}
+
+#[test]
+fn prune_finishes_a_legacy_staging_root_with_only_finder_metadata() {
+    let fixture = build_fixture("prune-legacy-finder-root");
+    let root = fixture.path.join(REMOVAL_STAGING_DIRECTORY);
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join(MACOS_FINDER_FILE), b"finder").unwrap();
+
+    let result = git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
+
+    assert!(!root.exists());
+    assert!(result.unrecovered_staged_paths.is_empty());
+}
+
+#[test]
+fn prune_finishes_a_recorded_orphan_with_finder_metadata() {
+    let fixture = build_fixture("prune-recorded-orphan-finder");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        git_engine::remove_worktree_with(repo_path(&fixture), &added.worktree.path, 0, |_| {
+            panic!("interrupt after recording and staging");
+        })
+    }));
+    assert!(interrupted.is_err());
+    let recovery = fixture.repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
+    let markers = std::fs::read_dir(&recovery).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+    assert_eq!(markers.len(), 1);
+    let record: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(markers[0].path()).unwrap()).unwrap();
+    let staged = PathBuf::from(record["staging"].as_str().unwrap());
+    std::fs::write(staged.join(MACOS_FINDER_FILE), b"finder").unwrap();
+
+    let result = git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
+
+    assert_eq!(result.staged_path_outcomes.len(), 1);
+    assert_eq!(result.staged_path_outcomes[0].path, staged.to_str().unwrap());
+    assert_eq!(result.staged_path_outcomes[0].status, git_engine::StagedPathStatus::Completed);
+    assert!(!staged.exists());
+    assert!(!recovery.exists());
+    assert!(!Path::new(&added.worktree.path).exists());
+    assert!(!fixture.path.join(REMOVAL_STAGING_DIRECTORY).exists());
 }
 
 #[test]
@@ -1663,7 +1751,10 @@ fn prune_replays_recorded_removal_across_checkout_admin_and_partial_deletion_cra
         assert!(!removal.marker.exists());
         assert!(!removal.staging.exists());
         if matches!(crash_point, CrashPoint::BeforeCheckoutRename) {
-            assert!(result.recovered_staged_paths.is_empty());
+            assert_eq!(
+                result.recovered_staged_paths,
+                vec![removal.staging.to_str().unwrap().to_owned()]
+            );
             assert!(removal.checkout.exists());
             assert!(removal.admin.exists());
         } else {

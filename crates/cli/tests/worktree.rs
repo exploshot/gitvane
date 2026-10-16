@@ -709,8 +709,8 @@ fn worktree_prune_lists_unrecovered_staging_without_deleting_it() {
     let output = gv_in(&fixture.path, ["worktree", "prune"]);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let human = String::from_utf8(output.stdout).unwrap();
-    assert!(human.contains(&format!("Unrecovered staging path {}", legacy.display())));
-    assert!(human.contains(&format!("Unrecovered staging path {}", staging_dir.display())));
+    assert!(human.contains(&format!("Staging path requires attention {}", legacy.display())));
+    assert!(human.contains(&format!("Staging path requires attention {}", staging_dir.display())));
     assert!(legacy.join(STAGED_FILE).exists());
     assert!(staging_dir.join(STAGED_FILE).exists());
 }
@@ -743,7 +743,7 @@ fn worktree_prune_reports_unreadable_record_path_in_json_and_human_output() {
     let output = gv_in(&fixture.path, ["worktree", "prune"]);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let human = String::from_utf8(output.stdout).unwrap();
-    assert!(human.contains(&format!("Unrecovered staging path {}", marker.display())));
+    assert!(human.contains(&format!("Staging path requires attention {}", marker.display())));
     assert!(marker.exists());
 }
 
@@ -753,7 +753,6 @@ fn staged_recorded_cli_removal(fixture: &common::Fixture, name: &str) -> std::pa
 
     const CHECKOUT_STAGING_PREFIX: &str = "gitvane-worktree-removal-";
     const ADMIN_STAGING_PREFIX: &str = "gitvane-worktree-admin-removal-";
-    const STAGING_ROOT: &str = "gitvane-worktree-removal-staging";
     const RECOVERY_ROOT: &str = "gitvane-worktree-removal-recovery";
     const RECORD_VERSION: u8 = 1;
 
@@ -763,8 +762,7 @@ fn staged_recorded_cli_removal(fixture: &common::Fixture, name: &str) -> std::pa
     let repo = git2::Repository::open(&fixture.path).unwrap();
     let common = repo.commondir().canonicalize().unwrap();
     let admin = common.join("worktrees").join(name);
-    let root = checkout.parent().unwrap().join(STAGING_ROOT);
-    std::fs::create_dir_all(&root).unwrap();
+    let root = checkout.parent().unwrap();
     let staging =
         tempfile::Builder::new().prefix(CHECKOUT_STAGING_PREFIX).tempdir_in(&root).unwrap().keep();
     let admin_temp =
@@ -793,6 +791,7 @@ fn staged_recorded_cli_removal(fixture: &common::Fixture, name: &str) -> std::pa
     )
     .unwrap();
     std::fs::rename(&checkout, staging.join("checkout")).unwrap();
+    std::fs::write(staging.join(".DS_Store"), b"finder").unwrap();
     std::fs::rename(&admin, &staged_admin).unwrap();
     staging
 }
@@ -810,6 +809,10 @@ fn worktree_prune_json_reports_repository_recorded_recovery() {
     let data = &reply["result"]["data"];
     assert_eq!(data["recoveredStagedPaths"], serde_json::json!([staging]));
     assert_eq!(data["unrecoveredStagedPaths"], serde_json::json!([]));
+    assert_eq!(
+        data["stagedPathOutcomes"],
+        serde_json::json!([{"path": staging, "status": "completed"}])
+    );
     assert!(!staging.exists());
 }
 
@@ -823,7 +826,7 @@ fn worktree_prune_human_output_names_repository_recorded_recovery() {
 
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let human = String::from_utf8(output.stdout).unwrap();
-    assert!(human.contains(&format!("Recovered staged directory {}", staging.display())));
+    assert!(human.contains(&format!("Completed staged removal {}", staging.display())));
     assert!(!staging.exists());
 }
 
@@ -868,7 +871,7 @@ fn worktree_prune_reports_untrusted_marker_outside_known_checkout_parents() {
     assert!(
         String::from_utf8(output.stdout)
             .unwrap()
-            .contains(&format!("Unrecovered staging path {}", marker.display()))
+            .contains(&format!("Staging path requires attention {}", marker.display()))
     );
 }
 

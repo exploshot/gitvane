@@ -709,6 +709,20 @@ pub fn remove_staged_directory_with(
     }
 }
 
+pub fn remove_staged_directory_until_done(
+    mut remove: impl FnMut() -> io::Result<bool>,
+) -> io::Result<bool> {
+    for attempt in 0..MAX_STAGED_DELETE_ATTEMPTS {
+        if remove()? {
+            return Ok(true);
+        }
+        if attempt + 1 < MAX_STAGED_DELETE_ATTEMPTS {
+            thread::sleep(STAGED_DELETE_RETRY_DELAY);
+        }
+    }
+    Ok(false)
+}
+
 #[cfg(unix)]
 pub fn remove_staged_directory_without_checkout(
     path: &Path,

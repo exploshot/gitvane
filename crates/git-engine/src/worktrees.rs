@@ -1610,21 +1610,12 @@ fn remove_worktree_internal(
         remove_removal_record(&record_path, REMOVE_OPERATION)?;
         return Ok(state);
     }
-    let staging_root = checkout
+    let staging_parent = checkout
         .parent()
-        .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT))?
-        .join(REMOVAL_STAGING_DIRECTORY);
-    std::fs::create_dir_all(&staging_root)
-        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
-    if !std::fs::symlink_metadata(&staging_root)
-        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?
-        .is_dir()
-    {
-        return Err(invalid_worktree(REMOVE_OPERATION, INVALID_REMOVAL_STAGING_DIRECTORY));
-    }
+        .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT))?;
     let staging = tempfile::Builder::new()
         .prefix(REMOVAL_STAGING_PREFIX)
-        .tempdir_in(&staging_root)
+        .tempdir_in(staging_parent)
         .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
     let staged = staging.path().join(STAGED_CHECKOUT_DIRECTORY);
     admin_staging.close().map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
@@ -1729,19 +1720,21 @@ fn remove_staged_directory(path: &Path) -> std::io::Result<()> {
 #[cfg(unix)]
 fn remove_recorded_checkout(record: &RemovalRecord) -> std::io::Result<()> {
     let staged = record.staging.join(STAGED_CHECKOUT_DIRECTORY);
-    let entries = crate::staged_directory_removal::record_staged_checkout_snapshot(
-        &record.staging,
-        STAGED_CHECKOUT_DIRECTORY,
-        (record.staging_identity.device, record.staging_identity.inode),
-        (record.checkout_identity.device, record.checkout_identity.inode),
-    )?;
-    crate::staged_directory_removal::remove_snapshot_directory_bound(
-        &staged,
-        &entries,
-        (record.staging_identity.device, record.staging_identity.inode),
-        (record.checkout_identity.device, record.checkout_identity.inode),
-        GITLINK_FILE,
-    )
+    crate::staged_directory_removal::remove_staged_directory_with(&staged, |_| {
+        let entries = crate::staged_directory_removal::record_staged_checkout_snapshot(
+            &record.staging,
+            STAGED_CHECKOUT_DIRECTORY,
+            (record.staging_identity.device, record.staging_identity.inode),
+            (record.checkout_identity.device, record.checkout_identity.inode),
+        )?;
+        crate::staged_directory_removal::remove_snapshot_directory_bound(
+            &staged,
+            &entries,
+            (record.staging_identity.device, record.staging_identity.inode),
+            (record.checkout_identity.device, record.checkout_identity.inode),
+            GITLINK_FILE,
+        )
+    })
 }
 
 #[cfg(not(unix))]
@@ -2260,6 +2253,21 @@ pub struct WorktreePruneResult {
     pub pruned_registrations: Vec<Worktree>,
     pub recovered_staged_paths: Vec<String>,
     pub unrecovered_staged_paths: Vec<String>,
+    pub staged_path_outcomes: Vec<StagedPathOutcome>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StagedPathOutcome {
+    pub path: String,
+    pub status: StagedPathStatus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StagedPathStatus {
+    Completed,
+    RequiresAttention,
 }
 
 pub fn prune_worktrees(repo_path: &str) -> Result<WorktreePruneResult, Error> {
@@ -2294,8 +2302,57 @@ pub fn prune_worktrees_with(
         }
     }
 
-    let (recovered_staged_paths, mut unrecovered_staged_paths) =
+    let (mut recovered_staged_paths, mut unrecovered_staged_paths) =
         recover_staged_removals(&common, &mut checkout_parents, &mut before_recovery)?;
+    for parent in &checkout_parents {
+        let root = parent.join(REMOVAL_STAGING_DIRECTORY);
+        let RemovalObservation::Directory(identity) = observe_removal_directory(&root)? else {
+            continue;
+        };
+        #[cfg(not(unix))]
+        let _ = identity;
+        let mut removable = true;
+        for entry in std::fs::read_dir(&root)
+            .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?
+        {
+            let entry = entry.map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+            if entry.file_name() != std::ffi::OsStr::new(MACOS_FINDER_FILE)
+                || !entry
+                    .file_type()
+                    .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?
+                    .is_file()
+            {
+                removable = false;
+                break;
+            }
+        }
+        if removable {
+            #[cfg(unix)]
+            let removed =
+                crate::staged_directory_removal::remove_staged_directory_until_done(|| {
+                    crate::staged_directory_removal::remove_staged_directory_without_checkout(
+                        &root,
+                        None,
+                        MACOS_FINDER_FILE,
+                        (identity.device, identity.inode),
+                    )
+                });
+            #[cfg(not(unix))]
+            let removed =
+                crate::staged_directory_removal::remove_staged_directory_until_done(|| {
+                    crate::staged_directory_removal::remove_staged_directory_without_checkout(
+                        &root,
+                        None,
+                        MACOS_FINDER_FILE,
+                    )
+                });
+            if !removed.map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))? {
+                unrecovered_staged_paths.push(path_as_string(&root, PRUNE_OPERATION)?);
+            }
+        }
+    }
+    recovered_staged_paths.sort();
+    recovered_staged_paths.dedup();
     let names = repo.worktrees().map_err(|err| git_err(LIST_OPERATION, err))?;
     let mut pruned = Vec::new();
     for name in names.iter() {
@@ -2313,10 +2370,20 @@ pub fn prune_worktrees_with(
     unrecovered_staged_paths.extend(list_unrecovered_staged_removals(&common, &checkout_parents)?);
     unrecovered_staged_paths.sort();
     unrecovered_staged_paths.dedup();
+    let mut staged_path_outcomes = recovered_staged_paths
+        .iter()
+        .map(|path| StagedPathOutcome { path: path.clone(), status: StagedPathStatus::Completed })
+        .chain(unrecovered_staged_paths.iter().map(|path| StagedPathOutcome {
+            path: path.clone(),
+            status: StagedPathStatus::RequiresAttention,
+        }))
+        .collect::<Vec<_>>();
+    staged_path_outcomes.sort_by(|left, right| left.path.cmp(&right.path));
     Ok(WorktreePruneResult {
         pruned_registrations: pruned,
         recovered_staged_paths,
         unrecovered_staged_paths,
+        staged_path_outcomes,
     })
 }
 
@@ -2473,9 +2540,12 @@ fn removal_record_matches(common: &Path, marker: &Path, record: &RemovalRecord) 
     let Some(admin_name) = record.admin.file_name() else {
         return false;
     };
-    let staging_root = checkout_parent.join(REMOVAL_STAGING_DIRECTORY);
+    let legacy_staging_root = checkout_parent.join(REMOVAL_STAGING_DIRECTORY);
     record.version == REMOVAL_RECORD_VERSION
-        && std::fs::symlink_metadata(&staging_root).is_ok_and(|metadata| metadata.is_dir())
+        && (record.staging.parent() == Some(checkout_parent)
+            || (record.staging.parent() == Some(legacy_staging_root.as_path())
+                && std::fs::symlink_metadata(&legacy_staging_root)
+                    .is_ok_and(|metadata| metadata.is_dir())))
         && record.checkout.is_absolute()
         && record.staging.is_absolute()
         && record.admin.is_absolute()
@@ -2483,7 +2553,6 @@ fn removal_record_matches(common: &Path, marker: &Path, record: &RemovalRecord) 
         && ![&record.checkout, &record.staging, &record.admin, &record.staged_admin]
             .iter()
             .any(|path| has_parent_component(path))
-        && record.staging.parent() == Some(staging_root.as_path())
         && record.staging.file_name() == marker.file_name()
         && removal_path_matches(&record.admin, &common.join(WORKTREE_ADMIN_DIR).join(admin_name))
         && record.staged_admin.parent().is_some_and(|parent| removal_path_matches(parent, common))
@@ -2677,7 +2746,7 @@ fn recover_staged_removal(record: &RemovalRecord, marker: &Path) -> Result<Optio
             return Ok(None);
         }
         remove_removal_record(marker, PRUNE_OPERATION)?;
-        return Ok(None);
+        return Ok(Some(path_as_string(&record.staging, PRUNE_OPERATION)?));
     }
     if admin == RemovalMatch::Present && admin_modules_present(&record.admin)?
         || staged_admin == RemovalMatch::Present && admin_modules_present(&record.staged_admin)?
@@ -2762,22 +2831,24 @@ fn remove_recorded_staging_directory(record: &RemovalRecord, marker: &Path) -> R
     #[cfg(not(unix))]
     let _ = marker;
     #[cfg(unix)]
-    let removed = if record.provenance_file {
-        crate::staged_directory_removal::remove_staged_directory_without_checkout_recorded(
-            &record.staging,
-            REMOVAL_PROVENANCE_FILE,
-            MACOS_FINDER_FILE,
-            (record.staging_identity.device, record.staging_identity.inode),
-            |path, identity| record_removal_record_quarantine(marker, record, path, identity),
-        )
-    } else {
-        crate::staged_directory_removal::remove_staged_directory_without_checkout(
-            &record.staging,
-            None,
-            MACOS_FINDER_FILE,
-            (record.staging_identity.device, record.staging_identity.inode),
-        )
-    };
+    let removed = crate::staged_directory_removal::remove_staged_directory_until_done(|| {
+        if record.provenance_file {
+            crate::staged_directory_removal::remove_staged_directory_without_checkout_recorded(
+                &record.staging,
+                REMOVAL_PROVENANCE_FILE,
+                MACOS_FINDER_FILE,
+                (record.staging_identity.device, record.staging_identity.inode),
+                |path, identity| record_removal_record_quarantine(marker, record, path, identity),
+            )
+        } else {
+            crate::staged_directory_removal::remove_staged_directory_without_checkout(
+                &record.staging,
+                None,
+                MACOS_FINDER_FILE,
+                (record.staging_identity.device, record.staging_identity.inode),
+            )
+        }
+    });
     #[cfg(not(unix))]
     let removed = crate::staged_directory_removal::remove_staged_directory_without_checkout(
         &record.staging,
@@ -2874,14 +2945,15 @@ fn recover_provenance_removal(
         return Ok(None);
     }
     #[cfg(unix)]
-    let removed =
+    let removed = crate::staged_directory_removal::remove_staged_directory_until_done(|| {
         crate::staged_directory_removal::remove_staged_directory_without_checkout_recorded(
             &provenance.staging_directory,
             REMOVAL_PROVENANCE_FILE,
             MACOS_FINDER_FILE,
             validated.staging_identity,
             |path, identity| record_removal_quarantine(marker, provenance, path, identity),
-        );
+        )
+    });
     #[cfg(not(unix))]
     let removed = crate::staged_directory_removal::remove_staged_directory_without_checkout(
         &provenance.staging_directory,
@@ -2953,12 +3025,11 @@ fn provenance_paths_match(
     if provenance.repository_identity.as_path() != common
         || provenance.token != name
         || provenance.staging_directory.file_name().and_then(|name| name.to_str()) != Some(name)
-        || provenance.staging_directory.parent()
-            != provenance
-                .original_checkout
-                .parent()
-                .map(|parent| parent.join(REMOVAL_STAGING_DIRECTORY))
-                .as_deref()
+        || !provenance.original_checkout.parent().is_some_and(|parent| {
+            provenance.staging_directory.parent() == Some(parent)
+                || provenance.staging_directory.parent()
+                    == Some(parent.join(REMOVAL_STAGING_DIRECTORY).as_path())
+        })
         || provenance.admin.parent() != Some(common.join(WORKTREE_ADMIN_DIR).as_path())
         || !absolute_normal_path(&provenance.original_checkout)
         || !absolute_normal_path(&provenance.admin)
@@ -3046,7 +3117,9 @@ fn provenance_paths_match(
         }
         Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
     };
-    if canonical_staging_root != canonical_parent.join(REMOVAL_STAGING_DIRECTORY) {
+    if canonical_staging_root != canonical_parent
+        && canonical_staging_root != canonical_parent.join(REMOVAL_STAGING_DIRECTORY)
+    {
         return Ok(false);
     }
     Ok(true)

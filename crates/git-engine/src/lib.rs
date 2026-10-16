@@ -323,13 +323,13 @@ pub use working_file::{
     save_working_file,
 };
 pub use worktrees::{
-    MAX_WORKTREE_STATE_PATHS, WorktreePlacement, WorktreePruneResult, add_detached_worktree,
-    add_worktree, add_worktree_at_revision, add_worktree_at_revision_with_placement,
-    add_worktree_from_start, add_worktree_from_start_with_placement, add_worktree_with_placement,
-    get_worktree_state, get_worktree_states, list_worktrees, preview_worktree_removal_with_branch,
-    prune_worktrees, prune_worktrees_with, remove_worktree, remove_worktree_registration,
-    remove_worktree_with, remove_worktree_with_branch, set_worktree_lock,
-    validate_worktree_state_paths,
+    MAX_WORKTREE_STATE_PATHS, StagedPathOutcome, StagedPathStatus, WorktreePlacement,
+    WorktreePruneResult, add_detached_worktree, add_worktree, add_worktree_at_revision,
+    add_worktree_at_revision_with_placement, add_worktree_from_start,
+    add_worktree_from_start_with_placement, add_worktree_with_placement, get_worktree_state,
+    get_worktree_states, list_worktrees, preview_worktree_removal_with_branch, prune_worktrees,
+    prune_worktrees_with, remove_worktree, remove_worktree_registration, remove_worktree_with,
+    remove_worktree_with_branch, set_worktree_lock, validate_worktree_state_paths,
 };
 
 mod history_stream;

@@ -12,7 +12,7 @@ import { COMMIT_ROW_SELECT_ATTRIBUTE } from '@/constants/graphRefMenu'
 import { COMMIT_HOVER, COMMIT_HOVER_KEYS } from '@/constants/commitHover'
 import { COMMIT_DETAILS_SHORTCUT } from '@/constants/keyboardShortcuts'
 import { INDEX_RECOVERY_MS, INDEX_ROW_HEIGHT, logicalScroll, physicalScroll } from '@/composables/useIndexedHistory'
-import { INDEX_FAILURE_MAX_ATTEMPTS, INDEX_START_OPERATION } from '@/constants/indexedHistory'
+import { INDEX_FAILURE_MAX_ATTEMPTS } from '@/constants/indexedHistory'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -194,6 +194,7 @@ it('resolves deep selection ranges from indexed commit positions and keeps missi
   expect(rangeCalls.some(([, request]) => request.start === firstPosition && request.snapshot === 'deep-range')).toBe(true)
 })
 
+// see NGG-1964
 it('retries a failed commit index and clears its repository error', async () => {
   const pinia = createPinia()
   const repository = useRepositoryStore(pinia)
@@ -211,7 +212,7 @@ it('retries a failed commit index and clears its repository error', async () => 
     },
     global: { plugins: [pinia], stubs: { GcCommitGraphCanvas: true, GcCommitGraphRow: true } },
   })
-  const message = useMessagesStore(pinia).items.find(item => item.key === JSON.stringify(['indexing', '/repo', null, INDEX_START_OPERATION]))
+  const message = useMessagesStore(pinia).items.find(item => item.key === 'history-index:/repo')
 
   expect(message).toBeDefined()
   await useMessagesStore(pinia).act(message!.id)

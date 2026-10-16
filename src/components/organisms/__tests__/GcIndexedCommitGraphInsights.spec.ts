@@ -11,7 +11,7 @@ import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { GRAPH_COLUMN_DEFAULTS } from '@/constants/graphWorkspace'
 import { INDEX_ROW_HEIGHT, physicalScroll } from '@/composables/useIndexedHistory'
-import { INDEX_ACTIVITY_OPERATION, INDEX_START_OPERATION, INDEX_VISIBLE_ROW_PADDING } from '@/constants/indexedHistory'
+import { INDEX_ACTIVITY_OPERATION, INDEX_VISIBLE_ROW_PADDING } from '@/constants/indexedHistory'
 import { GRAPH_HEAT_RANGE_LIMIT, GRAPH_HEAT_REQUEST_DELAY_MS, GRAPH_INSIGHTS_COPY, GRAPH_MINIMAP_MAX_BINS } from '@/constants/graphInsights'
 import { graphDateBounds } from '@/composables/graphInsights'
 import { IpcApiError } from '@/api/ipcResult'
@@ -180,6 +180,7 @@ it('routes a history index failure to messages while keeping the graph surface',
   expect(useMessagesStore().items.some(item => item.text === 'Index service unavailable')).toBe(true)
 })
 
+// see NGG-1964
 it('retains one indexed history failure across code changes, navigation and unmount until indexing succeeds', async () => {
   commands.getCommitIndexStatus.mockImplementation(() => new Promise(() => {}))
   const pinia = createPinia()
@@ -189,7 +190,7 @@ it('retains one indexed history failure across code changes, navigation and unmo
   const wrapper = graph(pinia)
   await nextTick()
   const messages = useMessagesStore(pinia)
-  const key = JSON.stringify(['indexing', '/repo', null, INDEX_START_OPERATION])
+  const key = 'history-index:/repo'
   const first = messages.items.find(item => item.key === key)
   expect(first).toBeDefined()
 
@@ -208,10 +209,52 @@ it('retains one indexed history failure across code changes, navigation and unmo
   await nextTick()
   repository.commitIndexError = null
   await nextTick()
+  expect(messages.items.filter(item => item.key === key)).toHaveLength(1)
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: {
+    refs: [], snapshot: 'recovered', indexedCount: 0, totalCount: 0, isComplete: true,
+  } })
+  await messages.act(first!.id)
+  await vi.advanceTimersByTimeAsync(0)
   expect(messages.items.filter(item => item.key === key)).toHaveLength(0)
   reopened.unmount()
 })
 
+// see NGG-1964
+it('shares one repository index failure across startup and status responses', async () => {
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'error', error: {
+    code: 'transport', message: 'Status index failure',
+  } })
+  const pinia = createPinia()
+  const repository = useRepositoryStore(pinia)
+  repository.repoPath = '/repo'
+  repository.commitIndexError = { code: 'git', message: 'Startup index failure' }
+  const wrapper = graph(pinia)
+  const messages = useMessagesStore(pinia)
+  const tasks = useBackgroundTasksStore(pinia)
+  expect(messages.items).toHaveLength(1)
+  expect(tasks.failures).toHaveLength(1)
+  const messageId = messages.items[0]!.id
+  const failureId = tasks.failures[0]!.id
+  await vi.advanceTimersByTimeAsync(0)
+  expect(messages.items).toMatchObject([{
+    id: messageId, key: 'history-index:/repo', text: 'Status index failure', failure: { code: 'transport' },
+  }])
+  expect(tasks.failures).toMatchObject([{ id: failureId, messageKey: 'history-index:/repo' }])
+  expect(messages.items[0]?.action?.disabled?.()).toBe(false)
+  expect(tasks.failures[0]?.retry?.available()).toBe(true)
+
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: {
+    refs: [], snapshot: 'recovered', indexedCount: 0, totalCount: 0, isComplete: true,
+  } })
+  await messages.act(messageId)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(messages.items).toHaveLength(0)
+  expect(tasks.failures).toHaveLength(0)
+  expect(repository.commitIndexError).toBeNull()
+  wrapper.unmount()
+})
+
+// see NGG-1964
 it('keeps graph startup and backend activity failures separate through graph recovery', async () => {
   commands.getCommitIndexStatus.mockImplementation(() => new Promise(() => {}))
   const pinia = createPinia()
@@ -226,7 +269,7 @@ it('keeps graph startup and backend activity failures separate through graph rec
   expect(tasks.failures).toHaveLength(1)
   const first = messages.items[0]!
   const failureId = tasks.failures[0]!.id
-  expect(first.key).toBe(JSON.stringify(['indexing', '/repo', null, INDEX_START_OPERATION]))
+  expect(first.key).toBe('history-index:/repo')
   expect(tasks.failures[0]?.messageKey).toBe(first.key)
   expect(first.action).toBeDefined()
 
@@ -240,6 +283,12 @@ it('keeps graph startup and backend activity failures separate through graph rec
 
   repository.commitIndexError = null
   await nextTick()
+  expect(messages.items).toHaveLength(2)
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: {
+    refs: [], snapshot: 'recovered', indexedCount: 0, totalCount: 0, isComplete: true,
+  } })
+  await messages.act(first.id)
+  await vi.advanceTimersByTimeAsync(0)
   expect(messages.items).toMatchObject([{ text: 'Background index failed' }])
   expect(tasks.failures).toMatchObject([{ id: activityFailureId, message: 'Background index failed' }])
   messages.dismiss(messages.items[0]!.id)

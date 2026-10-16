@@ -10,7 +10,7 @@ import { useIndexedCommitReveal } from '@/composables/useIndexedCommitReveal'
 import type { GraphRevealTarget } from '@/composables/useGraphDisplayRows'
 import { buildIndexedRowMapping } from '@/composables/useIndexedRowMapping'
 import { useWorktreeRowGroups } from '@/composables/useWorktreeRowGroups'
-import { INDEX_COPY, INDEX_OVERSCAN_ROWS, INDEX_START_OPERATION, INDEX_VISIBLE_ROW_PADDING } from '@/constants/indexedHistory'
+import { INDEX_COPY, INDEX_OVERSCAN_ROWS, INDEX_VISIBLE_ROW_PADDING } from '@/constants/indexedHistory'
 import { GRAPH_INSIGHTS_COPY, GRAPH_HEAT_ALPHA_BASE, GRAPH_HEAT_ALPHA_RANGE, GRAPH_HEAT_RGB, GRAPH_HEAT_SATURATION, GRAPH_HEAT_STRIPE_WIDTH_PX } from '@/constants/graphInsights'
 import { graphDateWindow } from '@/composables/graphInsights'
 import type { GraphDateSelection, GraphHeatMetric } from '@/composables/graphInsights'
@@ -33,7 +33,6 @@ import { interfaceCoordinateScale } from '@/composables/interfaceScale'
 import { registerHistoryScrollSurface } from '@/composables/historyScrollAnchor'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
 import { commands } from '@/api/ipcCommands'
 import { commitRange, type CommitRangeResult } from '@/utils/commitSelection'
@@ -89,28 +88,17 @@ function indexedNode(position: number): CommitNode | undefined {
 const indexedLayout = computed(() => history.retiredLayout.value.size === 0 ? history.layout.value
   : new Map([...history.retiredLayout.value, ...history.layout.value]))
 const toasts = useToastStore()
-const tasks = useBackgroundTasksStore()
 const repositoryStore = useRepositoryStore()
 const snapshotRefsBySha = computed(() => graphPageRefsBySha(history.refs.value, repositoryStore.branches))
 const { commitIndexError, repoPath } = storeToRefs(repositoryStore)
 const activeIndexError = computed(() => history.snapshot.value === null && repoPath.value === props.repositoryKey
   ? commitIndexError.value : null)
-let indexOwnerActive = true
-onBeforeUnmount(() => { indexOwnerActive = false })
-watch([() => props.repositoryKey, activeIndexError], ([repositoryKey, indexError], previous) => {
-  if (indexError !== null && repositoryKey !== null) {
-    tasks.recordFailure({ kind: 'indexing', repoPath: repositoryKey, identityKey: INDEX_START_OPERATION }, indexError.message, {
-      available: () => indexOwnerActive && props.repositoryKey === repositoryKey,
-      run: () => { history.retry() },
-    }, true, indexError.code)
-  } else {
-    if (repositoryKey !== null && (history.snapshot.value !== null
-      || previous?.[0] === repositoryKey && previous[1] !== null && commitIndexError.value === null)) {
-      if (history.snapshot.value !== null) repositoryStore.clearCommitIndexError(repositoryKey)
-      tasks.resolveFailure({ kind: 'indexing', repoPath: repositoryKey, subject: null, identityKey: INDEX_START_OPERATION })
-    }
-  }
+watch(activeIndexError, indexError => {
+  if (indexError !== null) history.reportStartupFailure(indexError)
 }, { immediate: true })
+watch(history.snapshot, snapshot => {
+  if (snapshot !== null && props.repositoryKey !== null) repositoryStore.clearCommitIndexError(props.repositoryKey)
+})
 const groups = useWorktreeRowGroups(toRef(props, 'repositoryKey'), history.snapshot, history.indexedCount, history.isComplete,
   toRef(props, 'worktrees'), toRef(props, 'commits'), message => {
     const key = `history-wip-positions:${props.repositoryKey}`

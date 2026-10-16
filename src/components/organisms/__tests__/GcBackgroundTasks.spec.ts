@@ -8,7 +8,7 @@ import { listen } from '@tauri-apps/api/event'
 import GcBackgroundTasks from '@/components/organisms/GcBackgroundTasks.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import { BACKGROUND_TASK_ANNOUNCE_MS, BACKGROUND_TASK_COPY, BACKGROUND_TASK_REVEAL_MS } from '@/constants/backgroundTasks'
-import { INDEX_ACTIVITY_OPERATION, INDEX_START_OPERATION } from '@/constants/indexedHistory'
+import { INDEX_ACTIVITY_OPERATION } from '@/constants/indexedHistory'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 
@@ -115,6 +115,7 @@ describe('GcBackgroundTasks', () => {
     vi.mocked(isTauri).mockReturnValue(false)
   })
 
+  // see NGG-1964
   it('resolves backend activity without clearing a failed graph startup', async () => {
     vi.mocked(isTauri).mockReturnValue(true)
     let publish: ((event: { payload: unknown }) => void) | undefined
@@ -125,7 +126,7 @@ describe('GcBackgroundTasks', () => {
     const { tasks, messages, wrapper } = setup()
     await flushPromises()
     const retry = vi.fn()
-    const firstId = tasks.recordFailure({ kind: 'indexing', repoPath: '/repo', identityKey: INDEX_START_OPERATION },
+    const firstId = tasks.recordFailure({ kind: 'indexing', repoPath: '/repo' },
       'Graph failed', retryAlways(retry))
     expect(tasks.failures).toHaveLength(1)
     expect(messages.items).toHaveLength(1)
@@ -139,7 +140,7 @@ describe('GcBackgroundTasks', () => {
 
     expect(tasks.failures).toHaveLength(2)
     expect(messages.items).toHaveLength(2)
-    expect(tasks.failures.find(failure => failure.id === firstId)).toMatchObject({ identityKey: INDEX_START_OPERATION, message: 'Graph failed' })
+    expect(tasks.failures.find(failure => failure.id === firstId)).toMatchObject({ identityKey: null, message: 'Graph failed' })
     expect(messages.items.find(item => item.id === messageId)).toMatchObject({ text: 'Graph failed', count: 1 })
     const activityFailure = tasks.failures.find(failure => failure.identityKey === INDEX_ACTIVITY_OPERATION)
     expect(activityFailure).toMatchObject({ message: 'Backend failed', retry: null })
@@ -148,7 +149,7 @@ describe('GcBackgroundTasks', () => {
     expect(messages.items).toMatchObject([{ id: messageId, text: 'Graph failed' }])
     tasks.retry(firstId)
     expect(retry).toHaveBeenCalledOnce()
-    tasks.resolveFailure({ kind: 'indexing', repoPath: '/repo', subject: null, identityKey: INDEX_START_OPERATION })
+    tasks.resolveFailure({ kind: 'indexing', repoPath: '/repo', subject: null, identityKey: null })
     expect(tasks.failures).toHaveLength(0)
     expect(messages.items).toHaveLength(0)
     wrapper.unmount()

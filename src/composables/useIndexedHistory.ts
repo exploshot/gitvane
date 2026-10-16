@@ -2,7 +2,7 @@ import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
 
 import { errorMessage, ipcErrorCode, isJobCancelled, isJobSuperseded } from '@/utils/ipcError'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
-import { INDEX_BACKGROUND_MIN_NEW_COMMITS, INDEX_BUSY_ERROR_CODE, INDEX_COPY, INDEX_FAILURE_MAX_ATTEMPTS, INDEX_RETRY_MULTIPLIER, INDEX_START_OPERATION, INDEX_STATUS_RETRIES, INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS, INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS } from '@/constants/indexedHistory'
+import { INDEX_BACKGROUND_MIN_NEW_COMMITS, INDEX_BUSY_ERROR_CODE, INDEX_COPY, INDEX_FAILURE_MAX_ATTEMPTS, INDEX_RETRY_MULTIPLIER, INDEX_STATUS_RETRIES, INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS, INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS } from '@/constants/indexedHistory'
 import { isCommitNodeArray } from '@/stores/repository'
 import { isGraphPageRef } from '@/composables/graphPageRefs'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -137,6 +137,12 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     if (progressTask === null) return
     progressFailure = tasks.fail(progressTask, message, retryOwner, true, code)
     progressTask = null
+  }
+  function reportStartupFailure(failure: IpcError): void {
+    if (progressPath === null || progressPath !== path.value || snapshot.value !== null) return
+    statusError.value = failure.message
+    statusIpcError.value = failure
+    failProgress(failure.message, failure.code)
   }
   function queueProgress(): void {
     if (progressTask !== null || path.value === null) return
@@ -378,9 +384,6 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
         failProgress(INDEX_COPY.invalidStatus)
         return
       }
-      if (token === null && (owned === generation || disposed && owned + 1 === generation)) {
-        tasks.resolveFailure({ kind: 'indexing', repoPath: repo, subject: null, identityKey: INDEX_START_OPERATION })
-      }
       if (owned !== generation || disposed) return
       statusFailures = 0
       transientStatusAttempts = 0
@@ -465,5 +468,5 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     if (timer !== null) clearTimeout(timer)
     if (frame !== null) cancelAnimationFrame(frame)
   })
-  return { nodes, nodesBySha, layout, retiredNodes, retiredLayout, indexedCount, totalCount, isComplete, snapshot, refs, error, ipcError, layoutPending, request, restart, retry }
+  return { nodes, nodesBySha, layout, retiredNodes, retiredLayout, indexedCount, totalCount, isComplete, snapshot, refs, error, ipcError, layoutPending, request, restart, retry, reportStartupFailure }
 }

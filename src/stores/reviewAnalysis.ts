@@ -737,10 +737,11 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const key = failureMessageKey(review, source)
       const failure = record.failures[source]
       if (failure === undefined || failure.code === CREDENTIAL_STORE_PENDING_CODE) return
-      const hasFailure = (): boolean => this.active.failures[source] !== undefined
-        || kind === REVIEW_FAILURE_SOURCE.page && Object.values(this.records).some(candidate =>
-          candidate.review !== null && sameReview(candidate.review, review)
-          && candidate.manifest?.scope.headOid === headOid && candidate.failures[source] !== undefined)
+      const pageRecovery = kind === REVIEW_FAILURE_SOURCE.page && subject !== null
+        ? record.pageRecoveries[Number(subject)] : undefined
+      const hasFailure = (): boolean => kind === REVIEW_FAILURE_SOURCE.page
+        ? messages.items.some(item => item.key === key)
+        : this.active.failures[source] !== undefined
       const canRetry = (): boolean => this.reviewViewMounted && this.activeReview !== null && sameReview(this.activeReview, review)
         && !this.active.loading && !this.active.analyzing && !this.active.preferencesLoading
         && (this.activeKey === reviewKey(review, headOid) || this.active.manifest?.scope.headOid === headOid)
@@ -763,19 +764,19 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           || !canRecover(failure.recovery),
         run: async () => {
           if (!canRetry()) return
-          if (this.active.failures[source] === undefined) await this.load(review, headOid, true)
-          if (this.active.failures[source] === undefined) return
           const ordinal = Number(subject)
-          const recoveryGeneration = this.requestGeneration
+          if (this.active.manifest === null) await this.load(review, headOid, true)
+          if (!canRetry() || this.active.manifest === null) return
           if (await runRecovery(failure.recovery)) {
-            if (this.requestGeneration !== recoveryGeneration && this.active.manifest !== null
-              && this.active.failures[source] !== undefined) await this.requestPage(ordinal, true, true)
+            if (!canRetry()) return
+            if (this.active.manifest === null) await this.load(review, headOid, true)
+            if (this.active.manifest !== null && canRetry()) await this.requestPage(ordinal, true, true)
             return
           }
-          if (this.active.pageRecoveries[ordinal] === 'reanalyze') {
+          if ((this.active.pageRecoveries[ordinal] ?? pageRecovery) === 'reanalyze') {
             await this.retryTrackedAnalysis(review, headOid, 0, true)
-            if (this.active.manifest !== null && this.active.pageErrors[ordinal] !== undefined) await this.requestPage(ordinal, true, true)
-          } else await this.requestPage(ordinal, true)
+            if (this.active.manifest !== null && canRetry()) await this.requestPage(ordinal, true, true)
+          } else await this.requestPage(ordinal, true, true)
         },
       } : kind === REVIEW_FAILURE_SOURCE.fileDiff && subject !== null ? {
         label: recoveryLabel(failure.recovery),
@@ -1169,9 +1170,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       delete record.pageWaiting[ordinal]
       record.pageLoading[ordinal] = true
       const tasks = useBackgroundTasksStore()
-      const account = useProvidersStore().accounts.find(candidate => candidate.connectionId === review.connectionId) ?? null
-      const ownerKey = providerReviewTaskKey(review, account)
-      const pageOwnerKey = JSON.stringify([ownerKey, ordinal])
+      const pageOwnerKey = failureMessageKey(review, failureSource(REVIEW_FAILURE_SOURCE.page, String(ordinal)))
       record.pageTaskOwnerKeys.add(pageOwnerKey)
       const startedTaskId = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'review-analysis-page', subject: `${review.fullPath}#${review.number}`,
         identityKey: pageOwnerKey,
@@ -1251,13 +1250,14 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             source: failureSource(REVIEW_FAILURE_SOURCE.page, String(ordinal)) })
           tasks.fail(taskId, record.pageErrors[ordinal], recovery === 'retry' ? {
             available: () => this.activeReview !== null && sameReview(this.activeReview, review)
-              && this.records[scopeKey] === record && record.pageErrors[ordinal] !== undefined,
+              && useMessagesStore().items.some(item => item.key === pageOwnerKey),
             run: () => { void (async () => {
-              if (this.activeScopeKey !== scopeKey) await this.load(review, manifest.scope.headOid, true)
-              if (this.activeScopeKey === scopeKey && this.records[scopeKey] === record
-                && record.pageErrors[ordinal] !== undefined) await this.requestPage(ordinal, true, true)
+              if (this.activeReview === null || !sameReview(this.activeReview, review)) return
+              if (this.active.manifest === null) await this.load(review, manifest.scope.headOid, true)
+              if (this.active.manifest !== null && this.active.manifest.scope.headOid === manifest.scope.headOid
+                && useMessagesStore().items.some(item => item.key === pageOwnerKey)) await this.requestPage(ordinal, true, true)
             })() },
-          } : null, false, record.pageErrorCodes[ordinal], `${failureToastKey(review)}:page:${ordinal}`)
+          } : null, false, record.pageErrorCodes[ordinal], pageOwnerKey)
         }
       } finally {
         if (record.pageTaskIds[ordinal] === taskId) {

@@ -40,6 +40,19 @@ function panel(): HTMLElement | null {
 }
 
 describe('GcBackgroundTasks', () => {
+  it('animates review analysis before measurable progress arrives', async () => {
+    const { tasks, wrapper } = setup()
+    const id = tasks.begin({ kind: 'review-analysis', phase: 'running' })
+    tasks.report(id, 0, null)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
+    await nextTick()
+    expect(wrapper.find('[data-ui="background-tasks.status-indeterminate"]').exists()).toBe(true)
+    await wrapper.get(TRIGGER).trigger('click')
+    const bar = panel()?.querySelector('[data-ui="background-tasks.indeterminate"]')
+    expect(bar?.getAttribute('role')).toBe('progressbar')
+    expect(bar?.hasAttribute('aria-valuenow')).toBe(false)
+    expect(panel()?.querySelector('[data-ui="background-tasks.progress"]')).toBeNull()
+  })
   it('tracks history indexing from backend events after the Insights page closes', async () => {
     vi.mocked(isTauri).mockReturnValue(true)
     let publish: ((event: { payload: unknown }) => void) | undefined

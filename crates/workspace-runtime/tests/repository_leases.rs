@@ -183,13 +183,13 @@ fn setup() -> (tempfile::TempDir, Arc<RepositoryScope>, PathBuf) {
     (root, scope, path)
 }
 
-fn linked_worktree(path: &std::path::Path) -> PathBuf {
-    let linked = path.join("linked");
+fn linked_worktree(path: &std::path::Path, name: &str) -> PathBuf {
+    let linked = path.join(name);
     git_engine::add_worktree(
         path.to_str().unwrap(),
-        "linked",
-        "linked",
-        "linked",
+        name,
+        name,
+        name,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
@@ -564,7 +564,7 @@ fn two_process_linked_worktrees_have_one_permit_and_one_typed_refusal() {
         return;
     }
     let (_root, scope, path) = setup();
-    let linked = linked_worktree(&path);
+    let linked = linked_worktree(&path, "linked");
     scope
         .grant_repository_identity(
             repository_identity_from_directory(&linked).unwrap(),
@@ -593,6 +593,49 @@ fn two_process_linked_worktrees_have_one_permit_and_one_typed_refusal() {
     child.stdout.take().unwrap().read_to_string(&mut output).unwrap();
     assert!(status.success(), "{output}");
     child.finished = true;
+}
+
+#[test]
+fn separate_scope_recognizes_released_lease_from_another_worktree_without_repair() {
+    let (_root, _, path) = setup();
+    let worktree_a = linked_worktree(&path, "linked-a");
+    let worktree_b = linked_worktree(&path, "linked-b");
+    let scope_a = Arc::new(RepositoryScope::default());
+    scope_a
+        .grant_repository_identity(
+            repository_identity_from_directory(&worktree_a).unwrap(),
+            &worktree_a,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let backend_a = lease_backend(scope_a, &worktree_a);
+    let first = backend_a.try_acquire(request(&worktree_a)).unwrap();
+    let first_fence = first.grant().record().fence().get();
+    first.release().unwrap();
+
+    let scope_b = Arc::new(RepositoryScope::default());
+    scope_b
+        .grant_repository_identity(
+            repository_identity_from_directory(&worktree_b).unwrap(),
+            &worktree_b,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let backend_b = lease_backend(scope_b, &worktree_b);
+    let common = git_engine::repository_identity(worktree_b.to_str().unwrap()).unwrap();
+    let control = common.join("gitvane-lease-control");
+    let before = std::fs::metadata(&control).unwrap();
+    assert_eq!(
+        backend_b.diagnose().unwrap(),
+        workspace_runtime::repository_leases::RepositoryLeaseDiagnosis::Healthy
+    );
+    let repair = backend_b.repair(false).unwrap();
+    assert!(!repair.repaired);
+    let successor = backend_b.try_acquire(request(&worktree_b)).unwrap();
+    let after = std::fs::metadata(&control).unwrap();
+    assert_eq!((before.dev(), before.ino()), (after.dev(), after.ino()));
+    assert!(successor.grant().record().fence().get() > first_fence);
+    successor.release().unwrap();
 }
 
 #[test]

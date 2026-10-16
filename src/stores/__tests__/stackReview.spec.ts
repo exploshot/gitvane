@@ -223,4 +223,26 @@ describe('stack review navigation', () => {
     expect(store.records[id].error).not.toBeNull()
     await flushPromises()
   })
+
+  it('drops late navigation results and failures after the review tab closes', async () => {
+    const workspace = useWorkspaceStore()
+    const store = useStackReviewStore()
+    for (const response of [
+      { status: 'ok', data: navigation('one') },
+      { status: 'error', error: { code: 'transport', message: 'Navigation failed' } },
+    ]) {
+      const id = await open()
+      await store.discover(id)
+      let finish!: (value: typeof response) => void
+      commands.getStackNavigationView.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+
+      const pending = store.associate(id, stack().id)
+      workspace.closeTab(id)
+      finish(response)
+
+      await expect(pending).resolves.toBeUndefined()
+      expect(store.records[id].navigation).toBeNull()
+      expect(useMessagesStore().items).toHaveLength(0)
+    }
+  })
 })

@@ -3,7 +3,7 @@ import { defineStore } from 'pinia'
 import { markRaw, watch } from 'vue'
 import { PROVIDER_COPY, PROVIDER_FAILURE_CHECK_OUTCOMES, PROVIDER_JOB_LOG_UNAVAILABLE_CODE, PROVIDER_PAGE_LIMIT } from '@/constants/providers'
 import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
-import { GITHUB_CHANGED_FILES_LIMIT, GITHUB_CHANGED_FILES_PAGE_LIMIT, REVIEW_RATE_LIMIT_PATTERN, REVIEW_RATE_LIMIT_RETRY_PATTERN, REVIEW_TAB_COPY } from '@/constants/reviewTabs'
+import { GITHUB_CHANGED_FILES_LIMIT, GITHUB_CHANGED_FILES_PAGE_LIMIT, GITHUB_CHANGED_FILES_PAGE_SIZE, GITHUB_CHANGED_FILES_PAGE_CONCURRENCY, REVIEW_RATE_LIMIT_PATTERN, REVIEW_RATE_LIMIT_RETRY_PATTERN, REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { providerReviewTaskKey, useBackgroundTasksStore, retryAlways } from '@/stores/backgroundTasks'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
@@ -27,6 +27,21 @@ interface LinkedFilesRecovery { recovered: boolean; published: boolean }
 const INCOMPLETE_LINKED_FILES: LinkedFilesRecovery = { recovered: false, published: false }
 const FAILED_LINKED_FILES: LinkedFilesRecovery = { recovered: false, published: true }
 const RECOVERED_LINKED_FILES: LinkedFilesRecovery = { recovered: true, published: false }
+
+function githubFileWindowCursors(cursor: string, count: number): string[] | null {
+  try {
+    const first = new URL(cursor)
+    const page = Number(first.searchParams.get('page'))
+    if (!Number.isSafeInteger(page) || page < 1 || page + count - 1 > GITHUB_CHANGED_FILES_PAGE_LIMIT) return null
+    return Array.from({ length: count }, (_, offset) => {
+      const next = new URL(cursor)
+      next.searchParams.set('page', String(page + offset))
+      return next.toString()
+    })
+  } catch {
+    return null
+  }
+}
 
 function publishProviderCheckFailures(id: string, checks: readonly ProviderCheck[]): void {
   for (const check of checks) {
@@ -131,13 +146,14 @@ function diagnosticTaskKind(kind: ProviderReviewDiagnosticKind): 'pr-files' | 'p
 
 const PR_LOAD_TASK_KINDS = ['pr-load', 'pr-files', 'pr-comments', 'pr-checks', 'pr-approvals'] as const satisfies readonly BackgroundTaskKind[]
 
-function reportCachedLoadFailure(record: ReviewTabState, message: string, retry: () => Promise<unknown>): void {
+function reportCachedLoadFailure(record: ReviewTabState, message: string, retry: () => Promise<unknown>, suppressMessage = false): void {
   record.unavailable = unavailableState(message)
   if (record.detail === null) {
     record.error = message
     return
   }
   record.error = null
+  if (suppressMessage) return
   useToastStore().show({
     key: `provider-review-refresh:${record.identityKey ?? taskIdentity(record.context)}`,
     kind: 'error',
@@ -292,7 +308,8 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       if (!record || head === undefined) return
       record.drafts[head] = { ...this.draft(id), ...value, revision: ++this.sequence }
     },
-    async load(id: string, retryKind?: typeof PR_LOAD_TASK_KINDS[number]): Promise<boolean> {
+    async load(id: string, retryKind?: typeof PR_LOAD_TASK_KINDS[number], options: { suppressFailureMessage?: boolean } = {}): Promise<boolean> {
+      const suppressFailureMessage = options.suppressFailureMessage === true
       const record = this.records[id]
       if (!record || record.submitting || !retryAvailable(record)) return false
       const generation = ++this.sequence
@@ -319,7 +336,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
             return false
           }
           const message = providers.error ?? REVIEW_TAB_COPY.unavailable
-          reportCachedLoadFailure(record, message, () => this.load(id))
+          reportCachedLoadFailure(record, message, () => this.load(id), suppressFailureMessage)
           record.busy = false
           return false
         }
@@ -340,12 +357,14 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           const message = REVIEW_TAB_COPY.unavailable
           record.error = record.detail === null ? message : null
           record.unavailable = unavailableState(message)
-          tasks.fail(taskId, message, { available: () => retryAvailable(record), run: () => { void this.load(id) } })
+          tasks.fail(taskId, message, { available: () => retryAvailable(record), run: () => { void this.load(id) } },
+            !suppressFailureMessage)
           return false
         }
         if (result.status === 'error') {
-          reportCachedLoadFailure(record, result.error.message, () => this.load(id))
-          tasks.fail(taskId, result.error.message, { available: () => retryAvailable(record), run: () => { void this.load(id) } }, record.detail === null)
+          reportCachedLoadFailure(record, result.error.message, () => this.load(id), suppressFailureMessage)
+          tasks.fail(taskId, result.error.message, { available: () => retryAvailable(record), run: () => { void this.load(id) } },
+            record.detail === null && !suppressFailureMessage)
           return false
         }
         if (record.detail !== null && mergeBaseKey(record.detail) !== mergeBaseKey(result.data)) {
@@ -399,8 +418,9 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       } catch (error) {
         if (this.current(id, record, generation)) {
           const message = errorMessage(error, PROVIDER_COPY.operationFailed)
-          reportCachedLoadFailure(record, message, () => this.load(id))
-          tasks.fail(taskId, message, { available: () => retryAvailable(record), run: () => { void this.load(id) } }, record.detail === null)
+          reportCachedLoadFailure(record, message, () => this.load(id), suppressFailureMessage)
+          tasks.fail(taskId, message, { available: () => retryAvailable(record), run: () => { void this.load(id) } },
+            record.detail === null && !suppressFailureMessage)
         }
         return false
       }
@@ -477,6 +497,53 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         }
       }
     },
+    async moreFilesWindow(id: string, generation: number, total: number | null): Promise<boolean> {
+      const record = this.records[id]
+      const detail = record?.detail
+      const cursor = detail?.files.nextCursor
+      if (!record || !detail || cursor === null || cursor === undefined || record.filesPaging) return false
+      if (total === null) return this.more(id, 'files')
+      const remaining = Math.max(0, total - detail.files.items.length)
+      const count = Math.min(GITHUB_CHANGED_FILES_PAGE_CONCURRENCY,
+        Math.ceil(remaining / GITHUB_CHANGED_FILES_PAGE_SIZE))
+      if (count <= 1) return this.more(id, 'files')
+      const cursors = githubFileWindowCursors(cursor, count)
+      if (cursors === null) return this.more(id, 'files')
+      record.filesPaging = true
+      try {
+        const results = await Promise.all(cursors.map(pageCursor => commands.loadProviderReviewPage(
+          repository(record.context), record.context.number, detail.request.headOid, 'files', pageCursor,
+        )))
+        if (!this.current(id, record, generation) || record.detail !== detail) return false
+        if (!this.available(record)) { reportCachedOperationFailure(record, REVIEW_TAB_COPY.unavailable); return false }
+        for (const [index, result] of results.entries()) {
+          if (detail.files.nextCursor === null) break
+          if (result.status === 'error') {
+            this.setSectionError(record, 'files', result.error.message)
+            return false
+          }
+          if (result.data.kind !== 'files') {
+            this.setSectionError(record, 'files', REVIEW_TAB_COPY.refreshFailed)
+            return false
+          }
+          const expectedNext = cursors[index + 1]
+          if (expectedNext !== undefined && result.data.page.nextCursor !== null
+            && new URL(result.data.page.nextCursor).searchParams.get('page') !== new URL(expectedNext).searchParams.get('page')) {
+            this.setSectionError(record, 'files', REVIEW_TAB_COPY.refreshFailed)
+            return false
+          }
+          detail.files.items = markRaw([...detail.files.items, ...result.data.page.items])
+          detail.files.nextCursor = result.data.page.nextCursor
+          record.pageCounts.files++
+        }
+        return true
+      } catch (reason: unknown) {
+        if (this.current(id, record, generation)) this.setSectionError(record, 'files', errorMessage(reason, PROVIDER_COPY.operationFailed))
+        return false
+      } finally {
+        if (this.current(id, record, generation)) record.filesPaging = false
+      }
+    },
     async autoPageFiles(id: string): Promise<void> {
       const record = this.records[id]
       if (!record || record.busy || record.detail === null || record.filesTruncated > 0 && record.filesPageError === null) return
@@ -500,7 +567,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
               || record.pageCounts.files >= GITHUB_CHANGED_FILES_PAGE_LIMIT)) detail.files.nextCursor = null
           const cursor = detail?.files.nextCursor ?? null
           if (cursor === null) break
-          const loaded = await this.more(id, 'files')
+          const loaded = isGitHub ? await this.moreFilesWindow(id, generation, total) : await this.more(id, 'files')
           if (!this.current(id, record, generation)) return
           if (!loaded) {
             break

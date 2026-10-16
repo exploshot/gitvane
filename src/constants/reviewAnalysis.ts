@@ -263,6 +263,20 @@ export function reviewProgressFraction(progress: ReviewRepositoryProgress | null
     + REVIEW_PROGRESS_STAGE_WEIGHTS.stacks * reviewProgressPart(progress.stacksDone, progress.stacksTotal)
     + REVIEW_PROGRESS_STAGE_WEIGHTS.persistedStacks * reviewProgressPart(progress.stacksPersisted, progress.stacksTotal)
 }
+
+export function reviewTaskProgress(progress: ReviewRepositoryProgress | null, phase: ReviewRepositoryPhase | null): number | null {
+  if (phase === null || phase === 'resolving' || phase === 'preparingRepository') return null
+  if (phase === 'complete') return REVIEW_PROGRESS_MAX
+  if (progress === null || progress.stage == null) return null
+  if (progress.stage === 'processingFiles' && (progress.filesDone == null || progress.filesDone === 0
+    || progress.filesTotal == null || progress.filesTotal <= 0)) return null
+  if (progress.stage === 'buildingStacks' && (progress.stacksDone == null || progress.stacksDone === 0
+    || progress.stacksTotal == null || progress.stacksTotal <= 0)) return null
+  if (progress.stage === 'saving' && (progress.stacksPersisted == null || progress.stacksPersisted === 0
+    || progress.stacksTotal == null || progress.stacksTotal <= 0)) return null
+  if (progress.stage === 'grouping') return null
+  return reviewProgressFraction(progress, phase)
+}
 export const REVIEW_STACK_ROW_HEIGHT_PX = 88
 export const REVIEW_STACK_WINDOW_OVERSCAN = 4
 export const REVIEW_STACK_WINDOW_THRESHOLD = 40

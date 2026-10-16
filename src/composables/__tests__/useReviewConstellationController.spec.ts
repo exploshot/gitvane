@@ -10,7 +10,7 @@ import { constellationProps, oneFileAnalysis } from '@/composables/__tests__/rev
 enableAutoUnmount(afterEach)
 
 describe('useReviewConstellationController', () => {
-  it('routes recovery and layout actions through the existing emit contract', () => {
+  it('keeps the canvas action on analysis while recovery changes and routes layout actions', () => {
     const props = reactive(constellationProps())
     const emitted = vi.fn()
     let controller: ReturnType<typeof useReviewConstellationController> | null = null
@@ -27,10 +27,12 @@ describe('useReviewConstellationController', () => {
     expect(emitted).toHaveBeenLastCalledWith('analyze')
     props.canRecover = true
     state.primaryAction()
-    expect(emitted).toHaveBeenLastCalledWith('recover')
+    expect(emitted).toHaveBeenLastCalledWith('analyze')
     props.recovery = 'linkLocalRepository'
     state.primaryAction()
-    expect(emitted).toHaveBeenLastCalledWith('linkRepository')
+    expect(emitted).toHaveBeenLastCalledWith('analyze')
+    expect(emitted).not.toHaveBeenCalledWith('recover')
+    expect(emitted).not.toHaveBeenCalledWith('linkRepository')
     state.setLayoutMode('source')
     expect(state.layoutMode.value).toBe('source')
   })

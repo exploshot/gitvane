@@ -13,8 +13,8 @@ export interface ReviewConstellationProps {
   selectedStackId?: string | null
   loading?: boolean
   analyzing?: boolean
-  error?: string | null
   recovery?: ReviewAnalysisRecovery | null
+  hasFailure?: boolean
   repositoryUnavailable?: boolean
   canRecover?: boolean
   recovering?: boolean

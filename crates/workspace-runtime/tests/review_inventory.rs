@@ -104,6 +104,30 @@ fn complete_provider_inventory_survives_an_unavailable_linked_repository() {
 }
 
 #[test]
+fn unreadable_linked_base_requests_complete_provider_inventory() {
+    let (directory, mut fence) = fixture(1);
+    let path = directory.path().to_str().expect("linked path");
+    let (prefix, suffix) = fence.base_oid.split_at(2);
+    let object = directory.path().join(".git/objects").join(prefix).join(suffix);
+    assert!(object.is_file());
+    fs::remove_file(&object).expect("remove linked base object");
+    fs::write(object, b"invalid commit object").expect("corrupt linked base");
+    assert!(
+        git_engine::review_head_commit_present(path, &fence.before.head_oid)
+            .expect("linked head remains readable")
+    );
+    assert!(matches!(
+        select_review_inventory(&fence, Some(path)),
+        Err(Error::ReviewCapture { reason: ReviewCaptureRejection::LocalComparisonUnavailable })
+    ));
+    fence.provider_complete = true;
+    assert_eq!(
+        select_review_inventory(&fence, Some(path)).expect("complete provider inventory"),
+        ReviewInventorySelection::Provider
+    );
+}
+
+#[test]
 fn complete_provider_inventory_rejects_a_malformed_commit_pair() {
     let (_directory, mut fence) = fixture(1);
     fence.provider_complete = true;

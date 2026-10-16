@@ -14,6 +14,7 @@ import GcReviewConstellationFoldNode from '@/components/molecules/GcReviewConste
 import GcReviewCanvasCard from '@/components/organisms/GcReviewCanvasCard.vue'
 import GcReviewCommentableDiff from '@/components/organisms/GcReviewCommentableDiff.vue'
 import GcReviewConstellationToolbar from '@/components/molecules/GcReviewConstellationToolbar.vue'
+import GcReviewConstellationSkeleton from '@/components/molecules/GcReviewConstellationSkeleton.vue'
 import { useReviewConstellationController } from '@/composables/useReviewConstellationController'
 import { reviewConstellationKey } from '@/composables/reviewConstellationContext'
 import type { ReviewConstellationProps, ReviewConstellationEvents } from '@/composables/reviewConstellationTypes'
@@ -26,8 +27,8 @@ const props = withDefaults(defineProps<ReviewConstellationProps>(), {
   densityBusy: false,
   loading: false,
   analyzing: false,
-  error: null,
   recovery: null,
+  hasFailure: false,
   repositoryUnavailable: false,
   canRecover: false,
   recovering: false,
@@ -91,7 +92,6 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
         :manifest="manifest"
         :page-errors="pageErrors"
         :page-loading="pageLoading"
-        :page-recoveries="pageRecoveries"
         :selected-stack-id="selectedStackId"
         :selected-file-id="selectedFileId"
         :folded-section-ids="foldedSectionIds"
@@ -103,19 +103,14 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
     <GcCanvasHost
       ref="canvasRef"
       class="review-canvas"
-      :aria-busy="busy"
     >
-      <div v-if="busy && analysis === null" class="review-constellation-empty" aria-hidden="true" />
+      <GcReviewConstellationSkeleton v-if="busy && layout.nodes.length === 0" />
       <div v-else-if="repositoryUnavailable" class="review-constellation-empty">
         <GcEmptyState :icon="REVIEW_ANALYSIS_ICONS.noPlan" :line="emptyLine" :detail="emptyDetail" />
-        <GcButton variant="primary" @click="emit('linkRepository')">{{ actionLabel }}</GcButton>
       </div>
       <div v-else-if="selectedStackId !== null && manifest?.stackIds.includes(selectedStackId) && !stacks.some(stack => stack.id === selectedStackId)"
         class="review-constellation-empty">
         <GcEmptyState :icon="REVIEW_ANALYSIS_ICONS.noPlan" :line="emptyLine" />
-        <GcButton v-if="pageRecoveries[manifest?.stackIds.indexOf(selectedStackId) ?? -1] === 'retry'" variant="primary" @click="emit('requestOrdinal', manifest?.stackIds.indexOf(selectedStackId) ?? 0)">{{ copy.pageRetry }}</GcButton>
-        <GcButton v-else-if="pageRecoveries[manifest?.stackIds.indexOf(selectedStackId) ?? -1] === 'reanalyze'" variant="primary" @click="emit('analyze')">{{ REVIEW_ANALYSIS_COPY.reanalyze }}</GcButton>
-        <GcButton v-else variant="primary" :disabled="actionDisabled" @click="primaryAction">{{ actionLabel }}</GcButton>
       </div>
       <div
         v-else-if="layout.nodes.length === 0"
@@ -126,7 +121,7 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
           :line="emptyLine"
           :detail="emptyDetail"
         />
-        <GcButton
+        <GcButton v-if="!hasFailure"
           variant="primary"
           :disabled="actionDisabled"
           @click="primaryAction"

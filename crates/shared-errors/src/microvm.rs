@@ -100,6 +100,7 @@ pub enum MicroVmRefusal {
     GuestTaskTimedOut,
     EgressDenied,
     DiskLimit,
+    ScratchCacheLimit { requested_bytes: u64, cache_bytes: u64 },
     StaleFence,
     HarvestRefused,
     GuestImageUnreadable(GuestImageProbeFailure),
@@ -181,6 +182,10 @@ impl fmt::Display for MicroVmRefusal {
             Self::GuestTaskTimedOut => formatter.write_str("guest task timed out"),
             Self::EgressDenied => formatter.write_str("egress denied"),
             Self::DiskLimit => formatter.write_str("disk limit exceeded"),
+            Self::ScratchCacheLimit { requested_bytes, cache_bytes } => write!(
+                formatter,
+                "scratch capacity {requested_bytes} bytes exceeds setup cache limit {cache_bytes} bytes"
+            ),
             Self::StaleFence => formatter.write_str("stale fence"),
             Self::HarvestRefused => formatter.write_str("harvest refused"),
             Self::GuestImageUnreadable(failure) => {

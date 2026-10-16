@@ -3578,10 +3578,15 @@ async fn failed_transport_shutdown_is_recorded_as_socket_residue() {
     let fixture = Fixture::new(Some(Failure::TransportClose));
     let (session, _events) =
         MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
-    let report = session.stop(STOP_GRACE).await.expect("teardown report");
-    assert!(report.guest_stopped);
-    assert!(!report.residue.is_empty());
-    assert!(report.residue.iter().any(|item| item.kind == ResidueKind::Socket));
+    let error = session.stop(STOP_GRACE).await.expect_err("socket residue refuses clean stop");
+    let Error::MicroVmTeardown { session_id: stopped, residue } = error else {
+        panic!("expected teardown residue");
+    };
+    assert_eq!(stopped, session_id());
+    assert_eq!(residue.len(), 1);
+    assert_eq!(residue[0].kind, ResidueKind::Socket);
+    assert_eq!(residue[0].identifier, stopped.as_str());
+    assert!(fixture.log.lock().expect("log").contains(&"backend_stop"));
 }
 
 #[tokio::test]
@@ -4449,6 +4454,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         ],
     )
     .expect("guest key")
+    .with_scratch_capacity(SCRATCH_BYTES)
     .snapshot_key;
     assert!(cache.setup_recorded(&key).expect("setup key"));
     assert_eq!(cache.last_setup_skipped(&key).expect("setup decision"), Some(false));
@@ -4602,6 +4608,7 @@ async fn non_subscription_runner_passes_toolchain_path_to_setup_and_agent() {
         &[("rust-toolchain".to_owned(), layer_digest.into())],
     )
     .expect("guest key")
+    .with_scratch_capacity(SCRATCH_BYTES)
     .snapshot_key;
     assert!(cache.setup_recorded(&key).expect("setup key"));
     runner.stop(&handle).await.expect("stop");
@@ -4616,7 +4623,19 @@ async fn restored_setup_image_skips_setup_and_launches_agent() {
     let requests = Arc::clone(&fixture.doorbell_requests);
     let (_lease, worktree_handle) = contained_service(&fixture);
     let cache = Arc::new(AgentEnvironmentCache::open(fixture._root.path()).expect("cache"));
-    let snapshot_key = "d".repeat(64);
+    let snapshot_key = AgentEnvironmentRun {
+        snapshot_key: "d".repeat(64),
+        setup: Vec::new(),
+        setup_network: Vec::new(),
+        agent_network: Vec::new(),
+        toolchain_layers: Vec::new(),
+        cli_layers: Vec::new(),
+        prepared_key: None,
+        cache: Arc::clone(&cache),
+        staged_inputs: None,
+    }
+    .with_scratch_capacity(SCRATCH_BYTES)
+    .snapshot_key;
     let image = fixture._root.path().join("recorded-setup.img");
     let mut bytes = vec![0; SCRATCH_BYTES as usize];
     bytes[EXT4_MAGIC_OFFSET..EXT4_MAGIC_OFFSET + EXT4_MAGIC.len()].copy_from_slice(&EXT4_MAGIC);
@@ -4663,7 +4682,7 @@ async fn restored_setup_image_skips_setup_and_launches_agent() {
         lane_launch: None,
         guest_mcp: None,
         environment: Some(AgentEnvironmentRun {
-            snapshot_key: snapshot_key.clone(),
+            snapshot_key: "d".repeat(64),
             setup: vec![AgentEnvironmentCommand {
                 executable: "true".to_owned(),
                 args: Vec::new(),

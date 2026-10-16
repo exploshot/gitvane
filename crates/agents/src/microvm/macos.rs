@@ -90,9 +90,7 @@ impl VzActor {
         } else {
             TemplateState::Fallback(SnapshotFallbackReason::Unsupported)
         };
-        if matches!(template, TemplateState::Ready { .. }) {
-            copy_template_scratch(plan, &snapshot)?;
-        }
+        prepare_launch_scratch(plan, &snapshot, &template)?;
         let (staged_artifacts, staged_scratch, devices) = stage_artifacts(plan)?;
         let (mut actor, save_supported) =
             Self::build(plan, staged_artifacts, staged_scratch, devices, snapshot_supported)?;
@@ -519,6 +517,22 @@ fn copy_template_scratch(plan: &DevicePlan, snapshot: &Path) -> Result<()> {
         return Err(failure(MicroVmStage::Boot, plan.session_id()));
     }
     copy_sparse(&source, scratch, plan.session_id())
+}
+
+fn prepare_launch_scratch(
+    plan: &DevicePlan,
+    snapshot: &Path,
+    template: &TemplateState,
+) -> Result<()> {
+    if matches!(template, TemplateState::Ready { .. }) && !plan.has_restored_setup() {
+        copy_template_scratch(plan, snapshot)?;
+    }
+    Ok(())
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn prepare_launch_scratch_for_test(plan: &DevicePlan, snapshot: &Path) -> Result<()> {
+    prepare_launch_scratch(plan, snapshot, &TemplateState::Ready { built_now: false })
 }
 
 impl BackendDriver for VzActor {

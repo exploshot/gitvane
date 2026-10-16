@@ -245,6 +245,29 @@ fn macos_template_storage_excludes_task_material_and_publishes_once() {
     assert!(!state.windows(TASK_NONCE.len()).any(|part| part == TASK_NONCE));
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn restored_setup_survives_macos_backend_launch_preparation() {
+    use agents::microvm::backend::prepare_macos_launch_scratch_for_test;
+
+    const TEMPLATE_SCRATCH: &str = "scratch.raw";
+    let (root, spec) = fixture();
+    let template = root.path().join("template");
+    fs::create_dir(&template).expect("template directory");
+    fs::write(template.join(TEMPLATE_SCRATCH), SCRATCH_BYTES).expect("template scratch");
+    fs::set_permissions(template.join(TEMPLATE_SCRATCH), fs::Permissions::from_mode(0o600))
+        .expect("private template scratch");
+    let restored: Vec<u8> = (0..SCRATCH_BYTES.len()).map(|index| index as u8).collect();
+    let scratch = root.path().join("scratch");
+    fs::write(&scratch, &restored).expect("restored setup image");
+    let plan = DevicePlan::from_spec(&spec).expect("plan").with_restored_setup();
+    prepare_macos_launch_scratch_for_test(&plan, &template).expect("launch preparation");
+    assert_eq!(fs::read(&scratch).expect("launch disk"), restored);
+    let fresh_plan = DevicePlan::from_spec(&spec).expect("fresh plan");
+    prepare_macos_launch_scratch_for_test(&fresh_plan, &template).expect("fresh preparation");
+    assert_eq!(fs::read(&scratch).expect("fresh launch disk"), SCRATCH_BYTES.to_vec());
+}
+
 #[test]
 fn every_vm_launch_path_attaches_installed_layer() {
     const EXPECTED_LAUNCH_PATHS: usize = 4;

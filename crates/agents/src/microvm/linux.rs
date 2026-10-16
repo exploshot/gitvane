@@ -861,7 +861,9 @@ impl LinuxDriver {
         {
             return Err(failed(MicroVmStage::Boot, &self.session_id));
         }
-        copy_sparse(&source, scratch, &self.session_id)?;
+        if !plan.has_restored_setup() {
+            copy_sparse(&source, scratch, &self.session_id)?;
+        }
         Ok(target)
     }
 

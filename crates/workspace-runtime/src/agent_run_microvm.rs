@@ -200,10 +200,21 @@ fn resource_setting_error() -> Error {
 }
 
 pub fn configured_resource_limits() -> Result<ResourceLimits> {
+    let scratch_bytes = resource_setting(SCRATCH_BYTES_ENV, DEFAULT_SCRATCH_BYTES)?;
+    let cache_bytes = store::AGENT_ENVIRONMENT_CACHE_BUDGET_BYTES;
+    if scratch_bytes > cache_bytes {
+        return Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::ScratchCacheLimit {
+                requested_bytes: scratch_bytes,
+                cache_bytes,
+            },
+        });
+    }
     ResourceLimits::new(
         resource_setting(VCPUS_ENV, DEFAULT_VCPUS)?,
         resource_setting(MEMORY_BYTES_ENV, DEFAULT_MEMORY_BYTES)?,
-        resource_setting(SCRATCH_BYTES_ENV, DEFAULT_SCRATCH_BYTES)?,
+        scratch_bytes,
         resource_setting(OUTPUT_BYTES_ENV, DEFAULT_OUTPUT_BYTES)?,
         Duration::from_secs(resource_setting(RUNTIME_SECONDS_ENV, DEFAULT_RUNTIME.as_secs())?),
     )

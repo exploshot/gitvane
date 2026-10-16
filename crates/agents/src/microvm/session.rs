@@ -3700,6 +3700,8 @@ impl SessionBackend for NativeSessionBackend {
             held_share: Some(share.directory()?),
             read_only_share: false,
         })?;
+        let plan =
+            if spec.restored_environment.is_some() { plan.with_restored_setup() } else { plan };
         #[cfg(target_os = "linux")]
         {
             let directory =
@@ -4444,6 +4446,7 @@ impl AgentRunner for MicroVmRunner {
                     )?);
                 }
             }
+            environment = environment.map(|plan| plan.with_scratch_capacity(limits.scratch_bytes));
             if let Some(path) = layer_path.as_ref()
                 && let Some(command) = guest_command.as_mut()
             {

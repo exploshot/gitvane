@@ -730,10 +730,7 @@ fn setup_skip_requires_matching_verified_restored_snapshot() {
     std::fs::write(&image, b"snapshot").unwrap();
     cache.publish(&plan.snapshot_key, &image).unwrap();
     assert!(!plan.setup_required(Some(&plan.snapshot_key)).unwrap());
-    assert!(matches!(
-        plan.setup_required(Some(&"b".repeat(64))),
-        Err(Error::AgentRun { reason: AgentRunError::EnvironmentRestoreUnavailable })
-    ));
+    assert!(plan.setup_required(Some(&"b".repeat(64))).unwrap());
     let changed = AgentEnvironmentRun {
         snapshot_key: "b".repeat(64),
         setup: Vec::new(),
@@ -746,6 +743,38 @@ fn setup_skip_requires_matching_verified_restored_snapshot() {
         staged_inputs: None,
     };
     assert!(changed.setup_required(None).unwrap());
+}
+
+#[test]
+fn changed_scratch_capacity_misses_recorded_setup_snapshot() {
+    const INITIAL_SCRATCH_BYTES: u64 = 4096;
+    const CHANGED_SCRATCH_BYTES: u64 = INITIAL_SCRATCH_BYTES * 2;
+    let directory = tempfile::tempdir().unwrap();
+    let cache = Arc::new(store::AgentEnvironmentCache::open(directory.path()).unwrap());
+    let key = |scratch_bytes| {
+        AgentEnvironmentRun {
+            snapshot_key: "a".repeat(64),
+            setup: Vec::new(),
+            setup_network: Vec::new(),
+            agent_network: Vec::new(),
+            toolchain_layers: Vec::new(),
+            cli_layers: Vec::new(),
+            prepared_key: None,
+            cache: Arc::clone(&cache),
+            staged_inputs: None,
+        }
+        .with_scratch_capacity(scratch_bytes)
+    };
+    let original = key(INITIAL_SCRATCH_BYTES);
+    let changed = key(CHANGED_SCRATCH_BYTES);
+    assert_ne!(original.snapshot_key, changed.snapshot_key);
+    let image = directory.path().join("setup.img");
+    std::fs::write(&image, b"snapshot").unwrap();
+    cache.publish(&original.snapshot_key, &image).unwrap();
+    cache.record_setup(&original.snapshot_key).unwrap();
+    assert!(!original.setup_required(Some(&original.snapshot_key)).unwrap());
+    assert!(changed.setup_required(Some(&original.snapshot_key)).unwrap());
+    assert!(!cache.contains(&changed.snapshot_key).unwrap());
 }
 
 #[test]

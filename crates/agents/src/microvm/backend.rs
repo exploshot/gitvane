@@ -253,6 +253,7 @@ pub struct DevicePlan {
     vcpus: u8,
     memory_bytes: u64,
     scratch_bytes: u64,
+    restored_setup: bool,
     kernel_file: File,
     base_file: File,
     scratch_file: File,
@@ -355,6 +356,7 @@ impl DevicePlan {
             vcpus: spec.vcpus,
             memory_bytes: spec.memory_bytes,
             scratch_bytes: spec.scratch_bytes,
+            restored_setup: false,
             kernel_file,
             base_file,
             scratch_file,
@@ -383,6 +385,13 @@ impl DevicePlan {
     }
     pub fn scratch_bytes(&self) -> u64 {
         self.scratch_bytes
+    }
+    pub fn with_restored_setup(mut self) -> Self {
+        self.restored_setup = true;
+        self
+    }
+    pub fn has_restored_setup(&self) -> bool {
+        self.restored_setup
     }
     pub fn artifact_files(&self) -> (&File, &File, &File) {
         (&self.kernel_file, &self.base_file, &self.scratch_file)
@@ -744,6 +753,11 @@ pub fn publish_macos_template_for_test(
     session_id: &MicroVmSessionId,
 ) -> Result<VmStartKind> {
     super::macos::publish_template_for_test(pending, snapshot, session_id)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn prepare_macos_launch_scratch_for_test(plan: &DevicePlan, snapshot: &Path) -> Result<()> {
+    super::macos::prepare_launch_scratch_for_test(plan, snapshot)
 }
 
 #[cfg(target_os = "linux")]

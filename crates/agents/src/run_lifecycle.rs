@@ -718,6 +718,18 @@ impl PreparedEnvironmentKey {
 }
 
 impl AgentEnvironmentRun {
+    pub fn with_scratch_capacity(mut self, scratch_bytes: u64) -> Self {
+        use sha2::{Digest, Sha256};
+
+        const SCRATCH_KEY_DOMAIN: &[u8] = b"gitvane-agent-environment-scratch-v1\0";
+        let mut digest = Sha256::new();
+        digest.update(SCRATCH_KEY_DOMAIN);
+        digest.update(self.snapshot_key.as_bytes());
+        digest.update(scratch_bytes.to_be_bytes());
+        self.snapshot_key = format!("{:x}", digest.finalize());
+        self
+    }
+
     pub fn staged_directory_name(&self) -> Result<&str> {
         const PREFIX: &str = ".gitvane-setup-";
         self.staged_inputs
@@ -792,7 +804,10 @@ impl AgentEnvironmentRun {
         let Some(restored_key) = restored_key else {
             return Ok(true);
         };
-        if restored_key != self.snapshot_key.as_str() || !self.cache.contains(&self.snapshot_key)? {
+        if restored_key != self.snapshot_key.as_str() {
+            return Ok(true);
+        }
+        if !self.cache.contains(&self.snapshot_key)? {
             return Err(run_error(AgentRunError::EnvironmentRestoreUnavailable));
         }
         Ok(!self.cache.setup_recorded(&self.snapshot_key)?)

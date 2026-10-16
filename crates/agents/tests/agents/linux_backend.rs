@@ -647,6 +647,27 @@ fn snapshot_request_and_published_files_exclude_task_material() {
 }
 
 #[test]
+fn restored_setup_survives_linux_backend_launch_preparation() {
+    let fixture = fixture();
+    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
+    let plan = fixture.plan();
+    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let host = FakeHost::new();
+    let first = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .expect("template startup");
+    first.stop(Duration::from_secs(1)).expect("template stop");
+    let restored: Vec<u8> = (0..SCRATCH.len()).map(|index| index as u8).collect();
+    let scratch_path = fixture.root.path().join("scratch");
+    fs::write(&scratch_path, &restored).expect("restored setup image");
+    let restored_plan = fixture.plan().with_restored_setup();
+    let second = LinuxBackend::start_with_host(&restored_plan, &sidecars, &fixture.runtime, &host)
+        .expect("restored setup startup");
+    assert_eq!(second.start_timing().expect("timing").kind, VmStartKind::Restore);
+    assert_eq!(fs::read(&scratch_path).expect("launch disk"), restored);
+    second.stop(Duration::from_secs(1)).expect("restored setup stop");
+}
+
+#[test]
 fn concurrent_template_builds_publish_one_cache_entry_without_losing_startup() {
     let fixture = fixture();
     fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");

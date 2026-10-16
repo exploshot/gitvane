@@ -5,7 +5,7 @@ import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_NOT_IN_SESSION, REVIEW_R
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { clearCredentialStoreCooldown } from '@/api/credentialStore'
 
-import { errorMessage, ipcErrorCode, isJobCancelled, isJobSuperseded, isNonFailureOperation, isPendingOperation } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isJobCancelled, isJobSuperseded, isNonFailureOperation, isPendingOperation, isTransientBusy } from '@/utils/ipcError'
 import { ephemeralJobId } from '@/utils/jobId'
 import { useMessagesStore } from '@/stores/messages'
 import {
@@ -276,9 +276,7 @@ export function reviewAnalysisMessage(reason: unknown, operation: ReviewAnalysis
     const message = code === 'validation' ? REVIEW_ANALYSIS_COPY.invalidPayload
       : code === 'store' ? REVIEW_ANALYSIS_COPY.storageFailed
         : code === 'transport' ? REVIEW_ANALYSIS_COPY.connectionFailed
-          : code === 'busy' || code === 'scheduler_saturated' || code === 'remote_request_capacity_busy'
-            || code === 'review_precompute_capacity_busy'
-            ? REVIEW_ANALYSIS_COPY.busyFailed
+          : isTransientBusy(reason) ? REVIEW_ANALYSIS_COPY.busyFailed
             : code === 'provider' ? REVIEW_ANALYSIS_COPY.providerFailed : REVIEW_ANALYSIS_COPY.loadFailed
     return { message, recovery: null }
   }
@@ -1469,7 +1467,6 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           false,
         )
         if (!this.isCurrent(key, generation)) return
-        this.publishToastFailure({ kind: 'success', review, headOid })
         if (manifest === null) {
           this.transient.loading = false
           this.transient.phase = null

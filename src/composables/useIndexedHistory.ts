@@ -273,6 +273,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
           return
         }
         if (isJobCancelled(result.error) || isJobSuperseded(result.error)) {
+          queueProgress()
           rangeTimer ??= setTimeout(() => { rangeTimer = null; schedule() }, INDEX_RECOVERY_MS)
           return
         }
@@ -332,6 +333,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
           code: INDEX_BUSY_ERROR_CODE, message: errorMessage(reason, INDEX_COPY.rangeUnavailable),
         })
       } else if (isJobSuperseded(reason) || isJobCancelled(reason)) {
+        queueProgress()
         rangeTimer ??= setTimeout(() => { rangeTimer = null; schedule() }, INDEX_RECOVERY_MS)
       } else {
         failRange(rangeKey, first, count, errorMessage(reason, INDEX_COPY.rangeUnavailable), reason instanceof IpcApiError ? reason.ipcError : null, ipcErrorCode(reason))
@@ -366,11 +368,9 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     queueProgress()
     transientStatusAttempts += 1
     if (transientStatusAttempts >= INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS) {
-      if (statusError.value === null) {
-        statusError.value = errorMessage(reason, INDEX_COPY.indexUnavailable)
-        statusIpcError.value = reason
-        failProgress(statusError.value, reason.code)
-      }
+      statusError.value = errorMessage(reason, INDEX_COPY.indexUnavailable)
+      statusIpcError.value = reason
+      failProgress(statusError.value, reason.code)
       return
     }
     const recover = statusFailures > INDEX_STATUS_RETRIES

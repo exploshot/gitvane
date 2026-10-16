@@ -1,7 +1,6 @@
 import type { IpcError } from '@/types/generated/bindings'
-import { IPC_CANCELLED_ERROR_CODE, IPC_CONTRACT_COPY, IPC_CONTRACT_MISMATCH_PATTERNS, IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE, IPC_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
-import { CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
-import { INDEX_BUSY_ERROR_CODE } from '@/constants/indexedHistory'
+import { IPC_BUSY_ERROR_CODES, IPC_CANCELLED_ERROR_CODE, IPC_CONTRACT_COPY, IPC_CONTRACT_MISMATCH_PATTERNS, IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE, IPC_SCHEDULER_SATURATED_ERROR_CODE, IPC_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
+import { CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
 import { isSuperseded } from '@/utils/superseded'
 
 export function errorMessage(reason: unknown, fallback: string): string
@@ -31,9 +30,7 @@ export function isJobSuperseded(reason: unknown): boolean {
 }
 
 export function isPendingOperation(reason: unknown): boolean {
-  const code = ipcErrorCode(reason)
-  return code === CREDENTIAL_STORE_PENDING_CODE
-    || code === CREDENTIAL_STORE_LOCKED_CODE || code === CREDENTIAL_STORE_DENIED_CODE
+  return ipcErrorCode(reason) === CREDENTIAL_STORE_PENDING_CODE
 }
 
 export function isNonFailureOperation(reason: unknown): boolean {
@@ -41,14 +38,15 @@ export function isNonFailureOperation(reason: unknown): boolean {
 }
 
 export function isTransientBusy(reason: unknown): boolean {
-  return ipcErrorCode(reason) === INDEX_BUSY_ERROR_CODE
+  const code = ipcErrorCode(reason)
+  return code !== undefined && IPC_BUSY_ERROR_CODES.has(code)
 }
 
 export function toIpcError(reason: unknown, fallback: string): IpcError {
   if (isJobCancelled(reason)) return { code: IPC_JOB_CANCELLED_ERROR_CODE, message: errorMessage(reason, fallback) }
   if (isJobSuperseded(reason)) return { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: errorMessage(reason, fallback) }
   if (isSchedulerSaturated(reason) && typeof reason.message === 'string') {
-    return { code: 'scheduler_saturated', message: reason.message }
+    return { code: IPC_SCHEDULER_SATURATED_ERROR_CODE, message: reason.message }
   }
   const message = errorMessage(reason, fallback)
   const contractMessage = typeof reason === 'string' ? reason : message
@@ -63,7 +61,7 @@ export function isBindingsOutOfDate(error: IpcError): boolean {
   return error.code === 'ipc' && error.message === IPC_CONTRACT_COPY.recovery
 }
 
-export function isSchedulerSaturated(error: unknown): error is { code: 'scheduler_saturated'; message: string } {
-  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'scheduler_saturated'
+export function isSchedulerSaturated(error: unknown): error is { code: typeof IPC_SCHEDULER_SATURATED_ERROR_CODE; message: string } {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === IPC_SCHEDULER_SATURATED_ERROR_CODE
     && 'message' in error && typeof error.message === 'string'
 }

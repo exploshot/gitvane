@@ -197,10 +197,11 @@ async fn identity_on(
     repo_path: String,
     kind: GitOperationKind,
 ) -> Result<AdmissionIdentity, IpcError> {
+    let endpoint = parse_repository_endpoint(&repo_path)?;
     let job = named_job_for_scope("repository-identity", Path::new(&repo_path))?;
     scheduler
         .run(kind, None, Some(job), move |_| {
-            let local = match parse_repository_endpoint(&repo_path)? {
+            let local = match endpoint {
                 RepositoryEndpoint::Local { path } => path,
                 RepositoryEndpoint::Remote { .. } => {
                     return Err(shared_errors::Error::RepositoryEndpointUnsupported {

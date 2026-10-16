@@ -196,6 +196,10 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
     for variant in repository_loss_variants {
         assert_eq!(error_variants.iter().filter(|candidate| *candidate == variant).count(), 1);
     }
+    let shared_worktree_code_variants = ["WorktreeRemoveDirty", "WorktreeRemoveDirtyCounts"];
+    for variant in shared_worktree_code_variants {
+        assert_eq!(error_variants.iter().filter(|candidate| *candidate == variant).count(), 1);
+    }
     let dynamic_remote_call_count =
         error_variants.iter().filter(|variant| *variant == DYNAMIC_REMOTE_CALL_VARIANT).count();
     assert_eq!(dynamic_remote_call_count, 1);
@@ -235,6 +239,7 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
         error_variant_count
             - split_variants.len()
             - (repository_loss_variants.len() - 1)
+            - (shared_worktree_code_variants.len() - 1)
             - dynamic_remote_call_count
             - provider_response_variant_count
             + provider_response_code_count

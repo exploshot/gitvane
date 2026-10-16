@@ -11,7 +11,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
 import { commands, commandsForOwner } from '@/api/ipcCommands'
 import type { HistorySizeOutcome, IpcError, JobId, PathMatcher, PurgeManifest, PurgeReport, PurgeRequest, RefScope, RemoteRef, SecretPattern } from '@/types/generated/bindings'
-import { isJobCancelled, isJobSuperseded, isPendingOperation, toIpcError } from '@/utils/ipcError'
+import { isJobCancelled, isJobSuperseded, isNonFailureOperation, toIpcError } from '@/utils/ipcError'
 import { issueJobId } from '@/utils/jobId'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
@@ -133,7 +133,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
   }
 
   function publishFailure(kind: keyof typeof HISTORY_PURGE_MESSAGE_KIND, path: string, failure: IpcError): void {
-    if (isPendingOperation(failure)) return
+    if (isNonFailureOperation(failure)) return
     useMessagesStore().add({ key: failureKey(kind, path),
       identity: { kind: 'history-purge', subject: failureKey(kind, path) },
       failure: { kind: 'history-purge', code: failure.code, repository: path },
@@ -172,7 +172,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
       })
       if (session !== activeSession || repoPath.value !== path) return false
       if (result.status === 'error') {
-        if (isPendingOperation(result.error)) return false
+        if (isNonFailureOperation(result.error)) return false
         useMessagesStore().add({ key: `history-purge:push:${path}:${remote.refName}`, severity: 'error',
           failure: { kind: 'history-purge', code: result.error.code, repository: path },
           source: HISTORY_PURGE_COPY.title, text: result.error.message })
@@ -185,7 +185,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
       }
       return true
     } catch (reason: unknown) {
-      if (session === activeSession && repoPath.value === path && !isPendingOperation(reason)) {
+      if (session === activeSession && repoPath.value === path && !isNonFailureOperation(reason)) {
         const failure = toIpcError(reason, HISTORY_PURGE_COPY.failed)
         useMessagesStore().add({ key: `history-purge:push:${path}:${remote.refName}`, severity: 'error',
           failure: { kind: 'history-purge', code: failure.code, repository: path },
@@ -218,7 +218,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
       const result = await commandsForOwner(useHistoryPurgeStore()).getHistorySize(path, scope, job)
       if (!current() || isSuperseded(result)) return
       if (result.status === 'error') {
-        if (isPendingOperation(result.error)) return
+        if (isNonFailureOperation(result.error)) return
         sizeAudit.value = null
         publish('error', result.error.message, result.error.code)
       } else if (isHistorySizeOutcome(result.data)) {
@@ -230,7 +230,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
         publish('error', HISTORY_PURGE_COPY.failed)
       }
     } catch (reason: unknown) {
-      if (current() && !isPendingOperation(reason)) {
+      if (current() && !isNonFailureOperation(reason)) {
         sizeAudit.value = null
         const failure = toIpcError(reason, HISTORY_PURGE_COPY.failed)
         publish('error', failure.message, failure.code)
@@ -363,7 +363,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
       useMessagesStore().dismissKey(failureKey('preview', path))
       return true
     } catch (reason: unknown) {
-      if (!isPendingOperation(reason)) publishFailure('preview', path, toIpcError(reason, HISTORY_PURGE_COPY.failed))
+      if (!isNonFailureOperation(reason)) publishFailure('preview', path, toIpcError(reason, HISTORY_PURGE_COPY.failed))
       return false
     } finally {
       busy.value = false
@@ -384,7 +384,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     try {
       job = await newJob()
     } catch (reason: unknown) {
-      if (!isPendingOperation(reason)) publishFailure('purge', path, toIpcError(reason, HISTORY_PURGE_COPY.failed))
+      if (!isNonFailureOperation(reason)) publishFailure('purge', path, toIpcError(reason, HISTORY_PURGE_COPY.failed))
       busy.value = false
       return false
     }
@@ -405,7 +405,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     let pollPending = false
     const progressFailures = new Set<string>()
     function reportProgressFailure(failure: IpcError): void {
-      if (isPendingOperation(failure)) return
+      if (isNonFailureOperation(failure)) return
       const identity = JSON.stringify([failure.code, failure.message])
       if (progressFailures.has(identity)) return
       progressFailures.add(identity)
@@ -419,7 +419,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
       void commands.getJobProgress(job).then(result => {
         if (purgeJob.value?.queryKey !== job.queryKey) return
         if (result.status === 'error') {
-          if (result.error.code !== 'job_not_found' && !isPendingOperation(result.error)) {
+          if (result.error.code !== 'job_not_found' && !isNonFailureOperation(result.error)) {
             reportProgressFailure(result.error)
           }
           return
@@ -428,7 +428,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
         useMessagesStore().dismissKey(`history-purge:progress:${job.queryKey}`)
         backgroundTasks.report(taskId, result.data.completedUnits, result.data.totalUnits)
       }).catch((reason: unknown) => {
-        if (purgeJob.value?.queryKey === job.queryKey && !isPendingOperation(reason)) {
+        if (purgeJob.value?.queryKey === job.queryKey && !isNonFailureOperation(reason)) {
           reportProgressFailure(toIpcError(reason, HISTORY_PURGE_COPY.failed))
         }
       }).finally(() => { pollPending = false })
@@ -488,7 +488,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     try {
       const result = await commands.cancelJob({ job, reason: 'requestedByUser' })
       if (result.status === 'error') {
-        if (isPendingOperation(result.error)) { cancelling.value = false; return false }
+        if (isNonFailureOperation(result.error)) { cancelling.value = false; return false }
         const backgroundTasks = useBackgroundTasksStore()
         const task = backgroundTasks.tasks.find(candidate => candidate.id === taskId)
         if (task !== undefined) backgroundTasks.recordFailure(task, result.error.message, null, true, result.error.code)
@@ -500,7 +500,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
       if (task !== undefined) backgroundTasks.resolveFailure(task)
       return true
     } catch (reason: unknown) {
-      if (isPendingOperation(reason)) { cancelling.value = false; return false }
+      if (isNonFailureOperation(reason)) { cancelling.value = false; return false }
       const cancellationError = toIpcError(reason, HISTORY_PURGE_COPY.failed)
       const backgroundTasks = useBackgroundTasksStore()
       const task = backgroundTasks.tasks.find(candidate => candidate.id === taskId)

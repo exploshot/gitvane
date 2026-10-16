@@ -12,7 +12,7 @@ import { commands } from '@/api/ipcCommands'
 import { IpcApiError } from '@/api/ipcResult'
 import type { IpcError, Stack, StackNavigationLink, StackNavigationView, StackNode, WorkspaceReview } from '@/types/generated/bindings'
 
-import { errorMessage, ipcErrorCode, isPendingOperation } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isNonFailureOperation } from '@/utils/ipcError'
 
 interface Association {
   generation: number
@@ -35,7 +35,7 @@ function stackReviewFailureKey(id: string, operation: StackReviewOperation, subj
 
 function publishAssociationFailure(id: string, state: Association, error: IpcError,
   operation: StackReviewOperation, subject: string | null = null): void {
-  if (isPendingOperation(error)) return
+  if (isNonFailureOperation(error)) return
   state.repositoryUnavailable ||= error.code === REVIEW_REPOSITORY_NOT_FOUND
     || error.code === REVIEW_REPOSITORY_NOT_IN_SESSION || error.code === REVIEW_REPOSITORY_PATH_UNAVAILABLE
   state.error = state.repositoryUnavailable ? REVIEW_REPOSITORY_UNAVAILABLE : error.message
@@ -50,7 +50,7 @@ function publishAssociationFailure(id: string, state: Association, error: IpcErr
 }
 function publishUnexpectedAssociationFailure(id: string, state: Association, reason: unknown,
   operation: StackReviewOperation, subject: string | null = null): void {
-  if (isPendingOperation(reason)) return
+  if (isNonFailureOperation(reason)) return
   if (reason instanceof IpcApiError) {
     publishAssociationFailure(id, state, reason.ipcError, operation, subject)
     return

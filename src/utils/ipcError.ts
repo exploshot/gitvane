@@ -1,7 +1,8 @@
 import type { IpcError } from '@/types/generated/bindings'
-import { IPC_CONTRACT_COPY, IPC_CONTRACT_MISMATCH_PATTERNS, IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
-import { CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
+import { IPC_CANCELLED_ERROR_CODE, IPC_CONTRACT_COPY, IPC_CONTRACT_MISMATCH_PATTERNS, IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE, IPC_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
+import { CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
 import { INDEX_BUSY_ERROR_CODE } from '@/constants/indexedHistory'
+import { isSuperseded } from '@/utils/superseded'
 
 export function errorMessage(reason: unknown, fallback: string): string
 export function errorMessage(reason: unknown, fallback: string | null): string | null
@@ -20,17 +21,23 @@ export function ipcErrorCode(reason: unknown): string | undefined {
 }
 
 export function isJobCancelled(reason: unknown): boolean {
-  return ipcErrorCode(reason) === IPC_JOB_CANCELLED_ERROR_CODE
+  const code = ipcErrorCode(reason)
+  return code === IPC_JOB_CANCELLED_ERROR_CODE || code === IPC_CANCELLED_ERROR_CODE
 }
 
 export function isJobSuperseded(reason: unknown): boolean {
-  return ipcErrorCode(reason) === IPC_JOB_SUPERSEDED_ERROR_CODE
+  const code = ipcErrorCode(reason)
+  return code === IPC_JOB_SUPERSEDED_ERROR_CODE || code === IPC_SUPERSEDED_ERROR_CODE || isSuperseded(reason)
 }
 
 export function isPendingOperation(reason: unknown): boolean {
   const code = ipcErrorCode(reason)
   return code === CREDENTIAL_STORE_PENDING_CODE
-    || code === IPC_JOB_SUPERSEDED_ERROR_CODE || code === IPC_JOB_CANCELLED_ERROR_CODE
+    || code === CREDENTIAL_STORE_LOCKED_CODE || code === CREDENTIAL_STORE_DENIED_CODE
+}
+
+export function isNonFailureOperation(reason: unknown): boolean {
+  return isPendingOperation(reason) || isJobCancelled(reason) || isJobSuperseded(reason)
 }
 
 export function isTransientBusy(reason: unknown): boolean {

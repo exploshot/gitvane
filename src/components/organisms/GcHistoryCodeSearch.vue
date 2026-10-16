@@ -17,7 +17,7 @@ import { useToastStore } from '@/stores/toasts'
 import { commands } from '@/types/generated/bindings'
 import type { HistorySearchHit, HistorySearchOutcome, JobId } from '@/types/generated/bindings'
 import { issueJobId } from '@/utils/jobId'
-import { errorMessage, ipcErrorCode, isPendingOperation } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isNonFailureOperation } from '@/utils/ipcError'
 
 const props = defineProps<{ repoPath: string | null; available: boolean }>()
 const emit = defineEmits<{ reveal: [sha: string]; close: [] }>()
@@ -114,7 +114,7 @@ async function submit(): Promise<void> {
     const result = await searchHistory(repoPath, { mode: searchMode, pattern: input, path: searchPath }, job, requestOwner)
     if (generation !== run) return
     if (isSuperseded(result)) { clear(); state.value = 'idle'; return }
-    if (result.status === 'error' && isPendingOperation(result.error)) { clear(); state.value = 'idle'; return }
+    if (result.status === 'error' && isNonFailureOperation(result.error)) { clear(); state.value = 'idle'; return }
     if (result.status === 'error' || !valid(result.data)) {
       state.value = 'unavailable'
       tasks.fail(task, result.status === 'error' ? result.error.message : copy.invalidResult, null, true,
@@ -128,7 +128,7 @@ async function submit(): Promise<void> {
     tasks.settle(task)
     taskId = null
   } catch (reason: unknown) {
-    if (generation === run && isPendingOperation(reason)) { clear(); state.value = 'idle'; return }
+    if (generation === run && isNonFailureOperation(reason)) { clear(); state.value = 'idle'; return }
     if (generation === run) {
       state.value = 'unavailable'
       if (taskId !== null) tasks.fail(taskId, errorMessage(reason, copy.failed), null, true, ipcErrorCode(reason))

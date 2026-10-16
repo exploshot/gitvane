@@ -22,8 +22,9 @@ import {
   REVIEW_CAPTURE_SYNC_REFUSALS,
   REVIEW_RECOVERY_COPY,
   REVIEW_FIRST_PAGE_ORDINAL,
-  REVIEW_PAGE_BUSY_MAX_ATTEMPTS,
-  REVIEW_PAGE_BUSY_BACKOFF_MS,
+  REVIEW_READ_BUSY_MAX_ATTEMPTS,
+  REVIEW_READ_BUSY_BACKOFF_MS,
+  REVIEW_READ_BUSY_RETRY_MULTIPLIER,
   REVIEW_HEAD_RESTART_LIMIT,
   REVIEW_SECOND_PAGE_ORDINAL,
   REVIEW_PRECOMPUTE_POLL_MS,
@@ -46,7 +47,7 @@ import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.
 import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.vue'
 import { providerReviewTaskKey, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { reviewAnalysis, reviewFile, reviewSection, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
-import type { DiffFile, DiffTarget, IpcError, ProviderAccountUnavailable, ProviderAccountView, ProviderReviewDetail, ReviewAnalysis, ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnchor, ReviewRepositoryProgress, WorkspaceReview } from '@/types/generated/bindings'
+import type { DiffFile, DiffTarget, IpcError, ProviderAccountUnavailable, ProviderAccountView, ProviderReviewDetail, ReviewAnalysis, ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnalysisScope, ReviewAnchor, ReviewRepositoryProgress, WorkspaceReview } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
   analyzePullRequest: vi.fn(),
@@ -704,7 +705,7 @@ describe('review analysis store', () => {
       expect(store.active.pageWaiting[2]).toBeUndefined()
       expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'review-analysis-page')).toHaveLength(1)
       expect(useMessagesStore().items).toHaveLength(0)
-      await vi.advanceTimersByTimeAsync(REVIEW_PAGE_BUSY_BACKOFF_MS)
+      await vi.advanceTimersByTimeAsync(REVIEW_READ_BUSY_BACKOFF_MS)
       await loading
       expect(mockCommands.getReviewAnalysisPage.mock.calls.filter(([, ordinal]) => ordinal === 2)).toHaveLength(2)
       expect(store.active.pages[2]).toBeDefined()
@@ -714,6 +715,97 @@ describe('review analysis store', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('retries a busy node expansion read without a message and loads its page', async () => {
+    const plan = analysis()
+    plan.stacks = ['first', 'second', 'third'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    let attempts = 0
+    mockCommands.getReviewNodeExpansions.mockImplementation(async (_scope: ReviewAnalysisScope, ordinal: number) => {
+      if (ordinal === 2 && attempts++ === 0) return { status: 'error', error: { code: INDEX_BUSY_ERROR_CODE, message: 'Workers busy' } }
+      return ok([])
+    })
+    vi.useFakeTimers()
+    try {
+      const loading = store.focusStack(2)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(store.active.pageWaiting[2]).toBeUndefined()
+      expect(useMessagesStore().items).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(REVIEW_READ_BUSY_BACKOFF_MS)
+      await loading
+      expect(mockCommands.getReviewNodeExpansions.mock.calls.filter(([, ordinal]) => ordinal === 2)).toHaveLength(2)
+      expect(store.active.pages[2]).toBeDefined()
+      expect(store.active.pageErrors[2]).toBeUndefined()
+      expect(useBackgroundTasksStore().failures.filter(task => task.kind === 'review-analysis-page')).toHaveLength(0)
+      expect(useMessagesStore().items).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([
+    ['cancelled', 'cancelled'],
+    ['job cancelled', 'job_cancelled'],
+    ['superseded', 'superseded'],
+    ['job superseded', 'job_superseded'],
+  ])('settles a %s page read as cancelled and lets a new read own the unit', async (_name, code) => {
+    const plan = analysis()
+    plan.stacks = ['first', 'second', 'third'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    let attempts = 0
+    mockCommands.getReviewAnalysisPage.mockImplementation(async (_context: WorkspaceReview, ordinal: number) => {
+      if (ordinal === 2 && attempts++ === 0) return { status: 'error', error: { code, message: 'Read stopped' } }
+      return ok(pages[ordinal])
+    })
+    await store.focusStack(2)
+    expect(mockCommands.getReviewAnalysisPage.mock.calls.filter(([, ordinal]) => ordinal === 2)).toHaveLength(1)
+    expect(store.active.pageWaiting[2]).toBeUndefined()
+    expect(store.active.pageErrors[2]).toBeUndefined()
+    expect(useBackgroundTasksStore().completed.filter(task => task.kind === 'review-analysis-page'))
+      .toMatchObject([{ outcome: 'cancelled' }])
+    expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'credential-approval')).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures.filter(task => task.kind === 'review-analysis-page')).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+    await store.requestPage(2)
+    expect(mockCommands.getReviewAnalysisPage.mock.calls.filter(([, ordinal]) => ordinal === 2)).toHaveLength(2)
+    expect(store.active.pages[2]).toBeDefined()
+    expect(store.active.pageWaiting[2]).toBeUndefined()
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('keeps the superseding page read active after the older read is cancelled', async () => {
+    const plan = analysis()
+    plan.stacks = ['first', 'second', 'third'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    let finishOld!: (value: unknown) => void
+    let attempts = 0
+    mockCommands.getReviewAnalysisPage.mockImplementation(async (_context: WorkspaceReview, ordinal: number) => {
+      if (ordinal === 2 && attempts++ === 0) return new Promise(resolve => { finishOld = resolve })
+      return ok(pages[ordinal])
+    })
+    const old = store.requestPage(2)
+    await flushPromises()
+    expect(mockCommands.getReviewAnalysisPage.mock.calls.filter(([, ordinal]) => ordinal === 2)).toHaveLength(1)
+    store.invalidatePageRequests(store.active)
+    expect(useBackgroundTasksStore().completed.filter(task => task.kind === 'review-analysis-page'))
+      .toMatchObject([{ outcome: 'cancelled' }])
+    const replacement = store.requestPage(2)
+    await replacement
+    finishOld({ status: 'error', error: { code: 'job_superseded', message: 'Older read stopped' } })
+    await old
+    expect(mockCommands.getReviewAnalysisPage.mock.calls.filter(([, ordinal]) => ordinal === 2)).toHaveLength(2)
+    expect(store.active.pages[2]).toBeDefined()
+    expect(store.active.pageWaiting[2]).toBeUndefined()
+    expect(store.active.pageErrors[2]).toBeUndefined()
+    expect(useBackgroundTasksStore().failures.filter(task => task.kind === 'review-analysis-page')).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('publishes one retryable page failure after its busy limit', async () => {
@@ -730,12 +822,12 @@ describe('review analysis store', () => {
       await vi.advanceTimersByTimeAsync(0)
       expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'review-analysis-page')).toHaveLength(1)
       expect(useMessagesStore().items).toHaveLength(0)
-      for (let attempt = 1; attempt < REVIEW_PAGE_BUSY_MAX_ATTEMPTS; attempt += 1) {
-        await vi.advanceTimersByTimeAsync(REVIEW_PAGE_BUSY_BACKOFF_MS * 2 ** (attempt - 1))
+      for (let attempt = 1; attempt < REVIEW_READ_BUSY_MAX_ATTEMPTS; attempt += 1) {
+        await vi.advanceTimersByTimeAsync(REVIEW_READ_BUSY_BACKOFF_MS * REVIEW_READ_BUSY_RETRY_MULTIPLIER ** (attempt - 1))
       }
       await loading
       expect(mockCommands.getReviewAnalysisPage.mock.calls.filter(([, ordinal]) => ordinal === 2))
-        .toHaveLength(REVIEW_PAGE_BUSY_MAX_ATTEMPTS)
+        .toHaveLength(REVIEW_READ_BUSY_MAX_ATTEMPTS)
       expect(store.active.pageWaiting[2]).toBeUndefined()
       expect(store.active.pageErrors[2]).toBe(REVIEW_ANALYSIS_COPY.busyFailed)
       const failures = useBackgroundTasksStore().failures.filter(task => task.kind === 'review-analysis-page')

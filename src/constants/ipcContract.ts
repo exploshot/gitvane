@@ -5,6 +5,8 @@ export const IPC_CONTRACT_COPY = {
 
 export const IPC_JOB_CANCELLED_ERROR_CODE = 'job_cancelled'
 export const IPC_JOB_SUPERSEDED_ERROR_CODE = 'job_superseded'
+export const IPC_CANCELLED_ERROR_CODE = 'cancelled'
+export const IPC_SUPERSEDED_ERROR_CODE = 'superseded'
 
 export const IPC_CONTRACT_MISMATCH_PATTERNS = [
   /^unknown command\b/i,

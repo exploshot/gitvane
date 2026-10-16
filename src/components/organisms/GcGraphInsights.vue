@@ -13,7 +13,7 @@ import type { GraphDateMap, GraphDateSelection, GraphHeatMetric } from '@/compos
 import type { IpcError } from '@/types/generated/bindings'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { ephemeralJobId } from '@/utils/jobId'
-import { errorMessage, ipcErrorCode, isPendingOperation } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isNonFailureOperation } from '@/utils/ipcError'
 
 const GRAPH_DATE_MAP_JOB_PREFIX = 'graph-date-map:'
 const GRAPH_DATE_SELECTION_JOB_PREFIX = 'graph-date-selection:'
@@ -34,7 +34,7 @@ function insightStart(repository: string, snapshot: string, operation: InsightOp
 }
 
 function failInsight(start: ReturnType<typeof insightStart>, reason: unknown): void {
-  if (isPendingOperation(reason)) return
+  if (isNonFailureOperation(reason)) return
   backgroundTasks.recordFailure({ ...start, detail: errorMessage(reason, GRAPH_INSIGHTS_COPY.failed) },
     GRAPH_INSIGHTS_COPY.failed, null, true, ipcErrorCode(reason))
 }
@@ -132,7 +132,7 @@ watch([insightsEnabled, () => props.snapshot, () => props.indexComplete, () => p
     backgroundTasks.settle(task)
   } catch (reason: unknown) {
     if (!cancelled && generation === insightsGeneration) {
-      if (isPendingOperation(reason)) insightsState.value = 'off'
+      if (isNonFailureOperation(reason)) insightsState.value = 'off'
       else {
         insightsState.value = 'error'
         insightsError.value = errorMessage(reason, GRAPH_INSIGHTS_COPY.failed)
@@ -178,7 +178,7 @@ async function applyDateBrush(): Promise<void> {
     backgroundTasks.settle(task)
     resetInsightRows()
   } catch (reason: unknown) {
-    if (generation === insightsGeneration && !isPendingOperation(reason)) {
+    if (generation === insightsGeneration && !isNonFailureOperation(reason)) {
       insightsState.value = 'error'
       insightsError.value = errorMessage(reason, GRAPH_INSIGHTS_COPY.failed)
       dateSelection.value = null
@@ -273,7 +273,7 @@ watch([() => props.visibleStart, () => props.visibleCount, heatMetric, heatValue
       backgroundTasks.settle(task)
     } catch (reason: unknown) {
       if (generation === insightsGeneration && repository === props.repositoryKey && snapshot === props.snapshot
-        && !isPendingOperation(reason)) {
+        && !isNonFailureOperation(reason)) {
         insightsState.value = 'error'
         insightsError.value = errorMessage(reason, GRAPH_INSIGHTS_COPY.failed)
         failInsight(startIdentity, reason)

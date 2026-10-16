@@ -18,7 +18,7 @@ import { isSuperseded } from '@/utils/superseded'
 import type { DiffFileSummary, ProviderChangedFile, ProviderCheck, ProviderJobLog, ProviderRepository, ProviderReviewAction, ProviderReviewDetail, ProviderReviewDiagnosticKind, ProviderReviewReceipt, ProviderReviewSection, WorkspaceReview } from '@/types/generated/bindings'
 import { diffFilePath } from '@/composables/useDiffStats'
 
-import { errorMessage, ipcErrorCode, isJobCancelled, isJobSuperseded, isPendingOperation } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isJobCancelled, isJobSuperseded, isNonFailureOperation } from '@/utils/ipcError'
 import { REVIEW_REPOSITORY_LINK_COPY, REVIEW_REPOSITORY_NOT_FOUND } from '@/constants/reviewRepository'
 
 export type ReviewTabSection = 'files' | 'comments' | 'checks' | 'constellation'
@@ -292,7 +292,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         const result = await commands.getProviderJobLog({ repository: repository(record.context), checkId: jobId, searchQuery: null })
         if (this.records[id] !== record || this.jobLogs[id] !== current) { tasks.abandon(taskId); return }
         if (result.status === 'error') {
-          if (isPendingOperation(result.error)) {
+          if (isNonFailureOperation(result.error)) {
             if (isJobCancelled(result.error)) tasks.finishClone(taskId, 'cancelled')
             else tasks.abandon(taskId)
             return
@@ -313,7 +313,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           repoPath: null, subject: PROVIDER_COPY.jobLogLoading, identityKey: `${id}:${checkId}` }, PROVIDER_COPY.jobLogTruncated)
       } catch (reason: unknown) {
         if (this.records[id] === record && this.jobLogs[id] === current) {
-          if (isPendingOperation(reason)) {
+          if (isNonFailureOperation(reason)) {
             if (isJobCancelled(reason)) tasks.finishClone(taskId, 'cancelled')
             else tasks.abandon(taskId)
             return
@@ -424,7 +424,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           return false
         }
         if (result.status === 'error') {
-          if (isPendingOperation(result.error)) {
+          if (isNonFailureOperation(result.error)) {
             record.error = null
             record.unavailable = result.error.code === CREDENTIAL_STORE_PENDING_CODE ? { kind: 'credentialPending' } : null
             tasks.abandon(taskId)
@@ -502,7 +502,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         return true
       } catch (error) {
         if (this.current(id, record, generation)) {
-          if (isPendingOperation(error)) {
+          if (isNonFailureOperation(error)) {
             record.error = null
             record.unavailable = ipcErrorCode(error) === CREDENTIAL_STORE_PENDING_CODE ? { kind: 'credentialPending' } : null
             tasks.abandon(taskId)

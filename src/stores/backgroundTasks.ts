@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, onScopeDispose, ref, watch } from 'vue'
 
-import { errorMessage, ipcErrorCode, isPendingOperation, isTransientBusy } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isNonFailureOperation, isTransientBusy } from '@/utils/ipcError'
 import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS, BACKGROUND_TASK_JOB_FAILED_CODE, BACKGROUND_TASK_TERMINAL_LIMIT, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import type { MessageInput } from '@/stores/messages'
@@ -163,7 +163,7 @@ export async function trackFeedbackTask<T>(tasks: ReturnType<typeof useBackgroun
       return { kind: 'superseded' }
     }
     if (result.status === 'error') {
-      if (isPendingOperation(result.error)) {
+      if (isNonFailureOperation(result.error)) {
         tasks.abandon(id)
         return { kind: 'superseded' }
       }
@@ -174,7 +174,7 @@ export async function trackFeedbackTask<T>(tasks: ReturnType<typeof useBackgroun
     tasks.settle(id)
     return { kind: 'completed', value: result.data }
   } catch (reason: unknown) {
-    if (!options.isCurrent() || isPendingOperation(reason)) {
+    if (!options.isCurrent() || isNonFailureOperation(reason)) {
       tasks.abandon(id)
       return { kind: 'superseded' }
     }
@@ -202,8 +202,9 @@ function sameSource(left: { kind: BackgroundTaskKind; repoPath: string | null; s
 }
 
 function sameTask(left: BackgroundTask, right: BackgroundTaskStart): boolean {
+  if (left.outcome !== null) return false
   if (left.kind === 'agent-mailbox-refresh' && right.kind === 'agent-mailbox-refresh') {
-    return left.outcome === null && left.identityKey === right.identityKey
+    return left.identityKey === right.identityKey
   }
   if (left.job !== null || right.job !== undefined) {
     return left.job !== null && right.job !== undefined
@@ -342,7 +343,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     const task = find(id)
     if (task === undefined || currentPoll(id, sequence, job) === undefined) return
     task.appliedPollSequence = sequence
-    if (isPendingOperation({ code })) { remove(task.id); return }
+    if (isNonFailureOperation({ code })) { remove(task.id); return }
     const retry = isTransientBusy({ code }) ? retryAlways(() => {
       const next = begin({ kind: task.kind, repoPath: task.repoPath, subject: task.subject,
         identityKey: task.identityKey, detail: task.detail, job })
@@ -541,6 +542,30 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     if (task !== undefined) failedRows.delete(task.id)
   }
 
+  function retainOutcome(task: BackgroundTask, outcome: 'finished' | 'cancelled' | 'failed', destination?: string): void {
+    task.outcome = outcome
+    task.completedAt = Date.now()
+    task.completionSequence = ++nextCompletionSequence
+    task.completedDestination = outcome === 'finished' ? destination ?? null : null
+    task.cancel = null
+    task.cancelling = false
+    task.revealed = true
+    const terminalTasks = tasks.value.filter(candidate => candidate.outcome !== null)
+      .sort((left, right) => left.completionSequence - right.completionSequence)
+    while (terminalTasks.length > BACKGROUND_TASK_TERMINAL_LIMIT) {
+      const oldest = terminalTasks.shift()
+      if (oldest !== undefined) tasks.value = tasks.value.filter(candidate => candidate.id !== oldest.id)
+    }
+  }
+
+  function settleCancelled(id: BackgroundTaskId): void {
+    const task = release(id)
+    if (task === undefined) return
+    failedRows.delete(task.id)
+    tasks.value = [...tasks.value, task]
+    retainOutcome(task, 'cancelled')
+  }
+
   function finishClone(id: BackgroundTaskId, outcome: 'finished' | 'cancelled' | 'failed', message?: string,
     destination?: string): void {
     const task = find(id)
@@ -559,19 +584,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       if (jobTimer !== undefined) clearInterval(jobTimer)
       jobTimers.delete(owner.rowId)
     }
-    task.outcome = outcome
-    task.completedAt = Date.now()
-    task.completionSequence = ++nextCompletionSequence
-    task.completedDestination = outcome === 'finished' ? destination ?? null : null
-    task.cancel = null
-    task.cancelling = false
-    task.revealed = true
-    const terminalTasks = tasks.value.filter(candidate => candidate.outcome !== null)
-      .sort((left, right) => left.completionSequence - right.completionSequence)
-    while (terminalTasks.length > BACKGROUND_TASK_TERMINAL_LIMIT) {
-      const oldest = terminalTasks.shift()
-      if (oldest !== undefined) tasks.value = tasks.value.filter(candidate => candidate.id !== oldest.id)
-    }
+    retainOutcome(task, outcome, destination)
   }
 
   function abandonOwner(identityKey: string, kinds?: readonly BackgroundTaskKind[]): void {
@@ -586,7 +599,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
 
   function publishFailure(start: Omit<BackgroundTaskStart, 'job'>, message: string, retry: BackgroundTaskRetry | null,
     publishMessage = true, code?: string, linkedMessageKey?: string): BackgroundFailureId {
-    if (isPendingOperation({ code })) return 0
+    if (isNonFailureOperation({ code })) return 0
     const repositoryIndexing = start.kind === 'indexing' && start.repoPath != null && start.subject == null
       && start.identityKey == null
     const sourceKey = repositoryIndexing ? `history-index:${start.repoPath}`
@@ -644,7 +657,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
 
   function fail(id: BackgroundTaskId, message: string, retry: BackgroundTaskRetry | null,
     publishMessage = true, code?: string, linkedMessageKey?: string): BackgroundFailureId | null {
-    if (isPendingOperation({ code })) { abandon(id); return null }
+    if (isNonFailureOperation({ code })) { abandon(id); return null }
     const task = find(id)
     if (task === undefined) return null
     failedRows.add(task.id)
@@ -709,5 +722,5 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     if (task !== undefined && (task.subject === null || Number(task.subject) < revision)) task.subject = String(revision)
   }
 
-  return { tasks, failures: history, running, queued, completed, begin, reveal, setPhase, observeStatus, observeNotices, observeGaps, setJob, submitted, report, setCancelling, describe, settle, abandon, finishClone, abandonOwner, resolveFailure: clearFailures, fail, warn, recordFailure: publishFailure, openCompletedClone, cancel, dismiss, retry, track, trackMailboxRefresh, updateMailboxRefreshRevision }
+  return { tasks, failures: history, running, queued, completed, begin, reveal, setPhase, observeStatus, observeNotices, observeGaps, setJob, submitted, report, setCancelling, describe, settle, settleCancelled, abandon, finishClone, abandonOwner, resolveFailure: clearFailures, fail, warn, recordFailure: publishFailure, openCompletedClone, cancel, dismiss, retry, track, trackMailboxRefresh, updateMailboxRefreshRevision }
 })

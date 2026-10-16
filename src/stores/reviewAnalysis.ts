@@ -286,7 +286,7 @@ function failureToast(reason: unknown, key: string): void {
 }
 
 type FailureToastUpdate =
-  | { kind: 'failure' | 'success'; review: WorkspaceReview; headOid: string | null }
+  | { kind: 'failure' | 'success'; review: WorkspaceReview; headOid: string | null; source?: string }
   | { kind: 'close'; review: WorkspaceReview }
   | { kind: 'switch'; review: WorkspaceReview }
   | { kind: 'mount' | 'deactivate' | 'unmount' }
@@ -635,11 +635,15 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const review = this.activeReview
       const activeToastKey = this.reviewViewMounted && review !== null ? failureToastKey(review) : null
       for (const toast of toasts.items) {
-        if (toast.key.startsWith(REVIEW_FAILURE_TOAST_PREFIX) && toast.key !== activeToastKey) toasts.remove(toast.key)
+        if (toast.key.startsWith(REVIEW_FAILURE_TOAST_PREFIX)
+          && (activeToastKey === null || !toast.key.startsWith(activeToastKey))) toasts.remove(toast.key)
       }
       if (review === null || activeToastKey === null) {
         for (const item of messages.items) {
-          if (item.key.startsWith(REVIEW_FAILURE_TOAST_PREFIX)) messages.dismiss(item.id)
+          if (item.key.startsWith(REVIEW_FAILURE_TOAST_PREFIX)) {
+            messages.dismiss(item.id)
+            toasts.remove(item.key)
+          }
         }
         return
       }
@@ -648,21 +652,33 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       if (update.kind === 'failure' && (!sameReview(update.review, review)
         || this.activeKey !== reviewKey(review, update.headOid) && record.manifest?.scope.headOid !== update.headOid)) return
       const failedPages = reportableFailedPages(record)
-      const failure = reportableFailure(record)
+      const failure = Object.entries(record.failures).filter(([source, candidate]) =>
+        !source.startsWith(`["${REVIEW_FAILURE_SOURCE.page}"`)
+        && !source.startsWith(`["${REVIEW_FAILURE_SOURCE.fileDiff}"`)
+        && candidate.code !== CREDENTIAL_STORE_PENDING_CODE).at(-1)?.[1]
+      const diffFailures = Object.entries(record.failures).flatMap(([source, candidate]) => {
+        if (!source.startsWith(`["${REVIEW_FAILURE_SOURCE.fileDiff}"`)
+          || candidate.code === CREDENTIAL_STORE_PENDING_CODE) return []
+        const [, fileId] = JSON.parse(source) as [string, string]
+        return [{ fileId, source, failure: candidate }]
+      })
       const toast = toasts.items.find(item => item.key === activeToastKey)
       const desiredKeys = new Set<string>()
       if (failure !== undefined) desiredKeys.add(activeToastKey)
       for (const ordinal of failedPages) desiredKeys.add(`${activeToastKey}:page:${ordinal}`)
+      for (const { fileId } of diffFailures) desiredKeys.add(`${activeToastKey}:diff:${fileId}`)
       for (const item of messages.items) {
-        if (item.key.startsWith(REVIEW_FAILURE_TOAST_PREFIX) && !desiredKeys.has(item.key)) messages.dismiss(item.id)
+        if (item.key.startsWith(REVIEW_FAILURE_TOAST_PREFIX) && !desiredKeys.has(item.key)) {
+          messages.dismiss(item.id)
+          toasts.remove(item.key)
+        }
       }
-      if (failure === undefined && failedPages.length === 0) {
+      if (failure === undefined && failedPages.length === 0 && diffFailures.length === 0) {
         if (toast !== undefined) toasts.remove(activeToastKey)
         return
       }
-      const message = failure?.message ?? record.pageErrors[failedPages[0]!]
-      if (message === undefined) return
-      const detail = failure?.details ?? record.pageErrorDetails[failedPages[0]!]
+      const message = failure?.message
+      const detail = failure?.details
       const generation = this.requestGeneration
       const canRetry = (): boolean => this.reviewViewMounted && this.activeReview !== null && sameReview(this.activeReview, review)
         && this.requestGeneration === generation
@@ -707,12 +723,36 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         const text = record.pageErrors[ordinal]
         if (text === undefined) continue
         const pageDetail = record.pageErrorDetails[ordinal]
-        if (messages.items.some(item => item.key === key && item.text === text && item.detail === pageDetail)) continue
+        const action = pageAction(ordinal)
+        if (messages.items.some(item => item.key === key && item.text === text && item.detail === pageDetail
+          && item.failure?.code === record.pageErrorCodes[ordinal]
+          && item.action?.label === action.label
+          && !(update.kind === 'failure' && update.source === failureSource(REVIEW_FAILURE_SOURCE.page, String(ordinal))))) continue
         messages.add({ key, identity: { kind: 'review-analysis', subject: key },
           failure: { kind: 'review-analysis', code: record.pageErrorCodes[ordinal] ?? 'ipc',
             provider: review.connectionId, repository: review.fullPath },
           severity: 'error', source: REVIEW_ANALYSIS_COPY.title, text, detail: pageDetail,
-          action: pageAction(ordinal) }, { toast: false })
+          action })
+      }
+      for (const { fileId, source, failure: diffFailure } of diffFailures) {
+        const key = `${activeToastKey}:diff:${fileId}`
+        const action = { label: recoveryLabel(diffFailure.recovery),
+          disabled: () => !canRetry() || this.active.failures[source] === undefined
+            || !canRecover(diffFailure.recovery),
+          run: async () => {
+            if (!canRetry() || this.active.failures[source] === undefined) return
+            if (await runRecovery(diffFailure.recovery)) return
+            await this.ensureFileDiff(fileId, true)
+          } }
+        if (messages.items.some(item => item.key === key && item.text === diffFailure.message
+          && item.detail === diffFailure.details && item.failure?.code === diffFailure.code
+          && item.action?.label === action.label
+          && !(update.kind === 'failure' && update.source === source))) continue
+        messages.add({ key, identity: { kind: 'review-analysis', subject: key },
+          failure: { kind: 'review-analysis', code: diffFailure.code,
+            provider: review.connectionId, repository: review.fullPath },
+          severity: 'error', source: REVIEW_ANALYSIS_COPY.title, text: diffFailure.message,
+          detail: diffFailure.details, action })
       }
       const action = {
         label: recoveryLabel(recoveryForMessage()),
@@ -733,11 +773,15 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       }
       if (failure !== undefined && !messages.items.some(item => item.key === activeToastKey
         && item.text === message && item.detail === detail && item.action?.label === action.label
-        && item.failure?.code === failure.code)) {
+        && item.failure?.code === failure.code && update.kind !== 'failure')) {
         messages.add({ key: activeToastKey, identity: { kind: 'review-analysis', subject: activeToastKey },
           failure: { kind: 'review-analysis', code: failure.code ?? 'ipc',
             provider: review.connectionId, repository: review.fullPath },
           severity: 'error', source: REVIEW_ANALYSIS_COPY.title, text: message, detail, action })
+        return
+      }
+      if (failure === undefined || message === undefined) {
+        if (toast !== undefined) toasts.remove(activeToastKey)
         return
       }
       if (toast?.message === message && toast.details === detail) return
@@ -895,14 +939,14 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             const reason = new ReviewAnalysisLocalError('anchorDiffMissing')
             state.error = reason.message
             fail(record, reason, source)
-            if (record.review !== null) this.publishToastFailure({ kind: 'failure', review: record.review, headOid: scope.headOid })
+            if (record.review !== null) this.publishToastFailure({ kind: 'failure', review: record.review, headOid: scope.headOid, source })
           }
           else if (diff.context !== null && (diff.context.target.kind !== 'treeToTree'
             || diff.context.target.oldSha !== scope.baseOid || diff.context.target.newSha !== scope.headOid)) {
             const reason = new ReviewAnalysisLocalError('anchorTargetMismatch')
             state.error = reason.message
             fail(record, reason, source)
-            if (record.review !== null) this.publishToastFailure({ kind: 'failure', review: record.review, headOid: scope.headOid })
+            if (record.review !== null) this.publishToastFailure({ kind: 'failure', review: record.review, headOid: scope.headOid, source })
           } else {
             state.diff = diff
             if (clearFailure(record, source) && record.review !== null) {
@@ -914,7 +958,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             state.error = ipcErrorCode(reason) === CREDENTIAL_STORE_PENDING_CODE ? null : reviewAnalysisMessage(reason).message
             fail(record, reason, source)
             const review = record.review
-            if (review !== null) this.publishToastFailure({ kind: 'failure', review, headOid: scope.headOid })
+            if (review !== null) this.publishToastFailure({ kind: 'failure', review, headOid: scope.headOid, source })
           }
         } finally {
           state.loading = false
@@ -1176,7 +1220,8 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           if (repositoryUnavailable(reason, 'read')) {
             fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.page, String(ordinal)))
           }
-          this.publishToastFailure({ kind: 'failure', review, headOid: manifest.scope.headOid })
+          this.publishToastFailure({ kind: 'failure', review, headOid: manifest.scope.headOid,
+            source: failureSource(REVIEW_FAILURE_SOURCE.page, String(ordinal)) })
           tasks.fail(taskId, record.pageErrors[ordinal], recovery === 'retry' ? {
             available: () => this.activeScopeKey === scopeKey && this.records[scopeKey] === record
               && record.manifest?.generation === manifest.generation,

@@ -4,6 +4,6 @@ export function prInboxAccountMessageKey(connectionId: string, bucket: PrInboxBu
   return JSON.stringify([connectionId, bucket])
 }
 
-export function prInboxAccountFailureMessageKey(connectionId: string): string {
-  return JSON.stringify([connectionId])
+export function prInboxAccountFailureMessageKey(connectionId: string, bucket: PrInboxBucket | null): string {
+  return JSON.stringify([connectionId, bucket, 'failed'])
 }

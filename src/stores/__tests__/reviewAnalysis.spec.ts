@@ -1987,11 +1987,11 @@ it('keeps both surfaces hidden while any file diff has a repository failure', as
   await store.ensureFileDiff('a')
   await store.ensureFileDiff('b')
   await flushPromises()
-  expect(useMessagesStore().items).toMatchObject([{
-    failure: { kind: 'review-analysis', code: 'transport' },
-    text: REVIEW_ANALYSIS_COPY.connectionFailed,
-    detail: 'Second diff failed',
-  }])
+  const diffMessages = useMessagesStore().items.filter(item => item.failure?.kind === 'review-analysis')
+  expect(diffMessages).toHaveLength(2)
+  expect(diffMessages.map(item => item.failure?.code)).toEqual(['repository_not_in_session', 'transport'])
+  expect(diffMessages[1]).toMatchObject({ text: REVIEW_ANALYSIS_COPY.connectionFailed,
+    detail: 'Second diff failed' })
   expect(store.active.error).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
   expect(store.active.errorDetails).toBe('Repository grant lost')
   expect(store.active.recovery).toBe('linkLocalRepository')
@@ -2007,9 +2007,11 @@ it('keeps both surfaces hidden while any file diff has a repository failure', as
 
   await store.ensureFileDiff('b', true)
   expect(store.active.repositoryUnavailable).toBe(true)
+  expect(useMessagesStore().items.filter(item => item.failure?.kind === 'review-analysis')).toHaveLength(1)
   await store.ensureFileDiff('a', true)
   await flushPromises()
   expect(store.active.repositoryUnavailable).toBe(false)
+  expect(useMessagesStore().items.filter(item => item.failure?.kind === 'review-analysis')).toHaveLength(0)
   expect(wrapper.find('.review-analysis-empty').exists()).toBe(false)
   expect(wrapper.find('.review-rail').exists()).toBe(true)
   wrapper.unmount()
@@ -2600,6 +2602,39 @@ it('keeps each failed page in Messages and Background jobs until that page recov
   await store.requestPage(REVIEW_SECOND_PAGE_ORDINAL, true)
   expect(tasks.failures.filter(task => task.kind === 'review-analysis-page')).toHaveLength(0)
   expect(useMessagesStore().items.filter(item => item.failure?.kind === 'review-analysis')).toHaveLength(0)
+})
+
+it('updates one page failure across codes and keeps its message and Background jobs IDs', async () => {
+  const plan = analysis()
+  plan.stacks = [reviewStack({ id: 'first', title: 'First', explanation: '', fileIds: [] })]
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+  mockCommands.getReviewAnalysisPage.mockResolvedValueOnce({ status: 'error', error: {
+    code: 'transport', message: 'Page transport failed',
+  } }).mockResolvedValueOnce({ status: 'error', error: {
+    code: 'scheduler_saturated', message: 'Page scheduler failed',
+  } }).mockImplementationOnce(async (_review, ordinal: number) => ok(pages[ordinal]))
+  const store = useReviewAnalysisStore()
+  store.publishToastFailure({ kind: 'mount' })
+  await store.load(review, headOid)
+  const messages = useMessagesStore()
+  const tasks = useBackgroundTasksStore()
+  expect(messages.items).toHaveLength(1)
+  expect(tasks.failures).toHaveLength(1)
+  const messageId = messages.items[0]!.id
+  const messageKey = messages.items[0]!.key
+  const failureId = tasks.failures[0]!.id
+  const toastId = useToastStore().items[0]?.id
+  expect(toastId).toBeDefined()
+  await store.requestPage(REVIEW_FIRST_PAGE_ORDINAL, true)
+  expect(messages.items).toMatchObject([{ id: messageId, count: 2, failure: { code: 'scheduler_saturated' } }])
+  expect(messages.items[0]?.key).toBe(messageKey)
+  expect(tasks.failures.map(failure => failure.id)).toEqual([failureId])
+  expect(useToastStore().items).toHaveLength(1)
+  expect(useToastStore().items[0]?.id).not.toBe(toastId)
+  await store.requestPage(REVIEW_FIRST_PAGE_ORDINAL, true)
+  expect(messages.items).toHaveLength(0)
+  expect(tasks.failures).toHaveLength(0)
+  expect(useToastStore().items).toHaveLength(0)
 })
 
 it('dismisses the toast after the last failed page is retried successfully', async () => {

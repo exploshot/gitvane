@@ -649,8 +649,10 @@ describe('background tasks store', () => {
     expect(tasks.failures[0]).toMatchObject({ kind: 'fetch', repoPath: REPO, subject: 'origin', message: 'network unreachable' })
     tasks.retry(tasks.failures[0]!.id)
     expect(run).toHaveBeenCalledOnce()
-    expect(tasks.failures).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(1)
+    const originalId = tasks.failures[0]?.id
     tasks.fail(tasks.begin({ kind: 'fetch', repoPath: REPO, subject: 'origin' }), 'again', retry)
+    expect(tasks.failures[0]?.id).toBe(originalId)
     tasks.fail(tasks.begin({ kind: 'fetch', repoPath: REPO, subject: 'upstream' }), 'other remote', retry)
     expect(tasks.failures).toHaveLength(2)
     tasks.settle(tasks.begin({ kind: 'fetch', repoPath: REPO, subject: 'origin' }))
@@ -750,7 +752,7 @@ describe('background tasks store', () => {
     available = true
     tasks.retry(id)
     expect(run).toHaveBeenCalledOnce()
-    expect(tasks.failures).toHaveLength(0)
+    expect(tasks.failures.map(failure => failure.id)).toEqual([id])
   })
 
   it('surfaces a failed request while an identical request is pending', () => {

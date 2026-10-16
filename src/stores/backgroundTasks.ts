@@ -549,11 +549,9 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     if (isPendingOperation({ code })) return 0
     if (publishMessage) {
       const sourceKey = JSON.stringify([start.kind, start.repoPath, start.subject, start.identityKey])
-      const key = messages.items.some(item => item.key === sourceKey && item.failure?.code !== code)
-        ? JSON.stringify([start.kind, start.repoPath, start.subject, start.identityKey, code ?? null]) : sourceKey
-      messages.add({ key,
+      messages.add({ key: sourceKey,
         identity: { kind: start.kind,
-          subject: JSON.stringify([start.repoPath ?? null, start.subject ?? null, start.identityKey ?? null, code ?? null]) },
+          subject: JSON.stringify([start.repoPath ?? null, start.subject ?? null, start.identityKey ?? null]) },
         failure: { kind: start.kind, code, repository: start.repoPath },
         severity: 'error', source: start.kind === 'component-progress' && start.subject !== STAGING_COPY.staging
           && start.subject !== STAGING_COPY.unstaging ? MESSAGE_COPY.operationSource
@@ -565,8 +563,12 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
           run: async () => { retry.run() },
         } })
     }
+    const existing = history.value.find(entry => sameSource(entry, {
+      kind: start.kind, repoPath: start.repoPath ?? null, subject: start.subject ?? null,
+      identityKey: start.identityKey ?? null,
+    }))
     const failure: BackgroundTaskFailure = {
-      id: ++nextId, kind: start.kind, repoPath: start.repoPath ?? null, subject: start.subject ?? null,
+      id: existing?.id ?? ++nextId, kind: start.kind, repoPath: start.repoPath ?? null, subject: start.subject ?? null,
       identityKey: start.identityKey ?? null, detail: start.detail ?? null,
       message, failedAt: Date.now(), retry,
     }
@@ -629,7 +631,6 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     const entry = history.value.find(candidate => candidate.id === id)
     if (entry === undefined || entry.retry === null || !entry.retry.available()) return
     entry.retry.run()
-    dismiss(id)
   }
 
   async function track<T>(start: BackgroundTaskStart, run: (submitJob: (job: JobId) => void) => Promise<T>, tracking: BackgroundTaskTracking<T> = {}): Promise<T> {

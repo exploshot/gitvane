@@ -9,6 +9,7 @@ import {
 } from '@/constants/credentialStore'
 import { PULL_REQUEST_ERROR_TOAST_KEYS } from '@/constants/pullRequestErrors'
 import { prInboxAccountFailureMessageKey, prInboxAccountMessageKey } from '@/constants/pullRequestInboxMessages'
+import { PR_INBOX_BUCKETS } from '@/constants/pullRequestInbox'
 import {
   PROVIDER_ACCOUNT_LOAD_TOAST_KEY, PROVIDER_CAPABILITY_LABELS, PROVIDER_COPY, PROVIDER_SIGN_IN_ACTIVE, PROVIDER_SIGN_IN_POLL,
 } from '@/constants/providers'
@@ -253,9 +254,13 @@ export const useProvidersStore = defineStore('providers', {
         detail: next.account.detail,
       })
       if (next?.kind === 'credentialPending') {
-        for (const key of [prInboxAccountMessageKey(connectionId, null), prInboxAccountFailureMessageKey(connectionId)]) {
-          messages.dismissKey(key)
-          useToastStore().remove(key)
+        for (const bucket of [null, ...PR_INBOX_BUCKETS]) {
+          const keys = [prInboxAccountMessageKey(connectionId, bucket),
+            prInboxAccountFailureMessageKey(connectionId, bucket)]
+          for (const key of keys) {
+            messages.dismissKey(key)
+            useToastStore().remove(key)
+          }
         }
       }
     },

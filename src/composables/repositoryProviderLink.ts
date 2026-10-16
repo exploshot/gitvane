@@ -10,6 +10,7 @@ import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_
 import { REPOSITORY_PROVIDER_LEASE_BUSY_CODE, REPOSITORY_PROVIDER_LEASE_MAX_ATTEMPTS, REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT, REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER, SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { useProvidersStore } from '@/stores/providers'
 import { useMessagesStore } from '@/stores/messages'
+import { useToastStore } from '@/stores/toasts'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import { commands } from '@/api/ipcCommands'
@@ -113,6 +114,7 @@ export function useRepositoryProviderAccount(repoPath: () => string | null) {
   const failure = ref<string | null>(null)
   const tasks = useBackgroundTasksStore()
   const messages = useMessagesStore()
+  const toasts = useToastStore()
   let generation = 0
   let leaseTimer: ReturnType<typeof setTimeout> | null = null
   let leaseTask: BackgroundTaskId | null = null
@@ -140,8 +142,6 @@ export function useRepositoryProviderAccount(repoPath: () => string | null) {
       failure: { kind: 'repository-provider-link', code },
       action: retry ? { label: SAVED_PR_VIEW_COPY.retryAccount, run: async () => {
         if (owner !== generation) return
-        messages.dismissKey(`repository-provider-link:${path}`)
-        failure.value = null
         await resolve(path, owner, 0)
       } } : undefined })
   }
@@ -159,10 +159,14 @@ export function useRepositoryProviderAccount(repoPath: () => string | null) {
         return
       }
       clearLease()
-      messages.dismissKey(`repository-provider-link:${path}`)
-      if (link.kind === 'connected') accountId.value = link.repository.providerAccountId
-      else if (link.kind === 'error' || link.kind === 'unavailable' || link.kind === 'authorization') {
+      if (link.kind === 'error' || link.kind === 'unavailable' || link.kind === 'authorization') {
         reportFailure(path, owner, link.message, link.code)
+      } else if (link.kind !== 'credentialStoreUnavailable'
+        && (link.kind !== 'notLinked' || link.reason !== 'unavailable')) {
+        if (link.kind === 'connected') accountId.value = link.repository.providerAccountId
+        failure.value = null
+        messages.dismissKey(`repository-provider-link:${path}`)
+        toasts.remove(`repository-provider-link:${path}`)
       }
     } catch (reason: unknown) {
       if (owner === generation) {

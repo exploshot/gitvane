@@ -32,12 +32,8 @@ export interface Message extends MessageInput {
 function failureIdentity(input: MessageInput): MessageIdentity {
   if (input.identity !== undefined) return input.identity
   const text = input.text.trim().replace(/\s+/g, ' ').toLocaleLowerCase()
-  if (input.failure?.code !== undefined) return { kind: 'message', subject: JSON.stringify([
-    input.failure.provider ?? null, input.failure.repository ?? null, input.failure.code, text,
-  ]) }
-  if (input.failure === undefined) return { kind: 'message', subject: JSON.stringify([input.severity, text]) }
-  return { kind: 'message', subject: JSON.stringify([input.failure.kind, input.failure.provider ?? null,
-    input.failure.repository ?? null, text]) }
+  if (input.failure !== undefined) return { kind: 'message', subject: JSON.stringify([input.failure.kind, input.key]) }
+  return { kind: 'message', subject: JSON.stringify([input.severity, text]) }
 }
 
 export const useMessagesStore = defineStore('messages', () => {
@@ -58,7 +54,7 @@ export const useMessagesStore = defineStore('messages', () => {
     const previous = items.value.find(item => scoped
       ? item.identity.kind === identity.kind && item.identity.subject === identity.subject
         && (input.failure === undefined || item.failure !== undefined
-          && item.failure.code === input.failure.code && item.failure.provider === input.failure.provider
+          && item.failure.kind === input.failure.kind && item.failure.provider === input.failure.provider
           && item.failure.repository === input.failure.repository)
       : item.key === input.key && timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
     if (previous !== undefined) {
@@ -78,15 +74,14 @@ export const useMessagesStore = defineStore('messages', () => {
         const toast = { key: previous.key, kind: input.severity === 'info' ? 'success' as const : input.severity,
           message: `${input.text} (${MESSAGE_COPY.repeated(previous.count)})`, details: input.detail, action: previous.action,
           journaled: true }
-        if (toasts.items.some(item => item.key === previous.key)) toasts.update(toast)
-        else toasts.show(toast)
+        toasts.show(toast)
       }
       return previous.id
     }
     const id = ++sequence.value
     const key = scoped && items.value.some(item => item.key === input.key)
       ? JSON.stringify([input.key, identity.kind, identity.subject, input.failure?.provider ?? null,
-        input.failure?.repository ?? null, input.failure?.code ?? null]) : input.key
+        input.failure?.repository ?? null]) : input.key
     items.value = [...items.value, { ...input, key, identity, id, count: 1, timestamp, read: false, busy: false }].slice(-MESSAGE_LIMIT)
     if (options.toast !== false) toasts.show({ key, kind: input.severity === 'info' ? 'success' : input.severity,
       message: input.text, details: input.detail, action: input.action, journaled: true })
@@ -98,7 +93,7 @@ export const useMessagesStore = defineStore('messages', () => {
   function dismissOperation(kind: MessageOperationKind, repoPath: string | null, subject: string | null,
     identityKey: string | null): void {
     const matching = items.value.filter(item => item.identity.kind === kind
-      && item.identity.subject === JSON.stringify([repoPath, subject, identityKey, item.failure?.code ?? null]))
+      && item.identity.subject === JSON.stringify([repoPath, subject, identityKey]))
     if (matching.length === 0) return
     items.value = items.value.filter(item => !matching.includes(item))
     for (const item of matching) toasts.remove(item.key)

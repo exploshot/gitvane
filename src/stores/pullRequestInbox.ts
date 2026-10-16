@@ -71,7 +71,7 @@ function publishAccountFailures(pages: readonly PrInboxPage[]): void {
   const seenFailures = new Set<string>()
   for (const status of pages.flatMap(page => page.accounts)) {
     const subject = prInboxAccountMessageKey(status.connectionId, status.bucket)
-    const failureSubject = prInboxAccountFailureMessageKey(status.connectionId)
+    const failureSubject = prInboxAccountFailureMessageKey(status.connectionId, status.bucket)
     if (status.state.kind === 'complete' || status.state.kind === 'credentialPending' || status.state.kind === 'reconnectRequired'
       && providers.accountStates.some(state => state.account.connectionId === status.connectionId
         && state.kind === 'credentialPending')) {
@@ -82,8 +82,8 @@ function publishAccountFailures(pages: readonly PrInboxPage[]): void {
       continue
     }
     if (status.state.kind === 'failed') {
-      if (!seenFailures.has(status.connectionId)) {
-        seenFailures.add(status.connectionId)
+      if (!seenFailures.has(failureSubject)) {
+        seenFailures.add(failureSubject)
         const reason = status.state.reason
         messages.add({ key: failureSubject, identity: { kind: 'pr-inbox-account', subject: failureSubject },
           failure: { kind: 'pr-inbox-account', provider: status.connectionId },

@@ -9,6 +9,7 @@ import { REPOSITORY_PROVIDER_LEASE_BUSY_CODE, REPOSITORY_PROVIDER_LEASE_MAX_ATTE
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullRequestsPanel'
 import { useProvidersStore } from '@/stores/providers'
 import { useMessagesStore } from '@/stores/messages'
+import { useToastStore } from '@/stores/toasts'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type {
   ForwardRepositoryLinkOutcome, IpcError, LinkedProviderRepository, ProviderAccountView, Result,
@@ -70,6 +71,39 @@ describe('useRepositoryProviderAccount', () => {
     await flushPromises()
     expect(useMessagesStore().items).toHaveLength(1)
     expect(useMessagesStore().items[0]?.failure?.code).toBe(code)
+  })
+  it('updates one repository-link failure across codes and dismisses it only after success', async () => {
+    bindings.resolveRepositoryProviderLink
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'Provider refused link' } })
+      .mockResolvedValueOnce(ok(outcome({ kind: 'resolved', repository: linked })))
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'transport', message: 'Link transport failed' } })
+      .mockResolvedValueOnce(ok(outcome({ kind: 'resolved', repository: linked })))
+      .mockResolvedValueOnce(ok(outcome({ kind: 'resolved', repository: linked })))
+    const { repoPath, failure } = setup()
+    await flushPromises()
+    const messages = useMessagesStore()
+    expect(messages.items).toHaveLength(1)
+    const firstId = messages.items[0]!.id
+    const firstToastId = useToastStore().items[0]?.id
+    expect(firstToastId).toBeDefined()
+    repoPath.value = OTHER_REPO_PATH
+    await flushPromises()
+    expect(messages.items.map(item => item.id)).toEqual([firstId])
+    repoPath.value = REPO_PATH
+    await flushPromises()
+    expect(messages.items).toMatchObject([{ id: firstId, count: 2, text: 'Link transport failed',
+      failure: { code: 'transport' } }])
+    expect(useToastStore().items).toHaveLength(1)
+    expect(useToastStore().items[0]?.id).not.toBe(firstToastId)
+    expect(failure.value).toBe('Link transport failed')
+    repoPath.value = OTHER_REPO_PATH
+    await flushPromises()
+    repoPath.value = REPO_PATH
+    await flushPromises()
+    expect(failure.value).toBeNull()
+    expect(messages.items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
+    expect(bindings.resolveRepositoryProviderLink).toHaveBeenCalledTimes(5)
   })
   it('waits for a contended worktree and resolves the account without a failure message', async () => {
     vi.useFakeTimers()

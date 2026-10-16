@@ -191,7 +191,6 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   function retryFailedRange(rangeKey: string): void {
     const failed = failedRanges.get(rangeKey)
     if (failed === undefined) return
-    failed.failureId = null
     desired = { first: failed.first, count: failed.count }
     failed.attempts = 0
     transientRangeKey = rangeKey
@@ -209,7 +208,6 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     syncRangeError()
     if (rangeFailures >= INDEX_FAILURE_MAX_ATTEMPTS) {
       transientRangeExhausted = true
-      if (failed.failureId !== null) return
       if (progressTask !== null) tasks.abandon(progressTask)
       progressTask = null
       const task = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'indexing', repoPath: progressPath,

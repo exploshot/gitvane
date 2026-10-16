@@ -1,5 +1,5 @@
 use git_engine::StagePathspecWarning;
-use git2::{Oid, Repository, Signature};
+use git2::{FileMode, Oid, Repository, Signature};
 use shared_errors::Error;
 use std::path::Path;
 use std::process::Command;
@@ -8,7 +8,6 @@ const TRACKED: &str = "tracked.txt";
 const EMBEDDED: &str = "scratch/deep/checkout";
 const SIBLING: &str = "scratch/deep/sibling.txt";
 const OUTSIDE: &str = "outside.txt";
-const GITLINK_MODE: u32 = 0o160_000;
 const INDEX_POPULATION: usize = 2;
 const PATHSPEC_INDEX_POPULATION: usize = 3;
 
@@ -90,9 +89,32 @@ fn stage_whole_repository_stages_embedded_gitlink_and_tracked_change_like_git_ad
         let tracked = index.get_path(Path::new(TRACKED), 0).expect("tracked entry");
         assert_eq!(repo.find_blob(tracked.id).expect("tracked blob").content(), b"after\n");
         let embedded = index.get_path(Path::new(EMBEDDED), 0).expect("embedded entry");
-        assert_eq!(embedded.mode, GITLINK_MODE);
+        assert_eq!(embedded.mode, u32::from(FileMode::Commit));
         assert_eq!(embedded.id, head);
     }
+}
+
+fn assert_rejected_pathspec(repo_path: &str, pathspec: &str) {
+    let error = git_engine::stage_pathspec_with_retry(
+        repo_path,
+        &[pathspec.to_owned()],
+        false,
+        &mut git_engine::SystemIndexLockWait,
+        || Ok(()),
+    )
+    .expect_err("invalid pathspec must be rejected");
+    assert!(matches!(&error, Error::Validation { .. }), "{error}");
+}
+
+#[test]
+fn root_pathspec_acceptance_does_not_allow_traversal_or_dotted_components() {
+    let dir = tempfile::tempdir().expect("fixture");
+    Repository::init(dir.path()).expect("repository");
+    let repo_path = dir.path().to_str().expect("fixture path");
+    assert_rejected_pathspec(repo_path, "..");
+    assert_rejected_pathspec(repo_path, "./..");
+    assert_rejected_pathspec(repo_path, repo_path);
+    assert_rejected_pathspec(repo_path, "scratch/./deep");
 }
 
 #[test]
@@ -134,7 +156,7 @@ fn directory_pathspecs_stage_embedded_gitlink_and_sibling_like_git_add() {
             let mut index = repo.index().expect("index");
             index.read(true).expect("fresh index");
             let embedded = index.get_path(Path::new(EMBEDDED), 0).expect("embedded entry");
-            assert_eq!(embedded.mode, GITLINK_MODE);
+            assert_eq!(embedded.mode, u32::from(FileMode::Commit));
             assert_eq!(Some(embedded.id), head);
             assert!(index.get_path(Path::new(SIBLING), 0).is_some());
             assert!(index.get_path(Path::new(OUTSIDE), 0).is_none());

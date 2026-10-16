@@ -61,7 +61,7 @@ const PATHSPEC_DIRECTORY_MARKER: char = '/';
 const INDEX_STAGES: [i32; 4] = [0, 1, 2, 3];
 const INDEX_STAGE_MASK: u16 = 0x3000;
 const SKIP_INDEX_ENTRY: i32 = 1;
-const GITLINK_MODE: u32 = 0o160_000;
+const INDEX_ADD_PATH: &str = "index_add_path";
 
 type IndexEntryStates = BTreeMap<(Vec<u8>, u16), (Oid, u32)>;
 
@@ -344,13 +344,13 @@ fn stage_index_paths(
     for bytes in embedded {
         let relative = Path::new(OsStr::from_bytes(&bytes));
         let newly_added = index.get_path(relative, 0).is_none();
-        index.add_path(relative).map_err(|err| staging_err("index_add_path", err))?;
+        index.add_path(relative).map_err(|err| staging_err(INDEX_ADD_PATH, err))?;
         touched.insert(crate::path_identity::encode(&bytes));
         let entry = index.get_path(relative, 0).ok_or_else(|| Error::Staging {
-            operation: "index_add_path",
+            operation: INDEX_ADD_PATH,
             detail: format!("index entry missing after staging {}", relative.display()),
         })?;
-        if newly_added && entry.mode == GITLINK_MODE {
+        if newly_added && entry.mode == u32::from(FileMode::Commit) {
             warnings.push(StagePathspecWarning::EmbeddedRepository {
                 path: crate::path_identity::encode(&bytes),
             });

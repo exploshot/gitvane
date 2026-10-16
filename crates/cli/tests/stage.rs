@@ -843,7 +843,7 @@ fn stage_directory_pathspecs_from_root_and_subdirectories_match_git_add() {
             index.read(true).unwrap();
             assert_eq!(index.len(), EMBEDDED_INDEX_POPULATION);
             let embedded = index.get_path(Path::new(EMBEDDED_PATH), 0).unwrap();
-            assert_eq!(embedded.mode, 0o160_000);
+            assert_eq!(embedded.mode, u32::from(git2::FileMode::Commit));
             assert_eq!(embedded.id, head);
             assert!(index.get_path(Path::new(EMBEDDED_SIBLING), 0).is_some());
             assert!(index.get_path(Path::new(NEW_FILE), 0).is_none());

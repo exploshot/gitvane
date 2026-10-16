@@ -187,7 +187,7 @@ function dismissHandoff(): void {
             <span>{{ STACK_IMPORT_VIEW_COPY.membership }}</span>
             <span>{{ STACK_IMPORT_VIEW_COPY.providerBinding }}</span>
           </div>
-          <GcStackLaneGraph :stack="stack" :unimportable-items="excluded">
+          <GcStackLaneGraph :stack="stack" :unimportable-items="excluded" wrap-names>
             <template #state="{ row }">
               <span v-if="row.node !== null">
                 <span v-if="alreadyImported(stack.id, row.branchName)" :data-stack-import-retained="row.branchName" class="ml-gc-4 text-tx3">{{ STACK_COPY.importPreviewAlreadyImported }}</span>

@@ -4,6 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcStackImportOffer from '@/components/organisms/GcStackImportOffer.vue'
 import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
+import firstRootMetadata from '../../../../crates/git-engine/tests/fixtures/stack_interop/graphite/branch_metadata/CI_add_report_generation.json'
+import firstTipMetadata from '../../../../crates/git-engine/tests/fixtures/stack_interop/graphite/branch_metadata/dependencies_try_overrides.json'
+import secondRootMetadata from '../../../../crates/git-engine/tests/fixtures/stack_interop/graphite/branch_metadata/fix-ci-with-package-feed.json'
+import reviewBranchMetadata from '../../../../crates/git-engine/tests/fixtures/stack_interop/graphite/branch_metadata/ABC-101-nested-report-hierarchy.json'
 import type { ForeignStackProbeResult } from '@/composables/useStackPlan'
 import { STACK_COPY } from '@/constants/stacks'
 import { ipcForeignStackSource, useStacksStore } from '@/stores/stacks'
@@ -369,16 +373,20 @@ describe('foreign stack import offer priority', () => {
   })
 
   it('NGG-1985 renders independent import stacks on one trunk-rooted preview', () => {
-    const firstRoot = 'fix_pc-cli_CI_build'
-    const firstTip = 'fix-ci-with-package-feed'
-    const secondRoot = 'pki-16-spec-and-combination-tests'
+    const firstRoot = 'CI_add_report_generation'
+    const firstTip = 'dependencies_try_overrides'
+    const secondRoot = 'fix-ci-with-package-feed'
+    expect(firstRootMetadata.parentBranchName).toBe('main')
+    expect(firstTipMetadata.parentBranchName).toBe(firstRoot)
+    expect(secondRootMetadata.parentBranchName).toBe('main')
     const first = linearStackFixture({
       id: 'graphite-first', nodes: [stackNode(firstRoot, NODE_A_SHA), stackNode(firstTip, NODE_A_SHA)],
-      edges: [stackEdge(firstRoot, 'main', TRUNK_SHA), stackEdge(firstTip, firstRoot, NODE_A_SHA)],
+      edges: [stackEdge(firstRoot, firstRootMetadata.parentBranchName, TRUNK_SHA),
+        stackEdge(firstTip, firstTipMetadata.parentBranchName, NODE_A_SHA)],
     })
     const second = linearStackFixture({
       id: 'graphite-second', nodes: [stackNode(secondRoot, NODE_A_SHA)],
-      edges: [stackEdge(secondRoot, 'main', TRUNK_SHA)],
+      edges: [stackEdge(secondRoot, secondRootMetadata.parentBranchName, TRUNK_SHA)],
     })
     const preview = graphiteImportPreviewFixture({ stacks: [first, second], unimportable: [] })
     expect(preview.stacks).toHaveLength(2)
@@ -397,6 +405,28 @@ describe('foreign stack import offer priority', () => {
     expect(mini.text()).toContain(secondRoot)
     expect(mini.getComponent(GcStackLaneGraph).props('wrapNames')).toBe(true)
     expect(mini.getComponent(GcStackLaneGraph).classes()).toContain('is-wrapped')
+  })
+
+  it('NGG-1985 wraps the full captured branch name in the import review graph', async () => {
+    const branch = 'ABC-101-nested-report-hierarchy'
+    expect(reviewBranchMetadata.parentBranchName).toBe('main')
+    const stack = linearStackFixture({
+      id: 'graphite-review', nodes: [stackNode(branch, NODE_A_SHA)],
+      edges: [stackEdge(branch, reviewBranchMetadata.parentBranchName, TRUNK_SHA)],
+    })
+    const preview = graphiteImportPreviewFixture({ stacks: [stack], unimportable: [] })
+    useStacksStore().repoState(REPO_PATH).importDetection = { kind: 'importable', tool: GRAPHITE_TOOL, preview }
+    const wrapper = mount(GcStackImportOffer, { props: { repoPath: REPO_PATH } })
+
+    expect(wrapper.get('[data-stack-import-mini]').getComponent(GcStackLaneGraph).props('wrapNames')).toBe(true)
+    await wrapper.get('[data-stack-open-import-preview]').trigger('click')
+
+    const review = wrapper.get(`[data-stack-import-tree="${stack.id}"]`)
+    expect(review.findAllComponents(GcStackLaneGraph)).toHaveLength(1)
+    const graph = review.getComponent(GcStackLaneGraph)
+    expect(graph.props('wrapNames')).toBe(true)
+    expect(graph.classes()).toContain('is-wrapped')
+    expect(review.get(`[data-branch="${branch}"] .stack-lane-graph__name`).text()).toBe(branch)
   })
 
   it('NGG-933 submits the selected existing or imported membership through the store', async () => {

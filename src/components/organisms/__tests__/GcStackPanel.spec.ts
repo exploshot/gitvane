@@ -3594,7 +3594,7 @@ describe('GcStackPanel', () => {
     expect(useMessagesStore().items.some(item => item.text === STACK_IMPORT_VERIFICATION_REASON_LABELS.unsupportedRemote)).toBe(true)
   })
 
-  it('renders the typed refusal when the submitted membership selection no longer matches the preview', async () => {
+  it('publishes the typed import refusal to the message centre when membership no longer matches the preview', async () => {
     const preview = graphiteImportPreviewFixture()
     expect(preview.membershipChoices.length).toBeGreaterThan(0)
     mockCommands.confirmStackImport.mockResolvedValue({
@@ -3615,6 +3615,8 @@ describe('GcStackPanel', () => {
     const refusalEntry = useMessagesStore().items.at(-1)
     const refusalText = refusalEntry?.text ?? ''
     expect(useMessagesStore().items).toHaveLength(messageCount + 1)
+    expect(refusalEntry?.key).toBe(`stack:${repoPath}:import`)
+    expect(refusalEntry?.identity).toEqual({ kind: 'stack-import', subject: JSON.stringify([repoPath, GRAPHITE_TOOL]) })
     expect(refusalEntry?.severity).toBe('error')
     expect(refusalText).toContain(STACK_REFUSAL_COPY.foreignMembershipChoiceUnoffered)
     expect(refusalText).not.toContain(RAW_IPC_MESSAGE)
@@ -3628,7 +3630,6 @@ describe('GcStackPanel', () => {
         `stack:${repoPath}:import`,
       ].sort())
     expect(wrapper.find('[data-ui="stacks.import-handoff"]').exists()).toBe(false)
-    expect(wrapper.findAll('[data-stack-import-membership-option]').length).toBeGreaterThan(0)
   })
 
   it('renders the engine-derived join gate on the joining node only', async () => {

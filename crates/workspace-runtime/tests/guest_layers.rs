@@ -326,7 +326,8 @@ async fn user_layer_activation_and_removal_are_global_and_digest_pinned() {
         user_layers::verified_disk(root.path(), TEST_REVISION).expect("disk").expect("active disk");
     assert_eq!(disk.name, "user");
     assert_eq!(disk.bytes, USER_LAYER_BYTES.len() as u64);
-    fs::write(disk.path, b"tampered").expect("tamper");
+    fs::write(&disk.path, b"tampered").expect("tamper");
+    drop(disk);
     let corrupt = user_layers::status(root.path()).await.expect("corrupt status");
     assert_eq!(corrupt.len(), 1);
     assert!(corrupt[0].corrupt && !corrupt[0].installed && corrupt[0].active);

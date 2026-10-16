@@ -22,6 +22,8 @@ use std::sync::Arc;
 use std::time::Duration;
 #[path = "support/bootstrap.rs"]
 mod bootstrap;
+#[path = "support/resources.rs"]
+mod resources;
 const HELPER: &str = "connect_process_helper";
 const WAIT: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_millis(10);
@@ -321,6 +323,35 @@ async fn common_attempt_forwards_prepared_socket_and_authenticates_its_generated
     fixture.marker("stopped").await;
     assert!(!fixture.runtime().exists());
     assert!(!local.parent().unwrap().exists());
+    assert!(fixture.stages().is_empty());
+}
+
+#[tokio::test]
+async fn available_guest_bundle_reaches_authenticated_catalog_without_upload() {
+    let fixture = bootstrap::Fixture::new("normal", HELPER);
+    fs::write(fixture.root.path().join("test-mode"), "normal").unwrap();
+    let resource_dir = resources::resource_fixture(fixture.root.path());
+    let config = daemon_only_config(&fixture, ResourceBundleStatus::Available);
+    let target = config.artifacts[0].manifest().target();
+    assert_eq!(
+        VerifiedResourceBundle::status(&resource_dir, target),
+        ResourceBundleStatus::Available
+    );
+    let owned = connect_owned_remote_with_resources::<Operation, u32>(
+        config,
+        fixture.config.intent.clone(),
+        resource_dir,
+    )
+    .await
+    .unwrap();
+    assert_eq!(owned.catalog().repositories().len(), 1);
+    // see NGG-1817
+    assert_eq!(owned.catalog().resource_bundle_status(), ResourceBundleStatus::Available);
+    let commands = fs::read_to_string(fixture.root.path().join("commands")).unwrap();
+    assert!(!commands.is_empty());
+    assert!(!commands.contains("guest-image/") && !commands.contains("sidecars/"));
+    owned.shutdown().await.unwrap();
+    fixture.marker("stopped").await;
     assert!(fixture.stages().is_empty());
 }
 

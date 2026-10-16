@@ -3158,6 +3158,8 @@ fn initialize_and_list_match_the_clap_tree() {
         "agent.env.status",
         "agent.env.rebuild",
         "agent.env.prune",
+        // see NGG-1966
+        "agent.lease.repair",
         "account.provider.connect",
         "account.provider.disconnect",
         "account.provider.oauth.availability",
@@ -3415,6 +3417,8 @@ fn agent_interaction_tools_advertise_only_approved_operations() {
         "agent.env.status",
         "agent.env.rebuild",
         "agent.env.prune",
+        // see NGG-1966
+        "agent.lease.repair",
         "agent.model.retention.set",
         "agent.model.add",
         "agent.model.remove",

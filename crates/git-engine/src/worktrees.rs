@@ -3741,10 +3741,29 @@ fn worktree_record(repo: &Repository, worktree: &GitWorktree) -> Result<Worktree
         }
     };
     if linked_worktree_access_denied(repo, worktree)? {
+        let name = worktree
+            .name()
+            .map_err(|err| git_err(STATE_OPERATION, err))?
+            .ok_or_else(|| invalid_worktree(STATE_OPERATION, MISSING_WORKTREE_NAME))?;
+        let (branch_name, head_oid) = if admin_worktree_access_denied(repo, name)? {
+            (None, None)
+        } else {
+            match admin_head_details(repo, worktree) {
+                Ok(details) => details,
+                Err(error @ (Error::Worktree { .. } | Error::Git { .. })) => {
+                    eprintln!(
+                        "worktree metadata unavailable: {}: {error}",
+                        worktree.path().display()
+                    );
+                    (None, None)
+                }
+                Err(error) => return Err(error),
+            }
+        };
         return Ok(Worktree {
             path: path_as_string(worktree.path(), STATE_OPERATION)?,
-            branch_name: None,
-            head_oid: None,
+            branch_name,
+            head_oid,
             locked,
             lock_reason,
             prunable: false,

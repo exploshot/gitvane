@@ -9,6 +9,7 @@ import { WORKTREE_COPY } from '@/constants/worktrees'
 import { SHELL_COPY } from '@/constants/copy'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { isCommitNodeArray, useRepositoryStore } from '@/stores/repository'
+import { useRecentRepositories } from '@/stores/recentRepositories'
 import type { RepositoryTabState } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import type { TabId } from '@/stores/workspace'
@@ -98,7 +99,7 @@ export function useRepositoryNavigation() {
 
   async function openPath(path: string, parent: TabId | null = null,
     options: { deferNavigation?: boolean; reloadGranted?: boolean; grantConfirmed?: boolean;
-      publishFailure?: boolean } = {}): Promise<OpenRepositoryPathResult> {
+      publishFailure?: boolean; replaceRecentPath?: string } = {}): Promise<OpenRepositoryPathResult> {
     const repoPath = canonicalRepositoryPath(path)
     const origin = parent !== null && workspace.activeTabId === parent ? parent : null
     const tabId = workspace.openRepositoryTab(repoPath)
@@ -125,9 +126,13 @@ export function useRepositoryNavigation() {
       surface: resuming ? shell.repositorySurface : DEFAULT_REPOSITORY_SURFACE,
     })
     if (retained?.repoPath === repoPath && retained.restoring && target.state.loadState === 'ready' && !options.reloadGranted) {
+      if (opened && options.replaceRecentPath !== undefined) {
+        useRecentRepositories().replaceLegacyRemoteRepository(options.replaceRecentPath, repoPath)
+      }
       return opened ? { status: 'opened' } : { status: 'pending' }
     }
     if (opened && !options.reloadGranted) {
+      if (options.replaceRecentPath !== undefined) useRecentRepositories().replaceLegacyRemoteRepository(options.replaceRecentPath, repoPath)
       return { status: 'opened' }
     }
     if (busy) return { status: 'pending' }
@@ -176,8 +181,11 @@ export function useRepositoryNavigation() {
       saving.restoring = false
     }
     try {
-      const loaded = options.publishFailure === false
-        ? await repository.loadRepository(repoPath, tabId, options.reloadGranted === true, false)
+      const loaded = options.replaceRecentPath !== undefined
+        ? await repository.loadRepository(repoPath, tabId, options.reloadGranted === true,
+          options.publishFailure !== false, options.replaceRecentPath)
+        : options.publishFailure === false
+          ? await repository.loadRepository(repoPath, tabId, options.reloadGranted === true, false)
         : options.reloadGranted === true
           ? await repository.loadRepository(repoPath, tabId, true)
           : await repository.loadRepository(repoPath, tabId)

@@ -1,4 +1,4 @@
-import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -15,9 +15,12 @@ import { useMessagesStore } from '@/stores/messages'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { remoteRecentRepositoryUri, REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
+import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
+import { useWorkspaceStore } from '@/stores/workspace'
+import { REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
 
 const { loadRecentRepositories, replaceRecentRepositories, openRepository, canonicalizeRepositoryPath, listRepositoryGrants,
-  registerWindow, connect, listSshConfigHosts } = vi.hoisted(() => ({
+  registerWindow, connect, listSshConfigHosts, listRemoteDirectory } = vi.hoisted(() => ({
   loadRecentRepositories: vi.fn(),
   replaceRecentRepositories: vi.fn(),
   openRepository: vi.fn(),
@@ -26,12 +29,14 @@ const { loadRecentRepositories, replaceRecentRepositories, openRepository, canon
   registerWindow: vi.fn(),
   connect: vi.fn(),
   listSshConfigHosts: vi.fn(),
+  listRemoteDirectory: vi.fn(),
 }))
 
 vi.mock('@/types/generated/bindings', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/types/generated/bindings')>()
   return { ...original, commands: { ...original.commands, loadRecentRepositories, replaceRecentRepositories,
-    openRepository, canonicalizeRepositoryPath, listRepositoryGrants, registerWindow, connect, listSshConfigHosts } }
+    openRepository, canonicalizeRepositoryPath, listRepositoryGrants, registerWindow, connect, listSshConfigHosts,
+    listRemoteDirectory } }
 })
 
 const REMOTE_DRAFT = { host: 'remote-host', user: 'ada', port: 22, path: '/home/ada/repo', label: 'Remote repo' }
@@ -50,6 +55,8 @@ beforeEach(() => {
   registerWindow.mockReset().mockResolvedValue({ status: 'ok', data: null })
   connect.mockReset()
   listSshConfigHosts.mockReset().mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, hosts: [] } })
+  listRemoteDirectory.mockReset().mockResolvedValue({ status: 'error', error: {
+    code: 'remote_directory', message: 'Directory listing unavailable in fixture' } })
 })
 afterEach(() => vi.restoreAllMocks())
 
@@ -126,6 +133,52 @@ describe('GcRecentRepositories', () => {
     expect(messages.items).toHaveLength(1)
   })
 
+  it('keeps a retained remote status and error out of a closed row', async () => {
+    const { wrapper, recent, repository } = mountRecent()
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
+    useRemoteConnectionsStore().connections[REMOTE_ENDPOINT] = {
+      ...REMOTE_DRAFT, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+      resourceBundleStatus: 'available', health: { status: 'connected' },
+    }
+    useWorkspaceStore().openRepositoryTab(REMOTE_ENDPOINT)
+    repository.$patch({ repoPath: REMOTE_ENDPOINT, loadState: 'error',
+      status: { head: 'main', headSha: null, detached: false, entries: [] },
+      error: { code: 'ipc', message: 'Retained remote error' } })
+    await wrapper.vm.$nextTick()
+
+    expect(useDashboardRepositoriesStore().rows).toHaveLength(1)
+    expect(useDashboardRepositoriesStore().rows[0]?.phase).toBe('remoteClosed')
+    const card = wrapper.getComponent(GcRepoCard)
+    expect(card.find('[role="status"]').exists()).toBe(false)
+    expect(card.text()).not.toContain('Retained remote error')
+    expect(card.text()).not.toContain(WORKSPACE_COPY.stale)
+    expect(wrapper.find('[data-ui="repository-unavailable-badge"]').exists()).toBe(false)
+  })
+
+  it('keeps a failed bundle verification under the recent URI alone', async () => {
+    const { wrapper, recent, messages } = mountRecent()
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
+    connect.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'failedVerification',
+      repositories: [{ endpoint: REMOTE_ENDPOINT, grantId: 'grant_12345678901',
+        label: REMOTE_DRAFT.label, repositoryPath: REMOTE_DRAFT.path }] } })
+    await wrapper.vm.$nextTick()
+
+    await wrapper.get('.repo-open').trigger('click')
+    await flushPromises()
+
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]).toMatchObject({ key: `remote-reopen:${REMOTE_RECENT_URI}`,
+      identity: { kind: 'remote-connect', subject: REMOTE_RECENT_URI },
+      text: REMOTE_CONSENT_COPY.containedFailedVerification,
+      action: { label: REMOTE_CONNECT_COPY.retry } })
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
+    expect(useBackgroundTasksStore().failures[0]?.identityKey).toBe(REMOTE_RECENT_URI)
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    expect(openRepository).not.toHaveBeenCalled()
+  })
+
   it('keeps a failed remote repository load under the recent identity and retries reconnect', async () => {
     const { wrapper, recent, repository, messages } = mountRecent()
     recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
@@ -182,7 +235,16 @@ describe('GcRecentRepositories', () => {
   })
 
   it('opens the remote connection dialog for an opaque recent without using the local picker', async () => {
-    const { wrapper, recent, messages, pinia } = mountRecent()
+    const { wrapper, recent, repository, messages, pinia } = mountRecent()
+    const newEndpoint = `remote://${REMOTE_SESSION_ID.length}-${REMOTE_SESSION_ID}-incarnation_67890/grant_12345678901`
+    connect.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_67890', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      repositories: [{ endpoint: newEndpoint, grantId: 'grant_12345678901',
+        label: REMOTE_DRAFT.label, repositoryPath: REMOTE_DRAFT.path }] } })
+    vi.spyOn(repository, 'loadRepository').mockImplementation(async (repoPath) => {
+      repository.$patch({ repoPath, loadState: 'ready' })
+      return { status: 'ready' }
+    })
     const topbar = mount(GcTopBar, { attachTo: document.body, global: { plugins: [pinia], stubs: {
       GcWorkspaceTabs: true, GcGlobalSearch: true, GcCloneModal: true,
       GcWindowControls: true, GcNavigationHistory: true,
@@ -199,6 +261,47 @@ describe('GcRecentRepositories', () => {
     expect(messages.items).toHaveLength(0)
     expect(document.body.querySelector('[data-ui="remote-connect.body"]')).not.toBeNull()
     expect(topbar.findComponent({ name: 'GcRemoteConnectDialog' }).exists()).toBe(true)
+    const body = new DOMWrapper(document.body)
+    await body.get('[data-ui="remote-connect.manual-entry"]').trigger('click')
+    await body.get('[data-ui="remote-connect.host"]').setValue(REMOTE_DRAFT.host)
+    await body.get('[data-ui="remote-connect.user"]').setValue(REMOTE_DRAFT.user)
+    await body.get('[data-ui="remote-connect.port"]').setValue(REMOTE_DRAFT.port)
+    await body.get('[data-ui="remote-connect.path"]').setValue(REMOTE_DRAFT.path)
+    await body.get('[data-ui="remote-connect.label"]').setValue(REMOTE_DRAFT.label)
+    await body.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+
+    expect(openRepository).not.toHaveBeenCalled()
+    expect(connect).toHaveBeenCalledTimes(1)
+    expect(recent.repositories).toHaveLength(1)
+    expect(recent.repositories[0]?.path).toBe(REMOTE_RECENT_URI)
+    expect(replaceRecentRepositories).toHaveBeenCalledTimes(1)
+  })
+
+  it('reopens a live opaque endpoint and replaces its recent entry', async () => {
+    const { wrapper, recent, repository, messages } = mountRecent()
+    recent.repositories = [{ path: REMOTE_ENDPOINT, openedAt: 1 }]
+    useRemoteConnectionsStore().connections[REMOTE_ENDPOINT] = {
+      ...REMOTE_DRAFT, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+      resourceBundleStatus: 'available', health: { status: 'connected' },
+    }
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async (repoPath) => {
+      repository.$patch({ repoPath, loadState: 'ready' })
+      return { status: 'ready' }
+    })
+    await wrapper.vm.$nextTick()
+
+    await wrapper.get('.repo-open').trigger('click')
+    await flushPromises()
+
+    expect(openRepository).not.toHaveBeenCalled()
+    expect(connect).not.toHaveBeenCalled()
+    expect(load).toHaveBeenCalledWith(REMOTE_ENDPOINT, expect.any(String), false, false, REMOTE_ENDPOINT)
+    expect(recent.repositories).toHaveLength(1)
+    expect(recent.repositories[0]?.path).toBe(REMOTE_RECENT_URI)
+    expect(replaceRecentRepositories).toHaveBeenCalledTimes(1)
+    expect(messages.items).toHaveLength(0)
   })
 
   it('keeps local unavailable Open on the grant picker path', async () => {

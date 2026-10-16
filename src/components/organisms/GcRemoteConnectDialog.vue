@@ -20,9 +20,9 @@ import {
   deriveRemoteRepositoryLabel, describeSshConfigHost, REMOTE_CONNECT_COPY as copy,
   REMOTE_CONNECT_PORT, SSH_CONFIG_PORT, SSH_HOST_FILTER_MIN_COUNT,
 } from '@/constants/remoteConnect'
-import { buildRemoteDeploymentTarget } from '@/constants/remoteDeploymentConsent'
+import { buildRemoteDeploymentTarget, REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
 import { useRemoteCloneStore } from '@/stores/remoteClone'
-import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
+import { hasFailedBundleVerification, useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRecentRepositories } from '@/stores/recentRepositories'
 import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
 import { useMessagesStore } from '@/stores/messages'
@@ -233,6 +233,10 @@ async function attemptConnect(): Promise<void> {
     else backgroundTasks.fail(task, connections.failureMessage ?? copy.connectFailed, null, false)
     return
   }
+  if (legacyPath !== null && hasFailedBundleVerification(catalog)) {
+    dashboard.reportRemoteReopenFailure(legacyPath, REMOTE_CONSENT_COPY.containedFailedVerification, task)
+    return
+  }
   const binding = catalog.repositories[0]
   if (binding === undefined) {
     if (legacyPath !== null) dashboard.reportRemoteReopenFailure(legacyPath, copy.catalogEmpty, task)
@@ -252,7 +256,7 @@ async function attemptConnect(): Promise<void> {
   }
   try {
     const result = legacyPath === null ? await navigation.openPath(binding.endpoint)
-      : await navigation.openPath(binding.endpoint, null, { publishFailure: false })
+      : await navigation.openPath(binding.endpoint, null, { publishFailure: false, replaceRecentPath: legacyPath })
     if (legacyPath !== null) {
       if (result.status === 'unavailable') {
         dashboard.reportRemoteReopenFailure(legacyPath, result.error?.message ?? copy.connectFailed, task)

@@ -95,7 +95,8 @@ describe('GcRemoteConnectDialog manual entry', () => {
 
     const replacement = remoteRecentRepositoryUri({ host: 'box-96core', user: '', port: SSH_CONFIG_PORT,
       path: '/home/ada/project', label: 'Old repo' })
-    expect(navigation.openPath).toHaveBeenCalledWith(ENDPOINT, null, { publishFailure: false })
+    expect(navigation.openPath).toHaveBeenCalledWith(ENDPOINT, null,
+      { publishFailure: false, replaceRecentPath: ENDPOINT })
     expect(recent.repositories).toHaveLength(1)
     expect(recent.repositories[0]?.path).toBe(replacement)
     expect(commands.replaceRecentRepositories).toHaveBeenCalledWith(expect.anything(), [expect.objectContaining({ path: replacement })])
@@ -128,6 +129,35 @@ describe('GcRemoteConnectDialog manual entry', () => {
     tasks.retry(failed.id)
     await flushPromises()
     expect(useDashboardRepositoriesStore().remoteConnectRequest?.path).toBe(ENDPOINT)
+  })
+
+  it('reports opaque bundle verification under the recent identity alone', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({ status: 'ok', data: {
+      schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345',
+      daemonVersion: 'daemon-1', resourceBundleStatus: 'failedVerification',
+      repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'Old repo',
+        repositoryPath: '/home/ada/project' }],
+    } })
+    const wrapper = mountDialog()
+    wrapper.vm.show({ legacyRecentPath: ENDPOINT, label: 'Old repo' })
+    await flushPromises()
+    await wrapper.get('[data-ui="remote-connect.manual-entry"]').trigger('click')
+    await wrapper.get('[data-ui="remote-connect.host"]').setValue('box-96core')
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue('/home/ada/project')
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+
+    const messages = useMessagesStore().items
+    const failures = useBackgroundTasksStore().failures
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({ key: `remote-reopen:${ENDPOINT}`,
+      identity: { kind: 'remote-connect', subject: ENDPOINT },
+      text: REMOTE_CONSENT_COPY.containedFailedVerification,
+      action: { label: REMOTE_CONNECT_COPY.retry } })
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.identityKey).toBe(ENDPOINT)
+    expect(navigation.openPath).not.toHaveBeenCalled()
   })
 
   it('keeps the NGG-272 host focus note within the comment rule', () => {

@@ -59,6 +59,10 @@ function catalogResourceBundleStatus(catalog: RemoteConnectionCatalog): Resource
   return status !== undefined && RESOURCE_BUNDLE_STATUSES.has(status) ? status : null
 }
 
+export function hasFailedBundleVerification(catalog: RemoteConnectionCatalog): boolean {
+  return catalogResourceBundleStatus(catalog) === 'failedVerification'
+}
+
 function publishConnectFailure(draft: RemoteConnectDraft, message: string): void {
   const subject = JSON.stringify([draft.host, draft.port, draft.path])
   useMessagesStore().add({ key: `remote-connect:${subject}`,
@@ -273,7 +277,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         }
         const connectedResourceBundleStatus = catalogResourceBundleStatus(result.data)
         if (connectedResourceBundleStatus === null) throw new Error(REMOTE_CONNECT_FAILURE_COPY.invalidCatalog)
-        if (connectedResourceBundleStatus === 'failedVerification') {
+        if (connectedResourceBundleStatus === 'failedVerification' && options.reportFailure !== false) {
           publishBundleVerificationFailure(draft.host, intent.user, draft.port)
         }
         for (const repository of result.data.repositories) {

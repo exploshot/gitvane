@@ -27,6 +27,7 @@ export interface DisplayRecentRepository extends RecentRepository {
 }
 
 type Mutation = { kind: 'record'; entry: RecentRepository } | { kind: 'remove'; path: string }
+  | { kind: 'snapshot'; entries: RecentRepository[] }
 const MISSING_MUTATION_INDEX = -1
 
 function isRecentRepository(value: unknown): value is RecentRepository {
@@ -72,6 +73,7 @@ export function readRecentRepositories(): RecentRepository[] {
 }
 
 function applyMutation(entries: RecentRepository[], mutation: Mutation): RecentRepository[] {
+  if (mutation.kind === 'snapshot') return mutation.entries
   if (mutation.kind === 'remove') return entries.filter((entry) => entry.path !== mutation.path)
   return [mutation.entry, ...entries.filter((entry) => canonicalRepositoryPath(entry.path) !== mutation.entry.path)]
     .slice(0, RECENT_REPOSITORIES_LIMIT)
@@ -103,18 +105,17 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
   }
 
   function queueMutation(mutation: Mutation): void {
+    if (mutation.kind === 'snapshot') {
+      pending.splice(0, pending.length, mutation)
+      return
+    }
     const path = mutation.kind === 'remove' ? mutation.path : mutation.entry.path
     const existing = pending.findIndex((candidate) =>
-      (candidate.kind === 'remove' ? candidate.path : candidate.entry.path) === path)
+      candidate.kind !== 'snapshot' && (candidate.kind === 'remove' ? candidate.path : candidate.entry.path) === path)
     if (existing !== -1) pending.splice(existing, 1)
     pending.push(mutation)
     if (pending.length <= RECENT_REPOSITORY_PENDING_LIMIT) return
-    pending.length = 0
-    const currentPaths = new Set(repositories.value.map((entry) => entry.path))
-    for (const entry of persisted) {
-      if (!currentPaths.has(entry.path)) pending.push({ kind: 'remove', path: entry.path })
-    }
-    for (const entry of repositories.value) pending.push({ kind: 'record', entry })
+    pending.splice(0, pending.length, { kind: 'snapshot', entries: [...repositories.value] })
   }
 
   function load(): Promise<void> {
@@ -219,6 +220,9 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
 
   function recordRepository(path: string, openedAt = Date.now()): void {
     const record = isRemoteRepository(path) ? useRemoteConnectionsStore().recordFor(path) : null
+    if (record !== null && parseRemoteRecentRepositoryUri(path) === null
+      && repositories.value.some((entry) => entry.path === path)
+      && replaceLegacyRemoteRepository(path, path)) return
     const entry = { path: record === null ? canonicalRepositoryPath(path)
       : remoteRecentRepositoryUri({ host: record.host, user: record.user ?? '', port: record.port,
         path: record.path, label: record.label }), openedAt }
@@ -229,17 +233,20 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
     void flush()
   }
 
-  function replaceLegacyRemoteRepository(legacyPath: string, endpoint: string, openedAt = Date.now()): boolean {
+  function replaceLegacyRemoteRepository(legacyPath: string, endpoint: string): boolean {
     const record = useRemoteConnectionsStore().recordFor(endpoint)
-    if (record === null || !repositories.value.some((entry) => entry.path === legacyPath)) return false
+    const legacy = repositories.value.find((entry) => entry.path === legacyPath)
+    if (record === null || legacy === undefined) return false
     const path = remoteRecentRepositoryUri({ host: record.host, user: record.user ?? '', port: record.port,
       path: record.path, label: record.label })
-    const entry = { path, openedAt }
+    const entry = { path, openedAt: legacy.openedAt }
     if (!isRecentRepository(entry)) return false
-    repositories.value = applyMutation(repositories.value.filter((candidate) => candidate.path !== legacyPath),
-      { kind: 'record', entry })
-    queueMutation({ kind: 'remove', path: legacyPath })
-    queueMutation({ kind: 'record', entry })
+    const entries = repositories.value.filter((candidate) => candidate.path !== path || candidate.path === legacyPath)
+    const index = entries.findIndex((candidate) => candidate.path === legacyPath)
+    if (index === MISSING_MUTATION_INDEX) return false
+    entries.splice(index, 1, entry)
+    repositories.value = entries
+    queueMutation({ kind: 'snapshot', entries })
     void flush()
     return true
   }
@@ -264,9 +271,11 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
     return true
   }
 
-  function rollbackFailedMutation(path: string, kind: Mutation['kind']): void {
-    const index = pending.reduce((last, mutation, position) => mutation.kind === kind
-      && (mutation.kind === 'remove' ? mutation.path : mutation.entry.path) === path ? position : last, MISSING_MUTATION_INDEX)
+  function rollbackFailedMutation(path: string, kind: 'record' | 'remove'): void {
+    const index = pending.reduce((last, mutation, position) => (
+      mutation.kind === 'remove' && kind === 'remove' && mutation.path === path
+      || mutation.kind === 'record' && kind === 'record' && mutation.entry.path === path
+    ) ? position : last, MISSING_MUTATION_INDEX)
     if (index === MISSING_MUTATION_INDEX) return
     pending.splice(index, 1)
     repositories.value = pending.reduce(applyMutation, persisted)

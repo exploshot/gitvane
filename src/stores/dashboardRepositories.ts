@@ -8,6 +8,7 @@ import { dashboardRepositorySummary, isDashboardBranches, isDashboardRepositoryS
 import type { DashboardRepositorySnapshot } from '@/composables/dashboardRepositorySummary'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { parseRemoteRecentRepositoryUri, REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
+import { REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useOpenRepositoryStore } from '@/stores/openRepository'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -17,7 +18,7 @@ import { useRecentRepositories } from '@/stores/recentRepositories'
 import { isRecord } from '@/composables/validation'
 import { DASHBOARD_ATTENTION_COPY, DASHBOARD_SUMMARY_CONCURRENCY, WORKSPACE_COPY } from '@/constants/dashboard'
 import { REPOSITORY_UNAVAILABLE_ERROR_CODES, REPOSITORY_UNAVAILABLE_REASON_COPY, TRANSIENT_READ_CODES, TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
-import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
+import { hasFailedBundleVerification, useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useToastStore } from '@/stores/toasts'
@@ -96,12 +97,16 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
 
   function snapshotFor(path: string): DashboardRepositorySnapshot {
     const state = openState(path)
+    const remote = isRemoteRepository(path)
+    if (remote && (state === null || state.loadState !== 'ready' || state.error !== null
+      || state.stagingError !== null || state.refreshError !== null
+      || connections.recordFor(connections.endpointForRecent(path))?.health.status !== 'connected')) return remoteClosed()
     const activeIssue = state?.error ?? state?.stagingError ?? state?.refreshError ?? null
-    if (!isRemoteRepository(path) && activeIssue !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(activeIssue.code)) {
+    if (!remote && activeIssue !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(activeIssue.code)) {
       return unavailable(WORKSPACE_COPY.unavailable, activeIssue.message)
     }
     const saved = recent.repositories.find((entry) => entry.path === path)
-    if (!isRemoteRepository(path) && saved?.availability !== undefined && saved.availability !== 'available') {
+    if (!remote && saved?.availability !== undefined && saved.availability !== 'available') {
       return unavailable(REPOSITORY_UNAVAILABLE_REASON_COPY[saved.availability])
     }
     if (activeIssue !== null && state !== null && isDashboardRepositoryStatus(state.status)) {
@@ -110,29 +115,29 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
         checkedAt: null, message: WORKSPACE_COPY.stale, detail: activeIssue.message }
     }
     const snapshot = snapshots.value[path]
-    if (!isRemoteRepository(path) && snapshot !== undefined
+    if (!remote && snapshot !== undefined
       && !(snapshot.status === null && snapshot.message === WORKSPACE_COPY.notChecked
         && state !== null && isDashboardRepositoryStatus(state.status))) {
       if (snapshot.phase === 'loading' && !refreshing.value) return snapshot.status === null ? unavailable(WORKSPACE_COPY.notChecked)
         : { ...snapshot, phase: 'stale', message: WORKSPACE_COPY.snapshot }
       return snapshot
     }
-    if (state === null) return isRemoteRepository(path) ? remoteClosed() : unavailable(WORKSPACE_COPY.notChecked)
+    if (state === null) return unavailable(WORKSPACE_COPY.notChecked)
     const status = isDashboardRepositoryStatus(state.status) ? state.status : null
     const branches = state.branchLoadError === null && isDashboardBranches(state.branches) ? state.branches : null
     const issue = state.error ?? state.stagingError ?? state.refreshError
-    const remoteHealth = isRemoteRepository(path)
+    const remoteHealth = remote
       ? connections.recordFor(connections.endpointForRecent(path))?.health.status : 'connected'
     if (state.loadState === 'loading' || state.refreshState === 'loading' && status === null) {
-      if (isRemoteRepository(path)) return remoteClosed()
+      if (remote) return remoteClosed()
       return { phase: 'loading', status, branches, checkedAt: null, message: WORKSPACE_COPY.checking, detail: null }
     }
     if (issue !== null || remoteHealth !== 'connected') {
-      if (isRemoteRepository(path) && status === null) return remoteClosed()
+      if (remote && status === null) return remoteClosed()
       return { phase: status === null ? 'unavailable' : 'stale', status, branches, checkedAt: null,
         message: status === null ? WORKSPACE_COPY.unavailable : WORKSPACE_COPY.stale, detail: issue?.message ?? null }
     }
-    if (state.loadState !== 'ready' || status === null) return isRemoteRepository(path)
+    if (state.loadState !== 'ready' || status === null) return remote
       ? remoteClosed() : unavailable(WORKSPACE_COPY.unavailable)
     return { phase: 'ready', status, branches, checkedAt: null,
       message: branches === null ? WORKSPACE_COPY.branchUnavailable : null, detail: state.branchLoadError?.message ?? null }
@@ -174,10 +179,12 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
       const task = backgroundTasks.begin({ phase: 'running', kind: 'component-progress', repoPath: path,
         subject: REMOTE_CONNECT_COPY.connecting, identityKey: path })
       try {
-        const opened = await openPath(existing, null, { publishFailure: false })
+        const opened = await openPath(existing, null, { publishFailure: false,
+          replaceRecentPath: draft === null ? path : undefined })
         if (opened.status === 'unavailable') reportRemoteReopenFailure(path,
           opened.error?.message ?? WORKSPACE_COPY.remoteReopenFailed, task)
         else {
+          if (draft === null && opened.status === 'opened') recent.replaceLegacyRemoteRepository(path, existing)
           backgroundTasks.settle(task)
           messages.dismissKey(`remote-reopen:${path}`)
         }
@@ -197,6 +204,10 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
       subject: REMOTE_CONNECT_COPY.connecting, identityKey: path })
     try {
       const catalog = await connections.connect(draft, { reportFailure: false })
+      if (catalog !== null && hasFailedBundleVerification(catalog)) {
+        reportRemoteReopenFailure(path, REMOTE_CONSENT_COPY.containedFailedVerification, task)
+        return
+      }
       const endpoint = catalog?.repositories[0]?.endpoint
       if (endpoint === undefined) {
         reportRemoteReopenFailure(path, connections.failureMessage ?? WORKSPACE_COPY.remoteReopenFailed, task)

@@ -61,6 +61,18 @@ describe('useRemoteConnectionsStore connect', () => {
     expect(useMessagesStore().items.at(-1)?.text).toContain('failed verification')
   })
 
+  it('publishes nothing for a caller-owned bundle verification failure', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({ status: 'ok', data: { ...catalog(), resourceBundleStatus: 'failedVerification' } })
+    const store = useRemoteConnectionsStore()
+
+    const result = await store.connect(DRAFT, { reportFailure: false })
+
+    expect(result).not.toBeNull()
+    expect(store.recordFor(ENDPOINT)?.resourceBundleStatus).toBe('failedVerification')
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
   it('rejects a connection catalog without a typed bundle status', async () => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
     commands.connect.mockResolvedValue({ status: 'ok', data: { ...catalog(), resourceBundleStatus: undefined } })

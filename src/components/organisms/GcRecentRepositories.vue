@@ -18,6 +18,7 @@ import { DASHBOARD_COPY } from '@/constants/copy'
 import { UI_LOCALE } from '@/constants/locale'
 import { OPENED_DATE_FORMAT, RECENT_REPOSITORIES_PREVIEW } from '@/constants/shell'
 import { useRepositoryStore } from '@/stores/repository'
+import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
 import { useToastStore } from '@/stores/toasts'
 
@@ -145,8 +146,8 @@ defineExpose({ showAllRepositories })
         @remove="removeRepository(recent.path)"
       >
         <template #status>
-          <GcStatusPill v-if="recent.phase === 'unavailable'" data-ui="repository-unavailable-badge" role="status" tone="neutral" :label="WORKSPACE_COPY.attentionBadge" />
-          <span v-else-if="recent.phase !== 'ready' && recent.phase !== 'remoteClosed'" role="status">{{ recent.phase === 'loading' ? WORKSPACE_COPY.checking : recent.message ?? WORKSPACE_COPY.notChecked }}</span>
+          <GcStatusPill v-if="!isRemoteRepository(recent.path) && recent.phase === 'unavailable'" data-ui="repository-unavailable-badge" role="status" tone="neutral" :label="WORKSPACE_COPY.attentionBadge" />
+          <span v-else-if="!isRemoteRepository(recent.path) && recent.phase !== 'ready'" role="status">{{ recent.phase === 'loading' ? WORKSPACE_COPY.checking : recent.message ?? WORKSPACE_COPY.notChecked }}</span>
         </template>
         <template #branch>
           <template v-if="recent.summary">

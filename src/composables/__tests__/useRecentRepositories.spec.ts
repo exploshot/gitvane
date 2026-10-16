@@ -58,6 +58,54 @@ describe('useRecentRepositories', () => {
       displayPath: `${draft.host}:${draft.path}` })
   })
 
+  it('replaces a legacy remote at its position with one persisted write', async () => {
+    const endpoint = 'remote://16-session_a_1234567-incarnation_12345/grant_12345678901'
+    const draft = { host: 'box-96core', user: 'ada', port: 22, path: '/home/ada/project', label: 'project' }
+    const before = [{ path: '/alpha', openedAt: 30 }, { path: endpoint, openedAt: 20 },
+      { path: '/omega', openedAt: 10 }]
+    expect(before.length).toBeGreaterThan(0)
+    loadRecentRepositories.mockResolvedValue({ status: 'ok', data: before })
+    useRemoteConnectionsStore().connections[endpoint] = {
+      ...draft, endpoint, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
+      daemonVersion: 'daemon-1', resourceBundleStatus: 'available', health: { status: 'connected' },
+    }
+    const recent = useRecentRepositories()
+    await recent.load()
+
+    expect(recent.replaceLegacyRemoteRepository(endpoint, endpoint)).toBe(true)
+    await recent.flush()
+
+    const replacement = remoteRecentRepositoryUri(draft)
+    const expected = [{ path: '/alpha', openedAt: 30 }, { path: replacement, openedAt: 20 },
+      { path: '/omega', openedAt: 10 }]
+    expect(recent.repositories).toEqual(expected)
+    expect(replaceRecentRepositories).toHaveBeenCalledTimes(1)
+    expect(replaceRecentRepositories).toHaveBeenCalledWith(expect.any(String), expected)
+    const persisted = replaceRecentRepositories.mock.calls[0]?.[1]
+    expect(persisted).toHaveLength(before.length)
+    expect(persisted.some((entry: { path: string }) => entry.path === endpoint)).toBe(false)
+  })
+
+  it('records a live opaque endpoint through atomic replacement', async () => {
+    const endpoint = 'remote://16-session_a_1234567-incarnation_12345/grant_12345678901'
+    const draft = { host: 'box-96core', user: 'ada', port: 22, path: '/home/ada/project', label: 'project' }
+    loadRecentRepositories.mockResolvedValue({ status: 'ok', data: [{ path: endpoint, openedAt: 1 }] })
+    useRemoteConnectionsStore().connections[endpoint] = {
+      ...draft, endpoint, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
+      daemonVersion: 'daemon-1', resourceBundleStatus: 'available', health: { status: 'connected' },
+    }
+    const recent = useRecentRepositories()
+    await recent.load()
+
+    recent.recordRepository(endpoint)
+    await recent.flush()
+
+    const expected = [{ path: remoteRecentRepositoryUri(draft), openedAt: 1 }]
+    expect(recent.repositories).toEqual(expected)
+    expect(replaceRecentRepositories).toHaveBeenCalledTimes(1)
+    expect(replaceRecentRepositories).toHaveBeenCalledWith(expect.any(String), expected)
+  })
+
   it('reports a restored identity mismatch once with its path', async () => {
     const path = '/replaced/repository'
     loadRecentRepositories.mockResolvedValue({ status: 'ok', data: [

@@ -1307,21 +1307,30 @@ pub fn remove_worktree(
     worktree_path: &str,
     force: u8,
 ) -> Result<WorktreeState, Error> {
-    remove_worktree_internal(repo_path, worktree_path, force, false)
+    remove_worktree_internal(repo_path, worktree_path, force, false, |_| {})
+}
+
+pub fn remove_worktree_with(
+    repo_path: &str,
+    worktree_path: &str,
+    force: u8,
+    before_staged_deletion: impl FnOnce(&Path),
+) -> Result<WorktreeState, Error> {
+    remove_worktree_internal(repo_path, worktree_path, force, false, before_staged_deletion)
 }
 
 pub fn remove_worktree_registration(
     repo_path: &str,
     worktree_path: &str,
 ) -> Result<WorktreeState, Error> {
-    remove_worktree_internal(repo_path, worktree_path, 0, true)
+    remove_worktree_internal(repo_path, worktree_path, 0, true, |_| {})
 }
 
 pub(crate) fn remove_ignored_only_worktree(
     repo_path: &str,
     worktree_path: &str,
 ) -> Result<WorktreeState, Error> {
-    remove_worktree_internal(repo_path, worktree_path, 0, false)
+    remove_worktree_internal(repo_path, worktree_path, 0, false, |_| {})
 }
 
 fn removal_file_type(path: &Path) -> Result<Option<std::fs::FileType>, Error> {
@@ -1459,6 +1468,7 @@ fn remove_worktree_internal(
     worktree_path: &str,
     force: u8,
     registration_only: bool,
+    before_staged_deletion: impl FnOnce(&Path),
 ) -> Result<WorktreeState, Error> {
     let repo = open_repository(repo_path)?;
     let _lease = crate::checkout_reservations::lock(repo_path)?;
@@ -1674,6 +1684,7 @@ fn remove_worktree_internal(
             detail: INVALID_WORKTREE_GITLINK.to_owned(),
         });
     }
+    before_staged_deletion(&staged_admin);
     if force < FORCE_OVERRIDE_DIRTY
         && let Err(error) = refuse_staged_admin_modules(&admin, &staged_admin)
     {
@@ -1691,36 +1702,20 @@ fn remove_worktree_internal(
         remove_removal_record(&record_path, REMOVE_OPERATION)?;
         return Err(error);
     }
-    let mut deletion_failures = Vec::new();
-    for path in [&staged, &staged_admin] {
-        if path == &staged_admin && force < FORCE_OVERRIDE_DIRTY {
-            refuse_staged_admin_modules(&admin, &staged_admin)?;
+    remove_staged_directory(&staged_admin).map_err(|error| {
+        Error::WorktreeStagedDeletionFailed {
+            staging_path: staged_admin.clone(),
+            detail: format!("{}: {error}", staged_admin.display()),
         }
-        let removal = if path == &staged {
-            remove_recorded_checkout(&record)
-        } else {
-            remove_staged_directory(path)
-        };
-        if let Err(error) = removal {
-            deletion_failures.push((path.to_path_buf(), error));
-        }
-    }
-    if !deletion_failures.iter().any(|(path, _)| path == &staged)
-        && !remove_recorded_staging_directory(&record, &record_path)?
-    {
+    })?;
+    remove_recorded_checkout(&record).map_err(|error| Error::WorktreeStagedDeletionFailed {
+        staging_path: staged.clone(),
+        detail: format!("{}: {error}", staged.display()),
+    })?;
+    if !remove_recorded_staging_directory(&record, &record_path)? {
         return Err(Error::WorktreeStagedDeletionFailed {
             staging_path: staging_dir,
             detail: INVALID_REMOVAL_STAGING_DIRECTORY.to_owned(),
-        });
-    }
-    if let Some((staging_path, _)) = deletion_failures.first() {
-        return Err(Error::WorktreeStagedDeletionFailed {
-            staging_path: staging_path.clone(),
-            detail: deletion_failures
-                .iter()
-                .map(|(path, error)| format!("{}: {error}", path.display()))
-                .collect::<Vec<_>>()
-                .join(BLOCKER_SEPARATOR),
         });
     }
     remove_removal_record(&record_path, REMOVE_OPERATION)?;
@@ -1836,6 +1831,21 @@ fn removal_link_matches(path: &Path, expected: &str, allow_missing: bool) -> boo
                 (None, None) => removal_path_matches(Path::new(&value), Path::new(expected)),
                 _ => false,
             }
+        }
+        RemovalLink::Missing => allow_missing,
+        RemovalLink::Invalid => false,
+    }
+}
+
+fn inaccessible_registration_link_matches(
+    path: &Path,
+    expected: &Path,
+    allow_missing: bool,
+) -> bool {
+    match observe_removal_link(path) {
+        RemovalLink::Value(value) => {
+            let observed = Path::new(&value);
+            absolute_normal_path(observed) && absolute_normal_path(expected) && observed == expected
         }
         RemovalLink::Missing => allow_missing,
         RemovalLink::Invalid => false,
@@ -2558,8 +2568,21 @@ fn recover_staged_admin(
         }
     }
     if admin == RemovalMatch::Present {
-        let expected = path_as_string(&record.checkout.join(GITLINK_FILE), PRUNE_OPERATION)?;
-        if !removal_link_matches(&record.admin.join(GITDIR_FILE), &expected, false) {
+        let expected = record.checkout.join(GITLINK_FILE);
+        let matches = if record.registration_only {
+            inaccessible_registration_link_matches(
+                &record.admin.join(GITDIR_FILE),
+                &expected,
+                false,
+            )
+        } else {
+            removal_link_matches(
+                &record.admin.join(GITDIR_FILE),
+                &path_as_string(&expected, PRUNE_OPERATION)?,
+                false,
+            )
+        };
+        if !matches {
             return Ok(None);
         }
         if record.registration_only && admin_modules_present(&record.admin)? {
@@ -2569,10 +2592,21 @@ fn recover_staged_admin(
             .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
     }
     if staged_admin == RemovalMatch::Present || admin == RemovalMatch::Present {
-        let expected = path_as_string(&record.checkout.join(GITLINK_FILE), PRUNE_OPERATION)?;
-        if staged_admin == RemovalMatch::Present
-            && !removal_link_matches(&record.staged_admin.join(GITDIR_FILE), &expected, true)
-        {
+        let expected = record.checkout.join(GITLINK_FILE);
+        let matches = if record.registration_only {
+            inaccessible_registration_link_matches(
+                &record.staged_admin.join(GITDIR_FILE),
+                &expected,
+                true,
+            )
+        } else {
+            removal_link_matches(
+                &record.staged_admin.join(GITDIR_FILE),
+                &path_as_string(&expected, PRUNE_OPERATION)?,
+                true,
+            )
+        };
+        if staged_admin == RemovalMatch::Present && !matches {
             return Ok(None);
         }
         if record.registration_only && admin_modules_present(&record.staged_admin)? {

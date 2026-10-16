@@ -115,6 +115,7 @@ let
     CONFIG_CGROUP_PIDS=y
     CONFIG_MEMCG=y
     CONFIG_NAMESPACES=y
+    CONFIG_IKCONFIG=y
     CONFIG_BINFMT_ELF=y
     CONFIG_BINFMT_SCRIPT=y
     CONFIG_NET=y
@@ -196,7 +197,7 @@ let
   kernelBase = pkgs.linuxManualConfig {
     inherit (pkgs.linux) version src modDirVersion;
     configfile = kernelConfig;
-    config = { CONFIG_MODULES = "n"; };
+    config = { CONFIG_MODULES = "n"; CONFIG_NAMESPACES = "y"; CONFIG_IKCONFIG = "y"; };
   };
   kernel = kernelBase.overrideAttrs (previous: {
     postInstall = (previous.postInstall or "") + lib.optionalString (system == "x86_64-linux") ''
@@ -370,12 +371,13 @@ pkgs.stdenvNoCC.mkDerivation {
   nativeBuildInputs = [ pkgs.squashfsTools pkgs.python3 ] ++ lib.optional ptraceSmoke pkgs.proot;
   buildPhase = ''
     export LC_ALL=C
-    for option in CGROUPS CGROUP_PIDS MEMCG NAMESPACES DEVTMPFS EXT4_FS FUSE_FS HW_RANDOM HW_RANDOM_VIRTIO MISC_FILESYSTEMS OVERLAY_FS PCI PROC_FS SQUASHFS SQUASHFS_XZ SYSFS TMPFS VIRTIO VIRTIO_BLK VIRTIO_CONSOLE VIRTIO_FS VIRTIO_MENU VIRTIO_MMIO VIRTIO_PCI VSOCKETS VIRTIO_VSOCKETS; do
-      grep -qx "CONFIG_$option=y" ${kernel.configfile}
+    for fragment in ${kernelCommonConfig} ${kernelArchConfig}; do
+      while IFS= read -r option; do
+        case "$option" in
+          CONFIG_*=y|'# CONFIG_'*' is not set') grep -Fqx "$option" ${kernel.configfile} ;;
+        esac
+      done < "$fragment"
     done
-    grep -qx '# CONFIG_MODULES is not set' ${kernel.configfile}
-    ${lib.optionalString (system == "x86_64-linux") ''grep -qx "CONFIG_HYPERVISOR_GUEST=y" ${kernel.configfile}''}
-    ${lib.optionalString (system == "x86_64-linux") ''grep -qx "CONFIG_PVH=y" ${kernel.configfile}''}
     mkdir -p root/nix/store root/nix/var root/bin root/sbin root/etc/gitvane root/proc root/sys root/dev root/run root/tmp root/worktree root/scratch layers
     LC_ALL=C sort ${baseClosure}/store-paths | while IFS= read -r storePath; do
       cp -a --no-preserve=ownership "$storePath" root/nix/store/
@@ -497,6 +499,8 @@ PY
     mkdir -p "$out/base" "$out/layers"
     cp ${kernelImage} "$out/base/kernel"
     cp ${kernel.configfile} "$out/base/kernel.config"
+    cat ${kernelCommonConfig} ${kernelArchConfig} > "$out/base/kernel.required.config"
+    python3 ${./verify-guest-kernel.py} "$out/base/kernel" "$out/base/kernel.config" "$out/base/kernel.required.config"
     cp rootfs.squashfs "$out/base/rootfs.squashfs"
     cp size-report.json "$out/base/size-report.json"
     for layer in layers/*; do
@@ -518,5 +522,6 @@ manifest['rootfsUncompressedBytes'] = report['rootfsBytes']
 manifest['rootfsShippedBytes'] = report['shippedBytes']
 (destination / 'manifest.json').write_text(json.dumps(manifest, sort_keys=True, separators=(',', ':')) + '\n')
 PY
+    python3 ${./verify-guest-kernel.py} "$out/base/kernel" "$out/base/kernel.config" "$out/base/kernel.required.config" "$out/base/manifest.json"
   '';
 }

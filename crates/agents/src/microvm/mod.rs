@@ -3,6 +3,8 @@ pub mod backend;
 pub mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+pub use macos::SNAPSHOT_DIRECTORY as MACOS_SNAPSHOT_DIRECTORY;
 pub mod overlay;
 pub mod preview;
 mod preview_forward;

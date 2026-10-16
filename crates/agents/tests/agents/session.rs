@@ -6770,6 +6770,43 @@ async fn guest_reader_error_stops_vm_before_releasing_task_fence() {
 }
 
 #[tokio::test]
+async fn signaled_guest_task_reports_nonzero_exit_and_keeps_vm_alive() {
+    let fixture = Fixture::new(None);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("session");
+    let mut reply = DOORBELL_REPLY[..GUEST_ACK_FRAME_BYTES].to_vec();
+    reply.extend_from_slice(&guest_frame(&[GUEST_EXIT_KIND, 255, 255, 255, 247, 0]));
+    *fixture.doorbell_reply.lock().expect("reply") = reply;
+    let result = session.run_guest_task(&contained_task()).await.expect("signaled task");
+    assert_eq!(result.exit_code, 137);
+    assert!(session.stop(STOP_GRACE).await.expect("stop").guest_stopped);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn measurement_resource_probe_excludes_persistent_vz_snapshot_cache() {
+    use measurement_harness::{NativeResourceProbe, ResourceProbe};
+
+    let root = tempfile::tempdir().expect("resource root");
+    let scratch = root.path().join("scratch");
+    let snapshot = scratch.join(agents::microvm::MACOS_SNAPSHOT_DIRECTORY);
+    let leaked = scratch.join("active-session");
+    fs::create_dir_all(&snapshot).expect("snapshot cache");
+    fs::create_dir(&leaked).expect("leaked session");
+    fs::write(snapshot.join("state.vzvmsave"), b"cached state").expect("snapshot state");
+    fs::write(leaked.join("scratch.raw"), b"leaked scratch").expect("leaked file");
+    let roots = Arc::new(Mutex::new(vec![root.path().to_path_buf()]));
+    let probe = NativeResourceProbe { roots };
+    let measured = probe.snapshot().expect("resource snapshot");
+    assert!(measured.scratch_dirs.iter().any(|path| path == "0/scratch/active-session"));
+    assert!(
+        measured.scratch_files.iter().any(|path| path == "0/scratch/active-session/scratch.raw")
+    );
+    assert!(measured.scratch_dirs.iter().all(|path| !path.contains("vm-snapshots")));
+    assert!(measured.scratch_files.iter().all(|path| !path.contains("vm-snapshots")));
+}
+
+#[tokio::test]
 async fn timed_out_guest_task_keeps_traffic_fenced_until_reader_exits() {
     let fixture = Fixture::new(None);
     let (session, _events) =

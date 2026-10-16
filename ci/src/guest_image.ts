@@ -40,6 +40,7 @@ export async function guestImage(source: Directory, requestedArch: string, rebui
       mkdir -p /guest-image
       cp -R "$image"/. /guest-image/
       chmod -R u+w /guest-image
+      "$python/bin/python3" nix/verify-guest-kernel.py /guest-image/base/kernel /guest-image/base/kernel.config /guest-image/base/kernel.required.config /guest-image/base/manifest.json
       "$python/bin/python3" - /guest-image '${CLOSURE_TOP_COUNT}' '${EXPECTED_BASE_PACKAGES}' '${EXPECTED_LAYERS}' <<'PY'
 import json
 import pathlib

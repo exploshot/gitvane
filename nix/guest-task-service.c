@@ -935,7 +935,9 @@ static int prepare_setup_workspace(const struct task *task)
     }
     if (stage == NULL || strncmp(stage, SETUP_STAGE_PREFIX,
             sizeof(SETUP_STAGE_PREFIX) - 1) != 0) { return -1; }
-    for (const char *cursor = stage; *cursor != '\0'; cursor++) {
+    const char *suffix = stage + sizeof(SETUP_STAGE_PREFIX) - 1;
+    if (*suffix == '\0') { return -1; }
+    for (const char *cursor = suffix; *cursor != '\0'; cursor++) {
         if ((*cursor < 'a' || *cursor > 'z')
             && (*cursor < 'A' || *cursor > 'Z')
             && (*cursor < '0' || *cursor > '9')

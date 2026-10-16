@@ -67,6 +67,7 @@ const TERMINAL_EVENT_RESERVATION: usize = 1;
 const TRUNCATION_EVENT_RESERVATION: usize = 1;
 const OUTPUT_EVENT_RESERVATION: usize = TERMINAL_EVENT_RESERVATION + TRUNCATION_EVENT_RESERVATION;
 const EMPTY_FRAME_CHARGE_BYTES: u64 = 1;
+const SIGNAL_EXIT_BASE: i32 = 128;
 const DEFAULT_STOP_GRACE: Duration = Duration::from_secs(5);
 const ENVIRONMENT_SETUP_RUNTIME: Duration = Duration::from_secs(15 * 60);
 const ENVIRONMENT_SETUP_STOP_WINDOW: Duration = Duration::from_secs(5);
@@ -2084,6 +2085,22 @@ impl MicroVmSession {
                                 stdout,
                                 stderr,
                                 exit_code: code,
+                            }));
+                        }
+                        SessionEvent::Exited { outcome: GuestExit::Signal { signal }, .. }
+                            if !residue =>
+                        {
+                            let exit_code =
+                                SIGNAL_EXIT_BASE.checked_add(signal).ok_or_else(|| {
+                                    refused(
+                                        MicroVmStage::Stream,
+                                        MicroVmRefusal::InvalidGuestProtocol,
+                                    )
+                                })?;
+                            return Ok(GuestTaskCompletion::Exited(GuestTaskResult {
+                                stdout,
+                                stderr,
+                                exit_code,
                             }));
                         }
                         SessionEvent::Exited { .. }

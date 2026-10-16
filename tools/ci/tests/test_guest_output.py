@@ -43,6 +43,15 @@ class GuestOutputTests(unittest.TestCase):
         redirected = service.split('dup2(error[1], STDERR_FILENO)', 1)[1].split('if (child < 0)', 1)[0]
         self.assertNotIn('report_step(', redirected)
 
+    def test_setup_stage_validates_suffix_after_reserved_prefix(self):
+        service = (ROOT / 'nix/guest-task-service.c').read_text()
+        setup = service.split('static int prepare_setup_workspace(', 1)[1].split(
+            'static int valid_setup_overlay_directory(', 1)[0]
+        self.assertIn('const char *suffix = stage + sizeof(SETUP_STAGE_PREFIX) - 1;', setup)
+        self.assertIn("if (*suffix == '\\0') { return -1; }", setup)
+        self.assertIn('for (const char *cursor = suffix;', setup)
+        self.assertNotIn('for (const char *cursor = stage;', setup)
+
     def test_guest_output_writer_is_nonblocking_framed_and_deadline_bounded(self):
         service = (ROOT / 'nix/guest-task-service.c').read_text()
         checks = (ROOT / 'crates/workspace-runtime/src/local_checks.rs').read_text()

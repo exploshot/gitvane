@@ -20,10 +20,10 @@ LAYER_CEILINGS = {
 }
 UNBOUNDED_LAYERS = {'nix-builder'}
 ARCHITECTURES = {'x86_64-linux', 'aarch64-linux'}
-BASE_FILES = {'kernel', 'kernel.config', 'rootfs.squashfs', 'manifest.json', 'size-report.json'}
+BASE_FILES = {'kernel', 'kernel.config', 'kernel.required.config', 'rootfs.squashfs', 'manifest.json', 'size-report.json'}
 LAYER_FILES = {'layer.squashfs', 'manifest.json', 'size-report.json'}
 KERNEL_COMMON_OPTIONS = {
-    'CGROUPS', 'CGROUP_PIDS', 'MEMCG', 'DEVTMPFS', 'EXT4_FS', 'FUSE_FS',
+    'CGROUPS', 'CGROUP_PIDS', 'MEMCG', 'NAMESPACES', 'IKCONFIG', 'DEVTMPFS', 'EXT4_FS', 'FUSE_FS',
     'HW_RANDOM', 'HW_RANDOM_VIRTIO', 'MISC_FILESYSTEMS', 'OVERLAY_FS',
     'PCI', 'PROC_FS', 'SQUASHFS', 'SQUASHFS_XZ', 'SYSFS', 'TMPFS',
     'VIRTIO', 'VIRTIO_BLK', 'VIRTIO_CONSOLE', 'VIRTIO_FS', 'VIRTIO_MENU',

@@ -545,6 +545,11 @@ fn scan_resources(
         let kind = entry.file_type().map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
         let relative =
             path.strip_prefix(root).map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
+        #[cfg(target_os = "macos")]
+        if relative == Path::new(SCRATCH_DIRECTORY).join(agents::microvm::MACOS_SNAPSHOT_DIRECTORY)
+        {
+            continue;
+        }
         let identifier = format!("{index}/{}", relative.display());
         if kind.is_socket() {
             snapshot.sockets.push(identifier);

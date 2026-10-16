@@ -23,6 +23,11 @@ import {
 import { buildRemoteDeploymentTarget } from '@/constants/remoteDeploymentConsent'
 import { useRemoteCloneStore } from '@/stores/remoteClone'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
+import { useRecentRepositories } from '@/stores/recentRepositories'
+import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
+import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { errorMessage } from '@/utils/ipcError'
 import type { RemoteConnectDraft, RemoteConnectValidationField } from '@/stores/remoteConnections'
 import type { RemoteDeploymentTarget, SshConfigHost } from '@/types/generated/bindings'
 
@@ -45,6 +50,7 @@ const path = ref('')
 const label = ref('')
 const labelTouched = ref(false)
 const emptyCatalog = ref(false)
+const legacyRecentPath = ref<string | null>(null)
 
 const hostListRoot = ref<HTMLElement | null>(null)
 const searchInput = ref<InstanceType<typeof GcSearchInput> | null>(null)
@@ -52,6 +58,9 @@ const manualHostInput = ref<InstanceType<typeof GcTextInput> | null>(null)
 const pathField = ref<InstanceType<typeof GcRemoteDirectoryPathField> | null>(null)
 
 const connections = useRemoteConnectionsStore()
+const recent = useRecentRepositories()
+const dashboard = useDashboardRepositoriesStore()
+const backgroundTasks = useBackgroundTasksStore()
 const clones = useRemoteCloneStore()
 const navigation = useRepositoryNavigation()
 const sshHosts = useSshConfigHosts()
@@ -170,12 +179,16 @@ function resetForm(): void {
   label.value = ''
   labelTouched.value = false
   emptyCatalog.value = false
+  legacyRecentPath.value = null
   showConsentModal.value = false
   consentTarget.value = null
 }
 
-function show(): void {
+function show(options: { legacyRecentPath?: string; label?: string } = {}): void {
   resetForm()
+  legacyRecentPath.value = options.legacyRecentPath ?? null
+  label.value = options.label ?? ''
+  labelTouched.value = label.value.length > 0
   open.value = true
   void sshHosts.load()
 }
@@ -211,18 +224,43 @@ async function backToHosts(): Promise<void> {
 
 async function attemptConnect(): Promise<void> {
   emptyCatalog.value = false
-  const catalog = await connections.connect(draft.value)
-  if (catalog === null) return
+  const legacyPath = legacyRecentPath.value
+  const task = legacyPath === null ? null : backgroundTasks.begin({ phase: 'running', kind: 'component-progress',
+    subject: copy.connecting, identityKey: legacyPath })
+  const catalog = await connections.connect(draft.value, { reportFailure: legacyPath === null })
+  if (catalog === null) {
+    if (task !== null) backgroundTasks.abandon(task)
+    if (legacyPath !== null) dashboard.reportRemoteReopenFailure(legacyPath, connections.failureMessage ?? copy.connectFailed)
+    return
+  }
   const binding = catalog.repositories[0]
   if (binding === undefined) {
-    emptyCatalog.value = true
+    if (task !== null) backgroundTasks.abandon(task)
+    if (legacyPath !== null) dashboard.reportRemoteReopenFailure(legacyPath, copy.catalogEmpty)
+    else emptyCatalog.value = true
     return
   }
   const returningToClone = clones.consumeRemoteConnectReturn()
   resetForm()
   open.value = false
-  if (returningToClone) { emit('return-to-clone'); return }
-  await navigation.openPath(binding.endpoint)
+  if (returningToClone && legacyPath === null) { emit('return-to-clone'); return }
+  try {
+    const result = await navigation.openPath(binding.endpoint)
+    if (legacyPath !== null) {
+      if (result.status === 'unavailable') {
+        if (task !== null) backgroundTasks.abandon(task)
+        dashboard.reportRemoteReopenFailure(legacyPath, result.error?.message ?? copy.connectFailed)
+      } else {
+        if (task !== null) backgroundTasks.settle(task)
+        recent.replaceLegacyRemoteRepository(legacyPath, binding.endpoint)
+        useMessagesStore().dismissKey(`remote-reopen:${legacyPath}`)
+      }
+    }
+  } catch (reason: unknown) {
+    if (task !== null) backgroundTasks.abandon(task)
+    if (legacyPath !== null) dashboard.reportRemoteReopenFailure(legacyPath, errorMessage(reason, copy.connectFailed))
+    else throw reason
+  }
 }
 
 async function submit(): Promise<void> {
@@ -233,7 +271,7 @@ defineExpose({ show, close })
 </script>
 
 <template>
-  <GcButton v-if="showTrigger" v-bind="$attrs" data-ui="remote-connect.trigger" :title="copy.triggerLabel" :aria-label="copy.triggerLabel" @click="show">
+  <GcButton v-if="showTrigger" v-bind="$attrs" data-ui="remote-connect.trigger" :title="copy.triggerLabel" :aria-label="copy.triggerLabel" @click="show()">
     <GcIcon name="remote" size="control" />
     {{ copy.trigger }}
   </GcButton>

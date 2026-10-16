@@ -83,6 +83,7 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
   let disposed = false
   let stopNativeFocus: (() => void) | null = null
   const reopeningPaths = new Set<string>()
+  const remoteConnectRequest = ref<{ path: string; label: string } | null>(null)
 
   function openState(path: string) {
     const endpoint = isRemoteRepository(path) ? connections.endpointForRecent(path) : path
@@ -174,7 +175,8 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     }
     const draft = parseRemoteRecentRepositoryUri(path)
     if (draft === null) {
-      reportRemoteReopenFailure(path, WORKSPACE_COPY.remoteReconnectDetailsMissing)
+      const entry = recent.displayRepositories.find((candidate) => candidate.path === path)
+      remoteConnectRequest.value = { path, label: workspace.repositoryTabFor(path)?.label ?? entry?.displayName ?? '' }
       return
     }
     if (reopeningPaths.has(path)) return
@@ -440,8 +442,8 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
   disposeInstances.add(dispose)
   onScopeDispose(dispose)
 
-  return { snapshots, rows, statusIssues, statusIssueRequest, showStatusIssues, refreshing,
-    active, activate, deactivate, refresh, reportAttentionOpenFailure, openRecentRepository }
+  return { snapshots, rows, statusIssues, statusIssueRequest, remoteConnectRequest, showStatusIssues, refreshing,
+    active, activate, deactivate, refresh, reportAttentionOpenFailure, reportRemoteReopenFailure, openRecentRepository }
 })
 
 if (import.meta.hot) {

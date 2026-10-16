@@ -6,15 +6,17 @@ import { useMessagesStore } from '@/stores/messages'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRemoteConnectDialog from '@/components/organisms/GcRemoteConnectDialog.vue'
-import { REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY, SSH_CONFIG_PORT } from '@/constants/remoteConnect'
+import { REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY, SSH_CONFIG_PORT, remoteRecentRepositoryUri } from '@/constants/remoteConnect'
 import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 import { REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
+import { useRecentRepositories } from '@/stores/recentRepositories'
 import { expectNoClippingAncestor } from '@/tests/harness/invariants'
 
 const commands = vi.hoisted(() => ({
   registerWindow: vi.fn(), connect: vi.fn(), closeWindow: vi.fn(), listSshConfigHosts: vi.fn(),
   listRemoteDirectory: vi.fn(), prepareRemoteDeploymentConsent: vi.fn(), grantRemoteDeploymentConsent: vi.fn(),
+  loadRecentRepositories: vi.fn(), replaceRecentRepositories: vi.fn(), listRepositoryGrants: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 const navigation = vi.hoisted(() => ({ openPath: vi.fn() }))
@@ -31,6 +33,9 @@ beforeEach(() => {
   // assertions run - give it a safe default so a background timer never
   // throws on an unmocked call.
   commands.listRemoteDirectory.mockResolvedValue({ status: 'error', error: { code: 'remote_directory', message: 'not fixtured in this suite' } })
+  commands.loadRecentRepositories.mockResolvedValue({ status: 'ok', data: [] })
+  commands.replaceRecentRepositories.mockResolvedValue({ status: 'ok', data: null })
+  commands.listRepositoryGrants.mockResolvedValue({ status: 'ok', data: { grants: [], unreadableCount: 0 } })
 })
 afterEach(() => { document.body.innerHTML = '' })
 
@@ -64,6 +69,35 @@ async function openAndFill(wrapper: ReturnType<typeof mountDialog>, overrides: P
 }
 
 describe('GcRemoteConnectDialog manual entry', () => {
+  it('replaces an opaque recent after its dialog connection opens the repository', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({ status: 'ok', data: {
+      schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
+      daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'Old repo',
+        repositoryPath: '/home/ada/project' }],
+    } })
+    navigation.openPath.mockResolvedValue({ status: 'opened' })
+    const wrapper = mountDialog()
+    const recent = useRecentRepositories()
+    recent.repositories = [{ path: ENDPOINT, openedAt: 1 }]
+    wrapper.vm.show({ legacyRecentPath: ENDPOINT, label: 'Old repo' })
+    await flushPromises()
+    await wrapper.get('[data-ui="remote-connect.manual-entry"]').trigger('click')
+    expect((wrapper.get('[data-ui="remote-connect.label"]').element as HTMLInputElement).value).toBe('Old repo')
+    await wrapper.get('[data-ui="remote-connect.host"]').setValue('box-96core')
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue('/home/ada/project')
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+
+    const replacement = remoteRecentRepositoryUri({ host: 'box-96core', user: '', port: SSH_CONFIG_PORT,
+      path: '/home/ada/project', label: 'Old repo' })
+    expect(navigation.openPath).toHaveBeenCalledWith(ENDPOINT)
+    expect(recent.repositories).toHaveLength(1)
+    expect(recent.repositories[0]?.path).toBe(replacement)
+    expect(commands.replaceRecentRepositories).toHaveBeenCalledWith(expect.anything(), [expect.objectContaining({ path: replacement })])
+  })
+
   it('keeps the NGG-272 host focus note within the comment rule', () => {
     const componentPath = resolve(process.cwd(), 'src/components/organisms/GcRemoteConnectDialog.vue')
     const lines = readFileSync(componentPath, 'utf-8').split(/\r?\n/)

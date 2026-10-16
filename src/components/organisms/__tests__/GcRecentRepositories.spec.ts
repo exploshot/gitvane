@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcRepoCard from '@/components/molecules/GcRepoCard.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcRecentRepositories from '@/components/organisms/GcRecentRepositories.vue'
+import GcTopBar from '@/components/organisms/GcTopBar.vue'
 import { useRecentRepositories } from '@/stores/recentRepositories'
 import { WORKSPACE_COPY } from '@/constants/dashboard'
 import { currentRecentRepositoriesKey, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSITORIES_PREVIEW } from '@/constants/shell'
@@ -16,7 +17,7 @@ import { remoteRecentRepositoryUri, REMOTE_CONNECT_COPY } from '@/constants/remo
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 
 const { loadRecentRepositories, replaceRecentRepositories, openRepository, canonicalizeRepositoryPath, listRepositoryGrants,
-  registerWindow, connect } = vi.hoisted(() => ({
+  registerWindow, connect, listSshConfigHosts } = vi.hoisted(() => ({
   loadRecentRepositories: vi.fn(),
   replaceRecentRepositories: vi.fn(),
   openRepository: vi.fn(),
@@ -24,12 +25,13 @@ const { loadRecentRepositories, replaceRecentRepositories, openRepository, canon
   listRepositoryGrants: vi.fn(),
   registerWindow: vi.fn(),
   connect: vi.fn(),
+  listSshConfigHosts: vi.fn(),
 }))
 
 vi.mock('@/types/generated/bindings', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/types/generated/bindings')>()
   return { ...original, commands: { ...original.commands, loadRecentRepositories, replaceRecentRepositories,
-    openRepository, canonicalizeRepositoryPath, listRepositoryGrants, registerWindow, connect } }
+    openRepository, canonicalizeRepositoryPath, listRepositoryGrants, registerWindow, connect, listSshConfigHosts } }
 })
 
 const REMOTE_DRAFT = { host: 'remote-host', user: 'ada', port: 22, path: '/home/ada/repo', label: 'Remote repo' }
@@ -46,6 +48,7 @@ beforeEach(() => {
   listRepositoryGrants.mockReset().mockResolvedValue({ status: 'ok', data: { grants: [], unreadableCount: 0 } })
   registerWindow.mockReset().mockResolvedValue({ status: 'ok', data: null })
   connect.mockReset()
+  listSshConfigHosts.mockReset().mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, hosts: [] } })
 })
 afterEach(() => vi.restoreAllMocks())
 
@@ -55,7 +58,7 @@ function mountRecent() {
   const recent = useRecentRepositories(pinia)
   const repository = useRepositoryStore(pinia)
   const wrapper = mount(GcRecentRepositories, { global: { plugins: [pinia] } })
-  return { wrapper, recent, repository, toasts: useToastStore(pinia), messages: useMessagesStore(pinia) }
+  return { wrapper, recent, repository, pinia, toasts: useToastStore(pinia), messages: useMessagesStore(pinia) }
 }
 
 describe('GcRecentRepositories', () => {
@@ -136,8 +139,12 @@ describe('GcRecentRepositories', () => {
     expect(tasks.tasks).toHaveLength(0)
   })
 
-  it('keeps an opaque remote session recent out of the local picker', async () => {
-    const { wrapper, recent, messages } = mountRecent()
+  it('opens the remote connection dialog for an opaque recent without using the local picker', async () => {
+    const { wrapper, recent, messages, pinia } = mountRecent()
+    const topbar = mount(GcTopBar, { attachTo: document.body, global: { plugins: [pinia], stubs: {
+      GcWorkspaceTabs: true, GcGlobalSearch: true, GcCloneModal: true,
+      GcWindowControls: true, GcNavigationHistory: true,
+    } } })
     recent.repositories = [{ path: REMOTE_ENDPOINT, openedAt: 1 }]
     await wrapper.vm.$nextTick()
 
@@ -147,11 +154,9 @@ describe('GcRecentRepositories', () => {
 
     expect(openRepository).not.toHaveBeenCalled()
     expect(connect).not.toHaveBeenCalled()
-    expect(messages.items).toHaveLength(1)
-    expect(messages.items[0]).toMatchObject({ key: `remote-reopen:${REMOTE_ENDPOINT}`,
-      text: WORKSPACE_COPY.remoteReconnectDetailsMissing,
-      action: { label: REMOTE_CONNECT_COPY.retry } })
-    expect(wrapper.text()).not.toContain(WORKSPACE_COPY.remoteReconnectDetailsMissing)
+    expect(messages.items).toHaveLength(0)
+    expect(document.body.querySelector('[data-ui="remote-connect.body"]')).not.toBeNull()
+    expect(topbar.findComponent({ name: 'GcRemoteConnectDialog' }).exists()).toBe(true)
   })
 
   it('keeps local unavailable Open on the grant picker path', async () => {

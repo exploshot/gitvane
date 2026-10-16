@@ -229,6 +229,21 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
     void flush()
   }
 
+  function replaceLegacyRemoteRepository(legacyPath: string, endpoint: string, openedAt = Date.now()): boolean {
+    const record = useRemoteConnectionsStore().recordFor(endpoint)
+    if (record === null || !repositories.value.some((entry) => entry.path === legacyPath)) return false
+    const path = remoteRecentRepositoryUri({ host: record.host, user: record.user ?? '', port: record.port,
+      path: record.path, label: record.label })
+    const entry = { path, openedAt }
+    if (!isRecentRepository(entry)) return false
+    repositories.value = applyMutation(repositories.value.filter((candidate) => candidate.path !== legacyPath),
+      { kind: 'record', entry })
+    queueMutation({ kind: 'remove', path: legacyPath })
+    queueMutation({ kind: 'record', entry })
+    void flush()
+    return true
+  }
+
   function removeRepository(path: string): RecentRepository | null {
     const removed = repositories.value.find((entry) => entry.path === path) ?? null
     if (removed === null) return null
@@ -257,5 +272,6 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
     repositories.value = pending.reduce(applyMutation, persisted)
   }
 
-  return { repositories, storageUnavailable, displayRepositories, load, flush, recordRepository, removeRepository, restoreRepository, rollbackFailedMutation }
+  return { repositories, storageUnavailable, displayRepositories, load, flush, recordRepository, replaceLegacyRemoteRepository,
+    removeRepository, restoreRepository, rollbackFailedMutation }
 })

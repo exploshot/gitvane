@@ -6782,6 +6782,7 @@ async fn failed_cancellation_send_keeps_guest_task_timeout_primary() {
             reason: MicroVmRefusal::GuestTaskTimedOut,
         }
     ));
+    // see NGG-1743
     assert!(matches!(
         error.cleanup(),
         Some(Error::MicroVmRefused {

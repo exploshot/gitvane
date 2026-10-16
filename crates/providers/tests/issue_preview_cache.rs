@@ -15,7 +15,7 @@ use std::sync::{
 use std::time::Duration;
 use tokio::sync::Semaphore;
 
-const FETCH_START_TIMEOUT: Duration = Duration::from_secs(15);
+const FETCH_START_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
 struct Clock(AtomicU64);
@@ -460,23 +460,25 @@ async fn untracked_stale_refreshes_do_not_limit_new_lookup()
             cache.lookup(blocked.clone(), issue_id, generation.clone()).await?,
             found("untracked-stale", issue_id)
         );
+        blocked.wait_started(1).await?;
     }
-    blocked.wait_started(u32::try_from(issue_ids.len())?).await?;
     assert_eq!(blocked.calls.load(Ordering::SeqCst), issue_ids.len());
     let next_issue_id = format!("NGG-{}", issue_ids.len() + 1);
+    let foreground = Fetcher::new("untracked-stale", true)?;
     let next = tokio::spawn({
         let cache = cache.clone();
-        let blocked = blocked.clone();
+        let foreground = foreground.clone();
         let issue_id = next_issue_id.clone();
-        async move { cache.lookup(blocked, &issue_id, generation).await }
+        async move { cache.lookup(foreground, &issue_id, generation).await }
     });
-    blocked.wait_started(1).await?;
-    blocked.release.as_ref().ok_or("missing lookup release")?.add_permits(1);
+    foreground.wait_started(1).await?;
+    foreground.release.as_ref().ok_or("missing lookup release")?.add_permits(1);
     assert_eq!(
         tokio::time::timeout(Duration::from_secs(3), next).await???,
         found("untracked-stale", &next_issue_id)
     );
-    assert_eq!(blocked.calls.load(Ordering::SeqCst), issue_ids.len() + 1);
+    assert_eq!(blocked.calls.load(Ordering::SeqCst), issue_ids.len());
+    assert_eq!(foreground.calls.load(Ordering::SeqCst), 1);
     Ok(())
 }
 fn found(connection_id: &str, issue_id: &str) -> TrackerIssueOutcome {
@@ -529,8 +531,10 @@ async fn cancelled_lookup_starts_a_new_fetch_and_caches_its_result()
         let fetcher = fetcher.clone();
         async move { cache.lookup(fetcher, "NGG-1", generation).await }
     });
+    fetcher.wait_started(1).await?;
     fetcher.release.as_ref().ok_or("missing release gate")?.add_permits(1);
     assert_eq!(second.await??, found("one", "NGG-1"));
+    // see NGG-1931
     assert_eq!(fetcher.calls.load(Ordering::SeqCst), 2);
     assert_eq!(
         cache.lookup(fetcher.clone(), "NGG-1", cache.snapshot("one")?).await?,

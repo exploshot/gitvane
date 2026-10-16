@@ -140,6 +140,7 @@ async fn guest_layer_controls_use_daemon_data_directory() {
     let LiveResult::LayerStatus(statuses) = statuses else {
         panic!("layer status was not returned");
     };
+    // see NGG-1793
     assert_eq!(statuses.len(), 5);
     assert!(statuses.iter().all(|status| !status.installed));
     let removed = request(&client, LiveOperation::LayerRemove { name: None }).await;

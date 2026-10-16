@@ -479,12 +479,15 @@ async fn revoking_a_mismatched_durable_grant_removes_it_and_leaves_nothing_reach
     );
     seed_repository_scope(&sql_store).unwrap();
 
+    // see NGG-1545
     assert!(revoke_repository_scope(&sql_store, stale_identity.as_str()).unwrap());
     let refused = list_branches(text(&occupant)).await.unwrap_err();
     assert_eq!(refused, opaque_refusal());
     let retained =
         store::load_authorized_repositories(&sql_store, store::DurableGrantee::Gui).unwrap();
+    // see NGG-1545
     assert_eq!(retained.grants.len(), 0);
+    // see NGG-1545
     assert!(!revoke_repository_scope(&sql_store, stale_identity.as_str()).unwrap());
 }
 

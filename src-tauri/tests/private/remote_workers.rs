@@ -729,6 +729,7 @@ async fn unknown_foreign_and_local_callers_cannot_list_launch_or_break() {
             transport_error(WINDOW_UNREGISTERED),
             transport_error(WINDOW_UNREGISTERED),
         ),
+        // see NGG-1974
         (
             harness.route(SIDE),
             IpcError::from(Error::RepositoryNotInSession { path: None }),
@@ -755,6 +756,7 @@ async fn unknown_foreign_and_local_callers_cannot_list_launch_or_break() {
     let local = local.path().to_str().unwrap().to_owned();
     let refused = transport_error(LOCAL_ENDPOINT);
     assert_eq!(list_worker_profiles(route, &local).await.unwrap_err(), refused);
+    // see NGG-1974
     assert_eq!(launch(route, &local).await.unwrap_err(), refused);
     let refused_break = break_remote_lease(route, &local, LEASE_ID.to_owned()).await.unwrap_err();
     assert_eq!(refused_break, refused);
@@ -1016,6 +1018,7 @@ async fn worker_output_reaches_only_the_owner_windows_channel() {
     let endpoint = harness.endpoint.as_str();
 
     let foreign = launch(harness.route(SIDE), endpoint).await.unwrap_err();
+    // see NGG-1974
     assert_eq!(foreign, IpcError::from(Error::RepositoryNotInSession { path: None }));
     let launched = launch(harness.route(MAIN), endpoint).await.unwrap();
     let expected = expected_updates();

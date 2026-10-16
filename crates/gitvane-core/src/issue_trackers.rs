@@ -242,6 +242,23 @@ struct CachedProjectList {
     fetched_at: Instant,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub struct ProjectListVersion {
+    source: TrackerSource,
+    base_url: String,
+    credential_fingerprint: Option<[u8; 32]>,
+}
+
+impl ProjectListVersion {
+    pub fn new(
+        source: TrackerSource,
+        base_url: &str,
+        credential_fingerprint: Option<[u8; 32]>,
+    ) -> Self {
+        Self { source, base_url: base_url.to_owned(), credential_fingerprint }
+    }
+}
+
 pub struct ProjectListCache {
     state: Mutex<ProjectListCacheState>,
     access_sequence: AtomicU64,
@@ -260,6 +277,7 @@ struct ProjectListCacheValue {
 
 struct ProjectListCacheEntry {
     value: Arc<ProjectListCacheValue>,
+    version: ProjectListVersion,
     last_accessed: u64,
     expires_at: Option<Instant>,
 }
@@ -275,6 +293,7 @@ impl ProjectListCache {
     pub async fn get_or_fetch<F, Fut>(
         &self,
         connection_id: &str,
+        version: &ProjectListVersion,
         pending: &[String],
         refresh_on_miss: bool,
         fetch: F,
@@ -286,10 +305,15 @@ impl ProjectListCache {
         loop {
             let entry = {
                 let mut state = self.state.lock().await;
-                let lists = &mut state.entries;
                 let now = Instant::now();
                 let access_sequence = self.access_sequence.fetch_add(1, Ordering::Relaxed);
-                lists.retain(|_, entry| entry.expires_at.is_none_or(|expires_at| expires_at > now));
+                state
+                    .entries
+                    .retain(|_, entry| entry.expires_at.is_none_or(|expires_at| expires_at > now));
+                if state.entries.get(connection_id).is_some_and(|entry| &entry.version != version) {
+                    state.invalidate(connection_id);
+                }
+                let lists = &mut state.entries;
                 if let Some(entry) = lists.get_mut(connection_id) {
                     entry.last_accessed = access_sequence;
                     Arc::clone(&entry.value)
@@ -311,6 +335,7 @@ impl ProjectListCache {
                         connection_id.to_owned(),
                         ProjectListCacheEntry {
                             value: Arc::clone(&value),
+                            version: version.clone(),
                             last_accessed: access_sequence,
                             expires_at: None,
                         },
@@ -389,26 +414,36 @@ impl ProjectListCache {
 
     pub async fn invalidate(&self, connection_id: &str) {
         let mut state = self.state.lock().await;
-        if let Some(entry) = state.entries.remove(connection_id) {
-            entry.value.explicitly_invalidated.store(true, Ordering::SeqCst);
-        }
-        if let Some(active) = state.in_flight.remove(connection_id) {
-            for value in active.into_iter().filter_map(|value| value.upgrade()) {
-                value.explicitly_invalidated.store(true, Ordering::SeqCst);
-            }
+        state.invalidate(connection_id);
+    }
+
+    async fn invalidate_if_version_changed(
+        &self,
+        connection_id: &str,
+        version: &ProjectListVersion,
+    ) {
+        let mut state = self.state.lock().await;
+        if state.entries.get(connection_id).is_some_and(|entry| &entry.version != version) {
+            state.invalidate(connection_id);
         }
     }
 
     pub async fn invalidate_all<'a>(&self, connection_ids: impl IntoIterator<Item = &'a str>) {
         let mut state = self.state.lock().await;
         for connection_id in connection_ids {
-            if let Some(entry) = state.entries.remove(connection_id) {
-                entry.value.explicitly_invalidated.store(true, Ordering::SeqCst);
-            }
-            if let Some(active) = state.in_flight.remove(connection_id) {
-                for value in active.into_iter().filter_map(|value| value.upgrade()) {
-                    value.explicitly_invalidated.store(true, Ordering::SeqCst);
-                }
+            state.invalidate(connection_id);
+        }
+    }
+}
+
+impl ProjectListCacheState {
+    fn invalidate(&mut self, connection_id: &str) {
+        if let Some(entry) = self.entries.remove(connection_id) {
+            entry.value.explicitly_invalidated.store(true, Ordering::SeqCst);
+        }
+        if let Some(active) = self.in_flight.remove(connection_id) {
+            for value in active.into_iter().filter_map(|value| value.upgrade()) {
+                value.explicitly_invalidated.store(true, Ordering::SeqCst);
             }
         }
     }
@@ -572,9 +607,14 @@ impl TrackerService {
     }
 
     async fn invalidate_connection(&self, connection_id: &str) -> Result<(), Error> {
-        self.cache.invalidate_connection(connection_id)?;
+        self.invalidate_bindings(connection_id).await?;
         self.preview_clients.lock().await.remove(connection_id);
         self.assets.invalidate_connection(connection_id)?;
+        Ok(())
+    }
+
+    async fn invalidate_bindings(&self, connection_id: &str) -> Result<(), Error> {
+        self.cache.invalidate_connection(connection_id)?;
         self.issue_lists.invalidate_connection(connection_id).await?;
         self.project_lists.invalidate(connection_id).await;
         Ok(())
@@ -620,6 +660,16 @@ impl TrackerService {
             if !same_destination || entry.fingerprint != fingerprint {
                 self.cache.invalidate_connection(&canonical.connection_id)?;
                 self.assets.invalidate_connection(&canonical.connection_id)?;
+                self.project_lists
+                    .invalidate_if_version_changed(
+                        &canonical.connection_id,
+                        &ProjectListVersion::new(
+                            canonical.source,
+                            &canonical.base_url,
+                            fingerprint,
+                        ),
+                    )
+                    .await;
                 generation = self.cache.snapshot(&canonical.connection_id)?;
             }
             clients.remove(&canonical.connection_id);
@@ -702,27 +752,42 @@ impl TrackerService {
             }
             let projects = match self.connection_for_id(&connection_id).await? {
                 Some(connection) => {
+                    let validated = ValidatedTrackerConnection::new(&connection)?;
+                    let credential = match connection.source {
+                        TrackerSource::YouTrack => {
+                            self.credentials.load(&validated)?.map(PreviewCredential::YouTrack)
+                        }
+                        TrackerSource::Jira => {
+                            self.jira_credentials.load(&validated)?.map(PreviewCredential::Jira)
+                        }
+                    };
+                    let version = ProjectListVersion::new(
+                        connection.source,
+                        &connection.base_url,
+                        credential.as_ref().map(PreviewCredential::fingerprint),
+                    );
                     self.project_lists
                         .get_or_fetch(
                             &connection.connection_id,
+                            &version,
                             &pending,
                             refresh_on_miss,
-                            || async {
-                                if connection.source == TrackerSource::Jira {
-                                    match JiraClient::from_keychain(&connection)? {
-                                        Some(client) => {
-                                            match client.list_project_short_names().await {
-                                                Ok(names) => Ok(Ok(names)),
-                                                Err(error) => Ok(Err(jira_list_failure(&error)?)),
-                                            }
+                            || async move {
+                                match credential {
+                                    Some(PreviewCredential::Jira(credential)) => {
+                                        let client = JiraClient::new(validated, credential)?;
+                                        match client.list_project_short_names().await {
+                                            Ok(names) => Ok(Ok(names)),
+                                            Err(error) => Ok(Err(jira_list_failure(&error)?)),
                                         }
-                                        None => Ok(Err(TrackerIssueListFailure::SignInRequired)),
                                     }
-                                } else {
-                                    match self.client(&connection)? {
-                                        Some(client) => client.list_project_short_names().await,
-                                        None => Ok(Err(TrackerIssueListFailure::SignInRequired)),
+                                    Some(PreviewCredential::YouTrack(token)) => {
+                                        self.http
+                                            .client(validated, token)?
+                                            .list_project_short_names()
+                                            .await
                                     }
+                                    None => Ok(Err(TrackerIssueListFailure::SignInRequired)),
                                 }
                             },
                         )
@@ -1147,7 +1212,7 @@ where
     let _edit = service.edits.lock().await;
     let connection_id = binding.connection_id.clone();
     admitted(Arc::clone(&service.store), binding).await?;
-    service.invalidate_connection(&connection_id).await?;
+    service.invalidate_bindings(&connection_id).await?;
     Ok(())
 }
 
@@ -1164,7 +1229,7 @@ where
 {
     let _edit = service.edits.lock().await;
     admitted(Arc::clone(&service.store), repo_path, connection_id.clone()).await?;
-    service.invalidate_connection(&connection_id).await?;
+    service.invalidate_bindings(&connection_id).await?;
     Ok(())
 }
 

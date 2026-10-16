@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -57,7 +57,8 @@ const JIRA_TEST_EMAIL: &str = "fixture@example.com";
 const JIRA_CACHE_WAIT: Duration = Duration::from_millis(500);
 const JIRA_TIMEOUT_MARGIN: Duration = Duration::from_millis(500);
 const MAX_REQUEST_HEADER_BYTES: usize = 16_384;
-const CERTIFICATE_SERIAL: u32 = 1538;
+const CERTIFICATE_SERIAL_START: u32 = 1538;
+static NEXT_CERTIFICATE_SERIAL: AtomicU32 = AtomicU32::new(CERTIFICATE_SERIAL_START);
 const LOOPBACK_NO_PROXY: &str = "localhost,127.0.0.1";
 const PNG: &[u8] = &[
     137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0,
@@ -66,19 +67,18 @@ const PNG: &[u8] = &[
 ];
 
 fn certificate() -> (SslAcceptor, Vec<u8>) {
+    let serial = NEXT_CERTIFICATE_SERIAL.fetch_add(1, Ordering::SeqCst);
     let key = PKey::from_ec_key(
         EcKey::generate(&EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap()).unwrap(),
     )
     .unwrap();
     let mut name = X509NameBuilder::new().unwrap();
-    name.append_entry_by_text("CN", "localhost").unwrap();
+    name.append_entry_by_text("CN", &format!("fixture-{serial}")).unwrap();
     let name = name.build();
     let mut certificate = X509::builder().unwrap();
     certificate.set_version(2).unwrap();
     certificate
-        .set_serial_number(
-            &BigNum::from_u32(CERTIFICATE_SERIAL).unwrap().to_asn1_integer().unwrap(),
-        )
+        .set_serial_number(&BigNum::from_u32(serial).unwrap().to_asn1_integer().unwrap())
         .unwrap();
     certificate.set_subject_name(&name).unwrap();
     certificate.set_issuer_name(&name).unwrap();
@@ -534,6 +534,16 @@ fn tracker_issue_reply(path: &str, _origin: &str) -> (&'static str, Vec<u8>) {
     ("application/json", value.to_string().into_bytes())
 }
 
+fn tracker_project_reply(path: &str, origin: &str, project: &str) -> (&'static str, Vec<u8>) {
+    if path.starts_with("/api/admin/projects") {
+        return (
+            "application/json",
+            serde_json::json!([{"shortName": project}]).to_string().into_bytes(),
+        );
+    }
+    tracker_issue_reply(path, origin)
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn tracker_connect_disconnect_across_store_instances_keeps_credentials_in_sync() {
     unsafe { std::env::set_var("NO_PROXY", LOOPBACK_NO_PROXY) };
@@ -889,6 +899,77 @@ async fn peer_same_id_recreate_with_new_origin_rebuilds_preview_client()
         .filter(|(path, _)| path.starts_with("/api/issues/"))
         .count();
     assert_eq!(new_issue_fetches, 1);
+    old_fixture.finish();
+    new_fixture.finish();
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn peer_origin_change_rechecks_auto_detected_project_prefix()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    unsafe { std::env::set_var("NO_PROXY", LOOPBACK_NO_PROXY) };
+    let old_fixture =
+        TlsFixture::start(TRACKER_TOKEN, |path, origin| tracker_project_reply(path, origin, "NGG"));
+    let new_fixture = TlsFixture::start(TRACKER_TOKEN, |path, origin| {
+        tracker_project_reply(path, origin, "OTHER")
+    });
+    let root = tempfile::tempdir()?;
+    let repo = git2::Repository::init(root.path().join("repo"))?;
+    let path = repo
+        .workdir()
+        .ok_or("repository has no workdir")?
+        .to_str()
+        .ok_or("invalid repository path")?
+        .to_owned();
+    let primary_store = Arc::new(store::open_app_sql_store(root.path())?);
+    let peer_store = Arc::new(store::open_peer_sql_store(root.path())?);
+    let credentials = Arc::new(TrackerCredentials::default());
+    let http = Arc::new(MultiTrackerHttp(vec![old_fixture.root.clone(), new_fixture.root.clone()]));
+    let primary = TrackerService::with_dependencies(
+        Arc::clone(&primary_store),
+        Arc::clone(&credentials) as Arc<dyn TrackerCredentialStore>,
+        Arc::clone(&http) as Arc<dyn TrackerHttpClient>,
+    );
+    let peer = TrackerService::with_dependencies(
+        peer_store,
+        Arc::clone(&credentials) as Arc<dyn TrackerCredentialStore>,
+        http as Arc<dyn TrackerHttpClient>,
+    );
+    let connection = TrackerConnection {
+        connection_id: "detected-origin-peer".to_owned(),
+        base_url: old_fixture.origin.clone(),
+        label: "Tracker".to_owned(),
+        source: Default::default(),
+    };
+    connect_impl(&primary, connection.clone(), TRACKER_TOKEN.to_owned()).await?;
+    let candidate = RepositoryTrackerBinding {
+        repository_path: path.clone(),
+        connection_id: connection.connection_id.clone(),
+        prefixes: vec!["NGG".to_owned()],
+    };
+    let first = primary.verify_detected_bindings(&path, vec![candidate.clone()], false).await?;
+    assert_eq!(first.bindings.len(), 1);
+    let old_project_requests = old_fixture
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(path, _)| path.starts_with("/api/admin/projects"))
+        .count();
+    assert_eq!(old_project_requests, 1);
+    disconnect_impl(&peer, connection.clone()).await?;
+    let replacement = TrackerConnection { base_url: new_fixture.origin.clone(), ..connection };
+    connect_impl(&peer, replacement, TRACKER_TOKEN.to_owned()).await?;
+    let second = primary.verify_detected_bindings(&path, vec![candidate], false).await?;
+    let new_project_requests = new_fixture
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(path, _)| path.starts_with("/api/admin/projects"))
+        .count();
+    assert_eq!(new_project_requests, 1);
+    assert!(second.bindings.is_empty());
     old_fixture.finish();
     new_fixture.finish();
     Ok(())

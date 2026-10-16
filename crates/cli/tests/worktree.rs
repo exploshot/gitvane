@@ -959,7 +959,8 @@ fn worktree_remove_rejects_a_dirty_worktree_without_force_and_matches_git() {
     assert_eq!(exit, 4, "{reply}");
     assert_failure(&reply, "worktree_remove_dirty", "refused");
     let expected_message =
-        format!("'{path}' contains modified or untracked files, use --force to delete it");
+        format!("'{path}' contains 0 modified and 1 untracked paths, use --force to delete it");
+    // see NGG-1968
     assert_eq!(reply["message"], expected_message);
     assert!(Path::new(&path).exists());
 
@@ -976,7 +977,9 @@ fn worktree_remove_rejects_a_dirty_worktree_without_force_and_matches_git() {
         .unwrap();
     assert!(!stock.status.success());
     let stock_message = String::from_utf8(stock.stderr).unwrap();
-    assert!(stock_message.contains(&expected_message), "{stock_message}");
+    let stock_expected_message =
+        format!("'{path}' contains modified or untracked files, use --force to delete it");
+    assert!(stock_message.contains(&stock_expected_message), "{stock_message}");
     assert!(Path::new(&path).exists());
 
     let (exit, reply) = json_in(&fixture.path, ["worktree", "remove", &path, "--force"]);

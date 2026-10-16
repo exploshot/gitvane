@@ -89,6 +89,7 @@ pub async fn run(command: FeedbackCommand) -> Result<Output, Failure> {
             Output::new(KINDS_COMMAND, &kinds, text)
         }
         FeedbackCommand::Logs => {
+            gitvane_core::feedback_log::initialize()?;
             let preview = gitvane_core::feedback_log::preview()?;
             Output::new(LOGS_COMMAND, &preview.text, preview.text.clone())
         }
@@ -122,6 +123,7 @@ pub async fn run(command: FeedbackCommand) -> Result<Output, Failure> {
                 )?);
             }
             if logs {
+                gitvane_core::feedback_log::initialize()?;
                 let preview = gitvane_core::feedback_log::preview()?;
                 confirm_logs(&preview.text, yes)?;
                 draft.attachments.push(preview.attachment);

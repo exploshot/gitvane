@@ -204,6 +204,10 @@ pub(crate) async fn launch_worker(
     WorkerProfileId::try_from(profile_id.clone())?;
     WorkerTaskId::try_from(task_id.clone())?;
     WorkerTaskInput::try_from(input.clone())?;
+    route.service.admit_repository(&window, repo_path).map_err(|error| match error {
+        Error::RemotePeerClosed => IpcError::from(Error::RemoteSessionUnavailable),
+        other => IpcError::from(other),
+    })?;
     match route
         .service
         .provision_worker_resources(&window, repo_path)

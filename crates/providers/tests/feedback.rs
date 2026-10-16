@@ -3,8 +3,8 @@ use futures_util::StreamExt;
 use providers::feedback::{
     FEEDBACK_ANONYMOUS_EMAIL, FEEDBACK_FORM_UUID, FEEDBACK_MAX_ATTACHMENTS,
     FEEDBACK_MAX_DESCRIPTION_BYTES, FEEDBACK_MAX_FILE_BYTES, FEEDBACK_MAX_TOTAL_BYTES, form_field,
-    image_attachment, redact_log, submission_form, submission_payload, validate_attachments,
-    validate_draft,
+    image_attachment, log_attachment, redact_log, submission_form, submission_payload,
+    validate_attachments, validate_draft,
 };
 use serde_json::{Value, json};
 use shared_errors::Error;
@@ -143,6 +143,17 @@ fn rejects_images_with_wrong_magic_bytes() {
             Err(Error::FeedbackAttachmentInvalid { .. })
         ));
     }
+}
+
+#[test]
+fn empty_log_preview_is_valid_but_empty_image_is_refused() {
+    // see NGG-1970
+    let log = log_attachment("").unwrap();
+    let contents = validate_attachments(&[log]).unwrap();
+    assert_eq!(contents.len(), 1);
+    assert!(contents[0].is_empty());
+    let image = attachment(FeedbackAttachmentKind::UserImage, b"", "empty.png", "image/png");
+    assert!(matches!(validate_attachments(&[image]), Err(Error::FeedbackAttachmentLimit { .. })));
 }
 
 #[test]

@@ -2,7 +2,7 @@ use crate::views;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use gitvane_core::remote_connections::remote_code;
 use serde::Serialize;
-use shared_errors::{Error, ErrorClass};
+use shared_errors::{Error, ErrorClass, RemoteCloneRefusal};
 use shared_types::remote_clone::CloneFailure;
 use shared_types::remote_protocol::{RpcErrorResponse, RpcFailureCode};
 use std::error::Error as StdError;
@@ -141,6 +141,9 @@ impl Failure {
             Self::Settlement { primary, .. } => primary.code(),
             Self::PushUpstream { source } => source.code(),
             Self::PartialActions { source, .. } => source.code(),
+            Self::Clone { failure: CloneFailure::DestinationRefused, .. } => {
+                Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination }.code()
+            }
             Self::Clone { .. } | Self::CloneCancelled => CLONE_FAILURE_CODE,
         }
     }

@@ -5,6 +5,19 @@ const ROLLED_FILE: &str = "gitvane.log.1";
 const MAX_LOG_FILE_BYTES: usize = 1024 * 1024;
 
 #[test]
+fn deferred_subscriber_writes_the_first_event_without_creating_a_log_at_startup() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path().join("app-data");
+    let subscriber = RollingSubscriber::deferred(&data_dir);
+    tracing::subscriber::with_default(subscriber, || {
+        assert!(!data_dir.exists());
+        tracing::info!("deferred subscriber event");
+    });
+    let log = std::fs::read_to_string(data_dir.join(LOG_FILE)).unwrap();
+    assert!(log.contains("deferred subscriber event"));
+}
+
+#[test]
 fn oversized_existing_log_is_capped_before_it_rolls() {
     let directory = tempfile::tempdir().unwrap();
     let cases = [(LOG_FILE, "current-newest\n"), (ROLLED_FILE, "rolled-newest\n")];

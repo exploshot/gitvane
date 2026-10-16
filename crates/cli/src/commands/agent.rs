@@ -1564,7 +1564,7 @@ pub enum AgentLeaseCommand {
     },
     #[command(about = "Diagnose and repair the repository lease control record")]
     Repair {
-        #[arg(long)]
+        #[arg(long, help = "Report the lease diagnosis without repairing the control record")]
         dry_run: bool,
     },
 }

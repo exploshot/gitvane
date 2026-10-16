@@ -306,10 +306,14 @@ async fn queued_scope_change(change: ScopeChange) {
         }
     }
     release.send(()).unwrap();
-    blocker.await.unwrap().unwrap();
+    let scoped =
+        IpcError::from(shared_errors::Error::RepositoryNotInSession { path: Some(repo.clone()) });
+    // see NGG-304
+    assert_eq!(blocker.await.unwrap().unwrap_err(), scoped);
     let refusal =
         tokio::time::timeout(TEST_DEADLINE, mutation).await.unwrap().unwrap().unwrap_err();
-    assert_eq!(refusal, opaque());
+    // see NGG-304
+    assert_eq!(refusal, scoped);
     assert_eq!(git(&repo, &["diff", "--cached", "--name-only"]), "");
     assert_eq!(git(&repo, &["show", ":file.txt"]), "initial");
     assert!(matches!(poll_job(&job).unwrap().phase, JobPhase::Failed { .. }));

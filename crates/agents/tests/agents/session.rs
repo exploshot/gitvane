@@ -652,7 +652,7 @@ const GUEST_REQUEST_WORKSPACE_INDEX: usize = 23;
 const GUEST_REQUEST_SETUP_MODE: u8 = 2;
 const GUEST_REQUEST_AGENT_OVERLAY_MODE: u8 = 3;
 const GUEST_REQUEST_MAGIC: &[u8] = b"GVT1";
-const GUEST_FIRST_OUTPUT_SCRIPT: &[u8] = b"import sys; sys.stdout.write('x')";
+const GUEST_FIRST_OUTPUT_SCRIPT: &[u8] = b"printf x";
 const GUEST_IO_SCRIPT: &[u8] = include_bytes!("../../../../tools/benchmarks/microvm/guest_io.py");
 const GUEST_ACK_FRAME_BYTES: usize = 8;
 const GUEST_INVALID_LENGTH_FRAME: [u8; 4] = [0; 4];
@@ -4785,7 +4785,7 @@ async fn setup_start_refusal(reply: Vec<u8>, stop_fails: bool) -> Error {
 #[tokio::test]
 async fn setup_exit_failure_refuses_agent_start_with_typed_cause() {
     let mut reply = guest_frame(GUEST_ACK);
-    reply.extend_from_slice(&guest_frame(&[GUEST_EXIT_KIND, 0, 0, 0, 0, SETUP_FAILURE_CODE]));
+    reply.extend_from_slice(&guest_frame(&[GUEST_EXIT_KIND, 0, 0, 0, SETUP_FAILURE_CODE, 0]));
     assert!(matches!(
         setup_start_refusal(reply, false).await,
         Error::AgentRun { reason: AgentRunError::EnvironmentSetupFailed }
@@ -4831,7 +4831,7 @@ async fn setup_timeout_with_backend_stop_failure_keeps_primary_and_cleanup() {
 #[tokio::test]
 async fn setup_exit_with_backend_stop_failure_keeps_primary_and_cleanup() {
     let mut reply = guest_frame(GUEST_ACK);
-    reply.extend_from_slice(&guest_frame(&[GUEST_EXIT_KIND, 0, 0, 0, 0, SETUP_FAILURE_CODE]));
+    reply.extend_from_slice(&guest_frame(&[GUEST_EXIT_KIND, 0, 0, 0, SETUP_FAILURE_CODE, 0]));
     let error = setup_start_refusal(reply, true).await;
     assert!(matches!(
         error.root_cause(),
@@ -7008,9 +7008,13 @@ async fn failed_cancellation_send_keeps_guest_task_timeout_primary() {
             reason: MicroVmRefusal::GuestTaskTimedOut,
         }
     ));
+    // see NGG-1743
     assert!(matches!(
         error.cleanup(),
-        Some(Error::MicroVmFailed { stage: MicroVmStage::Stream, .. })
+        Some(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::InvalidGuestProtocol,
+        })
     ));
 }
 

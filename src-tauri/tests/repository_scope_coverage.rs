@@ -607,7 +607,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 184] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 185] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
@@ -866,6 +866,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 184] = [
         "../crates/workspace-runtime/src/repository_leases.rs",
         "RepositoryLocalLeaseBackend::for_run_worktree",
     ),
+    ("../crates/workspace-runtime/src/repository_leases.rs", "diagnose_under_arbiter"),
     ("../crates/workspace-runtime/src/conflict_agent.rs", "VerifiedPausedConflict::accept"),
     ("../crates/workspace-runtime/src/conflict_agent.rs", "VerifiedPausedConflict::accept_with"),
     ("../crates/workspace-runtime/src/conflict_agent.rs", "VerifiedPausedConflict::bundle"),

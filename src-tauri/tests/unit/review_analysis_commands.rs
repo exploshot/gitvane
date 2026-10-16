@@ -2053,6 +2053,7 @@ const EXPECTED_MANAGED_FETCHES: usize = 1;
 const EXPECTED_MANAGED_CHANGED_FILES: u64 = 1;
 const EXPECTED_CAPTURE_REQUESTS: usize = 5;
 const EXPECTED_FAST_CAPTURE_REQUESTS: usize = 4;
+const EXPECTED_STALE_HEAD_CAPTURE_REQUESTS: usize = EXPECTED_FAST_CAPTURE_REQUESTS + 2;
 const EXPECTED_RETRY_CAPTURE_REQUESTS: usize =
     EXPECTED_FAST_CAPTURE_REQUESTS + EXPECTED_CAPTURE_REQUESTS;
 const FIXTURE_TRANSFER_BYTES: usize = 128;
@@ -2195,6 +2196,63 @@ async fn shared_start_retries_complete_provider_inventory_when_linked_base_canno
     let requests = fixture.transport.paths();
     assert_eq!(requests.len(), EXPECTED_RETRY_CAPTURE_REQUESTS);
     fixture.transport.assert_paths(&expected);
+}
+
+#[tokio::test]
+async fn shared_start_uses_current_local_head_when_cached_head_is_stale() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let worktree = directory.path().join("worktree");
+    std::fs::create_dir(&worktree).expect("worktree directory");
+    let (base, head) = committed_pair(&worktree);
+    let store = Arc::new(store::open_app_sql_store(&directory.path().join("app")).expect("store"));
+    let target = target_with_head(HEAD_OID.to_owned());
+    store.upsert_provider_account(target.account.clone()).await.expect("account");
+    store.upsert_provider_repository(target.repository.clone()).await.expect("repository");
+    store.upsert_pull_request(target.pull_request.clone()).await.expect("pull request");
+    let _grant = link_admitted_repository(&store, target.repository.clone(), &worktree).await;
+    let path = worktree.to_str().expect("linked path");
+    assert!(!git_engine::review_head_commit_present(path, HEAD_OID).expect("cached head probe"));
+    assert!(git_engine::review_head_commit_present(path, &head).expect("current head probe"));
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository_for_capture()),
+        response(github_pull_for_capture(&head, EXPECTED_MANAGED_CHANGED_FILES)),
+        response(github_repository_for_capture()),
+        response(github_pull_for_capture(&head, EXPECTED_MANAGED_CHANGED_FILES)),
+        response(json!({"merge_base_commit":{"sha":base}})),
+        response(github_pull_for_capture(&head, EXPECTED_MANAGED_CHANGED_FILES)),
+    ]);
+    let provider = connected_service(
+        Arc::clone(&store),
+        &target.account,
+        connection_with_transport(&scope(), Arc::clone(&transport)),
+    )
+    .await;
+    let manifest = gitvane_core::review_analysis_start::start_review_analysis(
+        workspace_review(),
+        directory.path().join("app"),
+        &store,
+        &provider,
+        crate::ipc::dispatch::repository_scope_handle(),
+        Arc::new(|_| Ok(())),
+        None,
+    )
+    .await
+    .expect("local current head analysis");
+    assert!(manifest.complete);
+    assert_eq!(manifest.scope.head_oid, head);
+    assert_eq!(manifest.scope.base_oid, base);
+    assert!(manifest.file_ids.len() >= MINIMUM_MANAGED_FILE_POPULATION);
+    let paths = transport.paths();
+    assert_eq!(paths.len(), EXPECTED_STALE_HEAD_CAPTURE_REQUESTS);
+    transport.assert_paths(&[
+        "/repos/fixture/repository".to_owned(),
+        "/repositories/42/pulls/7".to_owned(),
+        "/repos/fixture/repository".to_owned(),
+        "/repositories/42/pulls/7".to_owned(),
+        format!("/repos/fixture/repository/compare/{}...{}", TARGET_TIP_OID, head),
+        "/repositories/42/pulls/7".to_owned(),
+    ]);
+    assert!(!directory.path().join("app").join(MANAGED_FIXTURE_PATH).exists());
 }
 
 #[tokio::test]
@@ -2543,7 +2601,8 @@ async fn gui_precompute_uses_linked_inventory_without_provider_files() {
         .expect("precompute queued");
     tokio::time::timeout(LARGE_LINKED_START_DEADLINE, async {
         loop {
-            match status.borrow_and_update().clone() {
+            let current = status.borrow_and_update().clone();
+            match current {
                 ReviewPrecomputeStatus::Finished(result) => break result,
                 ReviewPrecomputeStatus::Cancelled => panic!("precompute cancelled"),
                 ReviewPrecomputeStatus::Progress(_) => status.changed().await.expect("status"),

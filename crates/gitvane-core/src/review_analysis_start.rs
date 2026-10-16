@@ -812,6 +812,31 @@ enum LinkedHeadProbe {
     Unavailable(Error),
 }
 
+async fn probe_linked_head(
+    admission: RepositoryAdmission,
+    scope: Arc<RepositoryScope>,
+    head_oid: String,
+) -> Result<LinkedHeadProbe, Error> {
+    tokio::task::spawn_blocking(move || {
+        scope.validate_repository_admission(&admission)?;
+        admission.with_binding(|| {
+            let path = admission
+                .canonical()
+                .to_str()
+                .ok_or_else(|| invalid(REVIEW_REPOSITORY_PATH_UNAVAILABLE))?;
+            let probe = match git_engine::review_head_commit_present(path, &head_oid) {
+                Ok(true) => LinkedHeadProbe::Present,
+                Ok(false) => LinkedHeadProbe::Missing,
+                Err(error) => LinkedHeadProbe::Unavailable(error),
+            };
+            scope.validate_repository_admission(&admission)?;
+            Ok(probe)
+        })
+    })
+    .await
+    .map_err(|_| interrupted())?
+}
+
 pub async fn start_review_analysis(
     review: WorkspaceReview,
     app_data_dir: PathBuf,
@@ -829,34 +854,49 @@ pub async fn start_review_analysis(
         admitted_linked_review_repository(&initial_target.repository.id, store, &repository_scope)
             .await?;
     let local_inventory = if let Some((_, admission)) = linked.as_ref() {
-        let admission = admission.clone();
-        let scope = Arc::clone(&repository_scope);
-        let head_oid = initial_target.pull_request.head_oid.as_str().to_owned();
-        tokio::task::spawn_blocking(move || {
-            scope.validate_repository_admission(&admission)?;
-            admission.with_binding(|| {
-                let path = admission
-                    .canonical()
-                    .to_str()
-                    .ok_or_else(|| invalid(REVIEW_REPOSITORY_PATH_UNAVAILABLE))?;
-                let probe = match git_engine::review_head_commit_present(path, &head_oid) {
-                    Ok(true) => LinkedHeadProbe::Present,
-                    Ok(false) => LinkedHeadProbe::Missing,
-                    Err(error) => LinkedHeadProbe::Unavailable(error),
-                };
-                scope.validate_repository_admission(&admission)?;
-                Ok(probe)
-            })
-        })
-        .await
-        .map_err(|_| interrupted())??
+        probe_linked_head(
+            admission.clone(),
+            Arc::clone(&repository_scope),
+            initial_target.pull_request.head_oid.as_str().to_owned(),
+        )
+        .await?
     } else {
         LinkedHeadProbe::Missing
     };
-    let local_inventory = match local_inventory {
-        LinkedHeadProbe::Present => true,
-        LinkedHeadProbe::Missing => false,
-        LinkedHeadProbe::Unavailable(error) => {
+    let local_inventory = match (local_inventory, linked.as_ref()) {
+        (LinkedHeadProbe::Present, _) => true,
+        (LinkedHeadProbe::Missing, Some((_, admission))) => {
+            let repository = identity::RepositoryIdentity::new(
+                connection.adapter.scope().clone(),
+                identity::RemoteRepositoryId::new(&initial_target.repository.remote_repository_id)?,
+                identity::RepositoryLocator::parse(&initial_target.repository.full_path)?,
+            );
+            let request = connection.adapter.request(&repository, review.number);
+            let current = match cancellation {
+                Some(cancellation) => cancellation.race(request).await??,
+                None => request.await?,
+            };
+            checkpoint(cancellation)?;
+            if current.id != initial_target.pull_request.remote_pull_request_id {
+                return Err(rejected(ReviewCaptureRejection::ChangeRequestMismatch));
+            }
+            match probe_linked_head(
+                admission.clone(),
+                Arc::clone(&repository_scope),
+                current.head_oid,
+            )
+            .await?
+            {
+                LinkedHeadProbe::Present => true,
+                LinkedHeadProbe::Missing => false,
+                LinkedHeadProbe::Unavailable(error) => {
+                    eprintln!("linked repository unavailable for review capture: {error}");
+                    false
+                }
+            }
+        }
+        (LinkedHeadProbe::Missing, None) => false,
+        (LinkedHeadProbe::Unavailable(error), _) => {
             eprintln!("linked repository unavailable for review capture: {error}");
             false
         }

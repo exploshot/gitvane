@@ -14,7 +14,7 @@ beforeEach(() => {
   vi.useRealTimers()
 })
 
-it.each([IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE, INDEX_BUSY_ERROR_CODE, CREDENTIAL_STORE_PENDING_CODE])(
+it.each([IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE, CREDENTIAL_STORE_PENDING_CODE])(
   'drops a typed %s result at the message bridge', code => {
     const messages = useMessagesStore()
     const add = vi.spyOn(messages, 'add')
@@ -25,6 +25,16 @@ it.each([IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE, INDEX_BUSY
     expect(useToastStore().items).toHaveLength(0)
   },
 )
+
+it('keeps a reported busy failure under its unit identity', () => {
+  const messages = useMessagesStore()
+  messages.add({ key: 'busy-page', failure: { kind: 'review-analysis-page', code: INDEX_BUSY_ERROR_CODE },
+    severity: 'error', source: 'Review plan', text: 'Page remained busy',
+    action: { label: 'Retry', run: async () => {} } })
+  expect(messages.items).toHaveLength(1)
+  expect(messages.items[0]?.failure?.code).toBe(INDEX_BUSY_ERROR_CODE)
+  expect(messages.items[0]?.action).toBeDefined()
+})
 
 it('silently releases a rejected superseded message action', async () => {
   const messages = useMessagesStore()

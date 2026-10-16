@@ -2,7 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, ref } from 'vue'
 
-import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
+import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS } from '@/constants/backgroundTasks'
 import { retryAlways, TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
@@ -214,13 +214,13 @@ describe('background tasks store', () => {
     expect(messages[0]?.key).toBe(JSON.stringify(['component-progress', REPO, null, null]))
   })
 
-  it('drops worker contention without creating a failed indexing job', () => {
+  it('publishes exhausted worker contention for its indexing unit', () => {
     const tasks = useBackgroundTasksStore()
     const id = tasks.begin({ kind: 'indexing', phase: 'queued', repoPath: REPO })
-    expect(tasks.fail(id, 'workers busy', null, true, INDEX_BUSY_ERROR_CODE)).toBeNull()
+    expect(tasks.fail(id, 'workers busy', null, true, INDEX_BUSY_ERROR_CODE)).not.toBeNull()
     expect(tasks.tasks).toHaveLength(0)
-    expect(tasks.failures).toHaveLength(0)
-    expect(useMessagesStore().items).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(1)
+    expect(useMessagesStore().items).toHaveLength(1)
   })
 
   it('uses a failure title instead of a progress label and clears matching messages on success', () => {
@@ -346,7 +346,7 @@ describe('background tasks store', () => {
     expect(getJobProgress).not.toHaveBeenCalled()
     registered = true
     tasks.submitted(id, job)
-    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS * 2)
     expect(tasks.tasks).toHaveLength(1)
     expect(tasks.tasks[0]?.progress).toEqual({ completed: 1, total: 2 })
     expect(tasks.failures).toHaveLength(0)
@@ -466,6 +466,55 @@ describe('background tasks store', () => {
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS * 2)
     expect(getJobProgress).toHaveBeenCalledOnce()
     tasks.settle(id)
+  })
+
+  it('keeps a busy job poll running through progress and its real terminal state', async () => {
+    const tasks = useBackgroundTasksStore()
+    const job = { queryKey: 'busy-then-succeeded', sequence: 1 }
+    getJobProgress.mockResolvedValueOnce({ status: 'error', error: {
+      code: INDEX_BUSY_ERROR_CODE, message: 'Workers busy',
+    } }).mockResolvedValueOnce({ status: 'ok', data: {
+      job, phase: { kind: 'running' }, completedUnits: 1, totalUnits: 2,
+    } }).mockResolvedValueOnce({ status: 'ok', data: {
+      job, phase: { kind: 'succeeded' }, completedUnits: 2, totalUnits: 2,
+    } })
+    const id = tasks.begin({ kind: 'diff', repoPath: REPO, job })
+    tasks.submitted(id, job)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(getJobProgress).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]?.progress).toEqual({ completed: 1, total: 2 })
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(getJobProgress).toHaveBeenCalledTimes(3)
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('publishes one retryable polling failure after the busy limit', async () => {
+    const tasks = useBackgroundTasksStore()
+    const job = { queryKey: 'always-busy-poll', sequence: 1 }
+    getJobProgress.mockResolvedValue({ status: 'error', error: {
+      code: INDEX_BUSY_ERROR_CODE, message: 'Workers busy',
+    } })
+    const id = tasks.begin({ kind: 'diff', repoPath: REPO, job })
+    tasks.submitted(id, job)
+    for (let attempt = 0; attempt < BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS; attempt += 1) {
+      await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS * 2 ** attempt)
+    }
+    expect(getJobProgress).toHaveBeenCalledTimes(BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(1)
+    expect(tasks.failures[0]?.retry?.available()).toBe(true)
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.failure?.code).toBe(INDEX_BUSY_ERROR_CODE)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS * 2 ** BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS)
+    expect(getJobProgress).toHaveBeenCalledTimes(BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS)
   })
 
   it('drops a cancelled progress poll without a failure when cancellation was not requested', async () => {

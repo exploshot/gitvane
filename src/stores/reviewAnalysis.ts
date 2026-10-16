@@ -5,7 +5,7 @@ import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_NOT_IN_SESSION, REVIEW_R
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { clearCredentialStoreCooldown } from '@/api/credentialStore'
 
-import { errorMessage, ipcErrorCode, isJobSuperseded, isPendingOperation } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isJobSuperseded, isPendingOperation, isTransientBusy } from '@/utils/ipcError'
 import { ephemeralJobId } from '@/utils/jobId'
 import { useMessagesStore } from '@/stores/messages'
 import {
@@ -42,6 +42,8 @@ import {
   REVIEW_PRECOMPUTE_POLL_MS,
   REVIEW_HEAD_RESTART_LIMIT,
   REVIEW_PAGE_PROGRESS_TOTAL,
+  REVIEW_PAGE_BUSY_MAX_ATTEMPTS,
+  REVIEW_PAGE_BUSY_BACKOFF_MS,
   REVIEW_PROGRESS_PHASES,
   reviewTaskProgress,
   reviewProgressTaskDetail,
@@ -795,9 +797,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       if (failure === undefined || failure.code === CREDENTIAL_STORE_PENDING_CODE) return
       const pageRecovery = kind === REVIEW_FAILURE_SOURCE.page && subject !== null
         ? record.pageRecoveries[Number(subject)] : undefined
-      const hasFailure = (): boolean => kind === REVIEW_FAILURE_SOURCE.page
-        ? messages.items.some(item => item.key === key)
-        : this.active.failures[source] !== undefined
+      const hasFailure = (): boolean => messages.items.some(item => item.key === key)
       const canRetry = (): boolean => this.reviewViewMounted && this.activeReview !== null && sameReview(this.activeReview, review)
         && !this.active.loading && !this.active.analyzing && !this.active.preferencesLoading
         && this.activeScopeKey === scopeKey
@@ -840,29 +840,26 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         },
       } : kind === REVIEW_FAILURE_SOURCE.fileDiff && subject !== null ? {
         label: recoveryLabel(failure.recovery),
-        disabled: () => !canRetry() || this.active.failures[source] === undefined
-          || !canRecover(failure.recovery),
+        disabled: () => !canRetry() || !canRecover(failure.recovery),
         run: async () => {
-          if (!canRetry() || this.active.failures[source] === undefined) return
+          if (!canRetry()) return
           if (await runRecovery(failure.recovery) === 'failed' || !canRetry()) return
           await update.retry()
         },
       } : kind === REVIEW_FAILURE_SOURCE.analysis ? {
         label: recoveryLabel(failure.recovery),
-        disabled: () => !canRetry() || this.active.failures[source] === undefined
-          || !canRecover(failure.recovery),
+        disabled: () => !canRetry() || !canRecover(failure.recovery),
         run: async () => {
-          if (!canRetry() || this.active.failures[source] === undefined) return
+          if (!canRetry()) return
           if (await runRecovery(failure.recovery) === 'failed' || !canRetry()) return
           if (failure.recovery === 'linkLocalRepository') return
           await this.retryTrackedAnalysis(review, headOid)
         },
       } : {
         label: recoveryLabel(failure.recovery),
-        disabled: () => !canRetry() || this.active.failures[source] === undefined
-          || !canRecover(failure.recovery),
+        disabled: () => !canRetry() || !canRecover(failure.recovery),
         run: async () => {
-          if (!canRetry() || this.active.failures[source] === undefined) return
+          if (!canRetry()) return
           if (await runRecovery(failure.recovery) === 'failed' || !canRetry()) return
           await update.retry()
         },
@@ -1161,14 +1158,17 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       record.pageLoading = {}
       record.pageExpansions = {}
       record.nodePages.clear()
+      record.pageFileIds.clear()
+      record.filePageOrdinals.clear()
+      record.failures = {}
+      record.credentialWaitingSources.clear()
       record.pinnedOrdinals = []
       pageGenerationReloads.delete(record)
       delete this.records[key]
     },
     closeReview(review: WorkspaceReview): void {
       for (const [key, record] of Object.entries(this.records)) {
-        if (record.review !== null && sameReview(record.review, review)
-          && !Object.values(this.failureScopes).some(failure => failure.scopeKey === key)) this.evictRecord(key)
+        if (record.review !== null && sameReview(record.review, review)) this.evictRecord(key)
       }
       if (this.activeReview !== null && sameReview(this.activeReview, review)) {
         this.activeKey = null
@@ -1275,9 +1275,19 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       try {
         const pendingExpansionWrite = expansionWrites.get(toRaw(this))
         if (pendingExpansionWrite !== undefined) await pendingExpansionWrite
-        const page = await getReviewAnalysisPage(review, ordinal, value => {
-          if (current()) tasks.describe(taskId, REVIEW_CONSTELLATION_COPY.pageTaskDetail(ordinal, manifest.stackIds.length, REVIEW_REPOSITORY_PHASE_COPY[value.phase]))
-        })
+        let page: ReviewAnalysisPage | null = null
+        for (let attempt = 1; attempt <= REVIEW_PAGE_BUSY_MAX_ATTEMPTS; attempt += 1) {
+          try {
+            page = await getReviewAnalysisPage(review, ordinal, value => {
+              if (current()) tasks.describe(taskId, REVIEW_CONSTELLATION_COPY.pageTaskDetail(ordinal, manifest.stackIds.length, REVIEW_REPOSITORY_PHASE_COPY[value.phase]))
+            })
+            break
+          } catch (reason: unknown) {
+            if (!isTransientBusy(reason) || attempt === REVIEW_PAGE_BUSY_MAX_ATTEMPTS) throw reason
+            await new Promise<void>(resolve => { setTimeout(resolve, REVIEW_PAGE_BUSY_BACKOFF_MS * 2 ** (attempt - 1)) })
+            if (!current()) return
+          }
+        }
         if (!current()) return
         if (page !== null && page.generation !== manifest.generation) {
           if (pageGenerationReloads.get(record) === manifest.generation) {

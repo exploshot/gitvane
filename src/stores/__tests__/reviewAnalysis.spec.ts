@@ -11,6 +11,7 @@ import { expansionNodeKey } from '@/composables/useReviewDensity'
 import { REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 import { BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
 import { CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { INDEX_BUSY_ERROR_CODE } from '@/constants/indexedHistory'
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS,
@@ -21,6 +22,8 @@ import {
   REVIEW_CAPTURE_SYNC_REFUSALS,
   REVIEW_RECOVERY_COPY,
   REVIEW_FIRST_PAGE_ORDINAL,
+  REVIEW_PAGE_BUSY_MAX_ATTEMPTS,
+  REVIEW_PAGE_BUSY_BACKOFF_MS,
   REVIEW_HEAD_RESTART_LIMIT,
   REVIEW_SECOND_PAGE_ORDINAL,
   REVIEW_PRECOMPUTE_POLL_MS,
@@ -681,6 +684,70 @@ describe('review analysis store', () => {
     expect(store.active.pageWaiting[2]).toBeUndefined()
     expect(store.active.pages[2]).toBeDefined()
     expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('retries a busy page without a focus event and loads it', async () => {
+    const plan = analysis()
+    plan.stacks = ['first', 'second', 'third'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    let attempts = 0
+    mockCommands.getReviewAnalysisPage.mockImplementation(async (_context: WorkspaceReview, ordinal: number) => {
+      if (ordinal === 2 && attempts++ === 0) return { status: 'error', error: { code: INDEX_BUSY_ERROR_CODE, message: 'Workers busy' } }
+      return ok(pages[ordinal])
+    })
+    vi.useFakeTimers()
+    try {
+      const loading = store.focusStack(2)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(store.active.pageWaiting[2]).toBeUndefined()
+      expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'review-analysis-page')).toHaveLength(1)
+      expect(useMessagesStore().items).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(REVIEW_PAGE_BUSY_BACKOFF_MS)
+      await loading
+      expect(mockCommands.getReviewAnalysisPage.mock.calls.filter(([, ordinal]) => ordinal === 2)).toHaveLength(2)
+      expect(store.active.pages[2]).toBeDefined()
+      expect(store.active.pageErrors[2]).toBeUndefined()
+      expect(useBackgroundTasksStore().failures.filter(task => task.kind === 'review-analysis-page')).toHaveLength(0)
+      expect(useMessagesStore().items).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('publishes one retryable page failure after its busy limit', async () => {
+    const plan = analysis()
+    plan.stacks = ['first', 'second', 'third'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    mockCommands.getReviewAnalysisPage.mockImplementation(async (_context: WorkspaceReview, ordinal: number) => ordinal === 2
+      ? { status: 'error', error: { code: INDEX_BUSY_ERROR_CODE, message: 'Workers busy' } } : ok(pages[ordinal]))
+    vi.useFakeTimers()
+    try {
+      const loading = store.focusStack(2)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'review-analysis-page')).toHaveLength(1)
+      expect(useMessagesStore().items).toHaveLength(0)
+      for (let attempt = 1; attempt < REVIEW_PAGE_BUSY_MAX_ATTEMPTS; attempt += 1) {
+        await vi.advanceTimersByTimeAsync(REVIEW_PAGE_BUSY_BACKOFF_MS * 2 ** (attempt - 1))
+      }
+      await loading
+      expect(mockCommands.getReviewAnalysisPage.mock.calls.filter(([, ordinal]) => ordinal === 2))
+        .toHaveLength(REVIEW_PAGE_BUSY_MAX_ATTEMPTS)
+      expect(store.active.pageWaiting[2]).toBeUndefined()
+      expect(store.active.pageErrors[2]).toBe(REVIEW_ANALYSIS_COPY.busyFailed)
+      const failures = useBackgroundTasksStore().failures.filter(task => task.kind === 'review-analysis-page')
+      const messages = useMessagesStore().items.filter(item => item.identity.kind === 'review-analysis')
+      expect(failures).toHaveLength(1)
+      expect(messages).toHaveLength(1)
+      expect(failures[0]?.messageKey).toBe(messages[0]?.key)
+      expect(failures[0]?.retry?.available()).toBe(true)
+      expect(messages[0]?.action?.disabled?.()).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('dismisses the failed head when a new head becomes active', async () => {
@@ -2299,8 +2366,13 @@ describe('reviewAnalysisMessage', () => {
     ] as const) {
       expect(reviewAnalysisMessage(new ReviewAnalysisApiError({ code, message: 'internal table name' })).message).toBe(message)
     }
-    useMessagesStore().add({ key: 'busy-review-plan', failure: { kind: 'review-analysis', code: 'busy' },
-      severity: 'error', source: REVIEW_ANALYSIS_COPY.title, text: REVIEW_ANALYSIS_COPY.busyFailed })
+    useMessagesStore().add({ key: 'busy-review-plan', failure: { kind: 'review-analysis', code: INDEX_BUSY_ERROR_CODE },
+      severity: 'error', source: REVIEW_ANALYSIS_COPY.title, text: REVIEW_ANALYSIS_COPY.busyFailed,
+      action: { label: REVIEW_ANALYSIS_COPY.retry, run: async () => {} } })
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.action).toBeDefined()
+    expect(useToastStore().items).toHaveLength(1)
+    useMessagesStore().dismissKey('busy-review-plan')
     expect(useMessagesStore().items).toHaveLength(0)
     expect(useToastStore().items).toHaveLength(0)
     expect(captureVariants).not.toContain('somethingElse')
@@ -2599,6 +2671,47 @@ it('bounds resident scopes and releases a closed review tab', async () => {
   expect(resident?.pages).toEqual({})
   expect(resident?.fileDiffs).toEqual({})
   expect(Object.keys(store.records).length).toBeLessThanOrEqual(REVIEW_RECORD_LIMIT)
+})
+
+it('releases a failed closed scope while retaining only its unresolved unit', async () => {
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(visibleDiffAnalysis()))
+  const store = useReviewAnalysisStore()
+  await store.load(review, headOid)
+  await store.ensureFileDiff('a')
+  const scopeKey = store.activeScopeKey
+  expect(scopeKey).not.toBeNull()
+  if (scopeKey === null) throw new Error('Active review scope is missing')
+  const resident = store.records[scopeKey]
+  expect(resident?.manifest).not.toBeNull()
+  expect(resident?.fileDiffs.a).toBeDefined()
+  resident!.pages = {}
+  mockCommands.getReviewAnalysisPage.mockResolvedValueOnce({ status: 'error', error: {
+    code: 'transport', message: 'Page unavailable',
+  } })
+  await store.requestPage(0, true, true)
+  const failures = useBackgroundTasksStore().failures.filter(task => task.kind === 'review-analysis-page')
+  const messages = useMessagesStore().items.filter(item => item.identity.kind === 'review-analysis')
+  expect(failures).toHaveLength(1)
+  expect(messages).toHaveLength(1)
+  const tabs = useReviewTabsStore()
+  tabs.register('failed-review-tab', review)
+  tabs.close('failed-review-tab')
+  expect(store.records[scopeKey]).toBeUndefined()
+  expect(resident?.manifest).toBeNull()
+  expect(resident?.analysis).toBeNull()
+  expect(resident?.pages).toEqual({})
+  expect(resident?.fileDiffs).toEqual({})
+  expect(resident?.pageErrors).toEqual({})
+  expect(resident?.failures).toEqual({})
+  expect(Object.keys(store.failureScopes)).toEqual([messages[0]!.key])
+  expect(useBackgroundTasksStore().failures.filter(task => task.kind === 'review-analysis-page')).toHaveLength(1)
+  expect(useMessagesStore().items.filter(item => item.identity.kind === 'review-analysis')).toHaveLength(1)
+  expect(messages[0]?.action?.disabled?.()).toBe(true)
+  await store.load(review, headOid)
+  expect(store.active.pages[0]).toBeDefined()
+  expect(useBackgroundTasksStore().failures.filter(task => task.kind === 'review-analysis-page')).toHaveLength(0)
+  expect(useMessagesStore().items.filter(item => item.identity.kind === 'review-analysis')).toHaveLength(0)
+  expect(Object.keys(store.failureScopes)).toHaveLength(0)
 })
 
 it('ignores a late page response after its scope is evicted', async () => {

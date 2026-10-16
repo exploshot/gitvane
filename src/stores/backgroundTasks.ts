@@ -1,8 +1,8 @@
 import { defineStore } from 'pinia'
 import { computed, onScopeDispose, ref, watch } from 'vue'
 
-import { errorMessage, ipcErrorCode, isPendingOperation } from '@/utils/ipcError'
-import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_TERMINAL_LIMIT, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
+import { errorMessage, ipcErrorCode, isPendingOperation, isTransientBusy } from '@/utils/ipcError'
+import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS, BACKGROUND_TASK_JOB_FAILED_CODE, BACKGROUND_TASK_TERMINAL_LIMIT, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import type { MessageInput } from '@/stores/messages'
 import { MESSAGE_COPY } from '@/constants/messages'
@@ -225,6 +225,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   }, { flush: 'sync' })
   const revealTimers = new Map<BackgroundTaskId, ReturnType<typeof setTimeout>>()
   const jobTimers = new Map<BackgroundTaskId, ReturnType<typeof setInterval>>()
+  const busyPolls = new Map<BackgroundTaskId, { attempts: number; nextAt: number }>()
   const owners = new Map<BackgroundTaskId, { rowId: BackgroundTaskId; cancel: (() => void) | null }>()
   const failedRows = new Set<BackgroundTaskId>()
   let nextId = 0
@@ -255,12 +256,14 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     const jobTimer = jobTimers.get(id)
     if (jobTimer !== undefined) clearInterval(jobTimer)
     jobTimers.delete(id)
+    busyPolls.delete(id)
     for (const [owner, value] of owners) {
       if (value.rowId === id) {
         owners.delete(owner)
         const timer = jobTimers.get(owner)
         if (timer !== undefined) clearInterval(timer)
         jobTimers.delete(owner)
+        busyPolls.delete(owner)
       }
     }
     const task = find(id)
@@ -274,18 +277,19 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     if (previous !== undefined) clearInterval(previous)
     const poll = async (): Promise<void> => {
       const task = find(id)
-      if (task === undefined) return
+      if (task === undefined || Date.now() < (busyPolls.get(id)?.nextAt ?? 0)) return
       const sequence = ++task.pollSequence
       let result: Awaited<ReturnType<typeof commands.getJobProgress>>
       try {
         result = await commands.getJobProgress(job)
       } catch (reason: unknown) {
-        failJobPoll(id, sequence, job, reason, ipcErrorCode(reason))
+        if (!busyJobPoll(id, sequence, job, reason)) failJobPoll(id, sequence, job, reason, ipcErrorCode(reason))
         return
       }
       const current = currentPoll(id, sequence, job)
       if (current === undefined) return
       if (result.status === 'error') {
+        if (busyJobPoll(id, sequence, job, result.error)) return
         if ((current.kind === 'diff' || current.kind === 'review-file-diff'
           || current.kind === 'component-progress' || current.kind === 'guest-layer')
           && result.error.code === 'job_not_found') return
@@ -293,13 +297,38 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
         return
       }
       if (result.data.job.queryKey !== job.queryKey || result.data.job.sequence !== job.sequence) return
+      busyPolls.delete(id)
+      if (result.data.phase.kind === 'failed') {
+        failJobPoll(id, sequence, job, { message: result.data.phase.detail }, BACKGROUND_TASK_JOB_FAILED_CODE)
+        return
+      }
       current.appliedPollSequence = sequence
+      if (result.data.phase.kind === 'succeeded') {
+        const finished = remove(current.id)
+        if (finished !== undefined) clearFailures(finished)
+        return
+      }
+      if (result.data.phase.kind === 'cancelled') { remove(current.id); return }
       if (result.data.phase.kind === 'queued' || result.data.phase.kind === 'running') {
         setPhase(id, result.data.phase.kind)
       }
       report(id, result.data.completedUnits, result.data.totalUnits)
     }
     jobTimers.set(id, setInterval(() => { void poll() }, BACKGROUND_TASK_JOB_POLL_MS))
+  }
+
+  function busyJobPoll(id: BackgroundTaskId, sequence: number, job: JobId, reason: unknown): boolean {
+    if (!isTransientBusy(reason)) return false
+    const task = currentPoll(id, sequence, job)
+    if (task === undefined) return true
+    const attempts = (busyPolls.get(id)?.attempts ?? 0) + 1
+    if (attempts >= BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS) {
+      failJobPoll(id, sequence, job, reason, ipcErrorCode(reason))
+    } else {
+      task.appliedPollSequence = sequence
+      busyPolls.set(id, { attempts, nextAt: Date.now() + BACKGROUND_TASK_JOB_POLL_MS * 2 ** attempts })
+    }
+    return true
   }
 
   function currentPoll(id: BackgroundTaskId, sequence: number, job: JobId): BackgroundTask | undefined {
@@ -314,8 +343,13 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     if (task === undefined || currentPoll(id, sequence, job) === undefined) return
     task.appliedPollSequence = sequence
     if (isPendingOperation({ code })) { remove(task.id); return }
+    const retry = isTransientBusy({ code }) ? retryAlways(() => {
+      const next = begin({ kind: task.kind, repoPath: task.repoPath, subject: task.subject,
+        identityKey: task.identityKey, detail: task.detail, job })
+      submitted(next, job)
+    }) : null
     remove(task.id)
-    publishFailure(task, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), null, true, code)
+    publishFailure(task, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), retry, true, code)
   }
 
   function begin(start: BackgroundTaskStart): BackgroundTaskId {
@@ -452,6 +486,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     const sameJob = task.job?.queryKey === job.queryKey && task.job?.sequence === job.sequence
     if (jobTimers.has(id) && sameJob) return
     if (!sameJob) {
+      busyPolls.delete(id)
       task.progress = null
       task.phase = 'queued'
       task.queuedAt = Date.now()

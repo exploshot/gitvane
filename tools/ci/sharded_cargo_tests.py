@@ -30,8 +30,6 @@ TARGET_ROOT = Path('/src/target').resolve()
 SOURCE_ROOT = Path('/src').resolve()
 COPY_CONFIG = Path(__file__).resolve().parents[2] / 'ci/src/sharded_cargo_paths.json'
 COPY_ROOT = Path(json.loads(COPY_CONFIG.read_text())['copyRoot']).resolve()
-RUNTIME_LIBRARY_SUFFIXES = ('.so', '.dylib')
-RUNTIME_LIBRARY_VERSION_MARKER = '.so.'
 MIN_SELECTED_TESTS = {'workspace': 10000, 'lease': 40}
 MIN_TEST_BINARIES = {'workspace': 150, 'lease': 1}
 RUST_TEST_HOME = Path('/home/rust-test')
@@ -120,7 +118,7 @@ def check_discovery(built, discovered, mode, skips, root_tests=None):
     return sum(selected.values())
 
 
-def copy_runtime_binaries(binaries, mode):
+def copy_runtime_snapshot(binaries, runtime_executables, out_dirs, mode):
     if not COPY_ROOT.is_absolute() or COPY_ROOT.is_relative_to(TARGET_ROOT):
         raise ValueError(f'test copy directory overlaps target cache: {COPY_ROOT}')
     destination = COPY_ROOT / mode
@@ -128,40 +126,38 @@ def copy_runtime_binaries(binaries, mode):
         shutil.rmtree(destination)
     destination.mkdir(parents=True)
     debug = TARGET_ROOT / 'debug'
-    for directory in (debug, debug / 'deps'):
-        if not directory.is_dir():
-            raise ValueError(f'missing Cargo runtime directory: {directory}')
-        for source in directory.iterdir():
-            if not source.is_file():
-                continue
-            executable = directory == debug and os.access(source, os.X_OK)
-            library = (source.name.endswith(RUNTIME_LIBRARY_SUFFIXES)
-                       or RUNTIME_LIBRARY_VERSION_MARKER in source.name)
-            if executable or library:
-                target = destination / source.relative_to(TARGET_ROOT)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(source, target)
-    copied = []
-    for binary in binaries:
-        source = Path(binary['executable'])
+    test_executables = {Path(binary['executable']) for binary in binaries}
+    for source in sorted(test_executables | runtime_executables):
+        if (not source.is_relative_to(TARGET_ROOT)
+                or not source.resolve().is_relative_to(TARGET_ROOT)
+                or not source.is_file() or not os.access(source, os.X_OK)
+                or (source not in test_executables and source.parent != debug)):
+            raise ValueError(f'invalid Cargo runtime executable: {source}')
         target = destination / source.relative_to(TARGET_ROOT)
-        if not target.is_file():
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, target)
-        copied.append({**binary, 'executable': str(target),
-                       'runtimeRoot': str(destination)})
-    return copied
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+    for source in sorted(out_dirs):
+        relative = source.relative_to(debug / 'build') if source.is_relative_to(debug / 'build') else Path()
+        if (len(relative.parts) != 2 or relative.name != 'out'
+                or not source.resolve().is_relative_to(TARGET_ROOT)
+                or not source.is_dir()):
+            raise ValueError(f'invalid Cargo build output directory: {source}')
+        shutil.copytree(source, destination / source.relative_to(TARGET_ROOT))
+    (destination / 'tmp').mkdir()
 
 
 def validate_manifest_executables(manifest):
     root = COPY_ROOT / manifest['mode']
     for binary in (*manifest['built'], *manifest['binaries']):
         path = Path(binary['executable'])
-        if (binary.get('runtimeRoot') != str(root)
-                or not path.is_absolute() or not path.is_relative_to(root)
-                or not path.resolve().is_relative_to(root)
+        if (not path.is_absolute() or not path.is_relative_to(TARGET_ROOT)
+                or not path.resolve().is_relative_to(TARGET_ROOT)):
+            raise ValueError(f'test executable is outside the target directory: {path}')
+        snapshot = root / path.relative_to(TARGET_ROOT)
+        if (not snapshot.resolve().is_relative_to(root)
+                or not snapshot.is_file() or not os.access(snapshot, os.X_OK)
                 or not path.is_file() or not os.access(path, os.X_OK)):
-            raise ValueError(f'invalid or missing copied test executable: {path}')
+            raise ValueError(f'missing test executable from target snapshot: {path}')
 
 
 def prepare(path, mode, root_tests=()):
@@ -173,13 +169,21 @@ def prepare(path, mode, root_tests=()):
     command = ['cargo', 'test', *args, '--no-run', '--message-format=json']
     process = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
     built = {}
+    runtime_executables = set()
+    out_dirs = set()
     for line in process.stdout:
         try:
             artifact = json.loads(line)
         except json.JSONDecodeError as error:
             raise ValueError(f'cargo emitted invalid artifact JSON: {error}') from error
+        if artifact.get('reason') == 'build-script-executed':
+            out_dirs.add(Path(artifact['out_dir']))
+            continue
         if artifact.get('reason') != 'compiler-artifact' or not artifact.get('executable'):
             continue
+        executable = Path(artifact['executable'])
+        if executable.parent == TARGET_ROOT / 'debug' and 'bin' in artifact['target']['kind']:
+            runtime_executables.add(executable)
         if not artifact.get('profile', {}).get('test'):
             continue
         package = packages.get(artifact['package_id'])
@@ -188,8 +192,10 @@ def prepare(path, mode, root_tests=()):
         cwd = Path(package['manifest_path']).parent.resolve()
         if not cwd.is_relative_to(SOURCE_ROOT):
             raise ValueError(f'test package is outside the source tree: {cwd}')
-        executable = Path(artifact['executable']).resolve()
-        if not executable.is_relative_to(TARGET_ROOT) or not executable.is_file():
+        if (not executable.is_relative_to(TARGET_ROOT)
+                or not executable.resolve().is_relative_to(TARGET_ROOT)
+                or executable.parent != TARGET_ROOT / 'debug/deps'
+                or not executable.is_file()):
             raise ValueError(f'test executable is outside the target cache: {executable}')
         binary = {
             'package': package['name'],
@@ -216,7 +222,7 @@ def prepare(path, mode, root_tests=()):
                                root_tests if mode == 'workspace' else None)
     selected_binaries = sum(bool(selected_names(binary, mode, skips))
                             for binary in ordered)
-    ordered = copy_runtime_binaries(ordered, mode)
+    copy_runtime_snapshot(ordered, runtime_executables, out_dirs, mode)
     copied_built = [{key: value for key, value in binary.items() if key != 'names'}
                     for binary in ordered]
     Path(path).write_text(json.dumps({'mode': mode, 'skips': skips,
@@ -334,9 +340,8 @@ def run_binary(binary, names, unprivileged, shard_env=None):
     if shard_env is not None:
         environment.update(shard_env)
     environment['CARGO_MANIFEST_DIR'] = binary['cwd']
-    runtime = Path(binary['runtimeRoot'])
     environment['LD_LIBRARY_PATH'] = (
-        f'{runtime}/debug/deps:{runtime}/debug:'
+        f'{TARGET_ROOT}/debug/deps:{TARGET_ROOT}/debug:'
         f'{environment.get("LD_LIBRARY_PATH", "")}'
     )
     with tempfile.TemporaryDirectory(prefix='libtest-',

@@ -1066,8 +1066,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private async repositoryLeaseTestsBody(source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
     const jobs = await this.probedCargoJobs(source, cargoJobs)
-    const prepared = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, jobs, CARGO_SHARDED_TEST_VOLUME)), runId)
-      .withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease'])
+    const prepared = this.rustTestContainer(this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, jobs, CARGO_SHARDED_TEST_VOLUME)), runId)
+      .withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease']))
     return this.runPreparedTestShards(prepared, LEASE_TEST_MANIFEST, RUST_TEST_SHARDS, jobs)
   }
 
@@ -1082,6 +1082,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const count = Math.min(requestedCount, inventory.selectedBinaries)
     const frozen = prepared.withoutMount(CARGO_TARGET_PATH)
       .withDirectory(CARGO_TARGET_PATH, prepared.directory(`${SHARDED_TEST_COPY_ROOT}/${inventory.mode}`))
+      .withExec(['chown', '-R', RUST_TEST_USER, CARGO_TARGET_PATH])
     const output = await verifyLanes(Array.from({ length: count }, (_, index) => ({
       name: `shard-${index}`,
       run: () => frozen.withExec(['python3', SHARDED_CARGO_TESTS, 'run', manifest, String(index), String(count)]).stdout(),
@@ -1423,6 +1424,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       acceptanceBase = rust
       rust = rust.withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'workspace', JSON.stringify(ROOT_ONLY_TESTS)])
       repositoryLeaseRust = rust.withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease'])
+      repositoryLeaseRust = this.rustTestContainer(repositoryLeaseRust)
       rust = rust.withExec(['python3', SHARDED_CARGO_TESTS, 'run-root', RUST_TEST_MANIFEST])
       rust = this.rustTestContainer(rust)
         .withExec([...LANE_POPULATION, 'consolidated'])

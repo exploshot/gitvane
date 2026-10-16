@@ -15,7 +15,6 @@ import { COMMIT_GRAPH_MAX_RAIL_WIDTH_PX } from '@/constants/graph'
 import { GRAPH_INSIGHTS_COPY } from '@/constants/graphInsights'
 import type { EmittedCommitAction } from '@/constants/commitActions'
 import { FIRST_MAINLINE_PARENT_INDEX, HISTORY_ACTION_COPY, MOVE_COMMIT_DOWN_DIRECTION } from '@/constants/historyActions'
-import { REBASE_COPY } from '@/constants/rebase'
 import { useRebaseStore } from '@/stores/rebase'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
@@ -187,7 +186,10 @@ describe('GcCommitGraphPanel', () => {
     const entries = useMessagesStore().items
     expect(entries.length).toBeGreaterThan(0)
     expect(entries).toHaveLength(1)
-    expect(entries[0]).toMatchObject({ key: `rebase:${REPO_PATH}:${REBASE_COPY.discovering}`, severity: 'error', text: message, count: 1 })
+    expect(entries[0]).toMatchObject({
+      identity: { kind: 'message', subject: JSON.stringify([REPO_PATH, 'discover', null]) },
+      severity: 'error', text: message, count: 1,
+    })
   })
 
   it('publishes one plan execution failure for a reordered commit', async () => {
@@ -204,7 +206,10 @@ describe('GcCommitGraphPanel', () => {
     const entries = useMessagesStore().items
     expect(entries.length).toBeGreaterThan(0)
     expect(entries).toHaveLength(1)
-    expect(entries[0]).toMatchObject({ key: `rebase:${REPO_PATH}:${REBASE_COPY.busy}`, severity: 'error', text: message, count: 1 })
+    expect(entries[0]).toMatchObject({
+      identity: { kind: 'message', subject: JSON.stringify([REPO_PATH, 'execute', null]) },
+      severity: 'error', text: message, count: 1,
+    })
   })
 
   it('passes real WIP snapshots into the virtualized list only when ready', async () => {

@@ -92,7 +92,7 @@ it('registers indexing as a background task that settles when the index complete
   expect(tasks.failures.map(failure => [failure.kind, failure.repoPath, failure.message])).toEqual([['indexing', '/repo', 'index unavailable']])
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'first', indexedCount: 1, totalCount: 1, isComplete: true } })
   tasks.retry(tasks.failures[0]!.id)
-  expect(tasks.failures).toHaveLength(0)
+  expect(tasks.failures.map(failure => failure.message)).toEqual(['index unavailable'])
   await vi.advanceTimersByTimeAsync(SETTLE_MS)
   expect(tasks.tasks).toHaveLength(0)
   expect(tasks.failures).toHaveLength(0)

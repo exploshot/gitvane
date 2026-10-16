@@ -32,8 +32,11 @@ export function useRepositoryGrants() {
       }
       grants.value = result.data.grants
       unreadableCount.value = result.data.unreadableCount
-      for (const message of useMessagesStore().items) {
-        if (message.key.startsWith('repository-grants:unreadable:')) useMessagesStore().dismiss(message.id)
+      if (pinia !== undefined) {
+        const messages = useMessagesStore(pinia)
+        for (const message of messages.items) {
+          if (message.key.startsWith('repository-grants:unreadable:')) messages.dismiss(message.id)
+        }
       }
       if (pinia !== undefined && result.data.unreadableCount > 0) useRepositoryStore(pinia).reportUnreadableRepositoryGrants(result.data.unreadableCount)
     } catch (reason: unknown) {
@@ -74,7 +77,7 @@ export function useRepositoryGrants() {
       }
       if (!result.data) staleIdentity.value = identity
       await load()
-      if (result.data) useMessagesStore().dismissKey(`repository-grants:revoke:${identity}`)
+      if (result.data && pinia !== undefined) useMessagesStore(pinia).dismissKey(`repository-grants:revoke:${identity}`)
       return result.data
     } catch (reason: unknown) {
       error.value = worktreeError(reason)

@@ -142,14 +142,20 @@ export const useRebaseStore = defineStore('rebase', {
             session.recoveries = listing.available
             session.unavailableRecoveries = listing.unavailable
             dismissRebaseFailure(repoPath, 'discover')
-            for (const recovery of listing.available) useMessagesStore().dismissIdentity({
-              kind: 'rebase-recovery', subject: `${repoPath}:${recovery.registrationPath}` })
-            for (const recovery of listing.unavailable) useMessagesStore().add({
-              key: `rebase-recovery:${repoPath}:${recovery.registrationPath}`,
-              identity: { kind: 'rebase-recovery', subject: `${repoPath}:${recovery.registrationPath}` },
-              severity: 'warning', source: REBASE_COPY.recoveries,
-              text: REBASE_RECOVERY_UNAVAILABLE_REASONS[recovery.reason], detail: recovery.detail,
-            })
+            for (const recovery of listing.available) {
+              const sequencerPath = recovery.execution.pause?.sequencerPath
+              if (sequencerPath !== undefined) useMessagesStore().dismissIdentity({
+                kind: 'rebase-recovery', subject: `${repoPath}:${sequencerPath}` })
+            }
+            for (const recovery of listing.unavailable) {
+              const subject = recovery.sequencerPath || recovery.registrationPath
+              useMessagesStore().add({
+                key: `rebase-recovery:${repoPath}:${subject}`,
+                identity: { kind: 'rebase-recovery', subject: `${repoPath}:${subject}` },
+                severity: 'warning', source: REBASE_COPY.recoveries,
+                text: REBASE_RECOVERY_UNAVAILABLE_REASONS[recovery.reason], detail: recovery.detail,
+              })
+            }
             session.recoveryState = 'ready'
             const currentPath = session.execution?.pause?.sequencerPath
             const current = listing.available.find(recovery => recovery.execution.pause?.sequencerPath === currentPath)

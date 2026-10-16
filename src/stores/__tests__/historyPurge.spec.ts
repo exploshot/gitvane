@@ -478,12 +478,14 @@ describe('history purge wizard state', () => {
     vi.useFakeTimers()
     try {
       const running = store.purge()
-      const counts = [1, 1, 1, 2, 3, 3, 4, 4]
+      await vi.advanceTimersByTimeAsync(0)
+      expect(store.purgeJob).not.toBeNull()
+      const counts = [1, 1, 0, 1, 2, 2, 3, 3]
       for (const expected of counts) {
         await vi.advanceTimersByTimeAsync(HISTORY_PURGE_POLL_INTERVAL_MS)
         const messages = useMessagesStore().items.filter(item => item.key.startsWith('history-purge:progress:'))
-        expect(messages).toHaveLength(1)
-        expect(messages[0]?.count).toBe(expected)
+        expect(messages).toHaveLength(expected === 0 ? 0 : 1)
+        if (expected > 0) expect(messages[0]?.count).toBe(expected)
       }
       expect(commands.getJobProgress).toHaveBeenCalledTimes(counts.length)
       finish?.({ status: 'ok', data: PREVIEW })

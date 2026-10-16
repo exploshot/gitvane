@@ -926,9 +926,9 @@ describe('review analysis store', () => {
       await vi.advanceTimersByTimeAsync(REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS)
       await loading
       expect(store.active.preferencesLoading).toBe(false)
-      expect(useToastStore().items).toMatchObject([{
-        kind: 'error', message: REVIEW_ANALYSIS_COPY.connectionFailed,
-      }])
+      const failures = useToastStore().items
+      expect(failures).toHaveLength(2)
+      expect(failures.some(item => item.kind === 'error' && item.message === REVIEW_ANALYSIS_COPY.connectionFailed)).toBe(true)
 
       await store.load(review, headOid)
       expect(mockCommands.getReviewDensity).toHaveBeenCalledTimes(2)
@@ -1513,8 +1513,9 @@ describe('review analysis store', () => {
     await store.selectAnchor(anchor(), 'runtime')
     expect(mockCommands.getReviewFileDiff).toHaveBeenCalledTimes(2)
     expect(store.diffError).toBe(REVIEW_ANALYSIS_COPY.anchorTargetMismatch)
-    expect(useToastStore().items).toMatchObject([{ message: REVIEW_ANALYSIS_COPY.anchorTargetMismatch, id: 1 }])
-    expect(useToastStore().sequence).toBe(1)
+    const messages = useMessagesStore().items.filter(item => item.text === REVIEW_ANALYSIS_COPY.anchorTargetMismatch)
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.count).toBe(2)
   })
 
   it('clears the anchor failure once a matching diff arrives', async () => {
@@ -2130,11 +2131,14 @@ describe('reviewAnalysisMessage', () => {
       ['validation', REVIEW_ANALYSIS_COPY.invalidPayload],
       ['store', REVIEW_ANALYSIS_COPY.storageFailed],
       ['transport', REVIEW_ANALYSIS_COPY.connectionFailed],
-      ['busy', REVIEW_ANALYSIS_COPY.busyFailed],
       ['provider', REVIEW_ANALYSIS_COPY.providerFailed],
     ] as const) {
       expect(reviewAnalysisMessage(new ReviewAnalysisApiError({ code, message: 'internal table name' })).message).toBe(message)
     }
+    useMessagesStore().add({ key: 'busy-review-plan', failure: { kind: 'review-analysis', code: 'busy' },
+      severity: 'error', source: REVIEW_ANALYSIS_COPY.title, text: REVIEW_ANALYSIS_COPY.busyFailed })
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
     expect(captureVariants).not.toContain('somethingElse')
     expect(reviewAnalysisMessage(captureRefusal('somethingElse')))
       .toEqual({ message: REVIEW_ANALYSIS_COPY.providerFailed, recovery: null })

@@ -552,7 +552,15 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   function publishFailure(start: Omit<BackgroundTaskStart, 'job'>, message: string, retry: BackgroundTaskRetry | null,
     publishMessage = true, code?: string, linkedMessageKey?: string): BackgroundFailureId {
     if (isPendingOperation({ code })) return 0
-    const sourceKey = JSON.stringify([start.kind, start.repoPath, start.subject, start.identityKey])
+    const repositoryIndexing = start.kind === 'indexing' && start.repoPath != null && start.subject == null
+      && start.identityKey == null
+    const sourceKey = repositoryIndexing ? `history-index:${start.repoPath}`
+      : JSON.stringify([start.kind, start.repoPath, start.subject, start.identityKey])
+    const existing = history.value.find(entry => sameSource(entry, {
+      kind: start.kind, repoPath: start.repoPath ?? null, subject: start.subject ?? null,
+      identityKey: start.identityKey ?? null,
+    }))
+    const ownedRetry = retry ?? (repositoryIndexing ? existing?.retry ?? null : null)
     if (publishMessage) {
       messages.add({ key: sourceKey,
         identity: { kind: start.kind,
@@ -562,20 +570,16 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
           && start.subject !== STAGING_COPY.unstaging ? MESSAGE_COPY.operationSource
           : BACKGROUND_TASK_COPY.label(start.kind, start.subject ?? null), text: message,
         detail: start.detail ?? undefined,
-        action: retry === null ? undefined : {
+        action: ownedRetry === null ? undefined : {
           label: BACKGROUND_TASK_COPY.retry,
-          disabled: () => !retry.available(),
-          run: async () => { retry.run() },
+          disabled: () => !ownedRetry.available(),
+          run: async () => { ownedRetry.run() },
         } })
     }
-    const existing = history.value.find(entry => sameSource(entry, {
-      kind: start.kind, repoPath: start.repoPath ?? null, subject: start.subject ?? null,
-      identityKey: start.identityKey ?? null,
-    }))
     const failure: BackgroundTaskFailure = {
       id: existing?.id ?? ++nextId, kind: start.kind, repoPath: start.repoPath ?? null, subject: start.subject ?? null,
       identityKey: start.identityKey ?? null, detail: start.detail ?? null,
-      message, failedAt: Date.now(), retry, messageKey: publishMessage ? sourceKey : linkedMessageKey ?? null,
+      message, failedAt: Date.now(), retry: ownedRetry, messageKey: publishMessage ? sourceKey : linkedMessageKey ?? null,
     }
     const retained = [failure, ...history.value.filter(existing => !sameSource(existing, failure))]
       .slice(0, BACKGROUND_TASK_FAILURE_LIMIT)

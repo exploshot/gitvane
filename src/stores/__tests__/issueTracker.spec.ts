@@ -73,7 +73,7 @@ describe('issue tracker configuration', () => {
     expect(messages.items).toHaveLength(1)
     expect(messages.items[0]?.count).toBe(2)
   })
-  it('keeps distinct typed failures separate while deduplicating identical attempts', async () => {
+  it('updates one disconnect failure across codes while keeping connect separate', async () => {
     ipc.disconnectIssueTracker
       .mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'Provider refused' } })
       .mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Store refused' } })
@@ -85,9 +85,9 @@ describe('issue tracker configuration', () => {
     await store.disconnect(connection)
     ipc.connectIssueTracker.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'Connect refused' } })
     await store.connect(connection, 'token', '')
-    expect(messages.items).toHaveLength(3)
-    expect(messages.items.find(item => item.text === 'provider: Provider refused')?.count).toBe(2)
-    expect(messages.items.find(item => item.text === 'store: Store refused')?.count).toBe(1)
+    expect(messages.items).toHaveLength(2)
+    expect(messages.items.find(item => item.text === 'provider: Provider refused')?.count).toBe(3)
+    expect(messages.items.some(item => item.text === 'store: Store refused')).toBe(false)
     expect(messages.items.find(item => item.text === 'provider: Connect refused')?.count).toBe(1)
   })
   it('discards an old repository response instead of activating its prefixes', async () => {

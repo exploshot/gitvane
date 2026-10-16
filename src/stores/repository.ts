@@ -831,7 +831,7 @@ export const useRepositoryStore = defineStore('repository', {
         }
         if (!isCurrent()) return { failure: null, selectedSha: null }
         const issue = this.branchCheckoutError
-        if (issue === null || messages.items.some(item => item.key === JSON.stringify(['branch-checkout', this.repoPath, issue.code]))) {
+        if (issue === null || messages.items.some(item => item.key === JSON.stringify(['branch-checkout', this.repoPath]))) {
           return { failure: issue?.message ?? null, selectedSha: null }
         }
         return reject(issue.message)
@@ -2659,9 +2659,9 @@ export const useRepositoryStore = defineStore('repository', {
         if (!current()) tasks.abandon(task)
         else if (result.status === 'ok') tasks.settle(task)
         else if (result.error.code === 'worktree_removal_partially_succeeded' && partial !== null) {
+          tasks.abandon(task)
           tasks.warn({ kind: 'component-progress', repoPath, subject: WORKTREE_COPY.heading,
             identityKey, detail: result.error.message }, partial.message)
-          tasks.settle(task)
         } else tasks.fail(task, result.error.message, null, true, result.error.code)
         return result
       } catch (reason: unknown) {

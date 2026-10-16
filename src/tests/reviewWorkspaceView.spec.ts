@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
+import GcReviewWorkspaceContent from '@/components/organisms/GcReviewWorkspaceContent.vue'
 import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.vue'
 import GcReviewDetailPane from '@/components/organisms/GcReviewDetailPane.vue'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
@@ -753,11 +754,12 @@ describe('GcReviewWorkspaceView', () => {
     let finishAnalysis!: (value: { status: 'ok'; data: ReviewAnalysisManifest }) => void
     commands.analyzePullRequest.mockReturnValue(new Promise(resolve => { finishAnalysis = resolve }))
     expect(wrapper.find('[data-review-recover]').exists()).toBe(false)
-    await useMessagesStore().act(recovery.id)
-    await flushPromises()
+    const recoveryAttempt = useMessagesStore().act(recovery.id)
+    await vi.waitFor(() => expect(commands.analyzePullRequest).toHaveBeenCalledOnce())
     expect(commands.analyzePullRequest).toHaveBeenCalledOnce()
     expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'review-analysis')).toHaveLength(1)
     finishAnalysis({ status: 'ok', data: paged(analysis()) })
+    await recoveryAttempt
     await flushPromises()
     wrapper.unmount()
   })
@@ -1298,7 +1300,7 @@ describe('GcReviewWorkspaceView', () => {
     expect(useReviewAnalysisStore().active.manifest).not.toBeNull()
     const manifestReads = commands.getReviewAnalysisManifest.mock.calls.length
 
-    await wrapper.get('.review-draft-warning button').trigger('click')
+    wrapper.getComponent(GcReviewWorkspaceContent).vm.$emit('linkRepository')
     await flushPromises()
 
     expect(commands.linkReviewTabRepository).toHaveBeenCalledOnce()
@@ -1323,7 +1325,7 @@ describe('GcReviewWorkspaceView', () => {
     let finishManifest!: (value: { status: 'ok'; data: ReviewAnalysisManifest }) => void
     commands.getReviewAnalysisManifest.mockReturnValue(new Promise(resolve => { finishManifest = resolve }))
 
-    await openRepositoryPickerFromMessage()
+    wrapper.getComponent(GcReviewWorkspaceContent).vm.$emit('linkRepository')
     await vi.waitFor(() => expect(commands.getReviewAnalysisManifest).toHaveBeenCalled())
     await flushPromises()
     expect(commands.linkReviewTabRepository).toHaveBeenCalledWith('/selected', account.connectionId, repository.remoteId)

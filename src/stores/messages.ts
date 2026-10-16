@@ -32,7 +32,9 @@ export interface Message extends MessageInput {
 function failureIdentity(input: MessageInput): MessageIdentity {
   if (input.identity !== undefined) return input.identity
   const text = input.text.trim().replace(/\s+/g, ' ').toLocaleLowerCase()
-  if (input.failure !== undefined) return { kind: 'message', subject: JSON.stringify([input.failure.kind, input.key]) }
+  if (input.failure !== undefined) return { kind: 'message', subject: JSON.stringify([
+    input.failure.kind, input.key, input.failure.provider ?? null, input.failure.repository ?? null,
+  ]) }
   if (input.severity === 'error') return { kind: 'message', subject: input.key }
   return { kind: 'message', subject: JSON.stringify([input.severity, text]) }
 }

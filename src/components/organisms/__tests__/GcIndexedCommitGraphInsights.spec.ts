@@ -184,6 +184,7 @@ it('retains one indexed history failure across code changes, navigation and unmo
   commands.getCommitIndexStatus.mockImplementation(() => new Promise(() => {}))
   const pinia = createPinia()
   const repository = useRepositoryStore(pinia)
+  repository.repoPath = '/repo'
   repository.commitIndexError = { code: 'git', message: 'First index failure' }
   const wrapper = graph(pinia)
   await nextTick()
@@ -209,6 +210,38 @@ it('retains one indexed history failure across code changes, navigation and unmo
   await nextTick()
   expect(messages.items.filter(item => item.key === key)).toHaveLength(0)
   reopened.unmount()
+})
+
+it('keeps the background indexing row and message owned by one retry after a later job failure', async () => {
+  commands.getCommitIndexStatus.mockImplementation(() => new Promise(() => {}))
+  const pinia = createPinia()
+  const repository = useRepositoryStore(pinia)
+  repository.repoPath = '/repo'
+  repository.commitIndexError = { code: 'git', message: 'Index request failed' }
+  const wrapper = graph(pinia)
+  await nextTick()
+  const messages = useMessagesStore(pinia)
+  const tasks = useBackgroundTasksStore(pinia)
+  expect(messages.items).toHaveLength(1)
+  expect(tasks.failures).toHaveLength(1)
+  const first = messages.items[0]!
+  const failureId = tasks.failures[0]!.id
+  expect(first.key).toBe('history-index:/repo')
+  expect(tasks.failures[0]?.messageKey).toBe(first.key)
+  expect(first.action).toBeDefined()
+
+  tasks.recordIndexingFailure('/repo', 'Background index failed')
+  expect(messages.items).toHaveLength(1)
+  expect(tasks.failures).toHaveLength(1)
+  expect(messages.items[0]).toMatchObject({ id: first.id, key: first.key, count: 2, text: 'Background index failed' })
+  expect(messages.items[0]?.action).toBeDefined()
+  expect(tasks.failures[0]).toMatchObject({ id: failureId, messageKey: first.key })
+  expect(tasks.failures[0]?.retry).not.toBeNull()
+
+  messages.dismiss(first.id)
+  expect(messages.items).toHaveLength(0)
+  expect(tasks.failures).toHaveLength(0)
+  wrapper.unmount()
 })
 
 it('shows reindexed history after an earlier startup index request fails', async () => {

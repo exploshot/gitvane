@@ -663,7 +663,10 @@ describe('GcPullRequestInbox', () => {
 
     expect(store.statusRefreshError).toBeNull()
     expect(store.error).toBe(PR_INBOX_COPY.operationFailed)
-    expect(useMessagesStore().items.filter(item => item.text === PR_INBOX_COPY.operationFailed)).toHaveLength(1)
+    const failures = useMessagesStore().items.filter(item => item.text === PR_INBOX_COPY.lastUsedFilterFailed)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.identity.kind).toBe('pr-inbox-load')
+    expect(useMessagesStore().items.filter(item => item.identity.kind === 'pr-inbox-status-refresh')).toHaveLength(0)
   })
 
   it('labels only provider update times, never the local fetch time', async () => {

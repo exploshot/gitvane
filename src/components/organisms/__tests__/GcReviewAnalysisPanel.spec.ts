@@ -139,7 +139,7 @@ describe('GcReviewAnalysisPanel', () => {
     expect(scrollers.length).toBeGreaterThan(0)
     expect(scrollers).toHaveLength(1)
     expect(scrollers[0]!.find('.review-analysis-header').exists()).toBe(true)
-    expect(scrollers[0]!.find('.review-analysis-actions').exists()).toBe(false)
+    expect(scrollers[0]!.find('.review-analysis-actions').exists()).toBe(true)
     expect(scrollers[0]!.find('.review-analysis-route').exists()).toBe(true)
     expect(scrollers[0]!.find('.review-analysis-files').exists()).toBe(true)
   })

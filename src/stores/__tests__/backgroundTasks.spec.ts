@@ -36,13 +36,12 @@ describe('background tasks store', () => {
       const id = tasks.begin({ kind: 'credential-approval', repoPath: REPO })
       tasks.fail(id, `keychain ${code}`, null, true, code)
     }
-    expect(useMessagesStore().items).toHaveLength(3)
-    expect(useMessagesStore().items.map(item => item.failure?.code)).toEqual([
-      CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE,
-    ])
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]).toMatchObject({ count: 3,
+      failure: { code: CREDENTIAL_STORE_UNAVAILABLE_CODE } })
     const pending = tasks.begin({ kind: 'credential-approval', repoPath: REPO })
     tasks.fail(pending, 'waiting for approval', null, true, CREDENTIAL_STORE_PENDING_CODE)
-    expect(useMessagesStore().items).toHaveLength(3)
+    expect(useMessagesStore().items).toHaveLength(1)
     expect(tasks.tasks).toHaveLength(0)
   })
   it('drops a superseded failure before task history and messages', async () => {
@@ -204,16 +203,15 @@ describe('background tasks store', () => {
     expect(useToastStore().items[0]?.message).toBe('Worktree was removed')
   })
 
-  it('keeps different failure codes from one task source as separate messages', () => {
+  it('updates one task message when its failure code changes', () => {
     const tasks = useBackgroundTasksStore()
     const source = { kind: 'component-progress' as const, repoPath: REPO }
     tasks.recordFailure(source, 'Load failed', null, true, 'git')
     tasks.recordFailure(source, 'Load failed', null, true, 'ipc')
     const messages = useMessagesStore().items
-    expect(messages).toHaveLength(2)
-    expect(messages.map(item => item.failure?.code)).toEqual(['git', 'ipc'])
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({ count: 2, failure: { code: 'ipc' } })
     expect(messages[0]?.key).toBe(JSON.stringify(['component-progress', REPO, null, null]))
-    expect(messages[1]?.key).toBe(JSON.stringify(['component-progress', REPO, null, null, 'ipc']))
   })
 
   it('drops worker contention without creating a failed indexing job', () => {
@@ -231,10 +229,9 @@ describe('background tasks store', () => {
       subject: 'Inspecting commit-message conventions…', identityKey: 'insights' }
     tasks.recordFailure(source, 'inspection failed', null, true, 'git')
     tasks.recordFailure(source, 'inspection failed', null, true, 'ipc')
-    expect(useMessagesStore().items).toHaveLength(2)
-    expect(useMessagesStore().items.map(item => item.source)).toEqual([
-      MESSAGE_COPY.operationSource, MESSAGE_COPY.operationSource,
-    ])
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]).toMatchObject({ count: 2, source: MESSAGE_COPY.operationSource,
+      failure: { code: 'ipc' } })
     tasks.settle(tasks.begin(source))
     expect(tasks.failures).toHaveLength(0)
     expect(useMessagesStore().items).toHaveLength(0)

@@ -1419,7 +1419,7 @@ describe('GcStackPanel', () => {
     }))
   })
 
-  it('NGG-1841 keeps stack failures with different IPC codes as separate messages', async () => {
+  it('updates one stack failure when the IPC code changes for the same operation', async () => {
     mockCommands.listStacksForRepository.mockResolvedValueOnce(listing([]))
     const { store } = panel()
     await flushPromises()
@@ -1432,8 +1432,8 @@ describe('GcStackPanel', () => {
     await flushPromises()
 
     const failures = messages.items.filter(item => item.text === 'same failure')
-    expect(failures).toHaveLength(2)
-    expect(failures.map(item => item.failure?.code)).toEqual(expect.arrayContaining(['git', 'ipc']))
+    expect(failures).toHaveLength(1)
+    expect(failures[0]).toMatchObject({ count: 2, failure: { code: 'ipc' } })
   })
 
   it('NGG-1721 hides cached stack facts when the repository disappears during rename', async () => {
@@ -3105,7 +3105,7 @@ describe('GcStackPanel', () => {
 
     expect(wrapper.find('[data-stack-load-error]').exists()).toBe(true)
     const failures = useMessagesStore().items.slice(messageCount)
-    const loadFailure = failures.find(item => item.key === `stack:${repoPath}:load:${ipcFailure().error.code}`)
+    const loadFailure = failures.find(item => item.identity.subject === JSON.stringify([repoPath, 'load']))
     const restoreOutcome = failures.find(item => item.key === `stack-restore:${repoPath}:${operation.id}`)
     expect(failures).toHaveLength(2)
     expect(loadFailure?.severity).toBe('error')

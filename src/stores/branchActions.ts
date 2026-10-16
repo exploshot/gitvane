@@ -196,12 +196,12 @@ export const useBranchActionsStore = defineStore('branchActions', {
           const result = await action(path)
           if (attempt !== epoch) return
           if (result.status === 'error') { error.value = result.error.message; return }
-          const messages = warningMessages?.(result.data)
-          if (messages === null) error.value = copy.failed
+          const warningList = warningMessages?.(result.data)
+          if (warningList === null) error.value = copy.failed
           else {
             dismissOutcome(path, branch.value.fullName, operationName)
             notice.value = describe(result.data)
-            if (messages !== undefined) warnings.value = messages
+            if (warningList !== undefined) warnings.value = warningList
           }
           const refreshed = await repository.refreshRepository()
           if (attempt === epoch && !refreshed) {
@@ -424,11 +424,11 @@ export const useBranchActionsStore = defineStore('branchActions', {
         }
       }
 
-      function resetTo(mode: DirectResetMode): void {
+      async function resetTo(mode: DirectResetMode): Promise<void> {
         failureOperation.value = `reset-${mode}`
         const branchName = currentBranchName.value
         if (branchName === null) { error.value = history.refusals.detachedHead; return }
-        void run(
+        await run(
           `reset-${mode}`,
           path => commands.resetBranch(path, { branchName, targetOid: branch.value.targetSha, targetExpression: null, mode }),
           () => history.outcomes.reset,

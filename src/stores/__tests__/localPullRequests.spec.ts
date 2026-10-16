@@ -537,7 +537,7 @@ describe('local pull requests', () => {
     expect(tasks.failures.some(task => task.kind === 'pr-load')).toBe(true)
   })
 
-  it('abandons local review tasks and retries when the tab closes', async () => {
+  it('abandons pending local review work and retains failure when the tab closes', async () => {
     const store = useLocalPullRequestsStore()
     const tasks = useBackgroundTasksStore()
     store.registerReview('pending-tab', { repoPath: REPO_PATH, localPullRequestId: record.id })
@@ -557,7 +557,8 @@ describe('local pull requests', () => {
     await store.loadReview('failed-tab')
     expect(tasks.failures).toHaveLength(1)
     store.closeReview('failed-tab')
-    expect(tasks.failures).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(1)
+    expect(useMessagesStore().items.some(item => item.text === 'Unavailable')).toBe(true)
   })
 
   it('changes a review section by tab id and ignores missing reviews', () => {

@@ -132,6 +132,8 @@ describe('review draft repository authorization', () => {
     const store = useReviewDraftsStore()
     commands.resolveReviewTabRepository.mockResolvedValueOnce({ status: 'error', error: {
       code: 'not_found', message: 'Repository missing',
+    } }).mockResolvedValueOnce({ status: 'ok', data: {
+      localRepositoryId: NGG_341_LOCAL_REPOSITORY_ID, repoPath: '/path', grantRecoveryCount: 0,
     } })
     await store.register(TAB_ID, context())
     expect(useMessagesStore().items).toHaveLength(1)

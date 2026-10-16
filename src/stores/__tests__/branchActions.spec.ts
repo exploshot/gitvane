@@ -1,4 +1,3 @@
-import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { effectScope, ref } from 'vue'
@@ -37,13 +36,16 @@ it('dismisses a branch action failure only after the same branch operation succe
     .mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'Second failed' } })
     .mockResolvedValueOnce({ status: 'ok', data: {} })
 
-  sessions[0].resetTo('soft')
-  await flushPromises()
-  sessions[1].resetTo('soft')
-  await flushPromises()
-  sessions[0].resetTo('soft')
-  await flushPromises()
+  await sessions[0].resetTo('soft')
+  await sessions[1].resetTo('soft')
+  const failures = useMessagesStore().items.filter(item => item.severity === 'error')
+  expect(failures).toHaveLength(2)
+  expect(failures).toMatchObject([
+    { text: 'First failed' }, { text: 'Second failed' },
+  ])
+  await sessions[0].resetTo('soft')
 
+  expect(commands.resetBranch).toHaveBeenCalledTimes(3)
   expect(useMessagesStore().items.filter(item => item.severity === 'error').map(item => item.text)).toEqual(['Second failed'])
   scope.stop()
 })

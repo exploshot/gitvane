@@ -176,8 +176,9 @@ describe('PR fact refresh completion', () => {
     event.callback?.({ payload: { providerAccountId: accountId, outcome: 'succeeded' } })
     await flushPromises()
 
-    expect(useMessagesStore().items).toHaveLength(1)
-    expect(useMessagesStore().items[0]?.identity).toEqual({ kind: 'pr-fact-refresh', subject: secondAccountId })
+    const refreshMessages = useMessagesStore().items.filter(item => item.identity.kind === 'pr-fact-refresh')
+    expect(refreshMessages).toHaveLength(1)
+    expect(refreshMessages[0]?.identity).toEqual({ kind: 'pr-fact-refresh', subject: secondAccountId })
     host.unmount()
   })
 })

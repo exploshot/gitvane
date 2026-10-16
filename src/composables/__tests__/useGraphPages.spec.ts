@@ -76,7 +76,7 @@ describe('history snapshot paging', () => {
       severity: 'error', source: GRAPH_PAGES.errorSource, text: failure.message,
     })])
   })
-  it('removes a graph-page error toast when its repository tab closes', async () => {
+  it('retains a graph-page error toast when its repository tab closes', async () => {
     const path = '/repo'
     const tab = useWorkspaceStore().openRepositoryTab(path)
     const { pages } = setup([], path)
@@ -88,7 +88,7 @@ describe('history snapshot paging', () => {
 
     useRepositoryNavigation().closeTab(tab)
 
-    expect(useToastStore().items).toHaveLength(0)
+    expect(useToastStore().items.map(toast => toast.key)).toEqual([`history-pages:${path}`])
   })
   it('pages portable remote history with embedded refs without requesting desktop refs', async () => {
     const first = node(1)

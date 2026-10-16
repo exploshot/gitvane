@@ -283,7 +283,7 @@ describe('session persistence', () => {
     expect(useSettingsStore().savedWorkspaceTabCount).toBe(1)
   })
 
-  it('clears persistence and Settings read failures after a successful session write', async () => {
+  it('clears only the persistence failure after a successful session write', async () => {
     const settings = useSettingsStore()
     settings.reportSessionError('save')
     settings.publishSessionReadFailure()
@@ -292,7 +292,7 @@ describe('session persistence', () => {
     expect(await persistSession()).toBe(true)
 
     expect(useToastStore().items.some(toast => toast.key === SETTINGS_TOAST_KEYS.sessionSave)).toBe(false)
-    expect(useToastStore().items.some(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRead)).toBe(false)
+    expect(useToastStore().items.some(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRead)).toBe(true)
   })
 
   it('surfaces a failed write instead of reporting a saved session', async () => {

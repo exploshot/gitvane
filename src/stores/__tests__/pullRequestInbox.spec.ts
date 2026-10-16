@@ -261,7 +261,7 @@ describe('pull request inbox store', () => {
     expect(messages.items.some(item => item.key === DASHBOARD_PR_LOAD_ERROR_KEY)).toBe(false)
   })
 
-  it('publishes a failed account once when both dashboard buckets report it', async () => {
+  it('publishes each failed account bucket as its own unit', async () => {
     const failed = inboxAccountStatus({ state: { kind: 'failed', reason: 'authentication' } })
     mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
       ok(inboxPage(request.bucket, [], [{ ...failed, bucket: request.bucket }])))
@@ -271,7 +271,8 @@ describe('pull request inbox store', () => {
 
     const messages = useMessagesStore().items.filter(item => item.identity.kind === 'pr-inbox-account')
     expect(messages.length).toBeGreaterThan(0)
-    expect(messages).toHaveLength(1)
+    expect(messages).toHaveLength(2)
+    expect(new Set(messages.map(item => item.identity.subject)).size).toBe(2)
   })
 
   it('publishes a review-requested failure after an authored completion', async () => {

@@ -722,6 +722,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         messages.dismissKey(key)
         return
       }
+      if (update.kind !== 'failure') return
       const review = this.activeReview
       if (review === null) return
       const record = this.active
@@ -759,7 +760,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           if (!canRetry() || this.active.failures[source] === undefined) return
           if (await runRecovery(failure.recovery)) return
           const ordinal = Number(subject)
-          if (this.active.pageRecoveries[ordinal] === 'reanalyze') await this.retryTrackedAnalysis(review, headOid)
+          if (this.active.pageRecoveries[ordinal] === 'reanalyze') await this.retryTrackedAnalysis(review, headOid, 0, true)
           else await this.requestPage(ordinal, true)
         },
       } : kind === REVIEW_FAILURE_SOURCE.fileDiff && subject !== null ? {

@@ -563,7 +563,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           repository(record.context), record.context.number, detail.request.headOid, 'files', pageCursor,
         )))
         if (!this.current(id, record, generation) || record.detail !== detail) return false
-        if (!this.available(record)) { reportCachedOperationFailure(record, REVIEW_TAB_COPY.unavailable); return false }
+        if (!this.available(record)) { reportCachedOperationFailure(record, REVIEW_TAB_COPY.unavailable, 'files'); return false }
         for (const [index, result] of results.entries()) {
           if (detail.files.nextCursor === null) break
           if (result.status === 'error') {

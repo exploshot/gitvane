@@ -33,6 +33,7 @@ import { interfaceCoordinateScale } from '@/composables/interfaceScale'
 import { registerHistoryScrollSurface } from '@/composables/historyScrollAnchor'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
 import { commands } from '@/api/ipcCommands'
 import { commitRange, type CommitRangeResult } from '@/utils/commitSelection'
@@ -88,29 +89,25 @@ function indexedNode(position: number): CommitNode | undefined {
 const indexedLayout = computed(() => history.retiredLayout.value.size === 0 ? history.layout.value
   : new Map([...history.retiredLayout.value, ...history.layout.value]))
 const toasts = useToastStore()
+const tasks = useBackgroundTasksStore()
 const repositoryStore = useRepositoryStore()
 const snapshotRefsBySha = computed(() => graphPageRefsBySha(history.refs.value, repositoryStore.branches))
-const { commitIndexError } = storeToRefs(repositoryStore)
-const activeIndexError = computed(() => history.snapshot.value === null ? commitIndexError.value : null)
-watch([() => props.repositoryKey, activeIndexError], ([repositoryKey, indexError]) => {
-  const messages = useMessagesStore()
-  const key = `history-index:${repositoryKey}`
+const { commitIndexError, repoPath } = storeToRefs(repositoryStore)
+const activeIndexError = computed(() => history.snapshot.value === null && repoPath.value === props.repositoryKey
+  ? commitIndexError.value : null)
+let indexOwnerActive = true
+onBeforeUnmount(() => { indexOwnerActive = false })
+watch([() => props.repositoryKey, activeIndexError], ([repositoryKey, indexError], previous) => {
   if (indexError !== null && repositoryKey !== null) {
-    messages.add({
-      key,
-      identity: { kind: 'indexing', subject: JSON.stringify([repositoryKey, null, null]) },
-      failure: { kind: 'indexing', code: indexError.code, repository: repositoryKey },
-      severity: 'error', source: INDEX_COPY.historyLoadFailed,
-      text: indexError.message,
-      action: { label: INDEX_COPY.retry, run: async () => {
-        await history.retry()
-      } },
-    })
+    tasks.recordFailure({ kind: 'indexing', repoPath: repositoryKey }, indexError.message, {
+      available: () => indexOwnerActive && props.repositoryKey === repositoryKey,
+      run: () => { history.retry() },
+    }, true, indexError.code)
   } else {
-    if (repositoryKey !== null && (commitIndexError.value === null || history.snapshot.value !== null)) {
+    if (repositoryKey !== null && (history.snapshot.value !== null
+      || previous?.[0] === repositoryKey && previous[1] !== null && commitIndexError.value === null)) {
       if (history.snapshot.value !== null) repositoryStore.clearCommitIndexError(repositoryKey)
-      messages.dismissKey(key)
-      toasts.remove(key)
+      tasks.resolveFailure({ kind: 'indexing', repoPath: repositoryKey, subject: null, identityKey: null })
     }
   }
 }, { immediate: true })

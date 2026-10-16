@@ -831,7 +831,7 @@ describe('auto-paging the files section', () => {
     expect(tasks.failures.some(failure => failure.kind === 'pr-files')).toBe(false)
   })
 
-  it('keeps a checks failure after a successful PR load settles its own task', async () => {
+  it('clears only diagnostics whose section succeeds on a later PR load', async () => {
     const reviews = useReviewTabsStore(), tasks = useBackgroundTasksStore()
     const id = open()
     const failedChecks = review()
@@ -839,20 +839,24 @@ describe('auto-paging the files section', () => {
     commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: failedChecks })
 
     await reviews.load(id)
-    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: review() })
-    await reviews.load(id)
-
+    expect(tasks.failures.length).toBeGreaterThan(0)
     expect(tasks.failures.some(failure => failure.kind === 'pr-checks'
       && failure.message === 'Provider checks unavailable.')).toBe(true)
     expect(tasks.failures.some(failure => failure.kind === 'pr-approvals'
       && failure.message === 'Provider approvals unavailable.')).toBe(true)
-    const checksFailure = tasks.failures.find(failure => failure.kind === 'pr-checks')
-    if (!checksFailure) throw new Error('Checks failure fixture missing')
-    tasks.retry(checksFailure.id)
-    await flushPromises()
 
+    const approvalsFailed = review()
+    approvalsFailed.diagnostics = [{ kind: 'approvals', message: 'Provider approvals unavailable.' }]
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: approvalsFailed })
+    await reviews.load(id)
+
+    expect(tasks.failures.length).toBeGreaterThan(0)
     expect(tasks.failures.some(failure => failure.kind === 'pr-checks')).toBe(false)
     expect(tasks.failures.some(failure => failure.kind === 'pr-approvals')).toBe(true)
+
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: review() })
+    await reviews.load(id)
+    expect(tasks.failures).toHaveLength(0)
   })
 
   it('keeps a paged check and reports its workflow lookup error in Messages', async () => {

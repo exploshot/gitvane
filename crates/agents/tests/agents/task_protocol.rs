@@ -19,7 +19,8 @@ use shared_types::microvm::{GuestExit, SessionEvent};
 use shared_types::preview::PreviewCommand;
 
 const DECLARED_COMMANDS: &str = include_str!("../../../../nix/guest-commands.json");
-const DECLARED_COMMAND_COUNT: usize = 18;
+// see NGG-1793
+const DECLARED_COMMAND_COUNT: usize = 22;
 const UNAVAILABLE_REPLY: &[u8] = b"\0\0\0\x04UNA1";
 const OVERLAY_FAILED_REPLY: &[u8] = b"\0\0\0\x04MNT1";
 const AGENT_OVERLAY_FLAG: u8 = 3;

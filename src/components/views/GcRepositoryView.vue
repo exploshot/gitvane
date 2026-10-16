@@ -140,7 +140,7 @@ const stashTabs = computed(() => [
       </div>
       <GcMenuButton v-if="repository.remoteEntriesLoaded && !repository.remoteEntriesError" :label="REPOSITORY_HEADER_COPY.remotesMenu" data-ui="repo.remotes" panel-class="min-w-gc-150" trigger-class="remote-label">
         <GcIcon name="remote" size="branch" /><span>{{ REPOSITORY_HEADER_COPY.remotes(repository.remoteEntries.length) }}</span><GcIcon name="chevronDown" size="tiny" />
-        <template #panel><GcButton unstyled v-for="entry in repository.remoteEntries" :key="entry.name" type="button" role="menuitem" class="block w-full text-left" :title="entry.name" @click="settingsOpen = true">{{ entry.name }}</GcButton><GcButton unstyled v-if="repository.remoteEntries.length === 0" type="button" role="menuitem" @click="settingsOpen = true">{{ copy.noRemotes }}</GcButton></template>
+        <template #panel><GcButton unstyled v-for="entry in repository.remoteEntries" :key="entry.name" type="button" role="menuitem" :title="entry.name" @click="settingsOpen = true">{{ entry.name }}</GcButton><GcButton unstyled v-if="repository.remoteEntries.length === 0" type="button" role="menuitem" @click="settingsOpen = true">{{ copy.noRemotes }}</GcButton></template>
       </GcMenuButton>
       <GcButton size="iconSmall" variant="repository" data-ui="repo.settings.open" :aria-label="copy.settings" @click="settingsOpen = true"><GcIcon name="settings" size="control" /></GcButton>
       </template>
@@ -196,7 +196,7 @@ const stashTabs = computed(() => [
             <GcIconButton v-if="tab === 'history'" icon="search" :label="HISTORY_SEARCH_COPY.open" data-ui="repo.history.code-search" :aria-pressed="historySearchOpen" @click="historySearchOpen = !historySearchOpen" />
             <GcMenuButton v-if="tab === 'history' && repoPath !== null" :label="copy.historyActions" data-ui="repo.history.actions" trigger-class="p-gc-4" panel-class="min-w-gc-210">
               <span aria-hidden="true">⋯</span>
-              <template #panel><GcButton unstyled type="button" role="menuitem" data-ui="repo.history.purge" class="text-red" @click="historyPurge.open(repoPath, selectedPath === null ? [] : [selectedPath])">{{ HISTORY_PURGE_COPY.action }}</GcButton></template>
+              <template #panel><GcButton unstyled type="button" role="menuitem" data-ui="repo.history.purge" data-destructive @click="historyPurge.open(repoPath, selectedPath === null ? [] : [selectedPath])">{{ HISTORY_PURGE_COPY.action }}</GcButton></template>
             </GcMenuButton>
             <GcButton size="control" variant="repository" v-if="tab === 'history' && compareSha !== null && selectedSha !== null" data-ui="repo.history.compare" :title="rangeEnd === null ? REPOSITORY_HEADER_COPY.compareSelectedTitle : REPOSITORY_HEADER_COPY.compareRangeTitle" @click="compareSelected">{{ REPOSITORY_HEADER_COPY.compareSelected }}</GcButton>
             <GcSearchInput v-if="tab === 'history'" v-model="search" class="history-search" :maxlength="WORKTREE_VIEW_SEARCH_MAX_LENGTH" :label="copy.search" :placeholder="copy.search" :title="copy.searchScope" />
@@ -317,9 +317,9 @@ const stashTabs = computed(() => [
 .mode-locked { opacity: .5; }
 .parent-link { flex: none; max-width: var(--gc-size-210); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--gc-size-11); color: var(--gc-tx2); }
 .repo-tools { display: flex; flex: none; flex-wrap: nowrap; align-items: center; gap: var(--gc-size-4); margin-left: auto; }
-button[aria-pressed], button[role=menuitem], .parent-link { padding: var(--gc-size-4) var(--gc-size-8); border-radius: var(--gc-size-3); }
-button[aria-pressed]:hover:not(:disabled), button[role=menuitem]:hover:not(:disabled), .parent-link:hover:not(:disabled), button[aria-pressed=true] { background: var(--gc-acbg); color: var(--gc-ac2); }
-button[aria-pressed]:disabled, button[role=menuitem]:disabled { opacity: .4; cursor: default; }
+button[aria-pressed], .parent-link { padding: var(--gc-size-4) var(--gc-size-8); border-radius: var(--gc-size-3); }
+button[aria-pressed]:hover:not(:disabled), .parent-link:hover:not(:disabled), button[aria-pressed=true] { background: var(--gc-acbg); color: var(--gc-ac2); }
+button[aria-pressed]:disabled { opacity: .4; cursor: default; }
 .remote-label { display: flex; gap: var(--gc-size-6); align-items: center; flex: none; color: var(--gc-tx2); }
 .repo-body { gap: var(--gc-island-gap); display: flex; flex: 1; min-height: 0; flex-direction: column; }
 .repo-columns { display: flex; flex: 1; min-height: 0; overflow-x: auto; overflow-y: hidden; }

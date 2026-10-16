@@ -55,11 +55,18 @@ struct FindingRow {
 
 #[derive(Queryable)]
 struct RangeRow {
+    identifier: String,
     introduced: String,
     fixed: Option<String>,
     kind: String,
     last_affected: Option<String>,
     range_limit: Option<String>,
+}
+
+#[derive(Queryable)]
+struct AliasRow {
+    identifier: String,
+    alias: String,
 }
 
 struct FindingDetails {
@@ -310,6 +317,18 @@ pub(super) fn lookup(
     if rows.is_empty() {
         return Ok(Vec::new());
     }
+    let range_limit = i64::try_from(
+        MAX_ADVISORY_FINDINGS
+            .checked_mul(MAX_PACKAGE_RANGES + 1)
+            .ok_or_else(|| invalid(INVALID_STATE))?,
+    )
+    .map_err(|_| invalid(INVALID_STATE))?;
+    let alias_limit = i64::try_from(
+        MAX_ADVISORY_FINDINGS
+            .checked_mul(MAX_ADVISORY_ALIASES + 1)
+            .ok_or_else(|| invalid(INVALID_STATE))?,
+    )
+    .map_err(|_| invalid(INVALID_STATE))?;
     let mut details = HashMap::with_capacity(rows.len());
     for row in &rows {
         if details
@@ -322,58 +341,53 @@ pub(super) fn lookup(
             return Err(invalid(INVALID_STATE));
         }
     }
-    let range_limit = i64::try_from(MAX_PACKAGE_RANGES + 1).map_err(database_error)?;
-    let alias_limit = i64::try_from(MAX_ADVISORY_ALIASES + 1).map_err(database_error)?;
-    for finding_row in &rows {
-        let ranges = affected_ranges::table
-            .filter(affected_ranges::ecosystem.eq(ecosystem.name()))
-            .filter(affected_ranges::normalized_name.eq(&normalized_name))
-            .filter(affected_ranges::identifier.eq(&finding_row.identifier))
-            .order(affected_ranges::ordinal.asc())
-            .limit(range_limit)
-            .select((
-                affected_ranges::introduced,
-                affected_ranges::fixed,
-                affected_ranges::kind,
-                affected_ranges::last_affected,
-                affected_ranges::range_limit,
-            ))
-            .load::<RangeRow>(connection)
-            .map_err(database_error)?;
-        if ranges.len() > MAX_PACKAGE_RANGES {
+    let ranges = affected_ranges::table
+        .filter(affected_ranges::ecosystem.eq(ecosystem.name()))
+        .filter(affected_ranges::normalized_name.eq(&normalized_name))
+        .order((affected_ranges::identifier.asc(), affected_ranges::ordinal.asc()))
+        .limit(range_limit)
+        .select((
+            affected_ranges::identifier,
+            affected_ranges::introduced,
+            affected_ranges::fixed,
+            affected_ranges::kind,
+            affected_ranges::last_affected,
+            affected_ranges::range_limit,
+        ))
+        .load::<RangeRow>(connection)
+        .map_err(database_error)?;
+    for row in ranges {
+        let finding = details.get_mut(&row.identifier).ok_or_else(|| invalid(INVALID_STATE))?;
+        if finding.ranges.len() >= MAX_PACKAGE_RANGES {
             return Err(invalid(records::COUNT_EXCEEDED));
         }
-        let aliases = aliases::table
-            .inner_join(
-                affected_packages::table.on(aliases::ecosystem
-                    .eq(affected_packages::ecosystem)
-                    .and(aliases::identifier.eq(affected_packages::identifier))),
-            )
-            .filter(affected_packages::ecosystem.eq(ecosystem.name()))
-            .filter(affected_packages::normalized_name.eq(&normalized_name))
-            .filter(aliases::identifier.eq(&finding_row.identifier))
-            .order(aliases::alias.asc())
-            .limit(alias_limit)
-            .select(aliases::alias)
-            .load::<String>(connection)
-            .map_err(database_error)?;
-        if aliases.len() > MAX_ADVISORY_ALIASES {
+        finding.ranges.push(AdvisoryVersionRange {
+            kind: decode(&row.kind)?,
+            introduced: row.introduced,
+            fixed: row.fixed,
+            last_affected: row.last_affected,
+            limit: row.range_limit,
+        });
+    }
+    let alias_rows = aliases::table
+        .inner_join(
+            affected_packages::table.on(aliases::ecosystem
+                .eq(affected_packages::ecosystem)
+                .and(aliases::identifier.eq(affected_packages::identifier))),
+        )
+        .filter(affected_packages::ecosystem.eq(ecosystem.name()))
+        .filter(affected_packages::normalized_name.eq(&normalized_name))
+        .order((aliases::identifier.asc(), aliases::alias.asc()))
+        .limit(alias_limit)
+        .select((aliases::identifier, aliases::alias))
+        .load::<AliasRow>(connection)
+        .map_err(database_error)?;
+    for row in alias_rows {
+        let finding = details.get_mut(&row.identifier).ok_or_else(|| invalid(INVALID_STATE))?;
+        if finding.aliases.len() >= MAX_ADVISORY_ALIASES {
             return Err(invalid(records::COUNT_EXCEEDED));
         }
-        let finding =
-            details.get_mut(&finding_row.identifier).ok_or_else(|| invalid(INVALID_STATE))?;
-        for row in ranges {
-            finding.ranges.push(AdvisoryVersionRange {
-                kind: decode(&row.kind)?,
-                introduced: row.introduced,
-                fixed: row.fixed,
-                last_affected: row.last_affected,
-                limit: row.range_limit,
-            });
-        }
-        for alias in aliases {
-            finding.aliases.push(alias);
-        }
+        finding.aliases.push(row.alias);
     }
     rows.into_iter()
         .map(|row| {

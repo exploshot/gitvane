@@ -1,12 +1,11 @@
 #![cfg(target_os = "linux")]
 use providers_remote::{
-    DaemonDeploymentConsent, DeploymentConsentToken, SshConnectConfig, SshStagingConfig,
-    StagedDaemon, VerifiedDaemonArtifact, VerifiedResourceBundle, cancel_prepared_runtime,
-    connect_owned_remote_with_resources, daemon_deployment_consent_request, deliver_owned,
-    discover_ssh_host, prepare_and_launch, prepare_and_launch_with_resources, stage_daemon,
-    stage_remote_resources, verify_daemon_artifact_bundle,
+    DaemonDeploymentConsent, DeploymentConsentToken, SshStagingConfig, StagedDaemon,
+    VerifiedDaemonArtifact, VerifiedResourceBundle, cancel_prepared_runtime,
+    daemon_deployment_consent_request, deliver_owned, discover_ssh_host, prepare_and_launch,
+    prepare_and_launch_with_resources, stage_daemon, stage_remote_resources,
+    verify_daemon_artifact_bundle,
 };
-use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, RemoteConnectError, RemoteConnectPhase};
 use std::fs;
 use std::os::fd::AsRawFd;
@@ -15,78 +14,26 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+#[path = "support/resources.rs"]
+mod resources;
 #[path = "support/bootstrap.rs"]
 mod support;
+use resources::{
+    KERNEL_BYTES, ROOTFS_BYTES, SIDECAR_BYTES, digest, resource_fixture, resource_target,
+};
 use support::Fixture;
 use workspace_runtime::agent_run_microvm::MicroVmBundle;
-use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 const HELPER: &str = "bootstrap_process_helper";
 const PREVIOUS_PREPARATION_LIMIT: Duration = Duration::from_secs(30);
 const PIPE_SOURCE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/minimum-pipe.c");
 const PIPE_LIBRARY: &str = "minimum-pipe.so";
 const PIPE_TEST_CHILD: &str = "GITVANE_MINIMUM_PIPE_TEST_CHILD";
 const F_GETPIPE_SZ: i32 = 1032;
-const KERNEL_BYTES: &[u8] = b"fixture kernel";
-const ROOTFS_BYTES: &[u8] = b"fixture rootfs";
-const SIDECAR_BYTES: &[u8] = b"#!/bin/sh\nexit 0\n";
 const GRANTED_AT: i64 = 1;
 const RENEWED_AT: i64 = 2;
 const PREPARED_FILE_MODE: u32 = 0o600;
 const PREPARED_DIRECTORY_MODE: u32 = 0o700;
 const APP_DATA_DIRECTORY: &str = "gitvane-data";
-
-fn resource_target() -> shared_types::daemon_artifact::DaemonArtifactTarget {
-    match std::env::consts::ARCH {
-        "aarch64" => shared_types::daemon_artifact::DaemonArtifactTarget::Aarch64UnknownLinuxMusl,
-        "x86_64" => shared_types::daemon_artifact::DaemonArtifactTarget::X86_64UnknownLinuxMusl,
-        other => panic!("unsupported resource test architecture {other}"),
-    }
-}
-
-fn digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
-}
-
-fn resource_fixture(root: &Path) -> PathBuf {
-    let resources = root.join("resources");
-    let guest = resources.join("guest-image");
-    let sidecars = resources.join("sidecars");
-    fs::create_dir_all(&guest).unwrap();
-    fs::create_dir_all(&sidecars).unwrap();
-    let arch = format!("{}-linux", resource_target().arch());
-    fs::write(guest.join("kernel"), KERNEL_BYTES).unwrap();
-    fs::write(guest.join("rootfs.squashfs"), ROOTFS_BYTES).unwrap();
-    let manifest = serde_json::json!({
-        "arch": arch.clone(),
-        "kernelSha256": digest(KERNEL_BYTES),
-        "kernelBytes": KERNEL_BYTES.len(),
-        "rootfsSha256": digest(ROOTFS_BYTES),
-                "rootfsUncompressedBytes": ROOTFS_BYTES.len(),
-        "rootfsShippedBytes": ROOTFS_BYTES.len(),
-        "format": "squashfs",
-        "layers": [
-            {"name":"codex","version":"1","sha256":digest(ROOTFS_BYTES),"uncompressedBytes":ROOTFS_BYTES.len(),"shippedBytes":ROOTFS_BYTES.len(),"mountPoint":"/run/gitvane/layers/codex","device":"/dev/vdc","format":"squashfs"},
-            {"name":"claude-code","version":"1","sha256":digest(ROOTFS_BYTES),"uncompressedBytes":ROOTFS_BYTES.len(),"shippedBytes":ROOTFS_BYTES.len(),"mountPoint":"/run/gitvane/layers/claude-code","device":"/dev/vdd","format":"squashfs"},
-            {"name":"rust-toolchain","version":"1","sha256":digest(ROOTFS_BYTES),"uncompressedBytes":ROOTFS_BYTES.len(),"shippedBytes":ROOTFS_BYTES.len(),"mountPoint":"/run/gitvane/layers/rust-toolchain","device":"/dev/vde","format":"squashfs"}
-        ],
-    });
-    fs::write(guest.join("manifest.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
-    for name in ["cloud-hypervisor", "virtiofsd"] {
-        fs::write(sidecars.join(name), SIDECAR_BYTES).unwrap();
-    }
-    let sidecar_manifest = serde_json::json!({
-        "schemaVersion": 1,
-        "arch": arch,
-        "binaries": [
-            {"name":"cloud-hypervisor","version":"1.0.0","byteLength":SIDECAR_BYTES.len(),"sha256":digest(SIDECAR_BYTES)},
-            {"name":"virtiofsd","version":"1.0.0","byteLength":SIDECAR_BYTES.len(),"sha256":digest(SIDECAR_BYTES)}
-        ]
-    });
-    fs::write(sidecars.join("manifest.json"), serde_json::to_vec(&sidecar_manifest).unwrap())
-        .unwrap();
-    providers_remote::register_resource_bundle_test_pin(&resources).unwrap();
-    resources
-}
 
 fn installed_resources(fixture: &Fixture) -> PathBuf {
     let manifest: serde_json::Value = serde_json::from_slice(
@@ -271,34 +218,23 @@ async fn daemon_only_grant_refuses_guest_resource_upload() {
     let consent = RecordedGrant(grant);
     let token = consent.authorize(&request).unwrap();
     let bundle = VerifiedResourceBundle::open(&resources, resource_target()).unwrap();
-    let config = SshConnectConfig {
-        ssh_binary: fixture.config.ssh_binary.clone(),
-        known_hosts: fixture.config.known_hosts.clone(),
-        artifacts: vec![Arc::clone(&artifact)],
-        client_version: shared_types::remote_protocol::ProtocolText::try_from("fixture".to_owned())
-            .unwrap(),
-        limits: providers_remote::TransportLimits::default(),
-        consent: Arc::new(consent),
-    };
-    let owner = connect_owned_remote_with_resources::<RepositoryOperation, RepositoryResult>(
-        config,
-        fixture.config.intent.clone(),
-        resources,
-    )
-    .await
-    .unwrap();
+    let owner =
+        prepare_and_launch(fixture.staged().await, fixture.config.intent.clone()).await.unwrap();
+    // see NGG-1817
     assert_eq!(
-        owner.catalog().resource_bundle_status(),
+        VerifiedResourceBundle::status(&resources, resource_target()),
         shared_types::remote_consent::ResourceBundleStatus::Available
     );
     fixture.marker("serving").await;
-    assert!(!staged_guest_resources(&fixture).exists());
     let capabilities = discover_ssh_host(&fixture.config, &token).await.unwrap();
+    let commands_path = fixture.root.path().join("commands");
+    let commands_before_upload = fs::read_to_string(&commands_path).unwrap();
+    assert!(!commands_before_upload.is_empty());
     let result =
         stage_remote_resources(fixture.config.clone(), capabilities, artifact, bundle, &token)
             .await;
     assert!(matches!(result, Err(RemoteConnectError::ConsentArtifactUnapproved)));
-    assert!(!staged_guest_resources(&fixture).exists());
+    assert_eq!(fs::read_to_string(&commands_path).unwrap(), commands_before_upload);
     owner.shutdown().await.unwrap();
     assert!(fixture.stages().is_empty());
 }

@@ -31,6 +31,7 @@ use std::time::Instant;
 use workspace_runtime::agent_run_microvm::probe_linux_guest_task;
 
 const KERNEL_BYTES: &[u8] = b"fixture-kernel";
+const NIXPKGS_REVISION: &str = "11707dc2f618dd54ca8739b309ec4fc024de578b";
 
 #[test]
 fn builder_tempdir_clone_coerces_to_session_artifact_lease() {
@@ -245,6 +246,8 @@ fn fixture_manifest_bytes() -> Vec<u8> {
     let arch = if cfg!(target_arch = "aarch64") { "aarch64-linux" } else { "x86_64-linux" };
     let manifest = serde_json::json!({
         "arch": arch,
+        // see NGG-1793
+        "nixpkgsRevision": NIXPKGS_REVISION,
         "kernelSha256": digest(KERNEL_BYTES),
         "kernelBytes": KERNEL_BYTES.len(),
         "rootfsSha256": digest(DISK_BYTES),

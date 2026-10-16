@@ -100,10 +100,10 @@ defineExpose({ close })
       <slot />
     </GcButton>
     <GcPopover
-        :open="open" :anchor="trigger?.getElement()" :id="panelId" :label="label" role="menu" :aria-label="label"
+        :open="open" :anchor="trigger?.getElement()" :id="panelId" :label="label" surface-variant="menu" role="menu" :aria-label="label"
         data-ui="menu-button.panel"
-        class="fixed overflow-auto p-gc-4 text-tx"
-        :class="[panelClass, { 'gc-menu-button-panel--command': appearance === 'command' }]"
+        class="fixed overflow-auto"
+        :class="[panelClass, { 'min-w-gc-210': appearance === 'command' }]"
         :style="{
           top: `${panelTop}px`,
           left: `${panelLeft}px`,
@@ -122,10 +122,4 @@ defineExpose({ close })
 <style scoped>
 .gc-menu-button-trigger--command { padding: var(--gc-size-4); border-radius: var(--gc-size-4); color: var(--gc-tx2); }
 .gc-menu-button-trigger--command:hover:not(:disabled) { background: var(--gc-elev); }
-.gc-menu-button-panel--command { min-width: var(--gc-size-210); }
-.gc-menu-button-panel--command :deep([role=menuitem]) { display: block; width: 100%; padding: var(--gc-size-6) var(--gc-size-8); border-radius: var(--gc-size-4); text-align: left; font-size: var(--gc-size-12); }
-.gc-menu-button-panel--command :deep([role=menuitem]:hover:not(:disabled)) { background: var(--gc-elev); }
-.gc-menu-button-panel--command :deep([role=menuitem]:disabled) { opacity: .5; cursor: default; }
-.gc-menu-button-panel--command :deep(.menu-separator) { height: var(--gc-size-1); margin: var(--gc-size-4) 0; background: var(--gc-bd); }
-.gc-menu-button-panel--command :deep(.menu-danger) { color: var(--gc-red); }
 </style>

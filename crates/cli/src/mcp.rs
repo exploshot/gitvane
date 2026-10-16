@@ -61,6 +61,7 @@ const OPTION_PREFIX: char = '-';
 pub(crate) const MCP_STDIN_UNAVAILABLE: &str = "MCP tool input_file must name a file";
 const FILE_SAVE_TOOL: &str = "git.file.save";
 const LAYER_FETCH_TOOL: &str = "layer.fetch";
+const LAYER_REMOVE_TOOL: &str = "layer.remove";
 const FILE_READ_TOOL: &str = "git.file.read";
 const PATCH_APPLY_TOOL: &str = "git.patch.apply";
 const PATCH_FROM_COMMIT_TOOL: &str = "git.patch.from-commit";
@@ -138,10 +139,11 @@ const LOCAL_TRACKER_TOOLS: &[&str] = &[
     "issue.tracker.open",
 ];
 const LOCAL_WORKDIR_FILE_TOOLS: [&str; 2] = ["git.file.open", "git.file.reveal"];
-const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 10] = [
+const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 11] = [
     "agent.env.status",
     "agent.env.rebuild",
     "agent.env.prune",
+    "agent.lease.repair",
     "agent.bus.mode",
     "agent.bus.release",
     "agent.bus.bridge",
@@ -695,7 +697,7 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
             schema["allOf"] = json!([source_clause]);
         }
     }
-    if tool == LAYER_FETCH_TOOL {
+    if matches!(tool, LAYER_FETCH_TOOL | LAYER_REMOVE_TOOL) {
         let selection = json!({"anyOf": [
             {"required": ["name"]},
             {"required": ["all"], "properties": {"all": {"const": true}}}

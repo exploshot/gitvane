@@ -225,21 +225,21 @@ onBeforeUnmount(() => {
             :aria-controls="active === kind ? panelId : undefined"
             :disabled="commandDisabled(kind)" @click="onCommandClick(kind, $event)">{{ copy[kind] }}</GcButton>
         </GcTooltip>
-        <GcMenuButton v-if="kind === 'branch'" :label="headerCopy.branchMenu" data-ui="repo.command.branch-menu" :disabled="locked" trigger-class="branch-menu-trigger" appearance="command" panel-class="command-menu">
+        <GcMenuButton v-if="kind === 'branch'" :label="headerCopy.branchMenu" data-ui="repo.command.branch-menu" :disabled="locked" trigger-class="branch-menu-trigger" appearance="command">
           <GcIcon name="chevronDown" size="tiny" />
           <template #panel>
             <GcButton unstyled type="button" role="menuitem" data-ui="repo.branch-menu.new" :disabled="commandDisabled('branch')" @click="openBranchSection('create')">{{ headerCopy.newBranch }}</GcButton>
             <GcButton unstyled type="button" role="menuitem" data-ui="repo.branch-menu.rebase" @click="emit('rebaseInteractive')">{{ headerCopy.rebaseInteractive }}</GcButton>
             <GcButton unstyled type="button" role="menuitem" data-ui="repo.branch-menu.compare" @click="emit('compareWithCurrent')">{{ headerCopy.compareWithCurrent }}</GcButton>
-            <div role="separator" class="menu-separator" />
-            <GcButton unstyled type="button" role="menuitem" data-ui="repo.branch-menu.delete" class="menu-danger" :disabled="commandDisabled('branch')" @click="openBranchSection('delete')">{{ headerCopy.deleteBranch }}</GcButton>
+            <div role="separator" />
+            <GcButton unstyled type="button" role="menuitem" data-ui="repo.branch-menu.delete" data-destructive :disabled="commandDisabled('branch')" @click="openBranchSection('delete')">{{ headerCopy.deleteBranch }}</GcButton>
           </template>
         </GcMenuButton>
       </template>
     </div>
     <div v-if="compact" class="command-group network-split" role="group" :aria-label="copy.networkCommands">
       <GcButton size="control" variant="quiet" type="button" data-ui="repo.command.fetch" :disabled="commandDisabled('fetch')" @click="onCommandClick('fetch', $event)">{{ copy.fetch }}</GcButton>
-      <GcMenuButton :label="copy.networkCommands" data-ui="repo.command.overflow" :disabled="locked" trigger-class="command-overflow" appearance="command" panel-class="command-menu">
+      <GcMenuButton :label="copy.networkCommands" data-ui="repo.command.overflow" :disabled="locked" trigger-class="command-overflow" appearance="command">
         <GcIcon name="chevronDown" size="tiny" />
         <template #panel><GcButton unstyled v-for="kind in REPOSITORY_COMMAND_NETWORK_MENU_KINDS" :key="kind" type="button" role="menuitem" :data-ui="`repo.overflow.${kind}`" :disabled="commandDisabled(kind)" @click="openFromMenu(kind)">{{ copy[kind] }}</GcButton></template>
       </GcMenuButton>

@@ -259,7 +259,11 @@ fn unsafe_setup_argument_token(argument: &str) -> bool {
     let normalized = candidate.replace('\\', "/");
     let compact = normalized.trim_start_matches('-');
     let option_bytes = compact.bytes().take_while(u8::is_ascii_alphabetic).count();
-    let option_path = &compact[option_bytes..];
+    let option_path = if argument.starts_with('-') && !argument.contains('=') {
+        &compact[option_bytes..]
+    } else {
+        ""
+    };
     normalized.to_ascii_lowercase().contains("file:")
         || unsafe_path(&normalized)
         || (option_bytes > 0 && !option_path.is_empty() && unsafe_path(option_path))

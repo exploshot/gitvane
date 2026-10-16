@@ -11,6 +11,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use providers_remote::TransportLimits;
+#[cfg(not(debug_assertions))]
+use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::remote_protocol::ProtocolText;
 use tauri::{Emitter, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -98,6 +100,14 @@ const DAEMON_ARTIFACT_DEV_ROOT_UNRESOLVED: &str = "the dev daemon artifact root 
 #[cfg(debug_assertions)]
 const DAEMON_ARTIFACT_DEV_SUBDIR: &str = "dist/daemon-bundles";
 const DAEMON_ARTIFACT_CATALOG_PREFIX: &str = "daemon artifact catalog";
+#[cfg(all(not(debug_assertions), target_os = "linux"))]
+const DAEMON_ARTIFACT_PACKAGED_TARGETS: &[DaemonArtifactTarget] =
+    &[DaemonArtifactTarget::X86_64UnknownLinuxMusl, DaemonArtifactTarget::Aarch64UnknownLinuxMusl];
+#[cfg(all(not(debug_assertions), target_os = "macos"))]
+const DAEMON_ARTIFACT_PACKAGED_TARGETS: &[DaemonArtifactTarget] =
+    &[DaemonArtifactTarget::Aarch64AppleDarwin];
+#[cfg(all(not(debug_assertions), not(any(target_os = "linux", target_os = "macos"))))]
+const DAEMON_ARTIFACT_PACKAGED_TARGETS: &[DaemonArtifactTarget] = &[];
 #[cfg(not(debug_assertions))]
 const DAEMON_ARTIFACT_RESOURCE_SUBDIR: &str = "daemon-bundles";
 const REMOTE_WINDOW_RELEASE_FAILED: &str = "remote connection window cleanup failed";
@@ -269,9 +279,14 @@ fn register_remote_transport(
         .resource_dir()
         .map(|dir| dir.join(DAEMON_ARTIFACT_RESOURCE_SUBDIR))
         .map_err(|err| shared_errors::Error::Ipc { detail: err.to_string() })?;
-    let daemon_artifacts = providers_remote::load_daemon_artifact_catalog(
+    #[cfg(debug_assertions)]
+    let daemon_artifact_targets = &providers_remote::DAEMON_ARTIFACT_TARGETS;
+    #[cfg(not(debug_assertions))]
+    let daemon_artifact_targets = DAEMON_ARTIFACT_PACKAGED_TARGETS;
+    let daemon_artifacts = providers_remote::load_daemon_artifact_catalog_for_targets(
         &daemon_artifact_base,
         env!("CARGO_PKG_VERSION"),
+        daemon_artifact_targets,
     );
     eprintln!(
         "{DAEMON_ARTIFACT_CATALOG_PREFIX}: available={} base={}",

@@ -3748,7 +3748,17 @@ fn worktree_record(repo: &Repository, worktree: &GitWorktree) -> Result<Worktree
         let (branch_name, head_oid) = if admin_worktree_access_denied(repo, name)? {
             (None, None)
         } else {
-            admin_head_details(repo, worktree)?
+            match admin_head_details(repo, worktree) {
+                Ok(details) => details,
+                Err(error @ (Error::Worktree { .. } | Error::Git { .. })) => {
+                    eprintln!(
+                        "worktree metadata unavailable: {}: {error}",
+                        worktree.path().display()
+                    );
+                    (None, None)
+                }
+                Err(error) => return Err(error),
+            }
         };
         return Ok(Worktree {
             path: path_as_string(worktree.path(), STATE_OPERATION)?,

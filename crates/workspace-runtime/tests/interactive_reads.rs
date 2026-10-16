@@ -293,19 +293,15 @@ async fn interactive_status_and_diff_reads_meet_budget_with_saturated_background
     let mut releases = Vec::new();
     for index in 0..background_capacity {
         let (entered, started) = tokio::sync::oneshot::channel();
-        let (release, waiting) = mpsc::channel();
+        let (release, waiting) = tokio::sync::oneshot::channel();
         let background_scheduler = scheduler.clone();
         background.push(tokio::spawn(async move {
             background_scheduler
-                .run(
-                    GitOperationKind::BackgroundRead,
-                    None,
-                    Some(
-                        workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job"),
-                    ),
-                    move |_| {
+                .run_background_async(
+                    workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job"),
+                    move |_| async move {
                         entered.send(()).unwrap();
-                        waiting.recv_timeout(BACKGROUND_HOLD_DEADLINE).unwrap();
+                        waiting.await.unwrap();
                         Ok(index)
                     },
                 )

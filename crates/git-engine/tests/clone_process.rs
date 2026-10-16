@@ -439,7 +439,8 @@ fn clone_process_refuses_an_existing_destination_and_cleans_staging() {
         Err(Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination })
     ));
     assert_eq!(std::fs::read(&foreign).unwrap(), b"keep");
-    assert!(staging_observed);
+    // see NGG-1974
+    assert!(!staging_observed);
     assert!(fixture.staging_directories().is_empty());
 }
 

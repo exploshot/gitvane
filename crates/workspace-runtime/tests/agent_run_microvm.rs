@@ -246,6 +246,7 @@ fn fixture_manifest_bytes() -> Vec<u8> {
     let arch = if cfg!(target_arch = "aarch64") { "aarch64-linux" } else { "x86_64-linux" };
     let manifest = serde_json::json!({
         "arch": arch,
+        // see NGG-1793
         "nixpkgsRevision": NIXPKGS_REVISION,
         "kernelSha256": digest(KERNEL_BYTES),
         "kernelBytes": KERNEL_BYTES.len(),

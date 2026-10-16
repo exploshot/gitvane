@@ -2691,6 +2691,7 @@ fn cursor_state(cursor: &GraphCursor) -> serde_json::Value {
     serde_json::from_slice(&bytes).unwrap()
 }
 
+// see NGG-1828
 fn resolved_cursor_state(fixture: &Fixture, cursor: &GraphCursor) -> serde_json::Value {
     let state = cursor_state(cursor);
     let Some(name) = state["state_file"].as_str() else {

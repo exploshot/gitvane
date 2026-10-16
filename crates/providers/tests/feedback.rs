@@ -147,6 +147,7 @@ fn rejects_images_with_wrong_magic_bytes() {
 
 #[test]
 fn empty_log_preview_is_valid_but_empty_image_is_refused() {
+    // see NGG-1970
     let log = log_attachment("").unwrap();
     let contents = validate_attachments(&[log]).unwrap();
     assert_eq!(contents.len(), 1);

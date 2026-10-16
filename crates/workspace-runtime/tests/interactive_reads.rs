@@ -298,7 +298,8 @@ async fn interactive_status_and_diff_reads_meet_budget_with_saturated_background
         background.push(tokio::spawn(async move {
             background_scheduler
                 .run_background_async(
-                    workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job"),
+                    workspace_runtime::jobs::named_job(&format!("test-scheduler-job-{index}"))
+                        .expect("test job"),
                     move |_| async move {
                         entered.send(()).unwrap();
                         waiting.await.unwrap();

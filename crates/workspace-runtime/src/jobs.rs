@@ -815,7 +815,7 @@ impl GitScheduler {
         } else {
             GitOperationKind::Read
         };
-        self.run_read_async_kind(job, kind, None, true, operation).await
+        self.run_read_async_kind(job, kind, None, operation).await
     }
 
     pub async fn run_read_async_scoped<T, F, Fut>(
@@ -829,14 +829,8 @@ impl GitScheduler {
         F: FnOnce(JobContext) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = Result<T, Error>> + Send + 'static,
     {
-        self.run_read_async_kind(
-            job,
-            GitOperationKind::BackgroundRead,
-            Some(repository),
-            true,
-            operation,
-        )
-        .await
+        self.run_read_async_kind(job, GitOperationKind::BackgroundRead, Some(repository), operation)
+            .await
     }
 
     pub async fn run_background_async<T, F, Fut>(
@@ -849,8 +843,7 @@ impl GitScheduler {
         F: FnOnce(JobContext) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = Result<T, Error>> + Send + 'static,
     {
-        self.run_read_async_kind(job, GitOperationKind::BackgroundRead, None, false, operation)
-            .await
+        self.run_read_async_kind(job, GitOperationKind::BackgroundRead, None, operation).await
     }
 
     async fn run_read_async_kind<T, F, Fut>(
@@ -858,7 +851,6 @@ impl GitScheduler {
         job: JobId,
         kind: GitOperationKind,
         repository: Option<PathBuf>,
-        allow_join: bool,
         operation: F,
     ) -> Result<T, Error>
     where
@@ -868,7 +860,7 @@ impl GitScheduler {
     {
         let submitted_job = job.clone();
         let RegisteredJob { record, joined, .. } = self
-            .register_waiting_with_cancel(
+            .register_waiting(
                 JobSubmission {
                     kind,
                     lane: kind.lane(),
@@ -878,8 +870,6 @@ impl GitScheduler {
                     submitted_at: Instant::now(),
                 },
                 TypeId::of::<T>(),
-                None,
-                allow_join,
             )
             .await?;
         if joined {

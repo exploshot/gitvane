@@ -4046,7 +4046,7 @@ fn page_without_emitted_history(
         assert!(pages <= case.commits);
         assert_eq!(shas, expected[..shas.len()], "graph={graph} page={pages}");
         let Some(next) = page.next_cursor else { break };
-        let needed = reachable_commits(fixture, &frontier_queue(&fixture, &next));
+        let needed = reachable_commits(fixture, &frontier_queue(fixture, &next));
         for sha in &shas {
             if !kept.contains(sha) && !needed.contains(sha) && deleted.insert(sha.clone()) {
                 remove_loose_commit(fixture, Oid::from_str(sha).unwrap());

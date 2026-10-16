@@ -1,5 +1,4 @@
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Text};
 use shared_errors::{Error, Result};
 use shared_types::{
     LocalCheckDefinition, LocalCheckRun, LocalCheckVerdict, LocalCommitOid, LocalPullRequestId,
@@ -22,7 +21,6 @@ const INVALID_DEFINITION: &str = "local check definition is invalid";
 const INVALID_RUN: &str = "local check run is invalid";
 const COMMIT_OID_BYTES: usize = 40;
 pub const MAX_LOCAL_CHECK_RUNS_PER_HEAD: i64 = 20;
-const PRUNE_SUPERSEDED_RUNS: &str = "DELETE FROM local_check_runs WHERE repository_identity = ? AND local_pull_request_id = ? AND head_oid = ? AND started_at NOT IN (SELECT started_at FROM local_check_runs WHERE repository_identity = ? AND local_pull_request_id = ? AND head_oid = ? ORDER BY started_at DESC LIMIT ?)";
 const JSON_ESCAPE_FACTOR: usize = 6;
 const JSON_ARGUMENT_OVERHEAD_BYTES: usize = 3;
 const JSON_ARRAY_OVERHEAD_BYTES: usize = 1;
@@ -252,16 +250,23 @@ fn record_local_check_run_inner(
         .set((dsl::finished_at.eq(row.finished_at), dsl::run_json.eq(row.run_json)))
         .execute(connection)
         .map_err(|error| map_backend_error(RECORD_OPERATION, LOCAL_CHECK_RUNS_TABLE, error))?;
-    diesel::sql_query(PRUNE_SUPERSEDED_RUNS)
-        .bind::<Text, _>(repository_identity.as_str())
-        .bind::<Text, _>(pull_request_id.as_str())
-        .bind::<Text, _>(run.head_oid.as_str())
-        .bind::<Text, _>(repository_identity.as_str())
-        .bind::<Text, _>(pull_request_id.as_str())
-        .bind::<Text, _>(run.head_oid.as_str())
-        .bind::<BigInt, _>(MAX_LOCAL_CHECK_RUNS_PER_HEAD)
-        .execute(connection)
-        .map_err(|error| map_backend_error(PRUNE_OPERATION, LOCAL_CHECK_RUNS_TABLE, error))?;
+    let retained = diesel::alias!(crate::sql::schema::local_check_runs as retained);
+    let retained_ids = retained
+        .filter(retained.field(dsl::repository_identity).eq(repository_identity.as_str()))
+        .filter(retained.field(dsl::local_pull_request_id).eq(pull_request_id.as_str()))
+        .filter(retained.field(dsl::head_oid).eq(run.head_oid.as_str()))
+        .order(retained.field(dsl::started_at).desc())
+        .limit(MAX_LOCAL_CHECK_RUNS_PER_HEAD)
+        .select(retained.field(dsl::started_at));
+    diesel::delete(
+        dsl::local_check_runs
+            .filter(dsl::repository_identity.eq(repository_identity.as_str()))
+            .filter(dsl::local_pull_request_id.eq(pull_request_id.as_str()))
+            .filter(dsl::head_oid.eq(run.head_oid.as_str()))
+            .filter(dsl::started_at.ne_all(retained_ids)),
+    )
+    .execute(connection)
+    .map_err(|error| map_backend_error(PRUNE_OPERATION, LOCAL_CHECK_RUNS_TABLE, error))?;
     Ok(())
 }
 

@@ -2,6 +2,7 @@ import { toIpcError } from '@/utils/ipcError'
 import { isRecord } from '@/composables/validation'
 import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
 import { WORKTREE_COPY } from '@/constants/worktrees'
+import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import type { AgentLeaseStatus, AgentWorktreeLease, IpcError, IpcErrorCode, RepositoryStatus, Worktree, WorktreeState } from '@/types/generated/bindings'
 
 export const IPC_ERROR_CODES = [
@@ -33,7 +34,7 @@ export const IPC_ERROR_CODES = [
   'repository_path_unavailable', 'repository_not_in_session', 'repository_scope_busy',
   'advisory_corpus_sync_busy',
   'repository_lease_state_unavailable', 'repository_lease_closed', 'repository_lease_pending',
-  'repository_lease_fenced', 'repository_lease_malformed_control_record', 'repository_lease_not_found',
+  'repository_lease_fenced', 'repository_lease_malformed_control_record', 'repository_lease_foreign_control_record', 'repository_lease_not_found',
   'repository_lease_foreign_owner', 'repository_lease_capacity', 'repository_lease_invalid_input',
   'repository_lease_invalid_clock', 'repository_lease_generation_exhausted',
   'repository_lease_random_unavailable',
@@ -49,7 +50,7 @@ export const IPC_ERROR_CODES = [
   'review_repository_rejected', 'review_capture_rejected', 'local_review_refused', 'saved_pr_view', 'stack', 'branch_hygiene', 'branch_removal', 'lease_settlement', 'history_purge_refused', 'history_purge_ref_moved', 'history_purge_plan_changed', 'history_purge_malformed_remote_ref',
   'submodule_url_unusable', 'submodule_removal_refused', 'subtree_trailer_malformed', 'subtree_mutation_refused', 'subtree_rollback_failed', 'git_ref_not_found', 'stash_mutation_refused',
   'credential', 'transport', 'remote_peer_closed', 'remote_session_unavailable', 'checkout', 'commit', 'push_non_fast_forward', 'push_rejected',
-  'graph_cursor', 'job_cancelled', 'job_not_found', 'scheduler_saturated', 'review_precompute_failed', 'history_pin_retirement_overflow', 'remote_request_capacity_busy', 'review_precompute_capacity_busy', 'review_precompute_runtime_unavailable', 'view_state_recovery',
+  'graph_cursor', IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE, 'job_not_found', 'scheduler_saturated', 'review_precompute_failed', 'history_pin_retirement_overflow', 'remote_request_capacity_busy', 'review_precompute_capacity_busy', 'review_precompute_runtime_unavailable', 'view_state_recovery',
   'working_file_stale', 'working_file_unsupported', 'working_file_published', 'working_file',
   'reset_refused', 'branch_rename_refused', 'branch_fast_forward_refused', 'branch_mutation_refused', 'branch_upstream_refused', 'remote_branch_delete_refused', 'tag_exists', 'tag_target_invalid',
   'patch_rejected', 'patch_path_refused', 'patch_conflict', 'worktree_lock_refused',

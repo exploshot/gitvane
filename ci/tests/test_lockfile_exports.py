@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -44,6 +45,15 @@ class LockfileExports(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(dir=Path(__file__).parent)
         self.addCleanup(temporary.cleanup)
         directory = Path(temporary.name)
+        gate = directory / 'tools/ci/gate.py'
+        gate.parent.mkdir(parents=True)
+        shutil.copyfile(ROOT / 'tools/ci/gate.py', gate)
+        shutil.copyfile(ROOT / 'tools/ci/read_dagger_var.py', gate.with_name('read_dagger_var.py'))
+        binary = directory / 'bin'
+        binary.mkdir()
+        nix = binary / 'nix'
+        nix.write_text('#!/bin/sh\ntest "$1" = develop && test "$2" = --command || exit 99\nshift 2\nexec "$@"\n')
+        nix.chmod(0o700)
         destination = directory / filename
         destination.parent.mkdir(parents=True, exist_ok=True)
         original = f"existing lockfile: {filename}\n"
@@ -52,10 +62,11 @@ class LockfileExports(unittest.TestCase):
         exporter.write_text(EXPORTER)
         exporter.chmod(0o700)
         result = subprocess.run(
-            ["make", "-f", str(MAKEFILE), target, f"DAGGER_RUN={exporter}",
-             "GATE_LOCK=unused", "GATE_RAW_LOG=unused"],
+            ["make", "-f", str(MAKEFILE), target, f"DAGGER_CALL={exporter}",
+             "DAGGER_ENGINE=fixture", "GATE_LOCK=unused", "GATE_RAW_LOG=unused"],
             cwd=directory,
-            env={**os.environ, "EXPORT_MODE": mode, "VALIDATED_LOCKFILE": original + "\n"},
+            env={**os.environ, "EXPORT_MODE": mode, "VALIDATED_LOCKFILE": original + "\n",
+                 "PATH": str(binary) + os.pathsep + os.environ['PATH']},
             capture_output=True,
             text=True,
         )

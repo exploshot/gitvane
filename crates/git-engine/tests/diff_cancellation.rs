@@ -7,6 +7,7 @@ fn cancelled() -> Error {
         query_key: "diff-fixture".into(),
         sequence: 7,
         reason: "requested".into(),
+        cause: shared_errors::JobCancellationCause::RequestedByUser,
     }
 }
 

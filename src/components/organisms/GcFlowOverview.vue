@@ -31,6 +31,7 @@ const recent = computed(() => [...availableExecutions.value]
         </div>
         <GcEmptyState v-else layout="stage" icon="agents" :line="FLOW_COPY.noExecutionsYet"
           :detail="record?.versions.length ? FLOW_COPY.noExecutionsDetail : FLOW_COPY.saveVersionFirst" />
+        <GcButton data-ui="flow.all-runs" @click="tab = 'runs'">{{ FLOW_COPY.allRuns }}</GcButton>
       </section>
     </template>
   </GcFlowTabFrame>

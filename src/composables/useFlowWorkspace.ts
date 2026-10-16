@@ -3,10 +3,10 @@ import { useFlowDesigner } from '@/composables/useFlowDesigner';
 
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch, type InjectionKey } from 'vue';
-import { approveFlowExecution, archiveFlow, createFlow, duplicateFlow, getFlow, getFlowExecution, getFlowExecutionForRun, importFlowYaml, listFlowExecutions, listFlows, rejectFlowExecution, restoreFlow, startFlowExecution, stopFlowExecution, saveFlowDraft, saveFlowVersion, validateFlow } from '@/api/flows';
+import { archiveFlow, createFlow, duplicateFlow, getFlow, getFlowExecution, getFlowExecutionForRun, importFlowYaml, listFlowExecutions, listFlows, restoreFlow, startFlowExecution, saveFlowDraft, saveFlowVersion, validateFlow } from '@/api/flows';
 import { listRecentBusInbox } from '@/api/agentBus';
 import { layoutFlow } from '@/composables/flowLayout';
-import { FLOW_BUILTIN_ID, FLOW_COPY, FLOW_DUPLICATE_SUFFIX, FLOW_EXECUTION_POLL_MS, FLOW_ID_PREFIX, FLOW_DELIVERY_INTEGRATE, FLOW_MAX_YAML_BYTES, FLOW_VALIDATION_COPY, FLOW_FAILURE_STATES } from '@/constants/flows';
+import { FLOW_BUILTIN_ID, FLOW_COPY, FLOW_DELIVERY_APPROVED_OUTCOME, FLOW_DUPLICATE_SUFFIX, FLOW_EXECUTION_POLL_MS, FLOW_ID_PREFIX, FLOW_DELIVERY_INTEGRATE, FLOW_GATE_OUTCOMES, FLOW_MAX_YAML_BYTES, FLOW_VALIDATION_COPY, FLOW_FAILURE_STATES, FLOW_POLLING_STATES } from '@/constants/flows';
 import { AGENT_BUS_PAGE_LIMIT } from '@/constants/agentBus';
 import type { AgentRunDetail, AgentRunId, BusConversationEntry, BusConversationReceipt, BusPrincipalId, FlowDefinition, FlowExecution, FlowRecord, FlowSimulation, FlowSummary } from '@/types/generated/bindings';
 import type { NodeCanvasGraph } from '@/types/nodeCanvas';
@@ -18,14 +18,13 @@ import { SANDBOX_FALLBACK_REASONS, SANDBOX_GUEST_IMAGE_PROBE_FAILURES } from '@/
 import { useSettingsStore } from '@/stores/settings';
 import { useShellStore } from '@/stores/shell';
 import { commands } from '@/api/ipcCommands';
+import { storeToRefs } from 'pinia';
+import { useFlowExecutionsStore } from '@/stores/flowExecutions';
 
 
 type FlowTab = 'overview' | 'designer' | 'runs' | 'simulations' | 'versions'
 type FlowNode = FlowDefinition['nodes'][number]
 type Phase = 'loading' | 'ready' | 'unavailable'
-type ExecutionListState = { phase: 'loading' }
-  | { phase: 'available'; executions: FlowExecution[] }
-  | { phase: 'unavailable'; reason: string }
 
 export type FlowViewProps = {
   runId?: AgentRunId | null
@@ -48,6 +47,8 @@ export function useFlowWorkspace(props: FlowViewProps, emit: FlowViewEmit) {
 const workspaceReceipts = computed(() => props.workspaceReceipts?.filter(row => row.delivery !== null || row.receipts.length > 0) ?? [])
 
 const backgroundTasks = useBackgroundTasksStore()
+const flowExecutions = useFlowExecutionsStore()
+const { executionList } = storeToRefs(flowExecutions)
 const settings = useSettingsStore()
 const shell = useShellStore()
 const repositoryOptIn = ref<'loading' | 'enabled' | 'disabled' | 'unavailable'>('loading')
@@ -156,7 +157,6 @@ const pending = ref(false)
 const versionYaml = ref<Record<number, string>>({})
 const choices = ref<Record<string, string>>({})
 const simulation = ref<FlowSimulation | null>(null)
-const executionList = ref<ExecutionListState>({ phase: 'loading' })
 backgroundTasks.observeNotices(() => executionList.value, list => list.phase === 'unavailable' ? [{
   kind: 'failure', start: { kind: 'component-progress', repoPath: props.repositoryPath,
     subject: FLOW_COPY.title, identityKey: 'execution-list' }, message: list.reason,
@@ -272,11 +272,11 @@ const availableExecutions = computed(() => executionList.value.phase === 'availa
 backgroundTasks.observeNotices(() => availableExecutions.value, executions => {
   const notices: BackgroundTaskNotice[] = []
   for (const execution of executions) {
-    if (execution.state === 'unavailable') {
+    if (execution.state === 'unavailable' || execution.state === 'needs_attention') {
       const failed = [...execution.events].reverse().find(event => event.state === 'failed')
       const outcome = failed?.outcome
       const reason = outcome?.startsWith(FLOW_COPY.isolationRefusalPrefix)
-        ? FLOW_COPY.isolationUnavailable : outcome ?? FLOW_COPY.operationFailed
+        ? FLOW_COPY.isolationUnavailable : outcome ?? FLOW_COPY.executionStates[execution.state]
       const subject = failed === undefined ? FLOW_COPY.execution : `${FLOW_COPY.execution} · ${failed.nodeId}`
       notices.push({ kind: 'failure', start: { kind: 'component-progress', repoPath: execution.package.repositoryPath,
         subject, identityKey: execution.id }, message: reason })
@@ -296,12 +296,30 @@ const selectedExecution = computed(() => runUnavailable.value ? null
 watch([tab, selectedExecutionId], ([activeTab]) => {
   if (activeTab === 'runs') selectedNodeId.value = selectedExecution.value?.currentNodeId ?? null
 })
+watch([tab, selectedExecutionId, () => selectedExecution.value?.state], ([activeTab, executionId, state], _, onCleanup) => {
+  if (activeTab !== 'runs' || executionId === null || record.value === null
+    || state === undefined || !FLOW_POLLING_STATES.has(state)) return
+  const flowId = record.value.summary.id
+  const timer = setInterval(() => { void refreshExecutions(flowId) }, FLOW_EXECUTION_POLL_MS)
+  onCleanup(() => clearInterval(timer))
+})
 function canResumeExecution(execution: FlowExecution): boolean {
   if (execution.state === 'interrupted') return true
   if (execution.state !== 'unavailable') return false
   const node = execution.definition.nodes.find(item => item.id === execution.currentNodeId)
-  return node?.type === FLOW_DELIVERY_INTEGRATE
-    && execution.events.some(event => event.nodeId === node.id && event.state === 'waiting' && event.outcome === 'passed')
+  if (node?.type !== FLOW_DELIVERY_INTEGRATE) return false
+  let passed = false
+  let approved = false
+  for (const event of execution.events) {
+    if (event.nodeId !== node.id || event.state !== 'waiting') continue
+    if (event.outcome !== null && FLOW_GATE_OUTCOMES.has(event.outcome)) {
+      passed = event.outcome === 'passed'
+      approved = false
+    } else if (event.outcome === FLOW_DELIVERY_APPROVED_OUTCOME && passed) {
+      approved = true
+    }
+  }
+  return passed && approved
 }
 async function refresh(): Promise<void> {
   phase.value = 'loading'
@@ -441,22 +459,14 @@ function startExecution(): void {
     })
 }
 
-function actOnCheckpoint(action: 'approve' | 'reject' | 'stop', nodeId: string): void {
+function actOnCheckpoint(action: 'approve' | 'reject' | 'stop', nodeId: string, revision: number): void {
   const execution = selectedExecution.value
   if (execution === null || execution.currentNodeId !== nodeId || checkpointPending.value) return
   checkpointPending.value = true
   operationError.value = null
   executionPoll = setInterval(() => { void refreshExecutions(execution.flowId) }, FLOW_EXECUTION_POLL_MS)
-  const run = action === 'approve' ? approveFlowExecution
-    : action === 'reject' ? rejectFlowExecution : stopFlowExecution
   void backgroundTasks.track({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'flows', repoPath: execution.package.repositoryPath, subject: execution.definition.name },
-    () => run(execution.id, execution.revision)).then(updated => {
-      if (executionList.value.phase === 'available') {
-        executionList.value = {
-          phase: 'available',
-          executions: executionList.value.executions.map(item => item.id === updated.id ? updated : item),
-        }
-      }
+    () => flowExecutions.decide(action, execution.id, revision)).then(() => {
       return refreshExecutions(execution.flowId)
     }).catch(error => { operationError.value = errorText(error) }).finally(() => {
       checkpointPending.value = false

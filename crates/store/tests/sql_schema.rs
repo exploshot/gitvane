@@ -286,7 +286,7 @@ fn every_declared_column_survives_the_applied_migrations() {
             model_pool_capacity_samples::cooling_slots,
         ))
         .limit(ZERO_ROWS)
-        .load::<(Option<i32>, i64, i64, i64)>(&mut connection)
+        .load::<(Option<i64>, i64, i64, i64)>(&mut connection)
         .expect("model pool capacity sample projection");
     assert!(capacity_sample_rows.is_empty());
     covered += 1;
@@ -938,7 +938,7 @@ fn every_declared_column_survives_the_applied_migrations() {
             review_analysis_node_expansion::section_id,
         ))
         .limit(ZERO_ROWS)
-        .load::<(i32, String, String, String, Option<String>)>(&mut connection)
+        .load::<(i64, String, String, String, Option<String>)>(&mut connection)
         .expect("review analysis node expansion projection");
     assert!(node_expansions.is_empty());
     covered += 1;
@@ -1607,7 +1607,7 @@ fn every_declared_column_survives_the_applied_migrations() {
         .expect("flow versions projection");
     covered += 1;
 
-    let _: Vec<(Option<i32>, String, String)> = flow_simulations::table
+    let _: Vec<(Option<i64>, String, String)> = flow_simulations::table
         .select((
             flow_simulations::id,
             flow_simulations::flow_id,
@@ -1618,7 +1618,7 @@ fn every_declared_column_survives_the_applied_migrations() {
         .expect("flow simulations projection");
     covered += 1;
 
-    let _: Vec<(String, String, i64, i32, String)> = flow_executions::table
+    let _: Vec<(String, String, i64, i64, String)> = flow_executions::table
         .select((
             flow_executions::id,
             flow_executions::flow_id,

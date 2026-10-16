@@ -4,6 +4,7 @@ import { MESSAGE_COPY, MESSAGE_DEDUPE_WINDOW_MS, MESSAGE_LIMIT } from '@/constan
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import { TOAST_COPY, useToastStore, type ToastInput } from '@/stores/toasts'
 import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { isJobSuperseded } from '@/utils/ipcError'
 
 export type MessageSeverity = 'error' | 'warning' | 'info'
 export type MessageOperationKind = BackgroundTaskKind
@@ -51,6 +52,7 @@ export const useMessagesStore = defineStore('messages', () => {
   }))
 
   function add(input: MessageInput, options: { toast?: boolean } = {}): number {
+    if (isJobSuperseded(input.failure)) return 0
     if (input.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE) {
       if (input.identity?.kind === 'provider-account') {
         if (credentialStoreReportedAccounts.value.includes(input.identity.subject)) {
@@ -110,7 +112,9 @@ export const useMessagesStore = defineStore('messages', () => {
     if (item === undefined || item.busy || item.action === undefined || item.action.disabled?.()) return
     item.busy = true
     try { await item.action.run() }
-    catch { add({ key: `message-action:${item.key}`, severity: 'error', source: item.source, text: TOAST_COPY.actionFailed }) }
+    catch (reason: unknown) {
+      if (!isJobSuperseded(reason)) add({ key: `message-action:${item.key}`, severity: 'error', source: item.source, text: TOAST_COPY.actionFailed })
+    }
     finally { item.busy = false }
   }
   return { items, sequence, credentialStoreReported, credentialStoreReportedAccounts, unread,

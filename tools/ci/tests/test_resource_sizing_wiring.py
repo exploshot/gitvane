@@ -215,8 +215,8 @@ class ResourceSizingWiringTests(unittest.TestCase):
 
     def test_lane_cache_bust_is_opt_in(self):
         make = MAKEFILE.read_text()
-        self.assertIn('LANE_CACHE_BUST ?=', make)
-        self.assertIn("LANE_RUN_ID := $(if $(LANE_CACHE_BUST),$(shell python3 -c 'import uuid; print(uuid.uuid4())'),)", make)
+        self.assertIn('override LANE_CACHE_BUST := $(call read-dagger-var,LANE_CACHE_BUST)', make)
+        self.assertIn("override LANE_RUN_ID := $(if $(LANE_CACHE_BUST),$(shell $(GATE_PRECOMMAND) python3 -c 'import uuid; print(uuid.uuid4())'),)", make)
 
     def test_rust_lane_mounts_every_wiring_test_input(self):
         source = SOURCE.read_text()

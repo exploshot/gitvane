@@ -343,6 +343,14 @@ fn formerly_unknown_shared_errors_keep_specific_ipc_codes() {
             IpcErrorCode::WorktreeRemoveIgnored,
         ),
         (
+            Error::WorktreeRemoveDirtyCounts {
+                worktree_path: "private/path".into(),
+                modified: 1,
+                untracked: 2,
+            },
+            IpcErrorCode::WorktreeRemoveDirty,
+        ),
+        (
             Error::SubmoduleUrlUnusable {
                 operation: "init_submodule",
                 path: "submodule".into(),
@@ -402,6 +410,10 @@ fn formerly_unknown_shared_errors_keep_specific_ipc_codes() {
 #[test]
 fn repository_lease_failures_keep_distinct_ipc_codes() {
     let cases = [
+        (
+            Error::RepositoryLeaseForeignControlRecord,
+            IpcErrorCode::RepositoryLeaseForeignControlRecord,
+        ),
         (Error::RepositoryLeaseForeignOwner, IpcErrorCode::RepositoryLeaseForeignOwner),
         (Error::RepositoryLeaseCapacity, IpcErrorCode::RepositoryLeaseCapacity),
         (Error::RepositoryLeaseInvalidInput, IpcErrorCode::RepositoryLeaseInvalidInput),
@@ -412,7 +424,7 @@ fn repository_lease_failures_keep_distinct_ipc_codes() {
         ),
         (Error::RepositoryLeaseRandomUnavailable, IpcErrorCode::RepositoryLeaseRandomUnavailable),
     ];
-    assert_eq!(cases.len(), 6);
+    assert_eq!(cases.len(), 7);
     for (error, expected) in cases {
         assert_eq!(IpcError::from(error).code, expected);
     }

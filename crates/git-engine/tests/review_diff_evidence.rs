@@ -420,6 +420,7 @@ fn selected_diff_cancellation_preserves_typed_error_during_line_traversal() {
                     query_key: QUERY_KEY.to_owned(),
                     sequence: SEQUENCE,
                     reason: REASON.to_owned(),
+                    cause: shared_errors::JobCancellationCause::Other,
                 });
             }
             Ok(())
@@ -428,7 +429,7 @@ fn selected_diff_cancellation_preserves_typed_error_during_line_traversal() {
     .unwrap_err();
     assert!(matches!(
         cancelled,
-        Error::JobCancelled { query_key, sequence: SEQUENCE, reason }
+        Error::JobCancelled { query_key, sequence: SEQUENCE, reason, .. }
             if query_key == QUERY_KEY && reason == REASON
     ));
     assert_eq!(calls.get(), CANCELLATION_CALLBACK);

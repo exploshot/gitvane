@@ -3681,6 +3681,7 @@ fn cancellation_stops_capture_before_returning_a_session() {
                     query_key: "graph".to_string(),
                     sequence: 1,
                     reason: "requested".to_string(),
+                    cause: shared_errors::JobCancellationCause::RequestedByUser,
                 });
             }
             Ok(())

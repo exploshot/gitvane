@@ -168,6 +168,7 @@ pub enum IpcErrorCode {
     RepositoryLeasePending,
     RepositoryLeaseFenced,
     RepositoryLeaseMalformedControlRecord,
+    RepositoryLeaseForeignControlRecord,
     RepositoryLeaseNotFound,
     RepositoryLeaseForeignOwner,
     RepositoryLeaseCapacity,
@@ -217,6 +218,7 @@ pub enum IpcErrorCode {
     RemoteBranchDeleteRefused,
     GraphCursor,
     JobCancelled,
+    JobSuperseded,
     JobNotFound,
     SchedulerSaturated,
     HistoryPinRetirementOverflow,
@@ -547,6 +549,7 @@ define_ipc_error_codes! {
     shared_errors::Error::RepositoryLeasePending { .. } => RepositoryLeasePending,
     shared_errors::Error::RepositoryLeaseFenced { .. } => RepositoryLeaseFenced,
     shared_errors::Error::RepositoryLeaseMalformedControlRecord { .. } => RepositoryLeaseMalformedControlRecord,
+    shared_errors::Error::RepositoryLeaseForeignControlRecord => RepositoryLeaseForeignControlRecord,
     shared_errors::Error::RepositoryLeaseNotFound => RepositoryLeaseNotFound,
     shared_errors::Error::RepositoryLeaseForeignOwner => RepositoryLeaseForeignOwner,
     shared_errors::Error::RepositoryLeaseCapacity => RepositoryLeaseCapacity,
@@ -562,6 +565,7 @@ define_ipc_error_codes! {
     shared_errors::Error::WorkdirFileReplaced { .. } => WorkdirFileReplaced,
     shared_errors::Error::GraphCursorRejected { .. } => GraphCursor,
     shared_errors::Error::GraphCursorExpired { .. } => GraphCursor,
+    shared_errors::Error::JobCancelled { cause: shared_errors::JobCancellationCause::SupersededByNewerRequest, .. } => JobSuperseded,
     shared_errors::Error::JobCancelled { .. } => JobCancelled,
     shared_errors::Error::ReviewAnalysisCancelled => JobCancelled,
     shared_errors::Error::ReviewAnalysisStale { .. } => ReviewAnalysisStale,
@@ -593,6 +597,7 @@ define_ipc_error_codes! {
     shared_errors::Error::StagePathspecUnmatched { .. } => StagePathspecUnmatched,
     shared_errors::Error::WorktreeLockRefused { .. } => WorktreeLockRefused,
     shared_errors::Error::WorktreeRemoveDirty { .. } => WorktreeRemoveDirty,
+    shared_errors::Error::WorktreeRemoveDirtyCounts { .. } => WorktreeRemoveDirty,
     shared_errors::Error::WorktreeRemoveIgnored { .. } => WorktreeRemoveIgnored,
     shared_errors::Error::WorktreeNotAWorkingTree { .. } => WorktreeNotAWorkingTree,
     shared_errors::Error::WorktreeRemoveLocked { .. } => WorktreeRemoveLocked,
@@ -717,6 +722,11 @@ impl From<&shared_errors::Error> for IpcError {
             shared_errors::Error::LeaseSettlement { .. } => LEASE_SETTLEMENT_MESSAGE.to_owned(),
             shared_errors::Error::WorktreeRemoveDirty { .. } => {
                 WORKTREE_REMOVE_DIRTY_MESSAGE.to_owned()
+            }
+            shared_errors::Error::WorktreeRemoveDirtyCounts { modified, untracked, .. } => {
+                format!(
+                    "the worktree contains {modified} modified and {untracked} untracked paths and was not removed"
+                )
             }
             shared_errors::Error::WorktreeRemoveLocked { .. } => {
                 WORKTREE_REMOVE_LOCKED_MESSAGE.to_owned()

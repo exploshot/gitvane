@@ -1345,7 +1345,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     )
       .withExec(['node', '--experimental-strip-types', '--test', 'ci/tests/verify-lanes.test.mjs', 'ci/tests/resource-sizing.test.mjs', 'ci/tests/guest-image.test.mjs', 'ci/tests/sidecar-bundle.test.mjs', 'ci/tests/vitest-failure-summary.test.mjs'])
       .withExec(['node', '--test', 'tools/e2e/tests/test_indexed_history_scale.mjs'])
-      .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('ci/tests'); assert suite.countTestCases() > 0, 'no CI tests discovered'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful())"])
+      .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('ci/tests'); assert suite.countTestCases() > 0, 'no CI tests discovered'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful() or any(test.id().startswith('test_source_filters.MountedSourceFilters.') for test, _ in result.skipped))"])
       .withExec(['python3', '-c', discoveryProbe(DOC_TESTS, 'architecture docs')])
       .withExec(['python3', '-m', 'unittest', 'discover', '-s', DOC_TESTS])
       .withExec(['python3', '-c', "import unittest; loader = unittest.defaultTestLoader; patterns = ('test_drivers.py', 'test_run_gv.py', 'test_auto_fast.py', 'test_auto_scale_ui.py', 'test_auto_scale_incus.py'); suite = unittest.TestSuite(loader.discover('tools/e2e/tests', pattern=pattern) for pattern in patterns); assert suite.countTestCases() >= 19, 'missing E2E driver tests'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful() or bool(result.skipped))"])

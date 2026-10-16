@@ -1023,6 +1023,22 @@ fn main() {
             as std::sync::Arc<dyn git_engine::RepositoryCredentials>)
         .setup(move |app| {
             specta_builder.mount_events(app);
+            let notice_app = app.handle().clone();
+            if workspace_runtime::repository_leases::set_reinitialization_notice(Arc::new(
+                move |backup| {
+                    if let Err(error) = notice_app.emit(
+                        workspace_runtime::repository_leases::LEASE_REINITIALIZED_EVENT,
+                        backup.display().to_string(),
+                    ) {
+                        eprintln!("repository lease recovery notice failed: {error}");
+                    }
+                },
+            ))
+            .is_err()
+            {
+                eprintln!("fatal: repository lease recovery notice is already registered");
+                std::process::exit(FATAL_EXIT_CODE);
+            }
             if let Err(error) = register_services(app) {
                 eprintln!("fatal: GitVane services could not start: {error}");
                 std::process::exit(FATAL_EXIT_CODE);

@@ -9,6 +9,7 @@ import { STACK_COPY, STACK_NODE_VERDICT_LABELS, STACK_REFUSAL_COPY, STACK_UPSTRE
 import { isStaleCheckoutRefusal, stackRefusalMessage, upstreamMergeReparentOffered, useStacksStore } from '@/stores/stacks'
 import { useMessagesStore } from '@/stores/messages'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import {
   branchTipsFixture,
   diamondPreviewAllVerdicts,
@@ -200,6 +201,52 @@ beforeEach(() => {
 })
 
 describe('useStacksStore', () => {
+  it('drops three consecutive superseded overlap requests before Messages', async () => {
+    const store = useStacksStore()
+    store.repoState(repoPath).discoveryState = 'available'
+    mockCommands.getWorktreeOverlaps.mockResolvedValue({ status: 'error', error: {
+      code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'superseded by a newer overlap request',
+    } })
+    for (let request = 0; request < 3; request += 1) await store.refreshOverlaps(repoPath)
+    expect(mockCommands.getWorktreeOverlaps).toHaveBeenCalledTimes(3)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('reports one genuine overlap cancellation', async () => {
+    const store = useStacksStore()
+    store.repoState(repoPath).discoveryState = 'available'
+    mockCommands.getWorktreeOverlaps.mockResolvedValue({ status: 'error', error: {
+      code: IPC_JOB_CANCELLED_ERROR_CODE, message: 'requested by user',
+    } })
+    await store.refreshOverlaps(repoPath)
+    expect(mockCommands.getWorktreeOverlaps).toHaveBeenCalledOnce()
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.failure?.code).toBe(IPC_JOB_CANCELLED_ERROR_CODE)
+  })
+
+  it('reports one genuine stack-load cancellation', async () => {
+    const store = useStacksStore()
+    mockCommands.listStacksForRepository.mockResolvedValue({ status: 'error', error: {
+      code: IPC_JOB_CANCELLED_ERROR_CODE, message: 'scheduler shutdown',
+    } })
+    await store.load(repoPath)
+    expect(mockCommands.listStacksForRepository).toHaveBeenCalledOnce()
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.failure?.code).toBe(IPC_JOB_CANCELLED_ERROR_CODE)
+  })
+
+  it('reports one genuine overlap failure', async () => {
+    const store = useStacksStore()
+    store.repoState(repoPath).discoveryState = 'available'
+    mockCommands.getWorktreeOverlaps.mockResolvedValue({ status: 'error', error: {
+      code: 'git', message: 'repository read failed',
+    } })
+    await store.refreshOverlaps(repoPath)
+    expect(mockCommands.getWorktreeOverlaps).toHaveBeenCalledOnce()
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.failure?.code).toBe('git')
+  })
+
   it('unlistens on disposal and registers one callback after re-init', async () => {
     tauri.isTauri.mockReturnValue(true)
     const handlers: Array<{ callback: (event: { payload: unknown }) => void; active: boolean }> = []

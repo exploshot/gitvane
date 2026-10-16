@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { toRaw } from 'vue'
 
-import { toIpcError } from '@/utils/ipcError'
+import { isJobSuperseded, toIpcError } from '@/utils/ipcError'
 import { SHELL_COPY } from '@/constants/copy'
 import { STASH_COPY, STASH_LIST_JOB_PREFIX } from '@/constants/stash'
 import { useRepositoryStore } from '@/stores/repository'
@@ -86,6 +86,7 @@ export const useStashStore = defineStore('stash', {
         if (this.generations[repoPath] !== generation || toRaw(this.repos[repoPath]) !== toRaw(state)) return
         if (isSuperseded(result)) { state.loadState = 'idle'; return }
         if (result.status === 'error') {
+          if (isJobSuperseded(result.error)) { state.loadState = 'idle'; return }
           state.loadError = result.error
           state.loadState = 'error'
           publishStashFailure(repoPath, 'load', result.error)
@@ -95,6 +96,7 @@ export const useStashStore = defineStore('stash', {
         state.loadState = 'ready'
       } catch (reason: unknown) {
         if (this.generations[repoPath] !== generation || toRaw(this.repos[repoPath]) !== toRaw(state)) return
+        if (isJobSuperseded(reason)) { state.loadState = 'idle'; return }
         state.loadError = toIpcError(reason, SHELL_COPY.ipcFailed)
         state.loadState = 'error'
         publishStashFailure(repoPath, 'load', state.loadError)

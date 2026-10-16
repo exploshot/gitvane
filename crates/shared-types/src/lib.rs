@@ -910,6 +910,7 @@ pub struct ContextTargetState {
     pub has_parent: bool,
     pub has_older_neighbor: bool,
     pub branch_merged: Option<bool>,
+    pub branch_merge_target: Option<String>,
     pub branch_checked_out: Option<bool>,
 }
 
@@ -935,6 +936,16 @@ pub enum JobCancellationReason {
     RequestedByUser,
     SupersededByNewerRequest,
     SchedulerShutdown,
+}
+
+impl From<JobCancellationReason> for shared_errors::JobCancellationCause {
+    fn from(reason: JobCancellationReason) -> Self {
+        match reason {
+            JobCancellationReason::RequestedByUser => Self::RequestedByUser,
+            JobCancellationReason::SupersededByNewerRequest => Self::SupersededByNewerRequest,
+            JobCancellationReason::SchedulerShutdown => Self::SchedulerShutdown,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -1296,6 +1307,7 @@ pub struct PushOutcome {
     pub branch_name: String,
     pub local_oid: String,
     pub advertised_remote_oid: Option<String>,
+    pub remote_oid: String,
     pub warnings: Vec<PushWarning>,
 }
 
@@ -1528,6 +1540,8 @@ pub enum ConsequenceBlocker {
     BranchUnmerged {
         #[serde(rename = "branchName")]
         branch_name: String,
+        #[serde(rename = "checkedRef")]
+        checked_ref: String,
     },
     DirtyWorktree,
     CommitOutsideRewritableRange {

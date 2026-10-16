@@ -63,6 +63,14 @@ pub use subtree::{SubtreeMutationRefusal, SubtreeTrailerRejection};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobCancellationCause {
+    RequestedByUser,
+    SupersededByNewerRequest,
+    SchedulerShutdown,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreviewSourceUnavailableReason {
     NotFound,
     PermissionDenied,
@@ -251,6 +259,8 @@ pub enum Error {
     RepositoryLeaseFenced { reason: LeaseError },
     #[error("repository lease control record is malformed: {reason}")]
     RepositoryLeaseMalformedControlRecord { reason: &'static str },
+    #[error("repository lease control record belongs to another repository")]
+    RepositoryLeaseForeignControlRecord,
     #[error("repository lease was not found")]
     RepositoryLeaseNotFound,
     #[error("repository lease owner belongs to a different runtime")]
@@ -599,7 +609,7 @@ pub enum Error {
     GraphCursorExpired { snapshot_id: String },
 
     #[error("job '{query_key}' sequence {sequence} was cancelled: {reason}")]
-    JobCancelled { query_key: String, sequence: u32, reason: String },
+    JobCancelled { query_key: String, sequence: u32, reason: String, cause: JobCancellationCause },
 
     #[error("review analysis was cancelled")]
     ReviewAnalysisCancelled,
@@ -708,6 +718,11 @@ pub enum Error {
 
     #[error("'{worktree_path}' contains modified or untracked files, use --force to delete it")]
     WorktreeRemoveDirty { worktree_path: String },
+
+    #[error(
+        "'{worktree_path}' contains {modified} modified and {untracked} untracked paths, use --force to delete it"
+    )]
+    WorktreeRemoveDirtyCounts { worktree_path: String, modified: usize, untracked: usize },
 
     #[error("'{worktree_path}' contains {count} ignored paths")]
     WorktreeRemoveIgnored { worktree_path: String, count: usize },

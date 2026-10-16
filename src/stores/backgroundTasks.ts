@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, onScopeDispose, ref, watch } from 'vue'
 
-import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isJobSuperseded } from '@/utils/ipcError'
 import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_FAILURE_LIMIT, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_TERMINAL_LIMIT, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import type { MessageInput } from '@/stores/messages'
@@ -159,14 +159,18 @@ export async function trackFeedbackTask<T>(tasks: ReturnType<typeof useBackgroun
       return { kind: 'superseded' }
     }
     if (result.status === 'error') {
+      if (isJobSuperseded(result.error)) {
+        tasks.abandon(id)
+        return { kind: 'superseded' }
+      }
       tasks.fail(id, result.error.message, null, false)
       options.onFailure(result.error.message)
       return { kind: 'failed' }
     }
     tasks.settle(id)
     return { kind: 'completed', value: result.data }
-  } catch {
-    if (!options.isCurrent()) {
+  } catch (reason: unknown) {
+    if (!options.isCurrent() || isJobSuperseded(reason)) {
       tasks.abandon(id)
       return { kind: 'superseded' }
     }
@@ -301,6 +305,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     const task = find(id)
     if (task === undefined || currentPoll(id, sequence, job) === undefined) return
     task.appliedPollSequence = sequence
+    if (isJobSuperseded({ code })) { remove(task.id); return }
     remove(task.id)
     publishFailure(task, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), null, true, code)
   }
@@ -538,6 +543,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
 
   function publishFailure(start: Omit<BackgroundTaskStart, 'job'>, message: string, retry: BackgroundTaskRetry | null,
     publishMessage = true, code?: string): BackgroundFailureId {
+    if (isJobSuperseded({ code })) return 0
     if (publishMessage) {
       const sourceKey = JSON.stringify([start.kind, start.repoPath, start.subject, start.identityKey])
       const key = messages.items.some(item => item.key === sourceKey && item.failure?.code !== code)
@@ -592,6 +598,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
 
   function fail(id: BackgroundTaskId, message: string, retry: BackgroundTaskRetry | null,
     publishMessage = true, code?: string): BackgroundFailureId | null {
+    if (isJobSuperseded({ code })) { abandon(id); return null }
     const task = find(id)
     if (task === undefined) return null
     failedRows.add(task.id)
@@ -635,8 +642,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       else abandon(id)
       return value
     } catch (reason: unknown) {
-      const code = typeof reason === 'object' && reason !== null && 'code' in reason && typeof reason.code === 'string'
-        ? reason.code : undefined
+      const code = ipcErrorCode(reason)
       store.fail(id, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), tracking.retry ?? null, tracking.publishMessage !== false, code)
       throw reason
     }

@@ -12,12 +12,12 @@ ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODULES = {
     'crates/agent-mcp': ('agent-mcp', 4),
     'crates/git-engine': ('git-engine', 160),
-    'crates/store': ('store', 117),
+    'crates/store': ('store', 118),
     'src-tauri': ('ngg', 92),
     'crates/providers': ('providers', 56),
     'crates/shared-types': ('shared-types', 64),
-    'crates/workspace-runtime': ('workspace-runtime', 85),
-    'crates/cli': ('cli', 80),
+    'crates/workspace-runtime': ('workspace-runtime', 86),
+    'crates/cli': ('cli', 81),
 }
 MIN_CONSOLIDATED_CRATES = 8
 MIN_MODULE_FILES = 500

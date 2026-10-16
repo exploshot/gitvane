@@ -50,9 +50,10 @@ const AGENT_TOOLING_SCOPED_COMMANDS: [(&str, &str, &str); 5] = [
     ("set_mcp_server_activation", "set_mcp_server_activation", "admit_path"),
     ("get_tooling_configuration_status", "get_tooling_configuration_status", "admit_path"),
 ];
-const CHOKEPOINTS: [&str; 18] = [
+const CHOKEPOINTS: [&str; 19] = [
     "admit_conflict_agent_repository",
     "run_repository_operation",
+    "run_repository_request_operation",
     "run_repository_identity_operation",
     "run_repository_identity_job_operation",
     "run_repository_workdir_operation",
@@ -606,7 +607,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 179] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 184] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
@@ -734,13 +735,19 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 179] = [
     ("../crates/workspace-runtime/src/clone_operation.rs", "CloneJobRegistry::start_with_run"),
     // see NGG-367
     ("../crates/workspace-runtime/src/graph_cache.rs", "GraphCacheService::load_with"),
-    ("../crates/workspace-runtime/src/jobs.rs", "GitScheduler::submit"),
     // see NGG-243
     // see NGG-243
     ("../crates/workspace-runtime/src/agent_leases.rs", "list_repository_leases"),
     // see NGG-1430
     ("../crates/workspace-runtime/src/agent_runs.rs", "use"),
     ("../crates/workspace-runtime/src/agent_runs.rs", "RunServices::owner_live"),
+    // see NGG-1962
+    ("../crates/workspace-runtime/src/agent_runs.rs", "RunServices::start_prepared"),
+    // see NGG-1962
+    (
+        "../crates/workspace-runtime/src/agent_run_microvm.rs",
+        "MicroVmBundle::run_user_layer_builder",
+    ),
     ("../crates/workspace-runtime/src/agent_tooling.rs", "use"),
     (
         "../crates/workspace-runtime/src/repository_scope.rs",
@@ -814,6 +821,8 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 179] = [
         "HistoryIndexService::start_admitted_history",
     ),
     ("../crates/workspace-runtime/src/history_index.rs", "HistoryIndexService::start_snapshot"),
+    // see NGG-1962
+    ("../crates/workspace-runtime/src/history_index.rs", "captured_tip_overlay"),
     // see NGG-553: transforms an admitted immutable history snapshot.
     ("../crates/workspace-runtime/src/history_index.rs", "index_snapshot"),
     // see NGG-509
@@ -869,6 +878,8 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 179] = [
     ("../crates/workspace-runtime/src/agent_runs.rs", "path_available"),
     ("../crates/workspace-runtime/src/agent_stats.rs", "scope_refusal_or_missing_repository"),
     ("../crates/workspace-runtime/src/flow_execution.rs", "record_task"),
+    // see NGG-1726: parses an agent result ID without repository I/O.
+    ("../crates/workspace-runtime/src/flow_execution.rs", "drive_with_progress"),
     ("../crates/workspace-runtime/src/flow_live.rs", "LiveFlowRunner::gate"),
     ("../crates/workspace-runtime/src/flow_live.rs", "LiveFlowRunner::integrate_pull_requests"),
     ("../crates/workspace-runtime/src/flow_live.rs", "LiveFlowRunner::open_pull_requests"),
@@ -879,6 +890,13 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 179] = [
     ("../crates/workspace-runtime/src/flow_live.rs", "ScopedFlowCheckGate::remove"),
     ("../crates/workspace-runtime/src/flow_live.rs", "use"),
     ("../crates/workspace-runtime/src/history_size.rs", "audit"),
+    // see NGG-1962
+    ("../crates/workspace-runtime/src/jobs.rs", "GitScheduler::execute_registered"),
+    // see NGG-1962
+    (
+        "../crates/workspace-runtime/src/operational_repository.rs",
+        "restore_repository_grant_with_store",
+    ),
     ("../crates/workspace-runtime/src/local_agent_review.rs", "prepare_local_agent_review"),
     ("../crates/workspace-runtime/src/local_review_quality.rs", "merge_with_target"),
     ("../crates/workspace-runtime/src/local_review_quality.rs", "run_checks_inner"),
@@ -3308,11 +3326,9 @@ fn provider_link_path_responses_require_repository_scope_admission() {
     let wrapper = dispatch_functions
         .get("admitted_worktree_for_common_directory")
         .expect("admission wrapper must exist");
-    assert!(history_call_names(&wrapper.block).contains("admitted_worktree_in_scope"));
-    let scoped = dispatch_functions
-        .get("admitted_worktree_in_scope")
-        .expect("scoped admission helper must exist");
-    assert!(history_call_names(&scoped.block).contains("admitted_worktree_for_common_directory"));
+    let wrapper_calls = history_call_names(&wrapper.block);
+    assert!(wrapper_calls.contains("repository_scope"));
+    assert!(wrapper_calls.contains("admitted_worktree_for_common_directory"));
     let scope = parse("../crates/workspace-runtime/src/repository_scope.rs");
     let admission =
         impl_method(&scope, "RepositoryScope", "admitted_worktree_for_common_directory");
@@ -5278,6 +5294,45 @@ fn history_call_names(block: &syn::Block) -> BTreeSet<String> {
     methods.0
 }
 
+struct SelectBranches(Vec<Expr>);
+
+impl syn::parse::Parse for SelectBranches {
+    fn parse(input: syn::parse::ParseStream<'_>) -> syn::Result<Self> {
+        let mut expressions = Vec::new();
+        while !input.is_empty() {
+            let _: syn::Ident = input.parse()?;
+            input.parse::<syn::Token![=]>()?;
+            expressions.push(input.parse()?);
+            input.parse::<syn::Token![=>]>()?;
+            expressions.push(input.parse()?);
+            if !input.is_empty() {
+                input.parse::<syn::Token![,]>()?;
+            }
+        }
+        Ok(Self(expressions))
+    }
+}
+
+fn select_branch_expressions(block: &Block) -> Vec<Expr> {
+    let Some(syn::Stmt::Expr(Expr::Macro(selected), _)) = block.stmts.last() else {
+        panic!("admitted preview must finish with a select expression");
+    };
+    assert_eq!(
+        selected
+            .mac
+            .path
+            .segments
+            .iter()
+            .map(|segment| segment.ident.to_string())
+            .collect::<Vec<_>>(),
+        vec!["tokio".to_owned(), "select".to_owned()]
+    );
+    let branches = syn::parse2::<SelectBranches>(selected.mac.tokens.clone())
+        .expect("admitted preview select branches must parse");
+    assert!(branches.0.len() >= 4);
+    branches.0
+}
+
 #[test]
 fn history_call_scan_includes_free_calls_inside_dispatch_closures() {
     let block: syn::Block = syn::parse_quote!({
@@ -5356,7 +5411,7 @@ fn history_index_keeps_original_admission_through_background_dispatch() {
                         !calls.contains("identity"),
                         "background worker must not refresh the captured grant"
                     );
-                    assert!(calls.contains("run"));
+                    assert!(calls.contains("run_owned_cancellable"));
                 }
                 found.insert(name);
             }
@@ -5690,8 +5745,12 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
         } else {
             assert!(cli_calls.variants.contains(variant), "{helper} must read {variant}");
         }
-        assert!(cli_calls.calls.iter().any(|call| call == "read"));
+        let read_call = if variant == "Diff" { "read_diff_with_progress" } else { "read" };
+        assert!(cli_calls.calls.iter().any(|call| call == read_call), "{helper}");
     }
+    let target = parse("../crates/cli/src/target.rs");
+    let local_diff = impl_method(&target, "Local", "read_diff_with_progress");
+    assert!(history_call_names(&local_diff.block).contains("execute_read"));
     let stash = parse("../crates/cli/src/commands/stash.rs");
     let snapshot = stash
         .items
@@ -5870,9 +5929,26 @@ fn verified_mutation_registry_commands() -> BTreeSet<String> {
     let mut admitted_calls = OrderedReadCalls::default();
     admitted_calls.visit_block(&functions["execute_admitted_guarded_mutation"].block);
     assert!(!admitted_calls.calls.iter().any(|call| call == "admit"));
+    let admission = parse("../crates/workspace-runtime/src/repository_scope.rs");
+    let admission_helpers = free_functions(&admission);
+    let shared_guard = admission_helpers
+        .get("admit_and_validate_scheduled_repository")
+        .expect("shared scheduled admission helper");
     let mut local_guard = OrderedReadCalls::default();
     local_guard.visit_block(&functions["execute_guarded_mutation"].block);
-    assert!(local_guard.calls.iter().any(|call| call == "admit"));
+    assert_eq!(
+        local_guard
+            .calls
+            .iter()
+            .filter(|call| *call == "admit_and_validate_scheduled_repository")
+            .count(),
+        1
+    );
+    let mut shared_calls = OrderedReadCalls::default();
+    shared_calls.visit_block(&shared_guard.block);
+    let shared_position = |name| shared_calls.calls.iter().position(|call| call == name).unwrap();
+    assert!(shared_position("admit") < shared_position("run"));
+    assert!(shared_position("run") < shared_position("validate_repository_admission"));
     assert_eq!(
         local_guard
             .calls
@@ -6023,6 +6099,9 @@ fn typed_mutations_preserve_admission_and_mutation_queue() {
     let mut delegation = OrderedReadCalls::default();
     delegation.visit_block(&execute.block);
     assert!(delegation.calls.iter().any(|call| call == "execute_admitted_guarded_mutation"));
+    let admission = parse("../crates/workspace-runtime/src/repository_scope.rs");
+    let admission_helpers = free_functions(&admission);
+    queue.visit_block(&admission_helpers["admit_and_validate_scheduled_repository"].block);
     queue.visit_block(&admitted.block);
     assert_eq!(queue.kinds, ["Read", "Mutation"]);
     let dispatch = parse("src/ipc/dispatch.rs");
@@ -6078,8 +6157,13 @@ fn verified_transport_registry_commands() -> BTreeSet<String> {
     assert!(matches!(functions["dispatch_transport"].vis, syn::Visibility::Inherited));
     let mut local_guard = OrderedReadCalls::default();
     local_guard.visit_block(&functions["execute_guarded_transport"].block);
+    let admission_source = parse("../crates/workspace-runtime/src/repository_scope.rs");
+    let admission_helpers = free_functions(&admission_source);
+    let shared_guard = admission_helpers
+        .get("admit_and_validate_scheduled_repository")
+        .expect("shared scheduled admission helper");
     let mut scheduled_admission = ScheduledReadClosures::default();
-    scheduled_admission.visit_block(&functions["execute_guarded_transport"].block);
+    scheduled_admission.visit_block(&shared_guard.block);
     assert_eq!(scheduled_admission.bodies.len(), 1);
 
     let mut scheduled_execution = ScheduledReadClosures::default();
@@ -6093,10 +6177,23 @@ fn verified_transport_registry_commands() -> BTreeSet<String> {
     assert!(!admission.calls.iter().any(|call| call == "admit"));
     assert!(!admission.calls.iter().any(|call| call == "dispatch_transport"));
 
+    let mut shared_calls = OrderedReadCalls::default();
+    shared_calls.visit_block(&shared_guard.block);
+    let shared_pos = |name| shared_calls.calls.iter().position(|call| call == name).unwrap();
+    assert!(shared_pos("admit") < shared_pos("run"));
     let guard_pos = |name| local_guard.calls.iter().position(|call| call == name).unwrap();
-    assert!(guard_pos("admit") < guard_pos("run"));
-    assert!(guard_pos("admit") < guard_pos("execute_admitted_guarded_transport"));
-    assert_eq!(local_guard.calls.iter().filter(|call| *call == "admit").count(), 1);
+    assert!(
+        guard_pos("admit_and_validate_scheduled_repository")
+            < guard_pos("execute_admitted_guarded_transport")
+    );
+    assert_eq!(
+        local_guard
+            .calls
+            .iter()
+            .filter(|call| *call == "admit_and_validate_scheduled_repository")
+            .count(),
+        1
+    );
     assert_eq!(
         local_guard
             .calls
@@ -7567,17 +7664,49 @@ fn issue_tracker_commands_reach_the_grant_chokepoint_before_the_core_uses_bindin
         );
     }
     referenced.insert("list_issues_admitted".to_owned());
+    let preview = admitted.get("preview_admitted").expect("registered preview entrypoint");
+    assert!(history_call_names(&preview.block).contains("preview_admitted_with_request"));
+    let request =
+        admitted.get("preview_request_admitted").expect("registered preview request entrypoint");
+    let warm = admitted.get("warm_previews_admitted").expect("registered warm preview entrypoint");
+    for (function, delegate) in
+        [(request, "preview_admitted_with_request"), (warm, "warm_previews_inner")]
+    {
+        let mut calls = EngineScan::default();
+        for expression in select_branch_expressions(&function.block) {
+            calls.visit_expr(&expression);
+        }
+        assert!(calls.calls.contains(delegate));
+    }
+    let core_functions = free_functions(&core);
+    for helper in ["preview_admitted_with_request", "warm_previews_inner"] {
+        let function = core_functions.get(helper).expect("preview admission delegate");
+        assert!(history_call_names(&function.block).contains("preview_connection_admitted"));
+    }
+    referenced.insert("preview_connection_admitted".to_owned());
     assert_eq!(
         admitted.keys().cloned().collect::<BTreeSet<String>>(),
         referenced,
         "every core {CORE_ISSUE_TRACKER_MODULE}::*{CORE_ADMITTED_SUFFIX} function must be reached \
          from a registered command, and every reference must resolve to one"
     );
+    let forwarding = [
+        "list_assigned_admitted",
+        "list_open_admitted",
+        "preview_admitted",
+        "preview_request_admitted",
+        "warm_previews_admitted",
+    ];
     let skipping: Vec<&String> = admitted
         .iter()
         .filter(|(name, function)| {
-            let uses = NamedUses::of_block(CORE_ADMISSION_PARAMETER, &function.block);
-            let forwarded = delegating.contains(&name.as_str()) && uses.paths > 0;
+            let mut uses = NamedUses::of_block(CORE_ADMISSION_PARAMETER, &function.block);
+            if matches!(name.as_str(), "preview_request_admitted" | "warm_previews_admitted") {
+                for expression in select_branch_expressions(&function.block) {
+                    uses.visit_expr(&expression);
+                }
+            }
+            let forwarded = forwarding.contains(&name.as_str()) && uses.paths > 0;
             !typed_parameter_names(&function.sig)
                 .iter()
                 .any(|name| name == CORE_ADMISSION_PARAMETER)

@@ -14,7 +14,7 @@ import type { IpcError } from '@/types/generated/bindings'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
 import { ephemeralJobId } from '@/utils/jobId'
-import { errorMessage } from '@/utils/ipcError'
+import { errorMessage, isJobSuperseded } from '@/utils/ipcError'
 
 const GRAPH_DATE_MAP_JOB_PREFIX = 'graph-date-map:'
 const GRAPH_DATE_SELECTION_JOB_PREFIX = 'graph-date-selection:'
@@ -114,8 +114,11 @@ watch([insightsEnabled, () => props.snapshot, () => props.indexComplete, () => p
     insightsState.value = 'ready'
   } catch (reason: unknown) {
     if (!cancelled && generation === insightsGeneration) {
-      insightsState.value = 'error'
-      insightsError.value = errorMessage(reason, GRAPH_INSIGHTS_COPY.failed)
+      if (isJobSuperseded(reason)) insightsState.value = 'off'
+      else {
+        insightsState.value = 'error'
+        insightsError.value = errorMessage(reason, GRAPH_INSIGHTS_COPY.failed)
+      }
     }
   } finally {
     backgroundTasks.abandon(task)
@@ -153,7 +156,7 @@ async function applyDateBrush(): Promise<void> {
     dateSelection.value = selection
     resetInsightRows()
   } catch (reason: unknown) {
-    if (generation === insightsGeneration) {
+    if (generation === insightsGeneration && !isJobSuperseded(reason)) {
       insightsState.value = 'error'
       insightsError.value = errorMessage(reason, GRAPH_INSIGHTS_COPY.failed)
       dateSelection.value = null
@@ -248,7 +251,8 @@ watch([() => props.visibleStart, () => props.visibleCount, heatMetric, heatValue
       })
       heatValues.value = updated
     } catch (reason: unknown) {
-      if (generation === insightsGeneration && repository === props.repositoryKey && snapshot === props.snapshot) {
+      if (generation === insightsGeneration && repository === props.repositoryKey && snapshot === props.snapshot
+        && !isJobSuperseded(reason)) {
         insightsState.value = 'error'
         insightsError.value = errorMessage(reason, GRAPH_INSIGHTS_COPY.failed)
       }

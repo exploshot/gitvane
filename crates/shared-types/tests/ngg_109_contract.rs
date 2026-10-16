@@ -360,10 +360,12 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             has_parent: true,
             has_older_neighbor: false,
             branch_merged: Some(true),
+            branch_merge_target: Some("HEAD".into()),
             branch_checked_out: Some(false),
         },
         [
             "branchCheckedOut",
+            "branchMergeTarget",
             "branchMerged",
             "hasOlderNeighbor",
             "hasParent",
@@ -647,9 +649,10 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             branch_name: "main".into(),
             local_oid: "a".repeat(40),
             advertised_remote_oid: Some("b".repeat(40)),
+            remote_oid: "a".repeat(40),
             warnings: vec![]
         },
-        ["advertisedRemoteOid", "branchName", "localOid", "remoteName", "warnings"]
+        ["advertisedRemoteOid", "branchName", "localOid", "remoteName", "remoteOid", "warnings"]
     );
     checked.insert("PushWarning");
     let patch = WorktreeViewPatch {
@@ -673,9 +676,10 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             branch_name: "main".into(),
             local_oid: "a".repeat(40),
             advertised_remote_oid: None,
+            remote_oid: "a".repeat(40),
             warnings: vec![]
         },
-        ["advertisedRemoteOid", "branchName", "localOid", "remoteName", "warnings"]
+        ["advertisedRemoteOid", "branchName", "localOid", "remoteName", "remoteOid", "warnings"]
     );
     check!(
         BranchCreateRequest,
@@ -936,8 +940,11 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
     check!(ConsequenceBlocker, ConsequenceBlocker::WorktreeLocked, ["kind"]);
     check!(
         ConsequenceBlocker,
-        ConsequenceBlocker::BranchUnmerged { branch_name: "topic".into() },
-        ["branchName", "kind"]
+        ConsequenceBlocker::BranchUnmerged {
+            branch_name: "topic".into(),
+            checked_ref: "HEAD".into(),
+        },
+        ["branchName", "checkedRef", "kind"]
     );
     check!(ConsequenceBlocker, ConsequenceBlocker::DirtyWorktree, ["kind"]);
     check!(

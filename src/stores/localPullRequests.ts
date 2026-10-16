@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { markRaw } from 'vue'
 
-import { errorMessage } from '@/utils/ipcError'
+import { errorMessage, isJobSuperseded } from '@/utils/ipcError'
 import { ephemeralJobId } from '@/utils/jobId'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
@@ -224,6 +224,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         }
         if (isSuperseded(result)) { tasks.abandon(taskId); return false }
         if (result.status === 'error') {
+          if (isJobSuperseded(result.error)) { tasks.abandon(taskId); return false }
           fail(localPullRequestLoadError(result.error), result.error.message)
           return false
         }
@@ -238,6 +239,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         return true
       } catch (reason: unknown) {
         if (generation === this.generation && repoPath === this.repoPath) {
+          if (isJobSuperseded(reason)) { tasks.abandon(taskId); return false }
           const details = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)
           fail(LOCAL_PULL_REQUEST_COPY.loadFailed(details), details)
         } else tasks.abandon(taskId)
@@ -349,6 +351,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         if (opened.status === 'ok' && this.reviews[tabId] === review && review.generation === generation) tasks.submitted(taskId, job)
         if (this.reviews[tabId] !== review || review.generation !== generation) return false
         if (opened.status === 'error') {
+          if (isJobSuperseded(opened.error)) { tasks.abandon(taskId); return false }
           const message = opened.error.message
           reportCachedLoadFailure(tabId, review, message, () => this.loadReview(tabId))
           tasks.fail(taskId, message, retryAlways(() => { void this.loadReview(tabId) }), review.record === null)
@@ -373,6 +376,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         })
         if (this.reviews[tabId] !== review || review.generation !== generation) return false
         if (diff.status === 'error') {
+          if (isJobSuperseded(diff.error)) { tasks.abandon(taskId); return false }
           const message = diff.error.message
           reportCachedLoadFailure(tabId, review, message, () => this.loadReview(tabId))
           tasks.fail(taskId, message, retryAlways(() => { void this.loadReview(tabId) }), review.record === null)
@@ -399,6 +403,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         return this.reviews[tabId] === review && review.generation === generation
       } catch (reason: unknown) {
         if (this.reviews[tabId] === review && review.generation === generation) {
+          if (isJobSuperseded(reason)) { tasks.abandon(taskId); return false }
           const message = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)
           reportCachedLoadFailure(tabId, review, message, () => this.loadReview(tabId))
           tasks.fail(taskId, message, retryAlways(() => { void this.loadReview(tabId) }), review.record === null)
@@ -429,6 +434,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         if (result.status === 'ok' && this.reviews[tabId] === review && review.threads === threadsBeforeLoad) tasks.submitted(taskId, job)
         if (this.reviews[tabId] !== review || review.threads !== threadsBeforeLoad) return false
         if (result.status === 'error') {
+          if (isJobSuperseded(result.error)) { tasks.abandon(taskId); return false }
           const message = result.error.message
           tasks.fail(taskId, message, retryAlways(() => { void this.loadThreads(tabId) }))
           return false
@@ -443,6 +449,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         return true
       } catch (reason: unknown) {
         if (this.reviews[tabId] !== review || review.threads !== threadsBeforeLoad) return false
+        if (isJobSuperseded(reason)) { tasks.abandon(taskId); return false }
         const message = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)
         tasks.fail(taskId, message, retryAlways(() => { void this.loadThreads(tabId) }))
         return false

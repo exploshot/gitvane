@@ -16,12 +16,13 @@ pub use commit_index::{
     COMMIT_INDEX_MAX_NAMESPACES, COMMIT_INDEX_MAX_RANGE, COMMIT_INDEX_NAMESPACE_WORKING_SET_BYTES,
     CommitIndexTips, CommitIndexUpdate, append_indexed_commits, append_pinned_layout,
     begin_commit_index, begin_commit_index_with_checkpoint, cleanup_commit_index_batch,
-    commit_index_identity, evict_pinned_layouts_except_many, finish_commit_index,
-    get_commit_index_membership, get_commit_index_order, get_commit_index_row_origin,
-    get_commit_index_status, get_commit_index_tips, get_commit_layout_inputs, get_commit_position,
-    get_commit_range, get_commit_range_with_pin, get_pinned_layout_coverage,
-    get_repository_indexed_commit_nodes, put_commit_index_tips, rebind_commit_index_snapshot,
-    replace_commit_index_order,
+    commit_index_identity, commit_index_layout_is_complete,
+    commit_index_layout_is_complete_with_reads, evict_pinned_layouts_except_many,
+    finish_commit_index, get_commit_index_membership, get_commit_index_order,
+    get_commit_index_row_origin, get_commit_index_status, get_commit_index_tips,
+    get_commit_layout_inputs, get_commit_position, get_commit_range, get_commit_range_with_pin,
+    get_pinned_layout_coverage, get_repository_indexed_commit_nodes, invalidate_commit_index,
+    put_commit_index_tips, rebind_commit_index_snapshot, replace_commit_index_order,
 };
 
 mod account_registry;
@@ -220,11 +221,14 @@ pub use sql::agent_tooling::{
     MAX_TOOL_CALLS_PER_RUN, append_tool_call, list_tool_calls, put_model_provenance,
     set_server_activation,
 };
+pub use sql::flow_executions::{
+    FLOW_EXECUTION_PAGE_SIZE, create_flow_execution, get_flow_execution,
+    get_flow_execution_for_run, list_flow_executions, list_flow_executions_page,
+    list_running_flow_executions, update_flow_execution,
+};
 pub use sql::flows::{
-    FLOW_EXECUTION_PAGE_SIZE, create_flow, create_flow_execution, get_flow, get_flow_execution,
-    get_flow_execution_for_run, list_flow_executions, list_flow_executions_page, list_flows,
-    list_running_flow_executions, record_flow_simulation, save_flow_draft, save_flow_version,
-    set_flow_archived, update_flow_execution,
+    create_flow, get_flow, list_flows, record_flow_simulation, save_flow_draft, save_flow_version,
+    set_flow_archived,
 };
 pub use sql::microvm::{MicroVmRecord, MicroVmRepository, NewMicroVmRecord};
 pub use sql::network_mount::{

@@ -486,7 +486,8 @@ fn remove_worktree_with_branch_refuses_an_unmerged_branch() {
     assert_population(consequence.blockers.len(), EXPECTED_BLOCKER_COUNT, "unmerged blockers");
     assert!(matches!(
         &consequence.blockers[0],
-        ConsequenceBlocker::BranchUnmerged { branch_name } if branch_name == FEATURE_BRANCH
+        ConsequenceBlocker::BranchUnmerged { branch_name, checked_ref }
+            if branch_name == FEATURE_BRANCH && checked_ref == "HEAD"
     ));
 
     let err = git_engine::remove_worktree_with_branch(
@@ -504,6 +505,46 @@ fn remove_worktree_with_branch_refuses_an_unmerged_branch() {
         fixture.repo.find_branch(FEATURE_BRANCH, BranchType::Local).is_ok(),
         "the branch must survive a refusal"
     );
+}
+
+#[test]
+fn worktree_removal_preflight_uses_upstream_when_head_does_not_contain_branch() {
+    let fixture = build_fixture("remove-upstream-merged");
+    let worktree_path = add_feature_worktree(&fixture);
+    commit_ahead_of_main(&worktree_path);
+    let tip = fixture
+        .repo
+        .find_branch(FEATURE_BRANCH, BranchType::Local)
+        .unwrap()
+        .get()
+        .target()
+        .unwrap();
+    let main_tip = fixture.repo.head().unwrap().target().unwrap();
+    assert_ne!(main_tip, tip);
+    let commit = fixture.repo.find_commit(tip).unwrap();
+    fixture.repo.branch("integrated", &commit, false).unwrap();
+    fixture
+        .repo
+        .find_branch(FEATURE_BRANCH, BranchType::Local)
+        .unwrap()
+        .set_upstream(Some("integrated"))
+        .unwrap();
+
+    let consequence = git_engine::preview_worktree_removal_with_branch(
+        repo_path(&fixture),
+        &removal_request(&worktree_path),
+    )
+    .unwrap();
+    assert_population(consequence.deleted_refs.len(), EXPECTED_DELETED_REF_COUNT, "deleted refs");
+    assert!(consequence.blockers.is_empty());
+    git_engine::remove_worktree_with_branch(
+        repo_path(&fixture),
+        &removal_request(&worktree_path),
+        0,
+    )
+    .unwrap();
+    assert!(!Path::new(&worktree_path).exists());
+    assert!(fixture.repo.find_branch(FEATURE_BRANCH, BranchType::Local).is_err());
 }
 
 #[test]

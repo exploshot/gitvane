@@ -3,6 +3,7 @@ import { commands } from '@/api/ipcCommands'
 import { GUEST_LAYER_COPY, GUEST_LAYER_JOB_KEYS, GUEST_LAYER_ROWS } from '@/constants/settings'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { issueJobId } from '@/utils/jobId'
+import { isJobSuperseded } from '@/utils/ipcError'
 import type { GuestLayerStatus } from '@/types/generated/bindings'
 
 export type GuestLayerName = typeof GUEST_LAYER_ROWS[number]['name']
@@ -46,9 +47,11 @@ export const useGuestLayersStore = defineStore('guestLayers', {
         )
         this.statuses = result
         this.phase = 'ready'
-      } catch {
-        this.statuses = []
-        this.phase = 'unavailable'
+      } catch (reason: unknown) {
+        if (!isJobSuperseded(reason)) {
+          this.statuses = []
+          this.phase = 'unavailable'
+        }
       }
     },
     async fetch(name: GuestLayerName): Promise<void> {
@@ -68,8 +71,8 @@ export const useGuestLayersStore = defineStore('guestLayers', {
           { pollDuringRun: true },
         )
         await this.load()
-      } catch {
-        await this.load()
+      } catch (reason: unknown) {
+        if (!isJobSuperseded(reason)) await this.load()
       } finally {
         this.pending = null
         this.pendingFetch = null
@@ -98,8 +101,8 @@ export const useGuestLayersStore = defineStore('guestLayers', {
           { pollDuringRun: true },
         )
         await this.load()
-      } catch {
-        await this.load()
+      } catch (reason: unknown) {
+        if (!isJobSuperseded(reason)) await this.load()
       } finally {
         this.pending = null
       }
@@ -120,8 +123,8 @@ export const useGuestLayersStore = defineStore('guestLayers', {
           { pollDuringRun: true },
         )
         await this.load()
-      } catch {
-        await this.load()
+      } catch (reason: unknown) {
+        if (!isJobSuperseded(reason)) await this.load()
       } finally {
         this.pending = null
       }

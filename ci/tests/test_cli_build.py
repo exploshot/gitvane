@@ -41,10 +41,12 @@ class CliBuildMakeTests(unittest.TestCase):
                 path.touch()
         binary = root / 'bin'
         binary.mkdir()
-        for refused in ['nix', 'xcrun']:
-            path = binary / refused
-            path.write_text('#!/bin/sh\nexit 99\n')
-            path.chmod(0o700)
+        nix = binary / 'nix'
+        nix.write_text('#!/bin/sh\ntest "$1" = develop && test "$2" = --command || exit 99\nshift 2\nexec "$@"\n')
+        nix.chmod(0o700)
+        xcrun = binary / 'xcrun'
+        xcrun.write_text('#!/bin/sh\nexit 99\n')
+        xcrun.chmod(0o700)
         git = binary / 'git'
         git.write_text('#!/bin/sh\n'
                        'test "$1" = rev-parse && test "$2" = --git-path || exit 99\n'
@@ -55,7 +57,9 @@ class CliBuildMakeTests(unittest.TestCase):
         exporter = root / 'dagger-fixture'
         exporter.write_text(f'#!{sys.executable}\n' +
                             'import json, os, pathlib, sys\n' +
-                            'assert pathlib.Path(os.environ["LOCK"]).is_dir()\n' +
+                            'assert sys.argv[1:3] == ["-m", "ci"]\n' +
+                            'del sys.argv[1:3]\n' +
+                            'assert pathlib.Path(os.environ["LOCK"]).is_file()\n' +
                             'pathlib.Path(os.environ["CAPTURE"]).write_text(json.dumps(sys.argv[1:]))\n' +
                             'target = next(arg.removeprefix("--path=") for arg in sys.argv if arg.startswith("--path="))\n' +
                             'pathlib.Path(target).mkdir(exist_ok=True)\n' +
@@ -72,7 +76,7 @@ class CliBuildMakeTests(unittest.TestCase):
         helper = artifact.with_name('gitvane-structural-helper')
         helper.write_bytes(b'previous helper')
         helper.chmod(0o700)
-        command = ['make', 'build-cli', f'DAGGER_RUN={exporter}',
+        command = ['make', 'build-cli', f'DAGGER_CALL={exporter}',
                    'DAGGER_ENGINE=tcp://fixture.invalid:1234',
                    f'GATE_LOCK={lock}', f'MACOS_SDK={sdk}']
         if target is not None:
@@ -82,7 +86,7 @@ class CliBuildMakeTests(unittest.TestCase):
                                                'RESULT': str(status), 'LOCK': str(lock),
                                                'PATH': str(binary) + os.pathsep + os.environ['PATH']},
                                 capture_output=True, text=True)
-        self.assertFalse(lock.exists(), result.stderr)
+        self.assertTrue(lock.is_file(), result.stderr)
         if result.returncode == 0:
             releases = artifact.parent / install_cli.RELEASES
             self.assertEqual(set(artifact.parent.iterdir()), {artifact, helper, releases})

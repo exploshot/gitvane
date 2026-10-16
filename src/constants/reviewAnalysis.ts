@@ -47,6 +47,7 @@ export const REVIEW_ANALYSIS_COPY = {
   hotspotsUnavailable: 'File hotspots are unavailable.',
   ownersTitle: 'CODEOWNERS coverage gaps',
   ownersNoGaps: 'Every hotspot file has a matching owner rule.',
+  ownersAbsent: 'No CODEOWNERS file was found.',
   ownersUnavailable: 'CODEOWNERS coverage is unavailable.',
   ownersNotLive: (reason: string) => `Coverage is not live: ${reason}`,
   ownersWatchReason: {

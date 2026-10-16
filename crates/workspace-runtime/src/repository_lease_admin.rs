@@ -1,6 +1,7 @@
 use crate::lease_gate::{map_lease_error, repository_lease_request};
 use crate::repository_leases::{
-    RepositoryLeaseHandoff, RepositoryLocalLeaseBackend, RepositoryLocalLeasePermit,
+    RepositoryLeaseHandoff, RepositoryLeaseRepair, RepositoryLocalLeaseBackend,
+    RepositoryLocalLeasePermit,
 };
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use agents::{
@@ -72,6 +73,15 @@ pub fn inspect_repository_lease(
     let backend = RepositoryLocalLeaseBackend::new(scope, Arc::clone(&admission))?;
     let record = backend.current_record().map_err(|error| map_lease_error(&admission, error))?;
     Ok(record.as_ref().map(view))
+}
+
+pub fn repair_repository_lease(
+    scope: Arc<RepositoryScope>,
+    admission: Arc<RepositoryAdmission>,
+    dry_run: bool,
+) -> Result<RepositoryLeaseRepair, Error> {
+    let backend = RepositoryLocalLeaseBackend::new(scope, Arc::clone(&admission))?;
+    backend.repair(dry_run).map_err(|error| map_lease_error(&admission, error))
 }
 
 pub fn inspect_live_repository_lease(

@@ -19,9 +19,10 @@ import type { BranchIntegrationDefault } from '@/types/generated/bindings'
 const repository = useRepositoryStore()
 const settings = useSettingsStore()
 const actions = useRepositoryCommands()
-const { busy, pending, error, remotes, remotesLoading, remotesLoaded, fetchOutcome, pushOutcome } = actions
+const { busy, pending, error, remotes, remotesLoading, remotesLoaded, remotesCancelled, fetchOutcome, pushOutcome } = actions
 useStoreStatusTask({ kind: 'component-progress', active: () => remotesLoading.value,
   repoPath: () => repository.repoPath, subject: () => copy.loading,
+  cancelled: () => remotesCancelled.value,
   failure: () => error.value })
 const selected = ref('')
 const prune = ref<boolean>(ENGINE_FETCH_DEFAULTS.prune)
@@ -154,6 +155,10 @@ watch([() => repository.repoPath, () => repository.activeTabId, () => repository
       <div class="gc-settings-row">
         <span class="gc-settings-label">{{ copy.advertisedOid }}</span>
         <span class="gc-settings-value" data-settings-engine-advertised-oid>{{ pushOutcome.advertisedRemoteOid ?? copy.advertisedUnknown }}</span>
+      </div>
+      <div class="gc-settings-row">
+        <span class="gc-settings-label">{{ copy.remoteOid }}</span>
+        <span class="gc-settings-value" data-settings-engine-remote-oid>{{ pushOutcome.remoteOid }}</span>
       </div>
     </GcSettingsGroup>
   </template>

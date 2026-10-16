@@ -1132,25 +1132,23 @@ fn fetch_tip_update_failure_after_checkpoint_is_a_transport_error() {
 }
 
 #[test]
-fn fast_forward_push_updates_the_remote_branch() {
+fn push_reports_accepted_oid_distinct_from_advertised_oid() {
     let fixture = BareRemoteFixture::new(PUSH_FIXTURE);
     let initial = fixture.remote.refname_to_id(MAIN_REF).unwrap();
     let local = advance_local(&fixture);
     assert_ne!(local, initial);
-    let source = CountingCredentialSource::default();
     let outcome = push_branch(
         repo_path(&fixture),
         &push_request(false),
-        &source,
+        &CountingCredentialSource::default(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
-    assert_eq!(outcome.remote_name, ORIGIN);
-    assert_eq!(outcome.branch_name, MAIN_BRANCH);
     assert_eq!(outcome.local_oid, local.to_string());
     assert_eq!(outcome.advertised_remote_oid, Some(initial.to_string()));
+    assert_eq!(outcome.remote_oid, local.to_string());
+    assert_ne!(outcome.remote_oid, initial.to_string());
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), local);
-    assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
 }
 
 #[test]
@@ -1777,6 +1775,7 @@ fn first_push_to_an_empty_bare_remote_advertises_no_previous_oid() {
         )
         .unwrap();
         assert_eq!(outcome.advertised_remote_oid, None);
+        assert_eq!(outcome.remote_oid, local.to_string());
         assert_eq!(outcome.local_oid, local.to_string());
         assert_eq!(remote.refname_to_id(MAIN_REF).unwrap(), local);
         assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);

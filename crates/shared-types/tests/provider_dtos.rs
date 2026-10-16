@@ -62,8 +62,8 @@ fn provider_review_pages_preserve_the_section_discriminator() {
     let pages = vec![
         serde_json::json!({"kind":"files","page":{"items":[],"nextCursor":null}}),
         serde_json::json!({"kind":"comments","page":{"items":[],"nextCursor":null}}),
-        serde_json::json!({"kind":"checks","page":{"items":[],"nextCursor":null}}),
-        serde_json::json!({"kind":"statuses","page":{"items":[],"nextCursor":null}}),
+        serde_json::json!({"kind":"checks","page":{"items":[],"nextCursor":null,"diagnostics":[]}}),
+        serde_json::json!({"kind":"statuses","page":{"items":[],"nextCursor":null,"diagnostics":[]}}),
     ];
     assert_eq!(pages.len(), 4);
     for value in pages {

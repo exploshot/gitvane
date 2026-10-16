@@ -454,7 +454,7 @@ async fn a_recorded_identity_that_no_longer_matches_its_path_is_not_restored() {
 }
 
 #[tokio::test]
-async fn revoking_a_mismatched_grant_reports_no_success_and_leaves_nothing_reachable() {
+async fn revoking_a_mismatched_durable_grant_removes_it_and_leaves_nothing_reachable() {
     let root = tempfile::tempdir().unwrap();
     let data = root.path().join("data");
     std::fs::create_dir(&data).unwrap();
@@ -479,16 +479,13 @@ async fn revoking_a_mismatched_grant_reports_no_success_and_leaves_nothing_reach
     );
     seed_repository_scope(&sql_store).unwrap();
 
-    assert!(
-        !revoke_repository_scope(&sql_store, stale_identity.as_str()).unwrap(),
-        "a grant that was never restored must not report a successful revocation"
-    );
+    assert!(revoke_repository_scope(&sql_store, stale_identity.as_str()).unwrap());
     let refused = list_branches(text(&occupant)).await.unwrap_err();
     assert_eq!(refused, opaque_refusal());
     let retained =
         store::load_authorized_repositories(&sql_store, store::DurableGrantee::Gui).unwrap();
-    assert_eq!(retained.grants.len(), 1);
-    assert_eq!(retained.grants[0].identity, stale_identity.as_str());
+    assert_eq!(retained.grants.len(), 0);
+    assert!(!revoke_repository_scope(&sql_store, stale_identity.as_str()).unwrap());
 }
 
 #[tokio::test]

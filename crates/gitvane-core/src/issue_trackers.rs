@@ -52,8 +52,6 @@ const PREVIEW_REQUEST_ID_CAPACITY: usize = 64;
 
 pub type JiraPreviewFactory =
     dyn Fn(&TrackerConnection, JiraCredential) -> Result<JiraClient, Error> + Send + Sync;
-pub type JiraPreviewCredentialLoader =
-    dyn Fn(&ValidatedTrackerConnection) -> Result<Option<JiraCredential>, Error> + Send + Sync;
 
 pub type IssueListKey = (String, String, String, String, TrackerIssueQuery, u32);
 type PreviewClients = HashMap<String, PreviewClientEntry>;
@@ -430,7 +428,7 @@ pub struct TrackerService {
     cache: PreviewCache,
     preview_clients: Mutex<PreviewClients>,
     jira_preview_factory: Arc<JiraPreviewFactory>,
-    jira_preview_credential_loader: Arc<JiraPreviewCredentialLoader>,
+    jira_credentials: Arc<OsJiraCredentialStore>,
     preview_requests: StdMutex<PreviewRequests>,
     issue_lists: IssueListCache,
     project_lists: ProjectListCache,
@@ -539,7 +537,7 @@ impl TrackerService {
             store,
             credentials,
             http,
-            Arc::new(OsJiraCredentialStore::load),
+            Arc::new(OsJiraCredentialStore::default()),
             Arc::new(|connection, credential| {
                 JiraClient::new(ValidatedTrackerConnection::new(connection)?, credential)
             }),
@@ -550,7 +548,7 @@ impl TrackerService {
         store: Arc<store::SqlStore>,
         credentials: Arc<dyn TrackerCredentialStore>,
         http: Arc<dyn TrackerHttpClient>,
-        jira_preview_credential_loader: Arc<JiraPreviewCredentialLoader>,
+        jira_credentials: Arc<OsJiraCredentialStore>,
         jira_preview_factory: Arc<JiraPreviewFactory>,
     ) -> Self {
         Self {
@@ -561,7 +559,7 @@ impl TrackerService {
             cache: PreviewCache::default(),
             preview_clients: Mutex::new(HashMap::new()),
             jira_preview_factory,
-            jira_preview_credential_loader,
+            jira_credentials,
             preview_requests: StdMutex::new(PreviewRequests::default()),
             issue_lists: IssueListCache::default(),
             project_lists: ProjectListCache::new(),
@@ -605,7 +603,7 @@ impl TrackerService {
                 self.credentials.load(&validated)?.map(PreviewCredential::YouTrack)
             }
             TrackerSource::Jira => {
-                (self.jira_preview_credential_loader)(&validated)?.map(PreviewCredential::Jira)
+                self.jira_credentials.load(&validated)?.map(PreviewCredential::Jira)
             }
         };
         let fingerprint = credential.as_ref().map(PreviewCredential::fingerprint);
@@ -632,7 +630,7 @@ impl TrackerService {
                     as Arc<dyn PreviewFetcher>)
             }
             Some(PreviewCredential::YouTrack(token)) => Some(Arc::new(
-                self.http.client(validated, token)?.with_assets(Arc::clone(&self.assets)),
+                self.http.client(validated, token)?.with_assets(Arc::clone(&self.assets))?,
             )
                 as Arc<dyn PreviewFetcher>),
             None => None,
@@ -926,7 +924,7 @@ pub async fn connect_jira_impl(
     let previous = previous_connection_at_origin(service, &canonical).await?;
     service.invalidate_connection(&canonical.connection_id).await?;
     let validated = ValidatedTrackerConnection::new(&canonical)?;
-    OsJiraCredentialStore::save(&validated, &credential)?;
+    service.jira_credentials.save(&validated, &credential)?;
     let store = Arc::clone(&service.store);
     let saved = canonical.clone();
     let persisted = blocking_store(move || store::put_tracker_connection(&store, &saved)).await;
@@ -934,7 +932,7 @@ pub async fn connect_jira_impl(
         canonical,
         previous.is_some(),
         || persisted,
-        || OsJiraCredentialStore::disconnect(&validated),
+        || service.jira_credentials.disconnect(&validated),
     )
 }
 
@@ -961,7 +959,7 @@ pub async fn disconnect_impl(
     let validated = ValidatedTrackerConnection::new(&canonical)?;
     match canonical.source {
         TrackerSource::YouTrack => service.credentials.disconnect(&validated)?,
-        TrackerSource::Jira => OsJiraCredentialStore::disconnect(&validated)?,
+        TrackerSource::Jira => service.jira_credentials.disconnect(&validated)?,
     }
     if previous.is_some() {
         let store = Arc::clone(&service.store);

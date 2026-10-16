@@ -29,11 +29,12 @@ use openssl::x509::extension::{BasicConstraints, SubjectAlternativeName};
 use openssl::x509::{X509, X509NameBuilder};
 use providers::contract::auth::{ApiCredentialStore, ApiToken};
 use providers::contract::identity::AccountScope;
+use providers::credential_store::{CREDENTIAL_STORE_DEADLINE, Keychain, read_with, retry_all};
 use providers::issue_tracker::{
     TrackerClient, TrackerCredentialStore, TrackerHttpClient, TrackerTrustRoots,
     ValidatedTrackerConnection, credential_fingerprint,
 };
-use providers::jira::{JiraClient, JiraCredential};
+use providers::jira::{JiraClient, JiraCredential, OsJiraCredentialStore};
 use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};
 use shared_errors::{Error, Result};
 use shared_types::provider::{
@@ -52,6 +53,9 @@ const TRACKER_LOCK_WAIT: Duration = Duration::from_millis(100);
 const JIRA_PREVIEW_TEST_TIMEOUT: Duration = Duration::from_millis(100);
 const JIRA_PREVIEW_TEST_HOST: &str = "fixture.atlassian.net";
 const JIRA_PREVIEW_TEST_ENDPOINT: &str = "127.0.0.1:9";
+const JIRA_TEST_EMAIL: &str = "fixture@example.com";
+const JIRA_CACHE_WAIT: Duration = Duration::from_millis(500);
+const JIRA_TIMEOUT_MARGIN: Duration = Duration::from_millis(500);
 const MAX_REQUEST_HEADER_BYTES: usize = 16_384;
 const CERTIFICATE_SERIAL: u32 = 1538;
 const LOOPBACK_NO_PROXY: &str = "localhost,127.0.0.1";
@@ -365,6 +369,48 @@ async fn provider_connect_restore_map_stateful_read_and_disconnect_use_injected_
 
 #[derive(Default)]
 struct TrackerCredentials(Mutex<HashMap<String, String>>);
+
+#[derive(Default)]
+struct MemoryKeychain {
+    records: Mutex<HashMap<(String, String), Vec<u8>>>,
+}
+
+impl MemoryKeychain {
+    fn identity(&self) -> (String, String, Vec<u8>) {
+        let records = self.records.lock().unwrap();
+        assert_eq!(records.len(), 1);
+        let ((service, account), bytes) = records.iter().next().unwrap();
+        (service.clone(), account.clone(), bytes.clone())
+    }
+}
+
+impl Keychain for MemoryKeychain {
+    fn read(
+        &self,
+        service: &str,
+        account: &str,
+    ) -> std::result::Result<Option<Vec<u8>>, keyring::Error> {
+        Ok(self.records.lock().unwrap().get(&(service.to_owned(), account.to_owned())).cloned())
+    }
+
+    fn write(
+        &self,
+        service: &str,
+        account: &str,
+        bytes: &[u8],
+    ) -> std::result::Result<(), keyring::Error> {
+        self.records
+            .lock()
+            .unwrap()
+            .insert((service.to_owned(), account.to_owned()), bytes.to_vec());
+        Ok(())
+    }
+
+    fn delete(&self, service: &str, account: &str) -> std::result::Result<(), keyring::Error> {
+        self.records.lock().unwrap().remove(&(service.to_owned(), account.to_owned()));
+        Ok(())
+    }
+}
 
 impl TrackerCredentialStore for TrackerCredentials {
     fn load(&self, connection: &ValidatedTrackerConnection) -> Result<Option<ApiToken>> {
@@ -882,13 +928,17 @@ async fn jira_preview_client_construction_is_reused_across_hovers()
         .build()?;
     let constructions = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&constructions);
+    let jira_credentials =
+        Arc::new(OsJiraCredentialStore::with_keychain(Arc::new(MemoryKeychain::default())));
+    jira_credentials.save(
+        &ValidatedTrackerConnection::new(&connection)?,
+        &JiraCredential::new(JIRA_TEST_EMAIL, ApiToken::new(TRACKER_TOKEN)?)?,
+    )?;
     let service = TrackerService::with_jira_preview_dependencies(
         Arc::clone(&sql),
         Arc::new(TrackerCredentials::default()),
         Arc::new(TrackerHttp(Vec::new())),
-        Arc::new(|_| {
-            JiraCredential::new("fixture@example.com", ApiToken::new(TRACKER_TOKEN)?).map(Some)
-        }),
+        jira_credentials,
         Arc::new(move |connection, credential| {
             counted.fetch_add(1, Ordering::SeqCst);
             let validated = ValidatedTrackerConnection::new(connection)?;
@@ -912,7 +962,7 @@ async fn jira_preview_client_construction_is_reused_across_hovers()
 }
 
 #[tokio::test]
-async fn jira_peer_credential_rotation_and_removal_revalidate_cached_preview_client()
+async fn jira_peer_rotation_after_timed_out_read_revalidates_cached_preview_client()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
     let root = tempfile::tempdir()?;
     let repo = git2::Repository::init(root.path().join("repo"))?;
@@ -922,16 +972,17 @@ async fn jira_peer_credential_rotation_and_removal_revalidate_cached_preview_cli
         .to_str()
         .ok_or("invalid repository path")?
         .to_owned();
-    let sql = Arc::new(store::open_app_sql_store(root.path())?);
+    let primary_store = Arc::new(store::open_app_sql_store(root.path())?);
+    let peer_store = Arc::new(store::open_peer_sql_store(root.path())?);
     let connection = TrackerConnection {
         connection_id: "jira-credential-peer".to_owned(),
         base_url: format!("https://{JIRA_PREVIEW_TEST_HOST}/"),
         label: "Jira".to_owned(),
         source: shared_types::TrackerSource::Jira,
     };
-    store::put_tracker_connection(&sql, &connection)?;
+    store::put_tracker_connection(&primary_store, &connection)?;
     store::put_repository_tracker_binding(
-        &sql,
+        &primary_store,
         &RepositoryTrackerBinding {
             repository_path: path.clone(),
             connection_id: connection.connection_id.clone(),
@@ -943,23 +994,37 @@ async fn jira_peer_credential_rotation_and_removal_revalidate_cached_preview_cli
         .resolve(JIRA_PREVIEW_TEST_HOST, JIRA_PREVIEW_TEST_ENDPOINT.parse()?)
         .timeout(JIRA_PREVIEW_TEST_TIMEOUT)
         .build()?;
-    let peer_credential = Arc::new(Mutex::new(Some(TRACKER_TOKEN)));
-    let loaded = Arc::clone(&peer_credential);
+    let keychain = Arc::new(MemoryKeychain::default());
+    let primary_credentials =
+        Arc::new(OsJiraCredentialStore::with_keychain(Arc::clone(&keychain) as Arc<dyn Keychain>));
+    let peer_credentials =
+        Arc::new(OsJiraCredentialStore::with_keychain(Arc::clone(&keychain) as Arc<dyn Keychain>));
+    let validated = ValidatedTrackerConnection::new(&connection)?;
+    primary_credentials
+        .save(&validated, &JiraCredential::new(JIRA_TEST_EMAIL, ApiToken::new(TRACKER_TOKEN)?)?)?;
     let observed = Arc::new(Mutex::new(Vec::<[u8; 32]>::new()));
     let recorded = Arc::clone(&observed);
-    let service = TrackerService::with_jira_preview_dependencies(
-        Arc::clone(&sql),
+    let primary_transport = transport.clone();
+    let primary = TrackerService::with_jira_preview_dependencies(
+        primary_store,
         Arc::new(TrackerCredentials::default()),
         Arc::new(TrackerHttp(Vec::new())),
-        Arc::new(move |_| {
-            loaded
-                .lock()
-                .unwrap()
-                .map(|token| JiraCredential::new("fixture@example.com", ApiToken::new(token)?))
-                .transpose()
-        }),
+        primary_credentials,
         Arc::new(move |connection, credential| {
             recorded.lock().unwrap().push(credential.fingerprint());
+            JiraClient::with_client(
+                ValidatedTrackerConnection::new(connection)?,
+                credential,
+                primary_transport.clone(),
+            )
+        }),
+    );
+    let peer = TrackerService::with_jira_preview_dependencies(
+        peer_store,
+        Arc::new(TrackerCredentials::default()),
+        Arc::new(TrackerHttp(Vec::new())),
+        Arc::clone(&peer_credentials),
+        Arc::new(move |connection, credential| {
             JiraClient::with_client(
                 ValidatedTrackerConnection::new(connection)?,
                 credential,
@@ -968,23 +1033,46 @@ async fn jira_peer_credential_rotation_and_removal_revalidate_cached_preview_cli
         }),
     );
     assert!(matches!(
-        preview_test(&service, &path, &connection.connection_id, "PC-2243").await?,
+        preview_test(&primary, &path, &connection.connection_id, "PC-2243").await?,
         TrackerIssueOutcome::Unavailable { .. }
     ));
-    let first =
-        JiraCredential::new("fixture@example.com", ApiToken::new(TRACKER_TOKEN)?)?.fingerprint();
-    let second = JiraCredential::new("fixture@example.com", ApiToken::new(ROTATED_TRACKER_TOKEN)?)?
-        .fingerprint();
+    let first = JiraCredential::new(JIRA_TEST_EMAIL, ApiToken::new(TRACKER_TOKEN)?)?.fingerprint();
+    let second =
+        JiraCredential::new(JIRA_TEST_EMAIL, ApiToken::new(ROTATED_TRACKER_TOKEN)?)?.fingerprint();
     assert_eq!(observed.lock().unwrap().as_slice(), &[first]);
-    *peer_credential.lock().unwrap() = Some(ROTATED_TRACKER_TOKEN);
+    let (service_name, account_name, old_record) = keychain.identity();
+    peer_credentials.save(
+        &validated,
+        &JiraCredential::new(JIRA_TEST_EMAIL, ApiToken::new(ROTATED_TRACKER_TOKEN)?)?,
+    )?;
+    let (release, held) = mpsc::channel::<()>();
+    let started = Instant::now();
+    let timed_out = read_with(&service_name, &account_name, move || {
+        held.recv().expect("release late Jira credential read");
+        Ok(Some(old_record))
+    });
     assert!(matches!(
-        preview_test(&service, &path, &connection.connection_id, "PC-2244").await?,
+        timed_out,
+        Err(Error::CredentialStoreUnavailable {
+            reason: shared_errors::CredentialStoreUnavailableReason::PromptPending,
+        })
+    ));
+    assert!(started.elapsed() < CREDENTIAL_STORE_DEADLINE + JIRA_TIMEOUT_MARGIN);
+    release.send(())?;
+    std::thread::sleep(JIRA_CACHE_WAIT);
+    retry_all()?;
+    assert!(matches!(
+        preview_test(&primary, &path, &connection.connection_id, "PC-2244").await?,
         TrackerIssueOutcome::Unavailable { .. }
     ));
     assert_eq!(observed.lock().unwrap().as_slice(), &[first, second]);
-    *peer_credential.lock().unwrap() = None;
     assert!(matches!(
-        preview_test(&service, &path, &connection.connection_id, "PC-2245").await?,
+        preview_test(&peer, &path, &connection.connection_id, "PC-2246").await?,
+        TrackerIssueOutcome::Unavailable { .. }
+    ));
+    peer_credentials.disconnect(&validated)?;
+    assert!(matches!(
+        preview_test(&primary, &path, &connection.connection_id, "PC-2245").await?,
         TrackerIssueOutcome::SignInRequired { .. }
     ));
     assert_eq!(observed.lock().unwrap().as_slice(), &[first, second]);

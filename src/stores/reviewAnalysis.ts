@@ -673,6 +673,11 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         && (reportableFailure(this.active) !== undefined || reportableFailedPages(this.active).length > 0)
       const recoveryForPage = (ordinal: number): ReviewAnalysisRecovery | null =>
         this.active.failures[failureSource(REVIEW_FAILURE_SOURCE.page, String(ordinal))]?.recovery ?? null
+      const recoveryForMessage = (): ReviewAnalysisRecovery | null => {
+        const owned = reportableFailure(this.active)?.recovery ?? null
+        if (owned !== null || reportableFailedPages(this.active).some(ordinal => recoveryForPage(ordinal) === 'linkLocalRepository')) return owned
+        return this.active.repositoryUnavailable ? this.active.recovery : null
+      }
       const canRecover = (recovery: ReviewAnalysisRecovery | null): boolean =>
         recovery === null || recoveryActions.has(toRaw(this))
       const recoveryLabel = (recovery: ReviewAnalysisRecovery | null): string =>
@@ -710,14 +715,13 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           action: pageAction(ordinal) }, { toast: false })
       }
       const action = {
-        label: recoveryLabel(record.repositoryUnavailable ? record.recovery : failure?.recovery ?? null),
-        disabled: () => !canRetry() || !canRecover(this.active.repositoryUnavailable
-          ? this.active.recovery : reportableFailure(this.active)?.recovery ?? null),
+        label: recoveryLabel(recoveryForMessage()),
+        disabled: () => !canRetry() || !canRecover(recoveryForMessage()),
         run: async () => {
           if (!canRetry()) return
           const current = this.active
           const currentFailure = reportableFailure(current)
-          if (await runRecovery(current.repositoryUnavailable ? current.recovery : currentFailure?.recovery ?? null)) return
+          if (await runRecovery(recoveryForMessage())) return
           const currentFailedPages = reportableFailedPages(current)
           if (currentFailure !== undefined || current.manifest === null
             || currentFailedPages.some(ordinal => current.pageRecoveries[ordinal] === 'reanalyze')) {

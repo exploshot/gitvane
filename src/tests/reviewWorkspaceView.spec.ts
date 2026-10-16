@@ -1073,6 +1073,7 @@ describe('GcReviewWorkspaceView', () => {
     { failure: 'picker', expected: REVIEW_REPOSITORY_LINK_COPY.pickerFailed },
     { failure: 'link', expected: REVIEW_REPOSITORY_LINK_COPY.failed },
   ])('shows mapped toast copy for a $failure failure', async ({ failure, expected }) => {
+    fixtureAnalysis.mockResolvedValue({ status: 'error', error: { code: 'repository_not_in_session', message: 'Unlinked' } })
     commands.resolveReviewTabRepository.mockResolvedValue({ status: 'error', error: { code: 'not_found', message: 'Unlinked' } })
     const rawMessage = 'Internal repository path /private/secret'
     commands.openRepository.mockResolvedValue(failure === 'picker'
@@ -1093,6 +1094,7 @@ describe('GcReviewWorkspaceView', () => {
   })
 
   it('uses a PR-specific link command and maps a mismatched selection to a toast', async () => {
+    fixtureAnalysis.mockResolvedValue({ status: 'error', error: { code: 'repository_not_in_session', message: 'Unlinked' } })
     commands.resolveReviewTabRepository.mockResolvedValue({ status: 'error', error: { code: 'not_found', message: 'Unlinked' } })
     commands.openRepository.mockResolvedValue({ status: 'ok', data: { kind: 'local', path: '/other' } })
     commands.linkReviewTabRepository.mockResolvedValue({ status: 'error', error: { code: 'not_found', message: 'Mismatched' } })
@@ -1111,6 +1113,7 @@ describe('GcReviewWorkspaceView', () => {
 
   it('releases the repository picker while linked analysis remains pending in Background jobs', async () => {
     fixtureAnalysis.mockResolvedValue({ status: 'ok', data: analysis() })
+    fixtureAnalysis.mockResolvedValueOnce({ status: 'error', error: { code: 'repository_not_in_session', message: 'Unlinked' } })
     commands.resolveReviewTabRepository.mockResolvedValue({ status: 'error', error: { code: 'not_found', message: 'Unlinked' } })
     commands.openRepository.mockResolvedValue({ status: 'ok', data: { kind: 'local', path: '/selected' } })
     commands.linkReviewTabRepository.mockResolvedValue({ status: 'ok', data: null })

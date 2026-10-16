@@ -72,7 +72,7 @@ function publishAccountFailures(pages: readonly PrInboxPage[]): void {
   for (const status of pages.flatMap(page => page.accounts)) {
     const subject = prInboxAccountMessageKey(status.connectionId, status.bucket)
     const failureSubject = prInboxAccountFailureMessageKey(status.connectionId)
-    if (status.state.kind === 'credentialPending' || status.state.kind === 'reconnectRequired'
+    if (status.state.kind === 'complete' || status.state.kind === 'credentialPending' || status.state.kind === 'reconnectRequired'
       && providers.accountStates.some(state => state.account.connectionId === status.connectionId
         && state.kind === 'credentialPending')) {
       messages.dismissKey(subject)

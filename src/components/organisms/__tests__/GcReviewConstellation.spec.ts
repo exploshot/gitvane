@@ -22,7 +22,6 @@ import {
   REVIEW_NODE_EXPANSION_BATCH_LIMIT,
 } from '@/constants/reviewAnalysis'
 import {
-  REVIEW_CANVAS_CARD_PREVIEW_LINES,
   REVIEW_CANVAS_FIT_PADDING_PX,
   REVIEW_CANVAS_FOCUS_INSETS,
   REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX,
@@ -1189,12 +1188,13 @@ describe('GcReviewConstellation', () => {
     const node = wrapper.get('[data-review-canvas-node="section:docs:guide"]')
     const sizeBefore = node.attributes('style')
     const pending = card(wrapper, 'guide').get('[data-review-canvas-diff]')
-    expect(pending.attributes('aria-busy')).toBe('true')
-    expect(pending.findAll('.review-canvas-expanded-skeleton-line')).toHaveLength(REVIEW_CANVAS_CARD_PREVIEW_LINES)
+    expect(pending.attributes('aria-busy')).toBeUndefined()
+    expect(pending.find('.review-canvas-expanded-pending').exists()).toBe(false)
+    expect(pending.find('.diff-viewport').exists()).toBe(false)
 
     await wrapper.setProps({ fileDiffs: { docs: { diff: diffOf('docs/request.md'), loading: false, error: null } } })
     expect(node.attributes('style')).toBe(sizeBefore)
-    expect(card(wrapper, 'guide').get('[data-review-canvas-diff]').attributes('aria-busy')).toBe('false')
+    expect(card(wrapper, 'guide').get('[data-review-canvas-diff]').attributes('aria-busy')).toBeUndefined()
     expect(card(wrapper, 'guide').find('.review-canvas-expanded-pending').exists()).toBe(false)
     expect(card(wrapper, 'guide').find('.diff-viewport').exists()).toBe(true)
   })

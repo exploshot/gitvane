@@ -466,7 +466,7 @@ it('keeps range A failed when range B succeeds', async () => {
   scope.stop()
 })
 
-it('publishes a repeated range failure after a Background jobs retry', async () => {
+it('re-surfaces a repeated range failure with the same identity after a Background jobs retry', async () => {
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'retry-failure',
     indexedCount: 1, totalCount: 1, isComplete: true } })
   commands.getCommitRange.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Range unavailable' } })
@@ -477,6 +477,7 @@ it('publishes a repeated range failure after a Background jobs retry', async () 
   expect(tasks.failures).toHaveLength(1)
   expect(useMessagesStore().items).toHaveLength(1)
   const firstId = tasks.failures[0]!.id
+  const messageId = useMessagesStore().items[0]!.id
   tasks.retry(firstId)
   expect(tasks.failures).toHaveLength(0)
   await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS * INDEX_FAILURE_MAX_ATTEMPTS)
@@ -484,6 +485,8 @@ it('publishes a repeated range failure after a Background jobs retry', async () 
   expect(tasks.failures).toHaveLength(1)
   expect(tasks.failures[0]?.id).not.toBe(firstId)
   expect(useMessagesStore().items).toHaveLength(1)
+  expect(useMessagesStore().items[0]?.id).toBe(messageId)
+  expect(useMessagesStore().items[0]?.count).toBe(2)
   expect(useMessagesStore().items[0]?.text).toBe('Range unavailable')
   scope.stop()
 })

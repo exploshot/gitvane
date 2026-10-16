@@ -39,18 +39,35 @@ it('silently releases a rejected superseded message action', async () => {
   expect(useToastStore().items).toHaveLength(1)
 })
 
-it('does not globally discard a forwarded keychain error', () => {
+it('keeps one keychain failure per account and re-surfaces a repeated account failure', () => {
   const messages = useMessagesStore()
   for (const account of ['one', 'one', 'two']) messages.add({
     key: 'keychain', failure: { kind: 'provider', code: CREDENTIAL_STORE_UNAVAILABLE_CODE, provider: account },
     severity: 'error', source: 'Provider', text: 'Keychain access is waiting for approval.',
   })
-  expect(messages.items).toMatchObject([{ count: 3, failure: { code: CREDENTIAL_STORE_UNAVAILABLE_CODE } }])
-  expect(useToastStore().items).toHaveLength(1)
+  expect(messages.items).toMatchObject([
+    { count: 2, failure: { code: CREDENTIAL_STORE_UNAVAILABLE_CODE, provider: 'one' } },
+    { count: 1, failure: { code: CREDENTIAL_STORE_UNAVAILABLE_CODE, provider: 'two' } },
+  ])
+  expect(useToastStore().items).toHaveLength(2)
+  expect(new Set(messages.items.map(item => item.id)).size).toBe(2)
+  expect(new Set(messages.items.map(item => item.identity.subject)).size).toBe(2)
   messages.clear()
   messages.add({ key: 'again', failure: { kind: 'provider', code: CREDENTIAL_STORE_UNAVAILABLE_CODE, provider: 'one' },
     severity: 'error', source: 'Provider', text: 'Keychain access is waiting for approval.' })
   expect(messages.items).toHaveLength(1)
+})
+
+it('keeps identical coded repository failures separate and repeats only within one repository', () => {
+  const messages = useMessagesStore()
+  for (const repository of ['/first', '/second', '/first']) messages.add({
+    key: 'repository-error', failure: { kind: 'repository-load', code: 'git', repository },
+    severity: 'error', source: 'Repository', text: 'History failed',
+  })
+  expect(messages.items).toHaveLength(2)
+  expect(messages.items.map(item => item.failure?.repository)).toEqual(['/second', '/first'])
+  expect(messages.items.map(item => item.count)).toEqual([1, 2])
+  expect(useToastStore().items).toHaveLength(2)
 })
 
 it.each([REPOSITORY_PROVIDER_LEASE_BUSY_CODE])(

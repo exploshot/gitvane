@@ -68,6 +68,7 @@ const props = withDefaults(defineProps<{
   pageRecoveries: () => ({}),
 })
 const emit = defineEmits<{
+  analyze: []
   selectAnchor: [anchor: ReviewAnchor]
   selectStack: [stack: ReviewStack | null]
   setDensity: [request: SetReviewDensityRequest]
@@ -351,6 +352,7 @@ function updateRouteNode(request: SetReviewNodeExpandedRequest): void {
         :line="copy.noPlanTitle"
         :detail="emptyDetail"
       />
+      <GcButton v-if="analysis === null && !needsRepository" variant="primary" @click="emit('analyze')">{{ copy.analyze }}</GcButton>
     </div>
     <template v-if="analysis !== null && !needsRepository">
       <GcOwnershipGaps :result="ownership.result.value" :freshness="ownership.freshness.value" :repository-available="ownership.repositoryAvailable.value" />

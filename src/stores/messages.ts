@@ -32,7 +32,9 @@ export interface Message extends MessageInput {
 function failureIdentity(input: MessageInput): MessageIdentity {
   if (input.identity !== undefined) return input.identity
   const text = input.text.trim().replace(/\s+/g, ' ').toLocaleLowerCase()
-  if (input.failure?.code !== undefined) return { kind: 'message', subject: JSON.stringify([input.failure.code, text]) }
+  if (input.failure?.code !== undefined) return { kind: 'message', subject: JSON.stringify([
+    input.failure.provider ?? null, input.failure.repository ?? null, input.failure.code, text,
+  ]) }
   if (input.failure === undefined) return { kind: 'message', subject: JSON.stringify([input.severity, text]) }
   return { kind: 'message', subject: JSON.stringify([input.failure.kind, input.failure.provider ?? null,
     input.failure.repository ?? null, text]) }
@@ -51,11 +53,14 @@ export const useMessagesStore = defineStore('messages', () => {
   function add(input: MessageInput, options: { toast?: boolean } = {}): number {
     if (isPendingOperation(input.failure)) return 0
     const timestamp = Date.now()
-    const key = input.key
     const identity = failureIdentity(input)
-    const previous = items.value.find(item => (item.key === key || (input.identity !== undefined || input.failure !== undefined)
-      && item.identity.kind === identity.kind && item.identity.subject === identity.subject)
-      && (input.identity !== undefined || input.failure !== undefined || timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS))
+    const scoped = input.identity !== undefined || input.failure !== undefined
+    const previous = items.value.find(item => scoped
+      ? item.identity.kind === identity.kind && item.identity.subject === identity.subject
+        && (input.failure === undefined || item.failure !== undefined
+          && item.failure.code === input.failure.code && item.failure.provider === input.failure.provider
+          && item.failure.repository === input.failure.repository)
+      : item.key === input.key && timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
     if (previous !== undefined) {
       const sameFailureCode = previous.failure?.code === input.failure?.code
       previous.count += 1
@@ -79,6 +84,9 @@ export const useMessagesStore = defineStore('messages', () => {
       return previous.id
     }
     const id = ++sequence.value
+    const key = scoped && items.value.some(item => item.key === input.key)
+      ? JSON.stringify([input.key, identity.kind, identity.subject, input.failure?.provider ?? null,
+        input.failure?.repository ?? null, input.failure?.code ?? null]) : input.key
     items.value = [...items.value, { ...input, key, identity, id, count: 1, timestamp, read: false, busy: false }].slice(-MESSAGE_LIMIT)
     if (options.toast !== false) toasts.show({ key, kind: input.severity === 'info' ? 'success' : input.severity,
       message: input.text, details: input.detail, action: input.action, journaled: true })

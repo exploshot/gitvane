@@ -912,10 +912,12 @@ describe('GcReviewAnalysisPanel', () => {
     expect(files[0]?.attributes('data-review-analysis-file')).toBe('assets/logo.png')
   })
 
-  it('shows the no-plan action without rendering failed-plan recovery', () => {
+  it('shows the no-plan Analyze action without rendering failed-plan recovery', async () => {
     const empty = mount(GcReviewAnalysisPanel, { props: { analysis: null, density: '1x' } })
     expect(empty.text()).toContain(REVIEW_ANALYSIS_COPY.noPlanTitle)
     expect(empty.text()).toContain(REVIEW_ANALYSIS_COPY.analyze)
+    await empty.get('.review-analysis-empty button').trigger('click')
+    expect(empty.emitted('analyze')).toHaveLength(1)
     const unavailable = mount(GcReviewAnalysisPanel, { props: { analysis: null, density: '1x', error: "store operation 'review_analysis_save' has no column" } })
     expect(unavailable.find('.review-analysis-error').exists()).toBe(false)
     expect(unavailable.find('[role="alert"]').exists()).toBe(false)

@@ -281,6 +281,7 @@ defineExpose({
             :analyzing="analysis.active.analyzing"
             :selected-stack-id="selectedStackId"
             :selected-anchor="analysis.selectedAnchor"
+            @analyze="emit('analyze')"
             @select-anchor="emit('selectFileAnchor', $event)"
             @set-density="analysis.updateDensity"
             @set-node-expanded="analysis.updateNodeExpanded"

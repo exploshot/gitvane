@@ -2029,6 +2029,7 @@ it('hides retained cards and offers repository linking when a page load loses th
     ? { status: 'error', error: { code: 'repository_not_in_session', message: 'Page grant lost' } }
     : ok(pages[ordinal]))
   const store = useReviewAnalysisStore()
+  store.publishToastFailure({ kind: 'mount' })
   await store.load(review, headOid)
   const wrapper = mountAnalysisSurfaces(pinia)
   await flushPromises()

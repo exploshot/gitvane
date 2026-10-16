@@ -18,7 +18,6 @@ import { useReviewConstellationController } from '@/composables/useReviewConstel
 import { reviewConstellationKey } from '@/composables/reviewConstellationContext'
 import type { ReviewConstellationProps, ReviewConstellationEvents } from '@/composables/reviewConstellationTypes'
 import { REVIEW_ANALYSIS_COPY, REVIEW_ANALYSIS_ICONS, REVIEW_CANVAS_ARIA, REVIEW_CANVAS_NODE_COPY as nodeCopy, REVIEW_CONSTELLATION_COPY as copy } from '@/constants/reviewAnalysis'
-import { REVIEW_CANVAS_CARD_PREVIEW_LINES } from '@/constants/reviewCanvas'
 
 const props = withDefaults(defineProps<ReviewConstellationProps>(), {
   expandedNodeKeysByStackId: () => new Map(),
@@ -217,13 +216,9 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
           <div
     class="review-canvas-node-diff"
     data-review-canvas-diff
-    :aria-busy="!fileDiffs[placed.card.fileId]?.error && (fileDiffs[placed.card.fileId]?.loading || diffFor(placed.card.fileId) === null)"
           >
-    <div v-if="diffFor(placed.card.fileId) === null && !fileDiffs[placed.card.fileId]?.error" class="review-canvas-expanded-pending" :aria-label="nodeCopy.diffLoading">
-      <span v-for="line in REVIEW_CANVAS_CARD_PREVIEW_LINES" :key="line" class="review-canvas-expanded-skeleton-line" aria-hidden="true" />
-    </div>
     <div
-      v-else-if="diffFor(placed.card.fileId) !== null && (diffFor(placed.card.fileId)?.hunks.length ?? 0) > 0"
+      v-if="diffFor(placed.card.fileId) !== null && (diffFor(placed.card.fileId)?.hunks.length ?? 0) > 0"
       class="review-canvas-node-diff-content"
     >
       <GcReviewCommentableDiff
@@ -443,8 +438,6 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
   font-size: var(--gc-size-11);
   user-select: text;
 }
-.review-canvas-expanded-pending { display: grid; align-content: start; gap: var(--gc-size-8); height: 100%; }
-.review-canvas-expanded-skeleton-line { height: var(--gc-size-12); border-radius: var(--gc-size-4); background: var(--gc-elev2); }
 .review-canvas-tile {
   display: flex;
   align-items: flex-start;

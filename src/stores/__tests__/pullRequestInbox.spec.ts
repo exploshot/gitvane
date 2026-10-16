@@ -269,7 +269,7 @@ describe('pull request inbox store', () => {
     expect(messages).toHaveLength(1)
   })
 
-  it('publishes an authored failure before a review-requested completion', async () => {
+  it('dismisses an authored failure after a review-requested completion', async () => {
     const failed = inboxAccountStatus({ bucket: 'authored', state: { kind: 'failed', reason: 'authentication' } })
     const complete = inboxAccountStatus({ bucket: 'reviewRequested', state: { kind: 'complete' } })
     mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
@@ -279,8 +279,35 @@ describe('pull request inbox store', () => {
     await store.loadDashboard()
 
     const messages = useMessagesStore().items.filter(item => item.identity.kind === 'pr-inbox-account')
-    expect(messages.length).toBeGreaterThan(0)
-    expect(messages).toHaveLength(1)
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(2)
+    expect(messages).toHaveLength(0)
+  })
+
+  it('dismisses a failed account and toast after a later complete refresh', async () => {
+    const connectionId = 'github|account-1'
+    const failureKey = prInboxAccountFailureMessageKey(connectionId)
+    const otherFailureKey = prInboxAccountFailureMessageKey('github|account-2')
+    let complete = false
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
+      ok(inboxPage(request.bucket, [], [
+        inboxAccountStatus({ connectionId, bucket: request.bucket,
+          state: complete ? { kind: 'complete' } : { kind: 'failed', reason: 'authentication' } }),
+        inboxAccountStatus({ connectionId: 'github|account-2', providerAccountId: 'provider_account:2', bucket: request.bucket,
+          state: { kind: 'failed', reason: 'authentication' } }),
+      ])))
+    const store = usePullRequestInboxStore()
+
+    await store.loadDashboard()
+    expect(useMessagesStore().items.filter(item => item.key === failureKey)).toHaveLength(1)
+    expect(useMessagesStore().items.filter(item => item.key === otherFailureKey)).toHaveLength(1)
+    expect(useToastStore().items.filter(item => item.key === failureKey)).toHaveLength(1)
+    complete = true
+    await store.loadDashboard()
+
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(4)
+    expect(useMessagesStore().items.filter(item => item.key === failureKey)).toHaveLength(0)
+    expect(useToastStore().items.filter(item => item.key === failureKey)).toHaveLength(0)
+    expect(useMessagesStore().items.filter(item => item.key === otherFailureKey)).toHaveLength(1)
   })
 
   it('updates one failed account entry when its failed bucket changes on refresh', async () => {

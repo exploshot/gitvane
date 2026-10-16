@@ -1,9 +1,11 @@
 #![cfg(target_os = "linux")]
 
 use std::{
-    fs,
+    fs, io,
     os::unix::fs::{MetadataExt, PermissionsExt, symlink},
+    os::unix::process::CommandExt,
     path::{Path, PathBuf},
+    process::Command,
     sync::{Barrier, Mutex},
     time::{Duration, Instant},
 };
@@ -13,7 +15,10 @@ use agents::microvm::{
         BackendSpec, DevicePlan, GuestArtifacts, GuestResources, MIN_MEMORY_BYTES, MIN_VCPUS,
         RELAY_PORT, SnapshotFallbackReason, VmStartKind,
     },
-    linux::{LinuxBackend, LinuxHost, LinuxSidecars},
+    linux::{
+        CHILD_APPARMOR_FAILURE_ERRNO, CHILD_USER_NAMESPACE_FAILURE_ERRNO, ChildSetupStep,
+        LinuxBackend, LinuxHost, LinuxSidecars, child_setup_steps, child_spawn_error,
+    },
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
@@ -34,9 +39,9 @@ const PROBE_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const SIGNAL_SUCCESS: i32 = 0;
 const HELD_SHARE_DIR: &str = "held-share";
 const SHARE_ARG: &str = ".";
-const CLOUD_CHILD_PROFILE: &[u8] = b"exec gitvane-cloud-hypervisor";
-const VIRTIO_CHILD_PROFILE: &[u8] = b"exec gitvane-virtiofsd";
-const MISSING_CHILD_PROFILE: &[u8] = b"exec gitvane-missing-child-profile-test";
+const CLOUD_CHILD_PROFILE: &[u8] = b"changeprofile gitvane-cloud-hypervisor";
+const VIRTIO_CHILD_PROFILE: &[u8] = b"changeprofile gitvane-virtiofsd";
+const MISSING_CHILD_PROFILE: &[u8] = b"changeprofile gitvane-missing-child-profile-test";
 const ENFORCED_PARENT_PROFILE: &str = "gitvane (enforce)";
 const UNCONFINED_PARENT_PROFILE: &str = "unconfined";
 const COMPLAIN_PARENT_PROFILE: &str = "gitvane (complain)";
@@ -410,6 +415,53 @@ fn missing_required_child_profile_refuses_and_cleans_runtime() {
     assert!(!fixture.runtime.join(SESSION_ID).exists());
     assert!(!fixture.root.path().join("virtiofsd.pid").exists());
     assert!(!fixture.root.path().join("cloud-hypervisor.pid").exists());
+}
+
+#[test]
+fn child_profile_switch_precedes_namespace_setup() {
+    let host = FakeHost::new();
+    let virtio = child_setup_steps(true, Some(host.child_profile(VIRTIO_CHILD_PROFILE)));
+    assert_eq!(
+        virtio,
+        [ChildSetupStep::ChangeProfile(VIRTIO_CHILD_PROFILE), ChildSetupStep::UserNamespace]
+    );
+    let cloud = child_setup_steps(false, Some(host.child_profile(CLOUD_CHILD_PROFILE)));
+    assert_eq!(cloud, [ChildSetupStep::ChangeProfile(CLOUD_CHILD_PROFILE)]);
+    let without_apparmor = child_setup_steps(true, None);
+    assert_eq!(without_apparmor, [ChildSetupStep::UserNamespace]);
+}
+
+#[test]
+fn child_pre_exec_isolation_failures_have_typed_refusals() {
+    let session_id = MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session");
+    let cases = [
+        (CHILD_APPARMOR_FAILURE_ERRNO, MicroVmRefusal::InsufficientIsolation),
+        (CHILD_USER_NAMESPACE_FAILURE_ERRNO, MicroVmRefusal::UserNamespaceDenied),
+    ];
+    let mut checked = 0;
+    for (errno, reason) in cases {
+        let mut command = Command::new("/bin/true");
+        unsafe {
+            command.pre_exec(move || Err(io::Error::from_raw_os_error(errno)));
+        }
+        let error = command.spawn().expect_err("child setup must fail");
+        assert_eq!(error.raw_os_error(), Some(errno));
+        assert!(matches!(
+            child_spawn_error(&error, MicroVmStage::Mount, &session_id),
+            Error::MicroVmRefused {
+                stage: MicroVmStage::Preflight,
+                reason: found
+            } if found == reason
+        ));
+        checked += 1;
+    }
+    assert!(checked > 0);
+    assert_eq!(checked, cases.len());
+    let ordinary_error = io::Error::from_raw_os_error(libc::ENOENT);
+    assert!(matches!(
+        child_spawn_error(&ordinary_error, MicroVmStage::Mount, &session_id),
+        Error::MicroVmFailed { stage: MicroVmStage::Mount, .. }
+    ));
 }
 
 #[test]

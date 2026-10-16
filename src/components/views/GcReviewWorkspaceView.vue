@@ -247,7 +247,7 @@ async function trackAnalysis(review: WorkspaceReview, headOid: string | null, ru
       if (failure !== undefined && failure.code !== CREDENTIAL_STORE_PENDING_CODE) backgroundTasks.fail(taskId, failure.message, {
         available: () => activeAnalysisOwnerKey.value === ownerKey,
         run: retry,
-      }, false, failure.code, reviewAnalysisFailureMessageKey(review))
+      }, false, failure.code, reviewAnalysisFailureMessageKey(review, analysis.activeScopeKey, analysis.activeHeadOid))
       else if (failure === undefined) backgroundTasks.settle(taskId)
       else backgroundTasks.abandon(taskId)
     } finally {

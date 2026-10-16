@@ -1,7 +1,10 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { defineComponent, h, watch } from 'vue'
 import { enableAutoUnmount, flushPromises, mount, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import ts from 'typescript'
 
 import { ReviewAnalysisApiError } from '@/api/reviewAnalysis'
 import { expansionNodeKey } from '@/composables/useReviewDensity'
@@ -10,7 +13,6 @@ import { BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
 import { CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import {
   REVIEW_ANALYSIS_COPY,
-  REVIEW_FAILURE_TOAST_PREFIX,
   REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS,
   REVIEW_REPOSITORY_BUDGET_RECOVERY_COPY,
   REVIEW_CAPTURE_COPY,
@@ -25,7 +27,7 @@ import {
   reviewTaskProgress,
 } from '@/constants/reviewAnalysis'
 import type { ReviewCaptureRefusal } from '@/constants/reviewAnalysis'
-import { REVIEW_PAGE_PIN_LIMIT, REVIEW_RECORD_LIMIT, reviewAnalysisMessage, reviewAnalysisScopeKey, useReviewAnalysisStore, validManifest, validPage } from '@/stores/reviewAnalysis'
+import { REVIEW_FAILURE_SOURCE, REVIEW_PAGE_PIN_LIMIT, REVIEW_RECORD_LIMIT, reviewAnalysisFailureMessageKey, reviewAnalysisMessage, reviewAnalysisScopeKey, useReviewAnalysisStore, validManifest, validPage } from '@/stores/reviewAnalysis'
 import type { ReviewAnalysisRecovery, ReviewPageRecovery } from '@/stores/reviewAnalysis'
 import { REVIEW_PAGE_WINDOW_RADIUS } from '@/constants/reviewAnalysis'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
@@ -268,7 +270,8 @@ it('retries review analysis and clears resolved messages when a pending credenti
   expect(analysisStore.active.errorCode).toBe(CREDENTIAL_STORE_PENDING_CODE)
   expect(analysisStore.active.error).toBeNull()
   expect(analysisStore.active.recovery).toBeNull()
-  const analysisMessageKey = `${REVIEW_FAILURE_TOAST_PREFIX}${JSON.stringify([review.connectionId, review.remoteId, review.number])}`
+  // see NGG-1964
+  const analysisMessageKey = reviewAnalysisFailureMessageKey(review, null, headOid)
   expect(messages.items.filter(item => item.key === analysisMessageKey)).toHaveLength(0)
   expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', identityKey: review.connectionId }])
   expect(useBackgroundTasksStore().failures.filter(task => task.kind === 'review-analysis')).toHaveLength(0)
@@ -1640,8 +1643,10 @@ describe('review analysis store', () => {
       message: `${operations[index]} failed`, details: `${operations[index]} detail`, code: 'store',
       recovery: null, repositoryRefusal: null, repositoryUnavailable: false,
     }
-    for (const source of sources) store.publishToastFailure({ kind: 'failure', review, headOid, source })
-    const key = `${REVIEW_FAILURE_TOAST_PREFIX}${JSON.stringify([review.connectionId, review.remoteId, review.number])}`
+    for (const source of sources) store.publishToastFailure({ kind: 'failure', review, headOid,
+      source, retry: async () => {} })
+    // see NGG-1964
+    const key = reviewAnalysisFailureMessageKey(review, store.activeScopeKey, headOid)
     const entries = useMessagesStore().items.filter(item => item.key.startsWith(key))
     expect(entries).toHaveLength(operations.length)
     expect(new Set(entries.map(item => item.id)).size).toBe(operations.length)
@@ -1654,9 +1659,115 @@ describe('review analysis store', () => {
     expect(remaining.map(item => item.key)).toEqual([...retained.keys()])
     expect(remaining.map(item => item.id)).toEqual([...retained.values()])
     useMessagesStore().dismissKey(remaining[0]!.key)
-    store.publishToastFailure({ kind: 'failure', review, headOid, source: sources[2] })
+    store.publishToastFailure({ kind: 'failure', review, headOid, source: sources[2], retry: async () => {} })
     expect(useMessagesStore().items.filter(item => item.key.startsWith(key))).toHaveLength(operations.length - 2)
     expect(useMessagesStore().items.some(item => item.key === remaining[0]!.key)).toBe(false)
+  })
+
+  // see NGG-1964
+  it('declares a recovery action for every review failure publisher', async () => {
+    const cases = [
+      { kind: REVIEW_FAILURE_SOURCE.analysis, subject: null },
+      { kind: REVIEW_FAILURE_SOURCE.preferences, subject: null },
+      { kind: REVIEW_FAILURE_SOURCE.density, subject: null },
+      { kind: REVIEW_FAILURE_SOURCE.fileDiff, subject: 'request' },
+      { kind: REVIEW_FAILURE_SOURCE.page, subject: '0' },
+      { kind: REVIEW_FAILURE_SOURCE.expansion, subject: expansionNodeKey({ kind: 'file', fileId: 'request' }) },
+    ] as const
+    const publishers = Object.values(REVIEW_FAILURE_SOURCE)
+    expect(publishers.length).toBeGreaterThan(0)
+    expect(new Set(cases.map(item => item.kind))).toEqual(new Set(publishers))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    for (const entry of cases) {
+      const source = JSON.stringify([entry.kind, entry.subject])
+      store.active.failures[source] = {
+        message: `${entry.kind} failed`, details: `${entry.kind} detail`, code: 'store',
+        recovery: null, repositoryRefusal: null, repositoryUnavailable: false,
+      }
+      store.publishToastFailure({ kind: 'failure', review, headOid, source, retry: async () => {} })
+    }
+    const entries = useMessagesStore().items.filter(item => item.failure?.kind === 'review-analysis')
+    expect(entries).toHaveLength(cases.length)
+    expect(entries.map(item => item.action?.label)).toEqual(cases.map(() => REVIEW_ANALYSIS_COPY.retry))
+  })
+
+  // see NGG-1964
+  it('requires every review failure publication site to declare its own retry', () => {
+    const text = readFileSync(resolve(process.cwd(), 'src/stores/reviewAnalysis.ts'), 'utf8')
+    const source = ts.createSourceFile('reviewAnalysis.ts', text, ts.ScriptTarget.Latest, true)
+    const publishers: ts.ObjectLiteralExpression[] = []
+    const visit = (node: ts.Node): void => {
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
+        && node.expression.name.text === 'publishToastFailure') {
+        const argument = node.arguments[0]
+        if (argument !== undefined && ts.isObjectLiteralExpression(argument)
+          && argument.properties.some(property => ts.isPropertyAssignment(property)
+            && property.name.getText(source) === 'kind' && ts.isStringLiteral(property.initializer)
+            && property.initializer.text === 'failure')) publishers.push(argument)
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(source)
+    // see NGG-1964
+    expect(publishers).toHaveLength(13)
+    const missing = publishers.filter(publisher => !publisher.properties.some(property =>
+      ts.isPropertyAssignment(property) && property.name.getText(source) === 'retry'))
+    expect(missing).toEqual([])
+  })
+
+  it('retries a failed preference read and dismisses only that unit on success', async () => {
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
+    mockCommands.getReviewDensity.mockRejectedValueOnce(new ReviewAnalysisApiError({
+      code: 'transport', message: 'Preference read failed',
+    }))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    const messages = useMessagesStore()
+    expect(messages.items).toHaveLength(1)
+    const entry = messages.items[0]!
+    expect(entry.action?.label).toBe(REVIEW_ANALYSIS_COPY.retry)
+    expect(entry.action?.disabled?.()).toBe(false)
+    const otherKey = 'other-review-unit'
+    messages.add({ key: otherKey, identity: { kind: 'review-analysis', subject: otherKey },
+      failure: { kind: 'review-analysis', repository: review.fullPath }, severity: 'error',
+      source: REVIEW_ANALYSIS_COPY.title, text: 'Other review unit failed', action: {
+        label: REVIEW_ANALYSIS_COPY.retry, run: async () => {},
+      } })
+    await messages.act(entry.id)
+    expect(mockCommands.getReviewDensity).toHaveBeenCalledTimes(2)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.key).toBe(otherKey)
+  })
+
+  // see NGG-1964
+  it.each(['head', 'base'] as const)('retires the old review scope when its %s OID moves', async moved => {
+    const plan = analysis()
+    plan.stacks = [reviewStack({ id: 'first', title: 'First', explanation: '', fileIds: [] })]
+    mockCommands.fixtureAnalysis.mockImplementation(async () => ok(plan))
+    mockCommands.getReviewAnalysisPage.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'transport', message: 'Old scope page failed',
+    } })
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    const oldKey = reviewAnalysisScopeKey(plan.scope)
+    const oldMessage = useMessagesStore().items[0]
+    expect(oldMessage).toBeDefined()
+    expect(useBackgroundTasksStore().failures.filter(failure => failure.kind === 'review-analysis-page')).toHaveLength(1)
+    const nextHead = moved === 'head' ? '3'.repeat(40) : headOid
+    if (moved === 'head') {
+      store.publishToastFailure({ kind: 'success', review, headOid: nextHead,
+        source: JSON.stringify([REVIEW_FAILURE_SOURCE.page, '0']) })
+      expect(useMessagesStore().items.some(item => item.id === oldMessage?.id)).toBe(true)
+    }
+    plan.scope = { ...plan.scope, baseOid: moved === 'base' ? '4'.repeat(40) : plan.scope.baseOid,
+      headOid: nextHead }
+    await store.load(review, nextHead, true)
+    expect(store.records[oldKey]).toBeUndefined()
+    expect(useMessagesStore().items.some(item => item.id === oldMessage?.id)).toBe(false)
+    expect(useBackgroundTasksStore().failures.filter(failure => failure.kind === 'review-analysis-page')).toHaveLength(0)
+    expect(store.active.manifest?.scope).toEqual(plan.scope)
   })
 
   it('retains a closed review failure and guards its Retry action', async () => {
@@ -1828,7 +1939,9 @@ describe('review analysis store', () => {
     expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(2)
     expect(messages.items).toHaveLength(1)
     store.requestGeneration += 1
-    store.publishToastFailure({ kind: 'failure', review, headOid })
+    // see NGG-1964
+    store.publishToastFailure({ kind: 'failure', review, headOid,
+      retry: () => store.retryTrackedAnalysis(review, headOid) })
     expect(messages.items).toHaveLength(1)
     expect(messages.items[0]?.action?.disabled?.()).toBe(false)
 
@@ -1947,15 +2060,16 @@ describe('review analysis store', () => {
     name: string
     recoveries: readonly ReviewPageRecovery[]
     action: ReviewAnalysisRecovery
+    visiblePages: readonly number[]
   }> = [
-    { name: 'retry and sync', recoveries: ['retry', 'syncAndRetry'], action: 'syncAndRetry' },
-    { name: 'retry and link', recoveries: ['retry', 'linkLocalRepository'], action: 'linkLocalRepository' },
-    { name: 'retry, sync and link', recoveries: ['retry', 'syncAndRetry', 'linkLocalRepository'], action: 'linkLocalRepository' },
-    { name: 'distant retry, sync and link pages', recoveries: ['retry', 'syncAndRetry', 'linkLocalRepository', 'retry', 'retry'], action: 'linkLocalRepository' },
-    { name: 'retry, sync, link and reanalyze', recoveries: ['retry', 'syncAndRetry', 'linkLocalRepository', 'reanalyze'], action: 'linkLocalRepository' },
+    { name: 'retry and sync', recoveries: ['retry', 'syncAndRetry'], action: 'syncAndRetry', visiblePages: [0, 1] },
+    { name: 'retry and link', recoveries: ['retry', 'linkLocalRepository'], action: 'linkLocalRepository', visiblePages: [0, 1] },
+    { name: 'retry, sync and link', recoveries: ['retry', 'syncAndRetry', 'linkLocalRepository'], action: 'linkLocalRepository', visiblePages: [0, 1, 2] },
+    { name: 'distant retry, sync and link pages', recoveries: ['retry', 'syncAndRetry', 'linkLocalRepository', 'retry', 'retry'], action: 'linkLocalRepository', visiblePages: [1, 2, 3, 4] },
+    { name: 'retry, sync, link and reanalyze', recoveries: ['retry', 'syncAndRetry', 'linkLocalRepository', 'reanalyze'], action: 'linkLocalRepository', visiblePages: [0, 1, 3] },
   ] as const
 
-  it.each(mixedPageFailures)('resolves every failed page after $name recovery', async ({ recoveries, action }) => {
+  it.each(mixedPageFailures)('resolves every failed page after $name recovery', async ({ recoveries, action, visiblePages }) => {
     const plan = analysis()
     plan.stacks = recoveries.map((_, ordinal) => reviewStack({
       id: `stack-${ordinal}`, title: `Stack ${ordinal}`, explanation: '', fileIds: [],
@@ -2018,8 +2132,8 @@ describe('review analysis store', () => {
     expect(attempts.length).toBeGreaterThan(0)
     expect(attempts.every(count => count >= 2)).toBe(true)
     expect(Object.keys(store.active.pageErrors)).toHaveLength(0)
-    expect(Object.keys(store.active.pages)).toHaveLength(Math.min(recoveries.length,
-      recoveries.includes('reanalyze') ? REVIEW_PAGE_WINDOW_RADIUS + 1 : REVIEW_PAGE_WINDOW_RADIUS * 2 + 1))
+    // see NGG-1964
+    expect(Object.keys(store.active.pages).map(Number)).toEqual(visiblePages)
     expect(useMessagesStore().items).toHaveLength(0)
   })
 

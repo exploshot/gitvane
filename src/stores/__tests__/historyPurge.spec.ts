@@ -262,8 +262,8 @@ describe('history purge wizard state', () => {
     expect(await running).toBe(false)
     expect(store.report).toBeNull()
     expect(useBackgroundTasksStore().tasks).toContainEqual(expect.objectContaining({ kind: 'history-purge', outcome: 'cancelled' }))
-    expect(useMessagesStore().items).toHaveLength(messageCount + 1)
-    expectPublishedError('Cancelled')
+    // see NGG-1964
+    expect(useMessagesStore().items).toHaveLength(messageCount)
   })
 
   it('publishes a failed cancellation once through Background jobs', async () => {

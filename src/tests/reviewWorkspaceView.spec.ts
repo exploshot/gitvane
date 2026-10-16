@@ -10,7 +10,7 @@ import GcReviewDetailPane from '@/components/organisms/GcReviewDetailPane.vue'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import { REVIEW_DIFF_COPY, REVIEW_OPEN_HUNK_LIMIT, reviewOpenHunkCount } from '@/constants/reviewDiff'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
-import { REVIEW_ANALYSIS_COPY, REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS, REVIEW_CAPTURE_REFUSAL_FIELDS, REVIEW_CAPTURE_REFUSAL_KIND, REVIEW_CONSTELLATION_COPY, REVIEW_FAILURE_TOAST_PREFIX, REVIEW_RECOVERY_COPY, REVIEW_REPOSITORY_PHASE_COPY } from '@/constants/reviewAnalysis'
+import { REVIEW_ANALYSIS_COPY, REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS, REVIEW_CAPTURE_REFUSAL_FIELDS, REVIEW_CAPTURE_REFUSAL_KIND, REVIEW_CONSTELLATION_COPY, REVIEW_RECOVERY_COPY, REVIEW_REPOSITORY_PHASE_COPY } from '@/constants/reviewAnalysis'
 import { REVIEW_SHORTCUT_KEYS } from '@/constants/reviewShortcuts'
 import { PREVIEW_COPY } from '@/constants/preview'
 import { useProvidersStore } from '@/stores/providers'
@@ -20,7 +20,7 @@ import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
 import { useStackReviewStore } from '@/stores/stackReview'
-import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
+import { reviewAnalysisFailureMessageKey, useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { usePreviewStore } from '@/stores/preview'
@@ -209,7 +209,9 @@ function syncFailureEntry() {
     message: 'Review sync required', details: 'Review sync required', code: 'store',
     recovery: 'syncAndRetry', repositoryRefusal: null, repositoryUnavailable: false,
   }
-  store.publishToastFailure({ kind: 'failure', review: current, headOid: store.activeHeadOid })
+  // see NGG-1964
+  store.publishToastFailure({ kind: 'failure', review: current, headOid: store.activeHeadOid,
+    retry: () => store.retryTrackedAnalysis(current, store.activeHeadOid) })
   const entries = useMessagesStore().items.filter(item => item.failure?.kind === 'review-analysis')
   expect(entries).toHaveLength(1)
   expect(entries[0]?.action?.label).toBe(REVIEW_RECOVERY_COPY.syncAndRetry)
@@ -1158,7 +1160,8 @@ describe('GcReviewWorkspaceView', () => {
     const messages = useMessagesStore().items.filter(item => item.failure?.kind === 'review-analysis')
     expect(messages).toHaveLength(1)
     expect(messages[0]).toMatchObject({
-      key: `${REVIEW_FAILURE_TOAST_PREFIX}${JSON.stringify([record.context.connectionId, record.context.remoteId, record.context.number])}`,
+      // see NGG-1964
+      key: reviewAnalysisFailureMessageKey(record.context, store.activeScopeKey, store.activeHeadOid),
       text: REVIEW_REPOSITORY_UNAVAILABLE,
       action: { label: REVIEW_ANALYSIS_COPY.linkLocalRepository },
     })

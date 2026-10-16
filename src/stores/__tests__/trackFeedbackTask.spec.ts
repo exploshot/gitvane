@@ -41,7 +41,8 @@ describe('trackFeedbackTask', () => {
     })
 
     expect(result).toEqual({ kind: 'failed' })
-    expect(tasks.fail).toHaveBeenCalledWith(1, 'Unavailable', null, false)
+    // see NGG-1964
+    expect(tasks.fail).toHaveBeenCalledWith(1, 'Unavailable', null, false, 'provider')
     expect(onFailure).toHaveBeenCalledWith('Unavailable')
     expect(tasks.settle).not.toHaveBeenCalled()
   })
@@ -72,7 +73,8 @@ describe('trackFeedbackTask', () => {
     })
 
     expect(result).toEqual({ kind: 'failed' })
-    expect(tasks.fail).toHaveBeenCalledWith(1, 'Submission uncertain', null, false)
+    // see NGG-1964
+    expect(tasks.fail).toHaveBeenCalledWith(1, 'Submission uncertain', null, false, undefined)
     expect(onFailure).toHaveBeenCalledWith('Submission uncertain')
   })
 })

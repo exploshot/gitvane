@@ -41,23 +41,18 @@ fn error_codes_are_unique_and_cover_every_variant() {
 }
 
 #[test]
-fn remote_clone_destination_refusal_keeps_a_distinct_code_and_class() {
-    let cases = [
-        // see NGG-1970
-        (
-            RemoteCloneRefusal::InvalidDestination,
-            "remote_clone_invalid_destination",
-            ErrorClass::Refused,
-        ),
-        (RemoteCloneRefusal::UnsupportedTransport, "remote_clone", ErrorClass::Transport),
-    ];
-    assert_eq!(cases.len(), 2);
-    for (reason, code, class) in cases {
-        let error = Error::RemoteClone { reason };
-        assert_eq!(error.code(), code);
-        assert_eq!(error.class(), class);
-        assert_eq!(shared_errors::error_class_for_code(code), Some(class));
-    }
+fn clone_destination_refusal_has_a_distinct_registered_code_and_class() {
+    let refusal = Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination };
+    // see NGG-1974
+    assert_eq!(refusal.code(), "remote_clone_invalid_destination");
+    assert_eq!(refusal.class(), ErrorClass::Refused);
+    assert_eq!(shared_errors::error_class_for_code(refusal.code()), Some(refusal.class()));
+
+    let transport = Error::RemoteClone { reason: RemoteCloneRefusal::UnsupportedTransport };
+    // see NGG-1974
+    assert_eq!(transport.code(), "remote_clone");
+    assert_eq!(transport.class(), ErrorClass::Transport);
+    assert_eq!(shared_errors::error_class_for_code(transport.code()), Some(transport.class()));
 }
 
 #[test]

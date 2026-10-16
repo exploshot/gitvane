@@ -69,6 +69,7 @@ mod scan_checkpoint;
 mod signing;
 mod stack_push;
 mod stack_submission;
+mod staged_admin_removal;
 pub mod staged_directory_removal;
 mod staging;
 mod stash;
@@ -327,7 +328,8 @@ pub use worktrees::{
     add_worktree_from_start, add_worktree_from_start_with_placement, add_worktree_with_placement,
     get_worktree_state, get_worktree_states, list_worktrees, preview_worktree_removal_with_branch,
     prune_worktrees, prune_worktrees_with, remove_worktree, remove_worktree_registration,
-    remove_worktree_with_branch, set_worktree_lock, validate_worktree_state_paths,
+    remove_worktree_with, remove_worktree_with_branch, set_worktree_lock,
+    validate_worktree_state_paths,
 };
 
 mod history_stream;

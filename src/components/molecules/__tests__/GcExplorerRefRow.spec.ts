@@ -156,6 +156,7 @@ beforeEach(() => {
     status: 'ok', data: { rewriteReachable: true, interactiveRebaseRange: true, replayBlocked: false,
       hasParent: oid !== rootBranch.targetSha,
       hasOlderNeighbor: oid !== rootBranch.targetSha, branchMerged: branchName === null ? null : true,
+      branchMergeTarget: branchName === null ? null : 'refs/remotes/origin/topic',
       branchCheckedOut: branchName === null ? null : false },
   }))
   commands.openChangeRequestInBrowser.mockResolvedValue({ status: 'ok', data: null })
@@ -959,17 +960,32 @@ describe('Remote branch actions', () => {
     commands.inspectContextTarget.mockImplementation((_path: string, _oid: string, branchName: string | null) => Promise.resolve({
       status: 'ok', data: { rewriteReachable: false, interactiveRebaseRange: false, replayBlocked: false,
         hasParent: true, hasOlderNeighbor: true,
-        branchMerged: branchName === null ? null : false, branchCheckedOut: branchName === null ? null : false },
+        branchMerged: branchName === null ? null : false,
+        branchMergeTarget: branchName === null ? null : 'refs/remotes/origin/topic',
+        branchCheckedOut: branchName === null ? null : false },
     }))
     const wrapper = await chooseFromMenu(localBranch, labels.deleteRef(localBranch.name))
     expect(wrapper.find('[data-ui="branch-action.unmerged-warning"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text === LOCAL_DELETE_COPY.unmerged(localBranch.name))).toBe(true)
+    expect(useMessagesStore().items.some(item => item.text === LOCAL_DELETE_COPY.unmerged(localBranch.name, 'refs/remotes/origin/topic'))).toBe(true)
     expect(commands.deleteBranch).not.toHaveBeenCalled()
     await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
     await flushPromises()
     expect(commands.deleteBranch).toHaveBeenCalledWith(REPO_PATH, {
       branchName: localBranch.name, force: true, expectedTipOid: localBranch.targetSha,
     })
+  })
+
+  it('names the inspected HEAD fallback in the local delete warning', async () => {
+    commands.inspectContextTarget.mockResolvedValue({ status: 'ok', data: {
+      rewriteReachable: false, interactiveRebaseRange: false, replayBlocked: false,
+      hasParent: true, hasOlderNeighbor: true, branchMerged: false,
+      branchMergeTarget: 'HEAD', branchCheckedOut: false,
+    } })
+
+    await chooseFromMenu(localBranch, labels.deleteRef(localBranch.name))
+
+    expect(useMessagesStore().items.some(item => item.text ===
+      'topic is not merged into HEAD. Deleting it may discard commits.')).toBe(true)
   })
 
   it('cancels local branch deletion without IPC and refuses a changed merge state', async () => {
@@ -979,7 +995,8 @@ describe('Remote branch actions', () => {
     const reopened = await chooseFromMenu(localBranch, labels.deleteRef(localBranch.name))
     commands.inspectContextTarget.mockResolvedValueOnce({ status: 'ok', data: {
       rewriteReachable: false, interactiveRebaseRange: false, replayBlocked: false,
-      hasParent: true, hasOlderNeighbor: true, branchMerged: false, branchCheckedOut: false,
+      hasParent: true, hasOlderNeighbor: true, branchMerged: false,
+      branchMergeTarget: 'refs/remotes/origin/topic', branchCheckedOut: false,
     } })
     await reopened.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
     await flushPromises()
@@ -1001,7 +1018,8 @@ describe('Remote branch actions', () => {
       repository.activateTab('tab-b')
       return { status: 'ok', data: {
         rewriteReachable: false, interactiveRebaseRange: false, replayBlocked: false,
-        hasParent: true, hasOlderNeighbor: true, branchMerged: true, branchCheckedOut: false,
+        hasParent: true, hasOlderNeighbor: true, branchMerged: true,
+        branchMergeTarget: 'refs/remotes/origin/topic', branchCheckedOut: false,
       } }
     })
     await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
@@ -1013,7 +1031,8 @@ describe('Remote branch actions', () => {
   it('disables rewrite actions when the branch tip is outside HEAD', async () => {
     commands.inspectContextTarget.mockResolvedValue({ status: 'ok', data: {
       rewriteReachable: false, interactiveRebaseRange: false, replayBlocked: false,
-      hasParent: true, hasOlderNeighbor: true, branchMerged: false, branchCheckedOut: false,
+      hasParent: true, hasOlderNeighbor: true, branchMerged: false,
+      branchMergeTarget: 'refs/remotes/origin/topic', branchCheckedOut: false,
     } })
     const { wrapper, items } = await openMenu(localBranch)
     for (const label of [labels.editCommitMessage, labels.dropCommit, labels.moveCommitDown]) {
@@ -1029,7 +1048,7 @@ describe('Remote branch actions', () => {
       commands.inspectContextTarget.mockResolvedValue({ status: 'ok', data: {
         rewriteReachable: false, interactiveRebaseRange: false, replayBlocked: false,
         hasParent: true, hasOlderNeighbor: true,
-        branchMerged: true, branchCheckedOut,
+        branchMerged: true, branchMergeTarget: 'refs/remotes/origin/topic', branchCheckedOut,
       } })
       const { wrapper, items } = await openMenu(localBranch)
       expect(itemFor(items, labels.deleteRef(localBranch.name)).attributes('aria-disabled')).toBe('true')

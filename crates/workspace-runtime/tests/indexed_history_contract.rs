@@ -662,6 +662,7 @@ fn context_target_request_and_response_pass_remote_read_validation() {
         has_parent: false,
         has_older_neighbor: false,
         branch_merged: Some(true),
+        branch_merge_target: Some("HEAD".into()),
         branch_checked_out: Some(false),
     });
     operation.validate_indexed_history().unwrap();

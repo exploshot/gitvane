@@ -187,7 +187,7 @@ describe('GcSettingsEngine', () => {
     const { wrapper } = mountEngine()
     await flushPromises()
     mocks.pushBranch.mockResolvedValue({ status: 'ok', data: {
-      remoteName: origin.name, branchName: 'main', localOid: pushed, advertisedRemoteOid: null, warnings: [],
+      remoteName: origin.name, branchName: 'main', localOid: pushed, advertisedRemoteOid: null, remoteOid: pushed, warnings: [],
     } })
     await wrapper.get('[data-settings-engine-push]').trigger('click')
     await flushPromises()
@@ -196,6 +196,7 @@ describe('GcSettingsEngine', () => {
       expect.objectContaining({ queryKey: expect.stringMatching(/^\["push:",/), sequence: 1 }))
     expect(wrapper.get('[data-settings-engine-local-oid]').text()).toBe(pushed)
     expect(wrapper.get('[data-settings-engine-advertised-oid]').text()).toBe(SETTINGS_ENGINE_COPY.advertisedUnknown)
+    expect(wrapper.get('[data-settings-engine-remote-oid]').text()).toBe(pushed)
     expect(wrapper.text()).not.toContain('null')
   })
 
@@ -203,11 +204,13 @@ describe('GcSettingsEngine', () => {
     const { wrapper } = mountEngine()
     await flushPromises()
     mocks.pushBranch.mockResolvedValue({ status: 'ok', data: {
-      remoteName: origin.name, branchName: 'main', localOid: pushed, advertisedRemoteOid: head, warnings: [],
+      remoteName: origin.name, branchName: 'main', localOid: pushed, advertisedRemoteOid: head, remoteOid: pushed, warnings: [],
     } })
     await wrapper.get('[data-settings-engine-push]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-settings-engine-advertised-oid]').text()).toBe(head)
+    expect(wrapper.get('[data-settings-engine-remote-oid]').text()).toBe(pushed)
+    expect(wrapper.get('[data-settings-engine-remote-oid]').element.previousElementSibling?.textContent).toBe(SETTINGS_ENGINE_COPY.remoteOid)
   })
 
   it('shows the ignored hook hint returned with a successful push', async () => {
@@ -215,7 +218,7 @@ describe('GcSettingsEngine', () => {
     await flushPromises()
     const path = '/repo/hooks/pre-push'
     mocks.pushBranch.mockResolvedValue({ status: 'ok', data: {
-      remoteName: origin.name, branchName: 'main', localOid: pushed, advertisedRemoteOid: head,
+      remoteName: origin.name, branchName: 'main', localOid: pushed, advertisedRemoteOid: head, remoteOid: pushed,
       warnings: [{ ignoredHook: { path } }],
     } })
     await wrapper.get('[data-settings-engine-push]').trigger('click')
@@ -228,7 +231,7 @@ describe('GcSettingsEngine', () => {
     const { wrapper } = mountEngine()
     await flushPromises()
     mocks.pushBranch.mockResolvedValue({ status: 'ok', data: {
-      remoteName: origin.name, branchName: 'main', localOid: pushed, advertisedRemoteOid: head,
+      remoteName: origin.name, branchName: 'main', localOid: pushed, advertisedRemoteOid: head, remoteOid: pushed,
       warnings: ['trackingRefStale'],
     } })
     await wrapper.get('[data-settings-engine-push]').trigger('click')
@@ -343,7 +346,7 @@ describe('GcSettingsEngine', () => {
     const { wrapper } = mountEngine()
     await flushPromises()
     mocks.pushBranch.mockResolvedValue({ status: 'ok', data: {
-      remoteName: origin.name, branchName: 'main', localOid: 'not-an-oid', advertisedRemoteOid: null, warnings: [],
+      remoteName: origin.name, branchName: 'main', localOid: 'not-an-oid', advertisedRemoteOid: null, remoteOid: pushed, warnings: [],
     } })
     await wrapper.get('[data-settings-engine-push]').trigger('click')
     await flushPromises()

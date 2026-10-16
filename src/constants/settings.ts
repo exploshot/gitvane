@@ -400,6 +400,7 @@ export const SETTINGS_ENGINE_COPY = {
   pushResult: 'Pushed branch',
   localOid: 'Local commit',
   advertisedOid: 'Advertised remote commit',
+  remoteOid: 'Remote commit after push',
   advertisedUnknown: 'The remote advertised no commit for this branch.',
   refFrom: 'from',
   refTo: 'to',

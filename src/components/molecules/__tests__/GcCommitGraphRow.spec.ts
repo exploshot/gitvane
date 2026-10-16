@@ -43,7 +43,7 @@ beforeEach(() => {
   commands.startPullRequestInBrowser.mockReset().mockResolvedValue({ status: 'ok', data: null })
   commands.inspectContextTarget.mockReset().mockResolvedValue({ status: 'ok', data: {
     rewriteReachable: true, interactiveRebaseRange: true, replayBlocked: false,
-    hasParent: true, hasOlderNeighbor: true, branchMerged: null, branchCheckedOut: null,
+    hasParent: true, hasOlderNeighbor: true, branchMerged: null, branchMergeTarget: null, branchCheckedOut: null,
   } })
   commands.getRebaseAvailability.mockReset().mockResolvedValue({ status: 'ok', data: { kind: 'available' } })
 })
@@ -543,7 +543,7 @@ describe('GcCommitGraphRow context menu', () => {
   it('disables rewrite actions on a non-HEAD tip with the core reachability reason', async () => {
     commands.inspectContextTarget.mockResolvedValue({ status: 'ok', data: {
       rewriteReachable: false, interactiveRebaseRange: false, replayBlocked: false,
-      hasParent: true, hasOlderNeighbor: true, branchMerged: null, branchCheckedOut: null,
+      hasParent: true, hasOlderNeighbor: true, branchMerged: null, branchMergeTarget: null, branchCheckedOut: null,
     } })
     const actions = commitMenuActions(await inspectedRow())
     for (const id of [COMMIT_ACTION_IDS.editMessage, COMMIT_ACTION_IDS.drop, COMMIT_ACTION_IDS.moveDown]) {
@@ -563,7 +563,7 @@ describe('GcCommitGraphRow context menu', () => {
   it('disables moving a commit when it has no older neighbor', async () => {
     commands.inspectContextTarget.mockResolvedValue({ status: 'ok', data: {
       rewriteReachable: true, interactiveRebaseRange: false, replayBlocked: false,
-      hasParent: true, hasOlderNeighbor: false, branchMerged: null, branchCheckedOut: null,
+      hasParent: true, hasOlderNeighbor: false, branchMerged: null, branchMergeTarget: null, branchCheckedOut: null,
     } })
     const actions = commitMenuActions(await inspectedRow())
     expect(disabledReason(actions, COMMIT_ACTION_IDS.moveDown)).toBe(CONTEXT_MENU_COPY.unavailable.moveWithoutOlderNeighbor)

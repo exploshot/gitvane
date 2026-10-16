@@ -452,6 +452,7 @@ define_error_codes! {
     Error::StagePathspecUnmatched { .. } => "stage_pathspec_unmatched", InvalidInput,
     Error::WorktreeLockRefused { .. } => "worktree_lock_refused", Refused,
     Error::WorktreeRemoveDirty { .. } => "worktree_remove_dirty", Refused,
+    Error::WorktreeRemoveDirtyCounts { .. } => "worktree_remove_dirty", Refused,
     Error::WorktreeRemoveIgnored { .. } => "worktree_remove_ignored", Refused,
     Error::WorktreeNotAWorkingTree { .. } => "worktree_not_a_working_tree", NotFound,
     Error::WorktreeRemoveLocked { .. } => "worktree_remove_locked", Refused,

@@ -8,6 +8,7 @@ use reqwest::{
     redirect::Policy,
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 use shared_types::{
     IssueComment, IssueDetails, IssueRelation, IssueSource, JiraTransition, TrackerAssignee,
@@ -74,6 +75,14 @@ impl JiraCredential {
             return Err(wire::invalid("invalid Jira account email"));
         }
         Ok(Self { email: email.to_owned(), token })
+    }
+
+    pub fn fingerprint(&self) -> [u8; 32] {
+        let mut digest = Sha256::new();
+        digest.update(self.email.len().to_be_bytes());
+        digest.update(self.email.as_bytes());
+        digest.update(self.token.expose_bytes());
+        digest.finalize().into()
     }
 
     fn authorization(&self) -> Result<reqwest::header::HeaderValue> {

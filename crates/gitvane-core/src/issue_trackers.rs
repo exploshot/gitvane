@@ -51,15 +51,33 @@ pub const PREVIEW_REQUEST_CAPACITY: usize = 64;
 const PREVIEW_REQUEST_ID_CAPACITY: usize = 64;
 
 pub type JiraPreviewFactory =
-    dyn Fn(&TrackerConnection) -> Result<Option<JiraClient>, Error> + Send + Sync;
+    dyn Fn(&TrackerConnection, JiraCredential) -> Result<JiraClient, Error> + Send + Sync;
+pub type JiraPreviewCredentialLoader =
+    dyn Fn(&ValidatedTrackerConnection) -> Result<Option<JiraCredential>, Error> + Send + Sync;
 
 pub type IssueListKey = (String, String, String, String, TrackerIssueQuery, u32);
 type PreviewClients = HashMap<String, PreviewClientEntry>;
 
 struct PreviewClientEntry {
     generation: u64,
+    source: TrackerSource,
+    base_url: String,
     fingerprint: Option<[u8; 32]>,
     client: Option<Arc<dyn PreviewFetcher>>,
+}
+
+enum PreviewCredential {
+    Jira(JiraCredential),
+    YouTrack(ApiToken),
+}
+
+impl PreviewCredential {
+    fn fingerprint(&self) -> [u8; 32] {
+        match self {
+            Self::Jira(credential) => credential.fingerprint(),
+            Self::YouTrack(token) => issue_tracker::credential_fingerprint(token),
+        }
+    }
 }
 
 pub fn matched_projects(
@@ -412,6 +430,7 @@ pub struct TrackerService {
     cache: PreviewCache,
     preview_clients: Mutex<PreviewClients>,
     jira_preview_factory: Arc<JiraPreviewFactory>,
+    jira_preview_credential_loader: Arc<JiraPreviewCredentialLoader>,
     preview_requests: StdMutex<PreviewRequests>,
     issue_lists: IssueListCache,
     project_lists: ProjectListCache,
@@ -516,18 +535,22 @@ impl TrackerService {
         credentials: Arc<dyn TrackerCredentialStore>,
         http: Arc<dyn TrackerHttpClient>,
     ) -> Self {
-        Self::with_jira_preview_factory(
+        Self::with_jira_preview_dependencies(
             store,
             credentials,
             http,
-            Arc::new(JiraClient::from_keychain),
+            Arc::new(OsJiraCredentialStore::load),
+            Arc::new(|connection, credential| {
+                JiraClient::new(ValidatedTrackerConnection::new(connection)?, credential)
+            }),
         )
     }
 
-    pub fn with_jira_preview_factory(
+    pub fn with_jira_preview_dependencies(
         store: Arc<store::SqlStore>,
         credentials: Arc<dyn TrackerCredentialStore>,
         http: Arc<dyn TrackerHttpClient>,
+        jira_preview_credential_loader: Arc<JiraPreviewCredentialLoader>,
         jira_preview_factory: Arc<JiraPreviewFactory>,
     ) -> Self {
         Self {
@@ -538,6 +561,7 @@ impl TrackerService {
             cache: PreviewCache::default(),
             preview_clients: Mutex::new(HashMap::new()),
             jira_preview_factory,
+            jira_preview_credential_loader,
             preview_requests: StdMutex::new(PreviewRequests::default()),
             issue_lists: IssueListCache::default(),
             project_lists: ProjectListCache::new(),
@@ -574,36 +598,44 @@ impl TrackerService {
         connection: &TrackerConnection,
         mut generation: PreviewGeneration,
     ) -> Result<(Option<Arc<dyn PreviewFetcher>>, PreviewGeneration), Error> {
-        let credential = match connection.source {
+        let validated = ValidatedTrackerConnection::new(connection)?;
+        let canonical = validated.connection().clone();
+        let credential = match canonical.source {
             TrackerSource::YouTrack => {
-                self.credentials.load(&ValidatedTrackerConnection::new(connection)?)?
+                self.credentials.load(&validated)?.map(PreviewCredential::YouTrack)
             }
-            TrackerSource::Jira => None,
+            TrackerSource::Jira => {
+                (self.jira_preview_credential_loader)(&validated)?.map(PreviewCredential::Jira)
+            }
         };
-        let fingerprint = credential.as_ref().map(issue_tracker::credential_fingerprint);
+        let fingerprint = credential.as_ref().map(PreviewCredential::fingerprint);
         let mut clients = self.preview_clients.lock().await;
-        if let Some(entry) = clients.get(&connection.connection_id) {
-            if entry.generation == generation.number() && entry.fingerprint == fingerprint {
+        if let Some(entry) = clients.get(&canonical.connection_id) {
+            let same_destination =
+                entry.source == canonical.source && entry.base_url == canonical.base_url;
+            if entry.generation == generation.number()
+                && same_destination
+                && entry.fingerprint == fingerprint
+            {
                 return Ok((entry.client.clone(), generation));
             }
-            if entry.fingerprint != fingerprint {
-                self.cache.invalidate_connection(&connection.connection_id)?;
-                self.assets.invalidate_connection(&connection.connection_id)?;
-                generation = self.cache.snapshot(&connection.connection_id)?;
+            if !same_destination || entry.fingerprint != fingerprint {
+                self.cache.invalidate_connection(&canonical.connection_id)?;
+                self.assets.invalidate_connection(&canonical.connection_id)?;
+                generation = self.cache.snapshot(&canonical.connection_id)?;
             }
-            clients.remove(&connection.connection_id);
+            clients.remove(&canonical.connection_id);
         }
-        let client: Option<Arc<dyn PreviewFetcher>> = match connection.source {
-            TrackerSource::Jira => (self.jira_preview_factory)(connection)?
-                .map(|client| Arc::new(client) as Arc<dyn PreviewFetcher>),
-            TrackerSource::YouTrack => credential
-                .map(|token| {
-                    self.http
-                        .client(ValidatedTrackerConnection::new(connection)?, token)
-                        .map(|client| client.with_assets(Arc::clone(&self.assets)))
-                })
-                .transpose()?
-                .map(|client| Arc::new(client) as Arc<dyn PreviewFetcher>),
+        let client: Option<Arc<dyn PreviewFetcher>> = match credential {
+            Some(PreviewCredential::Jira(credential)) => {
+                Some(Arc::new((self.jira_preview_factory)(&canonical, credential)?)
+                    as Arc<dyn PreviewFetcher>)
+            }
+            Some(PreviewCredential::YouTrack(token)) => Some(Arc::new(
+                self.http.client(validated, token)?.with_assets(Arc::clone(&self.assets)),
+            )
+                as Arc<dyn PreviewFetcher>),
+            None => None,
         };
         if clients.len() >= issue_tracker::PREVIEW_CONNECTION_CAPACITY {
             let old_id = clients
@@ -616,9 +648,11 @@ impl TrackerService {
             clients.remove(&old_id);
         }
         clients.insert(
-            connection.connection_id.clone(),
+            canonical.connection_id.clone(),
             PreviewClientEntry {
                 generation: generation.number(),
+                source: canonical.source,
+                base_url: canonical.base_url.clone(),
                 fingerprint,
                 client: client.clone(),
             },

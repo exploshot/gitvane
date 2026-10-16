@@ -161,10 +161,10 @@ where
         let workers = if let Some(gate) = state.get_mut(&account_key) {
             if kind == AccessKind::Mutation {
                 gate.cached = None;
-            } else if kind == AccessKind::Read {
-                if let Some(bytes) = gate.cached.take() {
-                    return Ok(bytes);
-                }
+            } else if kind == AccessKind::Read
+                && let Some(bytes) = gate.cached.take()
+            {
+                return Ok(bytes);
             }
             if gate.pending
                 || Instant::now() < gate.retry_at

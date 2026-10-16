@@ -7,6 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 SERVICE = ROOT / 'nix/guest-task-service.c'
+IMAGE = ROOT / 'nix/agent-guest-image.nix'
 
 
 def setup_harness_source():
@@ -220,6 +221,57 @@ int main(int argc, char **argv)
 
 
 class GuestSetupOverlayTests(unittest.TestCase):
+    def test_template_boot_defers_scratch_mount_until_guest_task(self):
+        image = IMAGE.read_text()
+        runtime = image.split('  runtimeMount = pkgs.writeScript', 1)[1].split(
+            '  init = pkgs.writeScript', 1)[0]
+        boot = image.split('  init = pkgs.writeScript', 1)[1].split(
+            '  startService = pkgs.writeScript', 1)[0]
+        self.assertIn('mount -t ext4 /dev/vdb /scratch', runtime)
+        self.assertIn('mount -t overlay overlay', runtime)
+        self.assertNotIn('/dev/vdb', boot)
+        self.assertNotIn('store-overlay', boot)
+        service = SERVICE.read_text()
+        function = service.split('static int prepare_runtime_mount(void)', 1)[1].split(
+            'static int serve_inbox_doorbell(', 1)[0]
+        dispatch = service.split('static int serve_task(', 1)[1].split(
+            'static int serve_listener(', 1)[0]
+        self.assertIn('prepare_runtime_mount() != 0', dispatch)
+        compiler = shutil.which('cc')
+        self.assertIsNotNone(compiler)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            marker = root / 'runtime-ready'
+            mount = root / 'runtime-mount'
+            mount.write_text(f'#!/bin/sh\n: > "{marker}"\n')
+            mount.chmod(0o700)
+            program = root / 'mount-harness'
+            source = '\n'.join((
+                '#define _GNU_SOURCE',
+                '#include <unistd.h>',
+                '#include <sys/wait.h>',
+                '#include <stdio.h>',
+                f'#define RUNTIME_MOUNT_PROGRAM "{mount}"',
+                f'#define RUNTIME_MOUNT_MARKER "{marker}"',
+                'static int prepare_runtime_mount(void)' + function,
+                'int main(void) {',
+                '  if (access(RUNTIME_MOUNT_MARKER, F_OK) == 0) return 1;',
+                '  if (prepare_runtime_mount() != 0) return 2;',
+                '  if (access(RUNTIME_MOUNT_MARKER, F_OK) != 0) return 3;',
+                '  if (unlink(RUNTIME_MOUNT_PROGRAM) != 0) return 4;',
+                '  return prepare_runtime_mount() == 0 ? 0 : 5;',
+                '}',
+            ))
+            built = subprocess.run(
+                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+                 '-x', 'c', '-', '-o', str(program)],
+                input=source, text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(built.returncode, 0, built.stderr)
+            result = subprocess.run([str(program)], capture_output=True,
+                                    text=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_setup_output_stays_isolated_and_agent_edit_survives_teardown(self):
         compiler = shutil.which('cc')
         self.assertIsNotNone(compiler)

@@ -33,7 +33,7 @@ use tempfile::TempDir;
 use super::backend::{
     BackendDriver, BackendHandle, ConsoleTail, Device, DevicePlan, EGRESS_PORT, GuestExitFuture,
     KERNEL_COMMAND_LINE, RELAY_PORT, SHA256_BYTES, ShareBinding, SnapshotFallbackReason,
-    VmStartKind, VmStartTiming, VmStream, copy_sparse, verify_digest,
+    VmStartKind, VmStartTiming, VmStream, copy_sparse, disk_digest, verify_digest,
 };
 use super::overlay::{STAGED_SCRATCH_FILE_NAME, StagedScratch};
 
@@ -90,6 +90,7 @@ impl VzActor {
         } else {
             TemplateState::Fallback(SnapshotFallbackReason::Unsupported)
         };
+        let template = checked_template_setup(plan, &snapshot, template)?;
         prepare_launch_scratch(plan, &snapshot, &template)?;
         let (staged_artifacts, staged_scratch, devices) = stage_artifacts(plan)?;
         let (mut actor, save_supported) =
@@ -202,6 +203,11 @@ impl VzActor {
         let root =
             snapshot.parent().ok_or_else(|| failure(MicroVmStage::Boot, plan.session_id()))?;
         let (pending, destination) = prepare_template_storage(plan, root)?;
+        if let Some(expected) = plan.setup_digest()
+            && disk_digest(&destination, plan.session_id())? != expected
+        {
+            return Ok(TemplateState::Fallback(SnapshotFallbackReason::SetupDiskMismatch));
+        }
         let share = pending.path().join(TEMPLATE_SHARE);
         let scratch = pending.path().join(TEMPLATE_SCRATCH);
         let (staged_artifacts, staged_scratch, mut devices) =
@@ -439,6 +445,10 @@ fn prepare_template_storage(plan: &DevicePlan, root: &Path) -> Result<(TempDir, 
     scratch
         .set_len(plan.scratch_bytes())
         .map_err(|_| failure(MicroVmStage::Boot, plan.session_id()))?;
+    if plan.has_restored_setup() {
+        let (_, _, setup_source) = plan.artifact_files();
+        copy_sparse(setup_source, &scratch, plan.session_id())?;
+    }
     Ok((pending, scratch))
 }
 
@@ -502,6 +512,28 @@ fn template_valid(snapshot: &Path) -> Result<bool> {
         && snapshot_file_valid(&snapshot.join(TEMPLATE_SCRATCH))?)
 }
 
+fn template_setup_matches(plan: &DevicePlan, snapshot: &Path) -> Result<bool> {
+    let Some(expected) = plan.setup_digest() else {
+        return Ok(true);
+    };
+    let image = File::open(snapshot.join(TEMPLATE_SCRATCH))
+        .map_err(|_| failure(MicroVmStage::Boot, plan.session_id()))?;
+    Ok(disk_digest(&image, plan.session_id())? == expected)
+}
+
+fn checked_template_setup(
+    plan: &DevicePlan,
+    snapshot: &Path,
+    template: TemplateState,
+) -> Result<TemplateState> {
+    match template {
+        TemplateState::Ready { .. } if !template_setup_matches(plan, snapshot)? => {
+            Ok(TemplateState::Fallback(SnapshotFallbackReason::SetupDiskMismatch))
+        }
+        state => Ok(state),
+    }
+}
+
 fn copy_template_scratch(plan: &DevicePlan, snapshot: &Path) -> Result<()> {
     let path = snapshot.join(TEMPLATE_SCRATCH);
     if !snapshot_file_valid(&path)? {
@@ -516,7 +548,13 @@ fn copy_template_scratch(plan: &DevicePlan, snapshot: &Path) -> Result<()> {
     {
         return Err(failure(MicroVmStage::Boot, plan.session_id()));
     }
-    copy_sparse(&source, scratch, plan.session_id())
+    copy_sparse(&source, scratch, plan.session_id())?;
+    if let Some(expected) = plan.setup_digest()
+        && disk_digest(scratch, plan.session_id())? != expected
+    {
+        return Err(failure(MicroVmStage::Boot, plan.session_id()));
+    }
+    Ok(())
 }
 
 fn prepare_launch_scratch(
@@ -524,7 +562,7 @@ fn prepare_launch_scratch(
     snapshot: &Path,
     template: &TemplateState,
 ) -> Result<()> {
-    if matches!(template, TemplateState::Ready { .. }) && !plan.has_restored_setup() {
+    if matches!(template, TemplateState::Ready { .. }) {
         copy_template_scratch(plan, snapshot)?;
     }
     Ok(())
@@ -533,6 +571,17 @@ fn prepare_launch_scratch(
 #[cfg(feature = "test-support")]
 pub(crate) fn prepare_launch_scratch_for_test(plan: &DevicePlan, snapshot: &Path) -> Result<()> {
     prepare_launch_scratch(plan, snapshot, &TemplateState::Ready { built_now: false })
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn template_setup_kind_for_test(
+    plan: &DevicePlan,
+    snapshot: &Path,
+) -> Result<VmStartKind> {
+    Ok(match checked_template_setup(plan, snapshot, TemplateState::Ready { built_now: false })? {
+        TemplateState::Ready { .. } => VmStartKind::Restore,
+        TemplateState::Fallback(reason) => VmStartKind::ColdBootFallback(reason),
+    })
 }
 
 impl BackendDriver for VzActor {

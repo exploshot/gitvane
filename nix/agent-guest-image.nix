@@ -258,30 +258,10 @@ let
       rootPaths = [ runtime.package ] ++ (runtime.extraPackages or [ ]);
     };
   }) layerRuntimes;
-  init = pkgs.writeScript "gitvane-guest-init" ''
+  runtimeMount = pkgs.writeScript "gitvane-runtime-mount" ''
     #!${busybox}/bin/sh
     set -eu
-    stage=devtmpfs
-    trap 'status=$?; if [ "$status" -ne 0 ]; then printf "gitvane-init: failed at %s (exit %s)\n" "$stage" "$status" >&2; fi' EXIT
-    ${busybox}/bin/mount -t devtmpfs devtmpfs /dev
-    exec </dev/console >/dev/console 2>&1
-    step() {
-      stage="$1"
-      printf 'gitvane-init: %s\n' "$stage"
-    }
-    step devtmpfs
-    step proc
-    ${busybox}/bin/mount -t proc proc /proc
-    step root-read-only
-    ${busybox}/bin/mount -o remount,ro /
-    step sysfs
-    ${busybox}/bin/mount -t sysfs sysfs /sys
-    step cgroup
-    ${busybox}/bin/mkdir -p /sys/fs/cgroup
-    ${busybox}/bin/mount -t cgroup2 none /sys/fs/cgroup
-    printf '+pids +memory' > /sys/fs/cgroup/cgroup.subtree_control
-    step loopback
-    ${busybox}/bin/ip link set lo up
+    step() { printf 'gitvane-runtime: %s\n' "$1"; }
     scratchMagic=$(${busybox}/bin/dd if=/dev/vdb bs=1 skip=${toString scratchMagicOffset} count=2 2>/dev/null | ${busybox}/bin/od -An -tx1 | ${busybox}/bin/tr -d '[:space:]')
     if [ "$scratchMagic" = "${scratchMagicHex}" ]; then
       step scratch-restore
@@ -294,13 +274,6 @@ let
     step scratch-permissions
     ${busybox}/bin/chown ${toString previewUid}:${toString previewGid} /scratch
     ${busybox}/bin/chmod ${previewScratchMode} /scratch
-    step run-tmpfs
-    ${busybox}/bin/mount -t tmpfs tmpfs /run
-    step tmp-tmpfs
-    ${busybox}/bin/mount -t tmpfs tmpfs /tmp
-    ${busybox}/bin/chmod ${temporaryMode} /tmp
-    step runtime-directory
-    ${busybox}/bin/mkdir -p /run/gitvane
     step store-overlay
     ${busybox}/bin/mkdir -p /run/gitvane/base-store /scratch/store-upper /scratch/store-work /scratch/nix-var
     ${busybox}/bin/mount --bind /scratch/nix-var /nix/var
@@ -348,6 +321,39 @@ let
         fi
       '') layerRuntimes}
     fi
+    ${busybox}/bin/touch /run/gitvane/runtime-ready
+  '';
+  init = pkgs.writeScript "gitvane-guest-init" ''
+    #!${busybox}/bin/sh
+    set -eu
+    stage=devtmpfs
+    trap 'status=$?; if [ "$status" -ne 0 ]; then printf "gitvane-init: failed at %s (exit %s)\n" "$stage" "$status" >&2; fi' EXIT
+    ${busybox}/bin/mount -t devtmpfs devtmpfs /dev
+    exec </dev/console >/dev/console 2>&1
+    step() {
+      stage="$1"
+      printf 'gitvane-init: %s\n' "$stage"
+    }
+    step devtmpfs
+    step proc
+    ${busybox}/bin/mount -t proc proc /proc
+    step root-read-only
+    ${busybox}/bin/mount -o remount,ro /
+    step sysfs
+    ${busybox}/bin/mount -t sysfs sysfs /sys
+    step cgroup
+    ${busybox}/bin/mkdir -p /sys/fs/cgroup
+    ${busybox}/bin/mount -t cgroup2 none /sys/fs/cgroup
+    printf '+pids +memory' > /sys/fs/cgroup/cgroup.subtree_control
+    step loopback
+    ${busybox}/bin/ip link set lo up
+    step run-tmpfs
+    ${busybox}/bin/mount -t tmpfs tmpfs /run
+    step tmp-tmpfs
+    ${busybox}/bin/mount -t tmpfs tmpfs /tmp
+    ${busybox}/bin/chmod ${temporaryMode} /tmp
+    step runtime-directory
+    ${busybox}/bin/mkdir -p /run/gitvane
     step worktree-virtiofs
     ${busybox}/bin/mount -t virtiofs gitvane-worktree /worktree
     export HOME=/run/gitvane
@@ -400,6 +406,8 @@ pkgs.stdenvNoCC.mkDerivation {
     cp ${./egress-timeouts.json} root/etc/gitvane/egress-timeouts.json
     cp ${init} root/init
     chmod 0555 root/init
+    cp ${runtimeMount} root/etc/gitvane/runtime-mount
+    chmod 0555 root/etc/gitvane/runtime-mount
     cp ${startService} root/etc/gitvane/start-service
     chmod 0555 root/etc/gitvane/start-service
     cat > root/etc/inittab <<'INITTAB'

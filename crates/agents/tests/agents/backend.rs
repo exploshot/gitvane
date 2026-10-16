@@ -248,22 +248,42 @@ fn macos_template_storage_excludes_task_material_and_publishes_once() {
 #[cfg(target_os = "macos")]
 #[test]
 fn restored_setup_survives_macos_backend_launch_preparation() {
-    use agents::microvm::backend::prepare_macos_launch_scratch_for_test;
+    use agents::microvm::backend::{
+        macos_template_setup_kind_for_test, prepare_macos_launch_scratch_for_test,
+    };
 
     const TEMPLATE_SCRATCH: &str = "scratch.raw";
     let (root, spec) = fixture();
     let template = root.path().join("template");
     fs::create_dir(&template).expect("template directory");
-    fs::write(template.join(TEMPLATE_SCRATCH), SCRATCH_BYTES).expect("template scratch");
-    fs::set_permissions(template.join(TEMPLATE_SCRATCH), fs::Permissions::from_mode(0o600))
-        .expect("private template scratch");
     let restored: Vec<u8> = (0..SCRATCH_BYTES.len()).map(|index| index as u8).collect();
+    fs::write(template.join(TEMPLATE_SCRATCH), &restored).expect("template setup image");
+    fs::set_permissions(template.join(TEMPLATE_SCRATCH), fs::Permissions::from_mode(0o600))
+        .expect("private template setup image");
     let scratch = root.path().join("scratch");
     fs::write(&scratch, &restored).expect("restored setup image");
-    let plan = DevicePlan::from_spec(&spec).expect("plan").with_restored_setup();
+    let plan = DevicePlan::from_spec(&spec)
+        .expect("plan")
+        .with_restored_setup()
+        .expect("restored setup digest");
+    assert_eq!(
+        macos_template_setup_kind_for_test(&plan, &template).expect("matching setup"),
+        VmStartKind::Restore
+    );
+    fs::write(&scratch, SCRATCH_BYTES).expect("fresh run scratch");
     prepare_macos_launch_scratch_for_test(&plan, &template).expect("launch preparation");
     assert_eq!(fs::read(&scratch).expect("launch disk"), restored);
+    fs::write(&scratch, SCRATCH_BYTES).expect("mutate run disk");
+    assert_eq!(fs::read(template.join(TEMPLATE_SCRATCH)).expect("template disk"), restored);
+    fs::write(template.join(TEMPLATE_SCRATCH), SCRATCH_BYTES).expect("changed template setup");
+    assert_eq!(
+        macos_template_setup_kind_for_test(&plan, &template).expect("mismatched setup"),
+        VmStartKind::ColdBootFallback(
+            agents::microvm::backend::SnapshotFallbackReason::SetupDiskMismatch
+        )
+    );
     let fresh_plan = DevicePlan::from_spec(&spec).expect("fresh plan");
+    assert_ne!(plan.snapshot_key(), fresh_plan.snapshot_key());
     prepare_macos_launch_scratch_for_test(&fresh_plan, &template).expect("fresh preparation");
     assert_eq!(fs::read(&scratch).expect("fresh launch disk"), SCRATCH_BYTES.to_vec());
 }

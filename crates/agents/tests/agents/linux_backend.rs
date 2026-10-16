@@ -659,12 +659,35 @@ fn restored_setup_survives_linux_backend_launch_preparation() {
     let restored: Vec<u8> = (0..SCRATCH.len()).map(|index| index as u8).collect();
     let scratch_path = fixture.root.path().join("scratch");
     fs::write(&scratch_path, &restored).expect("restored setup image");
-    let restored_plan = fixture.plan().with_restored_setup();
+    let restored_plan = fixture.plan().with_restored_setup().expect("restored setup digest");
+    assert_ne!(sidecars.snapshot_key(&plan), sidecars.snapshot_key(&restored_plan));
+    let setup_template =
+        fixture.runtime.join("snapshots").join(sidecars.snapshot_key(&restored_plan));
+    let setup_capture =
+        LinuxBackend::start_with_host(&restored_plan, &sidecars, &fixture.runtime, &host)
+            .expect("setup template capture");
+    assert_eq!(setup_capture.start_timing().expect("capture timing").kind, VmStartKind::ColdBoot);
+    assert_eq!(fs::read(setup_template.join("scratch.raw")).expect("template disk"), restored);
+    setup_capture.stop(Duration::from_secs(1)).expect("capture stop");
+    fs::write(&scratch_path, SCRATCH).expect("fresh run scratch");
     let second = LinuxBackend::start_with_host(&restored_plan, &sidecars, &fixture.runtime, &host)
         .expect("restored setup startup");
     assert_eq!(second.start_timing().expect("timing").kind, VmStartKind::Restore);
     assert_eq!(fs::read(&scratch_path).expect("launch disk"), restored);
     second.stop(Duration::from_secs(1)).expect("restored setup stop");
+    fs::write(&scratch_path, SCRATCH).expect("mutate run disk");
+    assert_eq!(fs::read(setup_template.join("scratch.raw")).expect("template disk"), restored);
+    fs::write(&scratch_path, &restored).expect("restore run disk");
+    fs::write(setup_template.join("scratch.raw"), SCRATCH).expect("changed template disk");
+    let mismatch =
+        LinuxBackend::start_with_host(&restored_plan, &sidecars, &fixture.runtime, &host)
+            .expect("mismatched setup falls back cold");
+    assert_eq!(
+        mismatch.start_timing().expect("mismatch timing").kind,
+        VmStartKind::ColdBootFallback(SnapshotFallbackReason::SetupDiskMismatch)
+    );
+    assert_eq!(fs::read(&scratch_path).expect("cold launch disk"), restored);
+    mismatch.stop(Duration::from_secs(1)).expect("mismatch stop");
 }
 
 #[test]

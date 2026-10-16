@@ -88,6 +88,8 @@
 #define SETUP_COMPLETE_MARKER "/scratch/agent-setup-output/complete"
 #define SETUP_COMPLETE_VALUE '1'
 #define SETUP_DEPENDENCY_ROOT "/run/gitvane/setup"
+#define RUNTIME_MOUNT_PROGRAM "/etc/gitvane/runtime-mount"
+#define RUNTIME_MOUNT_MARKER "/run/gitvane/runtime-ready"
 #define SETUP_OVERLAY_OPTIONS_BYTES 512
 #define SETUP_STAGE_PATH_BYTES 256
 #define WORKSPACE_PREVIEW 1
@@ -1495,6 +1497,22 @@ static int send_inbox_doorbell(const char *value)
     return result == 0 ? 0 : 1;
 }
 
+static int prepare_runtime_mount(void)
+{
+    if (access(RUNTIME_MOUNT_MARKER, F_OK) == 0) { return 0; }
+    pid_t child = fork();
+    if (child == 0) {
+        execl(RUNTIME_MOUNT_PROGRAM, RUNTIME_MOUNT_PROGRAM, (char *)NULL);
+        _exit(126);
+    }
+    if (child < 0) { return -1; }
+    int status;
+    if (waitpid(child, &status, 0) != child || !WIFEXITED(status)
+        || WEXITSTATUS(status) != 0
+        || access(RUNTIME_MOUNT_MARKER, F_OK) != 0) { return -1; }
+    return 0;
+}
+
 static int serve_inbox_doorbell(int channel, const struct task *task)
 {
     uint64_t started_ms;
@@ -1531,7 +1549,12 @@ static int serve_task(int listener, int channel, int input_channel, uint8_t *byt
     close(listener);
     report_step("serving request");
     int result;
-    if (access(task->program, X_OK) != 0 && errno == ENOENT) {
+    if (prepare_runtime_mount() != 0) {
+        uint64_t started_ms;
+        result = monotonic_ms(&started_ms) == 0
+            ? send_frame(channel, OVERLAY_FAILED_FRAME, OVERLAY_FAILED_FRAME_BYTES,
+                started_ms + ACK_TIMEOUT_MS) : -1;
+    } else if (access(task->program, X_OK) != 0 && errno == ENOENT) {
         report_step("program unavailable");
         uint64_t started_ms;
         result = monotonic_ms(&started_ms) == 0

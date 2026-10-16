@@ -3578,14 +3578,19 @@ async fn failed_transport_shutdown_is_recorded_as_socket_residue() {
     let fixture = Fixture::new(Some(Failure::TransportClose));
     let (session, _events) =
         MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let session_id = session.description().session_id.clone();
     let error = session.stop(STOP_GRACE).await.expect_err("socket residue refuses clean stop");
     let Error::MicroVmTeardown { session_id: stopped, residue } = error else {
         panic!("expected teardown residue");
     };
-    assert_eq!(stopped, session_id());
+    assert_eq!(stopped, session_id);
     assert_eq!(residue.len(), 1);
     assert_eq!(residue[0].kind, ResidueKind::Socket);
     assert_eq!(residue[0].identifier, stopped.as_str());
+    let records = fixture.records.lock().expect("records");
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].session.session_id, stopped);
+    assert_eq!(records[0].residue, residue);
     assert!(fixture.log.lock().expect("log").contains(&"backend_stop"));
 }
 

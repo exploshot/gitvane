@@ -3701,7 +3701,7 @@ impl SessionBackend for NativeSessionBackend {
             read_only_share: false,
         })?;
         let plan =
-            if spec.restored_environment.is_some() { plan.with_restored_setup() } else { plan };
+            if spec.restored_environment.is_some() { plan.with_restored_setup()? } else { plan };
         #[cfg(target_os = "linux")]
         {
             let directory =

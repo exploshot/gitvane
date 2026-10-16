@@ -159,6 +159,7 @@ async fn newer_sequence_preserves_old_read_and_mutations_finish_during_shutdown(
             .run(GitOperationKind::HeavyRead, Some(PathBuf::from("repo")), Some(id), |_| Ok(()))
             .await
     });
+    // see NGG-1925
     tokio::time::timeout(DEADLINE, async {
         loop {
             if let Ok(progress) = scheduler.poll(&newer) {

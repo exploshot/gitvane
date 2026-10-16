@@ -421,25 +421,45 @@ fn clone_process_refuses_a_destination_created_by_another_process_after_guarding
 }
 
 #[test]
-fn clone_process_refuses_an_existing_destination_and_cleans_staging() {
+fn clone_process_refuses_an_existing_destination_before_staging() {
     let fixture = Fixture::new("success");
     let destination = fixture.destination_path();
     std::fs::create_dir(&destination).unwrap();
     let foreign = destination.join("foreign.txt");
     std::fs::write(&foreign, b"keep").unwrap();
+    let mut updates = Vec::new();
+    let result = fixture.process().run(|update| updates.push(update));
+    assert!(matches!(
+        result,
+        Err(Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination })
+    ));
+    assert_eq!(std::fs::read(&foreign).unwrap(), b"keep");
+    // see NGG-1926
+    assert!(updates.is_empty());
+    assert!(!fixture.root_path().join("argv").exists());
+    assert!(fixture.staging_directories().is_empty());
+}
+
+#[test]
+fn clone_process_cleans_staging_when_destination_appears_after_spawn() {
+    let fixture = Fixture::new("success");
+    let destination = fixture.destination_path();
+    let foreign = destination.join("foreign.txt");
     let mut staging_observed = false;
     let result = fixture.process().run(|update| {
         if update.stage == CloneStage::Starting {
             assert_eq!(fixture.staging_directories().len(), 1);
             staging_observed = true;
+            std::fs::create_dir(&destination).unwrap();
+            std::fs::write(&foreign, b"keep").unwrap();
         }
     });
     assert!(matches!(
         result,
         Err(Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination })
     ));
-    assert_eq!(std::fs::read(&foreign).unwrap(), b"keep");
     assert!(staging_observed);
+    assert_eq!(std::fs::read(&foreign).unwrap(), b"keep");
     assert!(fixture.staging_directories().is_empty());
 }
 

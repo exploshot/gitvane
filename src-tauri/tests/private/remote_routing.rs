@@ -2174,6 +2174,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("remote_watch_retries_exhausted", IpcErrorCode::RemoteProtocol),
         ("remote_cleanup_lock_poisoned", IpcErrorCode::RemoteProtocol),
         ("remote_clone", IpcErrorCode::RemoteClone),
+        ("remote_clone_invalid_destination", IpcErrorCode::RemoteClone),
         ("account_registry", IpcErrorCode::AccountRegistry),
         ("remote_daemon_artifact_unavailable", IpcErrorCode::RemoteDaemonArtifactUnavailable),
         ("repo", IpcErrorCode::Repo),

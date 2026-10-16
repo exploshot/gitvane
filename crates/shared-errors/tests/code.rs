@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use shared_errors::{
     AgentRunError, BranchIntegrationRejection, DispatchPhase, ERROR_CODES, Error, ErrorClass,
     FlowRejection, HistoryIndexRetry, JobCancellationCause, PullRequestStartRejection,
-    ReviewRepositoryRejection, TransportCause,
+    RemoteCloneRefusal, ReviewRepositoryRejection, TransportCause,
 };
 
 const EXPECTED_CLASS_COUNT: usize = 9;
@@ -38,6 +38,19 @@ fn error_codes_are_unique_and_cover_every_variant() {
     assert!(!ERROR_CODES.is_empty());
     let unique: HashSet<&str> = ERROR_CODES.iter().copied().collect();
     assert_eq!(unique.len(), ERROR_CODES.len());
+}
+
+#[test]
+fn clone_destination_refusal_has_a_distinct_registered_code_and_class() {
+    let refusal = Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination };
+    assert_eq!(refusal.code(), "remote_clone_invalid_destination");
+    assert_eq!(refusal.class(), ErrorClass::Refused);
+    assert_eq!(shared_errors::error_class_for_code(refusal.code()), Some(refusal.class()));
+
+    let transport = Error::RemoteClone { reason: RemoteCloneRefusal::UnsupportedTransport };
+    assert_eq!(transport.code(), "remote_clone");
+    assert_eq!(transport.class(), ErrorClass::Transport);
+    assert_eq!(shared_errors::error_class_for_code(transport.code()), Some(transport.class()));
 }
 
 #[test]

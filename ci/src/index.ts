@@ -115,13 +115,10 @@ const RUST_TEST_RUNNER = `runuser -u ${RUST_TEST_USER} -- env HOME=${RUST_TEST_H
 const CARGO_TARGET_TMP_PATH = `${CARGO_TARGET_PATH}/tmp`
 const GNU_RUST_TARGETS = ['X86_64_UNKNOWN_LINUX_GNU', 'AARCH64_UNKNOWN_LINUX_GNU']
 const ROOT_OWNERSHIP_TEST = 'an_app_data_directory_owned_by_another_user_is_refused'
-const ROOT_OWNERSHIP_EXPECTED_TEST_COUNT = '1'
-const ROOT_OWNERSHIP_TEST_ARGS = ['--locked', '-p', 'store', '--test', 'store_integration', '--', `sql_permissions::${ROOT_OWNERSHIP_TEST}`, '--exact']
 const STORE_PACKAGE = 'store'
 const STORE_INTEGRATION_TEST = 'store_integration'
 const STORE_PERMISSION_TEST_PREFIX = 'sql_permissions::'
 const ROOT_SSH_OWNERSHIP_TEST = 'stale_hook_gates_are_swept_before_the_next_push'
-const ROOT_SSH_OWNERSHIP_TEST_ARGS = ['--locked', '-p', 'git-engine', '--test', 'git_engine_integration', '--', `ssh_transport::${ROOT_SSH_OWNERSHIP_TEST}`, '--exact']
 const ROOT_ONLY_TESTS = [
   { package: STORE_PACKAGE, target: STORE_INTEGRATION_TEST, name: `${STORE_PERMISSION_TEST_PREFIX}${ROOT_OWNERSHIP_TEST}` },
   { package: 'git-engine', target: 'git_engine_integration', name: `ssh_transport::${ROOT_SSH_OWNERSHIP_TEST}` },
@@ -923,8 +920,10 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   private async testBody(source: Directory): Promise<string> {
-    return this.rustTestContainer(this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source)))
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_SSH_OWNERSHIP_TEST_ARGS]))
+    const prepared = this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source)))
+      .withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'workspace', JSON.stringify(ROOT_ONLY_TESTS)])
+      .withExec(['python3', SHARDED_CARGO_TESTS, 'run-root', RUST_TEST_MANIFEST])
+    return this.rustTestContainer(prepared)
       .withExec([...LANE_POPULATION, 'consolidated'])
       .withExec([...CARGO_SNAPSHOT, 'test', ...UNPRIVILEGED_WORKSPACE_TEST_ARGS])
       .stdout()
@@ -953,7 +952,9 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       : filter.length === 0 ? [] : ['--', filter]
     let container = this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source)))
     if (rootOwnershipTest) {
-      container = container.withExec([...LANE_POPULATION, LANE_POPULATION_EXPECTED_TEST_COUNT, ROOT_OWNERSHIP_EXPECTED_TEST_COUNT, ...ROOT_OWNERSHIP_TEST_ARGS])
+      container = container
+        .withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'workspace', JSON.stringify(ROOT_ONLY_TESTS)])
+        .withExec(['python3', SHARDED_CARGO_TESTS, 'run-root', RUST_TEST_MANIFEST])
     }
     return this.rustTestContainer(container)
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', 'git-engine', '--bin', TAURI_STRUCTURAL_HELPER])

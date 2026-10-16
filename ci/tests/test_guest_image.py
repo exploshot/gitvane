@@ -89,16 +89,17 @@ class GuestImageDefinitionTests(unittest.TestCase):
 
     def test_task_service_reports_exchange_steps_to_console(self):
         task = TASK_SERVICE.read_text()
-        self.assertIn('#define report_step(step) fprintf(stderr,', task)
+        self.assertIn('#define report_step(step) report_step_to(STDERR_FILENO, (step))', task)
         self.assertIn('exec >/dev/console 2>&1', DEFINITION.read_text())
         steps = [
             '"listening"', '"accepted"', '"request received"',
             '"ack sent"', '"exec"',
-            '"exec failed"', '"exchange failed"',
+            '"exchange failed"',
         ]
         for step in steps:
             with self.subTest(step=step):
                 self.assertIn('report_step(' + step + ')', task)
+        self.assertIn('report_step_to(diagnostic, "exec failed")', task)
         self.assertIn('report_exit(code)', task)
         self.assertIn('gitvane-service: task exit status %d', task)
         self.assertIn('report_step(result == 0 ? "request decoded" : "request rejected")', task)
@@ -113,7 +114,6 @@ class GuestImageDefinitionTests(unittest.TestCase):
         backend = PREVIEW_BACKEND.read_text()
         session = SESSION_BACKEND.read_text()
         compact_session = ' '.join(session.split())
-        macos = MACOS_BACKEND.read_text()
         guest_port = re.findall(r'^#define TASK_PORT (\d+)$', task, re.MULTILINE)
         host_port = re.findall(r'^pub const RELAY_PORT: u32 = (\d+);$', backend, re.MULTILINE)
         self.assertEqual(len(guest_port), 1)
@@ -123,7 +123,7 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('CONFIG_VIRTIO_VSOCKETS=y', image)
         self.assertIn('grep -qx "CONFIG_$option=y" ${kernel.configfile}', image)
         self.assertIn('::once:/etc/gitvane/start-service task /bin/gitvane-task-service', image)
-        self.assertIn('console=hvc0 root=/dev/vda ro', macos)
+        self.assertIn('console=hvc0 root=/dev/vda rootfstype=squashfs ro', backend)
         self.assertIn('clear_idle_read_timeout(output.as_ref(), &description.session_id, MicroVmStage::Handshake)?;', compact_session)
         self.assertIn('clear_idle_read_timeout(stream.as_ref(), session, MicroVmStage::Egress)?;', compact_session)
         self.assertIn('connect_session_stream(backend, &description.session_id)?;', compact_session)
@@ -140,7 +140,8 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertEqual(steps, [
             'devtmpfs', 'proc', 'root-read-only', 'sysfs', 'cgroup', 'loopback', 'scratch-format',
             'scratch-mount', 'scratch-permissions', 'run-tmpfs', 'tmp-tmpfs',
-            'runtime-directory', 'store-overlay', 'optional-layers', 'worktree-virtiofs', 'services',
+            'runtime-directory', 'store-overlay', 'optional-layers', 'user-layer',
+            'worktree-virtiofs', 'services',
         ])
         self.assertIn('set -eu', init)
         self.assertIn('trap \'status=$?;', init)
@@ -293,9 +294,9 @@ class GuestImageDefinitionTests(unittest.TestCase):
                                            'python3', 'gitvane-mcp-relay',
                                            'gitvane-task-service', 'gitvane-egress'})
         self.assertGreater(len(layer_names), 0)
-        self.assertEqual(set(layer_names), {'codex', 'claude-code', 'rust-toolchain'})
+        self.assertEqual(set(layer_names), {'codex', 'claude-code', 'rust-toolchain', 'nix-builder'})
         self.assertIn('const EXPECTED_BASE_PACKAGES = 9', DAGGER.read_text())
-        self.assertIn('const EXPECTED_LAYERS = 3', DAGGER.read_text())
+        self.assertIn('const EXPECTED_LAYERS = 4', DAGGER.read_text())
         self.assertIn("manifest['layers']", source)
         self.assertIn("manifest['rootfsSha256']", source)
         self.assertIn('cmp guest-manifest.json extracted-manifest.json', source)
@@ -305,7 +306,7 @@ class GuestImageDefinitionTests(unittest.TestCase):
         commands = json.loads((ROOT / 'nix/guest-commands.json').read_text())
         self.assertGreater(len(commands), 0)
         self.assertEqual({command['layer'] for command in commands},
-                         {'base', 'codex', 'claude-code', 'rust-toolchain'})
+                         {'base', 'codex', 'claude-code', 'rust-toolchain', 'nix-builder'})
 
     def test_squashfs_base_and_layers_are_direct_boot_artifacts(self):
         source = DEFINITION.read_text()

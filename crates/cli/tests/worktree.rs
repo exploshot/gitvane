@@ -680,17 +680,17 @@ fn worktree_prune_removes_administrative_files_for_a_missing_directory() {
     assert!(repo.find_worktree("wt-prune").is_err());
 }
 
+#[cfg(unix)]
 #[test]
-fn worktree_prune_lists_unrecovered_staging_without_deleting_it() {
+fn worktree_prune_recovers_recorded_contents_and_reports_unrecorded_staging() {
     const STAGING_PREFIX: &str = "gitvane-worktree-removal-";
-    const STAGING_DIRECTORY: &str = "gitvane-worktree-removal-staging";
     const STAGED_FILE: &str = "artifact";
 
     let fixture = common::repository();
-    let staging_dir =
-        fixture.temp.path().join(STAGING_DIRECTORY).join(format!("{STAGING_PREFIX}fixture"));
-    std::fs::create_dir_all(&staging_dir).unwrap();
-    std::fs::write(staging_dir.join(STAGED_FILE), b"fixture").unwrap();
+    let staging_dir = staged_recorded_cli_removal(&fixture, "wt-recorded-contents");
+    let staged_contents = staging_dir.join(STAGED_FILE);
+    std::fs::create_dir(&staged_contents).unwrap();
+    std::fs::write(staged_contents.join(STAGED_FILE), b"fixture").unwrap();
     let legacy = fixture.temp.path().join(format!("{STAGING_PREFIX}legacy"));
     std::fs::create_dir(&legacy).unwrap();
     std::fs::write(legacy.join(STAGED_FILE), b"legacy").unwrap();
@@ -701,18 +701,28 @@ fn worktree_prune_lists_unrecovered_staging_without_deleting_it() {
     assert_success(&reply, "worktree.prune", "pruneWorktrees");
     let data = &reply["result"]["data"];
     assert_eq!(data["prunedRegistrations"], serde_json::json!([]));
-    assert_eq!(data["recoveredStagedPaths"], serde_json::json!([]));
-    assert_eq!(data["unrecoveredStagedPaths"], serde_json::json!([legacy, staging_dir]));
+    assert_eq!(data["recoveredStagedPaths"], serde_json::json!([staging_dir]));
+    assert_eq!(data["unrecoveredStagedPaths"], serde_json::json!([legacy]));
+    let outcomes = data["stagedPathOutcomes"].as_array().unwrap();
+    assert_eq!(outcomes.len(), 2);
+    assert!(outcomes.contains(&serde_json::json!({
+        "path": legacy,
+        "status": "requiresAttention"
+    })));
+    assert!(outcomes.contains(&serde_json::json!({
+        "path": staging_dir,
+        "status": "completed"
+    })));
     assert!(legacy.join(STAGED_FILE).exists());
-    assert!(staging_dir.join(STAGED_FILE).exists());
+    assert!(!staging_dir.exists());
 
     let output = gv_in(&fixture.path, ["worktree", "prune"]);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let human = String::from_utf8(output.stdout).unwrap();
     assert!(human.contains(&format!("Staging path requires attention {}", legacy.display())));
-    assert!(human.contains(&format!("Staging path requires attention {}", staging_dir.display())));
+    assert!(!human.contains(&format!("Staging path requires attention {}", staging_dir.display())));
     assert!(legacy.join(STAGED_FILE).exists());
-    assert!(staging_dir.join(STAGED_FILE).exists());
+    assert!(!staging_dir.exists());
 }
 
 #[cfg(unix)]
@@ -764,7 +774,7 @@ fn staged_recorded_cli_removal(fixture: &common::Fixture, name: &str) -> std::pa
     let admin = common.join("worktrees").join(name);
     let root = checkout.parent().unwrap();
     let staging =
-        tempfile::Builder::new().prefix(CHECKOUT_STAGING_PREFIX).tempdir_in(&root).unwrap().keep();
+        tempfile::Builder::new().prefix(CHECKOUT_STAGING_PREFIX).tempdir_in(root).unwrap().keep();
     let admin_temp =
         tempfile::Builder::new().prefix(ADMIN_STAGING_PREFIX).tempdir_in(&common).unwrap();
     let staged_admin = admin_temp.path().to_path_buf();

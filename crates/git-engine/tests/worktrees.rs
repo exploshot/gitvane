@@ -125,6 +125,8 @@ const WORKTREE_LEASE_OBSERVATION_DELAY: std::time::Duration = std::time::Duratio
 const WORKTREE_LEASE_RELEASE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 const STAGED_DELETE_FIXTURE_FILES: usize = 1000;
 const CONCURRENT_STAGED_WRITES: usize = 32;
+const CONCURRENT_DELETE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+const CONCURRENT_DELETE_PARTICIPANTS: usize = 2;
 const DIFFERENT_WORKTREE_DIRECTORY: &str = "checkout-with-different-name";
 const SAVED_ADMIN_DIRECTORY: &str = "saved-registration";
 #[cfg(unix)]
@@ -672,29 +674,62 @@ fn remove_worktree_finishes_after_a_concurrent_staged_file_write() {
     let recovery = fixture.repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
     let (stage_tx, stage_rx) = std::sync::mpsc::channel::<PathBuf>();
     let (written_tx, written_rx) = std::sync::mpsc::channel();
+    let (racing_tx, racing_rx) = std::sync::mpsc::channel();
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(CONCURRENT_DELETE_PARTICIPANTS));
+    let writer_barrier = barrier.clone();
     let writer = std::thread::spawn(move || {
         let stage = stage_rx.recv().unwrap();
-        std::fs::write(stage.join(STAGED_CHECKOUT_DIRECTORY).join(MACOS_FINDER_FILE), b"finder")
-            .unwrap();
-        written_tx.send(stage).unwrap();
+        let checkout = stage.join(STAGED_CHECKOUT_DIRECTORY);
+        std::fs::write(checkout.join(MACOS_FINDER_FILE), b"finder").unwrap();
+        written_tx.send(()).unwrap();
+        writer_barrier.wait();
+        let deadline = std::time::Instant::now() + CONCURRENT_DELETE_WAIT;
+        loop {
+            let count = match std::fs::read_dir(&checkout) {
+                Ok(entries) => entries.count(),
+                Err(_) => break,
+            };
+            if count < STAGED_DELETE_FIXTURE_FILES {
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
+            std::thread::yield_now();
+        }
+        let mut writes_during_deletion = 0;
+        for index in 0..CONCURRENT_STAGED_WRITES {
+            if std::fs::write(checkout.join(format!("finder-{index}.DS_Store")), b"finder").is_ok()
+            {
+                writes_during_deletion += 1;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        racing_tx.send((stage, writes_during_deletion)).unwrap();
     });
-    let mut staged = None;
-    git_engine::remove_worktree_with(repo_path(&fixture), &added.worktree.path, 0, |_| {
-        let markers = std::fs::read_dir(&recovery).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
-        assert_eq!(markers.len(), 1);
-        let bytes = std::fs::read(markers[0].path()).unwrap();
-        let record: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        let path = PathBuf::from(record["staging"].as_str().unwrap());
-        stage_tx.send(path).unwrap();
-        staged = Some(written_rx.recv().unwrap());
-    })
-    .unwrap();
+    let removal =
+        git_engine::remove_worktree_with(repo_path(&fixture), &added.worktree.path, 0, |_| {
+            let markers =
+                std::fs::read_dir(&recovery).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+            assert_eq!(markers.len(), 1);
+            let bytes = std::fs::read(markers[0].path()).unwrap();
+            let record: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            let path = PathBuf::from(record["staging"].as_str().unwrap());
+            let checkout = path.join(STAGED_CHECKOUT_DIRECTORY);
+            for index in 0..STAGED_DELETE_FIXTURE_FILES {
+                std::fs::write(checkout.join(format!("fixture-{index}")), b"fixture").unwrap();
+            }
+            stage_tx.send(path).unwrap();
+            written_rx.recv().unwrap();
+            barrier.wait();
+        });
+    let (stage, writes_during_deletion) = racing_rx.recv().unwrap();
     writer.join().unwrap();
-    let staged = staged.unwrap();
-    assert!(!staged.exists());
+    assert!(writes_during_deletion > 0, "writer did not overlap deletion");
+    removal.unwrap();
+    assert!(!stage.exists());
     assert!(!Path::new(&added.worktree.path).exists());
     assert!(!recovery.exists());
-    assert!(!fixture.path.join(REMOVAL_STAGING_DIRECTORY).exists());
 }
 
 #[test]
@@ -703,10 +738,15 @@ fn prune_finishes_a_legacy_staging_root_with_only_finder_metadata() {
     let root = fixture.path.join(REMOVAL_STAGING_DIRECTORY);
     std::fs::create_dir(&root).unwrap();
     std::fs::write(root.join(MACOS_FINDER_FILE), b"finder").unwrap();
+    let staged_population = std::fs::read_dir(&root).unwrap().count();
+    assert!(staged_population > 0);
 
     let result = git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
 
     assert!(!root.exists());
+    assert_eq!(result.staged_path_outcomes.len(), 1);
+    assert_eq!(result.staged_path_outcomes[0].path, root.to_str().unwrap());
+    assert_eq!(result.staged_path_outcomes[0].status, git_engine::StagedPathStatus::Completed);
     assert!(result.unrecovered_staged_paths.is_empty());
 }
 
@@ -734,6 +774,9 @@ fn prune_finishes_a_recorded_orphan_with_finder_metadata() {
         serde_json::from_slice(&std::fs::read(markers[0].path()).unwrap()).unwrap();
     let staged = PathBuf::from(record["staging"].as_str().unwrap());
     std::fs::write(staged.join(MACOS_FINDER_FILE), b"finder").unwrap();
+    let stranded = staged.join("stranded");
+    std::fs::create_dir(&stranded).unwrap();
+    std::fs::write(stranded.join("artifact"), b"orphan").unwrap();
 
     let result = git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
 
@@ -741,6 +784,7 @@ fn prune_finishes_a_recorded_orphan_with_finder_metadata() {
     assert_eq!(result.staged_path_outcomes[0].path, staged.to_str().unwrap());
     assert_eq!(result.staged_path_outcomes[0].status, git_engine::StagedPathStatus::Completed);
     assert!(!staged.exists());
+    assert!(!stranded.exists());
     assert!(!recovery.exists());
     assert!(!Path::new(&added.worktree.path).exists());
     assert!(!fixture.path.join(REMOVAL_STAGING_DIRECTORY).exists());
@@ -1465,7 +1509,7 @@ fn recorded_removal_at(fixture: &Fixture, checkout_path: &str) -> RecordedRemova
 
 #[cfg(unix)]
 #[test]
-fn prune_preserves_unrecorded_staging_entries_before_checkout_rename() {
+fn prune_finishes_recorded_staging_contents_before_checkout_rename() {
     let fixture = build_fixture("recorded-removal-before-extra");
     let removal = recorded_removal(&fixture);
     let unrelated = removal.staging.join("unrelated");
@@ -1474,20 +1518,26 @@ fn prune_preserves_unrecorded_staging_entries_before_checkout_rename() {
 
     let result = git_engine::prune_worktrees(repo_path(&fixture)).expect("prune must report");
 
-    assert!(result.recovered_staged_paths.is_empty());
-    assert!(result.unrecovered_staged_paths.contains(&removal.marker.to_str().unwrap().to_owned()));
-    assert!(
-        result.unrecovered_staged_paths.contains(&removal.staging.to_str().unwrap().to_owned())
-    );
-    assert!(unrelated.join("keep").exists());
-    assert!(removal.marker.exists());
+    let expected = [
+        removal.staging.to_str().unwrap().to_owned(),
+        removal.staging.parent().unwrap().to_str().unwrap().to_owned(),
+    ];
+    assert_eq!(result.recovered_staged_paths, vec![expected[0].clone()]);
+    assert_eq!(result.staged_path_outcomes.len(), expected.len());
+    for path in expected {
+        assert!(result.staged_path_outcomes.iter().any(|outcome| {
+            outcome.path == path && outcome.status == git_engine::StagedPathStatus::Completed
+        }));
+    }
+    assert!(!unrelated.exists());
+    assert!(!removal.marker.exists());
     assert!(removal.checkout.exists());
     assert!(removal.admin.exists());
 }
 
 #[cfg(unix)]
 #[test]
-fn prune_preserves_unrecorded_staging_entries_after_checkout_rename_or_deletion() {
+fn prune_finishes_recorded_staging_contents_after_checkout_rename_or_deletion() {
     let crash_points = [false, true];
     assert_eq!(crash_points.len(), 2);
     for checkout_deleted in crash_points {
@@ -1505,16 +1555,20 @@ fn prune_preserves_unrecorded_staging_entries_after_checkout_rename_or_deletion(
 
         let result = git_engine::prune_worktrees(repo_path(&fixture)).expect("prune must report");
 
-        assert!(result.recovered_staged_paths.is_empty());
-        assert!(
-            result.unrecovered_staged_paths.contains(&removal.marker.to_str().unwrap().to_owned())
-        );
-        assert!(
-            result.unrecovered_staged_paths.contains(&removal.staging.to_str().unwrap().to_owned())
-        );
-        assert!(unrelated.join("keep").exists());
-        assert!(removal.marker.exists());
-        assert_eq!(staged.exists(), !checkout_deleted);
+        let expected = [
+            removal.staging.to_str().unwrap().to_owned(),
+            removal.staging.parent().unwrap().to_str().unwrap().to_owned(),
+        ];
+        assert_eq!(result.recovered_staged_paths, vec![expected[0].clone()]);
+        assert_eq!(result.staged_path_outcomes.len(), expected.len());
+        for path in expected {
+            assert!(result.staged_path_outcomes.iter().any(|outcome| {
+                outcome.path == path && outcome.status == git_engine::StagedPathStatus::Completed
+            }));
+        }
+        assert!(!unrelated.exists());
+        assert!(!removal.marker.exists());
+        assert!(!staged.exists());
         assert!(!removal.checkout.exists());
     }
 }

@@ -885,6 +885,7 @@ fn missing_current_pin_tables_report_zero_coverage_after_resume() {
     let coverage_dropped = write
         .delete_table(TableDefinition::<(&[u8], &[u8]), u64>::new("commit_index_pin_coverage_v2"))
         .expect("drop pin coverage");
+    // see NGG-1934
     assert!(layout_dropped && coverage_dropped);
     write.commit().expect("commit");
     let pin = "a".repeat(40);
@@ -893,6 +894,13 @@ fn missing_current_pin_tables_report_zero_coverage_after_resume() {
         0
     );
     store::begin_commit_index(&db, "repo", "snapshot").expect("resume");
+    let read = db.begin_read().expect("read resumed tables");
+    let _layout = read
+        .open_table(TableDefinition::<(&[u8], &[u8]), &[u8]>::new("commit_index_pin_layout_v2"))
+        .expect("resumed pin layout table");
+    let _coverage = read
+        .open_table(TableDefinition::<(&[u8], &[u8]), u64>::new("commit_index_pin_coverage_v2"))
+        .expect("resumed pin coverage table");
     let coverage =
         store::get_pinned_layout_coverage(&db, "repo", "snapshot", &pin).expect("coverage");
     assert_eq!(coverage, 0);

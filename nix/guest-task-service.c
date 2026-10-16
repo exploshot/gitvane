@@ -60,6 +60,8 @@
 #define UNAVAILABLE_FRAME_BYTES (sizeof(UNAVAILABLE_FRAME) - 1)
 #define OVERLAY_FAILED_FRAME "MNT1"
 #define OVERLAY_FAILED_FRAME_BYTES (sizeof(OVERLAY_FAILED_FRAME) - 1)
+#define DISPATCH_FAILED_FRAME "LCH1"
+#define DISPATCH_FAILED_FRAME_BYTES (sizeof(DISPATCH_FAILED_FRAME) - 1)
 #define CANCEL_FRAME "\0\0\0\004CAN1"
 #define CANCEL_FRAME_BYTES (sizeof(CANCEL_FRAME) - 1)
 #define TASK_STREAM_COUNT 5
@@ -1374,12 +1376,20 @@ static int serve_inbox_doorbell(int channel, const struct task *task)
     return send_frame(channel, terminal, sizeof(terminal), deadline_ms);
 }
 
+static int send_dispatch_failure(int channel, uint64_t deadline_ms)
+{
+    return send_frame(channel, DISPATCH_FAILED_FRAME,
+        DISPATCH_FAILED_FRAME_BYTES, deadline_ms);
+}
+
 static int serve_task(int listener, int channel, int input_channel, uint8_t *bytes,
     struct task *task)
 {
     close(listener);
+    report_step("serving request");
     int result;
     if (access(task->program, X_OK) != 0 && errno == ENOENT) {
+        report_step("program unavailable");
         uint64_t started_ms;
         result = monotonic_ms(&started_ms) == 0
             ? send_frame(channel, UNAVAILABLE_FRAME, UNAVAILABLE_FRAME_BYTES,
@@ -1611,11 +1621,22 @@ static int serve_listener(int listener)
             && strcmp(task.program, INBOX_DOORBELL_PROGRAM) == 0) {
             result = serve_inbox_doorbell(channel, &task);
         } else if (!is_control && !is_output && result == 0 && active == 0) {
-            int input_pair[2];
-            if (socketpair(AF_UNIX, SOCK_DGRAM, 0, input_pair) != 0) {
-                result = -1;
-            } else {
+            for (;;) {
+                int input_pair[2];
+                if (socketpair(AF_UNIX, SOCK_DGRAM, 0, input_pair) != 0) {
+                    int failure = errno;
+                    uint64_t now_ms;
+                    if ((failure == EINTR || failure == EAGAIN || failure == ENOMEM)
+                        && monotonic_ms(&now_ms) == 0 && now_ms < read_deadline_ms) {
+                        poll(NULL, 0, POLL_INTERVAL_MS);
+                        continue;
+                    }
+                    report_step("socketpair failed");
+                    result = send_dispatch_failure(channel, accepted_ms + task.runtime_ms);
+                    break;
+                }
                 pid_t child = fork();
+                int fork_failure = errno;
                 if (child == 0) {
                     close(input_pair[0]);
                     if (control_channel >= 0) { close(control_channel); }
@@ -1639,11 +1660,24 @@ static int serve_listener(int listener)
                         result = send_input_packet(input_channel, INPUT_PACKET_CLOSE, NULL, 0);
                     }
                     pending_length = 0;
+                    break;
                 } else {
                     close(input_pair[0]);
-                    result = -1;
+                    uint64_t now_ms;
+                    if ((fork_failure == EINTR || fork_failure == EAGAIN
+                            || fork_failure == ENOMEM)
+                        && monotonic_ms(&now_ms) == 0 && now_ms < read_deadline_ms) {
+                        poll(NULL, 0, POLL_INTERVAL_MS);
+                        continue;
+                    }
+                    report_step("fork failed");
+                    result = send_dispatch_failure(channel, accepted_ms + task.runtime_ms);
+                    break;
                 }
             }
+        } else if (!is_control && !is_output && result == 0) {
+            report_step("busy request refused");
+            result = send_dispatch_failure(channel, accepted_ms + task.runtime_ms);
         }
         free_task(&task);
         wipe_bytes(bytes, length);

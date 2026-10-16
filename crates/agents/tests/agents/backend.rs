@@ -643,6 +643,15 @@ fn guest_image_installs_init_applet_and_reports_task_service_lifecycle() {
 }
 
 #[test]
+fn guest_image_enables_mount_namespaces_for_setup_overlay() {
+    let image = include_str!("../../../../nix/agent-guest-image.nix");
+    let service = include_str!("../../../../nix/guest-task-service.c");
+    assert!(service.contains("unshare(CLONE_NEWNS)"));
+    assert!(image.lines().any(|line| line.trim() == "CONFIG_NAMESPACES=y"));
+    assert!(image.contains("for option in CGROUPS CGROUP_PIDS MEMCG NAMESPACES"));
+}
+
+#[test]
 fn preview_recovery_removes_recorded_share_after_vm_exit() {
     let root = tempfile::tempdir().expect("scratch root");
     let session_id = MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session id");

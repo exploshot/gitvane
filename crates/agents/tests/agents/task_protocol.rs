@@ -22,6 +22,7 @@ const DECLARED_COMMANDS: &str = include_str!("../../../../nix/guest-commands.jso
 const DECLARED_COMMAND_COUNT: usize = 18;
 const UNAVAILABLE_REPLY: &[u8] = b"\0\0\0\x04UNA1";
 const OVERLAY_FAILED_REPLY: &[u8] = b"\0\0\0\x04MNT1";
+const DISPATCH_FAILED_REPLY: &[u8] = b"\0\0\0\x04LCH1";
 const AGENT_OVERLAY_FLAG: u8 = 3;
 
 #[test]
@@ -44,6 +45,30 @@ fn failed_environment_mount_has_typed_refusal() {
     assert!(matches!(
         error,
         Error::AgentRun { reason: AgentRunError::EnvironmentOverlayUnavailable }
+    ));
+}
+
+#[test]
+fn guest_dispatch_failure_has_typed_refusal() {
+    let mut reply = Cursor::new(DISPATCH_FAILED_REPLY);
+    let error = GuestTaskProtocol::new().acknowledge(&mut reply).expect_err("dispatch failure");
+    assert!(matches!(
+        error,
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Handshake,
+            reason: MicroVmRefusal::GuestTaskLaunchFailed,
+        }
+    ));
+    let mut reply = Cursor::new(DISPATCH_FAILED_REPLY);
+    let error = GuestTaskProtocol::new()
+        .acknowledge_until(&mut reply, Instant::now() + TEST_WINDOW)
+        .expect_err("dispatch failure with deadline");
+    assert!(matches!(
+        error,
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Handshake,
+            reason: MicroVmRefusal::GuestTaskLaunchFailed,
+        }
     ));
 }
 

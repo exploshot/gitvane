@@ -26,6 +26,13 @@ const SHIM_MARKER: &str = "ssh-was-invoked";
 const EXECUTABLE_MODE: u32 = 0o755;
 const PRIVATE_MODE: u32 = 0o700;
 
+fn capability_reply() -> String {
+    format!(
+        "printf 'GITVANE_HOST_V2\\nlinux\\n{}\\n1000\\n/home/operator\\n/tmp/gv-1000\\n'; exit 0",
+        host_target().arch()
+    )
+}
+
 #[test]
 fn consent_targets_distinguish_configured_and_explicit_ports() {
     let configured = RemoteDeploymentTarget::new(
@@ -104,7 +111,7 @@ impl Fixture {
         let marker = root.path().join(SHIM_MARKER);
         fs::write(
             &staged_ssh_binary,
-            format!("#!/bin/sh\nif [ \"$1\" = '-G' ]; then printf 'hostname {HOST}\\nuser {USER}\\nport {PORT}\\n'; exit 0; fi\nprintf 'invoked\\n' > '{}'\nexit 99\n", marker.to_str().unwrap()),
+            format!("#!/bin/sh\nif [ \"$1\" = '-G' ]; then printf 'hostname {HOST}\\nuser {USER}\\nport {PORT}\\n'; exit 0; fi\ncase \"$*\" in *GITVANE_HOST_V2*) {};; esac\nprintf 'invoked\\n' > '{}'\nexit 99\n", capability_reply(), marker.to_str().unwrap()),
         )
         .unwrap();
         fs::set_permissions(&staged_ssh_binary, fs::Permissions::from_mode(EXECUTABLE_MODE))
@@ -206,16 +213,16 @@ async fn attempt(
     }
 }
 
-fn assert_never_reached_ssh(marker: &Path) {
+fn assert_never_deployed(marker: &Path) {
     assert!(
         !marker.exists(),
-        "the consent gate must refuse before any ssh process starts, but {} exists",
+        "the consent gate must refuse before deployment, but {} exists",
         marker.display()
     );
 }
 
 #[tokio::test]
-async fn connect_without_recorded_consent_refuses_before_any_ssh_process_starts() {
+async fn connect_without_recorded_consent_refuses_before_deployment() {
     let fixture = Fixture::new();
     let artifact = fixture.bundle("bundle-a", "digest a");
     let error = attempt(&fixture, vec![artifact], Arc::new(Refuse)).await;
@@ -223,7 +230,7 @@ async fn connect_without_recorded_consent_refuses_before_any_ssh_process_starts(
         RemoteConnectError::ConsentMissing => {}
         other => panic!("connect without consent must refuse with ConsentMissing, got {other}"),
     }
-    assert_never_reached_ssh(&fixture.ssh_marker());
+    assert_never_deployed(&fixture.ssh_marker());
 }
 
 #[tokio::test]
@@ -244,7 +251,7 @@ async fn consent_for_one_digest_refuses_a_connect_offering_another_digest() {
             "consent for one digest must refuse another with ConsentArtifactUnapproved, got {other}"
         ),
     }
-    assert_never_reached_ssh(&fixture.ssh_marker());
+    assert_never_deployed(&fixture.ssh_marker());
 }
 
 #[tokio::test]
@@ -258,7 +265,7 @@ async fn consent_recorded_for_another_host_does_not_authorize_this_host() {
         RemoteConnectError::ConsentMissing => {}
         other => panic!("a grant for another host must refuse with ConsentMissing, got {other}"),
     }
-    assert_never_reached_ssh(&fixture.ssh_marker());
+    assert_never_deployed(&fixture.ssh_marker());
 }
 
 #[tokio::test]
@@ -296,9 +303,10 @@ async fn approved_alias_pins_the_destination_during_deployment() {
     fs::write(
         &fixture.ssh_binary,
         format!(
-            "#!/bin/sh\nif [ \"$1\" = '-G' ]; then printf 'hostname server-a.example.test\\nuser alice\\nport 2222\\nproxycommand ssh -W %%h:%%p gateway.example.test\\n'; exit 0; fi\nssh -G -F '{}' \"$@\" > '{}'\nexit 99\n",
+            "#!/bin/sh\nif [ \"$1\" = '-G' ]; then printf 'hostname server-a.example.test\\nuser alice\\nport 2222\\nproxycommand ssh -W %%h:%%p gateway.example.test\\n'; exit 0; fi\nssh -G -F '{}' \"$@\" > '{}'\ncase \"$*\" in *GITVANE_HOST_V2*) {};; esac\nexit 99\n",
             ssh_config.display(),
-            marker.display()
+            marker.display(),
+            capability_reply()
         ),
     )
     .unwrap();
@@ -334,7 +342,8 @@ async fn changed_alias_requires_new_consent_before_deployment() {
     fs::write(
         &fixture.ssh_binary,
         format!(
-            "#!/bin/sh\nif [ \"$1\" = '-G' ]; then printf 'hostname server-b.example.test\\nuser bob\\nport 2222\\n'; exit 0; fi\nprintf 'invoked\\n' > '{}'\nexit 99\n",
+            "#!/bin/sh\nif [ \"$1\" = '-G' ]; then printf 'hostname server-b.example.test\\nuser bob\\nport 2222\\n'; exit 0; fi\ncase \"$*\" in *GITVANE_HOST_V2*) {};; esac\nprintf 'invoked\\n' > '{}'\nexit 99\n",
+            capability_reply(),
             marker.display()
         ),
     )
@@ -371,7 +380,8 @@ async fn changed_proxy_route_requires_new_consent_before_deployment() {
     fs::write(
         &fixture.ssh_binary,
         format!(
-            "#!/bin/sh\nif [ \"$1\" = '-G' ]; then printf 'hostname {HOST}\\nuser {USER}\\nport {PORT}\\nproxycommand ssh -W %%h:%%p gateway-b\\n'; exit 0; fi\nprintf 'invoked\\n' > '{}'\nexit 99\n",
+            "#!/bin/sh\nif [ \"$1\" = '-G' ]; then printf 'hostname {HOST}\\nuser {USER}\\nport {PORT}\\nproxycommand ssh -W %%h:%%p gateway-b\\n'; exit 0; fi\ncase \"$*\" in *GITVANE_HOST_V2*) {};; esac\nprintf 'invoked\\n' > '{}'\nexit 99\n",
+            capability_reply(),
             marker.display()
         ),
     )
@@ -418,11 +428,11 @@ async fn the_request_the_gate_enforces_states_the_destination_the_digest_and_the
     assert_eq!(request.artifacts()[0].binary_version, env!("CARGO_PKG_VERSION"));
     let rendered = serde_json::to_value(request).unwrap();
     assert_eq!(rendered["remoteExecutableName"], REMOTE_CONSENT_EXECUTABLE_NAME);
-    assert!(rendered["remoteRuntimePath"].is_null());
+    assert_eq!(rendered["remoteRuntimePath"], "/tmp/gv-1000");
     assert_eq!(rendered["runsAsInvokingSshUser"], true);
     assert_eq!(rendered["stagingRemovedAfterLaunch"], true);
     assert_eq!(rendered["stagingMayRemainAfterInterruptedUpload"], true);
-    assert_never_reached_ssh(&fixture.ssh_marker());
+    assert_never_deployed(&fixture.ssh_marker());
 }
 
 fn consent_request(artifact: &Arc<VerifiedDaemonArtifact>) -> RemoteDeploymentConsentRequest {

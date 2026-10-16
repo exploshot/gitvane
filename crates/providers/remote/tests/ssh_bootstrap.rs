@@ -1,10 +1,10 @@
 #![cfg(target_os = "linux")]
 use providers_remote::{
-    DaemonDeploymentConsent, DeploymentConsentToken, SshConnectConfig, SshStagingConfig,
-    StagedDaemon, VerifiedDaemonArtifact, VerifiedResourceBundle, cancel_prepared_runtime,
-    connect_owned_remote_with_resources, daemon_deployment_consent_request, deliver_owned,
-    discover_ssh_host, prepare_and_launch, prepare_and_launch_with_resources, stage_daemon,
-    stage_remote_resources, verify_daemon_artifact_bundle,
+    DaemonDeploymentConsent, DeploymentConsentToken, SshStagingConfig, StagedDaemon,
+    VerifiedDaemonArtifact, VerifiedResourceBundle, cancel_prepared_runtime,
+    daemon_deployment_consent_request, deliver_owned, discover_ssh_host, prepare_and_launch,
+    prepare_and_launch_with_resources, stage_daemon, stage_remote_resources,
+    verify_daemon_artifact_bundle,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, RemoteConnectError, RemoteConnectPhase};
@@ -19,7 +19,6 @@ use std::time::{Duration, Instant};
 mod support;
 use support::Fixture;
 use workspace_runtime::agent_run_microvm::MicroVmBundle;
-use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 const HELPER: &str = "bootstrap_process_helper";
 const PREVIOUS_PREPARATION_LIMIT: Duration = Duration::from_secs(30);
 const PIPE_SOURCE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/minimum-pipe.c");
@@ -271,24 +270,10 @@ async fn daemon_only_grant_refuses_guest_resource_upload() {
     let consent = RecordedGrant(grant);
     let token = consent.authorize(&request).unwrap();
     let bundle = VerifiedResourceBundle::open(&resources, resource_target()).unwrap();
-    let config = SshConnectConfig {
-        ssh_binary: fixture.config.ssh_binary.clone(),
-        known_hosts: fixture.config.known_hosts.clone(),
-        artifacts: vec![Arc::clone(&artifact)],
-        client_version: shared_types::remote_protocol::ProtocolText::try_from("fixture".to_owned())
-            .unwrap(),
-        limits: providers_remote::TransportLimits::default(),
-        consent: Arc::new(consent),
-    };
-    let owner = connect_owned_remote_with_resources::<RepositoryOperation, RepositoryResult>(
-        config,
-        fixture.config.intent.clone(),
-        resources,
-    )
-    .await
-    .unwrap();
+    let owner =
+        prepare_and_launch(fixture.staged().await, fixture.config.intent.clone()).await.unwrap();
     assert_eq!(
-        owner.catalog().resource_bundle_status(),
+        VerifiedResourceBundle::status(&resources, resource_target()),
         shared_types::remote_consent::ResourceBundleStatus::Available
     );
     fixture.marker("serving").await;

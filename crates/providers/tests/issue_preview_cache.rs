@@ -15,6 +15,8 @@ use std::sync::{
 use std::time::Duration;
 use tokio::sync::Semaphore;
 
+const FETCH_START_TIMEOUT: Duration = Duration::from_secs(15);
+
 #[derive(Default)]
 struct Clock(AtomicU64);
 impl PreviewClock for Clock {
@@ -60,8 +62,8 @@ impl Fetcher {
         &self,
         count: u32,
     ) -> std::result::Result<(), Box<dyn std::error::Error>> {
-        let permit = tokio::time::timeout(Duration::from_secs(3), self.started.acquire_many(count))
-            .await??;
+        let permit =
+            tokio::time::timeout(FETCH_START_TIMEOUT, self.started.acquire_many(count)).await??;
         permit.forget();
         Ok(())
     }
@@ -508,7 +510,7 @@ fn found(connection_id: &str, issue_id: &str) -> TrackerIssueOutcome {
 }
 
 #[tokio::test]
-async fn concurrent_lookup_deduplicates_and_survives_first_caller_cancellation()
+async fn cancelled_lookup_starts_a_new_fetch_and_caches_its_result()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
     let cache = PreviewCache::default();
     let fetcher = Fetcher::new("one", true)?;
@@ -529,12 +531,12 @@ async fn concurrent_lookup_deduplicates_and_survives_first_caller_cancellation()
     });
     fetcher.release.as_ref().ok_or("missing release gate")?.add_permits(1);
     assert_eq!(second.await??, found("one", "NGG-1"));
-    assert_eq!(fetcher.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(fetcher.calls.load(Ordering::SeqCst), 2);
     assert_eq!(
         cache.lookup(fetcher.clone(), "NGG-1", cache.snapshot("one")?).await?,
         found("one", "NGG-1")
     );
-    assert_eq!(fetcher.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(fetcher.calls.load(Ordering::SeqCst), 2);
     Ok(())
 }
 

@@ -83,14 +83,15 @@ const CHILD_PATH: &str = "/usr/bin:/bin";
 const PROC_FD_PATH_PREFIX: &str = "/proc/self/fd/";
 const APPARMOR_ENABLED: &str = "/sys/module/apparmor/parameters/enabled";
 const APPARMOR_ENABLED_VALUE: &str = "Y";
-const APPARMOR_DISABLED_VALUE: &str = "N";
 const APPARMOR_CURRENT: &str = "/proc/self/attr/current";
 const APPARMOR_PARENT_PROFILE: &str = "gitvane (enforce)";
-const APPARMOR_EXEC: &[u8] = b"/proc/self/attr/apparmor/exec\0";
-const APPARMOR_CLOUD: &[u8] = b"exec gitvane-cloud-hypervisor";
-const APPARMOR_VIRTIO: &[u8] = b"exec gitvane-virtiofsd";
+const APPARMOR_CHANGE_PROFILE: &[u8] = b"/proc/self/attr/current\0";
+const APPARMOR_CLOUD: &[u8] = b"changeprofile gitvane-cloud-hypervisor";
+const APPARMOR_VIRTIO: &[u8] = b"changeprofile gitvane-virtiofsd";
 const APPARMOR_CLOUD_CURRENT: &str = "gitvane-cloud-hypervisor (enforce)";
 const APPARMOR_VIRTIO_CURRENT: &str = "gitvane-virtiofsd (enforce)";
+pub const CHILD_APPARMOR_FAILURE_ERRNO: i32 = 0x4756_0001;
+pub const CHILD_USER_NAMESPACE_FAILURE_ERRNO: i32 = 0x4756_0002;
 const HELD_SHARE_PATH: &str = ".";
 const VSOCK_OK_PREFIX: &[u8] = b"OK ";
 const POWER_BUTTON_SUCCESS: &[u8] = b"HTTP/1.1 204 ";
@@ -271,8 +272,6 @@ impl LinuxHost for RealLinuxHost {
     fn apparmor_enabled(&self) -> Result<bool> {
         match std::fs::read_to_string(APPARMOR_ENABLED) {
             Ok(enabled) if enabled.trim_end() == APPARMOR_ENABLED_VALUE => Ok(true),
-            Ok(enabled) if enabled.trim_end() == APPARMOR_DISABLED_VALUE => Ok(false),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
             Ok(_) | Err(_) => {
                 Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation))
             }
@@ -319,15 +318,14 @@ impl LinuxBackend {
         }
         host.check_architecture(plan)?;
         let apparmor_enabled = host.apparmor_enabled()?;
-        if apparmor_enabled {
-            require_parent_profile(&host.current_apparmor_label()?)?;
+        if !apparmor_enabled {
+            return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation));
         }
+        require_parent_profile(&host.current_apparmor_label()?)?;
         host.check_kvm()?;
         host.check_user_namespace()?;
-        let virtio_profile_required =
-            apparmor_enabled && host.require_apparmor_profile(APPARMOR_VIRTIO)?;
-        let vm_profile_required =
-            apparmor_enabled && host.require_apparmor_profile(APPARMOR_CLOUD)?;
+        let virtio_profile_required = host.require_apparmor_profile(APPARMOR_VIRTIO)?;
+        let vm_profile_required = host.require_apparmor_profile(APPARMOR_CLOUD)?;
         let session_id = plan.session_id().clone();
         let snapshot = prepare_snapshot(
             plan,
@@ -352,7 +350,7 @@ impl LinuxBackend {
             Ok(()) => snapshot.start_kind(),
             Err(error) => {
                 driver.cleanup(Duration::ZERO, false)?;
-                if snapshot.path().is_none() {
+                if snapshot.path().is_none() || matches!(error, Error::MicroVmRefused { .. }) {
                     return Err(error);
                 }
                 let directory = private_runtime_dir(runtime_dir, session_id.as_str(), &session_id)?;
@@ -546,10 +544,13 @@ fn prepare_snapshot(
         directory: template_dir.path().to_path_buf(),
         state: Mutex::new(Children { vm: None, virtiofsd: None, exit: None, stopped: None }),
     };
+    let environment =
+        LaunchEnvironment { sidecars, host, virtio_profile_required, vm_profile_required };
+    if let Err(error) = template.launch(plan, &share, None, Some(&pristine_scratch), &environment) {
+        template.cleanup(Duration::ZERO, false)?;
+        return Err(error);
+    }
     let captured = (|| -> Result<()> {
-        let environment =
-            LaunchEnvironment { sidecars, host, virtio_profile_required, vm_profile_required };
-        template.launch(plan, &share, None, Some(&pristine_scratch), &environment)?;
         template.await_guest_ready()?;
         send_api_request(&template.paths.api, SNAPSHOT_PAUSE_REQUEST, plan.session_id())?;
         let destination = pending.path().join(SNAPSHOT_DATA);
@@ -586,8 +587,10 @@ fn prepare_snapshot(
         Ok(())
     })();
     template.cleanup(Duration::ZERO, false)?;
-    if captured.is_err() {
-        return Ok(SnapshotDecision::Fallback(SnapshotFallbackReason::CaptureFailed));
+    match captured {
+        Ok(()) => {}
+        Err(error @ Error::MicroVmRefused { .. }) => return Err(error),
+        Err(_) => return Ok(SnapshotDecision::Fallback(SnapshotFallbackReason::CaptureFailed)),
     }
     let pending_name =
         pending.path().file_name().ok_or_else(|| failed(MicroVmStage::Boot, plan.session_id()))?;
@@ -898,13 +901,9 @@ impl LinuxDriver {
             Some(share),
             virtio_profile_required.then(|| host.child_profile(APPARMOR_VIRTIO)),
         );
-        let child = virtio.spawn().map_err(|_| {
-            if virtio_profile_required {
-                refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation)
-            } else {
-                failed(MicroVmStage::Mount, &self.session_id)
-            }
-        })?;
+        let child = virtio
+            .spawn()
+            .map_err(|error| child_spawn_error(&error, MicroVmStage::Mount, &self.session_id))?;
         let virtio_pid = child.id();
         self.lock()?.virtiofsd = Some(child);
         if virtio_profile_required {
@@ -944,13 +943,9 @@ impl LinuxDriver {
             None,
             vm_profile_required.then(|| host.child_profile(APPARMOR_CLOUD)),
         );
-        let child = vm.spawn().map_err(|_| {
-            if vm_profile_required {
-                refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation)
-            } else {
-                failed(MicroVmStage::Boot, &self.session_id)
-            }
-        })?;
+        let child = vm
+            .spawn()
+            .map_err(|error| child_spawn_error(&error, MicroVmStage::Boot, &self.session_id))?;
         let vm_pid = child.id();
         self.lock()?.vm = Some(child);
         if vm_profile_required {
@@ -1344,6 +1339,26 @@ fn build_vm_args(
     Ok(())
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum ChildSetupStep {
+    ChangeProfile(&'static [u8]),
+    UserNamespace,
+}
+
+pub fn child_setup_steps(
+    user_namespace: bool,
+    apparmor_profile: Option<&'static [u8]>,
+) -> Vec<ChildSetupStep> {
+    let mut steps = Vec::new();
+    if let Some(profile) = apparmor_profile {
+        steps.push(ChildSetupStep::ChangeProfile(profile));
+    }
+    if user_namespace {
+        steps.push(ChildSetupStep::UserNamespace);
+    }
+    steps
+}
+
 fn prepare_child(
     command: &mut Command,
     files: &[&File],
@@ -1359,6 +1374,7 @@ fn prepare_child(
     let parent_pid = unsafe { libc::getpid() };
     let uid_map = format!("0 {uid} 1\n").into_bytes();
     let gid_map = format!("0 {gid} 1\n").into_bytes();
+    let setup_steps = child_setup_steps(user_namespace, apparmor_profile);
     unsafe {
         command.pre_exec(move || {
             if libc::setpgid(0, 0) != 0 || libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
@@ -1386,16 +1402,30 @@ fn prepare_child(
             {
                 return Err(io::Error::last_os_error());
             }
-            if user_namespace {
-                if libc::unshare(libc::CLONE_NEWUSER) != 0 {
-                    return Err(io::Error::last_os_error());
+            for step in &setup_steps {
+                match step {
+                    ChildSetupStep::ChangeProfile(profile) => {
+                        write_proc(APPARMOR_CHANGE_PROFILE, profile).map_err(|_| {
+                            io::Error::from_raw_os_error(CHILD_APPARMOR_FAILURE_ERRNO)
+                        })?;
+                    }
+                    ChildSetupStep::UserNamespace => {
+                        if libc::unshare(libc::CLONE_NEWUSER) != 0 {
+                            return Err(io::Error::from_raw_os_error(
+                                CHILD_USER_NAMESPACE_FAILURE_ERRNO,
+                            ));
+                        }
+                        write_proc(b"/proc/self/setgroups\0", b"deny\n").map_err(|_| {
+                            io::Error::from_raw_os_error(CHILD_USER_NAMESPACE_FAILURE_ERRNO)
+                        })?;
+                        write_proc(b"/proc/self/uid_map\0", &uid_map).map_err(|_| {
+                            io::Error::from_raw_os_error(CHILD_USER_NAMESPACE_FAILURE_ERRNO)
+                        })?;
+                        write_proc(b"/proc/self/gid_map\0", &gid_map).map_err(|_| {
+                            io::Error::from_raw_os_error(CHILD_USER_NAMESPACE_FAILURE_ERRNO)
+                        })?;
+                    }
                 }
-                write_proc(b"/proc/self/setgroups\0", b"deny\n")?;
-                write_proc(b"/proc/self/uid_map\0", &uid_map)?;
-                write_proc(b"/proc/self/gid_map\0", &gid_map)?;
-            }
-            if let Some(profile) = apparmor_profile {
-                write_proc(APPARMOR_EXEC, profile)?;
             }
             Ok(())
         });
@@ -1616,6 +1646,21 @@ fn socket_residue(path: &Path) -> TeardownResidue {
 
 fn refused(stage: MicroVmStage, reason: MicroVmRefusal) -> Error {
     Error::MicroVmRefused { stage, reason }
+}
+pub fn child_spawn_error(
+    error: &io::Error,
+    stage: MicroVmStage,
+    session_id: &MicroVmSessionId,
+) -> Error {
+    match error.raw_os_error() {
+        Some(CHILD_APPARMOR_FAILURE_ERRNO) => {
+            refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation)
+        }
+        Some(CHILD_USER_NAMESPACE_FAILURE_ERRNO) => {
+            refused(MicroVmStage::Preflight, MicroVmRefusal::UserNamespaceDenied)
+        }
+        _ => failed(stage, session_id),
+    }
 }
 fn failed(stage: MicroVmStage, session_id: &MicroVmSessionId) -> Error {
     Error::MicroVmFailed { stage, session_id: session_id.clone() }

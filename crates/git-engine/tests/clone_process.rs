@@ -451,7 +451,7 @@ fn clone_process_cancel_preserves_a_foreign_destination() {
     let process = fixture.process();
     let cancel = process.cancel_handle();
     let result = process.run(|update| {
-        if update.stage == CloneStage::Counting {
+        if update.stage == CloneStage::Counting && !cancel.is_cancelled() {
             std::fs::create_dir(&destination).unwrap();
             std::fs::write(&foreign, b"keep").unwrap();
             cancel.cancel();
@@ -472,7 +472,7 @@ fn clone_process_cleanup_does_not_follow_a_staging_symlink() {
     let cancel = process.cancel_handle();
     let completion = process
         .run(|update| {
-            if update.stage == CloneStage::Counting {
+            if update.stage == CloneStage::Counting && !cancel.is_cancelled() {
                 let staging = fixture.staging_directories();
                 assert_eq!(staging.len(), 1);
                 std::os::unix::fs::symlink(outside.path(), staging[0].join(SYMLINK_NAME)).unwrap();

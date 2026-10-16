@@ -2691,8 +2691,18 @@ fn cursor_state(cursor: &GraphCursor) -> serde_json::Value {
     serde_json::from_slice(&bytes).unwrap()
 }
 
-fn frontier_queue(cursor: &GraphCursor) -> Vec<String> {
+fn resolved_cursor_state(fixture: &Fixture, cursor: &GraphCursor) -> serde_json::Value {
     let state = cursor_state(cursor);
+    let Some(name) = state["state_file"].as_str() else {
+        return state;
+    };
+    let path = fixture.repo.commondir().join(STREAMED_CURSOR_STATE_DIR).join(name);
+    serde_json::from_slice(&std::fs::read(path).expect("stored cursor state"))
+        .expect("decoded cursor state")
+}
+
+fn frontier_queue(fixture: &Fixture, cursor: &GraphCursor) -> Vec<String> {
+    let state = resolved_cursor_state(fixture, cursor);
     assert!(state.get("next_oid").is_none());
     let walk = &state["walk"];
     let frontier =
@@ -2758,7 +2768,7 @@ fn streamed_linear_cursor_carries_the_walk_frontier_instead_of_an_anchor() {
     let positive = vec![commits[3].to_string()];
     let first = streamed_page(&store, &fixture, &positive, &LogFilter::default(), false, None, 1);
     let cursor = first.next_cursor.unwrap();
-    assert_eq!(frontier_queue(&cursor), vec![commits[2].to_string()]);
+    assert_eq!(frontier_queue(&fixture, &cursor), vec![commits[2].to_string()]);
     let second =
         streamed_page(&store, &fixture, &positive, &LogFilter::default(), false, Some(cursor), 1);
     assert_eq!(page_shas(&second), vec![commits[2].to_string()]);
@@ -2837,7 +2847,7 @@ fn deep_log_pages_resume_from_the_frontier_without_walking_emitted_history() {
             .iter()
             .position(|oid| oid.to_string() == first.nodes.last().unwrap().sha)
             .unwrap();
-        assert_eq!(frontier_queue(&cursor), vec![commits[last - 1].to_string()]);
+        assert_eq!(frontier_queue(&fixture, &cursor), vec![commits[last - 1].to_string()]);
         for &walked in &commits[last..CHAIN_LENGTH - 1] {
             remove_loose_commit(&fixture, walked);
         }
@@ -2852,7 +2862,10 @@ fn deep_log_pages_resume_from_the_frontier_without_walking_emitted_history() {
                     .iter()
                     .position(|oid| oid.to_string() == page.nodes.last().unwrap().sha)
                     .unwrap();
-                assert_eq!(frontier_queue(following), vec![commits[head - 1].to_string()]);
+                assert_eq!(
+                    frontier_queue(&fixture, following),
+                    vec![commits[head - 1].to_string()]
+                );
             }
             shas.extend(page_shas(&page));
             cursor = page.next_cursor;
@@ -2892,7 +2905,7 @@ fn deep_multi_tip_log_page_resumes_from_both_frontier_lanes() {
         [right_tip, left_tip, right[LANE_LENGTH - 1]].map(|oid| oid.to_string())
     );
     let cursor = first.next_cursor.clone().unwrap();
-    let mut queue = frontier_queue(&cursor);
+    let mut queue = frontier_queue(&fixture, &cursor);
     queue.sort();
     let mut expected_queue =
         vec![left[LANE_LENGTH - 1].to_string(), right[LANE_LENGTH - 2].to_string()];
@@ -2931,7 +2944,7 @@ fn multi_lane_topo_cursor_resumes_after_the_emitted_tip_is_removed() {
         streamed_page(&store, &fixture, &positive, &LogFilter::default(), true, None, PAGE_LENGTH);
     assert_eq!(page_shas(&first), expected[..PAGE_LENGTH as usize]);
     let cursor = first.next_cursor.unwrap();
-    assert_eq!(frontier_queue(&cursor).len(), EXPECTED_FRONTIER);
+    assert_eq!(frontier_queue(&fixture, &cursor).len(), EXPECTED_FRONTIER);
     remove_loose_commit(&fixture, left);
     let second = streamed_page(
         &store,
@@ -2964,8 +2977,8 @@ fn cursor_preserves_a_frontier_larger_than_the_old_limit() {
     let first = streamed_page(&store, &fixture, &positive, &LogFilter::default(), false, None, 1);
     assert_eq!(page_shas(&first), expected[..1]);
     let cursor = first.next_cursor.unwrap();
-    assert_eq!(frontier_queue(&cursor).len(), EXPECTED_FRONTIER);
-    assert!(cursor_state(&cursor)["walk"].get("dated").is_some());
+    assert_eq!(frontier_queue(&fixture, &cursor).len(), EXPECTED_FRONTIER);
+    assert!(resolved_cursor_state(&fixture, &cursor)["walk"].get("dated").is_some());
     remove_loose_commit(&fixture, Oid::from_str(&expected[0]).unwrap());
     let second =
         streamed_page(&store, &fixture, &positive, &LogFilter::default(), false, Some(cursor), 1);
@@ -3042,8 +3055,8 @@ fn full_dated_page_with_a_wide_frontier_uses_one_bounded_reachability_walk() {
     assert_eq!(first.nodes.len(), FULL_WIDE_PAGE as usize);
     assert_eq!(page_shas(&first), expected[..FULL_WIDE_PAGE as usize]);
     let cursor = first.next_cursor.unwrap();
-    assert_eq!(frontier_queue(&cursor).len(), FULL_WIDE_FRONTIER);
-    assert!(cursor_state(&cursor)["walk"].get("dated").is_some());
+    assert_eq!(frontier_queue(&fixture, &cursor).len(), FULL_WIDE_FRONTIER);
+    assert!(resolved_cursor_state(&fixture, &cursor)["walk"].get("dated").is_some());
 }
 
 #[test]
@@ -3096,7 +3109,7 @@ fn wide_dated_frontier_does_not_rescan_an_unrelated_deep_chain() {
         cursor = page.next_cursor.clone();
         let next = cursor.as_ref().unwrap();
         assert!(next.position.len() < CURSOR_INPUT_BOUND);
-        assert!(cursor_state(next)["walk"].get("dated").is_some());
+        assert!(resolved_cursor_state(&fixture, next)["walk"].get("dated").is_some());
         if page_index == 0 {
             assert!(walk_steps >= ROOT_BOUND_CHAIN);
         } else {
@@ -3159,9 +3172,13 @@ fn resumed_merge_keeps_each_parent_lane_root_separate() {
             assert!(walk_steps <= MAX_RESUMED_ROOT_CHECKPOINTS);
         }
         cursor = page.next_cursor;
-        assert!(cursor_state(cursor.as_ref().unwrap())["walk"].get("dated").is_some());
+        assert!(
+            resolved_cursor_state(&fixture, cursor.as_ref().unwrap())["walk"]
+                .get("dated")
+                .is_some()
+        );
     }
-    let roots = cursor_state(cursor.as_ref().unwrap())["walk"]["dated"]["roots"]
+    let roots = resolved_cursor_state(&fixture, cursor.as_ref().unwrap())["walk"]["dated"]["roots"]
         .as_array()
         .unwrap()
         .clone();
@@ -3187,7 +3204,11 @@ fn resumed_merge_keeps_each_parent_lane_root_separate() {
         .unwrap();
     assert_eq!(page_shas(&page), vec![independent.to_string()]);
     assert!(walk_steps <= MAX_RESUMED_ROOT_CHECKPOINTS);
-    assert!(cursor_state(page.next_cursor.as_ref().unwrap())["walk"].get("dated").is_some());
+    assert!(
+        resolved_cursor_state(&fixture, page.next_cursor.as_ref().unwrap())["walk"]
+            .get("dated")
+            .is_some()
+    );
 }
 
 #[test]
@@ -3221,7 +3242,7 @@ fn deep_merge_chain_keeps_one_commit_pages_resumable() {
         );
         assert_eq!(page_shas(&page), expected[index..index + PAGE_LENGTH as usize]);
         let next = page.next_cursor.as_ref().unwrap();
-        let state = cursor_state(next);
+        let state = resolved_cursor_state(&fixture, next);
         let dated = state["walk"]["dated"].as_object().unwrap();
         let frontier = dated["queue"].as_array().unwrap();
         let roots = dated["roots"].as_array().unwrap();
@@ -3270,7 +3291,7 @@ fn root_walk_over_the_commit_budget_uses_replay() {
     assert!(first.has_more);
     let cursor = first.next_cursor.unwrap();
     assert!(walk_steps >= ROOT_WALK_BUDGET);
-    assert_eq!(cursor_state(&cursor)["walk"], "replay");
+    assert_eq!(resolved_cursor_state(&fixture, &cursor)["walk"], "replay");
     let second = streamed_page(
         &store,
         &fixture,
@@ -3328,8 +3349,8 @@ fn root_walk_shares_a_deep_ancestor_across_frontier_tips() {
     assert_eq!(page_shas(&first), vec![unrelated.to_string()]);
     assert!(first.has_more);
     let cursor = first.next_cursor.as_ref().unwrap();
-    assert_eq!(frontier_queue(cursor).len(), SHARED_ROOT_TIPS);
-    assert!(cursor_state(cursor)["walk"].get("dated").is_some());
+    assert_eq!(frontier_queue(&fixture, cursor).len(), SHARED_ROOT_TIPS);
+    assert!(resolved_cursor_state(&fixture, cursor)["walk"].get("dated").is_some());
     assert!(walk_steps >= SHARED_ROOT_CHAIN);
     assert!(walk_steps <= MAX_SHARED_ROOT_STEPS);
 }
@@ -3348,8 +3369,8 @@ fn rooted_walk_at_the_frontier_tip_limit_stays_resumable() {
     assert_eq!(first.nodes.len(), PAGE_LENGTH as usize);
     assert!(first.has_more);
     let cursor = first.next_cursor.unwrap();
-    assert_eq!(frontier_queue(&cursor).len(), MAX_DATED_FRONTIER_TIPS);
-    assert!(cursor_state(&cursor)["walk"].get("dated").is_some());
+    assert_eq!(frontier_queue(&fixture, &cursor).len(), MAX_DATED_FRONTIER_TIPS);
+    assert!(resolved_cursor_state(&fixture, &cursor)["walk"].get("dated").is_some());
     let second = streamed_page(
         &store,
         &fixture,
@@ -3407,7 +3428,7 @@ fn rooted_walk_replays_before_its_encoded_cursor_exceeds_the_input_bound() {
     assert_eq!(page_shas(&first), expected[..PAGE_LENGTH as usize]);
     let cursor = first.next_cursor.as_ref().unwrap();
     assert!(cursor.position.len() <= CURSOR_INPUT_BOUND);
-    assert_eq!(cursor_state(cursor)["walk"], "replay");
+    assert_eq!(resolved_cursor_state(&fixture, cursor)["walk"], "replay");
     let second = streamed_page(
         &store,
         &fixture,
@@ -3447,7 +3468,7 @@ fn rooted_walk_replays_before_its_page_exceeds_the_response_bound() {
     let cursor = first.next_cursor.as_ref().unwrap();
     assert!(cursor.position.len() <= CURSOR_INPUT_BOUND);
     assert!(serde_json::to_vec(&first).unwrap().len() <= CURSOR_INPUT_BOUND);
-    assert_eq!(cursor_state(cursor)["walk"], "replay");
+    assert_eq!(resolved_cursor_state(&fixture, cursor)["walk"], "replay");
     let second = streamed_page(
         &store,
         &fixture,
@@ -3500,7 +3521,7 @@ fn topo_frontier_over_the_old_budget_resumes_to_completion() {
     let first = case_page(&store, &fixture, &case, true, None, 1).unwrap();
     let cursor = first.next_cursor.as_ref().unwrap();
     assert!(cursor.position.len() < CURSOR_INPUT_BOUND);
-    assert!(cursor_state(cursor)["walk"].get("topo").is_some());
+    assert!(resolved_cursor_state(&fixture, cursor)["walk"].get("topo").is_some());
     let mut actual = page_shas(&first);
     actual.extend(collect_filtered_from_cursor(
         &store,
@@ -4024,7 +4045,7 @@ fn page_without_emitted_history(
         assert!(pages <= case.commits);
         assert_eq!(shas, expected[..shas.len()], "graph={graph} page={pages}");
         let Some(next) = page.next_cursor else { break };
-        let needed = reachable_commits(fixture, &frontier_queue(&next));
+        let needed = reachable_commits(fixture, &frontier_queue(&fixture, &next));
         for sha in &shas {
             if !kept.contains(sha) && !needed.contains(sha) && deleted.insert(sha.clone()) {
                 remove_loose_commit(fixture, Oid::from_str(sha).unwrap());
@@ -4794,10 +4815,10 @@ fn counted_dated_page_worker() {
     let store = GraphPageStore::new_portable(test_limits()).unwrap();
     let first = case_page(&store, &fixture, &case, false, None, FIRST_PAGE).unwrap();
     let cursor = first.next_cursor.unwrap();
-    let state = cursor_state(&cursor);
+    let state = resolved_cursor_state(&fixture, &cursor);
     assert!(state["walk"].get("dated").is_some());
     assert!(state["walk"]["dated"]["seen"].as_array().unwrap().len() <= MAX_TEST_SEEN);
-    let frontier = frontier_queue(&cursor).len();
+    let frontier = frontier_queue(&fixture, &cursor).len();
     assert_eq!(frontier, 1);
     let directory = tempfile::tempdir().unwrap();
     let wrapper = directory.path().join("git");
@@ -4959,9 +4980,9 @@ fn skewed_frontier_keeps_an_older_emitted_ancestor() {
     let first = case_page(&store, &fixture, &case, false, None, FIRST_PAGE).unwrap();
     assert_eq!(page_shas(&first), expected[..FIRST_PAGE as usize]);
     let cursor = first.next_cursor.as_ref().unwrap();
-    assert!(cursor_state(cursor)["walk"].get("dated").is_some());
+    assert!(resolved_cursor_state(&fixture, cursor)["walk"].get("dated").is_some());
     assert!(
-        cursor_state(cursor)["walk"]["dated"]["seen"]
+        resolved_cursor_state(&fixture, cursor)["walk"]["dated"]["seen"]
             .as_array()
             .unwrap()
             .iter()
@@ -5001,8 +5022,13 @@ fn equal_timestamp_walk_beyond_the_old_seen_budget_stays_resumable() {
     assert!(first.next_cursor.is_some());
     let cursor = first.next_cursor.as_ref().unwrap();
     assert!(cursor.position.len() < CURSOR_INPUT_BOUND);
-    assert!(cursor_state(cursor)["walk"].get("dated").is_some());
-    assert!(cursor_state(cursor)["walk"]["dated"]["seen"].as_array().unwrap().is_empty());
+    assert!(resolved_cursor_state(&fixture, cursor)["walk"].get("dated").is_some());
+    assert!(
+        resolved_cursor_state(&fixture, cursor)["walk"]["dated"]["seen"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
     let mut actual = page_shas(&first);
     actual.extend(collect_filtered_from_cursor(
         &store,
@@ -5035,7 +5061,7 @@ fn frontier_over_the_cursor_budget_replays_to_completion() {
     let first = case_page(&store, &fixture, &case, false, None, 1).unwrap();
     let cursor = first.next_cursor.as_ref().unwrap();
     assert!(cursor.position.len() < CURSOR_INPUT_BOUND);
-    assert_eq!(cursor_state(cursor)["walk"], "replay");
+    assert_eq!(resolved_cursor_state(&fixture, cursor)["walk"], "replay");
     let mut actual = page_shas(&first);
     actual.extend(collect_filtered_from_cursor(
         &store,

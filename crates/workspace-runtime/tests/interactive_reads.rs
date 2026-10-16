@@ -280,7 +280,12 @@ async fn interactive_status_and_diff_reads_meet_budget_with_saturated_background
         ReadOperation::DiffFile { target, path: FIXTURE_FILE.to_owned() },
     ];
     for operation in operations.clone() {
-        read(Arc::clone(&scope), &scheduler, path.clone(), operation).await;
+        tokio::time::timeout(
+            READ_DEADLINE,
+            read(Arc::clone(&scope), &scheduler, path.clone(), operation),
+        )
+        .await
+        .unwrap();
     }
     let background_capacity = scheduler.background_read_capacity();
     assert!(background_capacity > 0);
@@ -300,14 +305,14 @@ async fn interactive_status_and_diff_reads_meet_budget_with_saturated_background
                     ),
                     move |_| {
                         entered.send(()).unwrap();
-                        waiting.recv().unwrap();
+                        waiting.recv_timeout(BACKGROUND_HOLD_DEADLINE).unwrap();
                         Ok(index)
                     },
                 )
                 .await
         }));
         releases.push(release);
-        started.await.unwrap();
+        tokio::time::timeout(READ_DEADLINE, started).await.unwrap().unwrap();
     }
     let backlog_job = JobId { query_key: "background-backlog".to_owned(), sequence: 1 };
     let background_scheduler = scheduler.clone();
@@ -419,28 +424,39 @@ async fn interactive_status_and_diff_reads_meet_budget_with_saturated_background
     }
     std::fs::write(path.join(ADDED_FILE), "added\n").unwrap();
     let issued_at = Instant::now();
-    let added = read(
-        Arc::clone(&scope),
-        &scheduler,
-        path.clone(),
-        ReadOperation::DiffFile { target: DiffTarget::WorkdirToIndex, path: ADDED_FILE.to_owned() },
+    let added = tokio::time::timeout(
+        READ_DEADLINE,
+        read(
+            Arc::clone(&scope),
+            &scheduler,
+            path.clone(),
+            ReadOperation::DiffFile {
+                target: DiffTarget::WorkdirToIndex,
+                path: ADDED_FILE.to_owned(),
+            },
+        ),
     )
-    .await;
+    .await
+    .unwrap();
     let added_elapsed = issued_at.elapsed();
     assert!(matches!(added, ReadResult::DiffFile(_)));
     assert!(added_elapsed <= INTERACTIVE_READ_BUDGET, "added-file diff took {added_elapsed:?}");
     std::fs::remove_file(path.join(FIXTURE_FILE)).unwrap();
     let issued_at = Instant::now();
-    let deleted = read(
-        scope,
-        &scheduler,
-        path,
-        ReadOperation::DiffFile {
-            target: DiffTarget::WorkdirToIndex,
-            path: FIXTURE_FILE.to_owned(),
-        },
+    let deleted = tokio::time::timeout(
+        READ_DEADLINE,
+        read(
+            scope,
+            &scheduler,
+            path,
+            ReadOperation::DiffFile {
+                target: DiffTarget::WorkdirToIndex,
+                path: FIXTURE_FILE.to_owned(),
+            },
+        ),
     )
-    .await;
+    .await
+    .unwrap();
     let deleted_elapsed = issued_at.elapsed();
     assert!(matches!(deleted, ReadResult::DiffFile(_)));
     assert!(
@@ -451,23 +467,35 @@ async fn interactive_status_and_diff_reads_meet_budget_with_saturated_background
         release.send(()).unwrap();
     }
     for held in background {
-        held.await.unwrap().unwrap();
+        tokio::time::timeout(BACKGROUND_HOLD_DEADLINE, held).await.unwrap().unwrap().unwrap();
     }
-    backlog.await.unwrap().unwrap();
-    let full_files = match full_diff.await.unwrap() {
-        ReadResult::Diff(files) => files,
-        _ => panic!("expected full diff"),
-    };
+    tokio::time::timeout(BACKGROUND_HOLD_DEADLINE, backlog).await.unwrap().unwrap().unwrap();
+    let full_files =
+        match tokio::time::timeout(BACKGROUND_HOLD_DEADLINE, full_diff).await.unwrap().unwrap() {
+            ReadResult::Diff(files) => files,
+            _ => panic!("expected full diff"),
+        };
     assert!(full_files.len() >= MIN_DIFF_FILES);
     let progress = scheduler.poll(&full_diff_job).unwrap();
     assert_eq!(progress.phase, JobPhase::Succeeded);
     assert_eq!(progress.completed_units as usize, full_files.len());
     assert_eq!(progress.total_units, Some(progress.completed_units));
-    assert!(matches!(queued_diff_reads.remove(0).await.unwrap(), ReadResult::DiffStats(_)));
-    let wip_files = match queued_diff_reads.remove(0).await.unwrap() {
-        ReadResult::Diff(files) => files,
-        _ => panic!("expected WIP diff"),
-    };
+    assert!(matches!(
+        tokio::time::timeout(BACKGROUND_HOLD_DEADLINE, queued_diff_reads.remove(0))
+            .await
+            .unwrap()
+            .unwrap(),
+        ReadResult::DiffStats(_)
+    ));
+    let wip_files =
+        match tokio::time::timeout(BACKGROUND_HOLD_DEADLINE, queued_diff_reads.remove(0))
+            .await
+            .unwrap()
+            .unwrap()
+        {
+            ReadResult::Diff(files) => files,
+            _ => panic!("expected WIP diff"),
+        };
     assert!(wip_files.len() >= MIN_DIFF_FILES);
     let wip_progress = scheduler
         .poll(&JobId { query_key: WORKTREE_WIP_QUERY_KEY.to_owned(), sequence: 1 })

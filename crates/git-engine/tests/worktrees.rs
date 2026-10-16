@@ -1758,7 +1758,11 @@ fn prune_replays_registration_only_removal_with_inaccessible_checkout() {
             let fixture =
                 build_fixture(&format!("registration-only-admin-{access_restored}-{admin_staged}"));
             let outside = tempfile::tempdir().expect("outside parent must be created");
-            let checkout = outside.path().join(FEATURE_WORKTREE_PATH);
+            let checkout = outside
+                .path()
+                .canonicalize()
+                .expect("canonical outside parent")
+                .join(FEATURE_WORKTREE_PATH);
             let removal = recorded_removal_at(&fixture, checkout.to_str().unwrap());
             std::fs::remove_file(&removal.marker).expect("checkout record must be removed");
             std::fs::remove_dir(&removal.staging).expect("empty staging must be removed");

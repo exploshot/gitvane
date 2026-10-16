@@ -8,6 +8,7 @@ import { listen } from '@tauri-apps/api/event'
 import GcBackgroundTasks from '@/components/organisms/GcBackgroundTasks.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import { BACKGROUND_TASK_ANNOUNCE_MS, BACKGROUND_TASK_COPY, BACKGROUND_TASK_REVEAL_MS } from '@/constants/backgroundTasks'
+import { INDEX_ACTIVITY_OPERATION, INDEX_START_OPERATION } from '@/constants/indexedHistory'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 
@@ -84,7 +85,7 @@ describe('GcBackgroundTasks', () => {
     publish?.({ payload: { ...progress, snapshot: 'two', activityIndexedCount: 0,
       lineIndexedCount: 0 } })
     expect(tasks.tasks).toHaveLength(1)
-    expect(tasks.tasks[0]?.identityKey).toBeNull()
+    expect(tasks.tasks[0]?.identityKey).toBe(INDEX_ACTIVITY_OPERATION)
     publish?.({ payload: { ...progress, snapshot: 'two', activityFailure: 'diff failed' } })
     expect(tasks.tasks).toHaveLength(0)
     expect(messages.items[0]?.text).toBe('diff failed')
@@ -114,7 +115,7 @@ describe('GcBackgroundTasks', () => {
     vi.mocked(isTauri).mockReturnValue(false)
   })
 
-  it('shares one indexing failure and retry between the graph and backend progress', async () => {
+  it('resolves backend activity without clearing a failed graph startup', async () => {
     vi.mocked(isTauri).mockReturnValue(true)
     let publish: ((event: { payload: unknown }) => void) | undefined
     vi.mocked(listen).mockImplementation(async (_name, handler) => {
@@ -124,7 +125,8 @@ describe('GcBackgroundTasks', () => {
     const { tasks, messages, wrapper } = setup()
     await flushPromises()
     const retry = vi.fn()
-    const firstId = tasks.recordFailure({ kind: 'indexing', repoPath: '/repo' }, 'Graph failed', retryAlways(retry))
+    const firstId = tasks.recordFailure({ kind: 'indexing', repoPath: '/repo', identityKey: INDEX_START_OPERATION },
+      'Graph failed', retryAlways(retry))
     expect(tasks.failures).toHaveLength(1)
     expect(messages.items).toHaveLength(1)
     const messageId = messages.items[0]!.id
@@ -135,11 +137,20 @@ describe('GcBackgroundTasks', () => {
     expect(tasks.tasks).toHaveLength(1)
     publish?.({ payload: { ...progress, activityFailure: 'Backend failed' } })
 
-    expect(tasks.failures).toMatchObject([{ id: firstId, identityKey: null, message: 'Backend failed' }])
-    expect(messages.items).toMatchObject([{ id: messageId, key: 'history-index:/repo', text: 'Backend failed' }])
-    expect(tasks.failures[0]?.retry).not.toBeNull()
+    expect(tasks.failures).toHaveLength(2)
+    expect(messages.items).toHaveLength(2)
+    expect(tasks.failures.find(failure => failure.id === firstId)).toMatchObject({ identityKey: INDEX_START_OPERATION, message: 'Graph failed' })
+    expect(messages.items.find(item => item.id === messageId)).toMatchObject({ text: 'Graph failed', count: 1 })
+    const activityFailure = tasks.failures.find(failure => failure.identityKey === INDEX_ACTIVITY_OPERATION)
+    expect(activityFailure).toMatchObject({ message: 'Backend failed', retry: null })
+    publish?.({ payload: { ...progress, activityComplete: true } })
+    expect(tasks.failures).toMatchObject([{ id: firstId, message: 'Graph failed' }])
+    expect(messages.items).toMatchObject([{ id: messageId, text: 'Graph failed' }])
     tasks.retry(firstId)
     expect(retry).toHaveBeenCalledOnce()
+    tasks.resolveFailure({ kind: 'indexing', repoPath: '/repo', subject: null, identityKey: INDEX_START_OPERATION })
+    expect(tasks.failures).toHaveLength(0)
+    expect(messages.items).toHaveLength(0)
     wrapper.unmount()
     vi.mocked(isTauri).mockReturnValue(false)
   })

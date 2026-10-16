@@ -15,7 +15,7 @@ import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useShellStore } from '@/stores/shell'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
-import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
+import { REVIEW_ANALYSIS_SOURCE, reviewAnalysisFailureMessageKey, useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { providerReviewTaskKey, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
@@ -243,13 +243,12 @@ async function trackAnalysis(review: WorkspaceReview, headOid: string | null, ru
       }
       if (!isCurrentReview()) { backgroundTasks.abandon(taskId); return }
       if (analysis.active.credentialWaitingSources.size > 0) { backgroundTasks.abandon(taskId); return }
-      const message = analysis.active.error
-      if (message !== null && analysis.active.errorCode !== CREDENTIAL_STORE_PENDING_CODE) backgroundTasks.fail(taskId, message, {
+      const failure = analysis.active.failures[REVIEW_ANALYSIS_SOURCE]
+      if (failure !== undefined && failure.code !== CREDENTIAL_STORE_PENDING_CODE) backgroundTasks.fail(taskId, failure.message, {
         available: () => activeAnalysisOwnerKey.value === ownerKey,
         run: retry,
-      }, false, analysis.active.errorCode ?? undefined,
-        analysis.activeFailureMessageKey(review))
-      else if (message === null) backgroundTasks.settle(taskId)
+      }, false, failure.code, reviewAnalysisFailureMessageKey(review))
+      else if (failure === undefined) backgroundTasks.settle(taskId)
       else backgroundTasks.abandon(taskId)
     } finally {
       analysis.removeAnalysisTask(ownerKey, taskId)

@@ -16,6 +16,7 @@ import {
   BACKGROUND_TASK_ANNOUNCE_MS, BACKGROUND_TASK_COPY as copy, BACKGROUND_TASK_ELAPSED_TICK_MS, BACKGROUND_TASK_PERCENT,
 } from '@/constants/backgroundTasks'
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
+import { INDEX_ACTIVITY_OPERATION } from '@/constants/indexedHistory'
 import { canOpenCompletedClone, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundTask, BackgroundTaskId } from '@/stores/backgroundTasks'
 
@@ -74,6 +75,7 @@ function historyProgress(value: unknown): value is HistoryProgress {
 
 function handleHistoryProgress(value: unknown): void {
   if (!historyProgress(value)) return
+  const source = { kind: 'indexing' as const, repoPath: value.repoPath, identityKey: INDEX_ACTIVITY_OPERATION }
   const key = JSON.stringify([value.repoPath, value.snapshot])
   for (const [other, task] of historyTasks) {
     if (task.repoPath !== value.repoPath || other === key) continue
@@ -87,12 +89,11 @@ function handleHistoryProgress(value: unknown): void {
       else if (value.activityCancelled) store.abandon(existing.id)
       else if (value.activityFailure !== null) store.fail(existing.id, value.activityFailure, null)
       historyTasks.delete(key)
-    } else if (value.activityFailure !== null) {
-      store.recordIndexingFailure(value.repoPath, value.activityFailure)
-    }
+    } else if (value.activityFailure !== null) store.recordFailure(source, value.activityFailure, null)
+    else if (value.activityComplete) store.resolveFailure({ ...source, subject: null })
     return
   }
-  const id = existing?.id ?? store.begin({ kind: 'indexing', phase: 'running', repoPath: value.repoPath })
+  const id = existing?.id ?? store.begin({ ...source, phase: 'running' })
   if (existing === undefined) historyTasks.set(key, { id, repoPath: value.repoPath })
   const total = value.totalCount === null ? null : value.totalCount * 2
   const completed = value.totalCount !== null && value.activityIndexedCount === value.totalCount
@@ -110,7 +111,7 @@ onMounted(() => {
       else stop()
     })
     .catch(error => {
-      if (historyMounted) store.recordIndexingFailure(null, String(error))
+      if (historyMounted) store.recordFailure({ kind: 'indexing', identityKey: INDEX_ACTIVITY_OPERATION }, String(error), null)
     })
 })
 

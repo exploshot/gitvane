@@ -10,7 +10,7 @@ import GcReviewDetailPane from '@/components/organisms/GcReviewDetailPane.vue'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import { REVIEW_DIFF_COPY, REVIEW_OPEN_HUNK_LIMIT, reviewOpenHunkCount } from '@/constants/reviewDiff'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
-import { REVIEW_ANALYSIS_COPY, REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS, REVIEW_CAPTURE_REFUSAL_FIELDS, REVIEW_CAPTURE_REFUSAL_KIND, REVIEW_CONSTELLATION_COPY, REVIEW_RECOVERY_COPY, REVIEW_REPOSITORY_PHASE_COPY } from '@/constants/reviewAnalysis'
+import { REVIEW_ANALYSIS_COPY, REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS, REVIEW_CAPTURE_REFUSAL_FIELDS, REVIEW_CAPTURE_REFUSAL_KIND, REVIEW_CONSTELLATION_COPY, REVIEW_FAILURE_TOAST_PREFIX, REVIEW_RECOVERY_COPY, REVIEW_REPOSITORY_PHASE_COPY } from '@/constants/reviewAnalysis'
 import { REVIEW_SHORTCUT_KEYS } from '@/constants/reviewShortcuts'
 import { PREVIEW_COPY } from '@/constants/preview'
 import { useProvidersStore } from '@/stores/providers'
@@ -1158,7 +1158,7 @@ describe('GcReviewWorkspaceView', () => {
     const messages = useMessagesStore().items.filter(item => item.failure?.kind === 'review-analysis')
     expect(messages).toHaveLength(1)
     expect(messages[0]).toMatchObject({
-      key: store.activeFailureMessageKey(record.context),
+      key: `${REVIEW_FAILURE_TOAST_PREFIX}${JSON.stringify([record.context.connectionId, record.context.remoteId, record.context.number])}`,
       text: REVIEW_REPOSITORY_UNAVAILABLE,
       action: { label: REVIEW_ANALYSIS_COPY.linkLocalRepository },
     })

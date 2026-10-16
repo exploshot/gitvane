@@ -197,7 +197,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     if (progressPath === null) return
     const repo = progressPath
     const previous = messages.indexedRangeFailure(repo, rangeKey)
-    rangeFailures = (previous?.attempts ?? rangeFailures) + 1
+    rangeFailures += 1
     rangeError.value = message
     rangeIpcError.value = ipc
     if (rangeFailures >= INDEX_FAILURE_MAX_ATTEMPTS) {

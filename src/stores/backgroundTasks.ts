@@ -589,10 +589,6 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     return failure.id
   }
 
-  function recordIndexingFailure(repoPath: string | null, message: string): BackgroundFailureId {
-    return publishFailure({ kind: 'indexing', repoPath }, message, null)
-  }
-
   async function openCompletedClone(id: BackgroundTaskId, openPath: (destination: string) => Promise<unknown>): Promise<void> {
     const task = find(id)
     if (task === undefined || !canOpenCompletedClone(task)) return
@@ -682,5 +678,5 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     if (task !== undefined && (task.subject === null || Number(task.subject) < revision)) task.subject = String(revision)
   }
 
-  return { tasks, failures: history, running, queued, completed, begin, reveal, setPhase, observeStatus, observeNotices, observeGaps, setJob, submitted, report, setCancelling, describe, settle, abandon, finishClone, abandonOwner, resolveFailure: clearFailures, fail, warn, recordFailure: publishFailure, recordIndexingFailure, openCompletedClone, cancel, dismiss, retry, track, trackMailboxRefresh, updateMailboxRefreshRevision }
+  return { tasks, failures: history, running, queued, completed, begin, reveal, setPhase, observeStatus, observeNotices, observeGaps, setJob, submitted, report, setCancelling, describe, settle, abandon, finishClone, abandonOwner, resolveFailure: clearFailures, fail, warn, recordFailure: publishFailure, openCompletedClone, cancel, dismiss, retry, track, trackMailboxRefresh, updateMailboxRefreshRevision }
 })

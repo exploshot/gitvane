@@ -10,7 +10,7 @@ import { useIndexedCommitReveal } from '@/composables/useIndexedCommitReveal'
 import type { GraphRevealTarget } from '@/composables/useGraphDisplayRows'
 import { buildIndexedRowMapping } from '@/composables/useIndexedRowMapping'
 import { useWorktreeRowGroups } from '@/composables/useWorktreeRowGroups'
-import { INDEX_COPY, INDEX_OVERSCAN_ROWS, INDEX_VISIBLE_ROW_PADDING } from '@/constants/indexedHistory'
+import { INDEX_COPY, INDEX_OVERSCAN_ROWS, INDEX_START_OPERATION, INDEX_VISIBLE_ROW_PADDING } from '@/constants/indexedHistory'
 import { GRAPH_INSIGHTS_COPY, GRAPH_HEAT_ALPHA_BASE, GRAPH_HEAT_ALPHA_RANGE, GRAPH_HEAT_RGB, GRAPH_HEAT_SATURATION, GRAPH_HEAT_STRIPE_WIDTH_PX } from '@/constants/graphInsights'
 import { graphDateWindow } from '@/composables/graphInsights'
 import type { GraphDateSelection, GraphHeatMetric } from '@/composables/graphInsights'
@@ -99,7 +99,7 @@ let indexOwnerActive = true
 onBeforeUnmount(() => { indexOwnerActive = false })
 watch([() => props.repositoryKey, activeIndexError], ([repositoryKey, indexError], previous) => {
   if (indexError !== null && repositoryKey !== null) {
-    tasks.recordFailure({ kind: 'indexing', repoPath: repositoryKey }, indexError.message, {
+    tasks.recordFailure({ kind: 'indexing', repoPath: repositoryKey, identityKey: INDEX_START_OPERATION }, indexError.message, {
       available: () => indexOwnerActive && props.repositoryKey === repositoryKey,
       run: () => { history.retry() },
     }, true, indexError.code)
@@ -107,7 +107,7 @@ watch([() => props.repositoryKey, activeIndexError], ([repositoryKey, indexError
     if (repositoryKey !== null && (history.snapshot.value !== null
       || previous?.[0] === repositoryKey && previous[1] !== null && commitIndexError.value === null)) {
       if (history.snapshot.value !== null) repositoryStore.clearCommitIndexError(repositoryKey)
-      tasks.resolveFailure({ kind: 'indexing', repoPath: repositoryKey, subject: null, identityKey: null })
+      tasks.resolveFailure({ kind: 'indexing', repoPath: repositoryKey, subject: null, identityKey: INDEX_START_OPERATION })
     }
   }
 }, { immediate: true })

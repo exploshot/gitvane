@@ -11,7 +11,7 @@ import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { GRAPH_COLUMN_DEFAULTS } from '@/constants/graphWorkspace'
 import { INDEX_ROW_HEIGHT, physicalScroll } from '@/composables/useIndexedHistory'
-import { INDEX_VISIBLE_ROW_PADDING } from '@/constants/indexedHistory'
+import { INDEX_ACTIVITY_OPERATION, INDEX_START_OPERATION, INDEX_VISIBLE_ROW_PADDING } from '@/constants/indexedHistory'
 import { GRAPH_HEAT_RANGE_LIMIT, GRAPH_HEAT_REQUEST_DELAY_MS, GRAPH_INSIGHTS_COPY, GRAPH_MINIMAP_MAX_BINS } from '@/constants/graphInsights'
 import { graphDateBounds } from '@/composables/graphInsights'
 import { IpcApiError } from '@/api/ipcResult'
@@ -189,7 +189,7 @@ it('retains one indexed history failure across code changes, navigation and unmo
   const wrapper = graph(pinia)
   await nextTick()
   const messages = useMessagesStore(pinia)
-  const key = 'history-index:/repo'
+  const key = JSON.stringify(['indexing', '/repo', null, INDEX_START_OPERATION])
   const first = messages.items.find(item => item.key === key)
   expect(first).toBeDefined()
 
@@ -212,7 +212,7 @@ it('retains one indexed history failure across code changes, navigation and unmo
   reopened.unmount()
 })
 
-it('keeps the background indexing row and message owned by one retry after a later job failure', async () => {
+it('keeps graph startup and backend activity failures separate through graph recovery', async () => {
   commands.getCommitIndexStatus.mockImplementation(() => new Promise(() => {}))
   const pinia = createPinia()
   const repository = useRepositoryStore(pinia)
@@ -226,19 +226,23 @@ it('keeps the background indexing row and message owned by one retry after a lat
   expect(tasks.failures).toHaveLength(1)
   const first = messages.items[0]!
   const failureId = tasks.failures[0]!.id
-  expect(first.key).toBe('history-index:/repo')
+  expect(first.key).toBe(JSON.stringify(['indexing', '/repo', null, INDEX_START_OPERATION]))
   expect(tasks.failures[0]?.messageKey).toBe(first.key)
   expect(first.action).toBeDefined()
 
-  tasks.recordIndexingFailure('/repo', 'Background index failed')
-  expect(messages.items).toHaveLength(1)
-  expect(tasks.failures).toHaveLength(1)
-  expect(messages.items[0]).toMatchObject({ id: first.id, key: first.key, count: 2, text: 'Background index failed' })
-  expect(messages.items[0]?.action).toBeDefined()
-  expect(tasks.failures[0]).toMatchObject({ id: failureId, messageKey: first.key })
-  expect(tasks.failures[0]?.retry).not.toBeNull()
+  const activityFailureId = tasks.recordFailure({ kind: 'indexing', repoPath: '/repo', identityKey: INDEX_ACTIVITY_OPERATION },
+    'Background index failed', null)
+  expect(messages.items).toHaveLength(2)
+  expect(tasks.failures).toHaveLength(2)
+  expect(messages.items.find(item => item.id === first.id)).toMatchObject({ key: first.key, count: 1, text: 'Index request failed' })
+  expect(tasks.failures.find(item => item.id === failureId)?.retry).not.toBeNull()
+  expect(tasks.failures.find(item => item.id === activityFailureId)?.retry).toBeNull()
 
-  messages.dismiss(first.id)
+  repository.commitIndexError = null
+  await nextTick()
+  expect(messages.items).toMatchObject([{ text: 'Background index failed' }])
+  expect(tasks.failures).toMatchObject([{ id: activityFailureId, message: 'Background index failed' }])
+  messages.dismiss(messages.items[0]!.id)
   expect(messages.items).toHaveLength(0)
   expect(tasks.failures).toHaveLength(0)
   wrapper.unmount()

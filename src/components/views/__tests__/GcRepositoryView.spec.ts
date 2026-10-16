@@ -20,6 +20,7 @@ import GcFileInspection from '@/components/organisms/GcFileInspection.vue'
 import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
 import GcCommitGraphPanel from '@/components/organisms/GcCommitGraphPanel.vue'
 import GcIndexedCommitGraph from '@/components/organisms/GcIndexedCommitGraph.vue'
+import { INDEX_START_OPERATION } from '@/constants/indexedHistory'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
 import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
 import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPanel.vue'
@@ -318,7 +319,7 @@ describe('GcRepositoryView', () => {
       expect(wrapper.findComponent(GcIndexedCommitGraph).exists()).toBe(true)
       store.commitIndexError = { code: 'ipc', message: IPC_CONTRACT_COPY.recovery }
       await nextTick()
-      expect(useMessagesStore(pinia).items.some(message => message.key === 'history-index:/repo')).toBe(true)
+      expect(useMessagesStore(pinia).items.some(message => message.key === JSON.stringify(['indexing', '/repo', null, INDEX_START_OPERATION]))).toBe(true)
     }
 
     store.ipcContractState = 'bindings-out-of-date'
@@ -327,7 +328,8 @@ describe('GcRepositoryView', () => {
     expect(wrapper.find('[data-ui="repo.bindings-out-of-date"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="repo.workspace"]').exists()).toBe(false)
     expect(wrapper.findComponent(GcIndexedCommitGraph).exists()).toBe(false)
-    expect(useMessagesStore(pinia).items.some(message => message.key === 'history-index:/repo')).toBe(false)
+    expect(useMessagesStore(pinia).items.some(message => message.key === JSON.stringify(['indexing', '/repo', null, INDEX_START_OPERATION])))
+      .toBe(false)
 
     store.$patch({ loadState: 'error', error: { code: 'ipc', message: IPC_CONTRACT_COPY.recovery } })
     await nextTick()
@@ -735,7 +737,7 @@ describe('GcRepositoryView', () => {
     store.$patch({ repoPath: path, loadState: 'ready' })
     store.commitIndexError = { code, message: 'History failed' }
     await flushPromises()
-    expect(useMessagesStore(pinia).items.filter(item => item.key === `history-index:${path}`
+    expect(useMessagesStore(pinia).items.filter(item => item.key === JSON.stringify(['indexing', path, null, INDEX_START_OPERATION])
       && item.text === 'History failed' && item.failure?.code === code)).toHaveLength(1)
   })
 

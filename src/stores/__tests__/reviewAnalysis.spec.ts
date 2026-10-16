@@ -1092,6 +1092,41 @@ describe('review analysis store', () => {
     })])
   })
 
+  it('keeps failed expansion nodes separate until each node succeeds', async () => {
+    const plan = analysisWithFile()
+    plan.files.push(reviewFile({ id: 'guide', path: 'docs/guide.md', previousPath: null,
+      reviewPriority: 'secondary', changeKind: 'docs', explanation: '',
+      lineCoverage: { kind: 'complete' }, sectionTree: null }))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+    mockCommands.getReviewNodeExpansions.mockResolvedValue(ok([]))
+    mockCommands.setReviewNodesExpanded.mockRejectedValue(new Error('storage unavailable'))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    const first = { kind: 'file' as const, fileId: 'request' }
+    const second = { kind: 'file' as const, fileId: 'guide' }
+
+    await store.updateNodesExpanded({ scope: plan.scope, nodeIds: [first, second], expanded: true })
+    const messages = useMessagesStore()
+    const failures = messages.items.filter(item => item.failure?.kind === 'review-analysis')
+    expect(failures).toHaveLength(2)
+    expect(new Set(failures.map(item => item.identity.subject)).size).toBe(2)
+    expect(Object.keys(store.active.failures)).toHaveLength(2)
+    const retained = failures.find(item => item.identity.subject.includes('guide'))
+    expect(retained).toBeDefined()
+
+    mockCommands.setReviewNodeExpanded.mockResolvedValueOnce(ok({ nodeId: first, expanded: true }))
+      .mockResolvedValueOnce(ok({ nodeId: second, expanded: true }))
+    await store.updateNodeExpanded({ scope: plan.scope, nodeId: first, expanded: true })
+    expect(messages.items.filter(item => item.failure?.kind === 'review-analysis')).toMatchObject([{ id: retained?.id }])
+    expect(Object.keys(store.active.failures)).toHaveLength(1)
+    expect(store.active.error).toBe(REVIEW_ANALYSIS_COPY.loadFailed)
+
+    await store.updateNodeExpanded({ scope: plan.scope, nodeId: second, expanded: true })
+    expect(messages.items.filter(item => item.failure?.kind === 'review-analysis')).toHaveLength(0)
+    expect(Object.keys(store.active.failures)).toHaveLength(0)
+    expect(store.active.error).toBeNull()
+  })
+
   it('reads expansion overrides by loaded stack and drops evicted stack overrides', async () => {
     const stackCount = REVIEW_PAGE_WINDOW_RADIUS * 2 + 3
     const plan = analysis()
@@ -1599,7 +1634,8 @@ describe('review analysis store', () => {
     const store = useReviewAnalysisStore()
     await store.load(review, headOid)
     const operations = ['analysis', 'preferences', 'density', 'expansion'] as const
-    const sources = operations.map(operation => JSON.stringify([operation, null]))
+    const sources = operations.map(operation => JSON.stringify([operation,
+      operation === 'expansion' ? expansionNodeKey({ kind: 'file', fileId: 'request' }) : null]))
     for (const [index, source] of sources.entries()) store.active.failures[source] = {
       message: `${operations[index]} failed`, details: `${operations[index]} detail`, code: 'store',
       recovery: null, repositoryRefusal: null, repositoryUnavailable: false,

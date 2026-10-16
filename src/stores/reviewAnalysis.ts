@@ -297,6 +297,10 @@ function failureMessageKey(review: WorkspaceReview, source: string): string {
   return `${base}:${source}`
 }
 
+export function reviewAnalysisFailureMessageKey(review: WorkspaceReview): string {
+  return failureMessageKey(review, REVIEW_ANALYSIS_SOURCE)
+}
+
 type FailureToastUpdate =
   | { kind: 'failure' | 'success'; review: WorkspaceReview; headOid: string | null; source?: string }
   | { kind: 'close'; review: WorkspaceReview }
@@ -306,6 +310,8 @@ type FailureToastUpdate =
 function failureSource(kind: (typeof REVIEW_FAILURE_SOURCE)[keyof typeof REVIEW_FAILURE_SOURCE], id?: string): string {
   return JSON.stringify([kind, id])
 }
+
+export const REVIEW_ANALYSIS_SOURCE = failureSource(REVIEW_FAILURE_SOURCE.analysis)
 
 function currentFailure(record: ReviewAnalysisRecord): ReviewAnalysisFailureState | undefined {
   const failures = Object.values(record.failures)
@@ -1620,6 +1626,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const scopeKey = this.activeScopeKey
       const record = this.active
       if (scopeKey === null || record.analysis === null || reviewAnalysisScopeKey(request.scope) !== scopeKey) return
+      const source = failureSource(REVIEW_FAILURE_SOURCE.expansion, reviewNodeKey(request.nodeId))
       const write = async (): Promise<void> => {
         try {
           const delta = await setReviewNodeExpanded(request)
@@ -1639,21 +1646,21 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
                 nodes.delete(key)
               }
             }
-            clearFailure(record, failureSource(REVIEW_FAILURE_SOURCE.expansion))
+            clearFailure(record, source)
             if (record.review !== null) {
               this.publishToastFailure({ kind: 'success', review: record.review, headOid: request.scope.headOid,
-                source: failureSource(REVIEW_FAILURE_SOURCE.expansion) })
+                source })
             }
           }
         } catch (reason: unknown) {
           if (this.activeScopeKey === scopeKey && this.records[scopeKey] === record) {
             if (isPendingOperation(reason)) {
-              fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.expansion))
+              fail(record, reason, source)
               return
             }
-            fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.expansion))
+            fail(record, reason, source)
             if (record.review !== null) this.publishToastFailure({ kind: 'failure', review: record.review,
-              headOid: request.scope.headOid, source: failureSource(REVIEW_FAILURE_SOURCE.expansion) })
+              headOid: request.scope.headOid, source })
           }
         }
       }
@@ -1666,34 +1673,44 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const scopeKey = this.activeScopeKey
       const record = this.active
       if (scopeKey === null || record.analysis === null || reviewAnalysisScopeKey(request.scope) !== scopeKey) return
+      const sources = [...new Set(request.nodeIds.map(nodeId => failureSource(REVIEW_FAILURE_SOURCE.expansion, reviewNodeKey(nodeId))))]
       const write = async (): Promise<void> => {
         try {
           const deltas = await setReviewNodesExpanded(request)
+          const requested = new Set(request.nodeIds.map(reviewNodeKey))
+          if (deltas.some(delta => !requested.has(reviewNodeKey(delta.nodeId)) || delta.expanded !== request.expanded)) {
+            throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
+          }
           if (this.activeScopeKey === scopeKey && this.records[scopeKey] === record) {
-            for (const delta of deltas) {
+            if (deltas.some(delta => {
               const location = record.nodePages.get(reviewNodeKey(delta.nodeId))
-              if (location === undefined) continue
-              const nodes = record.pageExpansions[location.ordinal]
-              if (nodes === undefined) throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
+              return location !== undefined && record.pageExpansions[location.ordinal] === undefined
+            })) throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
+            for (const delta of deltas) {
               const key = reviewNodeKey(delta.nodeId)
-              if (delta.expanded) nodes.add(key)
-              else nodes.delete(key)
-            }
-            clearFailure(record, failureSource(REVIEW_FAILURE_SOURCE.expansion))
-            if (record.review !== null) {
-              this.publishToastFailure({ kind: 'success', review: record.review, headOid: request.scope.headOid,
-                source: failureSource(REVIEW_FAILURE_SOURCE.expansion) })
+              const location = record.nodePages.get(key)
+              const nodes = location === undefined ? undefined : record.pageExpansions[location.ordinal]
+              if (nodes !== undefined) {
+                if (delta.expanded) nodes.add(key)
+                else nodes.delete(key)
+              }
+              const source = failureSource(REVIEW_FAILURE_SOURCE.expansion, key)
+              clearFailure(record, source)
+              if (record.review !== null) this.publishToastFailure({ kind: 'success', review: record.review,
+                headOid: request.scope.headOid, source })
             }
           }
         } catch (reason: unknown) {
           if (this.activeScopeKey === scopeKey && this.records[scopeKey] === record) {
             if (isPendingOperation(reason)) {
-              fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.expansion))
+              for (const source of sources) fail(record, reason, source)
               return
             }
-            fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.expansion))
-            if (record.review !== null) this.publishToastFailure({ kind: 'failure', review: record.review,
-              headOid: request.scope.headOid, source: failureSource(REVIEW_FAILURE_SOURCE.expansion) })
+            for (const source of sources) {
+              fail(record, reason, source)
+              if (record.review !== null) this.publishToastFailure({ kind: 'failure', review: record.review,
+                headOid: request.scope.headOid, source })
+            }
           }
         }
       }

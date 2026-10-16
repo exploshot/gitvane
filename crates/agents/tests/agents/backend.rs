@@ -648,7 +648,8 @@ fn guest_image_enables_mount_namespaces_for_setup_overlay() {
     let service = include_str!("../../../../nix/guest-task-service.c");
     assert!(service.contains("unshare(CLONE_NEWNS)"));
     assert!(image.lines().any(|line| line.trim() == "CONFIG_NAMESPACES=y"));
-    assert!(image.contains("for option in CGROUPS CGROUP_PIDS MEMCG NAMESPACES"));
+    assert!(image.contains("for fragment in ${kernelCommonConfig} ${kernelArchConfig}; do"));
+    assert!(image.contains("grep -Fqx \"$option\" ${kernel.configfile}"));
 }
 
 #[test]

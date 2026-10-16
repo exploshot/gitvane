@@ -1,11 +1,13 @@
 abi <abi/4.0>,
 
-profile gitvane /usr/bin/{ngg,gv} {
+profile gitvane /usr/bin/{ngg,gv} flags=(attach_disconnected) {
   userns,
+  / r,
   /** rwlkm,
   network,
   dbus,
   signal,
+  ptrace (read, readby) peer=gitvane,
   ptrace (read) peer=gitvane-cloud-hypervisor,
   ptrace (read) peer=gitvane-virtiofsd,
   change_profile -> gitvane-cloud-hypervisor,
@@ -13,23 +15,25 @@ profile gitvane /usr/bin/{ngg,gv} {
   /** Pix,
 }
 
-profile gitvane-cloud-hypervisor /usr/bin/cloud-hypervisor {
+profile gitvane-cloud-hypervisor /usr/bin/cloud-hypervisor flags=(attach_disconnected) {
   userns,
+  / r,
   /** rwlkm,
   network,
   signal,
   ptrace (readby) peer=gitvane,
-  ptrace (readby) peer=unconfined,
   /** Pix,
 }
 
-profile gitvane-virtiofsd /usr/bin/virtiofsd {
+profile gitvane-virtiofsd /usr/bin/virtiofsd flags=(attach_disconnected) {
   userns,
+  / r,
   /** rwlkm,
   network,
   signal,
   ptrace (readby) peer=gitvane,
-  ptrace (readby) peer=unconfined,
   capability sys_admin,
+  capability setuid,
+  capability setgid,
   /** Pix,
 }

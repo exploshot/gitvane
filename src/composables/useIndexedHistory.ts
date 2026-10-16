@@ -2,7 +2,7 @@ import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
 
 import { errorMessage, ipcErrorCode, isJobCancelled, isJobSuperseded } from '@/utils/ipcError'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
-import { INDEX_BACKGROUND_MIN_NEW_COMMITS, INDEX_BUSY_ERROR_CODE, INDEX_COPY, INDEX_FAILURE_MAX_ATTEMPTS, INDEX_RETRY_MULTIPLIER, INDEX_STATUS_RETRIES, INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS, INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS } from '@/constants/indexedHistory'
+import { INDEX_BACKGROUND_MIN_NEW_COMMITS, INDEX_BUSY_ERROR_CODE, INDEX_COPY, INDEX_FAILURE_MAX_ATTEMPTS, INDEX_RETRY_MULTIPLIER, INDEX_START_OPERATION, INDEX_STATUS_RETRIES, INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS, INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS } from '@/constants/indexedHistory'
 import { isCommitNodeArray } from '@/stores/repository'
 import { isGraphPageRef } from '@/composables/graphPageRefs'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -84,6 +84,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   let transientRangeAttempts = 0
   let rangeFailures = 0
   let transientRangeKey: string | null = null
+  let forcedRangeKey: string | null = null
   let transientRangeExhausted = false
   let generation = 0
   let timer: ReturnType<typeof setTimeout> | null = null
@@ -153,6 +154,11 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   }
 
   function missingRange(): { first: number; count: number } | null {
+    if (forcedRangeKey !== null && progressPath !== null) {
+      const failed = messages.indexedRangeFailure(progressPath, forcedRangeKey)
+      if (failed === undefined) forcedRangeKey = null
+      else if (failed.first + failed.count <= indexedCount.value) return { first: failed.first, count: failed.count }
+    }
     const visibleEnd = Math.min(indexedCount.value, desired.first + desired.count)
     if (layoutPending.value && visibleEnd > desired.first) {
       return { first: desired.first, count: visibleEnd - desired.first }
@@ -187,6 +193,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     if (failed === undefined) return
     desired = { first: failed.first, count: failed.count }
     failed.attempts = 0
+    forcedRangeKey = rangeKey
     transientRangeKey = rangeKey
     rangeFailures = 0
     transientRangeExhausted = false
@@ -202,6 +209,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     rangeIpcError.value = ipc
     if (rangeFailures >= INDEX_FAILURE_MAX_ATTEMPTS) {
       transientRangeExhausted = true
+      if (forcedRangeKey === rangeKey) forcedRangeKey = null
       if (progressTask !== null) tasks.abandon(progressTask)
       progressTask = null
       const task = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'indexing', repoPath: repo,
@@ -226,7 +234,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     const owned = generation
     const token = snapshot.value
     const repo = path.value
-    const rangeKey = messages.indexedRangeFailures(repo).find(failed => failed.first === first && failed.count >= count)?.key
+    const rangeKey = messages.indexedRangeFailures(repo).find(failed => failed.first === first && failed.count === count)?.key
       ?? JSON.stringify([token, first, count, pinnedSha.value])
     if (transientRangeKey !== rangeKey) {
       transientRangeKey = rangeKey
@@ -281,12 +289,14 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       }
       layoutPending.value = range.layoutPending || (pinnedSha.value !== null && indexedCount.value > requestedIndexCount)
       for (const failed of messages.indexedRangeFailures(repo)) {
-        const overlaps = first < failed.first + failed.count && first + range.nodes.length > failed.first
-        if (layoutPending.value || !overlaps || !Array.from({ length: failed.count }, (_, offset) => failed.first + offset)
-          .every(position => nodes.value.has(position) && layout.value.has(position))) continue
+        if (failed.key !== rangeKey || failed.first !== first || failed.count !== count
+          || layoutPending.value || range.nodes.length !== count
+          || !Array.from({ length: failed.count }, (_, offset) => failed.first + offset)
+            .every(position => nodes.value.has(position) && layout.value.has(position))) continue
         if (failed.failureId !== null) tasks.dismiss(failed.failureId)
         messages.dismissOperation('indexing', repo, null, failed.key)
         messages.resolveIndexedRangeFailure(repo, failed.key)
+        if (forcedRangeKey === failed.key) forcedRangeKey = null
       }
       syncRangeError()
     } catch (reason: unknown) {
@@ -299,7 +309,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     } finally {
       if (owned === generation) {
         busy = false
-        if (layoutPending.value && rangeTimer === null) rangeTimer = setTimeout(() => { rangeTimer = null; schedule() }, INDEX_LAYOUT_POLL_MS)
+        if ((layoutPending.value || forcedRangeKey !== null) && rangeTimer === null) rangeTimer = setTimeout(() => { rangeTimer = null; schedule() }, INDEX_LAYOUT_POLL_MS)
         else if (rangeError.value !== null && !transientRangeExhausted && rangeTimer === null) rangeTimer = setTimeout(() => { rangeTimer = null; schedule() }, INDEX_RECOVERY_MS)
         if (token !== snapshot.value || desired.first !== viewportFirst || desired.count !== viewportCount
           || (progressed && !layoutPending.value && missingRange() !== null)) schedule()
@@ -340,8 +350,8 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       const result = token === null
         ? await commands.getCommitIndexStatus(repo, filter.value, retryFailed)
         : await commands.getCommitIndexProgress(repo, token)
-      if (owned !== generation || disposed) return
       if (result.status === 'error') {
+        if (owned !== generation || disposed) return
         if (result.error.code === INDEX_BUSY_ERROR_CODE || isJobSuperseded(result.error) || isJobCancelled(result.error)) {
           retryTransientStatus(owned)
           return
@@ -362,11 +372,16 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
         || token !== null && JSON.stringify(refs.value) !== JSON.stringify(value.refs)
         || (value.totalCount !== null && (!Number.isSafeInteger(value.totalCount) || value.totalCount < value.indexedCount
           || (value.isComplete && value.totalCount !== value.indexedCount)))) {
+        if (owned !== generation || disposed) return
         statusIpcError.value = null
         statusError.value = INDEX_COPY.invalidStatus
         failProgress(INDEX_COPY.invalidStatus)
         return
       }
+      if (token === null && (owned === generation || disposed && owned + 1 === generation)) {
+        tasks.resolveFailure({ kind: 'indexing', repoPath: repo, subject: null, identityKey: INDEX_START_OPERATION })
+      }
+      if (owned !== generation || disposed) return
       statusFailures = 0
       transientStatusAttempts = 0
       statusError.value = null
@@ -429,6 +444,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     if (timer !== null) clearTimeout(timer)
     if (frame !== null) cancelAnimationFrame(frame)
     timer = null; frame = null; busy = false
+    forcedRangeKey = null
     nodesBySha.clear(); nodes.value = new Map(); layout.value = new Map(); snapshot.value = null; refs.value = []; indexedCount.value = 0; totalCount.value = null; isComplete.value = false; statusError.value = null; rangeError.value = null; statusIpcError.value = null; rangeIpcError.value = null; layoutPending.value = false; statusFailures = 0; transientStatusAttempts = 0; transientRangeAttempts = 0; rangeFailures = 0; transientRangeKey = null; transientRangeExhausted = false
     syncRangeError()
     desired = { first: 0, count: 60 }

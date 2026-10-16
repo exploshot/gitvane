@@ -3033,6 +3033,107 @@ it('publishes an ordinary page failure and dismisses it when that page succeeds'
   expect(useBackgroundTasksStore().failures.filter(failure => failure.kind === 'review-analysis-page')).toHaveLength(0)
 })
 
+it.each(['manifest reload', 'reanalysis'] as const)('keeps a failed page retry usable across %s until that page succeeds', async operation => {
+  const plan = analysis()
+  plan.stacks = ['first', 'second', 'third'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+  const store = useReviewAnalysisStore()
+  await store.load(review, headOid)
+  const failedOrdinal = REVIEW_PAGE_WINDOW_RADIUS + 1
+  mockCommands.getReviewAnalysisPage.mockResolvedValueOnce({ status: 'error', error: {
+    code: 'transport', message: 'Distant page unavailable',
+  } })
+  await store.requestPage(failedOrdinal)
+  const messages = useMessagesStore()
+  const tasks = useBackgroundTasksStore()
+  expect(messages.items).toHaveLength(1)
+  expect(tasks.failures.filter(failure => failure.kind === 'review-analysis-page')).toHaveLength(1)
+  const messageId = messages.items[0]!.id
+  const failureId = tasks.failures.find(failure => failure.kind === 'review-analysis-page')!.id
+
+  if (operation === 'manifest reload') await store.load(review, headOid, true)
+  else {
+    mockCommands.analyzePullRequest.mockResolvedValue(ok(paged(plan)))
+    await store.analyze(review, headOid)
+  }
+
+  expect(store.active.pageErrors[failedOrdinal]).toBeDefined()
+  expect(store.active.pageRecoveries[failedOrdinal]).toBe('retry')
+  expect(messages.items).toMatchObject([{ id: messageId, text: 'Distant page unavailable' }])
+  expect(messages.items[0]?.action?.disabled?.()).toBe(false)
+  expect(tasks.failures.filter(failure => failure.kind === 'review-analysis-page')).toMatchObject([{ id: failureId }])
+  expect(tasks.failures.find(failure => failure.id === failureId)?.retry?.available()).toBe(true)
+  await messages.act(messageId)
+  expect(store.active.pages[failedOrdinal]).toBeDefined()
+  expect(store.active.pageErrors[failedOrdinal]).toBeUndefined()
+  expect(messages.items).toHaveLength(0)
+  expect(tasks.failures.filter(failure => failure.kind === 'review-analysis-page')).toHaveLength(0)
+})
+
+it('keeps a failed page retry usable after reanalysis fails', async () => {
+  const plan = analysis()
+  plan.stacks = ['first', 'second', 'third'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+  const store = useReviewAnalysisStore()
+  await store.load(review, headOid)
+  const failedOrdinal = REVIEW_PAGE_WINDOW_RADIUS + 1
+  mockCommands.getReviewAnalysisPage.mockResolvedValueOnce({ status: 'error', error: {
+    code: 'transport', message: 'Distant page unavailable',
+  } })
+  await store.requestPage(failedOrdinal)
+  const messages = useMessagesStore()
+  const tasks = useBackgroundTasksStore()
+  expect(messages.items).toHaveLength(1)
+  expect(tasks.failures.filter(failure => failure.kind === 'review-analysis-page')).toHaveLength(1)
+  const pageId = messages.items[0]!.id
+  const failureId = tasks.failures.find(failure => failure.kind === 'review-analysis-page')!.id
+  mockCommands.analyzePullRequest.mockResolvedValue({ status: 'error', error: { code: 'store', message: 'Reanalysis failed' } })
+
+  await store.analyze(review, headOid)
+
+  expect(store.active.manifest).toBeNull()
+  expect(messages.items.find(item => item.id === pageId)?.action?.disabled?.()).toBe(false)
+  expect(tasks.failures.find(failure => failure.id === failureId)?.retry?.available()).toBe(true)
+  await messages.act(pageId)
+  expect(store.active.pages[failedOrdinal]).toBeDefined()
+  expect(messages.items.find(item => item.id === pageId)).toBeUndefined()
+  expect(tasks.failures.find(failure => failure.id === failureId)).toBeUndefined()
+})
+
+it('retries a distant validation page directly after successful reanalysis', async () => {
+  const plan = analysis()
+  plan.stacks = ['first', 'second', 'third'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+  const store = useReviewAnalysisStore()
+  await store.load(review, headOid)
+  const failedOrdinal = REVIEW_PAGE_WINDOW_RADIUS + 1
+  mockCommands.getReviewAnalysisPage.mockResolvedValueOnce({ status: 'error', error: {
+    code: 'validation', message: 'Distant page invalid',
+  } })
+  await store.requestPage(failedOrdinal)
+  const messages = useMessagesStore()
+  const tasks = useBackgroundTasksStore()
+  expect(store.active.pageRecoveries[failedOrdinal]).toBe('reanalyze')
+  expect(messages.items).toHaveLength(1)
+  expect(tasks.failures.filter(failure => failure.kind === 'review-analysis-page')).toHaveLength(1)
+  const messageId = messages.items[0]!.id
+  const failureId = tasks.failures.find(failure => failure.kind === 'review-analysis-page')!.id
+  mockCommands.analyzePullRequest.mockResolvedValue(ok(paged(plan)))
+
+  await store.analyze(review, headOid)
+
+  expect(store.active.pageErrors[failedOrdinal]).toBeDefined()
+  expect(store.active.pageRecoveries[failedOrdinal]).toBe('retry')
+  expect(messages.items).toMatchObject([{ id: messageId }])
+  expect(messages.items[0]?.action?.disabled?.()).toBe(false)
+  expect(tasks.failures.find(failure => failure.id === failureId)).toBeDefined()
+  await messages.act(messageId)
+  expect(store.active.pages[failedOrdinal]).toBeDefined()
+  expect(store.active.pageErrors[failedOrdinal]).toBeUndefined()
+  expect(messages.items).toHaveLength(0)
+  expect(tasks.failures.find(failure => failure.id === failureId)).toBeUndefined()
+})
+
 it('dismisses the toast after the last failed page is retried successfully', async () => {
   const plan = analysis()
   plan.stacks = ['first', 'second'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))

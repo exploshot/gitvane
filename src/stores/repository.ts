@@ -2711,7 +2711,6 @@ export const useRepositoryStore = defineStore('repository', {
       const generation = ++tab.handles.loadGeneration
       tab.state.repoPath = repoPath
       tab.state.loadState = 'loading'
-      tab.state.ipcContractState = 'current'
       tab.state.loadChangeToken = null
       tab.state.error = null
       tab.state.unavailableScope = null

@@ -331,6 +331,12 @@ function reportableFailedPages(record: ReviewAnalysisRecord): number[] {
     .sort((left, right) => left - right)
 }
 
+function allowReanalyzedPageRetries(record: ReviewAnalysisRecord): void {
+  for (const [ordinal, recovery] of Object.entries(record.pageRecoveries)) {
+    if (recovery === 'reanalyze') record.pageRecoveries[Number(ordinal)] = 'retry'
+  }
+}
+
 function recoveryPlan(record: ReviewAnalysisRecord): {
   pages: { ordinal: number; recovery: ReviewPageRecovery }[]
   link: boolean
@@ -679,7 +685,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           if (this.active.manifest === null || this.active.failures[failureSource(REVIEW_FAILURE_SOURCE.analysis)] !== undefined) return
           if (this.requestGeneration !== previousGeneration && this.activeReview !== null
             && sameReview(this.activeReview, review) && this.active.manifest?.scope.headOid === previousHeadOid) {
-            await this.requestFailedPages(plan.pages.map(page => page.ordinal), true)
+            await this.requestFailedPages(plan.pages.map(page => page.ordinal), true, true)
           }
           return
         }
@@ -688,9 +694,9 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           const previousGeneration = this.requestGeneration
           const previousHeadOid = current.manifest?.scope.headOid
           await this.retryTrackedAnalysis(review, headOid, 0, plan.reanalyze)
-          if (this.active.error === null && this.active.manifest?.scope.headOid === previousHeadOid
+          if (reportableFailure(this.active) === undefined && this.active.manifest?.scope.headOid === previousHeadOid
             && this.requestGeneration !== previousGeneration) {
-            await this.requestFailedPages(plan.pages.map(page => page.ordinal), true)
+            await this.requestFailedPages(plan.pages.map(page => page.ordinal), true, true)
           }
         } else {
           await this.requestFailedPages(plan.pages.map(page => page.ordinal), true)
@@ -731,12 +737,14 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const key = failureMessageKey(review, source)
       const failure = record.failures[source]
       if (failure === undefined || failure.code === CREDENTIAL_STORE_PENDING_CODE) return
-      const generation = this.requestGeneration
+      const hasFailure = (): boolean => this.active.failures[source] !== undefined
+        || kind === REVIEW_FAILURE_SOURCE.page && Object.values(this.records).some(candidate =>
+          candidate.review !== null && sameReview(candidate.review, review)
+          && candidate.manifest?.scope.headOid === headOid && candidate.failures[source] !== undefined)
       const canRetry = (): boolean => this.reviewViewMounted && this.activeReview !== null && sameReview(this.activeReview, review)
-        && this.requestGeneration === generation
         && !this.active.loading && !this.active.analyzing && !this.active.preferencesLoading
         && (this.activeKey === reviewKey(review, headOid) || this.active.manifest?.scope.headOid === headOid)
-        && this.active.failures[source] !== undefined && !this.active.credentialWaitingSources.has(source)
+        && hasFailure() && !this.active.credentialWaitingSources.has(source)
       const canRecover = (recovery: ReviewAnalysisRecovery | null): boolean =>
         recovery === null || this.recoveryHandlers !== null
       const recoveryLabel = (recovery: ReviewAnalysisRecovery | null): string =>
@@ -751,14 +759,23 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       }
       const action = kind === REVIEW_FAILURE_SOURCE.page && subject !== null ? {
         label: recoveryLabel(failure.recovery),
-        disabled: () => !canRetry() || this.active.failures[source] === undefined
+        disabled: () => !canRetry()
           || !canRecover(failure.recovery),
         run: async () => {
-          if (!canRetry() || this.active.failures[source] === undefined) return
-          if (await runRecovery(failure.recovery)) return
+          if (!canRetry()) return
+          if (this.active.failures[source] === undefined) await this.load(review, headOid, true)
+          if (this.active.failures[source] === undefined) return
           const ordinal = Number(subject)
-          if (this.active.pageRecoveries[ordinal] === 'reanalyze') await this.retryTrackedAnalysis(review, headOid, 0, true)
-          else await this.requestPage(ordinal, true)
+          const recoveryGeneration = this.requestGeneration
+          if (await runRecovery(failure.recovery)) {
+            if (this.requestGeneration !== recoveryGeneration && this.active.manifest !== null
+              && this.active.failures[source] !== undefined) await this.requestPage(ordinal, true, true)
+            return
+          }
+          if (this.active.pageRecoveries[ordinal] === 'reanalyze') {
+            await this.retryTrackedAnalysis(review, headOid, 0, true)
+            if (this.active.manifest !== null && this.active.pageErrors[ordinal] !== undefined) await this.requestPage(ordinal, true, true)
+          } else await this.requestPage(ordinal, true)
         },
       } : kind === REVIEW_FAILURE_SOURCE.fileDiff && subject !== null ? {
         label: recoveryLabel(failure.recovery),
@@ -785,14 +802,14 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         severity: 'error', source: REVIEW_ANALYSIS_COPY.title, text: failure.message,
         detail: failure.details, action })
     },
-    async requestFailedPages(ordinals: readonly number[], retry: boolean): Promise<void> {
+    async requestFailedPages(ordinals: readonly number[], retry: boolean, refreshed = false): Promise<void> {
       let next = 0
       const worker = async (): Promise<void> => {
         for (;;) {
           const ordinal = ordinals[next]
           next += 1
           if (ordinal === undefined) return
-          await this.requestPage(ordinal, retry)
+          await this.requestPage(ordinal, retry, refreshed)
         }
       }
       await Promise.all(Array.from({ length: Math.min(REVIEW_PAGE_CONCURRENCY, ordinals.length) }, () => worker()))
@@ -1138,14 +1155,14 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       }
       return this.records[key]!
     },
-    async requestPage(ordinal: number, retry = false): Promise<void> {
+    async requestPage(ordinal: number, retry = false, refreshed = false): Promise<void> {
       const record = this.active
       const manifest = record.manifest
       const review = record.review
       if (manifest === null || review === null || !Number.isSafeInteger(ordinal) || ordinal < 0 || ordinal >= manifest.stackIds.length
         || manifest.pendingStackIds?.includes(manifest.stackIds[ordinal])
         || record.pageLoading[ordinal] || record.pages[ordinal] !== undefined
-        || record.pageRecoveries[ordinal] !== undefined && record.pageRecoveries[ordinal] !== 'retry'
+        || !refreshed && record.pageRecoveries[ordinal] !== undefined && record.pageRecoveries[ordinal] !== 'retry'
         || !retry && record.pageErrors[ordinal] !== undefined) return
       const scopeKey = reviewAnalysisScopeKey(manifest.scope)
       const generation = record.pageGeneration
@@ -1233,9 +1250,13 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           this.publishToastFailure({ kind: 'failure', review, headOid: manifest.scope.headOid,
             source: failureSource(REVIEW_FAILURE_SOURCE.page, String(ordinal)) })
           tasks.fail(taskId, record.pageErrors[ordinal], recovery === 'retry' ? {
-            available: () => this.activeScopeKey === scopeKey && this.records[scopeKey] === record
-              && record.manifest?.generation === manifest.generation,
-            run: () => { void this.requestPage(ordinal, true) },
+            available: () => this.activeReview !== null && sameReview(this.activeReview, review)
+              && this.records[scopeKey] === record && record.pageErrors[ordinal] !== undefined,
+            run: () => { void (async () => {
+              if (this.activeScopeKey !== scopeKey) await this.load(review, manifest.scope.headOid, true)
+              if (this.activeScopeKey === scopeKey && this.records[scopeKey] === record
+                && record.pageErrors[ordinal] !== undefined) await this.requestPage(ordinal, true, true)
+            })() },
           } : null, false, record.pageErrorCodes[ordinal], `${failureToastKey(review)}:page:${ordinal}`)
         }
       } finally {
@@ -1266,7 +1287,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         }
       }
     },
-    async focusStack(ordinal: number): Promise<void> {
+    async focusStack(ordinal: number, refreshed = false): Promise<void> {
       const record = this.active
       if (record.manifest === null || ordinal < 0 || ordinal >= record.manifest.stackIds.length) return
       if (record.activeOrdinal !== ordinal) {
@@ -1275,7 +1296,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.analysis = assembledAnalysis(record)
       }
       await Promise.all(Array.from({ length: REVIEW_PAGE_CONCURRENCY }, (_, offset) =>
-        this.requestPage(ordinal + offset - REVIEW_PAGE_WINDOW_RADIUS)))
+        this.requestPage(ordinal + offset - REVIEW_PAGE_WINDOW_RADIUS, refreshed, refreshed)))
     },
     pinPage(ordinal: number, pinned: boolean): void {
       const record = this.active
@@ -1365,10 +1386,6 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.manifest = markRaw(manifest)
         record.review = review
         record.pages = {}
-        record.pageErrors = {}
-        record.pageErrorCodes = {}
-        record.pageErrorDetails = {}
-        record.pageRecoveries = {}
         record.pageWaiting = {}
         record.pageLoading = {}
         record.pageExpansions = {}
@@ -1382,15 +1399,11 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.analysis = assembledAnalysis(record)
         record.loading = true
         record.analyzing = !manifest.complete || queuedProgress !== null
-        record.error = null
-        record.errorCode = null
-        record.errorDetails = null
-        record.failures = {}
         record.credentialWaitingSources.clear()
-        record.repositoryUnavailable = false
-        record.recovery = null
+        clearFailure(record, failureSource(REVIEW_FAILURE_SOURCE.analysis))
+        syncFailure(record)
         try {
-          await Promise.all([this.focusStack(record.activeOrdinal), this.restorePreferences(manifest.scope, key, generation)])
+          await Promise.all([this.focusStack(record.activeOrdinal, true), this.restorePreferences(manifest.scope, key, generation)])
         } finally {
           if (this.isCurrent(key, generation)) record.loading = false
         }
@@ -1417,6 +1430,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       key: string,
       generation: number,
       record: ReviewAnalysisRecord,
+      reanalyzed = false,
     ): Promise<void> {
       try {
         while (this.isCurrent(key, generation) && record.analyzing) {
@@ -1443,6 +1457,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             await this.focusStack(record.activeOrdinal)
           }
           if (manifest.complete && queuedProgress === null) {
+            if (reanalyzed) allowReanalyzedPageRetries(record)
             record.analyzing = false
             record.phase = null
             record.progress = null
@@ -1524,6 +1539,10 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             ? await getReviewPrecomputeProgress(review, manifest.scope.headOid) : null
           if (!this.isCurrent(key, generation)) return
           const publicationPending = !manifest.complete || queuedProgress !== null
+          if (!publicationPending) {
+            const previousRecord = this.records[reviewAnalysisScopeKey(manifest.scope)]
+            if (previousRecord !== undefined) allowReanalyzedPageRetries(previousRecord)
+          }
           this.requestGeneration += 1
           const completedGeneration = this.requestGeneration
           const record = this.activate(manifest.scope)
@@ -1534,10 +1553,6 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           record.manifest = markRaw(manifest)
           record.review = review
           record.pages = {}
-          record.pageErrors = {}
-          record.pageErrorCodes = {}
-          record.pageErrorDetails = {}
-          record.pageRecoveries = {}
           record.pageWaiting = {}
           record.pageLoading = {}
           record.pageExpansions = {}
@@ -1550,19 +1565,15 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           record.activeOrdinal = 0
           record.analysis = assembledAnalysis(record)
           record.analyzing = true
-          record.error = null
-          record.errorCode = null
-          record.errorDetails = null
-          record.failures = {}
           record.credentialWaitingSources.clear()
-          record.repositoryUnavailable = false
-          record.recovery = null
+          clearFailure(record, failureSource(REVIEW_FAILURE_SOURCE.analysis))
+          syncFailure(record)
           try {
-            await Promise.all([this.focusStack(0), this.restorePreferences(manifest.scope, key, completedGeneration)])
+            await Promise.all([this.focusStack(0, true), this.restorePreferences(manifest.scope, key, completedGeneration)])
           } finally {
             record.analyzing = publicationPending
           }
-          if (publicationPending) void this.followPublication(review, manifest.scope.headOid, key, completedGeneration, record)
+          if (publicationPending) void this.followPublication(review, manifest.scope.headOid, key, completedGeneration, record, true)
           if (this.isCurrent(key, completedGeneration)) this.publishToastFailure({ kind: 'success', review, headOid: expectedHeadOid })
           return
         } catch (reason: unknown) {

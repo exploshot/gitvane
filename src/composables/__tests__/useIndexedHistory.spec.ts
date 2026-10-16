@@ -503,8 +503,12 @@ it('retains a failed range identity until layout is ready for the whole range', 
   expect(tasks.failures).toMatchObject([{ id: failureId }])
   expect(messages.items).toMatchObject([{ id: messageId, text: 'Range failed' }])
 
-  finishCoverage({ status: 'ok', data: { snapshot: 'layout-recovery', start: 1,
-    layoutPending: false, nodes: [childCommit], layout: [{ sha: childCommit.sha, row: 1, lane: 0, edges: [] }] } })
+  const second = { ...childCommit, sha: 'a'.repeat(40) }
+  finishCoverage({ status: 'ok', data: { snapshot: 'layout-recovery', start: 0,
+    layoutPending: false, nodes: [childCommit, second], layout: [
+      { sha: childCommit.sha, row: 0, lane: 0, edges: [] },
+      { sha: second.sha, row: 1, lane: 0, edges: [] },
+    ] } })
   await vi.advanceTimersByTimeAsync(32)
   expect(tasks.failures).toHaveLength(0)
   expect(messages.items).toHaveLength(0)
@@ -660,6 +664,57 @@ it('keeps range A failed when range B succeeds', async () => {
   expect(useMessagesStore().items[0]?.identity.subject).toBe(rangeAIdentity)
   expect(useBackgroundTasksStore().failures).toHaveLength(1)
   expect(useBackgroundTasksStore().failures[0]?.id).toBe(rangeAFailureId)
+  scope.stop()
+})
+
+it('retains a failed range through a larger successful request until that exact range succeeds', async () => {
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'growing-range',
+    indexedCount: 2, totalCount: 2, isComplete: true } })
+  let retryExact = false
+  let finishExact!: (value: unknown) => void
+  commands.getCommitRange.mockImplementation((_repo, { snapshot, start, count }) => {
+    if (count === 1 && !retryExact) return Promise.resolve({ status: 'error', error: { code: 'git', message: 'Small range failed' } })
+    if (count === 1) return new Promise(resolve => { finishExact = resolve })
+    return Promise.resolve({ status: 'ok', data: { snapshot, start, layoutPending: false,
+      nodes: Array.from({ length: count }, (_, offset) => ({ ...childCommit, sha: String(start + offset).padStart(40, '0') })),
+      layout: Array.from({ length: count }, (_, offset) => ({ sha: String(start + offset).padStart(40, '0'), row: start + offset, lane: 0, edges: [] })),
+    } })
+  })
+  const scope = effectScope()
+  const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
+  history.request(0, 1)
+  await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS * INDEX_FAILURE_MAX_ATTEMPTS)
+  const tasks = useBackgroundTasksStore()
+  const messages = useMessagesStore()
+  expect(tasks.failures).toHaveLength(1)
+  expect(messages.items).toHaveLength(1)
+  const failureId = tasks.failures[0]!.id
+  const messageId = messages.items[0]!.id
+
+  history.request(0, 2)
+  await vi.advanceTimersByTimeAsync(32)
+  expect(commands.getCommitRange).toHaveBeenLastCalledWith('/repo', {
+    snapshot: 'growing-range', start: 0, count: 2, pinnedSha: null,
+  })
+  expect(history.nodes.value.size).toBe(2)
+  expect(tasks.failures).toMatchObject([{ id: failureId }])
+  expect(messages.items).toMatchObject([{ id: messageId, text: 'Small range failed' }])
+
+  retryExact = true
+  await messages.act(messageId)
+  await vi.advanceTimersByTimeAsync(32)
+  expect(commands.getCommitRange).toHaveBeenLastCalledWith('/repo', {
+    snapshot: 'growing-range', start: 0, count: 1, pinnedSha: null,
+  })
+  expect(tasks.failures).toMatchObject([{ id: failureId }])
+  expect(messages.items).toMatchObject([{ id: messageId }])
+  finishExact({ status: 'ok', data: { snapshot: 'growing-range', start: 0, layoutPending: false,
+    nodes: [{ ...childCommit, sha: '0'.repeat(40) }],
+    layout: [{ sha: '0'.repeat(40), row: 0, lane: 0, edges: [] }],
+  } })
+  await vi.advanceTimersByTimeAsync(32)
+  expect(tasks.failures).toHaveLength(0)
+  expect(messages.items).toHaveLength(0)
   scope.stop()
 })
 

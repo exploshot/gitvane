@@ -131,7 +131,7 @@ impl RollingSubscriber {
                 Some(directory) => directory.clone(),
                 None => workspace_runtime::app_data::app_data_dir()?,
             };
-            file.insert(LogFile::open(&directory)?);
+            *file = Some(LogFile::open(&directory)?);
         }
         file.as_mut()
             .ok_or(Error::FeedbackLogUnavailable { reason: LOG_IO })?

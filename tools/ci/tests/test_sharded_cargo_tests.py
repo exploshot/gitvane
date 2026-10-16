@@ -92,6 +92,7 @@ class ShardedCargoTests(unittest.TestCase):
             executable.write_text(
                 '#!/usr/bin/env python3\n'
                 'import os\n'
+                'import sys\n'
                 'from pathlib import Path\n'
                 'assert Path(os.environ["TMPDIR"]).is_dir()\n'
                 'assert Path(os.environ["HOME"]).is_dir()\n'
@@ -99,6 +100,7 @@ class ShardedCargoTests(unittest.TestCase):
                 'print("test one ... ok")\n'
                 'print("test result: ok. 1 passed; 0 failed; 0 ignored; '
                 '0 measured; 0 filtered out; finished in 0.00s")\n'
+                'Path(sys.argv[sys.argv.index("--logfile") + 1]).write_text("ok one\\n")\n'
             )
             executable.chmod(0o755)
             item = binary('store', 'store_integration', ['one'], str(executable))
@@ -152,10 +154,11 @@ class ShardedCargoTests(unittest.TestCase):
             executable.write_text(
                 '#!/usr/bin/env python3\n'
                 'import sys\n'
-                'names = [value for value in sys.argv[1:] '
-                'if not value.startswith("--")]\n'
+                'names = sys.argv[1:sys.argv.index("--exact")]\n'
                 'assert "--exact" in sys.argv\n'
                 'for name in names: print(f"test {name} ... ok")\n'
+                'open(sys.argv[sys.argv.index("--logfile") + 1], "w").write('
+                '"".join(f"ok {name}\\n" for name in names))\n'
                 'print(f"test result: ok. {len(names)} passed; 0 failed; '
                 '0 ignored; 0 measured; 0 filtered out; finished in 0.00s")\n'
             )
@@ -185,9 +188,10 @@ class ShardedCargoTests(unittest.TestCase):
             executable.write_text(
                 '#!/usr/bin/env python3\n'
                 'import sys\n'
-                'names = [value for value in sys.argv[1:] '
-                'if not value.startswith("--")]\n'
+                'names = sys.argv[1:sys.argv.index("--exact")]\n'
                 'for name in names: print(f"test {name} ... ok")\n'
+                'open(sys.argv[sys.argv.index("--logfile") + 1], "w").write('
+                '"".join(f"ok {name}\\n" for name in names))\n'
                 'print(f"test result: ok. {len(names)} passed; 0 failed; '
                 '0 ignored; 0 measured; 0 filtered out; finished in 0.00s")\n'
             )
@@ -223,10 +227,11 @@ class ShardedCargoTests(unittest.TestCase):
             executable.write_text(
                 '#!/usr/bin/env python3\n'
                 'import sys\n'
-                'names = [value for value in sys.argv[1:] '
-                'if not value.startswith("--")]\n'
+                'names = sys.argv[1:sys.argv.index("--exact")]\n'
                 'assert "--test-threads=1" in sys.argv\n'
                 'for name in names: print(f"test {name} ... ok")\n'
+                'open(sys.argv[sys.argv.index("--logfile") + 1], "w").write('
+                '"".join(f"ok {name}\\n" for name in names))\n'
                 'print(f"test result: ok. {len(names)} passed; 0 failed; '
                 '0 ignored; 0 measured; 0 filtered out; finished in 0.00s")\n'
             )
@@ -257,6 +262,8 @@ class ShardedCargoTests(unittest.TestCase):
                 'assert "--test-threads=1" in sys.argv\n'
                 'print("test one ... ok")\n'
                 'print("test two ... ignored")\n'
+                'open(sys.argv[sys.argv.index("--logfile") + 1], "w").write('
+                '"ok one\\nignored two\\n")\n'
                 'print("test result: ok. 1 passed; 0 failed; 1 ignored; '
                 '0 measured; 1 filtered out; finished in 0.00s")\n'
             )
@@ -274,8 +281,11 @@ class ShardedCargoTests(unittest.TestCase):
             executable = Path(directory) / 'harness'
             executable.write_text(
                 '#!/usr/bin/env python3\n'
+                'import sys\n'
                 'print("test repository_leases::one ... ignored")\n'
                 'print("test repository_leases::two ... ok")\n'
+                'open(sys.argv[sys.argv.index("--logfile") + 1], "w").write('
+                '"ignored repository_leases::one\\nok repository_leases::two\\n")\n'
                 'print("test result: ok. 1 passed; 0 failed; 1 ignored; '
                 '0 measured; 0 filtered out; finished in 0.00s")\n'
             )
@@ -296,7 +306,98 @@ class ShardedCargoTests(unittest.TestCase):
             executable = Path(directory) / 'harness'
             executable.write_text(
                 '#!/usr/bin/env python3\n'
+                'import sys\n'
                 'print("test other ... ok")\n'
+                'open(sys.argv[sys.argv.index("--logfile") + 1], "w").write('
+                '"ok other\\n")\n'
+                'print("test result: ok. 1 passed; 0 failed; 0 ignored; '
+                '0 measured; 0 filtered out; finished in 0.00s")\n'
+            )
+            executable.chmod(0o755)
+            item = binary('store', 'store_integration', ['one'], str(executable))
+            item['cwd'] = directory
+            self.assertEqual(shards.run_binary(item, ['one'], False),
+                             (False, 1, 0, 1))
+
+    def test_interleaved_child_output_still_accounts_every_test(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / 'harness'
+            executable.write_text(
+                '#!/usr/bin/env python3\n'
+                'import sys\n'
+                'sys.stdout.write("test one ... ")\n'
+                'print("child output")\n'
+                'print("ok")\n'
+                'print("test two ... ok")\n'
+                'open(sys.argv[sys.argv.index("--logfile") + 1], "w").write('
+                '"ok one\\nok two\\n")\n'
+                'print("test result: ok. 2 passed; 0 failed; 0 ignored; '
+                '0 measured; 0 filtered out; finished in 0.00s")\n'
+            )
+            executable.chmod(0o755)
+            item = binary('store', 'store_integration', ['one', 'two'],
+                          str(executable))
+            item['cwd'] = directory
+            self.assertEqual(shards.run_binary(item, ['one', 'two'], False),
+                             (True, 2, 0, 2))
+
+    def test_libtest_logfile_status_variants_parse(self):
+        with tempfile.TemporaryDirectory() as directory:
+            logfile = Path(directory) / 'outcomes.log'
+            names = ['one', 'two', 'three', 'four', 'five', 'six']
+            logfile.write_text(
+                'ok one <0.001s>\n'
+                'failed two\n'
+                'failed: assertion mismatch three\n'
+                'failed (time limit exceeded) four\n'
+                'ignored: requires root five\n'
+                '         1,234 ns/iter (+/- 12) six\n'
+            )
+            self.assertEqual(shards.logfile_outcomes(logfile, names),
+                             list(zip(names, ['ok', 'failed', 'failed',
+                                              'failed', 'ignored', 'bench'])))
+
+    def test_summary_logfile_count_mismatch_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / 'harness'
+            executable.write_text(
+                '#!/usr/bin/env python3\n'
+                'import sys\n'
+                'open(sys.argv[sys.argv.index("--logfile") + 1], "w").write('
+                '"ok one\\n")\n'
+                'print("test result: ok. 2 passed; 0 failed; 0 ignored; '
+                '0 measured; 0 filtered out; finished in 0.00s")\n'
+            )
+            executable.chmod(0o755)
+            item = binary('store', 'store_integration', ['one', 'two'],
+                          str(executable))
+            item['cwd'] = directory
+            self.assertEqual(shards.run_binary(item, ['one', 'two'], False),
+                             (False, 2, 0, 2))
+
+    def test_missing_logfile_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / 'harness'
+            executable.write_text(
+                '#!/usr/bin/env python3\n'
+                'print("test one ... ok")\n'
+                'print("test result: ok. 1 passed; 0 failed; 0 ignored; '
+                '0 measured; 0 filtered out; finished in 0.00s")\n'
+            )
+            executable.chmod(0o755)
+            item = binary('store', 'store_integration', ['one'], str(executable))
+            item['cwd'] = directory
+            self.assertEqual(shards.run_binary(item, ['one'], False),
+                             (False, 1, 0, 1))
+
+    def test_unparseable_logfile_line_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / 'harness'
+            executable.write_text(
+                '#!/usr/bin/env python3\n'
+                'import sys\n'
+                'open(sys.argv[sys.argv.index("--logfile") + 1], "w").write('
+                '"passed one\\n")\n'
                 'print("test result: ok. 1 passed; 0 failed; 0 ignored; '
                 '0 measured; 0 filtered out; finished in 0.00s")\n'
             )
@@ -311,7 +412,10 @@ class ShardedCargoTests(unittest.TestCase):
             executable = Path(directory) / 'harness'
             executable.write_text(
                 '#!/usr/bin/env python3\n'
+                'import sys\n'
                 'print("test repository_leases::one ... ok")\n'
+                'open(sys.argv[sys.argv.index("--logfile") + 1], "w").write('
+                '"ok repository_leases::one\\n")\n'
                 'print("test result: ok. 1 passed; 0 failed; 0 ignored; '
                 '0 measured; 0 filtered out; finished in 0.00s")\n'
             )

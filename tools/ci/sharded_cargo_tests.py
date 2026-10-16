@@ -23,8 +23,8 @@ TEST_SUMMARY = re.compile(
     r'^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; '
     r'(\d+) ignored; (\d+) measured; (\d+) filtered out;', re.MULTILINE,
 )
-TEST_OUTCOME = re.compile(r'^test (.+?) \.\.\. (ok|FAILED|ignored|bench:)',
-                          re.MULTILINE)
+LOG_TIME = re.compile(r' <\d+\.\d{3}s>$')
+LOG_BENCH = re.compile(r'\s*\d[\d,]* ns/iter \(\+/- \d[\d,]*\)(?: = \d+ MB/s)?')
 TARGET_ROOT = Path('/src/target').resolve()
 SOURCE_ROOT = Path('/src').resolve()
 MIN_SELECTED_TESTS = {'workspace': 10000, 'lease': 40}
@@ -232,6 +232,34 @@ def shard_environment(root, unprivileged):
     return {name: str(path) for name, path in paths.items()}
 
 
+def logfile_status(prefix):
+    if prefix == 'ok':
+        return 'ok'
+    if prefix == 'failed' or prefix == 'failed (time limit exceeded)' or prefix.startswith('failed: '):
+        return 'failed'
+    if prefix == 'ignored' or prefix.startswith('ignored: '):
+        return 'ignored'
+    if LOG_BENCH.fullmatch(prefix):
+        return 'bench'
+    return None
+
+
+def logfile_outcomes(path, expected):
+    if not path.is_file():
+        raise ValueError(f'missing libtest logfile: {path}')
+    outcomes = []
+    ordered = sorted(expected, key=len, reverse=True)
+    for line in path.read_text().splitlines():
+        record = LOG_TIME.sub('', line)
+        matches = [(name, logfile_status(record[:-(len(name) + 1)]))
+                   for name in ordered if record.endswith(f' {name}')]
+        valid = [(name, status) for name, status in matches if status is not None]
+        if len(valid) != 1:
+            raise ValueError(f'unparseable libtest logfile line: {line!r}')
+        outcomes.append(valid[0])
+    return outcomes
+
+
 def run_binary(binary, names, unprivileged, shard_env=None):
     if unprivileged and shard_env is None:
         raise ValueError('unprivileged test binary requires a shard environment')
@@ -243,17 +271,30 @@ def run_binary(binary, names, unprivileged, shard_env=None):
         f'{TARGET_ROOT}/debug/deps:{TARGET_ROOT}/debug:'
         f'{environment.get("LD_LIBRARY_PATH", "")}'
     )
-    command = [binary['executable'], *names]
-    if names:
-        command.append('--exact')
-    command.append('--test-threads=1')
-    if unprivileged:
-        command = ['runuser', '-u', 'rust-test', '--', 'env',
-                   *(f'{name}={value}' for name, value in shard_env.items()),
-                   *command]
-    result = subprocess.run(command, cwd=binary['cwd'], env=environment,
-                            text=True, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, check=False)
+    with tempfile.TemporaryDirectory(prefix='libtest-',
+                                     dir=shard_env['TMPDIR'] if shard_env else None) as directory:
+        if unprivileged:
+            account = pwd.getpwnam(RUST_TEST_USER)
+            os.chown(directory, account.pw_uid, account.pw_gid)
+        logfile = Path(directory) / 'outcomes.log'
+        command = [binary['executable'], *names]
+        if names:
+            command.append('--exact')
+        command.append('--test-threads=1')
+        command.extend(('--logfile', str(logfile)))
+        if unprivileged:
+            command = ['runuser', '-u', 'rust-test', '--', 'env',
+                       *(f'{name}={value}' for name, value in shard_env.items()),
+                       *command]
+        result = subprocess.run(command, cwd=binary['cwd'], env=environment,
+                                text=True, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, check=False)
+        expected = names if names else binary['names']
+        try:
+            outcomes = logfile_outcomes(logfile, expected)
+        except (OSError, ValueError) as error:
+            print(f'{binary["package"]}/{binary["target"]}: {error}', flush=True)
+            outcomes = None
     print(f'Running {binary["package"]}/{binary["target"]}', flush=True)
     print(result.stdout, end='', flush=True)
     summaries = TEST_SUMMARY.findall(result.stdout)
@@ -261,11 +302,11 @@ def run_binary(binary, names, unprivileged, shard_env=None):
         return False, 0, 0, 0
     passed, failed, ignored, measured, filtered = map(int, summaries[0])
     accounted = passed + failed + ignored + measured
-    outcomes = TEST_OUTCOME.findall(result.stdout)
-    expected = names if names else binary['names']
+    if outcomes is None:
+        return False, passed, ignored, accounted
     outcome_names = [name for name, _ in outcomes]
-    outcome_counts = tuple(sum(status == outcome for _, outcome in outcomes)
-                           for status in ('ok', 'FAILED', 'ignored', 'bench:'))
+    outcome_counts = tuple(sum(status == outcome for _, status in outcomes)
+                           for outcome in ('ok', 'failed', 'ignored', 'bench'))
     if (accounted != len(expected)
             or filtered != len(binary['names']) - len(expected)
             or len(outcomes) != accounted

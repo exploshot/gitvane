@@ -367,8 +367,10 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       } else if (active !== null) {
         if (status.cancelled === true) store.abandon(active.id)
         else if (status.error === null) store.settle(active.id)
+        else if (source.toast === false) store.fail(active.id, status.error, source.retry?.() ?? null,
+          source.publishMessage !== false, status.code ?? undefined, false)
         else store.fail(active.id, status.error, source.retry?.() ?? null,
-          source.publishMessage !== false, status.code ?? undefined, source.toast !== false)
+          source.publishMessage !== false, status.code ?? undefined)
         active = null
       }
     }, { immediate: true, flush: 'sync' })

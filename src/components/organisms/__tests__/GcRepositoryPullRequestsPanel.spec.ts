@@ -38,7 +38,8 @@ const bindings = vi.hoisted(() => ({
   listProviderAccounts: vi.fn(),
   listLocalPullRequests: vi.fn(),
 }))
-vi.mock('@/types/generated/bindings', () => ({ commands: bindings }))
+vi.mock('@/types/generated/bindings', () => ({ commands: bindings,
+  PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
 
 const api = vi.hoisted(() => {
   class PullRequestApiError extends Error {

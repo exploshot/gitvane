@@ -137,24 +137,32 @@ async fn picker_grant_and_provider_resolution_use_the_same_common_directory() {
     let alias = clone.root.path().join("picker-alias");
     symlink(clone.root.path(), &alias).expect("symlinked picker parent");
     let picked = format!("{}/", alias.join(CLONE_NAME).display());
-    let canonical = workspace_runtime::operational_repository::open_repository(
+    let identity = repository_identity_from_directory(Path::new(&picked)).expect("picker identity");
+    workspace_runtime::operational_repository::record_repository_grant(
         &store,
         ngg::ipc::dispatch::repository_scope(),
+        identity.clone(),
         Path::new(&picked),
     )
     .expect("picker grant");
-    let identity = repository_identity_from_directory(&canonical).expect("granted identity");
-    let common = ngg::ipc::dispatch::repository_scope()
-        .granted_common_for_path(Path::new(&picked))
-        .expect("grant lookup")
-        .expect("common directory grant");
-    assert_eq!(common, PathBuf::from(&clone.canonical_git_dir));
 
-    let outcome = resolve_local_repository_provider_link_impl(picked, Arc::new(store))
+    let outcome = resolve_local_repository_provider_link_impl(picked.clone(), Arc::new(store))
         .await
         .expect("remote-less repository resolution");
 
     assert_eq!(outcome.resolution, ForwardRepositoryLinkResolution::NoRemote);
+    let canonical = clone.worktree.canonicalize().expect("canonical checkout");
+    let scope = ngg::ipc::dispatch::repository_scope();
+    let picked_common = scope
+        .granted_common_for_path(Path::new(&picked))
+        .expect("picker grant lookup")
+        .expect("picker common directory grant");
+    let canonical_common = scope
+        .granted_common_for_path(&canonical)
+        .expect("canonical grant lookup")
+        .expect("canonical common directory grant");
+    assert_eq!(picked_common, PathBuf::from(&clone.canonical_git_dir));
+    assert_eq!(canonical_common, picked_common);
     assert!(ngg::ipc::dispatch::remove_repository_grant(identity.as_str()).expect("remove grant"));
 }
 

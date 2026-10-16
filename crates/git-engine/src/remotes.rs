@@ -1212,6 +1212,7 @@ fn push_named_branch_with_checkpoint(
     let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
     let (source_ref, local_oid, is_tag) =
         resolve_push_source(&repo, source_branch, target.allow_non_branch_source)?;
+    let local_oid_text = local_oid.to_string();
     let refspec_prefix = if target.force || target.expected_oid.is_some() {
         FORCE_REFSPEC_PREFIX
     } else {
@@ -1287,6 +1288,7 @@ fn push_named_branch_with_checkpoint(
                     branch_name,
                     local_oid: local_oid.to_string(),
                     advertised_remote_oid: Some(remote_oid.to_string()),
+                    remote_oid: remote_oid.to_string(),
                     warnings: Vec::new(),
                 });
             }
@@ -1414,8 +1416,9 @@ fn push_named_branch_with_checkpoint(
     Ok(PushOutcome {
         remote_name,
         branch_name,
-        local_oid: local_oid.to_string(),
+        local_oid: local_oid_text.clone(),
         advertised_remote_oid: advertised_oid.map(|oid| oid.to_string()),
+        remote_oid: local_oid_text,
         warnings,
     })
 }

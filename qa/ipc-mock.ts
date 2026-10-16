@@ -512,7 +512,7 @@ function worktreeState(): WorktreeState {
   }
 }
 function pushOutcome(): PushOutcome {
-  return { remoteName: '', branchName: MAIN_BRANCH, localOid: HEAD_SHA, advertisedRemoteOid: null, warnings: [] }
+  return { remoteName: '', branchName: MAIN_BRANCH, localOid: HEAD_SHA, advertisedRemoteOid: null, remoteOid: HEAD_SHA, warnings: [] }
 }
 function purgeReport(): PurgeReport {
   return {

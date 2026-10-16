@@ -23,7 +23,7 @@ use shared_types::{
 
 use crate::{
     agent_worktrees::agent_checkout_path,
-    checkout::{branch_is_merged, create_branch_at_revision, delete_branch},
+    checkout::{branch_merge_status, create_branch_at_revision, delete_branch},
     consequences::MAX_CONSEQUENCE_ENTRIES,
     git_environment::{GitEnvironmentPolicy, select_repository_location_without_selection},
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
@@ -31,7 +31,10 @@ use crate::{
         git_err, open_admitted_linked_worktree, open_repository, repository_directory_error,
         with_admitted_worktree,
     },
-    status::{get_repository_status, worktree_ignored_path_count},
+    staged_admin_removal::{
+        NESTED_REPOSITORY_BLOCKER, admin_modules_present, refuse_staged_admin_modules,
+    },
+    status::get_repository_status,
     validation::{local_branch_name_is_valid, validated_oid, validated_repo_path},
 };
 
@@ -44,7 +47,8 @@ const BRANCH_CHECKED_OUT: &str = "the branch is checked out in another worktree"
 const BRANCH_KIND: &str = "branch name";
 const CURRENT_WORKTREE_BLOCKER: &str = "the worktree is the current worktree";
 const LOCKED_WORKTREE_BLOCKER: &str = "the worktree is locked";
-const DIRTY_WORKTREE_BLOCKER: &str = "the worktree has uncommitted changes";
+const DIRTY_WORKTREE_BLOCKER: &str =
+    "the worktree has uncommitted changes or contains a nested repository";
 const BRANCH_OPERATION: &str = "branch";
 const COMMONDIR_FILE: &str = "commondir";
 const CONTROL_LOCK_REASON: &str = "lock reason must not contain control characters";
@@ -88,8 +92,11 @@ const DETACHED_WORKTREE_SORT_KEY: &str = "";
 const DETACH_BRANCH_PREFIX: &str = "gv-worktree-detach/";
 const DETACH_TIMESTAMP_UNAVAILABLE: &str = "system clock is before the Unix epoch";
 const HEAD_FILE: &str = "HEAD";
+const OBJECTS_DIRECTORY: &str = "objects";
+const REFS_DIRECTORY: &str = "refs";
 const GITDIR_FILE: &str = "gitdir";
 const GITLINK_FILE: &str = ".git";
+const GITLINK_MODE: u32 = 0o160000;
 const GITDIR_PREFIX: &str = "gitdir: ";
 const MALFORMED_WORKTREE_HEAD: &str = "worktree HEAD does not name a reference or a commit";
 const MISSING_WORKTREE_NAME: &str = "worktree name is missing";
@@ -1300,29 +1307,168 @@ pub fn remove_worktree(
     worktree_path: &str,
     force: u8,
 ) -> Result<WorktreeState, Error> {
-    remove_worktree_internal(repo_path, worktree_path, force, false, false)
+    remove_worktree_internal(repo_path, worktree_path, force, false, |_| {})
+}
+
+pub fn remove_worktree_with(
+    repo_path: &str,
+    worktree_path: &str,
+    force: u8,
+    before_staged_deletion: impl FnOnce(&Path),
+) -> Result<WorktreeState, Error> {
+    remove_worktree_internal(repo_path, worktree_path, force, false, before_staged_deletion)
 }
 
 pub fn remove_worktree_registration(
     repo_path: &str,
     worktree_path: &str,
 ) -> Result<WorktreeState, Error> {
-    remove_worktree_internal(repo_path, worktree_path, 0, false, true)
+    remove_worktree_internal(repo_path, worktree_path, 0, true, |_| {})
 }
 
 pub(crate) fn remove_ignored_only_worktree(
     repo_path: &str,
     worktree_path: &str,
 ) -> Result<WorktreeState, Error> {
-    remove_worktree_internal(repo_path, worktree_path, 0, true, false)
+    remove_worktree_internal(repo_path, worktree_path, 0, false, |_| {})
+}
+
+fn removal_file_type(path: &Path) -> Result<Option<std::fs::FileType>, Error> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(Some(metadata.file_type())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(worktree_err(REMOVE_OPERATION, &error.to_string())),
+    }
+}
+
+fn nested_repository_at(path: &Path) -> Result<bool, Error> {
+    if !removal_file_type(path)?.is_some_and(|file_type| file_type.is_dir()) {
+        return Ok(false);
+    }
+    if removal_file_type(&path.join(GITLINK_FILE))?.is_some() {
+        return Ok(true);
+    }
+    let head = removal_file_type(&path.join(HEAD_FILE))?.is_some_and(|kind| kind.is_file());
+    let objects =
+        removal_file_type(&path.join(OBJECTS_DIRECTORY))?.is_some_and(|kind| kind.is_dir());
+    let refs = removal_file_type(&path.join(REFS_DIRECTORY))?.is_some_and(|kind| kind.is_dir());
+    Ok(head && objects && refs)
+}
+
+fn unignored_nested_repository(repo: &Repository, checkout: &Path) -> Result<bool, Error> {
+    let mut directories = vec![PathBuf::new()];
+    while let Some(relative) = directories.pop() {
+        let entries = std::fs::read_dir(checkout.join(&relative))
+            .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
+        for entry in entries {
+            let entry =
+                entry.map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
+            if !entry
+                .file_type()
+                .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?
+                .is_dir()
+            {
+                continue;
+            }
+            let child = relative.join(entry.file_name());
+            if repo
+                .status_should_ignore(&child)
+                .map_err(|error| git_err(REMOVE_OPERATION, error))?
+            {
+                continue;
+            }
+            if nested_repository_at(&checkout.join(&child))? {
+                return Ok(true);
+            }
+            directories.push(child);
+        }
+    }
+    Ok(false)
+}
+
+#[cfg(unix)]
+fn worktree_removal_path(bytes: &[u8]) -> Result<&Path, Error> {
+    use std::os::unix::ffi::OsStrExt;
+
+    Ok(Path::new(std::ffi::OsStr::from_bytes(bytes)))
+}
+
+#[cfg(not(unix))]
+fn worktree_removal_path(bytes: &[u8]) -> Result<&Path, Error> {
+    Ok(Path::new(
+        std::str::from_utf8(bytes)
+            .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?,
+    ))
+}
+
+fn worktree_removal_status(
+    repo: &Repository,
+    checkout: &Path,
+) -> Result<(bool, usize, usize), Error> {
+    let mut nested = admin_modules_present(repo.path())?;
+    if !nested {
+        nested = unignored_nested_repository(repo, checkout)?;
+    }
+    let mut options = StatusOptions::new();
+    options
+        .include_untracked(true)
+        .recurse_untracked_dirs(false)
+        .include_ignored(false)
+        .recurse_ignored_dirs(false);
+    let statuses =
+        repo.statuses(Some(&mut options)).map_err(|err| git_err(REMOVE_OPERATION, err))?;
+    let mut modified = 0;
+    let mut untracked = 0;
+    for entry in statuses.iter() {
+        let status = entry.status();
+        if status.contains(GitStatus::WT_NEW) {
+            untracked += 1;
+            let relative = worktree_removal_path(entry.path_bytes())?;
+            if !relative.components().all(|component| matches!(component, Component::Normal(_))) {
+                return Err(invalid_worktree(REMOVE_OPERATION, WORKTREE_PATH_TRAVERSAL));
+            }
+            nested |= nested_repository_at(&checkout.join(relative))?;
+        } else if status != GitStatus::CURRENT {
+            modified += 1;
+        }
+    }
+    let index = repo.index().map_err(|error| git_err(REMOVE_OPERATION, error))?;
+    for entry in index.iter() {
+        let relative = worktree_removal_path(&entry.path)?;
+        if !relative.components().all(|component| matches!(component, Component::Normal(_))) {
+            return Err(invalid_worktree(REMOVE_OPERATION, WORKTREE_PATH_TRAVERSAL));
+        }
+        if entry.mode != GITLINK_MODE {
+            continue;
+        }
+        let path = checkout.join(relative);
+        match std::fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_dir() => {
+                let mut entries = std::fs::read_dir(&path)
+                    .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
+                if entries
+                    .next()
+                    .transpose()
+                    .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?
+                    .is_some()
+                {
+                    nested = true;
+                }
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(worktree_err(REMOVE_OPERATION, &error.to_string())),
+        }
+    }
+    Ok((nested, modified, untracked))
 }
 
 fn remove_worktree_internal(
     repo_path: &str,
     worktree_path: &str,
     force: u8,
-    allow_ignored: bool,
     registration_only: bool,
+    before_staged_deletion: impl FnOnce(&Path),
 ) -> Result<WorktreeState, Error> {
     let repo = open_repository(repo_path)?;
     let _lease = crate::checkout_reservations::lock(repo_path)?;
@@ -1389,17 +1535,21 @@ fn remove_worktree_internal(
         return Err(Error::WorktreeRemoveLocked { worktree_path: worktree_path.to_string() });
     }
 
-    if force < FORCE_OVERRIDE_DIRTY && !state.status.entries.is_empty() {
-        return Err(Error::WorktreeRemoveDirty { worktree_path: worktree_path.to_string() });
+    if force < FORCE_OVERRIDE_DIRTY && admin_modules_present(&admin)? {
+        return Err(worktree_err(REMOVE_OPERATION, NESTED_REPOSITORY_BLOCKER));
     }
-    if checkout_exists && force < FORCE_OVERRIDE_DIRTY && !allow_ignored {
-        let linked =
-            open_admitted_linked_worktree(Path::new(&state.worktree.path), REMOVE_OPERATION)?;
-        let count = worktree_ignored_path_count(&linked)?;
-        if count > 0 {
-            return Err(Error::WorktreeRemoveIgnored {
-                worktree_path: state.worktree.path.clone(),
-                count,
+
+    if checkout_exists && force < FORCE_OVERRIDE_DIRTY {
+        let linked = open_admitted_linked_worktree(checkout, REMOVE_OPERATION)?;
+        let (nested, modified, untracked) = worktree_removal_status(&linked, checkout)?;
+        if nested {
+            return Err(worktree_err(REMOVE_OPERATION, NESTED_REPOSITORY_BLOCKER));
+        }
+        if modified + untracked > 0 {
+            return Err(Error::WorktreeRemoveDirtyCounts {
+                worktree_path: worktree_path.to_string(),
+                modified,
+                untracked,
             });
         }
     }
@@ -1442,6 +1592,14 @@ fn remove_worktree_internal(
         if let Err(error) = std::fs::rename(&admin, &staged_admin) {
             remove_removal_record(&record_path, REMOVE_OPERATION)?;
             return Err(worktree_err(REMOVE_OPERATION, &error.to_string()));
+        }
+        if force < FORCE_OVERRIDE_DIRTY
+            && let Err(error) = refuse_staged_admin_modules(&admin, &staged_admin)
+        {
+            if !matches!(&error, Error::WorktreeRollbackFailed { .. }) {
+                remove_removal_record(&record_path, REMOVE_OPERATION)?;
+            }
+            return Err(error);
         }
         remove_staged_directory(&staged_admin).map_err(|error| {
             Error::WorktreeStagedDeletionFailed {
@@ -1526,33 +1684,38 @@ fn remove_worktree_internal(
             detail: INVALID_WORKTREE_GITLINK.to_owned(),
         });
     }
-    let mut deletion_failures = Vec::new();
-    for path in [&staged, &staged_admin] {
-        let removal = if path == &staged {
-            remove_recorded_checkout(&record)
-        } else {
-            remove_staged_directory(path)
-        };
-        if let Err(error) = removal {
-            deletion_failures.push((path.to_path_buf(), error));
-        }
-    }
-    if !deletion_failures.iter().any(|(path, _)| path == &staged)
-        && !remove_recorded_staging_directory(&record, &record_path)?
+    before_staged_deletion(&staged_admin);
+    if force < FORCE_OVERRIDE_DIRTY
+        && let Err(error) = refuse_staged_admin_modules(&admin, &staged_admin)
     {
+        if matches!(&error, Error::WorktreeRollbackFailed { .. }) {
+            return Err(error);
+        }
+        if let Err(rollback_error) = std::fs::rename(&staged, checkout) {
+            return Err(Error::WorktreeRollbackFailed {
+                original: Box::new(error),
+                rollback_detail: rollback_error.to_string(),
+            });
+        }
+        remove_staged_directory(&staging_dir)
+            .map_err(|cleanup_error| worktree_err(REMOVE_OPERATION, &cleanup_error.to_string()))?;
+        remove_removal_record(&record_path, REMOVE_OPERATION)?;
+        return Err(error);
+    }
+    remove_staged_directory(&staged_admin).map_err(|error| {
+        Error::WorktreeStagedDeletionFailed {
+            staging_path: staged_admin.clone(),
+            detail: format!("{}: {error}", staged_admin.display()),
+        }
+    })?;
+    remove_recorded_checkout(&record).map_err(|error| Error::WorktreeStagedDeletionFailed {
+        staging_path: staged.clone(),
+        detail: format!("{}: {error}", staged.display()),
+    })?;
+    if !remove_recorded_staging_directory(&record, &record_path)? {
         return Err(Error::WorktreeStagedDeletionFailed {
             staging_path: staging_dir,
             detail: INVALID_REMOVAL_STAGING_DIRECTORY.to_owned(),
-        });
-    }
-    if let Some((staging_path, _)) = deletion_failures.first() {
-        return Err(Error::WorktreeStagedDeletionFailed {
-            staging_path: staging_path.clone(),
-            detail: deletion_failures
-                .iter()
-                .map(|(path, error)| format!("{}: {error}", path.display()))
-                .collect::<Vec<_>>()
-                .join(BLOCKER_SEPARATOR),
         });
     }
     remove_removal_record(&record_path, REMOVE_OPERATION)?;
@@ -1668,6 +1831,21 @@ fn removal_link_matches(path: &Path, expected: &str, allow_missing: bool) -> boo
                 (None, None) => removal_path_matches(Path::new(&value), Path::new(expected)),
                 _ => false,
             }
+        }
+        RemovalLink::Missing => allow_missing,
+        RemovalLink::Invalid => false,
+    }
+}
+
+fn inaccessible_registration_link_matches(
+    path: &Path,
+    expected: &Path,
+    allow_missing: bool,
+) -> bool {
+    match observe_removal_link(path) {
+        RemovalLink::Value(value) => {
+            let observed = Path::new(&value);
+            absolute_normal_path(observed) && absolute_normal_path(expected) && observed == expected
         }
         RemovalLink::Missing => allow_missing,
         RemovalLink::Invalid => false,
@@ -2019,6 +2197,8 @@ fn bounded_worktree_status_paths(worktree_path: &str) -> Result<(Vec<String>, bo
     options
         .include_untracked(true)
         .recurse_untracked_dirs(true)
+        .include_ignored(true)
+        .recurse_ignored_dirs(false)
         .renames_head_to_index(true)
         .renames_index_to_workdir(true);
     let statuses =
@@ -2050,8 +2230,8 @@ fn describe_blocker(blocker: &ConsequenceBlocker) -> String {
         }
         ConsequenceBlocker::WorktreeIsCurrent => CURRENT_WORKTREE_BLOCKER.to_string(),
         ConsequenceBlocker::WorktreeLocked => LOCKED_WORKTREE_BLOCKER.to_string(),
-        ConsequenceBlocker::BranchUnmerged { branch_name } => {
-            format!("branch '{branch_name}' is not fully merged")
+        ConsequenceBlocker::BranchUnmerged { branch_name, checked_ref } => {
+            format!("branch '{branch_name}' is not fully merged into {checked_ref}")
         }
         ConsequenceBlocker::DirtyWorktree => DIRTY_WORKTREE_BLOCKER.to_string(),
         ConsequenceBlocker::CommitOutsideRewritableRange { commit_oid } => {
@@ -2388,19 +2568,49 @@ fn recover_staged_admin(
         }
     }
     if admin == RemovalMatch::Present {
-        let expected = path_as_string(&record.checkout.join(GITLINK_FILE), PRUNE_OPERATION)?;
-        if !removal_link_matches(&record.admin.join(GITDIR_FILE), &expected, false) {
+        let expected = record.checkout.join(GITLINK_FILE);
+        let matches = if record.registration_only {
+            inaccessible_registration_link_matches(
+                &record.admin.join(GITDIR_FILE),
+                &expected,
+                false,
+            )
+        } else {
+            removal_link_matches(
+                &record.admin.join(GITDIR_FILE),
+                &path_as_string(&expected, PRUNE_OPERATION)?,
+                false,
+            )
+        };
+        if !matches {
             return Ok(None);
+        }
+        if record.registration_only && admin_modules_present(&record.admin)? {
+            return Err(worktree_err(PRUNE_OPERATION, NESTED_REPOSITORY_BLOCKER));
         }
         std::fs::rename(&record.admin, &record.staged_admin)
             .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
     }
     if staged_admin == RemovalMatch::Present || admin == RemovalMatch::Present {
-        let expected = path_as_string(&record.checkout.join(GITLINK_FILE), PRUNE_OPERATION)?;
-        if staged_admin == RemovalMatch::Present
-            && !removal_link_matches(&record.staged_admin.join(GITDIR_FILE), &expected, true)
-        {
+        let expected = record.checkout.join(GITLINK_FILE);
+        let matches = if record.registration_only {
+            inaccessible_registration_link_matches(
+                &record.staged_admin.join(GITDIR_FILE),
+                &expected,
+                true,
+            )
+        } else {
+            removal_link_matches(
+                &record.staged_admin.join(GITDIR_FILE),
+                &path_as_string(&expected, PRUNE_OPERATION)?,
+                true,
+            )
+        };
+        if staged_admin == RemovalMatch::Present && !matches {
             return Ok(None);
+        }
+        if record.registration_only && admin_modules_present(&record.staged_admin)? {
+            return Err(worktree_err(PRUNE_OPERATION, NESTED_REPOSITORY_BLOCKER));
         }
         remove_staged_directory(&record.staged_admin)
             .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
@@ -2467,6 +2677,11 @@ fn recover_staged_removal(record: &RemovalRecord, marker: &Path) -> Result<Optio
             return Ok(None);
         }
         remove_removal_record(marker, PRUNE_OPERATION)?;
+        return Ok(None);
+    }
+    if admin == RemovalMatch::Present && admin_modules_present(&record.admin)?
+        || staged_admin == RemovalMatch::Present && admin_modules_present(&record.staged_admin)?
+    {
         return Ok(None);
     }
     if admin == RemovalMatch::Present {
@@ -4091,7 +4306,9 @@ fn worktree_removal_blockers(
     if force < FORCE_OVERRIDE_DIRTY {
         let linked =
             open_admitted_linked_worktree(Path::new(&state.worktree.path), STATE_OPERATION)?;
-        if !state.status.entries.is_empty() || worktree_ignored_path_count(&linked)? > 0 {
+        let (nested, modified, untracked) =
+            worktree_removal_status(&linked, Path::new(&state.worktree.path))?;
+        if nested || modified + untracked > 0 {
             blockers.push(ConsequenceBlocker::DirtyWorktree);
         }
     }
@@ -4102,8 +4319,12 @@ fn worktree_removal_blockers(
                 .push(ConsequenceBlocker::BranchCheckedOutElsewhere { worktree_path: record.path });
         }
     }
-    if !branch_is_merged(repo, branch, BRANCH_OPERATION)? {
-        blockers.push(ConsequenceBlocker::BranchUnmerged { branch_name: branch_name.to_string() });
+    let (merged, checked_ref) = branch_merge_status(repo, branch, BRANCH_OPERATION)?;
+    if !merged {
+        blockers.push(ConsequenceBlocker::BranchUnmerged {
+            branch_name: branch_name.to_string(),
+            checked_ref,
+        });
     }
 
     Ok(blockers)

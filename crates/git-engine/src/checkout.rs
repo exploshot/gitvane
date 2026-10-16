@@ -29,7 +29,7 @@ const INVALID_STATE: &str =
     "branch mutation requires a repository without an operation in progress";
 const CURRENT_BRANCH: &str = "cannot delete the current HEAD branch";
 const BRANCH_EXISTS: &str = "branch already exists";
-const UNMERGED_BRANCH: &str = "branch is not merged into HEAD; explicit opt-in required";
+const UNMERGED_BRANCH: &str = "branch is not merged into";
 const NON_UTF8_REMOTE: &str = "remote name is not UTF-8";
 const WORKTREE_REQUIRED: &str = "checkout requires a working directory";
 const OCCUPIED_BRANCH: &str = "branch is checked out in another worktree";
@@ -220,11 +220,14 @@ pub fn delete_branch(repo_path: &str, request: &BranchDeleteRequest) -> Result<(
             detail: CURRENT_BRANCH.into(),
         });
     }
-    if !request.force && !branch_is_merged(&repo, &branch, DELETE)? {
-        return Err(Error::BranchMutationRefused {
-            branch_name: request.branch_name.clone(),
-            detail: UNMERGED_BRANCH.into(),
-        });
+    if !request.force {
+        let (merged, target_name) = branch_merge_status(&repo, &branch, DELETE)?;
+        if !merged {
+            return Err(Error::BranchMutationRefused {
+                branch_name: request.branch_name.clone(),
+                detail: format!("{UNMERGED_BRANCH} {target_name}; explicit opt-in required"),
+            });
+        }
     }
     if let Some(expected_tip_oid) = &request.expected_tip_oid {
         let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{}", request.branch_name);
@@ -313,7 +316,7 @@ pub fn inspect_context_target(
     let repo = open_repository(repo_path)?;
     let oid = validated_oid(commit_oid)?;
     let commit = repo.find_commit(oid).map_err(|err| git_err(INSPECT_CONTEXT_TARGET, err))?;
-    let (branch_merged, branch_checked_out) = if let Some(name) = branch_name {
+    let (branch_merged, branch_merge_target, branch_checked_out) = if let Some(name) = branch_name {
         validate_branch_name(name)?;
         let branch = repo.find_branch(name, BranchType::Local).map_err(|err| {
             if err.code() == ErrorCode::NotFound {
@@ -331,7 +334,7 @@ pub fn inspect_context_target(
                 detail: STALE_BRANCH.into(),
             });
         }
-        let merged = branch_is_merged(&repo, &branch, INSPECT_CONTEXT_TARGET)?;
+        let (merged, merge_target) = branch_merge_status(&repo, &branch, INSPECT_CONTEXT_TARGET)?;
         let worktrees = list_worktrees(repo_path)?;
         let occupied = if worktrees.iter().any(|tree| tree.branch_name.as_deref() == Some(name)) {
             Some(true)
@@ -340,9 +343,9 @@ pub fn inspect_context_target(
         } else {
             Some(false)
         };
-        (Some(merged), occupied)
+        (Some(merged), Some(merge_target), occupied)
     } else {
-        (None, None)
+        (None, None, None)
     };
     let head = match repo.head() {
         Ok(head) if head.is_branch() => Some(head),
@@ -395,28 +398,43 @@ pub fn inspect_context_target(
         has_parent: parent.is_some(),
         has_older_neighbor: parent.is_some_and(|older| older.parent_count() > 0),
         branch_merged,
+        branch_merge_target,
         branch_checked_out,
     })
 }
 
-pub(crate) fn branch_is_merged(
+pub(crate) fn branch_merge_status(
     repo: &Repository,
     branch: &Branch<'_>,
     operation: &'static str,
-) -> Result<bool, Error> {
-    let target = branch.get().peel_to_commit().map_err(|err| git_err(operation, err))?;
-    let head = match repo.head() {
-        Ok(head) => head,
-        Err(err) if err.code() == ErrorCode::UnbornBranch || err.code() == ErrorCode::NotFound => {
-            return Ok(false);
-        }
+) -> Result<(bool, String), Error> {
+    let upstream = match branch.upstream() {
+        Ok(upstream) => Some(upstream),
+        Err(err) if err.code() == ErrorCode::NotFound => None,
         Err(err) => return Err(git_err(operation, err)),
     };
-    let head_commit = head.peel_to_commit().map_err(|err| git_err(operation, err))?;
-    if head_commit.id() == target.id() {
-        return Ok(true);
-    }
-    repo.graph_descendant_of(head_commit.id(), target.id()).map_err(|err| git_err(operation, err))
+    let (target, target_name) = match &upstream {
+        Some(upstream) => {
+            let name = upstream.get().name().map_err(|err| git_err(operation, err))?.to_owned();
+            (upstream.get().peel_to_commit().map_err(|err| git_err(operation, err))?, name)
+        }
+        None => {
+            let head = match repo.head() {
+                Ok(head) => head,
+                Err(err) if matches!(err.code(), ErrorCode::NotFound | ErrorCode::UnbornBranch) => {
+                    return Ok((false, HEAD_REVISION.into()));
+                }
+                Err(err) => return Err(git_err(operation, err)),
+            };
+            (head.peel_to_commit().map_err(|err| git_err(operation, err))?, HEAD_REVISION.into())
+        }
+    };
+    let tip = branch.get().peel_to_commit().map_err(|err| git_err(operation, err))?;
+    let merged = target.id() == tip.id()
+        || repo
+            .graph_descendant_of(target.id(), tip.id())
+            .map_err(|err| git_err(operation, err))?;
+    Ok((merged, target_name))
 }
 
 fn validate_branch_name(name: &str) -> Result<(), Error> {

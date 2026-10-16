@@ -357,6 +357,14 @@ fn formerly_unknown_shared_errors_keep_specific_ipc_codes() {
             IpcErrorCode::WorktreeRemoveIgnored,
         ),
         (
+            Error::WorktreeRemoveDirtyCounts {
+                worktree_path: "private/path".into(),
+                modified: 1,
+                untracked: 2,
+            },
+            IpcErrorCode::WorktreeRemoveDirty,
+        ),
+        (
             Error::SubmoduleUrlUnusable {
                 operation: "init_submodule",
                 path: "submodule".into(),

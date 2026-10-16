@@ -602,6 +602,7 @@ define_ipc_error_codes! {
     shared_errors::Error::StagePathspecUnmatched { .. } => StagePathspecUnmatched,
     shared_errors::Error::WorktreeLockRefused { .. } => WorktreeLockRefused,
     shared_errors::Error::WorktreeRemoveDirty { .. } => WorktreeRemoveDirty,
+    shared_errors::Error::WorktreeRemoveDirtyCounts { .. } => WorktreeRemoveDirty,
     shared_errors::Error::WorktreeRemoveIgnored { .. } => WorktreeRemoveIgnored,
     shared_errors::Error::WorktreeNotAWorkingTree { .. } => WorktreeNotAWorkingTree,
     shared_errors::Error::WorktreeRemoveLocked { .. } => WorktreeRemoveLocked,
@@ -726,6 +727,11 @@ impl From<&shared_errors::Error> for IpcError {
             shared_errors::Error::LeaseSettlement { .. } => LEASE_SETTLEMENT_MESSAGE.to_owned(),
             shared_errors::Error::WorktreeRemoveDirty { .. } => {
                 WORKTREE_REMOVE_DIRTY_MESSAGE.to_owned()
+            }
+            shared_errors::Error::WorktreeRemoveDirtyCounts { modified, untracked, .. } => {
+                format!(
+                    "the worktree contains {modified} modified and {untracked} untracked paths and was not removed"
+                )
             }
             shared_errors::Error::WorktreeRemoveLocked { .. } => {
                 WORKTREE_REMOVE_LOCKED_MESSAGE.to_owned()

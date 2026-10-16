@@ -18,16 +18,17 @@ const SCROLLED_TRIGGER_TOP = -40
 enableAutoUnmount(afterEach)
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
-function mountMenu(disabled = false, align: 'start' | 'end' = 'end') {
+function mountMenu(disabled = false, align: 'start' | 'end' = 'end', appearance: 'default' | 'command' = 'default') {
   return mount(GcMenuButton, {
     attachTo: document.body,
-    props: { label: LABEL, disabled, align },
+    props: { label: LABEL, disabled, align, appearance },
     slots: {
       default: '<span>Trigger</span>',
       panel: `
-        <button type="button" data-item>One</button>
-        <button type="button" data-item disabled>Two</button>
-        <button type="button" data-item>Three</button>
+        <button type="button" role="menuitem" data-item>One</button>
+        <button type="button" role="menuitem" data-item disabled>Two</button>
+        <div role="separator"></div>
+        <button type="button" role="menuitem" data-destructive data-item>Three</button>
       `,
     },
   })
@@ -57,6 +58,39 @@ function click(element: HTMLElement): void {
 }
 
 describe('GcMenuButton', () => {
+  it.each(['default', 'command'] as const)('uses the shared menu surface for %s appearance', async appearance => {
+    const wrapper = mountMenu(false, 'end', appearance)
+    await open(wrapper)
+    const panel = panelElement()
+    if (panel === null) throw new Error('panel is not rendered')
+    expect(panel.classList.contains('gc-surface--menu')).toBe(true)
+    expect(panel.classList.contains('shadow-lg')).toBe(true)
+    const menuItems = panel.querySelectorAll('[role="menuitem"]')
+    expect(menuItems.length).toBeGreaterThan(0)
+    expect(menuItems).toHaveLength(panel.querySelectorAll(ITEM_SELECTOR).length)
+    expect(panel.querySelector('[role="menuitem"]:disabled')).not.toBeNull()
+    expect(panel.querySelector('[role="menuitem"][data-destructive]')).not.toBeNull()
+    expect(panel.querySelector('[role="separator"]')).not.toBeNull()
+    if (appearance === 'command') expect(wrapper.get(TRIGGER_SELECTOR).classes()).toContain('gc-menu-button-trigger--command')
+  })
+
+  it('keeps non-list panel content inside the shared surface', async () => {
+    const wrapper = mount(GcMenuButton, {
+      attachTo: document.body,
+      props: { label: LABEL },
+      slots: {
+        default: '<span>Trigger</span>',
+        panel: '<div data-account-card><strong>Account</strong><input data-account-input /></div>',
+      },
+    })
+    await wrapper.get(TRIGGER_SELECTOR).trigger('click')
+    await nextTick()
+    const panel = panelElement()
+    if (panel === null) throw new Error('panel is not rendered')
+    expect(panel.classList.contains('gc-surface--menu')).toBe(true)
+    expect(panel.querySelector('[data-account-card] [data-account-input]')).not.toBeNull()
+  })
+
   it.each([
     { align: 'start' as const, anchorLeft: 380, anchorRight: 400, expectedLeft: VIEWPORT_WIDTH - PANEL_WIDTH - CONTEXT_MENU_GEOMETRY.viewportMargin },
     { align: 'end' as const, anchorLeft: 4, anchorRight: 24, expectedLeft: CONTEXT_MENU_GEOMETRY.viewportMargin },

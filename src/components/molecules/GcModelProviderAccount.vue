@@ -93,7 +93,7 @@ function saveConcurrency(): void {
             <GcMenuItem data-model-provider-concurrency-action @click="action = 'concurrency'">{{ copy.maxParallelRuns }}</GcMenuItem>
             <GcMenuItem :disabled="first" data-model-provider-up @click="emit('move', account.id, -1)">{{ copy.moveUp }}</GcMenuItem>
             <GcMenuItem :disabled="last" data-model-provider-down @click="emit('move', account.id, 1)">{{ copy.moveDown }}</GcMenuItem>
-            <GcMenuItem class="text-red" data-model-provider-remove @click="action = 'remove'">{{ copy.remove }}</GcMenuItem>
+            <GcMenuItem data-destructive data-model-provider-remove @click="action = 'remove'">{{ copy.remove }}</GcMenuItem>
           </template>
         </GcMenuButton>
       </div>

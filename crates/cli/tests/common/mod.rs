@@ -91,7 +91,13 @@ where
         .args(arguments)
         .output()
         .unwrap();
-    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    let stderr = std::str::from_utf8(&output.stderr).unwrap();
+    for line in stderr.lines() {
+        let progress = line.strip_prefix("Diff progress: ").unwrap();
+        let (completed, total) = progress.split_once('/').unwrap();
+        assert!(completed.parse::<u64>().is_ok(), "{line}");
+        assert!(total.parse::<u64>().is_ok(), "{line}");
+    }
     (output.status.code().unwrap(), serde_json::from_slice(&output.stdout).unwrap())
 }
 

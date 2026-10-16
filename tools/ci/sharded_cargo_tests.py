@@ -276,6 +276,8 @@ def run_binary(binary, names, unprivileged, shard_env=None):
     if unprivileged and shard_env is None:
         raise ValueError('unprivileged test binary requires a shard environment')
     environment = os.environ.copy()
+    if environment.get('GITVANE_DATA_DIR') == '':
+        environment.pop('GITVANE_DATA_DIR')
     if shard_env is not None:
         environment.update(shard_env)
     environment['CARGO_MANIFEST_DIR'] = binary['cwd']
@@ -292,7 +294,6 @@ def run_binary(binary, names, unprivileged, shard_env=None):
         command = [binary['executable'], *names]
         if names:
             command.append('--exact')
-        command.append('--test-threads=1')
         command.extend(('--logfile', str(logfile)))
         if unprivileged:
             command = ['runuser', '-u', 'rust-test', '--', 'env',

@@ -2914,7 +2914,7 @@ describe('GcStackPanel', () => {
 
   // see NGG-426
   it('offers a confirmed worktree refresh when the undo is refused for a stale checkout', async () => {
-    const { wrapper, store, operation } = await appliedRestack()
+    const { wrapper, operation } = await appliedRestack()
     mockCommands.restoreStackBackup.mockResolvedValue(staleCheckoutRefusal())
     const refresh = stackCheckoutRefreshFixture(operation.id, STALE_CHECKOUT_BRANCHES)
     mockCommands.refreshStackRestoreCheckouts.mockResolvedValue(ok(refresh))

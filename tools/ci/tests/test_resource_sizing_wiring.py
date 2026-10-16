@@ -298,7 +298,7 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertIn('reportAll: true', shards)
         self.assertIn('Number(population[3]) !== Number(population[2])', shards)
         runner = (ROOT / 'tools/ci/sharded_cargo_tests.py').read_text()
-        self.assertIn("command.append('--test-threads=1')", runner)
+        self.assertNotIn('--test-threads=1', runner)
 
     def test_tauri_mcp_rust_uses_its_isolated_volume(self):
         source = SOURCE.read_text()

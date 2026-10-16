@@ -141,6 +141,26 @@ class ShardedCargoTests(unittest.TestCase):
             self.assertEqual(shards.run_binary(item, ['one'], False, environment),
                              (True, 1, 0, 1))
 
+    def test_empty_inherited_data_dir_is_unset_for_test_binary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / 'harness'
+            executable.write_text(
+                '#!/usr/bin/env python3\n'
+                'import os\n'
+                'import sys\n'
+                'from pathlib import Path\n'
+                'assert "GITVANE_DATA_DIR" not in os.environ\n'
+                'Path(sys.argv[sys.argv.index("--logfile") + 1]).write_text("ok one\\n")\n'
+                'print("test result: ok. 1 passed; 0 failed; 0 ignored; '
+                '0 measured; 0 filtered out; finished in 0.00s")\n'
+            )
+            executable.chmod(0o755)
+            item = binary('store', 'store_integration', ['one'], str(executable))
+            item['cwd'] = directory
+            with mock.patch.dict(shards.os.environ, {'GITVANE_DATA_DIR': ''}):
+                self.assertEqual(shards.run_binary(item, ['one'], False),
+                                 (True, 1, 0, 1))
+
     def test_binary_and_tests_partition_once(self):
         names = [f'module::test_{index}' for index in range(80)]
         data = manifest('workspace', [binary('store', 'store_integration', names)])
@@ -253,14 +273,14 @@ class ShardedCargoTests(unittest.TestCase):
             self.assertEqual(sum('selected=1 accounted=1 passed=1' in output
                                  for output in outputs), len(items))
 
-    def test_exact_filters_are_passed_together(self):
+    def test_exact_filters_use_unsharded_thread_default(self):
         with tempfile.TemporaryDirectory() as directory:
             executable = Path(directory) / 'harness'
             executable.write_text(
                 '#!/usr/bin/env python3\n'
                 'import sys\n'
                 'names = sys.argv[1:sys.argv.index("--exact")]\n'
-                'assert "--test-threads=1" in sys.argv\n'
+                'assert not any(arg.startswith("--test-threads") for arg in sys.argv)\n'
                 'for name in names: print(f"test {name} ... ok")\n'
                 'open(sys.argv[sys.argv.index("--logfile") + 1], "w").write('
                 '"".join(f"ok {name}\\n" for name in names))\n'
@@ -291,7 +311,7 @@ class ShardedCargoTests(unittest.TestCase):
             executable.write_text(
                 '#!/usr/bin/env python3\n'
                 'import sys\n'
-                'assert "--test-threads=1" in sys.argv\n'
+                'assert not any(arg.startswith("--test-threads") for arg in sys.argv)\n'
                 'print("test one ... ok")\n'
                 'print("test two ... ignored")\n'
                 'open(sys.argv[sys.argv.index("--logfile") + 1], "w").write('

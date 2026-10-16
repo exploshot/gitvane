@@ -37,6 +37,7 @@ MOUNT_HASH = hashlib.sha256(MOUNT_CHALLENGE).hexdigest()
 MOUNT_FILE = '.gitvane-mount-nonce'
 SHARE_CHALLENGE_FILE = f'.gitvane-share-{NONCE.hex()}'
 MOUNTINFO_LINE = '1 0 0:1 / /worktree rw - virtiofs gitvane-worktree rw\n'
+SHORT_TASK_RUNTIME_MS = 1
 
 
 def section(source, start, end):
@@ -124,7 +125,7 @@ def harness_source(directory):
     ])
 
 
-def listener_harness_source(directory, guest_worktree):
+def listener_harness_source(directory, guest_worktree, launch_failure=None):
     source = SERVICE.read_text()
     header = HEADER.read_text()
     (directory / 'mountinfo').write_text(MOUNTINFO_LINE)
@@ -167,7 +168,8 @@ def listener_harness_source(directory, guest_worktree):
         section(source, 'static void clear_profile(', 'static int valid_environment('),
         'static int parse_task(uint8_t *bytes, uint32_t length, struct task *task) {',
         '    if (length != HEADER_BYTES || bytes[0] != \'T\') { return -1; }',
-        '    task->program = "/bin/fake"; return 0;',
+        '    task->program = "/bin/fake";',
+        f'    task->runtime_ms = {SHORT_TASK_RUNTIME_MS}; return 0;',
         '}',
         'static void free_task(struct task *task) { (void)task; }',
         'static int serve_inbox_doorbell(int channel, const struct task *task) {',
@@ -189,7 +191,15 @@ def listener_harness_source(directory, guest_worktree):
         '    }',
         '    close(output); return 0;',
         '}',
+        section(source, 'static int send_dispatch_failure(', 'static int serve_task('),
         section(source, 'static int send_input_packet(', 'static int serve_listener(int listener)'),
+        'static pid_t failed_task_fork(void) { errno = EAGAIN; return -1; }'
+        if launch_failure == 'fork' else '',
+        '#define fork() failed_task_fork()' if launch_failure == 'fork' else '',
+        'static int failed_task_socketpair(void) { errno = EAGAIN; return -1; }'
+        if launch_failure == 'socketpair' else '',
+        '#define socketpair(domain, type, protocol, pair) failed_task_socketpair()'
+        if launch_failure == 'socketpair' else '',
         section(source, 'static int serve_listener(int listener)', '\n}\n\nint main(') + '\n}',
         'int main(int argc, char **argv) {',
         '    if (argc != 2) { return 2; }',
@@ -398,6 +408,35 @@ class GuestProfileControlTests(unittest.TestCase):
                     finally:
                         guest.terminate()
                         guest.communicate(timeout=2)
+
+    def test_short_runtime_task_reports_launch_failure_after_retries(self):
+        compiler = shutil.which('cc')
+        self.assertIsNotNone(compiler)
+        for failure in ('fork', 'socketpair'):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                program = root / 'listener'
+                built = subprocess.run(
+                    [compiler, '-std=c11', '-Wall', '-Wextra', '-Werror', '-x', 'c', '-', '-o', str(program)],
+                    input=listener_harness_source(root, root, launch_failure=failure), text=True,
+                    capture_output=True, check=False,
+                )
+                self.assertEqual(built.returncode, 0, built.stderr)
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+                    listener.bind(str(root / 'listener.sock'))
+                    listener.listen(4)
+                    with subprocess.Popen([str(program), str(listener.fileno())],
+                                          pass_fds=(listener.fileno(),),
+                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as guest:
+                        try:
+                            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as task:
+                                task.settimeout(5)
+                                task.connect(str(root / 'listener.sock'))
+                                task.sendall(record(b'T' + bytes(19)))
+                                self.assertEqual(self.read_socket_frame(task), b'LCH1')
+                        finally:
+                            guest.terminate()
+                            guest.communicate(timeout=2)
 
     def test_handshake_rejects_missing_symlinked_and_fifo_mount_nonce(self):
         compiler = shutil.which('cc')

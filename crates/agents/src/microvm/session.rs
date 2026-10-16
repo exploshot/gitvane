@@ -3222,7 +3222,6 @@ async fn stop_inner_with_failure(
         };
         stdin_send_failed = closed.is_err();
     }
-    let mut exit_send_failed = false;
     let exit_frame = inner.next_sequence().and_then(|sequence| {
         GuestFrame::new(
             GuestChannel::Control,
@@ -3233,7 +3232,7 @@ async fn stop_inner_with_failure(
             FrameLimits::default(),
         )
     });
-    match exit_frame {
+    let exit_send_failed = match exit_frame {
         Ok(frame) => {
             let transport = Arc::clone(&inner.services.transport);
             let sent = tokio::time::timeout(
@@ -3244,10 +3243,10 @@ async fn stop_inner_with_failure(
             .map_err(|_| failed(MicroVmStage::Stop, id))
             .and_then(|result| result.map_err(|_| failed(MicroVmStage::Stop, id)))
             .and_then(|result| result);
-            exit_send_failed = sent.is_err();
+            sent.is_err()
         }
-        Err(_) => exit_send_failed = true,
-    }
+        Err(_) => true,
+    };
     drop(traffic);
     let transport_closed = inner.services.transport.close(id).is_ok();
     let state = if failure {

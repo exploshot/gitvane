@@ -47,6 +47,7 @@
 #define POLL_INTERVAL_MS 100
 #define ACK_TIMEOUT_MS 10000
 #define REQUEST_READ_DEADLINE_MS 2000
+#define LAUNCH_RETRY_WINDOW_MS 2000
 #define OUTPUT_FRAME_DRAIN_MS 1000
 #define TRUNCATION_FRAME_DRAIN_MS 1000
 #define TERMINAL_FRAME_DRAIN_MS 1000
@@ -1461,10 +1462,12 @@ static int serve_inbox_doorbell(int channel, const struct task *task)
     return send_frame(channel, terminal, sizeof(terminal), deadline_ms);
 }
 
-static int send_dispatch_failure(int channel, uint64_t deadline_ms)
+static int send_dispatch_failure(int channel)
 {
+    uint64_t now_ms;
+    if (monotonic_ms(&now_ms) != 0) { return -1; }
     return send_frame(channel, DISPATCH_FAILED_FRAME,
-        DISPATCH_FAILED_FRAME_BYTES, deadline_ms);
+        DISPATCH_FAILED_FRAME_BYTES, now_ms + ACK_TIMEOUT_MS);
 }
 
 static int serve_task(int listener, int channel, int input_channel, uint8_t *bytes,
@@ -1706,63 +1709,71 @@ static int serve_listener(int listener)
             && strcmp(task.program, INBOX_DOORBELL_PROGRAM) == 0) {
             result = serve_inbox_doorbell(channel, &task);
         } else if (!is_control && !is_output && result == 0 && active == 0) {
-            for (;;) {
-                int input_pair[2];
-                if (socketpair(AF_UNIX, SOCK_DGRAM, 0, input_pair) != 0) {
-                    int failure = errno;
-                    uint64_t now_ms;
-                    if ((failure == EINTR || failure == EAGAIN || failure == ENOMEM)
-                        && monotonic_ms(&now_ms) == 0 && now_ms < read_deadline_ms) {
-                        poll(NULL, 0, POLL_INTERVAL_MS);
-                        continue;
-                    }
-                    report_step("socketpair failed");
-                    result = send_dispatch_failure(channel, accepted_ms + task.runtime_ms);
-                    break;
-                }
-                pid_t child = fork();
-                int fork_failure = errno;
-                if (child == 0) {
-                    close(input_pair[0]);
-                    if (control_channel >= 0) { close(control_channel); }
-                    if (output_channel >= 0) { close(output_channel); }
-                    _exit(serve_task(listener, channel, input_pair[1], bytes, &task));
-                }
-                close(input_pair[1]);
-                if (child > 0) {
-                    active = child;
-                    input_channel = input_pair[0];
-                    for (size_t offset = 0; offset < pending_length
-                        && result == 0; offset += PROFILE_FRAME_MAX_PAYLOAD_BYTES) {
-                        size_t chunk = pending_length - offset;
-                        if (chunk > PROFILE_FRAME_MAX_PAYLOAD_BYTES) {
-                            chunk = PROFILE_FRAME_MAX_PAYLOAD_BYTES;
+            uint64_t launch_started_ms;
+            if (monotonic_ms(&launch_started_ms) != 0) {
+                result = send_dispatch_failure(channel);
+            } else {
+                uint64_t launch_deadline_ms = launch_started_ms + LAUNCH_RETRY_WINDOW_MS;
+                for (;;) {
+                    int input_pair[2];
+                    if (socketpair(AF_UNIX, SOCK_DGRAM, 0, input_pair) != 0) {
+                        int failure = errno;
+                        uint64_t now_ms;
+                        if ((failure == EINTR || failure == EAGAIN || failure == ENOMEM)
+                            && monotonic_ms(&now_ms) == 0
+                            && now_ms < launch_deadline_ms) {
+                            poll(NULL, 0, POLL_INTERVAL_MS);
+                            continue;
                         }
-                        result = send_input_packet(input_channel, INPUT_PACKET_DATA,
-                            pending_input + offset, chunk);
+                        report_step("socketpair failed");
+                        result = send_dispatch_failure(channel);
+                        break;
                     }
-                    if (result == 0 && pending_closed) {
-                        result = send_input_packet(input_channel, INPUT_PACKET_CLOSE, NULL, 0);
+                    pid_t child = fork();
+                    int fork_failure = errno;
+                    if (child == 0) {
+                        close(input_pair[0]);
+                        if (control_channel >= 0) { close(control_channel); }
+                        if (output_channel >= 0) { close(output_channel); }
+                        _exit(serve_task(listener, channel, input_pair[1], bytes, &task));
                     }
-                    pending_length = 0;
-                    break;
-                } else {
-                    close(input_pair[0]);
-                    uint64_t now_ms;
-                    if ((fork_failure == EINTR || fork_failure == EAGAIN
-                            || fork_failure == ENOMEM)
-                        && monotonic_ms(&now_ms) == 0 && now_ms < read_deadline_ms) {
-                        poll(NULL, 0, POLL_INTERVAL_MS);
-                        continue;
+                    close(input_pair[1]);
+                    if (child > 0) {
+                        active = child;
+                        input_channel = input_pair[0];
+                        for (size_t offset = 0; offset < pending_length
+                            && result == 0; offset += PROFILE_FRAME_MAX_PAYLOAD_BYTES) {
+                            size_t chunk = pending_length - offset;
+                            if (chunk > PROFILE_FRAME_MAX_PAYLOAD_BYTES) {
+                                chunk = PROFILE_FRAME_MAX_PAYLOAD_BYTES;
+                            }
+                            result = send_input_packet(input_channel, INPUT_PACKET_DATA,
+                                pending_input + offset, chunk);
+                        }
+                        if (result == 0 && pending_closed) {
+                            result = send_input_packet(input_channel, INPUT_PACKET_CLOSE, NULL, 0);
+                        }
+                        pending_length = 0;
+                        break;
+                    } else {
+                        close(input_pair[0]);
+                        uint64_t now_ms;
+                        if ((fork_failure == EINTR || fork_failure == EAGAIN
+                                || fork_failure == ENOMEM)
+                            && monotonic_ms(&now_ms) == 0
+                            && now_ms < launch_deadline_ms) {
+                            poll(NULL, 0, POLL_INTERVAL_MS);
+                            continue;
+                        }
+                        report_step("fork failed");
+                        result = send_dispatch_failure(channel);
+                        break;
                     }
-                    report_step("fork failed");
-                    result = send_dispatch_failure(channel, accepted_ms + task.runtime_ms);
-                    break;
                 }
             }
         } else if (!is_control && !is_output && result == 0) {
             report_step("busy request refused");
-            result = send_dispatch_failure(channel, accepted_ms + task.runtime_ms);
+            result = send_dispatch_failure(channel);
         }
         free_task(&task);
         wipe_bytes(bytes, length);

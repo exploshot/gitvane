@@ -1,6 +1,6 @@
 import unittest
 from pathlib import Path
-from guest_cli_resume import check_guest_cli_resume
+from tools.ci.tests.guest_cli_resume import check_guest_cli_resume
 
 
 ROOT = Path(__file__).resolve().parents[3]

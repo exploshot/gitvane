@@ -8,6 +8,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[3]
+MAKE_FIXTURE_TIMEOUT_SECONDS = 15
 
 
 def dagger_function_name(name):
@@ -98,7 +99,8 @@ class MakefileDaggerContractTests(unittest.TestCase):
         self.assertIn(' tauri-macos-experimental-build --source=.', macos_override.stdout)
         self.assertIn('--qa-mcp="true"', macos_override.stdout)
 
-        unsupported = self.dry_build('CLI_HOST_OS=FreeBSD', 'CLI_HOST_ARCH=riscv64')
+        unsupported = self.dry_make('build', 'CLI_HOST_OS=FreeBSD',
+                                    'CLI_HOST_ARCH=riscv64', dry=False)
         self.assertNotEqual(unsupported.returncode, 0)
         self.assertIn('build: unsupported host FreeBSD/riscv64', unsupported.stderr)
 
@@ -110,7 +112,7 @@ class MakefileDaggerContractTests(unittest.TestCase):
         self.assertEqual(len(unsupported_targets), 3)
         for target in unsupported_targets:
             with self.subTest(target=target):
-                unsupported_target = self.dry_build(f'TAURI_TARGET={target}')
+                unsupported_target = self.dry_make('build', f'TAURI_TARGET={target}', dry=False)
                 self.assertNotEqual(unsupported_target.returncode, 0)
                 self.assertIn(f"TAURI_TARGET '{target}'", unsupported_target.stderr)
                 self.assertNotIn('generate-types --source=.', unsupported_target.stdout)
@@ -121,10 +123,25 @@ class MakefileDaggerContractTests(unittest.TestCase):
         self.assertIn('--target="aarch64-unknown-linux-gnu"', result.stdout)
         self.assertNotIn('--target="aarch64-apple-darwin"', result.stdout)
 
+    def test_build_recipes_have_valid_shell_syntax(self):
+        goals = (
+            ('build', 'CLI_HOST_OS=Darwin', 'CLI_HOST_ARCH=arm64'),
+            ('build', 'CLI_HOST_OS=Linux', 'CLI_HOST_ARCH=x86_64'),
+            ('tauri-macos-experimental-build',),
+        )
+        self.assertGreaterEqual(len(goals), 1)
+        for goal, *variables in goals:
+            with self.subTest(goal=goal, variables=variables):
+                recipe = self.dry_make(goal, *variables)
+                self.assertEqual(recipe.returncode, 0, recipe.stderr)
+                parsed = subprocess.run(('bash', '-n'), input=recipe.stdout,
+                                        capture_output=True, text=True, check=False)
+                self.assertEqual(parsed.returncode, 0, parsed.stderr)
+
     def dry_build(self, *variables):
         return self.dry_make('build', *variables)
 
-    def dry_make(self, goal, *variables):
+    def dry_make(self, goal, *variables, dry=True):
         environment = os.environ.copy()
         environment.pop('TAURI_TARGET', None)
         environment.pop('TAURI_QA_MCP', None)
@@ -135,10 +152,12 @@ class MakefileDaggerContractTests(unittest.TestCase):
             for name in ('gate.py', 'read_dagger_var.py'):
                 shutil.copyfile(ROOT / 'tools/ci' / name, root / 'tools/ci' / name)
             subprocess.run(['git', 'init', '-q', str(root)], check=True)
+            command = ('make', '-n', goal) if dry else ('make', goal)
             return subprocess.run(
-                ('make', '-n', goal, f'GATE_LOCK={temporary}/engine.lock',
+                (*command, f'GATE_LOCK={temporary}/engine.lock',
                  f'GATE_EVIDENCE_LOCK={temporary}/evidence.lock',
                  f'GATE_RAW_LOG={temporary}/gate.log', 'DAGGER_CALL=echo',
                  'DAGGER_ENGINE=tcp://fixture.invalid:1234', *variables),
                 cwd=root, env=environment, capture_output=True, text=True, check=False,
+                timeout=MAKE_FIXTURE_TIMEOUT_SECONDS,
             )

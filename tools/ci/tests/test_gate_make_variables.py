@@ -25,8 +25,7 @@ CONDITIONAL = re.compile(r'^(?:ifeq|ifneq|ifdef|ifndef)\b')
 INCLUDE = re.compile(r'^(?:include|-include|sinclude)\s+(.+)$')
 SIMPLE_INCLUDE = re.compile(r'^[A-Za-z0-9_./-]+$')
 GATED_INDIRECT_TARGETS = frozenset({
-    'install-cli', 'build', 'tauri-build', 'tauri-macos-experimental-build',
-    'test-e2e-auto-fast',
+    'install-cli', 'test-e2e-auto-fast',
 })
 
 
@@ -156,7 +155,7 @@ def gate_variables(path):
 def dagger_recipe_targets(path):
     source = path.read_text()
     assignments, recipes = make_structure(path)
-    definitions = dict(re.findall(r'(?ms)^define ([A-Za-z0-9_-]+)\n(.*?)^endef$', source))
+    definitions = dict(re.findall(r'(?ms)^(?:override )?define ([A-Za-z0-9_-]+)\n(.*?)^endef$', source))
     variables = {
         name for name, entries in assignments.items()
         if any(re.search(r'\bdagger\s+call\b', value) for _, value, _ in entries)
@@ -206,9 +205,12 @@ class GateMakeVariableTests(unittest.TestCase):
         self.assertTrue(direct.isdisjoint(GATED_INDIRECT_TARGETS))
         self.assertEqual(guarded, direct | GATED_INDIRECT_TARGETS)
         self.assertIn('install-cli: build-cli', source)
-        for target in ('build', 'tauri-build', 'tauri-macos-experimental-build'):
+        for target in ('build', 'tauri-build'):
             recipe = source.split(f'\n{target}:\n', 1)[1].split('\n\n', 1)[0]
-            self.assertIn('$(MAKE)', recipe)
+            self.assertIn('$(DAGGER_RUN)', recipe)
+        macos = source.split('\ntauri-macos-experimental-build:\n', 1)[1].split('\n\n', 1)[0]
+        self.assertIn('$(TAURI_MACOS_SCRIPT)', macos)
+        self.assertIn('$(DAGGER_RUN)', source.split('define TAURI_MACOS_SCRIPT\n', 1)[1].split('\nendef', 1)[0])
         recipe = source.split('\ntest-e2e-auto-fast:\n', 1)[1].split('\n\n', 1)[0]
         self.assertIn('python3 -m unittest discover -s tools/e2e', recipe)
 
@@ -424,8 +426,8 @@ endif
                 ['make', '-n', 'verify', f'GATE_SILENCE_SECONDS={payload}',
                  'DAGGER_ENGINE=tcp://fixture.invalid:1234'],
                 cwd=root, env=os.environ.copy(), capture_output=True, text=True, check=False)
-            self.assertEqual(injected.returncode, 0, injected.stderr)
-            self.assertIn('--silence-seconds "${GATE_SILENCE_SECONDS}"', injected.stdout)
+            self.assertNotEqual(injected.returncode, 0)
+            self.assertIn('GATE_SILENCE_SECONDS must be a finite positive number', injected.stderr)
             self.assertNotIn(payload, injected.stdout)
             self.assertFalse((root / 'injected').exists())
             self.assertFalse((root / '.gate.log').exists())
@@ -434,8 +436,8 @@ endif
                 ['make', '-n', 'fmt', f'GATE_SILENCE_SECONDS={payload}',
                  'DAGGER_ENGINE=tcp://fixture.invalid:1234'],
                 cwd=root, env=os.environ.copy(), capture_output=True, text=True, check=False)
-            self.assertEqual(lane.returncode, 0, lane.stderr)
-            self.assertIn('--silence-seconds "${GATE_SILENCE_SECONDS}"', lane.stdout)
+            self.assertNotEqual(lane.returncode, 0)
+            self.assertIn('GATE_SILENCE_SECONDS must be a finite positive number', lane.stderr)
             self.assertNotIn(payload, lane.stdout)
 
     def test_lock_wait_does_not_become_shell_syntax(self):

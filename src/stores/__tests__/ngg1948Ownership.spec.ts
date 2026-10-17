@@ -1,0 +1,58 @@
+import { describe, expect, it } from 'vitest'
+
+import flowWorkspace from '@/composables/useFlowWorkspace.ts?raw'
+import flowOperations from '@/stores/flowWorkspaceOperations.ts?raw'
+import historyPanel from '@/components/organisms/GcAgentHistoryPanel.vue?raw'
+import agentRuns from '@/stores/agentRuns.ts?raw'
+import repositoryRefresh from '@/constants/repositoryRefresh.ts?raw'
+import repository from '@/stores/repository.ts?raw'
+import stackView from '@/constants/stackView.ts?raw'
+import stacks from '@/stores/stacks.ts?raw'
+import worktreeViewPersistence from '@/stores/worktreeViewPersistence.ts?raw'
+import persistenceComposable from '@/composables/useWorktreeViewPersistence.ts?raw'
+import repositoryViewState from '@/composables/useRepositoryViewState.ts?raw'
+
+describe('NGG-1948 failure ownership', () => {
+  it('routes flow notices through owning actions', () => {
+    expect(flowWorkspace).not.toContain('observeNotices(')
+    expect(flowWorkspace).toContain('flowOperations.loadExecutions(')
+    expect(flowWorkspace).toContain('flowOperations.loadRunReceipts(')
+    expect(flowWorkspace).toContain('flowOperations.loadLinkedExecution(')
+    expect(flowWorkspace).not.toContain('flowOperations.recordRunHistory(')
+    expect(flowOperations).toContain('recordExecutionFailures(executions)')
+  })
+
+  it('publishes run history failures from the reading store', () => {
+    expect(historyPanel).toContain('agentRuns.loadRunHistory(')
+    expect(historyPanel).not.toContain('getAgentRunDetail(')
+    expect(agentRuns).toContain('const detail = await getAgentRunDetail(')
+    expect(agentRuns).toContain("useMessagesStore().add({ key: JSON.stringify(['agent-run-history'")
+  })
+
+  it('keeps repository settings task identities in the constants module', () => {
+    const identities = [...repositoryRefresh.matchAll(/(?:read|structuralMerge|osSandboxAgents): '(?:repository-settings-read|structural-merge-setting|os-sandbox-setting)'/g)]
+    expect(identities).toHaveLength(3)
+    expect(repository).toContain('identityKey: REPOSITORY_SETTINGS_TASK_IDENTITY.read')
+    expect(repository).toContain('identityKey: REPOSITORY_SETTINGS_TASK_IDENTITY.structuralMerge')
+    expect(repository).toContain('identityKey: REPOSITORY_SETTINGS_TASK_IDENTITY.osSandboxAgents')
+    expect(repository).not.toMatch(/identityKey: '(?:repository-settings-read|structural-merge-setting|os-sandbox-setting)'/)
+  })
+
+  it('keeps stack creation failure identities in the constants module', () => {
+    const identities = [...stackView.matchAll(/(?:name|branch): '(?:name|branch)'/g)]
+    expect(identities).toHaveLength(2)
+    expect(stacks).toContain('STACK_CREATE_FAILURE_IDENTITY.name')
+    expect(stacks).toContain('STACK_CREATE_FAILURE_IDENTITY.branch')
+    expect(stacks).not.toMatch(/recordStackUiFailure\(repoPath, STACK_VIEW_COPY.createStackProgress, '(?:name|branch)'/)
+  })
+
+  it('keeps persistence IO and failure publication in its store', () => {
+    expect(worktreeViewPersistence).toContain('commands.getWorktreeViewState(path)')
+    expect(worktreeViewPersistence).toContain('commands.patchWorktreeViewState(entry.patch)')
+    expect(worktreeViewPersistence).toContain("publishFailure('save', path")
+    expect(worktreeViewPersistence).toContain("publishFailure('restore', path")
+    expect(persistenceComposable).not.toContain('commands.')
+    expect(repositoryViewState).not.toContain('settleViewPersistenceFailure')
+    expect(repositoryViewState).not.toContain('watch([viewStateError')
+  })
+})

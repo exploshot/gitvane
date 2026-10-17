@@ -1307,12 +1307,15 @@ describe('GcRepositoryView', () => {
     const tree = { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
     store.$patch({ repoPath: '/repo', worktreeLoadState: 'ready', worktreeRows: [{ worktree: tree, state: null, error: null }],
       commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })
-    commands.getWorktreeState.mockResolvedValue({ status: 'ok', data: { invalid: true } })
     commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [] })
     await flushPromises()
     useMessagesStore(pinia).clear()
+    commands.getWorktreeState.mockResolvedValue({ status: 'ok', data: { worktree: tree, isCurrent: false,
+      status: { head: 'feature', headSha: childCommit.sha, detached: false, entries: [] } } })
+      .mockResolvedValueOnce({ status: 'ok', data: { invalid: true } })
     wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', '/linked')
     await flushPromises()
+    expect(commands.getWorktreeState).toHaveBeenCalledWith('/repo', '/linked')
     const failures = useMessagesStore(pinia).items.filter(item => item.identity.kind === 'worktree-inspection'
       && item.identity.subject === JSON.stringify(['/repo', '/linked', 'worktree_not_a_working_tree']))
     expect(failures).toHaveLength(1)

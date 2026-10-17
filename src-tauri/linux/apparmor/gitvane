@@ -12,20 +12,21 @@ profile gitvane /usr/bin/{ngg,gv} flags=(attach_disconnected) {
   ptrace (read) peer=gitvane-virtiofsd,
   change_profile -> gitvane-cloud-hypervisor,
   change_profile -> gitvane-virtiofsd,
-  /** Pix,
+  /usr/lib/GitVane/sidecars/cloud-hypervisor Px -> gitvane-cloud-hypervisor,
+  /usr/lib/GitVane/sidecars/virtiofsd Px -> gitvane-virtiofsd,
 }
 
-profile gitvane-cloud-hypervisor /usr/bin/cloud-hypervisor flags=(attach_disconnected) {
+profile gitvane-cloud-hypervisor /usr/lib/GitVane/sidecars/cloud-hypervisor flags=(attach_disconnected) {
   userns,
   / r,
   /** rwlkm,
   network,
   signal,
   ptrace (readby) peer=gitvane,
-  /** Pix,
+  /usr/lib/GitVane/sidecars/cloud-hypervisor Px -> gitvane-cloud-hypervisor,
 }
 
-profile gitvane-virtiofsd /usr/bin/virtiofsd flags=(attach_disconnected) {
+profile gitvane-virtiofsd /usr/lib/GitVane/sidecars/virtiofsd flags=(attach_disconnected) {
   userns,
   / r,
   /** rwlkm,
@@ -35,5 +36,5 @@ profile gitvane-virtiofsd /usr/bin/virtiofsd flags=(attach_disconnected) {
   capability sys_admin,
   capability setuid,
   capability setgid,
-  /** Pix,
+  /usr/lib/GitVane/sidecars/virtiofsd Px -> gitvane-virtiofsd,
 }

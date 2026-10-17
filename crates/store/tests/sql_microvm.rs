@@ -129,7 +129,7 @@ fn microvm_session_requires_persisted_agent_run() {
     };
     assert!(matches!(
         MicroVmRepository::record_microvm_preparing(&mut connection, &session),
-        Err(Error::Store { operation: "microvm_insert", table: "microvm_sessions", .. })
+        Err(Error::Store { operation: "microvm_insert", table, .. }) if table == "microvm_sessions"
     ));
     AgentRunRepository::insert(&mut connection, &run).expect("persist parent run");
     MicroVmRepository::record_microvm_preparing(&mut connection, &session)

@@ -2,8 +2,11 @@
 
 use std::{
     fs, io,
-    os::unix::fs::{MetadataExt, PermissionsExt, symlink},
     os::unix::process::CommandExt,
+    os::{
+        fd::AsRawFd,
+        unix::fs::{MetadataExt, PermissionsExt, symlink},
+    },
     path::{Path, PathBuf},
     process::Command,
     sync::{Barrier, Mutex},
@@ -16,8 +19,9 @@ use agents::microvm::{
         RELAY_PORT, SnapshotFallbackReason, VmStartKind,
     },
     linux::{
-        CHILD_APPARMOR_FAILURE_ERRNO, CHILD_USER_NAMESPACE_FAILURE_ERRNO, ChildSetupStep,
-        LinuxBackend, LinuxHost, LinuxSidecars, child_setup_steps, child_spawn_error,
+        CHILD_APPARMOR_FAILURE_ERRNO, CHILD_SIDECAR_FAILURE_ERRNO,
+        CHILD_USER_NAMESPACE_FAILURE_ERRNO, ChildSetupStep, LinuxBackend, LinuxHost, LinuxSidecars,
+        child_setup_steps, child_spawn_error,
     },
 };
 use sha2::{Digest, Sha256};
@@ -353,6 +357,14 @@ fn write_manifest(dir: &Path) {
         serde_json::json!({ "schemaVersion": 1, "arch": manifest_arch(), "binaries": binaries });
     fs::write(dir.join("manifest.json"), serde_json::to_vec(&manifest).expect("json"))
         .expect("manifest");
+    for name in ["cloud-hypervisor", "virtiofsd"] {
+        fs::set_permissions(dir.join(name), fs::Permissions::from_mode(0o555))
+            .expect("read-only sidecar");
+    }
+}
+
+fn make_sidecar_writable(path: &Path) {
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("writable sidecar");
 }
 
 fn refused(error: Error, reason: MicroVmRefusal) {
@@ -373,22 +385,29 @@ fn gone(pid: i32) -> bool {
 #[test]
 fn missing_tampered_and_symlinked_sidecars_are_refused() {
     let mut executed = 0;
-    for case in ["missing", "tampered", "symlink"] {
+    for case in ["missing", "tampered", "symlink", "writable"] {
         let fixture = fixture();
         let cloud = fixture.sidecars.join("cloud-hypervisor");
         match case {
             "missing" => fs::remove_file(&cloud).expect("remove"),
-            "tampered" => fs::write(&cloud, b"changed").expect("tamper"),
+            "tampered" => {
+                make_sidecar_writable(&cloud);
+                fs::write(&cloud, b"changed").expect("tamper");
+            }
             "symlink" => {
                 fs::rename(&cloud, fixture.sidecars.join("real")).expect("rename");
                 symlink(fixture.sidecars.join("real"), &cloud).expect("link");
+            }
+            "writable" => {
+                fs::set_permissions(&cloud, fs::Permissions::from_mode(0o775))
+                    .expect("group-writable sidecar");
             }
             _ => unreachable!(),
         }
         let error = LinuxSidecars::resolve(&fixture.sidecars, arch()).err().expect("refusal");
         refused(
             error,
-            if case == "tampered" {
+            if case == "tampered" || case == "writable" {
                 MicroVmRefusal::SidecarDigestMismatch
             } else {
                 MicroVmRefusal::MissingSidecar
@@ -397,7 +416,7 @@ fn missing_tampered_and_symlinked_sidecars_are_refused() {
         executed += 1;
     }
     assert!(executed > 0);
-    assert_eq!(executed, 3);
+    assert_eq!(executed, 4);
 }
 
 #[test]
@@ -472,14 +491,20 @@ fn child_pre_exec_isolation_failures_have_typed_refusals() {
 }
 
 #[test]
-fn virtiofsd_command_executes_absolute_sidecar_path() {
+fn virtiofsd_command_executes_verified_sidecar_descriptor() {
     let fixture = fixture();
     let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
-    let command = sidecars.command(SidecarName::Virtiofsd).expect("virtiofsd command");
+    let (command, executable) =
+        sidecars.command(SidecarName::Virtiofsd).expect("virtiofsd command");
     let program = Path::new(command.get_program());
     assert!(program.is_absolute());
-    assert!(program.starts_with(&fixture.sidecars));
-    assert_eq!(program, fixture.sidecars.join("virtiofsd"));
+    assert!(program.starts_with("/proc/self/fd"));
+    assert_eq!(
+        fs::read_link(program).expect("held descriptor"),
+        fixture.sidecars.join("virtiofsd")
+    );
+    let descriptor = executable.as_raw_fd().to_string();
+    assert_eq!(program.file_name().and_then(|name| name.to_str()), Some(descriptor.as_str()));
     assert!(command.get_args().next().is_none());
     let plan = fixture.plan();
     let handle =
@@ -487,7 +512,7 @@ fn virtiofsd_command_executes_absolute_sidecar_path() {
             .expect("start");
     let executed =
         fs::read_to_string(fixture.root.path().join("virtiofsd.exec")).expect("exec path");
-    assert_eq!(Path::new(executed.trim_end()), program);
+    assert!(Path::new(executed.trim_end()).starts_with("/proc/self/fd"));
     handle.stop(Duration::from_secs(1)).expect("stop");
 }
 
@@ -496,7 +521,7 @@ fn denied_virtiofsd_exec_is_typed_isolation_refusal() {
     let fixture = fixture();
     let plan = fixture.plan();
     let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
-    fs::set_permissions(fixture.sidecars.join("virtiofsd"), fs::Permissions::from_mode(0o644))
+    fs::set_permissions(fixture.sidecars.join("virtiofsd"), fs::Permissions::from_mode(0o444))
         .expect("remove execute permission");
     assert!(matches!(
         LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new()),
@@ -779,6 +804,7 @@ fn snapshot_capture_io_failure_falls_back_to_cold_launch() {
     let script = fs::read_to_string(&cloud).expect("cloud script");
     let changed = script.replace("destination.mkdir()", "raise OSError('snapshot write failed')");
     assert_ne!(changed, script);
+    make_sidecar_writable(&cloud);
     fs::write(&cloud, changed).expect("cloud script");
     write_manifest(&fixture.sidecars);
     let plan = fixture.plan();
@@ -921,19 +947,50 @@ fn resolved_sidecars_refuse_in_place_replacement() {
     let mut checked = 0;
     for name in ["cloud-hypervisor", "virtiofsd"] {
         let fixture = fixture();
-        let plan = fixture.plan();
         let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
-        fs::write(fixture.sidecars.join(name), b"#!/bin/sh\nexit 99\n").expect("replace bytes");
+        let sidecar = if name == "cloud-hypervisor" {
+            SidecarName::CloudHypervisor
+        } else {
+            SidecarName::Virtiofsd
+        };
+        let (mut command, executable) = sidecars.command(sidecar).expect("verified command");
+        let path = fixture.sidecars.join(name);
+        make_sidecar_writable(&path);
+        fs::write(&path, b"#!/bin/sh\nexit 99\n").expect("replace bytes");
+        let error = command.spawn().expect_err("modified descriptor must refuse");
+        assert_eq!(error.raw_os_error(), Some(CHILD_SIDECAR_FAILURE_ERRNO));
         assert!(matches!(
-            LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new()),
-            Err(Error::MicroVmRefused {
+            child_spawn_error(&error, MicroVmStage::Mount, &fixture.plan().session_id().clone()),
+            Error::MicroVmRefused {
                 stage: MicroVmStage::Artifact,
                 reason: MicroVmRefusal::SidecarDigestMismatch
-            })
+            }
         ));
+        drop(executable);
         checked += 1;
     }
     assert_eq!(checked, 2);
+    let fixture = fixture();
+    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let (mut command, executable) =
+        sidecars.command(SidecarName::Virtiofsd).expect("verified command");
+    let descriptor = executable.as_raw_fd();
+    unsafe {
+        command.pre_exec(move || {
+            if libc::fcntl(descriptor, libc::F_SETFD, 0) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let original = fixture.sidecars.join("virtiofsd");
+    fs::rename(&original, fixture.sidecars.join("verified-virtiofsd")).expect("move verified file");
+    let marker = fixture.root.path().join("swapped-executed");
+    fs::write(&original, format!("#!/bin/sh\ntouch '{}'\n", marker.display()))
+        .expect("replacement script");
+    fs::set_permissions(&original, fs::Permissions::from_mode(0o555)).expect("replacement mode");
+    let _ = command.output();
+    assert!(!marker.exists());
 }
 
 #[test]
@@ -972,6 +1029,7 @@ fn malformed_vsock_acknowledgements_are_refused() {
         let script = fs::read_to_string(&cloud).expect("script");
         let changed = script.replace("b'OK 3\\n'", &format!("b'{reply}'"));
         assert_ne!(changed, script);
+        make_sidecar_writable(&cloud);
         fs::write(&cloud, changed).expect("script");
         write_manifest(&fixture.sidecars);
         let plan = fixture.plan();
@@ -996,6 +1054,7 @@ fn failed_power_button_response_is_not_clean_stop() {
     let script = fs::read_to_string(&cloud).expect("script");
     let changed = script.replace("HTTP/1.1 204 No Content", "HTTP/1.1 500 Internal Error");
     assert_ne!(changed, script);
+    make_sidecar_writable(&cloud);
     fs::write(&cloud, changed).expect("script");
     write_manifest(&fixture.sidecars);
     let plan = fixture.plan();

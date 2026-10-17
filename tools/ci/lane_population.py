@@ -54,8 +54,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-core', 'review_analysis', 15),
     ('review-analysis', 'ordering', 76),
 )
-TOOLS_CI_TEST_COUNT = 443
-TOOLS_CI_TEST_DIGEST = 'b19df7629b28eb729225d27e4eaf1995e6e2fa4321f0580addf0a20df874e938'
+TOOLS_CI_TEST_COUNT = 445
+TOOLS_CI_TEST_DIGEST = '2379c108f52b741286feb47798d4e6df22d4af98fe8c66ec1ad23126c07dce30'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',
@@ -77,7 +77,7 @@ FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-te
 EXPECTED_NAME_DIGESTS = {
     'agent-mcp': '2f8f52427ee17a29e1f4cfc26fc7de3d2ea6db86b0f7342e4f5b7722ef1b905d',
     'git-engine': '21fa6c01c8349e65678b9fa3f7318e540ea286af970059ecbde292e41206f7c5',
-    'agents': 'a5f846cf371c743fecc0441575d20668087b9ee5adb8abd8f540ae0c31d164a3',
+    'agents': '478a9bd7166eef3f7973d27af3be6ddbfdba5975a25d94bf869afd4f7f579a7f',
     'ngg': 'd66ca5c93492505167f7985538e9b0161a45401e2e285d853b7da878b002c50c',
     'gitvane-core': 'b414d745436f127d94cdfeb4dce3ac6b50bc9941ce8b3bb726e8574e33079480',
     'gitvane-core/remote_consent': 'aeee09e0d1756c4e0403481fbf27e7d4d109d98ce360b35ce3b8fff59da09ca0',

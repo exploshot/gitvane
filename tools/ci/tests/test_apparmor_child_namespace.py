@@ -1,3 +1,5 @@
+import json
+import posixpath
 import re
 import unittest
 from pathlib import Path
@@ -5,9 +7,78 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 PROFILE = ROOT / 'src-tauri/linux/apparmor/gitvane'
+GUI_LAUNCH = ROOT / 'crates/gitvane-core/src/agent_run_setup.rs'
+CLI_LAUNCH = ROOT / 'crates/cli/src/commands/preview.rs'
+SIDECAR_LAUNCH = ROOT / 'crates/workspace-runtime/src/agent_run_microvm.rs'
+BUNDLE = ROOT / 'src-tauri/tauri.linux.bundle.conf.json'
+
+
+def string_constant(source: str, name: str) -> str:
+    matches = re.findall(rf'const {name}: &str = "([^"]+)";', source)
+    if len(matches) != 1:
+        raise AssertionError(f'expected one {name}, found {len(matches)}')
+    return matches[0]
 
 
 class AppArmorChildNamespaceTests(unittest.TestCase):
+    def test_sidecar_exec_rules_use_only_exact_named_transitions(self):
+        profile = PROFILE.read_text()
+        blocks = re.findall(r'^profile ([^ ]+) [^\n]+ \{(.*?)^\}', profile,
+                            re.MULTILINE | re.DOTALL)
+        self.assertEqual(len(blocks), 3)
+        rules = dict(blocks)
+        self.assertEqual(len(rules), 3)
+        paths = {
+            'gitvane': {
+                '/usr/lib/GitVane/sidecars/cloud-hypervisor': 'gitvane-cloud-hypervisor',
+                '/usr/lib/GitVane/sidecars/virtiofsd': 'gitvane-virtiofsd',
+            },
+            'gitvane-cloud-hypervisor': {
+                '/usr/lib/GitVane/sidecars/cloud-hypervisor': 'gitvane-cloud-hypervisor',
+            },
+            'gitvane-virtiofsd': {
+                '/usr/lib/GitVane/sidecars/virtiofsd': 'gitvane-virtiofsd',
+            },
+        }
+        self.assertEqual(set(rules), set(paths))
+        for name, block in rules.items():
+            found = re.findall(r'^\s*(?:(?:allow|deny|audit|owner)\s+)*'
+                               r'(/\S+)\s+([A-Za-z]*x)\b([^,\n]*),\s*$', block,
+                               re.MULTILINE)
+            self.assertEqual(len(found), len(paths[name]))
+            self.assertGreater(len(found), 0)
+            for path, permission, transition in found:
+                self.assertNotRegex(path, r'[\*?\[\]{}]')
+                self.assertEqual(permission, 'Px')
+                self.assertEqual(transition.strip(), f'-> {paths[name][path]}')
+            self.assertEqual({path for path, _, _ in found}, set(paths[name]))
+
+    def test_sidecar_attachments_follow_both_installed_launch_paths(self):
+        gui = GUI_LAUNCH.read_text()
+        cli = CLI_LAUNCH.read_text()
+        sidecar = SIDECAR_LAUNCH.read_text()
+        gui_root = posixpath.normpath(posixpath.join(
+            '/usr/bin', string_constant(gui, 'LINUX_LIB_DIRECTORY'),
+            string_constant(gui, 'LINUX_RESOURCE_DIRECTORY')))
+        cli_root = posixpath.normpath(posixpath.join(
+            '/usr/bin', string_constant(cli, 'LINUX_BUNDLE_RESOURCES')))
+        self.assertEqual(gui_root, cli_root)
+        self.assertEqual(gui_root, '/usr/lib/GitVane')
+        sidecar_dir = string_constant(sidecar, 'SIDECAR_DIRECTORY')
+        self.assertEqual(sidecar_dir, 'sidecars')
+        resources = json.loads(BUNDLE.read_text())['bundle']['resources']
+        names = ('cloud-hypervisor', 'virtiofsd')
+        self.assertEqual(len(names), 2)
+        for name in names:
+            self.assertEqual(resources[f'resources/{sidecar_dir}/{name}'],
+                             f'{sidecar_dir}/{name}')
+        attached = re.findall(r'^profile (gitvane-[^ ]+) (/[^ ]+) flags=',
+                              PROFILE.read_text(), re.MULTILINE)
+        self.assertEqual(len(attached), 2)
+        self.assertEqual(dict(attached), {
+            f'gitvane-{name}': f'{gui_root}/{sidecar_dir}/{name}' for name in names
+        })
+
     def test_child_namespace_rules_keep_parent_unprivileged(self):
         profile = PROFILE.read_text()
         blocks = re.findall(r'^profile ([^ ]+) [^\n]+ flags=\(attach_disconnected\) \{(.*?)^\}',

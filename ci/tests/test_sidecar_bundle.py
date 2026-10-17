@@ -99,11 +99,12 @@ class SidecarBundleTests(unittest.TestCase):
     def test_apparmor_attachment_and_guarded_postinst(self):
         profile = PROFILE.read_text()
         attachments = re.findall(
-            r'^profile [^ ]+ (/usr/bin/[^ ]+) flags=\(attach_disconnected\) \{',
+            r'^profile [^ ]+ (/[^ ]+) flags=\(attach_disconnected\) \{',
             profile, re.MULTILINE)
         self.assertEqual(len(attachments), 3)
         self.assertEqual(set(attachments), {
-            '/usr/bin/{ngg,gv}', '/usr/bin/cloud-hypervisor', '/usr/bin/virtiofsd'
+            '/usr/bin/{ngg,gv}', '/usr/lib/GitVane/sidecars/cloud-hypervisor',
+            '/usr/lib/GitVane/sidecars/virtiofsd'
         })
         self.assertIn('abi <abi/4.0>', profile)
         self.assertEqual(profile.count('userns,'), 3)
@@ -114,7 +115,8 @@ class SidecarBundleTests(unittest.TestCase):
         self.assertIn('apparmor_parser -r /etc/apparmor.d/gitvane', postinst)
         self.assertIn('command -v apparmor_parser', postinst)
         self.assertIn('apparmor_parser -r /etc/apparmor.d/gitvane || :', postinst)
-        self.assertEqual(profile.count('/** Pix,'), 3)
+        self.assertEqual(profile.count(' Px -> gitvane-cloud-hypervisor,'), 2)
+        self.assertEqual(profile.count(' Px -> gitvane-virtiofsd,'), 2)
         self.assertIn('change_profile -> gitvane-cloud-hypervisor,', profile)
         self.assertIn('change_profile -> gitvane-virtiofsd,', profile)
         self.assertEqual(profile.count('ptrace (read) peer=gitvane-'), 2)
@@ -157,7 +159,7 @@ class SidecarBundleTests(unittest.TestCase):
         self.assertEqual(len(blocks), 3)
         for block in blocks:
             self.assertNotRegex(block, re.compile(r'^\s*file,\s*$', re.MULTILINE))
-            self.assertRegex(block, re.compile(r'^\s*/\*\* Pix,\s*$', re.MULTILINE))
+            self.assertNotRegex(block, re.compile(r'^\s*/\*\* .*x.*,$', re.MULTILINE))
 
 
 if __name__ == '__main__':

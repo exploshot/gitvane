@@ -215,7 +215,10 @@ pub use merge_cleanup::{
     record_merge_cleanup, validate_merge_cleanup_branch,
 };
 #[cfg(unix)]
-pub use merge_cleanup::{MERGE_CLEANUP_QUARANTINE_RECORD, remove_merge_cleanup_snapshot_with};
+pub use merge_cleanup::{
+    MergeCleanupMovePhase, merge_cleanup_journal_path, move_merge_cleanup_recovery_with,
+    remove_merge_cleanup_snapshot_with, stage_merge_cleanup_worktree_with,
+};
 pub use native_rebase::{
     abort_native_rebase, continue_native_rebase, native_rebase_in_progress, run_native_rebase,
     run_native_rebase_onto, skip_native_rebase,

@@ -374,6 +374,24 @@ describe('GcPreviewPanel', () => {
     expect(reopened.get('[data-ui="preview.surface"]').text()).not.toContain(PREVIEW_COPY.browserUnavailable)
   })
 
+  it.each(['unmount', 'close'] as const)('discards a late browser-open failure after panel %s', async action => {
+    runningSession()
+    measuredSurface()
+    let rejectOpen: ((reason: Error) => void) | undefined
+    browser.openPreviewWebview.mockImplementationOnce(() => new Promise<void>((_resolve, reject) => {
+      rejectOpen = reject
+    }))
+    const wrapper = mount(GcPreviewPanel, { props })
+    await flushPromises()
+    expect(browser.openPreviewWebview).toHaveBeenCalledTimes(1)
+    expect(rejectOpen).toBeDefined()
+    if (action === 'unmount') wrapper.unmount()
+    else await wrapper.get(`button[aria-label="${PREVIEW_COPY.close}"]`).trigger('click')
+    rejectOpen?.(new Error('browser open failed'))
+    await flushPromises()
+    expect(useMessagesStore().items.filter(item => item.text === PREVIEW_COPY.browserUnavailable)).toHaveLength(0)
+  })
+
   it('closes the child when the review revision changes', async () => {
     runningSession()
     measuredSurface()

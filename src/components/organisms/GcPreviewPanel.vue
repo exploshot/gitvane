@@ -233,7 +233,8 @@ async function attachBrowser(id: string, epoch: number): Promise<void> {
   try {
     const paths = [...(props.changedPaths ?? [])]
     const manifest = JSON.stringify(paths)
-    await store.openPanelBrowser(props.tabId, id, webviewOwner, paths)
+    await store.openPanelBrowser(props.tabId, id, webviewOwner, paths,
+      () => epoch === browserEpoch && sessionId.value === id && browserIsVisible())
     if (epoch !== browserEpoch || sessionId.value !== id) {
       await store.closePanelBrowser(props.tabId, id, webviewOwner)
       return
@@ -261,7 +262,8 @@ async function syncSourceManifest(id: string): Promise<void> {
       const paths = [...(props.changedPaths ?? [])]
       const manifest = JSON.stringify(paths)
       try {
-        await store.openPanelBrowser(props.tabId, id, webviewOwner, paths)
+        await store.openPanelBrowser(props.tabId, id, webviewOwner, paths,
+          () => epoch === browserEpoch && attachedSessionId === id && sessionId.value === id)
       } catch {
         if (epoch === browserEpoch && attachedSessionId === id) {
           const snapshot = await refreshAdapter(id)

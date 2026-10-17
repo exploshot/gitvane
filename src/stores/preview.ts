@@ -215,10 +215,11 @@ export const usePreviewStore = defineStore('preview', () => {
     }
   }
 
-  async function openPanelBrowser(tabId: string, sessionId: string, owner: number, changedPaths: string[]): Promise<void> {
+  async function openPanelBrowser(tabId: string, sessionId: string, owner: number, changedPaths: string[],
+    current: () => boolean): Promise<void> {
     try { await openPreviewWebview(sessionId, owner, changedPaths) }
     catch (reason: unknown) {
-      publishPanelNotice(tabId, 'browser', PREVIEW_COPY.browserUnavailable)
+      if (current()) publishPanelNotice(tabId, 'browser', PREVIEW_COPY.browserUnavailable)
       throw reason
     }
   }

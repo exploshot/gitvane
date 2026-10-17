@@ -8,7 +8,6 @@ import { isValidSubtreePrefix, useSubmodules, validateAddSubtreeInput } from '@/
 import {
   SUBMODULE_CANCELLATION_REASON,
   SUBMODULE_COPY,
-  SUBMODULE_ISSUE_LABELS,
   SUBMODULE_INSPECT_JOB_PREFIX,
   SUBMODULE_LIST_JOB_PREFIX,
   SUBTREE_ADD_ACTION_KEY,
@@ -16,7 +15,6 @@ import {
   SUBTREE_PULL_ACTION_KEY_PREFIX,
 } from '@/constants/submodules'
 import { useRepositoryStore } from '@/stores/repository'
-import { useMessagesStore } from '@/stores/messages'
 import { available, entry, inspection, listing, subtreeEntry, subtreeListing } from '@/composables/__tests__/submoduleFixtures'
 import type { IpcError, Result, SubmoduleInspection, SubmoduleListing, SubtreeEntry, SubtreeListing } from '@/types/generated/bindings'
 
@@ -97,8 +95,6 @@ describe('submodule listing', () => {
     expect(submodules.entries.value[0].path).toBe(PATH)
     expect(submodules.truncation.value).toBe('entryBudgetExhausted')
     expect(submodules.issuesFor(null)).toHaveLength(1)
-    expect(useMessagesStore().items.some(item => item.identity.kind === 'submodule-inspection'
-      && item.text === SUBMODULE_ISSUE_LABELS.headUnreadable)).toBe(true)
     expect(submodules.listState.value).toBe('ready')
     expect(submodules.listError.value).toBeNull()
     expect(inspectSubmodule).not.toHaveBeenCalled()
@@ -130,7 +126,6 @@ describe('submodule listing', () => {
     await flushPromises()
     expect(submodules.listState.value).toBe('error')
     expect(submodules.listError.value).toEqual({ code: 'git', message: 'Cancellation was refused' })
-    expect(useMessagesStore().items).toHaveLength(1)
     expect(submodules.uncancelledJobs.value).toHaveLength(1)
     expect(submodules.uncancelledJobs.value).toContainEqual({
       queryKey: expect.stringContaining(SUBMODULE_LIST_JOB_PREFIX),
@@ -188,11 +183,9 @@ describe('submodule listing', () => {
     expect(cancelJob).toHaveBeenCalledOnce()
     expect(submodules.listState.value).toBe('idle')
     expect(submodules.listError.value).toBeNull()
-    expect(useMessagesStore().items).toHaveLength(0)
     pending.resolve({ status: 'ok', data: listing() })
     await flushPromises()
     expect(submodules.listState.value).toBe('idle')
-    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('reports a failed listing without leaving the pane loading', async () => {
@@ -202,7 +195,6 @@ describe('submodule listing', () => {
     expect(submodules.listState.value).toBe('error')
     expect(submodules.listError.value?.message).toBe('Repository is unavailable')
     expect(submodules.entries.value).toEqual([])
-    expect(useMessagesStore().items).toHaveLength(1)
   })
 
   it('preserves the code and message of a rejected listing', async () => {
@@ -212,7 +204,6 @@ describe('submodule listing', () => {
     await submodules.load()
     expect(submodules.listState.value).toBe('error')
     expect(submodules.listError.value).toEqual(failure)
-    expect(useMessagesStore().items).toHaveLength(1)
   })
 
   it.each([
@@ -288,7 +279,6 @@ describe('submodule inspection', () => {
     await submodules.load()
     expect(submodules.entries.value.length).toBeGreaterThan(0)
     await submodules.select(PATH)
-    expect(useMessagesStore().items).toHaveLength(1)
   })
 
   it('inspects only the selected path and never switches the active repository', async () => {
@@ -505,7 +495,6 @@ describe('subtree listing', () => {
     expect(submodules.subtreeState.value).toBe('ready')
     expect(submodules.subtreeComplete.value).toBe(false)
     await nextTick()
-    expect(useMessagesStore().items.some(item => item.text === SUBMODULE_COPY.subtreesIncomplete)).toBe(false)
     expect(submodules.subtrees.value).toEqual([])
 
     listSubtrees.mockResolvedValueOnce({ status: 'ok', data: { entries: [] } })
@@ -534,9 +523,7 @@ describe('subtree listing', () => {
     expect(submodules.subtreeState.value).toBe('error')
     expect(submodules.subtreeError.value?.message).toBe('Subtree scan failed')
     await nextTick()
-    expect(useMessagesStore().items.some(item => item.text === 'Subtree scan failed')).toBe(true)
     expect(submodules.subtrees.value).toEqual([])
-    expect(useMessagesStore().items).toHaveLength(1)
   })
 
   it('rejects an invalid subtree payload', async () => {
@@ -613,7 +600,6 @@ describe('submodule actions', () => {
     expect(submodules.actionError.value?.message).toBe('Init refused')
     expect(submodules.isActionPending(PATH)).toBe(false)
     expect(listSubmodules).not.toHaveBeenCalled()
-    expect(useMessagesStore().items).toHaveLength(1)
   })
 
   it('surfaces a thrown bridge error as a typed IpcError', async () => {
@@ -622,7 +608,6 @@ describe('submodule actions', () => {
     const succeeded = await submodules.removeSubmodule(PATH)
     expect(succeeded).toBe(false)
     expect(submodules.actionError.value?.message).toBe('bridge closed')
-    expect(useMessagesStore().items).toHaveLength(1)
   })
 
   it('refuses a second concurrent action on the same path', async () => {
@@ -650,7 +635,6 @@ describe('submodule actions', () => {
     expect(succeeded).toBe(false)
     expect(submodules.actionError.value).toBeNull()
     expect(submodules.isActionPending(PATH)).toBe(false)
-    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('refuses an action when no repository is open', async () => {
@@ -662,9 +646,6 @@ describe('submodule actions', () => {
     expect(succeeded).toBe(false)
     expect(submodules.actionError.value?.message).toBe(SUBMODULE_COPY.actionNoRepository)
     expect(initSubmodule).not.toHaveBeenCalled()
-    const failures = useMessagesStore().items.filter(item => item.text === SUBMODULE_COPY.actionNoRepository)
-    expect(failures).toHaveLength(1)
-    expect(failures[0]?.severity).toBe('error')
   })
 })
 
@@ -722,7 +703,6 @@ describe('subtree actions', () => {
     expect(submodules.actionError.value?.message).toBe('Add refused')
     expect(submodules.isActionPending(SUBTREE_ADD_ACTION_KEY)).toBe(false)
     expect(listSubtrees).not.toHaveBeenCalled()
-    expect(useMessagesStore().items).toHaveLength(1)
   })
 
   it('surfaces a typed IpcError from a failed pull without refreshing', async () => {
@@ -733,7 +713,6 @@ describe('subtree actions', () => {
     expect(submodules.actionError.value?.message).toBe('Pull refused')
     expect(submodules.isActionPending(`${SUBTREE_PULL_ACTION_KEY_PREFIX}${PREFIX}`)).toBe(false)
     expect(listSubtrees).not.toHaveBeenCalled()
-    expect(useMessagesStore().items).toHaveLength(1)
   })
 
   it('drops a stale addSubtree result after a repository switch', async () => {

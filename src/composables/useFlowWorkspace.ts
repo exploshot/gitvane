@@ -2,16 +2,13 @@ import { useFlowDesigner } from '@/composables/useFlowDesigner';
 
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch, type InjectionKey } from 'vue';
-import { archiveFlow, createFlow, duplicateFlow, getFlow, getFlowExecution, getFlowExecutionForRun, importFlowYaml, listFlowExecutions, listFlows, restoreFlow, startFlowExecution, saveFlowDraft, saveFlowVersion, validateFlow } from '@/api/flows';
-import { listRecentBusInbox } from '@/api/agentBus';
+import { archiveFlow, createFlow, duplicateFlow, getFlow, importFlowYaml, listFlows, restoreFlow, startFlowExecution, saveFlowDraft, saveFlowVersion, validateFlow } from '@/api/flows';
 import { layoutFlow } from '@/composables/flowLayout';
 import { FLOW_BUILTIN_ID, FLOW_COPY, FLOW_DELIVERY_APPROVED_OUTCOME, FLOW_DUPLICATE_SUFFIX, FLOW_EXECUTION_POLL_MS, FLOW_ID_PREFIX, FLOW_DELIVERY_INTEGRATE, FLOW_GATE_OUTCOMES, FLOW_FAILURE_STATES, FLOW_POLLING_STATES, FLOW_WORKSPACE_FAILURE_IDENTITY } from '@/constants/flows';
 import type { FlowWorkspaceFailureIdentity } from '@/constants/flows';
-import { AGENT_BUS_PAGE_LIMIT } from '@/constants/agentBus';
 import type { AgentRunDetail, AgentRunId, BusConversationEntry, BusConversationReceipt, BusPrincipalId, FlowDefinition, FlowExecution, FlowRecord, FlowSimulation, FlowSummary } from '@/types/generated/bindings';
 import type { NodeCanvasGraph } from '@/types/nodeCanvas';
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks';
-import type { BackgroundTaskNotice } from '@/stores/backgroundTasks';
 import { useIssueFlowDraftStore } from '@/stores/issueFlowDraft';
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks';
 import { SANDBOX_FALLBACK_REASONS, SANDBOX_GUEST_IMAGE_PROBE_FAILURES } from '@/constants/settings';
@@ -156,10 +153,6 @@ const pending = ref(false)
 const versionYaml = ref<Record<number, string>>({})
 const choices = ref<Record<string, string>>({})
 const simulation = ref<FlowSimulation | null>(null)
-backgroundTasks.observeNotices(() => executionList.value, list => list.phase === 'unavailable' ? [{
-  kind: 'failure', start: { kind: 'component-progress', repoPath: props.repositoryPath,
-    subject: FLOW_COPY.title, identityKey: 'execution-list' }, message: list.reason,
-}] : [])
 const openedExecution = ref<FlowExecution | null>(null)
 const selectedExecutionId = ref<string | null>(null)
 const runFilter = ref<'all' | 'running' | 'completed' | 'failed'>('all')
@@ -199,17 +192,11 @@ const future = ref<FlowDefinition[]>([])
 const dirty = ref(false)
 const busReceipts = ref<BusConversationReceipt[]>([])
 const busReceiptsPhase = ref<'idle' | 'loading' | 'ready' | 'unavailable'>('idle')
-const receiptNotices = ref<BackgroundTaskNotice[]>([])
-backgroundTasks.observeNotices(() => receiptNotices.value, notices => notices, { flush: 'sync' })
 let busReceiptGeneration = 0
 const recordedRun = computed(() => props.showRun && props.runHistoryPhase === 'ready'
   && props.runId !== null && props.runId !== undefined && props.runDetail !== null
   && props.runDetail !== undefined && props.runDetail.run.runId === props.runId ? props.runDetail : null)
-backgroundTasks.observeNotices(() => recordedRun.value, run =>
-  run !== null && (run.nextStepSequence !== null || run.nextArtifactId !== null) ? [{
-    kind: 'warning', start: { kind: 'component-progress', repoPath: props.repositoryPath,
-      subject: FLOW_COPY.runState, identityKey: run.run.runId }, message: FLOW_COPY.partialRun,
-  }] : [])
+watch(recordedRun, run => { flowOperations.recordRunHistory(props.repositoryPath ?? null, run, false) })
 const runInCurrentFlow = computed(() => {
   const runId = props.runId
   if (!props.showRun || !runId) return false
@@ -221,35 +208,21 @@ const runInCurrentFlow = computed(() => {
 })
 const runUnavailable = computed(() => runInCurrentFlow.value
   && (props.runHistoryPhase === 'unavailable' || props.runHistoryPhase === 'error'))
-backgroundTasks.observeNotices(() => runUnavailable.value, value => value ? [{
-  kind: 'failure', start: { kind: 'component-progress', repoPath: props.repositoryPath,
-    subject: FLOW_COPY.title, identityKey: 'run-history' }, message: FLOW_COPY.runUnavailable,
-}] : [])
+watch(runUnavailable, value => { if (value) flowOperations.recordRunHistory(props.repositoryPath ?? null, null, true) })
 watch(() => [props.showRun, props.runId, props.busPrincipalId] as const, ([showRun, runId, principalId]) => {
   const generation = ++busReceiptGeneration
   busReceipts.value = []
-  receiptNotices.value = []
   if (!showRun || !runId || !principalId) {
     busReceiptsPhase.value = 'idle'
     return
   }
   busReceiptsPhase.value = 'loading'
-  void listRecentBusInbox(principalId, AGENT_BUS_PAGE_LIMIT).then(page => {
+  const repository = props.repositoryPath ?? null
+  void flowOperations.loadRunReceipts(repository, principalId, runId,
+    () => generation === busReceiptGeneration && (props.repositoryPath ?? null) === repository).then(receipts => {
     if (generation !== busReceiptGeneration) return
-    busReceipts.value = page.rows.flatMap(row => row.message.sender === runId
-      ? row.delivery === null ? [] : [row.delivery]
-      : row.receipts.filter(receipt => receipt.recipient === runId))
-    receiptNotices.value = busReceipts.value.flatMap(receipt => receipt.refusalReason ? [{
-      kind: 'failure' as const, start: { kind: 'component-progress' as const, repoPath: props.repositoryPath,
-        subject: FLOW_COPY.receipts, identityKey: receipt.id }, message: receipt.refusalReason,
-    }] : [])
-    busReceiptsPhase.value = 'ready'
-  }).catch(() => {
-    if (generation === busReceiptGeneration) {
-      busReceiptsPhase.value = 'unavailable'
-      receiptNotices.value = [{ kind: 'failure', start: { kind: 'component-progress', repoPath: props.repositoryPath,
-        subject: FLOW_COPY.receipts, identityKey: runId }, message: FLOW_COPY.receiptsUnavailable }]
-    }
+    busReceipts.value = receipts ?? []
+    busReceiptsPhase.value = receipts === null ? 'unavailable' : 'ready'
   })
 }, { immediate: true })
 let selectionGeneration = 0
@@ -269,21 +242,6 @@ const { selectedNode, nodeType, branchingNodes, canSaveVersion, simulationEvents
 })
 const availableExecutions = computed(() => executionList.value.phase === 'available' && !runUnavailable.value
   ? executionList.value.executions : [])
-backgroundTasks.observeNotices(() => availableExecutions.value, executions => {
-  const notices: BackgroundTaskNotice[] = []
-  for (const execution of executions) {
-    if (execution.state === 'unavailable' || execution.state === 'needs_attention') {
-      const failed = [...execution.events].reverse().find(event => event.state === 'failed')
-      const outcome = failed?.outcome
-      const reason = outcome?.startsWith(FLOW_COPY.isolationRefusalPrefix)
-        ? FLOW_COPY.isolationUnavailable : outcome ?? FLOW_COPY.executionStates[execution.state]
-      const subject = failed === undefined ? FLOW_COPY.execution : `${FLOW_COPY.execution} · ${failed.nodeId}`
-      notices.push({ kind: 'failure', start: { kind: 'component-progress', repoPath: execution.package.repositoryPath,
-        subject, identityKey: execution.id }, message: reason })
-    }
-  }
-  return notices
-})
 const filteredExecutions = computed(() => availableExecutions.value.filter(execution => {
   if (runFilter.value === 'all') return true
   if (runFilter.value === 'completed') return execution.state === 'completed'
@@ -337,6 +295,7 @@ async function refresh(): Promise<void> {
 
 async function openFlow(id: string): Promise<void> {
   const generation = ++selectionGeneration
+  const repository = props.repositoryPath ?? null
   pending.value = true
   operationError.value = null
   try {
@@ -349,7 +308,8 @@ async function openFlow(id: string): Promise<void> {
     openedExecution.value = null
     selectedExecutionId.value = null
     try {
-      const loaded = await listFlowExecutions(id)
+      const loaded = await flowOperations.loadExecutions(repository, id,
+        () => generation === selectionGeneration && (props.repositoryPath ?? null) === repository)
       if (generation !== selectionGeneration) return
       executionList.value = { phase: 'available', executions: loaded }
       const linked = loaded.find(execution => execution.nodes.some(node => node.agentRunIds.includes(props.runId ?? '')))
@@ -415,8 +375,10 @@ function openExecution(id: string): void {
 }
 
 async function refreshExecutions(flowId: string): Promise<void> {
+  const repository = props.repositoryPath ?? null
   try {
-    const loaded = await listFlowExecutions(flowId)
+    const loaded = await flowOperations.loadExecutions(repository, flowId,
+      () => record.value?.summary.id === flowId && (props.repositoryPath ?? null) === repository)
     if (record.value?.summary.id !== flowId) return
     executionList.value = { phase: 'available', executions: loaded }
     if (selectedExecutionId.value === null || !loaded.some(item => item.id === selectedExecutionId.value)) {
@@ -633,9 +595,10 @@ onMounted(() => {
   void (async () => {
     await refresh()
     if (!props.executionId && (!props.showRun || !props.runId)) return
+    const repository = props.repositoryPath ?? null
     try {
-      const linked = props.executionId
-        ? await getFlowExecution(props.executionId) : await getFlowExecutionForRun(props.runId as AgentRunId)
+      const linked = await flowOperations.loadLinkedExecution(repository, props.executionId ?? null,
+        props.showRun ? props.runId ?? null : null, () => (props.repositoryPath ?? null) === repository)
       if (linked === null) return
       if (props.showRun && props.runId) linkedRunFlow.value = { runId: props.runId, flowId: linked.flowId }
       await openFlow(linked.flowId)

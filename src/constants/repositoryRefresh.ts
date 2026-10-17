@@ -57,6 +57,7 @@ export const REFRESH_COPY = {
 export const REPOSITORY_SETTINGS_TASK_IDENTITY = {
   read: 'repository-settings-read',
   structuralMerge: 'structural-merge-setting',
+  osSandboxAgents: 'os-sandbox-setting',
 } as const
 
 export const REPOSITORY_SESSION_ERROR_CODE = 'repository_not_in_session'

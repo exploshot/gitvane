@@ -33,8 +33,8 @@ import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccount
 import GcResizeHandle from '@/components/atoms/GcResizeHandle.vue'
 import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
-import { available as submoduleCheckout, listing as submoduleListing, inspection as submoduleInspection, subtreeListing } from '@/composables/__tests__/submoduleFixtures'
-import { SUBMODULE_COPY } from '@/constants/submodules'
+import { available as submoduleCheckout, entry as submoduleEntry, listing as submoduleListing, inspection as submoduleInspection, subtreeListing } from '@/composables/__tests__/submoduleFixtures'
+import { SUBMODULE_COPY, SUBMODULE_DIRTY_UNKNOWN_LABELS, SUBMODULE_ISSUE_LABELS, SUBMODULE_REFUSAL_LABELS } from '@/constants/submodules'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -73,7 +73,7 @@ const commands = vi.hoisted(() => ({
   listDiffFiles: vi.fn(), getDiffFile: vi.fn(), listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getWorktreeStates: vi.fn(),
   getFileHistory: vi.fn(),
   getWorktreeViewState: vi.fn(), patchWorktreeViewState: vi.fn(),
-  listSubmodules: vi.fn(), inspectSubmodule: vi.fn(), cancelJob: vi.fn(), listSubtrees: vi.fn(),
+  listSubmodules: vi.fn(), inspectSubmodule: vi.fn(), cancelJob: vi.fn(), listSubtrees: vi.fn(), syncSubmoduleUrl: vi.fn(),
   getAppSettings: vi.fn(), saveAppSettings: vi.fn(), getWorkspaceSession: vi.fn(), saveWorkspaceSession: vi.fn(),
   getStoreIdentity: vi.fn(), getApplicationIdentity: vi.fn(), listProviderAccounts: vi.fn(),
   getMessageInsights: vi.fn(), getRepositoryCoupling: vi.fn(),
@@ -1034,6 +1034,85 @@ describe('GcRepositoryView', () => {
     expect(wrapper.findComponent(GcSubmoduleInspector).exists()).toBe(false)
   })
 
+  it.each([
+    { label: 'truncated dirty scan', listing: submoduleListing(),
+      details: submoduleInspection({ checkout: submoduleCheckout({ dirty: { kind: 'dirty', modified: 1, staged: 0, untracked: 0, truncated: true } }) }),
+      warning: SUBMODULE_COPY.dirtyTruncated },
+    { label: 'unknown dirty scan', listing: submoduleListing(),
+      details: submoduleInspection({ checkout: submoduleCheckout({ dirty: { kind: 'unknown', reason: 'contentFiltersUnsupported' } }) }),
+      warning: SUBMODULE_DIRTY_UNKNOWN_LABELS.contentFiltersUnsupported },
+    { label: 'refused checkout', listing: submoduleListing({ entries: [submoduleEntry({ presence: { kind: 'refused', reason: 'gitdirEscapesRepository' } })] }),
+      details: submoduleInspection({ entry: submoduleEntry({ presence: { kind: 'refused', reason: 'gitdirEscapesRepository' } }),
+        checkout: { kind: 'refused', reason: 'gitdirEscapesRepository' } }),
+      warning: SUBMODULE_REFUSAL_LABELS.gitdirEscapesRepository },
+    { label: 'listing issue', listing: submoduleListing({ issues: [{ path: 'vendor/child', reason: 'urlUnsupportedForm' }] }),
+      details: submoduleInspection(), warning: SUBMODULE_ISSUE_LABELS.urlUnsupportedForm },
+  ])('publishes one warning for a $label through the mounted repository view', async ({ listing, details, warning }) => {
+    commands.listSubmodules.mockResolvedValue({ status: 'ok', data: listing })
+    commands.inspectSubmodule.mockResolvedValue({ status: 'ok', data: details })
+    const { wrapper, pinia } = mountView()
+    await flushPromises()
+    useMessagesStore(pinia).clear()
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('reloadSubmodules')
+    await flushPromises()
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectSubmodule', 'vendor/child')
+    await flushPromises()
+    const warnings = useMessagesStore(pinia).items.filter(item => item.text === warning)
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]?.count).toBe(1)
+    expect(wrapper.findComponent(GcSubmoduleInspector).exists()).toBe(true)
+    expect(wrapper.getComponent(GcSubmoduleInspector).text()).not.toContain(warning)
+  })
+
+  it('publishes one submodule action failure through the mounted repository view', async () => {
+    commands.syncSubmoduleUrl.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Sync refused' } })
+    const { wrapper, pinia } = mountView()
+    await flushPromises()
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectSubmodule', 'vendor/child')
+    await flushPromises()
+    await wrapper.get('[data-ui="submodule-inspector.action-sync-url"]').trigger('click')
+    await flushPromises()
+    const failures = useMessagesStore(pinia).items.filter(item => item.text === 'Sync refused')
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+  })
+
+  it('publishes one submodule listing failure through the mounted repository view', async () => {
+    const { wrapper, pinia } = mountView()
+    await flushPromises()
+    useMessagesStore(pinia).clear()
+    commands.listSubmodules.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Submodule list refused' } })
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('reloadSubmodules')
+    await flushPromises()
+    const failures = useMessagesStore(pinia).items.filter(item => item.text === 'Submodule list refused')
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+  })
+
+  it('publishes one submodule inspection failure through the mounted repository view', async () => {
+    const { wrapper, pinia } = mountView()
+    await flushPromises()
+    useMessagesStore(pinia).clear()
+    commands.inspectSubmodule.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Submodule inspection refused' } })
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectSubmodule', 'vendor/child')
+    await flushPromises()
+    const failures = useMessagesStore(pinia).items.filter(item => item.text === 'Submodule inspection refused')
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+  })
+
+  it('publishes one subtree listing failure through the mounted repository view', async () => {
+    const { wrapper, pinia } = mountView()
+    await flushPromises()
+    useMessagesStore(pinia).clear()
+    commands.listSubtrees.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Subtree list refused' } })
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('reloadSubmodules')
+    await flushPromises()
+    const failures = useMessagesStore(pinia).items.filter(item => item.text === 'Subtree list refused')
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+  })
+
   it('closes submodule inspection when the current working tree is explicitly selected', async () => {
     const { store, wrapper } = mountView()
     store.$patch({ repoPath: '/repo', selectedSha: childCommit.sha, commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })
@@ -1199,6 +1278,43 @@ describe('GcRepositoryView', () => {
     await flushPromises()
     expect(useMessagesStore(pinia).items.filter(item => item.text === 'Inspection failed')).toHaveLength(1)
     expect(useToastStore(pinia).items.filter(item => item.message === 'Inspection failed')).toHaveLength(1)
+  })
+
+  it('publishes one message for a malformed deferred worktree state', async () => {
+    const { store, wrapper, pinia } = mountView()
+    await flushPromises()
+    const tree = { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
+    store.$patch({ repoPath: '/repo', worktreeLoadState: 'ready', worktreeRows: [{ worktree: tree, state: null, error: null }],
+      commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })
+    commands.getWorktreeState.mockResolvedValue({ status: 'ok', data: { invalid: true } })
+    commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [] })
+    await flushPromises()
+    useMessagesStore(pinia).clear()
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', '/linked')
+    await flushPromises()
+    const failures = useMessagesStore(pinia).items.filter(item => item.text === WORKBENCH_COPY.worktreeMissing)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+    expect(useBackgroundTasksStore(pinia).failures.filter(item => item.message === WORKBENCH_COPY.worktreeMissing)).toHaveLength(1)
+  })
+
+  it('publishes one message for a worktree diff listing failure', async () => {
+    const { store, wrapper, pinia } = mountView()
+    await flushPromises()
+    const tree = { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
+    const state = { worktree: tree, isCurrent: false,
+      status: { head: 'feature', headSha: childCommit.sha, detached: false, entries: [] } }
+    store.$patch({ repoPath: '/repo', worktreeLoadState: 'ready', worktreeRows: [{ worktree: tree, state, error: null }],
+      commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })
+    commands.listDiffFiles.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Diff unavailable' } })
+    await flushPromises()
+    useMessagesStore(pinia).clear()
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', '/linked')
+    await flushPromises()
+    const failures = useMessagesStore(pinia).items.filter(item => item.text === 'Diff unavailable')
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+    expect(failures[0]?.failure?.repository).toBe('/repo')
   })
 
   it('falls back, refreshes and reports when the selected worktree vanishes', async () => {

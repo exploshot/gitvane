@@ -637,6 +637,57 @@ describe('GcFlowsView', () => {
     expect(wrapper.get('[data-ui="flow.execution-panel"]').text()).not.toContain('agent isolation unavailable')
   })
 
+  it('loads failed executions through the owning store and publishes once', async () => {
+    const operations = useFlowWorkspaceOperationsStore()
+    const load = vi.spyOn(operations, 'loadExecutions')
+    const failed = executionFixture()
+    failed.state = 'unavailable'
+    failed.events.push({ sequence: 4, nodeId: 'worker', state: 'failed', outcome: 'Execution refused', attempt: 2, atMs: 4_000 })
+    mocks.listFlowExecutions.mockResolvedValue([failed])
+    const wrapper = mount(GcFlowsView, { props: { repositoryPath: '/tmp/example' } })
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    expect(load).toHaveBeenCalledOnce()
+    await wrapper.get('.flows-breadcrumb button').trigger('click')
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    expect(load).toHaveBeenCalledTimes(2)
+    const failures = useMessagesStore().items.filter(item => item.text === 'Execution refused')
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+  })
+
+  it('loads refused receipts through the owning store and publishes once', async () => {
+    const operations = useFlowWorkspaceOperationsStore()
+    const load = vi.spyOn(operations, 'loadRunReceipts')
+    const run = agentRun()
+    mocks.listRecentBusInbox.mockResolvedValue({ rows: [{
+      message: { sender: 'gui', id: 'message', seq: 1, threadId: 'thread', kind: 'note', body: 'hello', sentAtMs: 1, provenance: 'human' },
+      delivery: null,
+      receipts: [{ id: 'receipt', recipient: run.runId, state: 'refused', ackedAtMs: null, refusalReason: 'Delivery refused' }],
+    }], nextSeq: 1, hasMore: false })
+    mount(GcFlowsView, { props: { showRun: true, runId: run.runId, busPrincipalId: 'gui' } })
+    await flushPromises()
+    expect(load).toHaveBeenCalledOnce()
+    const failures = useMessagesStore().items.filter(item => item.text === 'Delivery refused')
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+  })
+
+  it('routes unavailable run history through the owning store once', async () => {
+    const operations = useFlowWorkspaceOperationsStore()
+    const record = vi.spyOn(operations, 'recordRunHistory')
+    const wrapper = mount(GcFlowsView, { props: { showRun: true, runId: 'run-1', runHistoryPhase: 'ready' } })
+    await flushPromises()
+    await wrapper.setProps({ runHistoryPhase: 'unavailable' })
+    await flushPromises()
+    expect(record).toHaveBeenCalledWith(null, null, true)
+    const failures = useMessagesStore().items.filter(item => item.text === FLOW_COPY.runUnavailable)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+  })
+
   it('converts a recorded MicroVm isolation refusal before publishing it', async () => {
     const failed = executionFixture()
     failed.state = 'unavailable'

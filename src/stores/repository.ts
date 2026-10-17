@@ -973,7 +973,7 @@ export const useRepositoryStore = defineStore('repository', {
         if (!current() || this.repoPath !== path) return null
       }
       useBackgroundTasksStore().recordFailure({ kind: 'component-progress', repoPath: path,
-        subject: WORKBENCH_COPY.agents, identityKey: 'os-sandbox-setting' },
+        subject: WORKBENCH_COPY.agents, identityKey: REPOSITORY_SETTINGS_TASK_IDENTITY.osSandboxAgents },
         WORKBENCH_COPY.osSandboxAgentsFailed, null)
       return null
     },

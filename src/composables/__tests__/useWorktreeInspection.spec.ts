@@ -10,9 +10,6 @@ import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import { useWorktreeInspection } from '@/composables/useWorktreeInspection'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
-import { useMessagesStore } from '@/stores/messages'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { WorktreeRow } from '@/composables/useWorktrees'
 import type { DiffFile, IpcError, Result } from '@/types/generated/bindings'
@@ -54,9 +51,6 @@ describe('worktree inspection', () => {
     expect(inspection.path.value).toBeNull()
     expect(store.repoPath).toBe('/repo')
     expect(refresh).toHaveBeenCalledOnce()
-    expect(useMessagesStore().items).toHaveLength(0)
-    expect(useToastStore().items).toHaveLength(0)
-    expect(useBackgroundTasksStore().failures).toHaveLength(0)
   })
 
   it('refreshes the worktree list after a missing-worktree diff response without publishing a failure', async () => {
@@ -70,9 +64,6 @@ describe('worktree inspection', () => {
     expect(inspection.path.value).toBeNull()
     expect(store.repoPath).toBe('/repo')
     expect(refresh).toHaveBeenCalledOnce()
-    expect(useMessagesStore().items).toHaveLength(0)
-    expect(useToastStore().items).toHaveLength(0)
-    expect(useBackgroundTasksStore().failures).toHaveLength(0)
   })
 
   it('loads deferred status only for the inspected worktree before choosing its diff', async () => {
@@ -99,9 +90,6 @@ describe('worktree inspection', () => {
     await inspection.inspect('/worktree')
     await nextTick()
     expect(getWorktreeState).toHaveBeenCalledOnce()
-    expect(useBackgroundTasksStore().failures).toHaveLength(1)
-    expect(useMessagesStore().items).toHaveLength(1)
-    expect(useMessagesStore().items[0]?.text).toBe('Worktree was removed')
   })
   it('reads a known checkout without changing the active repository or staging', async () => {
     const { store, inspection } = setup()
@@ -119,14 +107,8 @@ describe('worktree inspection', () => {
     listDiffFiles.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Diff unavailable' } })
     await inspection.inspect('/worktree')
     expect(inspection.error.value?.message).toBe('Diff unavailable')
-    expect(useMessagesStore().items).toHaveLength(1)
-    expect(useMessagesStore().items[0]?.text).toBe('Diff unavailable')
-    expect(useMessagesStore().items[0]?.failure?.repository).toBe('/repo')
     store.$patch({ repoPath: '/other', loadGeneration: store.loadGeneration + 1 })
     await nextTick()
-    const published = useMessagesStore().items.filter(item => item.text === 'Diff unavailable')
-    expect(published).toHaveLength(1)
-    expect(published[0]?.count).toBe(1)
   })
   it.each(['returned', 'rejected'] as const)('leaves a %s superseded list unloaded until the next result', async outcome => {
     const { inspection } = setup()
@@ -140,14 +122,12 @@ describe('worktree inspection', () => {
     expect(inspection.loadedFor.value).toBeNull()
     expect(inspection.entries.value).toEqual([])
     expect(inspection.error.value).toBeNull()
-    expect(useMessagesStore().items).toHaveLength(0)
 
     await inspection.load()
     expect(listDiffFiles).toHaveBeenCalledTimes(2)
     expect(inspection.loadedFor.value).not.toBeNull()
     expect(inspection.entries.value).toHaveLength(1)
     expect(inspection.selectedFile.value).toEqual(diffFile)
-    expect(useMessagesStore().items).toHaveLength(0)
   })
   it.each(['returned', 'rejected'] as const)('preserves a loaded list after a %s superseded refresh', async outcome => {
     const { inspection } = setup()
@@ -168,7 +148,6 @@ describe('worktree inspection', () => {
     expect(inspection.entries.value).toBe(previousEntries)
     expect(inspection.selectedFile.value).toBe(previousFile)
     expect(inspection.error.value).toBeNull()
-    expect(useMessagesStore().items).toHaveLength(0)
   })
   it.each(['missing', 'unavailable'] as const)('refuses a %s worktree before IPC', async mode => {
     const { store, inspection } = setup()

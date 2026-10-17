@@ -11,13 +11,14 @@ class RepositorySettingsIdentityTests(unittest.TestCase):
         constants = (ROOT / "src/constants/repositoryRefresh.ts").read_text()
         store = (ROOT / "src/stores/repository.ts").read_text()
         identities = re.findall(
-            r"(?:read|structuralMerge): '(?:repository-settings-read|structural-merge-setting)'",
+            r"(?:read|structuralMerge|osSandboxAgents): '(?:repository-settings-read|structural-merge-setting|os-sandbox-setting)'",
             constants,
         )
-        self.assertEqual(len(identities), 2)
+        self.assertEqual(len(identities), 3)
         self.assertIn("identityKey: REPOSITORY_SETTINGS_TASK_IDENTITY.read", store)
         self.assertIn("identityKey: REPOSITORY_SETTINGS_TASK_IDENTITY.structuralMerge", store)
-        self.assertNotRegex(store, r"identityKey: '(?:repository-settings-read|structural-merge-setting)'")
+        self.assertIn("identityKey: REPOSITORY_SETTINGS_TASK_IDENTITY.osSandboxAgents", store)
+        self.assertNotRegex(store, r"identityKey: '(?:repository-settings-read|structural-merge-setting|os-sandbox-setting)'")
 
 
 if __name__ == "__main__":

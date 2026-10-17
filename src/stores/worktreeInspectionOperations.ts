@@ -105,6 +105,7 @@ export const useWorktreeInspectionOperationsStore = defineStore('worktreeInspect
         else reportFailure(repository, path, result.error)
       } else if (!isWorktreeState(result.data) || result.data.worktree.path !== path) {
         const error: IpcError = { code: 'worktree_not_a_working_tree', message: WORKBENCH_COPY.worktreeMissing }
+        failDeferredState(repository, path, error)
         return { status: 'error', error }
       }
       return result

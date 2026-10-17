@@ -9,6 +9,10 @@ export const FLOW_WORKSPACE_FAILURE_IDENTITY = {
 
 export type FlowWorkspaceFailureIdentity = typeof FLOW_WORKSPACE_FAILURE_IDENTITY[keyof typeof FLOW_WORKSPACE_FAILURE_IDENTITY]
 export const FLOW_WORKSPACE_FAILURE_KEY = 'flow-workspace'
+export const FLOW_NOTICE_IDENTITY = {
+  executionList: 'execution-list',
+  runHistory: 'run-history',
+} as const
 
 export const FLOW_FAILURE_STATES = new Set(['failed', 'failure', 'unavailable', 'error', 'rejected', 'interrupted', 'exhausted', 'needs_attention'])
 export const FLOW_TERMINAL_STATES = new Set(['completed', 'rejected', 'stopped'])

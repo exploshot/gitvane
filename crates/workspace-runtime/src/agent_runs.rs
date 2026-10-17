@@ -26,8 +26,9 @@ use agents::{
     WorktreeAuthority, apply_run_transition,
 };
 use git_engine::{
-    AgentWorktreeIdentity, agent_worktree_path, inspect_agent_worktree,
-    inspect_agent_worktree_pinned, list_worktrees, validate_agent_worktree_directory,
+    AgentWorktreeIdentity, WorktreeBranch, agent_worktree_path, current_worktree_branch,
+    current_worktree_path, inspect_agent_worktree, inspect_agent_worktree_pinned, list_worktrees,
+    validate_agent_worktree_directory,
 };
 use rustix::fs::{Mode, OFlags, open};
 use shared_errors::{
@@ -1536,6 +1537,12 @@ impl RunServices {
     }
 
     #[cfg(feature = "test-support")]
+    pub async fn admit_source_for_test(&self, run_id: AgentRunId) -> Result<()> {
+        let record = self.store.get_agent_run(run_id).await?;
+        self.admit_source(&record).map(|_| ())
+    }
+
+    #[cfg(feature = "test-support")]
     pub async fn lose_handle_for_test(&self, run_id: AgentRunId) {
         self.live.lock().await.remove(&run_id);
     }
@@ -1859,24 +1866,26 @@ impl RunServices {
         }
         let record = self.store.get_agent_run(run.run_id).await?;
         let path = PathBuf::from(record.source_worktree_path.ok_or_else(persistence)?);
-        let admission = self.scope.admit(&path)?;
+        let admission = self.scope.admit(&path).map_err(|_| {
+            run_error(AgentRunError::WorktreeChanged { run_id: run.run_id.to_hex() })
+        })?;
         if admission.common() != Path::new(&run.repository_id) || admission.canonical() != path {
             return Err(run_error(AgentRunError::WorktreeChanged { run_id: run.run_id.to_hex() }));
         }
         let path_text = path.to_str().ok_or_else(persistence)?;
-        let worktree = list_worktrees(path_text)?
-            .into_iter()
-            .find(|worktree| worktree.path == path_text)
-            .ok_or_else(|| {
-                run_error(AgentRunError::WorktreeChanged { run_id: run.run_id.to_hex() })
-            })?;
+        let branch_name = match current_worktree_branch(path_text).map_err(|_| {
+            run_error(AgentRunError::WorktreeChanged { run_id: run.run_id.to_hex() })
+        })? {
+            WorktreeBranch::Named(name) => Some(name),
+            WorktreeBranch::Detached => None,
+        };
         let layers =
             self.store.list_repository_configurations(repository_identity.as_str()).await?;
         let worktree_identity = repository_identity_from_directory(&path)?;
         let effective = resolve_configuration(
             &layers,
             &ResolutionContext {
-                branch_name: worktree.branch_name,
+                branch_name,
                 worktree_identity: Some(worktree_identity.as_str().to_owned()),
             },
         )
@@ -1899,6 +1908,11 @@ impl RunServices {
             RunKind::LocalTask | RunKind::UserLayerBuild => return Ok(false),
         });
         Ok(!approvals.iter().any(|tool| template.tools().contains(tool)))
+    }
+
+    #[cfg(feature = "test-support")]
+    pub async fn awaiting_tool_approval_for_test(&self, run: &AgentRun) -> Result<bool> {
+        self.awaiting_tool_approval(run).await
     }
 
     async fn dispatch(
@@ -2876,16 +2890,18 @@ impl RunServices {
             RunKind::Reviewer => AgentRole::Reviewer,
             RunKind::Conflict => AgentRole::Conflict,
         };
-        let worktree = list_worktrees(repository_path)?
-            .into_iter()
-            .find(|worktree| worktree.path == repository_path)
-            .ok_or_else(|| run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }))?;
+        let branch_name = match current_worktree_branch(repository_path)
+            .map_err(|_| run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }))?
+        {
+            WorktreeBranch::Named(name) => Some(name),
+            WorktreeBranch::Detached => None,
+        };
         let layers = self.store.list_repository_configurations(repository_identity).await?;
         let worktree_identity = repository_identity_from_directory(Path::new(repository_path))?;
         let effective = resolve_configuration(
             &layers,
             &ResolutionContext {
-                branch_name: worktree.branch_name,
+                branch_name,
                 worktree_identity: Some(worktree_identity.as_str().to_owned()),
             },
         )
@@ -4494,7 +4510,7 @@ impl RunServices {
         let admission = self.scope.admit(path)?;
         if admission.common() != Path::new(&record.run.repository_id)
             || admission.canonical() != path
-            || !list_worktrees(source)?.iter().any(|worktree| worktree.path == source)
+            || current_worktree_path(source)?.as_deref() != Some(source)
         {
             return Err(run_error(AgentRunError::WorktreeChanged {
                 run_id: record.run.run_id.to_hex(),

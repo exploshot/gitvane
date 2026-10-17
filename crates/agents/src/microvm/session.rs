@@ -1448,6 +1448,7 @@ struct SessionInner {
 
 pub struct MicroVmSession {
     inner: Arc<SessionInner>,
+    restored_environment: bool,
 }
 
 #[derive(Debug)]
@@ -1676,7 +1677,7 @@ impl MicroVmSession {
             .map_err(|_| failed(MicroVmStage::Preflight, &spec.description.session_id))?;
         let preflight_id = spec.description.session_id.clone();
         let preflight_backend = Arc::clone(&services.backend);
-        let (spec, share) = tokio::task::spawn_blocking(move || {
+        let (mut spec, share) = tokio::task::spawn_blocking(move || {
             let share = WorktreeShare::prepare(&spec.worktree, &spec.active_checkout, spec.fence)?;
             preflight_backend.verify_artifacts(&spec)?;
             preflight_backend.verify_host(&spec)?;
@@ -1698,15 +1699,21 @@ impl MicroVmSession {
             share,
             scratch,
         );
-        if let Some((cache, key)) = spec.restored_environment.as_ref() {
+        let restored_environment = if let Some((cache, key)) = spec.restored_environment.as_ref() {
             let restored = guard
                 .scratch
                 .as_ref()
                 .ok_or_else(|| failed(MicroVmStage::Preflight, &preflight_id))?
                 .restore_environment(cache, key);
-            if let Err(error) = restored {
-                return guard.abort(error).await;
+            match restored {
+                Ok(restored) => restored,
+                Err(error) => return guard.abort(error).await,
             }
+        } else {
+            false
+        };
+        if !restored_environment {
+            spec.restored_environment = None;
         }
         let scratch_path = guard.scratch_path()?;
         let record = NewMicroVmRecord {
@@ -1998,7 +2005,7 @@ impl MicroVmSession {
             guest_mcp_servers: Mutex::new(BTreeSet::new()),
         });
         tokio::spawn(monitor(Arc::clone(&inner)));
-        Ok((Self { inner }, events))
+        Ok((Self { inner, restored_environment }, events))
     }
 
     pub fn description(&self) -> &SessionDescription {
@@ -4458,8 +4465,8 @@ impl AgentRunner for MicroVmRunner {
                 }
                 None => false,
             };
-            let setup_tasks = match (environment.as_ref(), setup_required) {
-                (Some(environment), true) if !environment.setup.is_empty() => {
+            let setup_tasks = match environment.as_ref() {
+                Some(environment) if !environment.setup.is_empty() => {
                     let stage = environment.staged_directory_name()?;
                     environment
                         .setup
@@ -4476,8 +4483,8 @@ impl AgentRunner for MicroVmRunner {
                 }
                 _ => Vec::new(),
             };
-            let setup_skipped = environment.is_some() && !setup_required;
-            if setup_skipped
+            let restore_requested = environment.is_some() && !setup_required;
+            if restore_requested
                 && let Some(environment) = environment.as_ref()
                 && !environment.setup.is_empty()
             {
@@ -4488,9 +4495,11 @@ impl AgentRunner for MicroVmRunner {
             }
             let attempt = context.attempt;
             let (session, events) = MicroVmSession::start(spec, services).await?;
+            let setup_skipped =
+                restore_requested && (setup_tasks.is_empty() || session.restored_environment);
             let session = Arc::new(session);
             if let Some(environment) = environment.as_ref() {
-                for task in &setup_tasks {
+                for task in setup_tasks.iter().filter(|_| !setup_skipped) {
                     match session.run_guest_task(task).await {
                         Ok(result) if result.exit_code == 0 => {}
                         Ok(_) => {

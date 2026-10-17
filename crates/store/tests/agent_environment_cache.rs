@@ -53,6 +53,23 @@ fn snapshot_cache_rejects_corrupt_image_and_unsafe_key() {
 }
 
 #[test]
+fn missing_published_image_is_a_cache_miss() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = AgentEnvironmentCache::with_budget(root.path(), 10).unwrap();
+    let source = root.path().join("source.img");
+    fs::write(&source, b"123456").unwrap();
+    cache.publish(FIRST_KEY, &source).unwrap();
+    let image = root.path().join("agent-environment-cache").join(format!("{FIRST_KEY}.img"));
+    fs::remove_file(image).unwrap();
+    assert!(!cache.contains(FIRST_KEY).unwrap());
+    let destination = root.path().join("destination.img");
+    let mut restored = File::create(&destination).unwrap();
+    restored.set_len(6).unwrap();
+    assert!(!cache.restore_into(FIRST_KEY, &mut restored).unwrap());
+    assert_eq!(fs::read(destination).unwrap(), vec![0; 6]);
+}
+
+#[test]
 fn setup_record_tracks_key_and_is_removed_by_rebuild_and_prune() {
     let root = tempfile::tempdir().unwrap();
     let cache = AgentEnvironmentCache::with_budget(root.path(), 10).unwrap();

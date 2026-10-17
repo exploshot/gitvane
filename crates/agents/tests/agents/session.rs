@@ -1749,6 +1749,7 @@ enum Failure {
 struct FakeBackend {
     log: Log,
     failure: Option<Failure>,
+    evict_before_restore: Arc<Mutex<Option<(Arc<AgentEnvironmentCache>, String)>>>,
     stop_fails: Arc<AtomicBool>,
     console_fails: Arc<AtomicBool>,
     in_process_vm_active: Arc<AtomicBool>,
@@ -1779,6 +1780,9 @@ impl SessionBackend for FakeBackend {
 
     fn verify_sandbox(&self, _spec: &SessionSpec) -> Result<()> {
         self.log.lock().expect("log").push("sandbox");
+        if let Some((cache, key)) = self.evict_before_restore.lock().expect("eviction").take() {
+            cache.rebuild(&key)?;
+        }
         self.refuse(Failure::Sandbox, MicroVmStage::Preflight)
     }
 
@@ -2889,6 +2893,7 @@ struct Fixture {
     _root: TempDir,
     spec: SessionSpec,
     log: Log,
+    evict_before_restore: Arc<Mutex<Option<(Arc<AgentEnvironmentCache>, String)>>>,
     records: Arc<Mutex<Vec<MicroVmRecord>>>,
     profile_frames: Arc<Mutex<Vec<Vec<u8>>>>,
     egress_replies: EgressReplies,
@@ -3061,6 +3066,7 @@ impl Fixture {
         )
         .expect("spec");
         let log = Arc::new(Mutex::new(Vec::new()));
+        let evict_before_restore = Arc::new(Mutex::new(None));
         let records = Arc::new(Mutex::new(Vec::new()));
         let profile_frames = Arc::new(Mutex::new(Vec::new()));
         let egress_replies = Arc::new(Mutex::new(Vec::new()));
@@ -3087,6 +3093,7 @@ impl Fixture {
         let backend_service: Arc<dyn SessionBackend> = Arc::new(FakeBackend {
             log: Arc::clone(&log),
             failure,
+            evict_before_restore: Arc::clone(&evict_before_restore),
             stop_fails: Arc::clone(&stop_fails),
             console_fails: Arc::clone(&console_fails),
             in_process_vm_active: Arc::clone(&in_process_vm_active),
@@ -3145,6 +3152,7 @@ impl Fixture {
             _root: root,
             spec,
             log,
+            evict_before_restore,
             records,
             profile_frames,
             egress_replies,
@@ -4619,10 +4627,9 @@ async fn non_subscription_runner_passes_toolchain_path_to_setup_and_agent() {
     runner.stop(&handle).await.expect("stop");
 }
 
-#[tokio::test]
-async fn restored_setup_image_skips_setup_and_launches_agent() {
-    const EXT4_MAGIC_OFFSET: usize = 1080;
-    const EXT4_MAGIC: [u8; 2] = [0x53, 0xef];
+async fn launch_with_published_setup_image(evict_before_restore: bool) {
+    const SETUP_MARKER_OFFSET: usize = 0;
+    const SETUP_MARKER_BYTE: u8 = b'!';
     let fixture = Fixture::new(None);
     *fixture.doorbell_reply.lock().expect("reply") = guest_frame(GUEST_ACK);
     let requests = Arc::clone(&fixture.doorbell_requests);
@@ -4643,10 +4650,26 @@ async fn restored_setup_image_skips_setup_and_launches_agent() {
     .snapshot_key;
     let image = fixture._root.path().join("recorded-setup.img");
     let mut bytes = vec![0; SCRATCH_BYTES as usize];
-    bytes[EXT4_MAGIC_OFFSET..EXT4_MAGIC_OFFSET + EXT4_MAGIC.len()].copy_from_slice(&EXT4_MAGIC);
-    fs::write(&image, bytes).expect("recorded setup image");
+    let superblock = EXT4_SUPERBLOCK_OFFSET as usize;
+    bytes[SETUP_MARKER_OFFSET] = SETUP_MARKER_BYTE;
+    bytes[superblock + EXT4_BLOCK_COUNT_OFFSET as usize
+        ..superblock + EXT4_BLOCK_COUNT_OFFSET as usize + std::mem::size_of::<u32>()]
+        .copy_from_slice(&EXT4_BLOCK_COUNT.to_le_bytes());
+    bytes[superblock + EXT4_FREE_COUNT_OFFSET as usize
+        ..superblock + EXT4_FREE_COUNT_OFFSET as usize + std::mem::size_of::<u32>()]
+        .copy_from_slice(&EXT4_BLOCK_COUNT.to_le_bytes());
+    bytes[superblock + EXT4_MAGIC_OFFSET as usize
+        ..superblock + EXT4_MAGIC_OFFSET as usize + EXT4_MAGIC.len()]
+        .copy_from_slice(&EXT4_MAGIC);
+    let mut blank = bytes.clone();
+    blank[SETUP_MARKER_OFFSET] = 0;
+    fs::write(&image, &bytes).expect("recorded setup image");
     cache.publish(&snapshot_key, &image).expect("publish setup image");
     cache.record_setup(&snapshot_key).expect("record setup key");
+    if evict_before_restore {
+        *fixture.evict_before_restore.lock().expect("eviction") =
+            Some((Arc::clone(&cache), snapshot_key.clone()));
+    }
     let context = RunContext {
         run_id: fixture.spec.description().run_id,
         attempt: RunAttempt::new(1),
@@ -4716,12 +4739,39 @@ async fn restored_setup_image_skips_setup_and_launches_agent() {
         fixture.services,
     )
     .expect("runner");
-    let handle = runner.start(context).await.expect("restored setup launch");
+    let handle = runner.start(context).await.expect("setup launch");
     let sent = requests.lock().expect("requests").clone();
-    assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0][GUEST_REQUEST_WORKSPACE_INDEX], GUEST_REQUEST_AGENT_OVERLAY_MODE);
-    assert_eq!(cache.last_setup_skipped(&snapshot_key).expect("setup decision"), Some(true));
+    let records = fixture.records.lock().expect("records");
+    assert_eq!(records.len(), 1);
+    let scratch_path = records[0].scratch_path.clone();
+    drop(records);
+    let attached = fs::read(scratch_path).expect("attached scratch");
+    if evict_before_restore {
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0][GUEST_REQUEST_WORKSPACE_INDEX], GUEST_REQUEST_SETUP_MODE);
+        assert_eq!(sent[1][GUEST_REQUEST_WORKSPACE_INDEX], GUEST_REQUEST_AGENT_OVERLAY_MODE);
+        assert_eq!(attached, blank);
+        assert!(cache.contains(&snapshot_key).expect("published cold setup"));
+        assert!(cache.setup_recorded(&snapshot_key).expect("recorded cold setup"));
+        assert_eq!(cache.last_setup_skipped(&snapshot_key).expect("setup decision"), Some(false));
+    } else {
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0][GUEST_REQUEST_WORKSPACE_INDEX], GUEST_REQUEST_AGENT_OVERLAY_MODE);
+        assert_eq!(attached, bytes);
+        assert_ne!(attached, blank);
+        assert_eq!(cache.last_setup_skipped(&snapshot_key).expect("setup decision"), Some(true));
+    }
     runner.stop(&handle).await.expect("stop");
+}
+
+#[tokio::test]
+async fn restored_setup_image_skips_setup_and_launches_agent() {
+    launch_with_published_setup_image(false).await;
+}
+
+#[tokio::test]
+async fn evicted_setup_image_before_scratch_copy_runs_setup_cold() {
+    launch_with_published_setup_image(true).await;
 }
 
 async fn setup_start_refusal(reply: Vec<u8>, stop_fails: bool) -> Error {

@@ -782,6 +782,7 @@ struct SetupFailureRunner {
 
 struct EnvironmentDecisionRunner {
     decisions: Arc<Mutex<Vec<(bool, bool)>>>,
+    evict_after_lookup: bool,
 }
 
 impl AgentRunner for EnvironmentDecisionRunner {
@@ -791,9 +792,15 @@ impl AgentRunner for EnvironmentDecisionRunner {
 
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
         let decisions = Arc::clone(&self.decisions);
+        let evict_after_lookup = self.evict_after_lookup;
         Box::pin(async move {
             let environment = context.environment.expect("environment plan");
             let restored = context.restored_environment_key.is_some();
+            if evict_after_lookup {
+                environment
+                    .cache
+                    .rebuild(context.restored_environment_key.as_deref().expect("selected key"))?;
+            }
             let setup = environment
                 .with_scratch_capacity(configured_resource_limits()?.scratch_bytes())
                 .setup_required(context.restored_environment_key.as_deref())?;
@@ -1404,7 +1411,10 @@ async fn microvm_fixture() -> Fixture {
     fixture_with_launch(microvm_config()).await
 }
 
-async fn environment_dispatch_decision(publish_matching: bool) -> Vec<(bool, bool)> {
+async fn environment_dispatch_decision(
+    publish_matching: bool,
+    evict_after_lookup: bool,
+) -> Vec<(bool, bool)> {
     let fixture = microvm_fixture().await;
     let repository = Repository::open(&fixture.path).expect("repository");
     std::fs::create_dir(fixture.path.join(".gitvane")).expect("configuration directory");
@@ -1442,27 +1452,38 @@ async fn environment_dispatch_decision(publish_matching: bool) -> Vec<(bool, boo
         .services
         .with_runner_for_test(Arc::new(EnvironmentDecisionRunner {
             decisions: Arc::clone(&decisions),
+            evict_after_lookup,
         }))
         .with_environment_plan_for_test(plan, data_dir.path().to_path_buf());
     let mut requested = request(&fixture.path);
     requested.required_isolation = IsolationClass::MicroVm;
-    assert!(services.submit(requested).await.is_err());
+    assert!(matches!(
+        services.submit(requested).await,
+        Err(Error::AgentRun { reason: AgentRunError::RunnerLost { .. } })
+    ));
     let guard = decisions.lock().expect("decisions");
     guard.clone()
 }
 
 #[tokio::test]
 async fn published_setup_image_is_restored_by_agent_runs_without_setup() {
-    let decisions = environment_dispatch_decision(true).await;
+    let decisions = environment_dispatch_decision(true, false).await;
     assert_eq!(decisions.len(), 1);
     assert_eq!(decisions, vec![(true, false)]);
 }
 
 #[tokio::test]
 async fn unmatched_setup_image_runs_setup_in_agent_runs() {
-    let decisions = environment_dispatch_decision(false).await;
+    let decisions = environment_dispatch_decision(false, false).await;
     assert_eq!(decisions.len(), 1);
     assert_eq!(decisions, vec![(false, true)]);
+}
+
+#[tokio::test]
+async fn evicted_setup_image_after_dispatch_lookup_runs_setup() {
+    let decisions = environment_dispatch_decision(true, true).await;
+    assert_eq!(decisions.len(), 1);
+    assert_eq!(decisions, vec![(true, true)]);
 }
 
 #[tokio::test]

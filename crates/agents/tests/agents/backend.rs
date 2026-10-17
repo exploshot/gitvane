@@ -37,6 +37,7 @@ const BASE_BYTES: &[u8] = b"base";
 const LAYER_BYTES: &[u8] = b"cached layer";
 const SCRATCH_BYTES: &[u8] = b"scratch";
 const CHANGED_SCRATCH_BYTES: &[u8] = b"scratcx";
+#[cfg(target_os = "macos")]
 const MODIFIED_SCRATCH_BYTE: u8 = 1;
 const CHANGED_LAYER_BYTES: &[u8] = b"changed cached layer";
 const TIMING_SAMPLE: Duration = Duration::from_millis(17);

@@ -216,6 +216,11 @@ impl AgentEnvironmentCache {
             return Ok(false);
         };
         let image = self.directory.join(image_name(key));
+        match fs::symlink_metadata(&image) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(failure("image_metadata", error)),
+        }
         let mut file = private_file(&image)?;
         let metadata = file.metadata().map_err(|error| failure("metadata", error))?;
         if metadata.len() != record.bytes {
@@ -362,6 +367,11 @@ impl AgentEnvironmentCache {
             return Ok(false);
         };
         let path = self.directory.join(image_name(key));
+        match fs::symlink_metadata(&path) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(failure("image_metadata", error)),
+        }
         let mut image = private_file(&path)?;
         if image.metadata().map_err(|error| failure("metadata", error))?.len() != record.bytes {
             return Err(failure("restore", "snapshot length changed"));

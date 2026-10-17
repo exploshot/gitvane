@@ -722,10 +722,7 @@ fn setup_skip_requires_matching_verified_restored_snapshot() {
     assert!(plan.setup_required(None).unwrap());
     cache.record_setup(&plan.snapshot_key).unwrap();
     assert!(plan.setup_required(None).unwrap());
-    assert!(matches!(
-        plan.setup_required(Some(&plan.snapshot_key)),
-        Err(Error::AgentRun { reason: AgentRunError::EnvironmentRestoreUnavailable })
-    ));
+    assert!(plan.setup_required(Some(&plan.snapshot_key)).unwrap());
     let image = directory.path().join("setup.img");
     std::fs::write(&image, b"snapshot").unwrap();
     cache.publish(&plan.snapshot_key, &image).unwrap();

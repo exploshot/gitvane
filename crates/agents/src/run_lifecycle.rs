@@ -812,7 +812,7 @@ impl AgentEnvironmentRun {
             return Ok(true);
         }
         if !self.cache.contains(&self.snapshot_key)? {
-            return Err(run_error(AgentRunError::EnvironmentRestoreUnavailable));
+            return Ok(true);
         }
         Ok(!self.cache.setup_recorded(&self.snapshot_key)?)
     }

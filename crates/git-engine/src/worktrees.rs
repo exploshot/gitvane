@@ -1664,13 +1664,12 @@ fn remove_worktree_internal(
         .canonicalize()
         .map_err(|error| repository_directory_error(repo.commondir(), error))?;
     let agent_root = common.join(crate::agent_worktrees::AGENT_WORKTREE_DIRECTORY);
-    let staging_parent = if checkout_parent.parent() == Some(agent_root.as_path()) {
-        common.as_path()
-    } else {
-        checkout_parent
-    };
     let name = removal_random_name(REMOVAL_STAGING_PREFIX)?;
-    let staging = staging_parent.join(&name);
+    let staging = if checkout_parent.parent() == Some(agent_root.as_path()) {
+        common.join(&name)
+    } else {
+        checkout_parent.join(&name)
+    };
     let staged = staging.join(STAGED_CHECKOUT_DIRECTORY);
     let staged_admin = common.join(removal_random_name(REMOVAL_ADMIN_STAGING_PREFIX)?);
     let setup = RemovalProvenance {
@@ -1693,9 +1692,13 @@ fn remove_worktree_internal(
         return Err(worktree_err(REMOVE_OPERATION, &error.to_string()));
     }
     #[cfg(unix)]
-    std::fs::File::open(staging_parent)
-        .and_then(|directory| directory.sync_all())
-        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
+    std::fs::File::open(
+        staging
+            .parent()
+            .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT))?,
+    )
+    .and_then(|directory| directory.sync_all())
+    .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
     write_staging_provenance_token(&staging, repo.commondir())?;
     let record = RemovalRecord {
         version: REMOVAL_RECORD_VERSION,

@@ -1690,19 +1690,7 @@ fn restore_recovery_checkout(
         .parent()
         .ok_or_else(|| Error::Git { operation: OPERATION, detail: OPERATION_ACTIVE.to_owned() })?;
     std::fs::remove_dir(directory)
-        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
-    #[cfg(unix)]
-    if merge_cleanup_metadata(
-        &merge_cleanup_journal_path(directory)
-            .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?,
-    )
-    .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?
-    .is_some()
-    {
-        finish_merge_cleanup_stage(linked, directory)
-            .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
-    }
-    Ok(())
+        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })
 }
 
 struct PruneRecovery {
@@ -2232,6 +2220,16 @@ fn cleanup_branch_inner(
                     &candidate.branch_name,
                     format!("{error}; backup cleanup failed: {cleanup_error}"),
                 )
+            })?;
+            #[cfg(unix)]
+            finish_merge_cleanup_stage(
+                &repo,
+                recovery
+                    .parent()
+                    .ok_or_else(|| refused(&candidate.branch_name, OPERATION_ACTIVE))?,
+            )
+            .map_err(|cleanup_error| {
+                partial_failure(path, &candidate.branch_name, cleanup_error.to_string())
             })?;
             return Err(error);
         }

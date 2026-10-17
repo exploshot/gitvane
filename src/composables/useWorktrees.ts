@@ -3,7 +3,7 @@ import { isRecord } from '@/composables/validation'
 import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
-import type { AgentLeaseStatus, AgentWorktreeLease, IpcError, IpcErrorCode, RepositoryStatus, Worktree, WorktreeState } from '@/types/generated/bindings'
+import type { AgentLeaseStatus, AgentWorktreeLease, IpcError, IpcErrorCode, RepositoryStatus, Worktree, WorktreePruneResult, WorktreeState } from '@/types/generated/bindings'
 
 export const IPC_ERROR_CODES = [
   'flow_version', 'flow_identity', 'flow_limits', 'flow_size', 'flow_node_id',
@@ -139,6 +139,31 @@ export function isWorktree(value: unknown): value is Worktree {
 export function isWorktreeList(value: unknown): value is Worktree[] {
   return Array.isArray(value) && value.every(isWorktree)
     && new Set(value.map((worktree) => worktree.path)).size === value.length
+}
+
+export function isWorktreePruneResult(value: unknown): value is WorktreePruneResult {
+  if (!isRecord(value) || !isWorktreeList(value.prunedRegistrations)
+    || !Array.isArray(value.recoveredStagedPaths) || !Array.isArray(value.unrecoveredStagedPaths)
+    || !Array.isArray(value.stagedPathOutcomes)) return false
+  const paths = [...value.recoveredStagedPaths, ...value.unrecoveredStagedPaths]
+  if (!paths.every(path => typeof path === 'string' && path.trim().length > 0)) return false
+  if (!value.stagedPathOutcomes.every(outcome => isRecord(outcome)
+    && typeof outcome.path === 'string' && outcome.path.trim().length > 0
+    && (outcome.status === 'completed' || outcome.status === 'requiresAttention'))) return false
+  const outcomes = new Map(value.stagedPathOutcomes.map(outcome => [outcome.path, outcome.status]))
+  return outcomes.size === value.stagedPathOutcomes.length
+    && value.unrecoveredStagedPaths.every(path => outcomes.get(path) === 'requiresAttention')
+    && value.recoveredStagedPaths.every(path => outcomes.get(path) === 'completed')
+}
+
+export function worktreePruneAttention(result: WorktreePruneResult): IpcError | null {
+  const paths = result.stagedPathOutcomes
+    .filter(outcome => outcome.status === 'requiresAttention')
+    .map(outcome => outcome.path)
+  return paths.length === 0 ? null : {
+    code: 'worktree_prune_requires_attention',
+    message: WORKTREE_COPY.pruneAttention(paths),
+  }
 }
 
 function isRepositoryStatus(value: unknown): value is RepositoryStatus {

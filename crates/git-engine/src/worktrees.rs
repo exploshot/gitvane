@@ -21,6 +21,8 @@ use shared_types::{
     WorktreeState, WorktreeStateRead, WorktreeUnavailableReason,
 };
 
+pub use shared_types::{StagedPathOutcome, StagedPathStatus, WorktreePruneResult};
+
 use crate::{
     agent_worktrees::agent_checkout_path,
     checkout::{branch_merge_status, create_branch_at_revision, delete_branch},
@@ -2582,29 +2584,6 @@ pub fn current_worktree_path(repo_path: &str) -> Result<Option<String>, Error> {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorktreePruneResult {
-    pub pruned_registrations: Vec<Worktree>,
-    pub recovered_staged_paths: Vec<String>,
-    pub unrecovered_staged_paths: Vec<String>,
-    pub staged_path_outcomes: Vec<StagedPathOutcome>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StagedPathOutcome {
-    pub path: String,
-    pub status: StagedPathStatus,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum StagedPathStatus {
-    Completed,
-    RequiresAttention,
-}
-
 pub fn prune_worktrees(repo_path: &str) -> Result<WorktreePruneResult, Error> {
     prune_worktrees_with(repo_path, |_| Ok(()))
 }
@@ -3574,41 +3553,66 @@ fn recover_pending_removal_setup(
     }
     before_recovery(&provenance.staging_directory)
         .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
-    match std::fs::symlink_metadata(&provenance.staging_directory) {
-        Ok(metadata) if metadata.is_dir() => {
-            let entries = std::fs::read_dir(&provenance.staging_directory)
-                .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
-            let mut paths = Vec::new();
-            for entry in entries {
-                let entry =
-                    entry.map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
-                let name = entry.file_name();
-                if ![REMOVAL_PROVENANCE_FILE, REMOVAL_REPOSITORY_IDENTITY_FILE, MACOS_FINDER_FILE]
-                    .iter()
-                    .any(|allowed| name == std::ffi::OsStr::new(*allowed))
-                    || !entry
-                        .file_type()
-                        .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?
-                        .is_file()
+    #[cfg(unix)]
+    let mut stage_identity = None;
+    let removed = crate::staged_directory_removal::remove_staged_directory_until_done(|| {
+        match std::fs::symlink_metadata(&provenance.staging_directory) {
+            Ok(metadata) if metadata.is_dir() => {
+                #[cfg(unix)]
                 {
-                    return Ok(None);
+                    let identity = (metadata.dev(), metadata.ino());
+                    if stage_identity.is_some_and(|recorded| recorded != identity) {
+                        return Err(std::io::ErrorKind::InvalidData.into());
+                    }
+                    stage_identity = Some(identity);
                 }
-                paths.push(entry.path());
             }
-            for path in paths {
-                std::fs::remove_file(path)
-                    .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+            Ok(_) => return Err(std::io::ErrorKind::InvalidData.into()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(true),
+            Err(error) => return Err(error),
+        }
+        let mut paths = Vec::new();
+        for entry in std::fs::read_dir(&provenance.staging_directory)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if ![REMOVAL_PROVENANCE_FILE, REMOVAL_REPOSITORY_IDENTITY_FILE, MACOS_FINDER_FILE]
+                .iter()
+                .any(|allowed| name == std::ffi::OsStr::new(*allowed))
+                || !entry.file_type()?.is_file()
+            {
+                return Err(std::io::ErrorKind::InvalidData.into());
             }
-            match std::fs::remove_dir(&provenance.staging_directory) {
+            paths.push(entry.path());
+        }
+        for path in paths {
+            match std::fs::remove_file(path) {
                 Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::DirectoryNotEmpty => {
-                    return Ok(None);
-                }
-                Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+                Err(error) => return Err(error),
             }
         }
-        Ok(_) => return Ok(None),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        before_recovery(&provenance.staging_directory)?;
+        #[cfg(unix)]
+        {
+            let metadata = std::fs::symlink_metadata(&provenance.staging_directory)?;
+            if !metadata.is_dir() || stage_identity != Some((metadata.dev(), metadata.ino())) {
+                return Err(std::io::ErrorKind::InvalidData.into());
+            }
+        }
+        match std::fs::remove_dir(&provenance.staging_directory) {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::DirectoryNotEmpty => Ok(false),
+            Err(error) => Err(error),
+        }
+    });
+    match removed {
+        Ok(true) => {}
+        Ok(false) => {
+            return Err(Error::WorktreePruneRequiresAttention {
+                path: provenance.staging_directory.clone(),
+            });
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => return Ok(None),
         Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
     }
     #[cfg(unix)]

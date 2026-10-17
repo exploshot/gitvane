@@ -1744,6 +1744,88 @@ fn prune_finishes_removal_setup_crashes_before_and_during_provenance_publication
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn prune_retries_finder_file_added_after_setup_scan() {
+    let fixture = build_fixture("removal-setup-late-finder");
+    let removal = recorded_removal(&fixture);
+    let common = fixture.repo.commondir().canonicalize().expect("common Git directory");
+    let token = removal.staging.file_name().expect("stage token").to_str().expect("UTF-8 token");
+    let setup = serde_json::json!({
+        "repository_identity": common,
+        "original_checkout": removal.checkout,
+        "admin": removal.admin,
+        "staging_directory": removal.staging,
+        "token": token,
+        "setup_pending": true,
+    });
+    std::fs::write(&removal.marker, serde_json::to_vec(&setup).expect("setup bytes"))
+        .expect("setup marker");
+    let mut stage_calls = 0;
+
+    let result = git_engine::prune_worktrees_with(repo_path(&fixture), |path| {
+        if path == removal.staging.as_path() {
+            stage_calls += 1;
+            if stage_calls == 2 {
+                std::fs::write(path.join(MACOS_FINDER_FILE), b"late Finder metadata")?;
+            }
+        }
+        Ok(())
+    })
+    .expect("setup replay must retry");
+
+    assert!(stage_calls >= 2);
+    assert!(!result.recovered_staged_paths.is_empty());
+    assert!(
+        result.recovered_staged_paths.contains(&removal.staging.to_string_lossy().into_owned())
+    );
+    assert!(result.unrecovered_staged_paths.is_empty());
+    assert!(!removal.marker.exists());
+    assert!(!removal.staging.exists());
+    assert!(removal.checkout.is_dir());
+    assert!(removal.admin.is_dir());
+}
+
+#[cfg(unix)]
+#[test]
+fn prune_setup_finder_race_exhaustion_retains_record() {
+    let fixture = build_fixture("removal-setup-repeated-finder");
+    let removal = recorded_removal(&fixture);
+    let common = fixture.repo.commondir().canonicalize().expect("common Git directory");
+    let token = removal.staging.file_name().expect("stage token").to_str().expect("UTF-8 token");
+    let setup = serde_json::json!({
+        "repository_identity": common,
+        "original_checkout": removal.checkout,
+        "admin": removal.admin,
+        "staging_directory": removal.staging,
+        "token": token,
+        "setup_pending": true,
+    });
+    std::fs::write(&removal.marker, serde_json::to_vec(&setup).expect("setup bytes"))
+        .expect("setup marker");
+    let mut stage_calls = 0;
+
+    let error = git_engine::prune_worktrees_with(repo_path(&fixture), |path| {
+        if path == removal.staging.as_path() {
+            stage_calls += 1;
+            if stage_calls >= 2 {
+                std::fs::write(path.join(MACOS_FINDER_FILE), b"repeated Finder metadata")?;
+            }
+        }
+        Ok(())
+    })
+    .expect_err("repeated arrivals require attention");
+
+    assert!(stage_calls >= 2);
+    assert!(
+        matches!(error, Error::WorktreePruneRequiresAttention { path } if path == removal.staging)
+    );
+    assert!(removal.marker.exists());
+    assert!(removal.staging.join(MACOS_FINDER_FILE).exists());
+    assert!(removal.checkout.is_dir());
+    assert!(removal.admin.is_dir());
+}
+
 #[test]
 fn removal_setup_record_is_published_before_stage_creation() {
     let source = include_str!("../src/worktrees.rs");

@@ -106,7 +106,9 @@ beforeEach(() => {
   commands.addWorktree.mockResolvedValue({ status: 'ok', data: { worktree: linked, isCurrent: false, status } })
   commands.removeWorktree.mockResolvedValue({ status: 'ok', data: { worktree: linked, isCurrent: false, status } })
   commands.removeWorktreeRegistration.mockResolvedValue({ status: 'ok', data: { worktree: linked, isCurrent: false, status } })
-  commands.pruneWorktrees.mockResolvedValue({ status: 'ok', data: [prunable] })
+  commands.pruneWorktrees.mockResolvedValue({ status: 'ok', data: {
+    prunedRegistrations: [prunable], recoveredStagedPaths: [], unrecoveredStagedPaths: [], stagedPathOutcomes: [],
+  } })
   commands.setWorktreeLock.mockResolvedValue({ status: 'ok', data: { worktree: locked, isCurrent: false, status } })
   commands.removeWorktreeWithBranch.mockResolvedValue({ status: 'ok', data: { worktree: linked, isCurrent: false, status } })
   commands.previewDestructiveOperation.mockImplementation((_repo: string, operation: DestructiveOperation) =>

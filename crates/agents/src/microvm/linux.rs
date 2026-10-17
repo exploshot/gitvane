@@ -99,7 +99,7 @@ const APPARMOR_VIRTIO_CURRENT: &str = "gitvane-virtiofsd (enforce)";
 pub const CHILD_APPARMOR_FAILURE_ERRNO: i32 = 0x4756_0001;
 pub const CHILD_USER_NAMESPACE_FAILURE_ERRNO: i32 = 0x4756_0002;
 pub const CHILD_SIDECAR_FAILURE_ERRNO: i32 = 0x4756_0003;
-pub const CHILD_ISOLATION_FAILURE_ERRNO: i32 = 0x4756_0004;
+const CHILD_ISOLATION_FAILURE_ERRNO: i32 = 0x4756_0004;
 const HELD_SHARE_PATH: &str = ".";
 const VSOCK_OK_PREFIX: &[u8] = b"OK ";
 const POWER_BUTTON_SUCCESS: &[u8] = b"HTTP/1.1 204 ";
@@ -457,6 +457,9 @@ pub trait LinuxHost: Send + Sync {
     fn current_apparmor_label(&self) -> Result<String>;
     fn enter_user_namespace(&self) -> bool;
     fn require_apparmor_profile(&self, profile: &'static [u8]) -> Result<bool>;
+    fn child_close_range(&self) -> ChildCloseRange {
+        ChildCloseRange::System
+    }
     fn child_profile(&self, profile: &'static [u8]) -> &'static [u8] {
         profile
     }
@@ -1129,6 +1132,7 @@ impl LinuxDriver {
             host.enter_user_namespace(),
             Some(share),
             virtio_profile_required.then(|| host.child_profile(APPARMOR_VIRTIO)),
+            host.child_close_range(),
         );
         let child = virtio
             .spawn()
@@ -1171,6 +1175,7 @@ impl LinuxDriver {
             false,
             None,
             vm_profile_required.then(|| host.child_profile(APPARMOR_CLOUD)),
+            host.child_close_range(),
         );
         let child = vm
             .spawn()
@@ -1570,6 +1575,12 @@ pub enum ChildSetupStep {
     UserNamespace,
 }
 
+#[derive(Clone, Copy)]
+pub enum ChildCloseRange {
+    System,
+    Fail(i32),
+}
+
 pub fn child_setup_steps(
     user_namespace: bool,
     apparmor_profile: Option<&'static [u8]>,
@@ -1590,6 +1601,7 @@ fn prepare_child(
     user_namespace: bool,
     working_directory: Option<&File>,
     apparmor_profile: Option<&'static [u8]>,
+    close_range: ChildCloseRange,
 ) {
     command.env_clear().env("PATH", CHILD_PATH);
     let descriptors: Vec<i32> = files.iter().map(|file| file.as_raw_fd()).collect();
@@ -1611,14 +1623,21 @@ fn prepare_child(
                 if libc::getppid() != parent_pid {
                     return Err(io::Error::from_raw_os_error(libc::ECHILD));
                 }
-                if libc::syscall(
-                    libc::SYS_close_range,
-                    FIRST_NON_STD_FD,
-                    u32::MAX,
-                    libc::CLOSE_RANGE_CLOEXEC,
-                ) != 0
-                {
-                    return Err(io::Error::last_os_error());
+                match close_range {
+                    ChildCloseRange::System => {
+                        if libc::syscall(
+                            libc::SYS_close_range,
+                            FIRST_NON_STD_FD,
+                            u32::MAX,
+                            libc::CLOSE_RANGE_CLOEXEC,
+                        ) != 0
+                        {
+                            return Err(io::Error::last_os_error());
+                        }
+                    }
+                    ChildCloseRange::Fail(errno) => {
+                        return Err(io::Error::from_raw_os_error(errno));
+                    }
                 }
                 for descriptor in &descriptors {
                     if libc::fcntl(*descriptor, libc::F_SETFD, 0) != 0 {
@@ -1873,7 +1892,7 @@ fn socket_residue(path: &Path) -> TeardownResidue {
 fn refused(stage: MicroVmStage, reason: MicroVmRefusal) -> Error {
     Error::MicroVmRefused { stage, reason }
 }
-pub fn child_isolation_error(error: io::Error) -> io::Error {
+fn child_isolation_error(error: io::Error) -> io::Error {
     if error.raw_os_error() == Some(CHILD_USER_NAMESPACE_FAILURE_ERRNO) {
         error
     } else {

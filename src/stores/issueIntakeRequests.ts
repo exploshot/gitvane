@@ -48,9 +48,7 @@ function publishTrackerUnconfigured(path: string): void {
 }
 
 function publishIssueIntakeUnavailable(repoPath: string | null, message: string): void {
-  const messages = useMessagesStore()
-  if (messages.items.some(item => item.text === message)) return
-  messages.add({ key: `repository-issues:state:${repoPath ?? ''}`,
+  useMessagesStore().add({ key: `repository-issues:state:${repoPath ?? ''}`,
     severity: repoPath === null ? 'warning' : 'error', source: copy.title, text: message })
 }
 

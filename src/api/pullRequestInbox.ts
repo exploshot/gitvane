@@ -248,11 +248,19 @@ export async function pollPullRequestInbox(): Promise<PrInboxPollOutcome> {
   return validated(unwrapIpc(await commands.pollPullRequestInbox(), PullRequestInboxApiError), isPollOutcome)
 }
 
-export async function listPullRequestInbox(request: Omit<PrInboxListRequest, 'providerAccountId'> & { providerAccountId?: string | null }): Promise<PrInboxPage> {
-  const commandRequest = { ...request, providerAccountId: request.providerAccountId ?? null }
+export async function listPullRequestInbox(request: Omit<PrInboxListRequest, 'providerAccountId' | 'connectionId'>
+  & { providerAccountId?: string | null; connectionId?: string | null }): Promise<PrInboxPage> {
+  const commandRequest = { ...request, providerAccountId: request.providerAccountId ?? null,
+    connectionId: request.connectionId ?? null }
   const page = validated(unwrapIpc(await commands.listPullRequestInbox(commandRequest), PullRequestInboxApiError), isPrInboxPage)
   if (request.providerAccountId !== undefined && request.providerAccountId !== null
-    && page.accounts.some(account => account.providerAccountId !== request.providerAccountId)) {
+    && (page.accounts.some(account => account.providerAccountId !== request.providerAccountId)
+      || page.items.some(row => row.providerAccountId !== request.providerAccountId))) {
+    throw new PullRequestInboxApiError({ code: 'validation', message: PR_INBOX_COPY.invalidPayload })
+  }
+  if (request.connectionId !== undefined && request.connectionId !== null
+    && (page.accounts.some(account => account.connectionId !== request.connectionId)
+      || page.items.some(row => row.connectionId !== request.connectionId))) {
     throw new PullRequestInboxApiError({ code: 'validation', message: PR_INBOX_COPY.invalidPayload })
   }
   const seen = new Set<string>()

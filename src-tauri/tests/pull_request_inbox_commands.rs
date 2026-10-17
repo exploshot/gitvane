@@ -10,6 +10,7 @@ use gitvane_core::inbox_filters::{
     list_saved_pr_inbox_filters_impl, set_pr_inbox_last_used_filter_impl,
     upsert_saved_pr_inbox_filter_impl,
 };
+use gitvane_core::pull_request_inbox::list_pull_request_inbox_service_scoped;
 use gitvane_core::pull_request_teams::TeamMembershipSource;
 use ngg::provider_commands::ProviderService;
 use ngg::pull_request_inbox_commands::{
@@ -544,6 +545,7 @@ async fn sweep_covers_every_connected_account_and_reports_reconnect_and_failures
             filter: every_row(),
             limit: 50,
             provider_account_id: None,
+            connection_id: None,
         },
         &clock,
     )
@@ -658,6 +660,7 @@ async fn an_account_that_was_never_swept_is_reported_as_never_synced() {
             filter: every_row(),
             limit: 50,
             provider_account_id: None,
+            connection_id: None,
         },
         &clock,
     )
@@ -718,6 +721,7 @@ async fn listing_honours_the_draft_filter() {
             filter: every_row(),
             limit: 50,
             provider_account_id: None,
+            connection_id: None,
         },
         &clock,
     )
@@ -744,6 +748,7 @@ async fn listing_honours_the_draft_filter() {
             filter: PrInboxFilter { query: None, include_drafts: false },
             limit: 50,
             provider_account_id: None,
+            connection_id: None,
         },
         &clock,
     )
@@ -807,6 +812,7 @@ async fn failed_sweep_keeps_the_signal_validators_uncommitted() {
             filter: every_row(),
             limit: 1,
             provider_account_id: None,
+            connection_id: None,
         },
         &clock,
     )
@@ -1091,7 +1097,7 @@ async fn saved_filters_round_trip_and_last_used_filter_is_restored() {
 }
 
 #[tokio::test]
-async fn restored_account_without_credentials_is_reported_as_reconnect_required() {
+async fn restored_account_without_credentials_is_reported_as_reconnect_required() -> Result<()> {
     let directory = TempDir::new().unwrap();
     let database = sql_store(&directory);
     for id in [7, 8, 9] {
@@ -1134,6 +1140,26 @@ async fn restored_account_without_credentials_is_reported_as_reconnect_required(
     ];
     assert_eq!(reconnect.len(), expected_reconnect.len());
     assert_eq!(reconnect, expected_reconnect);
+
+    let target = profile(8).account.connection_id;
+    let page = list_pull_request_inbox_service_scoped(
+        &service,
+        &sql,
+        None,
+        PrInboxListRequest {
+            bucket: PrInboxBucket::Authored,
+            filter: every_row(),
+            limit: 50,
+            provider_account_id: None,
+            connection_id: Some(target.clone()),
+        },
+        &TestClock::new(BASE_TIMESTAMP),
+    )
+    .await?;
+    assert_eq!(page.accounts.len(), 1);
+    assert_eq!(page.accounts[0].connection_id, target);
+    assert_eq!(page.accounts[0].provider_account_id, None);
+    Ok(())
 }
 
 #[tokio::test]

@@ -176,7 +176,7 @@ describe('pull request inbox store', () => {
     const store = usePullRequestInboxStore()
     await store.initialize()
     await store.initialize()
-    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledWith({ bucket: 'authored', filter: { query: null, includeDrafts: true }, limit: PR_INBOX_LIST_LIMIT, providerAccountId: null })
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledWith({ bucket: 'authored', filter: { query: null, includeDrafts: true }, limit: PR_INBOX_LIST_LIMIT, providerAccountId: null, connectionId: null })
     expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(2)
     expect(store.rows).toHaveLength(2)
     expect(store.rows.filter((row) => row.isDraft)).toHaveLength(1)
@@ -377,6 +377,7 @@ describe('pull request inbox store', () => {
     expect(mockCommands.listPullRequestInbox).toHaveBeenLastCalledWith({
       bucket: 'reviewRequested', filter: { query: null, includeDrafts: true }, limit: PR_INBOX_COUNT_ONLY_LIMIT,
       providerAccountId: complete.providerAccountId,
+      connectionId: null,
     })
   })
 
@@ -405,6 +406,7 @@ describe('pull request inbox store', () => {
     expect(mockCommands.listPullRequestInbox).toHaveBeenCalledWith({
       bucket: 'authored', filter: { query: null, includeDrafts: true }, limit: PR_INBOX_COUNT_ONLY_LIMIT,
       providerAccountId: first.providerAccountId,
+      connectionId: null,
     })
     expect(store.accountStatuses.map(account => account.providerAccountId)).toEqual([
       second.providerAccountId, first.providerAccountId,
@@ -428,7 +430,7 @@ describe('pull request inbox store', () => {
       unscopedAttempts += 1
       return unscopedAttempts === 1
         ? { status: 'error', error: { code: 'provider', message: 'Reconnect status unavailable' } }
-        : ok(inboxPage('authored', [], [knownUpdated, reconnectUpdated]))
+        : ok(inboxPage('authored', [], [reconnectUpdated]))
     })
 
     await store.refreshAccountStatuses()
@@ -437,6 +439,7 @@ describe('pull request inbox store', () => {
     expect(mockCommands.listPullRequestInbox).toHaveBeenCalledWith({
       bucket: 'authored', filter: { query: null, includeDrafts: true }, limit: PR_INBOX_COUNT_ONLY_LIMIT,
       providerAccountId: null,
+      connectionId: reconnect.connectionId,
     })
     const failures = useMessagesStore().items.filter(item => item.identity.kind === 'pr-inbox-status-refresh')
     expect(failures.length).toBeGreaterThan(0)
@@ -449,6 +452,7 @@ describe('pull request inbox store', () => {
     expect(mockCommands.listPullRequestInbox).toHaveBeenCalledWith({
       bucket: 'authored', filter: { query: null, includeDrafts: true }, limit: PR_INBOX_COUNT_ONLY_LIMIT,
       providerAccountId: null,
+      connectionId: reconnect.connectionId,
     })
     expect(store.accountStatuses).toEqual([knownUpdated, reconnectUpdated])
     expect(useMessagesStore().items.filter(item => item.identity.kind === 'pr-inbox-status-refresh')).toHaveLength(0)
@@ -951,7 +955,7 @@ describe('pull request inbox store', () => {
     expect(relaunched.filter).toEqual(filter)
     expect(relaunched.savedFilterId).toBe('saved-1')
     expect(relaunched.filterFields).toEqual({ title: 'fix', repository: 'widgets' })
-    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledWith({ bucket: 'authored', filter, limit: PR_INBOX_LIST_LIMIT, providerAccountId: null })
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledWith({ bucket: 'authored', filter, limit: PR_INBOX_LIST_LIMIT, providerAccountId: null, connectionId: null })
   })
 
   it('restores an unsaved last-used filter and drops a saved id that no longer exists', async () => {

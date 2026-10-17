@@ -204,6 +204,21 @@ it('shows unavailable when a linked provider repository disappears from the cach
   expect(useMessagesStore().items.some(item => item.text === copy.unavailable)).toBe(true)
 })
 
+it('records the same unavailable failure once for each repository', async () => {
+  ipc.mapLinkedProviderRepository.mockResolvedValue({ status: 'error', error: {
+    code: PROVIDER_LINK_RECORD_MISSING_CODE, message: 'provider repository missing',
+  } })
+  const paths = ['/repos/first', '/repos/second']
+  const wrappers = paths.map(repoPath => mount(GcIssueIntake, { props: { repoPath } }))
+  await flushPromises()
+
+  expect(wrappers.every(wrapper => wrapper.attributes('data-issues-state') === 'unavailable')).toBe(true)
+  const failures = useMessagesStore().items.filter(item => item.text === copy.unavailable)
+  expect(failures).toHaveLength(paths.length)
+  for (const repoPath of paths) expect(failures).toContainEqual(
+    expect.objectContaining({ key: `repository-issues:state:${repoPath}`, count: 1, severity: 'error' }))
+})
+
 it('shows unavailable without a toast when a linked GitLab project was deleted', async () => {
   const gitlabAccount = { ...account, connectionId: 'gitlab|2', kind: 'gitLab', accountId: '2',
     apiOrigin: 'https://gitlab.com/api/v4', webOrigin: 'https://gitlab.com',

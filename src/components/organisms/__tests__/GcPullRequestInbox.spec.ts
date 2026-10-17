@@ -693,6 +693,39 @@ describe('GcPullRequestInbox', () => {
     expect(wrapper.find('[data-ui="pr-inbox.load-error"]').exists()).toBe(true)
   })
 
+  it('retries only the failed restored account when two accounts lack provider IDs', async () => {
+    const restored = statuses.filter(status => status.providerAccountId === null)
+    expect(restored).toHaveLength(2)
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [], restored)))
+    const wrapper = await mountInbox()
+    const store = usePullRequestInboxStore()
+    mockCommands.listPullRequestInbox.mockClear().mockResolvedValue({
+      status: 'error', error: { code: 'provider', message: 'Status unavailable' },
+    })
+
+    await store.refreshAccountStatuses()
+    await flushPromises()
+    const failures = useMessagesStore().items.filter(item => item.identity.kind === 'pr-inbox-status-refresh')
+    expect(failures).toHaveLength(restored.length)
+    expect(new Set(failures.map(item => item.key)).size).toBe(restored.length)
+    expect(wrapper.find('[data-ui="pr-inbox.load-error"]').exists()).toBe(true)
+
+    mockCommands.listPullRequestInbox.mockClear().mockImplementation(async (request: { connectionId: string | null }) =>
+      ok(inboxPage('authored', [], restored.filter(status => status.connectionId === request.connectionId))))
+    await useMessagesStore().act(failures[0]!.id)
+    await flushPromises()
+
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledOnce()
+    expect(mockCommands.listPullRequestInbox.mock.calls[0]?.[0]).toEqual(expect.objectContaining({
+      providerAccountId: null, connectionId: restored[0]?.connectionId,
+    }))
+    expect(useMessagesStore().items.filter(item => item.identity.kind === 'pr-inbox-status-refresh')).toEqual([
+      expect.objectContaining({ key: failures[1]?.key, count: 1 }),
+    ])
+    expect(store.accountStatuses).toHaveLength(restored.length)
+    expect(wrapper.find('[data-ui="pr-inbox.load-error"]').exists()).toBe(true)
+  })
+
   it('labels only provider update times, never the local fetch time', async () => {
     const wrapper = await mountInbox()
     expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(3)

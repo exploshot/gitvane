@@ -208,6 +208,141 @@ struct LinkedReplayFixture {
 }
 
 #[cfg(unix)]
+struct DetachedReplayFixture {
+    _repository_root: tempfile::TempDir,
+    _checkout_root: tempfile::TempDir,
+    repo: git2::Repository,
+    checkout: std::path::PathBuf,
+    staged: std::path::PathBuf,
+    staging: std::path::PathBuf,
+    record: std::path::PathBuf,
+    pointer: std::path::PathBuf,
+}
+
+#[cfg(unix)]
+fn detached_replay_fixture() -> DetachedReplayFixture {
+    let repository_root = tempfile::tempdir().expect("repository root");
+    let checkout_root = tempfile::tempdir().expect("checkout root");
+    let repo_path = repository_root.path().join("repo");
+    let repo = git2::Repository::init(&repo_path).expect("repository");
+    std::fs::write(repo_path.join("tracked"), b"tracked").expect("tracked file");
+    let checkout = checkout_root.path().join("linked");
+    let tip = {
+        let mut index = repo.index().expect("index");
+        index.add_path(std::path::Path::new("tracked")).expect("stage tracked file");
+        let tree_id = index.write_tree().expect("tree ID");
+        let tree = repo.find_tree(tree_id).expect("tree");
+        let signature = git2::Signature::now("Test", "test@example.com").expect("signature");
+        let tip = repo
+            .commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[])
+            .expect("initial commit");
+        let commit = repo.find_commit(tip).expect("commit");
+        let branch = repo.branch("feature", &commit, false).expect("feature branch");
+        let mut options = git2::WorktreeAddOptions::new();
+        options.reference(Some(branch.get()));
+        repo.worktree("feature", &checkout, Some(&options)).expect("linked worktree");
+        tip
+    };
+    let linked = git2::Repository::open(&checkout).expect("linked repository");
+    let staged = git_engine::stage_merge_cleanup_worktree_with(
+        &repo,
+        checkout.to_str().expect("checkout path"),
+        "feature",
+        "refs/heads/feature",
+        |_, _| Ok(()),
+    )
+    .expect("stage linked checkout");
+    linked.set_workdir(&staged, false).expect("set staged workdir");
+    linked.set_head_detached(tip).expect("detach HEAD");
+    assert!(!linked.head().expect("detached HEAD").is_branch());
+    let staging = staged.parent().expect("staging directory").to_path_buf();
+    let record = git_engine::merge_cleanup_journal_path(&staging).expect("journal path");
+    let pointer = repo.commondir().join(format!(
+        "{TEST_JOURNAL_POINTER_PREFIX}{}.json",
+        staging.file_name().expect("staging name").to_string_lossy()
+    ));
+    DetachedReplayFixture {
+        _repository_root: repository_root,
+        _checkout_root: checkout_root,
+        repo,
+        checkout,
+        staged,
+        staging,
+        record,
+        pointer,
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_replay_reattaches_branch_without_recorded_backup() {
+    let fixture = detached_replay_fixture();
+    git_engine::prune_worktrees(
+        fixture.repo.workdir().expect("workdir").to_str().expect("repository path"),
+    )
+    .expect("replay detached checkout");
+
+    let linked = git2::Repository::open(&fixture.checkout).expect("restored linked repository");
+    assert_eq!(linked.head().expect("branch HEAD").name(), Some("refs/heads/feature"));
+    assert!(fixture.checkout.join("tracked").is_file());
+    assert!(!fixture.staging.exists());
+    assert!(!fixture.record.exists());
+    assert!(!fixture.pointer.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_replay_cleans_partial_backup_copy() {
+    use std::os::unix::fs::MetadataExt;
+
+    let fixture = detached_replay_fixture();
+    let backup_staging = tempfile::Builder::new()
+        .prefix("gitvane-merge-cleanup-")
+        .tempdir_in(fixture.staging.parent().expect("staging root"))
+        .expect("backup staging")
+        .keep();
+    let backup = backup_staging.join("recovery");
+    std::fs::create_dir(&backup).expect("partial backup directory");
+    std::fs::write(backup.join("tracked"), b"partial").expect("partial backup file");
+    let metadata = std::fs::symlink_metadata(&backup_staging).expect("backup staging metadata");
+    let mut record: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&fixture.record).expect("journal"))
+            .expect("parse journal");
+    record["backup"] = serde_json::json!({
+        "path": backup.clone(),
+        "identity": null,
+        "directory_identity": [metadata.dev(), metadata.ino()],
+        "snapshot": null,
+    });
+    std::fs::write(&fixture.record, serde_json::to_vec(&record).expect("journal bytes"))
+        .expect("write interrupted backup journal");
+    std::fs::File::open(&fixture.record).expect("journal file").sync_all().expect("sync journal");
+    std::fs::File::open(fixture.staging.parent().expect("staging root"))
+        .expect("staging root")
+        .sync_all()
+        .expect("sync staging root");
+    let late = backup.join("late");
+    std::fs::write(&late, b"late file").expect("late backup child");
+    let path = fixture.repo.workdir().expect("workdir").to_str().expect("repository path");
+
+    let first = git_engine::prune_worktrees(path);
+    assert!(matches!(first, Err(shared_errors::Error::Git { .. })));
+    assert_eq!(std::fs::read(&late).expect("late child retained"), b"late file");
+    assert!(fixture.record.is_file());
+    std::fs::remove_file(late).expect("remove late child");
+    git_engine::prune_worktrees(path).expect("replay partial backup");
+
+    let linked = git2::Repository::open(&fixture.checkout).expect("restored linked repository");
+    assert_eq!(linked.head().expect("branch HEAD").name(), Some("refs/heads/feature"));
+    assert!(fixture.checkout.join("tracked").is_file());
+    assert!(!fixture.staged.exists());
+    assert!(!backup_staging.exists());
+    assert!(!fixture.staging.exists());
+    assert!(!fixture.record.exists());
+    assert!(!fixture.pointer.exists());
+}
+
+#[cfg(unix)]
 fn linked_replay_fixture() -> LinkedReplayFixture {
     linked_replay_fixture_with_interruption(false)
 }

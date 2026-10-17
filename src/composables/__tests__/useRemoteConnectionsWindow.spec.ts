@@ -177,6 +177,8 @@ describe('useRemoteConnectionsWindow', () => {
     let finishConnect!: (result: { status: 'ok'; data: unknown }) => void
     mocks.connect.mockImplementationOnce(() => new Promise(resolve => { finishConnect = resolve }))
     const reopen = useDashboardRepositoriesStore(pinia).openRecentRepository(RECENT_URI)
+    await flushPromises()
+    expect(mocks.connect).toHaveBeenCalledTimes(2)
     expect(store.connecting).toBe(true)
     emit(REMOTE_EVENT_NAME, { schemaVersion: 1, endpoint: ENDPOINT, sessionId: SESSION, incarnation: INCARNATION,
       event: { type: 'disconnected', reason: 'transportLost', cause: null } })

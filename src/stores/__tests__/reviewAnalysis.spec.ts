@@ -421,6 +421,25 @@ describe('review analysis store', () => {
     expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(2)
   })
 
+  it.each(['dismiss', 'clear'] as const)('clears review failure state through the message %s action', async operation => {
+    const { store } = await mountedFailure()
+    const messages = useMessagesStore()
+    expect(Object.keys(store.active.failures).length).toBeGreaterThanOrEqual(1)
+    expect(messages.items.filter(item => item.identity.kind === 'review-analysis')).toHaveLength(1)
+    const panel = mount(GcMessages, { attachTo: document.body })
+    await panel.get('[data-ui="messages.trigger"]').trigger('click')
+    await flushPromises()
+    const button = document.body.querySelector<HTMLButtonElement>(`[data-ui="messages.${operation}"]`)
+    expect(button).not.toBeNull()
+    button?.click()
+    await flushPromises()
+    expect(Object.keys(store.active.failures)).toHaveLength(0)
+    expect(store.active.error).toBeNull()
+    store.publishToastFailure({ kind: 'mount' })
+    expect(messages.items.filter(item => item.identity.kind === 'review-analysis')).toHaveLength(0)
+    panel.unmount()
+  })
+
   it('dismisses a failed review when navigation leaves the review route', async () => {
     const { wrapper, store, toast } = await mountedFailure(true)
     const update = vi.spyOn(store, 'publishToastFailure')

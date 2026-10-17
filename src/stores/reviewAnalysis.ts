@@ -760,6 +760,16 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         source: REVIEW_ANALYSIS_COPY.title,
         text: message,
         detail,
+        onDismiss: () => {
+          record.failures = {}
+          record.pageErrors = {}
+          record.pageErrorCodes = {}
+          record.pageErrorDetails = {}
+          record.pageRecoveries = {}
+          syncFailure(record)
+          toasts.remove(activeToastKey)
+          toasts.remove(messageKey)
+        },
         action: {
           label: actionLabel,
           disabled: () => running || !canRetry(),

@@ -111,10 +111,13 @@ beforeEach(() => {
 describe('dependency integration', () => {
   it('publishes one analysis failure from a mounted consumer', async () => {
     commands.analyzeDependencies.mockResolvedValue({ status: 'error', error: { code: 'transport', message: 'Analysis failed' } })
+    const owner = useDependencyInsightsStore()
+    const analyze = vi.spyOn(owner, 'analyzeDiff')
     const context: DependencyDiffContext = { repoPath: REPO, reviewTabId: null, headRevision: HEAD, baseRevision: BASE,
       path: PATH, hunks: historyFile.hunks, surface: 'history' }
     const wrapper = mount(GcDependencyDiffInsights, { props: { context } })
     await flushPromises()
+    expect(analyze).toHaveBeenCalledTimes(1)
     expect(commands.analyzeDependencies).toHaveBeenCalledTimes(1)
     expect(useMessagesStore().items.filter(item => item.text === 'Analysis failed')).toHaveLength(1)
     wrapper.unmount()
@@ -513,10 +516,13 @@ describe('dependency integration', () => {
     }))
     const file = { ...historyFile, oldPath: path, newPath: path,
       hunks: parseProviderPatch(`@@ -1,1 +1,1 @@\n-${line}\n+${line}\n`) }
+    const owner = useDependencyInsightsStore()
+    const map = vi.spyOn(owner, 'mapDiff')
     const wrapper = mount(GcRepositoryDiffPanel, { props: {
       file, path, repoPath: REPO, comparison: 'workspace-inheritance', focused: false,
     }, attachTo: document.body })
     await flushPromises()
+    expect(map.mock.calls.length).toBeGreaterThanOrEqual(1)
     const tokens = wrapper.findAll('[data-dependency-token]')
     expect(tokens).toHaveLength(1)
     expect(tokens[0]?.text()).toBe(token)

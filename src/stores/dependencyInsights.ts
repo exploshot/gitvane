@@ -7,7 +7,8 @@ import {
   ADVISORY_CORPUS_ERROR_EVENT, ADVISORY_CORPUS_STATUS_EVENT,
   dependencyEvidenceStatus, DEPENDENCY_INTEGRATION_COPY, DEPENDENCY_DETAIL_COPY,
   DEPENDENCY_GENERATION_INITIAL, DEPENDENCY_GENERATION_STEP, DEPENDENCY_EXACT_MATCH_COUNT,
-  DEPENDENCY_STATUS_COPY, DEPENDENCY_CORPUS_FAILURE_COPY, DEPENDENCY_RELEASE_COPY, dependencyFailureReason,
+  DEPENDENCY_STATUS_COPY, DEPENDENCY_CORPUS_FAILURE_COPY, DEPENDENCY_RELEASE_COPY, DEPENDENCY_PAYLOAD_LIMITS,
+  dependencyFailureReason,
 } from '@/constants/dependencyInsights'
 import type { DependencyTokenInteraction } from '@/constants/dependencyInsights'
 import type {
@@ -17,6 +18,9 @@ import type {
 
 import { errorMessage } from '@/utils/ipcError'
 import { useMessagesStore } from '@/stores/messages'
+import { useWorkspaceStore } from '@/stores/workspace'
+import { mapDependencyDiff } from '@/utils/dependencyDiffMapping'
+import type { DependencyDiffMappingInput } from '@/utils/dependencyDiffMapping'
 
 export type DependencyViewStatus = keyof typeof DEPENDENCY_STATUS_COPY
 type CorpusSyncRefusalStatus = Exclude<DependencyViewStatus, 'clear' | 'vulnerable' | 'unknown' | 'loading'>
@@ -37,6 +41,20 @@ export interface DependencySelection {
   scope: DependencyAnalysisScope
   identity: DependencyIdentity
   version: string | null
+}
+export interface DependencyDiffAnalysisInput extends DependencyDiffMappingInput {
+  reviewTabId: string | null
+  scope: DependencyAnalysisScope | null
+  online: boolean
+  onlineEnabled: boolean
+  visible: { identity: DependencyIdentity; version: string | null }[]
+  current: () => boolean
+}
+export interface DependencyDiffAnalysisResult {
+  report: DependencyInsightReport | null
+  target: api.DependencyRepositoryTarget | null
+  status: DependencyViewStatus
+  message: string | null
 }
 export interface DependencyLoad<T> {
   status: DependencyViewStatus
@@ -172,21 +190,83 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
     detail: empty(), comparison: empty(), report: empty(), corpus: empty(),
   }),
   actions: {
-    publishDiffStatus(subject: string, status: DependencyViewStatus, message: string | null): void {
-      if (status === 'clear' || status === 'loading' || status === 'absent' || message !== null) return
-      useMessagesStore().add({ key: `dependency-diff:${subject}:status`,
-        identity: { kind: 'dependency-insight', subject: `${subject}:diff-status` },
-        severity: 'warning', source: DEPENDENCY_STATUS_COPY.loading, text: DEPENDENCY_STATUS_COPY[status] })
-    },
-    publishDiffFailure(subject: string, message: string): void {
-      useMessagesStore().add({ key: `dependency-diff:${subject}:failure`,
+    async analyzeDiff(input: DependencyDiffAnalysisInput): Promise<DependencyDiffAnalysisResult | null> {
+      const subject = JSON.stringify([input.repoPath, input.scope?.headRevision, input.path])
+      let report: DependencyInsightReport | null = null
+      let target: api.DependencyRepositoryTarget | null = null
+      let status: DependencyViewStatus = 'failed'
+      let message: string | null = null
+      try {
+        if (input.online && !input.onlineEnabled) {
+          status = 'offline'
+          message = DEPENDENCY_INTEGRATION_COPY.onlineDisabled
+        } else if (input.scope === null) {
+          status = 'unsupported'
+          message = DEPENDENCY_INTEGRATION_COPY.repositoryUnavailable
+        } else {
+          if (input.reviewTabId !== null || input.repoPath === null) {
+            const tab = useWorkspaceStore().tabs.find(item => item.id === input.reviewTabId)
+            if (tab === undefined || tab.kind !== 'review' || tab.reviewSource !== 'provider') {
+              status = 'unsupported'
+              message = DEPENDENCY_INTEGRATION_COPY.repositoryUnavailable
+            } else {
+              target = { repoPath: null, review: {
+                connectionId: tab.review.connectionId, remoteId: tab.review.remoteId,
+                fullPath: tab.review.fullPath, number: tab.review.number,
+              } }
+            }
+          } else {
+            if (input.repoPath.length === 0 || input.repoPath.length > DEPENDENCY_PAYLOAD_LIMITS.path
+              || input.repoPath.includes('\0')) {
+              throw new api.DependencyInsightsApiError({ code: 'validation', message: DEPENDENCY_INTEGRATION_COPY.repositoryUnavailable })
+            }
+            target = { repoPath: input.repoPath, review: null }
+          }
+          if (target !== null) {
+            const result = input.online
+              ? await api.scanDependenciesOnline(target, input.scope, input.visible)
+              : await api.analyzeDependencies(target, input.scope)
+            if (!input.current()) return null
+            if (result.scope.selectionId !== input.scope.selectionId || result.scope.generation !== input.scope.generation
+              || result.scope.headRevision !== input.scope.headRevision || result.scope.baseRevision !== input.scope.baseRevision
+              || result.scope.ecosystems.join() !== input.scope.ecosystems.join()) {
+              status = 'invalid'
+              message = DEPENDENCY_INTEGRATION_COPY.repositoryUnavailable
+            } else {
+              report = result
+              message = result.truncated ? DEPENDENCY_INTEGRATION_COPY.truncated : null
+              status = corpusSyncRefusalStatus(this.corpusSyncOutcome) ?? dependencyEvidenceStatus(result.provenance)
+            }
+          }
+        }
+      } catch (reason: unknown) {
+        if (!input.current()) return null
+        message = errorMessage(reason, DEPENDENCY_INTEGRATION_COPY.repositoryUnavailable)
+        status = reason instanceof api.DependencyInsightsApiError && reason.ipcError.code === 'validation' ? 'invalid' : 'failed'
+      }
+      if (!input.current()) return null
+      if (message !== null) useMessagesStore().add({ key: `dependency-diff:${subject}:failure`,
         identity: { kind: 'dependency-insight', subject: `${subject}:diff-failure` },
         severity: 'error', source: DEPENDENCY_STATUS_COPY.loading, text: message })
+      else if (status !== 'clear' && status !== 'loading' && status !== 'absent') {
+        useMessagesStore().add({ key: `dependency-diff:${subject}:status`,
+          identity: { kind: 'dependency-insight', subject: `${subject}:diff-status` },
+          severity: 'warning', source: DEPENDENCY_STATUS_COPY.loading, text: DEPENDENCY_STATUS_COPY[status] })
+      }
+      return { report, target, status, message }
     },
-    publishDiffMapping(subject: string): void {
-      useMessagesStore().add({ key: `dependency-diff:${subject}:mapping`,
-        identity: { kind: 'dependency-insight', subject: `${subject}:diff-mapping` },
-        severity: 'warning', source: DEPENDENCY_INTEGRATION_COPY.history, text: DEPENDENCY_INTEGRATION_COPY.spanUnavailable })
+    mapDiff(data: DependencyInsightReport | null, input: DependencyDiffMappingInput): ReturnType<typeof mapDependencyDiff> {
+      const result = mapDependencyDiff(data, input, corpusSyncRefusalStatus(this.corpusSyncOutcome) !== null)
+      if (result.incomplete) {
+        const subject = JSON.stringify([input.repoPath, input.headRevision, input.path])
+        const identity = { kind: 'dependency-insight' as const, subject: `${subject}:diff-mapping` }
+        const messages = useMessagesStore()
+        if (!messages.items.some(item => item.identity.kind === identity.kind && item.identity.subject === identity.subject)) {
+          messages.add({ key: `dependency-diff:${subject}:mapping`, identity,
+            severity: 'warning', source: DEPENDENCY_INTEGRATION_COPY.history, text: DEPENDENCY_INTEGRATION_COPY.spanUnavailable })
+        }
+      }
+      return result
     },
     async loadPopover(subject: string, identity: DependencyIdentity, version: string | null,
       fetchInsight: (identity: DependencyIdentity, version: string | null) => Promise<DependencyInsight>,

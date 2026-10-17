@@ -20,6 +20,7 @@ export interface MessageInput {
   text: string
   detail?: string
   action?: ToastInput['action']
+  onDismiss?: () => void
 }
 export interface Message extends MessageInput {
   identity: MessageIdentity
@@ -83,6 +84,7 @@ export const useMessagesStore = defineStore('messages', () => {
       previous.severity = input.severity
       if (input.failure === undefined || previous.source === MESSAGE_COPY.operationSource) previous.source = input.source
       previous.action = input.action ?? (sameFailureCode ? previous.action : undefined)
+      previous.onDismiss = input.onDismiss
       previous.identity = identity
       items.value = [...items.value.filter(item => item.id !== previous.id), previous]
       if (options.toast !== false) {
@@ -101,12 +103,20 @@ export const useMessagesStore = defineStore('messages', () => {
     return id
   }
   function markRead(): void { for (const item of items.value) item.read = true }
-  function dismiss(id: number): void { items.value = items.value.filter(item => item.id !== id) }
+  function dismiss(id: number): void {
+    const item = items.value.find(message => message.id === id)
+    item?.onDismiss?.()
+    items.value = items.value.filter(message => message.id !== id)
+  }
   function dismissKey(key: string): void { items.value = items.value.filter(item => item.key !== key) }
   function resetCredentialStoreReportedAccount(connectionId: string): void {
     credentialStoreReportedAccounts.value = credentialStoreReportedAccounts.value.filter(account => account !== connectionId)
   }
-  function clear(): void { items.value = [] }
+  function clear(): void {
+    const removed = items.value
+    items.value = []
+    for (const item of removed) item.onDismiss?.()
+  }
   async function act(id: number): Promise<void> {
     const item = items.value.find(message => message.id === id)
     if (item === undefined || item.busy || item.action === undefined || item.action.disabled?.()) return

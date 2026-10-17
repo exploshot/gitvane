@@ -3,15 +3,20 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useMessagesStore } from '@/stores/messages'
+import { usePreviewStore } from '@/stores/preview'
 import GcPreviewComparisonPanel from '@/components/organisms/GcPreviewComparisonPanel.vue'
 import GcPreviewPanel from '@/components/organisms/GcPreviewPanel.vue'
 import { PREVIEW_COPY } from '@/constants/preview'
 
-const store = vi.hoisted(() => ({ records: {} as Record<string, unknown>, stop: vi.fn(), open: vi.fn(), inspectComparison: vi.fn() }))
+type TestPreviewStore = Omit<ReturnType<typeof usePreviewStore>, 'records' | 'stop' | 'open'> & {
+  records: Record<string, unknown>
+  stop: ReturnType<typeof vi.fn>
+  open: ReturnType<typeof vi.fn>
+}
+let store: TestPreviewStore
 const api = vi.hoisted(() => ({ savePreviewProposal: vi.fn(), authorizePreviewConfiguration: vi.fn(),
   revokePreviewAuthorization: vi.fn() }))
 const routes = vi.hoisted(() => ({ before: vi.fn(), after: vi.fn() }))
-vi.mock('@/stores/preview', () => ({ usePreviewStore: () => store }))
 vi.mock('@/api/preview', () => api)
 vi.mock('@/components/atoms/GcModal.vue', async () => {
   const { defineComponent, h } = await import('vue')
@@ -48,17 +53,10 @@ enableAutoUnmount(afterEach)
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.resetAllMocks()
+  store = usePreviewStore() as unknown as TestPreviewStore
+  vi.spyOn(store, 'stop')
+  vi.spyOn(store, 'open')
   store.records = reactive({})
-  store.inspectComparison.mockImplementation((observation: { tabId: string; stale: boolean;
-    stopError: boolean; configurationError: string | null }) => {
-    const { tabId, stale, stopError, configurationError } = observation
-    if (stale) useMessagesStore().add({ key: JSON.stringify(['preview-comparison', tabId, 'stale-pair']),
-      severity: 'warning', source: PREVIEW_COPY.compare, text: PREVIEW_COPY.stalePair })
-    if (stopError) useMessagesStore().add({ key: JSON.stringify(['preview-comparison', tabId, 'stop']),
-      severity: 'error', source: PREVIEW_COPY.compare, text: PREVIEW_COPY.stopRequired })
-    if (configurationError !== null) useMessagesStore().add({ key: JSON.stringify(['preview-comparison', tabId, 'copy-configuration']),
-      severity: 'error', source: PREVIEW_COPY.compare, text: configurationError })
-  })
   store.stop.mockResolvedValue(true)
   store.open.mockImplementation(async (id: string) => {
     const before = store.records[id] as Record<string, unknown>
@@ -176,7 +174,10 @@ describe('GcPreviewComparisonPanel', () => {
     expect(store.records[headId]).toMatchObject({ status: { kind: 'configured', session: { identity: { revision: HEAD }, generation: 2 } } })
     expect(store.stop).not.toHaveBeenCalled()
     expect(wrapper.find('[data-ui="preview.stale-pair"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text === PREVIEW_COPY.stalePair)).toBe(true)
+    const staleMessages = useMessagesStore().items.filter(item => item.text === PREVIEW_COPY.stalePair)
+    expect(staleMessages).toHaveLength(1)
+    expect(staleMessages[0]?.identity).toEqual({ kind: 'preview',
+      subject: JSON.stringify([props.tabId, 'stale-pair']) })
     await wrapper.get('[data-ui="preview.refresh-pair"]').trigger('click')
     await flushPromises()
     expect(store.stop).not.toHaveBeenCalledWith(baseId)

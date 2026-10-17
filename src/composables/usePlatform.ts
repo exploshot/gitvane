@@ -1,34 +1,30 @@
-import { MACOS_PLATFORM_TOKENS, UNKNOWN_HOST_RESERVES_CHROME_INSET } from '@/constants/shell'
+import { hasInjectionContext, inject } from 'vue'
+import type { App, InjectionKey } from 'vue'
+import type { HostPlatform } from '@/types/generated/bindings'
 
-const EMPTY_PLATFORM_LENGTH = 0
+const HOST_PLATFORM_KEY: InjectionKey<HostPlatform> = Symbol('hostPlatform')
+const HOST_PLATFORM_UNAVAILABLE = 'Host platform was not provided'
+let providedPlatform: HostPlatform | null = null
 
-function isMacOsToken(platform: string): boolean {
-  return MACOS_PLATFORM_TOKENS.includes(platform.toLowerCase())
+export function provideHostPlatform(app: App, platform: HostPlatform): void {
+  providedPlatform = platform
+  app.provide(HOST_PLATFORM_KEY, platform)
 }
 
-function definedPlatform(platform: string | undefined): string | undefined {
-  if (platform === undefined || platform.length === EMPTY_PLATFORM_LENGTH) return undefined
+function hostPlatform(): HostPlatform {
+  const platform = hasInjectionContext() ? inject(HOST_PLATFORM_KEY, providedPlatform) : providedPlatform
+  if (platform === null) throw new Error(HOST_PLATFORM_UNAVAILABLE)
   return platform
 }
 
-function runtimePlatform(): string | undefined {
-  if (typeof navigator === 'undefined') return undefined
-  return definedPlatform(navigator.userAgentData?.platform)
-}
-
-function buildPlatform(): string | undefined {
-  return definedPlatform(import.meta.env.TAURI_ENV_PLATFORM)
-}
-
 export function reservesMacOsChromeInset(): boolean {
-  const runtime = runtimePlatform()
-  if (runtime !== undefined) return isMacOsToken(runtime)
-  const build = buildPlatform()
-  if (build !== undefined) return isMacOsToken(build)
-  return UNKNOWN_HOST_RESERVES_CHROME_INSET
+  return isMacOsPlatform()
 }
 
 export function isMacOsPlatform(): boolean {
-  const platform = runtimePlatform() ?? buildPlatform()
-  return platform !== undefined && isMacOsToken(platform)
+  return hostPlatform() === 'macos'
+}
+
+export function isLinuxPlatform(): boolean {
+  return hostPlatform() === 'linux'
 }

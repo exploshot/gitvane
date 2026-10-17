@@ -65,6 +65,7 @@ import type {
   GraphLayoutRow,
   GitVaneTool,
   HistoryIndexStatus,
+  HostPlatform,
   IpcError,
   RemoteConnectFailure,
   InboxRanking,
@@ -771,6 +772,7 @@ function unavailableQaCommand(): never {
 }
 
 export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
+  get_host_platform: (): HostPlatform => 'linux',
   get_guest_layer_status: unavailableQaCommand,
   fetch_guest_layer: unavailableQaCommand,
   remove_guest_layer: unavailableQaCommand,

@@ -369,29 +369,6 @@ pub fn remove_snapshot_directory_bound(
 }
 
 #[cfg(unix)]
-pub fn remove_snapshot_directory_bound_all(
-    root: &Path,
-    entries: &[SnapshotEntry],
-    expected_parent: (u64, u64),
-    expected_root: (u64, u64),
-    protected_entry: Option<&str>,
-    record_quarantine: impl FnMut(&Path, StagedQuarantineIdentity) -> io::Result<()>,
-) -> io::Result<()> {
-    remove_snapshot_directory_bound_with_record(
-        root,
-        entries,
-        SnapshotBounds {
-            parent: Some(expected_parent),
-            root: Some(expected_root),
-            protected: protected_entry,
-        },
-        |_| Ok(()),
-        record_quarantine,
-        |_, _| Ok(()),
-    )
-}
-
-#[cfg(unix)]
 pub fn remove_snapshot_directory_bound_all_recorded(
     root: &Path,
     entries: &[SnapshotEntry],

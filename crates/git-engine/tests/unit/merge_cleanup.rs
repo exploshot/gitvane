@@ -20,6 +20,8 @@ fn remove_snapshot_directory(
 const CHANGED_MTIME_OFFSET: std::time::Duration = std::time::Duration::from_secs(60);
 #[cfg(unix)]
 const TEST_QUARANTINE_RECORD: &str = "snapshot-quarantine-record";
+#[cfg(unix)]
+const TEST_JOURNAL_POINTER_PREFIX: &str = "gitvane-merge-cleanup-journal-";
 
 #[cfg(unix)]
 fn record_test_quarantine(
@@ -50,6 +52,152 @@ fn record_entries(root: &std::path::Path, entries: &mut [SnapshotEntry]) {
     for entry in entries {
         entry.record(root).expect("record verified snapshot entry");
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn snapshot_removal_has_no_redundant_bound_all_entry_point() {
+    let source = include_str!("../../src/staged_directory_removal.rs");
+    let parsed = syn::parse_file(source).expect("parse snapshot removal module");
+    let public_removers = parsed
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Fn(function)
+                if matches!(function.vis, syn::Visibility::Public(_))
+                    && function.sig.ident.to_string().starts_with("remove_snapshot_directory") =>
+            {
+                Some(function)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(public_removers.len() >= 5);
+    assert!(public_removers
+        .iter()
+        .all(|function| function.sig.ident.to_string() != "remove_snapshot_directory_bound_all"));
+}
+
+#[cfg(unix)]
+struct LinkedReplayFixture {
+    _repository_root: tempfile::TempDir,
+    _checkout_root: tempfile::TempDir,
+    repo: git2::Repository,
+    checkout: std::path::PathBuf,
+    staging: std::path::PathBuf,
+    backup_staging: std::path::PathBuf,
+    record: std::path::PathBuf,
+    pointer: std::path::PathBuf,
+}
+
+#[cfg(unix)]
+fn linked_replay_fixture() -> LinkedReplayFixture {
+    let repository_root = tempfile::tempdir().expect("repository root");
+    let checkout_root = tempfile::tempdir().expect("separate checkout root");
+    let repo_path = repository_root.path().join("repo");
+    let repo = git2::Repository::init(&repo_path).expect("repository");
+    std::fs::write(repo_path.join("tracked"), b"tracked").expect("tracked file");
+    let checkout = checkout_root.path().join("linked");
+    {
+        let mut index = repo.index().expect("index");
+        index.add_path(std::path::Path::new("tracked")).expect("stage tracked file");
+        let tree_id = index.write_tree().expect("tree ID");
+        let tree = repo.find_tree(tree_id).expect("tree");
+        let signature = git2::Signature::now("Test", "test@example.com").expect("signature");
+        let commit_id = repo
+            .commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[])
+            .expect("initial commit");
+        let commit = repo.find_commit(commit_id).expect("commit");
+        let branch = repo.branch("feature", &commit, false).expect("feature branch");
+        let mut options = git2::WorktreeAddOptions::new();
+        options.reference(Some(branch.get()));
+        repo.worktree("feature", &checkout, Some(&options)).expect("linked worktree");
+    }
+    let staged = git_engine::stage_merge_cleanup_worktree_with(
+        &repo,
+        checkout.to_str().expect("checkout path"),
+        "feature",
+        "refs/heads/feature",
+        |_, _| Ok(()),
+    )
+    .expect("stage linked checkout");
+    let staging = staged.parent().expect("staging directory").to_path_buf();
+    let record = git_engine::merge_cleanup_journal_path(&staging).expect("journal path");
+    let pointer = repo.commondir().join(format!(
+        "{TEST_JOURNAL_POINTER_PREFIX}{}.json",
+        staging.file_name().expect("staging name").to_string_lossy()
+    ));
+    assert!(pointer.is_file());
+    let backup_staging = tempfile::Builder::new()
+        .prefix("gitvane-merge-cleanup-")
+        .tempdir_in(staging.parent().expect("staging root"))
+        .expect("backup staging")
+        .keep();
+    let backup = backup_staging.join("recovery");
+    std::fs::create_dir(&backup).expect("backup checkout");
+    std::fs::copy(staged.join(".git"), backup.join(".git")).expect("backup gitlink");
+    std::fs::copy(staged.join("tracked"), backup.join("tracked")).expect("backup tracked file");
+    let recovery = git_engine::move_merge_cleanup_recovery_with(&staged, &backup, |_, _| Ok(()))
+        .expect("move staged checkout to recovery");
+    let mut entries = [
+        SnapshotEntry::new(".git".into(), SnapshotKind::File),
+        SnapshotEntry::new("tracked".into(), SnapshotKind::File),
+    ];
+    record_entries(&recovery, &mut entries);
+    git_engine::remove_merge_cleanup_snapshot_with(&recovery, &entries, |_, _| Ok(()))
+        .expect("remove staged snapshot");
+    assert!(!checkout.exists());
+    assert!(record.is_file());
+    assert!(backup.join("tracked").is_file());
+    LinkedReplayFixture {
+        _repository_root: repository_root,
+        _checkout_root: checkout_root,
+        repo,
+        checkout,
+        staging,
+        backup_staging,
+        record,
+        pointer,
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_replay_restores_backup_before_branch_deletion() {
+    let fixture = linked_replay_fixture();
+    git_engine::prune_worktrees(fixture.repo.workdir().expect("workdir").to_str().expect("path"))
+        .expect("replay before branch deletion");
+    assert!(fixture.checkout.join("tracked").is_file());
+    assert!(fixture.checkout.join(".git").is_file());
+    assert!(!fixture.backup_staging.exists());
+    assert!(!fixture.staging.exists());
+    assert!(!fixture.record.exists());
+    assert!(!fixture.pointer.exists());
+    assert!(fixture.repo.find_branch("feature", git2::BranchType::Local).is_ok());
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_replay_finds_external_checkout_after_registration_prune() {
+    let fixture = linked_replay_fixture();
+    let registration = fixture.repo.find_worktree("feature").expect("registration");
+    assert!(registration.is_prunable(None).expect("prunable registration"));
+    registration.prune(None).expect("prune registration");
+    fixture
+        .repo
+        .find_branch("feature", git2::BranchType::Local)
+        .expect("feature branch")
+        .delete()
+        .expect("delete feature branch");
+    let registered = fixture.repo.worktrees().expect("worktrees");
+    assert_eq!(registered.len(), 0);
+    git_engine::prune_worktrees(fixture.repo.workdir().expect("workdir").to_str().expect("path"))
+        .expect("replay after registration prune");
+    assert!(!fixture.checkout.exists());
+    assert!(!fixture.backup_staging.exists());
+    assert!(!fixture.staging.exists());
+    assert!(!fixture.record.exists());
+    assert!(!fixture.pointer.exists());
 }
 
 #[test]

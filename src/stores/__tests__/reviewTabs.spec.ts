@@ -19,11 +19,11 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useShellStore } from '@/stores/shell'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
-import { REVIEW_JOB_LOG_BUSY_BACKOFF_MS, REVIEW_JOB_LOG_BUSY_MAX_ATTEMPTS, REVIEW_JOB_LOG_BUSY_RETRY_MULTIPLIER, REVIEW_TAB_COPY } from '@/constants/reviewTabs'
+import { GITHUB_CHANGED_FILES_PAGE_LIMIT, REVIEW_JOB_LOG_BUSY_BACKOFF_MS, REVIEW_JOB_LOG_BUSY_MAX_ATTEMPTS, REVIEW_JOB_LOG_BUSY_RETRY_MULTIPLIER, REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { REVIEW_REPOSITORY_LINK_COPY } from '@/constants/reviewRepository'
 import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
 import { COUPLING_COPY } from '@/constants/repositoryCoupling'
-import { PROVIDER_COPY } from '@/constants/providers'
+import { PROVIDER_COPY, PROVIDER_PAGE_LIMIT } from '@/constants/providers'
 import { CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { reviewFilesCountLabel } from '@/constants/reviewDiff'
@@ -993,6 +993,61 @@ describe('auto-paging the files section', () => {
     expect(useBackgroundTasksStore().failures.filter(item => item.kind === 'pr-comments')).toHaveLength(0)
   })
 
+  it('opens the provider for a page limit instead of retrying the blocked cursor', async () => {
+    const reviews = useReviewTabsStore(), messages = useMessagesStore()
+    const id = open()
+    await reviews.load(id)
+    const record = reviews.records[id]
+    if (record === undefined) throw new Error('Review record fixture missing')
+    record.pageCounts.comments = PROVIDER_PAGE_LIMIT
+    const opening = vi.spyOn(window, 'open').mockImplementation(() => null)
+    try {
+      expect(await reviews.more(id, 'comments')).toBe(false)
+      const failure = messages.items.find(item => item.text === PROVIDER_COPY.pageLimit)
+      expect(failure).toBeDefined()
+      expect(failure?.action?.label).toBe(PROVIDER_COPY.openProvider)
+      await messages.act(failure!.id)
+      expect(opening).toHaveBeenCalledWith(review().request.webUrl, '_blank', 'noopener,noreferrer')
+      expect(commands.getProviderReview).toHaveBeenCalledTimes(1)
+      expect(commands.loadProviderReviewPage).not.toHaveBeenCalled()
+    } finally { opening.mockRestore() }
+  })
+
+  it('refreshes the review when a page limit has an untrusted provider link', async () => {
+    const reviews = useReviewTabsStore(), messages = useMessagesStore()
+    const id = open()
+    const detail = review()
+    detail.request.webUrl = 'https://outside.example/review'
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
+    await reviews.load(id)
+    const record = reviews.records[id]
+    if (record === undefined) throw new Error('Review record fixture missing')
+    record.pageCounts.comments = PROVIDER_PAGE_LIMIT
+    const opening = vi.spyOn(window, 'open').mockImplementation(() => null)
+    try {
+      expect(await reviews.more(id, 'comments')).toBe(false)
+      const failure = messages.items.find(item => item.text === PROVIDER_COPY.pageLimit)
+      expect(failure?.action?.label).toBe(REVIEW_TAB_COPY.retry)
+      await messages.act(failure!.id)
+      expect(commands.getProviderReview).toHaveBeenCalledTimes(2)
+      expect(opening).not.toHaveBeenCalled()
+    } finally { opening.mockRestore() }
+  })
+
+  it('keeps a file page limit in Messages without an inline error', async () => {
+    const reviews = useReviewTabsStore(), messages = useMessagesStore()
+    const id = open()
+    await reviews.load(id)
+    const record = reviews.records[id]
+    if (record === undefined) throw new Error('Review record fixture missing')
+    record.pageCounts.files = GITHUB_CHANGED_FILES_PAGE_LIMIT
+    record.filesPageError = 'Previous file failure'
+    expect(await reviews.more(id, 'files')).toBe(false)
+    expect(record.filesPageError).toBeNull()
+    expect(messages.items.filter(item => item.text === PROVIDER_COPY.pageLimit)).toHaveLength(1)
+    expect(messages.items.find(item => item.text === PROVIDER_COPY.pageLimit)?.action?.label).toBe(PROVIDER_COPY.openProvider)
+  })
+
   it('publishes one failure when a provider file page fails', async () => {
     const reviews = useReviewTabsStore(), tasks = useBackgroundTasksStore(), messages = useMessagesStore()
     const id = open()
@@ -1355,6 +1410,63 @@ describe('auto-paging the files section', () => {
     expect(messages.items.filter(item => item.identity.kind === 'provider-check')).toHaveLength(0)
   })
 
+  it('retries a failed check from Messages and clears it after a fresh review read', async () => {
+    const reviews = useReviewTabsStore(), messages = useMessagesStore()
+    const id = open()
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: reviewWithCheck('failure') })
+    await reviews.load(id)
+    const failure = messages.items.find(item => item.identity.kind === 'provider-check')
+    expect(failure).toBeDefined()
+    expect(failure?.action?.label).toBe(REVIEW_TAB_COPY.retry)
+    expect(failure?.action?.disabled?.()).toBe(false)
+
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: reviewWithCheck('success') })
+    await messages.act(failure!.id)
+    expect(commands.getProviderReview).toHaveBeenCalledTimes(2)
+    expect(messages.items.filter(item => item.identity.kind === 'provider-check')).toHaveLength(0)
+  })
+
+  it.each([['head', false], ['base', false], ['head', true], ['base', true]] as const)(
+    'retires old %s revision failures across review surfaces after reopen %s', async (revision, reopened) => {
+      const reviews = useReviewTabsStore(), messages = useMessagesStore(), tasks = useBackgroundTasksStore()
+      let id = open()
+      const first = reviewWithCheck('failure')
+      first.checks.items[0]!.headOid = 'c'.repeat(40)
+      first.checks.diagnostics = [checkDiagnostic('901', 'Workflow lookup failed')]
+      commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: first })
+      await reviews.load(id)
+      commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'error', error: {
+        code: 'transport', message: 'Comment page failed',
+      } })
+      await reviews.more(id, 'comments')
+      commands.getProviderJobLog.mockResolvedValueOnce({ status: 'error', error: {
+        code: 'transport', message: 'Job log failed',
+      } })
+      await reviews.openJobLog(id, 'check-1', 'job-1')
+      expect(messages.items.filter(item => item.identity.kind === 'provider-check')).toHaveLength(1)
+      expect(messages.items.filter(item => item.key.startsWith('provider-check-enrichment:'))).toHaveLength(1)
+      expect(messages.items.filter(item => item.key.startsWith('provider-review-page:'))).toHaveLength(1)
+      expect(messages.items.filter(item => item.key.startsWith('provider-job-log:'))).toHaveLength(1)
+      expect(tasks.failures.filter(item => item.kind === 'pr-comments')).toHaveLength(1)
+      expect(tasks.failures.filter(item => item.identityKey?.startsWith('provider-job-log:'))).toHaveLength(1)
+
+      if (reopened) {
+        useWorkspaceStore().closeTab(id)
+        id = open()
+      }
+      const next = review(7, revision === 'head' ? 'b'.repeat(40) : HEAD)
+      next.request.baseOid = revision === 'base' ? 'b'.repeat(40) : null
+      commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: next })
+      await reviews.load(id)
+      expect(messages.items.filter(item => item.key.startsWith('provider-check:'))).toHaveLength(0)
+      expect(messages.items.filter(item => item.key.startsWith('provider-check-enrichment:'))).toHaveLength(0)
+      expect(messages.items.filter(item => item.key.startsWith('provider-review-page:'))).toHaveLength(0)
+      expect(messages.items.filter(item => item.key.startsWith('provider-job-log:'))).toHaveLength(0)
+      expect(tasks.failures.filter(item => item.kind === 'pr-comments')).toHaveLength(0)
+      expect(tasks.failures.filter(item => item.identityKey?.startsWith('provider-job-log:'))).toHaveLength(0)
+    },
+  )
+
   it('dismisses only the successful job log request for the same check and job', async () => {
     const reviews = useReviewTabsStore()
     const id = open()
@@ -1370,7 +1482,7 @@ describe('auto-paging the files section', () => {
     expect(useMessagesStore().items).toMatchObject([{ text: 'Second log failed' }])
   })
 
-  it('dismisses an orphaned job-log retry when the review closes before registration again', async () => {
+  it('retains a job-log failure through close and retries it after registration again', async () => {
     const reviews = useReviewTabsStore()
     const messages = useMessagesStore()
     const tasks = useBackgroundTasksStore()
@@ -1378,6 +1490,7 @@ describe('auto-paging the files section', () => {
     const context = { connectionId: account.connectionId, remoteId: repository.remoteId,
       fullPath: repository.fullPath, number: 7 }
     reviews.register(id, context)
+    await reviews.load(id)
     commands.getProviderJobLog.mockResolvedValueOnce({ status: 'error', error: {
       code: 'transport', message: 'Job log failed',
     } })
@@ -1387,6 +1500,14 @@ describe('auto-paging the files section', () => {
 
     reviews.close(id)
     reviews.register(id, context)
+    expect(messages.items).toHaveLength(1)
+    expect(tasks.failures).toHaveLength(1)
+    await reviews.load(id)
+    expect(messages.items[0]?.action?.disabled?.()).toBe(false)
+    commands.getProviderJobLog.mockResolvedValueOnce({ status: 'ok', data: { checkId: 'job-1', lines: [], truncated: false,
+      byteLength: 0, ansiStripped: false, searchHits: [], searchHitsTruncated: false } })
+    await messages.act(messages.items[0]!.id)
+    expect(commands.getProviderJobLog).toHaveBeenCalledTimes(2)
     expect(messages.items).toHaveLength(0)
     expect(tasks.failures).toHaveLength(0)
   })

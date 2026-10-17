@@ -45,16 +45,22 @@ function githubFileWindowCursors(cursor: string, count: number): string[] | null
   }
 }
 
-function publishProviderCheckFailures(context: WorkspaceReview, checks: readonly ProviderCheck[]): void {
+function publishProviderCheckFailures(context: WorkspaceReview, headOid: string, checks: readonly ProviderCheck[]): void {
   for (const check of checks) {
     const outcome = check.conclusion ?? check.status
-    const subject = JSON.stringify([reviewScope(context), check.headOid, check.id])
+    const subject = JSON.stringify([reviewScope(context), headOid, check.headOid, check.id])
     if (!PROVIDER_FAILURE_CHECK_OUTCOMES.has(outcome)) {
       useMessagesStore().dismissKey(`provider-check:${subject}`)
       continue
     }
     useMessagesStore().add({ key: `provider-check:${subject}`, identity: { kind: 'provider-check', subject },
-      severity: 'error', source: PROVIDER_COPY.checks, text: PROVIDER_COPY.checkFailure(check.name, outcome) })
+      severity: 'error', source: PROVIDER_COPY.checks, text: PROVIDER_COPY.checkFailure(check.name, outcome),
+      action: { label: REVIEW_TAB_COPY.retry,
+        disabled: () => currentReviewTab(context)?.record.detail?.request.headOid !== headOid,
+        run: async () => {
+          const tab = currentReviewTab(context)
+          if (tab?.record.detail?.request.headOid === headOid) await useReviewTabsStore().load(tab.id)
+        } } })
   }
 }
 
@@ -64,6 +70,22 @@ function reviewScope(context: WorkspaceReview): string {
 
 function reviewPageFailureKey(context: WorkspaceReview, headOid: string, section: ProviderReviewSection, cursor: string): string {
   return `provider-review-page:${JSON.stringify([reviewScope(context), headOid, section, cursor])}`
+}
+
+function reviewFailurePrefix(kind: string, context: WorkspaceReview, headOid: string): string {
+  return `${kind}:${JSON.stringify([reviewScope(context), headOid]).slice(0, -1)},`
+}
+
+function providerReviewLink(context: WorkspaceReview, value: string): string | null {
+  const account = useProvidersStore().accounts.find(candidate => candidate.connectionId === context.connectionId)
+  if (account === undefined) return null
+  try {
+    const url = new URL(value)
+    const origin = new URL(account.webOrigin)
+    return url.protocol === 'https:' && url.origin === origin.origin ? url.toString() : null
+  } catch {
+    return null
+  }
 }
 
 function currentReviewTab(context: WorkspaceReview): { id: string; record: ReviewTabState } | null {
@@ -109,29 +131,57 @@ function publishCheckEnrichmentDiagnostics(context: WorkspaceReview, headOid: st
   }
 }
 
-function jobLogScopePrefix(record: ReviewTabState): string {
-  const review = record.context
+function jobLogRevisionPrefix(review: WorkspaceReview, baseOid: string | null, headOid: string | null): string {
   return `provider-job-log:${JSON.stringify([
     review.connectionId, review.remoteId, review.fullPath, review.number,
-    record.detail?.request.baseOid ?? null, record.detail?.request.headOid ?? null,
+    baseOid, headOid,
   ])}:`
+}
+
+function jobLogScopePrefix(record: ReviewTabState): string {
+  return jobLogRevisionPrefix(record.context, record.detail?.request.baseOid ?? null, record.detail?.request.headOid ?? null)
 }
 
 function jobLogFailureKey(record: ReviewTabState, checkId: string, jobId: string): string {
   return `${jobLogScopePrefix(record)}${JSON.stringify([checkId, jobId])}`
 }
 
-function publishJobLogFailure(id: string, record: ReviewTabState, checkId: string, jobId: string,
+function retryableJobLog(record: ReviewTabState, checkId: string, jobId: string,
+  failureKey: string): { id: string; record: ReviewTabState } | null {
+  const tab = currentReviewTab(record.context)
+  return tab !== null && jobLogFailureKey(tab.record, checkId, jobId) === failureKey ? tab : null
+}
+
+function publishJobLogFailure(record: ReviewTabState, checkId: string, jobId: string,
   failureKey: string, message: string, code: string): void {
   useMessagesStore().add({ key: failureKey,
     identity: { kind: 'component-progress', subject: JSON.stringify([null, PROVIDER_COPY.jobLogLoading, failureKey]) },
     severity: 'error', source: PROVIDER_COPY.jobLogLoading, text: message,
     failure: { kind: 'provider-job-log', code }, action: {
       label: BACKGROUND_TASK_COPY.retry,
-      disabled: () => useReviewTabsStore().records[id] !== record
-        || jobLogFailureKey(record, checkId, jobId) !== failureKey,
-      run: async () => { await useReviewTabsStore().openJobLog(id, checkId, jobId, true) },
+      disabled: () => retryableJobLog(record, checkId, jobId, failureKey) === null,
+      run: async () => {
+        const tab = retryableJobLog(record, checkId, jobId, failureKey)
+        if (tab !== null) await useReviewTabsStore().openJobLog(tab.id, checkId, jobId, true)
+      },
     } }, { toast: false })
+}
+
+function retireReviewRevisionFailures(context: WorkspaceReview, baseOid: string | null, headOid: string | null): void {
+  const jobLogPrefix = jobLogRevisionPrefix(context, baseOid, headOid)
+  const prefixes = headOid === null ? [jobLogPrefix] : [jobLogPrefix,
+    reviewFailurePrefix('provider-check', context, headOid),
+    checkEnrichmentKeyPrefix(context, headOid),
+    reviewFailurePrefix('provider-review-page', context, headOid)]
+  const messages = useMessagesStore()
+  for (const item of [...messages.items]) {
+    if (prefixes.some(prefix => item.key.startsWith(prefix))) messages.dismiss(item.id)
+  }
+  const tasks = useBackgroundTasksStore()
+  for (const failure of [...tasks.failures]) {
+    const identityKey = failure.identityKey
+    if (identityKey !== null && prefixes.some(prefix => identityKey.startsWith(prefix))) tasks.dismiss(failure.id)
+  }
 }
 
 async function readJobLog(request: Parameters<typeof commands.getProviderJobLog>[0], current: () => boolean):
@@ -282,7 +332,8 @@ function reportCachedOperationFailure(record: ReviewTabState, message: string, o
   })
 }
 export const useReviewTabsStore = defineStore('reviewTabs', {
-  state: () => ({ records: {} as Record<string, ReviewTabState>, jobLogs: {} as Record<string, ReviewJobLogState>, sequence: 0 }),
+  state: () => ({ records: {} as Record<string, ReviewTabState>, jobLogs: {} as Record<string, ReviewJobLogState>,
+    closedRevisions: {} as Record<string, { baseOid: string | null; headOid: string }>, sequence: 0 }),
   actions: {
     async resolveCouplingRepositoryPath(connectionId: string, remoteId: string, current: () => boolean): Promise<string | null> {
       const start = { kind: 'component-progress' as const, subject: REVIEW_REPOSITORY_LINK_COPY.resolveFailed,
@@ -331,9 +382,9 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       if (record === undefined) return
       this.invalidateTasks(record, PR_LOAD_TASK_KINDS)
       useReviewAnalysisStore().closeReview(record.context)
-      const messages = useMessagesStore()
-      const prefix = jobLogScopePrefix(record)
-      for (const item of messages.items.filter(item => item.key.startsWith(prefix))) messages.dismiss(item.id)
+      if (record.detail !== null) this.closedRevisions[reviewScope(record.context)] = {
+        baseOid: record.detail.request.baseOid, headOid: record.detail.request.headOid,
+      }
       delete this.records[id]
       delete this.jobLogs[id]
     },
@@ -353,10 +404,13 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         subject: PROVIDER_COPY.jobLogLoading, identityKey: failureKey }
       const taskId = tasks.begin({ ...source, phase: BACKGROUND_TASK_UNSCHEDULED_PHASE })
       const failLog = (message: string, code: string): void => {
-        publishJobLogFailure(id, record, checkId, jobId, failureKey, message, code)
+        publishJobLogFailure(record, checkId, jobId, failureKey, message, code)
         tasks.fail(taskId, message, {
-          available: () => this.records[id] === record && jobLogFailureKey(record, checkId, jobId) === failureKey,
-          run: () => { void this.openJobLog(id, checkId, jobId, true) },
+          available: () => retryableJobLog(record, checkId, jobId, failureKey) !== null,
+          run: () => {
+            const tab = retryableJobLog(record, checkId, jobId, failureKey)
+            if (tab !== null) void this.openJobLog(tab.id, checkId, jobId, true)
+          },
         },
           false, code, failureKey)
       }
@@ -515,17 +569,13 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           record.linkedMergeBaseOid = null
           record.linkedMergeBaseKey = null
         }
-        if ((record.detail?.request.baseOid ?? null) !== result.data.request.baseOid
-          || (record.detail?.request.headOid ?? null) !== result.data.request.headOid) {
-          const prefix = jobLogScopePrefix(record)
-          for (const failure of [...tasks.failures]) {
-            if (failure.identityKey?.startsWith(prefix)) tasks.dismiss(failure.id)
-          }
-          const messages = useMessagesStore()
-          for (const item of [...messages.items]) {
-            if (item.key.startsWith(prefix)) messages.dismiss(item.id)
-          }
+        const scope = reviewScope(record.context)
+        const previous = record.detail?.request ?? this.closedRevisions[scope]
+        if ((previous?.baseOid ?? null) !== result.data.request.baseOid
+          || (previous?.headOid ?? null) !== result.data.request.headOid) {
+          retireReviewRevisionFailures(record.context, previous?.baseOid ?? null, previous?.headOid ?? null)
         }
+        delete this.closedRevisions[scope]
         if (record.detail?.request.headOid !== result.data.request.headOid
           || record.detail?.request.baseOid !== result.data.request.baseOid) {
           delete this.jobLogs[id]
@@ -535,7 +585,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         record.detail = result.data
         record.unavailable = null
         useMessagesStore().dismissKey(`provider-review-refresh:${identityKey}`)
-        publishProviderCheckFailures(record.context, result.data.checks.items)
+        publishProviderCheckFailures(record.context, result.data.request.headOid, result.data.checks.items)
         publishCheckEnrichmentDiagnostics(record.context, result.data.request.headOid, null, result.data.checks.diagnostics)
         for (const head of Object.keys(record.drafts)) {
           if (head !== result.data.request.headOid) delete record.drafts[head]
@@ -641,7 +691,22 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       if (cursor === null) return false
       const pageLimit = section === 'files' && useProvidersStore().accounts.find(account => account.connectionId === record.context.connectionId)?.kind === 'gitHub'
         ? GITHUB_CHANGED_FILES_PAGE_LIMIT : PROVIDER_PAGE_LIMIT
-      if (record.pageCounts[section] >= pageLimit) { this.setSectionError(record, detail, section, cursor, PROVIDER_COPY.pageLimit); return false }
+      if (record.pageCounts[section] >= pageLimit) {
+        if (section === 'files') record.filesPageError = null
+        const headOid = detail.request.headOid
+        const key = reviewPageFailureKey(record.context, headOid, section, cursor)
+        const url = providerReviewLink(record.context, detail.request.webUrl)
+        useMessagesStore().add({ key, identity: { kind: section === 'files' ? 'pr-files' : section === 'comments' ? 'pr-comments' : 'pr-checks', subject: key },
+          severity: 'error', source: PROVIDER_COPY.operationFailedTitle, text: PROVIDER_COPY.pageLimit,
+          action: url === null ? { label: REVIEW_TAB_COPY.retry,
+            disabled: () => retryableReviewPage(record.context, headOid) === null,
+            run: async () => {
+              const tab = retryableReviewPage(record.context, headOid)
+              if (tab !== null) await this.load(tab.id)
+            } } : { label: PROVIDER_COPY.openProvider,
+            run: async () => { window.open(url, '_blank', 'noopener,noreferrer') } } }, { toast: false })
+        return false
+      }
       const generation = record.generation
       const tasks = useBackgroundTasksStore()
       const taskKind = section === 'comments' ? 'pr-comments' : section === 'files' ? null : 'pr-checks'
@@ -680,7 +745,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           case 'checks':
             detail.checks.items.push(...page.page.items)
             detail.checks.nextCursor = page.page.nextCursor
-            publishProviderCheckFailures(record.context, page.page.items)
+            publishProviderCheckFailures(record.context, detail.request.headOid, page.page.items)
             publishCheckEnrichmentDiagnostics(record.context, detail.request.headOid, cursor, page.page.diagnostics)
             break
           case 'statuses': detail.statuses.items.push(...page.page.items); detail.statuses.nextCursor = page.page.nextCursor; break
@@ -891,6 +956,12 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         if (combinedCount !== detail.request.changedFiles) return INCOMPLETE_LINKED_FILES
         detail.files.items = markRaw([...detail.files.items, ...appended])
         detail.files.nextCursor = null
+        const filePagePrefix = `${reviewFailurePrefix('provider-review-page', record.context, detail.request.headOid)}${JSON.stringify('files')},`
+        for (const item of [...useMessagesStore().items]) {
+          if (item.key.startsWith(filePagePrefix)) {
+            useMessagesStore().dismiss(item.id)
+          }
+        }
         record.linkedRepositoryPath = resolution.data.repoPath
         record.linkedMergeBaseOid = mergeBase.data
         record.linkedMergeBaseKey = mergeBaseKey(detail)

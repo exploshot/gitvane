@@ -720,16 +720,14 @@ class LaneWiring(unittest.TestCase):
         self.assertIn('test-review-scale:', makefile)
         self.assertIn('review-scale-tests --source=. --run-id="$(LANE_RUN_ID)"', makefile)
 
-    def test_repository_lease_lane_executes_one_populated_feature_harness(self):
+    def test_repository_lease_lane_compiles_once_and_derives_shards(self):
         body = self.lane('repositoryLeaseTests')
         self.assertEqual(body.count('.withExec('), 1)
-        self.assertIn('LANE_POPULATION, LANE_POPULATION_HEADERS', body)
-        self.assertIn("'--locked', '-p', 'workspace-runtime'", body)
-        self.assertIn("'--features', 'lease-test-support'", body)
-        self.assertIn("'--test', 'workspace_runtime_integration'", body)
-        self.assertIn("'--no-fail-fast', '--', 'repository_leases::', 'lease_gate::'", body)
-        self.assertNotIn("'--test', 'repository_leases'", body)
-        self.assertNotIn("'--test', 'lease_gate'", body)
+        self.assertIn("SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease'", body)
+        self.assertIn('this.runPreparedTestShards(prepared, LEASE_TEST_MANIFEST, RUST_TEST_SHARDS, jobs)', body)
+        self.assertIn('const count = Math.min(requestedCount, inventory.selectedBinaries)', self.text)
+        self.assertNotIn('LEASE_TEST_SHARDS', self.text)
+        self.assertIn(".withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease'])", self.text)
 
     def test_every_verify_lane_is_run_id_threaded(self):
         body = ts_source.function_body(self.text, ts_source.VERIFY_SIGNATURE)
@@ -739,20 +737,25 @@ class LaneWiring(unittest.TestCase):
         self.assertGreater(len(runners), 0)
         self.assertEqual(set(runners), set(names))
         self.assertIn(
-            'let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs)), runId)',
+            'let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, CARGO_SHARDED_TEST_VOLUME)), runId)',
             body,
         )
-        self.assertIn('mcpRust = rust', body)
-        self.assertIn("mcpRust = rust\n        .withExec([...CARGO_SNAPSHOT, 'test'", body)
+        self.assertIn('const workspaceRust = (): Container => tests', body)
+        self.assertIn("run: () => workspaceRust().withExec([...CARGO_SNAPSHOT, 'test'", body)
         self.assertEqual(runners.get('rust'), 'runRust()')
-        self.assertIn('const outputs = await Promise.all([', body)
-        self.assertIn('rust.stdout(),', body)
-        self.assertIn('mcpRust.stdout()', body)
-        self.assertIn('acceptanceRust.stdout()', body)
+        self.assertIn('return verifyLanes([', body)
+        self.assertIn("{ name: 'workspace', run: () => workspaceRust().stdout() }", body)
+        self.assertIn("{ name: 'mcp', run: () => workspaceRust().withExec", body)
+        self.assertIn("{ name: 'acceptance', run: () => acceptance.withEnvVariable", body)
+        self.assertIn('maxConcurrent: 1, reportAll: true', body)
         for name, expression in runners.items():
             if name == 'rust':
                 continue
             with self.subTest(lane=name):
+                if name == 'repositoryLeaseTests':
+                    self.assertEqual(expression, 'this.verifyRepositoryLeaseTests(source, runId, sizing.cargoJobs, repositoryLeaseRust)')
+                    self.assertIn("repositoryLeaseRust = rust.withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease'])", body)
+                    continue
                 self.assertRegex(expression, r'^this\.\w+\(source, runId(?:, sizing\.cargoJobs)?\)$')
                 called = re.match(r'^this\.(\w+)\(', expression)
                 self.assertIsNotNone(called)
@@ -766,7 +769,7 @@ class LaneWiring(unittest.TestCase):
         runners = ts_source.lane_runners(body)
         self.assertEqual(set(runners), set(names))
         self.assertIn(
-            'let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs)), runId)',
+            'let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, CARGO_SHARDED_TEST_VOLUME)), runId)',
             body,
         )
         checked = 1
@@ -774,6 +777,11 @@ class LaneWiring(unittest.TestCase):
             if name == 'rust':
                 continue
             with self.subTest(lane=name):
+                if name == 'repositoryLeaseTests':
+                    self.assertEqual(runners[name], 'this.verifyRepositoryLeaseTests(source, runId, sizing.cargoJobs, repositoryLeaseRust)')
+                    self.assertIn("repositoryLeaseRust = rust.withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease'])", body)
+                    checked += 1
+                    continue
                 method = re.fullmatch(r'this\.(\w+)\(source, runId(?:, sizing\.cargoJobs)?\)', runners[name])
                 self.assertIsNotNone(method)
                 lane_body = self.lane(method.group(1))

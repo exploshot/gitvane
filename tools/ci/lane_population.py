@@ -22,6 +22,153 @@ POPULATION_HEADER = re.compile(r'^running (\d+) tests?$', re.MULTILINE)
 HARNESS_PATH = re.compile(r'^\s*Running (\S+)')
 TEST_RESULT = re.compile(r'^test (\S+) \.\.\. \w+')
 COMPILER_ARTIFACT = 'compiler-artifact'
+EXPECTED_IGNORED_TESTS = {
+    'ngg/ngg': (
+        'review_analysis_commands::review_analysis_commands_tests::measures_ipc_card_read_budget_with_ticket_sized_analysis',
+    ),
+    'ngg/ngg_integration': ('local_clone::local_clone_repository_helper',),
+    'workspace-runtime/workspace_runtime_integration': (
+        'local_clone::clone_repository_helper',
+    ),
+    'providers/providers_integration': (
+        'egress::production_gateway_public_tls_denial_rebinding_and_redirect',
+    ),
+    'agents/agents_integration': (
+        'live_linux::live_linux_packaged_profile_guest_true_and_device_probe',
+        'os_sandbox::os_sandbox_denies_host_write_ssh_read_and_egress',
+        'os_sandbox::os_sandbox_descendant_denies_host_write_and_egress',
+        'os_sandbox::os_sandbox_denies_worktree_symlink_escape',
+        'os_sandbox::os_sandbox_denies_host_metadata_changes',
+        'overlay::live_guest_installed_package_is_absent_after_restart_and_layers_are_discarded',
+        'overlay::live_guest_refuses_writes_beyond_scratch_quota_without_growing_host_file',
+        'overlay::killed_native_guest_reconciles_layer_and_inventories_files',
+        'session::live_microvm_subscription_reaches_ready',
+        'session::live_guest_reads_embedded_manifest_from_base_image',
+        'session::live_guest_agent_reads_file_written_by_setup_overlay',
+        'session::live_guest_allocation_past_memory_ceiling_is_refused_and_vm_survives',
+        'session::live_guest_large_stdout_survives_delayed_reader_in_order',
+        'session::live_guest_egress_selected_model_package_and_denials_reach_run_stream',
+        'share::live_guest_share_preserves_bytes_mode_and_mtime_and_refuses_escape_after_removal',
+        'share::live_guest_share_transfer_times_real_repository_fixture',
+    ),
+    'agents/advisory_lifecycle': ('advisory_lock_holder',),
+    'agents/os_sandbox': (
+        'os_sandbox_denies_host_write_ssh_read_and_egress',
+        'os_sandbox_descendant_denies_host_write_and_egress',
+        'os_sandbox_denies_worktree_symlink_escape',
+        'os_sandbox_denies_host_metadata_changes',
+    ),
+    'review-analysis/reconciliation_scale': ('measures_reconciliation_scale_budgets',),
+    'review-analysis/analysis_scale': ('measures_analysis_scale_phase_budgets',),
+    'git-engine/git_engine_integration': (
+        'clone_process::clone_process_repository_helper',
+        'commit_identity::identity_fixture_child',
+        'commit_process_dates::process_date_child',
+        'commit_timezone::author_time_child',
+        'review_diff_scale::measures_review_diff_lookup_scale_budget',
+        'review_diff_scale::measures_small_card_diff_budget_without_traversing_unrelated_large_subtrees',
+        'signing::global_signing_configuration_child',
+        'stack_restack::representative::measure_project_histories',
+        'stack_restack_renames::measure_rename_detection_cost',
+        'tags::list_tags_limit_child',
+        'tags::missing_tag_identity_child',
+    ),
+    'providers-remote/live_remote': (
+        'production_connect_path_reaches_typed_rpc_and_matches_independent_ssh_ground_truth',
+        'killed_remote_daemon_process_ends_the_client_driver_and_a_fresh_connect_recovers',
+        'each_connect_reprovisions_from_scratch_so_a_deleted_daemon_binary_cannot_block_recovery',
+        'consented_stage_lifecycle_cleans_remote_resources',
+        'external_git_commit_over_ssh_surfaces_a_repository_invalidation_and_prints_delivery_latency',
+        'burst_of_working_tree_edits_coalesces_into_a_bounded_number_of_invalidations',
+    ),
+    'providers-remote/ssh_launcher': ('ssh_launcher_process_helper',),
+    'providers-remote/ssh_bootstrap': ('bootstrap_process_helper',),
+    'providers-remote/ssh_tunnel': ('ssh_process_helper',),
+    'providers-remote/ssh_probe': ('ssh_probe_helper',),
+    'providers-remote/ssh_connect': ('connect_process_helper',),
+}
+SERIAL_BUDGET_TESTS = {
+    'daemon-binding/watch_binding': (
+        'native_commit_pushes_bound_metadata_and_revocation_stops_the_watch',
+    ),
+    'daemon-binding/worker_binding': (
+        'aborted_launch_releases_owner_lock_on_same_runtime_before_deadline',
+    ),
+    'gitvane-daemon/probe': (
+        'probe_is_config_free_exits_and_prints_only_one_bounded_identity_line',
+        'probe_requires_exactly_one_argument_and_invalid_config_still_refuses_startup',
+        'version_is_config_free_and_prints_only_the_package_version',
+        'version_rejects_extra_arguments_and_mixed_discovery_flags',
+    ),
+    'git-engine/git_engine': (
+        'subtrees::fetch_process::tests::stalled_http_server_has_a_deadline_and_its_socket_is_closed',
+        'subtrees::fetch_process::tests::authentication_refusal_never_prompts',
+        'subtrees::fetch_process::tests::deadline_closes_descendant_held_stderr_and_stops_descendant_work',
+    ),
+    'git-engine/git_engine_integration': (
+        'clone_process::clone_process_cancel_terminates_the_child_and_removes_the_partial_destination',
+        'clone_process::clone_process_cancel_observed_after_a_successful_exit_keeps_the_clone',
+        'clone_process::clone_process_cancel_racing_a_fast_exit_never_hangs_or_deletes_a_finished_clone',
+        'review_diff_scale::measures_review_diff_lookup_scale_budget',
+        'review_diff_scale::measures_small_card_diff_budget_without_traversing_unrelated_large_subtrees',
+        'ssh_transport::stalled_ssh_fetch_times_out_and_kills_its_process_group',
+        'ssh_transport::ssh_pull_cancellation_stops_an_active_transfer',
+        'ssh_transport::stopped_ssh_group_returns_without_hanging',
+    ),
+    'gitvane-cli/gitvane_cli_integration': (
+        'pr_parity::browser_launcher_returns_before_a_long_running_handler_exits',
+    ),
+    'gitvane-core/accounts_issues_success': (
+        'jira_peer_rotation_after_timed_out_read_revalidates_cached_preview_client',
+    ),
+    'providers/providers_integration': (
+        'credential_store::retry_replaces_a_timed_out_pending_call',
+    ),
+    'providers-remote/daemon_artifact': (
+        'artifact_verification_rejects_missing_links_directories_and_fifos_without_blocking',
+    ),
+    'providers-remote/ssh_destination': (
+        'hanging_ssh_configuration_is_stopped',
+        'timed_out_descendant_does_not_retain_the_reader_pipe',
+        'oversized_ssh_configuration_stops_the_child_immediately',
+    ),
+    'providers-remote/ssh_directory': (
+        'a_stalled_session_times_out_within_its_deadline',
+    ),
+    'providers-remote/ssh_probe': (
+        'inherited_pipes_are_bounded_after_the_direct_child_exits',
+    ),
+    'review-analysis/analysis_scale': (
+        'measures_analysis_scale_phase_budgets',
+        'records_authoritative_diff_for_bounded_review_inventory',
+        'bounded_authoritative_diff_stays_within_recorded_ceiling',
+    ),
+    'review-analysis/reconciliation_scale': (
+        'measures_reconciliation_scale_budgets',
+    ),
+    'store/store_integration': (
+        'worktree_view_state::large_ref_filter_recovers_within_a_bounded_time',
+    ),
+    'workspace-runtime/workspace_runtime_integration': (
+        'interactive_reads::interactive_status_and_diff_reads_meet_budget_with_saturated_background_lane',
+        'jobs::interactive_admission_is_prompt_and_background_admission_is_bounded',
+        'jobs::queued_interactive_read_precedes_background_stream_with_one_permit',
+    ),
+    'ngg/ngg_integration': (
+        'ipc_dispatch::warm_registered_ipc_reads_serialize_under_budget_while_background_analysis_runs',
+    ),
+    'ngg/ngg': (
+        'review_analysis_commands::review_analysis_commands_tests::measures_ipc_card_read_budget_with_ticket_sized_analysis',
+    ),
+    'agents/agents_integration': (
+        'backend::preview_forwarding_releases_idle_stream_slots_and_stops_promptly',
+        'session::native_handshake_reader_rejects_silent_guest_within_deadline',
+        'session::guest_mcp_exchange_times_out_and_closes_session',
+    ),
+    'agents/worker': (
+        'non_cooperative_job_keeps_quarantined_lease_until_thread_finishes',
+    ),
+}
 DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
@@ -54,8 +201,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-core', 'review_analysis', 15),
     ('review-analysis', 'ordering', 76),
 )
-TOOLS_CI_TEST_COUNT = 446
-TOOLS_CI_TEST_DIGEST = '570c91f8326470043bd681affe85e00b450e6cd3bda57aa7d041d0cc1fb48ef3'
+TOOLS_CI_TEST_COUNT = 495
+TOOLS_CI_TEST_DIGEST = '97090f5a4a6e501ffcdb1bd421fcd1223b918f5f7a18773c53d79c57c3cbfda3'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',

@@ -81,12 +81,13 @@ export function useBackgroundStatusRequest<T>(source: StatusRequestSource<T>) {
       failureCode.value = ipcErrorCode(reason) ?? null
       phase.value = 'unavailable'
     } finally {
-      if (sequence !== requestSequence) return
-      pending = false
-      if (queued && !disposed) {
-        queued = false
-        reload()
-      } else if (!disposed && identityKey === source.identityKey()) active.value = false
+      if (sequence === requestSequence) {
+        pending = false
+        if (queued && !disposed) {
+          queued = false
+          reload()
+        } else if (!disposed && identityKey === source.identityKey()) active.value = false
+      }
     }
   }
 

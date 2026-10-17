@@ -27,6 +27,7 @@ import { PROVIDER_COPY } from '@/constants/providers'
 import { CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { reviewFilesCountLabel } from '@/constants/reviewDiff'
+import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import type { ProviderAccountView, ProviderChangeRequest, ProviderCheckDiagnostic, ProviderRepository, ProviderReviewDetail, ProviderReviewSection } from '@/types/generated/bindings'
 const commands = vi.hoisted(() => ({ getProviderReview: vi.fn(), getProviderJobLog: vi.fn(), loadProviderReviewPage: vi.fn(), submitProviderReview: vi.fn(), resolveReviewTabRepository: vi.fn(), resolveReviewPullRequestId: vi.fn(), resolveMergeBase: vi.fn(), syncPullRequests: vi.fn(), listProviderAccounts: vi.fn(), listDiffFiles: vi.fn(), openRepository: vi.fn(), linkReviewTabRepository: vi.fn(), getDiffFile: vi.fn(), getRepositoryCoupling: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
@@ -753,6 +754,149 @@ function changedFile(path: string) {
   return { path, previousPath: null, kind: 'modified' as const, additions: 1, deletions: 1, binary: false, patch: null }
 }
 describe('auto-paging the files section', () => {
+  it.each(['returned', 'rejected'] as const)('retries a %s busy review page before publishing a failure', async outcome => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      const reviews = useReviewTabsStore()
+      const id = open()
+      await reviews.load(id)
+      const busy = { code: 'scheduler_saturated', message: 'Workers busy' }
+      if (outcome === 'returned') commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'error', error: busy })
+      else commands.loadProviderReviewPage.mockRejectedValueOnce(busy)
+      commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'comments', page: {
+        items: [], nextCursor: null,
+      } } })
+
+      const paging = reviews.more(id, 'comments')
+      await Promise.resolve()
+      expect(useMessagesStore().items).toHaveLength(0)
+      expect(useBackgroundTasksStore().failures).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs)
+      expect(await paging).toBe(true)
+      expect(commands.loadProviderReviewPage).toHaveBeenCalledTimes(2)
+      expect(useMessagesStore().items).toHaveLength(0)
+      expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('publishes one review-page failure after the busy retry bound', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      const reviews = useReviewTabsStore()
+      const id = open()
+      await reviews.load(id)
+      commands.loadProviderReviewPage.mockResolvedValue({ status: 'error', error: {
+        code: 'scheduler_saturated', message: 'Workers busy',
+      } })
+      const paging = reviews.more(id, 'comments')
+      for (let attempt = 1; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
+        await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
+          * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1))
+      }
+      expect(await paging).toBe(false)
+      expect(commands.loadProviderReviewPage).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
+      expect(useMessagesStore().items).toHaveLength(1)
+      expect(useBackgroundTasksStore().failures).toHaveLength(1)
+    } finally { vi.useRealTimers() }
+  })
+
+  it.each(['repository', 'merge-base', 'diff'] as const)('retries a busy linked-file %s read before publishing', async stage => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      const reviews = useReviewTabsStore()
+      const id = open()
+      const detail = review()
+      detail.request.baseOid = 'b'.repeat(40)
+      detail.request.changedFiles = 2
+      detail.files.nextCursor = null
+      commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
+      await reviews.load(id)
+      const record = reviews.records[id]
+      if (record?.detail === null || record?.detail === undefined) throw new Error('Review detail fixture missing')
+      const busy = { status: 'error', error: { code: 'scheduler_saturated', message: 'Workers busy' } }
+      if (stage === 'repository') commands.resolveReviewTabRepository.mockResolvedValueOnce(busy)
+      else if (stage === 'merge-base') commands.resolveMergeBase.mockResolvedValueOnce(busy)
+      else commands.listDiffFiles.mockResolvedValueOnce(busy)
+      commands.listDiffFiles.mockResolvedValueOnce({ status: 'ok', data: [
+        { oldPath: 'first.ts', newPath: 'first.ts', status: 'modified' },
+        { oldPath: null, newPath: 'second.ts', status: 'added' },
+      ] })
+
+      const recovery = reviews.loadFilesFromLinkedRepository(id, record, record.generation)
+      await Promise.resolve()
+      expect(useMessagesStore().items).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs)
+      expect(await recovery).toEqual({ recovered: true, published: false })
+      expect(useMessagesStore().items).toHaveLength(0)
+      expect(useBackgroundTasksStore().failures).toHaveLength(0)
+      expect(stage === 'repository' ? commands.resolveReviewTabRepository.mock.calls.length
+        : stage === 'merge-base' ? commands.resolveMergeBase.mock.calls.length
+          : commands.listDiffFiles.mock.calls.length).toBe(2)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('publishes one linked-file failure after the busy retry bound', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      const reviews = useReviewTabsStore()
+      const id = open()
+      const detail = review()
+      detail.request.baseOid = 'b'.repeat(40)
+      detail.request.changedFiles = 2
+      detail.files.nextCursor = null
+      commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
+      await reviews.load(id)
+      const record = reviews.records[id]
+      if (record?.detail === null || record?.detail === undefined) throw new Error('Review detail fixture missing')
+      commands.resolveReviewTabRepository.mockResolvedValue({ status: 'error', error: {
+        code: 'scheduler_saturated', message: 'Workers busy',
+      } })
+      const recovery = reviews.loadFilesFromLinkedRepository(id, record, record.generation)
+      for (let attempt = 1; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
+        await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
+          * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1))
+      }
+      expect(await recovery).toEqual({ recovered: false, published: true })
+      expect(commands.resolveReviewTabRepository).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
+      expect(useMessagesStore().items).toHaveLength(1)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('retries a busy page in a concurrent GitHub file window', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      const reviews = useReviewTabsStore()
+      const id = open()
+      const detail = review()
+      detail.request.changedFiles = 301
+      detail.files.nextCursor = 'https://api.github.com/repositories/42/pulls/7/files?per_page=100&page=2'
+      commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
+      await reviews.load(id)
+      let firstPageAttempt = true
+      commands.loadProviderReviewPage.mockImplementation(async (_repo, _number, _head, _section, cursor: string) => {
+        const page = Number(new URL(cursor).searchParams.get('page'))
+        if (page === 2 && firstPageAttempt) {
+          firstPageAttempt = false
+          return { status: 'error', error: { code: 'scheduler_saturated', message: 'Workers busy' } }
+        }
+        return { status: 'ok', data: { kind: 'files', page: {
+          items: Array.from({ length: 100 }, (_, index) => changedFile(`page-${page}-${index}.ts`)),
+          nextCursor: page === 4 ? null : `https://api.github.com/repositories/42/pulls/7/files?per_page=100&page=${page + 1}`,
+        } } }
+      })
+
+      const paging = reviews.autoPageFiles(id)
+      await Promise.resolve()
+      expect(useMessagesStore().items).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs)
+      await paging
+      expect(commands.loadProviderReviewPage).toHaveBeenCalledTimes(4)
+      expect(reviews.records[id]?.detail?.files.items).toHaveLength(301)
+      expect(useMessagesStore().items).toHaveLength(0)
+      expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    } finally { vi.useRealTimers() }
+  })
+
   it('keeps cancelled and pending review pages out of Messages and retries a real page failure', async () => {
     const reviews = useReviewTabsStore()
     const messages = useMessagesStore()
@@ -1681,6 +1825,79 @@ describe('auto-paging the files section', () => {
     expect(commands.resolveReviewTabRepository).toHaveBeenCalledTimes(7)
     expect(messages.items.find(item => item.id === failed?.id)).toBeUndefined()
     expect(reviews.records[reopenedId]?.detail?.files.items).toHaveLength(2)
+  })
+
+  it.each(['base', 'head'] as const)('keeps linked-file failures separate when the %s revision changes', async revision => {
+    const reviews = useReviewTabsStore(), messages = useMessagesStore(), tasks = useBackgroundTasksStore()
+    const id = open()
+    const original = review()
+    original.request.baseOid = 'b'.repeat(40)
+    original.request.changedFiles = 2
+    original.files.nextCursor = null
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: original })
+    await reviews.load(id)
+    const record = reviews.records[id]
+    if (record?.detail === null || record?.detail === undefined) throw new Error('Review detail fixture missing')
+    commands.resolveReviewTabRepository.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'transport', message: 'Old revision failed',
+    } })
+    await reviews.autoPageFiles(id)
+    const oldFailure = messages.items.find(item => item.text === 'Old revision failed')
+    const oldJob = tasks.failures.find(item => item.kind === 'pr-files')
+    expect(oldFailure).toBeDefined()
+    expect(oldJob).toBeDefined()
+
+    const revised = review(7, revision === 'head' ? 'c'.repeat(40) : HEAD)
+    revised.request.baseOid = revision === 'base' ? 'd'.repeat(40) : original.request.baseOid
+    revised.request.changedFiles = 2
+    revised.files.nextCursor = null
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: revised })
+    await reviews.load(id)
+    expect(oldFailure?.action?.disabled?.()).toBe(true)
+    commands.resolveReviewTabRepository.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'transport', message: 'New revision failed',
+    } })
+    await reviews.autoPageFiles(id)
+    expect(messages.items.filter(item => item.text.includes('revision failed'))).toHaveLength(2)
+    expect(tasks.failures.filter(item => item.kind === 'pr-files')).toHaveLength(2)
+    commands.listDiffFiles.mockResolvedValueOnce({ status: 'ok', data: [
+      { oldPath: 'first.ts', newPath: 'first.ts', status: 'modified' },
+      { oldPath: null, newPath: 'second.ts', status: 'added' },
+    ] })
+    await reviews.loadFilesFromLinkedRepository(id, record, record.generation)
+    expect(messages.items.some(item => item.id === oldFailure?.id)).toBe(true)
+    expect(messages.items.some(item => item.text === 'New revision failed')).toBe(false)
+    expect(tasks.failures.some(item => item.id === oldJob?.id)).toBe(true)
+    expect(tasks.failures.filter(item => item.kind === 'pr-files')).toHaveLength(1)
+  })
+
+  it('clears the linked-file Background job failure after its message retry succeeds', async () => {
+    const reviews = useReviewTabsStore(), tasks = useBackgroundTasksStore(), messages = useMessagesStore()
+    const id = open()
+    const detail = review()
+    detail.request.baseOid = 'b'.repeat(40)
+    detail.request.changedFiles = 2
+    detail.files.nextCursor = null
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
+    await reviews.load(id)
+    commands.resolveReviewTabRepository.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'transport', message: 'Local lookup failed',
+    } })
+    await reviews.autoPageFiles(id)
+    const failure = tasks.failures.find(item => item.kind === 'pr-files')
+    const message = messages.items.find(item => item.text === 'Local lookup failed')
+    expect(failure).toBeDefined()
+    expect(message).toBeDefined()
+    commands.listDiffFiles.mockResolvedValueOnce({ status: 'ok', data: [
+      { oldPath: 'first.ts', newPath: 'first.ts', status: 'modified' },
+      { oldPath: null, newPath: 'second.ts', status: 'added' },
+    ] })
+
+    await messages.act(message!.id)
+
+    expect(reviews.records[id]?.detail?.files.items).toHaveLength(2)
+    expect(messages.items.some(item => item.id === message?.id)).toBe(false)
+    expect(tasks.failures.some(item => item.id === failure?.id)).toBe(false)
   })
 
   it('does not publish a rejected superseded linked-file job', async () => {

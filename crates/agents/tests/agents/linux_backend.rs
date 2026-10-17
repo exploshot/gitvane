@@ -20,9 +20,9 @@ use agents::microvm::{
         RELAY_PORT, SnapshotFallbackReason, VmStartKind,
     },
     linux::{
-        CHILD_APPARMOR_FAILURE_ERRNO, CHILD_SIDECAR_FAILURE_ERRNO,
+        CHILD_APPARMOR_FAILURE_ERRNO, CHILD_ISOLATION_FAILURE_ERRNO, CHILD_SIDECAR_FAILURE_ERRNO,
         CHILD_USER_NAMESPACE_FAILURE_ERRNO, ChildSetupStep, LinuxBackend, LinuxHost, LinuxSidecars,
-        SidecarOwnerPolicy, child_setup_steps, child_spawn_error,
+        SidecarOwnerPolicy, child_isolation_error, child_setup_steps, child_spawn_error,
     },
 };
 use sha2::{Digest, Sha256};
@@ -539,6 +539,24 @@ fn child_pre_exec_isolation_failures_have_typed_refusals() {
     assert!(matches!(
         child_spawn_error(&ordinary_error, MicroVmStage::Mount, &session_id),
         Error::MicroVmFailed { stage: MicroVmStage::Mount, .. }
+    ));
+}
+
+#[test]
+fn close_range_unavailable_refuses_child_isolation() {
+    let session_id = MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session");
+    let mut command = Command::new("/bin/true");
+    unsafe {
+        command.pre_exec(|| Err(child_isolation_error(io::Error::from_raw_os_error(libc::ENOSYS))));
+    }
+    let error = command.spawn().expect_err("close_range must fail");
+    assert_eq!(error.raw_os_error(), Some(CHILD_ISOLATION_FAILURE_ERRNO));
+    assert!(matches!(
+        child_spawn_error(&error, MicroVmStage::Mount, &session_id),
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InsufficientIsolation
+        }
     ));
 }
 

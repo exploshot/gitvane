@@ -99,6 +99,7 @@ const APPARMOR_VIRTIO_CURRENT: &str = "gitvane-virtiofsd (enforce)";
 pub const CHILD_APPARMOR_FAILURE_ERRNO: i32 = 0x4756_0001;
 pub const CHILD_USER_NAMESPACE_FAILURE_ERRNO: i32 = 0x4756_0002;
 pub const CHILD_SIDECAR_FAILURE_ERRNO: i32 = 0x4756_0003;
+pub const CHILD_ISOLATION_FAILURE_ERRNO: i32 = 0x4756_0004;
 const HELD_SHARE_PATH: &str = ".";
 const VSOCK_OK_PREFIX: &[u8] = b"OK ";
 const POWER_BUTTON_SUCCESS: &[u8] = b"HTTP/1.1 204 ";
@@ -1601,57 +1602,58 @@ fn prepare_child(
     let setup_steps = child_setup_steps(user_namespace, apparmor_profile);
     unsafe {
         command.pre_exec(move || {
-            if libc::setpgid(0, 0) != 0 || libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
-                return Err(io::Error::last_os_error());
-            }
-            if libc::getppid() != parent_pid {
-                return Err(io::Error::from_raw_os_error(libc::ECHILD));
-            }
-            if libc::syscall(
-                libc::SYS_close_range,
-                FIRST_NON_STD_FD,
-                u32::MAX,
-                libc::CLOSE_RANGE_CLOEXEC,
-            ) != 0
-            {
-                return Err(io::Error::last_os_error());
-            }
-            for descriptor in &descriptors {
-                if libc::fcntl(*descriptor, libc::F_SETFD, 0) != 0 {
+            let setup = || -> io::Result<()> {
+                if libc::setpgid(0, 0) != 0
+                    || libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0
+                {
                     return Err(io::Error::last_os_error());
                 }
-            }
-            if let Some(descriptor) = directory_descriptor
-                && libc::fchdir(descriptor) != 0
-            {
-                return Err(io::Error::last_os_error());
-            }
-            for step in &setup_steps {
-                match step {
-                    ChildSetupStep::ChangeProfile(profile) => {
-                        write_proc(APPARMOR_CHANGE_PROFILE, profile).map_err(|_| {
-                            io::Error::from_raw_os_error(CHILD_APPARMOR_FAILURE_ERRNO)
-                        })?;
-                    }
-                    ChildSetupStep::UserNamespace => {
-                        if libc::unshare(libc::CLONE_NEWUSER) != 0 {
-                            return Err(io::Error::from_raw_os_error(
-                                CHILD_USER_NAMESPACE_FAILURE_ERRNO,
-                            ));
-                        }
-                        write_proc(b"/proc/self/setgroups\0", b"deny\n").map_err(|_| {
-                            io::Error::from_raw_os_error(CHILD_USER_NAMESPACE_FAILURE_ERRNO)
-                        })?;
-                        write_proc(b"/proc/self/uid_map\0", &uid_map).map_err(|_| {
-                            io::Error::from_raw_os_error(CHILD_USER_NAMESPACE_FAILURE_ERRNO)
-                        })?;
-                        write_proc(b"/proc/self/gid_map\0", &gid_map).map_err(|_| {
-                            io::Error::from_raw_os_error(CHILD_USER_NAMESPACE_FAILURE_ERRNO)
-                        })?;
+                if libc::getppid() != parent_pid {
+                    return Err(io::Error::from_raw_os_error(libc::ECHILD));
+                }
+                if libc::syscall(
+                    libc::SYS_close_range,
+                    FIRST_NON_STD_FD,
+                    u32::MAX,
+                    libc::CLOSE_RANGE_CLOEXEC,
+                ) != 0
+                {
+                    return Err(io::Error::last_os_error());
+                }
+                for descriptor in &descriptors {
+                    if libc::fcntl(*descriptor, libc::F_SETFD, 0) != 0 {
+                        return Err(io::Error::last_os_error());
                     }
                 }
-            }
-            Ok(())
+                if let Some(descriptor) = directory_descriptor
+                    && libc::fchdir(descriptor) != 0
+                {
+                    return Err(io::Error::last_os_error());
+                }
+                for step in &setup_steps {
+                    match step {
+                        ChildSetupStep::ChangeProfile(profile) => {
+                            write_proc(APPARMOR_CHANGE_PROFILE, profile)?;
+                        }
+                        ChildSetupStep::UserNamespace => {
+                            let setup_namespace = || -> io::Result<()> {
+                                if libc::unshare(libc::CLONE_NEWUSER) != 0 {
+                                    return Err(io::Error::last_os_error());
+                                }
+                                write_proc(b"/proc/self/setgroups\0", b"deny\n")?;
+                                write_proc(b"/proc/self/uid_map\0", &uid_map)?;
+                                write_proc(b"/proc/self/gid_map\0", &gid_map)?;
+                                Ok(())
+                            };
+                            setup_namespace().map_err(|_| {
+                                io::Error::from_raw_os_error(CHILD_USER_NAMESPACE_FAILURE_ERRNO)
+                            })?;
+                        }
+                    }
+                }
+                Ok(())
+            };
+            setup().map_err(child_isolation_error)
         });
     }
 }
@@ -1871,6 +1873,13 @@ fn socket_residue(path: &Path) -> TeardownResidue {
 fn refused(stage: MicroVmStage, reason: MicroVmRefusal) -> Error {
     Error::MicroVmRefused { stage, reason }
 }
+pub fn child_isolation_error(error: io::Error) -> io::Error {
+    if error.raw_os_error() == Some(CHILD_USER_NAMESPACE_FAILURE_ERRNO) {
+        error
+    } else {
+        io::Error::from_raw_os_error(CHILD_ISOLATION_FAILURE_ERRNO)
+    }
+}
 pub fn child_spawn_error(
     error: &io::Error,
     stage: MicroVmStage,
@@ -1881,6 +1890,9 @@ pub fn child_spawn_error(
             refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch)
         }
         Some(CHILD_APPARMOR_FAILURE_ERRNO) => {
+            refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation)
+        }
+        Some(CHILD_ISOLATION_FAILURE_ERRNO) => {
             refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation)
         }
         Some(CHILD_USER_NAMESPACE_FAILURE_ERRNO) => {

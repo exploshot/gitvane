@@ -82,6 +82,10 @@ function reviewScope(context: WorkspaceReview): string {
   return JSON.stringify([context.connectionId, context.remoteId, context.fullPath, context.number])
 }
 
+function reviewAccountFailureKey(context: WorkspaceReview): string {
+  return `provider-review-account:${reviewScope(context)}`
+}
+
 function reviewPageFailureKey(context: WorkspaceReview, headOid: string, section: ProviderReviewSection, cursor: string): string {
   return `provider-review-page:${JSON.stringify([reviewScope(context), headOid, section, cursor])}`
 }
@@ -345,6 +349,20 @@ function reportCachedLoadFailure(record: ReviewTabState, message: string, retry:
   })
 }
 
+function publishMissingAccountFailure(context: WorkspaceReview, message: string): void {
+  const key = reviewAccountFailureKey(context)
+  useMessagesStore().add({ key, severity: 'error', source: PROVIDER_COPY.unavailableAccount, text: message,
+    action: { label: REVIEW_TAB_COPY.retry,
+      disabled: () => {
+        const tab = currentReviewTab(context)
+        return tab === null || !retryAvailable(tab.record)
+      },
+      run: async () => {
+        const tab = currentReviewTab(context)
+        if (tab !== null && retryAvailable(tab.record)) await useReviewTabsStore().load(tab.id)
+      } } }, { toast: false })
+}
+
 function reportCachedOperationFailure(record: ReviewTabState, message: string, operation: string,
   retry?: () => Promise<unknown>): void {
   if (record.detail === null) {
@@ -559,10 +577,12 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           }
           const message = providers.error ?? REVIEW_TAB_COPY.unavailable
           reportCachedLoadFailure(record, message, () => this.load(id), suppressFailureMessage)
+          if (!suppressFailureMessage) publishMissingAccountFailure(record.context, message)
           record.busy = false
           return false
         }
       }
+      useMessagesStore().dismissKey(reviewAccountFailureKey(record.context))
       record.identityKey = taskIdentity(record.context)
       record.busy = true
       record.error = null

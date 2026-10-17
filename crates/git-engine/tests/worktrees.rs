@@ -209,6 +209,34 @@ fn build_fixture_at(path: PathBuf) -> Fixture {
     Fixture { path, repo }
 }
 
+#[test]
+fn current_worktree_branch_reads_only_the_opened_branch() {
+    let fixture = build_fixture("current-branch");
+    let expected = fixture.repo.head().expect("HEAD").shorthand().expect("branch").to_owned();
+    assert_eq!(
+        git_engine::current_worktree_branch(repo_path(&fixture)).expect("current branch"),
+        git_engine::WorktreeBranch::Named(expected)
+    );
+}
+
+#[test]
+fn current_worktree_branch_reports_detached_head() {
+    let fixture = build_fixture("current-detached");
+    let head = fixture.repo.head().expect("HEAD").target().expect("commit");
+    fixture.repo.set_head_detached(head).expect("detached HEAD");
+    assert_eq!(
+        git_engine::current_worktree_branch(repo_path(&fixture)).expect("current head"),
+        git_engine::WorktreeBranch::Detached
+    );
+}
+
+#[test]
+fn current_worktree_branch_refuses_missing_path() {
+    let fixture = build_fixture("current-missing");
+    let missing = fixture.path.join("missing-worktree");
+    assert!(git_engine::current_worktree_branch(missing.to_str().expect("missing path")).is_err());
+}
+
 fn build_bare_fixture(name: &str) -> BareFixture {
     let root = scratch_repo_path(name);
     let _ = std::fs::remove_dir_all(&root);

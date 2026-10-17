@@ -3,6 +3,7 @@ import { onScopeDispose, ref } from 'vue'
 import { REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
 import { commands } from '@/api/ipcCommands'
 import { useBackgroundTaskHandle } from '@/composables/useBackgroundTaskHandle'
+import { retryAlways } from '@/stores/backgroundTasks'
 import type { SshConfigHost } from '@/types/generated/bindings'
 
 export type SshConfigHostsState = 'idle' | 'loading' | 'loaded' | 'error'
@@ -35,7 +36,7 @@ export function useSshConfigHosts() {
         hosts.value = []
         error.value = result.error.message
         state.value = 'error'
-        backgroundTask.fail(currentTaskId, result.error.message, null, result.error.code)
+        backgroundTask.fail(currentTaskId, result.error.message, retryAlways(() => { void load() }), result.error.code)
         return
       }
       hosts.value = result.data.hosts
@@ -48,7 +49,7 @@ export function useSshConfigHosts() {
         ? reason.message
         : REMOTE_CONNECT_COPY.hostsReadFailed
       state.value = 'error'
-      backgroundTask.fail(currentTaskId, error.value, null)
+      backgroundTask.fail(currentTaskId, error.value, retryAlways(() => { void load() }))
     }
   }
 

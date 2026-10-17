@@ -1,26 +1,31 @@
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { createPinia } from 'pinia'
+import { createPinia, setActivePinia } from 'pinia'
 import { useMessagesStore } from '@/stores/messages'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRemoteConnectDialog from '@/components/organisms/GcRemoteConnectDialog.vue'
-import { REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY, SSH_CONFIG_PORT } from '@/constants/remoteConnect'
+import { REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY, SSH_CONFIG_PORT, remoteRecentRepositoryUri } from '@/constants/remoteConnect'
 import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 import { REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
+import { useRecentRepositories } from '@/stores/recentRepositories'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
 import { expectNoClippingAncestor } from '@/tests/harness/invariants'
 
 const commands = vi.hoisted(() => ({
   registerWindow: vi.fn(), connect: vi.fn(), closeWindow: vi.fn(), listSshConfigHosts: vi.fn(),
   listRemoteDirectory: vi.fn(), prepareRemoteDeploymentConsent: vi.fn(), grantRemoteDeploymentConsent: vi.fn(),
+  loadRecentRepositories: vi.fn(), replaceRecentRepositories: vi.fn(), listRepositoryGrants: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 const navigation = vi.hoisted(() => ({ openPath: vi.fn() }))
 vi.mock('@/composables/useRepositoryNavigation', () => ({ useRepositoryNavigation: () => navigation }))
 
-const ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_12345678901'
+const REMOTE_SESSION_ID = 'session_a_1234567'
+const ENDPOINT = `remote://${REMOTE_SESSION_ID.length}-${REMOTE_SESSION_ID}-incarnation_12345/grant_12345678901`
 
 enableAutoUnmount(afterEach)
 beforeEach(() => {
@@ -31,11 +36,15 @@ beforeEach(() => {
   // assertions run - give it a safe default so a background timer never
   // throws on an unmocked call.
   commands.listRemoteDirectory.mockResolvedValue({ status: 'error', error: { code: 'remote_directory', message: 'not fixtured in this suite' } })
+  commands.loadRecentRepositories.mockResolvedValue({ status: 'ok', data: [] })
+  commands.replaceRecentRepositories.mockResolvedValue({ status: 'ok', data: null })
+  commands.listRepositoryGrants.mockResolvedValue({ status: 'ok', data: { grants: [], unreadableCount: 0 } })
 })
 afterEach(() => { document.body.innerHTML = '' })
 
 function mountDialog() {
   const pinia = createPinia()
+  setActivePinia(pinia)
   return mount(GcRemoteConnectDialog, { attachTo: document.body, global: { plugins: [pinia], stubs: { teleport: true } } })
 }
 
@@ -64,6 +73,240 @@ async function openAndFill(wrapper: ReturnType<typeof mountDialog>, overrides: P
 }
 
 describe('GcRemoteConnectDialog manual entry', () => {
+  it('replaces an opaque recent when its dialog connection succeeds', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({ status: 'ok', data: {
+      schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345',
+      daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'Old repo',
+        repositoryPath: '/home/ada/project' }],
+    } })
+    navigation.openPath.mockResolvedValue({ status: 'opened' })
+    const wrapper = mountDialog()
+    const recent = useRecentRepositories()
+    recent.repositories = [{ path: ENDPOINT, openedAt: 1 }]
+    wrapper.vm.show({ legacyRecentPath: ENDPOINT, label: 'Old repo' })
+    await flushPromises()
+    await wrapper.get('[data-ui="remote-connect.manual-entry"]').trigger('click')
+    expect((wrapper.get('[data-ui="remote-connect.label"]').element as HTMLInputElement).value).toBe('Old repo')
+    await wrapper.get('[data-ui="remote-connect.host"]').setValue('box-96core')
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue('/home/ada/project')
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+
+    const replacement = remoteRecentRepositoryUri({ host: 'box-96core', user: '', port: SSH_CONFIG_PORT,
+      path: '/home/ada/project', label: 'Old repo' })
+    expect(navigation.openPath).toHaveBeenCalledWith(ENDPOINT, null,
+      { publishFailure: false, recentPath: replacement })
+    expect(recent.repositories).toHaveLength(1)
+    expect(recent.repositories[0]?.path).toBe(replacement)
+    expect(commands.replaceRecentRepositories).toHaveBeenCalledWith(expect.anything(), [expect.objectContaining({ path: replacement })])
+  })
+
+  it('persists an opaque recent upgrade before a failed open and retries from that entry', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({ status: 'ok', data: {
+      schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345',
+      daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'Old repo',
+        repositoryPath: '/home/ada/project' }],
+    } })
+    navigation.openPath.mockResolvedValueOnce({ status: 'unavailable', error: {
+      code: 'repository_not_in_session', message: 'Open failed',
+    } }).mockResolvedValueOnce({ status: 'opened' })
+    const wrapper = mountDialog()
+    const recent = useRecentRepositories()
+    recent.repositories = [{ path: ENDPOINT, openedAt: 1 }]
+    wrapper.vm.show({ legacyRecentPath: ENDPOINT, label: 'Old repo' })
+    await flushPromises()
+    await wrapper.get('[data-ui="remote-connect.manual-entry"]').trigger('click')
+    await wrapper.get('[data-ui="remote-connect.host"]').setValue('box-96core')
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue('/home/ada/project')
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+
+    const replacement = remoteRecentRepositoryUri({ host: 'box-96core', user: '', port: SSH_CONFIG_PORT,
+      path: '/home/ada/project', label: 'Old repo' })
+    expect(recent.repositories).toEqual([{ path: replacement, openedAt: 1 }])
+    expect(commands.replaceRecentRepositories).toHaveBeenCalledWith(expect.anything(), [{ path: replacement, openedAt: 1 }])
+    expect(useDashboardRepositoriesStore().remoteConnectRequest).toBeNull()
+    const messages = useMessagesStore()
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]).toMatchObject({ key: `remote-reopen:${replacement}`,
+      failure: { kind: 'remote-connect', repository: replacement }, text: 'Open failed' })
+    expect(useBackgroundTasksStore().failures).toMatchObject([{ repoPath: replacement,
+      identityKey: replacement, message: 'Open failed' }])
+    const failure = messages.items[0]
+    if (failure === undefined) throw new Error('Failed open must keep a recent retry')
+    await messages.act(failure.id)
+    await flushPromises()
+    expect(commands.connect).toHaveBeenCalledTimes(2)
+    expect(navigation.openPath).toHaveBeenLastCalledWith(ENDPOINT, null,
+      { publishFailure: false, recentPath: replacement })
+    expect(recent.repositories).toEqual([{ path: replacement, openedAt: 1 }])
+    expect(useDashboardRepositoriesStore().remoteConnectRequest).toBeNull()
+    expect(messages.items).toHaveLength(0)
+  })
+
+  it('keeps a failed opaque reconnect under one recent identity', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    const rejected = { status: 'error', error: { code: 'remote_connect', message: 'Host unreachable' } }
+    commands.connect.mockResolvedValueOnce(rejected).mockResolvedValueOnce(rejected).mockResolvedValueOnce({ status: 'ok', data: {
+      schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345',
+      daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'Old repo',
+        repositoryPath: '/home/ada/project' }],
+    } })
+    navigation.openPath.mockResolvedValue({ status: 'opened' })
+    const wrapper = mountDialog()
+    useRecentRepositories().repositories = [{ path: ENDPOINT, openedAt: 1 }]
+    wrapper.vm.show({ legacyRecentPath: ENDPOINT, label: 'Old repo' })
+    await flushPromises()
+    await wrapper.get('[data-ui="remote-connect.manual-entry"]').trigger('click')
+    await wrapper.get('[data-ui="remote-connect.host"]').setValue('box-96core')
+    await wrapper.get('[data-ui="remote-connect.user"]').setValue('ada')
+    await wrapper.get('[data-ui="remote-connect.port"]').setValue(2222)
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue('/home/ada/project')
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+
+    const messages = useMessagesStore()
+    const tasks = useBackgroundTasksStore()
+    expect(commands.connect).toHaveBeenCalledTimes(1)
+    expect(navigation.openPath).not.toHaveBeenCalled()
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]).toMatchObject({ key: `remote-reopen:${ENDPOINT}`,
+      identity: { kind: 'remote-connect', subject: ENDPOINT }, text: 'Host unreachable' })
+    expect(wrapper.text()).not.toContain('Host unreachable')
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    expect(tasks.failures).toHaveLength(1)
+    expect(tasks.failures[0]).toMatchObject({ repoPath: ENDPOINT, identityKey: ENDPOINT,
+      message: 'Host unreachable' })
+    const failed = tasks.failures[0]
+    if (failed === undefined) throw new Error('Opaque reconnect must have a Background jobs failure')
+    tasks.retry(failed.id)
+    await flushPromises()
+    expect(commands.connect).toHaveBeenCalledTimes(2)
+    expect(commands.connect).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      host: 'box-96core', user: 'ada', port: 2222,
+      repository: { label: 'Old repo', path: '/home/ada/project' },
+    }))
+    expect(messages.items).toHaveLength(1)
+    expect(tasks.failures).toHaveLength(1)
+    expect(useDashboardRepositoriesStore().remoteConnectRequest).toBeNull()
+    const failureMessage = messages.items[0]
+    if (failureMessage === undefined) throw new Error('Opaque reconnect must have a message')
+    await messages.act(failureMessage.id)
+    await flushPromises()
+    expect(commands.connect).toHaveBeenCalledTimes(3)
+    expect(commands.connect).toHaveBeenNthCalledWith(3, expect.objectContaining({
+      host: 'box-96core', user: 'ada', port: 2222,
+      repository: { label: 'Old repo', path: '/home/ada/project' },
+    }))
+    expect(navigation.openPath).toHaveBeenCalledWith(ENDPOINT, null,
+      { publishFailure: false, recentPath: remoteRecentRepositoryUri({
+        host: 'box-96core', user: 'ada', port: 2222, path: '/home/ada/project', label: 'Old repo',
+      }) })
+    expect(useRecentRepositories().repositories).toHaveLength(1)
+    expect(useRecentRepositories().repositories[0]?.path).toBe(remoteRecentRepositoryUri({
+      host: 'box-96core', user: 'ada', port: 2222, path: '/home/ada/project', label: 'Old repo',
+    }))
+    expect(useDashboardRepositoriesStore().remoteConnectRequest).toBeNull()
+    expect(tasks.failures).toHaveLength(0)
+    expect(messages.items).toHaveLength(0)
+  })
+
+  it('reviews consent from the opaque recent message and retries the whole reopen', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.prepareRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: {
+      schemaVersion: 1, host: 'box-96core', user: null, port: SSH_CONFIG_PORT,
+      remoteStagingPath: '~/.gitvane-stage-abcd1234abcd1234abcd1234abcd1234',
+      remoteExecutableName: 'gitvane-daemon', remoteRuntimePath: '/tmp/gv-1000',
+      artifacts: [{ target: 'x86_64-unknown-linux-gnu', binaryVersion: '0.9.0',
+        protocolVersion: REMOTE_PROTOCOL_VERSION, sha256: 'a'.repeat(64), byteLength: 14_088_336 }],
+      resources: [], resourceBundleStatus: 'missing', runsAsInvokingSshUser: true,
+      stagingRemovedAfterLaunch: true, stagingMayRemainAfterInterruptedUpload: true,
+    } })
+    commands.grantRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: {
+      schemaVersion: 1, host: 'box-96core', user: null, port: SSH_CONFIG_PORT, artifacts: [], grantedAtUnixSeconds: 1_700_000_000,
+    } })
+    commands.connect.mockResolvedValueOnce({ status: 'error', error: { code: 'remote_connect', message: 'raw',
+      remoteConnect: { schemaVersion: 2, code: 'consentMissing', phase: null, exitCode: null,
+        cleanupCode: null, stagingPath: null } } }).mockResolvedValueOnce({ status: 'ok', data: {
+      schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345',
+      daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'Old repo',
+        repositoryPath: '/home/ada/project' }],
+    } })
+    navigation.openPath.mockResolvedValue({ status: 'opened' })
+    const wrapper = mountDialog()
+    useRecentRepositories().repositories = [{ path: ENDPOINT, openedAt: 1 }]
+    wrapper.vm.show({ legacyRecentPath: ENDPOINT, label: 'Old repo' })
+    await flushPromises()
+    await wrapper.get('[data-ui="remote-connect.manual-entry"]').trigger('click')
+    await wrapper.get('[data-ui="remote-connect.host"]').setValue('box-96core')
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue('/home/ada/project')
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+
+    const messages = useMessagesStore()
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]).toMatchObject({ key: `remote-reopen:${ENDPOINT}`,
+      identity: { kind: 'remote-connect', subject: ENDPOINT },
+      text: REMOTE_CONNECT_FAILURE_COPY.consentMissing,
+      action: { label: REMOTE_CONNECT_COPY.reviewApproval } })
+    expect(wrapper.find('[data-ui="remote-connect.review-consent"]').exists()).toBe(false)
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(REMOTE_CONNECT_FAILURE_COPY.consentMissing)
+    const failure = messages.items[0]
+    if (failure === undefined) throw new Error('Consent failure must have a message')
+    await messages.act(failure.id)
+    await flushPromises()
+    expect(commands.prepareRemoteDeploymentConsent).toHaveBeenCalledWith({ schemaVersion: 1,
+      host: 'box-96core', user: null, port: SSH_CONFIG_PORT })
+    await wrapper.get('[data-ui="remote-consent.approve"]').trigger('click')
+    await flushPromises()
+    expect(commands.connect).toHaveBeenCalledTimes(2)
+    expect(navigation.openPath).toHaveBeenCalledWith(ENDPOINT, null,
+      { publishFailure: false, recentPath: remoteRecentRepositoryUri({
+        host: 'box-96core', user: '', port: SSH_CONFIG_PORT, path: '/home/ada/project', label: 'Old repo',
+      }) })
+    expect(useRecentRepositories().repositories).toHaveLength(1)
+    expect(useRecentRepositories().repositories[0]?.path).toBe(remoteRecentRepositoryUri({
+      host: 'box-96core', user: '', port: SSH_CONFIG_PORT, path: '/home/ada/project', label: 'Old repo',
+    }))
+    expect(messages.items).toHaveLength(0)
+  })
+
+  it('reports opaque bundle verification under the recent identity alone', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({ status: 'ok', data: {
+      schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345',
+      daemonVersion: 'daemon-1', resourceBundleStatus: 'failedVerification',
+      repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'Old repo',
+        repositoryPath: '/home/ada/project' }],
+    } })
+    const wrapper = mountDialog()
+    wrapper.vm.show({ legacyRecentPath: ENDPOINT, label: 'Old repo' })
+    await flushPromises()
+    await wrapper.get('[data-ui="remote-connect.manual-entry"]').trigger('click')
+    await wrapper.get('[data-ui="remote-connect.host"]').setValue('box-96core')
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue('/home/ada/project')
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+
+    const messages = useMessagesStore().items
+    const failures = useBackgroundTasksStore().failures
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({ key: `remote-reopen:${ENDPOINT}`,
+      identity: { kind: 'remote-connect', subject: ENDPOINT },
+      text: REMOTE_CONSENT_COPY.containedFailedVerification,
+      action: { label: REMOTE_CONNECT_COPY.retry } })
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.identityKey).toBe(ENDPOINT)
+    expect(navigation.openPath).not.toHaveBeenCalled()
+  })
+
   it('keeps the NGG-272 host focus note within the comment rule', () => {
     const componentPath = resolve(process.cwd(), 'src/components/organisms/GcRemoteConnectDialog.vue')
     const lines = readFileSync(componentPath, 'utf-8').split(/\r?\n/)
@@ -79,27 +322,48 @@ describe('GcRemoteConnectDialog manual entry', () => {
     expect(overlongLines).toEqual([])
   })
 
-  it('keeps the repository path form available and explains an empty catalog', async () => {
+  it('keeps an empty catalog out of the dialog and retries through one host catalog message', async () => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
-    commands.connect.mockResolvedValue({
+    commands.connect.mockResolvedValueOnce({
       status: 'ok',
       data: {
-        schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+        schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
         repositories: [],
       },
-    })
+    }).mockResolvedValueOnce({ status: 'ok', data: {
+      schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
+    } })
     const wrapper = mountDialog()
     await openAndFill(wrapper)
     await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
     await flushPromises()
 
-    expect(wrapper.get('[data-ui="remote-connect.catalog-empty"]').text()).toBe(REMOTE_CONNECT_COPY.catalogEmpty)
+    expect(wrapper.find('[data-ui="remote-connect.catalog-empty"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(REMOTE_CONNECT_COPY.catalogEmpty)
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="remote-connect.path"]').exists()).toBe(true)
     expect(wrapper.find('[data-ui="remote-connect.form"]').exists()).toBe(true)
     expect(navigation.openPath).not.toHaveBeenCalled()
+    const messages = useMessagesStore()
+    const catalogKey = `remote-catalog:${JSON.stringify(['box-96core', '', 22])}`
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]).toMatchObject({ key: catalogKey, text: REMOTE_CONNECT_COPY.catalogEmpty,
+      action: { label: REMOTE_CONNECT_COPY.retry } })
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
     await wrapper.get('[data-ui="remote-connect.path"]').setValue('/home/ada/another-project')
     expect((wrapper.get('[data-ui="remote-connect.path"]').element as HTMLInputElement).value)
       .toBe('/home/ada/another-project')
+    const catalogMessage = messages.items[0]
+    if (catalogMessage === undefined) throw new Error('Empty catalog must have a message')
+    await messages.act(catalogMessage.id)
+    await flushPromises()
+    expect(commands.connect).toHaveBeenCalledTimes(2)
+    expect(commands.connect).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      host: 'box-96core', repository: { label: 'gitvane', path: '/home/ada/project' },
+    }))
+    expect(navigation.openPath).toHaveBeenCalledWith(ENDPOINT)
+    expect(messages.items).toHaveLength(0)
   })
 
   it('lets a manually entered alias inherit its configured SSH port', async () => {
@@ -153,7 +417,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
     commands.connect.mockResolvedValue({
       status: 'ok',
       data: {
-        schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+        schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
         repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
       },
     })
@@ -235,9 +499,8 @@ describe('GcRemoteConnectDialog manual entry', () => {
     expect(error).not.toContain('only to 64-bit Linux')
   })
 
-  // see NGG-62: marc reported no visual feedback while connecting - the
-  // submit control must go busy in flight and clear on every outcome.
-  it('marks the submit control busy while connecting and clears it on success', async () => {
+  // see NGG-62
+  it('disables submit without inline progress while Background jobs tracks connection', async () => {
     const pinia = createPinia()
     const connections = useRemoteConnectionsStore(pinia)
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
@@ -251,16 +514,23 @@ describe('GcRemoteConnectDialog manual entry', () => {
     await vi.waitFor(() => { expect(connections.connecting).toBe(true) })
     const submit = wrapper.get('[data-ui="remote-connect.submit"]')
     await vi.waitFor(() => { expect((submit.element as HTMLButtonElement).disabled).toBe(true) })
-    expect(submit.attributes('aria-busy')).toBe('true')
+    expect(submit.attributes('aria-busy')).toBeUndefined()
+    expect(submit.text()).toBe(REMOTE_CONNECT_COPY.connect)
+    expect(submit.find('svg').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(REMOTE_CONNECT_COPY.connecting)
+    const tasks = useBackgroundTasksStore(pinia)
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]).toMatchObject({ phase: 'running', subject: REMOTE_CONNECT_COPY.connecting })
     resolveConnect({
       status: 'ok',
       data: {
-        schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+        schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
         repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
       },
     })
     await submitted
     await vi.waitFor(() => { expect(connections.connecting).toBe(false) })
+    expect(tasks.tasks).toHaveLength(0)
   })
 
   it('clears the busy submit control after a failed connect attempt', async () => {
@@ -273,6 +543,12 @@ describe('GcRemoteConnectDialog manual entry', () => {
     await openAndFill(wrapper)
     const submitted = wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
     await vi.waitFor(() => { expect(connections.connecting).toBe(true) })
+    const pendingSubmit = wrapper.get('[data-ui="remote-connect.submit"]')
+    expect((pendingSubmit.element as HTMLButtonElement).disabled).toBe(true)
+    expect(pendingSubmit.text()).toBe(REMOTE_CONNECT_COPY.connect)
+    expect(pendingSubmit.attributes('aria-busy')).toBeUndefined()
+    expect(wrapper.text()).not.toContain(REMOTE_CONNECT_COPY.connecting)
+    expect(useBackgroundTasksStore(pinia).tasks).toHaveLength(1)
     resolveConnect({
       status: 'error',
       error: { code: 'remote_connect', message: 'raw transport detail', remoteConnect: { schemaVersion: 2, code: 'tunnelFailed', phase: 'launch', exitCode: null, cleanupCode: null, stagingPath: null } },
@@ -281,7 +557,9 @@ describe('GcRemoteConnectDialog manual entry', () => {
     await vi.waitFor(() => { expect(connections.connecting).toBe(false) })
     const submit = wrapper.get('[data-ui="remote-connect.submit"]')
     expect((submit.element as HTMLButtonElement).disabled).toBe(false)
-    expect(submit.attributes('aria-busy')).toBe('false')
+    expect(submit.attributes('aria-busy')).toBeUndefined()
+    expect(useBackgroundTasksStore(pinia).tasks).toHaveLength(0)
+    expect(useBackgroundTasksStore(pinia).failures).toHaveLength(1)
   })
 })
 
@@ -374,7 +652,7 @@ describe('GcRemoteConnectDialog host list states', () => {
     commands.connect.mockResolvedValue({
       status: 'ok',
       data: {
-        schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+        schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
         repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
       },
     })
@@ -404,7 +682,7 @@ describe('GcRemoteConnectDialog host list states', () => {
     commands.connect.mockResolvedValue({
       status: 'ok',
       data: {
-        schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+        schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
         repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
       },
     })
@@ -554,10 +832,55 @@ describe('GcRemoteConnectDialog consent recovery', () => {
   const SUCCESS_CATALOG = {
     status: 'ok' as const,
     data: {
-      schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'missing',
+      schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'missing',
       repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
     },
   }
+
+  it.each(['consentMissing', 'consentArtifactUnapproved'] as const)(
+    'reviews %s from automatic reopen and resumes the same recent', async code => {
+      commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+      commands.prepareRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: CONSENT_REQUEST })
+      commands.grantRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: {
+        schemaVersion: 1, host: 'box-96core', user: null, port: SSH_CONFIG_PORT,
+        artifacts: CONSENT_REQUEST.artifacts, grantedAtUnixSeconds: 1_700_000_000,
+      } })
+      commands.connect.mockResolvedValueOnce({ status: 'error', error: {
+        code: 'remote_connect', message: 'raw', remoteConnect: {
+          schemaVersion: 2, code, phase: null, exitCode: null, cleanupCode: null, stagingPath: null,
+        },
+      } }).mockResolvedValueOnce(SUCCESS_CATALOG)
+      navigation.openPath.mockResolvedValue({ status: 'opened' })
+      const wrapper = mountDialog()
+      const recentPath = remoteRecentRepositoryUri({ host: 'box-96core', user: '', port: SSH_CONFIG_PORT,
+        path: '/home/ada/project', label: 'gitvane' })
+      useRecentRepositories().repositories = [{ path: recentPath, openedAt: 1 }]
+
+      await useDashboardRepositoriesStore().openRecentRepository(recentPath)
+      const messages = useMessagesStore()
+      expect(messages.items).toHaveLength(1)
+      expect(messages.items[0]).toMatchObject({ key: `remote-reopen:${recentPath}`,
+        identity: { kind: 'remote-connect', subject: recentPath },
+        action: { label: REMOTE_CONNECT_COPY.reviewApproval } })
+      const failure = messages.items[0]
+      if (failure === undefined) throw new Error('Automatic reopen must publish consent recovery')
+      await messages.act(failure.id)
+      await flushPromises()
+      expect(commands.prepareRemoteDeploymentConsent).toHaveBeenCalledWith({
+        schemaVersion: 1, host: 'box-96core', user: null, port: SSH_CONFIG_PORT,
+      })
+      expect(wrapper.get('[data-ui="remote-consent.intro"]').text()).toBe(code === 'consentMissing'
+        ? REMOTE_CONSENT_COPY.firstApprovalIntro : REMOTE_CONSENT_COPY.reapprovalIntro)
+      await wrapper.get('[data-ui="remote-consent.approve"]').trigger('click')
+      await flushPromises()
+      expect(commands.grantRemoteDeploymentConsent).toHaveBeenCalledWith(CONSENT_REQUEST)
+      expect(commands.connect).toHaveBeenCalledTimes(2)
+      expect(navigation.openPath).toHaveBeenCalledWith(ENDPOINT, null, { publishFailure: false, recentPath })
+      expect(messages.items).toHaveLength(0)
+      expect(useBackgroundTasksStore().failures).toHaveLength(0)
+      expect(useRecentRepositories().repositories).toEqual([{ path: recentPath, openedAt: 1 }])
+      expect(useDashboardRepositoriesStore().remoteConsentRequest).toBeNull()
+    })
 
   async function failWithConsentCode(wrapper: ReturnType<typeof mountDialog>, code: 'consentMissing' | 'consentArtifactUnapproved') {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
@@ -570,12 +893,23 @@ describe('GcRemoteConnectDialog consent recovery', () => {
     await flushPromises()
   }
 
-  it('offers approval right there on consentMissing instead of dead-ending', async () => {
+  async function reviewConsentMessage(): Promise<void> {
+    const messages = useMessagesStore()
+    expect(messages.items).toHaveLength(1)
+    const message = messages.items[0]
+    if (message === undefined) throw new Error('Consent failure must have a message')
+    expect(message.action?.label).toBe(REMOTE_CONNECT_COPY.reviewApproval)
+    await messages.act(message.id)
+    await flushPromises()
+  }
+
+  it('offers approval on the failure message without an inline control', async () => {
     const wrapper = mountDialog()
     await failWithConsentCode(wrapper, 'consentMissing')
     expect(wrapper.find('[data-ui="remote-connect.error"]').exists()).toBe(false)
     expect(useMessagesStore().items.some(item => item.text === REMOTE_CONNECT_FAILURE_COPY.consentMissing)).toBe(true)
-    expect(wrapper.get('[data-ui="remote-connect.review-consent"]').text()).toBe(REMOTE_CONNECT_COPY.reviewApproval)
+    expect(wrapper.find('[data-ui="remote-connect.review-consent"]').exists()).toBe(false)
+    expect(useMessagesStore().items[0]?.action?.label).toBe(REMOTE_CONNECT_COPY.reviewApproval)
   })
 
   it('does not offer an approval action for a failure code consent cannot resolve', async () => {
@@ -595,8 +929,7 @@ describe('GcRemoteConnectDialog consent recovery', () => {
     commands.prepareRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: CONSENT_REQUEST })
     const wrapper = mountDialog()
     await failWithConsentCode(wrapper, 'consentArtifactUnapproved')
-    await wrapper.get('[data-ui="remote-connect.review-consent"]').trigger('click')
-    await flushPromises()
+    await reviewConsentMessage()
     expect(commands.prepareRemoteDeploymentConsent).toHaveBeenCalledWith({ schemaVersion: 1, host: 'box-96core', user: null, port: 22 })
     expect(wrapper.get('[data-ui="remote-consent.host"]').text()).toBe('box-96core')
     expect(wrapper.get('[data-ui="remote-consent.intro"]').text()).toBe(REMOTE_CONSENT_COPY.reapprovalIntro)
@@ -611,8 +944,7 @@ describe('GcRemoteConnectDialog consent recovery', () => {
     const wrapper = mountDialog()
     await failWithConsentCode(wrapper, 'consentMissing')
     commands.connect.mockResolvedValueOnce(SUCCESS_CATALOG)
-    await wrapper.get('[data-ui="remote-connect.review-consent"]').trigger('click')
-    await flushPromises()
+    await reviewConsentMessage()
     await wrapper.get('[data-ui="remote-consent.approve"]').trigger('click')
     await flushPromises()
     expect(commands.grantRemoteDeploymentConsent).toHaveBeenCalledWith(CONSENT_REQUEST)
@@ -634,8 +966,7 @@ describe('GcRemoteConnectDialog consent recovery', () => {
     const wrapper = mountDialog()
     await failWithConsentCode(wrapper, 'consentMissing')
     commands.connect.mockResolvedValueOnce(SUCCESS_CATALOG)
-    await wrapper.get('[data-ui="remote-connect.review-consent"]').trigger('click')
-    await flushPromises()
+    await reviewConsentMessage()
     expect(wrapper.get('[data-ui="remote-consent.host"]').text()).toBe(resolved.host)
     await wrapper.get('[data-ui="remote-consent.approve"]').trigger('click')
     await flushPromises()
@@ -646,8 +977,7 @@ describe('GcRemoteConnectDialog consent recovery', () => {
     commands.prepareRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: CONSENT_REQUEST })
     const wrapper = mountDialog()
     await failWithConsentCode(wrapper, 'consentMissing')
-    await wrapper.get('[data-ui="remote-connect.review-consent"]').trigger('click')
-    await flushPromises()
+    await reviewConsentMessage()
     await wrapper.get('[data-ui="remote-consent.decline"]').trigger('click')
     await flushPromises()
     expect(commands.grantRemoteDeploymentConsent).not.toHaveBeenCalled()
@@ -661,8 +991,7 @@ describe('GcRemoteConnectDialog consent recovery', () => {
     commands.prepareRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: CONSENT_REQUEST })
     const wrapper = mountDialog()
     await failWithConsentCode(wrapper, 'consentMissing')
-    await wrapper.get('[data-ui="remote-connect.review-consent"]').trigger('click')
-    await flushPromises()
+    await reviewConsentMessage()
     const consentDialog = wrapper.find('[role="alertdialog"]')
     expect(consentDialog.exists()).toBe(true)
     await consentDialog.trigger('keydown', { key: 'Escape' })

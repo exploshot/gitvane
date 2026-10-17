@@ -17,6 +17,110 @@ export const REMOTE_CONNECT_LIMITS = {
 } as const
 export const REMOTE_CONNECT_PORT = { min: 1, max: 65535, default: 22 } as const
 export const SSH_CONFIG_PORT = 0
+const REMOTE_RECENT_SCHEME = 'remote:'
+const REMOTE_RECENT_PARAMETERS = { user: 'user', port: 'port', label: 'label' } as const
+const REMOTE_RECENT_AUTHORITY_SEPARATOR = '//'
+const REMOTE_RECENT_QUERY_PREFIX = `?${REMOTE_RECENT_PARAMETERS.user}=`
+const REMOTE_RECENT_PORT_SEPARATOR = `&${REMOTE_RECENT_PARAMETERS.port}=`
+const REMOTE_RECENT_LABEL_SEPARATOR = `&${REMOTE_RECENT_PARAMETERS.label}=`
+const UTF8_MAX_BYTES_PER_CHARACTER = 4
+const PERCENT_ENCODED_BYTE_LENGTH = 3
+const REMOTE_RECENT_LABEL_MAX_BYTES = REMOTE_CONNECT_LIMITS.labelCharacters
+  * UTF8_MAX_BYTES_PER_CHARACTER * PERCENT_ENCODED_BYTE_LENGTH ** 2
+export const REMOTE_RECENT_URI_MAX_BYTES = REMOTE_CONNECT_LIMITS.pathBytes
+  + REMOTE_RECENT_SCHEME.length + REMOTE_RECENT_AUTHORITY_SEPARATOR.length
+  + REMOTE_CONNECT_LIMITS.hostBytes + REMOTE_RECENT_QUERY_PREFIX.length
+  + REMOTE_CONNECT_LIMITS.userBytes + REMOTE_RECENT_PORT_SEPARATOR.length
+  + String(REMOTE_CONNECT_PORT.max).length + REMOTE_RECENT_LABEL_SEPARATOR.length
+  + REMOTE_RECENT_LABEL_MAX_BYTES
+const REMOTE_SESSION_AUTHORITY = /^([1-9][0-9]*)-([^/]+)$/
+const REMOTE_SESSION_IDENTIFIER = /^[A-Za-z0-9_-]+$/
+const REMOTE_SESSION_GRANT = /^\/[A-Za-z0-9_-]+$/
+const REMOTE_SESSION_IDENTIFIER_MIN = 16
+const REMOTE_SESSION_IDENTIFIER_MAX = 128
+
+function isRemoteSessionUri(host: string, path: string): boolean {
+  const match = REMOTE_SESSION_AUTHORITY.exec(host)
+  if (match === null) return false
+  const length = Number(match[1])
+  const suffix = match[2]
+  const incarnation = suffix?.slice(length + 1) ?? ''
+  const grant = path.slice(1)
+  return suffix !== undefined && Number.isSafeInteger(length)
+    && length >= REMOTE_SESSION_IDENTIFIER_MIN && length <= REMOTE_SESSION_IDENTIFIER_MAX
+    && REMOTE_SESSION_IDENTIFIER.test(suffix.slice(0, length))
+    && suffix[length] === '-' && REMOTE_SESSION_IDENTIFIER.test(incarnation)
+    && incarnation.length >= REMOTE_SESSION_IDENTIFIER_MIN && incarnation.length <= REMOTE_SESSION_IDENTIFIER_MAX
+    && REMOTE_SESSION_GRANT.test(path)
+    && grant.length >= REMOTE_SESSION_IDENTIFIER_MIN && grant.length <= REMOTE_SESSION_IDENTIFIER_MAX
+}
+
+export function isOpaqueRemoteRepositoryUri(uri: string): boolean {
+  const prefix = `${REMOTE_RECENT_SCHEME}${REMOTE_RECENT_AUTHORITY_SEPARATOR}`
+  if (!uri.startsWith(prefix)) return false
+  const pathStart = uri.indexOf('/', prefix.length)
+  return pathStart >= 0 && isRemoteSessionUri(uri.slice(prefix.length, pathStart), uri.slice(pathStart))
+}
+
+export interface RemoteRecentConnection {
+  host: string
+  user: string
+  port: number
+  path: string
+  label: string
+}
+
+export function remoteRecentRepositoryUri(connection: RemoteRecentConnection): string {
+  const parameters = new URLSearchParams()
+  parameters.set(REMOTE_RECENT_PARAMETERS.user, connection.user)
+  parameters.set(REMOTE_RECENT_PARAMETERS.port, String(connection.port))
+  parameters.set(REMOTE_RECENT_PARAMETERS.label, encodeURIComponent(connection.label))
+  return `${REMOTE_RECENT_SCHEME}${REMOTE_RECENT_AUTHORITY_SEPARATOR}${connection.host}${connection.path}?${parameters}`
+}
+
+export function parseRemoteRecentRepositoryUri(path: string): RemoteRecentConnection | null {
+  const prefix = `${REMOTE_RECENT_SCHEME}${REMOTE_RECENT_AUTHORITY_SEPARATOR}`
+  if (!path.startsWith(prefix)) return null
+  const pathStart = path.indexOf('/', prefix.length)
+  if (pathStart < 0) return null
+  const authority = path.slice(prefix.length, pathStart)
+  const queryStart = path.indexOf('?', pathStart)
+  const repositoryPath = path.slice(pathStart, queryStart < 0 ? path.length : queryStart)
+  if (!isRemoteRepositoryPath(repositoryPath)) return null
+  if (queryStart < 0) {
+    const match = /^([^:]+)(?::([0-9]+))?$/.exec(authority)
+    if (match === null) return null
+    const host = match[1]
+    if (host === undefined || !isRemoteSshLabel(host, REMOTE_CONNECT_LIMITS.hostBytes)
+      || isRemoteSessionUri(host, repositoryPath)) return null
+    const port = match[2] === undefined ? SSH_CONFIG_PORT : Number(match[2])
+    const label = deriveRemoteRepositoryLabel(repositoryPath)
+    if (match[2] !== undefined && !isRemotePort(port) || !isRemoteProtocolText(label)) return null
+    return { host, user: '', port, path: repositoryPath, label }
+  }
+  if (!isRemoteSshLabel(authority, REMOTE_CONNECT_LIMITS.hostBytes)) return null
+  const parameters = new URLSearchParams(path.slice(queryStart + 1))
+  const user = parameters.get(REMOTE_RECENT_PARAMETERS.user)
+  const portText = parameters.get(REMOTE_RECENT_PARAMETERS.port)
+  const encodedLabel = parameters.get(REMOTE_RECENT_PARAMETERS.label)
+  let label: string | null = null
+  try { label = encodedLabel === null ? null : decodeURIComponent(encodedLabel) }
+  catch { return null }
+  const port = portText === null ? NaN : Number(portText)
+  if (parameters.size !== Object.keys(REMOTE_RECENT_PARAMETERS).length
+    || user === null || user.length > 0 && !isRemoteSshLabel(user, REMOTE_CONNECT_LIMITS.userBytes)
+    || portText === null || !/^(0|[1-9][0-9]*)$/.test(portText)
+    || port !== SSH_CONFIG_PORT && !isRemotePort(port)
+    || label === null || !isRemoteProtocolText(label)) return null
+  const connection = { host: authority, user, port, path: repositoryPath, label }
+  return remoteRecentRepositoryUri(connection) === path ? connection : null
+}
+
+export function remoteRecentRepositoryKey(path: string): string | null {
+  const connection = parseRemoteRecentRepositoryUri(path)
+  return connection === null ? null
+    : JSON.stringify([connection.host, connection.user, connection.port, connection.path])
+}
 // see NGG-272: below this host count the list stays scannable without a filter.
 export const SSH_HOST_FILTER_MIN_COUNT = 6
 export const REMOTE_DIRECTORY_HOME = '~'
@@ -37,6 +141,8 @@ const BIDI_OVERRIDE_MIN = 0x202a
 const BIDI_OVERRIDE_MAX = 0x202e
 const BIDI_ISOLATE_MIN = 0x2066
 const BIDI_ISOLATE_MAX = 0x2069
+const UNICODE_SURROGATE_MIN = 0xd800
+const UNICODE_SURROGATE_MAX = 0xdfff
 
 function isControlOrBidiCodePoint(codePoint: number): boolean {
   if (codePoint <= C0_CONTROL_MAX || codePoint === DELETE_CHARACTER) return true
@@ -67,6 +173,7 @@ export function isRemoteProtocolText(value: string): boolean {
   return codePoints.every((character) => {
     const codePoint = character.codePointAt(0)
     return typeof codePoint === 'number' && !isControlOrBidiCodePoint(codePoint)
+      && (codePoint < UNICODE_SURROGATE_MIN || codePoint > UNICODE_SURROGATE_MAX)
   })
 }
 

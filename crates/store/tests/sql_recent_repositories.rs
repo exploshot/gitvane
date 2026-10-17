@@ -2,9 +2,11 @@ use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Text};
 use shared_errors::Error;
 use shared_types::recent_repositories::{RecentRepositoryEntry, RecentRepositoryProfile};
+use shared_types::remote_connect::{HOST_BYTES, USER_BYTES};
+use shared_types::remote_path::MAX_SSH_ABSOLUTE_PATH_BYTES;
 use store::{
-    RECENT_REPOSITORY_LIMIT, list_recent_repositories, load_recent_repositories,
-    replace_recent_repositories,
+    RECENT_REPOSITORY_LIMIT, RECENT_REPOSITORY_PATH_MAX_BYTES, list_recent_repositories,
+    load_recent_repositories, replace_recent_repositories,
 };
 
 use crate::sql_support::{open_in, scratch};
@@ -28,6 +30,33 @@ struct RowCount {
 
 fn entry(path: &str, opened_at: i64) -> RecentRepositoryEntry {
     RecentRepositoryEntry { path: path.to_string(), opened_at, availability: None }
+}
+
+#[test]
+fn recent_history_persists_a_remote_uri_with_maximum_path_host_and_user() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let path = format!("/{}", "p".repeat(MAX_SSH_ABSOLUTE_PATH_BYTES - 1));
+    let uri = format!(
+        "remote://{}{path}?user={}&port={}&label=remote",
+        "h".repeat(HOST_BYTES),
+        "u".repeat(USER_BYTES),
+        u16::MAX,
+    );
+    assert_eq!(path.len(), MAX_SSH_ABSOLUTE_PATH_BYTES);
+    assert!(uri.len() > MAX_SSH_ABSOLUTE_PATH_BYTES);
+    assert!(uri.len() <= RECENT_REPOSITORY_PATH_MAX_BYTES);
+    let saved = vec![entry(&uri, 1)];
+    assert_eq!(saved.len(), 1);
+    replace_recent_repositories(&mut connection, RecentRepositoryProfile::Release, &saved)
+        .expect("save remote recent");
+    drop(connection);
+
+    let mut reopened = open_in(directory.path());
+    let loaded = list_recent_repositories(&mut reopened, RecentRepositoryProfile::Release)
+        .expect("reopen remote recent history");
+    assert_eq!(loaded.len(), saved.len());
+    assert_eq!(loaded, saved);
 }
 
 fn import_count(connection: &mut diesel::SqliteConnection) -> i64 {

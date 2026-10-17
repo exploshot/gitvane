@@ -2111,6 +2111,10 @@ describe('repository view tab round trips', () => {
     await flushPromises()
     expect(wrapper.getComponent(GcCommitGraphPanel).props('revealTarget')).toEqual(saved.graphReveal)
     expect(viewNotices(toasts).map(toast => toast.message)).toEqual([VIEW_STATE_COPY.worktreeUnavailable('/linked')])
+    await wrapper.get('[data-ui="repo.changes"]').trigger('click')
+    await flushPromises()
+    expect(viewNotices(toasts)).toHaveLength(0)
+    expect(useMessagesStore(pinia).items.filter(item => item.text === VIEW_STATE_COPY.worktreeUnavailable('/linked'))).toHaveLength(0)
   })
 
   it('warns when inspection fails for a listed worktree', async () => {

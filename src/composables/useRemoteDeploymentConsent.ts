@@ -131,12 +131,9 @@ export function useRemoteDeploymentConsent() {
     listing.value = true
     listError.value = null
     try {
-      const result = await commands.listRemoteDeploymentConsent()
+      const result = await useRemoteWorkersStore().readRemoteConsentGrants()
       if (result.status === 'error') { listError.value = result.error; return }
       grants.value = result.data.grants
-      if (result.data.unreadableCount > 0) useRemoteWorkersStore().reportUnreadableRemoteConsentGrants(result.data.unreadableCount)
-    } catch (reason: unknown) {
-      listError.value = worktreeError(reason)
     } finally {
       listing.value = false
     }
@@ -147,19 +144,14 @@ export function useRemoteDeploymentConsent() {
     staleKey.value = null
     listError.value = null
     try {
-      const result = await commands.revokeRemoteDeploymentConsent(target)
+      const result = await useRemoteWorkersStore().revokeRemoteConsentGrant(target, key)
       if (result.status === 'error') {
         listError.value = result.error
-        useRemoteWorkersStore().reportRemoteConsentGrantRevocationFailure(key, result.error.message)
         return false
       }
       if (!result.data) staleKey.value = key
       await list()
       return result.data
-    } catch (reason: unknown) {
-      listError.value = worktreeError(reason)
-      useRemoteWorkersStore().reportRemoteConsentGrantRevocationFailure(key, listError.value.message)
-      return false
     } finally {
       revokingKey.value = null
     }

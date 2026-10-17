@@ -77,6 +77,7 @@ import type {
   StackOperation,
   StackPause,
   StackPreview,
+  StackProviderProjection,
   StackRestorePoint,
   StackReconciliation,
   StackBranchSummary,
@@ -663,17 +664,28 @@ export const useStacksStore = defineStore('stacks', {
         publishStackFailure(repoPath, 'overlap', STACK_VIEW_COPY.stacks, stackIpcError(reason))
       }
     },
-    async getStackProviderProjection(repoPath: string, stack: Stack) {
-      return commands.getStackProviderProjection(repoPath, stack)
-    },
-    recordRepositoryFailure(repoPath: string, reason: unknown, repositoryLoadGeneration: number): IpcError {
+    async getStackProviderProjection(repoPath: string, stack: Stack, current: () => boolean): Promise<StackProviderProjection | null> {
       const state = this.repoState(repoPath)
-      const error = stackIpcError(reason)
-      if (state.repositoryLoadGeneration === repositoryLoadGeneration) recordRepositoryUnavailable(state, error)
-      useMessagesStore().add({ key: `stack-projection:${repoPath}`,
-        identity: { kind: 'stack-projection', subject: repoPath },
-        severity: 'error', source: STACK_VIEW_COPY.stacks, text: error.message })
-      return error
+      const repositoryLoadGeneration = state.repositoryLoadGeneration
+      const isCurrent = () => current() && state.repositoryLoadGeneration === repositoryLoadGeneration
+      try {
+        const result = await commands.getStackProviderProjection(repoPath, stack)
+        if (!isCurrent()) return null
+        if (result.status === 'error') throw result.error
+        if (result.data.stackId !== stack.id || !isRecord(result.data.nativeChildByBranch) ||
+          !Object.values(result.data.nativeChildByBranch).every(child => typeof child === 'string')) {
+          throw malformedPayloadError()
+        }
+        return result.data
+      } catch (reason: unknown) {
+        if (!isCurrent()) return null
+        const error = stackIpcError(reason)
+        recordRepositoryUnavailable(state, error)
+        useMessagesStore().add({ key: `stack-projection:${repoPath}`,
+          identity: { kind: 'stack-projection', subject: repoPath },
+          severity: 'error', source: STACK_VIEW_COPY.stacks, text: error.message })
+        return null
+      }
     },
     async createStack(repoPath: string, displayName: string, trunkBranch: string, initialBranch: string): Promise<boolean> {
       const state = this.repoState(repoPath)

@@ -1,7 +1,6 @@
 import { useStackPanelPresentation } from '@/composables/useStackPanelPresentation';
 import { useStackPanelOperations } from '@/composables/useStackPanelOperations';
 import { computed, nextTick, ref, watch } from 'vue';
-import { isRecord } from '@/composables/validation';
 import { computeStackLaneLayout } from '@/composables/stackLaneLayout';
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask';
 import { STACK_VIEW_COPY, STACK_ROW_COPY, STACK_STEP_LABELS, STACK_ACTION_LABELS, STACK_OUTCOME_COLORS, STACK_VERDICT_COLORS } from '@/constants/stackView';
@@ -148,23 +147,8 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
     onCleanup(() => { current = false })
     nativeChildByBranch.value = {}
     if (repoPath === null || candidate === null || state.value.loadState !== 'ready') return
-    const repositoryLoadGeneration = stacks.stateFor(repoPath).repositoryLoadGeneration
-    try {
-      const result = await stacks.getStackProviderProjection(repoPath, candidate)
-      if (!current || stacks.stateFor(repoPath).repositoryLoadGeneration !== repositoryLoadGeneration) return
-      if (result.status === 'error') throw result.error
-      if (result.data.stackId !== candidate.id || !isRecord(result.data.nativeChildByBranch) ||
-        !Object.values(result.data.nativeChildByBranch).every((child) => typeof child === 'string')) {
-        stacks.recordRepositoryFailure(repoPath,
-          { code: 'validation', message: STACK_COPY.ipcFailed }, repositoryLoadGeneration)
-        return
-      }
-      nativeChildByBranch.value = result.data.nativeChildByBranch
-    } catch (reason: unknown) {
-      if (current && stacks.stateFor(repoPath).repositoryLoadGeneration === repositoryLoadGeneration) {
-        stacks.recordRepositoryFailure(repoPath, reason, repositoryLoadGeneration)
-      }
-    }
+    const projection = await stacks.getStackProviderProjection(repoPath, candidate, () => current)
+    if (current && projection !== null) nativeChildByBranch.value = projection.nativeChildByBranch
   }, { immediate: true, deep: true })
   const showRecoveries = ref(false)
   const expandedOperations = ref<Set<string>>(new Set())

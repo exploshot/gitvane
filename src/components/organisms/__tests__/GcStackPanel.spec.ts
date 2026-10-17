@@ -120,6 +120,7 @@ const mockCommands = vi.hoisted(() => ({
   previewStackImport: vi.fn(),
   confirmStackImport: vi.fn(),
   getStackNavigationView: vi.fn(),
+  getStackProviderProjection: vi.fn(),
   detectStackMerge: vi.fn(),
   reparentStackOntoMergedUpstream: vi.fn(),
   resetBranch: vi.fn(),
@@ -558,10 +559,11 @@ function panel(tips: ReadonlyMap<string, string> = liveTips()) {
   const pinia = createPinia()
   seedBranches(pinia, tips)
   const stacks = useStacksStore(pinia)
-  vi.spyOn(stacks, 'getStackProviderProjection').mockImplementation(async (_repoPath, stack) => ok({
+  mockCommands.getStackProviderProjection.mockImplementation(async (_repoPath: string, stack: Stack) => ok({
     stackId: stack.id, nativeChildByBranch: {}, nativeChains: [], baseChains: [],
     changeRequestBases: [], unprojectedEdges: [], rejectedOverrides: [],
   }))
+  vi.spyOn(stacks, 'getStackProviderProjection')
   const wrapper = mount(GcStackPanel, {
     props: { repoPath },
     global: { plugins: [pinia], stubs: { GcConflictResolutionPanel: true, Teleport: true } },
@@ -1584,7 +1586,7 @@ describe('GcStackPanel', () => {
     const { wrapper, store } = panel(liveTips([stack]))
     await flushPromises()
 
-    vi.spyOn(store, 'getStackProviderProjection').mockResolvedValueOnce({
+    mockCommands.getStackProviderProjection.mockResolvedValueOnce({
       status: 'error', error: { code: 'repository_path_unavailable', message: 'path vanished' },
     })
     await store.reload(repoPath)
@@ -1608,7 +1610,7 @@ describe('GcStackPanel', () => {
     const { wrapper, store } = panel(liveTips([stack]))
     await flushPromises()
 
-    vi.spyOn(store, 'getStackProviderProjection').mockResolvedValueOnce({
+    mockCommands.getStackProviderProjection.mockResolvedValueOnce({
       status: 'error', error: { code: 'provider', message: 'provider unavailable' },
     })
     await store.reload(repoPath)
@@ -1626,18 +1628,38 @@ describe('GcStackPanel', () => {
     const { wrapper, store } = panel(liveTips([stack]))
     await flushPromises()
 
-    const recordFailure = vi.spyOn(store, 'recordRepositoryFailure')
-    vi.spyOn(store, 'getStackProviderProjection').mockResolvedValueOnce(ok({
+    mockCommands.getStackProviderProjection.mockResolvedValueOnce(ok({
       stackId: 'wrong-stack', nativeChildByBranch: {}, nativeChains: [], baseChains: [],
       changeRequestBases: [], unprojectedEdges: [], rejectedOverrides: [],
     }))
     await store.reload(repoPath)
     await flushPromises()
 
-    expect(recordFailure).toHaveBeenCalledWith(repoPath,
-      { code: 'validation', message: STACK_COPY.ipcFailed }, expect.any(Number))
+    const projectionFailures = useMessagesStore().items.filter(item => item.key === `stack-projection:${repoPath}`)
+    expect(projectionFailures).toHaveLength(1)
+    expect(projectionFailures[0]?.text).toBe(STACK_COPY.ipcFailed)
+    expect(projectionFailures[0]?.count).toBe(1)
     expect(store.stateFor(repoPath).repositoryUnavailableError).toBeNull()
     expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
+  })
+
+  it('validates and publishes malformed provider projection in the owning store action', async () => {
+    const stack = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
+    const { store, messages } = panel(liveTips([stack]))
+    await flushPromises()
+
+    mockCommands.getStackProviderProjection.mockResolvedValueOnce(ok({
+      stackId: 'wrong-stack', nativeChildByBranch: {}, nativeChains: [], baseChains: [],
+      changeRequestBases: [], unprojectedEdges: [], rejectedOverrides: [],
+    }))
+    const projection = await store.getStackProviderProjection(repoPath, stack, () => true)
+
+    expect(projection).toBeNull()
+    const failures = messages.items.filter(item => item.key === `stack-projection:${repoPath}`)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.text).toBe(STACK_COPY.ipcFailed)
+    expect(failures[0]?.count).toBe(1)
   })
 
   it('NGG-1721 drops branch summary failure completed after a successful repository reload', async () => {
@@ -1670,10 +1692,10 @@ describe('GcStackPanel', () => {
     const { wrapper, store } = panel(liveTips([stack]))
     await flushPromises()
 
-    let finishProjection: (result: Awaited<ReturnType<typeof store.getStackProviderProjection>>) => void = () => {
+    let finishProjection: (result: { status: 'error'; error: IpcError }) => void = () => {
       throw new Error('Provider projection did not start')
     }
-    vi.spyOn(store, 'getStackProviderProjection').mockImplementationOnce(() => new Promise<Awaited<ReturnType<typeof store.getStackProviderProjection>>>((resolve) => {
+    mockCommands.getStackProviderProjection.mockImplementationOnce(() => new Promise((resolve) => {
       finishProjection = resolve
     }))
     await store.reload(repoPath)
@@ -2007,7 +2029,7 @@ describe('GcStackPanel', () => {
 
     await flushPromises()
 
-    expect(store.getStackProviderProjection).toHaveBeenCalledWith(repoPath, expect.objectContaining({ id: stack.id }))
+    expect(store.getStackProviderProjection).toHaveBeenCalledWith(repoPath, expect.objectContaining({ id: stack.id }), expect.any(Function))
     wrapper.unmount()
   })
 

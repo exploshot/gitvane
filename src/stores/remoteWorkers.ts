@@ -9,7 +9,9 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
 import { REMOTE_CONSENT_COPY, REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY } from '@/constants/remoteDeploymentConsent'
 import { commands } from '@/api/ipcCommands'
-import type { RemoteWorkerOrigin, RemoteWorkerOutcome, RemoteWorkerOutputEvent, RemoteWorkerProfile } from '@/types/generated/bindings'
+import { worktreeError } from '@/composables/useWorktrees'
+import { isSchedulerSaturated } from '@/utils/ipcError'
+import type { RemoteDeploymentTarget, RemoteWorkerOrigin, RemoteWorkerOutcome, RemoteWorkerOutputEvent, RemoteWorkerProfile } from '@/types/generated/bindings'
 
 interface WorkerLog { sequence: number; stream: 'stdout' | 'stderr'; text: string; bytes: number }
 export interface WorkerRun {
@@ -67,6 +69,37 @@ export const useRemoteWorkersStore = defineStore('remoteWorkers', {
     reportRemoteConsentGrantRevocationFailure(identity: string, message: string): void {
       useMessagesStore().add({ key: `remote-consent-grants:revoke:${identity}`, severity: 'error',
         source: REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.revoke, text: message })
+    },
+    async readRemoteConsentGrants() {
+      try {
+        const result = await commands.listRemoteDeploymentConsent()
+        if (result.status === 'error' && !isSchedulerSaturated(result.error)) {
+          useMessagesStore().add({ key: 'remote-consent-grants:read', severity: 'error',
+            source: REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.loading, text: result.error.message })
+        } else if (result.status === 'ok' && result.data.unreadableCount > 0) {
+          this.reportUnreadableRemoteConsentGrants(result.data.unreadableCount)
+        }
+        return result
+      } catch (reason: unknown) {
+        const error = worktreeError(reason)
+        if (!isSchedulerSaturated(error)) useMessagesStore().add({ key: 'remote-consent-grants:read', severity: 'error',
+          source: REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.loading, text: error.message })
+        return { status: 'error', error } as const
+      }
+    },
+    async revokeRemoteConsentGrant(target: RemoteDeploymentTarget, identity: string) {
+      try {
+        const result = await commands.revokeRemoteDeploymentConsent(target)
+        if (result.status === 'error') this.reportRemoteConsentGrantRevocationFailure(identity, result.error.message)
+        else if (!result.data) useMessagesStore().add({ key: `remote-consent-grants:stale:${identity}`,
+          severity: 'warning', source: REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.loading,
+          text: REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.staleNotice })
+        return result
+      } catch (reason: unknown) {
+        const error = worktreeError(reason)
+        this.reportRemoteConsentGrantRevocationFailure(identity, error.message)
+        return { status: 'error', error } as const
+      }
     },
     reportConsentBundleFailure(identityKey: string): void {
       useMessagesStore().add({ key: `remote-consent:bundle:${identityKey}`, severity: 'error',

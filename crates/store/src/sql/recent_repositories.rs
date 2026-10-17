@@ -3,13 +3,37 @@ use std::collections::HashSet;
 use diesel::prelude::*;
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::{RecentRepositoryEntry, RecentRepositoryProfile};
+use shared_types::remote_connect::{HOST_BYTES, USER_BYTES};
+use shared_types::remote_path::MAX_SSH_ABSOLUTE_PATH_BYTES;
+use shared_types::remote_protocol::MAX_DETAIL_CHARACTERS;
 
 use crate::sql::error::{map_backend_error, write_transaction};
 use crate::sql::tables::{RECENT_REPOSITORY_IMPORT_TABLE, RECENT_REPOSITORY_TABLE};
 use crate::sql::worker::SqlStore;
 
 pub const RECENT_REPOSITORY_LIMIT: usize = 9;
-pub const RECENT_REPOSITORY_PATH_MAX_BYTES: usize = 4096;
+const REMOTE_RECENT_SCHEME: &str = "remote:";
+const REMOTE_RECENT_AUTHORITY_SEPARATOR: &str = "//";
+const REMOTE_RECENT_QUERY_PREFIX: &str = "?user=";
+const REMOTE_RECENT_PORT_SEPARATOR: &str = "&port=";
+const REMOTE_RECENT_LABEL_SEPARATOR: &str = "&label=";
+const REMOTE_RECENT_MAX_PORT_DIGITS: usize = u16::MAX.ilog10() as usize + 1;
+const UTF8_MAX_BYTES_PER_CHARACTER: usize = 4;
+const PERCENT_ENCODED_BYTE_LENGTH: usize = 3;
+const REMOTE_RECENT_LABEL_MAX_BYTES: usize = MAX_DETAIL_CHARACTERS
+    * UTF8_MAX_BYTES_PER_CHARACTER
+    * PERCENT_ENCODED_BYTE_LENGTH
+    * PERCENT_ENCODED_BYTE_LENGTH;
+pub const RECENT_REPOSITORY_PATH_MAX_BYTES: usize = MAX_SSH_ABSOLUTE_PATH_BYTES
+    + REMOTE_RECENT_SCHEME.len()
+    + REMOTE_RECENT_AUTHORITY_SEPARATOR.len()
+    + HOST_BYTES
+    + REMOTE_RECENT_QUERY_PREFIX.len()
+    + USER_BYTES
+    + REMOTE_RECENT_PORT_SEPARATOR.len()
+    + REMOTE_RECENT_MAX_PORT_DIGITS
+    + REMOTE_RECENT_LABEL_SEPARATOR.len()
+    + REMOTE_RECENT_LABEL_MAX_BYTES;
 const RECENT_REPOSITORY_QUERY_LIMIT: i64 = (RECENT_REPOSITORY_LIMIT + 1) as i64;
 const MAX_OPENED_AT_MILLIS: i64 = 8_640_000_000_000_000;
 const LOAD_OPERATION: &str = "load_recent_repositories";

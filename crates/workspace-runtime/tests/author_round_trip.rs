@@ -111,7 +111,18 @@ async fn flow_run_diagnostics(store: &store::SqlStore, repository_path: &str) ->
         },
         Err(error) => return format!("repository identity unavailable: {error:?}"),
     };
-    format!("{:?}", store.list_agent_runs(repository_id, None, store::AGENT_RUN_PAGE_LIMIT).await)
+    match store.list_agent_runs(repository_id, None, store::AGENT_RUN_PAGE_LIMIT).await {
+        Ok(page) => {
+            let failed_run_errors = page
+                .rows()
+                .iter()
+                .filter(|run| run.state == RunState::Failed)
+                .map(|run| format!("{}: {:?}", run.run_id, run.failure))
+                .collect::<Vec<_>>();
+            format!("failed run errors: {failed_run_errors:?}; runs: {page:?}")
+        }
+        Err(error) => format!("run diagnostics unavailable: {error:?}"),
+    }
 }
 
 async fn assert_waiting_review(review: &FlowExecution, store: &store::SqlStore) {
@@ -120,10 +131,19 @@ async fn assert_waiting_review(review: &FlowExecution, store: &store::SqlStore) 
     } else {
         flow_run_diagnostics(store, &review.package.repository_path).await
     };
+    let failed_node_reason = review
+        .events
+        .iter()
+        .rev()
+        .find(|event| {
+            event.node_id == review.current_node_id
+                && event.state == shared_types::flow::FlowNodeState::Failed
+        })
+        .and_then(|event| event.outcome.as_deref());
     assert_eq!(
         review.state,
         FlowExecutionState::WaitingReview,
-        "current node: {}; nodes: {:#?}; events: {:#?}; runs: {runs}",
+        "current node: {}; failed node reason: {failed_node_reason:?}; nodes: {:#?}; events: {:#?}; {runs}",
         review.current_node_id,
         review.nodes,
         review.events,
@@ -1295,7 +1315,7 @@ fn run_live_flow_test<F>(body: impl FnOnce() -> F + Send + 'static)
 where
     F: Future<Output = ()>,
 {
-    std::thread::Builder::new()
+    let outcome = std::thread::Builder::new()
         .stack_size(LIVE_FLOW_STACK_BYTES)
         .spawn(move || {
             tokio::runtime::Builder::new_current_thread()
@@ -1306,8 +1326,10 @@ where
                 .block_on(Box::pin(body()));
         })
         .expect("live flow thread")
-        .join()
-        .expect("live flow completes");
+        .join();
+    if let Err(failure) = outcome {
+        std::panic::resume_unwind(failure);
+    }
 }
 
 #[test]

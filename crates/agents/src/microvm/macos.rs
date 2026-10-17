@@ -84,20 +84,25 @@ pub struct VzActor {
 impl VzActor {
     pub fn start(plan: &DevicePlan) -> Result<BackendHandle> {
         let started = Instant::now();
-        let snapshot = snapshot_path(plan)?;
-        let snapshot_supported = supports_save_restore(plan.session_id())?;
-        let template = if snapshot_supported {
-            Self::ensure_template(plan, &snapshot)?
-        } else {
-            TemplateState::Fallback(SnapshotFallbackReason::Unsupported)
+        let snapshot = snapshot_for_plan(plan)?;
+        let snapshot_supported = snapshot.is_some() && supports_save_restore(plan.session_id())?;
+        let template = match snapshot.as_deref() {
+            Some(snapshot) if snapshot_supported => {
+                let template = Self::ensure_template(plan, snapshot)?;
+                let template = checked_template_setup(plan, snapshot, template)?;
+                prepare_launch_scratch(plan, snapshot, template)?
+            }
+            None => TemplateState::Fallback(SnapshotFallbackReason::RestoredSetup),
+            Some(_) => TemplateState::Fallback(SnapshotFallbackReason::Unsupported),
         };
-        let template = checked_template_setup(plan, &snapshot, template)?;
-        let template = prepare_launch_scratch(plan, &snapshot, template)?;
         let (staged_artifacts, staged_scratch, devices) = stage_artifacts(plan)?;
         let (mut actor, save_supported) =
             Self::build(plan, staged_artifacts, staged_scratch, devices, snapshot_supported)?;
         let kind = match template {
             TemplateState::Ready { built_now } if save_supported => {
+                let snapshot = snapshot
+                    .as_deref()
+                    .ok_or_else(|| failure(MicroVmStage::Boot, plan.session_id()))?;
                 match actor.restore(&snapshot.join(TEMPLATE_STATE)) {
                     Ok(true) if built_now => VmStartKind::ColdBoot,
                     Ok(true) => VmStartKind::Restore,
@@ -351,6 +356,18 @@ impl VzActor {
         });
         rx.recv().map_err(|_| failure(MicroVmStage::Stop, &self.session_id))
     }
+}
+
+fn snapshot_for_plan(plan: &DevicePlan) -> Result<Option<PathBuf>> {
+    if plan.restored_setup() {
+        return Ok(None);
+    }
+    snapshot_path(plan).map(Some)
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn snapshot_for_plan_for_test(plan: &DevicePlan) -> Result<Option<PathBuf>> {
+    snapshot_for_plan(plan)
 }
 
 fn snapshot_path(plan: &DevicePlan) -> Result<PathBuf> {

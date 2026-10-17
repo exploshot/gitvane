@@ -301,7 +301,8 @@ fn macos_template_storage_excludes_task_material_and_publishes_once() {
 #[test]
 fn restored_setup_survives_macos_backend_launch_preparation() {
     use agents::microvm::backend::{
-        macos_template_setup_kind_for_test, prepare_macos_launch_scratch_for_test,
+        macos_snapshot_for_plan_for_test, macos_template_setup_kind_for_test,
+        prepare_macos_launch_scratch_for_test,
     };
 
     const TEMPLATE_SCRATCH: &str = "scratch.raw";
@@ -320,6 +321,7 @@ fn restored_setup_survives_macos_backend_launch_preparation() {
     let share = fs::File::open(root.path().join("share")).expect("open share");
     let plan = DevicePlan::from_spec_with_restored_source(&spec, &share, &source)
         .expect("restored setup plan");
+    assert!(macos_snapshot_for_plan_for_test(&plan).expect("snapshot selection").is_none());
     assert_eq!(
         macos_template_setup_kind_for_test(&plan, &template).expect("matching setup"),
         VmStartKind::Restore

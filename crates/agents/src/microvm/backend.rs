@@ -449,6 +449,10 @@ impl DevicePlan {
     pub fn scratch_source(&self) -> &File {
         &self.scratch_source
     }
+    #[cfg(target_os = "macos")]
+    pub(crate) fn restored_setup(&self) -> bool {
+        self.restored_setup
+    }
     pub fn layer_digests(&self) -> &[[u8; SHA256_BYTES]] {
         &self.layer_digests
     }
@@ -530,6 +534,7 @@ pub enum VmStartKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SnapshotFallbackReason {
     Unsupported,
+    RestoredSetup,
     Invalid,
     CaptureFailed,
     TaskMaterial,
@@ -848,6 +853,11 @@ pub fn prepare_macos_template_storage_for_test(
     root: &Path,
 ) -> Result<(tempfile::TempDir, File)> {
     super::macos::prepare_template_storage_for_test(plan, root)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_snapshot_for_plan_for_test(plan: &DevicePlan) -> Result<Option<PathBuf>> {
+    super::macos::snapshot_for_plan_for_test(plan)
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]

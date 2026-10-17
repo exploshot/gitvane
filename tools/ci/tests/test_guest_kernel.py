@@ -65,7 +65,7 @@ class GuestKernelTests(unittest.TestCase):
         selected_common = set(re.findall(r'^\s*CONFIG_(\w+)=y$', self.common, re.MULTILINE))
         self.assertGreaterEqual(len(selected_common), 40)
         self.assertGreater(len(validator.KERNEL_COMMON_OPTIONS), 0)
-        self.assertTrue(validator.KERNEL_COMMON_OPTIONS <= selected_common)
+        self.assertEqual(selected_common, validator.KERNEL_COMMON_OPTIONS)
         self.assertIn('cat ${kernelCommonConfig} ${kernelArchConfig} > "$out/base/kernel.required.config"', self.image)
         self.assertIn('for name, value in sorted(required.items()):',
                       (ROOT / 'nix/verify-guest-kernel.py').read_text())

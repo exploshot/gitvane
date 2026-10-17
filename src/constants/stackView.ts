@@ -16,6 +16,11 @@ export const STACK_CONFIRMATION_UI = {
   import: 'stacks.import',
 } as const
 
+export const STACK_CREATE_FAILURE_IDENTITY = {
+  name: 'name',
+  branch: 'branch',
+} as const
+
 export const STACK_CONFIRMATION_HOOKS = {
   undo: {
     wrapper: { 'data-ui': 'stacks.undo-confirm' },

@@ -7,7 +7,6 @@ import {
   SUBMODULE_COPY, SUBMODULE_DIRTY_UNKNOWN_LABELS, SUBMODULE_ISSUE_LABELS,
   SUBMODULE_OPEN_FAILURE_LABELS, SUBMODULE_REFUSAL_LABELS, SUBMODULE_TRUNCATION_LABELS,
 } from '@/constants/submodules'
-import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { useMessagesStore } from '@/stores/messages'
 import { isJobSuperseded } from '@/utils/ipcError'
 import { issueJobId } from '@/utils/jobId'
@@ -24,7 +23,6 @@ export const useSubmoduleOperationsStore = defineStore('submoduleOperations', ()
   const messages = useMessagesStore()
 
   function reportFailure(repository: string | null, operation: string, error: IpcError): void {
-    if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) return
     messages.add({
       key: `submodule:${repository}:${operation}:${error.code}`,
       identity: { kind: 'submodule-inspection', subject: JSON.stringify([repository, operation, error.code]) },

@@ -49,7 +49,7 @@ import {
   STACK_STALE_CHECKOUT_REFUSAL,
   STACK_UPSTREAM_MERGE_SCAN_LIMIT,
 } from '@/constants/stacks'
-import { STACK_VIEW_COPY, STACK_ROW_COPY, STACK_ROW_PR_STATES, STACK_ROW_REVIEW_STATES, STACK_BRANCH_UNAVAILABLE_REASONS, STACK_BRANCH_UNAVAILABLE_COPY } from '@/constants/stackView'
+import { STACK_VIEW_COPY, STACK_ROW_COPY, STACK_ROW_PR_STATES, STACK_ROW_REVIEW_STATES, STACK_BRANCH_UNAVAILABLE_REASONS, STACK_BRANCH_UNAVAILABLE_COPY, STACK_CREATE_FAILURE_IDENTITY } from '@/constants/stackView'
 import { STACK_OVERRIDE_REJECTION_LABELS, STACK_UNPROJECTED_LABELS } from '@/constants/stackModes'
 import { useRepositoryStore } from '@/stores/repository'
 import { useProvidersStore } from '@/stores/providers'
@@ -576,7 +576,7 @@ export const useStacksStore = defineStore('stacks', {
     async submitCreateStack(repoPath: string, displayName: string, trunkBranch: string, initialBranch: string): Promise<boolean> {
       const name = displayName.trim()
       if (name.length === 0) {
-        recordStackUiFailure(repoPath, STACK_VIEW_COPY.createStackProgress, 'name', STACK_VIEW_COPY.createStackNameRequired)
+        recordStackUiFailure(repoPath, STACK_VIEW_COPY.createStackProgress, STACK_CREATE_FAILURE_IDENTITY.name, STACK_VIEW_COPY.createStackNameRequired)
         return false
       }
       const repository = useRepositoryStore()
@@ -585,7 +585,7 @@ export const useStacksStore = defineStore('stacks', {
         ? repository.localBranches.map((branch) => branch.name) : []
       if (!branches.includes(trunkBranch) || !branches.includes(initialBranch) || initialBranch === trunkBranch ||
         this.repoState(repoPath).stacks.some((candidate) => candidate.nodes.some((node) => node.branchName === initialBranch))) {
-        recordStackUiFailure(repoPath, STACK_VIEW_COPY.createStackProgress, 'branch', STACK_VIEW_COPY.createStackBranchRequired)
+        recordStackUiFailure(repoPath, STACK_VIEW_COPY.createStackProgress, STACK_CREATE_FAILURE_IDENTITY.branch, STACK_VIEW_COPY.createStackBranchRequired)
         return false
       }
       return this.createStack(repoPath, name, trunkBranch, initialBranch)

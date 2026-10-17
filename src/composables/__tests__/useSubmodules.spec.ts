@@ -10,11 +10,13 @@ import {
   SUBMODULE_COPY,
   SUBMODULE_INSPECT_JOB_PREFIX,
   SUBMODULE_LIST_JOB_PREFIX,
+  SUBMODULE_REFUSAL_LABELS,
   SUBTREE_ADD_ACTION_KEY,
   SUBTREE_LIST_JOB_PREFIX,
   SUBTREE_PULL_ACTION_KEY_PREFIX,
 } from '@/constants/submodules'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import { available, entry, inspection, listing, subtreeEntry, subtreeListing } from '@/composables/__tests__/submoduleFixtures'
 import type { IpcError, Result, SubmoduleInspection, SubmoduleListing, SubtreeEntry, SubtreeListing } from '@/types/generated/bindings'
 
@@ -279,6 +281,10 @@ describe('submodule inspection', () => {
     await submodules.load()
     expect(submodules.entries.value.length).toBeGreaterThan(0)
     await submodules.select(PATH)
+    const warnings = useMessagesStore().items.filter(item => item.severity === 'warning')
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toMatchObject({ text: SUBMODULE_REFUSAL_LABELS.gitdirEscapesRepository,
+      detail: PATH, count: 1 })
   })
 
   it('inspects only the selected path and never switches the active repository', async () => {

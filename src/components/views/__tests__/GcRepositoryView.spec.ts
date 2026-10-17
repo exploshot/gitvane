@@ -1077,16 +1077,20 @@ describe('GcRepositoryView', () => {
     expect(failures[0]?.count).toBe(1)
   })
 
-  it('publishes one submodule listing failure through the mounted repository view', async () => {
+  it.each([
+    { code: 'git', message: 'Submodule list refused' },
+    { code: 'repository_not_found', message: 'Submodule repository missing' },
+  ])('publishes one $code submodule listing failure through the mounted repository view', async ({ code, message }) => {
     const { wrapper, pinia } = mountView()
     await flushPromises()
     useMessagesStore(pinia).clear()
-    commands.listSubmodules.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Submodule list refused' } })
+    commands.listSubmodules.mockResolvedValue({ status: 'error', error: { code, message } })
     wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('reloadSubmodules')
     await flushPromises()
-    const failures = useMessagesStore(pinia).items.filter(item => item.text === 'Submodule list refused')
+    const failures = useMessagesStore(pinia).items.filter(item => item.text === message)
     expect(failures).toHaveLength(1)
     expect(failures[0]?.count).toBe(1)
+    expect(failures[0]?.failure?.code).toBe(code)
   })
 
   it('publishes one submodule inspection failure through the mounted repository view', async () => {

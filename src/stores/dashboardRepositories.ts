@@ -240,7 +240,8 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
       subject: REMOTE_CONNECT_COPY.connecting, identityKey: recentPath })
   }
 
-  function settleRemoteReopen(path: string, endpoint: string, task: BackgroundTaskId): void {
+  function settleRemoteReopen(path: string, endpoint: string, task: BackgroundTaskId,
+    recoveringRecentPath?: string): void {
     const record = connections.recordFor(endpoint)
     const replacement = record === null ? path : remoteRecentRepositoryUri({
       host: record.host, user: record.user ?? '', port: record.port, path: record.path, label: record.label,
@@ -250,6 +251,12 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     if (tab?.kind === REPOSITORY_TAB_KIND) workspace.setRepositoryTabRecentPath(tab.id, recentPath)
     backgroundTasks.settle(task)
     messages.dismissKey(`remote-reopen:${path}`)
+    if (recoveringRecentPath === undefined) return
+    const disconnectedTabs = workspace.tabs.filter(candidate => candidate.kind === REPOSITORY_TAB_KIND
+      && (candidate.recentPath === path || candidate.recentPath === recoveringRecentPath)
+      && connections.recordFor(candidate.repoPath)?.health.status === 'disconnected')
+    const disconnectedTab = disconnectedTabs.length === 1 ? disconnectedTabs[0] : undefined
+    if (disconnectedTab !== undefined) messages.dismissKey(`remote-disconnect:${disconnectedTab.repoPath}`)
   }
 
   async function openRecentRepository(path: string,
@@ -369,7 +376,7 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
         backgroundTasks.abandon(task)
         return null
       }
-      settleRemoteReopen(activePath, endpoint, task)
+      settleRemoteReopen(activePath, endpoint, task, path)
       return endpoint
     } catch (reason: unknown) {
       reportRemoteReopenFailure(activePath, errorMessage(reason, WORKSPACE_COPY.remoteReopenFailed), task, draft)

@@ -443,11 +443,12 @@ describe('GcRecentRepositories', () => {
     expect(toasts.items).toHaveLength(0)
   })
 
-  it('keeps disconnect recovery available while a recent reopen is already running', async () => {
+  it('keeps disconnect recovery while reopening, then retires only the recovered session', async () => {
     const { wrapper, recent, repository, messages, toasts, pinia } = mountRecent()
     recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
     connect.mockResolvedValueOnce(remoteCatalog(REMOTE_SESSION_ID, REMOTE_ENDPOINT))
       .mockResolvedValueOnce(remoteCatalog(RECONNECTED_SESSION_ID, RECONNECTED_ENDPOINT))
+      .mockResolvedValueOnce(remoteCatalog(THIRD_SESSION_ID, THIRD_ENDPOINT))
     let finishLoad: () => void = () => {}
     let loads = 0
     vi.spyOn(repository, 'loadRepository').mockImplementation(async repoPath => {
@@ -478,10 +479,28 @@ describe('GcRecentRepositories', () => {
 
     finishLoad()
     await flushPromises()
-    expect(messages.items).toHaveLength(1)
-    expect(messages.items[0]?.key).toBe(`remote-disconnect:${REMOTE_ENDPOINT}`)
-    expect(toasts.items).toHaveLength(1)
+    expect(messages.items).toHaveLength(0)
+    expect(toasts.items).toHaveLength(0)
     expect(connect).toHaveBeenCalledTimes(2)
+
+    connections.applyEvent({ schemaVersion: 1, endpoint: RECONNECTED_ENDPOINT, sessionId: RECONNECTED_SESSION_ID,
+      incarnation: 'incarnation_12345', event: { type: 'disconnected', reason: 'transportLost', cause: null } })
+    expect(messages.items).toHaveLength(1)
+    expect(toasts.items).toHaveLength(1)
+    expect(await connections.connect(REMOTE_DRAFT)).not.toBeNull()
+    const workspace = useWorkspaceStore(pinia)
+    const connectedTab = workspace.openRepositoryTab(THIRD_ENDPOINT)
+    workspace.setRepositoryTabRecentPath(connectedTab, REMOTE_RECENT_URI)
+    repository.$patch({ repoPath: THIRD_ENDPOINT, loadState: 'ready', error: null })
+    await wrapper.get('.repo-open').trigger('click')
+    await flushPromises()
+
+    expect(connect).toHaveBeenCalledTimes(3)
+    expect(loads).toBe(2)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.key).toBe(`remote-disconnect:${RECONNECTED_ENDPOINT}`)
+    expect(toasts.items).toHaveLength(1)
+    expect(toasts.items[0]?.key).toBe(`remote-disconnect:${RECONNECTED_ENDPOINT}`)
   })
 
   it('dismisses only the recovered session when two disconnected tabs share a recent URI', async () => {

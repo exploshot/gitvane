@@ -8,21 +8,27 @@ import { REMOTE_EVENT_NAME } from '@/composables/remoteRepositoryEvents'
 import { useRemoteConnectionsWindow } from '@/composables/useRemoteConnectionsWindow'
 import { REMOTE_CLONE_PROGRESS_EVENT } from '@/constants/remoteClone'
 import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
-import { REMOTE_CONNECT_COPY, REMOTE_REPOSITORY_LISTENER_TASK_KEY } from '@/constants/remoteConnect'
+import { remoteRecentRepositoryUri, REMOTE_CONNECT_COPY, REMOTE_REPOSITORY_LISTENER_TASK_KEY } from '@/constants/remoteConnect'
 import { useRemoteCloneStore } from '@/stores/remoteClone'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
+import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
+import { useRecentRepositories } from '@/stores/recentRepositories'
+import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
+import { useToastStore } from '@/stores/toasts'
 import { REMOTE_CLONE_COPY, REMOTE_CLONE_LISTENER_TASK_KEY } from '@/constants/remoteClone'
 
 vi.mock('@/composables/useRemoteWorkerOutput', () => ({ useRemoteWorkerOutput: vi.fn() }))
 
 const mocks = vi.hoisted(() => ({
-  listen: vi.fn(), unlisten: vi.fn(), registerWindow: vi.fn(), connect: vi.fn(), closeWindow: vi.fn(),
+  listen: vi.fn(), onFocusChanged: vi.fn(), unlisten: vi.fn(), registerWindow: vi.fn(), connect: vi.fn(), closeWindow: vi.fn(),
   startRemoteClone: vi.fn(), cancelRemoteClone: vi.fn(),
 }))
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true }))
-vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ listen: mocks.listen }) }))
+vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({
+  listen: mocks.listen, onFocusChanged: mocks.onFocusChanged,
+}) }))
 vi.mock('@/types/generated/bindings', () => ({
   commands: {
     registerWindow: mocks.registerWindow, connect: mocks.connect, closeWindow: mocks.closeWindow,
@@ -34,6 +40,8 @@ const SESSION = 'session_a_1234567'
 const INCARNATION = 'incarnation_12345'
 const GRANT = 'grant_12345678901'
 const ENDPOINT = `remote://${SESSION.length}-${SESSION}-${INCARNATION}/${GRANT}`
+const DRAFT = { host: 'box-96core', user: '', port: 22, path: '/home/ada/project', label: 'gitvane' }
+const RECENT_URI = remoteRecentRepositoryUri(DRAFT)
 const JOB = 'clone-job-fixture-one'
 let callbacks: Map<string, (event: { payload: unknown }) => void>
 let wrapper: VueWrapper | undefined
@@ -69,6 +77,7 @@ beforeEach(() => {
   mocks.startRemoteClone.mockReset()
   mocks.cancelRemoteClone.mockReset()
   mocks.unlisten.mockReset()
+  mocks.onFocusChanged.mockReset().mockResolvedValue(mocks.unlisten)
   callbacks = new Map()
   mocks.listen.mockReset().mockImplementation((name, handler) => {
     callbacks.set(name, handler)
@@ -102,9 +111,9 @@ describe('useRemoteConnectionsWindow', () => {
   })
 
   it('transitions a connected endpoint to a terminal disconnected health on transport loss, never reconnecting', async () => {
-    const { store } = setup()
+    const { store, pinia } = setup()
     await flushPromises()
-    await store.connect({ host: 'box-96core', user: '', port: 22, path: '/home/ada/project', label: 'gitvane' })
+    await store.connect(DRAFT)
     emit(REMOTE_EVENT_NAME, {
       schemaVersion: 1, endpoint: ENDPOINT, sessionId: SESSION, incarnation: INCARNATION,
       event: { type: 'disconnected', reason: 'transportLost', cause: null },
@@ -112,6 +121,90 @@ describe('useRemoteConnectionsWindow', () => {
     await flushPromises()
     const health = store.recordFor(ENDPOINT)?.health
     expect(health).toEqual({ status: 'disconnected', reason: 'transportLost', cause: null })
+    expect(useMessagesStore(pinia).items).toHaveLength(1)
+    expect(useMessagesStore(pinia).items[0]?.key).toBe(`remote-disconnect:${ENDPOINT}`)
+    expect(useToastStore(pinia).items).toHaveLength(1)
+  })
+
+  it('hands a pending startup registration failure to the recent reopen', async () => {
+    let finishRegistration!: (result: { status: 'error'; error: { code: string; message: string } }) => void
+    mocks.registerWindow.mockImplementationOnce(() => new Promise(resolve => { finishRegistration = resolve }))
+    const { store, pinia } = setup()
+    const recent = useRecentRepositories(pinia)
+    recent.repositories = [{ path: RECENT_URI, openedAt: 1 }]
+    const repository = useRepositoryStore(pinia)
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async repoPath => {
+      repository.$patch({ repoPath, loadState: 'ready' })
+      return { status: 'ready' }
+    })
+    const reopen = useDashboardRepositoriesStore(pinia).openRecentRepository(RECENT_URI)
+    expect(store.connecting).toBe(true)
+    finishRegistration({ status: 'error', error: { code: 'ipc', message: 'Registration unavailable' } })
+    await reopen
+    await flushPromises()
+
+    const messages = useMessagesStore(pinia)
+    expect(mocks.registerWindow).toHaveBeenCalledTimes(1)
+    expect(mocks.connect).not.toHaveBeenCalled()
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]).toMatchObject({ key: `remote-reopen:${RECENT_URI}`,
+      identity: { kind: 'remote-connect', subject: RECENT_URI },
+      action: { label: REMOTE_CONNECT_COPY.retry } })
+    expect(useToastStore(pinia).items).toHaveLength(0)
+    expect(useBackgroundTasksStore(pinia).failures).toHaveLength(1)
+    const failure = messages.items[0]
+    if (failure === undefined) throw new Error('Recent registration failure must be journaled')
+    await messages.act(failure.id)
+    await flushPromises()
+
+    expect(mocks.registerWindow).toHaveBeenCalledTimes(2)
+    expect(mocks.connect).toHaveBeenCalledTimes(1)
+    expect(load).toHaveBeenCalledWith(ENDPOINT, expect.any(String), false, false)
+    expect(messages.items).toHaveLength(0)
+  })
+
+  it('hands a listener disconnect during reopen to one recent failure', async () => {
+    const { store, pinia } = setup()
+    await flushPromises()
+    await store.connect(DRAFT)
+    const recent = useRecentRepositories(pinia)
+    recent.repositories = [{ path: RECENT_URI, openedAt: 1 }]
+    const repository = useRepositoryStore(pinia)
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async repoPath => {
+      repository.$patch({ repoPath, loadState: 'ready' })
+      return { status: 'ready' }
+    })
+    let finishConnect!: (result: { status: 'ok'; data: unknown }) => void
+    mocks.connect.mockImplementationOnce(() => new Promise(resolve => { finishConnect = resolve }))
+    const reopen = useDashboardRepositoriesStore(pinia).openRecentRepository(RECENT_URI)
+    expect(store.connecting).toBe(true)
+    emit(REMOTE_EVENT_NAME, { schemaVersion: 1, endpoint: ENDPOINT, sessionId: SESSION, incarnation: INCARNATION,
+      event: { type: 'disconnected', reason: 'transportLost', cause: null } })
+    expect(useMessagesStore(pinia).items).toHaveLength(0)
+    finishConnect({ status: 'ok', data: {
+      schemaVersion: 1, sessionId: SESSION, incarnation: INCARNATION, daemonVersion: 'daemon-1',
+      resourceBundleStatus: 'available', repositories: [{ endpoint: ENDPOINT, grantId: GRANT,
+        label: DRAFT.label, repositoryPath: DRAFT.path }],
+    } })
+    await reopen
+    await flushPromises()
+
+    const messages = useMessagesStore(pinia)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]).toMatchObject({ key: `remote-reopen:${RECENT_URI}`,
+      identity: { kind: 'remote-connect', subject: RECENT_URI },
+      action: { label: REMOTE_CONNECT_COPY.retry } })
+    expect(useToastStore(pinia).items).toHaveLength(0)
+    expect(useBackgroundTasksStore(pinia).failures).toHaveLength(1)
+    expect(load).not.toHaveBeenCalled()
+    const failure = messages.items[0]
+    if (failure === undefined) throw new Error('Recent disconnect failure must be journaled')
+    await messages.act(failure.id)
+    await flushPromises()
+
+    expect(mocks.connect).toHaveBeenCalledTimes(3)
+    expect(load).toHaveBeenCalledWith(ENDPOINT, expect.any(String), false, false)
+    expect(messages.items).toHaveLength(0)
   })
 
   it('subscribes to the clone-progress event and applies a valid frame while dropping an invalid one', async () => {

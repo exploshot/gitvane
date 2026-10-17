@@ -90,12 +90,16 @@ describe('useRemoteConnectionsStore connect', () => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
     commands.connect.mockResolvedValue({ status: 'ok', data: { ...catalog(), resourceBundleStatus: 'failedVerification' } })
     const store = useRemoteConnectionsStore()
+    const claim = store.claimReopenFailure(remoteRecentRepositoryUri(DRAFT), DRAFT)
+    if (claim === null) throw new Error('Recent failure claim must be available')
 
-    const result = await store.connect(DRAFT, { reportFailure: false })
+    const result = await store.connect(DRAFT)
 
     expect(result).not.toBeNull()
     expect(store.recordFor(ENDPOINT)?.resourceBundleStatus).toBe('failedVerification')
+    expect(claim.message).toContain('failed verification')
     expect(useMessagesStore().items).toHaveLength(0)
+    store.releaseReopenFailure(claim)
   })
 
   it('ignores a forced second connect without clearing the active attempt or publishing a failure', async () => {

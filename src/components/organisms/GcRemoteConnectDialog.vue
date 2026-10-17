@@ -195,72 +195,82 @@ async function attemptConnect(requestedDraft: RemoteConnectDraft = draft.value,
   legacyPath: string | null = legacyRecentPath.value): Promise<void> {
   if (connections.connecting) return
   const attemptedDraft = { ...requestedDraft }
-  const catalogKey = `remote-catalog:${JSON.stringify([attemptedDraft.host, attemptedDraft.user, attemptedDraft.port])}`
-  let task = backgroundTasks.begin({ phase: 'running', kind: 'component-progress', repoPath: legacyPath,
-    subject: copy.connecting, identityKey: legacyPath ?? JSON.stringify([attemptedDraft.host, attemptedDraft.port, attemptedDraft.path]) })
-  const catalog = await connections.connect(attemptedDraft, { reportFailure: legacyPath === null,
-    reviewApproval: code => dashboard.requestRemoteConsent(attemptedDraft, code,
-      () => legacyPath === null ? attemptConnect(attemptedDraft, null)
-        : dashboard.openRecentRepository(legacyPath, { remoteDraft: attemptedDraft })) })
-  if (catalog === null) {
-    if (legacyPath !== null) {
-      const code = connections.connectFailure?.code
-      const review = code === 'consentMissing' || code === 'consentArtifactUnapproved'
-        ? () => dashboard.requestRemoteConsent(attemptedDraft, code,
-          () => dashboard.openRecentRepository(legacyPath, { remoteDraft: attemptedDraft })) : null
-      dashboard.reportRemoteReopenFailure(legacyPath, connections.failureMessage ?? copy.connectFailed,
-        task, attemptedDraft, review)
-    }
-    else backgroundTasks.fail(task, connections.failureMessage ?? copy.connectFailed, null, false)
-    return
-  }
-  if (legacyPath !== null && hasFailedBundleVerification(catalog)) {
-    dashboard.reportRemoteReopenFailure(legacyPath, REMOTE_CONSENT_COPY.containedFailedVerification, task, attemptedDraft)
-    return
-  }
-  const binding = catalog.repositories[0]
-  if (binding === undefined) {
-    if (legacyPath !== null) dashboard.reportRemoteReopenFailure(legacyPath, copy.catalogEmpty, task, attemptedDraft)
-    else {
-      const retry = () => attemptConnect(attemptedDraft, legacyPath)
-      backgroundTasks.fail(task, copy.catalogEmpty, retryAlways(() => { void retry() }), false)
-      useMessagesStore().add({ key: catalogKey, identity: { kind: 'remote-connect', subject: catalogKey },
-        severity: 'error', source: copy.connectFailed, text: copy.catalogEmpty,
-        action: { label: copy.retry, run: retry } }, { toast: false })
-    }
-    return
-  }
-  const recentPath = legacyPath === null ? null : dashboard.upgradeRemoteRecent(legacyPath, binding.endpoint)
-  if (legacyPath !== null && recentPath === null) {
-    dashboard.reportRemoteReopenFailure(legacyPath, copy.connectFailed, task, attemptedDraft)
-    return
-  }
-  if (legacyPath !== null && recentPath !== null) task = dashboard.rekeyRemoteReopenTask(task, legacyPath, recentPath)
-  if (legacyPath === null) useMessagesStore().dismissKey(catalogKey)
-  const returningToClone = clones.consumeRemoteConnectReturn()
-  resetForm()
-  open.value = false
-  if (returningToClone && legacyPath === null) {
-    backgroundTasks.settle(task)
-    emit('return-to-clone')
-    return
-  }
+  const claim = legacyPath === null ? null : connections.claimReopenFailure(
+    connections.endpointForRecent(legacyPath) ?? legacyPath, attemptedDraft)
+  if (legacyPath !== null && claim === null) return
   try {
-    const result = recentPath === null ? await navigation.openPath(binding.endpoint)
-      : await navigation.openPath(binding.endpoint, null, { publishFailure: false,
-        recentPath })
-    if (recentPath !== null) {
-      if (result.status === 'unavailable') {
-        dashboard.reportRemoteReopenFailure(recentPath, result.error?.message ?? copy.connectFailed, task, attemptedDraft)
-      } else if (result.status === 'pending') backgroundTasks.abandon(task)
-      else dashboard.settleRemoteReopen(recentPath, binding.endpoint, task)
-    } else backgroundTasks.settle(task)
-  } catch (reason: unknown) {
-    if (recentPath !== null) dashboard.reportRemoteReopenFailure(recentPath, errorMessage(reason, copy.connectFailed), task, attemptedDraft)
-    else {
-      backgroundTasks.fail(task, errorMessage(reason, copy.connectFailed), null, true)
-      throw reason
+    const catalogKey = `remote-catalog:${JSON.stringify([attemptedDraft.host, attemptedDraft.user, attemptedDraft.port])}`
+    let task = backgroundTasks.begin({ phase: 'running', kind: 'component-progress', repoPath: legacyPath,
+      subject: copy.connecting, identityKey: legacyPath ?? JSON.stringify([attemptedDraft.host, attemptedDraft.port, attemptedDraft.path]) })
+    const catalog = await connections.connect(attemptedDraft, {
+      reviewApproval: code => dashboard.requestRemoteConsent(attemptedDraft, code,
+        () => legacyPath === null ? attemptConnect(attemptedDraft, null)
+          : dashboard.openRecentRepository(legacyPath, { remoteDraft: attemptedDraft })) })
+    if (catalog === null) {
+      if (legacyPath !== null) {
+        const code = connections.connectFailure?.code
+        const review = code === 'consentMissing' || code === 'consentArtifactUnapproved'
+          ? () => dashboard.requestRemoteConsent(attemptedDraft, code,
+            () => dashboard.openRecentRepository(legacyPath, { remoteDraft: attemptedDraft })) : null
+        dashboard.reportRemoteReopenFailure(legacyPath, claim?.message ?? connections.failureMessage ?? copy.connectFailed,
+          task, attemptedDraft, review)
+      }
+      else backgroundTasks.fail(task, connections.failureMessage ?? copy.connectFailed, null, false)
+      return
     }
+    if (legacyPath !== null && ((claim !== null && claim.message !== null) || hasFailedBundleVerification(catalog))) {
+      dashboard.reportRemoteReopenFailure(legacyPath,
+        claim?.message ?? REMOTE_CONSENT_COPY.containedFailedVerification, task, attemptedDraft)
+      return
+    }
+    const binding = catalog.repositories[0]
+    if (binding === undefined) {
+      if (legacyPath !== null) dashboard.reportRemoteReopenFailure(legacyPath, copy.catalogEmpty, task, attemptedDraft)
+      else {
+        const retry = () => attemptConnect(attemptedDraft, legacyPath)
+        backgroundTasks.fail(task, copy.catalogEmpty, retryAlways(() => { void retry() }), false)
+        useMessagesStore().add({ key: catalogKey, identity: { kind: 'remote-connect', subject: catalogKey },
+          severity: 'error', source: copy.connectFailed, text: copy.catalogEmpty,
+          action: { label: copy.retry, run: retry } }, { toast: false })
+      }
+      return
+    }
+    const recentPath = legacyPath === null ? null : dashboard.upgradeRemoteRecent(legacyPath, binding.endpoint)
+    if (legacyPath !== null && recentPath === null) {
+      dashboard.reportRemoteReopenFailure(legacyPath, copy.connectFailed, task, attemptedDraft)
+      return
+    }
+    if (legacyPath !== null && recentPath !== null) task = dashboard.rekeyRemoteReopenTask(task, legacyPath, recentPath)
+    if (legacyPath === null) useMessagesStore().dismissKey(catalogKey)
+    const returningToClone = clones.consumeRemoteConnectReturn()
+    resetForm()
+    open.value = false
+    if (returningToClone && legacyPath === null) {
+      backgroundTasks.settle(task)
+      emit('return-to-clone')
+      return
+    }
+    try {
+      const result = recentPath === null ? await navigation.openPath(binding.endpoint)
+        : await navigation.openPath(binding.endpoint, null, { publishFailure: false,
+          recentPath })
+      if (recentPath !== null) {
+        if ((claim !== null && claim.message !== null) || result.status === 'unavailable') {
+          dashboard.reportRemoteReopenFailure(recentPath,
+            claim?.message ?? (result.status === 'unavailable' ? result.error?.message : null) ?? copy.connectFailed,
+            task, attemptedDraft)
+        } else if (result.status === 'pending') backgroundTasks.abandon(task)
+        else dashboard.settleRemoteReopen(recentPath, binding.endpoint, task)
+      } else backgroundTasks.settle(task)
+    } catch (reason: unknown) {
+      if (recentPath !== null) dashboard.reportRemoteReopenFailure(recentPath, errorMessage(reason, copy.connectFailed), task, attemptedDraft)
+      else {
+        backgroundTasks.fail(task, errorMessage(reason, copy.connectFailed), null, true)
+        throw reason
+      }
+    }
+  } finally {
+    if (claim !== null) connections.releaseReopenFailure(claim)
   }
 }
 

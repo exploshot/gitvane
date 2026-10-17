@@ -450,8 +450,25 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           return
         }
         if (opened.status === 'pending') {
-          tasks.abandon(task)
-          return
+          const tab = useWorkspaceStore().repositoryTabFor(binding.endpoint)
+          const repository = useRepositoryStore()
+          const pendingLoad = tab === null ? null : repository.pendingRepositoryLoad(tab.id)
+          const loaded = pendingLoad === null ? null : await pendingLoad
+          const state = tab === null ? null : repository.resolveTab(tab.id)?.state
+          if (pendingLoad === null && state?.loadState !== 'ready') {
+            tasks.abandon(task)
+            return
+          }
+          const current = this.recordFor(binding.endpoint)
+          if (loaded?.status === 'unavailable' || claim.message !== null
+            || current?.health.status !== 'connected'
+            || current.sessionId !== connected.sessionId || current.incarnation !== connected.incarnation
+            || state?.repoPath !== binding.endpoint || state.loadState !== 'ready' || state.error !== null) {
+            fail(claim.message ?? (loaded?.status === 'unavailable' ? loaded.error?.message : null)
+              ?? REMOTE_CONNECT_COPY.connectFailed,
+            loaded?.status === 'unavailable' ? loaded.error?.code : undefined)
+            return
+          }
         }
         tasks.settle(task)
         messages.dismissKey(`remote-disconnect:${endpoint}`)

@@ -17,6 +17,7 @@ const { useMessagesStore } = await import('@/stores/messages')
 const { useWorkspaceStore } = await import('@/stores/workspace')
 const { useRepositoryStore } = await import('@/stores/repository')
 const { useBackgroundTasksStore } = await import('@/stores/backgroundTasks')
+const { useToastStore } = await import('@/stores/toasts')
 
 const DRAFT = { host: 'box-96core', user: 'ada', port: 22, path: '/home/ada/project', label: 'gitvane' }
 const SESSION = 'session_a_1234567'
@@ -398,6 +399,47 @@ describe('useRemoteConnectionsStore applyEvent', () => {
     await messages.items[0]?.action?.run()
     expect(navigationOpenPath).toHaveBeenLastCalledWith(recoveredEndpoint, null, { publishFailure: false })
     expect(messages.items).toHaveLength(0)
+  })
+
+  it('retires a non-recent disconnect after the pending load succeeds without starting another session', async () => {
+    const store = await connected()
+    store.applyEvent({ schemaVersion: 1, endpoint: ENDPOINT, sessionId: SESSION,
+      incarnation: 'incarnation_12345', event: { type: 'disconnected', reason: 'transportLost', cause: null } })
+    const nextSession = 'session_b_1234567'
+    const nextEndpoint = `remote://${nextSession.length}-${nextSession}-incarnation_12345/grant_12345678901`
+    commands.connect.mockResolvedValueOnce({ status: 'ok', data: catalog({
+      sessionId: nextSession, repositories: [{ endpoint: nextEndpoint, grantId: 'grant_12345678901',
+        label: DRAFT.label, repositoryPath: DRAFT.path }],
+    }) })
+    const workspace = useWorkspaceStore()
+    const repository = useRepositoryStore()
+    const tab = workspace.openRepositoryTab(nextEndpoint)
+    const state = repository.resolveTab(tab)?.state
+    if (state === undefined || state === null) throw new Error('The pending remote tab must exist')
+    state.repoPath = nextEndpoint
+    state.loadState = 'loading'
+    let finishLoad!: (result: { status: 'ready' }) => void
+    const pendingLoad = new Promise<{ status: 'ready' }>(resolve => { finishLoad = resolve })
+    vi.spyOn(repository, 'pendingRepositoryLoad').mockReturnValue(pendingLoad)
+    navigationOpenPath.mockResolvedValue({ status: 'pending' })
+    const messages = useMessagesStore()
+    const toasts = useToastStore()
+    const tasks = useBackgroundTasksStore()
+    const action = messages.items[0]?.action
+    expect(action).toBeDefined()
+    const reopening = action?.run()
+    await vi.waitFor(() => expect(navigationOpenPath).toHaveBeenCalledWith(nextEndpoint, null,
+      { publishFailure: false }))
+    expect(messages.items).toHaveLength(1)
+    expect(toasts.items).toHaveLength(1)
+    expect(tasks.tasks.some(task => task.identityKey === ENDPOINT && task.phase === 'running')).toBe(true)
+    await action?.run()
+    expect(commands.connect).toHaveBeenCalledTimes(2)
+    state.loadState = 'ready'
+    finishLoad({ status: 'ready' })
+    await reopening
+    expect(messages.items).toHaveLength(0)
+    expect(toasts.items).toHaveLength(0)
   })
 
   it('preserves the tab and unsent commit draft while changing to the fresh session route', async () => {

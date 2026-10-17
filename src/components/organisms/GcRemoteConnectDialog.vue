@@ -262,7 +262,7 @@ async function attemptConnect(requestedDraft: RemoteConnectDraft = draft.value,
             claim?.message ?? (result.status === 'unavailable' ? result.error?.message : null) ?? copy.connectFailed,
             task, attemptedDraft)
         } else if (result.status === 'pending') backgroundTasks.abandon(task)
-        else dashboard.settleRemoteReopen(recentPath, binding.endpoint, task)
+        else dashboard.settleRemoteReopen(recentPath, binding.endpoint, task, legacyPath ?? undefined)
       } else backgroundTasks.settle(task)
     } catch (reason: unknown) {
       if (recentPath !== null) dashboard.reportRemoteReopenFailure(recentPath, errorMessage(reason, copy.connectFailed), task, attemptedDraft)

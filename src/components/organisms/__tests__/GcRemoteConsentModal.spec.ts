@@ -9,6 +9,7 @@ import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 import { REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
 import { SSH_CONFIG_PORT } from '@/constants/remoteConnect'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useToastStore } from '@/stores/toasts'
 import type { RemoteDeploymentConsentRequest, RemoteDeploymentTarget } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -126,6 +127,7 @@ describe('GcRemoteConsentModal', () => {
     expect(failures).toHaveLength(1)
     expect(failures[0]?.action).toBeDefined()
     expect(useBackgroundTasksStore().failures).toHaveLength(1)
+    expect(useToastStore().items.filter(item => item.message.includes('Host unavailable'))).toHaveLength(1)
     expect(wrapper.find('[data-ui="remote-consent.retry"]').exists()).toBe(false)
     expect(wrapper.get('[data-ui="remote-consent.approve"]').attributes('disabled')).toBeDefined()
 
@@ -133,6 +135,40 @@ describe('GcRemoteConsentModal', () => {
     await flushPromises()
     expect(commands.prepareRemoteDeploymentConsent).toHaveBeenCalledTimes(2)
     expect(wrapper.get('[data-ui="remote-consent.host"]').text()).toBe(TARGET.host)
+    expect(useMessagesStore().items.filter(item => item.text.includes('Host unavailable'))).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    expect(useToastStore().items.filter(item => item.message.includes('Host unavailable'))).toHaveLength(0)
+  })
+
+  it('waits for preparation and refuses a second message retry while the first runs', async () => {
+    let finishPrepare!: (value: unknown) => void
+    commands.prepareRemoteDeploymentConsent.mockResolvedValueOnce({
+      status: 'error', error: { code: 'remote_connect', message: 'Host unavailable' },
+    }).mockReturnValueOnce(new Promise(resolve => { finishPrepare = resolve }))
+    mountModal({ open: true, target: TARGET, reapproval: false })
+    await flushPromises()
+
+    const messages = useMessagesStore()
+    const failures = messages.items.filter(item => item.text.includes('Host unavailable'))
+    expect(failures).toHaveLength(1)
+    const retry = failures[0]?.action
+    expect(retry).toBeDefined()
+    const firstRetry = retry?.run()
+    const secondRetry = retry?.run()
+    expect(commands.prepareRemoteDeploymentConsent).toHaveBeenCalledTimes(2)
+    expect(useBackgroundTasksStore().tasks).toHaveLength(1)
+    expect(retry?.disabled?.()).toBe(true)
+    let finished = false
+    void firstRetry?.then(() => { finished = true })
+    await nextTick()
+    expect(finished).toBe(false)
+
+    finishPrepare({ status: 'ok', data: REQUEST })
+    await Promise.all([firstRetry, secondRetry])
+    await flushPromises()
+    expect(finished).toBe(true)
+    expect(commands.prepareRemoteDeploymentConsent).toHaveBeenCalledTimes(2)
+    expect(messages.items.filter(item => item.text.includes('Host unavailable'))).toHaveLength(0)
   })
   it('labels contained tasks unavailable when a host has no guest bundle while allowing daemon approval', async () => {
     commands.prepareRemoteDeploymentConsent.mockResolvedValue({

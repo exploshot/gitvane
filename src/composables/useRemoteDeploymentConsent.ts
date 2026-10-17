@@ -2,10 +2,12 @@ import { ref } from 'vue'
 
 import { worktreeError } from '@/composables/useWorktrees'
 import { REMOTE_CONSENT_COPY as copy, remoteConsentPrepareErrorMessage, remoteDeploymentConsentKey } from '@/constants/remoteDeploymentConsent'
-import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
+import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { commands } from '@/api/ipcCommands'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 import { useRemoteWorkersStore } from '@/stores/remoteWorkers'
+import { useToastStore } from '@/stores/toasts'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import type {
   IpcError, RemoteDeploymentConsentGrant, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
@@ -29,6 +31,10 @@ export function useRemoteDeploymentConsent() {
 
   function targetKey(target: RemoteDeploymentTarget): string {
     return JSON.stringify([target.schemaVersion, remoteDeploymentConsentKey(target)])
+  }
+
+  function prepareMessageKey(key: string, contained: boolean): string {
+    return JSON.stringify([copy.preparingJob, key, contained])
   }
 
   function invalidatePrepare(): void {
@@ -75,6 +81,9 @@ export function useRemoteDeploymentConsent() {
         useRemoteWorkersStore().reportConsentBundleFailure(remoteDeploymentConsentKey(target))
       }
       useBackgroundTasksStore().settle(taskId)
+      const messageKey = prepareMessageKey(key, contained)
+      useMessagesStore().dismissKey(messageKey)
+      useToastStore().remove(messageKey)
       return result.data
     } catch (reason: unknown) {
       if (generation !== prepareGeneration || activeTargetKey !== key) return null
@@ -115,8 +124,16 @@ export function useRemoteDeploymentConsent() {
 
   function failPrepare(taskId: BackgroundTaskId, target: RemoteDeploymentTarget, contained: boolean,
     error: IpcError, message: string): void {
-    useBackgroundTasksStore().fail(taskId, message,
-      retryAlways(() => { void prepare(target, contained) }), true, error.code)
+    const key = prepareMessageKey(targetKey(target), contained)
+    const retry = async (): Promise<void> => {
+      if (preparing.value) return
+      await prepare(target, contained)
+    }
+    useBackgroundTasksStore().fail(taskId, message, retryAlways(() => { void retry() }), false, error.code)
+    useMessagesStore().add({ key, identity: { kind: 'component-progress', subject: key },
+      failure: { kind: 'component-progress', code: error.code }, severity: 'error',
+      source: copy.title, text: message,
+      action: { label: BACKGROUND_TASK_COPY.retry, disabled: () => preparing.value, run: retry } })
   }
 
   function failGrant(taskId: BackgroundTaskId, identityKey: string, error: IpcError, message: string): void {

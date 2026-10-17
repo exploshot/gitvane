@@ -23,6 +23,7 @@ import GcTabs from '@/components/molecules/GcTabs.vue'
 import { makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
 import GcStackPanel from '@/components/organisms/GcStackPanel.vue'
+import GcStackImportOffer from '@/components/organisms/GcStackImportOffer.vue'
 import { useMessagesStore } from '@/stores/messages'
 import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/repositoryUnavailable'
 import { stackJoinBranchNames, stackUpstreamMergeProbes } from '@/composables/useStackPlan'
@@ -653,6 +654,26 @@ describe('GcStackPanel', () => {
     expect(wrapper.find('[data-stack-create-form]').exists()).toBe(true)
   })
 
+  it('NGG-1985 keeps one empty state and one import entry point in the main pane', async () => {
+    const preview = graphiteImportPreviewFixture()
+    expect(preview.stacks.length).toBeGreaterThan(0)
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([]))
+    mockCommands.previewStackImport.mockImplementation(async (_path: string, tool: string) =>
+      ok(tool === GRAPHITE_TOOL ? preview : null))
+    const { wrapper, store } = panel()
+    await vi.waitFor(() => expect(store.stateFor(repoPath).importDetection.kind).toBe('importable'))
+    await flushPromises()
+
+    expect(wrapper.findAll('[data-stack-empty]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-stack-list-empty]')).toHaveLength(0)
+    expect(wrapper.findAll('[data-ui="stacks.import-offer"]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-stack-open-import-preview]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-stack-import]')).toHaveLength(0)
+    expect(wrapper.get('[data-stack-empty]').find('[data-ui="stacks.import-offer"]').exists()).toBe(true)
+    expect(wrapper.get('.sp-rail').find('[data-ui="stacks.import-offer"]').exists()).toBe(false)
+    expect(wrapper.get('[data-stack-empty]').text()).not.toMatch(/\b(?:above|below)\b/i)
+  })
+
   it('NGG-1940 explains unavailable discovery without saved stacks and offers actions', async () => {
     mockCommands.listStacksForRepository.mockResolvedValue(ok({
       stacks: [], candidates: [], rejected: [], discoveryState: 'repositoryUnavailable',
@@ -996,9 +1017,8 @@ describe('GcStackPanel', () => {
     expect(wrapper.get('.sp-shell').classes()).not.toContain('is-trunk-only')
     expect(wrapper.find('.sp-inspector').exists()).toBe(true)
     expect(wrapper.get('[data-stack-trunk-empty]').text()).toContain(STACK_VIEW_COPY.trunkOnlyHeading)
-    expect(wrapper.get('[data-stack-list-empty]').text()).toContain(STACK_VIEW_COPY.noStacks)
-    expect(wrapper.get('[data-stack-list-empty]').classes()).toContain('gc-empty-state--stage')
-    expect(wrapper.get('[data-stack-list-empty]').findComponent(GcIcon).props('name')).toBe('branch')
+    expect(wrapper.find('[data-stack-list-empty]').exists()).toBe(false)
+    expect(wrapper.get('.sp-rail').findAll('[data-stack-id]')).toHaveLength(0)
     expect(wrapper.get('.sp-empty-hero').text()).toContain(STACK_VIEW_COPY.buildFromTrunk)
     expect(wrapper.get('.sp-empty-hero').findComponent(GcEmptyState).props('heading')).toBe(true)
     expect(wrapper.get('.sp-empty-hero h2').text()).toBe(STACK_VIEW_COPY.trunkOnlyHeading)
@@ -1014,7 +1034,7 @@ describe('GcStackPanel', () => {
     for (const header of headers) {
       expect(header.classes()).toEqual(expect.arrayContaining(STACK_COLUMN_HEADER_CLASSES.split(' ')))
     }
-    expect(wrapper.get('.sp-rail').find('.sp-import').exists()).toBe(true)
+    expect(wrapper.get('.sp-main-content').findComponent(GcStackImportOffer).exists()).toBe(true)
     expect(wrapper.get('.sp-main-content').get('[data-stack-trunk-empty]').element.lastElementChild).toBe(wrapper.get('.sp-empty-bottom').element)
     const actions = wrapper.findAllComponents(GcButton)
       .filter(button => wrapper.get('.sp-empty-hero').element.contains(button.element))
@@ -2002,19 +2022,6 @@ describe('GcStackPanel', () => {
     expect(wrapper.get('[data-stack-empty]').text()).toContain(STACK_COPY.empty)
     expect(STACK_COPY.empty).not.toMatch(/^Open a repository/)
     expect(STACK_COPY.empty).toContain('local branches')
-  })
-
-  it('points to the visible import offer when a local stack is detected', async () => {
-    mockCommands.listStacksForRepository.mockResolvedValue(listing([]))
-    mockCommands.previewStackImport.mockImplementation(async (_path: string, tool: string) =>
-      ok(tool === GRAPHITE_TOOL ? graphiteImportPreviewFixture() : null),
-    )
-
-    const { wrapper } = panel()
-    await flushPromises()
-
-    expect(wrapper.find('[data-ui="stacks.import-offer"]').exists()).toBe(true)
-    expect(wrapper.get('[data-stack-empty]').text()).toContain('No stacks yet. Review the import offer above.')
   })
 
   it('shows frozen state beside the persisted branch', async () => {
@@ -3558,6 +3565,8 @@ describe('GcStackPanel', () => {
     await flushPromises()
 
     expect(mockCommands.confirmStackImport).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-ui="stacks.import-preview"]').exists()).toBe(false)
+    expect(wrapper.get('.sp-main-content').isVisible()).toBe(true)
     expect(preview.bindingHints.length).toBeGreaterThan(0)
     expect(useMessagesStore().items.filter(message => message.key.startsWith('stack-import-verification:'))).toHaveLength(1)
     expect(useMessagesStore().items.some(item => item.text === 'No pull request matched the imported branch and commit.')).toBe(true)
@@ -3585,7 +3594,7 @@ describe('GcStackPanel', () => {
     expect(useMessagesStore().items.some(item => item.text === STACK_IMPORT_VERIFICATION_REASON_LABELS.unsupportedRemote)).toBe(true)
   })
 
-  it('renders the typed refusal when the submitted membership selection no longer matches the preview', async () => {
+  it('publishes the typed import refusal to the message centre when membership no longer matches the preview', async () => {
     const preview = graphiteImportPreviewFixture()
     expect(preview.membershipChoices.length).toBeGreaterThan(0)
     mockCommands.confirmStackImport.mockResolvedValue({
@@ -3606,6 +3615,8 @@ describe('GcStackPanel', () => {
     const refusalEntry = useMessagesStore().items.at(-1)
     const refusalText = refusalEntry?.text ?? ''
     expect(useMessagesStore().items).toHaveLength(messageCount + 1)
+    expect(refusalEntry?.key).toBe(`stack:${repoPath}:import`)
+    expect(refusalEntry?.identity).toEqual({ kind: 'stack-import', subject: JSON.stringify([repoPath, GRAPHITE_TOOL]) })
     expect(refusalEntry?.severity).toBe('error')
     expect(refusalText).toContain(STACK_REFUSAL_COPY.foreignMembershipChoiceUnoffered)
     expect(refusalText).not.toContain(RAW_IPC_MESSAGE)
@@ -3619,7 +3630,13 @@ describe('GcStackPanel', () => {
         `stack:${repoPath}:import`,
       ].sort())
     expect(wrapper.find('[data-ui="stacks.import-handoff"]').exists()).toBe(false)
-    expect(wrapper.findAll('[data-stack-import-membership-option]').length).toBeGreaterThan(0)
+    expect(wrapper.get('.sp-main-content').isVisible()).toBe(true)
+    expect(wrapper.find('[data-ui="stacks.import-preview"]').exists()).toBe(false)
+    await wrapper.get('[data-stack-open-import-preview]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-ui="stacks.import-preview"]').exists()).toBe(true)
+    const options = wrapper.findAll('[data-stack-import-membership-option]')
+    expect(options).toHaveLength(preview.membershipChoices.length * STACK_MEMBERSHIP_KEEP_OPTIONS.length)
   })
 
   it('renders the engine-derived join gate on the joining node only', async () => {

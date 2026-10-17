@@ -94,6 +94,8 @@
 #define SETUP_AGENT_UPPER "upper"
 #define SETUP_AGENT_WORK "work"
 #define SETUP_COPY_BYTES 65536
+#define SETUP_COPY_STAGE_PREFIX ".gitvane-agent-copy-"
+#define SETUP_COPY_STAGE_MODE 0600
 #define SETUP_DIRECTORY_MODE 0700
 #define SETUP_PERMISSION_BITS 0777
 #define RUNTIME_MOUNT_PROGRAM "/etc/gitvane/runtime-mount"
@@ -1179,6 +1181,55 @@ static char *read_overlay_link(int directory, const char *name, off_t reported_s
     }
 }
 
+static unsigned long long overlay_copy_sequence;
+
+static int sync_overlay_file(int source, int target, const char *name, mode_t mode)
+{
+    int from = openat(source, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (from < 0) { return -1; }
+    if (++overlay_copy_sequence == 0) { close(from); return -1; }
+    char stage[SETUP_STAGE_PATH_BYTES];
+    int length = snprintf(stage, sizeof(stage), SETUP_COPY_STAGE_PREFIX "%ld-%llu",
+        (long)getpid(), overlay_copy_sequence);
+    if (length < 0 || (size_t)length >= sizeof(stage)) { close(from); return -1; }
+    int to = openat(target, stage,
+        O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, SETUP_COPY_STAGE_MODE);
+    if (to < 0) { close(from); return -1; }
+    char bytes[SETUP_COPY_BYTES];
+    ssize_t count;
+    int copied = 1;
+    while ((count = read(from, bytes, sizeof(bytes))) > 0) {
+        ssize_t offset = 0;
+        while (offset < count) {
+            ssize_t written = write(to, bytes + offset, (size_t)(count - offset));
+            if (written <= 0) { copied = 0; break; }
+            offset += written;
+        }
+        if (!copied) { break; }
+    }
+    copied = copied && count == 0
+        && fchmod(to, mode & SETUP_PERMISSION_BITS) == 0
+        && fsync(to) == 0;
+    int from_closed = close(from) == 0;
+    int to_closed = close(to) == 0;
+    if (!copied || !from_closed || !to_closed) {
+        unlinkat(target, stage, 0);
+        return -1;
+    }
+    struct stat previous;
+    if (fstatat(target, name, &previous, AT_SYMLINK_NOFOLLOW) != 0) {
+        if (errno != ENOENT) { unlinkat(target, stage, 0); return -1; }
+    } else if (S_ISDIR(previous.st_mode) && remove_overlay_entry(target, name) != 0) {
+        unlinkat(target, stage, 0);
+        return -1;
+    }
+    if (renameat(target, stage, target, name) != 0) {
+        unlinkat(target, stage, 0);
+        return -1;
+    }
+    return 0;
+}
+
 static int sync_overlay_directory(int source, int target)
 {
     int opaque = overlay_directory_opaque(source);
@@ -1259,32 +1310,10 @@ static int sync_overlay_directory(int source, int target)
             continue;
         }
         if (!S_ISREG(metadata.st_mode)) { closedir(changes); return -1; }
-        if (remove_overlay_entry(target, name) != 0) { closedir(changes); return -1; }
-        int from = openat(source, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-        int to = openat(target, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
-            metadata.st_mode & SETUP_PERMISSION_BITS);
-        if (from < 0 || to < 0) {
-            if (from >= 0) { close(from); }
-            if (to >= 0) { close(to); }
+        if (sync_overlay_file(source, target, name, metadata.st_mode) != 0) {
             closedir(changes);
             return -1;
         }
-        char bytes[SETUP_COPY_BYTES];
-        ssize_t count;
-        while ((count = read(from, bytes, sizeof(bytes))) > 0) {
-            ssize_t offset = 0;
-            while (offset < count) {
-                ssize_t written = write(to, bytes + offset, (size_t)(count - offset));
-                if (written <= 0) { close(from); close(to); closedir(changes); return -1; }
-                offset += written;
-            }
-        }
-        int copied = count == 0
-            && fchmod(to, metadata.st_mode & SETUP_PERMISSION_BITS) == 0
-            && fsync(to) == 0;
-        int from_closed = close(from) == 0;
-        int to_closed = close(to) == 0;
-        if (!copied || !from_closed || !to_closed) { closedir(changes); return -1; }
     }
     return closedir(changes) == 0 ? 0 : -1;
 }

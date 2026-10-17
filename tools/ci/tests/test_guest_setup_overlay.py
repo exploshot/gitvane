@@ -18,6 +18,8 @@ def setup_harness_source():
     defines = '\n'.join(line for line in service.splitlines()
                         if line.startswith(('#define TASK_ROOT ', '#define SETUP_STAGE_NAME ',
                                             '#define SETUP_STAGE_PREFIX ',
+                                            '#define SETUP_COPY_STAGE_PREFIX ',
+                                            '#define SETUP_COPY_STAGE_MODE ',
                                             '#define SETUP_OUTPUT_DIRECTORY ',
                                             '#define SETUP_OUTPUT_TMP ', '#define SETUP_OUTPUT_UPPER ',
                                             '#define SETUP_OUTPUT_WORK ',
@@ -64,6 +66,30 @@ static int saw_stage_bind;
 static int saw_readonly;
 static int saw_tmp_bind;
 static int saw_overlay;
+static int fail_overlay_read;
+static int fail_overlay_write;
+static ssize_t fake_read(int descriptor, void *bytes, size_t size)
+{
+    if (fail_overlay_read) {
+        fail_overlay_read = 0;
+        errno = EIO;
+        return -1;
+    }
+    return read(descriptor, bytes, size);
+}
+static ssize_t fake_write(int descriptor, const void *bytes, size_t size)
+{
+    if (fail_overlay_write == 1) {
+        fail_overlay_write = 2;
+        return write(descriptor, bytes, size / 2);
+    }
+    if (fail_overlay_write == 2) {
+        fail_overlay_write = 0;
+        errno = EIO;
+        return -1;
+    }
+    return write(descriptor, bytes, size);
+}
 static int mapped_path(const char *guest, char *host, size_t size)
 {
     int length = snprintf(host, size, "%s%s", host_root, guest);
@@ -166,6 +192,8 @@ static int fake_mount(const char *source, const char *target,
 #define unshare fake_unshare
 #define mount fake_mount
 #define fgetxattr fake_fgetxattr
+#define read fake_read
+#define write fake_write
 ''', setup, r'''
 #undef open
 #undef mkdir
@@ -173,6 +201,8 @@ static int fake_mount(const char *source, const char *target,
 #undef unshare
 #undef mount
 #undef fgetxattr
+#undef read
+#undef write
 static int guest_path(const char *name, char *host, size_t size)
 {
     if (overlay_namespace != mount_namespace) { return -1; }
@@ -243,6 +273,13 @@ int main(int argc, char **argv)
         if (mount_namespace != 1 || saw_overlay != 1) { return 62; }
         if (guest_read(TASK_ROOT "/installed.txt", "setup dependency") != 0) { return 63; }
         if (argc == 4) {
+            if (strcmp(argv[3], "copy-read-failure") == 0
+                || strcmp(argv[3], "copy-write-failure") == 0) {
+                if (agent_write("tracked.txt", "restored agent edit") != 0) { return 64; }
+                fail_overlay_read = strcmp(argv[3], "copy-read-failure") == 0;
+                fail_overlay_write = strcmp(argv[3], "copy-write-failure") == 0;
+                return sync_agent_overlay(getpid()) == -1 ? 0 : 65;
+            }
             if (agent_link("tracked.txt", argv[3]) != 0
                 || sync_agent_overlay(getpid()) != 0) { return 64; }
             return 0;
@@ -409,6 +446,36 @@ class GuestSetupOverlayTests(unittest.TestCase):
                                     capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual((root / 'worktree/tracked.txt').readlink().as_posix(), target)
+
+    def test_failed_agent_copy_preserves_tracked_file(self):
+        compiler = shutil.which('cc')
+        self.assertIsNotNone(compiler)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'worktree').mkdir()
+            (root / 'worktree/tracked.txt').write_text('original')
+            (root / 'run/gitvane').mkdir(parents=True)
+            upper = root / 'scratch/agent-setup-output/upper'
+            upper.mkdir(parents=True, mode=0o700)
+            upper.parent.chmod(0o700)
+            (upper / 'installed.txt').write_text('setup dependency')
+            (upper.parent / 'complete').write_text('1')
+            program = root / 'overlay-harness'
+            built = subprocess.run(
+                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+                 '-x', 'c', '-', '-o', str(program)],
+                input=setup_harness_source(), text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(built.returncode, 0, built.stderr)
+            for failure in ('copy-read-failure', 'copy-write-failure'):
+                with self.subTest(failure=failure):
+                    (root / 'worktree/tracked.txt').write_text('original')
+                    result = subprocess.run([str(program), str(root), 'restore', failure],
+                                            capture_output=True, text=True, check=False)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual((root / 'worktree/tracked.txt').read_text(), 'original')
+                    self.assertEqual({path.name for path in (root / 'worktree').iterdir()},
+                                     {'tracked.txt'})
 
     def test_restored_setup_without_recorded_output_refuses_agent(self):
         compiler = shutil.which('cc')

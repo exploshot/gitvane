@@ -15,6 +15,7 @@ import { REPOSITORY_TAB_KIND } from '@/constants/workspace'
 import { useMessagesStore } from '@/stores/messages'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
+import type { RepositoryTabState } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { commands } from '@/api/ipcCommands'
 import type {
@@ -423,11 +424,16 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       const tasks = useBackgroundTasksStore()
       const messages = useMessagesStore()
       const workspace = useWorkspaceStore()
+      const repository = useRepositoryStore()
       let reboundEndpoint: string | null = null
+      let reboundState: RepositoryTabState | null = null
       const restoreTab = (): void => {
-        if (reboundEndpoint === null) return
-        workspace.rebindRemoteEndpoint(reboundEndpoint, endpoint)
+        if (reboundEndpoint === null || reboundState === null || tab === null) return
+        if (workspace.rebindRemoteEndpoint(reboundEndpoint, endpoint).includes(tab.id)) {
+          repository.restoreRemoteReopenState(tab.id, reboundState)
+        }
         reboundEndpoint = null
+        reboundState = null
       }
       const task = tasks.begin({ phase: 'running', kind: 'component-progress', repoPath: endpoint,
         subject: REMOTE_CONNECT_COPY.connecting, identityKey: endpoint })
@@ -455,12 +461,14 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           return
         }
         if (tab !== null) {
+          const state = repository.captureRemoteReopenState(tab.id, endpoint)
           if (workspace.repositoryTabFor(binding.endpoint) !== null
-            || !workspace.rebindRemoteEndpoint(endpoint, binding.endpoint).includes(tab.id)) {
+            || state === null || !workspace.rebindRemoteEndpoint(endpoint, binding.endpoint).includes(tab.id)) {
             fail(REMOTE_CONNECT_COPY.connectFailed)
             return
           }
           reboundEndpoint = binding.endpoint
+          reboundState = state
         }
         const { useRepositoryNavigation } = await import('@/composables/useRepositoryNavigation')
         const opened = await useRepositoryNavigation().openPath(binding.endpoint, null, { publishFailure: false })
@@ -471,7 +479,6 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         }
         if (opened.status === 'pending') {
           const tab = useWorkspaceStore().repositoryTabFor(binding.endpoint)
-          const repository = useRepositoryStore()
           const pendingLoad = tab === null ? null : repository.pendingRepositoryLoad(tab.id)
           const loaded = pendingLoad === null ? null : await pendingLoad
           const state = tab === null ? null : repository.resolveTab(tab.id)?.state

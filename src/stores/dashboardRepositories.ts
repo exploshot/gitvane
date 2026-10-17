@@ -24,6 +24,7 @@ import { REPOSITORY_UNAVAILABLE_ERROR_CODES, REPOSITORY_UNAVAILABLE_REASON_COPY,
 import { hasFailedBundleVerification, useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import type { RemoteConnectDraft } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
+import type { RepositoryTabState } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
@@ -36,7 +37,7 @@ import type { IpcError, Result } from '@/types/generated/bindings'
 const FOCUS_REFRESH_TOAST_KEY = 'dashboard-focus-refresh'
 const disposeInstances = new Set<() => void>()
 type ConsentFailureCode = 'consentMissing' | 'consentArtifactUnapproved'
-type RemoteReopenBinding = { tabId: string; disconnectedEndpoint: string }
+type RemoteReopenBinding = { tabId: string; disconnectedEndpoint: string; repositoryState: RepositoryTabState }
 
 function unavailable(message: string, detail: string | null = null): DashboardRepositorySnapshot {
   return { phase: 'unavailable', status: null, branches: null, checkedAt: null, message, detail }
@@ -268,18 +269,22 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     const candidate = candidates.length === 1 ? candidates[0] : undefined
     if (candidate === undefined || candidate.kind !== REPOSITORY_TAB_KIND) return null
     const disconnectedEndpoint = candidate.repoPath
+    const repositoryState = repository.captureRemoteReopenState(candidate.id, disconnectedEndpoint)
+    if (repositoryState === null) return null
     if (!workspace.rebindRemoteEndpoint(disconnectedEndpoint, endpoint).includes(candidate.id)) return null
     const replacement = remoteRecentRepositoryUri({ host: connected.host, user: connected.user ?? '',
       port: connected.port, path: connected.path, label: connected.label })
     if (recent.repositories.some(entry => entry.path === replacement)) {
       workspace.setRepositoryTabRecentPath(candidate.id, replacement)
     }
-    return { tabId: candidate.id, disconnectedEndpoint }
+    return { tabId: candidate.id, disconnectedEndpoint, repositoryState }
   }
 
   function restoreRemoteReopen(endpoint: string, binding: RemoteReopenBinding | null): void {
     if (binding !== null && workspace.tabFor(binding.tabId)?.repoPath === endpoint) {
-      workspace.rebindRemoteEndpoint(endpoint, binding.disconnectedEndpoint)
+      if (workspace.rebindRemoteEndpoint(endpoint, binding.disconnectedEndpoint).includes(binding.tabId)) {
+        repository.restoreRemoteReopenState(binding.tabId, binding.repositoryState)
+      }
     }
   }
 

@@ -7,6 +7,7 @@ import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcRecentRepositories from '@/components/organisms/GcRecentRepositories.vue'
 import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 import GcTopBar from '@/components/organisms/GcTopBar.vue'
+import { rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { useRecentRepositories } from '@/stores/recentRepositories'
 import { WORKSPACE_COPY } from '@/constants/dashboard'
 import { currentRecentRepositoriesKey, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSITORIES_PREVIEW,
@@ -503,7 +504,7 @@ describe('GcRecentRepositories', () => {
     const refused = { code: 'repository_not_in_session' as const, message: 'Remote repository unavailable' }
     const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async repoPath => {
       if (repoPath === RECONNECTED_ENDPOINT) {
-        repository.$patch({ repoPath, loadState: 'error', error: refused })
+        repository.$patch({ repoPath, loadState: 'error', error: refused, commitGraph: [], selectedSha: null })
         return { status: 'unavailable', error: refused }
       }
       repository.$patch({ repoPath, loadState: 'ready', error: null })
@@ -515,6 +516,7 @@ describe('GcRecentRepositories', () => {
     const workspace = useWorkspaceStore(pinia)
     const originalTab = workspace.repositoryTabFor(REMOTE_ENDPOINT)?.id
     if (originalTab === undefined) throw new Error('Recent reopen must retain its repository tab')
+    repository.$patch({ commitGraph: [rootCommit], selectedSha: rootCommit.sha })
 
     const connections = useRemoteConnectionsStore(pinia)
     connections.applyEvent({ schemaVersion: 1, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
@@ -531,6 +533,10 @@ describe('GcRecentRepositories', () => {
     expect(toasts.items).toHaveLength(1)
     expect(workspace.tabs).toHaveLength(1)
     expect(workspace.tabFor(originalTab)?.repoPath).toBe(REMOTE_ENDPOINT)
+    expect(repository.resolveTab(originalTab)?.state).toMatchObject({
+      repoPath: REMOTE_ENDPOINT, loadState: 'ready', error: null,
+      commitGraph: [rootCommit], selectedSha: rootCommit.sha,
+    })
     await messages.items[0]?.action?.run()
     await flushPromises()
 

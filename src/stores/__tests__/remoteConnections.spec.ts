@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RemoteConnectionCatalog, RemoteHostSpecs, RemoteRepositoryEvent, ResourceBundleStatus } from '@/types/generated/bindings'
 import { parseRemoteRecentRepositoryUri, remoteRecentRepositoryUri, REMOTE_CONNECT_FAILURE_COPY, SSH_CONFIG_PORT } from '@/constants/remoteConnect'
 import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
+import { rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 
 const commands = vi.hoisted(() => ({
   registerWindow: vi.fn(), connect: vi.fn(), closeWindow: vi.fn(), remoteHostSpecs: vi.fn(),
@@ -480,6 +481,52 @@ describe('useRemoteConnectionsStore applyEvent', () => {
     expect(workspace.commitDraftFor(tab, nextEndpoint)?.revision).toBe(revision)
     expect(useMessagesStore().items).toHaveLength(0)
     expect(useToastStore().items).toHaveLength(0)
+  })
+
+  it('restores repository state when a non-recent reconnect load fails', async () => {
+    const store = await connected()
+    const workspace = useWorkspaceStore()
+    const repository = useRepositoryStore()
+    const tab = workspace.openRepositoryTab(ENDPOINT)
+    repository.$patch({ repoPath: ENDPOINT, loadState: 'ready', commitGraph: [rootCommit],
+      selectedSha: rootCommit.sha, historySelection: {
+        repoPath: ENDPOINT, loadGeneration: repository.loadGeneration, sha: rootCommit.sha,
+        path: null, node: rootCommit, graphScrollAnchor: null, diffScrollTop: 0, diffScrollLeft: 0,
+      } })
+    store.applyEvent({ schemaVersion: 1, endpoint: ENDPOINT, sessionId: SESSION,
+      incarnation: 'incarnation_12345', event: { type: 'disconnected', reason: 'transportLost', cause: null } })
+    const nextSession = 'session_b_1234567'
+    const nextEndpoint = `remote://${nextSession.length}-${nextSession}-incarnation_12345/grant_12345678901`
+    commands.connect.mockResolvedValueOnce({ status: 'ok', data: catalog({
+      sessionId: nextSession, repositories: [{ endpoint: nextEndpoint, grantId: 'grant_12345678901',
+        label: DRAFT.label, repositoryPath: DRAFT.path }],
+    }) })
+    const refused = { code: 'repository_not_in_session' as const, message: 'Remote repository unavailable' }
+    navigationOpenPath.mockImplementationOnce(async () => {
+      const slice = repository.resolveTab(tab)
+      if (slice === null) throw new Error('Original tab must be available')
+      const state = slice.state
+      slice.handles.loadGeneration += 1
+      state.repoPath = nextEndpoint
+      state.loadState = 'error'
+      state.error = refused
+      state.commitGraph = []
+      state.selectedSha = null
+      state.historySelection = null
+      return { status: 'unavailable', error: refused }
+    })
+
+    await useMessagesStore().items[0]?.action?.run()
+
+    expect(workspace.tabs).toHaveLength(1)
+    expect(workspace.tabFor(tab)?.repoPath).toBe(ENDPOINT)
+    expect(repository.resolveTab(tab)?.state).toMatchObject({
+      repoPath: ENDPOINT, loadState: 'ready', error: null,
+      commitGraph: [rootCommit], selectedSha: rootCommit.sha,
+    })
+    expect(repository.resolveTab(tab)?.state.historySelection?.loadGeneration)
+      .toBe(repository.resolveTab(tab)?.handles.loadGeneration)
+    expect(useMessagesStore().items[0]?.action).toBeDefined()
   })
 
   it('preserves the tab and unsent commit draft while changing to the fresh session route', async () => {

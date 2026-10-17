@@ -886,6 +886,19 @@ export const useRepositoryStore = defineStore('repository', {
       if (state === undefined || handles === undefined) return null
       return { state, handles }
     },
+    captureRemoteReopenState(tabId: TabId, endpoint: string): RepositoryTabState | null {
+      const tab = this.resolveTab(tabId)
+      if (tab === null || tab.state.repoPath !== null && tab.state.repoPath !== endpoint) return null
+      return { ...snapshotTabState(tab.state), repoPath: endpoint }
+    },
+    restoreRemoteReopenState(tabId: TabId, state: RepositoryTabState): void {
+      const tab = this.resolveTab(tabId)
+      if (tab === null) return
+      applyTabState(tab.state, state)
+      if (state.historySelection !== null) {
+        tab.state.historySelection = { ...state.historySelection, loadGeneration: tab.handles.loadGeneration }
+      }
+    },
     setTabWatchStatus(tabId: TabId, status: RepositoryWatchStatus): boolean {
       const tab = this.resolveTab(tabId)
       if (tab === null) return false

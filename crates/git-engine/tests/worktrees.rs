@@ -145,7 +145,6 @@ const UNRECOVERABLE_STAGE_NAME: &str = "gitvane-worktree-removal-unrecoverable";
 const RECOVERABLE_STAGE_NAME: &str = "gitvane-worktree-removal-recoverable";
 const INVALID_UTF8_GITLINK: &[u8] = &[0xff];
 const EXPECTED_REMOVAL_MARKER_COUNT: usize = 2;
-const EXPECTED_LEGACY_ROOT_CHILDREN: usize = 4;
 #[cfg(unix)]
 const EXPECTED_UNRECOVERED_NON_DIRECTORY_STAGING_ENTRIES: usize = 4;
 #[cfg(unix)]
@@ -777,7 +776,13 @@ fn prune_finishes_a_legacy_staging_root_with_only_finder_metadata() {
     let result = git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
 
     assert!(!root.exists());
-    assert!(result.staged_path_outcomes.is_empty());
+    assert_eq!(
+        result.staged_path_outcomes,
+        vec![git_engine::StagedPathOutcome {
+            path: root.to_str().unwrap().to_owned(),
+            status: git_engine::StagedPathStatus::Completed,
+        }]
+    );
     assert!(result.unrecovered_staged_paths.is_empty());
     #[cfg(unix)]
     {
@@ -792,7 +797,40 @@ fn prune_finishes_a_legacy_staging_root_with_only_finder_metadata() {
     std::fs::create_dir(&root).unwrap();
     let replay = git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
     assert!(!root.exists());
-    assert!(replay.staged_path_outcomes.is_empty());
+    assert_eq!(
+        replay.staged_path_outcomes,
+        vec![git_engine::StagedPathOutcome {
+            path: root.to_str().unwrap().to_owned(),
+            status: git_engine::StagedPathStatus::Completed,
+        }]
+    );
+}
+
+#[test]
+fn prune_reports_exhausted_legacy_root_removal() {
+    let fixture = build_fixture("prune-legacy-finder-root-exhaustion");
+    let root = fixture.path.join(REMOVAL_STAGING_DIRECTORY);
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join(MACOS_FINDER_FILE), b"finder").unwrap();
+    let mut attempts = 0;
+
+    let result = git_engine::prune_worktrees_with(repo_path(&fixture), |path| {
+        assert_eq!(path, root);
+        attempts += 1;
+        Err(std::io::ErrorKind::DirectoryNotEmpty.into())
+    })
+    .unwrap();
+
+    assert!(attempts > 1);
+    assert!(root.join(MACOS_FINDER_FILE).is_file());
+    assert_eq!(result.unrecovered_staged_paths, vec![root.to_str().unwrap()]);
+    assert_eq!(
+        result.staged_path_outcomes,
+        vec![git_engine::StagedPathOutcome {
+            path: root.to_str().unwrap().to_owned(),
+            status: git_engine::StagedPathStatus::RequiresAttention,
+        }]
+    );
 }
 
 #[test]
@@ -819,8 +857,6 @@ fn prune_reports_only_owned_children_of_a_legacy_staging_root() {
     .unwrap();
     let untouched = root.join("keep");
     std::fs::write(&untouched, b"unrecorded").unwrap();
-    let root_population = std::fs::read_dir(&root).unwrap().count();
-    assert!(root_population >= EXPECTED_LEGACY_ROOT_CHILDREN);
 
     let result = git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
 
@@ -829,11 +865,12 @@ fn prune_reports_only_owned_children_of_a_legacy_staging_root() {
     assert!(unowned_child.is_dir());
     assert!(owned.is_dir());
     assert_eq!(result.unrecovered_staged_paths, vec![owned.to_str().unwrap()]);
-    assert_eq!(result.staged_path_outcomes.len(), 1);
-    assert_eq!(result.staged_path_outcomes[0].path, owned.to_str().unwrap());
     assert_eq!(
-        result.staged_path_outcomes[0].status,
-        git_engine::StagedPathStatus::RequiresAttention
+        result.staged_path_outcomes,
+        vec![git_engine::StagedPathOutcome {
+            path: owned.to_str().unwrap().to_owned(),
+            status: git_engine::StagedPathStatus::RequiresAttention,
+        }]
     );
 }
 

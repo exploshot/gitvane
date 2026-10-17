@@ -2541,10 +2541,16 @@ pub fn prune_worktrees_with(
 
     let (mut recovered_staged_paths, mut unrecovered_staged_paths) =
         recover_staged_removals(&common, &mut checkout_parents, &mut before_recovery)?;
+    let mut completed_legacy_roots = Vec::new();
     for parent in &checkout_parents {
         let root = parent.join(REMOVAL_STAGING_DIRECTORY);
-        let RemovalObservation::Directory(identity) = observe_removal_directory(&root)? else {
-            continue;
+        let identity = match observe_removal_directory(&root)? {
+            RemovalObservation::Missing => continue,
+            RemovalObservation::Invalid => {
+                unrecovered_staged_paths.push(path_as_string(&root, PRUNE_OPERATION)?);
+                continue;
+            }
+            RemovalObservation::Directory(identity) => identity,
         };
         #[cfg(not(unix))]
         let _ = identity;
@@ -2564,25 +2570,39 @@ pub fn prune_worktrees_with(
             }
         }
         if removable {
-            #[cfg(unix)]
-            crate::staged_directory_removal::remove_staged_directory_until_done(|| {
-                crate::staged_directory_removal::remove_staged_directory_without_checkout(
-                    &root,
-                    None,
-                    MACOS_FINDER_FILE,
-                    (identity.device, identity.inode),
-                )
-            })
-            .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
-            #[cfg(not(unix))]
-            crate::staged_directory_removal::remove_staged_directory_until_done(|| {
-                crate::staged_directory_removal::remove_staged_directory_without_checkout(
-                    &root,
-                    None,
-                    MACOS_FINDER_FILE,
-                )
-            })
-            .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+            let removed =
+                crate::staged_directory_removal::remove_staged_directory_until_done(|| {
+                    match before_recovery(&root) {
+                        Ok(()) => {}
+                        Err(error) if error.kind() == std::io::ErrorKind::DirectoryNotEmpty => {
+                            return Ok(false);
+                        }
+                        Err(error) => return Err(error),
+                    }
+                    #[cfg(unix)]
+                    {
+                        crate::staged_directory_removal::remove_staged_directory_without_checkout(
+                            &root,
+                            None,
+                            MACOS_FINDER_FILE,
+                            (identity.device, identity.inode),
+                        )
+                    }
+                    #[cfg(not(unix))]
+                    {
+                        crate::staged_directory_removal::remove_staged_directory_without_checkout(
+                            &root,
+                            None,
+                            MACOS_FINDER_FILE,
+                        )
+                    }
+                })
+                .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+            if removed {
+                completed_legacy_roots.push(path_as_string(&root, PRUNE_OPERATION)?);
+            } else {
+                unrecovered_staged_paths.push(path_as_string(&root, PRUNE_OPERATION)?);
+            }
         }
     }
     recovered_staged_paths.sort();
@@ -2607,6 +2627,11 @@ pub fn prune_worktrees_with(
     let mut staged_path_outcomes = recovered_staged_paths
         .iter()
         .map(|path| StagedPathOutcome { path: path.clone(), status: StagedPathStatus::Completed })
+        .chain(
+            completed_legacy_roots
+                .into_iter()
+                .map(|path| StagedPathOutcome { path, status: StagedPathStatus::Completed }),
+        )
         .chain(unrecovered_staged_paths.iter().map(|path| StagedPathOutcome {
             path: path.clone(),
             status: StagedPathStatus::RequiresAttention,

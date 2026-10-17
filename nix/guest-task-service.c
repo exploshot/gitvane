@@ -15,7 +15,9 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <sys/mount.h>
+#include <sys/xattr.h>
 #include <sched.h>
+#include <dirent.h>
 #include <grp.h>
 #include <sys/un.h>
 #include <time.h>
@@ -87,7 +89,13 @@
 #define SETUP_OUTPUT_WORK "/scratch/agent-setup-output/work"
 #define SETUP_COMPLETE_MARKER "/scratch/agent-setup-output/complete"
 #define SETUP_COMPLETE_VALUE '1'
-#define SETUP_DEPENDENCY_ROOT "/run/gitvane/setup"
+#define SETUP_AGENT_NAME_PREFIX "agent-"
+#define SETUP_AGENT_PREFIX SETUP_OUTPUT_DIRECTORY "/" SETUP_AGENT_NAME_PREFIX
+#define SETUP_AGENT_UPPER "upper"
+#define SETUP_AGENT_WORK "work"
+#define SETUP_COPY_BYTES 65536
+#define SETUP_DIRECTORY_MODE 0700
+#define SETUP_PERMISSION_BITS 0777
 #define RUNTIME_MOUNT_PROGRAM "/etc/gitvane/runtime-mount"
 #define RUNTIME_MOUNT_MARKER "/run/gitvane/runtime-ready"
 #define SETUP_OVERLAY_OPTIONS_BYTES 512
@@ -1084,19 +1092,204 @@ static int prepare_agent_workspace(void)
         || valid_setup_overlay_directory(SETUP_OUTPUT_WORK) != 0
         || unshare(CLONE_NEWNS) != 0
         || mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0) { return -1; }
-    if (mkdir(SETUP_DEPENDENCY_ROOT, 0700) != 0 && errno != EEXIST) { return -1; }
-    int target = open(SETUP_DEPENDENCY_ROOT,
-        O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (target < 0 || close(target) != 0) { return -1; }
+    char directory[SETUP_STAGE_PATH_BYTES];
+    char upper[SETUP_STAGE_PATH_BYTES];
+    char work[SETUP_STAGE_PATH_BYTES];
+    int length = snprintf(directory, sizeof(directory), SETUP_AGENT_PREFIX "%ld",
+        (long)getpid());
+    if (length < 0 || (size_t)length >= sizeof(directory)) { return -1; }
+    length = snprintf(upper, sizeof(upper), "%s/" SETUP_AGENT_UPPER, directory);
+    if (length < 0 || (size_t)length >= sizeof(upper)) { return -1; }
+    length = snprintf(work, sizeof(work), "%s/" SETUP_AGENT_WORK, directory);
+    if (length < 0 || (size_t)length >= sizeof(work)
+        || mkdir(directory, SETUP_DIRECTORY_MODE) != 0
+        || mkdir(upper, SETUP_DIRECTORY_MODE) != 0
+        || mkdir(work, SETUP_DIRECTORY_MODE) != 0) { return -1; }
     char options[SETUP_OVERLAY_OPTIONS_BYTES];
-    int length = snprintf(options, sizeof(options), "lowerdir=" TASK_ROOT
-        ",upperdir=" SETUP_OUTPUT_UPPER ",workdir=" SETUP_OUTPUT_WORK);
+    length = snprintf(options, sizeof(options), "lowerdir=" SETUP_OUTPUT_UPPER ":" TASK_ROOT
+        ",upperdir=%s,workdir=%s,metacopy=off,redirect_dir=off", upper, work);
     if (length < 0 || (size_t)length >= sizeof(options)
-        || mount("overlay", SETUP_DEPENDENCY_ROOT, "overlay",
+        || mount("overlay", TASK_ROOT, "overlay",
             MS_NODEV | MS_NOSUID, options) != 0) {
         return -1;
     }
     return 0;
+}
+
+static int remove_overlay_entry(int directory, const char *name)
+{
+    struct stat metadata;
+    if (fstatat(directory, name, &metadata, AT_SYMLINK_NOFOLLOW) != 0) {
+        return errno == ENOENT ? 0 : -1;
+    }
+    if (!S_ISDIR(metadata.st_mode)) { return unlinkat(directory, name, 0); }
+    int child = openat(directory, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (child < 0) { return -1; }
+    DIR *entries = fdopendir(child);
+    if (entries == NULL) { close(child); return -1; }
+    struct dirent *entry;
+    for (;;) {
+        errno = 0;
+        entry = readdir(entries);
+        if (entry == NULL) {
+            if (errno != 0) { closedir(entries); return -1; }
+            break;
+        }
+        if (strcmp(entry->d_name, ".") != 0 && strcmp(entry->d_name, "..") != 0
+            && remove_overlay_entry(child, entry->d_name) != 0) {
+            closedir(entries);
+            return -1;
+        }
+    }
+    if (closedir(entries) != 0) { return -1; }
+    return unlinkat(directory, name, AT_REMOVEDIR);
+}
+
+static int overlay_directory_opaque(int directory)
+{
+    char value;
+    const char *names[] = { "trusted.overlay.opaque", "user.overlay.opaque" };
+    for (size_t index = 0; index < sizeof(names) / sizeof(names[0]); index++) {
+        ssize_t size = fgetxattr(directory, names[index], &value, sizeof(value));
+        if (size == 1) { return value == 'y' ? 1 : 0; }
+        if (size >= 0 || (errno != ENODATA && errno != ENOTSUP)) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+static int sync_overlay_directory(int source, int target)
+{
+    int opaque = overlay_directory_opaque(source);
+    if (opaque < 0) { return -1; }
+    if (opaque) {
+        DIR *existing = fdopendir(dup(target));
+        if (existing == NULL) { return -1; }
+        struct dirent *entry;
+        for (;;) {
+            errno = 0;
+            entry = readdir(existing);
+            if (entry == NULL) {
+                if (errno != 0) { closedir(existing); return -1; }
+                break;
+            }
+            if (strcmp(entry->d_name, ".") != 0 && strcmp(entry->d_name, "..") != 0
+                && remove_overlay_entry(target, entry->d_name) != 0) {
+                closedir(existing);
+                return -1;
+            }
+        }
+        if (closedir(existing) != 0) { return -1; }
+    }
+    DIR *changes = fdopendir(dup(source));
+    if (changes == NULL) { return -1; }
+    struct dirent *entry;
+    for (;;) {
+        errno = 0;
+        entry = readdir(changes);
+        if (entry == NULL) {
+            if (errno != 0) { closedir(changes); return -1; }
+            break;
+        }
+        const char *name = entry->d_name;
+        if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) { continue; }
+        struct stat metadata;
+        if (fstatat(source, name, &metadata, AT_SYMLINK_NOFOLLOW) != 0) {
+            closedir(changes);
+            return -1;
+        }
+        if (S_ISCHR(metadata.st_mode) && metadata.st_rdev == 0) {
+            if (remove_overlay_entry(target, name) != 0) {
+                closedir(changes);
+                return -1;
+            }
+            continue;
+        }
+        if (S_ISDIR(metadata.st_mode)) {
+            struct stat previous;
+            if (fstatat(target, name, &previous, AT_SYMLINK_NOFOLLOW) == 0
+                && !S_ISDIR(previous.st_mode)
+                && remove_overlay_entry(target, name) != 0) {
+                closedir(changes);
+                return -1;
+            }
+            if (mkdirat(target, name, metadata.st_mode & SETUP_PERMISSION_BITS) != 0
+                && errno != EEXIST) {
+                closedir(changes);
+                return -1;
+            }
+            int from = openat(source, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            int to = openat(target, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            int copied = from >= 0 && to >= 0
+                && sync_overlay_directory(from, to) == 0
+                && fchmod(to, metadata.st_mode & SETUP_PERMISSION_BITS) == 0;
+            if (from >= 0) { close(from); }
+            if (to >= 0) { close(to); }
+            if (!copied) { closedir(changes); return -1; }
+            continue;
+        }
+        if (remove_overlay_entry(target, name) != 0) { closedir(changes); return -1; }
+        if (S_ISLNK(metadata.st_mode)) {
+            char link[SETUP_STAGE_PATH_BYTES];
+            ssize_t size = readlinkat(source, name, link, sizeof(link));
+            if (size < 0 || (size_t)size >= sizeof(link)) {
+                closedir(changes);
+                return -1;
+            }
+            link[size] = '\0';
+            if (symlinkat(link, target, name) != 0) { closedir(changes); return -1; }
+            continue;
+        }
+        if (!S_ISREG(metadata.st_mode)) { closedir(changes); return -1; }
+        int from = openat(source, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        int to = openat(target, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+            metadata.st_mode & SETUP_PERMISSION_BITS);
+        if (from < 0 || to < 0) {
+            if (from >= 0) { close(from); }
+            if (to >= 0) { close(to); }
+            closedir(changes);
+            return -1;
+        }
+        char bytes[SETUP_COPY_BYTES];
+        ssize_t count;
+        while ((count = read(from, bytes, sizeof(bytes))) > 0) {
+            ssize_t offset = 0;
+            while (offset < count) {
+                ssize_t written = write(to, bytes + offset, (size_t)(count - offset));
+                if (written <= 0) { close(from); close(to); closedir(changes); return -1; }
+                offset += written;
+            }
+        }
+        int copied = count == 0
+            && fchmod(to, metadata.st_mode & SETUP_PERMISSION_BITS) == 0
+            && fsync(to) == 0;
+        int from_closed = close(from) == 0;
+        int to_closed = close(to) == 0;
+        if (!copied || !from_closed || !to_closed) { closedir(changes); return -1; }
+    }
+    return closedir(changes) == 0 ? 0 : -1;
+}
+
+static int sync_agent_overlay(pid_t child)
+{
+    char name[SETUP_STAGE_PATH_BYTES];
+    int length = snprintf(name, sizeof(name), SETUP_AGENT_NAME_PREFIX "%ld", (long)child);
+    if (length < 0 || (size_t)length >= sizeof(name)) { return -1; }
+    int output = open(SETUP_OUTPUT_DIRECTORY, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int run = output >= 0 ? openat(output, name,
+        O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
+    int upper = run >= 0 ? openat(run, SETUP_AGENT_UPPER,
+        O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
+    int worktree = open(TASK_ROOT, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int copied = upper >= 0 && worktree >= 0
+        && sync_overlay_directory(upper, worktree) == 0;
+    if (upper >= 0) { close(upper); }
+    if (worktree >= 0) { close(worktree); }
+    if (run >= 0) { close(run); }
+    if (copied && remove_overlay_entry(output, name) != 0) { copied = 0; }
+    if (output >= 0) { close(output); }
+    return copied ? 0 : -1;
 }
 
 static int task_memory_ceiling(uint64_t totalram, uint64_t unit, uint64_t *ceiling)
@@ -1261,7 +1454,7 @@ static int execute(int channel, const struct task *task, int input_channel)
             }
         }
         if (task->agent_overlay
-            && setenv("GITVANE_SETUP_OUTPUT", SETUP_DEPENDENCY_ROOT, 1) != 0) {
+            && setenv("GITVANE_SETUP_OUTPUT", TASK_ROOT, 1) != 0) {
             _exit(126);
         }
         if (setenv("PATH", GUEST_COMMAND_PATH, 1) != 0) { _exit(126); }
@@ -1413,6 +1606,7 @@ static int execute(int channel, const struct task *task, int input_channel)
         if (kill(-child, SIGKILL) != 0 && errno != ESRCH) { return -1; }
         if (!exited && kill(child, SIGKILL) != 0 && errno != ESRCH) { return -1; }
         if (!exited && waitpid(child, NULL, 0) < 0) { return -1; }
+        if (task->agent_overlay && sync_agent_overlay(child) != 0) { return -1; }
         if (cancelled) {
             if (monotonic_ms(&terminal_deadline_ms) != 0) { return -1; }
             terminal_deadline_ms += TERMINAL_EXPIRY_SIGNAL_MS;
@@ -1437,6 +1631,7 @@ static int execute(int channel, const struct task *task, int input_channel)
     int code = WIFEXITED(status) ? WEXITSTATUS(status)
         : WIFSIGNALED(status) ? -WTERMSIG(status) : -1;
     if (process_cap_exceeded(cgroup) != 0) { code = PROCESS_CAP_EXIT_CODE; }
+    if (task->agent_overlay && sync_agent_overlay(child) != 0) { code = 126; }
     if (task->setup && code == 0) {
         int marker = open(SETUP_COMPLETE_MARKER,
             O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);

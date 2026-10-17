@@ -562,7 +562,13 @@ fn prepare_snapshot(
     }
     let captured = (|| -> Result<Option<SnapshotFallbackReason>> {
         template.await_guest_ready()?;
-        send_api_request(&template.paths.api, SNAPSHOT_PAUSE_REQUEST, plan.session_id())?;
+        match send_api_request(&template.paths.api, SNAPSHOT_PAUSE_REQUEST, plan.session_id()) {
+            Ok(()) => {}
+            Err(Error::MicroVmFailed { stage: MicroVmStage::Boot, .. }) => {
+                return Ok(Some(SnapshotFallbackReason::CaptureFailed));
+            }
+            Err(error) => return Err(error),
+        }
         let destination = pending.path().join(SNAPSHOT_DATA);
         let body = serde_json::to_vec(&serde_json::json!({
             "destination_url": snapshot_url(&destination, plan.session_id())?

@@ -23,6 +23,13 @@ def setup_harness_source():
                                             '#define SETUP_OUTPUT_WORK ',
                                             '#define SETUP_COMPLETE_MARKER ',
                                             '#define SETUP_COMPLETE_VALUE ',
+                                            '#define SETUP_AGENT_NAME_PREFIX ',
+                                            '#define SETUP_AGENT_PREFIX ',
+                                            '#define SETUP_AGENT_UPPER ',
+                                            '#define SETUP_AGENT_WORK ',
+                                            '#define SETUP_COPY_BYTES ',
+                                            '#define SETUP_DIRECTORY_MODE ',
+                                            '#define SETUP_PERMISSION_BITS ',
                                             '#define SETUP_DEPENDENCY_ROOT ',
                                             '#define SETUP_OVERLAY_OPTIONS_BYTES ',
                                             '#define SETUP_STAGE_PATH_BYTES ')))
@@ -33,6 +40,7 @@ def setup_harness_source():
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #define CLONE_NEWNS 1
@@ -88,6 +96,12 @@ static int fake_unshare(int flags)
     mount_namespace++;
     return 0;
 }
+static ssize_t fake_fgetxattr(int descriptor, const char *name, void *value, size_t size)
+{
+    (void)descriptor; (void)name; (void)value; (void)size;
+    errno = ENODATA;
+    return -1;
+}
 static int fake_mount(const char *source, const char *target,
     const char *filesystem, unsigned long flags, const void *data)
 {
@@ -113,13 +127,22 @@ static int fake_mount(const char *source, const char *target,
         saw_tmp_bind++;
         return 0;
     }
+    char agent_upper[256];
+    char agent_work[256];
+    char agent_options[512];
+    snprintf(agent_upper, sizeof(agent_upper), SETUP_AGENT_PREFIX "%ld/" SETUP_AGENT_UPPER,
+        (long)getpid());
+    snprintf(agent_work, sizeof(agent_work), SETUP_AGENT_PREFIX "%ld/" SETUP_AGENT_WORK,
+        (long)getpid());
+    snprintf(agent_options, sizeof(agent_options), "lowerdir=" SETUP_OUTPUT_UPPER ":" TASK_ROOT
+        ",upperdir=%s,workdir=%s,metacopy=off,redirect_dir=off",
+        agent_upper, agent_work);
     if (source != NULL && strcmp(source, "overlay") == 0
-        && strcmp(target, saw_stage_bind > saw_overlay
-            ? TASK_ROOT : SETUP_DEPENDENCY_ROOT) == 0
-        && filesystem != NULL
+        && strcmp(target, TASK_ROOT) == 0 && filesystem != NULL
         && strcmp(filesystem, "overlay") == 0 && flags == (MS_NODEV | MS_NOSUID)
-        && data != NULL && strcmp(data, "lowerdir=" TASK_ROOT
-            ",upperdir=" SETUP_OUTPUT_UPPER ",workdir=" SETUP_OUTPUT_WORK) == 0) {
+        && data != NULL && strcmp(data, saw_stage_bind > saw_overlay
+            ? "lowerdir=" TASK_ROOT ",upperdir=" SETUP_OUTPUT_UPPER
+                ",workdir=" SETUP_OUTPUT_WORK : agent_options) == 0) {
         overlay_namespace = mount_namespace;
         saw_overlay++;
         return 0;
@@ -131,12 +154,14 @@ static int fake_mount(const char *source, const char *target,
 #define fchown fake_fchown
 #define unshare fake_unshare
 #define mount fake_mount
+#define fgetxattr fake_fgetxattr
 ''', setup, r'''
 #undef open
 #undef mkdir
 #undef fchown
 #undef unshare
 #undef mount
+#undef fgetxattr
 static int guest_path(const char *name, char *host, size_t size)
 {
     if (overlay_namespace != mount_namespace) { return -1; }
@@ -153,10 +178,11 @@ static int guest_write(const char *name, const char *content)
     int written = write(descriptor, content, length) == (ssize_t)length;
     return close(descriptor) == 0 && written ? 0 : -1;
 }
-static int guest_read(const char *name, const char *content)
+static int guest_read(const char *guest, const char *content)
 {
+    if (strncmp(guest, TASK_ROOT "/", sizeof(TASK_ROOT)) != 0) { return -1; }
     char host[4096];
-    if (guest_path(name, host, sizeof(host)) != 0) { return -1; }
+    if (guest_path(guest + sizeof(TASK_ROOT), host, sizeof(host)) != 0) { return -1; }
     int descriptor = open(host, O_RDONLY);
     if (descriptor < 0) { return -1; }
     char bytes[128] = { 0 };
@@ -167,10 +193,11 @@ static int agent_write(const char *name, const char *content)
 {
     char host[4096];
     char guest[4096];
-    int length = snprintf(guest, sizeof(guest), TASK_ROOT "/%s", name);
+    int length = snprintf(guest, sizeof(guest), SETUP_AGENT_PREFIX "%ld/"
+        SETUP_AGENT_UPPER "/%s", (long)getpid(), name);
     if (length < 0 || (size_t)length >= sizeof(guest)
         || mapped_path(guest, host, sizeof(host)) != 0) { return -1; }
-    int descriptor = open(host, O_WRONLY | O_TRUNC);
+    int descriptor = open(host, O_WRONLY | O_CREAT | O_TRUNC, 0600);
     if (descriptor < 0) { return -1; }
     size_t size = strlen(content);
     int written = write(descriptor, content, size) == (ssize_t)size;
@@ -193,8 +220,10 @@ int main(int argc, char **argv)
     if (argc == 3 && strcmp(argv[2], "restore") == 0) {
         if (prepare_agent_workspace() != 0) { return 61; }
         if (mount_namespace != 1 || saw_overlay != 1) { return 62; }
-        if (guest_read("installed.txt", "setup dependency") != 0) { return 63; }
-        if (agent_write("tracked.txt", "restored agent edit") != 0) { return 64; }
+        if (guest_read(TASK_ROOT "/installed.txt", "setup dependency") != 0) { return 63; }
+        if (agent_write("tracked.txt", "restored agent edit") != 0
+            || agent_write("agent-edit.txt", "restored new file") != 0
+            || sync_agent_overlay(getpid()) != 0) { return 64; }
         return 0;
     }
     char environment[] = SETUP_STAGE_NAME "=" SETUP_STAGE_PREFIX "overlay";
@@ -206,8 +235,10 @@ int main(int argc, char **argv)
         return 3;
     }
     if (prepare_agent_workspace() != 0 || mount_namespace != 2
-        || saw_overlay != 2 || guest_read("installed.txt", "setup dependency") != 0
-        || agent_write("tracked.txt", "agent edit") != 0) {
+        || saw_overlay != 2 || guest_read(TASK_ROOT "/installed.txt", "setup dependency") != 0
+        || agent_write("tracked.txt", "agent edit") != 0
+        || agent_write("agent-edit.txt", "new file") != 0
+        || sync_agent_overlay(getpid()) != 0) {
         return 4;
     }
     char base[4096];
@@ -296,6 +327,7 @@ class GuestSetupOverlayTests(unittest.TestCase):
             self.assertFalse((root / 'worktree/.gitvane-setup-overlay/installed.txt').exists())
             self.assertFalse((root / 'worktree/installed.txt').exists())
             self.assertEqual((root / 'worktree/tracked.txt').read_text(), 'agent edit')
+            self.assertEqual((root / 'worktree/agent-edit.txt').read_text(), 'new file')
 
     def test_restored_setup_prepares_fresh_mount_and_reaches_agent(self):
         compiler = shutil.which('cc')
@@ -322,6 +354,7 @@ class GuestSetupOverlayTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertTrue((root / 'scratch/agent-setup-output/work').is_dir())
             self.assertEqual((root / 'worktree/tracked.txt').read_text(), 'restored agent edit')
+            self.assertEqual((root / 'worktree/agent-edit.txt').read_text(), 'restored new file')
             self.assertFalse((root / 'worktree/installed.txt').exists())
 
     def test_restored_setup_without_recorded_output_refuses_agent(self):

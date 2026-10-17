@@ -623,6 +623,10 @@ fn launch_has_one_vsock_no_network_and_two_disk_modes() {
     let host = FakeHost::new();
     let handle =
         LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host).expect("start");
+    assert_eq!(
+        handle.start_timing().expect("timing").kind,
+        VmStartKind::ColdBootFallback(SnapshotFallbackReason::CaptureFailed)
+    );
     assert_eq!(host.calls.lock().expect("calls").as_slice(), &["arch", "kvm", "userns"]);
     let args = fs::read_to_string(fixture.root.path().join("cloud-hypervisor.args")).expect("args");
     let lines: Vec<_> = args.lines().collect();

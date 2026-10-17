@@ -536,7 +536,7 @@ fn pin_scratch_source(
 ) -> Result<(File, [u8; SHA256_BYTES])> {
     let failed =
         || Error::MicroVmFailed { stage: MicroVmStage::Boot, session_id: session_id.clone() };
-    let parent = path.parent().ok_or_else(|| failed())?;
+    let parent = path.parent().ok_or_else(failed)?;
     let original = disk_digest(source, session_id)?;
     let pinned = tempfile::tempfile_in(parent).map_err(|_| failed())?;
     copy_sparse(source, &pinned, session_id)?;

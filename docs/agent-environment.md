@@ -39,9 +39,11 @@ prepared revision. Symlink inputs contain their resolved target bytes. The guest
 mounts that staged tree read-only beneath the setup working directory. A guest
 overlay directs setup writes to the scratch output directory. Snapshot reuse requires a
 verified restore of that scratch image.
-The agent task mounts the same scratch upper and work directories over its
-isolated worktree before execution. A missing or failed mount refuses the run
-with `agent_environment_overlay_unavailable`.
+The agent task mounts setup output over its isolated worktree, with the worktree
+share as the lower layer and a separate scratch layer for agent edits. After the
+task, its edits are written to the worktree share; setup output stays in scratch.
+A missing or failed mount refuses the run with
+`agent_environment_overlay_unavailable`.
 
 The repository key covers the exact `agent.yaml` bytes, the built-in set,
 and every file matched by `inputs`. The runner derives its cache key from that

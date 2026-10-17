@@ -7709,7 +7709,7 @@ async fn live_guest_agent_reads_file_written_by_setup_overlay() {
     const AGENT_EDIT: &str = "agent-edit.txt";
     const SETUP_SCRIPT: &str =
         "from pathlib import Path; Path('installed.txt').write_text('setup dependency')";
-    const AGENT_SCRIPT: &str = "from pathlib import Path; print(Path('/run/gitvane/setup/installed.txt').read_text(), end=''); Path('agent-edit.txt').write_text('agent edit')";
+    const AGENT_SCRIPT: &str = "from pathlib import Path; print(Path('/worktree/installed.txt').read_text(), end=''); Path('agent-edit.txt').write_text('agent edit')";
     let (_root, session, _events, _armed, _delayed, console, worktree) =
         start_live_acceptance_session().await;
     fs::create_dir(worktree.join(STAGE_NAME)).expect("staged setup directory");

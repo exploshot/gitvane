@@ -162,6 +162,7 @@ type CorpusRuntime = {
 type CorpusEventStore = { startCorpusEvents(): void; stopCorpusEvents(): void }
 const liveCorpusStores: Set<CorpusEventStore> = import.meta.hot?.data?.corpusStores ?? new Set<CorpusEventStore>()
 const reportedDiffMappings = new WeakMap<DependencyInsightReport, Set<string>>()
+const silentDiffStatuses: ReadonlySet<DependencyViewStatus> = new Set(['clear', 'absent'])
 type CorpusHotModule = {
   dispose(callback: () => void): void
   accept(callback: () => void): void
@@ -249,7 +250,7 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
       if (message !== null) useMessagesStore().add({ key: `dependency-diff:${subject}:failure`,
         identity: { kind: 'dependency-insight', subject: `${subject}:diff-failure` },
         severity: 'error', source: DEPENDENCY_STATUS_COPY.loading, text: message })
-      else if (status !== 'absent') {
+      else if (!silentDiffStatuses.has(status)) {
         useMessagesStore().add({ key: `dependency-diff:${subject}:status`,
           identity: { kind: 'dependency-insight', subject: `${subject}:diff-status` },
           severity: 'warning', source: DEPENDENCY_STATUS_COPY.loading, text: DEPENDENCY_STATUS_COPY[status] })

@@ -41,6 +41,7 @@ const FIXTURE_GIT_EXIT_CODE: u8 = 1;
 const CLEAN_LAUNCHER_EXIT_CODE: u8 = 0;
 const WIDE_GENERATION: u64 = 9_007_199_254_740_993;
 const FIRST_INVALIDATION_SEQUENCE: &str = "1";
+const TUNNEL_PENDING_SOCKET_BASENAME: &str = "p";
 pub(super) type Collected = Arc<Mutex<Vec<serde_json::Value>>>;
 
 #[tokio::test]
@@ -587,7 +588,7 @@ where
     let handoff = stderr_holder.map(|path| format!(
         "h=socket.socket(socket.AF_UNIX); h.settimeout(15); h.connect({})\nh.sendmsg([b'F'],[(socket.SOL_SOCKET,socket.SCM_RIGHTS,array.array('i',[2]))]); assert h.recv(1)==b'R'; h.close()\n",
         serde_json::to_string(path.to_str().unwrap()).unwrap())).unwrap_or_default();
-    std::fs::write(&helper, format!("import array,os,socket,sys,time\n{handoff}a=sys.argv[1:]; p=a[a.index('-L')+1].split(':')[0]\ns=socket.socket(socket.AF_UNIX); os.umask(0o177); s.bind(p); os.chmod(p,0o600); s.listen(1); s.settimeout(15)\nc,_=s.accept(); time.sleep(30)\n")).unwrap();
+    std::fs::write(&helper, format!("import array,os,socket,sys,time\n{handoff}a=sys.argv[1:]; p=a[a.index('-L')+1].split(':')[0]; pending=os.path.join(os.path.dirname(p),{TUNNEL_PENDING_SOCKET_BASENAME:?})\ns=socket.socket(socket.AF_UNIX); os.umask(0o177); s.bind(pending); s.listen(1); os.chmod(pending,0o600); os.rename(pending,p); s.settimeout(15)\nc,_=s.accept(); time.sleep(30)\n")).unwrap();
     std::fs::write(root.path().join("shim-python"), helper.to_str().unwrap()).unwrap();
     std::fs::write(root.path().join("shim-launcher-exit"), launcher_exit.to_string()).unwrap();
     if held {

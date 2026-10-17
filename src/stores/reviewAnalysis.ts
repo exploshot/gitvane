@@ -1657,15 +1657,16 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           return
         } catch (reason: unknown) {
           if (this.isCurrent(key, generation)) {
+            let failure = reason
             if (headMoveRefusal(reason)) {
               if (restartCount < REVIEW_HEAD_RESTART_LIMIT) {
                 restart(null)
                 continue
               }
-              reason = new ReviewAnalysisLocalError('headRestartLimit')
+              failure = new ReviewAnalysisLocalError('headRestartLimit')
             }
             this.requestGeneration += 1
-            failTarget(this.active, reason, 'analysis')
+            failTarget(this.active, failure, 'analysis')
             this.active.loading = false
             this.active.analyzing = false
             this.active.phase = null

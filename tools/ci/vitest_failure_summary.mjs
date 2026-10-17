@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import process from 'node:process'
 import { pathToFileURL } from 'node:url'
 
 const REASON_MAX_CHARS = 240
-const ANSI_ESCAPE = /\u001b\[[0-9;]*m/g
+const ANSI_ESCAPE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g')
 
 function firstReason(assertion) {
   if (!Array.isArray(assertion.failureMessages)) return null

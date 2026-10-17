@@ -8,7 +8,6 @@ import { defineComponent, h, ref } from 'vue'
 import type { Component } from 'vue'
 
 import GcExplorerAction from '@/components/atoms/GcExplorerAction.vue'
-import GcIconAction from '@/components/atoms/GcIconAction.vue'
 import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcOidToken from '@/components/atoms/GcOidToken.vue'

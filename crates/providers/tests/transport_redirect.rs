@@ -23,6 +23,7 @@ const TRUSTED_REDIRECT_LOCATION: &str =
     "https://productionresultssa.blob.core.windows.net/logs/42.txt?sig=abc";
 const UNTRUSTED_REDIRECT_LOCATION: &str = "https://evil.example.test/steal";
 const ACTIONS_HEAD: &str = "2a20ba5eda32d793be4a29ea1ca6744865969d92";
+const ACTIONS_RUN_ID: &str = "24632375728";
 const ACTIONS_CHECK_RUN: &str = include_str!("fixtures/github/actions-check-run.json");
 const ACTIONS_JOB_LOG: &str = include_str!("fixtures/github/actions-job-log.txt");
 const ACTIONS_RUN_FORBIDDEN: &str = include_str!("fixtures/github/actions-run-forbidden.json");
@@ -293,8 +294,9 @@ async fn actions_run_server_error_keeps_checks_and_reports_typed_error() {
     assert_eq!(outcome.page.items.len(), 1);
     assert_eq!(outcome.page.items[0].workflow.as_deref(), Some("github-actions"));
     assert_eq!(outcome.errors.len(), 1);
+    assert_eq!(outcome.errors[0].0, ACTIONS_RUN_ID);
     // see NGG-215
-    assert!(matches!(&outcome.errors[0], Error::Provider { provider, detail }
+    assert!(matches!(&outcome.errors[0].1, Error::Provider { provider, detail }
         if provider == "github" && detail.contains("retry attempt ceiling")));
     transport.assert_exhausted(2 + EXPECTED_SERVER_ERROR_ATTEMPTS);
 }

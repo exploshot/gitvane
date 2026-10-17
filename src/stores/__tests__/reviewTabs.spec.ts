@@ -27,7 +27,7 @@ import { PROVIDER_COPY } from '@/constants/providers'
 import { CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { reviewFilesCountLabel } from '@/constants/reviewDiff'
-import type { ProviderAccountView, ProviderChangeRequest, ProviderRepository, ProviderReviewDetail, ProviderReviewSection } from '@/types/generated/bindings'
+import type { ProviderAccountView, ProviderChangeRequest, ProviderCheckDiagnostic, ProviderRepository, ProviderReviewDetail, ProviderReviewSection } from '@/types/generated/bindings'
 const commands = vi.hoisted(() => ({ getProviderReview: vi.fn(), getProviderJobLog: vi.fn(), loadProviderReviewPage: vi.fn(), submitProviderReview: vi.fn(), resolveReviewTabRepository: vi.fn(), resolveReviewPullRequestId: vi.fn(), resolveMergeBase: vi.fn(), syncPullRequests: vi.fn(), listProviderAccounts: vi.fn(), listDiffFiles: vi.fn(), openRepository: vi.fn(), linkReviewTabRepository: vi.fn(), getDiffFile: vi.fn(), getRepositoryCoupling: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
 const HEAD = 'a'.repeat(40)
@@ -42,6 +42,10 @@ function request(number = 7, head = HEAD): ProviderChangeRequest {
 function review(number = 7, head = HEAD): ProviderReviewDetail {
   return { request: request(number, head), files: { items: [{ path: 'first.ts', previousPath: null, kind: 'modified', additions: 2, deletions: 1, binary: false, patch: '+code' }], nextCursor: 'files-next' }, comments: { items: [{ id: 'c1', author: 'reviewer', body: 'Please clarify', createdAt: 'today', path: 'first.ts', line: 1, headOid: head, threadId: 'thread', resolved: false }], nextCursor: 'comments-next' },
     checks: { items: [], nextCursor: null, diagnostics: [] }, statuses: { items: [], nextCursor: null, diagnostics: [] }, actions: ['comment', 'approve', 'requestChanges'], diagnostics: [] }
+}
+
+function checkDiagnostic(runId: string, message: string): ProviderCheckDiagnostic {
+  return { runId, message }
 }
 
 function open(number = 7, connectionId = account.connectionId): string {
@@ -869,7 +873,7 @@ describe('auto-paging the files section', () => {
     const check = { id: 'check-1', name: 'build', workflow: 'GitHub Actions', jobId: '901',
       status: 'completed', conclusion: 'success', headOid: HEAD, webUrl: null, startedAt: null, completedAt: null }
     commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'checks', page: {
-      items: [check], nextCursor: null, diagnostics: ['GitHub HTTP 500: workflow run unavailable'],
+      items: [check], nextCursor: null, diagnostics: [checkDiagnostic('901', 'GitHub HTTP 500: workflow run unavailable')],
     } } })
 
     expect(await reviews.more(id, 'checks')).toBe(true)
@@ -888,7 +892,7 @@ describe('auto-paging the files section', () => {
     const detail = review()
     detail.checks.items = [{ id: 'check-1', name: 'build', workflow: 'GitHub Actions', jobId: '901',
       status: 'completed', conclusion: 'success', headOid: HEAD, webUrl: null, startedAt: null, completedAt: null }]
-    detail.checks.diagnostics = ['GitHub HTTP 500: workflow run unavailable']
+    detail.checks.diagnostics = [checkDiagnostic('901', 'GitHub HTTP 500: workflow run unavailable')]
     commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
 
     expect(await reviews.load(id)).toBe(true)
@@ -905,18 +909,41 @@ describe('auto-paging the files section', () => {
     const messages = useMessagesStore()
     const id = open()
     const failed = review()
-    failed.checks.diagnostics = ['Workflow lookup failed']
+    failed.checks.diagnostics = [checkDiagnostic('901', 'Workflow lookup failed')]
     commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: failed })
     expect(await reviews.load(id)).toBe(true)
     expect(messages.items).toHaveLength(1)
     const messageId = messages.items[0]!.id
 
     const failedAgain = review()
-    failedAgain.checks.diagnostics = ['Workflow lookup failed']
+    failedAgain.checks.diagnostics = [checkDiagnostic('901', 'Workflow lookup failed')]
     commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: failedAgain })
     await messages.act(messageId)
     expect(messages.items).toHaveLength(1)
     expect(messages.items[0]?.id).toBe(messageId)
+  })
+
+  it('updates one enrichment message in place when the same lookup fails with new wording', async () => {
+    const reviews = useReviewTabsStore()
+    const messages = useMessagesStore()
+    const id = open()
+    const first = review()
+    first.checks.diagnostics = [checkDiagnostic('901', 'Workflow lookup timed out')]
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: first })
+    expect(await reviews.load(id)).toBe(true)
+    expect(messages.items).toHaveLength(1)
+    const messageId = messages.items[0]!.id
+    const identity = messages.items[0]!.identity
+
+    const second = review()
+    second.checks.diagnostics = [checkDiagnostic('901', 'Workflow lookup returned HTTP 500')]
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: second })
+    await messages.act(messageId)
+
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.id).toBe(messageId)
+    expect(messages.items[0]?.identity).toEqual(identity)
+    expect(messages.items[0]?.text).toBe('Workflow lookup returned HTTP 500')
   })
 
   it('dismisses only the recovered first-page enrichment lookup', async () => {
@@ -924,7 +951,7 @@ describe('auto-paging the files section', () => {
     const messages = useMessagesStore()
     const id = open()
     const failed = review()
-    failed.checks.diagnostics = ['Workflow lookup A failed', 'Workflow lookup B failed']
+    failed.checks.diagnostics = [checkDiagnostic('901', 'Workflow lookup A failed'), checkDiagnostic('902', 'Workflow lookup B failed')]
     commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: failed })
     expect(await reviews.load(id)).toBe(true)
     expect(messages.items).toHaveLength(2)
@@ -932,7 +959,7 @@ describe('auto-paging the files section', () => {
     expect(remainingId).toBeDefined()
 
     const partial = review()
-    partial.checks.diagnostics = ['Workflow lookup B failed']
+    partial.checks.diagnostics = [checkDiagnostic('902', 'Workflow lookup B failed')]
     commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: partial })
     await messages.act(remainingId!)
     expect(messages.items).toHaveLength(1)
@@ -949,7 +976,7 @@ describe('auto-paging the files section', () => {
     commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: first })
     expect(await reviews.load(id)).toBe(true)
     commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'checks', page: {
-      items: [], nextCursor: null, diagnostics: ['Workflow lookup A failed', 'Workflow lookup B failed'],
+      items: [], nextCursor: null, diagnostics: [checkDiagnostic('901', 'Workflow lookup A failed'), checkDiagnostic('902', 'Workflow lookup B failed')],
     } } })
     expect(await reviews.more(id, 'checks')).toBe(true)
     expect(messages.items).toHaveLength(2)
@@ -960,7 +987,7 @@ describe('auto-paging the files section', () => {
     refreshed.checks.nextCursor = 'checks-next'
     commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: refreshed })
     commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'checks', page: {
-      items: [], nextCursor: null, diagnostics: ['Workflow lookup B failed'],
+      items: [], nextCursor: null, diagnostics: [checkDiagnostic('902', 'Workflow lookup B failed')],
     } } })
     await messages.act(remainingId!)
     expect(messages.items).toHaveLength(1)
@@ -977,7 +1004,7 @@ describe('auto-paging the files section', () => {
     commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: first })
     await reviews.load(id)
     commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'checks', page: {
-      items: [], nextCursor: null, diagnostics: ['Page enrichment failed'],
+      items: [], nextCursor: null, diagnostics: [checkDiagnostic('901', 'Page enrichment failed')],
     } } })
     await reviews.more(id, 'checks')
     const failed = messages.items.find(item => item.text === 'Page enrichment failed')
@@ -1004,7 +1031,7 @@ describe('auto-paging the files section', () => {
     commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: first })
     await reviews.load(id)
     commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'checks', page: {
-      items: [], nextCursor: null, diagnostics: ['Page enrichment failed'],
+      items: [], nextCursor: null, diagnostics: [checkDiagnostic('901', 'Page enrichment failed')],
     } } })
     await reviews.more(id, 'checks')
     const failed = messages.items.find(item => item.text === 'Page enrichment failed')
@@ -1027,7 +1054,7 @@ describe('auto-paging the files section', () => {
     const failed = review()
     failed.checks.items = [{ id: 'check-1', name: 'build', workflow: null, jobId: null,
       status: 'completed', conclusion: 'failure', headOid: HEAD, webUrl: null, startedAt: null, completedAt: null }]
-    failed.checks.diagnostics = ['Workflow lookup failed']
+    failed.checks.diagnostics = [checkDiagnostic('901', 'Workflow lookup failed')]
     commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: failed })
     expect(await reviews.load(id)).toBe(true)
     expect(useMessagesStore().items).toHaveLength(2)

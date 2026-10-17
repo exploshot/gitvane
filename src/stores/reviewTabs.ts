@@ -15,7 +15,7 @@ import { useMessagesStore } from '@/stores/messages'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { commands, commandsForOwner } from '@/api/ipcCommands'
 import { isSuperseded } from '@/utils/superseded'
-import type { DiffFileSummary, ProviderChangedFile, ProviderCheck, ProviderJobLog, ProviderRepository, ProviderReviewAction, ProviderReviewDetail, ProviderReviewDiagnosticKind, ProviderReviewReceipt, ProviderReviewSection, WorkspaceReview } from '@/types/generated/bindings'
+import type { DiffFileSummary, ProviderChangedFile, ProviderCheck, ProviderCheckDiagnostic, ProviderJobLog, ProviderRepository, ProviderReviewAction, ProviderReviewDetail, ProviderReviewDiagnosticKind, ProviderReviewReceipt, ProviderReviewSection, WorkspaceReview } from '@/types/generated/bindings'
 import { diffFilePath } from '@/composables/useDiffStats'
 
 import { errorMessage, ipcErrorCode, isJobCancelled, isJobSuperseded, isNonFailureOperation, isTransientBusy } from '@/utils/ipcError'
@@ -27,6 +27,7 @@ interface LinkedFilesRecovery { recovered: boolean; published: boolean }
 const INCOMPLETE_LINKED_FILES: LinkedFilesRecovery = { recovered: false, published: false }
 const FAILED_LINKED_FILES: LinkedFilesRecovery = { recovered: false, published: true }
 const RECOVERED_LINKED_FILES: LinkedFilesRecovery = { recovered: true, published: false }
+const CHECK_ENRICHMENT_OPERATION = 'workflow-run'
 
 function githubFileWindowCursors(cursor: string, count: number): string[] | null {
   try {
@@ -56,27 +57,26 @@ function publishProviderCheckFailures(id: string, checks: readonly ProviderCheck
   }
 }
 
-function checkEnrichmentKeyPrefix(id: string, headOid: string, cursor?: string | null): string {
-  const prefix = `provider-check-enrichment:${JSON.stringify([id, headOid])}:`
+function checkEnrichmentKeyPrefix(id: string, context: WorkspaceReview, headOid: string, cursor?: string | null): string {
+  const prefix = `provider-check-enrichment:${JSON.stringify([id, context.connectionId, context.remoteId,
+    context.fullPath, context.number, headOid, CHECK_ENRICHMENT_OPERATION])}:`
   return cursor === undefined ? prefix : `${prefix}${JSON.stringify(cursor)}:`
 }
 
 function publishCheckEnrichmentDiagnostics(id: string, context: WorkspaceReview, headOid: string,
-  cursor: string | null, diagnostics: readonly string[]): void {
+  cursor: string | null, diagnostics: readonly ProviderCheckDiagnostic[]): void {
   const messages = useMessagesStore()
-  const prefix = checkEnrichmentKeyPrefix(id, headOid, cursor)
+  const prefix = checkEnrichmentKeyPrefix(id, context, headOid, cursor)
   const reported = new Set<string>()
-  const occurrences = new Map<string, number>()
-  for (const message of diagnostics) {
-    const occurrence = occurrences.get(message) ?? 0
-    occurrences.set(message, occurrence + 1)
-    const key = `${prefix}${JSON.stringify([message, occurrence])}`
+  for (const diagnostic of diagnostics) {
+    const key = `${prefix}${JSON.stringify(diagnostic.runId)}`
     reported.add(key)
     const available = () => useReviewTabsStore().records[id]?.detail?.request.headOid === headOid
       && useMessagesStore().items.some(item => item.key === key)
     messages.add({ key,
-      identity: { kind: 'pr-checks', subject: JSON.stringify([id, taskSubject(context), headOid, cursor, message, occurrence]) },
-      severity: 'error', source: PROVIDER_COPY.checks, text: message,
+      identity: { kind: 'pr-checks', subject: JSON.stringify([id, context.connectionId, context.remoteId,
+        context.fullPath, context.number, headOid, cursor, CHECK_ENRICHMENT_OPERATION, diagnostic.runId]) },
+      severity: 'error', source: PROVIDER_COPY.checks, text: diagnostic.message,
       action: { label: BACKGROUND_TASK_COPY.retry, disabled: () => !available(),
         run: async () => { if (available()) await useReviewTabsStore().retryCheckEnrichment(id, headOid, cursor) } } })
   }

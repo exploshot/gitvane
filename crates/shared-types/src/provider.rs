@@ -357,7 +357,14 @@ pub struct ProviderCheck {
 pub struct ProviderCheckPage {
     pub items: Vec<ProviderCheck>,
     pub next_cursor: Option<String>,
-    pub diagnostics: Vec<String>,
+    pub diagnostics: Vec<ProviderCheckDiagnostic>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderCheckDiagnostic {
+    pub run_id: String,
+    pub message: String,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

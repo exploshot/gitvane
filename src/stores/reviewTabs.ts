@@ -3,7 +3,7 @@ import { defineStore } from 'pinia'
 import { markRaw, watch } from 'vue'
 import { PROVIDER_COPY, PROVIDER_FAILURE_CHECK_OUTCOMES, PROVIDER_JOB_LOG_UNAVAILABLE_CODE, PROVIDER_PAGE_LIMIT } from '@/constants/providers'
 import { CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
-import { GITHUB_CHANGED_FILES_LIMIT, GITHUB_CHANGED_FILES_PAGE_LIMIT, GITHUB_CHANGED_FILES_PAGE_SIZE, GITHUB_CHANGED_FILES_PAGE_CONCURRENCY, REVIEW_RATE_LIMIT_PATTERN, REVIEW_RATE_LIMIT_RETRY_PATTERN, REVIEW_TAB_COPY } from '@/constants/reviewTabs'
+import { GITHUB_CHANGED_FILES_LIMIT, GITHUB_CHANGED_FILES_PAGE_LIMIT, GITHUB_CHANGED_FILES_PAGE_SIZE, GITHUB_CHANGED_FILES_PAGE_CONCURRENCY, REVIEW_JOB_LOG_BUSY_BACKOFF_MS, REVIEW_JOB_LOG_BUSY_MAX_ATTEMPTS, REVIEW_JOB_LOG_BUSY_RETRY_MULTIPLIER, REVIEW_RATE_LIMIT_PATTERN, REVIEW_RATE_LIMIT_RETRY_PATTERN, REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { providerReviewTaskKey, useBackgroundTasksStore, retryAlways } from '@/stores/backgroundTasks'
 import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
@@ -18,7 +18,7 @@ import { isSuperseded } from '@/utils/superseded'
 import type { DiffFileSummary, ProviderChangedFile, ProviderCheck, ProviderJobLog, ProviderRepository, ProviderReviewAction, ProviderReviewDetail, ProviderReviewDiagnosticKind, ProviderReviewReceipt, ProviderReviewSection, WorkspaceReview } from '@/types/generated/bindings'
 import { diffFilePath } from '@/composables/useDiffStats'
 
-import { errorMessage, ipcErrorCode, isJobCancelled, isJobSuperseded, isNonFailureOperation } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isJobCancelled, isJobSuperseded, isNonFailureOperation, isTransientBusy } from '@/utils/ipcError'
 import { REVIEW_REPOSITORY_LINK_COPY, REVIEW_REPOSITORY_NOT_FOUND } from '@/constants/reviewRepository'
 
 export type ReviewTabSection = 'files' | 'comments' | 'checks' | 'constellation'
@@ -56,22 +56,28 @@ function publishProviderCheckFailures(id: string, checks: readonly ProviderCheck
   }
 }
 
-function checkEnrichmentKeyPrefix(id: string, cursor?: string | null): string {
-  const prefix = `provider-check-enrichment:${JSON.stringify(id)}:`
+function checkEnrichmentKeyPrefix(id: string, headOid: string, cursor?: string | null): string {
+  const prefix = `provider-check-enrichment:${JSON.stringify([id, headOid])}:`
   return cursor === undefined ? prefix : `${prefix}${JSON.stringify(cursor)}:`
 }
 
-function clearCheckEnrichmentDiagnostics(id: string, cursor?: string | null): void {
+function clearCheckEnrichmentDiagnostics(id: string, headOid: string, cursor: string | null): void {
   const messages = useMessagesStore()
-  const prefix = checkEnrichmentKeyPrefix(id, cursor)
+  const prefix = checkEnrichmentKeyPrefix(id, headOid, cursor)
   for (const item of messages.items.filter(message => message.key.startsWith(prefix))) messages.dismissKey(item.key)
 }
 
-function publishCheckEnrichmentDiagnostics(id: string, context: WorkspaceReview, cursor: string | null, diagnostics: readonly string[]): void {
+function publishCheckEnrichmentDiagnostics(id: string, context: WorkspaceReview, headOid: string,
+  cursor: string | null, diagnostics: readonly string[]): void {
   for (const [index, message] of diagnostics.entries()) {
-    useMessagesStore().add({ key: `${checkEnrichmentKeyPrefix(id, cursor)}${index}`,
-      identity: { kind: 'pr-checks', subject: JSON.stringify([id, taskSubject(context), cursor, index]) },
-      severity: 'error', source: PROVIDER_COPY.checks, text: message })
+    const key = `${checkEnrichmentKeyPrefix(id, headOid, cursor)}${index}`
+    const available = () => useReviewTabsStore().records[id]?.detail?.request.headOid === headOid
+      && useMessagesStore().items.some(item => item.key === key)
+    useMessagesStore().add({ key,
+      identity: { kind: 'pr-checks', subject: JSON.stringify([id, taskSubject(context), headOid, cursor, index]) },
+      severity: 'error', source: PROVIDER_COPY.checks, text: message,
+      action: { label: BACKGROUND_TASK_COPY.retry, disabled: () => !available(),
+        run: async () => { if (available()) await useReviewTabsStore().retryCheckEnrichment(id, headOid, cursor) } } })
   }
 }
 
@@ -98,6 +104,23 @@ function publishJobLogFailure(id: string, record: ReviewTabState, checkId: strin
         || jobLogFailureKey(record, checkId, jobId) !== failureKey,
       run: async () => { await useReviewTabsStore().openJobLog(id, checkId, jobId, true) },
     } }, { toast: false })
+}
+
+async function readJobLog(request: Parameters<typeof commands.getProviderJobLog>[0], current: () => boolean):
+  Promise<Awaited<ReturnType<typeof commands.getProviderJobLog>> | null> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      const result = await commands.getProviderJobLog(request)
+      if (!current()) return null
+      if (result.status === 'ok' || !isTransientBusy(result.error) || attempt >= REVIEW_JOB_LOG_BUSY_MAX_ATTEMPTS) return result
+    } catch (reason: unknown) {
+      if (!current()) return null
+      if (!isTransientBusy(reason) || attempt >= REVIEW_JOB_LOG_BUSY_MAX_ATTEMPTS) throw reason
+    }
+    await new Promise<void>(resolve => { setTimeout(resolve,
+      REVIEW_JOB_LOG_BUSY_BACKOFF_MS * REVIEW_JOB_LOG_BUSY_RETRY_MULTIPLIER ** (attempt - 1)) })
+    if (!current()) return null
+  }
 }
 
 function linkedFilesFailureKey(id: string, detail: ProviderReviewDetail, operation: string): string {
@@ -289,8 +312,9 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           false, code, failureKey)
       }
       try {
-        const result = await commands.getProviderJobLog({ repository: repository(record.context), checkId: jobId, searchQuery: null })
-        if (this.records[id] !== record || this.jobLogs[id] !== current) { tasks.abandon(taskId); return }
+        const result = await readJobLog({ repository: repository(record.context), checkId: jobId, searchQuery: null },
+          () => this.records[id] === record && this.jobLogs[id] === current)
+        if (result === null) { tasks.abandon(taskId); return }
         if (result.status === 'error') {
           if (isNonFailureOperation(result.error)) {
             if (isJobCancelled(result.error)) tasks.finishClone(taskId, 'cancelled')
@@ -463,8 +487,8 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         record.unavailable = null
         useMessagesStore().dismissKey(`provider-review-refresh:${identityKey}`)
         publishProviderCheckFailures(id, result.data.checks.items)
-        clearCheckEnrichmentDiagnostics(id)
-        publishCheckEnrichmentDiagnostics(id, record.context, null, result.data.checks.diagnostics)
+        clearCheckEnrichmentDiagnostics(id, result.data.request.headOid, null)
+        publishCheckEnrichmentDiagnostics(id, record.context, result.data.request.headOid, null, result.data.checks.diagnostics)
         for (const head of Object.keys(record.drafts)) {
           if (head !== result.data.request.headOid) delete record.drafts[head]
         }
@@ -567,8 +591,8 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
             detail.checks.items.push(...page.page.items)
             detail.checks.nextCursor = page.page.nextCursor
             publishProviderCheckFailures(id, page.page.items)
-            clearCheckEnrichmentDiagnostics(id, cursor)
-            publishCheckEnrichmentDiagnostics(id, record.context, cursor, page.page.diagnostics)
+            clearCheckEnrichmentDiagnostics(id, detail.request.headOid, cursor)
+            publishCheckEnrichmentDiagnostics(id, record.context, detail.request.headOid, cursor, page.page.diagnostics)
             break
           case 'statuses': detail.statuses.items.push(...page.page.items); detail.statuses.nextCursor = page.page.nextCursor; break
         }
@@ -594,6 +618,18 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           if (section === 'files') record.filesPaging = false
           else record.busy = false
         }
+      }
+    },
+    async retryCheckEnrichment(id: string, headOid: string, cursor: string | null): Promise<void> {
+      const current = () => this.records[id]?.detail?.request.headOid === headOid
+      if (!current() || !await this.load(id)) return
+      if (cursor === null) return
+      for (let page = 0; page < PROVIDER_PAGE_LIMIT; page += 1) {
+        const record = this.records[id]
+        if (!current() || record?.detail === null || record?.detail === undefined) return
+        const next = record.detail.checks.nextCursor
+        if (next === null || !await this.more(id, 'checks')) return
+        if (next === cursor) return
       }
     },
     async moreFilesWindow(id: string, generation: number, total: number | null): Promise<boolean> {

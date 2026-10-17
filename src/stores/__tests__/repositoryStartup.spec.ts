@@ -66,12 +66,13 @@ it('reports scheduler capacity once through the status task', async () => {
   await flushPromises()
 
   const tasks = useBackgroundTasksStore()
-  expect(useToastStore().items.some(toast => toast.message.includes('scheduler'))).toBe(true)
+  await vi.waitFor(() => expect(tasks.failures.filter(failure => failure.kind === 'repository-status'
+    && failure.message === saturated.message)).toHaveLength(1))
   expect(commands.getRepositoryStatus.mock.calls.length).toBeGreaterThan(1)
-  expect(tasks.failures.filter(failure => failure.kind === 'repository-status' && failure.message === saturated.message)).toHaveLength(1)
   expect(graph.find('[role="alert"]').exists()).toBe(false)
   expect(useMessagesStore().items.filter(item => item.text === saturated.message)).toHaveLength(1)
   expect(useMessagesStore().items.find(item => item.text === saturated.message)?.count).toBe(1)
+  expect(useMessagesStore().items.find(item => item.text === saturated.message)?.action).toBeDefined()
   graph.unmount()
 })
 
@@ -266,6 +267,7 @@ it('keeps a missing tab unavailable with one background failure and reloads on a
   expect(messages.items).toHaveLength(1)
   expect(messages.items[0]?.count).toBe(1)
   expect(messages.items[0]?.failure?.code).toBe(missing.code)
+  expect(messages.items[0]?.action).toBeDefined()
   expect(tasks.failures.filter(failure => failure.kind === 'repository-load')).toHaveLength(0)
   expect(tasks.failures.filter(failure => failure.kind === 'repository-status')).toHaveLength(1)
   const calls = commands.getCommitGraph.mock.calls.length

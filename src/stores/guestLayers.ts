@@ -43,7 +43,7 @@ export const useGuestLayersStore = defineStore('guestLayers', {
             if (response.status === 'error') throw response.error
             return response.data
           },
-          { pollDuringRun: true },
+          { pollDuringRun: true, retry: { available: () => true, run: () => { void this.load() } } },
         )
         this.statuses = result
         this.phase = 'ready'
@@ -68,7 +68,10 @@ export const useGuestLayersStore = defineStore('guestLayers', {
             if (result.status === 'error') throw result.error
             return result.data
           },
-          { pollDuringRun: true },
+          { pollDuringRun: true, retry: {
+            available: () => this.pending === null,
+            run: () => { void this.fetch(name) },
+          } },
         )
         await this.load()
       } catch (reason: unknown) {
@@ -98,7 +101,10 @@ export const useGuestLayersStore = defineStore('guestLayers', {
             if (result.status === 'error') throw result.error
             return result.data
           },
-          { pollDuringRun: true },
+          { pollDuringRun: true, retry: {
+            available: () => this.pending === null,
+            run: () => { void this.removeSelected(name, subject) },
+          } },
         )
         await this.load()
       } catch (reason: unknown) {
@@ -120,7 +126,10 @@ export const useGuestLayersStore = defineStore('guestLayers', {
             if (result.status === 'error') throw result.error
             return result.data
           },
-          { pollDuringRun: true },
+          { pollDuringRun: true, retry: {
+            available: () => this.pending === null,
+            run: () => { void this.prune() },
+          } },
         )
         await this.load()
       } catch (reason: unknown) {

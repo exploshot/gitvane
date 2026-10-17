@@ -87,11 +87,21 @@ function mappingFailure(reason: unknown): PanelState {
 useStoreStatusTask({ kind: 'component-progress', active: () => state.value.kind === 'loading' && props.repoPath !== null,
   repoPath: () => props.repoPath, subject: () => COPY.heading, identityKey: () => PROVIDER_RESOLUTION_TASK_IDENTITY, toast: false,
   failure: () => state.value.kind === 'error' || state.value.kind === 'unavailable' || state.value.kind === 'authorization' ? state.value.message : null,
-  cancelled: () => state.value.kind === 'credentialStoreUnavailable' })
+  cancelled: () => state.value.kind === 'credentialStoreUnavailable',
+  retry: () => {
+    const repoPath = props.repoPath
+    return repoPath === null ? null : { available: () => props.repoPath === repoPath,
+      run: () => { void load(repoPath) } }
+  } })
 useStoreStatusTask({ kind: 'component-progress', active: () => revalidating.value,
   repoPath: () => props.repoPath, subject: () => COPY.heading, identityKey: () => PROVIDER_REVALIDATION_TASK_IDENTITY, toast: false,
   failure: () => state.value.kind === 'unavailable' || state.value.kind === 'authorization' ? state.value.message : null,
-  cancelled: () => state.value.kind === 'credentialStoreUnavailable' })
+  cancelled: () => state.value.kind === 'credentialStoreUnavailable',
+  retry: () => {
+    const repoPath = props.repoPath
+    return repoPath === null ? null : { available: () => props.repoPath === repoPath,
+      run: () => { void load(repoPath) } }
+  } })
 let generation = 0
 let expiryTimer: ReturnType<typeof setTimeout> | null = null
 

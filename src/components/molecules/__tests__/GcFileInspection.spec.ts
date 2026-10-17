@@ -8,6 +8,7 @@ import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { useToastStore } from '@/stores/toasts'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useFileInspectionStore } from '@/stores/fileInspection'
+import { FILE_INSPECTION_BUSY_MAX_ATTEMPTS } from '@/constants/fileInspection'
 
 const commands = vi.hoisted(() => ({
   getFileHistory: vi.fn(),
@@ -41,6 +42,63 @@ describe('GcFileInspection', () => {
     expect(useMessagesStore().items).toHaveLength(1)
     expect(useMessagesStore().items[0]?.text).toBe('history failed')
     expect(useMessagesStore().items[0]?.count).toBe(1)
+  })
+
+  it('retries the failed history unit and resolves its message on success', async () => {
+    commands.getFileHistory.mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'history failed' } })
+      .mockResolvedValueOnce({ status: 'ok', data: [] })
+    const read = useFileInspectionStore().readHistory(selected.repoPath, selected.path, selected.revision)
+    expect(await read.result).toEqual({ kind: 'failed', message: 'history failed' })
+    const failure = useBackgroundTasksStore().failures[0]
+    const message = useMessagesStore().items[0]
+    expect(failure).toBeDefined()
+    expect(message?.action).toBeDefined()
+    await useMessagesStore().act(message!.id)
+    await flushPromises()
+    expect(commands.getFileHistory).toHaveBeenCalledTimes(2)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('renders recovered history after the message retry action', async () => {
+    const entry = { sha: '1234567890', path: 'new.txt', previousPath: null,
+      parentSha: null, summary: 'restored history', timestamp: 100 }
+    commands.getFileHistory.mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'history failed' } })
+      .mockResolvedValueOnce({ status: 'ok', data: [entry] })
+    const wrapper = mount(GcFileInspection, { props: selected })
+    await wrapper.findAll('button').find(button => button.text() === 'File history')?.trigger('click')
+    await flushPromises()
+    const message = useMessagesStore().items[0]
+    expect(message?.action).toBeDefined()
+    await useMessagesStore().act(message!.id)
+    await flushPromises()
+    expect(commands.getFileHistory).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).toContain(entry.summary)
+    expect(wrapper.text()).not.toContain('history failed')
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('retries a transient history busy response before publishing a failure', async () => {
+    const busy = { code: 'repository_scope_busy', message: 'Repository busy' }
+    commands.getFileHistory.mockResolvedValueOnce({ status: 'error', error: busy })
+      .mockResolvedValueOnce({ status: 'ok', data: [] })
+    const read = useFileInspectionStore().readHistory(selected.repoPath, selected.path, selected.revision)
+    expect(await read.result).toEqual({ kind: 'ready', data: [] })
+    expect(commands.getFileHistory).toHaveBeenCalledTimes(2)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('publishes one retryable history failure after the busy bound', async () => {
+    const busy = { code: 'repository_scope_busy', message: 'Repository busy' }
+    commands.getFileHistory.mockResolvedValue({ status: 'error', error: busy })
+    const read = useFileInspectionStore().readHistory(selected.repoPath, selected.path, selected.revision)
+    expect(await read.result).toEqual({ kind: 'failed', message: busy.message })
+    expect(commands.getFileHistory).toHaveBeenCalledTimes(FILE_INSPECTION_BUSY_MAX_ATTEMPTS)
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.action).toBeDefined()
   })
 
   it('opens a rename history entry using its commit and historical path', async () => {
@@ -117,7 +175,7 @@ describe('GcFileInspection', () => {
     expect(read).toHaveBeenCalledWith(selected.repoPath, selected.path, selected.revision)
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('history failed')
-    expect(useToastStore().items).toEqual([expect.objectContaining({ message: 'history failed' })])
+    expect(useToastStore().items).toHaveLength(0)
     const published = useMessagesStore().items.filter(item => item.text === 'history failed')
     expect(useMessagesStore().items).toHaveLength(1)
     expect(published).toHaveLength(1)

@@ -23,7 +23,7 @@ const failure = ref<string | null>(null)
 let generation = 0
 const inspection = useFileInspectionStore()
 let cancelRead: (() => void) | null = null
-onScopeDispose(() => { cancelRead?.() })
+onScopeDispose(() => { generation += 1; cancelRead?.() })
 
 watch(() => [props.repoPath, props.path, props.revision], () => {
   generation += 1
@@ -40,6 +40,11 @@ watch(() => [props.repoPath, props.path, props.revision], () => {
 })
 
 async function finishRead<T>(read: FileInspectionRead<T>, request: number, apply: (data: T) => void): Promise<void> {
+  read.onRetry(() => request === generation, next => {
+    busy.value = true
+    failure.value = null
+    void finishRead(next, request, apply)
+  })
   cancelRead = read.cancel
   const result = await read.result
   if (request !== generation) return

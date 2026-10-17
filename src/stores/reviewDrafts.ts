@@ -6,6 +6,7 @@ import { REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_UNAVAILABLE_ERROR_CODES } fro
 import { errorMessage } from '@/utils/ipcError'
 import { MAX_REVIEW_COMPOSER_BODIES_PER_PR, REVIEW_DRAFT_COPY, REVIEW_DRAFT_SAVE_DELAY_MS } from '@/constants/reviewDrafts'
 import { PROVIDER_COPY } from '@/constants/providers'
+import { BACKGROUND_TASK_COPY } from '@/constants/backgroundTasks'
 import { resolveDiffSide, resolveLineNumber } from '@/composables/useAnchorContext'
 import { parseProviderPatch } from '@/composables/useProviderPatch'
 import { reportReviewRepositoryGrantRecoveries } from '@/composables/reportReviewRepositoryGrantRecoveries'
@@ -92,8 +93,13 @@ function publishDraftFailure(id: string, operation: string, message: string, sub
   if (message === REVIEW_REPOSITORY_UNAVAILABLE
     && messages.items.some(item => item.key === key && item.text === message
       && item.identity.subject === draftFailureIdentity(id, operation, subject).subject)) return
+  const retry = operation === 'save' && subject !== null ? {
+    label: BACKGROUND_TASK_COPY.retry,
+    disabled: () => useReviewDraftsStore().records[id]?.draft?.id !== subject,
+    run: async () => { await useReviewDraftsStore().saveDraftNow(id) },
+  } : undefined
   messages.add({ key, identity: draftFailureIdentity(id, operation, subject),
-    severity: 'error', source: PROVIDER_COPY.title, text: message })
+    severity: 'error', source: PROVIDER_COPY.title, text: message, action: retry })
 }
 
 export interface ReviewSessionComment {

@@ -254,6 +254,7 @@ const viewPersistence = useWorktreeViewPersistence({
 })
 bind({ clearNotice: viewPersistence.clearNotice, interact: viewPersistence.interact, restoreScroll })
 const { restoring: restoringView, error: viewStateError, notice: viewStateNotice } = viewPersistence
+let persistenceDisposed = false
 useStoreStatusTask({
   kind: 'workspace-restore',
   status: () => ({ state: restoringView.value, error: viewPersistence.restoreFailure.value,
@@ -264,6 +265,15 @@ useStoreStatusTask({
     : JSON.stringify([repository.activeTabId, viewPersistence.restoreTask.value.path]),
   linkedMessageKey: () => viewPersistence.restoreTask.value === null ? null
     : `workspace-view:${JSON.stringify([repository.activeTabId, viewPersistence.restoreTask.value.path])}`,
+  retry: () => {
+    const task = viewPersistence.restoreTask.value
+    if (task === null) return null
+    const tabId = repository.activeTabId
+    const generation = repository.loadGeneration
+    const available = () => !persistenceDisposed && viewPersistence.restoreTask.value === task
+      && repository.activeTabId === tabId && repository.loadGeneration === generation
+    return { available, run: () => { if (available()) void viewPersistence.retry() } }
+  },
 })
 watch(() => [workspace.commitRevealRequest, repository.activeTabId, repoPath.value,
   repository.loadState, repository.worktreeLoadState, repository.loadGeneration] as const, () => {
@@ -279,7 +289,6 @@ watch(() => [workspace.commitRevealRequest, repository.activeTabId, repoPath.val
 const persistenceNoticeKey = `workspace-view:${useId()}:notice`
 const messages = useMessagesStore()
 let persistenceToastOwner = 0
-let persistenceDisposed = false
 watch([tab, diffContextKey], ([surface, comparison], previous) => {
   if (previous !== undefined && (surface !== previous[0] || comparison !== previous[1]) && !restoringView.value) {
     viewPersistence.clearNotice()

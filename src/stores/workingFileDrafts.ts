@@ -2,6 +2,7 @@ import { shallowReactive } from 'vue'
 import { defineStore } from 'pinia'
 
 import { SOURCE_EDIT, SOURCE_EDIT_COPY, SOURCE_UNAVAILABLE_COPY } from '@/constants/sourceEdit'
+import { BACKGROUND_TASK_COPY } from '@/constants/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { commands } from '@/api/ipcCommands'
 import { errorMessage } from '@/utils/ipcError'
@@ -39,9 +40,12 @@ function sameVersion(left: WorkingFileVersion, right: WorkingFileVersion): boole
     && left.blobOid === right.blobOid && left.mode === right.mode
 }
 
-function publishEditorFailure(repoPath: string | null, path: string | null, message: string): void {
+function publishEditorFailure(repoPath: string | null, path: string | null, message: string,
+  retry?: { available: () => boolean; run: () => Promise<void> }): void {
   useMessagesStore().add({ key: JSON.stringify([repoPath, path, EDITOR_FAILURE_SCOPE]),
-    severity: 'error', source: SOURCE_EDIT_COPY.label, text: message })
+    severity: 'error', source: SOURCE_EDIT_COPY.label, text: message,
+    action: retry === undefined ? undefined : { label: BACKGROUND_TASK_COPY.retry,
+      disabled: () => !retry.available(), run: retry.run } })
 }
 
 export interface WorkingFileDraft {
@@ -111,24 +115,26 @@ export const useWorkingFileDraftsStore = defineStore('workingFileDrafts', {
       if (failure !== null && failure === SOURCE_EDIT_COPY.tooLarge) discardDraft(key)
       return failure
     },
-    async read(repoPath: string, path: string, isCurrent: () => boolean): Promise<EditorRead> {
+    async read(repoPath: string, path: string, isCurrent: () => boolean,
+      retry?: () => Promise<void>): Promise<EditorRead> {
       const key = draftKey(repoPath, path)
+      const retryAction = retry === undefined ? undefined : { available: isCurrent, run: retry }
       try {
         const result = await commands.readWorkingFile(repoPath, path)
         if (!isCurrent()) return { kind: 'superseded' }
         if (result.status === 'error') {
-          publishEditorFailure(repoPath, path, result.error.message)
+          publishEditorFailure(repoPath, path, result.error.message, retryAction)
           return { kind: 'unavailable', message: result.error.message, draft: null }
         }
         const data: unknown = result.data
         if (!isWorkingFileRead(data, path)) {
-          publishEditorFailure(repoPath, path, SOURCE_EDIT_COPY.invalid)
+          publishEditorFailure(repoPath, path, SOURCE_EDIT_COPY.invalid, retryAction)
           return { kind: 'unavailable', message: SOURCE_EDIT_COPY.invalid, draft: null }
         }
         const draft = readDraft(key)
         if (data.kind === 'unavailable') {
           const message = SOURCE_UNAVAILABLE_COPY[data.reason]
-          publishEditorFailure(repoPath, path, message)
+          publishEditorFailure(repoPath, path, message, retryAction)
           return { kind: 'unavailable', message, draft: draft ?? null }
         }
         if (draft === undefined || sameVersion(draft.version, data.version)) {
@@ -136,13 +142,13 @@ export const useWorkingFileDraftsStore = defineStore('workingFileDrafts', {
           return { kind: 'editable', content: draft?.content ?? data.content,
             original: data.content, version: data.version, stale: false }
         }
-        publishEditorFailure(repoPath, path, SOURCE_EDIT_COPY.stale)
+        publishEditorFailure(repoPath, path, SOURCE_EDIT_COPY.stale, retryAction)
         return { kind: 'editable', content: draft.content, original: draft.original,
           version: draft.version, stale: true }
       } catch (reason: unknown) {
         if (!isCurrent()) return { kind: 'superseded' }
         const message = errorMessage(reason, SOURCE_EDIT_COPY.failed)
-        publishEditorFailure(repoPath, path, message)
+        publishEditorFailure(repoPath, path, message, retryAction)
         return { kind: 'unavailable', message, draft: null }
       }
     },

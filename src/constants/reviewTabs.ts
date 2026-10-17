@@ -20,3 +20,6 @@ export const REVIEW_TAB_COPY = {
     : `${pluralize(count, 'file')} ${pluralNoun(count, 'is', 'are')} not shown because the provider and local repository inventories differ.`,
   filesTruncatedMarker: (count: number) => `${pluralize(count, 'file')} not shown`,
 }
+export const REVIEW_JOB_LOG_BUSY_MAX_ATTEMPTS = 3
+export const REVIEW_JOB_LOG_BUSY_BACKOFF_MS = 100
+export const REVIEW_JOB_LOG_BUSY_RETRY_MULTIPLIER = 2

@@ -9,7 +9,7 @@ import { listSavedPrViewMatches } from '@/api/savedPrViews'
 import { PR_AUTO_SYNC } from '@/constants/pullRequestAutoSync'
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
+import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import {
   DEFAULT_PR_FILTER,
@@ -270,7 +270,10 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
       const repository = this.repository
       if (repository === null && this.activeView === null) return
       const failureKey = JSON.stringify([PR_LIST_ERROR_TOAST_KEY, this.activeView?.accountId ?? repository?.connectionId,
-        this.activeView?.filter ?? repository?.remoteId, page])
+        this.activeView?.filter ?? repository?.remoteId, this.activeView === null ? this.filter : null, page])
+      const retryAvailable = () => JSON.stringify([PR_LIST_ERROR_TOAST_KEY,
+        this.activeView?.accountId ?? this.repository?.connectionId,
+        this.activeView?.filter ?? this.repository?.remoteId, this.activeView === null ? this.filter : null, page]) === failureKey
       if (page === 0) this.generation++
       const generation = this.generation
       this.loadState = 'loading'
@@ -340,7 +343,9 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
         if (generation !== this.generation) return
         this.loadState = 'error'
         this.listError = mappedListFailure(reason)
-        useToastStore().show({ key: failureKey, kind: 'error', message: this.listError })
+        useToastStore().show({ key: failureKey, kind: 'error', message: this.listError,
+          action: { label: BACKGROUND_TASK_COPY.retry, disabled: () => !retryAvailable(),
+            run: async () => { if (retryAvailable()) await this.loadPage(page) } } })
       } finally {
         if (generation === this.generation && this.loadState === 'ready' && this.repository !== null) {
           const schedule = this.syncSchedules[repositoryKey(this.repository)]
@@ -457,7 +462,11 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
             { phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'pr-sync', repoPath, subject: repository.fullPath, identityKey: key },
             () => syncPullRequests(repository),
             { outcome: summary => summary.kind === 'synced' && summary.status === 'failed'
-              ? taskFailed(PR_DASHBOARD_COPY.syncError) : { kind: 'settled' } },
+              ? taskFailed(PR_DASHBOARD_COPY.syncError) : { kind: 'settled' },
+            retry: { available: () => this.repository !== null && repositoryKey(this.repository) === key
+              && this.repoPath === repoPath,
+            run: () => { if (this.repository !== null && repositoryKey(this.repository) === key
+              && this.repoPath === repoPath) void this.refresh() } } },
           )
           const current = this.repository !== null && repositoryKey(this.repository) === key
           if (current) {

@@ -19,7 +19,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useShellStore } from '@/stores/shell'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
-import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
+import { REVIEW_JOB_LOG_BUSY_BACKOFF_MS, REVIEW_JOB_LOG_BUSY_MAX_ATTEMPTS, REVIEW_JOB_LOG_BUSY_RETRY_MULTIPLIER, REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { REVIEW_REPOSITORY_LINK_COPY } from '@/constants/reviewRepository'
 import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
 import { COUPLING_COPY } from '@/constants/repositoryCoupling'
@@ -900,6 +900,59 @@ describe('auto-paging the files section', () => {
     expect(messages[0]?.identity.kind).toBe('pr-checks')
   })
 
+  it('keeps a later check-page failure when only the first page refreshes', async () => {
+    const reviews = useReviewTabsStore()
+    const messages = useMessagesStore()
+    const id = open()
+    const first = review()
+    first.checks.nextCursor = 'checks-next'
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: first })
+    await reviews.load(id)
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'checks', page: {
+      items: [], nextCursor: null, diagnostics: ['Page enrichment failed'],
+    } } })
+    await reviews.more(id, 'checks')
+    const failed = messages.items.find(item => item.text === 'Page enrichment failed')
+    expect(failed).toBeDefined()
+
+    const refreshed = review()
+    refreshed.checks.nextCursor = 'checks-next'
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: refreshed })
+    await reviews.load(id)
+    expect(messages.items.find(item => item.id === failed?.id)).toBeDefined()
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'checks', page: {
+      items: [], nextCursor: null, diagnostics: [],
+    } } })
+    await reviews.more(id, 'checks')
+    expect(messages.items.find(item => item.id === failed?.id)).toBeUndefined()
+  })
+
+  it('retries the exact failed check-enrichment page from its message', async () => {
+    const reviews = useReviewTabsStore()
+    const messages = useMessagesStore()
+    const id = open()
+    const first = review()
+    first.checks.nextCursor = 'checks-next'
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: first })
+    await reviews.load(id)
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'checks', page: {
+      items: [], nextCursor: null, diagnostics: ['Page enrichment failed'],
+    } } })
+    await reviews.more(id, 'checks')
+    const failed = messages.items.find(item => item.text === 'Page enrichment failed')
+    expect(failed?.action?.disabled?.()).toBe(false)
+
+    const refreshed = review()
+    refreshed.checks.nextCursor = 'checks-next'
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: refreshed })
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'checks', page: {
+      items: [], nextCursor: null, diagnostics: [],
+    } } })
+    await messages.act(failed!.id)
+    expect(commands.loadProviderReviewPage).toHaveBeenCalledTimes(2)
+    expect(messages.items.find(item => item.id === failed?.id)).toBeUndefined()
+  })
+
   it('dismisses a resolved check failure and successful enrichment for the same review', async () => {
     const reviews = useReviewTabsStore()
     const id = open()
@@ -931,6 +984,48 @@ describe('auto-paging the files section', () => {
     expect(useMessagesStore().items).toHaveLength(2)
     await reviews.openJobLog(id, 'check-1', 'job-1')
     expect(useMessagesStore().items).toMatchObject([{ text: 'Second log failed' }])
+  })
+
+  it('retries a busy job-log read without publishing before success', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      const reviews = useReviewTabsStore()
+      const id = open()
+      commands.getProviderJobLog.mockResolvedValueOnce({ status: 'error', error: {
+        code: 'scheduler_saturated', message: 'Workers busy',
+      } }).mockResolvedValueOnce({ status: 'ok', data: { checkId: 'job-a', lines: [], truncated: false,
+        byteLength: 0, ansiStripped: false, searchHits: [], searchHitsTruncated: false } })
+      const reading = reviews.openJobLog(id, 'check-a', 'job-a')
+      await Promise.resolve()
+      expect(useMessagesStore().items).toHaveLength(0)
+      expect(useBackgroundTasksStore().failures).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(REVIEW_JOB_LOG_BUSY_BACKOFF_MS)
+      await reading
+      expect(commands.getProviderJobLog).toHaveBeenCalledTimes(2)
+      expect(useMessagesStore().items).toHaveLength(0)
+      expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    } finally { vi.useRealTimers() }
+  })
+
+  it.each(['returned', 'rejected'] as const)('publishes one exhausted %s busy job-log failure', async outcome => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      const reviews = useReviewTabsStore()
+      const id = open()
+      const error = { code: 'scheduler_saturated' as const, message: 'Workers busy' }
+      if (outcome === 'returned') commands.getProviderJobLog.mockResolvedValue({ status: 'error', error })
+      else commands.getProviderJobLog.mockRejectedValue(error)
+      const reading = reviews.openJobLog(id, 'check-a', 'job-a')
+      for (let attempt = 1; attempt < REVIEW_JOB_LOG_BUSY_MAX_ATTEMPTS; attempt += 1) {
+        await vi.advanceTimersByTimeAsync(REVIEW_JOB_LOG_BUSY_BACKOFF_MS
+          * REVIEW_JOB_LOG_BUSY_RETRY_MULTIPLIER ** (attempt - 1))
+      }
+      await reading
+      expect(commands.getProviderJobLog).toHaveBeenCalledTimes(REVIEW_JOB_LOG_BUSY_MAX_ATTEMPTS)
+      expect(useMessagesStore().items).toHaveLength(1)
+      expect(useMessagesStore().items[0]?.action?.disabled?.()).toBe(false)
+      expect(useBackgroundTasksStore().failures).toHaveLength(1)
+    } finally { vi.useRealTimers() }
   })
 
   it('keeps a failed job in Background jobs and messages when another job succeeds', async () => {
@@ -1029,7 +1124,7 @@ describe('auto-paging the files section', () => {
       { action: { label: BACKGROUND_TASK_COPY.retry } },
     ])
     expect(useMessagesStore().items.filter(item => item.text === 'Review unavailable')).toHaveLength(1)
-    expect(useToastStore().items.filter(item => item.message === 'Review unavailable')).toHaveLength(1)
+    expect(useToastStore().items.filter(item => item.message === 'Review unavailable')).toHaveLength(0)
     expect(useBackgroundTasksStore().failures.filter(failure => failure.message === 'Review unavailable')).toHaveLength(1)
   })
 

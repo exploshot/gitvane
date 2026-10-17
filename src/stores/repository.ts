@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { markRaw, toRaw } from 'vue'
 
-import { errorMessage, isBindingsOutOfDate, isJobSuperseded, isSchedulerSaturated, toIpcError } from '@/utils/ipcError'
+import { errorMessage, isBindingsOutOfDate, isJobSuperseded, isSchedulerSaturated, isTransientBusy, toIpcError } from '@/utils/ipcError'
 import { resolveGraphRefEntry } from '@/composables/useGraphRefMenu'
 import type { GraphRefRequest, GraphRefWorktree } from '@/composables/useGraphRefMenu'
 import { GRAPH_REF_MENU_COPY } from '@/constants/graphRefMenu'
@@ -58,6 +58,7 @@ import type { AgentWorktreeLease, BranchRef, CommitGraph, CommitNode, DiffFile, 
 const STATUS_JOB_PREFIX = 'repository-status:'
 const DIFF_JOB_PREFIX = 'repository-diff:'
 const WORKTREE_WIP_DIFF_JOB_PREFIX = 'worktree-wip-diff:'
+const STARTUP_STATUS_SETTLE_DELAY_MS = 0
 
 function publishDiffFailure(repoPath: string | null, target: DiffTarget, path: string | null, error: IpcError): void {
   const subject = JSON.stringify([repoPath, target, path])
@@ -2762,7 +2763,20 @@ export const useRepositoryStore = defineStore('repository', {
       const job = await ephemeralJobId(STATUS_JOB_PREFIX, [repoPath])
       const statusTask = statusTasks.begin({ kind: 'repository-status', repoPath, job })
       statusTaskEntries(toRaw(this)).set(scope, statusTask)
-      const statusPromise = Promise.resolve().then(() => fetchRepositoryStatus(repoPath, job, toRaw(this))).then(result => {
+      const retryStatus = retryAlways(() => { void this.loadRepository(repoPath, scope, true) })
+      const retryStatusRead = async (attempt: number): Promise<Result<RepositoryStatus, IpcError>> => {
+        try {
+          const result = await fetchRepositoryStatus(repoPath, job, toRaw(this))
+          if (result.status !== 'error' || !isTransientBusy(result.error)
+            || attempt >= TRANSIENT_READ_RETRY.attempts || current() === null) return result
+        } catch (reason: unknown) {
+          if (!isTransientBusy(reason) || attempt >= TRANSIENT_READ_RETRY.attempts || current() === null) throw reason
+        }
+        await new Promise(resolve => setTimeout(resolve,
+          TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1)))
+        return retryStatusRead(attempt + 1)
+      }
+      const statusPromise = Promise.resolve().then(() => retryStatusRead(1)).then(result => {
         const live = current()
         if (result.status === 'ok' && live !== null && startupStatusGeneration === live.handles.statusGeneration
           && !isSuperseded(result)) statusTasks.submitted(statusTask, job)
@@ -2777,7 +2791,7 @@ export const useRepositoryStore = defineStore('repository', {
             || sameRepositoryFailure(publication.reportedStatusFailure, result.error)
             || sameRepositoryFailure(publication.reportedLoadFailure, result.error)) statusTasks.abandon(statusTask)
           else {
-            statusTasks.fail(statusTask, result.error.message, null, true, result.error.code)
+            statusTasks.fail(statusTask, result.error.message, retryStatus, true, result.error.code)
             publication.reportedStatusFailure = result.error
             if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(result.error.code)) publication.reportedPathFailure = true
           }
@@ -2787,7 +2801,7 @@ export const useRepositoryStore = defineStore('repository', {
           if (sameRepositoryFailure(publication.reportedLoadFailure, error)
             || sameRepositoryFailure(publication.reportedStatusFailure, error)) statusTasks.abandon(statusTask)
           else {
-            statusTasks.fail(statusTask, error.message, null, true, error.code)
+            statusTasks.fail(statusTask, error.message, retryStatus, true, error.code)
             publication.reportedStatusFailure = error
           }
         } else {
@@ -2807,7 +2821,7 @@ export const useRepositoryStore = defineStore('repository', {
             || sameRepositoryFailure(publication.reportedStatusFailure, error)
             || sameRepositoryFailure(publication.reportedLoadFailure, error)) statusTasks.abandon(statusTask)
           else {
-            statusTasks.fail(statusTask, error.message, null, true, error.code)
+            statusTasks.fail(statusTask, error.message, retryStatus, true, error.code)
             publication.reportedStatusFailure = error
             if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) publication.reportedPathFailure = true
           }
@@ -2887,6 +2901,10 @@ export const useRepositoryStore = defineStore('repository', {
       void statusPromise
       await Promise.all([graphPromise, branchesPromise])
       const live = current()
+      if (live !== null && (live.state.error !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(live.state.error.code)
+        || live.state.graphLoadError !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(live.state.graphLoadError.code))) {
+        await Promise.race([statusPromise, new Promise<void>(resolve => setTimeout(resolve, STARTUP_STATUS_SETTLE_DELAY_MS))])
+      }
       if (live === null || live.state.loadState !== 'ready' || live.state.graphLoadError !== null) return
       useRecentRepositories().recordRepository(repoPath)
     },

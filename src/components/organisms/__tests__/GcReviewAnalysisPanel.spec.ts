@@ -7,6 +7,7 @@ import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.
 import { getOwnershipGaps, type OwnershipGaps } from '@/api/ownershipGaps'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { commands, type IpcError, type ReviewAnalysis, type ReviewAnalysisManifest, type ReviewDensity, type ReviewNodeId, type SetReviewNodesExpandedRequest } from '@/types/generated/bindings'
 import { expansionNodeKey } from '@/composables/useReviewDensity'
 import {
@@ -14,6 +15,9 @@ import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_DENSITY_OPTIONS,
   REVIEW_HOTSPOT_INDEX_POLL_MS,
+  REVIEW_READ_BUSY_BACKOFF_MS,
+  REVIEW_READ_BUSY_MAX_ATTEMPTS,
+  REVIEW_READ_BUSY_RETRY_MULTIPLIER,
   REVIEW_NODE_EXPANSION_BATCH_LIMIT,
   REVIEW_ROUTE_FILE_ROW_HEIGHT_PX,
   REVIEW_ROUTE_FILE_LIST_MAX_HEIGHT_PX,
@@ -322,6 +326,58 @@ describe('GcReviewAnalysisPanel', () => {
     expect(useMessagesStore().items.some(item => item.text.includes('not open in this session'))).toBe(true)
   })
 
+  it('retries busy hotspot reads before publishing a failure', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      const repository = useRepositoryStore()
+      repository.registerTab('hotspot-busy-recovery')
+      repository.$patch({ repoPath: '/repo', loadState: 'ready' })
+      const request = vi.spyOn(commands, 'getFileHotspots')
+        .mockResolvedValueOnce({ status: 'error', error: { code: 'scheduler_saturated', message: 'Workers busy' } })
+        .mockResolvedValueOnce({ status: 'ok', data: { state: 'available', since: 0, files: [] } })
+      mount(GcReviewAnalysisPanel, { props: { analysis: analysis(), density: '10x', repositoryPath: '/repo' } })
+      await flushPromises()
+      expect(useMessagesStore().items.filter(item => item.text === 'Workers busy')).toHaveLength(0)
+      expect(useBackgroundTasksStore().failures).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(REVIEW_READ_BUSY_BACKOFF_MS)
+      await flushPromises()
+      expect(request).toHaveBeenCalledTimes(2)
+      expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    } finally { vi.useRealTimers() }
+  })
+
+  it.each(['returned', 'rejected'] as const)('publishes one exhausted %s busy hotspot failure with retry', async outcome => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      const repository = useRepositoryStore()
+      repository.registerTab('hotspot-busy-exhaustion')
+      repository.$patch({ repoPath: '/repo', loadState: 'ready' })
+      const error: IpcError = { code: 'scheduler_saturated', message: 'Workers busy' }
+      const request = vi.spyOn(commands, 'getFileHotspots')
+      if (outcome === 'returned') request.mockResolvedValue({ status: 'error', error })
+      else request.mockRejectedValue(error)
+      mount(GcReviewAnalysisPanel, { props: { analysis: analysis(), density: '10x', repositoryPath: '/repo' } })
+      await flushPromises()
+      for (let attempt = 1; attempt < REVIEW_READ_BUSY_MAX_ATTEMPTS; attempt += 1) {
+        await vi.advanceTimersByTimeAsync(REVIEW_READ_BUSY_BACKOFF_MS
+          * REVIEW_READ_BUSY_RETRY_MULTIPLIER ** (attempt - 1))
+      }
+      await flushPromises()
+      expect(request).toHaveBeenCalledTimes(REVIEW_READ_BUSY_MAX_ATTEMPTS)
+      const messages = useMessagesStore().items.filter(item => item.text === 'Workers busy')
+      expect(messages).toHaveLength(1)
+      expect(messages[0]?.action?.disabled?.()).toBe(false)
+      const failures = useBackgroundTasksStore().failures.filter(item => item.message === 'Workers busy')
+      expect(failures).toHaveLength(1)
+      expect(failures[0]?.retry?.available()).toBe(true)
+      request.mockResolvedValue({ status: 'ok', data: { state: 'available', since: 0, files: [] } })
+      await useMessagesStore().act(messages[0]!.id)
+      await flushPromises()
+      expect(useMessagesStore().items.filter(item => item.text === 'Workers busy')).toHaveLength(0)
+      expect(useBackgroundTasksStore().failures.filter(item => item.message === 'Workers busy')).toHaveLength(0)
+    } finally { vi.useRealTimers() }
+  })
+
   it.each(['returned', 'rejected'] as const)('keeps a %s superseded hotspot silent', async outcome => {
     const repository = useRepositoryStore()
     repository.registerTab('hotspot-superseded')
@@ -346,7 +402,6 @@ describe('GcReviewAnalysisPanel', () => {
     const cases = [
       'repository_not_found', 'repository_path_unavailable', 'worktree_not_a_working_tree',
       'remote_peer_closed', 'transport', 'remote_connect', 'remote_protocol', 'remote_protocol_version_mismatch',
-      'remote_request_capacity_busy',
     ] as const
     expect(cases.length).toBeGreaterThan(0)
     for (const code of cases) {

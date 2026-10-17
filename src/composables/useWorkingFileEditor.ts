@@ -103,7 +103,7 @@ export function useWorkingFileEditor(
     clear('loading')
     activeKey = key
     const request = ++generation
-    const result = await drafts.read(repo, file, () => request === generation)
+    const result = await drafts.read(repo, file, () => request === generation, () => openEditor())
     if (result.kind === 'superseded') return
     if (result.kind === 'unavailable') {
       setFailure(result.message)

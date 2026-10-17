@@ -843,7 +843,7 @@ describe('review analysis store', () => {
     }
   })
 
-  it('dismisses the failed head when a new head becomes active', async () => {
+  it('retains the failed head when a new head becomes active', async () => {
     mockCommands.analyzePullRequest.mockRejectedValue(new ReviewAnalysisApiError({ code: 'transport', message: 'Connection lost' }))
     mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis('3'.repeat(headOid.length))))
     const store = useReviewAnalysisStore()
@@ -852,7 +852,9 @@ describe('review analysis store', () => {
     const update = vi.spyOn(store, 'publishToastFailure')
     await store.load(review, '3'.repeat(headOid.length))
     expect(update).toHaveBeenCalledWith({ kind: 'switch', review })
-    expect(useToastStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(1)
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
   })
 
   it('retains the failed review when its tab closes', async () => {

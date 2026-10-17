@@ -93,6 +93,7 @@ backgroundTasks.observeNotices(() => stale.value, value => value ? [{
 backgroundTasks.observeNotices(() => stopError.value, value => value ? [{
   kind: 'failure', start: { kind: 'component-progress', repoPath: props.repositoryPath,
     subject: copy.compare, identityKey: `${props.tabId}:stop` }, message: copy.stopRequired,
+  retry: { available: () => !closing.value, run: () => { void retryStop() } },
 }] : [])
 backgroundTasks.observeNotices(() => configurationError.value, value => value ? [{
   kind: 'failure', start: { kind: 'component-progress', repoPath: props.repositoryPath,
@@ -172,7 +173,11 @@ async function closeComparison(): Promise<void> {
   if (closing.value) return
   closing.value = true
   stopError.value = false
-  if (await stopBoth()) emit('close')
+  if (await stopBoth()) {
+    backgroundTasks.resolveFailure({ kind: 'component-progress', repoPath: props.repositoryPath,
+      subject: copy.compare, identityKey: `${props.tabId}:stop` })
+    emit('close')
+  }
   else {
     closing.value = false
     stopError.value = true
@@ -188,6 +193,8 @@ async function refreshPair(): Promise<void> {
     if (!closing.value) stopError.value = true
     return
   }
+  backgroundTasks.resolveFailure({ kind: 'component-progress', repoPath: props.repositoryPath,
+    subject: copy.compare, identityKey: `${props.tabId}:stop` })
   if (closing.value) return
   pair.value = { tabId: props.tabId, repositoryPath: props.repositoryPath,
     pullRequestId: props.pullRequestId, baseRevision: props.baseRevision, headRevision: props.headRevision,
@@ -306,7 +313,6 @@ defineExpose({
       <GcButton v-if="stale" data-ui="preview.refresh-pair" @click="refreshPair">{{ copy.refreshPair }}</GcButton>
       </template>
     </GcToolbar>
-    <GcButton v-if="stopError" data-ui="preview.retry-stop" @click="retryStop">{{ copy.retryStop }}</GcButton>
     <p v-if="!repositoryUnavailable && identicalRevisions" data-ui="preview.identical-revisions">{{ copy.sharedSession }}</p>
     <p v-if="!repositoryUnavailable && onDemand && !identicalRevisions" data-ui="preview.on-demand">{{ copy.onDemand }}</p>
     <p v-if="!repositoryUnavailable && !identicalRevisions && configurationMatch !== null" data-ui="preview.configuration-comparison">

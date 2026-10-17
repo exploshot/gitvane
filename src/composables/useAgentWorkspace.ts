@@ -323,12 +323,9 @@ function loadAgentRuns(path: string): void {
   if (agentRuns.repositoryPath === path && (agentRuns.phase === 'loading' || agentRuns.phase === 'ready')) return
   void backgroundTasks.track({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'agentRuns', repoPath: path, subject: AGENT_RUN_COPY.loading }, () => agentRuns.open(path), {
     outcome: () => agentRuns.phase === 'error' ? taskFailed(AGENT_RUN_COPY.failed) : TASK_SETTLED,
+    retry: { available: () => repository.repoPath === path, run: () => loadAgentRuns(path) },
+    publishMessage: false,
   })
-}
-
-function retryAgentRuns(): void {
-  const path = repository.repoPath
-  if (path !== null) loadAgentRuns(path)
 }
 
 async function loadRecordedLog(value: AgentRunDetail | null): Promise<void> {
@@ -581,7 +578,7 @@ return {
   completedSteps, artifactBytes, runList, matchingRuns, runningCount, queuedCount, attentionCount,
   currentStep, latestUpdateText, metricIsolation, metricThroughput, instructions, authorTitle,
   authorPending, publishPending, authorMessage, returnAvailable,
-  agentCost, isolationLabel, retryAgentRuns, selectRun, loadMoreHistory, openSelectedInWorkbench,
+  agentCost, isolationLabel, selectRun, loadMoreHistory, openSelectedInWorkbench,
   runTitle, runGroup, openSelectedWorktree, viewFlowExecution, openMapFlowExecution,
   returnFromWorkspace, act, startAuthor, publishAuthor,
 }

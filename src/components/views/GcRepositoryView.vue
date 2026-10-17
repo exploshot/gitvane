@@ -76,7 +76,7 @@ const {
   showChanges, showHistory, createBranchAt, checkoutBranch, createWorktreeFromBranch, inspectWorktree, selectStatusFile, selectChangesFile,
   ignoreWorkingFile, mutateWorkingFile, mutateWorkingFiles, selectRef, openStackHistory, openStackDiff, inspectSubmodule, retrySubmodule,
   openSubmodule, openInspectedWorktree, initSubmodule, syncSubmoduleUrl, updateSubmodule, removeSubmodule, pullSubtree, addSubtree,
-  parentTab, backToParent, closeDiff, retryInspection, retryDiff, refresh, repoPath, selectedSha,
+  parentTab, backToParent, closeDiff, refresh, repoPath, selectedSha,
   selectedPath, commitDiffLoadState, workingDiffPath, diffTarget, diffLoadState, diffError, stagingPending,
   discardConfirmation, surface, managingWorktrees, branchIntegration, integrationConflictPath, integrationConflictSourcePath, inspectRecoveredIntegration,
   inspectIntegrationConflicts, continueIntegrationRebase, abortIntegrationRebase, continueIntegrationMerge, abortIntegrationMerge, modes, operation,
@@ -209,7 +209,7 @@ const stashTabs = computed(() => [
           <GcDiscardConfirmation v-if="discardConfirmation && canStage" :confirmation="discardConfirmation" @cancel="repository.cancelDiscard()" @confirm="repository.confirmDiscard()" />
           <GcResizeHandle v-if="showDiff && !focused" :model-value="displayedDiffHeight" axis="y" @update:model-value="diffHeight = $event" :direction="-1" :min="REPO_LAYOUT.minDiff" :max="availableDiffHeight" :label="copy.resizeDiff" />
           <div v-if="showDiff" class="repo-diff-slot" :class="{ focused }" :style="focused ? {} : { height: `${displayedDiffHeight}px` }">
-            <GcRepositoryDiffPanel :repo-path="inspectionPath !== null ? inspectionOperationPath : repoPath" :file="file" :path="filePath ?? DIFF_COPY.heading" :loading="paneLoading" :hydration-status="hydrationStatus" :error="paneError" :comparison="comparisonLabel" :context-key="diffContextKey" :target="comparisonTarget" :focused="focused" :selectable="canStage" :editable="canEditSource" :edit-pending="diffLoadState !== 'ready'" :save="saveWorkingFile" :selection-disabled="diffLoadState !== 'ready' || Object.values(stagingPending).some(Boolean)" @close="closeDiff" @focus="focused = !focused" @retry="retryDiff">
+            <GcRepositoryDiffPanel :repo-path="inspectionPath !== null ? inspectionOperationPath : repoPath" :file="file" :path="filePath ?? DIFF_COPY.heading" :loading="paneLoading" :hydration-status="hydrationStatus" :error="paneError" :comparison="comparisonLabel" :context-key="diffContextKey" :target="comparisonTarget" :focused="focused" :selectable="canStage" :editable="canEditSource" :edit-pending="diffLoadState !== 'ready'" :save="saveWorkingFile" :selection-disabled="diffLoadState !== 'ready' || Object.values(stagingPending).some(Boolean)" @close="closeDiff" @focus="focused = !focused">
               <template #actions="{ hunk, selection, selectedCount }">
                 <div v-if="canStage && selection !== null" class="hunk-actions">
                   <GcButton class="hunk-action-button" :disabled="diffLoadState !== 'ready' || stagingPending[stagingKey('hunk', selection.id)]" :data-staging-verb="diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage'" :aria-label="hunkControlLabel(hunkStageText(diffTarget.kind === 'indexToHead', selectedCount), filePath ?? DIFF_COPY.heading, hunk)" @click="repository.mutateHunk(selection.id, diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage', null, selection.lines)">{{ hunkStageText(diffTarget.kind === 'indexToHead', selectedCount) }}</GcButton>
@@ -229,7 +229,7 @@ const stashTabs = computed(() => [
               :repo-path="repoPath"
               :is-subtree-pull-pending="isSubtreePullPending"
               :action-pending="submoduleActionPending"
-              @close="submodules.clearInspection()" @retry="retrySubmodule" @open="openSubmodule"
+              @close="submodules.clearInspection()" @open="openSubmodule"
               @init="initSubmodule" @sync-url="syncSubmoduleUrl" @update="updateSubmodule" @remove="removeSubmodule"
               @pull-subtree="pullSubtree" />
           </div>
@@ -239,7 +239,6 @@ const stashTabs = computed(() => [
             </template>
             <GcCommitDetailPanel v-else-if="selectedSha !== null" class="inspector-child" :now="now" :inline-diff="false" :scroll-container="inspectorContent" @select-file="acceptSelection(); diffClosed = false" @navigate="selectRef" />
             <template v-if="inspectionPath !== null || selectedSha === null">
-              <GcButton size="sm" v-if="inspectionError || inspectionPath === null && diffError" class="inspection-note" @click="inspectionPath ? retryInspection() : repository.loadDiff(true)">{{ copy.retry }}</GcButton>
               <GcWorkingChangesLists v-if="(tab !== 'changes' || inspectionPath !== null) && (inspectionPath !== null ? inspectionOperationPath : repoPath) !== null" v-model:query="fileQuery"
                 :repo-path="(inspectionPath !== null ? inspectionOperationPath : repoPath)!" :active-comparison="workingComparison" :entries="inspectorEntries"
                 :stats="inspectionPath !== null ? inspection.counts.stats.value : workingStats"

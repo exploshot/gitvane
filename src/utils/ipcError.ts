@@ -1,7 +1,8 @@
-import type { IpcError } from '@/types/generated/bindings'
+import type { IpcError, Result } from '@/types/generated/bindings'
 import { IPC_BUSY_ERROR_CODES, IPC_CANCELLED_ERROR_CODE, IPC_CONTRACT_COPY, IPC_CONTRACT_MISMATCH_PATTERNS, IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE, IPC_SCHEDULER_SATURATED_ERROR_CODE, IPC_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
 import { isSuperseded } from '@/utils/superseded'
+import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 
 export function errorMessage(reason: unknown, fallback: string): string
 export function errorMessage(reason: unknown, fallback: string | null): string | null
@@ -40,6 +41,20 @@ export function isNonFailureOperation(reason: unknown): boolean {
 export function isTransientBusy(reason: unknown): boolean {
   const code = ipcErrorCode(reason)
   return code !== undefined && IPC_BUSY_ERROR_CODES.has(code)
+}
+
+export async function retryTransientRead<T>(read: () => Promise<Result<T, IpcError>>): Promise<Result<T, IpcError>> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      const result = await read()
+      if (result.status !== 'error' || !isTransientBusy(result.error)
+        || attempt >= TRANSIENT_READ_RETRY.attempts) return result
+    } catch (reason: unknown) {
+      if (!isTransientBusy(reason) || attempt >= TRANSIENT_READ_RETRY.attempts) throw reason
+    }
+    await new Promise<void>(resolve => setTimeout(resolve,
+      TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1)))
+  }
 }
 
 export function toIpcError(reason: unknown, fallback: string): IpcError {

@@ -31,7 +31,7 @@ async function revoke(grant: RemoteDeploymentConsentGrant): Promise<boolean> {
     :load="list" :revoke="revoke" :loading="listing"
     :load-error="listError" :stale-identity="staleKey"
     ui="remote-consent-grants" :loading-text="copy.loading" :empty-text="copy.empty"
-    :retry-text="copy.retry" :revoke-text="copy.revoke" :revoking-text="copy.revoking"
+    :revoke-text="copy.revoke" :revoking-text="copy.revoking"
     :confirm-body="copy.confirmBody" :confirm-cancel="copy.confirmCancel"
     :confirm-confirm="copy.confirmConfirm" :confirm-title="grant => copy.confirmTitle(grant.host)"
     :stale-notice="copy.staleNotice">

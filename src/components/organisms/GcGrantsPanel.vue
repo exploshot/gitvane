@@ -8,7 +8,6 @@ import GcGrantRow from '@/components/molecules/GcGrantRow.vue'
 import GcRepositoryUnavailableState from '@/components/molecules/GcRepositoryUnavailableState.vue'
 import type { IpcError } from '@/types/generated/bindings'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { isSchedulerSaturated } from '@/utils/ipcError'
 import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
 
 const props = defineProps<{
@@ -22,7 +21,6 @@ const props = defineProps<{
   ui: string
   loadingText: string
   emptyText: string
-  retryText: string
   revokeText: string
   revokingText: string
   confirmBody: string
@@ -39,7 +37,8 @@ const backgroundTasks = useBackgroundTasksStore()
 
 useStoreStatusTask({ kind: 'component-progress', active: () => listingStarted.value || props.loading,
   subject: () => props.loadingText,
-  failure: () => isSchedulerSaturated(props.loadError) ? null : props.loadError?.message ?? null })
+  failure: () => props.loadError?.message ?? null, failureCode: () => props.loadError?.code ?? null,
+  retry: () => ({ available: () => !props.loading, run: () => { void loadGrants() } }) })
 
 backgroundTasks.observeNotices(() => props.staleIdentity, identity => identity === null ? [] : [{
   kind: 'warning', start: { kind: 'component-progress', subject: props.loadingText,
@@ -86,7 +85,6 @@ async function confirmRevoke(): Promise<void> {
     <slot name="header" />
     <div v-if="loadError !== null">
       <GcRepositoryUnavailableState reason="loadFailure" />
-      <GcButton :data-ui="`${ui}.retry`" size="default" variant="secondary" @click="loadGrants">{{ retryText }}</GcButton>
     </div>
     <GcEmptyState v-if="!loading && loadError === null && grants.length === 0"
       :data-ui="`${ui}.empty`" icon="folder" :line="emptyText" />

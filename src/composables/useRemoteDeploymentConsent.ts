@@ -7,6 +7,7 @@ import { commands } from '@/api/ipcCommands'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRemoteWorkersStore } from '@/stores/remoteWorkers'
 import { useMessagesStore } from '@/stores/messages'
+import { retryTransientRead } from '@/utils/ipcError'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import type {
   IpcError, RemoteDeploymentConsentGrant, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
@@ -61,13 +62,14 @@ export function useRemoteDeploymentConsent() {
     activePrepareTask = taskId
     try {
       const result = contained
-        ? await commands.prepareRemoteWorkerConsent(target)
-        : await commands.prepareRemoteDeploymentConsent(target)
+        ? await retryTransientRead(() => commands.prepareRemoteWorkerConsent(target))
+        : await retryTransientRead(() => commands.prepareRemoteDeploymentConsent(target))
       if (generation !== prepareGeneration || activeTargetKey !== key) return null
       if (result.status === 'error') {
         prepareError.value = result.error
         fail(taskId, 'prepare', remoteDeploymentConsentKey(target), result.error,
-          `${copy.prepareFailedPrefix}${remoteConsentPrepareErrorMessage(result.error)}`)
+          `${copy.prepareFailedPrefix}${remoteConsentPrepareErrorMessage(result.error)}`,
+          () => { void prepare(target, contained) }, key)
         return null
       }
       request.value = result.data
@@ -82,7 +84,8 @@ export function useRemoteDeploymentConsent() {
       const error = worktreeError(reason)
       prepareError.value = error
       fail(taskId, 'prepare', remoteDeploymentConsentKey(target), error,
-        `${copy.prepareFailedPrefix}${remoteConsentPrepareErrorMessage(error)}`)
+        `${copy.prepareFailedPrefix}${remoteConsentPrepareErrorMessage(error)}`,
+        () => { void prepare(target, contained) }, key)
       return null
     } finally {
       if (generation === prepareGeneration && activeTargetKey === key) {
@@ -117,12 +120,13 @@ export function useRemoteDeploymentConsent() {
   }
 
   function fail(taskId: BackgroundTaskId, phase: 'prepare' | 'grant', identityKey: string,
-    error: IpcError, message: string): void {
+    error: IpcError, message: string, retry?: () => void, retryKey?: string): void {
     const tasks = useBackgroundTasksStore()
     if (phase === 'prepare') {
       tasks.abandon(taskId)
       tasks.recordFailure({ kind: 'component-progress', subject: copy.title,
-        identityKey, detail: error.message }, message, null)
+        identityKey, detail: error.message }, message,
+      retry === undefined ? null : { available: () => activeTargetKey === retryKey, run: retry }, true, error.code)
       return
     }
     tasks.describe(taskId, error.message)
@@ -134,7 +138,7 @@ export function useRemoteDeploymentConsent() {
     listing.value = true
     listError.value = null
     try {
-      const result = await commands.listRemoteDeploymentConsent()
+      const result = await retryTransientRead(() => commands.listRemoteDeploymentConsent())
       if (result.status === 'error') { listError.value = result.error; return }
       grants.value = result.data.grants
       for (const message of useMessagesStore().items) {

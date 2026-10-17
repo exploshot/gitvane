@@ -192,7 +192,8 @@ describe('GcAgentHistoryPanel', () => {
     expect(tasks.failures.find(failure => failure.subject === AGENT_RUN_COPY.poolLoading)?.message).toBe('private backend detail')
     expect(messages.items.filter(item => item.text === 'private backend detail')).toHaveLength(1)
     expect(messages.items.find(item => item.text === 'private backend detail')?.action).toBeDefined()
-    await wrapper.get('[data-ui="agent-history.pool-unavailable"] button').trigger('click')
+    expect(wrapper.find('[data-ui="agent-history.pool-unavailable"] button').exists()).toBe(false)
+    await messages.items.find(item => item.text === 'private backend detail')?.action?.run()
     await flushPromises()
     expect(wrapper.get('[data-ui="agent-history.pool-ready"]').text()).toContain(ACCOUNT_IDS[0])
     const poolTaskIds = begin.mock.calls.flatMap(([start], index) =>
@@ -364,6 +365,8 @@ describe('GcAgentHistoryPanel', () => {
     expect(tasks.failures.filter(failure => failure.subject === AGENT_RUN_COPY.historyLoading)).toHaveLength(1)
     expect(tasks.failures.find(failure => failure.subject === AGENT_RUN_COPY.historyLoading)?.message).toBe('History load failed')
     expect(useMessagesStore().items.filter(item => item.text === 'History load failed')).toHaveLength(1)
+    expect(wrapper.find('[data-ui="agent-history.error"] button').exists()).toBe(false)
+    expect(useMessagesStore().items.find(item => item.text === 'History load failed')?.action).toBeDefined()
   })
 
   it('renders durable steps for a removed worktree', async () => {

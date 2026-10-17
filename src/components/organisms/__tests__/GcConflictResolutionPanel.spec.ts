@@ -521,7 +521,8 @@ describe('GcConflictResolutionPanel states', () => {
     expect(published).toHaveLength(1)
     expect(published[0]?.count).toBe(1)
     expect(wrapper.find('[data-repository-unavailable]').exists()).toBe(false)
-    expect(wrapper.find('[data-conflict-retry]').exists()).toBe(true)
+    expect(wrapper.find('[data-conflict-retry]').exists()).toBe(false)
+    expect(published[0]?.action).toBeDefined()
     expect(wrapper.text()).not.toContain(failure.message)
   })
 

@@ -4,6 +4,7 @@ import { listen } from '@tauri-apps/api/event'
 import { AGENT_RUN_LIFECYCLE_EVENT, MODEL_PROVIDER_COPY, MODEL_PROVIDER_LOGIN_POLL_INTERVAL_MS, MODEL_PROVIDER_MIN_CONCURRENCY, MODEL_PROVIDER_TOOL_LABELS } from '@/constants/settings'
 import { commands } from '@/api/ipcCommands'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { retryTransientRead, ipcErrorCode } from '@/utils/ipcError'
 import type { AccountProfile, AccountToolKind, ModelProviderSnapshot } from '@/types/generated/bindings'
 
 const MODEL_PROVIDER_EVENT_SCOPE = 'events'
@@ -52,24 +53,28 @@ export const useModelProvidersStore = defineStore('modelProviders', {
       const tasks = useBackgroundTasksStore()
       this.loading = true
       try {
-        const result = await commands.getModelProviderSnapshot()
+        const result = await retryTransientRead(() => commands.getModelProviderSnapshot())
         if (result.status === 'error') {
           this.snapshot = null
           this.error = MODEL_PROVIDER_COPY.loadFailed
           this.loading = false
           tasks.recordFailure({ kind: 'component-progress', subject: MODEL_PROVIDER_COPY.load },
-            MODEL_PROVIDER_COPY.loadFailed, null, true, result.error.code)
+            MODEL_PROVIDER_COPY.loadFailed, { available: () => !this.pending,
+              run: () => { void this.load() } }, true, result.error.code)
           return false
         }
         this.snapshot = result.data
         this.error = null
+        tasks.resolveFailure({ kind: 'component-progress', repoPath: null,
+          subject: MODEL_PROVIDER_COPY.load, identityKey: null })
         return true
-      } catch {
+      } catch (reason: unknown) {
         this.snapshot = null
         this.error = MODEL_PROVIDER_COPY.loadFailed
         this.loading = false
         tasks.recordFailure({ kind: 'component-progress', subject: MODEL_PROVIDER_COPY.load },
-          MODEL_PROVIDER_COPY.loadFailed, null, true)
+          MODEL_PROVIDER_COPY.loadFailed, { available: () => !this.pending,
+            run: () => { void this.load() } }, true, ipcErrorCode(reason))
         return false
       } finally {
         this.loading = false

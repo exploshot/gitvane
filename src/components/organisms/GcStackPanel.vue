@@ -182,7 +182,6 @@ function toggleRestorePoint(operationId: string) {
           <GcButton data-stack-more class="sp-more" variant="secondary" :aria-label="STACK_VIEW_COPY.moreActions" @click="showRecoveries = !showRecoveries">{{ STACK_VIEW_COPY.moreGlyph }}</GcButton>
         </div></GcSurface>
 
-        <GcButton v-if="state.branchSummaryState === 'error'" data-stack-row-retry @click="repoPath !== null && stacks.readBranchSummaries(repoPath, stack)">{{ STACK_ROW_COPY.retry }}</GcButton>
         <p v-if="showRestackPreview && state.preview?.rootBranch" data-stack-preview-scope>{{ STACK_VIEW_COPY.subtreeScope(state.preview.rootBranch) }}</p>
         <p v-if="state.submissionPreview?.rootBranch" data-stack-submission-scope>{{ STACK_VIEW_COPY.subtreeScope(state.submissionPreview.rootBranch) }}</p>
         <GcStackUpstreamMergeBanner v-if="state.submissionPreview === null && (state.upstreamMergeBanner === null || state.upstreamMergeBanner.stackId === stack.id)" :repo-path="repoPath" @continue-scan="continueUpstreamMergeScan" />
@@ -409,7 +408,6 @@ function toggleRestorePoint(operationId: string) {
             <GcSectionHeader variant="eyebrow" :title="STACK_COPY.restorePointsHeading" />
             <GcRepositoryUnavailableState v-if="state.restorePointLoadState === 'error' && state.restorePointError !== null && isRepositoryPathUnavailableCode(state.restorePointError.code)" reason="path" />
             <GcEmptyState v-else-if="state.restorePointLoadState === 'error'" icon="clock" :line="STACK_COPY.restorePointsNotLoaded">
-              <GcButton data-stack-restore-points-retry @click="repoPath !== null && stacks.loadRestorePoints(repoPath)">{{ STACK_ROW_COPY.retry }}</GcButton>
             </GcEmptyState>
             <GcEmptyState v-else-if="state.restorePointLoadState === 'ready' && state.restorePoints.length === 0" data-stack-restore-points-empty icon="clock" :line="STACK_COPY.restorePointsEmpty" />
             <ol class="sp-restore-list"><li v-for="point in visibleRestorePoints" :key="point.operationId" :data-stack-restore-point="point.operationId" class="sp-restore-point">

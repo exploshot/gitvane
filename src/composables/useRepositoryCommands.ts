@@ -1,7 +1,7 @@
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { computed, onScopeDispose, ref, unref, watch } from 'vue'
 
-import { errorMessage, ipcErrorCode, isJobSuperseded } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isJobSuperseded, retryTransientRead } from '@/utils/ipcError'
 import { isRecord as record } from '@/composables/validation'
 import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_LOCK, PULL_REFUSAL_COPY, PULL_STATUS_COPY } from '@/constants/repositoryCommands'
 import { isPullOutcome } from '@/composables/usePullOutcome'
@@ -185,7 +185,7 @@ export function useRepositoryCommands() {
     const request = ++remoteRequest
     remotesCancelled.value = false; remotesLoading.value = true; remotesLoaded.value = false; error.value = null
     try {
-      const result = await commands.listRemotes(path)
+      const result = await retryTransientRead(() => commands.listRemotes(path))
       if (requestEpoch !== epoch || request !== remoteRequest) return
       if (result.status === 'error') {
         if (isJobSuperseded(result.error)) { remotesCancelled.value = true; return }

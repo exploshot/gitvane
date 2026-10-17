@@ -119,10 +119,11 @@ describe('GcRepositorySettings integrations', () => {
     await flushPromises()
     const toggle = wrapper.find('[data-ui="repo.settings.structural-merge"]')
 
-    expect(toggle.text()).toBe(WORKBENCH_COPY.retry)
-    expect(useMessagesStore().items.some(item => item.text === WORKBENCH_COPY.structuralMergeFailed)).toBe(true)
-    expect(toggle.attributes('disabled')).toBeUndefined()
-    await toggle.trigger('click')
+    expect(toggle.text()).not.toBe(WORKBENCH_COPY.retry)
+    const failure = useMessagesStore().items.find(item => item.text === WORKBENCH_COPY.structuralMergeFailed)
+    expect(failure?.action).toBeDefined()
+    expect(toggle.attributes('disabled')).toBeDefined()
+    await failure?.action?.run()
     await flushPromises()
 
     expect(commands.getRepositorySettings).toHaveBeenCalledTimes(2)
@@ -139,15 +140,16 @@ describe('GcRepositorySettings integrations', () => {
 
     await toggle.trigger('click')
     await flushPromises()
-    expect(toggle.text()).toBe(WORKBENCH_COPY.retry)
-    expect(useMessagesStore().items.some(item => item.text === WORKBENCH_COPY.structuralMergeFailed)).toBe(true)
-    expect(toggle.attributes('disabled')).toBeUndefined()
-    await toggle.trigger('click')
+    expect(toggle.text()).not.toBe(WORKBENCH_COPY.retry)
+    const failure = useMessagesStore().items.find(item => item.text === WORKBENCH_COPY.structuralMergeFailed)
+    expect(failure?.action).toBeDefined()
+    expect(toggle.attributes('disabled')).toBeDefined()
+    await failure?.action?.run()
     await flushPromises()
 
-    expect(commands.setRepositorySettings).toHaveBeenCalledTimes(1)
-    expect(commands.getRepositorySettings).toHaveBeenCalledTimes(2)
-    expect(toggle.text()).toBe(WORKBENCH_COPY.structuralMergeEnabled)
+    expect(commands.setRepositorySettings).toHaveBeenCalledTimes(2)
+    expect(commands.getRepositorySettings).toHaveBeenCalledTimes(1)
+    expect(toggle.text()).toBe(WORKBENCH_COPY.structuralMergeDisabled)
   })
 
   it('keeps unloaded repository metadata out of the detached and no-remotes states', async () => {

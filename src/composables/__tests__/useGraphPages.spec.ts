@@ -9,6 +9,7 @@ import { graphDisplayRows, graphFilterDisplayRows } from '@/composables/useGraph
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { GRAPH_PAGES } from '@/constants/graphPages'
 import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
+import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { DEFAULT_PERFORMANCE_SETTINGS } from '@/constants/performance'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
@@ -38,7 +39,7 @@ function setup(nodes: CommitNode[] = [], repoPath = '/repo') {
   return { repository, pages }
 }
 beforeEach(() => { setActivePinia(createPinia()); clearGraphSeedFilters(); vi.resetAllMocks(); getCommitGraphRefsPage.mockImplementation(async (_path, request) => ({ status: 'ok', data: { snapshotId: request.snapshotId, refs: [], totalRefs: 0, nextOffset: null } })); cancelJob.mockResolvedValue({ status: 'ok', data: {} }); getJobProgress.mockImplementation(async job => ({ status: 'ok', data: { job, phase: { kind: 'running' }, completedUnits: 0, totalUnits: null } })); let sequence = 0; issueJobSequence.mockImplementation(async () => ({ status: 'ok', data: ++sequence })) })
-afterEach(() => { for (const scope of scopes.splice(0)) scope.stop() })
+afterEach(() => { for (const scope of scopes.splice(0)) scope.stop(); vi.useRealTimers() })
 
 describe('history snapshot paging', () => {
   it('drops a superseded history page without a message', async () => {
@@ -75,6 +76,42 @@ describe('history snapshot paging', () => {
     expect(useMessagesStore().items).toEqual([expect.objectContaining({
       severity: 'error', source: GRAPH_PAGES.errorSource, text: failure.message,
     })])
+  })
+  it.each(['graph', 'refs'] as const)('retries a busy %s page before publishing once at the bound', async source => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    const { pages } = setup()
+    const failure = { code: 'scheduler_saturated', message: `${source} scheduler full` }
+    getCommitGraphPage.mockResolvedValue(source === 'graph'
+      ? { status: 'error', error: failure } : respond(page([node(1)], null)))
+    if (source === 'refs') getCommitGraphRefsPage.mockRejectedValue(failure)
+    const loading = pages.loadMore()
+    await flushPromises()
+    expect(useMessagesStore().items).toHaveLength(0)
+    for (let attempt = 1; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
+      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
+        * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1))
+      if (attempt + 1 < TRANSIENT_READ_RETRY.attempts) expect(useMessagesStore().items).toHaveLength(0)
+    }
+    expect(await loading).toBe(false)
+    const read = source === 'graph' ? getCommitGraphPage : getCommitGraphRefsPage
+    expect(read).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]).toMatchObject({ text: failure.message, count: 1 })
+    expect(useMessagesStore().items[0]?.action).toBeDefined()
+  })
+
+  it('recovers a busy graph page without publishing', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    const { pages } = setup()
+    getCommitGraphPage.mockResolvedValueOnce({ status: 'error', error: { code: 'scheduler_saturated', message: 'Busy' } })
+      .mockResolvedValueOnce(respond(page([node(1)], null)))
+    const loading = pages.loadMore()
+    await flushPromises()
+    expect(useMessagesStore().items).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs)
+    expect(await loading).toBe(true)
+    expect(getCommitGraphPage).toHaveBeenCalledTimes(2)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
   it('retains a graph-page error toast when its repository tab closes', async () => {
     const path = '/repo'

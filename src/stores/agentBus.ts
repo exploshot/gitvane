@@ -85,7 +85,8 @@ export const useAgentBusStore = defineStore('agentBus', () => {
     return phase.value === 'error' || phase.value === 'unavailable'
   }
 
-  function publishFailure(reason: unknown, principal: BusPrincipalId, epoch: number, key: string): void {
+  function publishFailure(reason: unknown, principal: BusPrincipalId, epoch: number, key: string,
+    retry: () => Promise<void>): void {
     if (!current(principal, epoch)) return
     const message = reason instanceof Error ? reason.message : String(reason)
     error.value = message
@@ -97,7 +98,8 @@ export const useAgentBusStore = defineStore('agentBus', () => {
     phase.value = reason instanceof AgentBusApiError && (AGENT_BUS_UNAVAILABLE_CODES.has(reason.ipcError.code)
       || repositoryUnavailable)
       ? 'unavailable' : 'error'
-    useMessagesStore().add({ key, severity: 'error', source: AGENT_BUS_COPY.title, text: message })
+    useMessagesStore().add({ key, severity: 'error', source: AGENT_BUS_COPY.title, text: message,
+      action: { label: AGENT_BUS_COPY.retry, disabled: () => !current(principal, epoch), run: retry } })
   }
 
   function stop(): void {
@@ -199,7 +201,7 @@ export const useAgentBusStore = defineStore('agentBus', () => {
           if (!current(principal, epoch)) return
           await refresh(principal, epoch)
         })().catch(reason => {
-          publishFailure(reason, principal, epoch, `agent-bus:refresh:${principal}`)
+          publishFailure(reason, principal, epoch, `agent-bus:refresh:${principal}`, () => open(principal))
         })
       })
       if (!current(principal, epoch)) {
@@ -224,7 +226,7 @@ export const useAgentBusStore = defineStore('agentBus', () => {
       phase.value = 'ready'
       useMessagesStore().dismissKey(`agent-bus:open:${principal}`)
     } catch (reason) {
-      publishFailure(reason, principal, epoch, `agent-bus:open:${principal}`)
+      publishFailure(reason, principal, epoch, `agent-bus:open:${principal}`, () => open(principal))
     }
   }
 
@@ -254,7 +256,8 @@ export const useAgentBusStore = defineStore('agentBus', () => {
       return true
     } catch (reason) {
       useMessagesStore().add({ key: failureKey, severity: 'error', source: PROVIDER_COPY.title,
-        text: reason instanceof Error ? reason.message : AGENT_BUS_COPY.reviewBridgeFailed })
+        text: reason instanceof Error ? reason.message : AGENT_BUS_COPY.reviewBridgeFailed,
+        action: { label: AGENT_BUS_COPY.retry, run: async () => { await bridgeReviewThread(id, reviewRef, comments) } } })
       return false
     }
   }
@@ -275,7 +278,7 @@ export const useAgentBusStore = defineStore('agentBus', () => {
       if (current(principal, epoch)) useMessagesStore().dismissKey(`agent-bus:page:${principal}`)
     }
     catch (reason) {
-      publishFailure(reason, principal, epoch, `agent-bus:page:${principal}`)
+      publishFailure(reason, principal, epoch, `agent-bus:page:${principal}`, loadMore)
     }
   }
 
@@ -291,7 +294,7 @@ export const useAgentBusStore = defineStore('agentBus', () => {
         useMessagesStore().dismissKey(`agent-bus:mode:${principal}:${mode}`)
       }
     } catch (reason) {
-      publishFailure(reason, principal, epoch, `agent-bus:mode:${principal}:${mode}`)
+      publishFailure(reason, principal, epoch, `agent-bus:mode:${principal}:${mode}`, () => setMode(mode))
     }
     finally { if (current(principal, epoch)) pending.value = false }
   }
@@ -308,7 +311,7 @@ export const useAgentBusStore = defineStore('agentBus', () => {
       if (row?.delivery !== undefined && row.delivery !== null) row.delivery.state = 'pending'
       useMessagesStore().dismissKey(`agent-bus:release:${deliveryId}`)
     } catch (reason) {
-      publishFailure(reason, principal, epoch, `agent-bus:release:${deliveryId}`)
+      publishFailure(reason, principal, epoch, `agent-bus:release:${deliveryId}`, () => releaseHeld(deliveryId))
     }
     finally { if (current(principal, epoch)) pending.value = false }
   }
@@ -327,7 +330,7 @@ export const useAgentBusStore = defineStore('agentBus', () => {
       if (current(principal, epoch)) await refresh(principal, epoch)
       if (current(principal, epoch)) useMessagesStore().dismissKey(`agent-bus:reply:${last.message.id}`)
     } catch (reason) {
-      publishFailure(reason, principal, epoch, `agent-bus:reply:${last.message.id}`)
+      publishFailure(reason, principal, epoch, `agent-bus:reply:${last.message.id}`, () => reply(body))
     }
     finally { if (current(principal, epoch)) pending.value = false }
   }

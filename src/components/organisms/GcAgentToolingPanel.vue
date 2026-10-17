@@ -71,7 +71,6 @@ function activate(active: boolean): void {
           <option v-for="option in AGENT_TOOLING_SCOPE_OPTIONS" :key="option" :value="option">{{ copy.scopeOptions[option] }}</option>
         </GcSelect>
       </GcFormField>
-      <GcButton v-if="tooling.scopeError" size="row" @click="tooling.refreshScope()">{{ copy.retry }}</GcButton>
     </GcSurface>
     <GcSurface variant="island" class="p-gc-14" data-ui="agent-tooling.grant">
       <div class="flex items-center justify-between gap-gc-8">
@@ -108,7 +107,6 @@ function activate(active: boolean): void {
     <GcSurface variant="island" class="p-gc-14" data-ui="agent-tooling.activation">
       <GcSectionHeader variant="panel" as="h3" :title="copy.activation" />
       <p class="text-gc-12 text-tx3">{{ copy.activationDetail }}</p>
-      <GcButton v-if="tooling.configurationError" size="row" @click="tooling.refreshConfiguration()">{{ copy.retry }}</GcButton>
       <GcFormField class="block text-gc-12 text-tx2" :label="copy.serverId">
         <GcSelect v-model="selectedServerId" :disabled="tooling.busy || (configuredServers.length === 0 && orphanedServers.length === 0)"
           class="w-full rounded border border-bd bg-bg text-tx1" data-ui="agent-tooling.server-select">

@@ -232,7 +232,7 @@ describe('submodule inspector', () => {
     expect(hook(wrapper, 'open-unavailable').exists()).toBe(false)
   })
 
-  it('offers a retry beside a reported failure', async () => {
+  it('keeps failure recovery out of the inspector', async () => {
     const wrapper = mount(GcSubmoduleInspector, {
       props: {
         path: PATH,
@@ -251,8 +251,7 @@ describe('submodule inspector', () => {
       },
     })
     expect(wrapper.text()).not.toContain('Submodule is unavailable')
-    await wrapper.find('[data-ui="submodule-inspector.retry"]').trigger('click')
-    expect(wrapper.emitted('retry')).toHaveLength(1)
+    expect(wrapper.find('[data-ui="submodule-inspector.retry"]').exists()).toBe(false)
   })
 
   it('closes on request without acting on the repository', async () => {

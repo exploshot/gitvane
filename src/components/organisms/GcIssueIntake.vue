@@ -107,9 +107,7 @@ function onJiraUpdated(): void {
             <div class="min-w-0 flex-1"><span class="text-gc-11 text-ac2">{{ entryId(selected) }}</span><h2 class="text-gc-15 font-semibold">{{ entryTitle(selected) }}</h2></div>
             <GcButton size="iconAction" variant="mutedIcon" type="button" :aria-label="copy.dismissDetails" @click="selectedKey = null"><GcIcon name="x" size="utility" /></GcButton>
           </header>
-          <div v-if="detailUnavailable" class="issue-detail-body">
-            <GcButton size="sm" type="button" @click="selected.kind === 'tracker' ? loadTrackerDetail() : selectEntry(selected)">{{ copy.retryDetail }}</GcButton>
-          </div>
+          <div v-if="detailUnavailable" class="issue-detail-body" />
           <div v-else class="issue-detail-body">
             <div class="issue-detail-meta"><span>{{ entryStateLabel(selected) }}</span><span>{{ copy[selected.source] }}{{ selected.kind === 'tracker' ? ` · ${trackerHosts.get(selected.issue.connectionId) ?? selected.issue.connectionId}` : '' }}</span></div>
             <GcIssueFields v-if="!detailLoading" :issue="selected.issue" />

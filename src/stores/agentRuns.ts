@@ -90,7 +90,9 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
       phase.value = 'error'
     }
     useMessagesStore().add({ key: `agent-runs:${path}:load`, severity: 'error',
-      source: AGENT_RUN_COPY.failed, text: detail })
+      source: AGENT_RUN_COPY.failed, text: detail,
+      action: { label: AGENT_RUN_COPY.retry, disabled: () => !current(path, epoch),
+        run: () => open(path) } })
   }
 
   async function loadRows(path: string, epoch: number): Promise<void> {
@@ -123,7 +125,9 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
       unsubscribe?.()
       unsubscribe = null
       useMessagesStore().add({ key: `agent-runs:${path}:ownership`, severity: 'error',
-        source: AGENT_RUN_COPY.title, text: AGENT_RUN_COPY.unavailable })
+        source: AGENT_RUN_COPY.title, text: AGENT_RUN_COPY.unavailable,
+        action: { label: AGENT_RUN_COPY.retry, disabled: () => !current(path, epoch),
+          run: () => open(path) } })
       return
     }
     owners.value = snapshot.value.rows

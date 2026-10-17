@@ -3,6 +3,7 @@ export const GRAPH_PAGES = {
   maxRefs: 10_000,
   yieldDelayMs: 0,
   errorSource: 'History',
+  retry: 'Retry history page',
   cancelFailed: 'Could not cancel the history request.',
   loading: 'Loading history snapshot…',
   complete: 'All commits in this snapshot loaded',

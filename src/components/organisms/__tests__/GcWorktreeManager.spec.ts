@@ -303,7 +303,7 @@ describe('GcWorktreeManager', () => {
     expect(commands.listWorktrees).toHaveBeenCalledTimes(2)
     expect(store.worktreeLoadState).toBe('error')
     expect(wrapper.find('[data-repository-unavailable]').exists()).toBe(false)
-    expect(wrapper.find('[data-worktree-retry]').exists()).toBe(true)
+    expect(wrapper.find('[data-worktree-retry]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain(error.message)
     expect(messages.items).toHaveLength(1)
     expect(messages.items[0]?.count).toBe(1)

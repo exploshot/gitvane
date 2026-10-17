@@ -26,6 +26,7 @@ import { commands } from '@/api/ipcCommands'
 import type { FeedbackAttachment, FeedbackKind, FeedbackReporter } from '@/types/generated/bindings'
 import { feedbackFailureKey, useFeedbackStore } from '@/stores/feedback'
 import { useMessagesStore } from '@/stores/messages'
+import { retryTransientRead } from '@/utils/ipcError'
 import { trackFeedbackTask, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
 const FEEDBACK_TASK_KIND = 'component-progress'
@@ -69,10 +70,10 @@ async function load(): Promise<void> {
   error.value = ''
   const sequence = ++loadSequence
   const tracked = await trackFeedbackTask(tasks, { kind: FEEDBACK_TASK_KIND, subject: copy.loadTask,
-    identityKey: FEEDBACK_LOAD_TASK_IDENTITY, phase: 'running' }, commands.getFeedbackKinds,
+    identityKey: FEEDBACK_LOAD_TASK_IDENTITY, phase: 'running' }, () => retryTransientRead(() => commands.getFeedbackKinds()),
   { isCurrent: () => sequence === loadSequence,
     caught: () => copy.failed,
-    onFailure: message => { error.value = message; feedback.reportFailure(message, 'load') } })
+    onFailure: message => { error.value = message; feedback.reportFailure(message, 'load', load) } })
   if (tracked.kind === 'completed') {
     useMessagesStore().dismissKey(feedbackFailureKey('load'))
     kinds.value = tracked.value
@@ -340,7 +341,6 @@ onBeforeUnmount(() => {
         <GcFormField class="flex items-center gap-gc-6" :label="copy.logs" inline><GcCheckbox :model-value="hasLogs" :label="copy.logs" :disabled="sending || attachmentBusy" data-ui="feedback.logs" @update:model-value="toggleLogs" /></GcFormField>
         <GcFeedbackAttachmentPreview v-for="(attachment, index) in attachments" :key="`${attachment.kind}:${index}`" :attachment="attachment" :log-text="attachment.kind === 'logs' ? logText ?? undefined : undefined" :disabled="sending || attachmentBusy" @remove="removeAttachment(attachment)" />
       </section>
-      <GcButton size="text" variant="accent" v-if="kinds.length === 0 && !loading" type="button"  @click="load">{{ copy.retry }}</GcButton>
     </form>
     <template #actions>
       <GcButton size="sm" type="button" :disabled="sending" @click="close">{{ copy.close }}</GcButton>

@@ -3427,13 +3427,16 @@ describe('GcStackPanel', () => {
     mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.detectStackMerge.mockResolvedValue({ status: 'error' as const, error: { code: 'ipc' as const, message: 'merge probe failed' } })
 
-    const { wrapper } = panel(tips)
+    const { wrapper, messages } = panel(tips)
     await flushPromises()
 
     expect(mockCommands.detectStackMerge).toHaveBeenCalledTimes(probes.length)
     expect(wrapper.find('[data-stack-upstream-merge-error]').exists()).toBe(false)
 
-    await wrapper.get('[data-stack-retry-upstream-merge]').trigger('click')
+    expect(wrapper.find('[data-stack-retry-upstream-merge]').exists()).toBe(false)
+    const failures = messages.items.filter(item => item.text === 'merge probe failed')
+    expect(failures).toHaveLength(probes.length)
+    for (const failure of failures) await failure.action?.run()
     await flushPromises()
 
     expect(mockCommands.detectStackMerge).toHaveBeenCalledTimes(probes.length * 2)
@@ -4320,7 +4323,7 @@ describe('stack QA regressions', () => {
     mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     let resolveRead!: (value: ReturnType<typeof ipcFailure>) => void
     mockCommands.readStackBranchSummaries.mockImplementation(() => new Promise((resolve) => { resolveRead = resolve }))
-    const { wrapper, tasks } = panel(liveTips([stack]))
+    const { wrapper, tasks, messages } = panel(liveTips([stack]))
     await flushPromises()
     expect(wrapper.find('[data-stack-row-loading]').exists()).toBe(false)
     expect(tasks.tasks.filter(task => task.subject === STACK_ROW_COPY.branchDetailsLoading)).toHaveLength(1)
@@ -4334,7 +4337,10 @@ describe('stack QA regressions', () => {
       commits: [], commitsTruncated: false, checkedOut: false, canAdoptTip: false,
       pullRequest: null, unavailable: null,
     } satisfies StackBranchSummary]))
-    await wrapper.get('[data-stack-row-retry]').trigger('click')
+    expect(wrapper.find('[data-stack-row-retry]').exists()).toBe(false)
+    const failure = messages.items.find(item => item.text === RAW_IPC_MESSAGE)
+    expect(failure?.action).toBeDefined()
+    await failure?.action?.run()
     await flushPromises()
     expect(wrapper.find('[data-stack-row-load-error]').exists()).toBe(false)
   })

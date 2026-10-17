@@ -67,7 +67,6 @@ async function add(profile: AccountProfile): Promise<void> {
         </div>
       </div>
     </div>
-    <div v-else class="gc-settings-row"><GcButton :disabled="providers.loading" data-model-provider-refresh @click="providers.load()">{{ copy.retry }}</GcButton></div>
   </GcSettingsGroup>
 
   <GcSettingsGroup :title="copy.connectedHeading">

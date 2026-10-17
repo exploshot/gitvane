@@ -11,7 +11,7 @@ import { fetchBranches, fetchRepositoryStatus } from '@/composables/useRepositor
 import { useRecentRepositories } from '@/stores/recentRepositories'
 import { isRecord } from '@/composables/validation'
 import { DASHBOARD_ATTENTION_COPY, DASHBOARD_SUMMARY_CONCURRENCY, WORKSPACE_COPY } from '@/constants/dashboard'
-import { REPOSITORY_UNAVAILABLE_ERROR_CODES, REPOSITORY_UNAVAILABLE_REASON_COPY, TRANSIENT_READ_CODES, TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
+import { REPOSITORY_UNAVAILABLE_ERROR_CODES, REPOSITORY_UNAVAILABLE_REASON_COPY, TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -19,7 +19,8 @@ import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
 import { commands } from '@/api/ipcCommands'
 import type { RepositoryGrantList } from '@/types/generated/bindings'
-import { errorMessage } from '@/utils/ipcError'
+import { errorMessage, isTransientBusy } from '@/utils/ipcError'
+import { BACKGROUND_TASK_COPY } from '@/constants/backgroundTasks'
 import { isSuperseded } from '@/utils/superseded'
 import type { IpcError, Result } from '@/types/generated/bindings'
 
@@ -32,9 +33,14 @@ function unavailable(message: string, detail: string | null = null): DashboardRe
 
 async function retryRead<T>(read: () => Promise<Result<T, IpcError>>): Promise<Result<T, IpcError> | null> {
   for (let attempt = 0; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
-    const result = await read()
-    if (!isSuperseded(result) && (result.status !== 'error' || !TRANSIENT_READ_CODES.has(result.error.code))) return result
-    if (attempt + 1 === TRANSIENT_READ_RETRY.attempts) return null
+    try {
+      const result = await read()
+      if (isSuperseded(result)) return null
+      if (result.status !== 'error' || !isTransientBusy(result.error)
+        || attempt + 1 === TRANSIENT_READ_RETRY.attempts) return result
+    } catch (reason: unknown) {
+      if (!isTransientBusy(reason) || attempt + 1 === TRANSIENT_READ_RETRY.attempts) throw reason
+    }
     await new Promise(resolve => setTimeout(resolve, TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** attempt))
   }
   return null
@@ -134,7 +140,9 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     if (messages.items.some(item => (item.failure?.repository === path || item.key.includes(path))
       && (item.text === message || detail !== null && item.text === detail))) return
     messages.add({ key: `repository-status:${path}`, severity: 'error',
-      source: WORKSPACE_COPY.identityChangedSource, text: message, detail: detail ?? path })
+      source: WORKSPACE_COPY.identityChangedSource, text: message, detail: detail ?? path,
+      action: { label: BACKGROUND_TASK_COPY.retry, disabled: () => disposed || !active.value
+        || !recent.repositories.some(entry => entry.path === path), run: () => refresh() } })
   }
 
   async function readSnapshot(path: string, generation: number): Promise<void> {
@@ -173,11 +181,13 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
         if (branches.status === 'error') {
           snapshots.value[path] = { ...snapshot, detail: branches.error.message }
           messages.add({ key: `repository-branches:${path}`, severity: 'error',
-            source: WORKSPACE_COPY.identityChangedSource, text: branches.error.message })
+            source: WORKSPACE_COPY.identityChangedSource, text: branches.error.message,
+            action: { label: BACKGROUND_TASK_COPY.retry, disabled: () => !current(), run: () => refresh() } })
         } else if (!isDashboardBranches(branches.data)) {
           snapshots.value[path] = { ...snapshot, detail: WORKSPACE_COPY.invalidBranchesResponse }
           messages.add({ key: `repository-branches:${path}`, severity: 'error',
-            source: WORKSPACE_COPY.identityChangedSource, text: WORKSPACE_COPY.invalidBranchesResponse })
+            source: WORKSPACE_COPY.identityChangedSource, text: WORKSPACE_COPY.invalidBranchesResponse,
+            action: { label: BACKGROUND_TASK_COPY.retry, disabled: () => !current(), run: () => refresh() } })
         } else {
           snapshots.value[path] = { ...snapshot, branches: branches.data, message: null }
           messages.dismissKey(`repository-branches:${path}`)
@@ -187,7 +197,8 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
           const detail = errorMessage(reason, typeof reason === 'string' ? reason : WORKSPACE_COPY.invalidBranchesResponse)
           snapshots.value[path] = { ...snapshot, detail }
           messages.add({ key: `repository-branches:${path}`, severity: 'error',
-            source: WORKSPACE_COPY.identityChangedSource, text: detail })
+            source: WORKSPACE_COPY.identityChangedSource, text: detail,
+            action: { label: BACKGROUND_TASK_COPY.retry, disabled: () => !current(), run: () => refresh() } })
         }
       }
     } catch (reason: unknown) {
@@ -207,8 +218,9 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     let grantError: string | null = null
     let unreadableGrants = false
     try {
-      const result = await commands.listRepositoryGrants()
-      if (result.status === 'error') grantError = result.error.message
+      const result = await retryRead(() => commands.listRepositoryGrants())
+      if (result === null) grantError = WORKSPACE_COPY.invalidGrantResponse
+      else if (result.status === 'error') grantError = result.error.message
       else {
         grants = activeGrantPaths(result.data)
         if (grants === null) grantError = WORKSPACE_COPY.invalidGrantResponse
@@ -223,7 +235,8 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
       let exists: boolean | null = null
       let probeError: string | null = null
       try {
-        const probe = await commands.probeRepositoryPath(path)
+        const probe = await retryRead(() => commands.probeRepositoryPath(path))
+        if (probe === null) continue
         if (probe.status === 'ok') exists = probe.data
         else probeError = probe.error.message
       } catch (reason: unknown) {

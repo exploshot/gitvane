@@ -5,11 +5,12 @@ import type { BranchRef, CommitGraph, DiffFile, DiffFileSummary, DiffTarget, Ipc
 import { isRepositoryChangeToken, READ_LANE } from '@/constants/repositoryRefresh'
 import type { ReadLane } from '@/constants/repositoryRefresh'
 import { SUBMODULE_CANCELLATION_REASON } from '@/constants/submodules'
+import { retryTransientRead } from '@/utils/ipcError'
 
 export async function fetchCommitGraph(repoPath: string, pinnedSha: string | null, lane: ReadLane = READ_LANE.interactive): Promise<Result<CommitGraph, IpcError>> {
   let filter = graphSeedFilterFor(repoPath)
   for (let attempt = 0; attempt < GRAPH_SEED_FILTER.maxFetchAttempts; attempt += 1) {
-    const result = await commands.getCommitGraph(repoPath, { seedFilter: filter, pinnedSha, lane })
+    const result = await retryTransientRead(() => commands.getCommitGraph(repoPath, { seedFilter: filter, pinnedSha, lane }))
     const current = graphSeedFilterFor(repoPath)
     if (JSON.stringify(filter) === JSON.stringify(current)) return result
     filter = current
@@ -18,7 +19,7 @@ export async function fetchCommitGraph(repoPath: string, pinnedSha: string | nul
 }
 
 export function fetchBranches(repoPath: string): Promise<Result<BranchRef[], IpcError>> {
-  return commands.listBranches(repoPath)
+  return retryTransientRead(() => commands.listBranches(repoPath))
 }
 
 export function fetchRepositoryStatus(repoPath: string, job: JobId | null, owner: object): Promise<Result<RepositoryStatus, IpcError>> {
@@ -26,19 +27,19 @@ export function fetchRepositoryStatus(repoPath: string, job: JobId | null, owner
 }
 
 export function fetchDiffFiles(repoPath: string, target: DiffTarget, job: JobId | null, owner: object): Promise<Result<DiffFileSummary[], IpcError>> {
-  return commandsForOwner(owner).listDiffFiles(repoPath, target, job)
+  return retryTransientRead(() => commandsForOwner(owner).listDiffFiles(repoPath, target, job))
 }
 
 export function fetchDiffFile(repoPath: string, target: DiffTarget, path: string, job: JobId | null, owner: object): Promise<Result<DiffFile, IpcError>> {
-  return commandsForOwner(owner).getDiffFile(repoPath, target, path, job)
+  return retryTransientRead(() => commandsForOwner(owner).getDiffFile(repoPath, target, path, job))
 }
 
 export function fetchSubmodules(repoPath: string, job: JobId, owner: object): Promise<Result<SubmoduleListing, IpcError>> {
-  return commandsForOwner(owner).listSubmodules(repoPath, job)
+  return retryTransientRead(() => commandsForOwner(owner).listSubmodules(repoPath, job))
 }
 
 export function fetchSubmoduleInspection(repoPath: string, submodulePath: string, job: JobId, owner: object): Promise<Result<SubmoduleInspection, IpcError>> {
-  return commandsForOwner(owner).inspectSubmodule(repoPath, submodulePath, job)
+  return retryTransientRead(() => commandsForOwner(owner).inspectSubmodule(repoPath, submodulePath, job))
 }
 
 export function cancelSubmoduleJob(job: JobId): Promise<Result<JobProgress, IpcError>> {
@@ -46,11 +47,11 @@ export function cancelSubmoduleJob(job: JobId): Promise<Result<JobProgress, IpcE
 }
 
 export function fetchSubtrees(repoPath: string, job: JobId, owner: object): Promise<Result<SubtreeListing, IpcError>> {
-  return commandsForOwner(owner).listSubtrees(repoPath, job)
+  return retryTransientRead(() => commandsForOwner(owner).listSubtrees(repoPath, job))
 }
 
 export async function fetchRepositoryChangeTokenSeed(repoPath: string): Promise<string | null> {
-  const result = await commands.getRepositoryChangeToken(repoPath)
+  const result = await retryTransientRead(() => commands.getRepositoryChangeToken(repoPath))
   if (result.status === 'error') throw result.error
   return isRepositoryChangeToken(result.data) ? result.data : null
 }

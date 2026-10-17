@@ -3,6 +3,8 @@ import { onScopeDispose, ref } from 'vue'
 import { REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
 import { commands } from '@/api/ipcCommands'
 import { useBackgroundTaskHandle } from '@/composables/useBackgroundTaskHandle'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { ipcErrorCode, retryTransientRead } from '@/utils/ipcError'
 import type { SshConfigHost } from '@/types/generated/bindings'
 
 export type SshConfigHostsState = 'idle' | 'loading' | 'loaded' | 'error'
@@ -20,6 +22,8 @@ export function useSshConfigHosts() {
     state.value = 'idle'
     hosts.value = []
     error.value = null
+    useBackgroundTasksStore().resolveFailure({ kind: 'component-progress', repoPath: null,
+      subject: REMOTE_CONNECT_COPY.hostsTask, identityKey: REMOTE_CONNECT_COPY.hostsIdentity })
   }
 
   async function load(): Promise<void> {
@@ -29,13 +33,14 @@ export function useSshConfigHosts() {
     state.value = 'loading'
     error.value = null
     try {
-      const result = await commands.listSshConfigHosts()
+      const result = await retryTransientRead(() => commands.listSshConfigHosts())
       if (request !== generation) return
       if (result.status === 'error') {
         hosts.value = []
         error.value = result.error.message
         state.value = 'error'
-        backgroundTask.fail(currentTaskId, result.error.message, null, result.error.code)
+        backgroundTask.fail(currentTaskId, result.error.message,
+          { available: () => state.value === 'error', run: () => { void load() } }, result.error.code)
         return
       }
       hosts.value = result.data.hosts
@@ -48,7 +53,8 @@ export function useSshConfigHosts() {
         ? reason.message
         : REMOTE_CONNECT_COPY.hostsReadFailed
       state.value = 'error'
-      backgroundTask.fail(currentTaskId, error.value, null)
+      backgroundTask.fail(currentTaskId, error.value,
+        { available: () => state.value === 'error', run: () => { void load() } }, ipcErrorCode(reason))
     }
   }
 

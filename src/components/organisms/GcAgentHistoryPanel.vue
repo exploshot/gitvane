@@ -34,7 +34,7 @@ const phase = ref<'loading' | 'ready' | 'unavailable' | 'error'>('loading')
 const loadingMore = ref(false)
 const error = ref<string | null>(null)
 const downloading = ref<string | null>(null)
-const { value: pool, phase: poolPhase, reload: loadPool, retry: retryPool } = useBackgroundStatusRequest<ModelPoolObservability>({
+const { value: pool, phase: poolPhase, reload: loadPool } = useBackgroundStatusRequest<ModelPoolObservability>({
   kind: 'component-progress', subject: () => AGENT_RUN_COPY.poolLoading,
   identityKey: () => JSON.stringify([props.runId, props.revision]),
   request: () => getModelPoolObservability(props.runId),
@@ -65,7 +65,12 @@ function formatReset(reset: LimitSignal['reset']): string {
 
 useStoreStatusTask({ kind: 'component-progress', active: () => phase.value === 'loading',
   subject: () => AGENT_RUN_COPY.historyLoading, identityKey: () => props.runId,
-  failure: () => error.value })
+  failure: () => error.value,
+  retry: () => {
+    const runId = props.runId
+    return { available: () => !disposed && props.runId === runId,
+      run: () => { if (!disposed && props.runId === runId) void load(detail.value === null) } }
+  } })
 
 async function load(reset = true): Promise<void> {
   if (!reset && (loadingMore.value || detail.value === null)) return
@@ -179,9 +184,7 @@ onBeforeUnmount(() => {
     <GcSectionHeader variant="panel" :title="AGENT_RUN_COPY.history" />
     <div v-if="phase === 'loading'" />
     <div v-else-if="phase === 'unavailable'" />
-    <div v-else-if="phase === 'error'" data-ui="agent-history.error">
-      <GcButton @click="load()">{{ AGENT_RUN_COPY.historyRetry }}</GcButton>
-    </div>
+    <div v-else-if="phase === 'error'" data-ui="agent-history.error" />
     <div v-else-if="detail" data-ui="agent-history.ready">
       <p class="text-gc-12 text-tx2">{{ detail.run.state === 'failed' || detail.run.state === 'recoveryBlocked' ? '' : detail.run.state }} · {{ detail.run.runId }}</p>
       <GcSectionHeader variant="eyebrow" as="h3" :title="AGENT_RUN_COPY.steps" class="mt-gc-12" />
@@ -203,9 +206,7 @@ onBeforeUnmount(() => {
     </div>
     <section class="mt-gc-12" data-ui="agent-history.pool">
       <GcSectionHeader variant="eyebrow" as="h3" :title="AGENT_RUN_COPY.poolHistory" />
-      <div v-if="poolPhase === 'unavailable'" data-ui="agent-history.pool-unavailable">
-        <GcButton size="row" @click="retryPool()">{{ AGENT_RUN_COPY.poolRetry }}</GcButton>
-      </div>
+      <div v-if="poolPhase === 'unavailable'" data-ui="agent-history.pool-unavailable" />
       <div v-else-if="availablePool" data-ui="agent-history.pool-ready">
         <GcSectionHeader variant="eyebrow" as="h4" :title="AGENT_RUN_COPY.poolBindings" class="mt-gc-12" />
         <GcEmptyState v-if="availablePool.bindings.length === 0" icon="agents" :line="AGENT_RUN_COPY.poolNoBindings" />

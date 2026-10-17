@@ -18,7 +18,7 @@ import type { DiffFile, DiffFileSummary, IpcError } from '@/types/generated/bind
 import { commands, commandsForOwner } from '@/api/ipcCommands'
 import { isSuperseded } from '@/utils/superseded'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { isJobSuperseded } from '@/utils/ipcError'
+import { isJobSuperseded, retryTransientRead } from '@/utils/ipcError'
 
 export function useWorktreeInspection() {
   const readCommands = commandsForOwner({})
@@ -61,10 +61,13 @@ export function useWorktreeInspection() {
   const error = ref<IpcError | null>(null)
   backgroundTasks.observeNotices(() => [error.value, loading.value] as const, ([failure, pending]) => {
     if (failure === null || path.value === null || pending || WORKTREE_MISSING_ERROR_CODES.has(failure.code)) return []
-    return [{ kind: 'message', input: { key: `worktree-inspection:${store.repoPath}:${path.value}`,
+    const inspectionPath = path.value
+    return [{ kind: 'message', input: { key: `worktree-inspection:${store.repoPath}:${inspectionPath}`,
       identity: { kind: 'worktree-inspection', subject: JSON.stringify([store.repoPath, path.value]) },
       failure: { kind: 'worktree-inspection', code: failure.code, repository: store.repoPath },
-      severity: 'error', source: WORKTREE_COPY.heading, text: failure.message } }]
+      severity: 'error', source: WORKTREE_COPY.heading, text: failure.message,
+      action: { label: WORKBENCH_COPY.retry, disabled: () => path.value !== inspectionPath || !ownsInspection(),
+        run: async () => { await inspect(inspectionPath, { comparison: comparison.value, selectedPath: selectedPath.value }) } } } }]
   }, { flush: 'sync' })
   const counts = useDiffFileStats()
   let generation = 0
@@ -139,7 +142,7 @@ export function useWorktreeInspection() {
       return
     }
     try {
-      const result = await readCommands.getDiffFile(capturedOpPath, { kind: comparison.value }, nextPath, null)
+      const result = await retryTransientRead(() => readCommands.getDiffFile(capturedOpPath, { kind: comparison.value }, nextPath, null))
       if (!current() || isSuperseded(result)) return
       if (worktreeGeneration !== store.worktreeGeneration) {
         error.value = { code: 'worktree_not_a_working_tree', message: WORKBENCH_COPY.worktreeMissing }
@@ -210,7 +213,7 @@ export function useWorktreeInspection() {
       return
     }
     try {
-      const result = await readCommands.listDiffFiles(capturedOpPath, { kind: listedComparison }, null)
+      const result = await retryTransientRead(() => readCommands.listDiffFiles(capturedOpPath, { kind: listedComparison }, null))
       if (!current()) return
       if (isSuperseded(result)) { superseded = true; return }
       if (worktreeGeneration !== store.worktreeGeneration || row.value === undefined || row.value.state === null || row.value.error !== null) {
@@ -270,7 +273,7 @@ export function useWorktreeInspection() {
       listLoading.value = true
       error.value = null
       try {
-        const result = await commands.getWorktreeState(isRemoteRepository(repository) ? capturedOperation : repository, nextPath)
+        const result = await retryTransientRead(() => commands.getWorktreeState(isRemoteRepository(repository) ? capturedOperation : repository, nextPath))
         if (request !== generation || repository !== store.repoPath || tabEpoch !== store.activeTabEpoch
           || worktreeGeneration !== store.worktreeGeneration || row.value?.worktree.path !== nextPath
           || operationPath.value !== capturedOperation || operationScope.value !== capturedScope) return
@@ -278,7 +281,9 @@ export function useWorktreeInspection() {
           if (WORKTREE_MISSING_ERROR_CODES.has(result.error.code)) backgroundTasks.recordFailure({
             kind: 'component-progress', repoPath: repository, subject: nextPath,
             identityKey: JSON.stringify([repository, nextPath]),
-          }, result.error.message, null, true, result.error.code)
+          }, result.error.message, { available: () => path.value === nextPath && ownsInspection(),
+            run: () => { void inspect(nextPath, { comparison: comparison.value, selectedPath: selectedPath.value }) } },
+          true, result.error.code)
           error.value = result.error
           return
         }

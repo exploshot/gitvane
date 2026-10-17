@@ -3,6 +3,7 @@ import type { Ref } from 'vue'
 import type { IssueHoverReference } from '@/composables/useIssueHovercard'
 import { ISSUE_ASSETS, ISSUE_ASSET_PNG_SIGNATURE } from '@/constants/issueAssets'
 import { commands } from '@/api/ipcCommands'
+import { retryTransientRead } from '@/utils/ipcError'
 export type IssueTrackerAssetOutcome = { kind: 'loaded'; bytes: Uint8Array } | { kind: 'missing' } | { kind: 'error' }
 interface Request { reference: IssueHoverReference; assetId: string; path: string; generation: number; resolve: (value: IssueTrackerAssetOutcome) => void }
 export function useIssueTrackerAssets(context: Readonly<Ref<string>>, repoPath: Readonly<Ref<string | null>>) {
@@ -17,7 +18,8 @@ export function useIssueTrackerAssets(context: Readonly<Ref<string>>, repoPath: 
   async function run(request: Request): Promise<void> {
     active += 1
     try {
-      const result = await commands.getIssueTrackerAsset(request.path, request.reference.connectionId, request.reference.issueId, request.assetId)
+      const result = await retryTransientRead(() => commands.getIssueTrackerAsset(request.path,
+        request.reference.connectionId, request.reference.issueId, request.assetId))
       if (disposed || request.generation !== generation) { request.resolve({ kind: 'missing' }); return }
       if (result.status === 'error') { request.resolve({ kind: 'error' }); return }
       const bytes = result.data

@@ -838,6 +838,9 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           provider: review.connectionId, repository: review.fullPath },
         severity: 'error', source: REVIEW_ANALYSIS_COPY.title, text: failure.message,
         detail: failure.details, action })
+      if (kind === REVIEW_FAILURE_SOURCE.analysis) useBackgroundTasksStore().recordFailure({
+        kind: 'review-analysis', subject: `${review.fullPath}#${review.number}`, identityKey: key,
+      }, failure.message, { available: canRetry, run: () => { void update.retry() } }, false, failure.code, key)
       this.failureScopes[key] = { scopeKey }
     },
     async requestFailedPages(ordinals: readonly number[], retry: boolean, refreshed = false): Promise<void> {

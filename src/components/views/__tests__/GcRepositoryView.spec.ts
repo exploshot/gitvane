@@ -833,13 +833,18 @@ describe('GcRepositoryView', () => {
     expect((wrapper.get('.repo-viewbar input[type="search"]').element as HTMLInputElement).value).toBe('retained history query')
   })
 
-  it('routes a visible historical diff retry through the selected commit action', async () => {
+  it('routes a historical diff retry through the message centre', async () => {
     const { store, wrapper } = mountView()
     store.$patch({ repoPath: '/repo', loadState: 'ready', commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout, selectedSha: childCommit.sha,
-      commitDiffLoadState: 'error', commitDiffError: { code: 'git', message: 'History unavailable' } })
+      commitDiffLoadState: 'idle', commitDiffError: null })
+    commands.listDiffFiles.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'History unavailable' } })
+    await store.loadCommitDiff()
     const retry = vi.spyOn(store, 'retryCommitDiff').mockResolvedValue()
     await nextTick()
-    await wrapper.get('[data-ui="repo.diff.retry"]').trigger('click')
+    expect(wrapper.find('[data-ui="repo.diff.retry"]').exists()).toBe(false)
+    const message = useMessagesStore().items.find(item => item.text === 'History unavailable')
+    expect(message?.action).toBeDefined()
+    await message?.action?.run()
     expect(retry).toHaveBeenCalledTimes(1)
   })
 
@@ -1990,7 +1995,10 @@ describe('repository view tab round trips', () => {
     expect(viewNotices(toasts).map(toast => toast.message)).toEqual([
       `${VIEW_STATE_COPY.comparisonUnavailable} ${VIEW_STATE_COPY.worktreeUnavailable('/linked')}`,
     ])
-    await wrapper.get('button.inspection-note').trigger('click')
+    expect(wrapper.find('button.inspection-note').exists()).toBe(false)
+    const message = useMessagesStore().items.find(item => item.text.includes('Inspection failed'))
+    expect(message?.action).toBeDefined()
+    await message?.action?.run()
     await flushPromises()
     expect(commands.getWorktreeState).toHaveBeenCalledTimes(2)
     expect(viewNotices(toasts)).toHaveLength(0)

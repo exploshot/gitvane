@@ -41,7 +41,9 @@ export function useSubmodules() {
     return [{ kind: 'message', input: { key: `subtree-list:${path}`,
       identity: { kind: 'submodule-inspection', subject: `${path}:subtree-list` },
       failure: { kind: 'submodule-inspection', code: error.code, repository: path },
-      severity: 'error', source: SUBMODULE_COPY.subtreesHeading, text: error.message } }]
+      severity: 'error', source: SUBMODULE_COPY.subtreesHeading, text: error.message,
+      action: { label: SUBMODULE_COPY.retry, disabled: () => disposed || repository.repoPath !== path,
+        run: () => loadSubtrees() } } }]
   })
   const listQueryKey = `${SUBMODULE_LIST_JOB_PREFIX}${crypto.randomUUID()}`
   const inspectQueryKey = `${SUBMODULE_INSPECT_JOB_PREFIX}${crypto.randomUUID()}`
@@ -365,6 +367,7 @@ export function useSubmodules() {
       subtrees.value = result.data.entries
       subtreeComplete.value = result.data.complete
       subtreeState.value = 'ready'
+      messages.dismissKey(`subtree-list:${path}`)
     } catch (reason: unknown) {
       if (!current()) return
       if (isJobSuperseded(reason)) { if (subtreeState.value === 'loading') subtreeState.value = 'idle'; return }
@@ -468,7 +471,7 @@ export function useSubmodules() {
     entries, issues, truncation, listState, listError, load, reload,
     selectedPath, selectedEntry, inspection, inspectState, inspectError, checkout, openable,
     select, clearInspection, issuesFor,
-    subtrees, subtreeComplete, subtreeState, subtreeError,
+    subtrees, subtreeComplete, subtreeState, subtreeError, loadSubtrees,
     isActionPending, actionError, uncancelledJobs,
     initSubmodule, syncSubmoduleUrl, updateSubmoduleToRecordedCommit, removeSubmodule,
     addSubtree, pullSubtree,

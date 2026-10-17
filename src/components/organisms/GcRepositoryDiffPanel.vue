@@ -36,7 +36,7 @@ const dependencyContext = computed<DependencyDiffContext | null>(() => {
   }
 })
 const diffContextKey = computed(() => JSON.stringify([props.contextKey ?? props.comparison, props.path]))
-const emit = defineEmits<{ close: []; focus: []; retry: [] }>()
+const emit = defineEmits<{ close: []; focus: [] }>()
 const settings = useSettingsStore()
 const context = useDiffContext(toRef(props, 'file'), computed(() => props.repoPath ?? null), {})
 const { gaps, hasExpanded } = context
@@ -188,7 +188,6 @@ function onInput(event: Event): void {
         {{ SOURCE_EDIT_COPY.label }} — {{ path }}
       </label>
       <div v-if="loading" />
-      <div v-else-if="error"><GcButton size="text" variant="link" type="button" data-ui="repo.diff.retry" class="ml-gc-8" @click="emit('retry')">{{ copy.retry }}</GcButton></div>
 
       <GcTextarea
         v-if="editorPhase !== 'unavailable' && editorPhase !== 'loading'"
@@ -248,7 +247,6 @@ function onInput(event: Event): void {
       class="code-scroll"
     >
       <div v-if="loading" />
-      <div v-else-if="error"><GcButton size="text" variant="link" type="button" data-ui="repo.diff.retry" class="ml-gc-8" @click="emit('retry')">{{ copy.retry }}</GcButton></div>
       <GcEmptyState v-else icon="folder" :line="DIFF_COPY.empty" />
     </div>
     <div

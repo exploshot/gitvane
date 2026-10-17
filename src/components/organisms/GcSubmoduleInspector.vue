@@ -45,7 +45,7 @@ const props = defineProps<{
   actionPending: boolean
 }>()
 const emit = defineEmits<{
-  close: []; retry: []; open: [workdirPath: string]
+  close: []; open: [workdirPath: string]
   init: []; syncUrl: []; update: []; remove: []
   pullSubtree: [prefix: string, remoteUrl: string, gitRef: string, squash: boolean]
 }>()
@@ -111,7 +111,6 @@ function confirmRemove(): void {
       <GcButton size="iconSmall" variant="mutedIcon" type="button" data-ui="submodule-inspector.close" :aria-label="copy.close" @click="emit('close')"><GcIcon name="x" aria-hidden="true" /></GcButton>
     </header>
 
-    <div v-if="error"><GcButton size="text" variant="link" type="button" data-ui="submodule-inspector.retry"  @click="emit('retry')">{{ copy.retry }}</GcButton></div>
 
     <dl v-if="entry" data-ui="submodule-inspector.entry" class="grid grid-cols-[max-content_1fr] gap-x-gc-8 gap-y-gc-4">
       <dt class="text-tx3">{{ copy.url }}</dt>

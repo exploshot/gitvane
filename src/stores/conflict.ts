@@ -10,6 +10,7 @@ import type { TabId } from '@/stores/workspace'
 import { activateTabSlice, registerTabSlice } from '@/stores/tabScope'
 import { commands } from '@/api/ipcCommands'
 import { useMessagesStore } from '@/stores/messages'
+import { retryTransientRead } from '@/utils/ipcError'
 import type { BranchIntegrationRequest, ConflictResolution, IpcError, MergeConflict, RebasePause } from '@/types/generated/bindings'
 
 interface ConflictAdmission {
@@ -26,11 +27,12 @@ function conflictFailureIdentity(repoPath: string | null, operation: ConflictFai
 }
 
 function publishConflictFailure(repoPath: string | null, error: IpcError, source: string,
-  operation: ConflictFailureOperation, subject: string | null = null): void {
+  operation: ConflictFailureOperation, subject: string | null = null,
+  action?: { label: string; run: () => Promise<void>; disabled: () => boolean }): void {
   const identity = conflictFailureIdentity(repoPath, operation, subject)
   useMessagesStore().add({ key: identity.subject, identity,
     failure: { kind: 'conflict', code: error.code, repository: repoPath }, severity: 'error',
-    source, text: error.message, detail: error.code })
+    source, text: error.message, detail: error.code, action })
 }
 
 function dismissConflictFailure(repoPath: string | null, operation: ConflictFailureOperation,
@@ -283,20 +285,28 @@ export const useConflictStore = defineStore('conflict', {
       }
       try {
         const result = admission === null
-          ? await commands.getMergeConflicts(repoPath)
-          : await commands.getBranchIntegrationConflicts(admission.repoPath, admission.sourceWorktreePath, repoPath, admission.request, admission.pause)
+          ? await retryTransientRead(() => commands.getMergeConflicts(repoPath))
+          : await retryTransientRead(() => commands.getBranchIntegrationConflicts(admission.repoPath, admission.sourceWorktreePath, repoPath, admission.request, admission.pause))
         const live = this.resolveTab(scope)
         if (live === null || generation !== live.handles.generation) return
         if (result.status === 'error') {
           live.state.loadState = 'error'
           live.state.error = result.error
-          publishConflictFailure(repoPath, result.error, CONFLICT_COPY.loading, 'load')
+          publishConflictFailure(repoPath, result.error, CONFLICT_COPY.loading, 'load', null, {
+            label: CONFLICT_COPY.retryLoad,
+            disabled: () => this.resolveTab(scope)?.state.repoPath !== repoPath,
+            run: () => this.loadConflicts(repoPath, scope, admission),
+          })
           return
         }
         if (!isMergeConflictArray(result.data)) {
           live.state.loadState = 'error'
           live.state.error = { code: 'validation', message: CONFLICT_COPY.invalid }
-          publishConflictFailure(repoPath, live.state.error, CONFLICT_COPY.loading, 'load')
+          publishConflictFailure(repoPath, live.state.error, CONFLICT_COPY.loading, 'load', null, {
+            label: CONFLICT_COPY.retryLoad,
+            disabled: () => this.resolveTab(scope)?.state.repoPath !== repoPath,
+            run: () => this.loadConflicts(repoPath, scope, admission),
+          })
           return
         }
         live.state.conflicts = result.data
@@ -308,7 +318,11 @@ export const useConflictStore = defineStore('conflict', {
         if (live === null || generation !== live.handles.generation) return
         live.state.loadState = 'error'
         live.state.error = conflictError(reason)
-        publishConflictFailure(repoPath, live.state.error, CONFLICT_COPY.loading, 'load')
+        publishConflictFailure(repoPath, live.state.error, CONFLICT_COPY.loading, 'load', null, {
+          label: CONFLICT_COPY.retryLoad,
+          disabled: () => this.resolveTab(scope)?.state.repoPath !== repoPath,
+          run: () => this.loadConflicts(repoPath, scope, admission),
+        })
       }
     },
     rowFor(path: string, tabId: TabId | null = null): ConflictRow | null {

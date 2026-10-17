@@ -129,15 +129,16 @@ describe('GcCommitGraphPanel', () => {
     expect(messages[0]).toMatchObject({ severity: 'error', text: 'History page failed', count: 1 })
     expect(toasts).toHaveLength(1)
     expect(toasts[0]).toMatchObject({ key: messages[0]?.key, kind: 'error', message: 'History page failed', journaled: true })
-    const retry = wrapper.get('[data-ui="history-pages.retry"]')
-    await retry.trigger('click')
+    expect(wrapper.find('[data-ui="history-pages.retry"]').exists()).toBe(false)
+    expect(messages[0]?.action).toBeDefined()
+    await useMessagesStore().act(messages[0]!.id)
     await flushPromises()
 
     expect(commands.getCommitGraphPage).toHaveBeenCalledTimes(2)
     expect(wrapper.find('[data-ui="history-pages.retry"]').exists()).toBe(false)
   })
 
-  it('keeps page retry visible when the graph has no rows', async () => {
+  it('keeps page recovery in the message centre when the graph has no rows', async () => {
     const { store, wrapper } = mountPanel()
     store.$patch({ repoPath: REPO_PATH, commitGraph: [], branches: [branch], loadState: 'ready' })
     await wrapper.setProps({ query: 'feature' })
@@ -150,7 +151,10 @@ describe('GcCommitGraphPanel', () => {
     await flushPromises()
 
     expect(wrapper.findComponent({ name: LIST_NAME }).exists()).toBe(false)
-    await wrapper.get('[data-ui="history-pages.retry"]').trigger('click')
+    expect(wrapper.find('[data-ui="history-pages.retry"]').exists()).toBe(false)
+    const message = useMessagesStore().items[0]
+    expect(message?.action).toBeDefined()
+    await useMessagesStore().act(message!.id)
     await flushPromises()
 
     expect(commands.getCommitGraphPage).toHaveBeenCalledTimes(2)

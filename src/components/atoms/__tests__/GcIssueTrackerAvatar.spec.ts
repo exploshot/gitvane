@@ -5,11 +5,14 @@ import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
 import type { IssueHoverContext } from '@/composables/issueHoverContext'
 import { ISSUE_ASSET_COPY } from '@/constants/issueAssets'
 import { ref } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
+import { useMessagesStore } from '@/stores/messages'
 const NativeURL = URL
 const create = vi.fn()
 const revoke = vi.fn()
 enableAutoUnmount(afterEach)
 beforeEach(() => {
+  setActivePinia(createPinia())
   vi.clearAllMocks()
   vi.stubGlobal('URL', class extends NativeURL { static createObjectURL = create; static revokeObjectURL = revoke })
   create.mockReturnValueOnce('blob:avatar-one').mockReturnValueOnce('blob:avatar-two')
@@ -40,11 +43,13 @@ it('does not allocate a URL for a late reply belonging to a recycled issue', asy
   expect(create).not.toHaveBeenCalled(); expect(wrapper.text()).toBe('GR')
   expect(load).toHaveBeenLastCalledWith({ connectionId: 'work', issueId: 'NGG-2' }, 'avatar')
 })
-it('surfaces asset failures and retries on request', async () => {
+it('publishes asset failure recovery in the message centre', async () => {
   const load = vi.fn().mockResolvedValueOnce({ kind: 'error' }).mockResolvedValueOnce({ kind: 'loaded', bytes: new Uint8Array([1]) })
   const failed = render(load); await flushPromises()
-  expect(failed.get('button').attributes('aria-label')).toBe(ISSUE_ASSET_COPY.retry)
-  await failed.get('button').trigger('click'); await flushPromises()
+  expect(failed.find('button').exists()).toBe(false)
+  const message = useMessagesStore().items[0]
+  expect(message?.action?.label).toBe(ISSUE_ASSET_COPY.retry)
+  await useMessagesStore().act(message!.id); await flushPromises()
   expect(load).toHaveBeenCalledTimes(2)
   expect(failed.find('img').exists()).toBe(true)
   failed.unmount()

@@ -24,7 +24,7 @@ import { useRepositoryStore } from '@/stores/repository';
 import { useIssueFlowDraftStore } from '@/stores/issueFlowDraft';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { commands } from '@/api/ipcCommands';
-import { ipcErrorCode } from '@/utils/ipcError';
+import { ipcErrorCode, retryTransientRead } from '@/utils/ipcError';
 import type { ProviderIssue, ProviderRepository, RepositoryTrackerBinding, TrackerIssuePreview } from '@/types/generated/bindings';
 
 
@@ -133,7 +133,7 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
     trackerDetailFailureCode.value = null
     if (path === null) { trackerDetail.value = { kind: 'unavailable', reason: copy.unavailable }; return }
     try {
-      const result = await commands.getIssueTrackerPreview(path, entry.issue.connectionId, entry.issue.issueId)
+      const result = await retryTransientRead(() => commands.getIssueTrackerPreview(path, entry.issue.connectionId, entry.issue.issueId))
       if (request !== detailRequest.value || path !== props.repoPath || selectedRow.value?.key !== entry.key) return
       if (result.status === 'error') {
         if (classifyProviderRepositoryError(result.error) === 'unavailable') { unavailableRepository(result.error); return }
@@ -194,9 +194,11 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
       || state.value.kind === 'credentialStoreUnavailable' })
   useStoreStatusTask({ kind: 'component-progress', active: () => detailLoading.value,
     repoPath: () => props.repoPath, subject: () => selectedRow.value?.kind === 'tracker' ? copy.detailLoading : copy.details,
-    identityKey: () => JSON.stringify([props.repoPath, selectedKey.value, detailRequest.value]),
+    identityKey: () => JSON.stringify([props.repoPath, selectedKey.value]),
     failure: () => selectedRow.value?.kind === 'tracker' && trackerDetail.value.kind === 'unavailable' ? trackerDetail.value.reason : null,
-    failureCode: () => trackerDetailFailureCode.value })
+    failureCode: () => trackerDetailFailureCode.value,
+    retry: () => ({ available: () => selectedRow.value?.kind === 'tracker' && !detailLoading.value,
+      run: () => { void loadTrackerDetail() } }) })
 
   function clearSyncTimer(): void { if (syncTimer !== undefined) clearTimeout(syncTimer); syncTimer = undefined }
   function scheduleSync(): void {

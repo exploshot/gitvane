@@ -3,7 +3,7 @@ import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import type { UnlistenFn } from '@tauri-apps/api/event'
 
-import { isJobSuperseded, toIpcError } from '@/utils/ipcError'
+import { isJobSuperseded, retryTransientRead, toIpcError } from '@/utils/ipcError'
 import { isRecord } from '@/composables/validation'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import {
@@ -439,7 +439,7 @@ export const ipcForeignStackSource: StackForeignStackSource = {
     const detections: ForeignStackProbeResult[] = []
     for (const tool of FOREIGN_STACK_TOOLS) {
       try {
-        const result = await commands.previewStackImport(repoPath, tool)
+        const result = await retryTransientRead(() => commands.previewStackImport(repoPath, tool))
         if (result.status === 'error') {
           const refusal = result.error.refusal?.kind === 'stack' ? result.error.refusal.reason : null
           if (refusal === 'foreignSchemaUnsupported') detections.push({ kind: 'unsupportedVersion', tool, detail: result.error.message })
@@ -702,7 +702,7 @@ export const useStacksStore = defineStore('stacks', {
       state.branchSummaries = []
       state.branchSummaryError = null
       try {
-        const result = await commands.readStackBranchSummaries(repoPath, stack)
+        const result = await retryTransientRead(() => commands.readStackBranchSummaries(repoPath, stack))
         if (this.branchSummaryGenerations[key] !== generation || this.generations[repoPath] !== repositoryGeneration
           || state.selectedStackId !== stack.id || state.repositoryLoadGeneration !== repositoryLoadGeneration
           || state.discoveryState !== 'available') return
@@ -731,7 +731,10 @@ export const useStacksStore = defineStore('stacks', {
         state.branchSummaryError = stackIpcError(reason)
         recordRepositoryUnavailable(state, state.branchSummaryError)
         state.branchSummaryState = 'error'
-        publishStackFailure(repoPath, `branch-summary:${stack.id}`, STACK_ROW_COPY.branchDetailsLoading, state.branchSummaryError)
+        publishStackFailure(repoPath, `branch-summary:${stack.id}`, STACK_ROW_COPY.branchDetailsLoading,
+          state.branchSummaryError, { label: BACKGROUND_TASK_COPY.retry,
+            disabled: () => state.selectedStackId !== stack.id || state.discoveryState !== 'available',
+            run: () => this.readBranchSummaries(repoPath, stack) })
       }
     },
     async adoptBranchTip(repoPath: string, stack: Stack, branchName: string): Promise<boolean> {
@@ -1434,18 +1437,20 @@ export const useStacksStore = defineStore('stacks', {
       state.restorePointOperationErrors = {}
       state.restorePoints = []
       try {
-        const result = await commands.listStackRestorePoints(repoPath)
+        const result = await retryTransientRead(() => commands.listStackRestorePoints(repoPath))
         if (this.restorePointGenerations[repoPath] !== generation) return
         if (result.status === 'error') {
           state.restorePointError = result.error
           state.restorePointLoadState = 'error'
-          publishStackFailure(repoPath, 'restore-points', STACK_COPY.restorePointsLoading, result.error)
+          publishStackFailure(repoPath, 'restore-points', STACK_COPY.restorePointsLoading, result.error,
+            { label: BACKGROUND_TASK_COPY.retry, run: () => this.loadRestorePoints(repoPath) })
           return
         }
         if (!isStackRestorePointList(result.data)) {
           state.restorePointError = malformedPayloadError()
           state.restorePointLoadState = 'error'
-          publishStackFailure(repoPath, 'restore-points', STACK_COPY.restorePointsLoading, state.restorePointError)
+          publishStackFailure(repoPath, 'restore-points', STACK_COPY.restorePointsLoading, state.restorePointError,
+            { label: BACKGROUND_TASK_COPY.retry, run: () => this.loadRestorePoints(repoPath) })
           return
         }
         state.restorePoints = [...result.data].sort((left, right) => {
@@ -1459,7 +1464,7 @@ export const useStacksStore = defineStore('stacks', {
         })
         for (const operationId of new Set(result.data.map((point) => point.operationId))) {
           try {
-            const operation = await commands.getStackOperation(repoPath, operationId)
+            const operation = await retryTransientRead(() => commands.getStackOperation(repoPath, operationId))
             if (this.restorePointGenerations[repoPath] !== generation) return
             if (operation.status === 'error') {
               state.restorePointOperationErrors[operationId] = operation.error
@@ -1490,7 +1495,8 @@ export const useStacksStore = defineStore('stacks', {
         if (this.restorePointGenerations[repoPath] !== generation) return
         state.restorePointError = toIpcError(reason, STACK_COPY.ipcFailed)
         state.restorePointLoadState = 'error'
-        publishStackFailure(repoPath, 'restore-points', STACK_COPY.restorePointsLoading, state.restorePointError)
+        publishStackFailure(repoPath, 'restore-points', STACK_COPY.restorePointsLoading, state.restorePointError,
+          { label: BACKGROUND_TASK_COPY.retry, run: () => this.loadRestorePoints(repoPath) })
       }
     },
     async loadRecoveries(repoPath: string): Promise<void> {
@@ -1539,16 +1545,18 @@ export const useStacksStore = defineStore('stacks', {
       const failureSubject = `upstream-merge:${JSON.stringify([stackId, probe.parentTipOid, probe.forkOid,
         probe.upstreamTipOid, providerHint])}`
       try {
-        const result = await commands.detectStackMerge(repoPath, probe.parentTipOid, probe.forkOid, probe.upstreamTipOid, providerHint)
+        const result = await retryTransientRead(() => commands.detectStackMerge(repoPath, probe.parentTipOid, probe.forkOid, probe.upstreamTipOid, providerHint))
         if (this.generations[repoPath] !== repositoryGeneration || state.discoveryState !== 'available') return false
         if (result.status === 'error') {
           state.upstreamMergeError = result.error
-          publishStackFailure(repoPath, failureSubject, STACK_COPY.upstreamMergeBannerHeading, result.error)
+          publishStackFailure(repoPath, failureSubject, STACK_COPY.upstreamMergeBannerHeading, result.error,
+            { label: BACKGROUND_TASK_COPY.retry, run: async () => { await this.checkUpstreamMerge(repoPath, stackId, probe, providerHint) } })
           return false
         }
         if (!isStackMergeDetection(result.data)) {
           state.upstreamMergeError = malformedPayloadError()
-          publishStackFailure(repoPath, failureSubject, STACK_COPY.upstreamMergeBannerHeading, state.upstreamMergeError)
+          publishStackFailure(repoPath, failureSubject, STACK_COPY.upstreamMergeBannerHeading, state.upstreamMergeError,
+            { label: BACKGROUND_TASK_COPY.retry, run: async () => { await this.checkUpstreamMerge(repoPath, stackId, probe, providerHint) } })
           return false
         }
         resolveStackFailure(repoPath, failureSubject)
@@ -1566,7 +1574,8 @@ export const useStacksStore = defineStore('stacks', {
       } catch (reason: unknown) {
         if (this.generations[repoPath] !== repositoryGeneration || state.discoveryState !== 'available') return false
         state.upstreamMergeError = toIpcError(reason, STACK_COPY.ipcFailed)
-        publishStackFailure(repoPath, failureSubject, STACK_COPY.upstreamMergeBannerHeading, state.upstreamMergeError)
+        publishStackFailure(repoPath, failureSubject, STACK_COPY.upstreamMergeBannerHeading, state.upstreamMergeError,
+          { label: BACKGROUND_TASK_COPY.retry, run: async () => { await this.checkUpstreamMerge(repoPath, stackId, probe, providerHint) } })
         return false
       }
     },
@@ -1709,6 +1718,7 @@ export const useStacksStore = defineStore('stacks', {
           identity: { kind: 'stack-import', subject: `${repoPath}:detection` },
           severity: 'error', source: STACK_COPY.importPreviewHeading, text: detectionError.message,
           detail: detectionError.code,
+          action: { label: BACKGROUND_TASK_COPY.retry, run: () => this.detectImportable(repoPath, source) },
         })
         else messages.dismissKey(`stack-import-detection:${repoPath}`)
         for (const detection of successfulDetections) {
@@ -1765,7 +1775,8 @@ export const useStacksStore = defineStore('stacks', {
         messages.add({ key: `stack-import-detection:${repoPath}`,
           identity: { kind: 'stack-import', subject: `${repoPath}:detection` },
           severity: 'error', source: STACK_COPY.importPreviewHeading, text: state.importDetectionError.message,
-          detail: state.importDetectionError.code })
+          detail: state.importDetectionError.code,
+          action: { label: BACKGROUND_TASK_COPY.retry, run: () => this.detectImportable(repoPath, source) } })
       } finally {
         if (this.importDetectionGenerations[repoPath] === generation) state.importDetectionBusy = false
       }

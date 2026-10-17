@@ -1,18 +1,19 @@
 import { computed, markRaw, onScopeDispose, ref, shallowRef, watch } from 'vue'
 
-import { errorMessage, isJobSuperseded } from '@/utils/ipcError'
+import { errorMessage, isJobSuperseded, isTransientBusy } from '@/utils/ipcError'
 import { appendPendingEdge } from '@/composables/graphPendingEdges'
 import { graphSeedFilterFor } from '@/composables/graphSeedFilter'
 import { graphPinFor } from '@/composables/graphPin'
 import { graphPageRefsBySha, isGraphPageRef } from '@/composables/graphPageRefs'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { GRAPH_PAGES } from '@/constants/graphPages'
+import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { useSettingsStore } from '@/stores/settings'
 import { useMessagesStore } from '@/stores/messages'
 import { isGraphLayout, useRepositoryStore } from '@/stores/repository'
 import { commands, commandsForOwner } from '@/api/ipcCommands'
 import { isSuperseded } from '@/utils/superseded'
-import type { BranchRef, GraphCursor, GraphPage, GraphPageRef, GraphRefsPage, JobId } from '@/types/generated/bindings'
+import type { BranchRef, GraphCursor, GraphPage, GraphPageRef, GraphRefsPage, IpcError, JobId, Result } from '@/types/generated/bindings'
 import { issueJobId } from '@/utils/jobId'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 
@@ -65,10 +66,12 @@ export function useGraphPages() {
   const activeJob = shallowRef<JobId | null>(null)
   let pendingEdges = new Map<string, number[]>()
   let ownedGraph = repository.commitGraph
-  function reportFailure(message: string): void {
+  function reportFailure(message: string, retry: () => Promise<void> = async () => { await loadMore() }): void {
     error.value = message
     useMessagesStore().add({ key: `history-pages:${repository.repoPath}`, severity: 'error',
-      source: GRAPH_PAGES.errorSource, text: message })
+      source: GRAPH_PAGES.errorSource, text: message,
+      action: { label: GRAPH_PAGES.retry, disabled: () => disposed || busy.value || repository.repoPath === null
+        || repository.loadState !== 'ready', run: retry } })
   }
   const pinnedSha = () => {
     const pinned = graphPinFor(repository.repoPath)
@@ -92,9 +95,9 @@ export function useGraphPages() {
     try {
       const result = await commands.cancelJob({ job, reason: 'requestedByUser' })
       if (current() && result.status === 'error' && result.error.code !== 'job_not_found'
-        && !isJobSuperseded(result.error)) reportFailure(result.error.message)
+        && !isJobSuperseded(result.error)) reportFailure(result.error.message, () => cancel())
     } catch (reason: unknown) {
-      if (current() && !isJobSuperseded(reason)) reportFailure(errorMessage(reason, GRAPH_PAGES.cancelFailed))
+      if (current() && !isJobSuperseded(reason)) reportFailure(errorMessage(reason, GRAPH_PAGES.cancelFailed), () => cancel())
     }
   }
   function cancel(): Promise<void> { return stop(true) }
@@ -112,6 +115,27 @@ export function useGraphPages() {
   watch(() => repository.graphRefreshRevision, () => {
     if (scope() === ownedScope && (initialized.value || busy.value)) reset()
   }, { flush: 'sync' })
+
+  async function readPage<T>(read: (job: JobId) => Promise<Result<T, IpcError>>, current: () => boolean): Promise<Result<T, IpcError> | null> {
+    for (let attempt = 1; attempt <= TRANSIENT_READ_RETRY.attempts; attempt += 1) {
+      const job = await issueJobId(queryKey)
+      if (!current()) return null
+      activeJob.value = job
+      try {
+        const result = await read(job)
+        if (!current()) return null
+        if (result.status !== 'error' || !isTransientBusy(result.error) || attempt === TRANSIENT_READ_RETRY.attempts) return result
+      } catch (reason: unknown) {
+        if (!current() || !isTransientBusy(reason) || attempt === TRANSIENT_READ_RETRY.attempts) throw reason
+      } finally {
+        if (activeJob.value === job) activeJob.value = null
+      }
+      await new Promise<void>(resolve => setTimeout(resolve,
+        TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1)))
+      if (!current()) return null
+    }
+    return null
+  }
 
   async function loadMore(target: string | null = null): Promise<boolean> {
     if (disposed || busy.value || repository.repoPath === null || repository.loadState !== 'ready') return false
@@ -137,13 +161,11 @@ export function useGraphPages() {
           if (target !== null) error.value = GRAPH_PAGES.unavailable
           return target === null
         }
-        const job = await issueJobId(queryKey)
-        if (!current()) return false
-        activeJob.value = job
         const requestedCursor = cursor.value
-        const result = await readCommands.getCommitGraphPage(path, { cursor: requestedCursor, limit: Math.min(performance.graphPageSize, performance.graphNodeLimit - previous.length), seedFilter: graphSeedFilterFor(path), pinnedSha: pinnedSha() }, job)
-        if (!current()) return false
-        activeJob.value = null
+        const result = await readPage(job => readCommands.getCommitGraphPage(path, { cursor: requestedCursor,
+          limit: Math.min(performance.graphPageSize, performance.graphNodeLimit - previous.length),
+          seedFilter: graphSeedFilterFor(path), pinnedSha: pinnedSha() }, job), current)
+        if (!current() || result === null) return false
         if (isSuperseded(result)) return false
         if (result.status === 'error') {
           if (!isJobSuperseded(result.error)) reportFailure(result.error.message)
@@ -165,12 +187,9 @@ export function useGraphPages() {
           let offset: number | null = 0
           let totalRefs: number | null = null
           while (offset !== null && current()) {
-            const refsJob = await issueJobId(queryKey)
-            if (!current()) return false
-            activeJob.value = refsJob
-            const refsResult = await readCommands.getCommitGraphRefsPage(path, { snapshotId: page.snapshotId, offset }, refsJob)
-            if (!current()) return false
-            activeJob.value = null
+            const refsResult = await readPage(job => readCommands.getCommitGraphRefsPage(path,
+              { snapshotId: page.snapshotId, offset }, job), current)
+            if (!current() || refsResult === null) return false
             if (isSuperseded(refsResult)) return false
             if (refsResult.status === 'error') {
               if (!isJobSuperseded(refsResult.error)) reportFailure(refsResult.error.message)

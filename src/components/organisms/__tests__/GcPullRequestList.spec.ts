@@ -155,18 +155,13 @@ describe('GcPullRequestList', () => {
     else expect(wrapper.text()).not.toContain(expectedText)
   })
 
-  it('NGG-1671 names the repository in the sync failure and offers Retry', async () => {
+  it('keeps sync failure recovery out of the list', async () => {
     const { wrapper, store } = mountList()
     store.$patch({ repository, items: [], loadState: 'ready', syncState: 'error' as const, syncError: PR_DASHBOARD_COPY.syncError })
-    const refresh = vi.spyOn(store, 'refresh').mockResolvedValue()
     await wrapper.vm.$nextTick()
 
     expect(wrapper.text()).not.toContain(PR_DASHBOARD_COPY.syncErrorFor(repository.fullPath))
-    const retry = wrapper.find('[data-ui="pull-request-list.retry-sync"]')
-    expect(retry.exists()).toBe(true)
-    expect(retry.text()).toBe(PR_DASHBOARD_COPY.retrySync)
-    await retry.trigger('click')
-    expect(refresh).toHaveBeenCalledOnce()
+    expect(wrapper.find('[data-ui="pull-request-list.retry-sync"]').exists()).toBe(false)
   })
 
   it('keeps loaded rows when a later page fails without exposing a raw error', async () => {

@@ -428,9 +428,6 @@ async function onSelect(sha: string): Promise<void> {
           :reveal-target="revealTarget" :worktrees="worktrees" :selected-worktree="selectedWorktree" :widths="widths" class="min-h-0 flex-1"
           @select="onSelect" @inspect-worktree="emit('inspectWorktree', $event)" @rail-width="requiredRail = $event" @scrollbar-width="scrollbarWidth = $event" />
       </GcCommitGraphView>
-      <div v-if="query.trim() && pages.error.value !== null" class="flex shrink-0 justify-center border-t border-bd p-gc-8">
-        <GcButton data-ui="history-pages.retry" :disabled="pages.busy.value" @click="pages.loadMore()">{{ INDEX_COPY.retry }}</GcButton>
-      </div>
     </div>
     <GcModal v-if="promptCopy !== null" open :title="promptCopy.title" @close="prompt = null">
       <div class="flex flex-col gap-gc-8">

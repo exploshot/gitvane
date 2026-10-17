@@ -12,9 +12,10 @@ export function feedbackFailureKey(operation: FeedbackOperation): string {
 export const useFeedbackStore = defineStore('feedback', {
   state: () => ({ successCount: 0 }),
   actions: {
-    reportFailure(failure: string, operation: 'load' | 'submit'): void {
+    reportFailure(failure: string, operation: 'load' | 'submit', retry?: () => Promise<void>): void {
       useMessagesStore().add({ key: feedbackFailureKey(operation), severity: 'error',
-        source: FEEDBACK_COPY.title, text: failure })
+        source: FEEDBACK_COPY.title, text: failure,
+        action: retry === undefined ? undefined : { label: FEEDBACK_COPY.retry, run: retry } })
     },
     reportInvalidEmail(): void {
       useMessagesStore().add({ key: 'feedback:invalid-email', severity: 'error',

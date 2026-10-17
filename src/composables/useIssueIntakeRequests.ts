@@ -14,6 +14,7 @@ import { isRepositoryAuthorizationError, isUnavailableRemoteSessionError, isUnav
 import { classifyProviderRepositoryError } from '@/composables/providerRepositoryErrors';
 import { REVIEW_RATE_LIMIT_PATTERN, REVIEW_RATE_LIMIT_RETRY_PATTERN } from '@/constants/reviewTabs';
 import { errorMessage, ipcErrorCode, isTransientBusy } from '@/utils/ipcError';
+import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh';
 import type { ProviderIssue, ProviderRepository, RepositoryTrackerBinding, TrackerIssuePreview, TrackerIssueListFailure } from '@/types/generated/bindings';
 import type { IssueIntakeState, IssueDetailState } from '@/composables/useIssueIntake';
 
@@ -28,6 +29,8 @@ async function retryBusy<T extends { status: 'ok' | 'error'; error?: unknown }>(
     } catch (reason: unknown) {
       if (!isTransientBusy(reason) || attempt >= ISSUE_TRANSIENT_MAX_ATTEMPTS) throw reason
     }
+    await new Promise<void>(resolve => setTimeout(resolve,
+      TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1)))
   }
 }
 interface IssueIntakeRequestsContext {

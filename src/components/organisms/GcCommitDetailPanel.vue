@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
-import GcButton from '@/components/atoms/GcButton.vue'
 import GcIssueText from '@/components/molecules/GcIssueText.vue'
 import { storeToRefs } from 'pinia'
 import { computed, onScopeDispose, ref, watch } from 'vue'
@@ -234,7 +233,6 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
         v-else-if="commitDiffError !== null && pathedFiles.length === 0"
         class="px-gc-16 py-gc-12 text-gc-12"
       >
-        <GcButton size="text" variant="link" type="button" data-commit-diff-retry class="ml-gc-8" @click="store.retryCommitDiff()">{{ REPOSITORY_COPY.retry }}</GcButton>
       </p>
       <GcEmptyState
         v-else-if="pathedFiles.length === 0"
@@ -257,7 +255,6 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
           v-if="commitDiffError !== null"
           class="px-gc-16 text-gc-12"
         >
-          <GcButton size="text" variant="link" type="button" data-commit-diff-retry class="ml-gc-8" :disabled="commitDiffLoadState === 'loading'" @click="store.retryCommitDiff()">{{ REPOSITORY_COPY.retry }}</GcButton>
         </p>
         <div class="py-gc-6" data-diff-stats-list>
           <GcContextMenu

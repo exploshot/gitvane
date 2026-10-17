@@ -5,7 +5,7 @@ import { trackerFailureDetail } from '@/composables/issueErrors'
 import type { IssueBindingFailure } from '@/composables/issueReferences'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import { ISSUE_TRACKER_COPY as copy } from '@/constants/issueTracker'
-import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, retryTransientRead } from '@/utils/ipcError'
 import { commands } from '@/api/ipcCommands'
 import { useMessagesStore } from '@/stores/messages'
 import type { IpcError, RepositoryTrackerBinding, TrackerConnection, TrackerConnectOutcome, TrackerProjectLookupFailure } from '@/types/generated/bindings'
@@ -49,7 +49,8 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
     const identity = failureIdentity(operation, subject)
     useMessagesStore().add({ key: identity.subject, identity,
       failure: { kind: 'issue-tracker', code, repository: failureScope(operation) },
-      severity: 'error', source: copy.title, text: failure })
+      severity: 'error', source: copy.title, text: failure,
+      action: operation === 'load' ? { label: copy.retry, run: load } : undefined })
   }
   function dismissIssueTrackerFailure(operation: IssueTrackerOperation, subject: string | null = null): void {
     useMessagesStore().dismissIdentity(failureIdentity(operation, subject),
@@ -63,8 +64,8 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
     loading.value = true; error.value = null; bindingFailure.value = null; bindings.value = []; lookupFailures.value = []
     try {
       const [listed, configured] = await Promise.all([
-        commands.listIssueTrackerConnections(),
-        path === null ? Promise.resolve(null) : commands.getIssueTrackerBindings(path, false),
+        retryTransientRead(() => commands.listIssueTrackerConnections()),
+        path === null ? Promise.resolve(null) : retryTransientRead(() => commands.getIssueTrackerBindings(path, false)),
       ])
       if (token !== request) return
       if (listed.status === 'error') { publishIssueTrackerFailure('load', listed.error.code, message(listed.error)); return }
@@ -95,7 +96,7 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
     finally { if (token === request) loading.value = false }
   }
   async function listConnections() {
-    return commands.listIssueTrackerConnections()
+    return retryTransientRead(() => commands.listIssueTrackerConnections())
   }
   function setRepository(path: string | null): void {
     const changed = repoPath.value !== path
@@ -132,8 +133,8 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
     if (recovery.value !== null && (recovery.value.connection.connectionId !== connection.connectionId || recovery.value.connection.baseUrl !== connection.baseUrl)) { publishIssueTrackerFailure('connect', 'validation', copy.partial, connection.connectionId); return }
     await mutate('connect', connection.connectionId, async isCurrent => {
       const result = connection.source === 'jira'
-        ? await commands.connectJiraIssueTracker(connection, email, token)
-        : await commands.connectIssueTracker(connection, token)
+        ? await retryTransientRead(() => commands.connectJiraIssueTracker(connection, email, token))
+        : await retryTransientRead(() => commands.connectIssueTracker(connection, token))
       if (!isCurrent()) return
       if (result.status === 'error') { publishIssueTrackerFailure('connect', result.error.code, message(result.error), connection.connectionId); return }
       if (result.data.kind === 'partial') { recovery.value = result.data; reportPartial(result.data); return }
@@ -145,7 +146,7 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
   }
   async function disconnect(connection: TrackerConnection): Promise<void> {
     await mutate('disconnect', connection.connectionId, async isCurrent => {
-      const result = await commands.disconnectIssueTracker(connection)
+      const result = await retryTransientRead(() => commands.disconnectIssueTracker(connection))
       if (!isCurrent()) return
       if (result.status === 'error') { publishIssueTrackerFailure('disconnect', result.error.code, message(result.error), connection.connectionId); return }
       if (recovery.value?.connection.connectionId === connection.connectionId) recovery.value = null
@@ -164,7 +165,7 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
     }
     catch { publishIssueTrackerFailure('save-prefixes', 'validation', copy.invalidPrefixes, connectionId); return }
     await mutate('save-prefixes', connectionId, async isCurrent => {
-      const result = await commands.putIssueTrackerBinding(binding)
+      const result = await retryTransientRead(() => commands.putIssueTrackerBinding(binding))
       if (!isCurrent()) return
       if (result.status === 'error') publishIssueTrackerFailure('save-prefixes', result.error.code, message(result.error), connectionId)
       else {
@@ -177,7 +178,7 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
     const path = repoPath.value
     if (path === null) return
     await mutate('remove-prefixes', connectionId, async isCurrent => {
-      const result = await commands.removeIssueTrackerBinding(path, connectionId)
+      const result = await retryTransientRead(() => commands.removeIssueTrackerBinding(path, connectionId))
       if (!isCurrent()) return
       if (result.status === 'error') publishIssueTrackerFailure('remove-prefixes', result.error.code, message(result.error), connectionId)
       else {

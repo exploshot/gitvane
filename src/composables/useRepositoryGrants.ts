@@ -5,6 +5,7 @@ import { worktreeError } from '@/composables/useWorktrees'
 import { commands } from '@/api/ipcCommands'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
+import { retryTransientRead } from '@/utils/ipcError'
 import type { IpcError, RepositoryGrantView } from '@/types/generated/bindings'
 
 export function useRepositoryGrants() {
@@ -24,7 +25,7 @@ export function useRepositoryGrants() {
     loading.value = true
     error.value = null
     try {
-      const result = await commands.listRepositoryGrants()
+      const result = await retryTransientRead(() => commands.listRepositoryGrants())
       if (request !== generation) return
       if (result.status === 'error') {
         error.value = result.error

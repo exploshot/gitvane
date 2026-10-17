@@ -47,7 +47,7 @@ function releaseHeld(entry: BusConversationEntry): void {
     <GcSectionHeader variant="panel" :title="AGENT_BUS_COPY.title" />
     <div v-if="bus.phase === 'unavailable'" data-ui="agent-bus.unavailable" />
     <div v-else-if="bus.phase === 'loading'" />
-    <div v-else-if="bus.phase === 'error'"><GcButton @click="bus.open(principalId)">{{ AGENT_BUS_COPY.retry }}</GcButton></div>
+    <div v-else-if="bus.phase === 'error'" />
     <template v-else-if="bus.phase === 'ready'">
       <GcFormField class="block text-gc-12 text-tx2" :label="AGENT_BUS_COPY.mailbox">
         

@@ -13,7 +13,7 @@ const { grants, authorizing, loading, error, revokingIdentity, staleIdentity, lo
     :load="load" :revoke="grant => revoke(grant.identity)" :loading="loading"
     :load-error="error" :stale-identity="staleIdentity"
     ui="repo.grants" :loading-text="copy.loading" :empty-text="copy.empty"
-    :retry-text="copy.retry" :revoke-text="copy.revoke" :revoking-text="copy.revoking"
+    :revoke-text="copy.revoke" :revoking-text="copy.revoking"
     :confirm-body="copy.confirmBody" :confirm-cancel="copy.confirmCancel"
     :confirm-confirm="copy.confirmConfirm" :confirm-title="grant => copy.confirmTitle(grant.canonicalPath)"
     :stale-notice="copy.staleNotice">

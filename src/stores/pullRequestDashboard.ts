@@ -24,6 +24,7 @@ import {
 import type { PrEmptyStateKind, PrFilterPillId, PrSortOptionId } from '@/constants/pullRequestDashboard'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
+import { errorMessage } from '@/utils/ipcError'
 import type {
   NormalizedPullRequest,
   PrCacheFreshness,
@@ -342,7 +343,8 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
       } catch (reason: unknown) {
         if (generation !== this.generation) return
         this.loadState = 'error'
-        this.listError = mappedListFailure(reason)
+        this.listError = reason instanceof IpcApiError || reason instanceof PullRequestApiError
+          ? mappedListFailure(reason) : errorMessage(reason, mappedListFailure(reason))
         useToastStore().show({ key: failureKey, kind: 'error', message: this.listError,
           action: { label: BACKGROUND_TASK_COPY.retry, disabled: () => !retryAvailable(),
             run: async () => { if (retryAvailable()) await this.loadPage(page) } } })

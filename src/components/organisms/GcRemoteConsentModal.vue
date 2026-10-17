@@ -16,7 +16,7 @@ import type { RemoteDeploymentTarget } from '@/types/generated/bindings'
 const props = defineProps<{ open: boolean; target: RemoteDeploymentTarget | null; reapproval: boolean; contained?: boolean }>()
 const emit = defineEmits<{ approve: []; decline: [] }>()
 
-const { preparing, request, prepareError, prepare, invalidatePrepare, matchesRequest, granting, grant } = useRemoteDeploymentConsent()
+const { preparing, request, prepare, invalidatePrepare, matchesRequest, granting, grant } = useRemoteDeploymentConsent()
 const digestFeedback = ref<Record<string, 'idle' | 'copied'>>({})
 let approvalGeneration = 0
 
@@ -29,9 +29,13 @@ const proxyCommand = computed(() => (request.value as (typeof request.value & { 
 const proxyJump = computed(() => (request.value as (typeof request.value & { proxyJump?: string | null }))?.proxyJump ?? null)
 const missingResourceBundleStatus = computed(() => request.value !== null && request.value.resourceBundleStatus === undefined)
 watch(missingResourceBundleStatus, missing => {
-  if (!missing || props.target === null) return
-  useBackgroundTasksStore().recordFailure({ kind: 'component-progress', subject: copy.title,
-    identityKey: remoteDeploymentConsentKey(props.target) }, copy.missingResourceBundleStatus, null)
+  if (props.target === null) return
+  const source = { kind: 'component-progress' as const, subject: copy.title,
+    identityKey: remoteDeploymentConsentKey(props.target) }
+  if (missing) useBackgroundTasksStore().recordFailure(source, copy.missingResourceBundleStatus,
+    { available: () => props.open && props.target !== null && !preparing.value,
+      run: () => { void retryPrepare() } })
+  else if (request.value !== null) useBackgroundTasksStore().resolveFailure(source)
 })
 watch(() => props.open && props.target !== null
   ? JSON.stringify([props.target.schemaVersion, remoteDeploymentConsentKey(props.target)])
@@ -79,9 +83,7 @@ async function onApprove(): Promise<void> {
     <div class="flex w-gc-392 max-w-full min-w-0 flex-col gap-gc-16" data-ui="remote-consent.body">
       <p data-ui="remote-consent.intro" class="text-gc-12_5 text-tx2">{{ contained ? copy.containedIntro : reapproval ? copy.reapprovalIntro : copy.firstApprovalIntro }}</p>
 
-      <div v-if="prepareError !== null || missingResourceBundleStatus"><GcButton data-ui="remote-consent.retry" variant="secondary" @click="retryPrepare">{{ copy.retry }}</GcButton></div>
-
-      <template v-else-if="request !== null && request.resourceBundleStatus !== undefined">
+      <template v-if="request !== null && request.resourceBundleStatus !== undefined">
         <p data-ui="remote-consent.contained-availability" role="status" class="text-gc-12 text-tx2">{{ remoteContainedTaskAvailability(request.resourceBundleStatus) }}</p>
         <section data-ui="remote-consent.destination" class="flex flex-col gap-gc-4">
           <GcSectionHeader variant="eyebrow" as="h3" :title="copy.destinationHeading" />

@@ -10,7 +10,7 @@ import { childCommit, rootCommit, makeBranch } from '@/components/molecules/__te
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import { SHELL_COPY } from '@/constants/copy'
 import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
-import { REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
+import { REPOSITORY_COMMAND_COMPLETION, REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
 import { READ_LANE } from '@/constants/repositoryRefresh'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useGraphPages } from '@/composables/useGraphPages'
@@ -90,6 +90,18 @@ const refreshCommands = [
 describe('repository refresh reconciliation', () => {
   it('has refresh IPC coverage', () => {
     expect(new Set(refreshCommands).size).toBeGreaterThan(0)
+  })
+
+  it('publishes a command refresh failure from the owning store action', async () => {
+    const store = ready()
+    vi.spyOn(store, 'refreshRepository').mockResolvedValue(false)
+    const completion = await store.completeCommand(store.activeTabId, repoPath, store.refreshRevision,
+      vi.fn(), () => true, false)
+
+    expect(completion).toBe(REPOSITORY_COMMAND_COMPLETION.refreshFailed)
+    const failures = useMessagesStore().items.filter(item => item.text === REPOSITORY_COMMAND_COPY.refreshFailed)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
   })
 
   it('waits for repository status submission before polling its refresh job', async () => {

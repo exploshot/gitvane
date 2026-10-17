@@ -3,7 +3,7 @@ import { computed, onScopeDispose, ref, unref, watch } from 'vue'
 
 import { errorMessage, ipcErrorCode, isJobSuperseded } from '@/utils/ipcError'
 import { isRecord as record } from '@/composables/validation'
-import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_LOCK, PULL_REFUSAL_COPY, PULL_STATUS_COPY } from '@/constants/repositoryCommands'
+import { REPOSITORY_COMMAND_COMPLETION, REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_LOCK, PULL_REFUSAL_COPY, PULL_STATUS_COPY } from '@/constants/repositoryCommands'
 import { isPullOutcome } from '@/composables/usePullOutcome'
 import { isPushOutcome, pushWarningMessages } from '@/composables/pushWarnings'
 import { TOAST_SUCCESS_MS } from '@/constants/toasts'
@@ -144,13 +144,12 @@ export function useRepositoryCommands() {
         }
       })
       const revision = repository.refreshRevision
-      const refreshed = await repository.completeCommand(scope, revision, releaseLock,
+      const completion = await repository.completeCommand(scope, path, revision, releaseLock,
         () => epoch === requestEpoch && current() !== null, pullOutcome.value === null)
       releaseLock()
-      if (epoch !== requestEpoch || current() === null) return false
-      if (!refreshed) {
+      if (epoch !== requestEpoch || current() === null || completion === REPOSITORY_COMMAND_COMPLETION.abandoned) return false
+      if (completion === REPOSITORY_COMMAND_COMPLETION.refreshFailed) {
         error.value = copy.refreshFailed
-        repository.settleCommandRefreshFailure(repository.repoPath)
         return true
       }
       notice.value = copy.completed

@@ -11,6 +11,9 @@ import stacks from '@/stores/stacks.ts?raw'
 import worktreeViewPersistence from '@/stores/worktreeViewPersistence.ts?raw'
 import persistenceComposable from '@/composables/useWorktreeViewPersistence.ts?raw'
 import repositoryViewState from '@/composables/useRepositoryViewState.ts?raw'
+import submoduleConstants from '@/constants/submodules.ts?raw'
+import submoduleOperations from '@/stores/submoduleOperations.ts?raw'
+import viewStateConstants from '@/constants/worktreeViewPersistence.ts?raw'
 
 describe('NGG-1948 failure ownership', () => {
   it('routes flow notices through owning actions', () => {
@@ -54,5 +57,21 @@ describe('NGG-1948 failure ownership', () => {
     expect(persistenceComposable).not.toContain('commands.')
     expect(repositoryViewState).not.toContain('settleViewPersistenceFailure')
     expect(repositoryViewState).not.toContain('watch([viewStateError')
+  })
+
+  it('uses named identities for submodule failures', () => {
+    expect(submoduleConstants).toContain('SUBMODULE_MESSAGE_IDENTITY')
+    expect(submoduleOperations).toContain('SUBMODULE_MESSAGE_IDENTITY.failureKey(')
+    expect(submoduleOperations).toContain('SUBMODULE_MESSAGE_IDENTITY.kind')
+    expect(submoduleOperations).not.toContain('key: `submodule:${repository}:${operation}:${error.code}`')
+    expect(submoduleOperations).not.toContain("kind: 'submodule-inspection'")
+  })
+
+  it('uses named identities for persisted-view failures', () => {
+    expect(viewStateConstants).toContain('VIEW_STATE_FAILURE_IDENTITY')
+    expect(worktreeViewPersistence).toContain('VIEW_STATE_FAILURE_IDENTITY.key(')
+    expect(worktreeViewPersistence).toContain('VIEW_STATE_FAILURE_IDENTITY.kind')
+    expect(worktreeViewPersistence).not.toContain('`workspace-view:${kind}:${path}`')
+    expect(worktreeViewPersistence).not.toContain("kind: 'workspace-restore'")
   })
 })

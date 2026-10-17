@@ -4,7 +4,7 @@ import { commands } from '@/api/ipcCommands'
 import { cancelSubmoduleJob, fetchSubmoduleInspection, fetchSubmodules, fetchSubtrees } from '@/composables/useRepository'
 import { isSubmoduleInspection, isSubmoduleListing, isSubtreeListing, submoduleError, validateAddSubtreeInput, validateSubtreeRemoteUrl } from '@/composables/submoduleValidation'
 import {
-  SUBMODULE_COPY, SUBMODULE_DIRTY_UNKNOWN_LABELS, SUBMODULE_ISSUE_LABELS,
+  SUBMODULE_COPY, SUBMODULE_DIRTY_UNKNOWN_LABELS, SUBMODULE_ISSUE_LABELS, SUBMODULE_MESSAGE_IDENTITY,
   SUBMODULE_OPEN_FAILURE_LABELS, SUBMODULE_REFUSAL_LABELS, SUBMODULE_TRUNCATION_LABELS,
 } from '@/constants/submodules'
 import { useMessagesStore } from '@/stores/messages'
@@ -31,9 +31,9 @@ export const useSubmoduleOperationsStore = defineStore('submoduleOperations', ()
   function reportFailure(repository: string | null, operation: string, error: IpcError): void {
     if (isSchedulerSaturated(error)) return
     messages.add({
-      key: `submodule:${repository}:${operation}:${error.code}`,
-      identity: { kind: 'submodule-inspection', subject: JSON.stringify([repository, operation, error.code]) },
-      failure: { kind: 'submodule-inspection', code: error.code, repository },
+      key: SUBMODULE_MESSAGE_IDENTITY.failureKey(repository, operation, error.code),
+      identity: { kind: SUBMODULE_MESSAGE_IDENTITY.kind, subject: JSON.stringify([repository, operation, error.code]) },
+      failure: { kind: SUBMODULE_MESSAGE_IDENTITY.kind, code: error.code, repository },
       severity: 'error', source: SUBMODULE_COPY.heading, text: error.message,
     })
   }
@@ -151,19 +151,19 @@ export const useSubmoduleOperationsStore = defineStore('submoduleOperations', ()
   function acceptListing(repository: string, listing: SubmoduleListing): void {
     for (const issue of listing.issues) warnOnce({
       key: `submodule-issue:${repository}:${issue.path ?? ''}:${issue.reason}`,
-      identity: { kind: 'submodule-inspection', subject: `${repository}:issue:${issue.path ?? ''}:${issue.reason}` },
+      identity: { kind: SUBMODULE_MESSAGE_IDENTITY.kind, subject: `${repository}:issue:${issue.path ?? ''}:${issue.reason}` },
       severity: 'warning', source: SUBMODULE_COPY.heading, text: SUBMODULE_ISSUE_LABELS[issue.reason],
       detail: issue.path ?? undefined,
     })
     for (const entry of listing.entries) if (entry.presence.kind === 'refused') warnOnce({
       key: `submodule-presence:${repository}:${entry.path}`,
-      identity: { kind: 'submodule-inspection', subject: `${repository}:presence:${entry.path}` },
+      identity: { kind: SUBMODULE_MESSAGE_IDENTITY.kind, subject: `${repository}:presence:${entry.path}` },
       severity: 'warning', source: SUBMODULE_COPY.heading, text: SUBMODULE_REFUSAL_LABELS[entry.presence.reason],
       detail: entry.path,
     })
     if (listing.truncation !== null) warnOnce({
       key: `submodule-truncation:${repository}`,
-      identity: { kind: 'submodule-inspection', subject: `${repository}:truncation` },
+      identity: { kind: SUBMODULE_MESSAGE_IDENTITY.kind, subject: `${repository}:truncation` },
       severity: 'warning', source: SUBMODULE_COPY.heading,
       text: SUBMODULE_TRUNCATION_LABELS[listing.truncation],
     })
@@ -179,12 +179,12 @@ export const useSubmoduleOperationsStore = defineStore('submoduleOperations', ()
       item.key === `submodule-presence:${repository}:${path}` && item.text === reason)
     if (reason !== null && !alreadyReported) warnOnce({
       key: `submodule-checkout:${repository}:${path}:${reason}`,
-      identity: { kind: 'submodule-inspection', subject: `${repository}:checkout:${path}:${reason}` },
+      identity: { kind: SUBMODULE_MESSAGE_IDENTITY.kind, subject: `${repository}:checkout:${path}:${reason}` },
       severity: 'warning', source: SUBMODULE_COPY.heading, text: reason, detail: path,
     })
     if (checkout.kind === 'available' && checkout.dirty.kind === 'dirty' && checkout.dirty.truncated) warnOnce({
       key: `submodule-dirty-truncated:${repository}:${path}`,
-      identity: { kind: 'submodule-inspection', subject: `${repository}:dirty-truncated:${path}` },
+      identity: { kind: SUBMODULE_MESSAGE_IDENTITY.kind, subject: `${repository}:dirty-truncated:${path}` },
       severity: 'warning', source: SUBMODULE_COPY.inspector, text: SUBMODULE_COPY.dirtyTruncated,
     })
   }
@@ -193,7 +193,7 @@ export const useSubmoduleOperationsStore = defineStore('submoduleOperations', ()
     const failure = validateAddSubtreeInput(prefix, remoteUrl)
     if (failure === null) return true
     messages.add({ key: `subtree-add-validation:${namespace}`,
-      identity: { kind: 'submodule-inspection', subject: `subtree-add-validation:${namespace}` },
+      identity: { kind: SUBMODULE_MESSAGE_IDENTITY.kind, subject: `subtree-add-validation:${namespace}` },
       severity: 'error', source: SUBMODULE_COPY.addSubtreeHeading, text: failure })
     return false
   }
@@ -202,14 +202,14 @@ export const useSubmoduleOperationsStore = defineStore('submoduleOperations', ()
     const failure = validateSubtreeRemoteUrl(remoteUrl)
     if (failure === null) return true
     messages.add({ key: `subtree-pull-validation:${repository ?? ''}:${prefix}`,
-      identity: { kind: 'submodule-inspection', subject: `subtree-pull-validation:${repository ?? ''}:${prefix}` },
+      identity: { kind: SUBMODULE_MESSAGE_IDENTITY.kind, subject: `subtree-pull-validation:${repository ?? ''}:${prefix}` },
       severity: 'error', source: SUBMODULE_COPY.subtreesHeading, text: failure })
     return false
   }
 
   function requestRemoval(repository: string | null | undefined, path: string): void {
     messages.add({ key: `submodule-remove-warning:${repository ?? ''}:${path}`,
-      identity: { kind: 'submodule-inspection', subject: `submodule-remove-warning:${repository ?? ''}:${path}` },
+      identity: { kind: SUBMODULE_MESSAGE_IDENTITY.kind, subject: `submodule-remove-warning:${repository ?? ''}:${path}` },
       severity: 'warning', source: SUBMODULE_COPY.inspector, text: SUBMODULE_COPY.removeConfirmWarning })
   }
 

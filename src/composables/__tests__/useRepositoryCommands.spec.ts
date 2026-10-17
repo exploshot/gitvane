@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
 import { TOAST_SUCCESS_MS } from '@/constants/toasts'
 import { READ_LANE } from '@/constants/repositoryRefresh'
-import { PULL_REFUSAL_COPY, REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
+import { PULL_REFUSAL_COPY, REPOSITORY_COMMAND_COMPLETION, REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
@@ -175,12 +175,12 @@ describe('repository commands', () => {
   })
   it('distinguishes successful mutation from failed refresh to avoid resubmitting the draft', async () => {
     const { actions, repository, refresh } = setup()
-    const settle = vi.spyOn(repository, 'settleCommandRefreshFailure')
+    const completion = vi.spyOn(repository, 'completeCommand')
     mocks.createCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
     refresh.mockResolvedValue(false)
     expect(await actions.commit('message', 'Reviewer', 'reviewer@example.test')).toBe(true)
     expect(actions.error.value).toBe(REPOSITORY_COMMAND_COPY.refreshFailed)
-    expect(settle).toHaveBeenCalledOnce()
+    expect(await completion.mock.results[0]?.value).toBe(REPOSITORY_COMMAND_COMPLETION.refreshFailed)
     const failures = useMessagesStore().items.filter(item => item.text === REPOSITORY_COMMAND_COPY.refreshFailed)
     expect(failures).toHaveLength(1)
     expect(failures[0]?.count).toBe(1)

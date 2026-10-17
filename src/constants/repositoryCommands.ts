@@ -4,6 +4,10 @@ import type { PullRefusalReason, PullStatus } from '@/types/generated/bindings'
 import { pluralize } from '@/utils/pluralize'
 
 export const REPOSITORY_COMMAND_LOCK = 'repository-command'
+export const REPOSITORY_COMMAND_COMPLETION = {
+  completed: 'completed', refreshFailed: 'refreshFailed', abandoned: 'abandoned',
+} as const
+export type RepositoryCommandCompletion = typeof REPOSITORY_COMMAND_COMPLETION[keyof typeof REPOSITORY_COMMAND_COMPLETION]
 export const MESSAGE_INSIGHTS_DEBOUNCE_MS = 250
 export const MESSAGE_INSIGHTS_RETRY_MS = 1000
 export const REPOSITORY_COMMAND_GROUPS = [

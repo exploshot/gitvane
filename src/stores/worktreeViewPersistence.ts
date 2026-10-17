@@ -6,7 +6,7 @@ import { isGraphSeedFilter, seedGraphFilter, withGraphSeedFilter } from '@/compo
 import { isExplorerExpansionMap, isExplorerExpansionMapShape, normalizeExplorerExpansions } from '@/composables/explorerExpansion'
 import { seedGraphPin, withGraphPin } from '@/composables/graphPin'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
-import { VIEW_STATE_COPY as copy, VIEW_STATE_MAX_UNSIGNED, VIEW_STATE_REMOTE_CACHE_MAX_ENTRIES, VIEW_STATE_SAVE_DELAY_MS, VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
+import { VIEW_STATE_COPY as copy, VIEW_STATE_FAILURE_IDENTITY, VIEW_STATE_MAX_UNSIGNED, VIEW_STATE_REMOTE_CACHE_MAX_ENTRIES, VIEW_STATE_SAVE_DELAY_MS, VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
 import { commands } from '@/api/ipcCommands'
 import type { WorktreeViewPatch, WorktreeViewState } from '@/types/generated/bindings'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
@@ -124,12 +124,11 @@ const queued = shallowRef(new Map<string, QueuedPatch>())
 const activeFlushers = new Set<() => Promise<void>>()
 let pendingWrites = Promise.resolve()
 let noticeSequence = 0
-function failureKey(kind: 'save' | 'restore', path: string): string { return `workspace-view:${kind}:${path}` }
 function publishFailure(kind: 'save' | 'restore', path: string, message: string, retry: () => Promise<void>): void {
-  messages.add({ key: failureKey(kind, path), severity: 'error', source: copy.retry, text: message,
-    action: { label: copy.retry, run: retry }, identity: { kind: 'workspace-restore', subject: JSON.stringify([kind, path]) } }, { toast: false })
+  messages.add({ key: VIEW_STATE_FAILURE_IDENTITY.key(kind, path), severity: 'error', source: copy.retry, text: message,
+    action: { label: copy.retry, run: retry }, identity: { kind: VIEW_STATE_FAILURE_IDENTITY.kind, subject: JSON.stringify([kind, path]) } }, { toast: false })
 }
-function clearFailure(kind: 'save' | 'restore', path: string): void { messages.dismissKey(failureKey(kind, path)) }
+function clearFailure(kind: 'save' | 'restore', path: string): void { messages.dismissKey(VIEW_STATE_FAILURE_IDENTITY.key(kind, path)) }
 function queuePatch(path: string, changes: ViewChanges): void {
   if (Object.keys(changes).length === 0) return
   const next = new Map(queued.value)
@@ -167,7 +166,7 @@ async function drain(paths: string[]): Promise<void> {
         const message = next.get(path)?.message
         if (message !== null && message !== undefined) publishFailure('save', path, message, async () => {
           await drain([path])
-          if (!queued.value.has(path)) toasts.show({ key: failureKey('save', path), kind: 'success', message: TOAST_COPY.recovered })
+          if (!queued.value.has(path)) toasts.show({ key: VIEW_STATE_FAILURE_IDENTITY.key('save', path), kind: 'success', message: TOAST_COPY.recovered })
         })
       }
       if (!queued.value.has(path)) clearFailure('save', path)
@@ -310,7 +309,7 @@ function createSession(adapter: WorktreeViewAdapter) {
       if (adapter.path.value !== path || disposed) return
       activeKey = null
       await activate()
-      if (restoreError.value === null) toasts.show({ key: failureKey('restore', path), kind: 'success', message: TOAST_COPY.recovered })
+      if (restoreError.value === null) toasts.show({ key: VIEW_STATE_FAILURE_IDENTITY.key('restore', path), kind: 'success', message: TOAST_COPY.recovered })
     })
   }
   function interact(event?: Event): void {

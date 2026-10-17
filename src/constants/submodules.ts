@@ -14,6 +14,11 @@ import type {
   SubmoduleUrlScheme,
 } from '@/types/generated/bindings'
 
+export const SUBMODULE_MESSAGE_IDENTITY = {
+  kind: 'submodule-inspection',
+  failureKey: (repository: string | null, operation: string, code: string) => `submodule:${repository}:${operation}:${code}`,
+} as const
+
 export const SUBMODULE_COPY = {
   heading: 'Submodules',
   inspector: 'Submodule',

@@ -44,7 +44,8 @@ import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { ephemeralJobId } from '@/utils/jobId'
 import { READ_LANE, REFRESH_COPY, REPOSITORY_LOSS_ERROR_CODES, REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_SETTINGS_TASK_IDENTITY, REPOSITORY_UNAVAILABLE_ERROR_CODES, TRANSIENT_READ_CODES, TRANSIENT_READ_RETRY, WORKTREE_MISSING_ERROR_CODES, isRepositoryChangeToken } from '@/constants/repositoryRefresh'
 import type { ReadLane } from '@/constants/repositoryRefresh'
-import { REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
+import { REPOSITORY_COMMAND_COMPLETION, REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
+import type { RepositoryCommandCompletion } from '@/constants/repositoryCommands'
 import type { BackgroundTaskId, BackgroundTaskOutcome, BackgroundTaskRetry, BackgroundTaskStart, BackgroundTaskTracking } from '@/stores/backgroundTasks'
 import { activateTabSlice, registerTabSlice } from '@/stores/tabScope'
 
@@ -815,10 +816,6 @@ export const useRepositoryStore = defineStore('repository', {
       })
       return result
     },
-    settleCommandRefreshFailure(path: string | null): void {
-      useMessagesStore().add({ key: `${path}:${REPOSITORY_COMMAND_COPY.refreshFailed}`,
-        severity: 'error', source: REPOSITORY_COMMAND_COPY.error, text: REPOSITORY_COMMAND_COPY.refreshFailed })
-    },
     completeRepositoryPullOutcome(path: string, status: PullOutcome['status'], message: string): void {
       useMessagesStore().add({ key: `repository-command:${path}:pull:${status}`,
         severity: 'info', source: REPOSITORY_COMMAND_COPY.pull, text: message })
@@ -829,14 +826,19 @@ export const useRepositoryStore = defineStore('repository', {
         source: REPOSITORY_COMMAND_COPY.error, text: REPOSITORY_COMMAND_COPY.invalid })
       return false
     },
-    async completeCommand(scope: TabId | null, revision: number, onStatusApplied: () => void,
-      isCurrent: () => boolean, publishNotice: boolean): Promise<boolean> {
+    async completeCommand(scope: TabId | null, path: string, revision: number, onStatusApplied: () => void,
+      isCurrent: () => boolean, publishNotice: boolean): Promise<RepositoryCommandCompletion> {
       const refreshed = await this.refreshRepository(scope, false, { lane: READ_LANE.interactive,
         holdsCommandLock: true, onStatusApplied })
-      if (!isCurrent() || !refreshed && this.refreshRevision === revision) return false
-      if (publishNotice) useMessagesStore().add({ key: `${this.repoPath}:${REPOSITORY_COMMAND_COPY.completed}`,
+      if (!isCurrent()) return REPOSITORY_COMMAND_COMPLETION.abandoned
+      if (!refreshed && this.refreshRevision === revision) {
+        useMessagesStore().add({ key: `${path}:${REPOSITORY_COMMAND_COPY.refreshFailed}`,
+          severity: 'error', source: REPOSITORY_COMMAND_COPY.error, text: REPOSITORY_COMMAND_COPY.refreshFailed })
+        return REPOSITORY_COMMAND_COMPLETION.refreshFailed
+      }
+      if (publishNotice) useMessagesStore().add({ key: `${path}:${REPOSITORY_COMMAND_COPY.completed}`,
         severity: 'info', source: SHELL_COPY.repository, text: REPOSITORY_COMMAND_COPY.completed })
-      return true
+      return REPOSITORY_COMMAND_COMPLETION.completed
     },
     async operateWorkdirFile(repoPath: string, path: string, action: 'open' | 'reveal', subject: string | null): Promise<IpcError | null> {
       const tasks = useBackgroundTasksStore()

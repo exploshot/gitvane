@@ -1017,17 +1017,16 @@ fn replay_merge_cleanup_record(
             return Err(std::io::ErrorKind::InvalidData.into());
         }
     }
-    if let Some(quarantine) = &record.quarantine {
-        if quarantine.path.parent() != Some(staging)
+    if let Some(quarantine) = &record.quarantine
+        && (quarantine.path.parent() != Some(staging)
             || quarantine.path.file_name().is_none_or(|name| {
                 !name.as_bytes().starts_with(
                     crate::staged_directory_removal::STAGED_DELETE_QUARANTINE_PREFIX.as_bytes(),
                 )
             })
-            || quarantine.staged != record.checkout_identity
-        {
-            return Err(std::io::ErrorKind::InvalidData.into());
-        }
+            || quarantine.staged != record.checkout_identity)
+    {
+        return Err(std::io::ErrorKind::InvalidData.into());
     }
     let staged = staging.join(STAGED_CHECKOUT);
     let recovery = staging.join(RECOVERY_CHECKOUT);
@@ -1164,18 +1163,15 @@ pub(crate) fn replay_merge_cleanup_quarantines(repo: &Repository) -> Result<(), 
             if merge_cleanup_metadata(&journal)?.is_some() {
                 return replay_merge_cleanup_record(repo, root, &journal, &pointer);
             }
-            match merge_cleanup_metadata(staging)? {
-                Some(metadata) => {
-                    use std::os::unix::fs::MetadataExt;
+            if let Some(metadata) = merge_cleanup_metadata(staging)? {
+                use std::os::unix::fs::MetadataExt;
 
-                    if !metadata.is_dir()
-                        || (metadata.dev(), metadata.ino()) != pointer.staging_identity
-                    {
-                        return Err(std::io::ErrorKind::InvalidData.into());
-                    }
-                    std::fs::remove_dir(staging)?;
+                if !metadata.is_dir()
+                    || (metadata.dev(), metadata.ino()) != pointer.staging_identity
+                {
+                    return Err(std::io::ErrorKind::InvalidData.into());
                 }
-                None => {}
+                std::fs::remove_dir(staging)?;
             }
             if merge_cleanup_metadata(root)?.is_some() {
                 std::fs::File::open(root)?.sync_all()?;

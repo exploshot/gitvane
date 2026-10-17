@@ -368,7 +368,7 @@ describe('GcLocalReview', () => {
 
   it('keeps stale suggestions pending for triage without accepting them', async () => {
     const activeReview = reactive(review('agent'))
-    const report = vi.spyOn(useLocalPullRequestsStore(), 'reportStaleAgentSuggestions')
+    const report = vi.spyOn(useLocalPullRequestsStore(), 'loadAgentReports')
     agentApi.listLocalAgentReviews.mockResolvedValue({ kind: 'available', data: { reports: [{
       runId: 'run-1', sourceRevisionOid: 'd'.repeat(40), dependencyAudit: 'Unknown', apiAudit: 'Unknown',
       suggestions: [{ id: 'stale-1', runId: 'run-1', sourceRevisionOid: 'd'.repeat(40), filePath: 'src/file.ts',
@@ -377,7 +377,9 @@ describe('GcLocalReview', () => {
     const wrapper = mountReview(activeReview)
     await flushPromises()
     expect(wrapper.get('[data-ui="local-review.agent-suggestion"]').text()).not.toContain(LOCAL_AGENT_REVIEW_COPY.stale)
-    expect(report).toHaveBeenCalled()
+    expect(report).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+      repositoryPath: activeReview.identity.repoPath,
+    }), activeReview.record!.revision_oid, expect.any(Function), expect.any(Function))
     const notices = useMessagesStore().items.filter(item => item.text === LOCAL_AGENT_REVIEW_COPY.stale)
     expect(notices).toHaveLength(1)
     expect(notices[0]?.count).toBe(1)

@@ -151,6 +151,18 @@ function createId(): string {
   return `${LOCAL_PULL_REQUEST_ID_PREFIX}${crypto.randomUUID()}`
 }
 
+function warnStaleAgentSuggestions(identity: LocalPullRequestIdentity, reports: readonly LocalAgentReviewReport[], revision: string | undefined): void {
+  const tasks = useBackgroundTasksStore()
+  for (const report of reports) {
+    for (const suggestion of report.suggestions) {
+      if (suggestion.state === 'pending' && suggestion.sourceRevisionOid !== revision) {
+        tasks.warn({ kind: 'component-progress', repoPath: identity.repoPath,
+          subject: LOCAL_AGENT_REVIEW_COPY.tab, identityKey: suggestion.id }, LOCAL_AGENT_REVIEW_COPY.stale)
+      }
+    }
+  }
+}
+
 export const useLocalPullRequestsStore = defineStore('localPullRequests', {
   state: (): LocalPullRequestsState => ({
     repoPath: null,
@@ -166,13 +178,15 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
     reviews: {},
   }),
   actions: {
-    async loadAgentReports(tabId: string, identity: LocalAgentReviewIdentity, current: () => boolean,
+    async loadAgentReports(tabId: string, identity: LocalAgentReviewIdentity, revision: string | undefined, current: () => boolean,
       retry: () => void): Promise<{ capable: boolean; result: LocalAgentReviewListOutcome } | null> {
       try {
         const [capable, result] = await Promise.all([getLocalAgentReviewCapability(), listLocalAgentReviews(identity)])
         if (!current()) return null
         if (result.kind === 'unavailable') this.reportAgentUnavailable(tabId,
           { repoPath: identity.repositoryPath, localPullRequestId: identity.localPullRequestId }, 'list', result.data, retry)
+        else warnStaleAgentSuggestions({ repoPath: identity.repositoryPath,
+          localPullRequestId: identity.localPullRequestId }, result.data.reports, revision)
         return { capable, result }
       } catch {
         if (!current()) return null
@@ -191,6 +205,8 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         if (!current()) return null
         if (result.kind === 'unavailable') this.reportAgentUnavailable(tabId,
           { repoPath: identity.repositoryPath, localPullRequestId: identity.localPullRequestId }, 'run', result.data, retry)
+        else warnStaleAgentSuggestions({ repoPath: identity.repositoryPath,
+          localPullRequestId: identity.localPullRequestId }, [result.data], revision)
         return result
       } catch {
         if (!current()) return null
@@ -214,17 +230,6 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         this.reportAgentUnavailable(tabId, { repoPath: identity.repositoryPath,
           localPullRequestId: identity.localPullRequestId }, 'settle', reason, retry)
         return { kind: 'unavailable', data: reason }
-      }
-    },
-    reportStaleAgentSuggestions(identity: LocalPullRequestIdentity, reports: readonly LocalAgentReviewReport[], revision: string | undefined): void {
-      const tasks = useBackgroundTasksStore()
-      for (const report of reports) {
-        for (const suggestion of report.suggestions) {
-          if (suggestion.state === 'pending' && suggestion.sourceRevisionOid !== revision) {
-            tasks.warn({ kind: 'component-progress', repoPath: identity.repoPath,
-              subject: LOCAL_AGENT_REVIEW_COPY.tab, identityKey: suggestion.id }, LOCAL_AGENT_REVIEW_COPY.stale)
-          }
-        }
       }
     },
     reportAgentUnavailable(tabId: string, identity: LocalPullRequestIdentity, operation: 'list' | 'run' | 'settle',

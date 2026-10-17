@@ -252,9 +252,15 @@ describe('independent provider review tabs', () => {
     const pickRepository = vi.spyOn(reviews, 'pickRepositoryForReview').mockResolvedValue({
       status: 'ok', data: { kind: 'local', path: '/selected' },
     } as Awaited<ReturnType<typeof reviews.pickRepositoryForReview>>)
-    const linkRepository = vi.spyOn(reviews, 'linkReviewRepository').mockResolvedValue({
+    commands.linkReviewTabRepository.mockResolvedValue({
       status: 'error', error: { code: 'not_found', message: 'No matching repository' },
     } as Awaited<ReturnType<typeof reviews.linkReviewRepository>>)
+    const linkRepository = vi.spyOn(reviews, 'linkReviewRepository')
+    await reviews.linkReviewRepository('/selected', account.connectionId, repository.remoteId)
+    expect(useMessagesStore().items.filter(item => item.key === REVIEW_REPOSITORY_LINK_COPY.toastKey)).toHaveLength(1)
+    useMessagesStore().dismissKey(REVIEW_REPOSITORY_LINK_COPY.toastKey)
+    useToastStore().remove(REVIEW_REPOSITORY_LINK_COPY.toastKey)
+    linkRepository.mockClear()
     const pinia = getActivePinia()
     if (!pinia) throw new Error('Pinia fixture missing')
     const wrapper = mount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
@@ -266,6 +272,9 @@ describe('independent provider review tabs', () => {
 
     expect(pickRepository).toHaveBeenCalledOnce()
     expect(linkRepository).toHaveBeenCalledWith('/selected', account.connectionId, repository.remoteId)
+    const failures = useMessagesStore().items.filter(item => item.key === REVIEW_REPOSITORY_LINK_COPY.toastKey)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.text).toBe(REVIEW_REPOSITORY_LINK_COPY.noMatch)
     wrapper.unmount()
   })
 

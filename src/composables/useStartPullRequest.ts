@@ -103,7 +103,7 @@ export function useStartPullRequest(branch: Ref<BranchRef | null>) {
   async function open(): Promise<void> {
     const candidate = prepared
     if (candidate === null || !sameRequest(request(), candidate)) {
-      providers.reportStartPullRequestFailure(repository.repoPath, unavailable.staleRemoteBranch)
+      await providers.startPullRequestInBrowser(null, () => true, repository.repoPath)
       return
     }
     const owned = token

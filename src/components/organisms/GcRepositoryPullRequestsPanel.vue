@@ -112,16 +112,12 @@ function scheduleExpiry(repoPath: string, identity: string, key: string, signatu
 
 function showState(repoPath: string | null, value: PanelState): void {
   snapshot.value = { repoPath, state: value }
-  if (value.kind === 'credentialStoreUnavailable') useProvidersStore().reportProviderCredentialUnavailable()
-  if (repoPath !== null && value.kind === 'notLinked') links.reportNotLinked(repoPath, value.reason)
 }
 
 function showMapping(repoPath: string, value: ProviderMapping): void {
   showState(repoPath, value.kind === 'resolved'
     ? { kind: 'resolved', repository: value.mapped.repository, staleRemoteUrl: value.mapped.staleRemoteUrl }
     : value)
-  if (value.kind === 'resolved' && value.mapped.staleRemoteUrl !== null
-    && value.mapped.staleRemoteUrl !== undefined) links.reportStaleRemoteUrl(repoPath, value.mapped.staleRemoteUrl)
 }
 
 async function load(repoPath: string | null): Promise<void> {

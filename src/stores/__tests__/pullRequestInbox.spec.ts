@@ -423,8 +423,8 @@ describe('pull request inbox store', () => {
     const knownUpdated = { ...known, state: { kind: 'failed' as const, reason: 'authentication' as const } }
     const reconnectUpdated = { ...reconnect, state: { kind: 'reconnectRequired' as const } }
     let unscopedAttempts = 0
-    mockCommands.listPullRequestInbox.mockClear().mockImplementation(async (request: { bucket: 'authored'; providerAccountId?: string }) => {
-      if (request.providerAccountId !== undefined) return ok(inboxPage('authored', [], [knownUpdated]))
+    mockCommands.listPullRequestInbox.mockClear().mockImplementation(async (request: { bucket: 'authored'; providerAccountId: string | null }) => {
+      if (request.providerAccountId !== null) return ok(inboxPage('authored', [], [knownUpdated]))
       unscopedAttempts += 1
       return unscopedAttempts === 1
         ? { status: 'error', error: { code: 'provider', message: 'Reconnect status unavailable' } }
@@ -436,6 +436,7 @@ describe('pull request inbox store', () => {
     expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(2)
     expect(mockCommands.listPullRequestInbox).toHaveBeenCalledWith({
       bucket: 'authored', filter: { query: null, includeDrafts: true }, limit: PR_INBOX_COUNT_ONLY_LIMIT,
+      providerAccountId: null,
     })
     const failures = useMessagesStore().items.filter(item => item.identity.kind === 'pr-inbox-status-refresh')
     expect(failures.length).toBeGreaterThan(0)
@@ -447,6 +448,7 @@ describe('pull request inbox store', () => {
     expect(mockCommands.listPullRequestInbox).toHaveBeenCalledOnce()
     expect(mockCommands.listPullRequestInbox).toHaveBeenCalledWith({
       bucket: 'authored', filter: { query: null, includeDrafts: true }, limit: PR_INBOX_COUNT_ONLY_LIMIT,
+      providerAccountId: null,
     })
     expect(store.accountStatuses).toEqual([knownUpdated, reconnectUpdated])
     expect(useMessagesStore().items.filter(item => item.identity.kind === 'pr-inbox-status-refresh')).toHaveLength(0)

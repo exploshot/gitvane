@@ -8,7 +8,7 @@ import { MAX_REVIEW_COMPOSER_BODIES_PER_PR, MAX_REVIEW_SUMMARY_BYTES, REVIEW_DRA
 import { PROVIDER_COPY } from '@/constants/providers'
 import { resolveDiffSide, resolveLineNumber } from '@/composables/useAnchorContext'
 import { parseProviderPatch } from '@/composables/useProviderPatch'
-import { reportReviewRepositoryGrantRecoveries } from '@/composables/reportReviewRepositoryGrantRecoveries'
+import { reportReviewRepositoryGrantRecoveries } from '@/stores/reviewRepositoryGrantRecoveries'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useMessagesStore } from '@/stores/messages'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -16,6 +16,7 @@ import { commands } from '@/api/ipcCommands'
 import { IpcApiError } from '@/api/ipcResult'
 import type {
   DiffSide,
+  DiffLine,
   DraftCommentDto,
   ProviderChangedFile,
   ProviderRepository,
@@ -249,6 +250,33 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
     publishCommentFailure(id: string, path: string | null, failure: string): void {
       useMessagesStore().add({ key: `${id}:${path}:${failure}`, severity: 'error',
         source: REVIEW_DRAFT_COPY.addComment, text: failure, detail: path ?? undefined })
+    },
+    async saveLineComment(id: string, baseOid: string, headOid: string, path: string, line: DiffLine,
+      body: string, blocked: boolean, current: () => boolean): Promise<boolean> {
+      const record = this.records[id]
+      if (record === undefined) return false
+      if (blocked) { this.publishCommentFailure(id, path, REVIEW_DRAFT_COPY.unavailable); return false }
+      const lineNumber = resolveLineNumber(line)
+      if (lineNumber === null) { this.publishCommentFailure(id, path, REVIEW_DRAFT_COPY.anchorUnavailable); return false }
+      const side = resolveDiffSide(line)
+      const input: NewDraftCommentInput = { path, side, lineStart: lineNumber, lineEnd: lineNumber,
+        anchorHeadOid: headOid, body }
+      if (!this.isDurable(id)) {
+        const saved = this.upsertSessionComment(id, baseOid, headOid, input)
+        if (saved === null) this.publishCommentFailure(id, path, record.error ?? REVIEW_DRAFT_COPY.saveFailed)
+        return saved !== null
+      }
+      let contextHash: string | null
+      // see NGG-232 round3
+      try {
+        contextHash = await this.resolveAnchorContextHash(id, path, side, lineNumber, baseOid, headOid)
+      } catch { return false }
+      if (!current() || this.records[id] !== record) return false
+      if (contextHash === null) { this.publishCommentFailure(id, path, REVIEW_DRAFT_COPY.anchorUnavailable); return false }
+      const saved = this.upsertComment(id, baseOid, headOid, contextHash, input)
+      if (saved === null) this.publishCommentFailure(id, path, record.syncState === 'unavailable'
+        ? record.error ?? REVIEW_DRAFT_COPY.unavailable : REVIEW_DRAFT_COPY.saveFailed)
+      return saved !== null
     },
     publishReanchorFailure(id: string, failure: string): void {
       useMessagesStore().add({ key: `review-draft-reanchor:${id}`, severity: 'error',

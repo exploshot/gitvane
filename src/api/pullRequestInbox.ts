@@ -37,7 +37,28 @@ import {
 } from '@/constants/pullRequestInbox'
 
 export const PR_INBOX_CHANGED_EVENT = PR_INBOX_CONSTANTS.changedEvent
+export const PR_FACT_REFRESH_EVENT = 'pr-facts-refreshed'
 export const PR_INBOX_LIST_LIMIT = PR_INBOX_CONSTANTS.listLimit
+
+export interface PrFactRefreshEvent {
+  providerAccountId: string
+  outcome: 'succeeded' | { syncFailed: { errorCode: string | null } } | 'targetListingFailed'
+}
+
+export function isPrFactRefreshEvent(value: unknown): value is PrFactRefreshEvent {
+  if (typeof value !== 'object' || value === null) return false
+  const event = value as Record<string, unknown>
+  const outcome = event.outcome
+  const syncFailed = typeof outcome === 'object' && outcome !== null
+    ? (outcome as Record<string, unknown>).syncFailed
+    : null
+  const hasSyncErrorCode = typeof syncFailed === 'object' && syncFailed !== null
+    && (syncFailed as Record<string, unknown>).errorCode !== undefined
+    && ((syncFailed as Record<string, unknown>).errorCode === null
+      || typeof (syncFailed as Record<string, unknown>).errorCode === 'string')
+  return typeof event.providerAccountId === 'string' && event.providerAccountId.length > 0
+    && (outcome === 'succeeded' || outcome === 'targetListingFailed' || hasSyncErrorCode)
+}
 
 // see NGG-329: single seam for inbox IPC; provider-sourced rows are
 // validated here before any store or component reads them.

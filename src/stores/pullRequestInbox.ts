@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { toRaw } from 'vue'
+import { listen } from '@tauri-apps/api/event'
 
 import {
   getPrInboxLastUsedFilter,
@@ -12,6 +13,10 @@ import {
   upsertSavedPrInboxFilter,
   PR_INBOX_LIST_LIMIT,
   PullRequestInboxApiError,
+  isPrFactRefreshEvent,
+  isPrInboxChangedEvent,
+  PR_FACT_REFRESH_EVENT,
+  PR_INBOX_CHANGED_EVENT,
 } from '@/api/pullRequestInbox'
 import { retryCredentialStore } from '@/api/credentialStore'
 import { prInboxAccountFailureMessageKey, prInboxAccountMessageKey } from '@/constants/pullRequestInboxMessages'
@@ -54,6 +59,7 @@ import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { PR_DASHBOARD_COPY } from '@/constants/pullRequestDashboard'
 import type {
   PrInboxAccountStatus,
   PrInboxBucket,
@@ -146,6 +152,21 @@ interface PullRequestInboxState {
 
 export const EMPTY_PR_INBOX_FILTER: PrInboxFilter = { query: null, includeDrafts: true }
 const PR_FACT_REFRESH_ERROR_KEY = 'pr-fact-refresh-error'
+const PR_FACT_REFRESH_LISTENER_SUBJECT = 'listener'
+
+function publishFactRefreshFailure(subject: string, outcome: 'syncFailed' | 'targetListingFailed' | 'listener', errorCode?: string): void {
+  const failureSubject = JSON.stringify([subject, outcome, errorCode ?? null])
+  useMessagesStore().add({ key: `${PR_FACT_REFRESH_ERROR_KEY}:${failureSubject}`,
+    identity: { kind: 'pr-fact-refresh', subject: failureSubject },
+    failure: errorCode === undefined ? undefined : { kind: 'pr-fact-refresh', code: errorCode },
+    severity: 'error', source: PR_DASHBOARD_COPY.heading, text: PR_DASHBOARD_COPY.syncError }, { toast: false })
+}
+
+function publishDashboardEventError(message: string): void {
+  useMessagesStore().add({ key: DASHBOARD_PR_EVENT_ERROR_KEY,
+    identity: { kind: 'pr-inbox-load', subject: DASHBOARD_PR_EVENT_ERROR_KEY },
+    severity: 'error', source: DASHBOARD_PR_COPY.title, text: message })
+}
 
 export function prInboxFilterFromFields(fields: PrInboxFilterFields, includeDrafts: boolean): PrInboxFilter {
   const clauses = [
@@ -282,17 +303,39 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
     },
   },
   actions: {
-    reportFactRefreshFailure(subject: string, outcome: 'syncFailed' | 'targetListingFailed' | 'listener', errorCode?: string): void {
-      const failureSubject = JSON.stringify([subject, outcome, errorCode ?? null])
-      useMessagesStore().add({ key: `${PR_FACT_REFRESH_ERROR_KEY}:${failureSubject}`,
-        identity: { kind: 'pr-fact-refresh', subject: failureSubject },
-        failure: errorCode === undefined ? undefined : { kind: 'pr-fact-refresh', code: errorCode },
-        severity: 'error', source: PR_DASHBOARD_COPY.heading, text: PR_DASHBOARD_COPY.syncError }, { toast: false })
+    async listenForFactRefresh(current: () => boolean): Promise<() => void> {
+      try {
+        return await listen<unknown>(PR_FACT_REFRESH_EVENT, event => {
+          if (!current() || !isPrFactRefreshEvent(event.payload)) return
+          if (event.payload.outcome !== 'succeeded') {
+            const errorCode = typeof event.payload.outcome === 'object'
+              ? event.payload.outcome.syncFailed.errorCode ?? undefined : undefined
+            publishFactRefreshFailure(event.payload.providerAccountId,
+              typeof event.payload.outcome === 'object' ? 'syncFailed' : 'targetListingFailed', errorCode)
+          } else void this.load()
+          const views = useSavedPrViewsStore()
+          const dashboard = usePullRequestDashboardStore()
+          if (views.providerAccountId === event.payload.providerAccountId) void views.refreshMatchCounts()
+          if (dashboard.activeView?.accountId === event.payload.providerAccountId || dashboard.repository !== null) {
+            void dashboard.reload()
+          }
+        })
+      } catch {
+        if (current()) publishFactRefreshFailure(PR_FACT_REFRESH_LISTENER_SUBJECT, 'listener')
+        return () => {}
+      }
     },
-    reportDashboardEventError(message: string): void {
-      useMessagesStore().add({ key: DASHBOARD_PR_EVENT_ERROR_KEY,
-        identity: { kind: 'pr-inbox-load', subject: DASHBOARD_PR_EVENT_ERROR_KEY },
-        severity: 'error', source: DASHBOARD_PR_COPY.title, text: message })
+    async listenForDashboardChanges(current: () => boolean): Promise<() => void> {
+      try {
+        return await listen<unknown>(PR_INBOX_CHANGED_EVENT, event => {
+          if (!current()) return
+          if (!isPrInboxChangedEvent(event.payload)) { publishDashboardEventError(DASHBOARD_PR_COPY.invalidEvent); return }
+          void this.loadDashboard()
+        })
+      } catch {
+        if (current()) publishDashboardEventError(DASHBOARD_PR_COPY.eventsUnavailable)
+        return () => {}
+      }
     },
     async loadDashboard(): Promise<void> {
       const generation = ++this.dashboardGeneration

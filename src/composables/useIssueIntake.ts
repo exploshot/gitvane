@@ -4,17 +4,13 @@ import { useIssueIntakeRows } from '@/composables/useIssueIntakeRows';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { retryCredentialStore } from '@/api/credentialStore';
 import { useCredentialStoreFocusRetry } from '@/composables/useCredentialStoreFocusRetry';
-import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore';
 import { renderSafeMarkdown } from '@/composables/useSafeMarkdown';
 import { relativeShort } from '@/composables/useRelativeTime';
 import { useClock } from '@/composables/useClock';
 import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask';
-import { resolveRepositoryIssueProviderLink } from '@/composables/repositoryProviderLink';
-import { isRemoteRepository } from '@/composables/remoteRepositoryEvents';
-import { issueWorkBranchName, parseIssueReferences, referenceMatchesRepository } from '@/composables/issueReferences';
-import { classifyProviderRepositoryError } from '@/composables/providerRepositoryErrors';
+import { parseIssueReferences, referenceMatchesRepository } from '@/composables/issueReferences';
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink';
-import { ISSUE_FILTER_IDS, ISSUE_ROW_HEIGHT_PX, ISSUE_SOURCE_WIDTH_PX, ISSUE_SORT_IDS, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_SYNC_INTERVAL_MS, ISSUE_SYNC_MINIMUM_DELAY_MS, ISSUE_WORK_START_POINT, ISSUE_WORK_SLUG_MAX_LENGTH, ISSUE_WORK_EMPTY_SLUG, REPOSITORY_ISSUES_COPY as copy } from '@/constants/repositoryIssues';
+import { ISSUE_FILTER_IDS, ISSUE_ROW_HEIGHT_PX, ISSUE_SOURCE_WIDTH_PX, ISSUE_SORT_IDS, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_SYNC_INTERVAL_MS, ISSUE_SYNC_MINIMUM_DELAY_MS, REPOSITORY_ISSUES_COPY as copy } from '@/constants/repositoryIssues';
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks';
 import { useMessagesStore } from '@/stores/messages';
 import { useShellStore } from '@/stores/shell';
@@ -22,8 +18,6 @@ import { useProvidersStore } from '@/stores/providers';
 import { useRepositoryStore } from '@/stores/repository';
 import { useIssueFlowDraftStore } from '@/stores/issueFlowDraft';
 import { useWorkspaceStore } from '@/stores/workspace';
-import { commands } from '@/api/ipcCommands';
-import { ipcErrorCode } from '@/utils/ipcError';
 import type { ProviderIssue, ProviderRepository, RepositoryTrackerBinding, TrackerIssuePreview } from '@/types/generated/bindings';
 
 
@@ -158,10 +152,6 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
   const starting = ref(false)
   const background = useBackgroundTasksStore()
   const shell = useShellStore()
-  watch(state, current => {
-    if (current.kind !== 'unavailable' && current.kind !== 'authorization') return
-    useProvidersStore().reportIssueIntakeUnavailable(props.repoPath, current.message)
-  }, { immediate: true })
   const workspace = useWorkspaceStore()
   let repository: ProviderRepository | null = null
   const generation = ref(0)
@@ -203,103 +193,17 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
     else onFocus()
   }
 
-  const { failure, credentialStoreUnavailable, unavailableRepository,
+  const { resolve, unavailableRepository,
     loadMentionedIssues, loadTrackers, loadMentions, loadPage } = useIssueIntakeRequestsStore().create({
     props, state, issues, trackerIssues, mentionedProviderIssues, mentionedTrackerIssues,
     lookupFailures, trackerBindings, trackerLoading, trackerError, trackerOffsets, trackerPages,
-    trackerHosts, trackerSources, mentioned, mentionsReady, providerListReady, trackerListReady, filter,
+    trackerHosts, trackerSources, mentioned, mentionsReady, providerListReady, trackerListReady, filter, source,
     issueState, providerLogin, providerSource, branchLinks, lastSyncedAt, history, cursor,
     nextCursor, loading, loadError, selectedKey, detailState, menuKey, background, messages: useMessagesStore(),
     generation, detailRequest, trackerRequest, mentionRequest, issueLookupRequest,
     providerRequest, nextSyncAt, getRepository: () => repository,
     setRepository: value => { repository = value }, clearSyncTimer, scheduleSync,
   })
-  async function resolve(path: string | null): Promise<void> {
-    const owner = ++generation.value
-    providerRequest.value += 1
-    repository = null
-    providerLogin.value = null
-    issues.value = []
-    mentionedProviderIssues.value = new Map()
-    mentionedTrackerIssues.value = new Map()
-    lookupFailures.value = new Map()
-    trackerBindings.value = []
-    mentionsReady.value = false
-    providerListReady.value = false
-    trackerListReady.value = false
-    issueLookupRequest.value += 1
-    history.value = []
-    cursor.value = null
-    nextCursor.value = null
-    loading.value = false
-    loadError.value = null
-    trackerError.value = null
-    selectedKey.value = null
-    menuKey.value = null
-    lastSyncedAt.value = null
-    branchLinks.value = new Map()
-    nextSyncAt.value = Date.now() + ISSUE_SYNC_INTERVAL_MS
-    clearSyncTimer()
-    if (path === null) { trackerRequest.value += 1; mentionRequest.value += 1; trackerIssues.value = []; trackerLoading.value = false; state.value = { kind: 'unavailable', scope: 'repository', message: copy.noRepository }; return }
-    state.value = { kind: 'loading' }
-    trackerIssues.value = []
-    trackerOffsets.value = new Map()
-    trackerPages.value = new Map()
-    mentioned.value = new Set()
-    void loadTrackers(path, owner)
-    if (!isRemoteRepository(path)) void loadMentions(path, owner)
-    try {
-      const link = await resolveRepositoryIssueProviderLink(path)
-      if (owner !== generation.value) return
-      if (link.kind !== 'connected') {
-        if (link.kind === 'credentialStoreUnavailable') { credentialStoreUnavailable('provider'); return }
-        if (link.kind === 'unavailable') {
-          unavailableRepository()
-          state.value = { ...link, message: link.scope === 'remoteSession' ? copy.remoteSessionUnavailable : copy.unavailable }
-          return
-        }
-        if (link.kind === 'authorization') { unavailableRepository(); state.value = link; return }
-        state.value = link
-        if (link.kind === 'noProvider') useProvidersStore().reportIssueLink(path, copy.noRemote)
-        if (link.kind === 'notLinked') useProvidersStore().reportIssueLink(path, copy[link.reason])
-        if (link.kind === 'ambiguousRepositories') useProvidersStore().reportIssueLink(path, copy.ambiguous)
-        if (link.kind === 'error') failure(path, false, link)
-        providerListReady.value = true
-        void loadMentionedIssues(path, owner)
-        return
-      }
-      const mapped = await commands.mapLinkedProviderRepository(
-        link.connectionId, link.repository.providerAccountId, link.repository.fullPath, link.linkedRemoteId ?? null,
-      )
-      if (owner !== generation.value) return
-      if (mapped.status === 'error') {
-        if (ipcErrorCode(mapped.error) === CREDENTIAL_STORE_UNAVAILABLE_CODE) { credentialStoreUnavailable(link.connectionId); return }
-        if (classifyProviderRepositoryError(mapped.error) === 'unavailable') { unavailableRepository(mapped.error); return }
-        state.value = { kind: 'error', message: copy.loadFailed }
-        failure(path, false, mapped.error)
-        providerListReady.value = true
-        void loadMentionedIssues(path, owner)
-        return
-      }
-      repository = mapped.data.repository
-      const account = useProvidersStore().accounts.find(account => account.connectionId === link.connectionId)
-      providerSource.value = account?.kind === 'gitLab' ? ISSUE_SOURCE_IDS.gitlab : ISSUE_SOURCE_IDS.github
-      providerLogin.value = account?.login ?? null
-      state.value = { kind: 'ready' }
-      await loadPage(null, owner)
-      if (owner === generation.value && isRemoteRepository(path)) void loadMentions(path, owner)
-    } catch (error) {
-      if (owner === generation.value) {
-        if (ipcErrorCode(error) === CREDENTIAL_STORE_UNAVAILABLE_CODE) { credentialStoreUnavailable('provider'); return }
-        if (classifyProviderRepositoryError(error) === 'unavailable') { unavailableRepository(error); return }
-        state.value = { kind: 'error', message: copy.loadFailed }
-        failure(path, false, error)
-        providerListReady.value = true
-        void loadMentionedIssues(path, owner)
-      }
-    }
-  }
-
   function refresh(automatic = false): void {
     if (loading.value || trackerLoading.value || props.repoPath === null) return
     if (state.value.kind !== 'ready' && trackerBindings.value.length === 0) { void resolve(props.repoPath); return }
@@ -330,23 +234,15 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
     const owner = generation.value
     starting.value = true
     try {
-      const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, ISSUE_WORK_SLUG_MAX_LENGTH).replace(/^-+|-+$/g, '') || ISSUE_WORK_EMPTY_SLUG
-      const branchName = issueWorkBranchName(id, slug)
-      if (branchName === null) { useProvidersStore().reportIssueBranch(path, 'invalid'); return }
-      const result = await commands.createBranch(path, { branchName, startPoint: ISSUE_WORK_START_POINT })
-      if (owner !== generation.value || path !== props.repoPath || !active) return
-      if (result.status === 'error') { useProvidersStore().reportIssueBranch(path, 'failed'); return }
-      useProvidersStore().reportIssueBranch(path, 'created')
+      const branchName = await useIssueIntakeRequestsStore().createWorkBranch(path, id, title,
+        () => owner === generation.value && path === props.repoPath && active)
+      if (branchName === null || owner !== generation.value || path !== props.repoPath || !active) return
       mentionRequest.value += 1
       mentioned.value = new Set([...mentioned.value, ...parseIssueReferences(branchName).map(reference => reference.issueId)])
       void loadMentionedIssues(path, owner)
       await useRepositoryStore().refreshRepository()
       if (owner !== generation.value || path !== props.repoPath || !active) return
       refresh()
-    } catch {
-      if (owner === generation.value && path === props.repoPath) {
-        useProvidersStore().reportIssueBranch(path, 'failed')
-      }
     } finally { starting.value = false }
   }
 
@@ -378,10 +274,7 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
     if (target === null || opening.value) return
     opening.value = true
     try {
-      const result = await commands.openProviderIssueInBrowser(target, issue.number)
-      if (result.status === 'error') useProvidersStore().reportIssueOpenFailure()
-    } catch {
-      useProvidersStore().reportIssueOpenFailure()
+      await useIssueIntakeRequestsStore().openProviderIssue(target, issue.number)
     } finally { opening.value = false }
   }
 
@@ -390,10 +283,7 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
     if (path === null || opening.value) return
     opening.value = true
     try {
-      const result = await commands.openIssueTrackerIssue(path, issue.connectionId, issue.issueId)
-      if (result.status === 'error') useProvidersStore().reportIssueOpenFailure()
-    } catch {
-      useProvidersStore().reportIssueOpenFailure()
+      await useIssueIntakeRequestsStore().openTrackerIssue(path, issue.connectionId, issue.issueId)
     } finally { opening.value = false }
   }
 
@@ -433,14 +323,11 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
       resetProviderPage()
       void loadPage(null, generation.value, 'state')
     }
+    if ((current === ISSUE_SOURCE_IDS.youtrack || current === ISSUE_SOURCE_IDS.jira)
+      && props.repoPath !== null && state.value.kind === 'ready' && !trackerLoading.value) {
+      void loadTrackers(props.repoPath, generation.value, false, true)
+    }
   })
-  watch(() => [state.value.kind, source.value, trackerListReady.value, trackerBindings.value.length, trackerLoading.value, trackerError.value] as const,
-    ([kind, selectedSource, ready, count, pending, error]) => {
-      if (kind !== 'ready' || (selectedSource !== ISSUE_SOURCE_IDS.youtrack && selectedSource !== ISSUE_SOURCE_IDS.jira) || !ready || count > 0 || pending || error !== null) return
-      const path = props.repoPath
-      if (path === null) return
-      useProvidersStore().reportTrackerUnconfigured(path)
-    })
   watch(displayIssues, entries => {
     if (selectedKey.value !== null && !entries.some(entry => entry.key === selectedKey.value)) selectedKey.value = null
   })

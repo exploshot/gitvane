@@ -7,6 +7,7 @@ import { PROVIDER_STALE_REMOTE_TASK_IDENTITY, REPOSITORY_PULL_REQUESTS_PANEL_COP
 import { REMOTE_SESSION_ERROR_CODES, REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
+import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { useRepositoryStore } from '@/stores/repository'
@@ -25,6 +26,24 @@ export type PanelRepositoryState =
 
 function linkMessageKey(repoPath: string): string {
   return `${REPOSITORY_PROVIDER_LINK_MESSAGE_PREFIX}:${repoPath}`
+}
+
+function recordNotLinked(repoPath: string, reason: NotLinkedReason): void {
+  useBackgroundTasksStore().warn({ kind: 'component-progress', repoPath,
+    subject: REPOSITORY_PULL_REQUESTS_PANEL_COPY.notLinkedHeading, identityKey: reason },
+  REPOSITORY_PULL_REQUESTS_PANEL_COPY.notLinkedReason[reason])
+}
+
+function recordStaleRemoteUrl(repoPath: string, stale: StaleRemoteUrl): void {
+  useBackgroundTasksStore().warn({ kind: 'component-progress', repoPath,
+    subject: REPOSITORY_PULL_REQUESTS_PANEL_COPY.heading, identityKey: PROVIDER_STALE_REMOTE_TASK_IDENTITY },
+  REPOSITORY_PULL_REQUESTS_PANEL_COPY.staleRemoteUrl(stale.remoteFullPath, stale.currentFullPath))
+}
+
+function publishCredentialUnavailable(): void {
+  useMessagesStore().add({ key: 'credential-store:provider',
+    failure: { kind: 'repository-provider-link', code: CREDENTIAL_STORE_UNAVAILABLE_CODE, provider: 'provider' },
+    severity: 'error', source: REPOSITORY_PULL_REQUESTS_PANEL_COPY.heading, text: CREDENTIAL_STORE_COPY.unavailable })
 }
 
 export const usePullRequestProviderLinksStore = defineStore('pullRequestProviderLinks', {
@@ -64,6 +83,8 @@ export const usePullRequestProviderLinksStore = defineStore('pullRequestProvider
       try {
         const link = await request()
         if (!current()) return link
+        if (link.kind === 'credentialStoreUnavailable') publishCredentialUnavailable()
+        if (context === 'panel' && link.kind === 'notLinked') recordNotLinked(repoPath, link.reason)
         if (link.kind === 'error' || link.kind === 'unavailable' || link.kind === 'authorization') {
           messages.add({ key: linkMessageKey(repoPath),
             identity: { kind: 'repository-provider-link', subject: repoPath },
@@ -72,6 +93,10 @@ export const usePullRequestProviderLinksStore = defineStore('pullRequestProvider
         } else messages.dismissKey(linkMessageKey(repoPath))
         return link
       } catch (reason: unknown) {
+        if (current() && ipcErrorCode(reason) === CREDENTIAL_STORE_UNAVAILABLE_CODE) {
+          publishCredentialUnavailable()
+          throw reason
+        }
         if (current()) messages.add({ key: linkMessageKey(repoPath),
           identity: { kind: 'repository-provider-link', subject: repoPath },
           failure: { kind: 'repository-provider-link', code: ipcErrorCode(reason) },
@@ -83,22 +108,16 @@ export const usePullRequestProviderLinksStore = defineStore('pullRequestProvider
     },
     async revalidate(repoPath: string, request: () => Promise<ProviderMapping>, current: () => boolean): Promise<ProviderMapping> {
       const value = await request()
+      if (current() && value.kind === 'credentialStoreUnavailable') publishCredentialUnavailable()
+      if (current() && value.kind === 'notLinked') recordNotLinked(repoPath, value.reason)
+      if (current() && value.kind === 'resolved' && value.mapped.staleRemoteUrl !== null
+        && value.mapped.staleRemoteUrl !== undefined) recordStaleRemoteUrl(repoPath, value.mapped.staleRemoteUrl)
       if (current() && value.kind === 'unavailable') useMessagesStore().add({
         key: `${PROVIDER_REVALIDATION_MESSAGE_PREFIX}:${repoPath}`,
         identity: { kind: 'repository-provider-link', subject: `${repoPath}:revalidation` },
         severity: 'error', source: REPOSITORY_PULL_REQUESTS_PANEL_COPY.heading, text: value.message,
       }, { toast: false })
       return value
-    },
-    reportNotLinked(repoPath: string, reason: NotLinkedReason): void {
-      useBackgroundTasksStore().warn({ kind: 'component-progress', repoPath,
-        subject: REPOSITORY_PULL_REQUESTS_PANEL_COPY.notLinkedHeading, identityKey: reason },
-      REPOSITORY_PULL_REQUESTS_PANEL_COPY.notLinkedReason[reason])
-    },
-    reportStaleRemoteUrl(repoPath: string, stale: StaleRemoteUrl): void {
-      useBackgroundTasksStore().warn({ kind: 'component-progress', repoPath,
-        subject: REPOSITORY_PULL_REQUESTS_PANEL_COPY.heading, identityKey: PROVIDER_STALE_REMOTE_TASK_IDENTITY },
-      REPOSITORY_PULL_REQUESTS_PANEL_COPY.staleRemoteUrl(stale.remoteFullPath, stale.currentFullPath))
     },
   },
 })

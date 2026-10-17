@@ -1,6 +1,9 @@
 import { isSuperseded } from '@/utils/superseded'
 import { defineStore } from 'pinia'
 import { markRaw, toRaw, watch } from 'vue'
+import type { Ref } from 'vue'
+import { getOwnershipGaps } from '@/api/ownershipGaps'
+import type { OwnershipGaps } from '@/api/ownershipGaps'
 import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_NOT_IN_SESSION, REVIEW_REPOSITORY_PATH_UNAVAILABLE, REVIEW_REPOSITORY_UNAVAILABLE, reviewRepositoryUnavailableMessageKey } from '@/constants/reviewRepository'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { clearCredentialStoreCooldown } from '@/api/credentialStore'
@@ -638,8 +641,32 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     },
   },
   actions: {
+    async readOwnershipGaps(path: string, since: number, current: () => boolean,
+      pathUnavailable: () => boolean): Promise<OwnershipGaps> {
+      try {
+        const response = await getOwnershipGaps(path, since)
+        if (current()) {
+          if (response.state === 'available' || response.state === 'absent') {
+            useMessagesStore().dismissKey(`review-ownership:${path}`)
+          } else if (response.state === 'readError' || response.state === 'repositoryUnavailable'
+            || response.state === 'unavailable' && pathUnavailable()) this.reportOwnershipUnavailable(path, response.reason)
+        }
+        return response
+      } catch (reason: unknown) {
+        if (current() && !isJobSuperseded(reason)) this.reportOwnershipUnavailable(path, REVIEW_ANALYSIS_COPY.ownersUnavailable)
+        throw reason
+      }
+    },
+    bindOwnershipResult(path: () => string | null | undefined, result: Ref<OwnershipGaps | null>, available: () => boolean): () => void {
+      return watch(result, response => {
+        const repoPath = path()
+        if (repoPath === null || repoPath === undefined || response === null) return
+        if (response.state === 'unavailable' && !available()) this.reportOwnershipUnavailable(repoPath, response.reason)
+      }, { flush: 'sync' })
+    },
     setRecoveryHandlers(handlers: ReviewAnalysisRecoveryHandlers | null): void {
       this.recoveryHandlers = handlers === null ? null : markRaw(handlers)
+      this.publishToastFailure({ kind: handlers === null ? 'unmount' : 'mount' })
     },
     async recoverFailure(): Promise<void> {
       const owner = toRaw(this)

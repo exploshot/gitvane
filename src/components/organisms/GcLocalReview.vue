@@ -53,9 +53,6 @@ const sectionTabs = computed(() => [
 const checkStatus = computed(() => props.review.checkVerdict?.kind === 'Red'
   ? '' : localCheckVerdictCopy(props.review.checkVerdict))
 const agentReports = ref<LocalAgentReviewReport[]>([])
-watch(() => [agentReports.value, props.review.record?.revision_oid] as const, ([reports, revision]) => {
-  localPullRequests.reportStaleAgentSuggestions(props.review.identity, reports, revision)
-})
 const agentUnavailable = ref<AgentReviewUnavailable | null>(null)
 const agentLoading = ref(false)
 const agentRunning = ref(false)
@@ -90,6 +87,7 @@ async function loadAgentReviews(): Promise<void> {
   agentUnavailable.value = null
   try {
     const response = await localPullRequests.loadAgentReports(props.tabId, agentIdentity.value,
+      props.review.record?.revision_oid,
       () => generation === agentGeneration, () => { void loadAgentReviews() })
     if (response === null) return
     const { capable, result } = response
@@ -199,6 +197,9 @@ watch(() => props.review.section, (section) => {
   if (section === 'checks') void localPullRequests.loadChecks(props.tabId)
   if (section === 'agent') void loadAgentReviews()
 }, { immediate: true })
+watch(() => props.review.record?.revision_oid, (revision, previous) => {
+  if (revision !== previous && props.review.section === 'agent') void loadAgentReviews()
+})
 watch(() => [props.tabId, props.review.identity.repoPath, props.review.identity.localPullRequestId] as const, () => {
   ++agentGeneration
   agentReports.value = []

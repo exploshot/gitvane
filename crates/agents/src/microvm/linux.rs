@@ -85,6 +85,8 @@ const PIDFD_FLAGS: libc::c_uint = 0;
 const RNG_SOURCE: &str = "src=/dev/urandom";
 const CHILD_PATH: &str = "/usr/bin:/bin";
 const PROC_FD_PATH_PREFIX: &str = "/proc/self/fd/";
+const PROC_UID_MAP: &str = "/proc/self/uid_map";
+const INITIAL_UID_MAP: [&str; 3] = ["0", "0", "4294967295"];
 const APPARMOR_ENABLED: &str = "/sys/module/apparmor/parameters/enabled";
 const APPARMOR_ENABLED_VALUE: &str = "Y";
 const APPARMOR_CURRENT: &str = "/proc/self/attr/current";
@@ -139,6 +141,34 @@ impl SidecarOwnerPolicy {
         Self { file_owner: ROOT_UID, manifest_owner: owner, trusted_fixture_directories: true }
     }
 
+    fn root_owner_is_unwritable(caller_euid: u32, uid_map: &str) -> bool {
+        caller_euid != ROOT_UID && uid_map.split_ascii_whitespace().eq(INITIAL_UID_MAP)
+    }
+
+    fn validate_root_caller(self, caller_euid: u32, uid_map: &str) -> Result<()> {
+        if self.trusted_fixture_directories {
+            return Ok(());
+        }
+        if !Self::root_owner_is_unwritable(caller_euid, uid_map) {
+            return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch));
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn validate_root_caller_for_test(caller_euid: u32, uid_map: &str) -> Result<()> {
+        Self::ROOT.validate_root_caller(caller_euid, uid_map)
+    }
+
+    fn validate_caller(self) -> Result<()> {
+        if self.trusted_fixture_directories {
+            return Ok(());
+        }
+        let uid_map = std::fs::read_to_string(PROC_UID_MAP)
+            .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?;
+        self.validate_root_caller(unsafe { libc::geteuid() }, &uid_map)
+    }
+
     fn accepts_directory(self, metadata: &std::fs::Metadata) -> bool {
         metadata.is_dir()
             && (metadata.uid() == ROOT_UID
@@ -174,6 +204,7 @@ impl LinuxSidecars {
         if !dir.is_absolute() {
             return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar));
         }
+        owner_policy.validate_caller()?;
         let expected = match arch {
             GuestArchitecture::Aarch64 => SidecarArchitecture::Aarch64Linux,
             GuestArchitecture::X86_64 => SidecarArchitecture::X86_64Linux,
@@ -213,6 +244,7 @@ impl LinuxSidecars {
     }
 
     pub fn command(&self, name: SidecarName) -> Result<(Command, File)> {
+        self.owner_policy.validate_caller()?;
         let (basename, pinned, expected) = match name {
             SidecarName::CloudHypervisor => (CLOUD_HYPERVISOR, &self.cloud, &self.cloud_binary),
             SidecarName::Virtiofsd => (VIRTIOFSD, &self.virtiofsd, &self.virtiofsd_binary),

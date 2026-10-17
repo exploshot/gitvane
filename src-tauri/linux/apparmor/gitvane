@@ -10,8 +10,6 @@ profile gitvane /usr/bin/{ngg,gv} flags=(attach_disconnected) {
   signal peer=gitvane-cloud-hypervisor,
   signal peer=gitvane-virtiofsd,
   ptrace (read, readby) peer=gitvane,
-  ptrace (read) peer=gitvane-cloud-hypervisor,
-  ptrace (read) peer=gitvane-virtiofsd,
   change_profile -> gitvane-cloud-hypervisor,
   change_profile -> gitvane-virtiofsd,
   /usr/lib/GitVane/sidecars/cloud-hypervisor Px -> gitvane-cloud-hypervisor,

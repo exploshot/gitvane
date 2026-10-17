@@ -457,6 +457,21 @@ fn user_owned_read_only_sidecar_is_refused() {
 }
 
 #[test]
+fn mapped_root_sidecar_owner_is_refused() {
+    let error = SidecarOwnerPolicy::validate_root_caller_for_test(0, "0 1000 1\n")
+        .expect_err("mapped root must be refused");
+    refused(error, MicroVmRefusal::SidecarDigestMismatch);
+    let error = SidecarOwnerPolicy::validate_root_caller_for_test(0, "0 0 1\n")
+        .expect_err("identity-mapped root must be refused");
+    refused(error, MicroVmRefusal::SidecarDigestMismatch);
+    let error = SidecarOwnerPolicy::validate_root_caller_for_test(0, "0 0 4294967295\n")
+        .expect_err("initial-namespace root must be refused");
+    refused(error, MicroVmRefusal::SidecarDigestMismatch);
+    SidecarOwnerPolicy::validate_root_caller_for_test(1000, "0 0 4294967295\n")
+        .expect("initial-namespace non-root caller");
+}
+
+#[test]
 fn missing_required_child_profile_refuses_and_cleans_runtime() {
     let fixture = fixture();
     let plan = fixture.plan();

@@ -91,8 +91,8 @@ class AppArmorChildNamespaceTests(unittest.TestCase):
         for block in rules.values():
             self.assertRegex(block, re.compile(r'^\s*/ r,\s*$', re.MULTILINE))
         self.assertEqual(profile.count('flags=(attach_disconnected)'), 3)
-        self.assertRegex(rules['gitvane'],
-                         re.compile(r'^\s*ptrace \(read, readby\) peer=gitvane,\s*$', re.MULTILINE))
+        parent_ptrace = re.findall(r'^\s*ptrace[^\n]*$', rules['gitvane'], re.MULTILINE)
+        self.assertEqual(parent_ptrace, ['  ptrace (read, readby) peer=gitvane,'])
         self.assertNotRegex(profile, r'\bpeer\s*=\s*unconfined\b')
         capabilities = {
             name: re.findall(r'^\s*capability ([a-z_]+),\s*$', block, re.MULTILINE)
@@ -110,7 +110,7 @@ class AppArmorChildNamespaceTests(unittest.TestCase):
         rules = re.findall(
             r'^\s*(?:(?:allow|deny|audit|owner)\s+)*(?:signal|ptrace)\b[^\n]*$',
             profile, re.MULTILINE)
-        self.assertEqual(len(rules), 14)
+        self.assertEqual(len(rules), 12)
         for rule in rules:
             peer = re.findall(r'\bpeer=([A-Za-z0-9-]+)\b', rule)
             self.assertEqual(len(peer), 1)

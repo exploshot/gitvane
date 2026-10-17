@@ -288,7 +288,7 @@ describe('agent tooling panel', () => {
 
   it('keeps the listed activation and typed refusal when a change is rejected', async () => {
     ipc.setMcpServerActivation.mockRejectedValueOnce(toolingRefusal('serverActivationRejected'))
-    const { wrapper, store } = panel()
+    const { wrapper } = panel()
     await flushPromises()
     await wrapper.get('[data-ui="agent-tooling.server-select"]').setValue(serverId)
     await wrapper.get('[data-ui="agent-tooling.activate"]').trigger('click')

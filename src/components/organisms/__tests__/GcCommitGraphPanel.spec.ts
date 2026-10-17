@@ -159,7 +159,7 @@ describe('GcCommitGraphPanel', () => {
   })
 
   it('submits a Ctrl drag as a validated rebase plan and keeps a pause recoverable', async () => {
-    const { graph, oldest, middle, head, plan } = await mountReorderPanel()
+    const { graph, oldest, middle, head } = await mountReorderPanel()
     commands.executeRebasePlan.mockResolvedValue({ status: 'ok', data: {
       sequencerHeadOid: middle.sha, appliedStepCount: 1,
       pause: { sequencerPath: '/retained/reorder', editCommitOid: head.sha, nextStepIndex: 2 },

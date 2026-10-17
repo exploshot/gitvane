@@ -142,6 +142,41 @@ beforeEach(() => {
 })
 
 describe('GcRepositoryPullRequestsPanel', () => {
+  it.each([
+    { name: 'repository loss', path: '/repos/missing', mode: 'load',
+      error: { code: 'repository_path_unavailable', message: 'path vanished' },
+      kind: 'unavailable', text: COPY.repositoryUnavailable },
+    { name: 'remote session loss', path: 'remote://session/grant', mode: 'refresh',
+      error: { code: 'remote_session_unavailable', message: 'session closed' },
+      kind: 'unavailable', text: COPY.remoteSessionUnavailable },
+    { name: 'repository grant refusal', path: 'remote://session/grant', mode: 'load',
+      error: { code: 'repository_not_in_session', message: 'grant denied' },
+      kind: 'authorization', text: REPOSITORY_UNAVAILABLE_COPY.repository_not_in_session },
+  ] as const)('publishes one panel message for early $name', async ({ path, mode, error, kind, text }) => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    readyRepository(pinia, path)
+    const repository = useRepositoryStore(pinia)
+    if (mode === 'load') repository.$patch({ loadState: 'error', error })
+    else repository.$patch({ refreshState: 'error', refreshError: error })
+
+    const first = mount(GcRepositoryPullRequestsPanel, { props: { repoPath: path }, global: { plugins: [pinia] } })
+    await vi.waitFor(() => expect(first.attributes('data-pr-panel-state')).toBe(kind))
+    const messages = useMessagesStore(pinia)
+    expect(messages.items.filter(item => item.text === text)).toMatchObject([{
+      identity: { kind: 'repository-provider-link', subject: JSON.stringify([path, 'repository-readiness']) },
+      failure: { code: error.code, repository: path }, count: 1,
+    }])
+    expect(bindings.resolveRepositoryProviderLink).not.toHaveBeenCalled()
+    expect(useToastStore(pinia).items).toHaveLength(0)
+
+    first.unmount()
+    const second = mount(GcRepositoryPullRequestsPanel, { props: { repoPath: path }, global: { plugins: [pinia] } })
+    await vi.waitFor(() => expect(second.attributes('data-pr-panel-state')).toBe(kind))
+    expect(messages.items.filter(item => item.text === text)).toHaveLength(1)
+    expect(messages.items.find(item => item.text === text)?.count).toBe(1)
+  })
+
   it('shows keychain unavailability with a retry action', async () => {
     bindings.resolveRepositoryProviderLink.mockResolvedValue({ status: 'error', error: {
       code: CREDENTIAL_STORE_UNAVAILABLE_CODE, message: CREDENTIAL_STORE_COPY.unavailable,

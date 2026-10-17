@@ -23,7 +23,7 @@ import { resolveRepositoryProviderLink } from '@/composables/repositoryProviderL
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink'
 import { PROVIDER_RESOLUTION_TASK_IDENTITY, PROVIDER_REVALIDATION_TASK_IDENTITY, REPOSITORY_PULL_REQUESTS_PANEL_COPY as COPY } from '@/constants/repositoryPullRequestsPanel'
 import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_MIN_BRANCHES } from '@/constants/localPullRequests'
-import { REMOTE_SESSION_ERROR_CODES, REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
+import { REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
 import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { useRepositoryStore } from '@/stores/repository'
 import { useProvidersStore } from '@/stores/providers'
@@ -129,22 +129,13 @@ async function load(repoPath: string | null): Promise<void> {
   clearExpiryTimer()
   revalidating.value = false
   if (repoPath === null) { showState(repoPath, { kind: 'unavailable', scope: 'repository', message: COPY.noRepository }); return }
-  const identity = repositoryIdentity(repoPath)
-  if (identity === null || (repository.refreshState === 'error'
-    && repository.refreshError !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repository.refreshError.code))) {
+  const readiness = links.panelRepositoryState(repoPath)
+  if (readiness.kind !== 'ready') {
     invalidateProviderMapping(repoPath, false)
-    const error = repository.refreshError ?? repository.error
-    const remoteSession = error !== null && (REMOTE_SESSION_ERROR_CODES.has(error.code)
-      || error.code === REMOTE_SESSION_UNAVAILABLE_ERROR_CODE)
-    showState(repoPath, repository.repoPath === repoPath && repository.loadState === 'loading'
-      ? { kind: 'loading' }
-      : repository.error?.code === REPOSITORY_SESSION_ERROR_CODE || repository.refreshError?.code === REPOSITORY_SESSION_ERROR_CODE
-        ? { kind: 'authorization', message: REPOSITORY_UNAVAILABLE_COPY.repository_not_in_session }
-        : remoteSession
-          ? { kind: 'unavailable', scope: 'remoteSession', message: COPY.remoteSessionUnavailable }
-          : { kind: 'unavailable', scope: 'repository', message: COPY.repositoryUnavailable })
+    showState(repoPath, readiness)
     return
   }
+  const identity = readiness.identity
   const signature = remoteSignature()
   const warm = cachedProviderMapping(repoPath, identity, undefined, signature)
   if (warm !== null) showMapping(repoPath, warm.value)

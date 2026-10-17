@@ -4,14 +4,24 @@ import type { ProviderMapping } from '@/composables/providerRepositoryMappingCac
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink'
 import type { NotLinkedReason } from '@/constants/repositoryPullRequestsPanel'
 import { PROVIDER_STALE_REMOTE_TASK_IDENTITY, REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullRequestsPanel'
+import { REMOTE_SESSION_ERROR_CODES, REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
+import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
+import { useRepositoryStore } from '@/stores/repository'
 import type { StaleRemoteUrl } from '@/types/generated/bindings'
 import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
 
 const REPOSITORY_PROVIDER_LINK_MESSAGE_PREFIX = 'repository-provider-link'
+const PANEL_REPOSITORY_MESSAGE_PREFIX = 'pull-request-panel-repository'
 const PROVIDER_REVALIDATION_MESSAGE_PREFIX = 'provider-revalidation'
+
+export type PanelRepositoryState =
+  | { kind: 'ready'; identity: string }
+  | { kind: 'loading' }
+  | { kind: 'authorization'; message: string }
+  | { kind: 'unavailable'; scope: 'repository' | 'remoteSession'; message: string }
 
 function linkMessageKey(repoPath: string): string {
   return `${REPOSITORY_PROVIDER_LINK_MESSAGE_PREFIX}:${repoPath}`
@@ -19,6 +29,34 @@ function linkMessageKey(repoPath: string): string {
 
 export const usePullRequestProviderLinksStore = defineStore('pullRequestProviderLinks', {
   actions: {
+    panelRepositoryState(repoPath: string): PanelRepositoryState {
+      const repository = useRepositoryStore()
+      const key = `${PANEL_REPOSITORY_MESSAGE_PREFIX}:${repoPath}`
+      const identity = repository.repoPath === repoPath && repository.loadState === 'ready'
+        && repository.activeTabId !== null
+        ? JSON.stringify([repoPath, repository.activeTabId, repository.loadGeneration]) : null
+      if (identity !== null && !(repository.refreshState === 'error' && repository.refreshError !== null
+        && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repository.refreshError.code))) {
+        useMessagesStore().dismissKey(key)
+        return { kind: 'ready', identity }
+      }
+      if (repository.repoPath === repoPath && repository.loadState === 'loading') return { kind: 'loading' }
+      const error = repository.refreshError ?? repository.error
+      const state: PanelRepositoryState = repository.error?.code === REPOSITORY_SESSION_ERROR_CODE
+        || repository.refreshError?.code === REPOSITORY_SESSION_ERROR_CODE
+        ? { kind: 'authorization', message: REPOSITORY_UNAVAILABLE_COPY.repository_not_in_session }
+        : error !== null && (REMOTE_SESSION_ERROR_CODES.has(error.code)
+          || error.code === REMOTE_SESSION_UNAVAILABLE_ERROR_CODE)
+          ? { kind: 'unavailable', scope: 'remoteSession', message: REPOSITORY_PULL_REQUESTS_PANEL_COPY.remoteSessionUnavailable }
+          : { kind: 'unavailable', scope: 'repository', message: REPOSITORY_PULL_REQUESTS_PANEL_COPY.repositoryUnavailable }
+      const messages = useMessagesStore()
+      if (!messages.items.some(item => item.key === key && item.text === state.message
+        && item.failure?.code === error?.code)) messages.add({ key,
+        identity: { kind: 'repository-provider-link', subject: JSON.stringify([repoPath, 'repository-readiness']) },
+        failure: { kind: 'repository-provider-link', code: error?.code, repository: repoPath },
+        severity: 'error', source: REPOSITORY_PULL_REQUESTS_PANEL_COPY.heading, text: state.message }, { toast: false })
+      return state
+    },
     async resolve(repoPath: string, request: () => Promise<RepositoryProviderLink>, current: () => boolean,
       context: 'panel' | 'account'): Promise<RepositoryProviderLink> {
       const messages = useMessagesStore()

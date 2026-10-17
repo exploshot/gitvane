@@ -8,6 +8,7 @@ import {
   SUBMODULE_OPEN_FAILURE_LABELS, SUBMODULE_REFUSAL_LABELS, SUBMODULE_TRUNCATION_LABELS,
 } from '@/constants/submodules'
 import { useMessagesStore } from '@/stores/messages'
+import type { MessageInput } from '@/stores/messages'
 import { isJobSuperseded, isSchedulerSaturated } from '@/utils/ipcError'
 import { issueJobId } from '@/utils/jobId'
 import { isSuperseded } from '@/utils/superseded'
@@ -21,6 +22,11 @@ export const SUBMODULE_OPERATION = {
 
 export const useSubmoduleOperationsStore = defineStore('submoduleOperations', () => {
   const messages = useMessagesStore()
+
+  function warnOnce(input: MessageInput): void {
+    if (messages.items.some(item => item.key === input.key && item.text === input.text)) return
+    messages.add(input)
+  }
 
   function reportFailure(repository: string | null, operation: string, error: IpcError): void {
     if (isSchedulerSaturated(error)) return
@@ -143,19 +149,19 @@ export const useSubmoduleOperationsStore = defineStore('submoduleOperations', ()
   }
 
   function acceptListing(repository: string, listing: SubmoduleListing): void {
-    for (const issue of listing.issues) messages.add({
+    for (const issue of listing.issues) warnOnce({
       key: `submodule-issue:${repository}:${issue.path ?? ''}:${issue.reason}`,
       identity: { kind: 'submodule-inspection', subject: `${repository}:issue:${issue.path ?? ''}:${issue.reason}` },
       severity: 'warning', source: SUBMODULE_COPY.heading, text: SUBMODULE_ISSUE_LABELS[issue.reason],
       detail: issue.path ?? undefined,
     })
-    for (const entry of listing.entries) if (entry.presence.kind === 'refused') messages.add({
+    for (const entry of listing.entries) if (entry.presence.kind === 'refused') warnOnce({
       key: `submodule-presence:${repository}:${entry.path}`,
       identity: { kind: 'submodule-inspection', subject: `${repository}:presence:${entry.path}` },
       severity: 'warning', source: SUBMODULE_COPY.heading, text: SUBMODULE_REFUSAL_LABELS[entry.presence.reason],
       detail: entry.path,
     })
-    if (listing.truncation !== null) messages.add({
+    if (listing.truncation !== null) warnOnce({
       key: `submodule-truncation:${repository}`,
       identity: { kind: 'submodule-inspection', subject: `${repository}:truncation` },
       severity: 'warning', source: SUBMODULE_COPY.heading,
@@ -171,12 +177,12 @@ export const useSubmoduleOperationsStore = defineStore('submoduleOperations', ()
           ? SUBMODULE_DIRTY_UNKNOWN_LABELS[checkout.dirty.reason] : null
     const alreadyReported = checkout.kind === 'refused' && messages.items.some(item =>
       item.key === `submodule-presence:${repository}:${path}` && item.text === reason)
-    if (reason !== null && !alreadyReported) messages.add({
-      key: `submodule-checkout:${repository}:${path}`,
-      identity: { kind: 'submodule-inspection', subject: `${repository}:checkout:${path}` },
+    if (reason !== null && !alreadyReported) warnOnce({
+      key: `submodule-checkout:${repository}:${path}:${reason}`,
+      identity: { kind: 'submodule-inspection', subject: `${repository}:checkout:${path}:${reason}` },
       severity: 'warning', source: SUBMODULE_COPY.heading, text: reason, detail: path,
     })
-    if (checkout.kind === 'available' && checkout.dirty.kind === 'dirty' && checkout.dirty.truncated) messages.add({
+    if (checkout.kind === 'available' && checkout.dirty.kind === 'dirty' && checkout.dirty.truncated) warnOnce({
       key: `submodule-dirty-truncated:${repository}:${path}`,
       identity: { kind: 'submodule-inspection', subject: `${repository}:dirty-truncated:${path}` },
       severity: 'warning', source: SUBMODULE_COPY.inspector, text: SUBMODULE_COPY.dirtyTruncated,

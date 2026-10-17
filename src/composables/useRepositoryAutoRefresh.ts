@@ -12,9 +12,8 @@ import { useRepositoryWatch } from '@/composables/useRepositoryWatch'
 import { REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
-import { useStacksStore } from '@/stores/stacks'
 import { useSettingsStore } from '@/stores/settings'
-import type { RepositoryLoadState, RepositoryWatchStatusKind } from '@/stores/repository'
+import type { AutomaticRefreshTrigger, RepositoryLoadState, RepositoryWatchStatusKind } from '@/stores/repository'
 import type { TabId } from '@/stores/workspace'
 import type { IpcError, RemoteRepositoryEvent } from '@/types/generated/bindings'
 
@@ -25,7 +24,6 @@ interface RepositoryChangeToken {
   graphContext: string
 }
 
-type PollReason = 'restart' | 'reconcile' | 'native' | 'manual' | 'focus'
 type RepositoryStore = ReturnType<typeof useRepositoryStore>
 type RemoteConnectionsStore = ReturnType<typeof useRemoteConnectionsStore>
 
@@ -35,7 +33,7 @@ function graphContext(path: string): string {
 
 interface TabController {
   wake: () => void
-  poll: (trigger: PollReason) => Promise<void>
+  poll: (trigger: AutomaticRefreshTrigger) => Promise<void>
   destroy: () => void
   remoteEvent: (event: RemoteRepositoryEvent) => void
   notificationsUnavailable: () => void
@@ -58,7 +56,6 @@ function createTabController(
   let closedSession: { sessionId: string; incarnation: string } | null = null
   let stackReloadCoveredPending = false
   let pendingFocus = false
-  const stacks = useStacksStore()
 
   const repoPath = computed(() => store.resolveTab(tabId)?.state.repoPath ?? null)
   const loadGeneration = computed(() => store.resolveTab(tabId)?.handles.loadGeneration ?? 0)
@@ -80,21 +77,7 @@ function createTabController(
       timer = setTimeout(() => { void poll('reconcile') }, interval)
     }
   }
-  async function refreshStacks(path: string, force: boolean): Promise<void> {
-    const result = await store.readAutomaticStackRevision(path)
-    if (result.status === 'error') {
-      const state = stacks.repoState(path)
-      state.loadError = result.error
-      state.loadState = 'error'
-      return
-    }
-    const revision = result.data
-    if (force || stacks.revisions[path] !== revision || stacks.stateFor(path).loadState === 'error') {
-      await stacks.reload(path, revision)
-      if (stacks.stateFor(path).loadState === 'ready' && stacks.revisions[path] !== revision) await stacks.reload(path, revision)
-    }
-  }
-  async function poll(trigger: PollReason): Promise<void> {
+  async function poll(trigger: AutomaticRefreshTrigger): Promise<void> {
     const current = generation
     const path = repoPath.value
     if (!alive || !visible() || path === null || loadState.value !== 'ready' || running === current) return
@@ -102,7 +85,6 @@ function createTabController(
     if (remote && (closedEndpoint === path || (!pendingInvalidation && trigger !== 'manual'))) return
     let deferred = false
     let refreshSkipped = false
-    let stackChecked = false
     let settledBeforeCheck: RepositoryLoadState = 'idle'
     let refreshGenerationBeforeRefresh: number | null = null
     const generationAtStart = loadGeneration.value
@@ -116,79 +98,41 @@ function createTabController(
     pendingInvalidation = false
     clearTimer()
     try {
-      await store.runAutomaticRefreshOperation(tabId, path,
-        () => alive && current === generation && path === repoPath.value,
-        () => { void poll('manual') }, async () => {
-          if (nativeInvalidation || (remote && trigger === 'manual')) {
-            const refreshed = await store.refreshRepository(tabId)
-            refreshSkipped = !refreshed
-            if (refreshed && alive && current === generation && path === repoPath.value) {
-              accepted = null
-              if (!remote) void nativeWatch.rebuild()
-              if (!remote) {
-                await refreshStacks(path, forceStackReload)
-                stackChecked = true
-                if (pendingInvalidation) stackReloadCoveredPending = true
-              }
-            }
-            if (!refreshed && alive && current === generation && path === repoPath.value) {
-              if (settleUnavailableRefresh()) return
-              pendingInvalidation = true
-              deferred = !unblockedWhileRunning
-            }
-            return
-          }
-          const checking = store.resolveTab(tabId)
-          if (checking !== null && checking.state.refreshState !== 'error') {
-            if (checking.state.refreshState !== 'loading') settledBeforeCheck = checking.state.refreshState
-            checking.state.refreshState = 'loading'
-          }
-          const token = await store.readAutomaticRefreshToken(path)
-          if (!alive || !visible() || current !== generation || path !== repoPath.value) return
-          const tab = store.resolveTab(tabId)
-          if (trigger === 'reconcile' || trigger === 'focus' || trigger === 'manual' || token !== acceptedToken || tab?.state.refreshState === 'error') {
-            const skipGraph = (trigger === 'reconcile' || trigger === 'focus') && acceptedToken !== null
-              && token === acceptedToken && tab?.state.graphLoadError === null
-              && accepted?.graphContext === requestedGraphContext
-            refreshGenerationBeforeRefresh = tab?.handles.refreshGeneration ?? null
-            const refreshed = await store.refreshRepository(tabId, skipGraph)
-            refreshSkipped = !refreshed
-            if (refreshed && alive && current === generation && path === repoPath.value) {
-              const settled = store.resolveTab(tabId)
-              if (settled !== null) {
-                settled.state.refreshError = null
-                settled.state.refreshState = 'ready'
-              }
-              accepted = { repoPath: path, loadGeneration: generationAtStart, token, graphContext: requestedGraphContext }
-              if (acceptedToken !== null && token !== acceptedToken && watchKind.value === 'active') void nativeWatch.rebuild()
-              if (!remote && (token !== acceptedToken || trigger === 'manual')) {
-                await refreshStacks(path, true)
-                stackChecked = true
-              }
-            } else if (!refreshed && alive && current === generation && path === repoPath.value) {
-              if (settleUnavailableRefresh()) return
-              pendingInvalidation = true
-              deferred = !unblockedWhileRunning
-            }
-          }
-          if (!remote && (trigger === 'focus' || trigger === 'reconcile') && !stackChecked && alive && current === generation && path === repoPath.value) await refreshStacks(path, false)
-      }, failure => {
-          if (remote && alive && current === generation && path === repoPath.value) {
-            pendingInvalidation = true
-            deferred = true
-          }
-          if (remote && listenerFailed()) {
-            notificationsUnavailable()
-            return true
-          }
-          if (remote && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(failure.code)) {
+      const outcome = await store.performAutomaticRefresh({
+        tabId, path, trigger, remote, nativeInvalidation, forceStackReload,
+        acceptedToken, acceptedGraphContext: accepted?.graphContext ?? null, requestedGraphContext,
+        current: () => alive && current === generation && path === repoPath.value,
+        visible, retry: () => { void poll('manual') }, listenerFailed,
+      })
+      refreshSkipped = outcome.refreshSkipped
+      settledBeforeCheck = outcome.settledBeforeCheck
+      refreshGenerationBeforeRefresh = outcome.refreshGenerationBeforeRefresh
+      if (alive && current === generation && path === repoPath.value) {
+        if (outcome.remoteFailure !== null) {
+          pendingInvalidation = true
+          deferred = true
+          if (outcome.remoteFailureKind === 'notificationsUnavailable') notificationsUnavailable()
+          if (outcome.remoteFailureKind === 'sessionUnavailable') {
             pendingInvalidation = false
             closedEndpoint = path
-            settleUnavailable(failure.message)
-            return true
+            settleUnavailable(outcome.remoteFailure.message)
           }
-          return false
-      })
+        }
+        if (outcome.resetAccepted) {
+          accepted = null
+          if (!remote) void nativeWatch.rebuild()
+          if (outcome.nativeStackChecked && pendingInvalidation) stackReloadCoveredPending = true
+        }
+        if (outcome.acceptedToken !== null) {
+          accepted = { repoPath: path, loadGeneration: generationAtStart,
+            token: outcome.acceptedToken, graphContext: requestedGraphContext }
+          if (outcome.rebuildWatch) void nativeWatch.rebuild()
+        }
+        if (refreshSkipped && !settleUnavailableRefresh()) {
+          pendingInvalidation = true
+          deferred = !unblockedWhileRunning
+        }
+      }
     } finally {
       if (running === current) running = null
       if (current === generation) {

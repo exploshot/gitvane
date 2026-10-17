@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { commands } from '@/api/ipcCommands'
-import { DESTRUCTIVE_CONFIRMATION_COPY, DESTRUCTIVE_CONFIRMATION_FAILURE_KEY, DESTRUCTIVE_CONFIRMATION_WARNING_KEY, destructiveConfirmationTitle } from '@/constants/destructiveConfirmation'
+import { consequenceBlockerSentence, DESTRUCTIVE_CONFIRMATION_COPY, DESTRUCTIVE_CONFIRMATION_FAILURE_KEY, DESTRUCTIVE_CONFIRMATION_WARNING_KEY, destructiveConfirmationTitle, LOCAL_DELETE_COPY } from '@/constants/destructiveConfirmation'
 import type { ConfirmationOperation, DestructiveConfirmationFailure } from '@/constants/destructiveConfirmation'
 import { isRecord } from '@/composables/validation'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
@@ -29,11 +29,25 @@ type DestructiveConfirmationResult = { kind: 'success' } | { kind: 'failure'; fa
 
 export const useDestructiveConfirmationStore = defineStore('destructiveConfirmation', {
   actions: {
-    warn(repoPath: string | null, operation: ConfirmationOperation): void {
+    warn(repoPath: string | null, operation: ConfirmationOperation, consequence: OperationConsequence | null = null): void {
       const subject = JSON.stringify([repoPath, operation])
-      useMessagesStore().add({ key: `${DESTRUCTIVE_CONFIRMATION_WARNING_KEY}:${subject}`,
+      const messages = useMessagesStore()
+      messages.add({ key: `${DESTRUCTIVE_CONFIRMATION_WARNING_KEY}:${subject}`,
         identity: { kind: 'message', subject }, severity: 'warning',
         source: destructiveConfirmationTitle(operation), text: DESTRUCTIVE_CONFIRMATION_COPY.warning }, { toast: false })
+      const specific = [
+        ...(operation.kind === 'deleteLocalBranch' && !operation.merged
+          ? [LOCAL_DELETE_COPY.unmerged(operation.branchName, operation.checkedRef)] : []),
+        ...(consequence?.truncated ? [DESTRUCTIVE_CONFIRMATION_COPY.truncated] : []),
+        ...(consequence?.blockers.map(consequenceBlockerSentence) ?? []),
+      ]
+      for (const warning of specific) {
+        const warningSubject = JSON.stringify([repoPath, operation, warning])
+        const key = `${DESTRUCTIVE_CONFIRMATION_WARNING_KEY}:${warningSubject}`
+        if (messages.items.some(item => item.key === key && item.text === warning)) continue
+        messages.add({ key, identity: { kind: 'message', subject: warningSubject }, severity: 'warning',
+          source: destructiveConfirmationTitle(operation), text: warning }, { toast: false })
+      }
     },
     publishDestructiveFailure(operation: DestructiveOperation, failure: DestructiveConfirmationFailure): void {
       if (failure.alreadyPublished === true) return
@@ -45,7 +59,7 @@ export const useDestructiveConfirmationStore = defineStore('destructiveConfirmat
         const result = await commands.previewDestructiveOperation(repoPath, operation)
         if (!isCurrent()) return null
         if (result.status === 'error') this.publishDestructiveFailure(operation, result.error)
-        else this.warn(repoPath, operation)
+        else this.warn(repoPath, operation, result.data)
         return result
       } catch (reason: unknown) {
         if (!isCurrent()) return null

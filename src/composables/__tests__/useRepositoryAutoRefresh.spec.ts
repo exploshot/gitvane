@@ -410,7 +410,7 @@ describe('automatic repository refresh', () => {
     let operationCalls = 0
     const { store, refresh } = setup('tab-a', subject => {
       subject.$onAction(({ name }) => {
-        if (name === 'runAutomaticRefreshOperation') operationCalls += 1
+        if (name === 'performAutomaticRefresh') operationCalls += 1
       })
     })
     const settle = vi.spyOn(store, 'settleRepositoryRefreshFailure')

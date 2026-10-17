@@ -29,6 +29,7 @@ import type { WorktreeConfirmation, WorktreeRow } from '@/composables/useWorktre
 
 import { useRecentRepositories } from '@/stores/recentRepositories'
 import { useSettingsStore } from '@/stores/settings'
+import { useStacksStore } from '@/stores/stacks'
 import { isDiffFileSummaryArray } from '@/composables/useDiffFileStats'
 import { validateDiffFiles } from '@/composables/useDiffValidation'
 import { DIFF_COPY } from '@/constants/diff'
@@ -133,6 +134,35 @@ async function fetchWorktreeRows(repoPath: string, worktrees: Worktree[], lane: 
 }
 
 export type RepositoryLoadState = 'idle' | 'loading' | 'ready' | 'error'
+export type AutomaticRefreshTrigger = 'restart' | 'reconcile' | 'native' | 'manual' | 'focus'
+
+export interface AutomaticRefreshRequest {
+  tabId: TabId
+  path: string
+  trigger: AutomaticRefreshTrigger
+  remote: boolean
+  nativeInvalidation: boolean
+  forceStackReload: boolean
+  acceptedToken: string | null
+  acceptedGraphContext: string | null
+  requestedGraphContext: string
+  current: () => boolean
+  visible: () => boolean
+  retry: () => void
+  listenerFailed: () => boolean
+}
+
+export interface AutomaticRefreshOutcome {
+  refreshSkipped: boolean
+  nativeStackChecked: boolean
+  resetAccepted: boolean
+  acceptedToken: string | null
+  rebuildWatch: boolean
+  refreshGenerationBeforeRefresh: number | null
+  settledBeforeCheck: RepositoryLoadState
+  remoteFailure: IpcError | null
+  remoteFailureKind: 'retry' | 'notificationsUnavailable' | 'sessionUnavailable' | null
+}
 export type RepositoryUnavailableScope = 'repository' | 'worktree' | null
 export type IpcContractState = 'current' | 'bindings-out-of-date'
 export type RepositoryLoadResult =
@@ -922,12 +952,81 @@ export const useRepositoryStore = defineStore('repository', {
       }
       return result
     },
-    async runAutomaticRefreshOperation(tabId: TabId, path: string, current: () => boolean,
-      retry: () => void, operation: () => Promise<void>, handled: (failure: IpcError) => boolean): Promise<void> {
+    async refreshAutomaticStacks(path: string, force: boolean): Promise<void> {
+      const stacks = useStacksStore()
+      const result = await this.readAutomaticStackRevision(path)
+      if (result.status === 'error') {
+        const state = stacks.repoState(path)
+        state.loadError = result.error
+        state.loadState = 'error'
+        return
+      }
+      const revision = result.data
+      if (force || stacks.revisions[path] !== revision || stacks.stateFor(path).loadState === 'error') {
+        await stacks.reload(path, revision)
+        if (stacks.stateFor(path).loadState === 'ready' && stacks.revisions[path] !== revision) await stacks.reload(path, revision)
+      }
+    },
+    async performAutomaticRefresh(request: AutomaticRefreshRequest): Promise<AutomaticRefreshOutcome> {
+      const { tabId, path, trigger, remote, nativeInvalidation, forceStackReload,
+        acceptedToken, acceptedGraphContext, requestedGraphContext, current, visible, retry, listenerFailed } = request
+      const outcome: AutomaticRefreshOutcome = {
+        refreshSkipped: false, nativeStackChecked: false,
+        resetAccepted: false, acceptedToken: null, rebuildWatch: false,
+        refreshGenerationBeforeRefresh: null, settledBeforeCheck: 'idle',
+        remoteFailure: null, remoteFailureKind: null,
+      }
+      let stackChecked = false
       try {
-        await operation()
+        if (nativeInvalidation || (remote && trigger === 'manual')) {
+          const refreshed = await this.refreshRepository(tabId)
+          outcome.refreshSkipped = !refreshed
+          if (refreshed && current()) {
+            outcome.resetAccepted = true
+            if (!remote) {
+              await this.refreshAutomaticStacks(path, forceStackReload)
+              outcome.nativeStackChecked = true
+            }
+          }
+          return outcome
+        }
+        const checking = this.resolveTab(tabId)
+        if (checking !== null && checking.state.refreshState !== 'error') {
+          if (checking.state.refreshState !== 'loading') outcome.settledBeforeCheck = checking.state.refreshState
+          checking.state.refreshState = 'loading'
+        }
+        const token = await this.readAutomaticRefreshToken(path)
+        if (!current() || !visible()) return outcome
+        const tab = this.resolveTab(tabId)
+        if (trigger === 'reconcile' || trigger === 'focus' || trigger === 'manual'
+          || token !== acceptedToken || tab?.state.refreshState === 'error') {
+          const skipGraph = (trigger === 'reconcile' || trigger === 'focus') && acceptedToken !== null
+            && token === acceptedToken && tab?.state.graphLoadError === null
+            && acceptedGraphContext === requestedGraphContext
+          outcome.refreshGenerationBeforeRefresh = tab?.handles.refreshGeneration ?? null
+          const refreshed = await this.refreshRepository(tabId, skipGraph)
+          outcome.refreshSkipped = !refreshed
+          if (refreshed && current()) {
+            const settled = this.resolveTab(tabId)
+            if (settled !== null) {
+              settled.state.refreshError = null
+              settled.state.refreshState = 'ready'
+            }
+            outcome.acceptedToken = token
+            outcome.rebuildWatch = acceptedToken !== null && token !== acceptedToken
+              && tab?.state.watchStatus.kind === 'active'
+            if (!remote && (token !== acceptedToken || trigger === 'manual')) {
+              await this.refreshAutomaticStacks(path, true)
+              stackChecked = true
+            }
+          }
+          if (!refreshed) return outcome
+        }
+        if (!remote && (trigger === 'focus' || trigger === 'reconcile') && !stackChecked && current()) {
+          await this.refreshAutomaticStacks(path, false)
+        }
       } catch (reason: unknown) {
-        if (!current()) return
+        if (!current()) return outcome
         let failure: IpcError
         if (typeof reason === 'object' && reason !== null && 'message' in reason
           && typeof reason.message === 'string' && reason.message.length > 0) {
@@ -935,8 +1034,21 @@ export const useRepositoryStore = defineStore('repository', {
             ? { code: reason.code, message: reason.message }
             : { code: 'ipc', message: reason.message }
         } else failure = toIpcError(reason, REFRESH_COPY.failed)
-        if (!handled(failure)) this.settleRepositoryRefreshFailure(tabId, path, failure, retry)
+        if (remote) {
+          outcome.remoteFailure = failure
+          if (listenerFailed()) {
+            outcome.remoteFailureKind = 'notificationsUnavailable'
+            return outcome
+          }
+          if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(failure.code)) {
+            outcome.remoteFailureKind = 'sessionUnavailable'
+            return outcome
+          }
+          outcome.remoteFailureKind = 'retry'
+        }
+        this.settleRepositoryRefreshFailure(tabId, path, failure, retry)
       }
+      return outcome
     },
     async readRepositorySettings(path: string, current: () => boolean): Promise<{ structuralMergeEnabled: boolean; osSandboxAgentsEnabled: boolean } | null> {
       try {

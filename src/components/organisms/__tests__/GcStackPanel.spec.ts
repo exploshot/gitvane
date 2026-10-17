@@ -3634,7 +3634,7 @@ describe('GcStackPanel', () => {
     expect(wrapper.find('[data-ui="stacks.import-preview"]').exists()).toBe(false)
     await wrapper.get('[data-stack-open-import-preview]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="stacks.import-preview"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="stacks.import-preview"]').exists()).toBe(true)
     const options = wrapper.findAll('[data-stack-import-membership-option]')
     expect(options).toHaveLength(preview.membershipChoices.length * STACK_MEMBERSHIP_KEEP_OPTIONS.length)
   })

@@ -7227,6 +7227,28 @@ async fn persist_live_acceptance_run(sql: &store::SqlStore, run_id: AgentRunId, 
     sql.insert_agent_run(record).await.expect("persist live acceptance run");
 }
 
+#[tokio::test]
+async fn persisted_parent_precedes_sql_session_start() {
+    let fixture = Fixture::new(None);
+    let run_id = fixture.spec.description().run_id;
+    let sql = Arc::new(store::open_app_sql_store(fixture._root.path()).expect("session store"));
+    persist_live_acceptance_run(sql.as_ref(), run_id, fixture._root.path()).await;
+    let services = SessionServices::new(
+        Arc::clone(&fixture.backend_service),
+        Arc::new(agents::microvm::session::SqlSessionRecords::new(Arc::clone(&sql))),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+    );
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, services).await.expect("session with persisted parent");
+    let records = sql.list_unsettled_microvms().await.expect("recorded session");
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].session.run_id, run_id);
+    let report = session.stop(STOP_GRACE).await.expect("session stop");
+    assert!(report.guest_stopped);
+}
+
 async fn start_live_acceptance_session() -> (
     TempDir,
     MicroVmSession,

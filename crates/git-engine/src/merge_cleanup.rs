@@ -17,7 +17,8 @@ use crate::staged_directory_removal::remove_snapshot_directory;
 #[cfg(unix)]
 use crate::staged_directory_removal::{
     QuarantineReconciliation, SnapshotRemovalPhase, StagedQuarantineIdentity,
-    reconcile_snapshot_quarantine, remove_snapshot_directory_identity_bound,
+    reconcile_recorded_snapshot_quarantine, record_staged_checkout_snapshot,
+    remove_empty_directory_identity_bound, remove_recorded_snapshot_directory,
     remove_snapshot_directory_recorded_with,
 };
 use crate::staged_directory_removal::{SnapshotEntry, SnapshotKind};
@@ -68,7 +69,7 @@ const RECOVERY_CHECKOUT: &str = "recovery";
 #[cfg(unix)]
 const QUARANTINE_RECORD_VERSION: u8 = 2;
 #[cfg(unix)]
-const MAX_QUARANTINE_RECORD_BYTES: u64 = 64 * 1024;
+const MAX_QUARANTINE_RECORD_BYTES: u64 = 64 * 1024 * 1024;
 const SNAPSHOT_CHANGED: &str = "linked worktree changed after its clean snapshot";
 const COMPARE_BUFFER_BYTES: usize = 8192;
 const READ_ONLY_CHECKOUT: &str = "linked worktree contains a read-only directory";
@@ -94,6 +95,8 @@ struct MergeCleanupQuarantineRecord {
     branch_ref: String,
     backup: Option<MergeCleanupBackupRecord>,
     quarantine: Option<MergeCleanupQuarantine>,
+    #[serde(default)]
+    snapshot: Option<Vec<SnapshotEntry>>,
 }
 
 #[cfg(unix)]
@@ -122,6 +125,8 @@ struct MergeCleanupBackupRecord {
     path: std::path::PathBuf,
     identity: Option<(u64, u64)>,
     directory_identity: (u64, u64),
+    #[serde(default)]
+    snapshot: Option<Vec<SnapshotEntry>>,
 }
 
 #[cfg(unix)]
@@ -233,6 +238,9 @@ fn write_merge_cleanup_journal(
     let path = merge_cleanup_journal_path(staging)?;
     let root = staging.parent().ok_or(std::io::ErrorKind::InvalidData)?;
     let bytes = serde_json::to_vec(record).map_err(std::io::Error::other)?;
+    if bytes.len() as u64 > MAX_QUARANTINE_RECORD_BYTES {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
     if replace {
         let mut file = tempfile::NamedTempFile::new_in(root)?;
         file.write_all(&bytes)?;
@@ -449,6 +457,7 @@ pub fn stage_merge_cleanup_worktree_with(
         branch_ref: branch_ref.to_owned(),
         backup: None,
         quarantine: None,
+        snapshot: None,
     };
     write_merge_cleanup_pointer(&record)
         .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
@@ -748,6 +757,7 @@ fn recovery_checkout(
             path: recovery.clone(),
             identity: None,
             directory_identity: (metadata.dev(), metadata.ino()),
+            snapshot: None,
         });
         write_merge_cleanup_journal(staging, &record, true)
             .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
@@ -776,6 +786,18 @@ fn recovery_checkout(
                     Error::Git { operation: OPERATION, detail: error.to_string() }
                 })?;
                 backup.identity = Some((metadata.dev(), metadata.ino()));
+                backup.snapshot = Some(
+                    record_staged_checkout_snapshot(
+                        &directory,
+                        RECOVERY_CHECKOUT,
+                        backup.directory_identity,
+                        (metadata.dev(), metadata.ino()),
+                    )
+                    .map_err(|error| Error::Git {
+                        operation: OPERATION,
+                        detail: error.to_string(),
+                    })?,
+                );
                 write_merge_cleanup_journal(staging, &record, true).map_err(|error| {
                     Error::Git { operation: OPERATION, detail: error.to_string() }
                 })?;
@@ -817,6 +839,12 @@ pub fn move_merge_cleanup_recovery_with(
         path: backup.to_path_buf(),
         identity: Some((backup_metadata.dev(), backup_metadata.ino())),
         directory_identity: (backup_staging_metadata.dev(), backup_staging_metadata.ino()),
+        snapshot: Some(record_staged_checkout_snapshot(
+            backup_staging,
+            RECOVERY_CHECKOUT,
+            (backup_staging_metadata.dev(), backup_staging_metadata.ino()),
+            (backup_metadata.dev(), backup_metadata.ino()),
+        )?),
     });
     write_merge_cleanup_journal(staging, &record, true)?;
     std::fs::File::open(staging)?.sync_all()?;
@@ -849,9 +877,21 @@ pub fn remove_merge_cleanup_snapshot_with(
                 path: path.to_path_buf(),
                 identity: Some((metadata.dev(), metadata.ino())),
                 directory_identity: (staging_metadata.dev(), staging_metadata.ino()),
+                snapshot: None,
             })
         })
         .transpose()?;
+    let journal_path = merge_cleanup_journal_path(directory)?;
+    let mut record = read_merge_cleanup_journal(&journal_path)?;
+    if record.staging != directory
+        || record.backup.as_ref().map(|value| &value.path)
+            != backup.as_ref().map(|value| &value.path)
+        || record.quarantine.is_some()
+    {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    record.snapshot = Some(entries.to_vec());
+    write_merge_cleanup_journal(directory, &record, true)?;
     remove_snapshot_directory_recorded_with(
         recovery,
         entries,
@@ -1025,12 +1065,15 @@ fn replay_merge_cleanup_record(
             sidecar: None,
             holder: None,
         };
-        match reconcile_snapshot_quarantine(&recovery, &quarantine.path, &identity, None, false)? {
+        let snapshot = record.snapshot.as_deref().ok_or(std::io::ErrorKind::InvalidData)?;
+        match reconcile_recorded_snapshot_quarantine(
+            &recovery,
+            &quarantine.path,
+            &identity,
+            snapshot,
+        )? {
             QuarantineReconciliation::Removed => {}
-            QuarantineReconciliation::Staged => {
-                remove_snapshot_directory_identity_bound(&recovery, quarantine.staged)?;
-            }
-            QuarantineReconciliation::Unrecovered => {
+            QuarantineReconciliation::Staged | QuarantineReconciliation::Unrecovered => {
                 return Err(std::io::ErrorKind::InvalidData.into());
             }
         }
@@ -1065,7 +1108,14 @@ fn replay_merge_cleanup_record(
     if let Some(backup) = &record.backup {
         let backup_staging = backup.path.parent().ok_or(std::io::ErrorKind::InvalidData)?;
         if merge_cleanup_metadata(backup_staging)?.is_some() {
-            remove_snapshot_directory_identity_bound(backup_staging, backup.directory_identity)?;
+            if merge_cleanup_metadata(&backup.path)?.is_some() {
+                remove_recorded_snapshot_directory(
+                    &backup.path,
+                    backup.identity.ok_or(std::io::ErrorKind::InvalidData)?,
+                    backup.snapshot.as_deref().ok_or(std::io::ErrorKind::InvalidData)?,
+                )?;
+            }
+            remove_empty_directory_identity_bound(backup_staging, backup.directory_identity)?;
         }
     }
     finish_merge_cleanup_stage(repo, staging)

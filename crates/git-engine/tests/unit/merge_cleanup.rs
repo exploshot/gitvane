@@ -199,6 +199,8 @@ struct LinkedReplayFixture {
     _checkout_root: tempfile::TempDir,
     repo: git2::Repository,
     checkout: std::path::PathBuf,
+    recovery: std::path::PathBuf,
+    quarantine: Option<std::path::PathBuf>,
     staging: std::path::PathBuf,
     backup_staging: std::path::PathBuf,
     record: std::path::PathBuf,
@@ -207,6 +209,11 @@ struct LinkedReplayFixture {
 
 #[cfg(unix)]
 fn linked_replay_fixture() -> LinkedReplayFixture {
+    linked_replay_fixture_with_interruption(false)
+}
+
+#[cfg(unix)]
+fn linked_replay_fixture_with_interruption(interrupt: bool) -> LinkedReplayFixture {
     let repository_root = tempfile::tempdir().expect("repository root");
     let checkout_root = tempfile::tempdir().expect("separate checkout root");
     let repo_path = repository_root.path().join("repo");
@@ -259,10 +266,29 @@ fn linked_replay_fixture() -> LinkedReplayFixture {
         SnapshotEntry::new("tracked".into(), SnapshotKind::File),
     ];
     record_entries(&recovery, &mut entries);
-    git_engine::remove_merge_cleanup_snapshot_with(&recovery, Some(&backup), &entries, |_, _| {
-        Ok(())
-    })
-    .expect("remove staged snapshot");
+    let mut quarantine = None;
+    let removal = git_engine::remove_merge_cleanup_snapshot_with(
+        &recovery,
+        Some(&backup),
+        &entries,
+        |phase, path| {
+            if interrupt
+                && matches!(
+                    phase,
+                    git_engine::staged_directory_removal::SnapshotRemovalPhase::Recorded
+                )
+            {
+                quarantine = Some(path.to_path_buf());
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
+            Ok(())
+        },
+    );
+    if interrupt {
+        assert!(matches!(removal, Err(error) if error.kind() == std::io::ErrorKind::Interrupted));
+    } else {
+        removal.expect("remove staged snapshot");
+    }
     assert!(!checkout.exists());
     assert!(record.is_file());
     assert!(backup.join("tracked").is_file());
@@ -271,6 +297,8 @@ fn linked_replay_fixture() -> LinkedReplayFixture {
         _checkout_root: checkout_root,
         repo,
         checkout,
+        recovery,
+        quarantine,
         staging,
         backup_staging,
         record,
@@ -295,6 +323,25 @@ fn merge_cleanup_replay_restores_backup_before_branch_deletion() {
 
 #[cfg(unix)]
 #[test]
+fn merge_cleanup_replay_preserves_late_child_after_backup_restore() {
+    let fixture = linked_replay_fixture_with_interruption(true);
+    let quarantine = fixture.quarantine.as_ref().expect("recorded quarantine");
+    let late = fixture.recovery.join("late");
+    std::fs::write(&late, b"late file").expect("late child");
+
+    let replay = git_engine::prune_worktrees(
+        fixture.repo.workdir().expect("workdir").to_str().expect("repository path"),
+    );
+
+    assert!(matches!(replay, Err(shared_errors::Error::Git { .. })));
+    assert!(fixture.checkout.join("tracked").is_file());
+    assert_eq!(std::fs::read(&late).expect("late child retained"), b"late file");
+    assert!(fixture.record.is_file());
+    assert!(quarantine.is_dir());
+}
+
+#[cfg(unix)]
+#[test]
 fn merge_cleanup_replay_finds_external_checkout_after_registration_prune() {
     let fixture = linked_replay_fixture();
     let registration = fixture.repo.find_worktree("feature").expect("registration");
@@ -315,6 +362,30 @@ fn merge_cleanup_replay_finds_external_checkout_after_registration_prune() {
     assert!(!fixture.staging.exists());
     assert!(!fixture.record.exists());
     assert!(!fixture.pointer.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_replay_preserves_child_added_to_backup_after_snapshot() {
+    let fixture = linked_replay_fixture();
+    let registration = fixture.repo.find_worktree("feature").expect("registration");
+    registration.prune(None).expect("prune registration");
+    fixture
+        .repo
+        .find_branch("feature", git2::BranchType::Local)
+        .expect("feature branch")
+        .delete()
+        .expect("delete feature branch");
+    let late = fixture.backup_staging.join("recovery/late");
+    std::fs::write(&late, b"late file").expect("late backup child");
+
+    let replay = git_engine::prune_worktrees(
+        fixture.repo.workdir().expect("workdir").to_str().expect("repository path"),
+    );
+
+    assert!(matches!(replay, Err(shared_errors::Error::Git { .. })));
+    assert_eq!(std::fs::read(&late).expect("late backup child retained"), b"late file");
+    assert!(fixture.record.is_file());
 }
 
 #[test]
@@ -483,6 +554,53 @@ fn merge_cleanup_replays_record_after_root_rename() {
     replay_merge_cleanup_after_phase(
         git_engine::staged_directory_removal::SnapshotRemovalPhase::RootMoved,
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_replay_preserves_child_added_after_recorded_snapshot_phase() {
+    use git_engine::staged_directory_removal::SnapshotRemovalPhase;
+
+    let root = tempfile::tempdir().expect("fixture root");
+    let repo_path = root.path().join("repo");
+    let repo = git2::Repository::init(&repo_path).expect("repository");
+    let checkout = root.path().join("checkout");
+    std::fs::create_dir(&checkout).expect("checkout");
+    std::fs::write(checkout.join("tracked"), b"tracked").expect("tracked file");
+    let staged = git_engine::stage_merge_cleanup_worktree_with(
+        &repo,
+        checkout.to_str().expect("checkout path"),
+        "feature",
+        "refs/heads/feature",
+        |_, _| Ok(()),
+    )
+    .expect("stage checkout");
+    let staging = staged.parent().expect("staging").to_path_buf();
+    let recovery = staging.join("recovery");
+    std::fs::rename(&staged, &recovery).expect("recovery checkout");
+    let mut entries = [SnapshotEntry::new("tracked".into(), SnapshotKind::File)];
+    record_entries(&recovery, &mut entries);
+    let record = git_engine::merge_cleanup_journal_path(&staging).expect("journal path");
+    let mut quarantine = None;
+    let interrupted =
+        git_engine::remove_merge_cleanup_snapshot_with(&recovery, None, &entries, |phase, path| {
+            if matches!(phase, SnapshotRemovalPhase::Recorded) {
+                quarantine = Some(path.to_path_buf());
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
+            Ok(())
+        });
+    assert!(matches!(interrupted, Err(error) if error.kind() == std::io::ErrorKind::Interrupted));
+    let quarantine = quarantine.expect("recorded quarantine");
+    let late = recovery.join("late");
+    std::fs::write(&late, b"late file").expect("late file");
+
+    let replay = git_engine::prune_worktrees(repo_path.to_str().expect("repository path"));
+
+    assert!(matches!(replay, Err(shared_errors::Error::Git { .. })));
+    assert_eq!(std::fs::read(&late).expect("late child retained"), b"late file");
+    assert!(record.is_file());
+    assert!(quarantine.is_dir());
 }
 
 #[cfg(unix)]

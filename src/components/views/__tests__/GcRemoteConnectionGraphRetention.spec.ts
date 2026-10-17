@@ -43,7 +43,7 @@ function mountView() {
   setActivePinia(pinia)
   const repository = useRepositoryStore(pinia)
   const connections = useRemoteConnectionsStore(pinia)
-  const wrapper = shallowMount(GcRepositoryView, { global: { plugins: [pinia],
+  const wrapper = shallowMount(GcRepositoryView, { global: { plugins: [pinia], renderStubDefaultSlot: true,
     stubs: { GcCommitGraphPanel: false, GcCommitGraphList: true, GcIndexedCommitGraph: true } } })
   return { repository, connections, wrapper }
 }

@@ -1,10 +1,11 @@
-import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { DOMWrapper, enableAutoUnmount, flushPromises, mount, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRepoCard from '@/components/molecules/GcRepoCard.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcRecentRepositories from '@/components/organisms/GcRecentRepositories.vue'
+import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 import GcTopBar from '@/components/organisms/GcTopBar.vue'
 import { useRecentRepositories } from '@/stores/recentRepositories'
 import { WORKSPACE_COPY } from '@/constants/dashboard'
@@ -394,6 +395,10 @@ describe('GcRecentRepositories', () => {
     expect(messages.items).toHaveLength(1)
     expect(messages.items[0]).toMatchObject({ key: `remote-reopen:${REMOTE_RECENT_URI}`,
       failure: { kind: 'remote-connect', repository: REMOTE_RECENT_URI }, text: refused.message })
+    const view = shallowMount(GcRepositoryView, { global: { plugins: [pinia] } })
+    expect(view.find('[data-ui="repo.unavailable"]').exists()).toBe(true)
+    expect(view.findComponent({ name: 'GcRemoteConnectionBanner' }).exists()).toBe(false)
+    expect(view.find('[data-ui="remote-connection.connect-again"]').exists()).toBe(false)
     const connections = useRemoteConnectionsStore(pinia)
     const endpointOnlyRetry = vi.spyOn(connections, 'connectAgain')
     const retry = messages.items[0]?.action

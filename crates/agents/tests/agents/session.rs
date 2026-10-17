@@ -7682,6 +7682,71 @@ fn pinned_guest_sizes(path: &Path) -> (u64, u64, u64) {
     (bytes.len() as u64, manifest.kernel_bytes(), manifest.rootfs_shipped_bytes())
 }
 
+async fn persist_live_acceptance_run(sql: &store::SqlStore, run_id: AgentRunId, root: &Path) {
+    use shared_types::agent_runtime::{
+        AgentRun, RunGroupId, RunKind, RunState, WorktreeDisposition,
+    };
+
+    const CREATED_AT_MS: i64 = 1;
+    const RUN_GROUP: &str = "microvm-live-acceptance";
+
+    let record = store::AgentRunRecord {
+        run: AgentRun {
+            run_id,
+            run_group_id: RunGroupId::new(RUN_GROUP.to_owned()).expect("run group"),
+            repository_id: root.to_string_lossy().into_owned(),
+            display_name: None,
+            provider: None,
+            ticket_ref: None,
+            worktree_id: None,
+            worktree_path: None,
+            kind: RunKind::LocalTask,
+            state: RunState::Queued,
+            required_isolation: IsolationClass::MicroVm,
+            actual_isolation: None,
+            attempt: RunAttempt::new(0),
+            revision: 0,
+            disposition: WorktreeDisposition::None,
+            failure: None,
+            waiting_reset_at_ms: None,
+            created_at_ms: CREATED_AT_MS,
+            updated_at_ms: CREATED_AT_MS,
+        },
+        resume_session_id: None,
+        source_worktree_path: None,
+        task_ref: RUN_GROUP.to_owned(),
+        input: None,
+        worktree_admin_identity: None,
+        lease_id: None,
+        lease_fence: None,
+        owner_instance_id: None,
+        ended_at_ms: None,
+    };
+    sql.insert_agent_run(record).await.expect("persist live acceptance run");
+}
+
+#[tokio::test]
+async fn persisted_parent_precedes_sql_session_start() {
+    let fixture = Fixture::new(None);
+    let run_id = fixture.spec.description().run_id;
+    let sql = Arc::new(store::open_app_sql_store(fixture._root.path()).expect("session store"));
+    persist_live_acceptance_run(sql.as_ref(), run_id, fixture._root.path()).await;
+    let services = SessionServices::new(
+        Arc::clone(&fixture.backend_service),
+        Arc::new(agents::microvm::session::SqlSessionRecords::new(Arc::clone(&sql))),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+    );
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, services).await.expect("session with persisted parent");
+    let records = sql.list_unsettled_microvms().await.expect("recorded session");
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].session.run_id, run_id);
+    let report = session.stop(STOP_GRACE).await.expect("session stop");
+    assert!(report.guest_stopped);
+}
+
 async fn start_live_acceptance_session() -> (
     TempDir,
     MicroVmSession,

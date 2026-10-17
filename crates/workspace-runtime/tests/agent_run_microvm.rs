@@ -2,6 +2,8 @@ use agents::microvm::session::ResourceLimits;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
 use std::fs;
+#[cfg(target_os = "linux")]
+use std::os::unix::fs::MetadataExt;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -15,6 +17,8 @@ use workspace_runtime::agent_run_microvm::{MicroVmBundle, configured_resource_li
 use agents::microvm::backend::{
     BackendDriver, BackendHandle, GuestExitFuture, RELAY_PORT, VmStream,
 };
+#[cfg(target_os = "linux")]
+use agents::microvm::linux::SidecarOwnerPolicy;
 #[cfg(target_os = "linux")]
 use agents::{GuestTask, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile};
 #[cfg(target_os = "linux")]
@@ -43,7 +47,7 @@ const DISK_BYTES: &[u8] = b"fixture-rootfs";
 const SUBSTITUTED_KERNEL_BYTES: &[u8] = b"substituted-kernel";
 const SUBSTITUTED_DISK_BYTES: &[u8] = b"substituted-rootfs";
 #[cfg(target_os = "linux")]
-const SIDECAR_BYTES: &[u8] = b"fixture-sidecar";
+const SIDECAR_BYTES: &[u8] = b"#!/bin/sh\nexit 0\n";
 #[cfg(target_os = "linux")]
 const PROBE_SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
 #[cfg(target_os = "linux")]
@@ -268,10 +272,35 @@ fn trusted_fixture_digest() -> String {
 }
 
 fn locate_fixture(resource: &Path, app_data: &Path) -> shared_errors::Result<MicroVmBundle> {
+    locate_fixture_with_limits(resource, app_data, configured_resource_limits()?)
+}
+
+fn locate_fixture_with_limits(
+    resource: &Path,
+    app_data: &Path,
+    limits: ResourceLimits,
+) -> shared_errors::Result<MicroVmBundle> {
+    #[cfg(target_os = "linux")]
+    {
+        let owner = fs::metadata(resource.join("sidecars/virtiofsd"))
+            .map_err(|_| Error::MicroVmRefused {
+                stage: MicroVmStage::Artifact,
+                reason: MicroVmRefusal::MissingSidecar,
+            })?
+            .uid();
+        MicroVmBundle::locate_with_trusted_sidecar_owner_for_test(
+            resource,
+            app_data,
+            limits,
+            &trusted_fixture_digest(),
+            SidecarOwnerPolicy::trusted_fixture_owner(owner),
+        )
+    }
+    #[cfg(not(target_os = "linux"))]
     MicroVmBundle::locate_with_trusted_manifest_for_test(
         resource,
         app_data,
-        configured_resource_limits()?,
+        limits,
         &trusted_fixture_digest(),
     )
 }
@@ -306,7 +335,7 @@ fn staged_fixture(resource: &Path, app_data: &Path) -> PathBuf {
         for name in ["cloud-hypervisor", "virtiofsd"] {
             let path = sidecars.join(name);
             fs::write(&path, SIDECAR_BYTES).expect("sidecar");
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("sidecar mode");
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o555)).expect("sidecar mode");
         }
         let sidecar_manifest = serde_json::json!({
             "schemaVersion": 1,
@@ -825,13 +854,8 @@ fn bundle_accepts_bounded_trusted_resource_settings() {
     fixture(&resource, &app_data);
     let limits = ResourceLimits::new(1, 512 * 1024 * 1024, 4096, 4096, Duration::from_secs(60))
         .expect("bounded limits");
-    let bundle = MicroVmBundle::locate_with_trusted_manifest_for_test(
-        &resource,
-        &app_data,
-        limits,
-        &trusted_fixture_digest(),
-    )
-    .expect("configured bundle");
+    let bundle =
+        locate_fixture_with_limits(&resource, &app_data, limits).expect("configured bundle");
     assert_eq!(bundle.limits().vcpus(), 1);
     assert_eq!(bundle.limits().memory_bytes(), 512 * 1024 * 1024);
     assert!(

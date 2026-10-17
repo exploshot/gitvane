@@ -1,9 +1,13 @@
 #![cfg(target_os = "linux")]
 
 use std::{
+    ffi::CString,
     fs, io,
-    os::unix::fs::{MetadataExt, PermissionsExt, symlink},
-    os::unix::process::CommandExt,
+    os::unix::{ffi::OsStrExt, process::CommandExt},
+    os::{
+        fd::AsRawFd,
+        unix::fs::{MetadataExt, PermissionsExt, symlink},
+    },
     path::{Path, PathBuf},
     process::Command,
     sync::{Barrier, Mutex},
@@ -16,13 +20,15 @@ use agents::microvm::{
         RELAY_PORT, SnapshotFallbackReason, VmStartKind,
     },
     linux::{
-        CHILD_APPARMOR_FAILURE_ERRNO, CHILD_USER_NAMESPACE_FAILURE_ERRNO, ChildSetupStep,
-        LinuxBackend, LinuxHost, LinuxSidecars, child_setup_steps, child_spawn_error,
+        CHILD_APPARMOR_FAILURE_ERRNO, CHILD_SIDECAR_FAILURE_ERRNO,
+        CHILD_USER_NAMESPACE_FAILURE_ERRNO, ChildCloseRange, ChildSetupStep, LinuxBackend,
+        LinuxHost, LinuxSidecars, SidecarOwnerPolicy, child_setup_steps, child_spawn_error,
     },
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::microvm::GuestArchitecture;
+use shared_types::sidecar_manifest::SidecarName;
 use tempfile::TempDir;
 
 const SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
@@ -39,6 +45,7 @@ const VIRTIO_DIRECT_IO_FLAG: &str = "--allow-direct-io";
 const PROBE_EXIT_DEADLINE: Duration = Duration::from_secs(2);
 const PROBE_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const SIGNAL_SUCCESS: i32 = 0;
+const CLOSE_RANGE_FAILURE: &str = "close_range";
 const HELD_SHARE_DIR: &str = "held-share";
 const SHARE_ARG: &str = ".";
 const CLOUD_CHILD_PROFILE: &[u8] = b"changeprofile gitvane-cloud-hypervisor";
@@ -57,9 +64,11 @@ const SNAPSHOT_SECRET: &[u8] = b"snapshot-profile-secret";
 const SNAPSHOT_NONCE: &[u8] = b"snapshot-challenge-nonce";
 const EXPECTED_CACHE_ENTRIES: usize = 2;
 const EXPECTED_STATE_FILES: usize = 3;
+const UNTRUSTED_TEST_UID: libc::uid_t = 1;
 const SNAPSHOT_FILES: [&str; 4] =
     ["scratch.raw", "snapshot/config.json", "snapshot/state.json", "snapshot/memory-ranges"];
 const FAKE_PROCESS: &str = r##"#!/bin/sh
+printf '%s\n' "$0" > '@EXEC_PATH@'
 exec python3 - "$@" <<'PY'
 import json, os, select, socket, sys
 from pathlib import Path
@@ -227,6 +236,13 @@ impl LinuxHost for FakeHost {
     fn enter_user_namespace(&self) -> bool {
         false
     }
+    fn child_close_range(&self) -> ChildCloseRange {
+        if self.fails_at == Some(CLOSE_RANGE_FAILURE) {
+            ChildCloseRange::Fail(libc::ENOSYS)
+        } else {
+            ChildCloseRange::System
+        }
+    }
     fn apparmor_enabled(&self) -> Result<bool> {
         self.apparmor_enabled.ok_or(Error::MicroVmRefused {
             stage: MicroVmStage::Preflight,
@@ -287,6 +303,14 @@ fn manifest_arch() -> &'static str {
     }
 }
 
+fn fixture_sidecars(directory: &Path, architecture: GuestArchitecture) -> Result<LinuxSidecars> {
+    LinuxSidecars::resolve_with_trusted_owner(
+        directory,
+        architecture,
+        SidecarOwnerPolicy::trusted_fixture_owner(unsafe { libc::geteuid() }),
+    )
+}
+
 fn fixture() -> Fixture {
     fixture_with_scratch(SCRATCH)
 }
@@ -306,6 +330,7 @@ fn fixture_with_scratch(scratch: &[u8]) -> Fixture {
     for name in ["cloud-hypervisor", "virtiofsd"] {
         let script = FAKE_PROCESS
             .replace("@ARGS@", &root.path().join(format!("{name}.args")).display().to_string())
+            .replace("@EXEC_PATH@", &root.path().join(format!("{name}.exec")).display().to_string())
             .replace("@PID@", &root.path().join(format!("{name}.pid")).display().to_string())
             .replace("@HANDSHAKE@", &root.path().join("handshake").display().to_string())
             .replace("@SNAPSHOT_MARKER@", &root.path().join(SNAPSHOT_MARKER).display().to_string())
@@ -370,6 +395,14 @@ fn write_manifest(dir: &Path) {
         serde_json::json!({ "schemaVersion": 1, "arch": manifest_arch(), "binaries": binaries });
     fs::write(dir.join("manifest.json"), serde_json::to_vec(&manifest).expect("json"))
         .expect("manifest");
+    for name in ["cloud-hypervisor", "virtiofsd"] {
+        fs::set_permissions(dir.join(name), fs::Permissions::from_mode(0o555))
+            .expect("read-only sidecar");
+    }
+}
+
+fn make_sidecar_writable(path: &Path) {
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("writable sidecar");
 }
 
 fn refused(error: Error, reason: MicroVmRefusal) {
@@ -390,22 +423,29 @@ fn gone(pid: i32) -> bool {
 #[test]
 fn missing_tampered_and_symlinked_sidecars_are_refused() {
     let mut executed = 0;
-    for case in ["missing", "tampered", "symlink"] {
+    for case in ["missing", "tampered", "symlink", "writable"] {
         let fixture = fixture();
         let cloud = fixture.sidecars.join("cloud-hypervisor");
         match case {
             "missing" => fs::remove_file(&cloud).expect("remove"),
-            "tampered" => fs::write(&cloud, b"changed").expect("tamper"),
+            "tampered" => {
+                make_sidecar_writable(&cloud);
+                fs::write(&cloud, b"changed").expect("tamper");
+            }
             "symlink" => {
                 fs::rename(&cloud, fixture.sidecars.join("real")).expect("rename");
                 symlink(fixture.sidecars.join("real"), &cloud).expect("link");
             }
+            "writable" => {
+                fs::set_permissions(&cloud, fs::Permissions::from_mode(0o775))
+                    .expect("group-writable sidecar");
+            }
             _ => unreachable!(),
         }
-        let error = LinuxSidecars::resolve(&fixture.sidecars, arch()).err().expect("refusal");
+        let error = fixture_sidecars(&fixture.sidecars, arch()).err().expect("refusal");
         refused(
             error,
-            if case == "tampered" {
+            if case == "tampered" || case == "writable" {
                 MicroVmRefusal::SidecarDigestMismatch
             } else {
                 MicroVmRefusal::MissingSidecar
@@ -414,14 +454,56 @@ fn missing_tampered_and_symlinked_sidecars_are_refused() {
         executed += 1;
     }
     assert!(executed > 0);
-    assert_eq!(executed, 3);
+    assert_eq!(executed, 4);
+}
+
+#[test]
+fn user_owned_read_only_sidecar_is_refused() {
+    let owner = unsafe { libc::geteuid() };
+    let fixture = fixture();
+    for name in ["cloud-hypervisor", "virtiofsd"] {
+        fs::set_permissions(fixture.sidecars.join(name), fs::Permissions::from_mode(0o555))
+            .expect("read only sidecar");
+    }
+    if owner == 0 {
+        let path = CString::new(fixture.sidecars.join("cloud-hypervisor").as_os_str().as_bytes())
+            .expect("sidecar path");
+        assert_eq!(unsafe { libc::chown(path.as_ptr(), UNTRUSTED_TEST_UID, libc::getegid()) }, 0);
+    }
+    let error = LinuxSidecars::resolve_with_trusted_owner(
+        &fixture.sidecars,
+        arch(),
+        SidecarOwnerPolicy::trusted_fixture_directories(owner),
+    )
+    .err()
+    .expect("user owned sidecar refusal");
+    refused(error, MicroVmRefusal::SidecarDigestMismatch);
+    let error = LinuxSidecars::resolve(&fixture.sidecars, arch())
+        .err()
+        .expect("untrusted ancestor refusal");
+    refused(error, MicroVmRefusal::SidecarDigestMismatch);
+}
+
+#[test]
+fn mapped_root_sidecar_owner_is_refused() {
+    let error = SidecarOwnerPolicy::validate_root_caller_for_test(0, "0 1000 1\n")
+        .expect_err("mapped root must be refused");
+    refused(error, MicroVmRefusal::SidecarDigestMismatch);
+    let error = SidecarOwnerPolicy::validate_root_caller_for_test(0, "0 0 1\n")
+        .expect_err("identity-mapped root must be refused");
+    refused(error, MicroVmRefusal::SidecarDigestMismatch);
+    let error = SidecarOwnerPolicy::validate_root_caller_for_test(0, "0 0 4294967295\n")
+        .expect_err("initial-namespace root must be refused");
+    refused(error, MicroVmRefusal::SidecarDigestMismatch);
+    SidecarOwnerPolicy::validate_root_caller_for_test(1000, "0 0 4294967295\n")
+        .expect("initial-namespace non-root caller");
 }
 
 #[test]
 fn missing_required_child_profile_refuses_and_cleans_runtime() {
     let fixture = fixture();
     let plan = fixture.plan();
-    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
     let host = FakeHost::missing_child_profile(VIRTIO_CHILD_PROFILE);
     let error = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
         .err()
@@ -490,10 +572,74 @@ fn child_pre_exec_isolation_failures_have_typed_refusals() {
 }
 
 #[test]
+fn close_range_unavailable_refuses_child_isolation() {
+    let fixture = fixture();
+    let plan = fixture.plan();
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
+    let host = FakeHost::failing(CLOSE_RANGE_FAILURE);
+    let error = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .err()
+        .expect("close_range must refuse child isolation");
+    assert!(matches!(
+        error,
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InsufficientIsolation
+        }
+    ));
+    assert!(!fixture.runtime.join(SESSION_ID).exists());
+    assert!(!fixture.root.path().join("virtiofsd.pid").exists());
+    assert!(!fixture.root.path().join("cloud-hypervisor.pid").exists());
+}
+
+#[test]
+fn virtiofsd_command_executes_verified_sidecar_descriptor() {
+    let fixture = fixture();
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
+    let (command, executable) =
+        sidecars.command(SidecarName::Virtiofsd).expect("virtiofsd command");
+    let program = Path::new(command.get_program());
+    assert!(program.is_absolute());
+    assert!(program.starts_with("/proc/self/fd"));
+    assert_eq!(
+        fs::read_link(program).expect("held descriptor"),
+        fixture.sidecars.join("virtiofsd")
+    );
+    let descriptor = executable.as_raw_fd().to_string();
+    assert_eq!(program.file_name().and_then(|name| name.to_str()), Some(descriptor.as_str()));
+    assert!(command.get_args().next().is_none());
+    let plan = fixture.plan();
+    let handle =
+        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
+            .expect("start");
+    let executed =
+        fs::read_to_string(fixture.root.path().join("virtiofsd.exec")).expect("exec path");
+    assert!(Path::new(executed.trim_end()).starts_with("/proc/self/fd"));
+    handle.stop(Duration::from_secs(1)).expect("stop");
+}
+
+#[test]
+fn denied_virtiofsd_exec_is_typed_isolation_refusal() {
+    let fixture = fixture();
+    let plan = fixture.plan();
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
+    fs::set_permissions(fixture.sidecars.join("virtiofsd"), fs::Permissions::from_mode(0o444))
+        .expect("remove execute permission");
+    assert!(matches!(
+        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new()),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InsufficientIsolation
+        })
+    ));
+    assert!(!fixture.root.path().join("virtiofsd.pid").exists());
+}
+
+#[test]
 fn parent_apparmor_label_must_be_gitvane_enforce_before_launch() {
     let fixture = fixture();
     let plan = fixture.plan();
-    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
     let rejected = [UNCONFINED_PARENT_PROFILE, COMPLAIN_PARENT_PROFILE, DIFFERENT_PARENT_PROFILE];
     let mut checked = 0;
     for label in rejected {
@@ -533,7 +679,7 @@ fn absent_or_disabled_apparmor_refuses_before_spawning_sidecars() {
     for apparmor_enabled in [None, Some(false)] {
         let fixture = fixture();
         let plan = fixture.plan();
-        let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+        let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
         let host = FakeHost { apparmor_enabled, ..FakeHost::new() };
         assert!(matches!(
             LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host),
@@ -557,7 +703,7 @@ fn absent_or_disabled_apparmor_refuses_before_spawning_sidecars() {
 fn user_namespace_refusal_requires_enforced_parent_profile() {
     let fixture = fixture();
     let plan = fixture.plan();
-    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
     let mut host = FakeHost::with_parent_profile(UNCONFINED_PARENT_PROFILE);
     host.fails_at = Some("userns");
     assert!(matches!(
@@ -591,7 +737,7 @@ fn user_namespace_refusal_requires_enforced_parent_profile() {
 fn missing_vm_child_profile_reaps_virtiofsd_and_cleans_runtime() {
     let fixture = fixture();
     let plan = fixture.plan();
-    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
     let host = FakeHost::missing_child_profile(CLOUD_CHILD_PROFILE);
     let error = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
         .err()
@@ -613,7 +759,7 @@ fn missing_vm_child_profile_reaps_virtiofsd_and_cleans_runtime() {
 fn linux_liveness_probe_observes_exited_vm_before_wait() {
     let fixture = fixture();
     let plan = fixture.plan();
-    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
     let handle =
         LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
             .expect("start");
@@ -636,7 +782,7 @@ fn linux_liveness_probe_observes_exited_vm_before_wait() {
 fn launch_has_one_vsock_no_network_and_two_disk_modes() {
     let fixture = fixture();
     let plan = fixture.plan();
-    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
     let host = FakeHost::new();
     let handle =
         LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host).expect("start");
@@ -698,7 +844,7 @@ fn snapshot_request_and_published_files_exclude_task_material() {
             .windows(SNAPSHOT_NONCE.len())
             .any(|window| window == SNAPSHOT_NONCE)
     );
-    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
     let host = FakeHost::new();
     let first = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
         .expect("template snapshot and first restore");
@@ -882,7 +1028,7 @@ fn snapshot_capture_profile_switch_refusal_does_not_retry_cold_launch() {
     let fixture = fixture();
     fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot");
     let plan = fixture.plan();
-    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
     let host = FakeHost::missing_child_profile(VIRTIO_CHILD_PROFILE);
     assert!(matches!(
         LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host),
@@ -905,10 +1051,11 @@ fn snapshot_capture_io_failure_falls_back_to_cold_launch() {
     let script = fs::read_to_string(&cloud).expect("cloud script");
     let changed = script.replace("destination.mkdir()", "raise OSError('snapshot write failed')");
     assert_ne!(changed, script);
+    make_sidecar_writable(&cloud);
     fs::write(&cloud, changed).expect("cloud script");
     write_manifest(&fixture.sidecars);
     let plan = fixture.plan();
-    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
     let handle =
         LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
             .expect("cold launch after snapshot failure");
@@ -927,7 +1074,7 @@ fn snapshot_restore_profile_switch_refusal_does_not_retry_cold_launch() {
     let fixture = fixture();
     fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot");
     let plan = fixture.plan();
-    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
     let first = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
         .expect("capture snapshot");
     first.stop(Duration::from_secs(1)).expect("stop first");
@@ -971,7 +1118,7 @@ fn concurrent_template_builds_publish_one_cache_entry_without_losing_startup() {
     )
     .expect("second spec");
     let second = DevicePlan::from_spec(&second_spec).expect("second plan");
-    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
     assert_eq!(sidecars.snapshot_key(&first), sidecars.snapshot_key(&second));
     let host = FakeHost::new();
     let barrier = Barrier::new(2);
@@ -1009,7 +1156,7 @@ fn concurrent_template_builds_publish_one_cache_entry_without_losing_startup() {
 fn virtiofsd_launch_honors_guest_direct_reads() {
     let fixture = fixture();
     let plan = fixture.plan();
-    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
     let handle =
         LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
             .expect("start");
@@ -1027,7 +1174,7 @@ fn share_launch_uses_held_directory_after_visible_path_swap() {
     let visible = fixture.root.path().join("share");
     fs::rename(&visible, fixture.root.path().join(HELD_SHARE_DIR)).expect("move held share");
     fs::create_dir(&visible).expect("replacement share");
-    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
     let handle =
         LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
             .expect("start from held share");
@@ -1044,26 +1191,61 @@ fn share_launch_uses_held_directory_after_visible_path_swap() {
 }
 
 #[test]
-fn resolved_sidecars_execute_verified_bytes_after_in_place_replacement() {
-    let fixture = fixture();
-    let plan = fixture.plan();
-    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+fn resolved_sidecars_refuse_in_place_replacement() {
+    let mut checked = 0;
     for name in ["cloud-hypervisor", "virtiofsd"] {
-        fs::write(fixture.sidecars.join(name), b"#!/bin/sh\nexit 99\n").expect("replace bytes");
+        let fixture = fixture();
+        let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
+        let sidecar = if name == "cloud-hypervisor" {
+            SidecarName::CloudHypervisor
+        } else {
+            SidecarName::Virtiofsd
+        };
+        let (mut command, executable) = sidecars.command(sidecar).expect("verified command");
+        let path = fixture.sidecars.join(name);
+        make_sidecar_writable(&path);
+        fs::write(&path, b"#!/bin/sh\nexit 99\n").expect("replace bytes");
+        let error = command.spawn().expect_err("modified descriptor must refuse");
+        assert_eq!(error.raw_os_error(), Some(CHILD_SIDECAR_FAILURE_ERRNO));
+        assert!(matches!(
+            child_spawn_error(&error, MicroVmStage::Mount, &fixture.plan().session_id().clone()),
+            Error::MicroVmRefused {
+                stage: MicroVmStage::Artifact,
+                reason: MicroVmRefusal::SidecarDigestMismatch
+            }
+        ));
+        drop(executable);
+        checked += 1;
     }
-    let handle =
-        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
-            .expect("verified sidecars start");
-    assert!(fixture.root.path().join("cloud-hypervisor.args").exists());
-    assert!(fixture.root.path().join("virtiofsd.args").exists());
-    handle.stop(Duration::from_secs(1)).expect("stop");
+    assert_eq!(checked, 2);
+    let fixture = fixture();
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
+    let (mut command, executable) =
+        sidecars.command(SidecarName::Virtiofsd).expect("verified command");
+    let descriptor = executable.as_raw_fd();
+    unsafe {
+        command.pre_exec(move || {
+            if libc::fcntl(descriptor, libc::F_SETFD, 0) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let original = fixture.sidecars.join("virtiofsd");
+    fs::rename(&original, fixture.sidecars.join("verified-virtiofsd")).expect("move verified file");
+    let marker = fixture.root.path().join("swapped-executed");
+    fs::write(&original, format!("#!/bin/sh\ntouch '{}'\n", marker.display()))
+        .expect("replacement script");
+    fs::set_permissions(&original, fs::Permissions::from_mode(0o555)).expect("replacement mode");
+    let _ = command.output();
+    assert!(!marker.exists());
 }
 
 #[test]
 fn stop_reaps_children_removes_runtime_and_handshake_works() {
     let fixture = fixture();
     let plan = fixture.plan();
-    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
     let handle =
         LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
             .expect("start");
@@ -1095,10 +1277,11 @@ fn malformed_vsock_acknowledgements_are_refused() {
         let script = fs::read_to_string(&cloud).expect("script");
         let changed = script.replace("b'OK 3\\n'", &format!("b'{reply}'"));
         assert_ne!(changed, script);
+        make_sidecar_writable(&cloud);
         fs::write(&cloud, changed).expect("script");
         write_manifest(&fixture.sidecars);
         let plan = fixture.plan();
-        let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+        let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
         let handle =
             LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
                 .expect("start");
@@ -1119,10 +1302,11 @@ fn failed_power_button_response_is_not_clean_stop() {
     let script = fs::read_to_string(&cloud).expect("script");
     let changed = script.replace("HTTP/1.1 204 No Content", "HTTP/1.1 500 Internal Error");
     assert_ne!(changed, script);
+    make_sidecar_writable(&cloud);
     fs::write(&cloud, changed).expect("script");
     write_manifest(&fixture.sidecars);
     let plan = fixture.plan();
-    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
     let handle =
         LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
             .expect("start");
@@ -1137,7 +1321,7 @@ fn failed_power_button_response_is_not_clean_stop() {
 fn drop_without_stop_reaps_children() {
     let fixture = fixture();
     let plan = fixture.plan();
-    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
     let handle =
         LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
             .expect("start");
@@ -1153,7 +1337,7 @@ fn drop_without_stop_reaps_children() {
 fn existing_runtime_directory_is_refused() {
     let fixture = fixture();
     let plan = fixture.plan();
-    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
     fs::create_dir(fixture.runtime.join(SESSION_ID)).expect("existing");
     let error = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
         .err()
@@ -1177,7 +1361,7 @@ fn preflight_refuses_in_order_before_creating_runtime() {
     ] {
         let fixture = fixture();
         let plan = fixture.plan();
-        let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+        let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
         let host = FakeHost::failing(failure);
         let error = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
             .err()

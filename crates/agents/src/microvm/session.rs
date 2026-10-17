@@ -571,7 +571,11 @@ fn launch_worker_vm(
             .sidecar_directory
             .as_ref()
             .ok_or_else(|| refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar))?;
-        let sidecars = super::linux::LinuxSidecars::resolve(directory, config.architecture)?;
+        let sidecars = super::linux::LinuxSidecars::resolve_with_owner_policy(
+            directory,
+            config.architecture,
+            config.artifacts.sidecar_owner_policy,
+        )?;
         super::backend::start_linux(&plan, &sidecars, &config.artifacts.runtime_directory)?
     };
     #[cfg(target_os = "macos")]
@@ -809,6 +813,8 @@ pub struct SessionArtifacts {
     base_disk_bytes: u64,
     sidecar_directory: Option<PathBuf>,
     sidecar_digest: Option<String>,
+    #[cfg(target_os = "linux")]
+    sidecar_owner_policy: super::linux::SidecarOwnerPolicy,
     runtime_directory: PathBuf,
     layers: Vec<GuestLayerDisk>,
     user_layer: Option<UserLayerAttachment>,
@@ -840,6 +846,15 @@ pub struct DevicePlanRequest<'a> {
 }
 
 impl SessionArtifacts {
+    #[cfg(all(target_os = "linux", feature = "test-support"))]
+    pub fn with_trusted_sidecar_owner_for_test(
+        mut self,
+        owner_policy: super::linux::SidecarOwnerPolicy,
+    ) -> Self {
+        self.sidecar_owner_policy = owner_policy;
+        self
+    }
+
     pub fn with_user_layer(mut self, user_layer: Option<UserLayerAttachment>) -> Self {
         self.user_layer = user_layer;
         self
@@ -973,6 +988,8 @@ impl SessionArtifacts {
             base_disk_bytes,
             sidecar_directory,
             sidecar_digest,
+            #[cfg(target_os = "linux")]
+            sidecar_owner_policy: super::linux::SidecarOwnerPolicy::root(),
             runtime_directory,
             layers: Vec::new(),
             user_layer: None,
@@ -3717,7 +3734,11 @@ fn verify_session_artifacts(
             .ok_or_else(|| refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar))?;
         verify_file_hex(&directory.join(SIDECAR_MANIFEST), digest, MAX_MANIFEST_BYTES, false)
             .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?;
-        super::linux::LinuxSidecars::resolve(directory, architecture)?;
+        super::linux::LinuxSidecars::resolve_with_owner_policy(
+            directory,
+            architecture,
+            artifacts.sidecar_owner_policy,
+        )?;
     }
     Ok(())
 }
@@ -3761,8 +3782,11 @@ impl SessionBackend for NativeSessionBackend {
                 spec.artifacts.sidecar_directory.as_ref().ok_or_else(|| {
                     refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar)
                 })?;
-            let sidecars =
-                super::linux::LinuxSidecars::resolve(directory, spec.description.architecture)?;
+            let sidecars = super::linux::LinuxSidecars::resolve_with_owner_policy(
+                directory,
+                spec.description.architecture,
+                spec.artifacts.sidecar_owner_policy,
+            )?;
             super::backend::start_linux(&plan, &sidecars, &spec.artifacts.runtime_directory)
         }
         #[cfg(target_os = "macos")]

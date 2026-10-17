@@ -7,7 +7,10 @@ import { resolveRepositoryProviderLink, useRepositoryProviderAccount } from '@/c
 import { bootstrapProviderAccounts, resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import { REPOSITORY_PROVIDER_LEASE_BUSY_CODE, REPOSITORY_PROVIDER_LEASE_MAX_ATTEMPTS, REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT, REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER, SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullRequestsPanel'
+import { CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
+import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { useProvidersStore } from '@/stores/providers'
+import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -57,6 +60,38 @@ afterEach(() => {
 })
 
 describe('useRepositoryProviderAccount', () => {
+  it('waits for the picker-granted repository load before resolving its provider', async () => {
+    const repository = useRepositoryStore()
+    repository.$patch({ repoPath: REPO_PATH, loadState: 'loading' })
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'noRemote' })))
+    const { accountId, failure } = setup()
+    await flushPromises()
+    expect(bindings.resolveRepositoryProviderLink).not.toHaveBeenCalled()
+
+    repository.$patch({ loadState: 'ready', loadGeneration: 1 })
+    await flushPromises()
+    expect(bindings.resolveRepositoryProviderLink).toHaveBeenCalledTimes(1)
+    expect(accountId.value).toBeNull()
+    expect(failure.value).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
+  })
+
+  it('clears an earlier grant refusal after a picker-granted load', async () => {
+    bindings.resolveRepositoryProviderLink
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'repository_not_in_session', message: 'Grant denied' } })
+      .mockResolvedValueOnce(ok(outcome({ kind: 'noRemote' })))
+    setup()
+    await flushPromises()
+    expect(useMessagesStore().items).toHaveLength(1)
+
+    useRepositoryStore().$patch({ repoPath: REPO_PATH, loadState: 'ready', loadGeneration: 1 })
+    await flushPromises()
+    expect(bindings.resolveRepositoryProviderLink).toHaveBeenCalledTimes(2)
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
+  })
+
   it.each(['repository_not_in_session', 'provider'])('publishes provider-link failures by typed code: %s', async code => {
     bindings.resolveRepositoryProviderLink.mockResolvedValue({ status: 'error', error: { code, message: 'Link failed' } })
     setup()
@@ -72,6 +107,16 @@ describe('useRepositoryProviderAccount', () => {
     expect(useMessagesStore().items).toHaveLength(1)
     expect(useMessagesStore().items[0]?.failure?.code).toBe(code)
   })
+  it.each([IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE, CREDENTIAL_STORE_PENDING_CODE])(
+    'keeps nonfailure provider-link outcomes out of Messages: %s', async code => {
+      bindings.resolveRepositoryProviderLink.mockResolvedValue({ status: 'error', error: { code, message: 'Lookup did not complete' } })
+      const { accountId, failure } = setup()
+      await flushPromises()
+      expect(accountId.value).toBeNull()
+      expect(failure.value).toBeNull()
+      expect(useMessagesStore().items).toHaveLength(0)
+      expect(useToastStore().items).toHaveLength(0)
+    })
   it('updates one repository-link failure across codes and dismisses it only after success', async () => {
     bindings.resolveRepositoryProviderLink
       .mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'Provider refused link' } })
@@ -84,8 +129,7 @@ describe('useRepositoryProviderAccount', () => {
     const messages = useMessagesStore()
     expect(messages.items).toHaveLength(1)
     const firstId = messages.items[0]!.id
-    const firstToastId = useToastStore().items[0]?.id
-    expect(firstToastId).toBeDefined()
+    expect(useToastStore().items).toHaveLength(0)
     repoPath.value = OTHER_REPO_PATH
     await flushPromises()
     expect(messages.items.map(item => item.id)).toEqual([firstId])
@@ -93,8 +137,7 @@ describe('useRepositoryProviderAccount', () => {
     await flushPromises()
     expect(messages.items).toMatchObject([{ id: firstId, count: 2, text: 'Link transport failed',
       failure: { code: 'transport' } }])
-    expect(useToastStore().items).toHaveLength(1)
-    expect(useToastStore().items[0]?.id).not.toBe(firstToastId)
+    expect(useToastStore().items).toHaveLength(0)
     expect(failure.value).toBe('Link transport failed')
     repoPath.value = OTHER_REPO_PATH
     await flushPromises()

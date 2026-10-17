@@ -199,8 +199,7 @@ describe('background tasks store', () => {
       key: JSON.stringify(['component-progress', REPO, null, null]),
       text: 'Worktree was removed', failure: expect.objectContaining({ code: 'worktree_not_a_working_tree' }),
     }))
-    expect(useToastStore().items).toHaveLength(1)
-    expect(useToastStore().items[0]?.message).toBe('Worktree was removed')
+    expect(useToastStore().items).toHaveLength(0)
   })
 
   it('updates one task message when its failure code changes', () => {
@@ -857,7 +856,7 @@ describe('background tasks store', () => {
     tasks.fail(first, 'first request failed', null)
     expect(tasks.tasks).toHaveLength(1)
     expect(tasks.failures.map(failure => failure.message)).toEqual(['first request failed'])
-    expect(toasts.items.map(toast => toast.message)).toEqual(['first request failed'])
+    expect(toasts.items).toEqual([])
     tasks.settle(second)
     expect(tasks.tasks).toHaveLength(0)
     expect(tasks.failures.map(failure => failure.message)).toEqual(['first request failed'])

@@ -98,6 +98,7 @@ interface BackgroundStatusDetails {
   linkedMessageKey?: () => string | null
   retry?: () => BackgroundTaskRetry | null
   publishMessage?: boolean
+  toast?: boolean
   job?: () => JobId | null
 }
 
@@ -410,7 +411,8 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
         if (status.cancelled === true) store.abandon(active.id)
         else if (status.error === null) store.settle(active.id)
         else store.fail(active.id, status.error, source.retry?.() ?? null,
-          source.publishMessage !== false, status.code ?? undefined, source.linkedMessageKey?.() ?? undefined)
+          source.publishMessage !== false, status.code ?? undefined, source.linkedMessageKey?.() ?? undefined,
+          source.toast ?? false)
         active = null
       }
     }, { immediate: true, flush: 'sync' })
@@ -598,7 +600,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   }
 
   function publishFailure(start: Omit<BackgroundTaskStart, 'job'>, message: string, retry: BackgroundTaskRetry | null,
-    publishMessage = true, code?: string, linkedMessageKey?: string): BackgroundFailureId {
+    publishMessage = true, code?: string, linkedMessageKey?: string, toast = false): BackgroundFailureId {
     if (isNonFailureOperation({ code })) return 0
     const repositoryIndexing = start.kind === 'indexing' && start.repoPath != null && start.subject == null
       && start.identityKey == null
@@ -622,7 +624,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
           label: BACKGROUND_TASK_COPY.retry,
           disabled: () => !ownedRetry.available(),
           run: async () => { ownedRetry.run() },
-        } })
+        } }, { toast })
     }
     const failure: BackgroundTaskFailure = {
       id: existing?.id ?? ++nextId, kind: start.kind, repoPath: start.repoPath ?? null, subject: start.subject ?? null,
@@ -656,13 +658,13 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   }
 
   function fail(id: BackgroundTaskId, message: string, retry: BackgroundTaskRetry | null,
-    publishMessage = true, code?: string, linkedMessageKey?: string): BackgroundFailureId | null {
+    publishMessage = true, code?: string, linkedMessageKey?: string, toast = false): BackgroundFailureId | null {
     if (isNonFailureOperation({ code })) { abandon(id); return null }
     const task = find(id)
     if (task === undefined) return null
     failedRows.add(task.id)
     if (release(id) !== undefined) failedRows.delete(task.id)
-    const failureId = publishFailure(task, message, retry, publishMessage, code, linkedMessageKey)
+    const failureId = publishFailure(task, message, retry, publishMessage, code, linkedMessageKey, toast)
     return failureId
   }
 

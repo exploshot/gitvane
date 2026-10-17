@@ -3,6 +3,10 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
+import GcSurface from '@/components/atoms/GcSurface.vue'
+import GcButton from '@/components/atoms/GcButton.vue'
+import GcPullRequestRow from '@/components/molecules/GcPullRequestRow.vue'
+import GcLocalPullRequests from '@/components/organisms/GcLocalPullRequests.vue'
 import GcPullRequestDashboard from '@/components/organisms/GcPullRequestDashboard.vue'
 import {
   cachedProviderMapping, invalidateProviderMapping, providerMappingDue,
@@ -16,17 +20,35 @@ import { useCredentialApprovalTask } from '@/composables/useCredentialApprovalTa
 import { classifyProviderRepositoryError } from '@/composables/providerRepositoryErrors'
 import { resolveRepositoryProviderLink } from '@/composables/repositoryProviderLink'
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink'
-import { REPOSITORY_PULL_REQUESTS_PANEL_COPY as COPY } from '@/constants/repositoryPullRequestsPanel'
+import { PROVIDER_RESOLUTION_TASK_IDENTITY, PROVIDER_REVALIDATION_TASK_IDENTITY, REPOSITORY_PULL_REQUESTS_PANEL_COPY as COPY } from '@/constants/repositoryPullRequestsPanel'
+import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_MIN_BRANCHES } from '@/constants/localPullRequests'
 import { REMOTE_SESSION_ERROR_CODES, REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useShellStore } from '@/stores/shell'
+import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
+import { useWorkspaceStore } from '@/stores/workspace'
 import type { ProviderRepository, StaleRemoteUrl } from '@/types/generated/bindings'
 import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
 
 const props = defineProps<{ repoPath: string | null }>()
 const repository = useRepositoryStore()
 const backgroundTasks = useBackgroundTasksStore()
+const shell = useShellStore()
+const workspace = useWorkspaceStore()
+const localPullRequests = useLocalPullRequestsStore()
+const createLocalOpen = ref(false)
+const canCreateLocal = computed(() => repository.localBranches.length >= LOCAL_PULL_REQUEST_MIN_BRANCHES)
+function refreshLocal(): void {
+  if (props.repoPath !== null) void localPullRequests.load(props.repoPath)
+}
+function openLocal(id: string, title: string): void {
+  const repoPath = props.repoPath
+  if (repoPath === null) return
+  workspace.openLocalReviewTab({ repoPath, localPullRequestId: id }, title)
+  shell.navigate({ view: 'review', surface: shell.repositorySurface })
+}
 const remoteSignature = (): string | null => repository.remoteEntriesLoaded
   ? JSON.stringify(repository.remoteEntries.map(remote => [remote.name, remote.sanitizedUrl])) : null
 
@@ -63,11 +85,11 @@ function mappingFailure(reason: unknown): PanelState {
     : { kind: 'error', message: errorMessage(reason, COPY.errorHeading) }
 }
 useStoreStatusTask({ kind: 'component-progress', active: () => state.value.kind === 'loading' && props.repoPath !== null,
-  repoPath: () => props.repoPath, subject: () => COPY.loading,
+  repoPath: () => props.repoPath, subject: () => COPY.heading, identityKey: () => PROVIDER_RESOLUTION_TASK_IDENTITY, toast: false,
   failure: () => state.value.kind === 'error' || state.value.kind === 'unavailable' || state.value.kind === 'authorization' ? state.value.message : null,
   cancelled: () => state.value.kind === 'credentialStoreUnavailable' })
 useStoreStatusTask({ kind: 'component-progress', active: () => revalidating.value,
-  repoPath: () => props.repoPath, subject: () => COPY.revalidating,
+  repoPath: () => props.repoPath, subject: () => COPY.heading, identityKey: () => PROVIDER_REVALIDATION_TASK_IDENTITY, toast: false,
   failure: () => state.value.kind === 'unavailable' || state.value.kind === 'authorization' ? state.value.message : null,
   cancelled: () => state.value.kind === 'credentialStoreUnavailable' })
 let generation = 0
@@ -172,6 +194,10 @@ watch(() => [props.repoPath, repository.repoPath, repository.loadState, reposito
 watch(providerMappingInvalidationRevision, () => {
   if (props.repoPath !== null) void load(props.repoPath)
 })
+watch(() => [state.value.kind, props.repoPath] as const, ([kind, repoPath]) => {
+  createLocalOpen.value = false
+  if (kind === 'noProvider' && repoPath !== null) localPullRequests.selectRepository(repoPath)
+}, { immediate: true })
 onUnmounted(() => { generation += 1; clearExpiryTimer() })
 </script>
 
@@ -180,6 +206,25 @@ onUnmounted(() => { generation += 1; clearExpiryTimer() })
     <template v-if="state.kind === 'resolved'">
       <GcPullRequestDashboard :repository="state.repository" :repo-path="repoPath" />
     </template>
+    <GcSurface v-else-if="state.kind === 'noProvider'" variant="island" class="flex min-h-0 flex-1 flex-col" data-ui="pr-panel.local">
+      <div class="flex items-center justify-between gap-gc-8 p-gc-12">
+        <span>{{ LOCAL_PULL_REQUEST_COPY.title }}</span>
+        <div class="flex items-center gap-gc-8">
+          <GcButton data-ui="pr-panel.refresh-local" @click="refreshLocal">{{ LOCAL_PULL_REQUEST_COPY.refresh }}</GcButton>
+          <GcButton data-ui="pr-panel.create-local" :disabled="!canCreateLocal"
+          :title="canCreateLocal ? undefined : LOCAL_PULL_REQUEST_COPY.noBranches"
+          @click="createLocalOpen = true">{{ LOCAL_PULL_REQUEST_COPY.create }}</GcButton>
+        </div>
+      </div>
+      <GcEmptyState v-if="localPullRequests.repoPath === repoPath && localPullRequests.records.length === 0"
+        icon="pullRequests" :line="localPullRequests.loaded ? LOCAL_PULL_REQUEST_COPY.empty : LOCAL_PULL_REQUEST_COPY.refreshToLoad" />
+      <ul v-else-if="localPullRequests.repoPath === repoPath" class="min-h-0 flex-1 overflow-y-auto">
+        <li v-for="record in localPullRequests.records" :key="record.id">
+          <GcPullRequestRow :local="record" @open="openLocal(record.id, record.title)" />
+        </li>
+      </ul>
+      <GcLocalPullRequests :open="createLocalOpen" @close="createLocalOpen = false" />
+    </GcSurface>
     <GcEmptyState v-else-if="state.kind === 'notLinked'" icon="pullRequests" :line="COPY.notLinkedHeading" />
     <GcEmptyState v-else-if="state.kind === 'ambiguousRepositories'" icon="pullRequests" :line="COPY.ambiguousHeading" :detail="`${COPY.ambiguousRepositoriesDetail}${state.candidates.map(candidate => candidate.fullPath).join(COPY.ambiguousListSeparator)}`" />
     <div v-else-if="state.kind === 'credentialStoreUnavailable'" />

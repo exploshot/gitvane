@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcPullRequestsView from '@/components/views/GcPullRequestsView.vue'
-import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_LOAD_TOAST_KEY } from '@/constants/localPullRequests'
+import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_LOAD_MESSAGE_KEY } from '@/constants/localPullRequests'
 import { PULL_REQUEST_ERROR_COPY, PULL_REQUEST_ERROR_TOAST_KEYS } from '@/constants/pullRequestErrors'
 import { PR_INBOX_BUCKETS, PR_INBOX_COPY } from '@/constants/pullRequestInbox'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
@@ -209,7 +209,7 @@ describe('GcPullRequestsView', () => {
     await wrapper.get('[data-bucket="local"]').trigger('click')
     expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(1)
     expect(wrapper.get('[data-bucket="local"] [data-ui="pr-inbox.count"]').text()).toBe('1')
-    expect(useToastStore().items.some(item => item.key === `${LOCAL_PULL_REQUEST_LOAD_TOAST_KEY}:/work/repository`)).toBe(false)
+    expect(useMessagesStore().items.some(item => item.key === `${LOCAL_PULL_REQUEST_LOAD_MESSAGE_KEY}:/work/repository`)).toBe(false)
   })
 
   it('ignores a completed local pull request create after switching repositories', async () => {
@@ -342,7 +342,7 @@ describe('GcPullRequestsView', () => {
     ]))
   })
 
-  it('keeps local pull request load failures in toasts', async () => {
+  it('keeps local pull request load failures in the message centre', async () => {
     const details = 'local metadata could not be read'
     mockCommands.listLocalPullRequests.mockResolvedValue({
       status: 'error', error: { code: 'store', message: details },
@@ -355,14 +355,17 @@ describe('GcPullRequestsView', () => {
     expect(wrapper.text()).not.toContain(LOCAL_PULL_REQUEST_COPY.loadFailed(details))
     expect(wrapper.text()).not.toContain(details)
     expect(wrapper.find('.local-pr-error').exists()).toBe(false)
-    expect(useToastStore().items.filter((toast) => toast.key === `${LOCAL_PULL_REQUEST_LOAD_TOAST_KEY}:/work/repository`)).toEqual([
+    expect(useMessagesStore().items.filter(item => item.key === `${LOCAL_PULL_REQUEST_LOAD_MESSAGE_KEY}:/work/repository`)).toEqual([
       expect.objectContaining({
-        key: `${LOCAL_PULL_REQUEST_LOAD_TOAST_KEY}:/work/repository`,
-        kind: 'error',
-        message: LOCAL_PULL_REQUEST_COPY.loadFailed(details),
-        details,
+        key: `${LOCAL_PULL_REQUEST_LOAD_MESSAGE_KEY}:/work/repository`,
+        identity: { kind: 'localPullRequests', subject: JSON.stringify(['/work/repository', LOCAL_PULL_REQUEST_LOAD_MESSAGE_KEY]) },
+        severity: 'error',
+        text: LOCAL_PULL_REQUEST_COPY.loadFailed(details),
+        detail: details,
+        action: expect.objectContaining({ label: LOCAL_PULL_REQUEST_COPY.refresh }),
       }),
     ])
+    expect(useToastStore().items.filter(item => item.message === LOCAL_PULL_REQUEST_COPY.loadFailed(details))).toEqual([])
   })
 
   it('toasts local pull request creation failures with mapped copy and the backend diagnostic in details', async () => {

@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { markRaw } from 'vue'
 
-import { errorMessage, isJobSuperseded } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isJobSuperseded, isNonFailureOperation } from '@/utils/ipcError'
 import { ephemeralJobId } from '@/utils/jobId'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
@@ -13,7 +13,7 @@ import {
   LOCAL_PULL_REQUEST_COPY,
   LOCAL_PULL_REQUEST_ID_PREFIX,
   LOCAL_PULL_REQUEST_OPEN_JOB_PREFIX,
-  LOCAL_PULL_REQUEST_LOAD_TOAST_KEY,
+  LOCAL_PULL_REQUEST_LOAD_MESSAGE_KEY,
   LOCAL_REVIEW_REPLY_ID_PREFIX,
   localPullRequestLoadError,
   localMergeRefusal,
@@ -206,30 +206,38 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
       this.error = null
       this.createError = null
     },
+    selectRepository(repoPath: string): void {
+      if (this.repoPath === repoPath) return
+      this.clearRepository()
+      this.repoPath = repoPath
+    },
     async load(repoPath: string): Promise<boolean> {
-      if (this.repoPath !== null && this.repoPath !== repoPath) this.clearRepository()
+      this.selectRepository(repoPath)
       const generation = ++this.generation
       if (this.creatingGeneration !== null && this.creatingGeneration !== generation) {
         this.creating = false
         this.creatingGeneration = null
       }
       const tasks = useBackgroundTasksStore()
-      const toasts = useToastStore()
+      const messages = useMessagesStore()
       if (this.activeTaskId !== null) tasks.abandon(this.activeTaskId)
       const job = await ephemeralJobId(LOCAL_PULL_REQUEST_LIST_JOB_PREFIX, [repoPath])
       const taskId = tasks.begin({ kind: 'localPullRequests', repoPath, job })
       this.activeTaskId = taskId
-      const toastKey = `${LOCAL_PULL_REQUEST_LOAD_TOAST_KEY}:${repoPath}`
-      const fail = (message: string, details: string): void => {
+      const messageKey = `${LOCAL_PULL_REQUEST_LOAD_MESSAGE_KEY}:${repoPath}`
+      const fail = (message: string, details: string, code?: string): void => {
         this.error = message
         tasks.fail(taskId, message, {
           available: () => this.repoPath === repoPath,
           run: () => { void this.load(repoPath) },
-        }, false, undefined, toastKey)
-        toasts.show({ key: toastKey, kind: 'error', message, details, action: {
+        }, false, code, messageKey)
+        messages.add({ key: messageKey, identity: { kind: 'localPullRequests',
+          subject: JSON.stringify([repoPath, LOCAL_PULL_REQUEST_LOAD_MESSAGE_KEY]) },
+          failure: { kind: 'localPullRequests', code, repository: repoPath },
+          severity: 'error', source: LOCAL_PULL_REQUEST_COPY.title, text: message, detail: details, action: {
           label: LOCAL_PULL_REQUEST_COPY.refresh,
           run: async () => { await this.load(repoPath) },
-        } })
+        } }, { toast: false })
       }
       this.repoPath = repoPath
       this.loading = true
@@ -245,8 +253,8 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         }
         if (isSuperseded(result)) { tasks.abandon(taskId); return false }
         if (result.status === 'error') {
-          if (isJobSuperseded(result.error)) { tasks.abandon(taskId); return false }
-          fail(localPullRequestLoadError(result.error), result.error.message)
+          if (isNonFailureOperation(result.error)) { tasks.abandon(taskId); return false }
+          fail(localPullRequestLoadError(result.error), result.error.message, result.error.code)
           return false
         }
         if (result.data.kind === 'Refused') {
@@ -256,15 +264,15 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         }
         this.records = markRaw(result.data.data.records)
         this.loaded = true
-        useMessagesStore().dismissKey(toastKey)
         tasks.resolveFailure({ kind: 'localPullRequests', repoPath, subject: null, identityKey: null })
         tasks.settle(taskId)
+        messages.dismissKey(messageKey)
         return true
       } catch (reason: unknown) {
         if (generation === this.generation && repoPath === this.repoPath) {
-          if (isJobSuperseded(reason)) { tasks.abandon(taskId); return false }
+          if (isNonFailureOperation(reason)) { tasks.abandon(taskId); return false }
           const details = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)
-          fail(LOCAL_PULL_REQUEST_COPY.loadFailed(details), details)
+          fail(LOCAL_PULL_REQUEST_COPY.loadFailed(details), details, ipcErrorCode(reason))
         } else tasks.abandon(taskId)
         return false
       } finally {

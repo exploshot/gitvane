@@ -276,6 +276,7 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
         }
         if (link.kind === 'authorization') { unavailableRepository(); state.value = link; return }
         state.value = link
+        if (link.kind === 'noProvider') useProvidersStore().reportIssueLink(path, copy.noRemote)
         if (link.kind === 'notLinked') useProvidersStore().reportIssueLink(path, copy[link.reason])
         if (link.kind === 'ambiguousRepositories') useProvidersStore().reportIssueLink(path, copy.ambiguous)
         if (link.kind === 'error') failure(path, false, link)

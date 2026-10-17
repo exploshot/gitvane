@@ -9,15 +9,16 @@ import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { REPOSITORY_PROVIDER_LEASE_BUSY_CODE, REPOSITORY_PROVIDER_LEASE_MAX_ATTEMPTS, REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT, REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER, SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { useProvidersStore } from '@/stores/providers'
+import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
-import { useToastStore } from '@/stores/toasts'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import { commands } from '@/api/ipcCommands'
 import type { LinkedProviderRepository } from '@/types/generated/bindings'
-import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isNonFailureOperation } from '@/utils/ipcError'
 
 export type RepositoryProviderLink =
+  | { kind: 'noProvider' }
   | { kind: 'notLinked'; reason: NotLinkedReason }
   | { kind: 'authorization'; message: string; code?: string }
   | { kind: 'credentialStoreUnavailable'; message: string; code: string }
@@ -81,7 +82,7 @@ async function resolveProviderLink(repoPath: string, allowUnverified: boolean): 
   switch (resolution.kind) {
     case 'superseded': return { kind: 'notLinked', reason: 'unavailable' }
     case 'unavailable': return { kind: 'unavailable', scope: 'repository', message: REPOSITORY_PULL_REQUESTS_PANEL_COPY.repositoryUnavailable }
-    case 'noRemote': return { kind: 'notLinked', reason: 'noRemote' }
+    case 'noRemote': return { kind: 'noProvider' }
     case 'unrecognizedRemotes': return { kind: 'notLinked', reason: 'unrecognizedRemotes' }
     case 'unconnectedHost': return { kind: 'notLinked', reason: 'unconnectedHost' }
     case 'ambiguous': return { kind: 'ambiguousRepositories', candidates: resolution.candidates }
@@ -110,11 +111,11 @@ export function resolveRepositoryIssueProviderLink(repoPath: string): Promise<Re
 }
 
 export function useRepositoryProviderAccount(repoPath: () => string | null) {
+  const repository = useRepositoryStore()
   const accountId = ref<string | null>(null)
   const failure = ref<string | null>(null)
   const tasks = useBackgroundTasksStore()
   const messages = useMessagesStore()
-  const toasts = useToastStore()
   let generation = 0
   let leaseTimer: ReturnType<typeof setTimeout> | null = null
   let leaseTask: BackgroundTaskId | null = null
@@ -133,21 +134,22 @@ export function useRepositoryProviderAccount(repoPath: () => string | null) {
       REPOSITORY_PROVIDER_LEASE_RETRY_MS * REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER ** Math.min(attempt, REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT))
     leaseTimer = setTimeout(() => { leaseTimer = null; void resolve(path, owner, attempt + 1) }, delay)
   }
-  function reportFailure(path: string, owner: number, message: string, code?: string, retry = false): void {
+  function reportFailure(path: string, message: string, code?: string): void {
     clearLease()
     failure.value = message
     messages.add({ key: `repository-provider-link:${path}`,
       identity: { kind: 'repository-provider-link', subject: path }, severity: 'error',
       source: SAVED_PR_VIEW_COPY.accountFailed, text: message,
       failure: { kind: 'repository-provider-link', code },
-      action: retry ? { label: SAVED_PR_VIEW_COPY.retryAccount, run: async () => {
-        if (owner !== generation) return
+      action: { label: SAVED_PR_VIEW_COPY.retryAccount, disabled: () => repoPath() !== path, run: async () => {
+        if (repoPath() !== path) return
+        const owner = ++generation
         await resolve(path, owner, 0)
-      } } : undefined })
+      } } }, { toast: false })
   }
   function retryLease(path: string, owner: number, attempt: number, message: string): void {
     if (attempt + 1 < REPOSITORY_PROVIDER_LEASE_MAX_ATTEMPTS) waitForLease(path, owner, attempt)
-    else reportFailure(path, owner, message, REPOSITORY_PROVIDER_LEASE_BUSY_CODE, true)
+    else reportFailure(path, message, REPOSITORY_PROVIDER_LEASE_BUSY_CODE)
   }
   async function resolve(path: string | null, owner: number, attempt: number): Promise<void> {
     if (path === null) return
@@ -159,33 +161,36 @@ export function useRepositoryProviderAccount(repoPath: () => string | null) {
         return
       }
       clearLease()
+      if ((link.kind === 'error' || link.kind === 'unavailable' || link.kind === 'authorization')
+        && isNonFailureOperation({ code: link.code })) return
       if (link.kind === 'error' || link.kind === 'unavailable' || link.kind === 'authorization') {
-        reportFailure(path, owner, link.message, link.code)
+        reportFailure(path, link.message, link.code)
       } else if (link.kind !== 'credentialStoreUnavailable'
         && (link.kind !== 'notLinked' || link.reason !== 'unavailable')) {
         if (link.kind === 'connected') accountId.value = link.repository.providerAccountId
         failure.value = null
         messages.dismissKey(`repository-provider-link:${path}`)
-        toasts.remove(`repository-provider-link:${path}`)
       }
     } catch (reason: unknown) {
       if (owner === generation) {
+        if (isNonFailureOperation(reason)) { clearLease(); return }
         if (ipcErrorCode(reason) === REPOSITORY_PROVIDER_LEASE_BUSY_CODE) {
           retryLease(path, owner, attempt, errorMessage(reason, SAVED_PR_VIEW_COPY.accountFailed))
           return
         }
-        reportFailure(path, owner, errorMessage(reason, SAVED_PR_VIEW_COPY.accountFailed), ipcErrorCode(reason))
+        reportFailure(path, errorMessage(reason, SAVED_PR_VIEW_COPY.accountFailed), ipcErrorCode(reason))
       }
     }
   }
 
-  watch(repoPath, path => {
-    generation += 1
-    clearLease()
-    accountId.value = null
-    failure.value = null
-    void resolve(path, generation, 0)
-  }, { immediate: true })
+  watch(() => [repoPath(), repository.repoPath, repository.loadState, repository.loadGeneration] as const,
+    ([path, activePath, loadState]) => {
+      generation += 1
+      clearLease()
+      accountId.value = null
+      failure.value = null
+      void resolve(path !== null && path === activePath && loadState !== 'ready' ? null : path, generation, 0)
+    }, { immediate: true })
   onScopeDispose(() => { generation += 1; clearLease() })
   return { accountId, failure }
 }

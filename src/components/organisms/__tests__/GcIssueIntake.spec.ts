@@ -284,6 +284,22 @@ it('offers an action to connect the matching account when no account is connecte
   expect(shell.settingsSection).toBe('accounts')
 })
 
+it('shows typed no-provider copy for a checkout without remotes', async () => {
+  ipc.resolveRepositoryProviderLink.mockResolvedValueOnce({ status: 'ok', data: {
+    resolution: { kind: 'noRemote' }, unrecognizedRemotes: [], unconnectedHosts: [],
+  } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/constellation' } })
+  await flushPromises()
+
+  expect(wrapper.attributes('data-issues-state')).toBe('noProvider')
+  expect(wrapper.text()).toContain(copy.noRemote)
+  expect(wrapper.find('.issue-message').exists()).toBe(false)
+  expect(ipc.listProviderIssues).not.toHaveBeenCalled()
+  const messages = useMessagesStore().items
+  expect(messages.filter(item => item.text === copy.noRemote)).toHaveLength(1)
+  expect(messages.filter(item => item.severity === 'error')).toHaveLength(0)
+})
+
 it('shows typed unavailable when no repository is open', async () => {
   const wrapper = mount(GcIssueIntake, { props: { repoPath: null } })
   await flushPromises()

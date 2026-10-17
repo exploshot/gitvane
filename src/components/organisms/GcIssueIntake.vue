@@ -53,6 +53,7 @@ function onJiraUpdated(): void {
       <GcSurface variant="island" class="issue-card">
         <div class="issue-main">
           <template v-if="state.kind === 'credentialStoreUnavailable' || state.kind === 'unavailable' || state.kind === 'authorization'"></template>
+          <GcEmptyState v-else-if="state.kind === 'noProvider'" icon="search" :line="copy.noRemote" />
           <div v-else-if="state.kind === 'notLinked'" class="issue-message">
             <GcButton size="sm" v-if="state.reason === 'unconnectedHost' || state.reason === 'unconnectedAccount'" type="button" @click="shell.openSettings('accounts')">{{ copy.connect }}</GcButton>
           </div>

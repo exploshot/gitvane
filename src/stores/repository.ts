@@ -1045,7 +1045,7 @@ export const useRepositoryStore = defineStore('repository', {
           await this.refreshAutomaticStacks(path, false)
         }
       } catch (reason: unknown) {
-        if (!current()) return outcome
+        if (!current() || !visible()) return outcome
         let failure: IpcError
         if (typeof reason === 'object' && reason !== null && 'message' in reason
           && typeof reason.message === 'string' && reason.message.length > 0) {

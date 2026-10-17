@@ -7,7 +7,7 @@ import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { useBackgroundStatusRequest, useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useAgentRunsStore } from '@/stores/agentRuns'
-import { getAgentRunDetail, getModelPoolObservability, readAgentArtifactChunk } from '@/api/agentRuns'
+import { getModelPoolObservability, readAgentArtifactChunk } from '@/api/agentRuns'
 import {
   AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_HISTORY_DOWNLOAD_URL_LIFETIME_MS,
   AGENT_HISTORY_MAX_ARTIFACT_BYTES, AGENT_POOL_OBSERVABILITY_REFRESH_MS, AGENT_RUN_COPY,
@@ -64,7 +64,7 @@ function formatReset(reset: LimitSignal['reset']): string {
 
 useStoreStatusTask({ kind: 'component-progress', active: () => phase.value === 'loading',
   subject: () => AGENT_RUN_COPY.historyLoading, identityKey: () => props.runId,
-  failure: () => error.value })
+  failure: () => error.value, publishMessage: false })
 
 async function load(reset = true): Promise<void> {
   if (!reset && (loadingMore.value || detail.value === null)) return
@@ -82,10 +82,11 @@ async function load(reset = true): Promise<void> {
     const currentDetail = detail.value
     const lastStep = currentDetail === null ? undefined : currentDetail.steps[currentDetail.steps.length - 1]
     const lastArtifact = currentDetail === null ? undefined : currentDetail.artifacts[currentDetail.artifacts.length - 1]
-    const page = await getAgentRunDetail(
+    const page = await agentRuns.loadRunHistory(
       runId,
       reset ? null : currentDetail?.nextStepSequence ?? lastStep?.sequence ?? null,
       reset ? null : currentDetail?.nextArtifactId ?? lastArtifact?.id ?? null,
+      () => current === generation && runId === props.runId && revision === props.revision && !disposed,
     )
     if (current !== generation || runId !== props.runId || revision !== props.revision) return
     detail.value = reset || detail.value === null ? page : {

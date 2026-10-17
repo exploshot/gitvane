@@ -424,6 +424,21 @@ describe('automatic repository refresh', () => {
     expect(messages).toHaveLength(1)
     expect(messages[0]?.count).toBe(1)
   })
+  it('discards a token rejection settled while the window is hidden', async () => {
+    let rejectToken!: (reason: unknown) => void
+    getToken.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectToken = reject }))
+    const { store, refresh } = setup()
+    await flushPromises()
+    expect(getToken).toHaveBeenCalledOnce()
+    visibility = 'hidden'
+    document.dispatchEvent(new Event('visibilitychange'))
+    rejectToken({ code: 'ipc', message: 'Hidden token failure' })
+    await flushPromises()
+    expect(refresh).not.toHaveBeenCalled()
+    expect(store.refreshError).toBeNull()
+    expect(store.refreshState).not.toBe('error')
+    expect(useMessagesStore().items.filter(item => item.text === 'Hidden token failure')).toHaveLength(0)
+  })
   it('uses the refresh fallback for a rejected token check with an empty message', async () => {
     getToken.mockRejectedValueOnce({ code: 'future_error_code', message: '' })
     const { store, refresh } = setup()

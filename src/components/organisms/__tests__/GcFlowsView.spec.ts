@@ -723,17 +723,13 @@ describe('GcFlowsView', () => {
     expect(useBackgroundTasksStore().failures.filter(item => item.message === 'Delivery refused')).toHaveLength(1)
   })
 
-  it('routes unavailable run history through the owning store once', async () => {
-    const operations = useFlowWorkspaceOperationsStore()
-    const record = vi.spyOn(operations, 'recordRunHistory')
+  it('does not publish a run-history failure from a phase-only consumer update', async () => {
     const wrapper = mount(GcFlowsView, { props: { showRun: true, runId: 'run-1', runHistoryPhase: 'ready' } })
     await flushPromises()
     await wrapper.setProps({ runHistoryPhase: 'unavailable' })
     await flushPromises()
-    expect(record).toHaveBeenCalledWith(null, null, true)
     const failures = useMessagesStore().items.filter(item => item.text === FLOW_COPY.runUnavailable)
-    expect(failures).toHaveLength(1)
-    expect(failures[0]?.count).toBe(1)
+    expect(failures).toHaveLength(0)
   })
 
   it('converts a recorded MicroVm isolation refusal before publishing it', async () => {
@@ -816,7 +812,7 @@ describe('GcFlowsView', () => {
     expect(wrapper.find('[data-execution]').exists()).toBe(false)
     await wrapper.get('[data-ui="flow.tab.overview"]').trigger('click')
     expect(wrapper.find('[data-execution="execution-1"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text.includes('The selected run history is unavailable.'))).toBe(true)
+    expect(useMessagesStore().items.some(item => item.text === FLOW_COPY.runUnavailable)).toBe(false)
   })
 
   it('shows another flow executions after leaving an unavailable linked run', async () => {
@@ -837,7 +833,7 @@ describe('GcFlowsView', () => {
     } })
     await flushPromises()
     await wrapper.setProps({ runHistoryPhase: 'unavailable' })
-    expect(useMessagesStore().items.some(item => item.text.includes('The selected run history is unavailable.'))).toBe(true)
+    expect(useMessagesStore().items.some(item => item.text === FLOW_COPY.runUnavailable)).toBe(false)
     await wrapper.get('.flows-breadcrumb button').trigger('click')
     await wrapper.get('[data-flow="other"] button').trigger('click')
     await flushPromises()

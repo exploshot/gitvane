@@ -201,7 +201,6 @@ let busReceiptGeneration = 0
 const recordedRun = computed(() => props.showRun && props.runHistoryPhase === 'ready'
   && props.runId !== null && props.runId !== undefined && props.runDetail !== null
   && props.runDetail !== undefined && props.runDetail.run.runId === props.runId ? props.runDetail : null)
-watch(recordedRun, run => { flowOperations.recordRunHistory(props.repositoryPath ?? null, run, false) })
 const runInCurrentFlow = computed(() => {
   const runId = props.runId
   if (!props.showRun || !runId) return false
@@ -213,7 +212,6 @@ const runInCurrentFlow = computed(() => {
 })
 const runUnavailable = computed(() => runInCurrentFlow.value
   && (props.runHistoryPhase === 'unavailable' || props.runHistoryPhase === 'error'))
-watch(runUnavailable, value => { if (value) flowOperations.recordRunHistory(props.repositoryPath ?? null, null, true) })
 watch(() => [props.showRun, props.runId, props.busPrincipalId] as const, ([showRun, runId, principalId]) => {
   const generation = ++busReceiptGeneration
   busReceipts.value = []

@@ -17,6 +17,7 @@ import {
   SUBTREE_PULL_ACTION_KEY_PREFIX,
 } from '@/constants/submodules'
 import { useRepositoryStore } from '@/stores/repository'
+import { useSubmoduleOperationsStore } from '@/stores/submoduleOperations'
 import { useMessagesStore } from '@/stores/messages'
 import { available, entry, inspection, listing, subtreeEntry, subtreeListing } from '@/composables/__tests__/submoduleFixtures'
 import type { IpcError, Result, SubmoduleInspection, SubmoduleListing, SubtreeEntry, SubtreeListing } from '@/types/generated/bindings'
@@ -90,6 +91,9 @@ function subtreesPromise() {
 describe('submodule listing', () => {
   it('publishes one HEAD warning and one subtree scan failure with settings mounted', async () => {
     const { store, submodules, pinia } = setup()
+    const operations = useSubmoduleOperationsStore()
+    const loadListing = vi.spyOn(operations, 'loadListing')
+    const loadSubtrees = vi.spyOn(operations, 'loadSubtrees')
     listSubmodules.mockResolvedValue({ status: 'ok', data: listing({ issues: [{ path: null, reason: 'headUnreadable' }] }) })
     listSubtrees.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Subtree scan failed' } })
     const wrapper = mount(defineComponent({ setup() { return () => h(GcRepositorySubmoduleSettings, {
@@ -121,6 +125,8 @@ describe('submodule listing', () => {
     expect(wrapper.exists()).toBe(true)
     expect(listSubmodules).toHaveBeenCalledOnce()
     expect(listSubtrees).toHaveBeenCalledOnce()
+    expect(loadListing).toHaveBeenCalledOnce()
+    expect(loadSubtrees).toHaveBeenCalledOnce()
     const messages = useMessagesStore().items
     const warnings = messages.filter(item => item.text === SUBMODULE_ISSUE_LABELS.headUnreadable)
     const failures = messages.filter(item => item.text === 'Subtree scan failed')
@@ -545,6 +551,7 @@ describe('subtree listing', () => {
     expect(submodules.subtreeState.value).toBe('ready')
     expect(submodules.subtreeComplete.value).toBe(false)
     await nextTick()
+    expect(useMessagesStore().items.some(item => item.text === SUBMODULE_COPY.subtreesIncomplete)).toBe(false)
     expect(submodules.subtrees.value).toEqual([])
 
     listSubtrees.mockResolvedValueOnce({ status: 'ok', data: { entries: [] } })
@@ -573,6 +580,7 @@ describe('subtree listing', () => {
     expect(submodules.subtreeState.value).toBe('error')
     expect(submodules.subtreeError.value?.message).toBe('Subtree scan failed')
     await nextTick()
+    expect(useMessagesStore().items.some(item => item.text === 'Subtree scan failed')).toBe(true)
     expect(submodules.subtrees.value).toEqual([])
   })
 

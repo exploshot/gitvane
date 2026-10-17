@@ -6,10 +6,12 @@ import {
   listAgentWorktreeOwners, pauseAgentRun, resumeAgentRun, subscribeAgentRuns,
 } from '@/api/agentRuns'
 import { AGENT_RUN_ALREADY_ADMITTED_CODE, AGENT_RUN_COPY, AGENT_RUN_GROUPS, AGENT_RUN_PAGE_LIMIT, agentRunGroup, agentRunUnavailableReason } from '@/constants/agentRuns'
+import { FLOW_COPY } from '@/constants/flows'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { isRepositoryUnavailableCode, REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
 import type { AgentRunGroup } from '@/constants/agentRuns'
-import type { AgentRun, AgentRunEvent, AgentWorktreeOwnership } from '@/types/generated/bindings'
+import type { AgentRun, AgentRunDetail, AgentRunEvent, AgentRunId, AgentWorktreeOwnership } from '@/types/generated/bindings'
 
 export type AgentRunsPhase = 'idle' | 'loading' | 'ready' | 'repositoryUnavailable' | 'authorization' | 'error'
 export type AgentRunAction = 'pause' | 'resume' | 'checkInbox' | 'cancel'
@@ -52,6 +54,32 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
   function reportArtifactDownloadFailure(runId: string, artifactId: string): void {
     useMessagesStore().add({ key: `${runId}:artifact:${artifactId}`, severity: 'error',
       source: AGENT_RUN_COPY.history, text: AGENT_RUN_COPY.downloadFailed })
+  }
+
+  async function loadRunHistory(runId: AgentRunId, afterStepSequence: number | null,
+    afterArtifactId: string | null, isCurrent: () => boolean): Promise<AgentRunDetail> {
+    const repository = repositoryPath.value
+    const epoch = generation
+    const currentRead = () => isCurrent() && repositoryPath.value === repository && generation === epoch
+    try {
+      const detail = await getAgentRunDetail(runId, afterStepSequence, afterArtifactId)
+      if (currentRead() && (detail.nextStepSequence !== null || detail.nextArtifactId !== null)) {
+        useBackgroundTasksStore().warn({ kind: 'component-progress', repoPath: repository,
+          subject: FLOW_COPY.runState, identityKey: runId }, FLOW_COPY.partialRun)
+      }
+      return detail
+    } catch (reason: unknown) {
+      if (currentRead()) {
+        const missing = typeof reason === 'object' && reason !== null && 'ipcError' in reason
+          && typeof reason.ipcError === 'object' && reason.ipcError !== null
+          && 'code' in reason.ipcError && reason.ipcError.code === 'agent_run_not_found'
+        const failure = missing ? FLOW_COPY.runUnavailable
+          : reason instanceof Error && reason.message.length > 0 ? reason.message : AGENT_RUN_COPY.historyFailed
+        useMessagesStore().add({ key: JSON.stringify(['agent-run-history', repository, runId, failure]),
+          severity: 'error', source: AGENT_RUN_COPY.history, text: failure })
+      }
+      throw reason
+    }
   }
 
   function current(path: string, epoch: number): boolean {
@@ -275,5 +303,5 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
   }
 
   return { repositoryPath, phase, error: message, runs, owners, lastSequence, pending, groupedRuns,
-    open, stop, act, reportArtifactDownloadFailure }
+    open, stop, act, reportArtifactDownloadFailure, loadRunHistory }
 })

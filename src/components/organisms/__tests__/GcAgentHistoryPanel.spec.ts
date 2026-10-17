@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import GcAgentHistoryPanel from '@/components/organisms/GcAgentHistoryPanel.vue'
 import { AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_POOL_OBSERVABILITY_REFRESH_MS, AGENT_RUN_COPY } from '@/constants/agentRuns'
+import { FLOW_COPY } from '@/constants/flows'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useAgentRunsStore } from '@/stores/agentRuns'
 import { useMessagesStore } from '@/stores/messages'
 import { AGENT_TEST_RUN_ID, agentRun } from '@/tests/support/agentRunFixtures'
 import type { ModelPoolObservability } from '@/types/generated/bindings'
@@ -358,12 +360,16 @@ describe('GcAgentHistoryPanel', () => {
   it('records a failed history load in Background tasks', async () => {
     mocks.getAgentRunDetail.mockRejectedValueOnce(new Error('History load failed'))
     const tasks = useBackgroundTasksStore()
+    const load = vi.spyOn(useAgentRunsStore(), 'loadRunHistory')
     const wrapper = mount(GcAgentHistoryPanel, { props: { runId: AGENT_TEST_RUN_ID, revision: 0 } })
     await flushPromises()
+    expect(load).toHaveBeenCalledOnce()
     expect(wrapper.get('[data-ui="agent-history.error"]').text()).not.toContain(AGENT_RUN_COPY.historyFailed)
     expect(tasks.failures.filter(failure => failure.subject === AGENT_RUN_COPY.historyLoading)).toHaveLength(1)
     expect(tasks.failures.find(failure => failure.subject === AGENT_RUN_COPY.historyLoading)?.message).toBe('History load failed')
-    expect(useMessagesStore().items.filter(item => item.text === 'History load failed')).toHaveLength(1)
+    const failures = useMessagesStore().items.filter(item => item.text === 'History load failed')
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
   })
 
   it('renders durable steps for a removed worktree', async () => {
@@ -382,6 +388,9 @@ describe('GcAgentHistoryPanel', () => {
     expect(wrapper.get('[data-ui="agent-history.panel"]').text()).not.toContain(AGENT_RUN_COPY.historyUnavailable)
     expect(wrapper.get('[data-ui="agent-history.pool-unavailable"]').text()).not.toContain(AGENT_RUN_COPY.poolUnavailable)
     expect(wrapper.find('[data-ui="agent-history.steps"]').exists()).toBe(false)
+    const failures = useMessagesStore().items.filter(item => item.text === FLOW_COPY.runUnavailable)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
   })
 
   it('renders a typed missing worktree state with retained history', async () => {

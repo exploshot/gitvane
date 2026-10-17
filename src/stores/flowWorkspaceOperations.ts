@@ -7,7 +7,7 @@ import { FLOW_COPY, FLOW_MAX_YAML_BYTES, FLOW_NOTICE_IDENTITY, FLOW_VALIDATION_C
 import type { FlowWorkspaceFailureIdentity } from '@/constants/flows'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
-import type { AgentRunDetail, AgentRunId, BusConversationReceipt, BusPrincipalId, FlowExecution } from '@/types/generated/bindings'
+import type { AgentRunId, BusConversationReceipt, BusPrincipalId, FlowExecution } from '@/types/generated/bindings'
 
 function flowFailureText(reason: unknown): string {
   if (reason instanceof FlowApiError) return FLOW_VALIDATION_COPY[reason.ipcError.code] ?? FLOW_COPY.operationFailed
@@ -68,15 +68,6 @@ export const useFlowWorkspaceOperationsStore = defineStore('flowWorkspaceOperati
       if (current()) recordExecutionListFailure(repository)
       throw reason
     }
-  }
-
-  function recordRunHistory(repository: string | null, run: AgentRunDetail | null, unavailable: boolean): void {
-    if (run !== null && (run.nextStepSequence !== null || run.nextArtifactId !== null)) {
-      backgroundTasks.warn({ kind: 'component-progress', repoPath: repository,
-        subject: FLOW_COPY.runState, identityKey: run.run.runId }, FLOW_COPY.partialRun)
-    }
-    if (unavailable) backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: repository,
-      subject: FLOW_COPY.title, identityKey: FLOW_NOTICE_IDENTITY.runHistory }, FLOW_COPY.runUnavailable, null)
   }
 
   async function loadRunReceipts(repository: string | null, principalId: BusPrincipalId,
@@ -149,5 +140,5 @@ export const useFlowWorkspaceOperationsStore = defineStore('flowWorkspaceOperati
   }
 
   return { run, readImportFile, parseYamlForFlow, loadExecutions, loadLinkedExecution,
-    recordRunHistory, loadRunReceipts }
+    loadRunReceipts }
 })

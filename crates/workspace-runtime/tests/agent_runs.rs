@@ -52,6 +52,7 @@ use shared_types::repository_insights::AgentRunUsage;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use std::ffi::OsString;
 use std::future::Future;
+use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -91,8 +92,10 @@ const ACTIVATED_SERVER_ID: &str = "activated-server";
 const ACTIVATION_DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const ACTIVATION_TIMESTAMP_MS: i64 = 1;
 const EXPECTED_ADMITTED_SERVERS: usize = 1;
+const EXPECTED_AUTHOR_CONFIGURATION_SCOPES: usize = 2;
 const CONFIGURATION_ENCODING_VERSION: u8 = 2;
 const ACTIVATED_SERVER_EXECUTABLE: &str = "gitvane-mcp-server";
+const UNBORN_LAUNCH_REF: &str = "refs/heads/unborn-launch";
 const GUEST_PROGRAM: &str = "codex";
 const AUTHOR_TITLE: &str = "Agent change";
 const AUTHOR_CHANGE_FILE: &str = "author-change.txt";
@@ -136,6 +139,7 @@ const DIRTY_PROCESS_ARGUMENT: &str = "read -r task || :; touch dirty-artifact; e
 const THIRD_PARTY_TASK_REF: &str = "provider-pr-review-123";
 const DIRTY_ARTIFACT: &str = "dirty-artifact";
 const AGENT_CHECKOUT_DIRECTORY: &str = "checkout";
+const INVALID_WORKTREE_NAME_BYTE: u8 = 0xff;
 const PATH_VARIABLE: &str = "PATH";
 const LIVE_STATE_DEADLINE: Duration = Duration::from_secs(5);
 const TEST_OPERATION_DEADLINE: Duration = Duration::from_secs(30);
@@ -4013,6 +4017,158 @@ async fn activated_launch_registers_its_grant_with_the_host() {
 }
 
 #[tokio::test]
+async fn author_retry_mcp_launch_resolves_own_branch_with_prunable_unrelated_worktree() {
+    let fixture = microvm_fixture().await;
+    let services = fixture.services.clone().with_runner_for_test(Arc::new(CompletedAuthorRunner));
+    let repository = git2::Repository::open(&fixture.path).expect("repository");
+    let head = repository.head().expect("HEAD");
+    let branch = head.shorthand().expect("current branch").to_owned();
+    let base = head.target().expect("base commit");
+    let policy = McpPolicy {
+        default_decision: McpDecision::Deny,
+        entries: vec![McpPolicyEntry {
+            server: HOST_TOOL_SERVER.to_owned(),
+            tool: REPOSITORY_STATUS_TOOL.to_owned(),
+            decision: McpDecision::Allow,
+        }],
+    };
+    store_guest_mcp_configuration(&fixture, policy, &[GitVaneTool::RepositoryStatus]).await;
+    let source_admission = fixture.scope.admit(&fixture.path).expect("source admission");
+    let identity =
+        repository_identity_from_directory(source_admission.common()).expect("repository identity");
+    let branch_scope = ConfigurationScope::BranchPattern { pattern: branch.clone() };
+    let branch_configuration = RepositoryConfiguration::new(
+        branch_scope.clone(),
+        Vec::new(),
+        Vec::new(),
+        McpPolicy::default(),
+    )
+    .expect("branch configuration");
+    let mut payload = vec![CONFIGURATION_ENCODING_VERSION];
+    payload.extend(serde_json::to_vec(&branch_configuration).expect("configuration payload"));
+    let key = format!("{}{SCOPE_KEY_SEPARATOR}{}", identity.as_str(), branch_scope.scope_key());
+    let mut connection = store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
+        .expect("SQL connection");
+    diesel::sql_query(INSERT_CONFIGURATION)
+        .bind::<Text, _>(key)
+        .bind::<Binary, _>(payload)
+        .execute(&mut connection)
+        .expect("stored branch configuration");
+    drop(connection);
+    let layers = fixture
+        .store
+        .list_repository_configurations(identity.as_str())
+        .await
+        .expect("configuration layers");
+    assert_eq!(layers.len(), EXPECTED_AUTHOR_CONFIGURATION_SCOPES);
+    let effective = resolve_configuration(
+        &layers,
+        &ResolutionContext {
+            branch_name: Some(branch),
+            worktree_identity: Some(identity.as_str().to_owned()),
+        },
+    )
+    .expect("effective configuration");
+    assert_eq!(effective.applied_scopes.len(), EXPECTED_AUTHOR_CONFIGURATION_SCOPES);
+    let digest = effective_configuration_digest(&effective).expect("branch digest");
+    store::set_tool_approval_policy_digest(fixture.store.as_ref(), identity.as_str(), &digest)
+        .await
+        .expect("branch policy digest");
+    let approval = ToolApproval::new(
+        ToolApprovalScope::Global,
+        None,
+        None,
+        digest,
+        GitVaneTool::RepositoryStatus,
+    )
+    .expect("branch approval");
+    store::put_tool_approval(fixture.store.as_ref(), identity.as_str(), &approval)
+        .await
+        .expect("stored branch approval");
+    let mut retry = request(&fixture.path);
+    retry.kind = RunKind::Author;
+    retry.required_isolation = IsolationClass::MicroVm;
+    retry.task_ref = format!("{NEW_AUTHOR_PREFIX}{base}:{AUTHOR_TITLE}");
+    let queued = services.admit_queued_for_test(retry.clone()).await.expect("queued author retry");
+    let vanished = fixture._scratch.path().join("vanished-unrelated-worktree");
+    repository.worktree("vanished-unrelated-worktree", &vanished, None).expect("second worktree");
+    std::fs::remove_dir_all(&vanished).expect("delete second worktree directory");
+    let registration = repository
+        .find_worktree("vanished-unrelated-worktree")
+        .expect("second worktree registration");
+    assert!(registration.is_prunable(None).expect("prunable state"));
+    let admin_root = repository.commondir().join("worktrees");
+    let original_admin = admin_root.join("vanished-unrelated-worktree");
+    let invalid_admin = admin_root.join(OsString::from_vec(vec![INVALID_WORKTREE_NAME_BYTE]));
+    std::fs::rename(&original_admin, &invalid_admin).expect("invalidate vanished registration");
+    let source = fixture.path.to_str().expect("source path");
+    assert!(git_engine::list_worktrees(source).is_err());
+    assert!(
+        !services.awaiting_tool_approval_for_test(&queued).await.expect("approved author retry")
+    );
+    let admitted = services
+        .guest_mcp_admission_for_test(
+            workspace_runtime::agent_runs::GuestMcpRun {
+                run_id: queued.run_id,
+                run_kind: RunKind::Author,
+            },
+            identity.as_str(),
+            source,
+            &fixture.path,
+            FIRST_FENCE,
+            LIVE_STATE_DEADLINE,
+        )
+        .await
+        .expect("author retry MCP admission")
+        .expect("active server");
+    assert_eq!(admitted.effective.applied_scopes.len(), EXPECTED_AUTHOR_CONFIGURATION_SCOPES);
+    assert!(admitted.effective.applied_scopes.contains(&branch_scope));
+    let artifact = complete_author_run(&services, retry).await;
+    assert!(matches!(artifact, AuthorArtifact::New { .. }));
+    assert!(git_engine::list_worktrees(source).is_err());
+    std::fs::rename(invalid_admin, original_admin).expect("restore prunable registration");
+}
+
+#[tokio::test]
+async fn mcp_launch_with_changed_head_reports_worktree_changed_at_both_checks() {
+    let fixture = microvm_fixture().await;
+    store_guest_mcp_configuration(&fixture, McpPolicy::default(), &[GitVaneTool::RepositoryStatus])
+        .await;
+    let mut requested = request(&fixture.path);
+    requested.kind = RunKind::Author;
+    requested.required_isolation = IsolationClass::MicroVm;
+    let queued = fixture.services.admit_queued_for_test(requested).await.expect("queued author");
+    git2::Repository::open(&fixture.path)
+        .expect("repository")
+        .set_head(UNBORN_LAUNCH_REF)
+        .expect("changed HEAD");
+    assert!(matches!(
+        fixture.services.awaiting_tool_approval_for_test(&queued).await,
+        Err(Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } })
+    ));
+    let source_admission = fixture.scope.admit(&fixture.path).expect("source admission");
+    let identity =
+        repository_identity_from_directory(source_admission.common()).expect("repository identity");
+    assert!(matches!(
+        fixture
+            .services
+            .guest_mcp_admission_for_test(
+                workspace_runtime::agent_runs::GuestMcpRun {
+                    run_id: queued.run_id,
+                    run_kind: RunKind::Author,
+                },
+                identity.as_str(),
+                fixture.path.to_str().expect("source path"),
+                &fixture.path,
+                FIRST_FENCE,
+                LIVE_STATE_DEADLINE,
+            )
+            .await,
+        Err(Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } })
+    ));
+}
+
+#[tokio::test]
 async fn tooling_status_reads_effective_digest_activation_and_approval() {
     let fixture = fixture_with_launch(process_config(PROCESS_ARGUMENT)).await;
     let policy = McpPolicy {
@@ -7648,6 +7804,22 @@ async fn queued_run_behind_active_repository_does_not_hold_another_repository_sl
     })
     .await
     .expect("test operation deadline");
+}
+
+#[tokio::test]
+async fn unrelated_invalid_worktree_record_does_not_refuse_queued_source() {
+    let fixture = fixture().await;
+    let queued =
+        fixture.services.admit_queued_for_test(request(&fixture.path)).await.expect("queued run");
+    let admin = fixture
+        .path
+        .join(".git")
+        .join("worktrees")
+        .join(OsString::from_vec(vec![INVALID_WORKTREE_NAME_BYTE]));
+    std::fs::create_dir_all(admin).expect("invalid unrelated worktree record");
+    let repository_path = fixture.path.to_str().expect("repository path");
+    assert!(git_engine::list_worktrees(repository_path).is_err());
+    fixture.services.admit_source_for_test(queued.run_id).await.expect("valid source admission");
 }
 
 #[tokio::test]

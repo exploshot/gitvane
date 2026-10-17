@@ -63,7 +63,7 @@ describe('GcBackgroundTasks', () => {
       return stop
     })
     const { tasks, messages, wrapper } = setup()
-    await Promise.resolve()
+    await flushPromises()
     const progress = { repoPath: '/repo', snapshot: 'one', totalCount: 100,
       activityIndexedCount: 100, lineIndexedCount: 20, activityComplete: false,
       activityCancelled: false, activityFailure: null }

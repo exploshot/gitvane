@@ -11,6 +11,7 @@ import { useRepositoryStore } from '@/stores/repository';
 import { isStaleCheckoutRefusal, useStacksStore } from '@/stores/stacks';
 import type { IpcError, StackProviderProjection, StackBranchSummary, StackNodeOutcome, StackOperation } from '@/types/generated/bindings';
 import { isRepositoryScopeUnavailableCode } from '@/constants/repositoryUnavailable'
+import { LOCAL_BRANCH_REF_PREFIX } from '@/constants/gitRefs'
 
 
 type StackPanelEmit = {
@@ -100,7 +101,7 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
 
   async function checkoutStackBranch(branchName: string): Promise<void> {
     if (mutationBusy.value) return
-    if (!await repository.checkoutBranch(branchName)) return
+    if (!await repository.checkoutBranch(`${LOCAL_BRANCH_REF_PREFIX}${branchName}`)) return
     if (props.repoPath !== null && stack.value !== null) await stacks.readBranchSummaries(props.repoPath, stack.value)
   }
 

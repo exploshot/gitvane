@@ -268,7 +268,7 @@ export function useWorktreeInspection() {
         if (request !== generation || repository !== store.repoPath || tabEpoch !== store.activeTabEpoch
           || worktreeGeneration !== store.worktreeGeneration || row.value?.worktree.path !== nextPath
           || operationPath.value !== capturedOperation || operationScope.value !== capturedScope) return
-        if (result.status === 'error') {
+        if (!('data' in result)) {
           error.value = result.error
           return
         }

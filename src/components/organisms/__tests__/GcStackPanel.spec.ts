@@ -53,6 +53,7 @@ import {
 } from '@/constants/stacks'
 import type { StackReparentRefusal, StackRestoreRefusal } from '@/constants/stacks'
 import { STACK_COLUMN_HEADER_CLASSES, STACK_OUTCOME_LABELS, STACK_RESTORE_POINT_PREVIEW_LIMIT, STACK_ROW_COPY, STACK_VIEW_COPY } from '@/constants/stackView'
+import { LOCAL_BRANCH_REF_PREFIX } from '@/constants/gitRefs'
 import { relativeShort } from '@/composables/useRelativeTime'
 
 import { useRepositoryStore } from '@/stores/repository'
@@ -4304,7 +4305,7 @@ describe('stack QA regressions', () => {
     await wrapper.get('[data-stack-checkout="feature/a"]').trigger('click')
     await wrapper.get('[data-stack-copy="feature/a"]').trigger('click')
     await flushPromises()
-    expect(checkout).toHaveBeenCalledWith('feature/a')
+    expect(checkout).toHaveBeenCalledWith(`${LOCAL_BRANCH_REF_PREFIX}feature/a`)
     expect(mockCommands.readStackBranchSummaries.mock.calls.length).toBeGreaterThan(readsBeforeCheckout)
     expect(writeText).toHaveBeenCalledWith('feature/a')
     expect(useMessagesStore().items.some(item => item.text === STACK_ROW_COPY.copyFailed)).toBe(false)
@@ -4313,7 +4314,8 @@ describe('stack QA regressions', () => {
   it('leaves checkout failure publication to the repository action', async () => {
     const stack = linearStackFixture()
     mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
-    const { wrapper, messages } = panel(liveTips([stack]))
+    const { wrapper, messages, repository } = panel(liveTips([stack]))
+    repository.branches = repository.branches.map(branch => ({ ...branch, fullName: `${LOCAL_BRANCH_REF_PREFIX}${branch.name}` }))
     await flushPromises()
     mockCommands.checkoutBranch.mockResolvedValueOnce(ipcFailure())
     const messageCount = messages.items.length

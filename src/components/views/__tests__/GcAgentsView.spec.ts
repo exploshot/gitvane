@@ -674,7 +674,9 @@ describe('GcAgentsView', () => {
     await flushPromises()
     await wrapper.get(`[data-ui="agent-workspace.run.${runId}"]`).trigger('click')
     await flushPromises()
-    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(AGENT_BUS_COPY.modeChangeUnavailable)
+    const mailboxFailures = useMessagesStore().items.filter(item => item.text === AGENT_BUS_COPY.modeChangeUnavailable)
+    expect(mailboxFailures).toHaveLength(1)
+    expect(mailboxFailures[0]?.count).toBe(1)
     expect(wrapper.find('[data-ui="agent-mailboxes.mode.agentRun"]').exists()).toBe(false)
   })
 

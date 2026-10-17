@@ -323,7 +323,7 @@ describe('submodule listing', () => {
 
 describe('submodule inspection', () => {
   it('publishes one warning for a refusal seen in both listing and inspection', async () => {
-    const { submodules } = setup()
+    const { submodules, pinia } = setup()
     const refused = entry({ presence: { kind: 'refused', reason: 'gitdirEscapesRepository' } })
     listSubmodules.mockResolvedValue({ status: 'ok', data: listing({ entries: [refused] }) })
     inspectSubmodule.mockResolvedValue({ status: 'ok', data: inspection({ entry: refused,
@@ -331,7 +331,7 @@ describe('submodule inspection', () => {
     await submodules.load()
     expect(submodules.entries.value.length).toBeGreaterThan(0)
     await submodules.select(PATH)
-    const warnings = useMessagesStore().items.filter(item => item.severity === 'warning')
+    const warnings = useMessagesStore(pinia).items.filter(item => item.severity === 'warning')
     expect(warnings).toHaveLength(1)
     expect(warnings[0]).toMatchObject({ text: SUBMODULE_REFUSAL_LABELS.gitdirEscapesRepository,
       detail: PATH, count: 1 })

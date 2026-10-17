@@ -19,10 +19,12 @@ export const useWorktreeInspectionOperationsStore = defineStore('worktreeInspect
   const messages = useMessagesStore()
   const backgroundTasks = useBackgroundTasksStore()
 
-  function reportFailure(repository: string | null, path: string, error: IpcError, includeMissing = false): void {
+  function reportFailure(repository: string | null, path: string, error: IpcError, includeMissing = false, once = false): void {
     if ((!includeMissing && WORKTREE_MISSING_ERROR_CODES.has(error.code)) || isJobSuperseded(error)) return
     const subject = JSON.stringify([repository, path, error.code])
-    messages.add({ key: `worktree-inspection:${subject}`,
+    const key = `worktree-inspection:${subject}`
+    if (once && messages.items.some(item => item.key === key && item.text === error.message)) return
+    messages.add({ key,
       identity: { kind: 'worktree-inspection', subject },
       failure: { kind: 'worktree-inspection', code: error.code, repository },
       severity: 'error', source: WORKTREE_COPY.heading, text: error.message })
@@ -38,7 +40,7 @@ export const useWorktreeInspectionOperationsStore = defineStore('worktreeInspect
   function availablePath(repository: string | null, path: string, operationPath: string | null) {
     if (operationPath !== null) return { status: 'ok', data: operationPath } as const
     const error: IpcError = { code: 'worktree', message: WORKTREE_COPY.remoteMissing }
-    reportFailure(repository, path, error)
+    reportFailure(repository, path, error, false, true)
     return { status: 'error', error } as const
   }
 

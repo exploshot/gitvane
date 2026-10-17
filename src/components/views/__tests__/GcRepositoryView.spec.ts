@@ -1313,8 +1313,10 @@ describe('GcRepositoryView', () => {
     useMessagesStore(pinia).clear()
     wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', '/linked')
     await flushPromises()
-    const failures = useMessagesStore(pinia).items.filter(item => item.text === WORKBENCH_COPY.worktreeMissing)
+    const failures = useMessagesStore(pinia).items.filter(item => item.identity.kind === 'worktree-inspection'
+      && item.identity.subject === JSON.stringify(['/repo', '/linked', 'worktree_not_a_working_tree']))
     expect(failures).toHaveLength(1)
+    expect(failures[0]?.text).toBe(WORKBENCH_COPY.worktreeMissing)
     expect(failures[0]?.count).toBe(1)
     expect(useBackgroundTasksStore(pinia).failures.filter(item => item.message === WORKBENCH_COPY.worktreeMissing)).toHaveLength(1)
   })
@@ -1332,8 +1334,10 @@ describe('GcRepositoryView', () => {
     useMessagesStore(pinia).clear()
     wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', '/linked')
     await flushPromises()
-    const failures = useMessagesStore(pinia).items.filter(item => item.text === 'Diff unavailable')
+    const failures = useMessagesStore(pinia).items.filter(item => item.identity.kind === 'worktree-inspection'
+      && item.identity.subject === JSON.stringify(['/repo', '/linked', 'git']))
     expect(failures).toHaveLength(1)
+    expect(failures[0]?.text).toBe('Diff unavailable')
     expect(failures[0]?.count).toBe(1)
     expect(failures[0]?.failure?.repository).toBe('/repo')
   })

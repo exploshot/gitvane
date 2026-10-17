@@ -20,7 +20,8 @@ const { listDiffFiles, getDiffFile, stageHunk, listBranchIntegrationSessions } =
   listDiffFiles: vi.fn(), getDiffFile: vi.fn(), stageHunk: vi.fn(),
   listBranchIntegrationSessions: vi.fn().mockResolvedValue({ status: 'ok', data: [] }),
 }))
-vi.mock('@/types/generated/bindings', () => ({ commands: { listDiffFiles, getDiffFile, stageHunk, listBranchIntegrationSessions } }))
+vi.mock('@/types/generated/bindings', () => ({ commands: { listDiffFiles, getDiffFile, stageHunk, listBranchIntegrationSessions },
+  PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
 enableAutoUnmount(afterEach)
 
 beforeEach(() => { listDiffFiles.mockReset(); getDiffFile.mockReset(); stageHunk.mockReset(); installLazyFileResponses(listDiffFiles, getDiffFile) })

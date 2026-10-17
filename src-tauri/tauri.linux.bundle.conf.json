@@ -10,7 +10,11 @@
       "resources/sidecar-manifest.json": "sidecar-manifest.json",
       "resources/sidecars/cloud-hypervisor": "sidecars/cloud-hypervisor",
       "resources/sidecars/virtiofsd": "sidecars/virtiofsd",
-      "resources/sidecars/manifest.json": "sidecars/manifest.json"
+      "resources/sidecars/manifest.json": "sidecars/manifest.json",
+      "resources/daemon-bundles/x86_64-unknown-linux-musl/gitvane-daemon": "daemon-bundles/x86_64-unknown-linux-musl/gitvane-daemon",
+      "resources/daemon-bundles/x86_64-unknown-linux-musl/manifest.json": "daemon-bundles/x86_64-unknown-linux-musl/manifest.json",
+      "resources/daemon-bundles/aarch64-unknown-linux-musl/gitvane-daemon": "daemon-bundles/aarch64-unknown-linux-musl/gitvane-daemon",
+      "resources/daemon-bundles/aarch64-unknown-linux-musl/manifest.json": "daemon-bundles/aarch64-unknown-linux-musl/manifest.json"
     }
   }
 }

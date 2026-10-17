@@ -368,23 +368,16 @@ impl DevicePlan {
             Device::Console,
         ]);
         let (scratch_source, scratch_digest) = if let Some(source) = restored_source {
-            let source_length = source
-                .metadata()
-                .map_err(|_| Error::MicroVmFailed {
-                    stage: MicroVmStage::Boot,
-                    session_id: spec.session_id.clone(),
-                })?
-                .len();
+            let restore_unavailable =
+                || Error::AgentRun { reason: AgentRunError::EnvironmentRestoreUnavailable };
+            let source_length = source.metadata().map_err(|_| restore_unavailable())?.len();
             if source_length != spec.scratch_bytes {
-                return Err(Error::AgentRun {
-                    reason: AgentRunError::EnvironmentRestoreUnavailable,
-                });
+                return Err(restore_unavailable());
             }
-            let source_digest = disk_digest(source, &spec.session_id)?;
+            let source_digest =
+                disk_digest(source, &spec.session_id).map_err(|_| restore_unavailable())?;
             if disk_digest(&scratch_file, &spec.session_id)? != source_digest {
-                return Err(Error::AgentRun {
-                    reason: AgentRunError::EnvironmentRestoreUnavailable,
-                });
+                return Err(restore_unavailable());
             }
             let source = source.try_clone().map_err(|_| Error::MicroVmFailed {
                 stage: MicroVmStage::Boot,

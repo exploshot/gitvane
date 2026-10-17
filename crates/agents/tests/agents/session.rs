@@ -4861,11 +4861,22 @@ async fn changed_setup_image_after_scratch_copy_runs_setup_cold() {
 }
 
 async fn setup_start_refusal(reply: Vec<u8>, stop_fails: bool) -> Error {
+    setup_start_refusal_with_budget(reply, stop_fails, store::AGENT_ENVIRONMENT_CACHE_BUDGET_BYTES)
+        .await
+}
+
+async fn setup_start_refusal_with_budget(
+    reply: Vec<u8>,
+    stop_fails: bool,
+    cache_budget: u64,
+) -> Error {
     let fixture = Fixture::new(None);
     fixture.stop_fails.store(stop_fails, Ordering::Release);
     *fixture.doorbell_reply.lock().expect("reply") = reply;
     let (_lease, worktree_handle) = contained_service(&fixture);
-    let cache = Arc::new(AgentEnvironmentCache::open(fixture._root.path()).expect("cache"));
+    let cache = Arc::new(
+        AgentEnvironmentCache::with_budget(fixture._root.path(), cache_budget).expect("cache"),
+    );
     let snapshot_key = "b".repeat(64);
     let context = RunContext {
         run_id: fixture.spec.description().run_id,
@@ -4940,6 +4951,19 @@ async fn setup_start_refusal(reply: Vec<u8>, stop_fails: bool) -> Error {
     };
     assert!(!cache.setup_recorded(&snapshot_key).expect("setup key"));
     failure
+}
+
+#[tokio::test]
+async fn setup_image_over_cache_budget_refuses_before_launch() {
+    let error =
+        setup_start_refusal_with_budget(guest_frame(GUEST_ACK), false, SCRATCH_BYTES - 1).await;
+    assert!(matches!(
+        error,
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::ScratchCacheLimit { requested_bytes, cache_bytes },
+        } if requested_bytes == SCRATCH_BYTES && cache_bytes == SCRATCH_BYTES - 1
+    ));
 }
 
 #[tokio::test]

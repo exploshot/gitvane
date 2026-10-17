@@ -92,6 +92,10 @@ fn private_file(path: &Path) -> Result<File> {
 }
 
 impl AgentEnvironmentCache {
+    pub fn budget_bytes(&self) -> u64 {
+        self.budget_bytes
+    }
+
     pub fn open(app_data_dir: &Path) -> Result<Self> {
         Self::with_budget(app_data_dir, AGENT_ENVIRONMENT_CACHE_BUDGET_BYTES)
     }

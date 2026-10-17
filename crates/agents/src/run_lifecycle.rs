@@ -718,6 +718,20 @@ impl PreparedEnvironmentKey {
 }
 
 impl AgentEnvironmentRun {
+    pub fn ensure_setup_cache_capacity(&self, scratch_bytes: u64) -> Result<()> {
+        let cache_bytes = self.cache.budget_bytes();
+        if !self.setup.is_empty() && scratch_bytes > cache_bytes {
+            return Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Preflight,
+                reason: MicroVmRefusal::ScratchCacheLimit {
+                    requested_bytes: scratch_bytes,
+                    cache_bytes,
+                },
+            });
+        }
+        Ok(())
+    }
+
     pub fn scratch_snapshot_key(snapshot_key: &str, scratch_bytes: u64) -> String {
         use sha2::{Digest, Sha256};
 

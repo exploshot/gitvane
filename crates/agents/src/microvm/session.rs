@@ -4499,6 +4499,9 @@ impl AgentRunner for MicroVmRunner {
                     )?);
                 }
             }
+            if let Some(plan) = environment.as_ref() {
+                plan.ensure_setup_cache_capacity(limits.scratch_bytes)?;
+            }
             environment = environment.map(|plan| plan.with_scratch_capacity(limits.scratch_bytes));
             if let Some(path) = layer_path.as_ref()
                 && let Some(command) = guest_command.as_mut()

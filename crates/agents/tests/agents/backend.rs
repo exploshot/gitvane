@@ -157,6 +157,29 @@ fn changed_published_source_after_scratch_copy_is_unavailable_for_restore() {
 }
 
 #[test]
+fn unreadable_published_source_digest_is_unavailable_for_restore() {
+    let (root, _) = fixture();
+    let source = fs::File::open(root.path().join("share")).expect("unreadable source");
+    let source_bytes = source.metadata().expect("source size").len();
+    assert!(source_bytes > 0);
+    fs::OpenOptions::new()
+        .write(true)
+        .open(root.path().join("scratch"))
+        .expect("scratch")
+        .set_len(source_bytes)
+        .expect("scratch size");
+    let spec = fixture_spec(&root, source_bytes);
+    let share = fs::File::open(root.path().join("share")).expect("open share");
+    let error = DevicePlan::from_spec_with_restored_source(&spec, &share, &source)
+        .err()
+        .expect("unreadable source must refuse restore");
+    assert!(matches!(
+        error,
+        Error::AgentRun { reason: AgentRunError::EnvironmentRestoreUnavailable }
+    ));
+}
+
+#[test]
 fn snapshot_key_changes_with_cpu_memory_and_scratch_configuration() {
     let (root, spec) = fixture();
     let original = DevicePlan::from_spec(&spec).expect("original plan").snapshot_key();
@@ -601,28 +624,28 @@ fn fixture() -> (TempDir, BackendSpec) {
     std::fs::write(&base, BASE_BYTES).expect("base");
     std::fs::write(&scratch, SCRATCH_BYTES).expect("scratch");
     std::fs::create_dir(&share).expect("share");
+    let spec = fixture_spec(&root, SCRATCH_BYTES.len() as u64);
+    (root, spec)
+}
+
+fn fixture_spec(root: &TempDir, scratch_bytes: u64) -> BackendSpec {
     let digest: [u8; 32] = Sha256::digest(KERNEL_BYTES).into();
-    let spec = BackendSpec::new(
+    BackendSpec::new(
         MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session"),
         arch(),
         GuestArtifacts {
-            kernel,
+            kernel: root.path().join("kernel"),
             kernel_sha256: digest,
             kernel_bytes: KERNEL_BYTES.len() as u64,
-            base_disk: base,
+            base_disk: root.path().join("base"),
             base_disk_sha256: Sha256::digest(BASE_BYTES).into(),
             base_disk_bytes: BASE_BYTES.len() as u64,
-            scratch_disk: scratch,
+            scratch_disk: root.path().join("scratch"),
         },
-        share,
-        GuestResources {
-            vcpus: MIN_VCPUS,
-            memory_bytes: MIN_MEMORY_BYTES,
-            scratch_bytes: SCRATCH_BYTES.len() as u64,
-        },
+        root.path().join("share"),
+        GuestResources { vcpus: MIN_VCPUS, memory_bytes: MIN_MEMORY_BYTES, scratch_bytes },
     )
-    .expect("spec");
-    (root, spec)
+    .expect("spec")
 }
 
 #[test]

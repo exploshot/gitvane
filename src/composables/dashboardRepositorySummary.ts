@@ -3,7 +3,7 @@ import { isRecord } from '@/composables/validation'
 import { REPOSITORY_STATUS_GROUPS } from '@/constants/repositoryStatus'
 import type { BranchRef, RepositoryStatus } from '@/types/generated/bindings'
 
-export type DashboardSummaryPhase = 'loading' | 'ready' | 'stale' | 'unavailable'
+export type DashboardSummaryPhase = 'loading' | 'ready' | 'stale' | 'unavailable' | 'remoteClosed'
 
 export interface DashboardRepositorySnapshot {
   phase: DashboardSummaryPhase

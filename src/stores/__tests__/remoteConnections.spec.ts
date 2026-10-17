@@ -9,11 +9,14 @@ const commands = vi.hoisted(() => ({
   registerWindow: vi.fn(), connect: vi.fn(), closeWindow: vi.fn(), remoteHostSpecs: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
+const { navigationOpenPath } = vi.hoisted(() => ({ navigationOpenPath: vi.fn() }))
+vi.mock('@/composables/useRepositoryNavigation', () => ({ useRepositoryNavigation: () => ({ openPath: navigationOpenPath }) }))
 
 const { useRemoteConnectionsStore } = await import('@/stores/remoteConnections')
 const { useMessagesStore } = await import('@/stores/messages')
 const { useWorkspaceStore } = await import('@/stores/workspace')
 const { useRepositoryStore } = await import('@/stores/repository')
+const { useBackgroundTasksStore } = await import('@/stores/backgroundTasks')
 
 const DRAFT = { host: 'box-96core', user: 'ada', port: 22, path: '/home/ada/project', label: 'gitvane' }
 const SESSION = 'session_a_1234567'
@@ -31,6 +34,7 @@ function catalog(overrides: Partial<RemoteConnectionCatalog> = {}): RemoteConnec
 beforeEach(() => {
   vi.resetAllMocks()
   setActivePinia(createPinia())
+  navigationOpenPath.mockResolvedValue({ status: 'opened' })
 })
 
 describe('useRemoteConnectionsStore connect', () => {
@@ -353,6 +357,32 @@ describe('useRemoteConnectionsStore applyEvent', () => {
     await store.connect(DRAFT)
     return store
   }
+
+  it('runs disconnect recovery from one message with Background progress and a retry', async () => {
+    const store = await connected()
+    store.applyEvent({ schemaVersion: 1, endpoint: ENDPOINT, sessionId: SESSION,
+      incarnation: 'incarnation_12345', event: { type: 'disconnected', reason: 'transportLost', cause: null } })
+    const messages = useMessagesStore()
+    const tasks = useBackgroundTasksStore()
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.action).toBeDefined()
+
+    let finishConnect!: (value: { status: 'error'; error: { code: string; message: string } }) => void
+    commands.connect.mockReturnValueOnce(new Promise(resolve => { finishConnect = resolve }))
+    const first = messages.items[0]?.action?.run()
+    await vi.waitFor(() => expect(commands.connect).toHaveBeenCalledTimes(2))
+    expect(tasks.tasks.some(task => task.identityKey === ENDPOINT)).toBe(true)
+    finishConnect({ status: 'error', error: { code: 'remote_connect', message: 'Connection refused' } })
+    await first
+
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.action).toBeDefined()
+    expect(tasks.failures).toHaveLength(1)
+    commands.connect.mockResolvedValueOnce({ status: 'ok', data: catalog() })
+    await messages.items[0]?.action?.run()
+    expect(navigationOpenPath).toHaveBeenCalledWith(ENDPOINT, null, { publishFailure: false })
+    expect(messages.items).toHaveLength(0)
+  })
 
   it('preserves the tab and unsent commit draft while changing to the fresh session route', async () => {
     const store = await connected()

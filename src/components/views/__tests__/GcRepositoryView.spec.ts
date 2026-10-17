@@ -54,6 +54,7 @@ import { REPO_LAYOUT, WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
 import { REFRESH_COPY, REPOSITORY_UNAVAILABLE_REASON_COPY } from '@/constants/repositoryRefresh'
 import { BACKGROUND_TASK_COPY } from '@/constants/backgroundTasks'
 import { REPOSITORY_COPY, REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
+import { REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
 import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
 import { REPOSITORY_SURFACES, type RepositorySurface } from '@/constants/repositoryView'
 import { REPOSITORY_COMMAND_COPY } from '@/constants/repositoryCommands'
@@ -546,7 +547,7 @@ describe('GcRepositoryView', () => {
     expect(wrapper.find('[data-ui="repo.unavailable"]').exists()).toBe(false)
   })
 
-  it('offers remote reconnect instead of the local picker for an unavailable remote repository', async () => {
+  it('keeps a disconnected remote repository free of inline recovery controls', async () => {
     const { store, wrapper, pinia } = mountView()
     const remoteConnections = useRemoteConnectionsStore(pinia)
     store.$patch({ repoPath: REMOTE_ENDPOINT, loadState: 'error',
@@ -561,10 +562,10 @@ describe('GcRepositoryView', () => {
     expect(wrapper.get('[data-ui="repo.unavailable"]').text()).not.toContain(REPOSITORY_COPY.unavailableDetail)
     expect(wrapper.find('[data-ui="repo.locate"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="repo.grant-action"]').exists()).toBe(false)
-    expect(wrapper.find('[data-ui="remote-connection.connect-again"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="remote-connection.connect-again"]').exists()).toBe(false)
   })
 
-  it('offers remote reconnect when the unavailable reason is typed but connection health is connected', async () => {
+  it('keeps a typed remote repository refusal free of inline recovery controls', async () => {
     const { store, wrapper, pinia } = mountView()
     const remoteConnections = useRemoteConnectionsStore(pinia)
     store.$patch({ repoPath: REMOTE_ENDPOINT, loadState: 'error',
@@ -577,8 +578,21 @@ describe('GcRepositoryView', () => {
     await nextTick()
 
     expect(wrapper.find('[data-ui="repo.unavailable"]').exists()).toBe(true)
-    expect(wrapper.find('[data-ui="remote-connection.banner"]').exists()).toBe(true)
-    expect(wrapper.find('[data-ui="remote-connection.connect-again"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="remote-connection.banner"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="remote-connection.connect-again"]').exists()).toBe(false)
+  })
+
+  it('shows remote reopen loading only in Background jobs', async () => {
+    const { store, wrapper, pinia } = mountView()
+    const tasks = useBackgroundTasksStore(pinia)
+    const task = tasks.begin({ phase: 'running', kind: 'component-progress', repoPath: REMOTE_ENDPOINT,
+      subject: REMOTE_CONNECT_COPY.connecting, identityKey: REMOTE_ENDPOINT })
+    store.$patch({ repoPath: REMOTE_ENDPOINT, loadState: 'loading' })
+    await nextTick()
+
+    expect(tasks.tasks.some(entry => entry.id === task)).toBe(true)
+    expect(wrapper.text()).not.toContain(REPOSITORY_COPY.loading)
+    expect(wrapper.find('[data-ui="repo.workspace"]').exists()).toBe(false)
   })
 
   it('shows a way out when an open repository disappears during refresh', async () => {

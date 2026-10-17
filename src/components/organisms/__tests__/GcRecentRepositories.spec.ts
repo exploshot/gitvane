@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcRepoCard from '@/components/molecules/GcRepoCard.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcRecentRepositories from '@/components/organisms/GcRecentRepositories.vue'
-import GcRemoteConnectionBanner from '@/components/organisms/GcRemoteConnectionBanner.vue'
 import GcTopBar from '@/components/organisms/GcTopBar.vue'
 import { useRecentRepositories } from '@/stores/recentRepositories'
 import { WORKSPACE_COPY } from '@/constants/dashboard'
@@ -386,15 +385,43 @@ describe('GcRecentRepositories', () => {
       failure: { kind: 'remote-connect', repository: REMOTE_RECENT_URI }, text: refused.message })
     const connections = useRemoteConnectionsStore(pinia)
     const endpointOnlyRetry = vi.spyOn(connections, 'connectAgain')
-    const banner = mount(GcRemoteConnectionBanner, { props: { repoPath: REMOTE_ENDPOINT,
-      unavailableReason: refused.code }, global: { plugins: [pinia] } })
-    await banner.get('[data-ui="remote-connection.connect-again"]').trigger('click')
+    const retry = messages.items[0]?.action
+    expect(retry).toBeDefined()
+    await retry?.run()
     await flushPromises()
 
     expect(endpointOnlyRetry).not.toHaveBeenCalled()
     expect(connect).toHaveBeenCalledTimes(2)
     expect(load).toHaveBeenCalledTimes(2)
     expect(recent.repositories).toEqual([{ path: REMOTE_RECENT_URI, openedAt: 1 }])
+    expect(messages.items).toHaveLength(0)
+  })
+
+  it('reconnects a disconnected recent tab from its message even when cached repository data is ready', async () => {
+    const { wrapper, recent, repository, messages, pinia } = mountRecent()
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
+    connect.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      repositories: [{ endpoint: REMOTE_ENDPOINT, grantId: 'grant_12345678901',
+        label: REMOTE_DRAFT.label, repositoryPath: REMOTE_DRAFT.path }] } })
+    vi.spyOn(repository, 'loadRepository').mockImplementation(async repoPath => {
+      repository.$patch({ repoPath, loadState: 'ready', error: null })
+      return { status: 'ready' }
+    })
+    await wrapper.vm.$nextTick()
+    await wrapper.get('.repo-open').trigger('click')
+    await flushPromises()
+    expect(messages.items).toHaveLength(0)
+
+    const connections = useRemoteConnectionsStore(pinia)
+    connections.applyEvent({ schemaVersion: 1, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', event: { type: 'disconnected', reason: 'transportLost', cause: null } })
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.action).toBeDefined()
+    await messages.items[0]?.action?.run()
+    await flushPromises()
+
+    expect(connect).toHaveBeenCalledTimes(2)
     expect(messages.items).toHaveLength(0)
   })
 

@@ -2,13 +2,13 @@ import { graphData } from '@/tests/support/graphData'
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { computed, defineComponent } from 'vue'
+import { defineComponent } from 'vue'
 
 import GcCommitGraphPanel from '@/components/organisms/GcCommitGraphPanel.vue'
-import GcRemoteConnectionBanner from '@/components/organisms/GcRemoteConnectionBanner.vue'
 import { childCommit, FIXTURE_NOW_MS, rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { useRepositoryStore } from '@/stores/repository'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
+import { useMessagesStore } from '@/stores/messages'
 import type { RemoteConnectionRecord } from '@/stores/remoteConnections'
 
 const commands = vi.hoisted(() => ({
@@ -23,7 +23,6 @@ const ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_12345678
 // GcIndexedCommitGraph (GcCommitGraphPanel.vue's v-if branch), not
 // GcCommitGraphList - that branch is only for an active search query.
 const LIST_NAME = 'GcIndexedCommitGraph'
-const BANNER_SELECTOR = '[data-ui="remote-connection.banner"]'
 
 enableAutoUnmount(afterEach)
 beforeEach(() => {
@@ -40,12 +39,11 @@ function connectedRecord(): RemoteConnectionRecord {
 }
 
 const Harness = defineComponent({
-  components: { GcCommitGraphPanel, GcRemoteConnectionBanner },
+  components: { GcCommitGraphPanel },
   setup() {
-    const repository = useRepositoryStore()
-    return { repoPath: computed(() => repository.repoPath), now: FIXTURE_NOW_MS }
+    return { now: FIXTURE_NOW_MS }
   },
-  template: '<div><GcRemoteConnectionBanner :repo-path="repoPath" /><GcCommitGraphPanel :now="now" /></div>',
+  template: '<div><GcCommitGraphPanel :now="now" /></div>',
 })
 
 function mountHarness() {
@@ -57,7 +55,7 @@ function mountHarness() {
 }
 
 describe('a terminal remote disconnect keeps already-rendered commit graph data', () => {
-  it('retains every already-rendered row and shows a non-blocking banner after a transport-lost disconnect', async () => {
+  it('retains every already-rendered row and publishes a recovery message after a transport-lost disconnect', async () => {
     const { repository, connections, wrapper } = mountHarness()
     connections.$patch({ connections: { [ENDPOINT]: connectedRecord() } })
     const seededCommits = [childCommit, rootCommit]
@@ -67,7 +65,6 @@ describe('a terminal remote disconnect keeps already-rendered commit graph data'
 
     const before = wrapper.getComponent({ name: LIST_NAME }).props('commits')
     expect(before).toHaveLength(seededCommits.length)
-    expect(wrapper.find(BANNER_SELECTOR).exists()).toBe(false)
 
     connections.applyEvent({
       schemaVersion: 1, endpoint: ENDPOINT, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
@@ -80,8 +77,10 @@ describe('a terminal remote disconnect keeps already-rendered commit graph data'
     expect(after.length).toBeGreaterThan(0)
     expect(after).toEqual(before)
 
-    const banner = wrapper.get(BANNER_SELECTOR)
-    expect(banner.attributes('role')).toBe('status')
+    const recovery = useMessagesStore().items.filter(item => item.identity.kind === 'remote-disconnect')
+    expect(recovery).toHaveLength(1)
+    expect(recovery[0]?.action).toBeDefined()
+    expect(wrapper.find('[data-ui="remote-connection.connect-again"]').exists()).toBe(false)
     expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
     expect(wrapper.find('[aria-modal]').exists()).toBe(false)
   })

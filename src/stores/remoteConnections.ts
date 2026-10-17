@@ -4,15 +4,16 @@ import { toRaw } from 'vue'
 import { errorMessage } from '@/utils/ipcError'
 import {
   isRemotePort, isRemoteProtocolText, isRemoteRepositoryPath, isRemoteSshLabel,
-  REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY, REMOTE_CONNECTION_BANNER_COPY, REMOTE_CONNECT_LIMITS, REMOTE_CONNECT_SCHEMA_VERSION,
+  REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY, REMOTE_DISCONNECT_COPY, REMOTE_CONNECT_LIMITS, REMOTE_CONNECT_SCHEMA_VERSION,
   REMOTE_HOST_SPECS_SCHEMA_VERSION, REMOTE_REPOSITORY_LISTENER_TASK_KEY, SSH_CONFIG_PORT,
   remoteConnectFailureDetails, remoteRecentRepositoryKey, remoteRecentRepositoryUri,
 } from '@/constants/remoteConnect'
 import { isRemoteRepository, remoteInvalidationAllowed } from '@/composables/remoteRepositoryEvents'
 import { remoteLossDetails } from '@/composables/remoteConnectionPresentation'
 import { REMOTE_CONSENT_COPY, remoteDeploymentConsentKey } from '@/constants/remoteDeploymentConsent'
+import { REPOSITORY_TAB_KIND } from '@/constants/workspace'
 import { useMessagesStore } from '@/stores/messages'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { commands } from '@/api/ipcCommands'
@@ -85,10 +86,10 @@ function publishDisconnect(record: RemoteConnectionRecord): void {
   const subject = record.endpoint
   useMessagesStore().add({ key: `remote-disconnect:${subject}`,
     identity: { kind: 'remote-disconnect', subject }, severity: 'error',
-    source: record.host, text: REMOTE_CONNECTION_BANNER_COPY[health.reason](record.host),
+    source: record.host, text: REMOTE_DISCONNECT_COPY[health.reason](record.host),
     detail: health.cause === null ? undefined : remoteLossDetails(health.cause),
-    action: { label: REMOTE_CONNECTION_BANNER_COPY.connectAgain,
-      run: async () => { await useRemoteConnectionsStore().connectAgain(subject) } } })
+    action: { label: REMOTE_DISCONNECT_COPY.connectAgain,
+      run: async () => { await useRemoteConnectionsStore().reconnectAndOpen(subject) } } })
 }
 
 // see NGG-244: host specs are keyed by connection identity (host/user/port),
@@ -403,6 +404,58 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       if (record === undefined) return null
       return this.connect({ host: record.host, user: record.user ?? '', port: record.port, path: record.path, label: record.label })
     },
+    async reconnectAndOpen(endpoint: string): Promise<void> {
+      const record = this.connections[endpoint]
+      if (record === undefined || this.connecting) return
+      const tab = useWorkspaceStore().repositoryTabFor(endpoint)
+      const recentPath = tab?.kind === REPOSITORY_TAB_KIND ? tab.recentPath ?? null : null
+      if (recentPath !== null) {
+        const { useDashboardRepositoriesStore } = await import('@/stores/dashboardRepositories')
+        await useDashboardRepositoriesStore().retryRemoteRecent(recentPath)
+        useMessagesStore().dismissKey(`remote-disconnect:${endpoint}`)
+        return
+      }
+      const draft = { host: record.host, user: record.user ?? '', port: record.port, path: record.path, label: record.label }
+      const claim = this.claimReopenFailure(endpoint, draft)
+      if (claim === null) return
+      const tasks = useBackgroundTasksStore()
+      const messages = useMessagesStore()
+      const task = tasks.begin({ phase: 'running', kind: 'component-progress', repoPath: endpoint,
+        subject: REMOTE_CONNECT_COPY.connecting, identityKey: endpoint })
+      const fail = (message: string, code?: string): void => {
+        tasks.fail(task, message, retryAlways(() => { void this.reconnectAndOpen(endpoint) }), false, code)
+        messages.add({ key: `remote-disconnect:${endpoint}`,
+          identity: { kind: 'remote-disconnect', subject: endpoint },
+          failure: { kind: 'remote-connect', code }, severity: 'error',
+          source: record.host, text: message,
+          action: { label: REMOTE_DISCONNECT_COPY.connectAgain,
+            run: async () => { await this.reconnectAndOpen(endpoint) } } })
+      }
+      try {
+        const catalog = await this.connectAgain(endpoint)
+        const binding = catalog?.repositories[0]
+        if (binding === undefined || claim.message !== null) {
+          fail(claim.message ?? this.failureMessage ?? REMOTE_CONNECT_COPY.connectFailed, this.connectFailure?.code)
+          return
+        }
+        const { useRepositoryNavigation } = await import('@/composables/useRepositoryNavigation')
+        const opened = await useRepositoryNavigation().openPath(binding.endpoint, null, { publishFailure: false })
+        const connected = this.recordFor(binding.endpoint)
+        if (opened.status === 'unavailable' || claim.message !== null || connected === null
+          || connected.health.status === 'disconnected') {
+          fail(claim.message ?? (opened.status === 'unavailable' ? opened.error?.message : null)
+            ?? REMOTE_CONNECT_COPY.connectFailed, opened.status === 'unavailable' ? opened.error?.code : undefined)
+          return
+        }
+        if (opened.status === 'pending') tasks.abandon(task)
+        else tasks.settle(task)
+        messages.dismissKey(`remote-disconnect:${endpoint}`)
+      } catch (reason: unknown) {
+        fail(errorMessage(reason, REMOTE_CONNECT_COPY.connectFailed))
+      } finally {
+        this.releaseReopenFailure(claim)
+      }
+    },
     applyEvent(event: RemoteRepositoryEvent): void {
       const record = this.connections[event.endpoint]
       if (record === undefined) {
@@ -425,7 +478,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           || binding.label !== record.label || this.connections[binding.endpoint] !== undefined
           || resourceBundleStatus === null) {
           record.health = { status: 'disconnected', reason: 'transportLost', cause: null }
-          const message = REMOTE_CONNECTION_BANNER_COPY[record.health.reason](record.host)
+          const message = REMOTE_DISCONNECT_COPY[record.health.reason](record.host)
           if (!captureRecordFailure(this, record, message)) publishDisconnect(record)
           return
         }
@@ -433,7 +486,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         if (workspace.repositoryTabFor(event.endpoint) !== null
           && workspace.repositoryTabFor(binding.endpoint) !== null) {
           record.health = { status: 'disconnected', reason: 'transportLost', cause: null }
-          const message = REMOTE_CONNECTION_BANNER_COPY[record.health.reason](record.host)
+          const message = REMOTE_DISCONNECT_COPY[record.health.reason](record.host)
           if (!captureRecordFailure(this, record, message)) publishDisconnect(record)
           return
         }
@@ -460,7 +513,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       }
       if (event.event.type === 'disconnected') {
         record.health = { status: 'disconnected', reason: event.event.reason, cause: event.event.cause }
-        const message = REMOTE_CONNECTION_BANNER_COPY[record.health.reason](record.host)
+          const message = REMOTE_DISCONNECT_COPY[record.health.reason](record.host)
         if (!captureRecordFailure(this, record, message)) publishDisconnect(record)
       } else if (remoteInvalidationAllowed(record.health.status)) {
         record.health = { status: 'invalidated', kind: event.event.kind }

@@ -105,11 +105,34 @@ describe('GcRemoteConsentModal', () => {
     expect(useMessagesStore().items.map(item => item.text)).toContain(REMOTE_CONSENT_COPY.missingResourceBundleStatus)
     expect(wrapper.find('[data-ui="remote-consent.contained-availability"]').exists()).toBe(false)
     expect(wrapper.get('[data-ui="remote-consent.approve"]').attributes('disabled')).toBeDefined()
-    await wrapper.get('[data-ui="remote-consent.retry"]').trigger('click')
+    expect(wrapper.find('[data-ui="remote-consent.retry"]').exists()).toBe(false)
+    const preparation = useMessagesStore().items.filter(item => item.text === REMOTE_CONSENT_COPY.missingResourceBundleStatus)
+    expect(preparation).toHaveLength(1)
+    await preparation[0]?.action?.run()
     await flushPromises()
     expect(wrapper.get('[data-ui="remote-consent.contained-availability"]').text()).toBe(REMOTE_CONSENT_COPY.containedAvailable)
     expect(wrapper.get('[data-ui="remote-consent.approve"]').attributes('disabled')).toBeUndefined()
     expect(commands.grantRemoteDeploymentConsent).not.toHaveBeenCalled()
+  })
+
+  it('routes a preparation failure to one message retry without an inline action', async () => {
+    commands.prepareRemoteDeploymentConsent.mockResolvedValueOnce({
+      status: 'error', error: { code: 'remote_connect', message: 'Host unavailable' },
+    })
+    const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
+    await flushPromises()
+
+    const failures = useMessagesStore().items.filter(item => item.text.includes('Host unavailable'))
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.action).toBeDefined()
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
+    expect(wrapper.find('[data-ui="remote-consent.retry"]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="remote-consent.approve"]').attributes('disabled')).toBeDefined()
+
+    await failures[0]?.action?.run()
+    await flushPromises()
+    expect(commands.prepareRemoteDeploymentConsent).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('[data-ui="remote-consent.host"]').text()).toBe(TARGET.host)
   })
   it('labels contained tasks unavailable when a host has no guest bundle while allowing daemon approval', async () => {
     commands.prepareRemoteDeploymentConsent.mockResolvedValue({

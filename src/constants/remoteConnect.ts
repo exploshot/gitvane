@@ -411,13 +411,10 @@ export const REMOTE_CONNECTION_TONES: Record<RemoteConnectionPresentationKey, St
   disconnected: 'danger',
 }
 
-export const REMOTE_CONNECTION_BANNER_COPY = {
-  reconnecting: (host: string) => `Reconnecting to ${host}… Your unsent changes remain in this tab.`,
+export const REMOTE_DISCONNECT_COPY = {
   transportLost: (host: string) => `Lost connection to ${host}. Data already loaded is kept - start a new connection to resume.`,
   requested: (host: string) => `Disconnected from ${host}. Data already loaded is kept.`,
-  repositoryUnavailable: (host: string) => `Repository access on ${host} is unavailable. Start a new connection to resume.`,
   connectAgain: 'Connect again',
-  connectAgainPending: 'Connecting...',
 } as const
 
 export const REMOTE_LOSS_SIDE_COPY: Record<RemoteLossSide, string> = {

@@ -8,7 +8,7 @@ import { dashboardRepositorySummary, isDashboardBranches, isDashboardRepositoryS
 import type { DashboardRepositorySnapshot } from '@/composables/dashboardRepositorySummary'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { isOpaqueRemoteRepositoryUri, parseRemoteRecentRepositoryUri, remoteRecentRepositoryKey,
-  remoteRecentRepositoryUri, REMOTE_CONNECTION_BANNER_COPY, REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
+  remoteRecentRepositoryUri, REMOTE_DISCONNECT_COPY, REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
 import { buildRemoteDeploymentTarget, REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useOpenRepositoryStore } from '@/stores/openRepository'
@@ -258,7 +258,8 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     const draft = options.remoteDraft ?? storedDraft
     const existing = connections.endpointForRecent(path)
     const existingRecord = connections.recordFor(existing)
-    if (existing !== null && existingRecord !== null && options.remoteDraft === undefined
+    if (existing !== null && existingRecord !== null && existingRecord.health.status !== 'disconnected'
+      && options.remoteDraft === undefined
       && (draft === null || openState(path)?.loadState === 'ready')) {
       const attemptedDraft = { host: existingRecord.host, user: existingRecord.user ?? '',
         port: existingRecord.port, path: existingRecord.path, label: existingRecord.label }
@@ -333,7 +334,7 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
       if (claim.message !== null || connectedRecord?.health.status === 'disconnected') {
         reportRemoteReopenFailure(path,
           claim.message ?? (connectedRecord?.health.status === 'disconnected'
-            ? REMOTE_CONNECTION_BANNER_COPY[connectedRecord.health.reason](connectedRecord.host)
+            ? REMOTE_DISCONNECT_COPY[connectedRecord.health.reason](connectedRecord.host)
             : WORKSPACE_COPY.remoteReopenFailed), task, draft)
         return
       }

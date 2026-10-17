@@ -8,7 +8,7 @@ import {
   SUBMODULE_OPEN_FAILURE_LABELS, SUBMODULE_REFUSAL_LABELS, SUBMODULE_TRUNCATION_LABELS,
 } from '@/constants/submodules'
 import { useMessagesStore } from '@/stores/messages'
-import { isJobSuperseded } from '@/utils/ipcError'
+import { isJobSuperseded, isSchedulerSaturated } from '@/utils/ipcError'
 import { issueJobId } from '@/utils/jobId'
 import { isSuperseded } from '@/utils/superseded'
 import type { IpcError, JobId, Result, SubmoduleInspection, SubmoduleListing, SubtreeListing } from '@/types/generated/bindings'
@@ -23,6 +23,7 @@ export const useSubmoduleOperationsStore = defineStore('submoduleOperations', ()
   const messages = useMessagesStore()
 
   function reportFailure(repository: string | null, operation: string, error: IpcError): void {
+    if (isSchedulerSaturated(error)) return
     messages.add({
       key: `submodule:${repository}:${operation}:${error.code}`,
       identity: { kind: 'submodule-inspection', subject: JSON.stringify([repository, operation, error.code]) },

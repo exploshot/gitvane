@@ -1093,6 +1093,19 @@ describe('GcRepositoryView', () => {
     expect(failures[0]?.failure?.code).toBe(code)
   })
 
+  it.each(['result', 'rejection'] as const)('keeps a %s scheduler refusal out of the message centre during a mounted submodule read', async kind => {
+    const { wrapper, pinia } = mountView()
+    await flushPromises()
+    useMessagesStore(pinia).clear()
+    const failure = { code: 'scheduler_saturated', message: 'Submodule scheduler saturated' }
+    if (kind === 'result') commands.listSubmodules.mockResolvedValue({ status: 'error', error: failure })
+    else commands.listSubmodules.mockRejectedValue(failure)
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('reloadSubmodules')
+    await flushPromises()
+    expect(useMessagesStore(pinia).items.filter(item => item.text === 'Submodule scheduler saturated')).toHaveLength(0)
+    expect(useBackgroundTasksStore(pinia).failures.filter(item => item.message === 'Submodule scheduler saturated')).toHaveLength(0)
+  })
+
   it('publishes one submodule inspection failure through the mounted repository view', async () => {
     const { wrapper, pinia } = mountView()
     await flushPromises()

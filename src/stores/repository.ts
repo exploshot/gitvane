@@ -859,12 +859,12 @@ export const useRepositoryStore = defineStore('repository', {
     async readRepositoryGrants(current: () => boolean) {
       try {
         const result = await commands.listRepositoryGrants()
-        if (current() && result.status === 'error') this.reportRepositoryGrantReadFailure(result.error.message)
+        if (current() && result.status === 'error' && !isSchedulerSaturated(result.error)) this.reportRepositoryGrantReadFailure(result.error.message)
         else if (current() && result.status === 'ok' && result.data.unreadableCount > 0) this.reportUnreadableRepositoryGrants(result.data.unreadableCount)
         return result
       } catch (reason: unknown) {
         const error = worktreeError(reason)
-        if (current()) this.reportRepositoryGrantReadFailure(error.message)
+        if (current() && !isSchedulerSaturated(error)) this.reportRepositoryGrantReadFailure(error.message)
         return { status: 'error', error } as const
       }
     },

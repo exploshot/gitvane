@@ -93,6 +93,17 @@ describe('GcRepositoryGrantsPanel', () => {
     expect(failures[0]?.count).toBe(1)
   })
 
+  it.each(['result', 'rejection'] as const)('keeps a %s scheduler refusal out of the message centre', async kind => {
+    const failure: IpcError = { code: 'scheduler_saturated', message: 'Grant scheduler saturated' }
+    if (kind === 'result') listRepositoryGrants.mockResolvedValue({ status: 'error', error: failure })
+    else listRepositoryGrants.mockRejectedValue(failure)
+    const wrapper = mountPanel()
+    await flushPromises()
+    expect(wrapper.find('[data-ui="repo.grants.retry"]').exists()).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === failure.message)).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures.filter(item => item.message === failure.message)).toHaveLength(0)
+  })
+
   it('does not publish an older list failure after authorization loads newer grants', async () => {
     let finishOld: (value: unknown) => void = () => undefined
     listRepositoryGrants.mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve }))

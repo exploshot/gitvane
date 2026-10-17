@@ -17,6 +17,7 @@ function flowFailureText(reason: unknown): string {
 export const useFlowWorkspaceOperationsStore = defineStore('flowWorkspaceOperations', () => {
   const backgroundTasks = useBackgroundTasksStore()
   const executionFailureVersions = new Map<string, string>()
+  const receiptRefusalVersions = new Map<string, string>()
 
   function recordExecutionListFailure(repository: string | null): void {
     backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: repository,
@@ -87,7 +88,13 @@ export const useFlowWorkspaceOperationsStore = defineStore('flowWorkspaceOperati
         : row.receipts.filter(receipt => receipt.recipient === runId))
       if (current()) {
         for (const receipt of receipts) {
-          if (!receipt.refusalReason) continue
+          const identity = JSON.stringify([repository, principalId, runId, receipt.id])
+          if (!receipt.refusalReason) {
+            receiptRefusalVersions.delete(identity)
+            continue
+          }
+          if (receiptRefusalVersions.get(identity) === receipt.refusalReason) continue
+          receiptRefusalVersions.set(identity, receipt.refusalReason)
           backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: repository,
             subject: FLOW_COPY.receipts, identityKey: receipt.id }, receipt.refusalReason, null)
         }

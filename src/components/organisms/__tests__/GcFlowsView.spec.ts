@@ -684,12 +684,17 @@ describe('GcFlowsView', () => {
       delivery: null,
       receipts: [{ id: 'receipt', recipient: run.runId, state: 'refused', ackedAtMs: null, refusalReason: 'Delivery refused' }],
     }], nextSeq: 1, hasMore: false })
-    mount(GcFlowsView, { props: { showRun: true, runId: run.runId, busPrincipalId: 'gui' } })
+    const wrapper = mount(GcFlowsView, { props: { showRun: true, runId: run.runId, busPrincipalId: 'gui' } })
     await flushPromises()
     expect(load).toHaveBeenCalledOnce()
+    await wrapper.setProps({ showRun: false })
+    await wrapper.setProps({ showRun: true })
+    await flushPromises()
+    expect(load).toHaveBeenCalledTimes(2)
     const failures = useMessagesStore().items.filter(item => item.text === 'Delivery refused')
     expect(failures).toHaveLength(1)
     expect(failures[0]?.count).toBe(1)
+    expect(useBackgroundTasksStore().failures.filter(item => item.message === 'Delivery refused')).toHaveLength(1)
   })
 
   it('routes unavailable run history through the owning store once', async () => {

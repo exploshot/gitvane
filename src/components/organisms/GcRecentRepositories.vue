@@ -12,14 +12,13 @@ import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcRepoCard from '@/components/molecules/GcRepoCard.vue'
 import { useDashboardAttention } from '@/composables/useDashboardAttention'
-import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
-import { useOpenRepositoryStore } from '@/stores/openRepository'
 import { DASHBOARD_ATTENTION_COPY, DASHBOARD_CHECKED_TIME_FORMAT, DASHBOARD_ROW_COPY, WORKSPACE_COPY } from '@/constants/dashboard'
 import { useRecentRepositories } from '@/stores/recentRepositories'
 import { DASHBOARD_COPY } from '@/constants/copy'
 import { UI_LOCALE } from '@/constants/locale'
 import { OPENED_DATE_FORMAT, RECENT_REPOSITORIES_PREVIEW } from '@/constants/shell'
 import { useRepositoryStore } from '@/stores/repository'
+import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
 import { useToastStore } from '@/stores/toasts'
 
@@ -27,8 +26,6 @@ const props = withDefaults(defineProps<{ attentionOnly?: boolean; attentionPaths
 const emit = defineEmits<{ clearAttentionFilter: [] }>()
 const repository = useRepositoryStore()
 const recentStore = useRecentRepositories()
-const { openPath } = useRepositoryNavigation()
-const { openRepository } = useOpenRepositoryStore().createSession()
 const { repoPath, loadState } = storeToRefs(repository)
 const dashboard = useDashboardRepositoriesStore()
 const toasts = useToastStore()
@@ -46,7 +43,8 @@ const filteredRepositories = computed(() => {
   return (statusIssuesOnly.value ? statusIssues.value : repositories.value)
     .filter((recent) => !props.attentionOnly || attentionPathSet.value.has(recent.path))
     .filter((recent) => recent.displayName.toLocaleLowerCase().includes(search) || recent.displayPath.toLocaleLowerCase().includes(search))
-    .sort((left, right) => Number(right.path === repoPath.value) - Number(left.path === repoPath.value))
+    .sort((left, right) => Number(right.endpoint !== null && right.endpoint === repoPath.value)
+      - Number(left.endpoint !== null && left.endpoint === repoPath.value))
 })
 const visibleRepositories = computed(() => (showAll.value || statusIssuesOnly.value || props.attentionOnly || query.value.length > 0) ? filteredRepositories.value : filteredRepositories.value.slice(0, RECENT_REPOSITORIES_PREVIEW))
 const dateFormatter = new Intl.DateTimeFormat(UI_LOCALE, OPENED_DATE_FORMAT)
@@ -74,14 +72,6 @@ function showAllRepositories(): void {
   statusIssuesOnly.value = false
   showAll.value = true
   query.value = ''
-}
-
-function openRecentRepository(path: string, unavailable: boolean): void {
-  if (unavailable && !(path === repoPath.value && loadState.value === 'ready')) {
-    void openRepository(path)
-    return
-  }
-  void openPath(path)
 }
 
 async function removeRepository(path: string): Promise<void> {
@@ -146,18 +136,18 @@ defineExpose({ showAllRepositories })
         :name="recent.displayName"
         :opened-at="dateFormatter.format(recent.openedAt)"
         :opened-at-iso="new Date(recent.openedAt).toISOString()"
-        :active="recent.path === repoPath && loadState === 'ready'"
-        :disabled="loadState === 'loading'"
+        :active="recent.endpoint === repoPath && loadState === 'ready'"
+        :disabled="recent.disabled"
         :unavailable="recent.phase === 'unavailable'"
-        :regrant="recent.phase === 'unavailable'"
+        :regrant="recent.regrant"
         removable
         :status-tone="recent.phase !== 'ready' || recent.summary === null ? 'unknown' : recent.summary.conflicts > 0 ? 'conflicted' : recent.summary.dirty > 0 ? 'changed' : 'clean'"
-        @open="openRecentRepository(recent.path, recent.phase === 'unavailable')"
+        @open="dashboard.openRecentRepository(recent.path)"
         @remove="removeRepository(recent.path)"
       >
         <template #status>
-          <GcStatusPill v-if="recent.phase === 'unavailable'" data-ui="repository-unavailable-badge" role="status" tone="neutral" :label="WORKSPACE_COPY.attentionBadge" />
-          <span v-else-if="recent.phase !== 'ready'" role="status">{{ recent.phase === 'loading' ? WORKSPACE_COPY.checking : recent.message ?? WORKSPACE_COPY.notChecked }}</span>
+          <GcStatusPill v-if="!isRemoteRepository(recent.path) && recent.phase === 'unavailable'" data-ui="repository-unavailable-badge" role="status" tone="neutral" :label="WORKSPACE_COPY.attentionBadge" />
+          <span v-else-if="!isRemoteRepository(recent.path) && recent.phase !== 'ready'" role="status">{{ recent.phase === 'loading' ? WORKSPACE_COPY.checking : recent.message ?? WORKSPACE_COPY.notChecked }}</span>
         </template>
         <template #branch>
           <template v-if="recent.summary">

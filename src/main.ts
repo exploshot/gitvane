@@ -4,6 +4,8 @@ import { listen } from '@tauri-apps/api/event'
 import { isTauri } from '@tauri-apps/api/core'
 
 import App from './App.vue'
+import { queryHostPlatform } from '@/api/hostPlatform'
+import { provideHostPlatform } from '@/composables/usePlatform'
 import { MESSAGE_COPY } from '@/constants/messages'
 import { useMessagesStore } from '@/stores/messages'
 import { errorMessage } from '@/utils/ipcError'
@@ -26,4 +28,8 @@ if (isTauri()) void listen<unknown>(LEASE_REINITIALIZED_EVENT, event => {
     source: MESSAGE_COPY.runtimeSource, text: MESSAGE_COPY.leaseReinitialized,
     detail: `${MESSAGE_COPY.leaseBackup}: ${event.payload}` })
 }).catch(reportFailure)
-app.mount('#app')
+async function bootstrap(): Promise<void> {
+  provideHostPlatform(app, await queryHostPlatform())
+  app.mount('#app')
+}
+void bootstrap().catch(reportFailure)

@@ -4,13 +4,13 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
 import GcSettingsRow from '@/components/molecules/GcSettingsRow.vue'
 import GcShortcutRecorder from '@/components/molecules/GcShortcutRecorder.vue'
-import { reservesMacOsChromeInset } from '@/composables/usePlatform'
+import { isMacOsPlatform } from '@/composables/usePlatform'
 import { KEYBOARD_BINDING_COPY, KEYBOARD_SHORTCUTS, keyboardShortcutChord, resolvedKeyboardShortcut } from '@/constants/keyboardShortcuts'
 import { SETTINGS_COPY, SETTINGS_DETAIL_COPY } from '@/constants/settings'
 import { useSettingsStore } from '@/stores/settings'
 
 const settings = useSettingsStore()
-const isMac = reservesMacOsChromeInset()
+const isMac = isMacOsPlatform()
 const bindings = computed(() => settings.settings.keyboard.bindings)
 </script>
 

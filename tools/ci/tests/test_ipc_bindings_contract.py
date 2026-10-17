@@ -143,7 +143,11 @@ tauri_specta::collect_commands![
             "get_guest_layer_status", "fetch_guest_layer",
             "remove_guest_layer", "prune_guest_layers",
         )
-        self.assertEqual(tuple(contract["commands"][:len(guest_commands)]), guest_commands)
+        expected_prefix = ("get_host_platform", *guest_commands)
+        self.assertEqual(
+            tuple(contract["commands"][:len(expected_prefix)]),
+            expected_prefix,
+        )
         self.assertIn("list_provider_issues", contract["commands"])
         signatures = (
             ROOT / "src-tauri/tests/fixtures/ipc_command_signatures.txt"
@@ -154,7 +158,14 @@ tauri_specta::collect_commands![
             "async removeGuestLayer(name: string | null, job: JobId) : Promise<Result<number, IpcError>> {",
             "async pruneGuestLayers(job: JobId) : Promise<Result<number, IpcError>> {",
         )
-        self.assertEqual(tuple(signatures[:len(guest_signatures)]), guest_signatures)
+        expected_signature_prefix = (
+            "async getHostPlatform() : Promise<Result<HostPlatform, IpcError>> {",
+            *guest_signatures,
+        )
+        self.assertEqual(
+            tuple(signatures[:len(expected_signature_prefix)]),
+            expected_signature_prefix,
+        )
         self.assertIn(
             "async listOpenIssueTrackerIssues(repoPath: string, connectionId: string, projectKey: string, offset: number) : Promise<Result<TrackerIssueListOutcome, IpcError>> {",
             signatures,

@@ -2513,7 +2513,37 @@ pub fn prune_worktrees(repo_path: &str) -> Result<WorktreePruneResult, Error> {
 
 pub fn prune_worktrees_with(
     repo_path: &str,
+    before_recovery: impl FnMut(&Path) -> std::io::Result<()>,
+) -> Result<WorktreePruneResult, Error> {
+    #[cfg(unix)]
+    {
+        prune_worktrees_with_root_remove(repo_path, before_recovery, |parent, name| {
+            rustix::fs::unlinkat(parent, name, rustix::fs::AtFlags::REMOVEDIR)
+                .map_err(std::io::Error::from)
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        prune_worktrees_inner(repo_path, before_recovery)
+    }
+}
+
+#[cfg(unix)]
+pub fn prune_worktrees_with_root_remove(
+    repo_path: &str,
+    before_recovery: impl FnMut(&Path) -> std::io::Result<()>,
+    remove_legacy_root: impl FnMut(&std::os::fd::OwnedFd, &std::ffi::OsStr) -> std::io::Result<()>,
+) -> Result<WorktreePruneResult, Error> {
+    prune_worktrees_inner(repo_path, before_recovery, remove_legacy_root)
+}
+
+fn prune_worktrees_inner(
+    repo_path: &str,
     mut before_recovery: impl FnMut(&Path) -> std::io::Result<()>,
+    #[cfg(unix)] mut remove_legacy_root: impl FnMut(
+        &std::os::fd::OwnedFd,
+        &std::ffi::OsStr,
+    ) -> std::io::Result<()>,
 ) -> Result<WorktreePruneResult, Error> {
     let repo = open_repository(repo_path)?;
     let common = repo
@@ -2581,11 +2611,12 @@ pub fn prune_worktrees_with(
                     }
                     #[cfg(unix)]
                     {
-                        crate::staged_directory_removal::remove_staged_directory_without_checkout(
+                        crate::staged_directory_removal::remove_staged_directory_without_checkout_with_root_remove(
                             &root,
                             None,
                             MACOS_FINDER_FILE,
                             (identity.device, identity.inode),
+                            &mut remove_legacy_root,
                         )
                     }
                     #[cfg(not(unix))]

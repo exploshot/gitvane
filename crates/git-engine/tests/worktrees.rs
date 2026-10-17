@@ -806,6 +806,7 @@ fn prune_finishes_a_legacy_staging_root_with_only_finder_metadata() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn prune_reports_exhausted_legacy_root_removal() {
     let fixture = build_fixture("prune-legacy-finder-root-exhaustion");
@@ -814,15 +815,22 @@ fn prune_reports_exhausted_legacy_root_removal() {
     std::fs::write(root.join(MACOS_FINDER_FILE), b"finder").unwrap();
     let mut attempts = 0;
 
-    let result = git_engine::prune_worktrees_with(repo_path(&fixture), |path| {
-        assert_eq!(path, root);
-        attempts += 1;
-        Err(std::io::ErrorKind::DirectoryNotEmpty.into())
-    })
+    let result = git_engine::prune_worktrees_with_root_remove(
+        repo_path(&fixture),
+        |_| Ok(()),
+        |_, name| {
+            assert_eq!(name, root.file_name().unwrap());
+            assert!(root.is_dir());
+            assert!(!root.join(MACOS_FINDER_FILE).exists());
+            attempts += 1;
+            Err(std::io::ErrorKind::DirectoryNotEmpty.into())
+        },
+    )
     .unwrap();
 
-    assert!(attempts > 1);
-    assert!(root.join(MACOS_FINDER_FILE).is_file());
+    assert_eq!(attempts, git_engine::staged_directory_removal::MAX_STAGED_DELETE_ATTEMPTS);
+    assert!(root.is_dir());
+    assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
     assert_eq!(result.unrecovered_staged_paths, vec![root.to_str().unwrap()]);
     assert_eq!(
         result.staged_path_outcomes,

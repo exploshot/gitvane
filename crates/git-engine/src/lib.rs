@@ -214,6 +214,8 @@ pub use merge_cleanup::{
     clear_merge_cleanup_record, merge_cleanup_candidate, read_merge_cleanup_record,
     record_merge_cleanup, validate_merge_cleanup_branch,
 };
+#[cfg(unix)]
+pub use merge_cleanup::{MERGE_CLEANUP_QUARANTINE_RECORD, remove_merge_cleanup_snapshot_with};
 pub use native_rebase::{
     abort_native_rebase, continue_native_rebase, native_rebase_in_progress, run_native_rebase,
     run_native_rebase_onto, skip_native_rebase,
@@ -322,6 +324,8 @@ pub use working_file::{
     MAX_EDIT_BYTES, WorkingFileInspection, inspect_working_file, read_working_file,
     save_working_file,
 };
+#[cfg(unix)]
+pub use worktrees::prune_worktrees_with_root_remove;
 pub use worktrees::{
     MAX_WORKTREE_STATE_PATHS, StagedPathOutcome, StagedPathStatus, WorktreePlacement,
     WorktreePruneResult, add_detached_worktree, add_worktree, add_worktree_at_revision,

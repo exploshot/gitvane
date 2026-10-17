@@ -10,7 +10,13 @@ use crate::git_environment::{GitEnvironmentPolicy, configured_hooks_path};
 use crate::merge::command;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, open_repository};
-use crate::staged_directory_removal::{SnapshotEntry, SnapshotKind, remove_snapshot_directory};
+#[cfg(not(unix))]
+use crate::staged_directory_removal::remove_snapshot_directory;
+use crate::staged_directory_removal::{SnapshotEntry, SnapshotKind};
+#[cfg(unix)]
+use crate::staged_directory_removal::{
+    SnapshotRemovalPhase, StagedQuarantineIdentity, remove_snapshot_directory_recorded_with,
+};
 use crate::status::worktree_ignored_path_count;
 use crate::worktrees::{get_worktree_state, list_worktrees};
 
@@ -49,6 +55,10 @@ const HOOK_ACTIVE: &str = "linked worktree cleanup cannot run with a reference-t
 const STAGING_PREFIX: &str = "gitvane-merge-cleanup-";
 const STAGED_CHECKOUT: &str = "checkout";
 const RECOVERY_CHECKOUT: &str = "recovery";
+#[cfg(unix)]
+pub const MERGE_CLEANUP_QUARANTINE_RECORD: &str = "gitvane-merge-cleanup-quarantine.json";
+#[cfg(unix)]
+const QUARANTINE_RECORD_VERSION: u8 = 1;
 const SNAPSHOT_CHANGED: &str = "linked worktree changed after its clean snapshot";
 const COMPARE_BUFFER_BYTES: usize = 8192;
 const READ_ONLY_CHECKOUT: &str = "linked worktree contains a read-only directory";
@@ -60,6 +70,15 @@ const PARTIAL_ADMIN: &str = "partial-admin";
 const READ_ONLY_ADMIN: &str = "linked worktree registration cannot be removed";
 #[cfg(unix)]
 const EXECUTABLE_PERMISSION_BITS: u32 = 0o111;
+
+#[cfg(unix)]
+#[derive(Serialize)]
+struct MergeCleanupQuarantineRecord<'a> {
+    version: u8,
+    path: &'a std::path::Path,
+    staged: (u64, u64),
+    quarantine: (u64, u64),
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -445,6 +464,39 @@ fn recovery_checkout(
             Err(error)
         }
     }
+}
+
+#[cfg(unix)]
+pub fn remove_merge_cleanup_snapshot_with(
+    recovery: &std::path::Path,
+    entries: &[SnapshotEntry],
+    after_phase: impl FnMut(SnapshotRemovalPhase, &std::path::Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    use std::io::Write;
+
+    let directory = recovery.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    let record = directory.join(MERGE_CLEANUP_QUARANTINE_RECORD);
+    remove_snapshot_directory_recorded_with(
+        recovery,
+        entries,
+        |path, identity: StagedQuarantineIdentity| {
+            let bytes = serde_json::to_vec(&MergeCleanupQuarantineRecord {
+                version: QUARANTINE_RECORD_VERSION,
+                path,
+                staged: identity.staged,
+                quarantine: identity.quarantine,
+            })
+            .map_err(std::io::Error::other)?;
+            let mut file =
+                std::fs::OpenOptions::new().write(true).create_new(true).open(&record)?;
+            file.write_all(&bytes)?;
+            file.sync_all()?;
+            std::fs::File::open(directory)?.sync_all()
+        },
+        after_phase,
+    )?;
+    std::fs::remove_file(record)?;
+    std::fs::File::open(directory)?.sync_all()
 }
 
 fn remove_backup_checkout(backup: &std::path::Path) -> Result<(), Error> {
@@ -943,7 +995,11 @@ pub fn cleanup_branch(
             return Err(error);
         }
         let removal = (|| -> Result<(), Error> {
-            remove_snapshot_directory(&recovery, &entries).map_err(|error| {
+            #[cfg(unix)]
+            let removed = remove_merge_cleanup_snapshot_with(&recovery, &entries, |_, _| Ok(()));
+            #[cfg(not(unix))]
+            let removed = remove_snapshot_directory(&recovery, &entries);
+            removed.map_err(|error| {
                 if error.kind() == std::io::ErrorKind::InvalidData {
                     refused(&candidate.branch_name, SNAPSHOT_CHANGED)
                 } else {

@@ -274,6 +274,26 @@ pub fn list_worktrees(repo_path: &str) -> Result<Vec<Worktree>, Error> {
     worktree_records(&repo)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorktreeBranch {
+    Named(String),
+    Detached,
+}
+
+pub fn current_worktree_branch(repo_path: &str) -> Result<WorktreeBranch, Error> {
+    let repo = open_repository(repo_path)?;
+    if repo.workdir().is_none() {
+        return Err(worktree_err(CURRENT_WORKTREE_OPERATION, BARE_REPOSITORY_WORKTREE));
+    }
+    let head = repo.head().map_err(|err| git_err(CURRENT_WORKTREE_OPERATION, err))?;
+    if repo.head_detached().map_err(|err| git_err(CURRENT_WORKTREE_OPERATION, err))? {
+        return Ok(WorktreeBranch::Detached);
+    }
+    Ok(WorktreeBranch::Named(
+        head.shorthand().map_err(|err| git_err(CURRENT_WORKTREE_OPERATION, err))?.to_owned(),
+    ))
+}
+
 fn worktree_records(repo: &Repository) -> Result<Vec<Worktree>, Error> {
     collect_worktree_records(repo, true)
 }

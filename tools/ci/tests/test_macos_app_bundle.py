@@ -28,6 +28,10 @@ class MacosAppBundleTests(unittest.TestCase):
         self.resources.mkdir()
         for name in ('LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'LIBGIT2_COPYING'):
             (self.resources / name).write_text(f'{name} fixture')
+        daemon = self.resources / 'daemon-bundles/aarch64-apple-darwin'
+        daemon.mkdir(parents=True)
+        (daemon / 'gitvane-daemon').write_bytes(b'daemon fixture')
+        (daemon / 'manifest.json').write_bytes(b'manifest fixture')
         self.config = self.root / 'tauri.conf.json'
         self.write_config({
             'productName': 'Fixture', 'version': '1.2.3', 'identifier': 'dev.example.fixture',
@@ -60,6 +64,9 @@ class MacosAppBundleTests(unittest.TestCase):
         self.assertEqual((contents / 'Resources/icon.icns').read_bytes(), b'icns fixture')
         for name in ('LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'LIBGIT2_COPYING'):
             self.assertEqual((contents / 'Resources' / name).read_text(), f'{name} fixture')
+        daemon = contents / 'Resources/daemon-bundles/aarch64-apple-darwin'
+        self.assertEqual((daemon / 'gitvane-daemon').read_bytes(), b'daemon fixture')
+        self.assertEqual((daemon / 'manifest.json').read_bytes(), b'manifest fixture')
         self.assertFalse((contents / 'Resources/guest-image').exists())
         self.assertEqual((contents / 'PkgInfo').read_text(), 'APPL????')
         plist = plistlib.loads((contents / 'Info.plist').read_bytes())
@@ -111,6 +118,11 @@ class MacosAppBundleTests(unittest.TestCase):
         self.executable.unlink()
         self.assertEqual(self.assemble('fresh'), 1)
         self.assertFalse((self.root / 'fresh').exists())
+
+    def test_missing_daemon_bundle_fails(self):
+        (self.resources / 'daemon-bundles/aarch64-apple-darwin/manifest.json').unlink()
+        self.assertEqual(self.assemble(), 1)
+        self.assertFalse((self.root / 'out').exists())
 
 
 if __name__ == '__main__':

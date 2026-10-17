@@ -1,9 +1,12 @@
 import importlib.util
 import json
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr
+from io import StringIO
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'desktop_smoke.py'
 SPEC = importlib.util.spec_from_file_location('desktop_smoke', SCRIPT)
@@ -30,6 +33,9 @@ if mode == 'record':
 if mode != 'silent':
     store.parent.mkdir(parents=True, exist_ok=True)
     store.write_bytes(b'fixture')
+if mode == 'catalog':
+    time.sleep(float(sys.argv[3]))
+    print('{MODULE.DAEMON_ARTIFACT_CATALOG_PREFIX}: available=' + sys.argv[2] + ' base=/fixture', flush=True)
 time.sleep(60)
 '''
 
@@ -45,10 +51,35 @@ class DesktopSmokeTests(unittest.TestCase):
         self.application.write_text(APPLICATION)
         self.application.chmod(0o700)
 
-    def smoke(self, *arguments, launches=1):
+    def smoke(self, *arguments, launches=1, timeout=5, expected_daemon_artifacts=None):
+        catalog = ([] if expected_daemon_artifacts is None else
+                   ['--expect-daemon-artifacts', str(expected_daemon_artifacts)])
         return MODULE.main(['--config', str(self.config), '--settle', '0.5',
-                            '--timeout', '5', '--launches', str(launches), '--',
+                            '--timeout', str(timeout), '--launches', str(launches),
+                            *catalog, '--',
                             str(self.application), *arguments])
+
+    def test_daemon_catalog_prefix_matches_rust_constant(self):
+        rust = (Path(__file__).resolve().parents[3] / 'src-tauri/src/main.rs').read_text()
+        match = re.search(r'const DAEMON_ARTIFACT_CATALOG_PREFIX: &str = "([^"]+)";', rust)
+        self.assertIsNotNone(match)
+        self.assertEqual(match.group(1), MODULE.DAEMON_ARTIFACT_CATALOG_PREFIX)
+        self.assertIn('"{DAEMON_ARTIFACT_CATALOG_PREFIX}: available={} base={}"', rust)
+
+    def test_matching_daemon_artifact_count_passes(self):
+        self.assertEqual(self.smoke('catalog', '2', '0.75', expected_daemon_artifacts=2), 0)
+
+    def test_different_daemon_artifact_count_names_observed_count(self):
+        failure = StringIO()
+        with redirect_stderr(failure):
+            self.assertEqual(self.smoke('catalog', '1', '0', expected_daemon_artifacts=2), 1)
+        self.assertIn('available=1, expected=2', failure.getvalue())
+
+    def test_missing_daemon_catalog_line_fails(self):
+        failure = StringIO()
+        with redirect_stderr(failure):
+            self.assertEqual(self.smoke('run', timeout=1, expected_daemon_artifacts=2), 1)
+        self.assertIn('did not report daemon artifact catalog', failure.getvalue())
 
     def test_application_that_stays_up_and_writes_state_passes(self):
         self.assertEqual(self.smoke('run'), 0)

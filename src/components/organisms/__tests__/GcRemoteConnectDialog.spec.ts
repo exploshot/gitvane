@@ -147,6 +147,44 @@ describe('GcRemoteConnectDialog manual entry', () => {
     expect(toasts.items).toHaveLength(0)
   })
 
+  it('keeps one retry after a failed legacy recent dialog reconnect', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValueOnce({ status: 'ok', data: {
+      schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345',
+      daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'Old repo',
+        repositoryPath: '/home/ada/project' }],
+    } }).mockResolvedValueOnce({ status: 'error', error: {
+      code: 'remote_connect', message: 'Host unreachable',
+    } })
+    const wrapper = mountDialog()
+    const connections = useRemoteConnectionsStore()
+    await connections.connect({ host: 'box-96core', user: '', port: SSH_CONFIG_PORT,
+      path: '/home/ada/project', label: 'Old repo' })
+    const workspace = useWorkspaceStore()
+    const tab = workspace.openRepositoryTab(ENDPOINT)
+    workspace.setRepositoryTabRecentPath(tab, ENDPOINT)
+    connections.applyEvent({ schemaVersion: 1, endpoint: ENDPOINT, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', event: { type: 'disconnected', reason: 'transportLost', cause: null } })
+    useRecentRepositories().repositories = [{ path: ENDPOINT, openedAt: 1 }]
+    wrapper.vm.show({ legacyRecentPath: ENDPOINT, label: 'Old repo' })
+    await flushPromises()
+    await wrapper.get('[data-ui="remote-connect.manual-entry"]').trigger('click')
+    await wrapper.get('[data-ui="remote-connect.host"]').setValue('box-96core')
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue('/home/ada/project')
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+
+    const messages = useMessagesStore().items
+    expect(commands.connect).toHaveBeenCalledTimes(2)
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.key).toBe(`remote-disconnect:${ENDPOINT}`)
+    expect(messages.filter(item => item.action !== undefined)).toHaveLength(1)
+    expect(messages[0]?.action?.label).toBe(REMOTE_CONNECT_COPY.retry)
+    expect(workspace.tabFor(tab)?.repoPath).toBe(ENDPOINT)
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
+  })
+
   it.each([
     { host: 'other-host', path: '/home/ada/project' },
     { host: 'box-96core', path: '/home/ada/other' },

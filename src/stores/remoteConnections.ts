@@ -422,9 +422,17 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       if (claim === null) return
       const tasks = useBackgroundTasksStore()
       const messages = useMessagesStore()
+      const workspace = useWorkspaceStore()
+      let reboundEndpoint: string | null = null
+      const restoreTab = (): void => {
+        if (reboundEndpoint === null) return
+        workspace.rebindRemoteEndpoint(reboundEndpoint, endpoint)
+        reboundEndpoint = null
+      }
       const task = tasks.begin({ phase: 'running', kind: 'component-progress', repoPath: endpoint,
         subject: REMOTE_CONNECT_COPY.connecting, identityKey: endpoint })
       const fail = (message: string, code?: string): void => {
+        restoreTab()
         tasks.fail(task, message, retryAlways(() => { void this.reconnectAndOpen(endpoint) }), false, code)
         messages.add({ key: `remote-disconnect:${endpoint}`,
           identity: { kind: 'remote-disconnect', subject: endpoint },
@@ -440,12 +448,23 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           fail(claim.message ?? this.failureMessage ?? REMOTE_CONNECT_COPY.connectFailed, this.connectFailure?.code)
           return
         }
+        const connected = this.recordFor(binding.endpoint)
+        if (connected === null || connected.health.status !== 'connected'
+          || (connected.sessionId === record.sessionId && connected.incarnation === record.incarnation)) {
+          fail(REMOTE_CONNECT_COPY.connectFailed)
+          return
+        }
+        if (tab !== null) {
+          if (workspace.repositoryTabFor(binding.endpoint) !== null
+            || !workspace.rebindRemoteEndpoint(endpoint, binding.endpoint).includes(tab.id)) {
+            fail(REMOTE_CONNECT_COPY.connectFailed)
+            return
+          }
+          reboundEndpoint = binding.endpoint
+        }
         const { useRepositoryNavigation } = await import('@/composables/useRepositoryNavigation')
         const opened = await useRepositoryNavigation().openPath(binding.endpoint, null, { publishFailure: false })
-        const connected = this.recordFor(binding.endpoint)
-        if (opened.status === 'unavailable' || claim.message !== null || connected === null
-          || connected.health.status !== 'connected'
-          || (connected.sessionId === record.sessionId && connected.incarnation === record.incarnation)) {
+        if (opened.status === 'unavailable' || claim.message !== null || connected.health.status !== 'connected') {
           fail(claim.message ?? (opened.status === 'unavailable' ? opened.error?.message : null)
             ?? REMOTE_CONNECT_COPY.connectFailed, opened.status === 'unavailable' ? opened.error?.code : undefined)
           return
@@ -457,6 +476,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           const loaded = pendingLoad === null ? null : await pendingLoad
           const state = tab === null ? null : repository.resolveTab(tab.id)?.state
           if (pendingLoad === null && state?.loadState !== 'ready') {
+            restoreTab()
             tasks.abandon(task)
             return
           }

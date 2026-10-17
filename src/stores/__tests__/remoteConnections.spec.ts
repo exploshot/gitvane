@@ -442,6 +442,46 @@ describe('useRemoteConnectionsStore applyEvent', () => {
     expect(toasts.items).toHaveLength(0)
   })
 
+  it('reopens a non-recent disconnect in its original tab and preserves its draft', async () => {
+    const store = await connected()
+    const workspace = useWorkspaceStore()
+    const repository = useRepositoryStore()
+    const tab = workspace.openRepositoryTab(ENDPOINT)
+    const revision = workspace.setCommitDraft(tab, {
+      repoPath: ENDPOINT, summary: 'Unsent summary', description: 'Unsent details',
+      amend: false, amendHeadSha: null, amendStale: false, authorOverride: null,
+    })
+    expect(revision).not.toBeNull()
+    store.applyEvent({ schemaVersion: 1, endpoint: ENDPOINT, sessionId: SESSION,
+      incarnation: 'incarnation_12345', event: { type: 'disconnected', reason: 'transportLost', cause: null } })
+    const nextSession = 'session_b_1234567'
+    const nextEndpoint = `remote://${nextSession.length}-${nextSession}-incarnation_12345/grant_12345678901`
+    commands.connect.mockResolvedValueOnce({ status: 'ok', data: catalog({
+      sessionId: nextSession, repositories: [{ endpoint: nextEndpoint, grantId: 'grant_12345678901',
+        label: DRAFT.label, repositoryPath: DRAFT.path }],
+    }) })
+    navigationOpenPath.mockImplementation(async (path: string) => {
+      expect(path).toBe(nextEndpoint)
+      expect(workspace.repositoryTabFor(path)?.id).toBe(tab)
+      const state = repository.resolveTab(tab)?.state
+      if (state === undefined || state === null) throw new Error('Original tab must be available')
+      state.repoPath = path
+      state.loadState = 'ready'
+      return { status: 'opened' }
+    })
+
+    await useMessagesStore().items[0]?.action?.run()
+
+    expect(workspace.tabs).toHaveLength(1)
+    expect(workspace.tabFor(tab)?.repoPath).toBe(nextEndpoint)
+    expect(workspace.activeTabId).toBe(tab)
+    expect(repository.resolveTab(tab)?.state.repoPath).toBe(nextEndpoint)
+    expect(workspace.commitDraftFor(tab, nextEndpoint)?.summary).toBe('Unsent summary')
+    expect(workspace.commitDraftFor(tab, nextEndpoint)?.revision).toBe(revision)
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
+  })
+
   it('preserves the tab and unsent commit draft while changing to the fresh session route', async () => {
     const store = await connected()
     const workspace = useWorkspaceStore()

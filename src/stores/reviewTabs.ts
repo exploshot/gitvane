@@ -133,6 +133,14 @@ function retirePagedCheckEnrichmentFailures(context: WorkspaceReview, headOid: s
   }
 }
 
+function retireCheckEnrichmentPageFailures(context: WorkspaceReview, headOid: string, cursor: string): void {
+  const prefix = checkEnrichmentKeyPrefix(context, headOid, cursor)
+  const messages = useMessagesStore()
+  for (const item of [...messages.items]) {
+    if (item.key.startsWith(prefix)) messages.dismiss(item.id)
+  }
+}
+
 function publishCheckEnrichmentDiagnostics(context: WorkspaceReview, headOid: string,
   cursor: string | null, diagnostics: readonly ProviderCheckDiagnostic[]): void {
   const messages = useMessagesStore()
@@ -847,7 +855,11 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         const record = this.records[id]
         if (!current() || record?.detail === null || record?.detail === undefined) return
         const next = record.detail.checks.nextCursor
-        if (next === null || !await this.more(id, 'checks')) return
+        if (next === null) {
+          retireCheckEnrichmentPageFailures(record.context, headOid, cursor)
+          return
+        }
+        if (!await this.more(id, 'checks')) return
         if (next === cursor) return
       }
     },

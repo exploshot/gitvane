@@ -1390,6 +1390,35 @@ describe('auto-paging the files section', () => {
     expect(messages.items.find(item => item.id === failed?.id)).toBeUndefined()
   })
 
+  it('retires a failed check-enrichment page after its cursor is replaced', async () => {
+    const reviews = useReviewTabsStore()
+    const messages = useMessagesStore()
+    const id = open()
+    const first = review()
+    first.checks.nextCursor = 'checks-next'
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: first })
+    expect(await reviews.load(id)).toBe(true)
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'checks', page: {
+      items: [], nextCursor: null, diagnostics: [checkDiagnostic('901', 'Page enrichment failed')],
+    } } })
+    expect(await reviews.more(id, 'checks')).toBe(true)
+    const failed = messages.items.find(item => item.text === 'Page enrichment failed')
+    expect(failed).toBeDefined()
+
+    const refreshed = review()
+    refreshed.checks.nextCursor = 'checks-replaced'
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: refreshed })
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'checks', page: {
+      items: [], nextCursor: null, diagnostics: [],
+    } } })
+    await messages.act(failed!.id)
+
+    expect(commands.loadProviderReviewPage).toHaveBeenLastCalledWith(expect.objectContaining({
+      connectionId: repository.connectionId, remoteId: repository.remoteId, fullPath: repository.fullPath,
+    }), 7, HEAD, 'checks', 'checks-replaced')
+    expect(messages.items.find(item => item.id === failed?.id)).toBeUndefined()
+  })
+
   it('dismisses a paged enrichment failure when the refreshed first page has no next cursor', async () => {
     const reviews = useReviewTabsStore()
     const messages = useMessagesStore()

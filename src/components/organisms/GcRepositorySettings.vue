@@ -71,30 +71,44 @@ const structuralMergeError = ref(false)
 const osSandboxAgentsEnabled = ref<boolean | null>(null)
 const osSandboxPending = ref(false)
 const osSandboxError = ref(false)
+const settingsReadPath = ref<string | null>(null)
+const settingsReadFailure = ref<string | null>(null)
+const settingsReadCode = ref<string | null>(null)
+let settingsReadSequence = 0
+useBackgroundStatusTask({ kind: 'component-progress', active: () => settingsReadPath.value !== null && settingsReadPath.value === repoPath.value,
+  repoPath: () => repoPath.value, subject: () => copy.settings, identityKey: () => 'repository-settings-read',
+  failure: () => settingsReadFailure.value, failureCode: () => settingsReadCode.value,
+  retry: () => {
+    const path = repoPath.value
+    return { available: () => path !== null && repoPath.value === path,
+      run: () => { if (path !== null) void loadStructuralMergeSetting(path) } }
+  } })
 async function loadStructuralMergeSetting(path: string | null): Promise<void> {
+  const sequence = ++settingsReadSequence
   structuralMergeEnabled.value = null
   structuralMergeError.value = false
   osSandboxAgentsEnabled.value = null
   osSandboxError.value = false
+  settingsReadFailure.value = null
+  settingsReadCode.value = null
+  settingsReadPath.value = path
   if (path === null) return
   try {
     const setting = unwrapIpc(await retryTransientRead(() => commands.getRepositorySettings(path)))
-    if (repoPath.value === path) {
+    if (repoPath.value === path && sequence === settingsReadSequence) {
       structuralMergeEnabled.value = setting.structuralMergeEnabled
       osSandboxAgentsEnabled.value = setting.osSandboxAgentsEnabled
-      backgroundTasks.resolveFailure({ kind: 'component-progress', repoPath: path,
-        subject: copy.settings, identityKey: 'repository-settings-read' })
     }
   } catch (reason: unknown) {
-    if (repoPath.value === path) {
+    if (repoPath.value === path && sequence === settingsReadSequence) {
       structuralMergeEnabled.value = null
       structuralMergeError.value = true
       osSandboxError.value = true
-      backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: path,
-        subject: copy.settings, identityKey: 'repository-settings-read' }, copy.structuralMergeFailed,
-      { available: () => repoPath.value === path, run: () => { void loadStructuralMergeSetting(path) } },
-      true, ipcErrorCode(reason))
+      settingsReadFailure.value = copy.structuralMergeFailed
+      settingsReadCode.value = ipcErrorCode(reason) ?? null
     }
+  } finally {
+    if (sequence === settingsReadSequence) settingsReadPath.value = null
   }
 }
 async function toggleOsSandboxAgents(): Promise<void> {
@@ -189,7 +203,7 @@ watch(tab, selected => {
         <dt>{{ copy.path }}</dt><dd>{{ displayRepositoryPath }}</dd>
         <dt>{{ copy.branch }}</dt><dd>{{ loadState === 'error' || branchLoadError ? '' : !branchesLoaded ? '' : currentBranch?.name ?? copy.detached }}</dd>
         <dt>{{ copy.remotes }}</dt><dd>{{ loadState === 'error' || branchLoadError || remoteEntriesError ? '' : !remoteEntriesLoaded ? '' : remoteEntries.length ? remoteEntries.map(remote => remote.name).join(', ') : copy.noRemotes }}</dd>
-        <dt>{{ copy.structuralMerge }}</dt><dd><GcButton type="button" data-ui="repo.settings.structural-merge" :aria-pressed="structuralMergeEnabled === true" :disabled="structuralMergePending || structuralMergeEnabled === null || structuralMergeError" @click="toggleStructuralMergeSetting">{{ structuralMergeEnabled === null ? copy.structuralMergeLoading : structuralMergeEnabled ? copy.structuralMergeEnabled : copy.structuralMergeDisabled }}</GcButton></dd>
+        <dt>{{ copy.structuralMerge }}</dt><dd><GcButton v-if="structuralMergeEnabled !== null" type="button" data-ui="repo.settings.structural-merge" :aria-pressed="structuralMergeEnabled === true" :disabled="structuralMergePending || structuralMergeError" @click="toggleStructuralMergeSetting">{{ structuralMergeEnabled ? copy.structuralMergeEnabled : copy.structuralMergeDisabled }}</GcButton></dd>
       </dl>
       <template v-else-if="tab === 'integrations'">
         <div v-if="loadState === 'error' || branchLoadError || remoteEntriesError" />
@@ -200,7 +214,7 @@ watch(tab, selected => {
       </template>
       <div v-else-if="tab === 'agents'">
         <p>{{ copy.osSandboxAgentsDescription }}</p>
-        <GcButton type="button" data-ui="repo.settings.os-sandbox-agents" :aria-pressed="osSandboxAgentsEnabled === true" :disabled="osSandboxPending || osSandboxAgentsEnabled === null || osSandboxError" @click="toggleOsSandboxAgents">{{ osSandboxAgentsEnabled === null ? copy.osSandboxAgentsLoading : osSandboxAgentsEnabled ? copy.osSandboxAgentsEnabled : copy.osSandboxAgentsDisabled }}</GcButton>
+        <GcButton v-if="osSandboxAgentsEnabled !== null" type="button" data-ui="repo.settings.os-sandbox-agents" :aria-pressed="osSandboxAgentsEnabled === true" :disabled="osSandboxPending || osSandboxError" @click="toggleOsSandboxAgents">{{ osSandboxAgentsEnabled ? copy.osSandboxAgentsEnabled : copy.osSandboxAgentsDisabled }}</GcButton>
       </div>
       <GcEmptyState v-else-if="tab === 'rules'" data-ui="repo.settings.rules.unavailable" role="status" icon="settings" :line="copy.rulesUnavailable" />
       <GcRepositorySubmoduleSettings

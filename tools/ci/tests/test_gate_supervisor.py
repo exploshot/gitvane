@@ -30,6 +30,48 @@ class Arguments:
 
 
 class GateSupervisorTests(unittest.TestCase):
+    def test_explicit_engine_and_empty_docker_host_use_local_docker(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / '.env.dagger').write_text('DOCKER_HOST=ssh://file-host\n')
+            args = Arguments(action='lane', engine='docker-image://fixture', docker_host='')
+            shell = mock.Mock(returncode=0, stdout=b'KEY=value\0')
+            with mock.patch.object(gate, 'ROOT', root):
+                with mock.patch.dict(os.environ, {}, clear=True):
+                    with mock.patch.object(gate, 'dagger_variable',
+                                           return_value='ssh://file-host') as setting:
+                        with mock.patch.object(gate, 'engine_check', return_value=None) as check:
+                            with mock.patch.object(gate, 'probe_command', return_value=shell):
+                                result = gate.managed_environment(args)
+            setting.assert_not_called()
+            self.assertEqual(result, {'KEY': 'value'})
+            self.assertEqual(check.call_args.args[:2], (args.engine, ''))
+            self.assertNotIn('DOCKER_HOST', check.call_args.args[2])
+
+    def test_missing_engine_uses_env_file_docker_host(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / '.env.dagger').write_text('DOCKER_HOST=ssh://file-host\n')
+            args = Arguments(engine='', docker_host='')
+            values = {'_EXPERIMENTAL_DAGGER_RUNNER_HOST': 'docker-container://fixture',
+                      'DOCKER_HOST': 'ssh://file-host'}
+            with mock.patch.object(gate, 'ROOT', root):
+                with mock.patch.dict(os.environ, {}, clear=True):
+                    with mock.patch.object(gate, 'dagger_variable', side_effect=values.__getitem__) as setting:
+                        engine, docker_host = gate.routed_engine(args)
+            self.assertEqual((engine, docker_host),
+                             ('docker-container://fixture', 'ssh://file-host'))
+            self.assertEqual(setting.call_args_list,
+                             [mock.call('_EXPERIMENTAL_DAGGER_RUNNER_HOST'),
+                              mock.call('DOCKER_HOST')])
+
+    def test_explicit_empty_docker_host_ignores_process_docker_host(self):
+        args = Arguments(engine='docker-image://fixture', docker_host='')
+        with mock.patch.dict(os.environ, {'DOCKER_HOST': 'ssh://shell-host'}, clear=True):
+            with mock.patch.object(gate, 'dagger_variable') as setting:
+                self.assertEqual(gate.routed_engine(args), (args.engine, ''))
+        setting.assert_not_called()
+
     def assert_group_stopped(self, pid):
         deadline = time.monotonic() + 2
         while gate.group_alive(pid) and time.monotonic() < deadline:

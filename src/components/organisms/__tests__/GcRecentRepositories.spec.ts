@@ -400,9 +400,14 @@ describe('GcRecentRepositories', () => {
     expect(view.find('[data-ui="repo.unavailable"]').exists()).toBe(true)
     expect(view.findComponent({ name: 'GcRemoteConnectionBanner' }).exists()).toBe(false)
     expect(view.find('[data-ui="remote-connection.connect-again"]').exists()).toBe(false)
+    await flushPromises()
+    const retryKey = `remote-reopen:${REMOTE_RECENT_URI}`
+    const retryMessages = messages.items.filter(item => item.key === retryKey)
+    expect(retryMessages).toHaveLength(1)
+    const otherMessages = messages.items.filter(item => item.key !== retryKey)
     const connections = useRemoteConnectionsStore(pinia)
     const endpointOnlyRetry = vi.spyOn(connections, 'connectAgain')
-    const retry = messages.items[0]?.action
+    const retry = retryMessages[0]?.action
     expect(retry).toBeDefined()
     await retry?.run()
     await flushPromises()
@@ -411,7 +416,7 @@ describe('GcRecentRepositories', () => {
     expect(connect).toHaveBeenCalledTimes(2)
     expect(load).toHaveBeenCalledTimes(2)
     expect(recent.repositories).toEqual([{ path: REMOTE_RECENT_URI, openedAt: 1 }])
-    expect(messages.items).toHaveLength(0)
+    expect(messages.items).toEqual(otherMessages)
   })
 
   it('reconnects a disconnected recent tab from its message even when cached repository data is ready', async () => {

@@ -16,7 +16,9 @@ const commands = vi.hoisted(() => ({
   listWorktrees: vi.fn(), previewDestructiveOperation: vi.fn(), resetBranch: vi.fn(), revertCommit: vi.fn(),
   applyHistoryEdit: vi.fn(), createBranch: vi.fn(), createTag: vi.fn(), getCommitIdentity: vi.fn(),
 }))
-vi.mock('@/types/generated/bindings', () => ({ commands }))
+vi.mock('@/types/generated/bindings', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/types/generated/bindings')>(), commands,
+}))
 
 const ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_12345678901'
 // see NGG-244/NGG-21: a non-null, non-searched repoPath renders through
@@ -57,8 +59,8 @@ describe('a terminal remote disconnect keeps already-rendered commit graph data'
     repository.$patch({ repoPath: ENDPOINT, commitGraph: seededCommits, commitGraphLayout: graphData(seededCommits).layout, loadState: 'ready' })
     await wrapper.vm.$nextTick()
 
-    expect(wrapper.get('[data-ui="repo.workspace"]').exists()).toBe(true)
-    expect(wrapper.getComponent(GcCommitGraphPanel).exists()).toBe(true)
+    expect(wrapper.get('[data-ui="repo.workspace"]').element).toBeInstanceOf(Element)
+    expect(wrapper.getComponent(GcCommitGraphPanel).element).toBeInstanceOf(Element)
     const before = wrapper.getComponent({ name: LIST_NAME }).props('commits')
     expect(before).toHaveLength(seededCommits.length)
 

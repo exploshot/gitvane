@@ -6,7 +6,7 @@ import { useMessagesStore } from '@/stores/messages'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRemoteConnectDialog from '@/components/organisms/GcRemoteConnectDialog.vue'
-import { REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY, SSH_CONFIG_PORT, remoteRecentRepositoryUri } from '@/constants/remoteConnect'
+import { REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY, REMOTE_DISCONNECT_COPY, SSH_CONFIG_PORT, remoteRecentRepositoryUri } from '@/constants/remoteConnect'
 import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 import { REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
@@ -191,7 +191,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
     expect(messages).toHaveLength(1)
     expect(messages[0]?.key).toBe(`remote-disconnect:${ENDPOINT}`)
     expect(messages.filter(item => item.action !== undefined)).toHaveLength(1)
-    expect(messages[0]?.action?.label).toBe(REMOTE_CONNECT_COPY.retry)
+    expect(messages[0]?.action?.label).toBe(REMOTE_DISCONNECT_COPY.connectAgain)
     expect(workspace.tabFor(tab)?.repoPath).toBe(ENDPOINT)
     expect(useBackgroundTasksStore().failures).toHaveLength(1)
   })
@@ -199,7 +199,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
   it.each([
     { host: 'other-host', path: '/home/ada/project' },
     { host: 'box-96core', path: '/home/ada/other' },
-  ])('keeps the old disconnect action when a legacy recent opens $host:$path', async ({ host, path }) => {
+  ])('keeps Connect again on the old disconnect when a legacy recent opens $host:$path', async ({ host, path }) => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
     const nextSession = 'session_b_1234567'
     const nextEndpoint = `remote://${nextSession.length}-${nextSession}-incarnation_12345/grant_12345678901`
@@ -245,16 +245,23 @@ describe('GcRemoteConnectDialog manual entry', () => {
     expect(workspace.tabFor(tab)?.repoPath).toBe(ENDPOINT)
     expect(messages.items).toHaveLength(1)
     expect(messages.items[0]?.key).toBe(`remote-disconnect:${ENDPOINT}`)
-    expect(messages.items[0]?.action).toBeDefined()
+    expect(messages.items[0]?.action?.label).toBe(REMOTE_DISCONNECT_COPY.connectAgain)
     expect(toasts.items).toHaveLength(1)
     expect(toasts.items[0]?.key).toBe(`remote-disconnect:${ENDPOINT}`)
     expect(recent.repositories).toEqual([{ path: remoteRecentRepositoryUri({ host, user: '',
       port: SSH_CONFIG_PORT, path, label: 'Old repo' }), openedAt: 1 }])
 
-    await messages.items[0]?.action?.run()
+    const oldDisconnect = messages.items[0]
+    if (oldDisconnect === undefined) throw new Error('Old disconnect must keep Connect again')
+    await messages.act(oldDisconnect.id)
     await flushPromises()
     expect(commands.connect).toHaveBeenCalledTimes(3)
+    expect(commands.connect).toHaveBeenNthCalledWith(3, expect.objectContaining({
+      host: 'box-96core', user: null, port: SSH_CONFIG_PORT,
+      repository: { label: 'Old repo', path: '/home/ada/project' },
+    }))
     expect(navigation.openPath).toHaveBeenLastCalledWith(recoveryEndpoint, null, { publishFailure: false })
+    expect(workspace.tabFor(tab)?.repoPath).toBe(recoveryEndpoint)
     expect(messages.items).toHaveLength(0)
     expect(toasts.items).toHaveLength(0)
   })

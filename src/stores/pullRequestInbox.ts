@@ -154,6 +154,10 @@ export const EMPTY_PR_INBOX_FILTER: PrInboxFilter = { query: null, includeDrafts
 const PR_FACT_REFRESH_ERROR_KEY = 'pr-fact-refresh-error'
 const PR_FACT_REFRESH_LISTENER_SUBJECT = 'listener'
 
+function statusRefreshMessageKey(bucket: PrInboxBucket, providerAccountId: string | null): string {
+  return `pr-inbox-status-refresh:${JSON.stringify([bucket, providerAccountId])}`
+}
+
 function publishFactRefreshFailure(subject: string, outcome: 'syncFailed' | 'targetListingFailed' | 'listener', errorCode?: string): void {
   const failureSubject = JSON.stringify([subject, outcome, errorCode ?? null])
   useMessagesStore().add({ key: `${PR_FACT_REFRESH_ERROR_KEY}:${failureSubject}`,
@@ -547,14 +551,14 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       if (generation !== this.generation || bucket !== this.bucket || filter !== this.filter) return
       const nextPages = { ...this.pages }
       const succeeded: PrInboxPage[] = []
-      let failure: string | null = null
+      const messages = useMessagesStore()
       for (const outcome of outcomes) {
         if (outcome.page !== null) {
           const current = nextPages[outcome.bucket]
           if (current === null) return
-          const subject = JSON.stringify([outcome.bucket, outcome.scope])
-          useMessagesStore().dismissKey(`pr-inbox-status-refresh:${subject}`)
-          useToastStore().remove(`pr-inbox-status-refresh:${subject}`)
+          const key = statusRefreshMessageKey(outcome.bucket, outcome.scope)
+          messages.dismissKey(key)
+          useToastStore().remove(key)
           const refreshedAccounts = outcome.scope === null && accountIds.length === 0
             ? outcome.page.accounts
             : outcome.page.accounts.filter(status => status.providerAccountId === outcome.scope)
@@ -568,9 +572,8 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
         }
         const message = outcome.reason instanceof PullRequestInboxApiError && outcome.reason.ipcError.code === 'validation'
           ? PR_INBOX_COPY.invalidPayload : PR_INBOX_COPY.operationFailed
-        failure = message
         const subject = JSON.stringify([outcome.bucket, outcome.scope])
-        useMessagesStore().add({ key: `pr-inbox-status-refresh:${subject}`,
+        messages.add({ key: statusRefreshMessageKey(outcome.bucket, outcome.scope),
           identity: { kind: 'pr-inbox-status-refresh', subject },
           failure: { kind: 'pr-inbox-status-refresh', provider: outcome.scope },
           severity: 'error', source: PR_INBOX_COPY.tabs, text: message,
@@ -581,7 +584,13 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       }
       this.pages = nextPages
       publishAccountFailures(succeeded)
-      this.statusRefreshError = failure
+      const currentFailureKeys = new Set(buckets.flatMap(selected => {
+        const accounts = nextPages[selected]?.accounts ?? []
+        const scopes = accounts.length === 0 ? [null] : accounts.map(status => status.providerAccountId)
+        return scopes.map(scope => statusRefreshMessageKey(selected, scope))
+      }))
+      this.statusRefreshError = messages.items.find(item => item.identity.kind === 'pr-inbox-status-refresh'
+        && currentFailureKeys.has(item.key))?.text ?? null
     },
     async sweep(): Promise<void> {
       if (this.syncing) return

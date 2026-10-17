@@ -422,10 +422,13 @@ describe('review analysis store', () => {
   })
 
   it.each(['dismiss', 'clear'] as const)('clears review failure state through the message %s action', async operation => {
-    const { store } = await mountedFailure()
+    const { wrapper, store } = await mountedFailure(true)
     const messages = useMessagesStore()
     expect(Object.keys(store.active.failures).length).toBeGreaterThanOrEqual(1)
     expect(messages.items.filter(item => item.identity.kind === 'review-analysis')).toHaveLength(1)
+    const failedScopeKey = store.activeScopeKey
+    expect(failedScopeKey).not.toBeNull()
+    if (failedScopeKey === null) throw new Error('Failed review scope is missing')
     const panel = mount(GcMessages, { attachTo: document.body })
     await panel.get('[data-ui="messages.trigger"]').trigger('click')
     await flushPromises()
@@ -437,7 +440,14 @@ describe('review analysis store', () => {
     expect(store.active.error).toBeNull()
     store.publishToastFailure({ kind: 'mount' })
     expect(messages.items.filter(item => item.identity.kind === 'review-analysis')).toHaveLength(0)
+    for (let index = 0; index <= REVIEW_RECORD_LIMIT; index += 1) {
+      store.activate({ ...analysis().scope, pullRequestId: `dismissed-${index}` })
+    }
+    expect(Object.keys(store.records).length).toBeGreaterThan(0)
+    expect(Object.keys(store.records)).toHaveLength(REVIEW_RECORD_LIMIT)
+    expect(store.records[failedScopeKey]).toBeUndefined()
     panel.unmount()
+    wrapper.unmount()
   })
 
   it('dismisses a failed review when navigation leaves the review route', async () => {

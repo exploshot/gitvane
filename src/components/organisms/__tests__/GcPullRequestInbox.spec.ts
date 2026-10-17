@@ -654,6 +654,42 @@ describe('GcPullRequestInbox', () => {
     expect(useMessagesStore().items.filter(item => item.text === PR_INBOX_COPY.operationFailed)).toHaveLength(1)
   })
 
+  it('keeps the inbox retry visible while another account status remains unavailable', async () => {
+    const first = inboxAccountStatus({ state: { kind: 'complete' } })
+    const second = inboxAccountStatus({ connectionId: 'github|account-2', providerAccountId: 'provider_account:2',
+      state: { kind: 'complete' } })
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [], [first, second])))
+    const wrapper = await mountInbox()
+    const store = usePullRequestInboxStore()
+    mockCommands.listPullRequestInbox.mockImplementation(async () => ({
+      status: 'error', error: { code: 'provider', message: 'Status unavailable' },
+    }))
+
+    await store.refreshAccountStatuses()
+    await flushPromises()
+    const failures = useMessagesStore().items.filter(item => item.identity.kind === 'pr-inbox-status-refresh')
+    expect(failures).toHaveLength(2)
+    expect(wrapper.find('[data-ui="pr-inbox.load-error"]').exists()).toBe(true)
+
+    mockCommands.listPullRequestInbox.mockClear().mockImplementation(async (request: { providerAccountId: string }) =>
+      ok(inboxPage('authored', [], request.providerAccountId === first.providerAccountId ? [first] : [second])))
+    const firstFailure = failures.find(item => item.failure?.provider === first.providerAccountId)
+    expect(firstFailure).toBeDefined()
+    if (firstFailure === undefined) throw new Error('First account refresh failure is missing')
+    await useMessagesStore().act(firstFailure.id)
+    await flushPromises()
+
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledOnce()
+    expect(mockCommands.listPullRequestInbox.mock.calls[0]?.[0].providerAccountId).toBe(first.providerAccountId)
+    const unresolved = useMessagesStore().items.filter(item => item.identity.kind === 'pr-inbox-status-refresh')
+    expect(unresolved).toHaveLength(1)
+    expect(unresolved).toMatchObject([
+      { failure: { provider: second.providerAccountId } },
+    ])
+    expect(store.statusRefreshError).toBe(PR_INBOX_COPY.operationFailed)
+    expect(wrapper.find('[data-ui="pr-inbox.load-error"]').exists()).toBe(true)
+  })
+
   it('labels only provider update times, never the local fetch time', async () => {
     const wrapper = await mountInbox()
     expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(3)

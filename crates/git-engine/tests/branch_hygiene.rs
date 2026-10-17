@@ -470,6 +470,57 @@ fn cleanup_removes_contained_branch_with_commits_and_linked_worktree() {
     assert!(scratch.repo.find_branch(LINKED_BRANCH, git2::BranchType::Local).is_err());
 }
 
+#[cfg(unix)]
+#[test]
+fn cleanup_recovery_move_failure_removes_recorded_backup_before_journal() {
+    let scratch = init_repo("hygiene-cleanup-recovery-move-failure");
+    let root = root_commit(&scratch.repo);
+    let branch_tip =
+        commit_with_files(&scratch.repo, root, FEATURE_MESSAGE, &[(FEATURE_FILE, FEATURE_CONTENT)]);
+    let base_tip =
+        commit_with_files(&scratch.repo, branch_tip, OTHER_MESSAGE, &[(OTHER_FILE, OTHER_CONTENT)]);
+    set_branch(&scratch.repo, BASE_BRANCH, base_tip);
+    set_branch(&scratch.repo, LINKED_BRANCH, branch_tip);
+    check_out(&scratch, BASE_BRANCH);
+    let linked = git_engine::add_worktree(
+        scratch.path(),
+        LINKED_WORKTREE_NAME,
+        LINKED_WORKTREE_NAME,
+        LINKED_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let candidate = git_engine::MergeCleanupCandidate {
+        branch_name: LINKED_BRANCH.to_owned(),
+        tip_oid: branch_tip.to_string(),
+    };
+    let mut staging = None;
+    let result = git_engine::cleanup_branch_with_recovery_move(
+        scratch.path(),
+        &candidate,
+        &git_engine::BranchCleanupCondition::Head,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        |phase, path| {
+            if phase == git_engine::MergeCleanupMovePhase::RecoveryRecorded {
+                staging = Some(path.to_path_buf());
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
+            Ok(())
+        },
+    );
+    assert!(matches!(result, Err(Error::Git { .. })));
+    let staging = staging.expect("recorded recovery move");
+    let journal = git_engine::merge_cleanup_journal_path(&staging).expect("journal path");
+    let linked_path = std::path::Path::new(linked.worktree.path.as_str());
+    assert!(linked_path.join(FEATURE_FILE).is_file());
+    let restored = Repository::open(linked_path).expect("restored linked worktree");
+    assert_eq!(restored.head().expect("branch HEAD").name(), Some("refs/heads/wip/linked"));
+    assert!(!staging.parent().expect("staging root").exists());
+    assert!(!journal.exists());
+    assert!(scratch.repo.find_branch(LINKED_BRANCH, git2::BranchType::Local).is_ok());
+    git_engine::prune_worktrees(scratch.path()).expect("replay after rollback");
+}
+
 #[test]
 fn diverged_branch_names_its_unique_commits_and_paths() {
     let scratch = init_repo("hygiene-diverged");

@@ -1961,6 +1961,37 @@ pub fn cleanup_branch(
     condition: &BranchCleanupCondition,
     environment: GitEnvironmentPolicy,
 ) -> Result<MergeCleanup, Error> {
+    #[cfg(unix)]
+    {
+        cleanup_branch_inner(repo_path, candidate, condition, environment, |_, _| Ok(()))
+    }
+    #[cfg(not(unix))]
+    {
+        cleanup_branch_inner(repo_path, candidate, condition, environment)
+    }
+}
+
+#[cfg(unix)]
+pub fn cleanup_branch_with_recovery_move(
+    repo_path: &str,
+    candidate: &MergeCleanupCandidate,
+    condition: &BranchCleanupCondition,
+    environment: GitEnvironmentPolicy,
+    after_move_phase: impl FnMut(MergeCleanupMovePhase, &std::path::Path) -> std::io::Result<()>,
+) -> Result<MergeCleanup, Error> {
+    cleanup_branch_inner(repo_path, candidate, condition, environment, after_move_phase)
+}
+
+fn cleanup_branch_inner(
+    repo_path: &str,
+    candidate: &MergeCleanupCandidate,
+    condition: &BranchCleanupCondition,
+    environment: GitEnvironmentPolicy,
+    #[cfg(unix)] after_move_phase: impl FnMut(
+        MergeCleanupMovePhase,
+        &std::path::Path,
+    ) -> std::io::Result<()>,
+) -> Result<MergeCleanup, Error> {
     let repo = open_repository(repo_path)?;
     #[cfg(unix)]
     replay_merge_cleanup_quarantines(&repo)?;
@@ -2137,26 +2168,39 @@ pub fn cleanup_branch(
             .ok_or_else(|| refused(&candidate.branch_name, OPERATION_ACTIVE))?
             .join(RECOVERY_CHECKOUT);
         #[cfg(unix)]
-        let move_result = move_merge_cleanup_recovery_with(&staging, &backup, |_, _| Ok(()));
+        let move_result = move_merge_cleanup_recovery_with(&staging, &backup, after_move_phase);
         #[cfg(not(unix))]
         let move_result = std::fs::rename(&staging, &recovery).map(|()| recovery.clone());
         if let Err(error) = move_result {
-            restore_staged_worktree(&linked, path, &staging, &branch_ref).map_err(
-                |restore_error| {
+            #[cfg(unix)]
+            {
+                replay_merge_cleanup_quarantines(&repo).map_err(|restore_error| {
                     partial_failure(
                         path,
                         &candidate.branch_name,
                         format!("{error}; checkout restoration failed: {restore_error}"),
                     )
-                },
-            )?;
-            remove_backup_checkout(&backup).map_err(|cleanup_error| {
-                partial_failure(
-                    path,
-                    &candidate.branch_name,
-                    format!("{error}; backup cleanup failed: {cleanup_error}"),
-                )
-            })?;
+                })?;
+            }
+            #[cfg(not(unix))]
+            {
+                restore_staged_worktree(&linked, path, &staging, &branch_ref).map_err(
+                    |restore_error| {
+                        partial_failure(
+                            path,
+                            &candidate.branch_name,
+                            format!("{error}; checkout restoration failed: {restore_error}"),
+                        )
+                    },
+                )?;
+                remove_backup_checkout(&backup).map_err(|cleanup_error| {
+                    partial_failure(
+                        path,
+                        &candidate.branch_name,
+                        format!("{error}; backup cleanup failed: {cleanup_error}"),
+                    )
+                })?;
+            }
             return Err(Error::Git { operation: OPERATION, detail: error.to_string() });
         }
         let removal = (|| -> Result<(), Error> {

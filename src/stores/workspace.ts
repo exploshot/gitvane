@@ -29,6 +29,9 @@ import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import type { LocalPullRequestIdentity } from '@/stores/localPullRequests'
 import { useShellStore } from '@/stores/shell'
+import { useMessagesStore } from '@/stores/messages'
+import { VIEW_STATE_COPY } from '@/constants/worktreeViewPersistence'
+import { TOAST_COPY, useToastStore } from '@/stores/toasts'
 import { useStashStore } from '@/stores/stash'
 import type { DiffFile, DiffFileSummary, IpcError, WorkspaceReview } from '@/types/generated/bindings'
 
@@ -179,6 +182,18 @@ export const useWorkspaceStore = defineStore('workspace', {
     },
   },
   actions: {
+    settleViewPersistenceFailure(key: string, path: string | null, message: string, retry: () => Promise<void>): void {
+      const action = { label: VIEW_STATE_COPY.retry, run: retry }
+      useMessagesStore().add({ key, severity: 'error', source: VIEW_STATE_COPY.retry, text: message, action,
+        identity: { kind: 'workspace-restore', subject: path ?? key } }, { toast: false })
+      useToastStore().show({ key, kind: 'error', message, action, journaled: true })
+    },
+    completeViewPersistenceRetry(key: string): void {
+      useToastStore().show({ key, kind: 'success', message: TOAST_COPY.recovered })
+    },
+    settleViewPersistenceNotice(key: string, message: string): void {
+      useToastStore().show({ key, kind: 'warning', message })
+    },
     rebindRemoteEndpoint(previous: string, next: string): TabId[] {
       if (this.tabs.some(tab => tab.kind === REPOSITORY_TAB_KIND && tab.repoPath === next)) return []
       const rebound: TabId[] = []

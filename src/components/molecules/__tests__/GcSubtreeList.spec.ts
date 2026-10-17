@@ -66,6 +66,7 @@ describe('GcSubtreeList', () => {
     expect(wrapper.emitted('pull')).toBeUndefined()
     expect(wrapper.find(`[data-ui="${NAMESPACE}.subtree-pull-validation-error"]`).exists()).toBe(false)
     expect(useMessagesStore().items.some(item => item.text === SUBMODULE_COPY.addSubtreeUrlRequired)).toBe(true)
+    expect(useMessagesStore().items).toHaveLength(1)
   })
 
   it('emits pull with a typed remote URL when the hint is null', async () => {

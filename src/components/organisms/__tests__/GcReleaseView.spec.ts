@@ -99,7 +99,10 @@ describe('GcReleaseView', () => {
     await wrapper.get('[data-ui="release-load"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-ui="release-unavailable"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text === RELEASE_COPY.unavailable)).toBe(true)
+    const failures = useMessagesStore().items.filter(item => item.text === RELEASE_COPY.unavailable)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.key).toBe(JSON.stringify(['release', REPO, 'v1', 'v2', RELEASE_COPY.unavailable]))
+    expect(failures[0]?.count).toBe(1)
     expect(wrapper.find('[data-ui="release-group"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="release-copy"]').exists()).toBe(false)
   })
@@ -110,7 +113,9 @@ describe('GcReleaseView', () => {
     await wrapper.get('[data-ui="release-load"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-ui="release-unavailable"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text === RELEASE_COPY.unavailable)).toBe(true)
+    const failures = useMessagesStore().items.filter(item => item.text === RELEASE_COPY.unavailable)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
     expect(wrapper.find('[data-ui="release-group"]').exists()).toBe(false)
   })
 
@@ -124,6 +129,18 @@ describe('GcReleaseView', () => {
     await flushPromises()
     expect(wrapper.find('[data-ui="release-group"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="release-unavailable"]').exists()).toBe(false)
+  })
+
+  it('does not publish a pending read failure after the full view unmounts', async () => {
+    let finishRead: ((value: { status: 'error'; error: { code: string; message: string } }) => void) | undefined
+    commands.getChangelog.mockImplementationOnce(() => new Promise(resolve => { finishRead = resolve }))
+    const wrapper = mountView()
+    await wrapper.get('[data-ui="release-load"]').trigger('click')
+    wrapper.unmount()
+    finishRead?.({ status: 'error', error: { code: 'ipc', message: 'late failure' } })
+    await flushPromises()
+    expect(commands.getChangelog).toHaveBeenCalledOnce()
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('keeps the release action unavailable without two tags', () => {

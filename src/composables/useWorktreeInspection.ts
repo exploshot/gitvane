@@ -15,17 +15,16 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { WorktreeInspectionViewRecord } from '@/stores/workspace'
 import type { DiffFile, DiffFileSummary, IpcError } from '@/types/generated/bindings'
-import { commands, commandsForOwner } from '@/api/ipcCommands'
 import { isSuperseded } from '@/utils/superseded'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useWorktreeInspectionOperationsStore } from '@/stores/worktreeInspectionOperations'
 import { isJobSuperseded } from '@/utils/ipcError'
 
 export function useWorktreeInspection() {
-  const readCommands = commandsForOwner({})
+  const readOwner = {}
   const store = useRepositoryStore()
   const workspace = useWorkspaceStore()
   const connections = useRemoteConnectionsStore()
-  const backgroundTasks = useBackgroundTasksStore()
+  const operations = useWorktreeInspectionOperationsStore()
   const path = ref<string | null>(null)
   const owner = shallowRef<{ repository: string | null; epoch: number; generation: number } | null>(null)
   const ownsInspection = () => owner.value !== null && owner.value.repository === store.repoPath
@@ -59,12 +58,9 @@ export function useWorktreeInspection() {
   const fileLoading = ref(false)
   const loading = computed(() => listLoading.value || fileLoading.value)
   const error = ref<IpcError | null>(null)
-  backgroundTasks.observeNotices(() => [error.value, loading.value] as const, ([failure, pending]) => {
-    if (failure === null || path.value === null || pending || WORKTREE_MISSING_ERROR_CODES.has(failure.code)) return []
-    return [{ kind: 'message', input: { key: `worktree-inspection:${store.repoPath}:${path.value}:${failure.code}`,
-      identity: { kind: 'worktree-inspection', subject: JSON.stringify([store.repoPath, path.value, failure.code]) },
-      severity: 'error', source: WORKTREE_COPY.heading, text: failure.message } }]
-  }, { flush: 'sync' })
+  const stopFailureNotices = operations.observeFailure(() => ({ repository: store.repoPath,
+    path: path.value, error: error.value, loading: loading.value }))
+  onScopeDispose(stopFailureNotices)
   const counts = useDiffFileStats()
   let generation = 0
   let fileGeneration = 0
@@ -138,7 +134,7 @@ export function useWorktreeInspection() {
       return
     }
     try {
-      const result = await readCommands.getDiffFile(capturedOpPath, { kind: comparison.value }, nextPath, null)
+      const result = await operations.getDiffFile(capturedOpPath, { kind: comparison.value }, nextPath, readOwner)
       if (!current() || isSuperseded(result)) return
       if (worktreeGeneration !== store.worktreeGeneration) {
         error.value = { code: 'worktree_not_a_working_tree', message: WORKBENCH_COPY.worktreeMissing }
@@ -209,7 +205,7 @@ export function useWorktreeInspection() {
       return
     }
     try {
-      const result = await readCommands.listDiffFiles(capturedOpPath, { kind: listedComparison }, null)
+      const result = await operations.listDiffFiles(capturedOpPath, { kind: listedComparison }, readOwner)
       if (!current()) return
       if (isSuperseded(result)) { superseded = true; return }
       if (worktreeGeneration !== store.worktreeGeneration || row.value === undefined || row.value.state === null || row.value.error !== null) {
@@ -269,15 +265,15 @@ export function useWorktreeInspection() {
       listLoading.value = true
       error.value = null
       try {
-        const result = await commands.getWorktreeState(isRemoteRepository(repository) ? capturedOperation : repository, nextPath)
+        const current = () => request === generation && repository === store.repoPath && tabEpoch === store.activeTabEpoch
+          && worktreeGeneration === store.worktreeGeneration && row.value?.worktree.path === nextPath
+          && operationPath.value === capturedOperation && operationScope.value === capturedScope
+        const result = await operations.getWorktreeState(repository,
+          isRemoteRepository(repository) ? capturedOperation : repository, nextPath, current)
         if (request !== generation || repository !== store.repoPath || tabEpoch !== store.activeTabEpoch
           || worktreeGeneration !== store.worktreeGeneration || row.value?.worktree.path !== nextPath
           || operationPath.value !== capturedOperation || operationScope.value !== capturedScope) return
         if (result.status === 'error') {
-          if (WORKTREE_MISSING_ERROR_CODES.has(result.error.code)) backgroundTasks.recordFailure({
-            kind: 'component-progress', repoPath: repository, subject: nextPath,
-            identityKey: JSON.stringify([repository, nextPath]),
-          }, result.error.message, null, true, result.error.code)
           error.value = result.error
           return
         }

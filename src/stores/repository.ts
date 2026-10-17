@@ -44,7 +44,7 @@ import { ephemeralJobId } from '@/utils/jobId'
 import { READ_LANE, REPOSITORY_LOSS_ERROR_CODES, REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_UNAVAILABLE_ERROR_CODES, TRANSIENT_READ_CODES, TRANSIENT_READ_RETRY, WORKTREE_MISSING_ERROR_CODES } from '@/constants/repositoryRefresh'
 import type { ReadLane } from '@/constants/repositoryRefresh'
 import { REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
-import type { BackgroundTaskId } from '@/stores/backgroundTasks'
+import type { BackgroundTaskId, BackgroundTaskOutcome, BackgroundTaskStart, BackgroundTaskTracking } from '@/stores/backgroundTasks'
 import { activateTabSlice, registerTabSlice } from '@/stores/tabScope'
 
 import { INDEX_SELECTED_CACHE_LIMIT } from '@/constants/indexedHistory'
@@ -53,7 +53,7 @@ import { diffFilePath } from '@/composables/useDiffStats'
 import { remoteNameOf } from '@/composables/useRefTone'
 import { repositoryDisplay } from '@/composables/useRepositoryPath'
 import { FIRST_PARENT_INDEX } from '@/constants/repositoryView'
-import type { AgentWorktreeLease, BranchRef, CommitGraph, CommitNode, DiffFile, DiffFileSummary, DiffTarget, GraphLayoutRow, IpcError, RemoteEntry, RepositoryStatus, Result, Worktree, WorkingFileVersion } from '@/types/generated/bindings'
+import type { AgentWorktreeLease, BranchRef, CommitGraph, CommitNode, DiffFile, DiffFileSummary, DiffTarget, GraphLayoutRow, IpcError, PullOutcome, RemoteEntry, RepositoryStatus, Result, Worktree, WorkingFileVersion } from '@/types/generated/bindings'
 
 const STATUS_JOB_PREFIX = 'repository-status:'
 const DIFF_JOB_PREFIX = 'repository-diff:'
@@ -750,6 +750,23 @@ export const useRepositoryStore = defineStore('repository', {
     },
   },
   actions: {
+    trackRepositoryCommand<T>(start: BackgroundTaskStart, run: () => Promise<Result<T, IpcError>>,
+      outcome: (result: Result<T, IpcError>) => BackgroundTaskOutcome,
+      retry: BackgroundTaskTracking<Result<T, IpcError>>['retry']): Promise<Result<T, IpcError>> {
+      return useBackgroundTasksStore().track(start, run, { outcome, retry })
+    },
+    warnRepositoryPush(path: string | null, remoteName: string, branchName: string, warning: string, index: number): void {
+      useBackgroundTasksStore().warn({ kind: 'push', repoPath: path,
+        subject: remoteName, identityKey: JSON.stringify([branchName, index]) }, warning)
+    },
+    settleCommandRefreshFailure(path: string | null): void {
+      useMessagesStore().add({ key: `${path}:${REPOSITORY_COMMAND_COPY.refreshFailed}`,
+        severity: 'error', source: REPOSITORY_COMMAND_COPY.error, text: REPOSITORY_COMMAND_COPY.refreshFailed })
+    },
+    completeRepositoryPullOutcome(path: string, status: PullOutcome['status'], message: string): void {
+      useMessagesStore().add({ key: `repository-command:${path}:pull:${status}`,
+        severity: 'info', source: REPOSITORY_COMMAND_COPY.pull, text: message })
+    },
     validateCommandData(data: unknown, valid: (data: unknown) => boolean, path: string, publish: boolean): boolean {
       if (valid(data)) return true
       if (publish) useMessagesStore().add({ key: `repository-command:${path}:invalid`, severity: 'error',
@@ -831,9 +848,100 @@ export const useRepositoryStore = defineStore('repository', {
       useMessagesStore().add({ key: `repository-grants:revoke:${identity}`, severity: 'error',
         source: REPOSITORY_GRANTS_COPY.revoke, text: message })
     },
+    reportRepositoryGrantReadFailure(message: string): void {
+      useMessagesStore().add({ key: 'repository-grants:read', severity: 'error',
+        source: REPOSITORY_GRANTS_COPY.loading, text: message })
+    },
+    reportRepositoryGrantAuthorizationFailure(message: string): void {
+      useMessagesStore().add({ key: 'repository-grants:authorize', severity: 'error',
+        source: REPOSITORY_GRANTS_COPY.authorize, text: message })
+    },
+    async readRepositoryGrants(current: () => boolean) {
+      try {
+        const result = await commands.listRepositoryGrants()
+        if (current() && result.status === 'error') this.reportRepositoryGrantReadFailure(result.error.message)
+        else if (current() && result.status === 'ok' && result.data.unreadableCount > 0) this.reportUnreadableRepositoryGrants(result.data.unreadableCount)
+        return result
+      } catch (reason: unknown) {
+        const error = worktreeError(reason)
+        if (current()) this.reportRepositoryGrantReadFailure(error.message)
+        return { status: 'error', error } as const
+      }
+    },
+    async authorizeRepositoryGrant(current: () => boolean) {
+      try {
+        const result = await commands.openRepository()
+        if (current() && result.status === 'error') this.reportRepositoryGrantAuthorizationFailure(result.error.message)
+        return result
+      } catch (reason: unknown) {
+        const error = worktreeError(reason)
+        if (current()) this.reportRepositoryGrantAuthorizationFailure(error.message)
+        return { status: 'error', error } as const
+      }
+    },
+    async revokeRepositoryGrant(identity: string, current: () => boolean) {
+      try {
+        const result = await commands.revokeRepositoryGrant(identity)
+        if (current() && result.status === 'error') this.reportRepositoryGrantRevocationFailure(identity, result.error.message)
+        else if (current() && result.status === 'ok' && !result.data) useMessagesStore().add({ key: `repository-grants:stale:${identity}`,
+          severity: 'warning', source: REPOSITORY_GRANTS_COPY.loading, text: REPOSITORY_GRANTS_COPY.staleNotice })
+        return result
+      } catch (reason: unknown) {
+        const error = worktreeError(reason)
+        if (current()) this.reportRepositoryGrantRevocationFailure(identity, error.message)
+        return { status: 'error', error } as const
+      }
+    },
     reportInvalidBranchHealthDays(repoPath: string | null): void {
       useMessagesStore().add({ key: `branch-health:${repoPath}:days`, severity: 'error',
         source: BRANCH_HEALTH_COPY.heading, text: BRANCH_HEALTH_COPY.invalidDays })
+    },
+    settleRepositoryRefreshFailure(tabId: TabId, path: string, failure: IpcError, retry: () => void): void {
+      const tab = this.resolveTab(tabId)
+      if (tab === null || tab.state.repoPath !== path) return
+      tab.state.refreshError = failure
+      tab.state.refreshState = 'error'
+      useBackgroundTasksStore().recordFailure({ kind: 'refresh', repoPath: path }, failure.message,
+        retryAlways(retry), true, failure.code)
+    },
+    async readRepositorySettings(path: string, current: () => boolean): Promise<{ structuralMergeEnabled: boolean; osSandboxAgentsEnabled: boolean } | null> {
+      try {
+        const result = await commands.getRepositorySettings(path)
+        if (!current() || this.repoPath !== path) return null
+        if (result.status === 'ok') return result.data
+      } catch {
+        if (!current() || this.repoPath !== path) return null
+      }
+      useBackgroundTasksStore().recordFailure({ kind: 'component-progress', repoPath: path,
+        subject: WORKBENCH_COPY.settings, identityKey: 'repository-settings-read' },
+        WORKBENCH_COPY.structuralMergeFailed, null)
+      return null
+    },
+    async setRepositoryStructuralMerge(path: string, enabled: boolean, current: () => boolean): Promise<boolean | null> {
+      try {
+        const result = await commands.setRepositorySettings(path, enabled)
+        if (!current() || this.repoPath !== path) return null
+        if (result.status === 'ok') return result.data.structuralMergeEnabled
+      } catch {
+        if (!current() || this.repoPath !== path) return null
+      }
+      useBackgroundTasksStore().recordFailure({ kind: 'component-progress', repoPath: path,
+        subject: WORKBENCH_COPY.structuralMerge, identityKey: 'structural-merge-setting' },
+        WORKBENCH_COPY.structuralMergeFailed, null)
+      return null
+    },
+    async setRepositoryOsSandboxAgents(path: string, enabled: boolean, current: () => boolean): Promise<boolean | null> {
+      try {
+        const result = await commands.setOsSandboxAgentsEnabled(path, enabled)
+        if (!current() || this.repoPath !== path) return null
+        if (result.status === 'ok') return result.data.osSandboxAgentsEnabled
+      } catch {
+        if (!current() || this.repoPath !== path) return null
+      }
+      useBackgroundTasksStore().recordFailure({ kind: 'component-progress', repoPath: path,
+        subject: WORKBENCH_COPY.agents, identityKey: 'os-sandbox-setting' },
+        WORKBENCH_COPY.osSandboxAgentsFailed, null)
+      return null
     },
     async listDiffFiles(repoPath: string, target: DiffTarget): Promise<Result<DiffFileSummary[], IpcError>> {
       const tasks = useBackgroundTasksStore()
@@ -2605,13 +2713,10 @@ export const useRepositoryStore = defineStore('repository', {
         severity: 'error', source: SUBMODULE_COPY.inspector, text: failure.message })
       return failure
     },
-    publishWorktreeActionNotice(repoPath: string, notice: string): void {
-      useMessagesStore().add({ key: `${repoPath}:${notice}`, severity: 'info',
-        source: WORKTREE_COPY.heading, text: notice })
-    },
     async performWorktreeAction<T>(repoPath: string, identityKey: string,
       operation: () => Promise<Result<T, IpcError>>,
-      partial: { message: string } | null = null): Promise<Result<T, IpcError>> {
+      partial: { message: string } | null = null,
+      notice: string | null = null): Promise<Result<T, IpcError>> {
       const tasks = useBackgroundTasksStore()
       const ownerTabId = this.activeTabId
       const ownerEpoch = this.activeTabEpoch
@@ -2623,7 +2728,11 @@ export const useRepositoryStore = defineStore('repository', {
       try {
         const result = await operation()
         if (!current()) tasks.abandon(task)
-        else if (result.status === 'ok') tasks.settle(task)
+        else if (result.status === 'ok') {
+          tasks.settle(task)
+          if (notice !== null) useMessagesStore().add({ key: `${repoPath}:${notice}`, severity: 'info',
+            source: WORKTREE_COPY.heading, text: notice })
+        }
         else if (result.error.code === 'worktree_removal_partially_succeeded' && partial !== null) {
           tasks.warn({ kind: 'component-progress', repoPath, subject: WORKTREE_COPY.heading,
             identityKey, detail: result.error.message }, partial.message)
@@ -2644,12 +2753,14 @@ export const useRepositoryStore = defineStore('repository', {
         return Promise.resolve({ status: 'error' as const, error })
       }
       return this.performWorktreeAction(repoPath, worktreePath,
-        () => commands.setWorktreeLock(repoPath, { worktreePath, locked, reason: null }))
+        () => commands.setWorktreeLock(repoPath, { worktreePath, locked, reason: null }), null,
+        locked ? WORKTREE_COPY.lockedNotice(worktreePath) : WORKTREE_COPY.unlockedNotice(worktreePath))
     },
     removeWorktreeWithBranch(repoPath: string, worktreePath: string, branchName: string) {
       return this.performWorktreeAction(repoPath, worktreePath,
         () => commands.removeWorktreeWithBranch(repoPath, { worktreePath, branchName }),
-        { message: WORKTREE_COPY.branchSurvives(worktreePath, branchName) })
+        { message: WORKTREE_COPY.branchSurvives(worktreePath, branchName) },
+        WORKTREE_COPY.removedWithBranch(worktreePath, branchName))
     },
     pendingRepositoryLoad(tabId: TabId): Promise<RepositoryLoadResult> | null {
       return loadEntries(toRaw(this)).get(tabId)?.result ?? null

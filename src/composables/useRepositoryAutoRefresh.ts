@@ -12,7 +12,6 @@ import { useRepositoryWatch } from '@/composables/useRepositoryWatch'
 
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import { isRepositoryChangeToken, REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, REPOSITORY_UNAVAILABLE_ERROR_CODES, REFRESH_COPY } from '@/constants/repositoryRefresh'
-import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
 import { useStacksStore } from '@/stores/stacks'
@@ -207,10 +206,7 @@ function createTabController(
             settleUnavailable(failure.message)
             return
           }
-          tab.state.refreshError = failure
-          tab.state.refreshState = 'error'
-          useBackgroundTasksStore().recordFailure({ kind: 'refresh', repoPath: path }, failure.message,
-            retryAlways(() => { void poll('manual') }), true, failure.code)
+          store.settleRepositoryRefreshFailure(tabId, path, failure, () => { void poll('manual') })
         }
       }
     } finally {

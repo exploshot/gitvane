@@ -1,6 +1,5 @@
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { computed } from 'vue';
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks';
 import { STACK_VIEW_COPY, STACK_STEP_LABELS, STACK_ACTIVITY_LABELS, STACK_ACTIVITY_STATE_LABELS } from '@/constants/stackView';
 
 import { shortOid } from '@/constants/oid';
@@ -65,12 +64,7 @@ export function useStackPanelPresentation(context: StackPanelPresentationContext
 
   async function saveStackName(): Promise<void> {
     if (props.repoPath === null || stack.value === null) return
-    const displayName = titleDraft.value.trim()
-    if (displayName.length === 0) {
-      stacks.reportStackNameRequired(props.repoPath, stack.value.id)
-      return
-    }
-    if (await stacks.renameStack(props.repoPath, stack.value, displayName)) editingTitle.value = false
+    if (await stacks.renameStack(props.repoPath, stack.value, titleDraft.value)) editingTitle.value = false
   }
 
   function stackFork(candidate: Stack): string {
@@ -147,11 +141,7 @@ export function useStackPanelPresentation(context: StackPanelPresentationContext
 
   async function openImport(): Promise<void> {
     if (props.repoPath === null) return
-    await stacks.detectImportable(props.repoPath)
-    if (state.value.importDetection.kind === 'importable') importReview.value = true
-    else if (state.value.importDetectionError === null) useBackgroundTasksStore().warn({
-      kind: 'component-progress', repoPath: props.repoPath, subject: STACK_VIEW_COPY.importUnavailable,
-    }, STACK_VIEW_COPY.importUnavailable)
+    if (await stacks.openImportReview(props.repoPath)) importReview.value = true
   }
 
 

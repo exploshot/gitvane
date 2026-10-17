@@ -26,11 +26,11 @@ useStoreStatusTask({ kind: 'component-progress', active: () => inspectionLoading
 useStoreStatusTask({ kind: 'component-progress', active: () => submoduleListState.value === 'loading',
   repoPath: () => repoPath.value, subject: () => SUBMODULE_COPY.loading,
   failure: () => isSchedulerSaturated(submoduleListError.value) ? null : submoduleListError.value?.message ?? null,
-  failureCode: () => submoduleListError.value?.code ?? null })
+  failureCode: () => submoduleListError.value?.code ?? null, publishMessage: false })
 useStoreStatusTask({ kind: 'component-progress', active: () => submoduleInspectState.value === 'loading',
   repoPath: () => repoPath.value, subject: () => SUBMODULE_COPY.loadingInspection,
   identityKey: () => submodulePath.value, failure: () => isSchedulerSaturated(submoduleInspectError.value) ? null : submoduleInspectError.value?.message ?? null,
-  failureCode: () => submoduleInspectError.value?.code ?? null })
+  failureCode: () => submoduleInspectError.value?.code ?? null, publishMessage: false })
 useStoreStatusTask({ kind: 'component-progress', active: () => submoduleSubtreeState.value === 'loading',
   repoPath: () => repoPath.value, subject: () => SUBMODULE_COPY.subtreesLoading,
   failure: () => isSchedulerSaturated(submoduleSubtreeError.value) ? null : submoduleSubtreeError.value?.message ?? null,
@@ -38,5 +38,5 @@ useStoreStatusTask({ kind: 'component-progress', active: () => submoduleSubtreeS
 useStoreStatusTask({ kind: 'component-progress', active: () => submoduleActionPending.value,
   repoPath: () => repoPath.value, subject: () => SUBMODULE_COPY.actionPending,
   identityKey: () => submodulePath.value, failure: () => isSchedulerSaturated(submoduleActionError.value) ? null : submoduleActionError.value?.message ?? null,
-  failureCode: () => submoduleActionError.value?.code ?? null })
+  failureCode: () => submoduleActionError.value?.code ?? null, publishMessage: false })
 }

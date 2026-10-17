@@ -7,11 +7,10 @@ import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_LOCK, PULL_REFUSAL_
 import { isPullOutcome } from '@/composables/usePullOutcome'
 import { pushWarningMessages } from '@/composables/pushWarnings'
 import { TOAST_SUCCESS_MS } from '@/constants/toasts'
-import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { TASK_ABANDONED, TASK_SETTLED, taskFailed } from '@/stores/backgroundTasks'
 import type { BackgroundTaskOutcome, BackgroundTaskStart } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
 import { useCommitOperationsStore } from '@/stores/commitOperations'
-import { useMessagesStore } from '@/stores/messages'
 import type { TabId } from '@/stores/workspace'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { commands } from '@/api/ipcCommands'
@@ -33,10 +32,8 @@ const isPushOutcome = (value: unknown, remoteName: string, branchName: string): 
   && validOid(value.remoteOid)
 
 export function useRepositoryCommands() {
-  const messages = useMessagesStore()
   const repository = useRepositoryStore()
   const commitOperations = useCommitOperationsStore()
-  const tasks = useBackgroundTasksStore()
   const pending = ref(false)
   const error = ref<string | null>(null)
   const errorCode = ref<string | null>(null)
@@ -91,10 +88,9 @@ export function useRepositoryCommands() {
     start: Omit<BackgroundTaskStart, 'repoPath'>, action: (path: string) => Promise<Result<T, IpcError>>, again: () => void,
     outcome: (result: Result<T, IpcError>) => BackgroundTaskOutcome = resultOutcome,
   ) {
-    return (path: string): Promise<Result<T, IpcError>> => tasks.track({ ...start, repoPath: path }, () => action(path), {
-      outcome,
-      retry: { available: () => repository.repoPath === path && !busy.value, run: again },
-    })
+    return (path: string): Promise<Result<T, IpcError>> => repository.trackRepositoryCommand(
+      { ...start, repoPath: path }, () => action(path), outcome,
+      { available: () => repository.repoPath === path && !busy.value, run: again })
   }
 
   async function execute(action: (path: string, current: () => boolean) => Promise<Result<unknown, IpcError>>, validate: (data: unknown) => boolean, onValid?: (data: unknown) => void): Promise<boolean> {
@@ -159,8 +155,7 @@ export function useRepositoryCommands() {
       if (epoch !== requestEpoch || current() === null) return false
       if (!refreshed) {
         error.value = copy.refreshFailed
-        messages.add({ key: `${repository.repoPath}:${copy.refreshFailed}`,
-          severity: 'error', source: copy.error, text: copy.refreshFailed })
+        repository.settleCommandRefreshFailure(repository.repoPath)
         return true
       }
       notice.value = copy.completed
@@ -258,8 +253,7 @@ export function useRepositoryCommands() {
       if (requestEpoch === epoch) {
         pushOutcome.value = data
         pushWarnings.value = warnings
-        warnings.forEach((warning, index) => tasks.warn({ kind: 'push', repoPath,
-          subject: remoteName, identityKey: JSON.stringify([branchName, index]) }, warning))
+        warnings.forEach((warning, index) => repository.warnRepositoryPush(repoPath, remoteName, branchName, warning, index))
       }
       return true
     }).then(success => {
@@ -289,10 +283,7 @@ export function useRepositoryCommands() {
       if (completed) {
         const message = outcome.refusalReason === null ? PULL_STATUS_COPY[outcome.status] : PULL_REFUSAL_COPY[outcome.refusalReason]
         notice.value = message
-        if (repository.repoPath !== null) messages.add({
-          key: `repository-command:${repository.repoPath}:pull:${outcome.status}`,
-          severity: 'info', source: copy.pull, text: message,
-        })
+        if (repository.repoPath !== null) repository.completeRepositoryPullOutcome(repository.repoPath, outcome.status, message)
       }
       return completed && outcome.status !== 'refused' && outcome.status !== 'cancelled'
     } finally { if (requestEpoch === epoch) pullJob.value = null }

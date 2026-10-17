@@ -5,9 +5,8 @@ import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { ref } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
-import { validateAddSubtreeInput } from '@/composables/useSubmodules'
 import { SUBMODULE_COPY, SUBTREE_DEFAULT_REF } from '@/constants/submodules'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useSubmoduleOperationsStore } from '@/stores/submoduleOperations'
 
 const props = defineProps<{ namespace: string, pending: boolean }>()
 const emit = defineEmits<{ submit: [prefix: string, remoteUrl: string, gitRef: string, squash: boolean] }>()
@@ -16,7 +15,7 @@ const prefix = ref('')
 const remoteUrl = ref('')
 const gitRef = ref(SUBTREE_DEFAULT_REF)
 const squash = ref(false)
-const tasks = useBackgroundTasksStore()
+const operations = useSubmoduleOperationsStore()
 
 function reset(): void {
   prefix.value = ''
@@ -26,12 +25,7 @@ function reset(): void {
 }
 
 function submit(): void {
-  const validation = validateAddSubtreeInput(prefix.value, remoteUrl.value)
-  if (validation !== null) {
-    tasks.recordFailure({ kind: 'component-progress', subject: SUBMODULE_COPY.addSubtreeHeading,
-      identityKey: props.namespace }, validation, null, true)
-    return
-  }
+  if (!operations.validateAdd(prefix.value, remoteUrl.value, props.namespace)) return
   emit('submit', prefix.value, remoteUrl.value, gitRef.value.length === 0 ? SUBTREE_DEFAULT_REF : gitRef.value, squash.value)
 }
 

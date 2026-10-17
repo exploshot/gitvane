@@ -52,6 +52,8 @@ import {
 import { STACK_VIEW_COPY, STACK_ROW_COPY, STACK_ROW_PR_STATES, STACK_ROW_REVIEW_STATES, STACK_BRANCH_UNAVAILABLE_REASONS, STACK_BRANCH_UNAVAILABLE_COPY } from '@/constants/stackView'
 import { STACK_OVERRIDE_REJECTION_LABELS, STACK_UNPROJECTED_LABELS } from '@/constants/stackModes'
 import { useRepositoryStore } from '@/stores/repository'
+import { useProvidersStore } from '@/stores/providers'
+import { openChangeRequestInBrowser } from '@/api/remoteBranchReview'
 import { REPOSITORY_GONE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { useMessagesStore, type MessageInput } from '@/stores/messages'
 import { BACKGROUND_TASK_COPY } from '@/constants/backgroundTasks'
@@ -348,6 +350,10 @@ function publishStackFailure(repoPath: string, subject: string, source: string, 
     severity: 'error', source, text: stackRefusalMessage(error), action })
 }
 
+function recordStackUiFailure(repoPath: string | null, subject: string, identityKey: string, message: string): void {
+  useBackgroundTasksStore().recordFailure({ kind: 'component-progress', repoPath, subject, identityKey }, message, null)
+}
+
 function stackLoadRetry(repoPath: string): MessageInput['action'] {
   return { label: BACKGROUND_TASK_COPY.retry, run: async () => {
     const repository = useRepositoryStore()
@@ -521,9 +527,90 @@ export const useStacksStore = defineStore('stacks', {
     },
   },
   actions: {
-    reportStackNameRequired(repoPath: string, stackId: string): void {
-      useMessagesStore().add({ key: `stack-name:${repoPath}:${stackId}`, severity: 'error',
-        source: STACK_VIEW_COPY.renameStack, text: STACK_VIEW_COPY.nameRequired })
+    openBranchHistory(repoPath: string | null, branchName: string): string | null {
+      if (repoPath === null) {
+        recordStackUiFailure(null, STACK_ROW_COPY.openHistory, branchName, STACK_ROW_COPY.historyUnavailable)
+        return null
+      }
+      const tipOid = this.repoState(repoPath).branchSummaries.find((row) => row.branchName === branchName)?.tipOid
+      if (tipOid !== null && tipOid !== undefined) return tipOid
+      recordStackUiFailure(repoPath, STACK_ROW_COPY.openHistory, branchName, STACK_ROW_COPY.historyUnavailable)
+      return null
+    },
+    openBranchDiff(repoPath: string | null, branchName: string): { baseOid: string; tipOid: string } | null {
+      if (repoPath === null) {
+        recordStackUiFailure(null, STACK_ROW_COPY.openDiff, branchName, STACK_ROW_COPY.diffUnavailable)
+        return null
+      }
+      const row = this.repoState(repoPath).branchSummaries.find((candidate) => candidate.branchName === branchName)
+      if (row !== undefined && row.baseOid !== null && row.tipOid !== null) {
+        return { baseOid: row.baseOid, tipOid: row.tipOid }
+      }
+      recordStackUiFailure(repoPath, STACK_ROW_COPY.openDiff, branchName, STACK_ROW_COPY.diffUnavailable)
+      return null
+    },
+    checkTrunkAvailability(repoPath: string | null): void {
+      if (repoPath === null) return
+      const state = this.repoState(repoPath)
+      const candidate = this.selectedStack(repoPath)
+      const repository = useRepositoryStore()
+      if (candidate === null || candidate.nodes.length > 0 || state.loadState !== 'ready' ||
+        repository.repoPath !== repoPath || repository.loadState !== 'ready' ||
+        repository.branchesLoaded && repository.branchLoadError === null &&
+          repository.localBranches.some((branch) => branch.name === candidate.trunkBranch)) return
+      const messages = useMessagesStore()
+      const key = `stack-trunk:${repoPath}:${candidate.id}`
+      if (messages.items.some(item => item.key === key && item.text === STACK_VIEW_COPY.trunkUnavailable)) return
+      messages.add({ key, severity: 'warning',
+        source: STACK_VIEW_COPY.stackOverview, text: STACK_VIEW_COPY.trunkUnavailable })
+    },
+    async openImportReview(repoPath: string): Promise<boolean> {
+      await this.detectImportable(repoPath)
+      const state = this.repoState(repoPath)
+      if (state.importDetection.kind === 'importable') return true
+      if (state.importDetectionError !== null) return false
+      useMessagesStore().add({ key: `stack-import-unavailable:${repoPath}`, severity: 'warning',
+        source: STACK_VIEW_COPY.importUnavailable, text: STACK_VIEW_COPY.importUnavailable })
+      return false
+    },
+    async submitCreateStack(repoPath: string, displayName: string, trunkBranch: string, initialBranch: string): Promise<boolean> {
+      const name = displayName.trim()
+      if (name.length === 0) {
+        recordStackUiFailure(repoPath, STACK_VIEW_COPY.createStackProgress, 'name', STACK_VIEW_COPY.createStackNameRequired)
+        return false
+      }
+      const repository = useRepositoryStore()
+      const branches = repository.repoPath === repoPath && repository.loadState === 'ready' &&
+        repository.branchesLoaded && repository.branchLoadError === null
+        ? repository.localBranches.map((branch) => branch.name) : []
+      if (!branches.includes(trunkBranch) || !branches.includes(initialBranch) || initialBranch === trunkBranch ||
+        this.repoState(repoPath).stacks.some((candidate) => candidate.nodes.some((node) => node.branchName === initialBranch))) {
+        recordStackUiFailure(repoPath, STACK_VIEW_COPY.createStackProgress, 'branch', STACK_VIEW_COPY.createStackBranchRequired)
+        return false
+      }
+      return this.createStack(repoPath, name, trunkBranch, initialBranch)
+    },
+    async openPullRequest(repoPath: string, branchName: string): Promise<void> {
+      const binding = this.selectedStack(repoPath)?.nodes.find((node) => node.branchName === branchName)?.providerBinding
+      if (binding === null || binding === undefined) return
+      const account = useProvidersStore().accounts.find((candidate) =>
+        candidate.kind === binding.provider && candidate.providerAccountId === binding.accountId)
+      if (account === undefined) {
+        recordStackUiFailure(repoPath, STACK_ROW_COPY.openPullRequest, branchName, STACK_ROW_COPY.prOpenFailed)
+        return
+      }
+      try {
+        await openChangeRequestInBrowser(account.connectionId, binding.remoteRepositoryId, binding.changeRequestNumber)
+      } catch {
+        recordStackUiFailure(repoPath, STACK_ROW_COPY.openPullRequest, branchName, STACK_ROW_COPY.prOpenFailed)
+      }
+    },
+    async copyBranchName(repoPath: string, branchName: string): Promise<void> {
+      try {
+        await navigator.clipboard.writeText(branchName)
+      } catch {
+        recordStackUiFailure(repoPath, STACK_ROW_COPY.copyName, branchName, STACK_ROW_COPY.copyFailed)
+      }
     },
     ensureOverlapListener(): void {
       if (!isTauri() || overlapListeners.has(this)) return
@@ -645,17 +732,23 @@ export const useStacksStore = defineStore('stacks', {
       const state = this.repoState(repoPath)
       if (state.renameBusy || state.loadState !== 'ready' ||
         !state.stacks.some((candidate) => candidate.id === stack.id)) return false
+      const name = displayName.trim()
+      if (name.length === 0) {
+        useMessagesStore().add({ key: `stack-name:${repoPath}:${stack.id}`, severity: 'error',
+          source: STACK_VIEW_COPY.renameStack, text: STACK_VIEW_COPY.nameRequired })
+        return false
+      }
       state.renameBusy = true
       const repositoryLoadGeneration = state.repositoryLoadGeneration
       try {
-        const result = await commands.updateStack(repoPath, stack, displayName)
+        const result = await commands.updateStack(repoPath, stack, name)
         if (state.repositoryLoadGeneration !== repositoryLoadGeneration) return false
         if (result.status === 'error') throw result.error
-        if (!isStack(result.data) || result.data.id !== stack.id || result.data.displayName !== displayName) throw malformedPayloadError()
+        if (!isStack(result.data) || result.data.id !== stack.id || result.data.displayName !== name) throw malformedPayloadError()
         await this.afterMutation(repoPath)
         await this.reload(repoPath)
         if (state.loadState !== 'ready') return false
-        return state.stacks.some((candidate) => candidate.id === stack.id && candidate.displayName === displayName)
+        return state.stacks.some((candidate) => candidate.id === stack.id && candidate.displayName === name)
       } catch (reason: unknown) {
         if (state.repositoryLoadGeneration !== repositoryLoadGeneration) return false
         const error = stackIpcError(reason)

@@ -1,22 +1,13 @@
-import { watch, type WatchSource } from 'vue';
+import { onScopeDispose, type WatchSource } from 'vue';
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks';
+import type { ComponentFailureTarget } from '@/stores/backgroundTasks';
 import type { IpcError } from '@/types/generated/bindings';
 
 
 type BackgroundTasks = ReturnType<typeof useBackgroundTasksStore>
 
-export interface ComponentFailureTarget {
-  repoPath?: string | null
-  subject: string
-  identityKey: string
-}
-
 export function schedulerFailureMessage(error: IpcError | null): string | null {
   return error?.message ?? null
-}
-
-export function reportComponentFailure(tasks: BackgroundTasks, target: ComponentFailureTarget, message: string): void {
-  tasks.recordFailure({ kind: 'component-progress', ...target }, message, null)
 }
 
 export function useComponentErrorRouting(
@@ -24,7 +15,5 @@ export function useComponentErrorRouting(
   tasks: BackgroundTasks,
   target: () => ComponentFailureTarget,
 ): void {
-  watch(source, message => {
-    if (message !== null) reportComponentFailure(tasks, target(), message)
-  })
+  onScopeDispose(tasks.observeComponentFailure(source, target))
 }

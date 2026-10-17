@@ -1,4 +1,3 @@
-import { TOAST_COPY } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
 import { computed, nextTick, onBeforeUnmount, useId, watch } from 'vue'
 import { diffFilePath } from '@/composables/useDiffStats'
@@ -261,6 +260,7 @@ useStoreStatusTask({
   repoPath: () => viewPersistence.restoreTask.value?.path ?? null,
   identityKey: () => viewPersistence.restoreTask.value === null ? null
     : JSON.stringify([repository.activeTabId, viewPersistence.restoreTask.value.path]),
+  publishMessage: false,
 })
 watch(() => [workspace.commitRevealRequest, repository.activeTabId, repoPath.value,
   repository.loadState, repository.worktreeLoadState, repository.loadGeneration] as const, () => {
@@ -278,17 +278,19 @@ const persistenceNoticeKey = `${persistenceToastKey}:notice`
 const messages = useMessagesStore()
 let persistenceToastOwner = 0
 let persistenceDisposed = false
+let publishedPersistenceFailure: string | null = null
 watch([tab, diffContextKey], ([surface, comparison], previous) => {
   if (previous !== undefined && (surface !== previous[0] || comparison !== previous[1]) && !restoringView.value) {
     viewPersistence.clearNotice()
   }
 })
 watch([viewStateError, viewStateNotice, repoPath, () => repository.activeTabId, () => repository.loadGeneration], ([error, notice]) => {
-  const owner = ++persistenceToastOwner
   if (error) {
-    toasts.show({ key: persistenceToastKey, kind: 'error', message: error, action: {
-      label: VIEW_STATE_COPY.retry,
-      run: async () => {
+    const failure = JSON.stringify([repoPath.value, repository.activeTabId, repository.loadGeneration, error])
+    if (failure !== publishedPersistenceFailure) {
+      publishedPersistenceFailure = failure
+      const owner = ++persistenceToastOwner
+      workspace.settleViewPersistenceFailure(persistenceToastKey, repoPath.value, error, async () => {
         if (owner !== persistenceToastOwner) return
         const path = repoPath.value
         const tabId = repository.activeTabId
@@ -296,14 +298,16 @@ watch([viewStateError, viewStateNotice, repoPath, () => repository.activeTabId, 
         await viewPersistence.retry()
         await nextTick()
         if (persistenceDisposed || repoPath.value !== path || repository.activeTabId !== tabId || repository.loadGeneration !== generation) return
-        if (viewStateError.value === null) toasts.show({ key: persistenceToastKey, kind: 'success', message: TOAST_COPY.recovered })
-      },
-    } })
+        if (viewStateError.value === null) workspace.completeViewPersistenceRetry(persistenceToastKey)
+      })
+    }
   } else {
+    publishedPersistenceFailure = null
+    persistenceToastOwner += 1
     toasts.remove(persistenceToastKey)
     messages.dismissKey(persistenceToastKey)
   }
-  if (notice) toasts.show({ key: persistenceNoticeKey, kind: 'warning', message: notice })
+  if (notice) workspace.settleViewPersistenceNotice(persistenceNoticeKey, notice)
   else {
     toasts.remove(persistenceNoticeKey)
     messages.dismissKey(persistenceNoticeKey)

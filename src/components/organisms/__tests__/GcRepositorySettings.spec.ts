@@ -8,6 +8,7 @@ import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
 import { PROVIDER_ACCOUNT_LOAD_TOAST_KEY } from '@/constants/providers'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { ProviderAccountView, RemoteEntry } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -115,12 +116,17 @@ describe('GcRepositorySettings integrations', () => {
     commands.getRepositorySettings.mockRejectedValueOnce(new Error('unavailable'))
     const repository = useRepositoryStore()
     repository.repoPath = '/repo/main'
+    const read = vi.spyOn(repository, 'readRepositorySettings')
     const wrapper = mountSettings()
     await flushPromises()
     const toggle = wrapper.find('[data-ui="repo.settings.structural-merge"]')
 
     expect(toggle.text()).toBe(WORKBENCH_COPY.retry)
-    expect(useMessagesStore().items.some(item => item.text === WORKBENCH_COPY.structuralMergeFailed)).toBe(true)
+    expect(read).toHaveBeenCalledWith('/repo/main', expect.any(Function))
+    const failures = useMessagesStore().items.filter(item => item.text === WORKBENCH_COPY.structuralMergeFailed)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
     expect(toggle.attributes('disabled')).toBeUndefined()
     await toggle.trigger('click')
     await flushPromises()
@@ -129,10 +135,63 @@ describe('GcRepositorySettings integrations', () => {
     expect(toggle.text()).toBe(WORKBENCH_COPY.structuralMergeEnabled)
   })
 
+  it('ignores a settings failure from the previous repository', async () => {
+    let finishOld: (value: unknown) => void = () => undefined
+    commands.getRepositorySettings.mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve }))
+    commands.getRepositorySettings.mockResolvedValueOnce({ status: 'ok', data: {
+      structuralMergeEnabled: false, osSandboxAgentsEnabled: true,
+    } })
+    const repository = useRepositoryStore()
+    repository.repoPath = '/repo/main'
+    const wrapper = mountSettings()
+    repository.repoPath = '/repo/other'
+    await flushPromises()
+    const toggle = wrapper.get('[data-ui="repo.settings.structural-merge"]')
+    expect(toggle.text()).toBe(WORKBENCH_COPY.structuralMergeDisabled)
+    expect(commands.getRepositorySettings.mock.calls.length).toBeGreaterThan(0)
+    expect(commands.getRepositorySettings).toHaveBeenCalledTimes(2)
+    finishOld({ status: 'error', error: { code: 'ipc', message: 'Old repository failed' } })
+    await flushPromises()
+    expect(useMessagesStore().items.filter(item => item.text === WORKBENCH_COPY.structuralMergeFailed)).toHaveLength(0)
+    expect(toggle.text()).toBe(WORKBENCH_COPY.structuralMergeDisabled)
+  })
+
+  it('does not publish a pending settings failure after the full view unmounts', async () => {
+    let finishRead: ((value: unknown) => void) | undefined
+    commands.getRepositorySettings.mockImplementationOnce(() => new Promise(resolve => { finishRead = resolve }))
+    useRepositoryStore().repoPath = '/repo/main'
+    const wrapper = mountSettings()
+    wrapper.unmount()
+    finishRead?.({ status: 'error', error: { code: 'ipc', message: 'late failure' } })
+    await flushPromises()
+    expect(commands.getRepositorySettings).toHaveBeenCalledOnce()
+    expect(useMessagesStore().items.filter(item => item.text === WORKBENCH_COPY.structuralMergeFailed)).toHaveLength(0)
+  })
+
+  it('publishes one OS sandbox setting failure from the repository action', async () => {
+    commands.setOsSandboxAgentsEnabled.mockResolvedValueOnce({ status: 'error', error: { code: 'ipc', message: 'denied' } })
+    const repository = useRepositoryStore()
+    repository.repoPath = '/repo/main'
+    const write = vi.spyOn(repository, 'setRepositoryOsSandboxAgents')
+    const wrapper = mountSettings()
+    await flushPromises()
+    const agentsTab = wrapper.findAll('nav button').find(button => button.text() === WORKBENCH_COPY.agents)
+    expect(agentsTab).toBeDefined()
+    await agentsTab!.trigger('click')
+    await wrapper.get('[data-ui="repo.settings.os-sandbox-agents"]').trigger('click')
+    await flushPromises()
+    expect(write).toHaveBeenCalledWith('/repo/main', true, expect.any(Function))
+    const failures = useMessagesStore().items.filter(item => item.text === WORKBENCH_COPY.osSandboxAgentsFailed)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
+  })
+
   it('reloads the saved value after a failed structural merge settings write', async () => {
     commands.setRepositorySettings.mockRejectedValueOnce(new Error('unavailable'))
     const repository = useRepositoryStore()
     repository.repoPath = '/repo/main'
+    const write = vi.spyOn(repository, 'setRepositoryStructuralMerge')
     const wrapper = mountSettings()
     await flushPromises()
     const toggle = wrapper.find('[data-ui="repo.settings.structural-merge"]')
@@ -140,7 +199,11 @@ describe('GcRepositorySettings integrations', () => {
     await toggle.trigger('click')
     await flushPromises()
     expect(toggle.text()).toBe(WORKBENCH_COPY.retry)
-    expect(useMessagesStore().items.some(item => item.text === WORKBENCH_COPY.structuralMergeFailed)).toBe(true)
+    expect(write).toHaveBeenCalledWith('/repo/main', false, expect.any(Function))
+    const failures = useMessagesStore().items.filter(item => item.text === WORKBENCH_COPY.structuralMergeFailed)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
     expect(toggle.attributes('disabled')).toBeUndefined()
     await toggle.trigger('click')
     await flushPromises()
@@ -148,6 +211,22 @@ describe('GcRepositorySettings integrations', () => {
     expect(commands.setRepositorySettings).toHaveBeenCalledTimes(1)
     expect(commands.getRepositorySettings).toHaveBeenCalledTimes(2)
     expect(toggle.text()).toBe(WORKBENCH_COPY.structuralMergeEnabled)
+  })
+
+  it('does not publish a stale structural merge write after switching repositories', async () => {
+    let finishOld: (value: unknown) => void = () => undefined
+    commands.setRepositorySettings.mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve }))
+    const repository = useRepositoryStore()
+    repository.repoPath = '/repo/main'
+    const wrapper = mountSettings()
+    await flushPromises()
+    await wrapper.get('[data-ui="repo.settings.structural-merge"]').trigger('click')
+    repository.repoPath = '/repo/other'
+    await flushPromises()
+    expect(commands.setRepositorySettings.mock.calls.length).toBeGreaterThan(0)
+    finishOld({ status: 'error', error: { code: 'ipc', message: 'Old write failed' } })
+    await flushPromises()
+    expect(useMessagesStore().items.filter(item => item.text === WORKBENCH_COPY.structuralMergeFailed)).toHaveLength(0)
   })
 
   it('keeps unloaded repository metadata out of the detached and no-remotes states', async () => {

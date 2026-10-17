@@ -20,6 +20,7 @@ afterEach(() => { document.body.innerHTML = '' })
 const GRANT_A = { identity: 'a', canonicalPath: '/repos/a', grantedAtUnixSeconds: 1_700_000_000, active: true, identityChanged: false } as RepositoryGrantView
 const GRANT_B = { identity: 'b', canonicalPath: '/repos/b', grantedAtUnixSeconds: 1_700_000_500, active: false, identityChanged: false } as RepositoryGrantView
 const EXPECTED_GRANT_COUNT = 2
+const EXPECTED_OVERLAP_REQUESTS = 2
 const IPC_ERROR: IpcError = { code: 'ipc', message: 'refused' }
 
 function mountPanel() {
@@ -87,6 +88,37 @@ describe('GcRepositoryGrantsPanel', () => {
     expect(error.exists()).toBe(false)
     expect(wrapper.text()).not.toContain(IPC_ERROR.message)
     expect(useMessagesStore().items.at(-1)?.text).toBe(IPC_ERROR.message)
+    const failures = useMessagesStore().items.filter(item => item.key === 'repository-grants:read')
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+  })
+
+  it('does not publish an older list failure after authorization loads newer grants', async () => {
+    let finishOld: (value: unknown) => void = () => undefined
+    listRepositoryGrants.mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve }))
+    listRepositoryGrants.mockResolvedValueOnce({ status: 'ok', data: { grants: [GRANT_A], unreadableCount: 0 } })
+    openRepository.mockResolvedValue({ status: 'ok', data: { kind: 'local', path: GRANT_A.canonicalPath } })
+    const wrapper = mountPanel()
+    await wrapper.get('[data-ui="repo.grants.authorize"]').trigger('click')
+    await flushPromises()
+    const rows = wrapper.findAll('[data-ui="repo.grants.row"]')
+    expect(rows.length).toBeGreaterThan(0)
+    expect(listRepositoryGrants.mock.calls.length).toBeGreaterThan(0)
+    expect(listRepositoryGrants).toHaveBeenCalledTimes(EXPECTED_OVERLAP_REQUESTS)
+    finishOld({ status: 'error', error: IPC_ERROR })
+    await flushPromises()
+    expect(useMessagesStore().items.filter(item => item.text === IPC_ERROR.message)).toHaveLength(0)
+  })
+
+  it('does not publish a list failure after the full grants panel unmounts', async () => {
+    let finishRead: ((value: unknown) => void) | undefined
+    listRepositoryGrants.mockImplementationOnce(() => new Promise(resolve => { finishRead = resolve }))
+    const wrapper = mountPanel()
+    wrapper.unmount()
+    finishRead?.({ status: 'error', error: IPC_ERROR })
+    await flushPromises()
+    expect(listRepositoryGrants).toHaveBeenCalledOnce()
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('does not revoke until the confirmation dialog is confirmed', async () => {
@@ -128,7 +160,9 @@ describe('GcRepositoryGrantsPanel', () => {
     await wrapper.find('[data-ui="repo.grants.confirm.confirm"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-ui="repo.grants.stale-notice"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text === REPOSITORY_GRANTS_COPY.staleNotice)).toBe(true)
+    const notices = useMessagesStore().items.filter(item => item.text === REPOSITORY_GRANTS_COPY.staleNotice)
+    expect(notices).toHaveLength(1)
+    expect(notices[0]?.key).toBe('repository-grants:stale:a')
     expect(wrapper.find('[data-ui="repo.grants.confirm.confirm"]').exists()).toBe(true)
   })
 

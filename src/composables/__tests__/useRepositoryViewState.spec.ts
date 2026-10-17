@@ -50,6 +50,19 @@ function mountState() {
 }
 
 describe('useRepositoryViewState', () => {
+  it('records one workspace view failure while the mounted consumer remains visible', async () => {
+    const state = mountState()
+    await nextTick()
+    state.persistence.viewStateError.value = 'Saved view storage failed'
+    await nextTick()
+    state.persistence.viewStateNotice.value = 'Saved file selection changed'
+    await nextTick()
+    const failures = useMessagesStore().items.filter(item => item.text === 'Saved view storage failed')
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+    state.wrapper.unmount()
+  })
+
   it('clears the saved-view notice from the message centre when the view changes', async () => {
     const state = mountState()
     await nextTick()

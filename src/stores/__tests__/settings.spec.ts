@@ -476,7 +476,7 @@ describe('settings store', () => {
     if (firstSessionToast === undefined) throw new Error('Missing session failure toast')
     toasts.dismiss(firstSessionToast.id)
     settings.reportSessionError('restore')
-    expect(toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRestore)?.message).toBe(`${SETTINGS_COPY.sessionRestoreFailed} (${MESSAGE_COPY.repeated(2)})`)
+    expect(toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRestore)?.message).toBe(SETTINGS_COPY.sessionRestoreFailed)
   })
 
   it('surfaces a rejected save promise and restores the previous value', async () => {

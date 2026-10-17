@@ -8,6 +8,7 @@ import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh
 import { clearGraphSeedFilters, seedGraphFilter } from '@/composables/graphSeedFilter'
 import { REPOSITORY_REFRESH, REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import type { RepositoryLoadResult } from '@/stores/repository'
 import { useStacksStore } from '@/stores/stacks'
 import { linearStackFixture } from '@/tests/support/stackFixtures'
@@ -406,10 +407,15 @@ describe('automatic repository refresh', () => {
     const failure = { code: 'future_error_code', message: 'Authentication expired' }
     getToken.mockRejectedValueOnce(failure)
     const { store, refresh } = setup()
+    const settle = vi.spyOn(store, 'settleRepositoryRefreshFailure')
     await flushPromises()
+    expect(settle).toHaveBeenCalledOnce()
     expect(store.refreshState).toBe('error')
     expect(store.refreshError).toEqual({ code: 'ipc', message: failure.message })
     expect(refresh).not.toHaveBeenCalled()
+    const messages = useMessagesStore().items.filter(item => item.text === failure.message)
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.count).toBe(1)
   })
   it('uses the refresh fallback for a rejected token check with an empty message', async () => {
     getToken.mockRejectedValueOnce({ code: 'future_error_code', message: '' })

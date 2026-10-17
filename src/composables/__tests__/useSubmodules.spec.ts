@@ -1,8 +1,9 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { defineComponent, nextTick } from 'vue'
+import { defineComponent, h, nextTick } from 'vue'
 
+import GcRepositorySubmoduleSettings from '@/components/organisms/GcRepositorySubmoduleSettings.vue'
 import { isValidSubtreePrefix, useSubmodules, validateAddSubtreeInput } from '@/composables/useSubmodules'
 import {
   SUBMODULE_CANCELLATION_REASON,
@@ -129,6 +130,7 @@ describe('submodule listing', () => {
     await flushPromises()
     expect(submodules.listState.value).toBe('error')
     expect(submodules.listError.value).toEqual({ code: 'git', message: 'Cancellation was refused' })
+    expect(useMessagesStore().items).toHaveLength(1)
     expect(submodules.uncancelledJobs.value).toHaveLength(1)
     expect(submodules.uncancelledJobs.value).toContainEqual({
       queryKey: expect.stringContaining(SUBMODULE_LIST_JOB_PREFIX),
@@ -139,6 +141,60 @@ describe('submodule listing', () => {
     expect(submodules.uncancelledJobs.value).toHaveLength(0)
   })
 
+  it('keeps the full settings consumer idle after stale cleanup cancellation fails', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const repository = useRepositoryStore()
+    repository.$patch({ repoPath: REPO })
+    let submodules!: ReturnType<typeof useSubmodules>
+    const Consumer = defineComponent({
+      setup() {
+        submodules = useSubmodules()
+        return () => h(GcRepositorySubmoduleSettings, {
+          submodules: submodules.entries.value,
+          submoduleState: submodules.listState.value,
+          submoduleError: submodules.listError.value,
+          submoduleIssues: submodules.issues.value,
+          submoduleTruncation: submodules.truncation.value,
+          selectedSubmodule: submodules.selectedPath.value,
+          submoduleEntry: submodules.selectedEntry.value,
+          submoduleInspection: submodules.inspection.value,
+          submoduleInspectState: submodules.inspectState.value,
+          submoduleInspectError: submodules.inspectError.value,
+          submoduleIssuesFor: (path: string) => submodules.issuesFor(path),
+          submoduleOpenable: submodules.openable.value,
+          submoduleActionPending: false,
+          submoduleActionError: submodules.actionError.value,
+          repoPath: repository.repoPath,
+          subtrees: submodules.subtrees.value,
+          subtreeComplete: submodules.subtreeComplete.value,
+          subtreeState: submodules.subtreeState.value,
+          subtreeError: submodules.subtreeError.value,
+          isSubtreePullPending: (path: string) => submodules.isActionPending(path),
+          isAddSubtreePending: false,
+          onReloadSubmodules: () => { void submodules.reload() },
+        })
+      },
+    })
+    const wrapper = mount(Consumer, { attachTo: document.body, global: { plugins: [pinia] } })
+    const pending = listingPromise()
+    listSubmodules.mockReturnValueOnce(pending.promise)
+    cancelJob.mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'Cleanup cancellation failed' } })
+    await wrapper.get('[data-ui="repo.settings.submodules.refresh"]').trigger('click')
+    await flushPromises()
+    expect(listSubmodules).toHaveBeenCalledOnce()
+    repository.$patch({ repoPath: '/other-repo' })
+    await flushPromises()
+    expect(cancelJob).toHaveBeenCalledOnce()
+    expect(submodules.listState.value).toBe('idle')
+    expect(submodules.listError.value).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
+    pending.resolve({ status: 'ok', data: listing() })
+    await flushPromises()
+    expect(submodules.listState.value).toBe('idle')
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
   it('reports a failed listing without leaving the pane loading', async () => {
     const { submodules } = setup()
     listSubmodules.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Repository is unavailable' } })
@@ -146,6 +202,7 @@ describe('submodule listing', () => {
     expect(submodules.listState.value).toBe('error')
     expect(submodules.listError.value?.message).toBe('Repository is unavailable')
     expect(submodules.entries.value).toEqual([])
+    expect(useMessagesStore().items).toHaveLength(1)
   })
 
   it('preserves the code and message of a rejected listing', async () => {
@@ -155,6 +212,7 @@ describe('submodule listing', () => {
     await submodules.load()
     expect(submodules.listState.value).toBe('error')
     expect(submodules.listError.value).toEqual(failure)
+    expect(useMessagesStore().items).toHaveLength(1)
   })
 
   it.each([
@@ -221,6 +279,18 @@ describe('submodule listing', () => {
 })
 
 describe('submodule inspection', () => {
+  it('publishes one warning for a refusal seen in both listing and inspection', async () => {
+    const { submodules } = setup()
+    const refused = entry({ presence: { kind: 'refused', reason: 'gitdirEscapesRepository' } })
+    listSubmodules.mockResolvedValue({ status: 'ok', data: listing({ entries: [refused] }) })
+    inspectSubmodule.mockResolvedValue({ status: 'ok', data: inspection({ entry: refused,
+      checkout: { kind: 'refused', reason: 'gitdirEscapesRepository' } }) })
+    await submodules.load()
+    expect(submodules.entries.value.length).toBeGreaterThan(0)
+    await submodules.select(PATH)
+    expect(useMessagesStore().items).toHaveLength(1)
+  })
+
   it('inspects only the selected path and never switches the active repository', async () => {
     const { store, submodules } = setup()
     listSubmodules.mockResolvedValue({ status: 'ok', data: listing() })
@@ -466,6 +536,7 @@ describe('subtree listing', () => {
     await nextTick()
     expect(useMessagesStore().items.some(item => item.text === 'Subtree scan failed')).toBe(true)
     expect(submodules.subtrees.value).toEqual([])
+    expect(useMessagesStore().items).toHaveLength(1)
   })
 
   it('rejects an invalid subtree payload', async () => {
@@ -542,6 +613,7 @@ describe('submodule actions', () => {
     expect(submodules.actionError.value?.message).toBe('Init refused')
     expect(submodules.isActionPending(PATH)).toBe(false)
     expect(listSubmodules).not.toHaveBeenCalled()
+    expect(useMessagesStore().items).toHaveLength(1)
   })
 
   it('surfaces a thrown bridge error as a typed IpcError', async () => {
@@ -550,6 +622,7 @@ describe('submodule actions', () => {
     const succeeded = await submodules.removeSubmodule(PATH)
     expect(succeeded).toBe(false)
     expect(submodules.actionError.value?.message).toBe('bridge closed')
+    expect(useMessagesStore().items).toHaveLength(1)
   })
 
   it('refuses a second concurrent action on the same path', async () => {
@@ -577,6 +650,7 @@ describe('submodule actions', () => {
     expect(succeeded).toBe(false)
     expect(submodules.actionError.value).toBeNull()
     expect(submodules.isActionPending(PATH)).toBe(false)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('refuses an action when no repository is open', async () => {
@@ -645,6 +719,7 @@ describe('subtree actions', () => {
     expect(submodules.actionError.value?.message).toBe('Add refused')
     expect(submodules.isActionPending(SUBTREE_ADD_ACTION_KEY)).toBe(false)
     expect(listSubtrees).not.toHaveBeenCalled()
+    expect(useMessagesStore().items).toHaveLength(1)
   })
 
   it('surfaces a typed IpcError from a failed pull without refreshing', async () => {
@@ -655,6 +730,7 @@ describe('subtree actions', () => {
     expect(submodules.actionError.value?.message).toBe('Pull refused')
     expect(submodules.isActionPending(`${SUBTREE_PULL_ACTION_KEY_PREFIX}${PREFIX}`)).toBe(false)
     expect(listSubtrees).not.toHaveBeenCalled()
+    expect(useMessagesStore().items).toHaveLength(1)
   })
 
   it('drops a stale addSubtree result after a repository switch', async () => {

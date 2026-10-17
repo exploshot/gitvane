@@ -1,0 +1,51 @@
+import { defineStore } from 'pinia'
+
+import { commands } from '@/api/ipcCommands'
+import { INSIGHTS_COPY } from '@/constants/repositoryInsights'
+import { REMOTE_SESSION_ERROR_CODES, REPOSITORY_GONE_ERROR_CODES } from '@/constants/repositoryRefresh'
+import { useMessagesStore } from '@/stores/messages'
+import type { ActivityQuery, IpcError, RepositoryActivity } from '@/types/generated/bindings'
+
+interface IndexRead {
+  snapshot: string | null
+  error: IpcError | null
+}
+
+interface ActivityRead {
+  data: RepositoryActivity | null
+  error: IpcError | null
+}
+
+export const useRepositoryInsightsStore = defineStore('repositoryInsights', {
+  actions: {
+    reportReadFailure(path: string, error: IpcError, current: () => boolean): void {
+      if (!current() || REPOSITORY_GONE_ERROR_CODES.has(error.code) || REMOTE_SESSION_ERROR_CODES.has(error.code)) return
+      useMessagesStore().add({ key: JSON.stringify(['repository-insights', path, error.code]),
+        severity: 'error', source: INSIGHTS_COPY.heading, text: `${error.code}: ${error.message}` })
+    },
+    async readIndex(path: string, current: () => boolean): Promise<IndexRead> {
+      try {
+        const result = await commands.getCommitIndexStatus(path, null, false)
+        if (result.status === 'ok') return { snapshot: result.data.snapshot, error: null }
+        this.reportReadFailure(path, result.error, current)
+        return { snapshot: null, error: result.error }
+      } catch {
+        const error: IpcError = { code: 'ipc', message: INSIGHTS_COPY.failed }
+        this.reportReadFailure(path, error, current)
+        return { snapshot: null, error }
+      }
+    },
+    async readActivity(path: string, token: string, query: ActivityQuery, current: () => boolean): Promise<ActivityRead> {
+      try {
+        const result = await commands.getRepositoryActivity(path, token, query)
+        if (result.status === 'ok') return { data: result.data, error: null }
+        this.reportReadFailure(path, result.error, current)
+        return { data: null, error: result.error }
+      } catch {
+        const error: IpcError = { code: 'ipc', message: INSIGHTS_COPY.failed }
+        this.reportReadFailure(path, error, current)
+        return { data: null, error }
+      }
+    },
+  },
+})

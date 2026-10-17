@@ -8,12 +8,14 @@ import { KEYBOARD_BINDING_COPY, KEYBOARD_SHORTCUTS, keyboardBindingConflict, set
 import { DEFAULT_PERFORMANCE_SETTINGS, PERFORMANCE_COPY, PERFORMANCE_FIELDS } from '@/constants/performance'
 import type { PerformanceKey } from '@/constants/performance'
 import { ACCENT_DOCUMENT_ATTRIBUTE, AGENT_SETTINGS_DEFAULT_CONCURRENCY, AGENT_SETTINGS_MAX_CONCURRENCY, AGENT_SETTINGS_MIN_CONCURRENCY, AGENT_SETTINGS_COPY, CONTENT_WIDTH_DOCUMENT_ATTRIBUTE, DEFAULT_INTERFACE_SCALE_PERCENT, DEFAULT_UI_FONT_SIZE_PX, DENSITY_DOCUMENT_ATTRIBUTE, FIRST_PERSIST_GENERATION, FIRST_SESSION_COUNT_SEQUENCE, INTERFACE_SCALE_STEP_PERCENT, MAX_INTERFACE_SCALE_PERCENT, MAX_UI_FONT_SIZE_PX, MIN_INTERFACE_SCALE_PERCENT, MIN_UI_FONT_SIZE_PX, SANDBOX_DEFAULT_CPU, SANDBOX_DEFAULT_MEMORY_BYTES, SANDBOX_DEFAULT_OUTPUT_BYTES, SANDBOX_DEFAULT_RUNTIME_SECONDS, SANDBOX_MAX_CPU, SANDBOX_MAX_MEMORY_BYTES, SANDBOX_MAX_OUTPUT_BYTES, SANDBOX_MAX_RUNTIME_SECONDS, SANDBOX_MIN_CPU, SANDBOX_MIN_MEMORY_BYTES, SANDBOX_MIN_OUTPUT_BYTES, SANDBOX_MIN_RUNTIME_SECONDS, SETTINGS_COPY, SETTINGS_TOAST_KEYS, THEME_DOCUMENT_ATTRIBUTE, THEME_PREFERENCE_DOCUMENT_ATTRIBUTE, UI_FONT_OFFSET_TOKEN, UI_FONT_SIZE_TOKEN } from '@/constants/settings'
-import type { AgentSettingsStatus, AppSettings, ApplicationIdentity, AppearanceTheme, BranchIntegrationDefault, StoreIdentity, SurfaceDensity } from '@/types/generated/bindings'
+import type { AgentSettingsStatus, AppSettings, ApplicationIdentity, AppearanceTheme, BranchIntegrationDefault, StoreIdentity, SurfaceDensity, WorkspaceSession } from '@/types/generated/bindings'
 import { commands } from '@/api/ipcCommands'
 import { useToastStore } from '@/stores/toasts'
 import { readStoredJson } from '@/utils/storedJson'
 import { applyInterfaceScale } from '@/composables/interfaceScale'
 import { useMessagesStore } from '@/stores/messages'
+import { errorMessage } from '@/utils/ipcError'
+import { LOCAL_PULL_REQUEST_SESSION_PREFIX, localPullRequestIdFromSurface } from '@/constants/localPullRequests'
 
 export type ResolvedAppSettings = AppSettings & { diffLayout: DiffMode } & Required<Pick<AppSettings, 'performance' | 'keyboard' | 'agents' | 'sandboxing' | 'worktrees'>>
 
@@ -36,6 +38,11 @@ interface SettingsStoreState {
 let persistChain: Promise<unknown> = Promise.resolve()
 const settingsLoads = new WeakMap<object, Promise<boolean>>()
 let systemThemeQuery: MediaQueryList | null = null
+
+function sessionFailureDetail(reason: unknown): string | undefined {
+  if (typeof reason === 'string' && reason.trim().length > 0) return reason
+  return errorMessage(reason, null) ?? undefined
+}
 
 function defaultSettings(): ResolvedAppSettings {
   return {
@@ -147,6 +154,50 @@ export const useSettingsStore = defineStore('settings', {
     },
   },
   actions: {
+    async saveWorkspaceSession(snapshot: WorkspaceSession): Promise<boolean> {
+      try {
+        const result = await commands.saveWorkspaceSession(snapshot)
+        if (result.status === 'error') {
+          this.reportSessionError('save', result.error.message)
+          return false
+        }
+      } catch (reason: unknown) {
+        this.reportSessionError('save', sessionFailureDetail(reason))
+        return false
+      }
+      this.setSavedWorkspaceTabCount(snapshot.tabs.length)
+      return true
+    },
+    async readWorkspaceSession(maxAttempts: number): Promise<WorkspaceSession | null | undefined> {
+      let detail: string | undefined
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+        try {
+          const result = await commands.getWorkspaceSession()
+          if (result.status === 'ok') return result.data
+          detail = result.error.message
+        } catch (reason: unknown) {
+          detail = sessionFailureDetail(reason)
+        }
+      }
+      this.reportSessionError('restore', detail)
+      return undefined
+    },
+    validateWorkspaceSession(session: WorkspaceSession): boolean {
+      const invalid = session.tabs.some(tab => {
+        const localReviewId = localPullRequestIdFromSurface(tab.surface)
+        const hasRepository = tab.repositoryPath !== null && tab.repositoryPath !== undefined
+        if (tab.surface.startsWith(LOCAL_PULL_REQUEST_SESSION_PREFIX)) {
+          return localReviewId === null || !hasRepository || tab.review != null
+        }
+        return hasRepository === (tab.review != null)
+      })
+      if (invalid) this.reportSessionError('restore', SETTINGS_COPY.sessionInvalid)
+      return !invalid
+    },
+    completeSessionRestoration(available: boolean, reason: string): void {
+      if (available) this.clearSessionError()
+      else this.reportSessionError('restore', reason)
+    },
     publishAgentStatusFailure(): void {
       useToastStore().show({ key: SETTINGS_TOAST_KEYS.agentStatus, kind: 'error', message: AGENT_SETTINGS_COPY.statusFailed })
     },
@@ -434,19 +485,25 @@ export const useSettingsStore = defineStore('settings', {
     reportSessionError(operation: 'save' | 'restore', detail?: string): void {
       const saving = operation === 'save'
       const message = saving ? SETTINGS_COPY.sessionSaveFailed : SETTINGS_COPY.sessionRestoreFailed
+      const key = saving ? SETTINGS_TOAST_KEYS.sessionSave : SETTINGS_TOAST_KEYS.sessionRestore
+      const action = {
+        label: SETTINGS_COPY.retrySession,
+        run: async () => {
+          const persistence = await import('@/composables/useSessionPersistence')
+          await persistence.retrySessionPersistence()
+        },
+      }
+      useMessagesStore().add({ key, severity: 'error',
+        source: saving ? SETTINGS_COPY.sessionSaveSource : SETTINGS_COPY.sessionRestoreSource,
+        text: message, detail, action }, { toast: false })
       useToastStore().show({
-        key: saving ? SETTINGS_TOAST_KEYS.sessionSave : SETTINGS_TOAST_KEYS.sessionRestore,
+        key,
         kind: 'error',
         message,
+        journaled: true,
         source: saving ? SETTINGS_COPY.sessionSaveSource : SETTINGS_COPY.sessionRestoreSource,
         details: detail,
-        action: {
-          label: SETTINGS_COPY.retrySession,
-          run: async () => {
-            const persistence = await import('@/composables/useSessionPersistence')
-            await persistence.retrySessionPersistence()
-          },
-        },
+        action,
       })
     },
     clearSessionError(): void {

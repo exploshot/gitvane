@@ -89,6 +89,20 @@ describe('worktree inspection', () => {
     expect(store.worktreeRows[0].state).toEqual(expected)
     expect(inspection.error.value).toBeNull()
   })
+  it('publishes one message for a missing deferred worktree state', async () => {
+    const { store, inspection } = setup()
+    store.worktreeRows[0].state = null
+    vi.spyOn(store, 'loadWorktrees').mockResolvedValue(undefined)
+    getWorktreeState.mockResolvedValue({ status: 'error', error: {
+      code: 'worktree_not_a_working_tree', message: 'Worktree was removed',
+    } })
+    await inspection.inspect('/worktree')
+    await nextTick()
+    expect(getWorktreeState).toHaveBeenCalledOnce()
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.text).toBe('Worktree was removed')
+  })
   it('reads a known checkout without changing the active repository or staging', async () => {
     const { store, inspection } = setup()
     listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile] })
@@ -99,6 +113,14 @@ describe('worktree inspection', () => {
     expect(store.repoPath).toBe('/repo')
     expect(store.diffFiles).toEqual([])
     expect(store.stagingPending).toEqual({})
+  })
+  it('publishes one message when a diff listing fails', async () => {
+    const { inspection } = setup()
+    listDiffFiles.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Diff unavailable' } })
+    await inspection.inspect('/worktree')
+    expect(inspection.error.value?.message).toBe('Diff unavailable')
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.text).toBe('Diff unavailable')
   })
   it.each(['returned', 'rejected'] as const)('leaves a %s superseded list unloaded until the next result', async outcome => {
     const { inspection } = setup()

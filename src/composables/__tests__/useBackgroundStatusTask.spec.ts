@@ -6,6 +6,7 @@ import { defineComponent, h, nextTick, ref } from 'vue'
 import { useBackgroundStatusRequest, useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 
 enableAutoUnmount(afterEach)
 
@@ -108,4 +109,25 @@ it('leaves a superseded status request loading and abandons its task', async () 
   expect(abandon).toHaveBeenCalledOnce()
   expect(store.tasks).toHaveLength(0)
   expect(store.failures).toHaveLength(0)
+})
+
+it('publishes one request failure from the background task store with the full consumer mounted', async () => {
+  const pinia = createPinia()
+  const tasks = useBackgroundTasksStore(pinia)
+  const createStatusRequest = vi.spyOn(tasks, 'createStatusRequest')
+  const request = vi.fn().mockRejectedValue(new Error('offline'))
+  const wrapper = mount(defineComponent({
+    setup() {
+      const status = useBackgroundStatusRequest({ kind: 'component-progress', subject: () => 'Loading fixture',
+        identityKey: () => '/first', request, unavailable: null, failureMessage: 'Unavailable' })
+      status.reload()
+      return () => h('div', { 'data-phase': status.phase.value })
+    },
+  }), { global: { plugins: [pinia] } })
+  await flushPromises()
+  expect(createStatusRequest).toHaveBeenCalledOnce()
+  const messages = useMessagesStore(pinia).items.filter(item => item.text === 'offline')
+  expect(messages).toHaveLength(1)
+  expect(messages[0]?.count).toBe(1)
+  wrapper.unmount()
 })

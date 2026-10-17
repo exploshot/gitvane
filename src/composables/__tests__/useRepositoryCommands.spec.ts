@@ -175,11 +175,16 @@ describe('repository commands', () => {
     expect(actions.error.value).toBeNull()
   })
   it('distinguishes successful mutation from failed refresh to avoid resubmitting the draft', async () => {
-    const { actions, refresh } = setup()
+    const { actions, repository, refresh } = setup()
+    const settle = vi.spyOn(repository, 'settleCommandRefreshFailure')
     mocks.createCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
     refresh.mockResolvedValue(false)
     expect(await actions.commit('message', 'Reviewer', 'reviewer@example.test')).toBe(true)
     expect(actions.error.value).toBe(REPOSITORY_COMMAND_COPY.refreshFailed)
+    expect(settle).toHaveBeenCalledOnce()
+    const failures = useMessagesStore().items.filter(item => item.text === REPOSITORY_COMMAND_COPY.refreshFailed)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
   })
   it('accepts a refresh superseded by a completed repository refresh', async () => {
     const { actions, repository, refresh } = setup()

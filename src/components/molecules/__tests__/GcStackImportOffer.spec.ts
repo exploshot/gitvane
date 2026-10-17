@@ -4,11 +4,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcStackImportOffer from '@/components/organisms/GcStackImportOffer.vue'
 import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
+import { GRAPHITE_CAPTURED_BRANCHES, graphiteForkImportPreviewFixture, graphiteLongNameImportPreviewFixture } from '@/components/molecules/__tests__/graphiteImportFixtures'
 import type { ForeignStackProbeResult } from '@/composables/useStackPlan'
 import { STACK_COPY } from '@/constants/stacks'
 import { ipcForeignStackSource, useStacksStore } from '@/stores/stacks'
 import { useMessagesStore } from '@/stores/messages'
-import { diamondStackFixture, graphiteImportPreviewFixture, GRAPHITE_TOOL, partiallyRetainedImportPreviewFixture } from '@/tests/support/stackFixtures'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import {
+  diamondStackFixture, graphiteImportPreviewFixture, GRAPHITE_TOOL,
+  partiallyRetainedImportPreviewFixture,
+} from '@/tests/support/stackFixtures'
 import type { IpcError } from '@/types/generated/bindings'
 
 const mocks = vi.hoisted(() => ({ previewStackImport: vi.fn(), confirmStackImport: vi.fn() }))
@@ -35,6 +40,19 @@ describe('foreign stack import offer priority', () => {
     setActivePinia(createPinia())
     mocks.previewStackImport.mockReset()
     mocks.confirmStackImport.mockReset()
+  })
+
+  it('tracks import detection in Background jobs without inline progress', async () => {
+    const pending = deferred<ForeignStackProbeResult[]>()
+    const store = useStacksStore()
+    const tasks = useBackgroundTasksStore()
+    const wrapper = mount(GcStackImportOffer, { props: { repoPath: REPO_PATH } })
+    const detection = store.detectImportable(REPO_PATH, { detect: () => pending.promise })
+    expect(tasks.tasks.filter((task) => task.subject === STACK_COPY.importDetectionProgress)).toHaveLength(1)
+    expect(wrapper.find('[data-ui="stacks.import-busy"]').exists()).toBe(false)
+    pending.resolve([])
+    await detection
+    expect(tasks.tasks.filter((task) => task.subject === STACK_COPY.importDetectionProgress)).toHaveLength(0)
   })
 
   it('shows a pending import before the handoff and exposes Dismiss when the offer is dismissed', async () => {
@@ -349,6 +367,49 @@ describe('foreign stack import offer priority', () => {
     expect(wrapper.find('[data-stack-import-unowned]').exists()).toBe(false)
     expect(wrapper.get(`[data-stack-edge-child="${excludedChild.branchName}"]`)
       .attributes('data-stack-edge-parent')).toBe(excludedChild.parentBranch)
+  })
+
+  it('NGG-1985 renders independent import stacks on one trunk-rooted preview', () => {
+    const { trunk, firstRoot, firstTip, secondRoot } = GRAPHITE_CAPTURED_BRANCHES
+    const preview = graphiteForkImportPreviewFixture()
+    expect(preview.stacks).toHaveLength(2)
+    useStacksStore().repoState(REPO_PATH).importDetection = { kind: 'importable', tool: GRAPHITE_TOOL, preview }
+    const wrapper = mount(GcStackImportOffer, { props: { repoPath: REPO_PATH } })
+    const mini = wrapper.get('[data-stack-import-mini]')
+    expect(mini.findAllComponents(GcStackLaneGraph)).toHaveLength(1)
+    const rows = mini.findAll('[data-branch]')
+    expect(rows).toHaveLength(4)
+    expect(rows.at(-1)?.attributes('data-branch')).toBe(trunk)
+    const trunkEdges = mini.findAll(`[data-stack-edge-parent="${trunk}"]`)
+    expect(trunkEdges).toHaveLength(2)
+    expect(trunkEdges.map((edge) => edge.attributes('data-stack-edge-child')).sort()).toEqual([firstRoot, secondRoot].sort())
+    expect(mini.get(`[data-stack-edge-child="${firstTip}"]`).attributes('data-stack-edge-parent')).toBe(firstRoot)
+    expect(mini.text()).toContain(firstRoot)
+    expect(mini.text()).toContain(firstTip)
+    expect(mini.text()).toContain(secondRoot)
+  })
+
+  it('NGG-1985 truncates the captured long branch on one line with its full name accessible', async () => {
+    const branch = GRAPHITE_CAPTURED_BRANCHES.longName
+    const preview = graphiteLongNameImportPreviewFixture()
+    expect(preview.stacks).toHaveLength(1)
+    const stack = preview.stacks[0]!
+    useStacksStore().repoState(REPO_PATH).importDetection = { kind: 'importable', tool: GRAPHITE_TOOL, preview }
+    const wrapper = mount(GcStackImportOffer, { props: { repoPath: REPO_PATH } })
+
+    const miniName = wrapper.get(`[data-stack-import-mini] [data-branch="${branch}"] .stack-lane-graph__name`)
+    expect(miniName.classes()).toContain('truncate')
+    expect(miniName.attributes('title')).toBe(branch)
+    expect(miniName.attributes('aria-label')).toBe(branch)
+    await wrapper.get('[data-stack-open-import-preview]').trigger('click')
+
+    const review = wrapper.get(`[data-stack-import-tree="${stack.id}"]`)
+    expect(review.findAllComponents(GcStackLaneGraph)).toHaveLength(1)
+    const reviewName = review.get(`[data-branch="${branch}"] .stack-lane-graph__name`)
+    expect(reviewName.classes()).toContain('truncate')
+    expect(reviewName.attributes('title')).toBe(branch)
+    expect(reviewName.attributes('aria-label')).toBe(branch)
+    expect(reviewName.text()).toBe(branch)
   })
 
   it('NGG-933 submits the selected existing or imported membership through the store', async () => {

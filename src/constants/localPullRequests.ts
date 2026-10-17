@@ -20,7 +20,7 @@ export const LOCAL_PULL_REQUEST_ID_PATTERN = /^[a-z0-9][a-z0-9_-]*$/
 export const LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH = 1024
 export const LOCAL_PULL_REQUEST_MIN_BRANCHES = 2
 export const LOCAL_REVIEW_REPLY_ID_PREFIX = 'reply-'
-export const LOCAL_PULL_REQUEST_LOAD_TOAST_KEY = 'local-pull-requests-load'
+export const LOCAL_PULL_REQUEST_LOAD_MESSAGE_KEY = 'local-pull-requests-load'
 
 export const LOCAL_PULL_REQUEST_COPY = {
   title: 'Local pull request',
@@ -32,6 +32,7 @@ export const LOCAL_PULL_REQUEST_COPY = {
   headLabel: 'Head branch',
   cancel: 'Cancel',
   empty: 'No local pull requests yet.',
+  refreshToLoad: 'Refresh to load local pull requests.',
   noRepository: 'Open a repository to view local pull requests.',
   noBranches: 'Load at least two local branches before creating a local pull request.',
   sameBranch: 'Choose different base and head branches.',

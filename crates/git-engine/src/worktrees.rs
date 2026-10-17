@@ -229,6 +229,8 @@ struct RemovalProvenance {
     admin: PathBuf,
     staging_directory: PathBuf,
     token: String,
+    #[serde(default)]
+    setup_pending: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     quarantine: Option<RemovalQuarantine>,
 }
@@ -1616,15 +1618,9 @@ fn remove_worktree_internal(
         }
     }
 
-    let admin_staging = tempfile::Builder::new()
-        .prefix(REMOVAL_ADMIN_STAGING_PREFIX)
-        .tempdir_in(repo.commondir())
-        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
-    let staged_admin = admin_staging.path().to_path_buf();
     if !checkout_exists {
-        admin_staging
-            .close()
-            .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
+        let staged_admin =
+            repo.commondir().join(removal_random_name(REMOVAL_ADMIN_STAGING_PREFIX)?);
         let record = AdminRemovalRecord {
             version: REMOVAL_RECORD_VERSION,
             checkout: checkout.to_path_buf(),
@@ -1636,7 +1632,7 @@ fn remove_worktree_internal(
         let name = staged_admin
             .file_name()
             .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, INVALID_REMOVAL_STAGING_DIRECTORY))?;
-        let record_path = write_removal_record(&repo, name, &record)?;
+        let record_path = write_removal_record(&repo, name, &record, MAX_REMOVAL_RECORD_BYTES)?;
         if let Err(error) = std::fs::rename(&admin, &staged_admin) {
             remove_removal_record(&record_path, REMOVE_OPERATION)?;
             return Err(worktree_err(REMOVE_OPERATION, &error.to_string()));
@@ -1671,31 +1667,48 @@ fn remove_worktree_internal(
     } else {
         checkout_parent
     };
-    let staging = tempfile::Builder::new()
-        .prefix(REMOVAL_STAGING_PREFIX)
-        .tempdir_in(staging_parent)
+    let name = removal_random_name(REMOVAL_STAGING_PREFIX)?;
+    let staging = staging_parent.join(&name);
+    let staged = staging.join(STAGED_CHECKOUT_DIRECTORY);
+    let staged_admin = common.join(removal_random_name(REMOVAL_ADMIN_STAGING_PREFIX)?);
+    let setup = RemovalProvenance {
+        repository_identity: common,
+        original_checkout: checkout.to_path_buf(),
+        admin: admin.clone(),
+        staging_directory: staging.clone(),
+        token: name.clone(),
+        setup_pending: true,
+        quarantine: None,
+    };
+    let record_path = write_removal_record(
+        &repo,
+        std::ffi::OsStr::new(&name),
+        &setup,
+        MAX_REMOVAL_PROVENANCE_BYTES,
+    )?;
+    if let Err(error) = std::fs::create_dir(&staging) {
+        remove_removal_record(&record_path, REMOVE_OPERATION)?;
+        return Err(worktree_err(REMOVE_OPERATION, &error.to_string()));
+    }
+    #[cfg(unix)]
+    std::fs::File::open(staging_parent)
+        .and_then(|directory| directory.sync_all())
         .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
-    let staged = staging.path().join(STAGED_CHECKOUT_DIRECTORY);
-    admin_staging.close().map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
-    write_staging_provenance_token(staging.path(), repo.commondir())?;
+    write_staging_provenance_token(&staging, repo.commondir())?;
     let record = RemovalRecord {
         version: REMOVAL_RECORD_VERSION,
         checkout: checkout.to_path_buf(),
-        staging: staging.path().to_path_buf(),
+        staging: staging.clone(),
         admin: admin.clone(),
         staged_admin: staged_admin.clone(),
         checkout_identity: removal_identity(checkout, REMOVE_OPERATION)?,
-        staging_identity: removal_identity(staging.path(), REMOVE_OPERATION)?,
+        staging_identity: removal_identity(&staging, REMOVE_OPERATION)?,
         admin_identity: removal_identity(&admin, REMOVE_OPERATION)?,
         provenance_file: true,
         quarantine: None,
     };
-    let name = staging
-        .path()
-        .file_name()
-        .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, INVALID_REMOVAL_STAGING_DIRECTORY))?;
-    let record_path = write_removal_record(&repo, name, &record)?;
-    let staging_dir = staging.keep();
+    replace_removal_record(&record_path, &record)?;
+    let staging_dir = staging;
     if let Err(error) = std::fs::rename(checkout, &staged) {
         remove_staged_directory(&staging_dir)
             .map_err(|cleanup_error| worktree_err(REMOVE_OPERATION, &cleanup_error.to_string()))?;
@@ -2030,6 +2043,7 @@ fn write_removal_record(
     repo: &Repository,
     name: &std::ffi::OsStr,
     record: &impl serde::Serialize,
+    limit: u64,
 ) -> Result<PathBuf, Error> {
     let recovery = repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
     std::fs::create_dir_all(&recovery)
@@ -2038,20 +2052,29 @@ fn write_removal_record(
     let path = recovery.join(name);
     let bytes = serde_json::to_vec(record)
         .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
+    if bytes.len() as u64 > limit {
+        return Err(invalid_worktree(REMOVE_OPERATION, REMOVAL_PROVENANCE_TOO_LARGE));
+    }
+    crate::atomic_write::publish(&path, &bytes, true)
+        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
+    Ok(path)
+}
+
+fn removal_random_name(prefix: &str) -> Result<String, Error> {
+    let mut nonce = [0_u8; 16];
+    getrandom::fill(&mut nonce)
+        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
+    Ok(format!("{prefix}{:032x}", u128::from_be_bytes(nonce)))
+}
+
+fn replace_removal_record(path: &Path, record: &impl serde::Serialize) -> Result<(), Error> {
+    let bytes = serde_json::to_vec(record)
+        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
     if bytes.len() as u64 > MAX_REMOVAL_RECORD_BYTES {
         return Err(invalid_worktree(REMOVE_OPERATION, REMOVAL_PROVENANCE_TOO_LARGE));
     }
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
-    file.write_all(&bytes).map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
-    file.sync_all().map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
-    std::fs::File::open(&recovery)
-        .and_then(|directory| directory.sync_all())
-        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
-    Ok(path)
+    crate::atomic_write::publish(path, &bytes, false)
+        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))
 }
 
 fn write_staging_provenance_token(staging: &Path, common: &Path) -> Result<(), Error> {
@@ -3404,6 +3427,9 @@ fn recover_provenance_removal(
     if !provenance_paths_match(common, marker, provenance)? {
         return Ok(None);
     }
+    if provenance.setup_pending {
+        return recover_pending_removal_setup(marker, provenance, before_recovery);
+    }
     let parent = provenance
         .original_checkout
         .parent()
@@ -3523,6 +3549,77 @@ fn recover_provenance_removal(
         }
     } else {
         return Ok(None);
+    }
+    remove_removal_record(marker, PRUNE_OPERATION)?;
+    Ok(Some(path_as_string(&provenance.staging_directory, PRUNE_OPERATION)?))
+}
+
+fn recover_pending_removal_setup(
+    marker: &Path,
+    provenance: &RemovalProvenance,
+    before_recovery: &mut impl FnMut(&Path) -> std::io::Result<()>,
+) -> Result<Option<String>, Error> {
+    if provenance.quarantine.is_some()
+        || !matches!(
+            observe_removal_directory(&provenance.admin)?,
+            RemovalObservation::Directory(_)
+        )
+        || !matches!(
+            observe_removal_directory(&provenance.original_checkout)?,
+            RemovalObservation::Directory(_)
+        )
+        || !worktree_links_match(&provenance.admin, &provenance.original_checkout)?
+    {
+        return Ok(None);
+    }
+    before_recovery(&provenance.staging_directory)
+        .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+    match std::fs::symlink_metadata(&provenance.staging_directory) {
+        Ok(metadata) if metadata.is_dir() => {
+            let entries = std::fs::read_dir(&provenance.staging_directory)
+                .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+            let mut paths = Vec::new();
+            for entry in entries {
+                let entry =
+                    entry.map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+                let name = entry.file_name();
+                if ![REMOVAL_PROVENANCE_FILE, REMOVAL_REPOSITORY_IDENTITY_FILE, MACOS_FINDER_FILE]
+                    .iter()
+                    .any(|allowed| name == std::ffi::OsStr::new(*allowed))
+                    || !entry
+                        .file_type()
+                        .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?
+                        .is_file()
+                {
+                    return Ok(None);
+                }
+                paths.push(entry.path());
+            }
+            for path in paths {
+                std::fs::remove_file(path)
+                    .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+            }
+            match std::fs::remove_dir(&provenance.staging_directory) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::DirectoryNotEmpty => {
+                    return Ok(None);
+                }
+                Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+            }
+        }
+        Ok(_) => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+    }
+    #[cfg(unix)]
+    {
+        let parent = provenance
+            .staging_directory
+            .parent()
+            .ok_or_else(|| invalid_worktree(PRUNE_OPERATION, INVALID_REMOVAL_STAGING_DIRECTORY))?;
+        std::fs::File::open(parent)
+            .and_then(|directory| directory.sync_all())
+            .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
     }
     remove_removal_record(marker, PRUNE_OPERATION)?;
     Ok(Some(path_as_string(&provenance.staging_directory, PRUNE_OPERATION)?))

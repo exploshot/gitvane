@@ -1685,6 +1685,99 @@ fn recorded_removal_at(fixture: &Fixture, checkout_path: &str) -> RecordedRemova
 
 #[cfg(unix)]
 #[test]
+fn prune_finishes_removal_setup_crashes_before_and_during_provenance_publication() {
+    let crash_points = ["before-stage", "empty-stage", "partial-provenance", "full-provenance"];
+    for crash_point in crash_points {
+        let fixture = build_fixture(&format!("removal-setup-{crash_point}"));
+        let removal = recorded_removal(&fixture);
+        let common = fixture.repo.commondir().canonicalize().expect("common Git directory");
+        let token =
+            removal.staging.file_name().expect("stage token").to_str().expect("UTF-8 token");
+        let setup = serde_json::json!({
+            "repository_identity": common,
+            "original_checkout": removal.checkout,
+            "admin": removal.admin,
+            "staging_directory": removal.staging,
+            "token": token,
+            "setup_pending": true,
+        });
+        std::fs::write(&removal.marker, serde_json::to_vec(&setup).expect("setup bytes"))
+            .expect("setup marker");
+        if crash_point == "before-stage" {
+            std::fs::remove_dir(&removal.staging).expect("empty stage removed");
+        }
+        if crash_point == "partial-provenance" {
+            std::fs::write(removal.staging.join(REMOVAL_PROVENANCE_FILE), b"partial")
+                .expect("partial provenance");
+            std::fs::write(removal.staging.join(REMOVAL_REPOSITORY_IDENTITY_FILE), b"partial")
+                .expect("partial identity");
+        }
+        if crash_point == "full-provenance" {
+            std::fs::write(removal.staging.join(REMOVAL_PROVENANCE_FILE), token)
+                .expect("provenance");
+            std::fs::write(
+                removal.staging.join(REMOVAL_REPOSITORY_IDENTITY_FILE),
+                common.as_os_str().as_encoded_bytes(),
+            )
+            .expect("repository identity");
+        }
+        if crash_point == "partial-provenance" {
+            let temporary = tempfile::NamedTempFile::new_in(
+                removal.marker.parent().expect("recovery directory"),
+            )
+            .expect("temporary record");
+            std::fs::write(temporary.path(), b"{").expect("truncated temporary record");
+            temporary.keep().expect("temporary record retained after crash");
+        }
+
+        let result = git_engine::prune_worktrees(repo_path(&fixture)).expect("setup replay");
+
+        assert!(!result.recovered_staged_paths.is_empty());
+        assert!(result.unrecovered_staged_paths.is_empty());
+        assert!(
+            result.recovered_staged_paths.contains(&removal.staging.to_string_lossy().into_owned())
+        );
+        assert!(!removal.marker.exists());
+        assert!(!removal.staging.exists());
+        assert!(removal.checkout.is_dir());
+        assert!(removal.admin.is_dir());
+    }
+}
+
+#[test]
+fn removal_setup_record_is_published_before_stage_creation() {
+    let source = include_str!("../src/worktrees.rs");
+    let setup = source
+        .split_once("let setup = RemovalProvenance {")
+        .expect("durable setup record")
+        .1
+        .split_once("let record = RemovalRecord {")
+        .expect("full removal record")
+        .0;
+    let marker =
+        setup.find("let record_path = write_removal_record(").expect("initial marker publication");
+    let stage = setup.find("std::fs::create_dir(&staging)").expect("stage creation");
+    assert!(marker < stage);
+    let writer = source
+        .split_once("fn write_removal_record(")
+        .expect("removal record writer")
+        .1
+        .split_once("fn replace_removal_record(")
+        .expect("replacement writer")
+        .0;
+    assert!(writer.contains("crate::atomic_write::publish(&path, &bytes, true)"));
+    let replacement = source
+        .split_once("fn replace_removal_record(")
+        .expect("replacement writer")
+        .1
+        .split_once("fn write_staging_provenance_token(")
+        .expect("provenance writer")
+        .0;
+    assert!(replacement.contains("crate::atomic_write::publish(path, &bytes, false)"));
+}
+
+#[cfg(unix)]
+#[test]
 fn prune_recovers_quarantine_created_before_snapshot_identity_publication() {
     use std::os::unix::fs::MetadataExt;
 

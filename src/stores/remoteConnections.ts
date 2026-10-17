@@ -312,7 +312,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         const pending = earlyEvents.get(toRaw(this)) ?? []
         earlyEvents.delete(toRaw(this))
         for (const event of pending) {
-          this.applyEvent(event)
+          this.applyEvent(event, options.reportFailure !== false)
           if (event.event.type === 'reconnected') {
             const binding = event.event.catalog.repositories[0]
             if (binding !== undefined && this.connections[binding.endpoint] !== undefined) {
@@ -337,7 +337,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       if (record === undefined) return null
       return this.connect({ host: record.host, user: record.user ?? '', port: record.port, path: record.path, label: record.label })
     },
-    applyEvent(event: RemoteRepositoryEvent): void {
+    applyEvent(event: RemoteRepositoryEvent, reportFailure = true): void {
       const record = this.connections[event.endpoint]
       if (record === undefined) {
         if (this.connecting) {
@@ -359,14 +359,14 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           || binding.label !== record.label || this.connections[binding.endpoint] !== undefined
           || resourceBundleStatus === null) {
           record.health = { status: 'disconnected', reason: 'transportLost', cause: null }
-          publishDisconnect(record)
+          if (reportFailure) publishDisconnect(record)
           return
         }
         const workspace = useWorkspaceStore()
         if (workspace.repositoryTabFor(event.endpoint) !== null
           && workspace.repositoryTabFor(binding.endpoint) !== null) {
           record.health = { status: 'disconnected', reason: 'transportLost', cause: null }
-          publishDisconnect(record)
+          if (reportFailure) publishDisconnect(record)
           return
         }
         const tabs = workspace.rebindRemoteEndpoint(event.endpoint, binding.endpoint)
@@ -377,7 +377,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           resourceBundleStatus,
           health: { status: 'connected' },
         }
-        if (resourceBundleStatus === 'failedVerification') {
+        if (resourceBundleStatus === 'failedVerification' && reportFailure) {
           publishBundleVerificationFailure(record.host, record.user, record.port)
         }
         const repository = useRepositoryStore()
@@ -388,7 +388,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       }
       if (event.event.type === 'disconnected') {
         record.health = { status: 'disconnected', reason: event.event.reason, cause: event.event.cause }
-        publishDisconnect(record)
+        if (reportFailure) publishDisconnect(record)
       } else if (remoteInvalidationAllowed(record.health.status)) {
         record.health = { status: 'invalidated', kind: event.event.kind }
       }

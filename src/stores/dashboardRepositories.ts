@@ -8,7 +8,7 @@ import { dashboardRepositorySummary, isDashboardBranches, isDashboardRepositoryS
 import type { DashboardRepositorySnapshot } from '@/composables/dashboardRepositorySummary'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { isOpaqueRemoteRepositoryUri, parseRemoteRecentRepositoryUri, remoteRecentRepositoryKey,
-  remoteRecentRepositoryUri, REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
+  remoteRecentRepositoryUri, REMOTE_CONNECTION_BANNER_COPY, REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
 import { buildRemoteDeploymentTarget, REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useOpenRepositoryStore } from '@/stores/openRepository'
@@ -320,6 +320,12 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
         const review = code === 'consentMissing' || code === 'consentArtifactUnapproved'
           ? reviewRemoteConsent(path, draft, code) : null
         reportRemoteReopenFailure(path, connections.failureMessage ?? WORKSPACE_COPY.remoteReopenFailed, task, draft, review)
+        return
+      }
+      const connectedRecord = connections.recordFor(endpoint)
+      if (connectedRecord?.health.status === 'disconnected') {
+        reportRemoteReopenFailure(path,
+          REMOTE_CONNECTION_BANNER_COPY[connectedRecord.health.reason](connectedRecord.host), task, draft)
         return
       }
       const upgradedPath = upgradeRemoteRecent(path, endpoint)

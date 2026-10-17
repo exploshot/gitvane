@@ -5,7 +5,6 @@ import { defineConfig } from 'vitest/config'
 
 const QA_MODE = 'qa'
 const VITE_ENV_PREFIX = 'VITE_'
-const TAURI_ENV_PREFIX = 'TAURI_ENV_'
 const QA_PORT = 5174
 const DEV_PORT = 5173
 
@@ -33,7 +32,7 @@ export default defineConfig(({ command, mode }) => ({
     },
   },
   clearScreen: false,
-  envPrefix: [VITE_ENV_PREFIX, TAURI_ENV_PREFIX],
+  envPrefix: VITE_ENV_PREFIX,
   server: {
     port: mode === QA_MODE ? QA_PORT : DEV_PORT,
     strictPort: true,

@@ -23,6 +23,7 @@ function notFixtured<K extends CommandName>(name: K): CommandFixture<K> {
 }
 
 const DEFAULT_FIXTURES: CommandFixtures = {
+  getHostPlatform: vi.fn(async () => ({ status: 'ok' as const, data: 'linux' as const })),
   getGuestLayerStatus: notFixtured('getGuestLayerStatus'),
   fetchGuestLayer: notFixtured('fetchGuestLayer'),
   removeGuestLayer: notFixtured('removeGuestLayer'),

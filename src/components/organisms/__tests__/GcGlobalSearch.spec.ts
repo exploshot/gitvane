@@ -2,6 +2,7 @@ import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-u
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
+import { setTestHostPlatform } from '@/tests/support/hostPlatform'
 
 import { makeBranch, rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import GcGlobalSearch from '@/components/organisms/GcGlobalSearch.vue'
@@ -31,7 +32,7 @@ const topic = makeBranch('topic', 'c'.repeat(40))
 const pullRequest = inboxRow(42, { repositoryFullPath: 'acme/topic' }, 'Add search')
 
 enableAutoUnmount(afterEach)
-afterEach(() => { document.body.innerHTML = ''; vi.unstubAllEnvs() })
+afterEach(() => { document.body.innerHTML = '' })
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -53,13 +54,13 @@ async function open(wrapper: ReturnType<typeof mountSearch>) {
 
 describe('GcGlobalSearch', () => {
   it.each([
-    ['darwin', '⌘'],
+    ['macos', '⌘'],
     ['linux', 'Ctrl'],
-  ])('shows the %s search shortcut on the trigger', (platform, modifier) => {
-    vi.stubEnv('TAURI_ENV_PLATFORM', platform)
+  ] as const)('shows the %s search shortcut on the trigger', (platform, modifier) => {
+    setTestHostPlatform(platform)
     const wrapper = mountSearch()
     const shortcut = wrapper.get('[data-ui="global-search.trigger"] kbd').text()
-    expect(shortcut).toBe(keyboardShortcutChord(OPEN_GLOBAL_SEARCH_SHORTCUT, platform === 'darwin').join(''))
+    expect(shortcut).toBe(keyboardShortcutChord(OPEN_GLOBAL_SEARCH_SHORTCUT, platform === 'macos').join(''))
     expect(shortcut).toContain(modifier)
   })
 
@@ -104,7 +105,7 @@ describe('GcGlobalSearch', () => {
   })
 
   it('opens command mode from Cmd+Shift+P and runs navigation on Enter', async () => {
-    vi.stubEnv('TAURI_ENV_PLATFORM', 'darwin')
+    setTestHostPlatform('macos')
     const wrapper = mountSearch()
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'P', code: 'KeyP', metaKey: true, shiftKey: true }))
     await flushPromises()
@@ -118,7 +119,7 @@ describe('GcGlobalSearch', () => {
   })
 
   it('opens command mode on Ctrl+Shift+P outside macOS', async () => {
-    vi.stubEnv('TAURI_ENV_PLATFORM', 'linux')
+    setTestHostPlatform('linux')
     const wrapper = mountSearch()
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'P', code: 'KeyP', ctrlKey: true, shiftKey: true }))
     await flushPromises()
@@ -142,7 +143,7 @@ describe('GcGlobalSearch', () => {
   })
 
   it('returns to entity search when Cmd+K is pressed in command mode', async () => {
-    vi.stubEnv('TAURI_ENV_PLATFORM', 'darwin')
+    setTestHostPlatform('macos')
     const wrapper = mountSearch()
     await open(wrapper)
     await wrapper.get('[data-ui="global-search.input"]').setValue('>fetch')
@@ -458,7 +459,7 @@ describe('GcGlobalSearch', () => {
   })
 
   it('opens and focuses the query input on Cmd+K from anywhere', async () => {
-    vi.stubEnv('TAURI_ENV_PLATFORM', 'darwin')
+    setTestHostPlatform('macos')
     const wrapper = mountSearch()
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true }))
     await flushPromises()
@@ -468,7 +469,7 @@ describe('GcGlobalSearch', () => {
   })
 
   it('opens from an editor when the global search chord is pressed', async () => {
-    vi.stubEnv('TAURI_ENV_PLATFORM', 'darwin')
+    setTestHostPlatform('macos')
     const wrapper = mountSearch()
     const editor = document.createElement('textarea')
     document.body.append(editor)
@@ -478,7 +479,7 @@ describe('GcGlobalSearch', () => {
   })
 
   it('opens on Ctrl+K via the shared keyboard shortcut registry', async () => {
-    vi.stubEnv('TAURI_ENV_PLATFORM', 'linux')
+    setTestHostPlatform('linux')
     const wrapper = mountSearch()
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }))
     await flushPromises()

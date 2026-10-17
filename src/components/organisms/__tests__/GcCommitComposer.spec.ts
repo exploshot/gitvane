@@ -3,6 +3,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia, type Pinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
+import { setTestHostPlatform } from '@/tests/support/hostPlatform'
 
 import GcCommitComposer from '@/components/organisms/GcCommitComposer.vue'
 import GcCouplingWarnings from '@/components/organisms/GcCouplingWarnings.vue'
@@ -91,7 +92,7 @@ beforeEach(() => {
   commands.amendCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
   commands.getRepositoryCoupling.mockResolvedValue({ status: 'ok', data: { status: 'ready', windowCommits: 0, eligibleCommits: 0, observedPaths: ['a.ts'], unobservedPaths: [], relations: [], missing: [] } })
 })
-afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
 describe('GcCommitComposer', () => {
   it.each(['returned', 'rejected'] as const)('keeps a %s superseded identity silent', async outcome => {
@@ -1004,7 +1005,7 @@ describe('commit and remote shortcuts', () => {
   })
 
   it('opens the fetch, pull and push panels from their shortcuts', async () => {
-    vi.stubEnv('TAURI_ENV_PLATFORM', 'darwin')
+    setTestHostPlatform('macos')
     const { pinia } = setup()
     commands.listRemotes.mockResolvedValue({ status: 'ok', data: [] })
     const wrapper = mount(GcRepositoryCommands, { props: { inlineCommit: true }, attachTo: document.body, global: { plugins: [pinia] } })

@@ -1,5 +1,6 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { setTestHostPlatform } from '@/tests/support/hostPlatform'
 import GcWindowControls from '@/components/atoms/GcWindowControls.vue'
 import GcWindowResizeHandles from '@/components/atoms/GcWindowResizeHandles.vue'
 import { WINDOW_CHROME_COPY as copy, WINDOW_CHROME_REASON_MAX_LENGTH, WINDOW_RESIZE_EDGES } from '@/constants/windowChrome'
@@ -12,16 +13,15 @@ vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => native }))
 enableAutoUnmount(afterEach)
 beforeEach(() => {
   vi.resetAllMocks()
-  vi.stubEnv('TAURI_ENV_PLATFORM', 'linux')
+  setTestHostPlatform('linux')
   native.isMaximized.mockResolvedValue(false)
   native.onResized.mockResolvedValue(vi.fn())
 })
-afterEach(() => { vi.unstubAllEnvs() })
 
 const button = (label: string) => `button[aria-label="${label}"]`
 describe('Linux window chrome', () => {
   it('hides controls and resize edges on macOS without touching the native window', async () => {
-    vi.stubEnv('TAURI_ENV_PLATFORM', 'darwin')
+    setTestHostPlatform('macos')
     const controls = mount(GcWindowControls)
     const resize = mount(GcWindowResizeHandles)
     await flushPromises()

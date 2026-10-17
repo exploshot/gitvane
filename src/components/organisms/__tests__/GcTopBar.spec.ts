@@ -13,6 +13,8 @@ import { TOPBAR_DRAG_REGION_CLASSES } from '@/constants/shell'
 import { CLASS_SEPARATOR, WORKSPACE_TABS_LAYOUT_CLASSES } from '@/constants/workspace'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useMessagesStore } from '@/stores/messages'
+import { setTestHostPlatform } from '@/tests/support/hostPlatform'
+import type { HostPlatform } from '@/types/generated/bindings'
 
 const openRepositoryMock = vi.hoisted(() => vi.fn())
 vi.mock('@/stores/openRepository', () => ({
@@ -49,6 +51,7 @@ const TAB_CLOSE_SELECTOR = '[data-ui="workspace-tab-close"]'
 const NEW_TAB_SELECTOR = '[data-ui="workspace-tab-new"]'
 const TAB_MENU_SELECTOR = '[data-ui="workspace-tab-menu"] [data-ui="menu-button.trigger"]'
 const GLOBAL_SEARCH_SELECTOR = '[data-ui="global-search.trigger"]'
+const WINDOW_CONTROL_SELECTOR = '.window-controls button'
 
 const NAVIGATION_HISTORY_CONTROLS = 2
 const DASHBOARD_CONTROLS = 1
@@ -107,7 +110,8 @@ beforeEach(() => {
 })
 afterEach(() => { document.body.innerHTML = '' })
 
-function setup() {
+function setup(platform: HostPlatform = 'macos') {
+  setTestHostPlatform(platform)
   const pinia = createPinia()
   const workspace = useWorkspaceStore(pinia)
   workspace.openRepositoryTab(FIRST_REPO)
@@ -164,7 +168,7 @@ function spacerOf(wrapper: VueWrapper): Element {
   return spacer
 }
 
-function controlPopulation(wrapper: VueWrapper, tabCount: number): number {
+function controlPopulation(wrapper: VueWrapper, tabCount: number, expectedWindowControls: number): number {
   expect(tabCount).toBeGreaterThan(0)
   const globalSearchControls = wrapper.findAll(GLOBAL_SEARCH_SELECTOR)
   expect(globalSearchControls).toHaveLength(1)
@@ -176,8 +180,10 @@ function controlPopulation(wrapper: VueWrapper, tabCount: number): number {
   expect(wrapper.findAll(TAB_MENU_SELECTOR)).toHaveLength(TAB_MENU_CONTROLS)
   expect(wrapper.findAll(REPO_SOURCE_OPEN_SELECTOR)).toHaveLength(1)
   expect(wrapper.findAll(REPO_SOURCE_MENU_TRIGGER_SELECTOR)).toHaveLength(1)
+  const windowControls = wrapper.findAll(WINDOW_CONTROL_SELECTOR)
+  expect(windowControls).toHaveLength(expectedWindowControls)
   expect(teleported(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(false)
-  return NAVIGATION_HISTORY_CONTROLS + DASHBOARD_CONTROLS + TOPBAR_ACTION_CONTROLS + NEW_TAB_CONTROLS + TAB_MENU_CONTROLS + CONTROLS_PER_TAB * tabCount + globalSearchControls.length
+  return NAVIGATION_HISTORY_CONTROLS + DASHBOARD_CONTROLS + TOPBAR_ACTION_CONTROLS + NEW_TAB_CONTROLS + TAB_MENU_CONTROLS + CONTROLS_PER_TAB * tabCount + globalSearchControls.length + expectedWindowControls
 }
 
 function mainWindow(): WindowConfig {
@@ -219,11 +225,14 @@ describe('GcTopBar drag region', () => {
     expect(search.get(GLOBAL_SEARCH_SELECTOR).attributes('aria-label')).toBeTruthy()
   })
 
-  it('keeps every interactive control out of the drag predicate', () => {
-    const { wrapper, workspace } = setup()
+  it.each([
+    { platform: 'macos', expectedWindowControls: 0 },
+    { platform: 'linux', expectedWindowControls: 3 },
+  ] as const)('keeps every $platform interactive control out of the drag predicate', ({ platform, expectedWindowControls }) => {
+    const { wrapper, workspace } = setup(platform)
     expect(wrapper.element.tagName).toBe('HEADER')
     const controls = wrapper.findAll('button')
-    expect(controls).toHaveLength(controlPopulation(wrapper, workspace.tabCount))
+    expect(controls).toHaveLength(controlPopulation(wrapper, workspace.tabCount, expectedWindowControls))
     const carrying = controls.filter((control) => control.attributes(DRAG_REGION_ATTRIBUTE) !== undefined)
     expect(carrying.map((control) => control.attributes('data-ui') ?? control.text())).toEqual([])
     const deep = dragRegions(wrapper).filter((region) => region.getAttribute(DRAG_REGION_ATTRIBUTE) === DEEP_DRAG_REGION)

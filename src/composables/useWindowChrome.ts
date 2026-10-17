@@ -1,6 +1,7 @@
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { WINDOW_CHROME_COPY, WINDOW_CHROME_REASON_MAX_LENGTH } from '@/constants/windowChrome'
+import { isLinuxPlatform } from '@/composables/usePlatform'
 
 function stringifyRejectionReason(cause: unknown): string {
   if (typeof cause === 'string') return cause
@@ -22,10 +23,7 @@ export function describeWindowChromeFailure(cause: unknown): string {
 }
 
 export function usesLinuxWindowChrome(): boolean {
-  const platform = import.meta.env.TAURI_ENV_PLATFORM
-  if (platform) return platform === 'linux'
-  if (typeof navigator === 'undefined') return false
-  return /linux/i.test(navigator.userAgentData?.platform ?? navigator.platform)
+  return isLinuxPlatform()
 }
 
 export type WindowControlOperation = 'minimize' | 'close' | 'maximize' | 'refresh' | 'register'

@@ -1090,6 +1090,31 @@ describe('GcRemoteConnectDialog consent recovery', () => {
     await flushPromises()
   }
 
+  it('retires a manual consent failure and its toast after a successful connection', async () => {
+    const wrapper = mountDialog()
+    await failWithConsentCode(wrapper, 'consentMissing')
+    const messages = useMessagesStore()
+    const toasts = useToastStore()
+    expect(messages.items).toHaveLength(1)
+    expect(toasts.items).toHaveLength(1)
+    const failure = messages.items[0]
+    if (failure === undefined) throw new Error('Manual consent failure must have a message')
+    expect(failure.action?.label).toBe(REMOTE_CONNECT_COPY.reviewApproval)
+
+    commands.connect.mockResolvedValueOnce(SUCCESS_CATALOG)
+    navigation.openPath.mockResolvedValue({ status: 'opened' })
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+
+    expect(commands.connect).toHaveBeenCalledTimes(2)
+    expect(navigation.openPath).toHaveBeenCalledWith(ENDPOINT)
+    expect(messages.items).toHaveLength(0)
+    expect(toasts.items).toHaveLength(0)
+    await messages.act(failure.id)
+    expect(commands.prepareRemoteDeploymentConsent).not.toHaveBeenCalled()
+    expect(useDashboardRepositoriesStore().remoteConsentRequest).toBeNull()
+  })
+
   it('offers approval on the failure message without an inline control', async () => {
     const wrapper = mountDialog()
     await failWithConsentCode(wrapper, 'consentMissing')

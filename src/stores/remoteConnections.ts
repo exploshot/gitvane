@@ -53,6 +53,7 @@ export interface RemoteConnectionRecord {
 }
 
 const RESOURCE_BUNDLE_STATUSES = new Set<ResourceBundleStatus>(['unknown', 'missing', 'failedVerification', 'available'])
+const REMOTE_CONNECT_MESSAGE_PREFIX = 'remote-connect:'
 const REMOTE_WINDOW_REGISTRATION_MESSAGE_KEY = 'remote-window-registration'
 const REMOTE_WINDOW_CLOSE_MESSAGE_KEY = 'remote-window-close'
 
@@ -68,11 +69,15 @@ export function hasFailedBundleVerification(catalog: RemoteConnectionCatalog): b
 function publishConnectFailure(draft: RemoteConnectDraft, message: string,
   reviewApproval: (() => void) | null = null): void {
   const subject = JSON.stringify([draft.host, draft.port, draft.path])
-  useMessagesStore().add({ key: `remote-connect:${subject}`,
+  useMessagesStore().add({ key: remoteConnectMessageKey(draft),
     identity: { kind: 'remote-connect', subject }, severity: 'error',
     source: REMOTE_CONNECT_COPY.connectFailed, text: message,
     action: reviewApproval === null ? undefined
       : { label: REMOTE_CONNECT_COPY.reviewApproval, run: async () => { reviewApproval() } } })
+}
+
+function remoteConnectMessageKey(draft: RemoteConnectDraft): string {
+  return `${REMOTE_CONNECT_MESSAGE_PREFIX}${JSON.stringify([draft.host, draft.port, draft.path])}`
 }
 
 function publishBundleVerificationFailure(host: string, user: string | null, port: number): void {
@@ -388,6 +393,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
             }
           }
         }
+        useMessagesStore().dismissKey(remoteConnectMessageKey(draft))
         return catalog
       } catch (reason: unknown) {
         this.failureMessage = errorMessage(reason, REMOTE_CONNECT_COPY.connectFailed)

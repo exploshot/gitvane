@@ -227,6 +227,14 @@ mod mac { #[test] fn disabled() { let start = Instant::now(); assert!(start.elap
         self.assertEqual(len(found), len(set(found)))
         self.assertEqual(set(found) - pinned, set())
 
+    def test_sharded_runner_inventories_are_populated_and_unique(self):
+        for inventory in (module.SERIAL_BUDGET_TESTS,
+                          module.EXPECTED_IGNORED_TESTS):
+            names = [(key, name) for key, values in inventory.items()
+                     for name in values]
+            self.assertGreater(len(names), 0)
+            self.assertEqual(len(names), len(set(names)))
+
     def test_workspace_runtime_pins_match_repin_population(self):
         repin_path = MODULE_PATH.with_name('repin.py')
         spec = importlib.util.spec_from_file_location('repin_for_workspace_runtime', repin_path)

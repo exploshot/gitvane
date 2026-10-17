@@ -3,7 +3,7 @@ use crate::repository_scope::{
     RepositoryAdmission, RepositoryScope, admit_and_validate_scheduled_repository,
 };
 pub use git_engine::WorktreePlacement;
-use git_engine::{GitEnvironmentPolicy, WorktreePruneResult};
+use git_engine::{GitEnvironmentPolicy, StagePathspecOutcome, WorktreePruneResult};
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::history_purge::{PurgeReport, PurgeRequest};
@@ -369,7 +369,7 @@ pub enum MutationResult {
     StageFile(()),
     UnstageFile(()),
     UnstagePaths(Vec<String>),
-    StagePathspec(Vec<String>),
+    StagePathspec(StagePathspecOutcome),
     StageHunk(()),
     UnstageHunk(()),
     CreateCommit(CommitOutcome),
@@ -535,7 +535,7 @@ impl MutationResult {
         into_stage_file => StageFile: (),
         into_unstage_file => UnstageFile: (),
         into_unstage_paths => UnstagePaths: Vec<String>,
-        into_stage_pathspec => StagePathspec: Vec<String>,
+        into_stage_pathspec => StagePathspec: StagePathspecOutcome,
         into_stage_hunk => StageHunk: (),
         into_unstage_hunk => UnstageHunk: (),
         into_create_commit => CreateCommit: CommitOutcome,

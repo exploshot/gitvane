@@ -36,7 +36,7 @@ async function refresh(): Promise<void> {
 }
 
 watch(key, (current, previous) => {
-  if (previous !== null) store.cancel(previous)
+  if (previous !== null && previous !== undefined) store.cancel(previous)
   if (current !== null) void refresh()
 }, { immediate: true })
 onBeforeUnmount(() => { if (key.value !== null) store.cancel(key.value) })

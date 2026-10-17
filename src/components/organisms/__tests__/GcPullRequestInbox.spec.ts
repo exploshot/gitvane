@@ -635,6 +635,9 @@ describe('GcPullRequestInbox', () => {
   it('keeps a persistence error visible after a successful account-status refresh', async () => {
     await mountInbox()
     const store = usePullRequestInboxStore()
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested'; providerAccountId: string | null }) =>
+      ok(inboxPage(request.bucket, [], request.providerAccountId === null ? statuses
+        : statuses.filter(status => status.providerAccountId === request.providerAccountId))))
     mockCommands.listPullRequestInbox.mockResolvedValueOnce({
       status: 'error', error: { code: 'provider', message: 'Status unavailable' },
     })

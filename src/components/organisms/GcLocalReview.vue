@@ -198,7 +198,11 @@ watch(() => props.review.section, (section) => {
   if (section === 'agent') void loadAgentReviews()
 }, { immediate: true })
 watch(() => props.review.record?.revision_oid, (revision, previous) => {
-  if (revision !== previous && props.review.section === 'agent') void loadAgentReviews()
+  if (revision !== previous) {
+    agentSettling.value = null
+    if (props.review.section === 'agent') void loadAgentReviews()
+    else ++agentGeneration
+  }
 })
 watch(() => [props.tabId, props.review.identity.repoPath, props.review.identity.localPullRequestId] as const, () => {
   ++agentGeneration

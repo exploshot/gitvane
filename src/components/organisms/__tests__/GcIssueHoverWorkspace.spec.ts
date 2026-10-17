@@ -312,9 +312,10 @@ describe('workspace issue integration', () => {
 
     expect(ipc.mapProviderRepository).toHaveBeenCalledWith('github', 'owner/repo')
     expect(useMessagesStore().items.filter(item => item.text === REPOSITORY_ISSUES_COPY.loadFailed)).toEqual([
-      expect.objectContaining({
-        severity: 'error', detail: REPOSITORY_ISSUES_COPY.providerUnavailable, count: 1,
-      }),
+      expect.objectContaining({ severity: 'error', detail: REPOSITORY_ISSUES_COPY.providerUnavailable,
+        failure: expect.objectContaining({ repository: '/one' }), count: 1 }),
+      expect.objectContaining({ severity: 'error', detail: REPOSITORY_ISSUES_COPY.providerUnavailable,
+        failure: expect.objectContaining({ repository: '/two' }), count: 1 }),
     ])
     expect(useToastStore().items).toEqual([])
     expect(useIssueTrackerStore().repoPath).toBeNull()

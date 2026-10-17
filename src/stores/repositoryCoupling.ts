@@ -19,7 +19,7 @@ export const useRepositoryCouplingStore = defineStore('repositoryCoupling', () =
   function record(key: string): CouplingState {
     const existing = records[key]
     if (existing !== undefined) return existing
-    const created: CouplingState = { status: 'idle', failure: null, selectionLimit: null, generation: 0 }
+    const created = reactive<CouplingState>({ status: 'idle', failure: null, selectionLimit: null, generation: 0 })
     records[key] = created
     return created
   }

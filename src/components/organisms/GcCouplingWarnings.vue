@@ -16,7 +16,7 @@ useStoreStatusTask({ kind: 'component-progress', active: () => state.value?.stat
   failure: () => state.value?.failure ?? null, publishMessage: false })
 
 watch(key, (current, previous) => {
-  if (previous !== null) store.cancel(previous)
+  if (previous !== null && previous !== undefined) store.cancel(previous)
   if (current !== null && props.repoPath !== null) void store.load(current, props.repoPath, [...props.paths], props.context)
 }, { immediate: true })
 onBeforeUnmount(() => { if (key.value !== null) store.cancel(key.value) })

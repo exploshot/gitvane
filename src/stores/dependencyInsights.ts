@@ -249,7 +249,7 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
       if (message !== null) useMessagesStore().add({ key: `dependency-diff:${subject}:failure`,
         identity: { kind: 'dependency-insight', subject: `${subject}:diff-failure` },
         severity: 'error', source: DEPENDENCY_STATUS_COPY.loading, text: message })
-      else if (status !== 'clear' && status !== 'loading' && status !== 'absent') {
+      else if (status !== 'absent') {
         useMessagesStore().add({ key: `dependency-diff:${subject}:status`,
           identity: { kind: 'dependency-insight', subject: `${subject}:diff-status` },
           severity: 'warning', source: DEPENDENCY_STATUS_COPY.loading, text: DEPENDENCY_STATUS_COPY[status] })

@@ -1,6 +1,6 @@
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { defineStore } from 'pinia'
-import { type Ref } from 'vue';
+import { type Ref, watch } from 'vue';
 import { commands } from '@/api/ipcCommands';
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore';
 import { ISSUE_FILTER_IDS, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_TRACKER_FIRST_OFFSET, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues';
@@ -243,12 +243,12 @@ function create(context: IssueIntakeRequestsContext) {
     }
   }
 
-  function warnTrackerUnconfigured(path: string): void {
-    if (state.value.kind === 'ready' && (source.value === ISSUE_SOURCE_IDS.youtrack || source.value === ISSUE_SOURCE_IDS.jira)
-      && trackerListReady.value && trackerBindings.value.length === 0 && !trackerLoading.value && trackerError.value === null) {
-      publishTrackerUnconfigured(path)
-    }
-  }
+  watch(() => props.repoPath !== null && state.value.kind === 'ready'
+    && (source.value === ISSUE_SOURCE_IDS.youtrack || source.value === ISSUE_SOURCE_IDS.jira)
+    && trackerListReady.value && trackerBindings.value.length === 0
+    && !trackerLoading.value && trackerError.value === null, available => {
+    if (available && props.repoPath !== null) publishTrackerUnconfigured(props.repoPath)
+  })
 
   async function resolve(path: string | null): Promise<void> {
     const owner = ++generation.value
@@ -329,7 +329,6 @@ function create(context: IssueIntakeRequestsContext) {
       providerSource.value = account?.kind === 'gitLab' ? ISSUE_SOURCE_IDS.gitlab : ISSUE_SOURCE_IDS.github
       providerLogin.value = account?.login ?? null
       state.value = { kind: 'ready' }
-      warnTrackerUnconfigured(path)
       await loadPage(null, owner)
       if (owner === generation.value && isRemoteRepository(path)) void loadMentions(path, owner)
     } catch (error) {
@@ -456,7 +455,6 @@ function create(context: IssueIntakeRequestsContext) {
       trackerIssues.value = []
       trackerLoading.value = false
       trackerListReady.value = true
-      warnTrackerUnconfigured(path)
       void loadMentionedIssues(path, owner, automatic)
       return
     }
@@ -588,7 +586,6 @@ function create(context: IssueIntakeRequestsContext) {
       if (owner === generation.value && requestId === trackerRequest.value) {
         trackerLoading.value = false
         trackerListReady.value = true
-        warnTrackerUnconfigured(path)
         void loadMentionedIssues(path, owner, automatic)
       }
     }
@@ -690,7 +687,7 @@ function create(context: IssueIntakeRequestsContext) {
     }
   }
 
-  return { resolve, unavailableRepository,
+  return { resolve, unavailableRepository, failure,
     loadMentionedIssues, loadTrackers, loadMentions, loadPage }
 }
 return { create, trackerDetail, createWorkBranch, openProviderIssue, openTrackerIssue }

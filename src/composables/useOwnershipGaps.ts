@@ -107,7 +107,7 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
       && pathUnavailable === 'available' && standalone
       && result.value !== null && result.value.state !== 'repositoryUnavailable'
       && result.value.state !== 'readError'
-    const preserveTypedFailure = unavailable && path === previous?.[0]
+    const preserveTypedFailure = path === previous?.[0]
       && (result.value?.state === 'repositoryUnavailable' || result.value?.state === 'readError')
     const preserveAbsent = !unavailable && path === previous?.[0] && loadState === previous?.[1]
       && result.value?.state === 'absent'

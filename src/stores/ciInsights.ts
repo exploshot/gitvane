@@ -23,7 +23,7 @@ export const useCiInsightsStore = defineStore('ciInsights', () => {
   function record(key: string): CiInsightsState {
     const existing = records[key]
     if (existing !== undefined) return existing
-    const created: CiInsightsState = { result: emptyResult(), loading: false, failure: null, generation: 0 }
+    const created = reactive<CiInsightsState>({ result: emptyResult(), loading: false, failure: null, generation: 0 })
     records[key] = created
     return created
   }

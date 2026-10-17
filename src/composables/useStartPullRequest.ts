@@ -112,7 +112,7 @@ export function useStartPullRequest(branch: Ref<BranchRef | null>) {
       const result = await providers.startPullRequestInBrowser(candidate,
         () => owned === token && sameRequest(request(), candidate))
       if (owned !== token || !sameRequest(request(), candidate)) return
-      if (result.status === 'error') {
+      if (result !== null && result.status === 'error') {
         reason.value = refusalReason(result.error.refusal, candidate) ?? (result.error.message || unavailable.startPrCheckFailed)
       }
     } catch (cause: unknown) {

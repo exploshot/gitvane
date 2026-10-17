@@ -153,9 +153,11 @@ function diffFile(target: DiffTarget): DiffFile {
   }
 }
 
-async function mountedFailure(routeControlled = false) {
-  mockCommands.fixtureAnalysis.mockResolvedValue(ok(null))
+async function mountedFailure(routeControlled = false, persisted = false) {
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(persisted ? analysisWithFile() : null))
   mockCommands.analyzePullRequest.mockRejectedValue(new ReviewAnalysisApiError({ code: 'transport', message: 'Connection lost' }))
+  if (persisted) mockCommands.getReviewAnalysisPage.mockResolvedValueOnce({ status: 'error',
+    error: { code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload } })
   const pinia = createPinia()
   setActivePinia(pinia)
   const workspace = useWorkspaceStore()
@@ -175,7 +177,8 @@ async function mountedFailure(routeControlled = false) {
     : shallowMount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
   await flushPromises()
   const store = useReviewAnalysisStore()
-  await store.analyze(review, headOid)
+  if (persisted) await store.load(review, headOid)
+  else await store.analyze(review, headOid)
   const toast = useToastStore().items[0]
   expect(toast).toBeDefined()
   return { wrapper, store, toast }
@@ -422,9 +425,9 @@ describe('review analysis store', () => {
   })
 
   it.each(['dismiss', 'clear'] as const)('clears review failure state through the message %s action', async operation => {
-    const { wrapper, store } = await mountedFailure(true)
+    const { wrapper, store } = await mountedFailure(true, true)
     const messages = useMessagesStore()
-    expect(Object.keys(store.active.failures).length).toBeGreaterThanOrEqual(1)
+    expect(Object.keys(store.active.pageErrors).length).toBeGreaterThanOrEqual(1)
     expect(messages.items.filter(item => item.identity.kind === 'review-analysis')).toHaveLength(1)
     const failedScopeKey = store.activeScopeKey
     expect(failedScopeKey).not.toBeNull()
@@ -437,6 +440,7 @@ describe('review analysis store', () => {
     button?.click()
     await flushPromises()
     expect(Object.keys(store.active.failures)).toHaveLength(0)
+    expect(Object.keys(store.active.pageErrors)).toHaveLength(0)
     expect(store.active.error).toBeNull()
     store.publishToastFailure({ kind: 'mount' })
     expect(messages.items.filter(item => item.identity.kind === 'review-analysis')).toHaveLength(0)

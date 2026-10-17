@@ -119,11 +119,26 @@ class SidecarBundleTests(unittest.TestCase):
         self.assertEqual(profile.count(' Px -> gitvane-virtiofsd,'), 2)
         self.assertIn('change_profile -> gitvane-cloud-hypervisor,', profile)
         self.assertIn('change_profile -> gitvane-virtiofsd,', profile)
-        self.assertEqual(profile.count('ptrace (read) peer=gitvane-'), 2)
-        self.assertEqual(profile.count('ptrace (readby) peer=gitvane,'), 2)
+        ptrace_rules = re.findall(
+            r'^\s*(?:(?:allow|deny|audit|owner)\s+)*ptrace\b[^\n]*$',
+            profile, re.MULTILINE)
+        self.assertEqual(len(ptrace_rules), 3)
+        self.assertEqual([rule.strip() for rule in ptrace_rules], [
+            'ptrace (read, readby) peer=gitvane,',
+            'ptrace (readby) peer=gitvane,',
+            'ptrace (readby) peer=gitvane,',
+        ])
         self.assertNotRegex(profile, r'\bpeer\s*=\s*unconfined\b')
         self.assertEqual(profile.count('  dbus,'), 1)
-        self.assertEqual(profile.count('  signal,'), 3)
+        signal_rules = re.findall(
+            r'^\s*(?:(?:allow|deny|audit|owner)\s+)*signal\b[^\n]*$',
+            profile, re.MULTILINE)
+        self.assertEqual(len(signal_rules), 9)
+        self.assertEqual([rule.strip() for rule in signal_rules], [
+            'signal peer=gitvane,',
+            'signal peer=gitvane-cloud-hypervisor,',
+            'signal peer=gitvane-virtiofsd,',
+        ] * 3)
 
     def test_packaged_microvm_entrypoints_attach_to_enforced_parent_profile(self):
         gui_manifest = tomllib.loads((ROOT / 'src-tauri/Cargo.toml').read_text())

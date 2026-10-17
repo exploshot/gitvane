@@ -1,7 +1,7 @@
 use std::fs::File;
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use rustix::fs::{Mode, OFlags, open, openat};
@@ -73,18 +73,21 @@ pub fn load_daemon_artifact_catalog(
     base_dir: &Path,
     expected_version: &str,
 ) -> Vec<Arc<VerifiedDaemonArtifact>> {
-    DAEMON_ARTIFACT_TARGETS
+    load_daemon_artifact_catalog_for_targets(base_dir, expected_version, &DAEMON_ARTIFACT_TARGETS)
+}
+
+pub fn load_daemon_artifact_catalog_for_targets(
+    base_dir: &Path,
+    expected_version: &str,
+    targets: &[DaemonArtifactTarget],
+) -> Vec<Arc<VerifiedDaemonArtifact>> {
+    targets
         .iter()
         .filter_map(|&target| {
             let bundle_dir = base_dir.join(target.as_str());
             match verify_daemon_artifact_bundle(&bundle_dir, target, expected_version) {
                 Ok(artifact) => Some(Arc::new(artifact)),
-                Err(DaemonArtifactError::Io { operation, source })
-                    if operation == "open_directory"
-                        && source.kind() == std::io::ErrorKind::NotFound =>
-                {
-                    None
-                }
+                Err(DaemonArtifactError::Absent { .. }) => None,
                 Err(error) => {
                     eprintln!(
                         "daemon artifact bundle rejected: target={} path={} error={error}",
@@ -103,21 +106,38 @@ fn directory(path: &Path) -> Result<File, DaemonArtifactError> {
         return Err(DaemonArtifactError::UnsafeResource);
     }
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let mut directory =
-        File::from(open("/", flags, Mode::empty()).map_err(|error| io("open_root", error.into()))?);
-    for part in path.components() {
+    let mut parts = path.components();
+    if !matches!(parts.next(), Some(Component::RootDir)) {
+        return Err(DaemonArtifactError::UnsafeResource);
+    }
+    let Some(Component::Normal(first)) = parts.next() else {
+        return Err(DaemonArtifactError::UnsafeResource);
+    };
+    let first_path = PathBuf::from("/").join(first);
+    let mut directory = File::from(
+        open(first_path.as_path(), flags, Mode::empty())
+            .map_err(|error| directory_error(path, error.into()))?,
+    );
+    for part in parts {
         match part {
-            Component::RootDir => {}
             Component::Normal(name) => {
                 directory = File::from(
                     openat(&directory, name, flags, Mode::empty())
-                        .map_err(|error| io("open_directory", error.into()))?,
+                        .map_err(|error| directory_error(path, error.into()))?,
                 );
             }
             _ => return Err(DaemonArtifactError::UnsafeResource),
         }
     }
     Ok(directory)
+}
+
+fn directory_error(path: &Path, source: std::io::Error) -> DaemonArtifactError {
+    if source.kind() == std::io::ErrorKind::NotFound {
+        DaemonArtifactError::Absent { path: path.to_path_buf() }
+    } else {
+        io("open_directory", source)
+    }
 }
 
 fn regular_file(directory: &File, name: &str) -> Result<File, DaemonArtifactError> {

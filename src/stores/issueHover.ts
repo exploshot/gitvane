@@ -24,7 +24,7 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
       provider: source === 'tracker' ? connectionId : null, repository: path },
     severity: 'error', source: REPOSITORY_ISSUES_COPY.title,
     text: source === 'provider' ? REPOSITORY_ISSUES_COPY.loadFailed : REPOSITORY_ISSUES_COPY.trackerFailed,
-    detail })
+    detail }, { toast: false })
   }
 
   async function resolveLink(path: string, view: string, isCurrent: () => boolean): Promise<RepositoryProviderLink | null> {

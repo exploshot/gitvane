@@ -161,6 +161,7 @@ type CorpusRuntime = {
 }
 type CorpusEventStore = { startCorpusEvents(): void; stopCorpusEvents(): void }
 const liveCorpusStores: Set<CorpusEventStore> = import.meta.hot?.data?.corpusStores ?? new Set<CorpusEventStore>()
+const reportedDiffMappings = new WeakMap<DependencyInsightReport, Set<string>>()
 type CorpusHotModule = {
   dispose(callback: () => void): void
   accept(callback: () => void): void
@@ -257,11 +258,17 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
     },
     mapDiff(data: DependencyInsightReport | null, input: DependencyDiffMappingInput): ReturnType<typeof mapDependencyDiff> {
       const result = mapDependencyDiff(data, input, corpusSyncRefusalStatus(this.corpusSyncOutcome) !== null)
-      if (result.incomplete) {
+      if (data !== null) {
         const subject = JSON.stringify([input.repoPath, input.headRevision, input.path])
-        const identity = { kind: 'dependency-insight' as const, subject: `${subject}:diff-mapping` }
-        useMessagesStore().add({ key: `dependency-diff:${subject}:mapping`, identity,
-          severity: 'warning', source: DEPENDENCY_INTEGRATION_COPY.history, text: DEPENDENCY_INTEGRATION_COPY.spanUnavailable })
+        const reported = reportedDiffMappings.get(data) ?? new Set<string>()
+        if (!result.incomplete) reported.delete(subject)
+        else if (!reported.has(subject)) {
+          reported.add(subject)
+          reportedDiffMappings.set(data, reported)
+          const identity = { kind: 'dependency-insight' as const, subject: `${subject}:diff-mapping` }
+          useMessagesStore().add({ key: `dependency-diff:${subject}:mapping`, identity,
+            severity: 'warning', source: DEPENDENCY_INTEGRATION_COPY.history, text: DEPENDENCY_INTEGRATION_COPY.spanUnavailable })
+        }
       }
       return result
     },

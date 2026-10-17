@@ -310,12 +310,13 @@ describe('workspace issue integration', () => {
     mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'review' }, slots: { default: () => h(GcIssueText, { text: 'NGG-1' }) } })
     await flushPromises()
 
-    const toasts = useToastStore().items
     expect(ipc.mapProviderRepository).toHaveBeenCalledWith('github', 'owner/repo')
-    expect(toasts).toEqual([expect.objectContaining({
-      message: REPOSITORY_ISSUES_COPY.loadFailed,
-      details: REPOSITORY_ISSUES_COPY.providerUnavailable,
-    })])
+    expect(useMessagesStore().items.filter(item => item.text === REPOSITORY_ISSUES_COPY.loadFailed)).toEqual([
+      expect.objectContaining({
+        severity: 'error', detail: REPOSITORY_ISSUES_COPY.providerUnavailable, count: 1,
+      }),
+    ])
+    expect(useToastStore().items).toEqual([])
     expect(useIssueTrackerStore().repoPath).toBeNull()
   })
   it('keeps PR issue chips after rebinding a repository tab without changing the tab count', async () => {
@@ -345,7 +346,7 @@ describe('workspace issue integration', () => {
     await flushPromises()
     expect(ipc.getIssueTrackerPreview).toHaveBeenCalledWith('/rebound', 'work', 'NGG-978', expect.any(AbortSignal))
   })
-  it('maps preview failure into an unavailable state and open failure into a toast', async () => {
+  it('maps preview and open failures into the message centre without toasts', async () => {
     ipc.getIssueTrackerPreview.mockRejectedValueOnce({ code: 'provider', message: 'Preview denied by tracker' })
     const lookup = vi.spyOn(useIssueHoverStore(), 'lookup')
     const wrapper = render()
@@ -359,7 +360,7 @@ describe('workspace issue integration', () => {
     expect(useMessagesStore().items.filter(item => item.text === REPOSITORY_ISSUES_COPY.trackerFailed)).toEqual([
       expect.objectContaining({ severity: 'error', count: 1 }),
     ])
-    expect(JSON.stringify(useToastStore().items)).not.toContain('Preview denied by tracker')
+    expect(useToastStore().items).toEqual([])
     ipc.getIssueTrackerPreview.mockResolvedValueOnce({ status: 'ok', data: { kind: 'found', issue: {
       connectionId: 'work', issueId: 'NGG-2', summary: 'Issue', project: { key: 'NGG', name: 'GitVane', icon: null },
       issueType: null, state: null, priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null,
@@ -370,9 +371,7 @@ describe('workspace issue integration', () => {
     await flushPromises()
     document.querySelector<HTMLButtonElement>('[data-ui="issue-hover.open"]')!.click()
     await flushPromises()
-    expect(useToastStore().items).toHaveLength(1)
-    expect(useToastStore().items.every(toast => !JSON.stringify(toast).includes('Issue URL was rejected'))).toBe(true)
-    expect(useToastStore().items.some(toast => toast.message === REPOSITORY_ISSUES_COPY.trackerFailed)).toBe(true)
+    expect(useToastStore().items).toEqual([])
     expect(useMessagesStore().items.filter(item => item.text === REPOSITORY_ISSUES_COPY.trackerFailed)).toEqual([
       expect.objectContaining({ severity: 'error', count: 2 }),
     ])

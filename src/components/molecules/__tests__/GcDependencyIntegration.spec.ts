@@ -573,8 +573,14 @@ describe('dependency integration', () => {
     const messages = useMessagesStore()
     const warnings = messages.items.filter(item => item.text === COPY.spanUnavailable)
     expect(warnings).toHaveLength(1)
+    await wrapper.setProps({ file: { ...historyFile, hunks: [...historyFile.hunks] } })
+    await flushPromises()
+    expect(messages.items.filter(item => item.text === COPY.spanUnavailable)).toEqual([
+      expect.objectContaining({ count: 1 }),
+    ])
     if (action === 'dismiss') messages.dismiss(warnings[0]!.id)
     else messages.clear()
+    await wrapper.setProps({ file: { ...historyFile, hunks: historyFile.hunks.map(hunk => ({ ...hunk, lines: [...hunk.lines] })) } })
     await flushPromises()
     expect(wrapper.exists()).toBe(true)
     expect(messages.items.filter(item => item.text === COPY.spanUnavailable)).toHaveLength(0)

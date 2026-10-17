@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { reactive, ref } from 'vue'
-import { PreviewApiError, approvePreviewConfiguration, closePreviewWebview, exportPreviewConfiguration, focusPreviewInstance, getPreviewAdapter, getPreviewConfiguration, getPreviewSession, navigatePreview, openPreviewWebview, readPreviewConfigurationSource, resolvePreviewIdentity, savePreviewProposal, setPreviewViewport, startPreview, stopPreview, writePreviewConfiguration } from '@/api/preview'
+import { PreviewApiError, approvePreviewConfiguration, authorizePreviewConfiguration, closePreviewWebview, exportPreviewConfiguration, focusPreviewInstance, getPreviewAdapter, getPreviewConfiguration, getPreviewSession, navigatePreview, openPreviewWebview, readPreviewConfigurationSource, resolvePreviewIdentity, revokePreviewAuthorization, savePreviewProposal, setPreviewViewport, startPreview, stopPreview, writePreviewConfiguration } from '@/api/preview'
 import { IpcApiError } from '@/api/ipcResult'
 import { PREVIEW_COPY } from '@/constants/preview'
 import { REPOSITORY_LOSS_ERROR_CODES, REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'

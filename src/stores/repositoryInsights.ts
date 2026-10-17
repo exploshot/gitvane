@@ -38,7 +38,10 @@ export const useRepositoryInsightsStore = defineStore('repositoryInsights', {
     async readActivity(path: string, token: string, query: ActivityQuery, current: () => boolean): Promise<ActivityRead> {
       try {
         const result = await commands.getRepositoryActivity(path, token, query)
-        if (result.status === 'ok') return { data: result.data, error: null }
+        if (result.status === 'ok') {
+          if (result.data === null || result.data === undefined) throw new Error(INSIGHTS_COPY.failed)
+          return { data: result.data, error: null }
+        }
         this.reportReadFailure(path, result.error, current)
         return { data: null, error: result.error }
       } catch {

@@ -296,6 +296,21 @@ describe('repository insights', () => {
     expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(false)
   })
 
+  it.each([null, undefined])('reports one malformed activity response through its store (%s)', async data => {
+    const pinia = createPinia()
+    commands.getRepositoryActivity.mockResolvedValueOnce({ status: 'ok', data })
+    const wrapper = mount(GcRepositoryInsights, { props: { repoPath: '/repo' }, global: { plugins: [pinia] } })
+    await flushPromises()
+    expect(commands.getRepositoryActivity).toHaveBeenCalledTimes(1)
+    const published = useMessagesStore(pinia).items.filter(item => item.key === JSON.stringify(['repository-insights', '/repo', 'ipc']))
+    expect(published).toHaveLength(1)
+    expect(published[0]).toMatchObject({ severity: 'error', text: `ipc: ${INSIGHTS_COPY.failed}`, count: 1 })
+    expect(useBackgroundTasksStore(pinia).failures).toMatchObject([
+      { kind: 'refresh', repoPath: '/repo', message: `ipc: ${INSIGHTS_COPY.failed}` },
+    ])
+    wrapper.unmount()
+  })
+
   it('preserves a provider 404 during activity as a failure', async () => {
     commands.getRepositoryActivity.mockResolvedValueOnce({ status: 'error', error: {
       code: 'provider_not_found', message: 'Requested item was deleted',

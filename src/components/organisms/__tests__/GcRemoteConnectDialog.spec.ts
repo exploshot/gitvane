@@ -147,6 +147,69 @@ describe('GcRemoteConnectDialog manual entry', () => {
     expect(toasts.items).toHaveLength(0)
   })
 
+  it.each([
+    { host: 'other-host', path: '/home/ada/project' },
+    { host: 'box-96core', path: '/home/ada/other' },
+  ])('keeps the old disconnect action when a legacy recent opens $host:$path', async ({ host, path }) => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    const nextSession = 'session_b_1234567'
+    const nextEndpoint = `remote://${nextSession.length}-${nextSession}-incarnation_12345/grant_12345678901`
+    const recoverySession = 'session_c_1234567'
+    const recoveryEndpoint = `remote://${recoverySession.length}-${recoverySession}-incarnation_12345/grant_12345678901`
+    const catalog = (sessionId: string, endpoint: string, repositoryPath: string) => ({ status: 'ok', data: {
+      schemaVersion: 1, sessionId, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+      resourceBundleStatus: 'available', repositories: [{ endpoint, grantId: 'grant_12345678901',
+        label: 'Old repo', repositoryPath }],
+    } })
+    commands.connect.mockResolvedValueOnce(catalog(REMOTE_SESSION_ID, ENDPOINT, '/home/ada/project'))
+      .mockResolvedValueOnce(catalog(nextSession, nextEndpoint, path))
+      .mockResolvedValueOnce(catalog(recoverySession, recoveryEndpoint, '/home/ada/project'))
+    navigation.openPath.mockResolvedValue({ status: 'opened' })
+    const wrapper = mountDialog()
+    const connections = useRemoteConnectionsStore()
+    await connections.connect({ host: 'box-96core', user: '', port: SSH_CONFIG_PORT,
+      path: '/home/ada/project', label: 'Old repo' })
+    const workspace = useWorkspaceStore()
+    const tab = workspace.openRepositoryTab(ENDPOINT)
+    workspace.setRepositoryTabRecentPath(tab, ENDPOINT)
+    connections.applyEvent({ schemaVersion: 1, endpoint: ENDPOINT, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', event: { type: 'disconnected', reason: 'transportLost', cause: null } })
+    const messages = useMessagesStore()
+    const toasts = useToastStore()
+    expect(messages.items).toHaveLength(1)
+    expect(toasts.items).toHaveLength(1)
+    const recent = useRecentRepositories()
+    recent.repositories = [{ path: ENDPOINT, openedAt: 1 }]
+    wrapper.vm.show({ legacyRecentPath: ENDPOINT, label: 'Old repo' })
+    await flushPromises()
+    await wrapper.get('[data-ui="remote-connect.manual-entry"]').trigger('click')
+    await wrapper.get('[data-ui="remote-connect.host"]').setValue(host)
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue(path)
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+
+    expect(commands.connect).toHaveBeenCalledTimes(2)
+    expect(navigation.openPath).toHaveBeenCalledWith(nextEndpoint, null, { publishFailure: false,
+      recentPath: remoteRecentRepositoryUri({ host, user: '', port: SSH_CONFIG_PORT,
+        path, label: 'Old repo' }) })
+    expect(connections.recordFor(ENDPOINT)?.health.status).toBe('disconnected')
+    expect(workspace.tabFor(tab)?.repoPath).toBe(ENDPOINT)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.key).toBe(`remote-disconnect:${ENDPOINT}`)
+    expect(messages.items[0]?.action).toBeDefined()
+    expect(toasts.items).toHaveLength(1)
+    expect(toasts.items[0]?.key).toBe(`remote-disconnect:${ENDPOINT}`)
+    expect(recent.repositories).toEqual([{ path: remoteRecentRepositoryUri({ host, user: '',
+      port: SSH_CONFIG_PORT, path, label: 'Old repo' }), openedAt: 1 }])
+
+    await messages.items[0]?.action?.run()
+    await flushPromises()
+    expect(commands.connect).toHaveBeenCalledTimes(3)
+    expect(navigation.openPath).toHaveBeenLastCalledWith(recoveryEndpoint, null, { publishFailure: false })
+    expect(messages.items).toHaveLength(0)
+    expect(toasts.items).toHaveLength(0)
+  })
+
   it('persists an opaque recent upgrade before a failed open and retries from that entry', async () => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
     commands.connect.mockResolvedValue({ status: 'ok', data: {

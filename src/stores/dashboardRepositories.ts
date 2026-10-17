@@ -251,10 +251,15 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     if (tab?.kind === REPOSITORY_TAB_KIND) workspace.setRepositoryTabRecentPath(tab.id, recentPath)
     backgroundTasks.settle(task)
     messages.dismissKey(`remote-reopen:${path}`)
-    if (recoveringRecentPath === undefined) return
-    const disconnectedTabs = workspace.tabs.filter(candidate => candidate.kind === REPOSITORY_TAB_KIND
-      && (candidate.recentPath === path || candidate.recentPath === recoveringRecentPath)
-      && connections.recordFor(candidate.repoPath)?.health.status === 'disconnected')
+    if (recoveringRecentPath === undefined || record === null) return
+    const disconnectedTabs = workspace.tabs.filter(candidate => {
+      if (candidate.kind !== REPOSITORY_TAB_KIND
+        || (candidate.recentPath !== path && candidate.recentPath !== recoveringRecentPath)) return false
+      const disconnected = connections.recordFor(candidate.repoPath)
+      return disconnected !== null && disconnected.health.status === 'disconnected' && disconnected.host === record.host
+        && disconnected.user === record.user && disconnected.port === record.port
+        && disconnected.path === record.path
+    })
     const disconnectedTab = disconnectedTabs.length === 1 ? disconnectedTabs[0] : undefined
     if (disconnectedTab !== undefined) messages.dismissKey(`remote-disconnect:${disconnectedTab.repoPath}`)
   }

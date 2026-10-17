@@ -409,7 +409,8 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       if (record === undefined || record.health.status !== 'disconnected' || this.connecting) return
       const tab = useWorkspaceStore().repositoryTabFor(endpoint)
       const recentPath = tab?.kind === REPOSITORY_TAB_KIND ? tab.recentPath ?? null : null
-      if (recentPath !== null) {
+      const { useRecentRepositories } = await import('@/stores/recentRepositories')
+      if (recentPath !== null && useRecentRepositories().repositories.some(entry => entry.path === recentPath)) {
         const { useDashboardRepositoriesStore } = await import('@/stores/dashboardRepositories')
         if (await useDashboardRepositoriesStore().retryRemoteRecent(recentPath, endpoint)) {
           useMessagesStore().dismissKey(`remote-disconnect:${endpoint}`)

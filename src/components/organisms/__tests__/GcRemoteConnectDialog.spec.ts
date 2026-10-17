@@ -671,6 +671,30 @@ describe('GcRemoteConnectDialog manual entry', () => {
 })
 
 describe('GcRemoteConnectDialog host list states', () => {
+  it('reopens the dialog when the SSH host failure is retried after close', async () => {
+    commands.listSshConfigHosts.mockResolvedValueOnce({ status: 'error', error: { code: 'ssh_config', message: 'Access denied' } })
+      .mockResolvedValueOnce({ status: 'ok', data: { schemaVersion: 1,
+        hosts: [{ alias: 'recovered-box', hostname: null, user: null, port: null }] } })
+    const wrapper = mountDialog()
+    await openDialog(wrapper)
+    const messages = useMessagesStore()
+    expect(messages.items).toHaveLength(1)
+    const retry = messages.items[0]?.action
+    expect(retry).toBeDefined()
+
+    await wrapper.get('[data-modal-close]').trigger('click')
+    expect(wrapper.find('[data-ui="remote-connect.body"]').exists()).toBe(false)
+    expect(messages.items).toHaveLength(1)
+    expect(useToastStore().items).toHaveLength(1)
+
+    await retry?.run()
+    await flushPromises()
+    expect(commands.listSshConfigHosts).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('[data-ui="remote-connect.host-option"]').text()).toContain('recovered-box')
+    expect(messages.items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
+  })
+
   it('lets SSH resolve earlier wildcard user and port directives for a selected alias', async () => {
     commands.listSshConfigHosts.mockResolvedValue({
       status: 'ok', data: { schemaVersion: 1, hosts: [{ alias: 'configured-box', hostname: 'box.example.test', user: 'stanza-user', port: 2222 }] },

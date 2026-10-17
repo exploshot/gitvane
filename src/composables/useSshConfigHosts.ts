@@ -10,7 +10,7 @@ import type { SshConfigHost } from '@/types/generated/bindings'
 
 export type SshConfigHostsState = 'idle' | 'loading' | 'loaded' | 'error'
 
-export function useSshConfigHosts() {
+export function useSshConfigHosts(recover?: () => Promise<void>) {
   const state = ref<SshConfigHostsState>('idle')
   const hosts = ref<SshConfigHost[]>([])
   const error = ref<string | null>(null)
@@ -19,14 +19,17 @@ export function useSshConfigHosts() {
   const messageKey = `remote-connect:${REMOTE_CONNECT_COPY.hostsIdentity}`
   let generation = 0
 
+  function retry(): Promise<void> {
+    return recover === undefined ? load() : recover()
+  }
+
   function failLoad(taskId: BackgroundTaskId, message: string, code?: string): void {
-    const retry = retryAlways(() => { void load() })
-    backgroundTask.fail(taskId, message, retry, code, false)
+    backgroundTask.fail(taskId, message, retryAlways(() => { void retry() }), code, false)
     messages.add({ key: messageKey,
       identity: { kind: 'remote-connect', subject: REMOTE_CONNECT_COPY.hostsIdentity },
       failure: { kind: 'remote-connect', code }, severity: 'error',
       source: REMOTE_CONNECT_COPY.hostsTask, text: message,
-      action: { label: REMOTE_CONNECT_COPY.retry, run: load } })
+      action: { label: REMOTE_CONNECT_COPY.retry, run: retry } })
   }
 
   function reset(): void {

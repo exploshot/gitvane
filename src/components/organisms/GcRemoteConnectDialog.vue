@@ -60,7 +60,10 @@ const dashboard = useDashboardRepositoriesStore()
 const backgroundTasks = useBackgroundTasksStore()
 const clones = useRemoteCloneStore()
 const navigation = useRepositoryNavigation()
-const sshHosts = useSshConfigHosts()
+const sshHosts = useSshConfigHosts(() => {
+  open.value = true
+  return sshHosts.load()
+})
 
 const hostsHeadingId = `remote-connect-hosts-heading-${useId()}`
 const detailsHeadingId = `remote-connect-details-heading-${useId()}`

@@ -753,6 +753,36 @@ function changedFile(path: string) {
   return { path, previousPath: null, kind: 'modified' as const, additions: 1, deletions: 1, binary: false, patch: null }
 }
 describe('auto-paging the files section', () => {
+  it('keeps cancelled and pending review pages out of Messages and retries a real page failure', async () => {
+    const reviews = useReviewTabsStore()
+    const messages = useMessagesStore()
+    const id = open()
+    await reviews.load(id)
+
+    for (const code of [IPC_JOB_CANCELLED_ERROR_CODE, CREDENTIAL_STORE_PENDING_CODE]) {
+      commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'error', error: { code, message: 'Waiting' } })
+      expect(await reviews.more(id, 'comments')).toBe(false)
+      expect(messages.items).toHaveLength(0)
+      commands.loadProviderReviewPage.mockRejectedValueOnce({ code, message: 'Waiting' })
+      expect(await reviews.more(id, 'comments')).toBe(false)
+      expect(messages.items).toHaveLength(0)
+    }
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'transport', message: 'Comments unavailable',
+    } })
+    expect(await reviews.more(id, 'comments')).toBe(false)
+    const failed = messages.items.find(item => item.detail === 'Comments unavailable')
+    expect(failed?.action?.label).toBe(REVIEW_TAB_COPY.retry)
+    expect(failed?.action?.disabled?.()).not.toBe(true)
+
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'comments', page: {
+      items: [], nextCursor: null,
+    } } })
+    await messages.act(failed!.id)
+    expect(commands.loadProviderReviewPage).toHaveBeenCalledTimes(6)
+    expect(messages.items.find(item => item.id === failed?.id)).toBeUndefined()
+  })
+
   it('publishes one failure when a provider file page fails', async () => {
     const reviews = useReviewTabsStore(), tasks = useBackgroundTasksStore(), messages = useMessagesStore()
     const id = open()
@@ -1046,6 +1076,35 @@ describe('auto-paging the files section', () => {
     await messages.act(failed!.id)
     expect(commands.loadProviderReviewPage).toHaveBeenCalledTimes(2)
     expect(messages.items.find(item => item.id === failed?.id)).toBeUndefined()
+  })
+
+  it('keeps one check-enrichment retry after closing and reopening its review', async () => {
+    const reviews = useReviewTabsStore()
+    const workspace = useWorkspaceStore()
+    const messages = useMessagesStore()
+    const firstId = open()
+    const failed = review()
+    failed.checks.diagnostics = [checkDiagnostic('901', 'Workflow lookup failed')]
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: failed })
+    await reviews.load(firstId)
+    const first = messages.items.find(item => item.text === 'Workflow lookup failed')
+    expect(first).toBeDefined()
+
+    workspace.closeTab(firstId)
+    const reopenedId = open()
+    expect(reopenedId).not.toBe(firstId)
+    const failedAgain = review()
+    failedAgain.checks.diagnostics = [checkDiagnostic('901', 'Workflow lookup failed again')]
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: failedAgain })
+    await reviews.load(reopenedId)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.id).toBe(first?.id)
+    expect(messages.items[0]?.action?.disabled?.()).toBe(false)
+
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: review() })
+    await messages.act(first!.id)
+    expect(commands.getProviderReview).toHaveBeenCalledTimes(3)
+    expect(messages.items).toHaveLength(0)
   })
 
   it('dismisses a resolved check failure and successful enrichment for the same review', async () => {
@@ -1568,6 +1627,62 @@ describe('auto-paging the files section', () => {
     expect(messages[0]).toMatchObject({ text: 'No local clone', count: 1 })
   })
 
+  it('keeps linked-file cancellations pending and retries a real failure after reopening', async () => {
+    const reviews = useReviewTabsStore()
+    const workspace = useWorkspaceStore()
+    const messages = useMessagesStore()
+    const id = open()
+    const detail = review()
+    detail.request.baseOid = 'b'.repeat(40)
+    detail.request.changedFiles = 2
+    detail.files.nextCursor = null
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
+    await reviews.load(id)
+    const record = reviews.records[id]
+    if (record?.detail === null || record?.detail === undefined) throw new Error('Review detail fixture missing')
+
+    for (const code of [IPC_JOB_CANCELLED_ERROR_CODE, CREDENTIAL_STORE_PENDING_CODE]) {
+      commands.resolveReviewTabRepository.mockResolvedValueOnce({ status: 'error', error: { code, message: 'Waiting' } })
+      expect(await reviews.loadFilesFromLinkedRepository(id, record, record.generation))
+        .toEqual({ recovered: false, published: false, interrupted: true })
+      expect(messages.items).toHaveLength(0)
+      commands.resolveReviewTabRepository.mockRejectedValueOnce({ code, message: 'Waiting' })
+      expect(await reviews.loadFilesFromLinkedRepository(id, record, record.generation))
+        .toEqual({ recovered: false, published: false, interrupted: true })
+      expect(messages.items).toHaveLength(0)
+    }
+    commands.resolveReviewTabRepository.mockResolvedValueOnce({ status: 'error', error: {
+      code: CREDENTIAL_STORE_PENDING_CODE, message: 'Waiting',
+    } })
+    await reviews.autoPageFiles(id)
+    expect(messages.items).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    commands.resolveReviewTabRepository.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'transport', message: 'Local lookup failed',
+    } })
+    expect(await reviews.loadFilesFromLinkedRepository(id, record, record.generation))
+      .toEqual({ recovered: false, published: true })
+    const failed = messages.items.find(item => item.text === 'Local lookup failed')
+    expect(failed?.action?.label).toBe(BACKGROUND_TASK_COPY.retry)
+
+    workspace.closeTab(id)
+    const reopenedId = open()
+    const reopened = review()
+    reopened.request.baseOid = detail.request.baseOid
+    reopened.request.changedFiles = 2
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: reopened })
+    await reviews.load(reopenedId)
+    expect(messages.items.find(item => item.id === failed?.id)?.action?.disabled?.()).toBe(false)
+    commands.listDiffFiles.mockResolvedValueOnce({ status: 'ok', data: [
+      { oldPath: 'first.ts', newPath: 'first.ts', status: 'modified' },
+      { oldPath: null, newPath: 'second.ts', status: 'added' },
+    ] })
+    await messages.act(failed!.id)
+    expect(commands.resolveReviewTabRepository).toHaveBeenCalledTimes(7)
+    expect(messages.items.find(item => item.id === failed?.id)).toBeUndefined()
+    expect(reviews.records[reopenedId]?.detail?.files.items).toHaveLength(2)
+  })
+
   it('does not publish a rejected superseded linked-file job', async () => {
     const reviews = useReviewTabsStore()
     const id = open()
@@ -1581,7 +1696,7 @@ describe('auto-paging the files section', () => {
     const recovery = await reviews.loadFilesFromLinkedRepository(id, record, record.generation)
 
     expect(commands.listDiffFiles).toHaveBeenCalledOnce()
-    expect(recovery).toEqual({ recovered: false, published: false })
+    expect(recovery).toEqual({ recovered: false, published: false, interrupted: true })
     expect(useMessagesStore().items).toHaveLength(0)
     expect(useBackgroundTasksStore().failures).toHaveLength(0)
   })

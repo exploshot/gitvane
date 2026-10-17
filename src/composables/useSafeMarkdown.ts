@@ -38,7 +38,7 @@ function isSafeUrl(url: string): boolean {
 function renderInline(escaped: string): string {
   return escaped
     .replace(new RegExp(`\`([^\`\\n]{1,${INLINE_SPAN_MAX}})\``, 'g'), (_match, code: string) => (
-      `<code>${code.replace(/[*\[\]()]/g, character => `&#${character.charCodeAt(0)};`)}</code>`
+      `<code>${code.replace(/[*[\]()]/g, character => `&#${character.charCodeAt(0)};`)}</code>`
     ))
     .replace(new RegExp(`\\*\\*([^*\\n]{1,${INLINE_SPAN_MAX}})\\*\\*`, 'g'), '<strong>$1</strong>')
     .replace(new RegExp(`(?<!\\*)\\*([^*\\n]{1,${INLINE_SPAN_MAX}})\\*(?!\\*)`, 'g'), '<em>$1</em>')

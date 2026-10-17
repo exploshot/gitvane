@@ -12,6 +12,7 @@ use git2::{
     IndexAddOption, Oid, Patch, Pathspec, PathspecFlags, Repository, Status, StatusOptions,
     StatusShow,
 };
+use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::{HunkLineSelection, HunkSelection};
 
@@ -60,8 +61,21 @@ const PATHSPEC_DIRECTORY_MARKER: char = '/';
 const INDEX_STAGES: [i32; 4] = [0, 1, 2, 3];
 const INDEX_STAGE_MASK: u16 = 0x3000;
 const SKIP_INDEX_ENTRY: i32 = 1;
+const INDEX_ADD_PATH: &str = "index_add_path";
 
 type IndexEntryStates = BTreeMap<(Vec<u8>, u16), (Oid, u32)>;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StagePathspecOutcome {
+    pub paths: Vec<String>,
+    pub warnings: Vec<StagePathspecWarning>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum StagePathspecWarning {
+    EmbeddedRepository { path: String },
+}
 
 pub fn stage_file(repo_path: &str, path: &str) -> Result<(), Error> {
     stage_file_with_retry(repo_path, path, &mut SystemIndexLockWait, || Ok(()))
@@ -197,7 +211,7 @@ pub fn stage_pathspec_with_retry(
     force: bool,
     policy: &mut impl IndexLockWait,
     checkpoint: impl Fn() -> Result<(), Error>,
-) -> Result<Vec<String>, Error> {
+) -> Result<StagePathspecOutcome, Error> {
     let repo = open_repository(repo_path)?;
     let specs =
         pathspecs.iter().map(|raw| validated_pathspec(raw)).collect::<Result<Vec<_>, _>>()?;
@@ -229,11 +243,12 @@ pub fn stage_pathspec_with_retry(
             }
         }
         let mut touched: Vec<String> = Vec::new();
+        let mut warnings = Vec::new();
         let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
         for (((raw, spec), compiled), literal) in
             pathspecs.iter().zip(specs.iter()).zip(compiled.iter()).zip(literal_identities.iter())
         {
-            let spec_touched = if spec.is_empty() {
+            let outcome = if spec.is_empty() {
                 stage_whole_repository(&mut index, add_option)?
             } else {
                 let option = if *literal {
@@ -243,14 +258,15 @@ pub fn stage_pathspec_with_retry(
                 };
                 stage_matching_paths(&mut index, compiled, *literal, option)?
             };
-            if spec_touched.is_empty()
+            if outcome.paths.is_empty()
                 && !spec.is_empty()
                 && !pathspec_matches(&repo, &index, compiled, &touched, *literal)?
                 && !ignored_glob_matches(&repo, spec, compiled, *literal)?
             {
                 return Err(Error::StagePathspecUnmatched { path: raw.clone() });
             }
-            for path in spec_touched {
+            warnings.extend(outcome.warnings);
+            for path in outcome.paths {
                 if seen.insert(path.clone()) {
                     touched.push(path);
                 }
@@ -258,7 +274,7 @@ pub fn stage_pathspec_with_retry(
         }
         checkpoint()?;
         match index.write() {
-            Ok(()) => Ok(IndexAttempt::Complete(touched)),
+            Ok(()) => Ok(IndexAttempt::Complete(StagePathspecOutcome { paths: touched, warnings })),
             Err(error) if error.code() == git2::ErrorCode::Locked => Ok(IndexAttempt::Locked),
             Err(error) => Err(staging_err("index_write", error)),
         }
@@ -270,20 +286,8 @@ fn stage_matching_paths(
     compiled: &[u8],
     literal: bool,
     add_option: IndexAddOption,
-) -> Result<std::collections::BTreeSet<String>, Error> {
-    let mut spec_touched = std::collections::BTreeSet::new();
-    let mut record_touched = |path: &Path, _matched: &[u8]| -> i32 {
-        let bytes = path.as_os_str().as_bytes();
-        if literal && !literal_pathspec_covers(compiled, bytes) {
-            return SKIP_INDEX_ENTRY;
-        }
-        spec_touched.insert(crate::path_identity::encode(bytes));
-        0
-    };
-    index
-        .add_all([compiled], add_option, Some(&mut record_touched))
-        .map_err(|err| staging_err("index_add_all", err))?;
-    Ok(spec_touched)
+) -> Result<StagePathspecOutcome, Error> {
+    stage_index_paths(index, &[compiled], literal.then_some(compiled), add_option)
 }
 
 fn literal_pathspec_covers(spec: &[u8], path: &[u8]) -> bool {
@@ -300,11 +304,9 @@ fn literal_pathspec_covers(spec: &[u8], path: &[u8]) -> bool {
 fn stage_whole_repository(
     index: &mut Index,
     add_option: IndexAddOption,
-) -> Result<std::collections::BTreeSet<String>, Error> {
+) -> Result<StagePathspecOutcome, Error> {
     let before = index_entry_states(index);
-    index
-        .add_all(std::iter::empty::<&str>(), add_option, None)
-        .map_err(|err| staging_err("index_add_all", err))?;
+    let outcome = stage_index_paths(index, &[], None, add_option)?;
     let after = index_entry_states(index);
     let changed = before
         .iter()
@@ -312,7 +314,49 @@ fn stage_whole_repository(
         .chain(after.iter().filter(|(key, _)| !before.contains_key(*key)))
         .map(|((path, _), _)| crate::path_identity::encode(path))
         .collect();
-    Ok(changed)
+    Ok(StagePathspecOutcome { paths: changed, warnings: outcome.warnings })
+}
+
+fn stage_index_paths(
+    index: &mut Index,
+    pathspecs: &[&[u8]],
+    literal: Option<&[u8]>,
+    add_option: IndexAddOption,
+) -> Result<StagePathspecOutcome, Error> {
+    let mut touched = BTreeSet::new();
+    let mut embedded = BTreeSet::new();
+    let mut defer_embedded = |path: &Path, _matched: &[u8]| -> i32 {
+        let bytes = path.as_os_str().as_bytes();
+        if literal.is_some_and(|spec| !literal_pathspec_covers(spec, bytes)) {
+            return SKIP_INDEX_ENTRY;
+        }
+        if let Some(relative) = bytes.strip_suffix(&[PATHSPEC_DIRECTORY_MARKER as u8]) {
+            embedded.insert(relative.to_vec());
+            return SKIP_INDEX_ENTRY;
+        }
+        touched.insert(crate::path_identity::encode(bytes));
+        0
+    };
+    index
+        .add_all(pathspecs.iter().copied(), add_option, Some(&mut defer_embedded))
+        .map_err(|err| staging_err("index_add_all", err))?;
+    let mut warnings = Vec::new();
+    for bytes in embedded {
+        let relative = Path::new(OsStr::from_bytes(&bytes));
+        let newly_added = index.get_path(relative, 0).is_none();
+        index.add_path(relative).map_err(|err| staging_err(INDEX_ADD_PATH, err))?;
+        touched.insert(crate::path_identity::encode(&bytes));
+        let entry = index.get_path(relative, 0).ok_or_else(|| Error::Staging {
+            operation: INDEX_ADD_PATH,
+            detail: format!("index entry missing after staging {}", relative.display()),
+        })?;
+        if newly_added && entry.mode == u32::from(FileMode::Commit) {
+            warnings.push(StagePathspecWarning::EmbeddedRepository {
+                path: crate::path_identity::encode(&bytes),
+            });
+        }
+    }
+    Ok(StagePathspecOutcome { paths: touched.into_iter().collect(), warnings })
 }
 
 fn index_entry_states(index: &Index) -> IndexEntryStates {

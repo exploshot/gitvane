@@ -88,8 +88,14 @@ fn validated_relative_path(path: &str, reject_controls: bool) -> Result<PathBuf,
 }
 
 pub(crate) fn validated_pathspec(pathspec: &str) -> Result<Vec<u8>, Error> {
-    if pathspec.is_empty() {
+    if pathspec.is_empty() || pathspec == "." {
         return Ok(Vec::new());
+    }
+    let decoded = crate::path_identity::decode(pathspec)?;
+    if decoded.split(|byte| *byte == b'/').any(|component| component == b".") {
+        return Err(Error::Validation {
+            reason: format!("path '{pathspec}' contains a disallowed path component"),
+        });
     }
     Ok(validated_path(pathspec)?.as_os_str().as_bytes().to_vec())
 }

@@ -8,7 +8,9 @@ import { bootstrapProviderAccounts, resetProviderAccountsBootstrap } from '@/com
 import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullRequestsPanel'
 import { useProvidersStore } from '@/stores/providers'
+import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
+import { useToastStore } from '@/stores/toasts'
 import type {
   ForwardRepositoryLinkOutcome, IpcError, LinkedProviderRepository, ProviderAccountView, Result,
 } from '@/types/generated/bindings'
@@ -54,6 +56,38 @@ afterEach(() => {
 })
 
 describe('useRepositoryProviderAccount', () => {
+  it('waits for the picker-granted repository load before resolving its provider', async () => {
+    const repository = useRepositoryStore()
+    repository.$patch({ repoPath: REPO_PATH, loadState: 'loading' })
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'noRemote' })))
+    const { accountId, failure } = setup()
+    await flushPromises()
+    expect(bindings.resolveRepositoryProviderLink).not.toHaveBeenCalled()
+
+    repository.$patch({ loadState: 'ready', loadGeneration: 1 })
+    await flushPromises()
+    expect(bindings.resolveRepositoryProviderLink).toHaveBeenCalledTimes(1)
+    expect(accountId.value).toBeNull()
+    expect(failure.value).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
+  })
+
+  it('clears an earlier grant refusal after a picker-granted load', async () => {
+    bindings.resolveRepositoryProviderLink
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'repository_not_in_session', message: 'Grant denied' } })
+      .mockResolvedValueOnce(ok(outcome({ kind: 'noRemote' })))
+    setup()
+    await flushPromises()
+    expect(useMessagesStore().items).toHaveLength(1)
+
+    useRepositoryStore().$patch({ repoPath: REPO_PATH, loadState: 'ready', loadGeneration: 1 })
+    await flushPromises()
+    expect(bindings.resolveRepositoryProviderLink).toHaveBeenCalledTimes(2)
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
+  })
+
   it.each(['repository_not_in_session', 'provider'])('publishes provider-link failures by typed code: %s', async code => {
     bindings.resolveRepositoryProviderLink.mockResolvedValue({ status: 'error', error: { code, message: 'Link failed' } })
     setup()

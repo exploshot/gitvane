@@ -254,6 +254,20 @@ const viewPersistence = useWorktreeViewPersistence({
 })
 bind({ clearNotice: viewPersistence.clearNotice, interact: viewPersistence.interact, restoreScroll })
 const { restoring: restoringView, error: viewStateError, notice: viewStateNotice } = viewPersistence
+let failedInspectionOwner: string | null = null
+watch(() => [inspectionError.value, inspection.loading.value, repoPath.value,
+  repository.activeTabId, repository.loadGeneration] as const, ([error, loading, path, tabId, generation]) => {
+  const owner = JSON.stringify([path, tabId, generation])
+  if (error !== null) failedInspectionOwner = owner
+  else if (!loading && failedInspectionOwner === owner) {
+    failedInspectionOwner = null
+    const recoveredNotice = inspectionPath.value === null ? null
+      : `${VIEW_STATE_COPY.comparisonUnavailable} ${VIEW_STATE_COPY.worktreeUnavailable(inspectionPath.value)}`
+    if (recoveredNotice !== null && viewStateNotice.value === recoveredNotice) {
+      viewPersistence.clearNotice()
+    }
+  }
+}, { flush: 'post' })
 let persistenceDisposed = false
 useStoreStatusTask({
   kind: 'workspace-restore',

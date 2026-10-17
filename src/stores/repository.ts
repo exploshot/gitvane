@@ -2742,6 +2742,19 @@ export const useRepositoryStore = defineStore('repository', {
       const statusTask = statusTasks.begin({ kind: 'repository-status', repoPath, job })
       statusTaskEntries(toRaw(this)).set(scope, statusTask)
       const retryStatus = retryAlways(() => { void this.loadRepository(repoPath, scope, true) })
+      const publishStatusFailure = (error: IpcError): void => {
+        if (sameRepositoryFailure(publication.reportedStatusFailure, error)) {
+          statusTasks.abandon(statusTask)
+          return
+        }
+        if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code) && publication.reportedLoadFailure !== null) {
+          statusTasks.resolveFailure({ kind: 'repository-load', repoPath, subject: null, identityKey: null })
+          publication.reportedLoadFailure = null
+        }
+        statusTasks.fail(statusTask, error.message, retryStatus, true, error.code)
+        publication.reportedStatusFailure = error
+        if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) publication.reportedPathFailure = true
+      }
       const retryStatusRead = async (attempt: number): Promise<Result<RepositoryStatus, IpcError>> => {
         try {
           const result = await fetchRepositoryStatus(repoPath, job, toRaw(this))
@@ -2765,23 +2778,14 @@ export const useRepositoryStore = defineStore('repository', {
         }
         if (result.status === 'error') {
           failRepositoryStatus(live.state, result.error)
-          if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(result.error.code) && publication.reportedPathFailure
-            || sameRepositoryFailure(publication.reportedStatusFailure, result.error)
-            || sameRepositoryFailure(publication.reportedLoadFailure, result.error)) statusTasks.abandon(statusTask)
-          else {
-            statusTasks.fail(statusTask, result.error.message, retryStatus, true, result.error.code)
-            publication.reportedStatusFailure = result.error
-            if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(result.error.code)) publication.reportedPathFailure = true
-          }
+          if (sameRepositoryFailure(publication.reportedLoadFailure, result.error)
+            && !REPOSITORY_UNAVAILABLE_ERROR_CODES.has(result.error.code)) statusTasks.abandon(statusTask)
+          else publishStatusFailure(result.error)
         } else if (!isRepositoryStatus(result.data)) {
           const error: IpcError = { code: 'validation', message: SHELL_COPY.invalidDto }
           failRepositoryStatus(live.state, error)
-          if (sameRepositoryFailure(publication.reportedLoadFailure, error)
-            || sameRepositoryFailure(publication.reportedStatusFailure, error)) statusTasks.abandon(statusTask)
-          else {
-            statusTasks.fail(statusTask, error.message, retryStatus, true, error.code)
-            publication.reportedStatusFailure = error
-          }
+          if (sameRepositoryFailure(publication.reportedLoadFailure, error)) statusTasks.abandon(statusTask)
+          else publishStatusFailure(error)
         } else {
           live.state.status = result.data
           live.state.worktreeRows = live.state.worktreeRows.map(row => row.worktree.path === repoPath
@@ -2795,14 +2799,9 @@ export const useRepositoryStore = defineStore('repository', {
         if (live !== null && startupStatusGeneration === live.handles.statusGeneration) {
           const error = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
           failRepositoryStatus(live.state, error)
-          if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code) && publication.reportedPathFailure
-            || sameRepositoryFailure(publication.reportedStatusFailure, error)
-            || sameRepositoryFailure(publication.reportedLoadFailure, error)) statusTasks.abandon(statusTask)
-          else {
-            statusTasks.fail(statusTask, error.message, retryStatus, true, error.code)
-            publication.reportedStatusFailure = error
-            if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) publication.reportedPathFailure = true
-          }
+          if (sameRepositoryFailure(publication.reportedLoadFailure, error)
+            && !REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) statusTasks.abandon(statusTask)
+          else publishStatusFailure(error)
         } else {
           statusTasks.abandon(statusTask)
         }

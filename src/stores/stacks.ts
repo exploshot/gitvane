@@ -1542,7 +1542,7 @@ export const useStacksStore = defineStore('stacks', {
       const state = this.repoState(repoPath)
       if (state.discoveryState !== 'available') return false
       const repositoryGeneration = this.generations[repoPath]
-      const failureSubject = `upstream-merge:${JSON.stringify([stackId, probe.parentTipOid, probe.forkOid,
+      const failureSubject = `upstream-merge:${JSON.stringify([stackId, probe.edge.childBranch, probe.parentTipOid, probe.forkOid,
         probe.upstreamTipOid, providerHint])}`
       try {
         const result = await retryTransientRead(() => commands.detectStackMerge(repoPath, probe.parentTipOid, probe.forkOid, probe.upstreamTipOid, providerHint))

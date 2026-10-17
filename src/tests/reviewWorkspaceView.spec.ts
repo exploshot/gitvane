@@ -352,7 +352,9 @@ describe('GcReviewWorkspaceView', () => {
     expect(useMessagesStore().items.some(item => item.text === PREVIEW_COPY.stopRequired)).toBe(true)
     expect(wrapper.find('[data-ui="preview.stop-required"]').exists()).toBe(false)
 
-    await wrapper.get('[data-ui="preview.retry-stop"]').trigger('click')
+    const stopFailure = useMessagesStore().items.find(item => item.text === PREVIEW_COPY.stopRequired)
+    expect(stopFailure?.action).toBeDefined()
+    await stopFailure?.action?.run()
     await flushPromises()
 
     expect(stop).toHaveBeenCalledTimes(2)

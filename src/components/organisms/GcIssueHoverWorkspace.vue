@@ -3,6 +3,7 @@ import { computed, onMounted, onScopeDispose, provide, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import GcIssueHovercard from '@/components/molecules/GcIssueHovercard.vue'
 import { useIssueTrackerAssets } from '@/composables/useIssueTrackerAssets'
+import { useIssueAvatarAssets } from '@/composables/useIssueAvatarAssets'
 import { bootstrapProviderAccounts } from '@/composables/useProviderAccountsBootstrap'
 import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
 import { REVIEW_ISSUE_REPOSITORY_CONTEXT } from '@/composables/reviewIssueRepository'
@@ -386,6 +387,11 @@ watch(context, () => { cancelPrefetch(); prefetchedKeys.clear(); schedulePrefetc
 onScopeDispose(() => { cancelPrefetch(); visibilityObserver?.disconnect() })
 const assetContext = computed(() => JSON.stringify([context.value, hover.target.value?.reference]))
 const loadAsset = useIssueTrackerAssets(assetContext, path)
+const avatarIssue = computed(() => {
+  const outcome = hover.outcome.value
+  return outcome?.kind === 'found' ? outcome.issue : null
+})
+const { urls: avatarUrls, imageFailed: avatarImageFailed } = useIssueAvatarAssets(avatarIssue, assetContext, loadAsset)
 provide(ISSUE_HOVER_CONTEXT, {
   loadAsset,
   register,
@@ -430,7 +436,7 @@ async function open(reference: IssueHoverReference): Promise<void> {
   <div class="issue-workspace">
     <div ref="content" class="issue-workspace-content"><slot /></div>
     <GcIssueHovercard v-if="hover.visible.value && hover.target.value" :id="hover.id" :target="hover.target.value"
-      :loading="hover.loading.value" :outcome="hover.outcome.value" :pinned="hover.pinned.value" @element="hover.card.value = $event"
+      :loading="hover.loading.value" :outcome="hover.outcome.value" :pinned="hover.pinned.value" :avatar-urls="avatarUrls" @avatar-error="avatarImageFailed" @element="hover.card.value = $event"
       @enter="hover.cardEnter" @leave="hover.leave" @dismiss="hover.dismiss" @close="hover.close" @open="open" />
   </div>
 </template>

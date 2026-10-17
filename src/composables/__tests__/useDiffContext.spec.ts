@@ -1,4 +1,4 @@
-import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, shallowRef, watch } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
@@ -6,6 +6,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { mixedHunk } from '@/components/molecules/__tests__/diffFixtures'
 import { isDiffContext, useDiffContext } from '@/composables/useDiffContext'
 import { DIFF_CONTEXT, DIFF_CONTEXT_COPY } from '@/constants/diffContext'
+import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import type { DiffContext, DiffFile, DiffLine, IpcError, Result } from '@/types/generated/bindings'
 
 const { getDiffContext, issueJobSequence, cancelJob } = vi.hoisted(() => ({
@@ -13,6 +14,7 @@ const { getDiffContext, issueJobSequence, cancelJob } = vi.hoisted(() => ({
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands: { getDiffContext, issueJobSequence, cancelJob } }))
 enableAutoUnmount(afterEach)
+afterEach(() => vi.useRealTimers())
 beforeEach(() => {
   setActivePinia(createPinia())
   getDiffContext.mockReset()
@@ -84,12 +86,16 @@ it('expands the same context in two diff panes without superseding either pane',
   expect(second.state.gaps.value[1]!.tail).toHaveLength(DIFF_CONTEXT.linesPerRequest)
 })
 
-it('keeps scheduler saturation out of the diff context error row', async () => {
+it('keeps recovered scheduler saturation out of the diff context error row', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   getDiffContext.mockResolvedValueOnce({ status: 'error', error: {
     code: 'scheduler_saturated', message: 'queue is full',
-  } })
+  } }).mockResolvedValueOnce({ status: 'ok', data: lines(34, 35, DIFF_CONTEXT.linesPerRequest) })
   const { state } = setup()
-  await state.expand(1, 'up')
+  const loading = state.expand(1, 'up')
+  await flushPromises()
+  await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs)
+  await loading
   expect(state.gaps.value[1]).toMatchObject({ loading: false, error: null })
 })
 

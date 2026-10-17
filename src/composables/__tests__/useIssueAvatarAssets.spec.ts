@@ -1,0 +1,66 @@
+import { flushPromises } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { effectScope, shallowRef } from 'vue'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { useIssueAvatarAssets } from '@/composables/useIssueAvatarAssets'
+import type { AvatarIssue } from '@/composables/useIssueAvatarAssets'
+import { useMessagesStore } from '@/stores/messages'
+import { ISSUE_ASSET_COPY } from '@/constants/issueAssets'
+
+const NativeURL = URL
+const create = vi.fn()
+const revoke = vi.fn()
+const scopes: ReturnType<typeof effectScope>[] = []
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  vi.resetAllMocks()
+  vi.stubGlobal('URL', class extends NativeURL { static createObjectURL = create; static revokeObjectURL = revoke })
+})
+afterEach(() => {
+  for (const scope of scopes.splice(0)) scope.stop()
+  vi.unstubAllGlobals()
+})
+
+function issue(assetId: string): AvatarIssue {
+  return { connectionId: 'work', issueId: 'NGG-1', project: { icon: { assetId } }, assignees: [] }
+}
+
+it('retries an avatar failure in Messages and revokes the loaded URL on replacement', async () => {
+  const current = shallowRef<AvatarIssue | null>(issue('first'))
+  const identity = shallowRef('work:NGG-1')
+  const load = vi.fn().mockResolvedValueOnce({ kind: 'error' })
+    .mockResolvedValue({ kind: 'loaded', bytes: new Uint8Array([1]) })
+  create.mockReturnValueOnce('blob:first').mockReturnValueOnce('blob:second')
+  const scope = effectScope(); scopes.push(scope)
+  const avatars = scope.run(() => useIssueAvatarAssets(current, identity, load))!
+  await flushPromises()
+  const message = useMessagesStore().items.find(item => item.text === ISSUE_ASSET_COPY.failed)
+  expect(message?.action?.label).toBe(ISSUE_ASSET_COPY.retry)
+  await useMessagesStore().act(message!.id)
+  await flushPromises()
+  expect(avatars.urls.value.first).toBe('blob:first')
+  expect(useMessagesStore().items.some(item => item.id === message?.id)).toBe(false)
+  current.value = issue('second')
+  await flushPromises()
+  expect(revoke).toHaveBeenCalledWith('blob:first')
+  expect(avatars.urls.value.second).toBe('blob:second')
+  scope.stop()
+  expect(revoke).toHaveBeenCalledWith('blob:second')
+})
+
+it('ignores an asset result from a previous issue generation', async () => {
+  let finish!: (value: { kind: 'loaded'; bytes: Uint8Array }) => void
+  const load = vi.fn().mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    .mockResolvedValueOnce({ kind: 'missing' })
+  const current = shallowRef<AvatarIssue | null>(issue('first'))
+  const identity = shallowRef('work:NGG-1')
+  const scope = effectScope(); scopes.push(scope)
+  const avatars = scope.run(() => useIssueAvatarAssets(current, identity, load))!
+  current.value = { ...issue('second'), issueId: 'NGG-2' }
+  identity.value = 'work:NGG-2'
+  finish({ kind: 'loaded', bytes: new Uint8Array([1]) })
+  await flushPromises()
+  expect(create).not.toHaveBeenCalled()
+  expect(avatars.urls.value).toEqual({})
+})

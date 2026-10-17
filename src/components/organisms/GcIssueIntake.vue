@@ -15,7 +15,9 @@ import GcJiraIssueActions from '@/components/organisms/GcJiraIssueActions.vue'
 import GcIssueIntakeToolbar from '@/components/organisms/GcIssueIntakeToolbar.vue'
 import { useIssueIntake } from '@/composables/useIssueIntake'
 import { useCredentialApprovalTask } from '@/composables/useCredentialApprovalTask'
-import { ref } from 'vue'
+import { computed, inject, ref } from 'vue'
+import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
+import { useIssueAvatarAssets } from '@/composables/useIssueAvatarAssets'
 
 const menuAnchor = ref<HTMLElement | null>(null)
 
@@ -31,6 +33,13 @@ const {
   linkedBranches, linkedPullRequests, updatedLabel, onRowKeydown,
   relativeShort, ISSUE_ROW_HEIGHT_PX, ISSUE_SOURCE_WIDTH_PX, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, copy,
 } = useIssueIntake(props)
+const avatarIssue = computed(() => {
+  const entry = selected.value
+  return entry?.kind === 'tracker' ? entry.issue : null
+})
+const avatarIdentity = computed(() => JSON.stringify([props.repoPath, avatarIssue.value?.connectionId, avatarIssue.value?.issueId]))
+const loadAvatar = inject(ISSUE_HOVER_CONTEXT, null)?.loadAsset ?? null
+const { urls: avatarUrls, imageFailed: avatarImageFailed } = useIssueAvatarAssets(avatarIssue, avatarIdentity, loadAvatar)
 useCredentialApprovalTask(() => state.value.kind === 'credentialStoreUnavailable', () => props.repoPath)
 function commentAge(createdAtMillis: number): string {
   return relativeShort(Math.floor(createdAtMillis / MILLISECONDS_PER_SECOND), now.value)
@@ -110,7 +119,7 @@ function onJiraUpdated(): void {
           <div v-if="detailUnavailable" class="issue-detail-body" />
           <div v-else class="issue-detail-body">
             <div class="issue-detail-meta"><span>{{ entryStateLabel(selected) }}</span><span>{{ copy[selected.source] }}{{ selected.kind === 'tracker' ? ` · ${trackerHosts.get(selected.issue.connectionId) ?? selected.issue.connectionId}` : '' }}</span></div>
-            <GcIssueFields v-if="!detailLoading" :issue="selected.issue" />
+            <GcIssueFields v-if="!detailLoading" :issue="selected.issue" :avatar-urls="avatarUrls" @avatar-error="avatarImageFailed" />
             <GcIssueDetailSections :issue="selected.issue" variant="full" :ready="!detailLoading" :labels="copy" :age-label="commentAge" :source-label="sourceLabel" :related-pull-requests="linkedPullRequests(selected)">
               <section><GcSectionHeader variant="eyebrow" as="h3" :title="copy.branches" class="mb-gc-6" /><ul v-if="linkedBranches(selected).length"><li v-for="branch in linkedBranches(selected)" :key="branch" class="issue-branch"><GcIcon name="branch" size="utility" />{{ branch }}</li></ul><GcEmptyState v-else icon="branch" :line="copy.noBranches" /></section>
             </GcIssueDetailSections>

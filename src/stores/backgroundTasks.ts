@@ -211,6 +211,10 @@ function sameTask(left: BackgroundTask, right: BackgroundTaskStart): boolean {
     return left.job !== null && right.job !== undefined
       && left.job.queryKey === right.job.queryKey && left.job.sequence === right.job.sequence
   }
+  if (left.kind === 'review-analysis' && right.kind === 'review-analysis') {
+    return sameSource(left, { kind: right.kind, repoPath: right.repoPath ?? null,
+      subject: right.subject ?? null, identityKey: right.identityKey ?? null })
+  }
   return sameSource(left, { kind: right.kind, repoPath: right.repoPath ?? null,
     subject: right.subject ?? null, identityKey: right.identityKey ?? null })
     && left.detail === (right.detail ?? null)

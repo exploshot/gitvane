@@ -16,10 +16,13 @@ import { isSuperseded } from '@/utils/superseded'
 import type { BranchRef, GraphCursor, GraphPage, GraphPageRef, GraphRefsPage, IpcError, JobId, Result } from '@/types/generated/bindings'
 import { issueJobId } from '@/utils/jobId'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
 const object = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
 const token = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= GRAPH_PAGES.tokenLimit
 const oid = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{40}$/i.test(value)
+const EMPTY_GRAPH_SELECTION = JSON.stringify([null, null, null])
+const CANCELLATION_OPERATION = 'cancel'
 const signature = (value: unknown): boolean => object(value) && typeof value.name === 'string' && typeof value.email === 'string'
   && typeof value.timestamp === 'number' && Number.isSafeInteger(value.timestamp)
   && typeof value.offsetMinutes === 'number' && Number.isSafeInteger(value.offsetMinutes)
@@ -66,24 +69,55 @@ export function useGraphPages() {
   const activeJob = shallowRef<JobId | null>(null)
   let pendingEdges = new Map<string, number[]>()
   let ownedGraph = repository.commitGraph
-  function reportFailure(message: string, retry: () => Promise<void> = async () => { await loadMore() }): void {
+  const failureKey = (context: string) => `history-pages:${context}`
+  const cancellationFailureKey = (context: string, job: JobId) =>
+    JSON.stringify([failureKey(context), CANCELLATION_OPERATION, job.queryKey, job.sequence])
+  function reportFailure(message: string, context: string, retry: () => Promise<void> = async () => { await loadMore() },
+    messageKey = failureKey(context)): void {
     error.value = message
-    useMessagesStore().add({ key: `history-pages:${repository.repoPath}`, severity: 'error',
+    useMessagesStore().add({ key: messageKey, severity: 'error',
       source: GRAPH_PAGES.errorSource, text: message,
-      action: { label: GRAPH_PAGES.retry, disabled: () => disposed || busy.value || repository.repoPath === null
+      action: { label: GRAPH_PAGES.retry, disabled: () => disposed || context !== scope() || busy.value || repository.repoPath === null
         || repository.loadState !== 'ready', run: retry } })
   }
   const pinnedSha = () => {
     const pinned = graphPinFor(repository.repoPath)
     return pinned === null ? null : repository.branches.find(branch => branch.fullName === pinned)?.targetSha ?? null
   }
-  const scope = () => JSON.stringify([repository.activeTabId, repository.activeTabEpoch, repository.repoPath, repository.loadGeneration, graphSeedFilterFor(repository.repoPath), pinnedSha()])
+  const scope = () => JSON.stringify([repository.activeTabId, repository.activeTabEpoch, repository.repoPath,
+    repository.loadGeneration, graphSeedFilterFor(repository.repoPath), graphPinFor(repository.repoPath), pinnedSha()])
   useBackgroundStatusTask({ kind: 'component-progress', active: () => busy.value,
     repoPath: () => repository.repoPath, subject: () => GRAPH_PAGES.loading,
     identityKey: scope, job: () => activeJob.value, publishMessage: false,
     failure: () => error.value })
   let ownedScope = scope()
 
+  async function requestCancellation(job: JobId, context: string, cancellation: number): Promise<void> {
+    const current = () => !disposed && cancellation === generation && context === scope()
+    const retry = () => requestCancellation(job, context, cancellation)
+    const messageKey = cancellationFailureKey(context, job)
+    const source = { kind: 'component-progress' as const, repoPath: repository.repoPath,
+      subject: GRAPH_PAGES.loading, identityKey: messageKey }
+    const failed = (message: string, code?: string) => {
+      reportFailure(message, context, retry, messageKey)
+      useBackgroundTasksStore().recordFailure(source, message, {
+        available: current, run: () => { void retry() },
+      }, false, code, messageKey)
+    }
+    try {
+      const result = await commands.cancelJob({ job, reason: 'requestedByUser' })
+      if (!current()) return
+      if (result.status === 'error' && result.error.code !== 'job_not_found'
+        && !isJobSuperseded(result.error)) failed(result.error.message, result.error.code)
+      else {
+        error.value = null
+        useBackgroundTasksStore().resolveFailure(source)
+        useMessagesStore().dismissKey(messageKey)
+      }
+    } catch (reason: unknown) {
+      if (current() && !isJobSuperseded(reason)) failed(errorMessage(reason, GRAPH_PAGES.cancelFailed))
+    }
+  }
   async function stop(report: boolean): Promise<void> {
     const job = activeJob.value
     const cancellation = ++generation
@@ -91,13 +125,10 @@ export function useGraphPages() {
     busy.value = false
     activeJob.value = null
     if (job === null) return
-    const current = () => report && !disposed && cancellation === generation && context === scope()
-    try {
-      const result = await commands.cancelJob({ job, reason: 'requestedByUser' })
-      if (current() && result.status === 'error' && result.error.code !== 'job_not_found'
-        && !isJobSuperseded(result.error)) reportFailure(result.error.message, () => cancel())
-    } catch (reason: unknown) {
-      if (current() && !isJobSuperseded(reason)) reportFailure(errorMessage(reason, GRAPH_PAGES.cancelFailed), () => cancel())
+    if (report) await requestCancellation(job, context, cancellation)
+    else {
+      try { await commands.cancelJob({ job, reason: 'requestedByUser' }) }
+      catch { return }
     }
   }
   function cancel(): Promise<void> { return stop(true) }
@@ -168,7 +199,7 @@ export function useGraphPages() {
         if (!current() || result === null) return false
         if (isSuperseded(result)) return false
         if (result.status === 'error') {
-          if (!isJobSuperseded(result.error)) reportFailure(result.error.message)
+          if (!isJobSuperseded(result.error)) reportFailure(result.error.message, context)
           return false
         }
         const page = result.data
@@ -187,18 +218,19 @@ export function useGraphPages() {
           let offset: number | null = 0
           let totalRefs: number | null = null
           while (offset !== null && current()) {
+            const requestedOffset: number = offset
             const refsResult = await readPage(job => readCommands.getCommitGraphRefsPage(path,
-              { snapshotId: page.snapshotId, offset }, job), current)
+              { snapshotId: page.snapshotId, offset: requestedOffset }, job), current)
             if (!current() || refsResult === null) return false
             if (isSuperseded(refsResult)) return false
             if (refsResult.status === 'error') {
-              if (!isJobSuperseded(refsResult.error)) reportFailure(refsResult.error.message)
+              if (!isJobSuperseded(refsResult.error)) reportFailure(refsResult.error.message, context)
               return false
             }
             const refsPage = refsResult.data
             if (!isGraphRefsPage(refsPage) || refsPage.snapshotId !== page.snapshotId
               || totalRefs !== null && totalRefs !== refsPage.totalRefs
-              || refsPage.nextOffset !== null && (refsPage.refs.length === 0 || refsPage.nextOffset !== offset + refsPage.refs.length)
+              || refsPage.nextOffset !== null && (refsPage.refs.length === 0 || refsPage.nextOffset !== requestedOffset + refsPage.refs.length)
               || refs.some(ref => ref.isHead) && refsPage.refs.some(ref => ref.isHead)) throw new Error(GRAPH_PAGES.invalid)
             totalRefs = refsPage.totalRefs
             for (const entry of refsPage.refs) {
@@ -246,7 +278,7 @@ export function useGraphPages() {
         repository.commitGraph = ownedGraph
         repository.commitGraphLayout = markRaw(layout)
         initialized.value = true
-        useMessagesStore().dismissKey(`history-pages:${path}`)
+        useMessagesStore().dismissKey(failureKey(context))
         if (target !== null && ids.has(target)) return true
         if (repository.commitGraph.length >= performance.graphNodeLimit && page.hasMore) {
           more.value = false
@@ -265,15 +297,15 @@ export function useGraphPages() {
     } catch (reason: unknown) {
       if (current() && !isJobSuperseded(reason)) {
         const message = errorMessage(reason, GRAPH_PAGES.invalid)
-        reportFailure(message)
+        reportFailure(message, context)
       }
       return false
     } finally {
       if (run === generation) { busy.value = false; activeJob.value = null }
     }
   }
-  watch(() => JSON.stringify([graphSeedFilterFor(repository.repoPath), pinnedSha()]), (selection, previous) => {
-    if ((previous === undefined && selection === '[null,null]') || selection === previous) return
+  watch(() => JSON.stringify([graphSeedFilterFor(repository.repoPath), graphPinFor(repository.repoPath), pinnedSha()]), (selection, previous) => {
+    if ((previous === undefined && selection === EMPTY_GRAPH_SELECTION) || selection === previous) return
     reset()
     ownedGraph = markRaw([])
     repository.commitGraph = ownedGraph

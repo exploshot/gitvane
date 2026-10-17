@@ -1,4 +1,5 @@
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
+import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { useMessagesStore } from '@/stores/messages'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
 import { createPinia, setActivePinia } from 'pinia'
@@ -1680,6 +1681,7 @@ it('retries a transient provider busy response without publishing a failure', as
       code: 'repository_scope_busy', message: 'Repository busy',
     } }).mockResolvedValueOnce({ status: 'ok', data: { items: [issue], nextCursor: null } })
     await vi.advanceTimersByTimeAsync(ISSUE_SYNC_INTERVAL_MS)
+    await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs)
     await flushPromises()
     expect(ipc.listProviderIssues).toHaveBeenCalledTimes(before + 2)
     expect(useBackgroundTasksStore().failures).toHaveLength(0)
@@ -1697,6 +1699,9 @@ it('publishes one retryable provider failure after the transient busy bound', as
       code: 'repository_scope_busy', message: 'Repository busy',
     } })
     await vi.advanceTimersByTimeAsync(ISSUE_SYNC_INTERVAL_MS)
+    for (let attempt = 1; attempt < ISSUE_TRANSIENT_MAX_ATTEMPTS; attempt += 1) {
+      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1))
+    }
     await flushPromises()
     expect(ipc.listProviderIssues).toHaveBeenCalledTimes(before + ISSUE_TRANSIENT_MAX_ATTEMPTS)
     expect(useBackgroundTasksStore().failures).toHaveLength(1)

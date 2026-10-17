@@ -121,11 +121,49 @@ describe('history snapshot paging', () => {
     getCommitGraphPage.mockResolvedValueOnce({ status: 'error', error: failure })
 
     expect(await pages.loadMore()).toBe(false)
-    expect(useToastStore().items.map(toast => toast.key)).toEqual([`history-pages:${path}`])
+    const keys = useToastStore().items.map(toast => toast.key)
+    expect(keys).toHaveLength(1)
+    expect(keys[0]).toMatch(/^history-pages:/)
 
     useRepositoryNavigation().closeTab(tab)
 
-    expect(useToastStore().items.map(toast => toast.key)).toEqual([`history-pages:${path}`])
+    expect(useToastStore().items.map(toast => toast.key)).toEqual(keys)
+  })
+  it('retains a failed page in one graph scope when another scope succeeds', async () => {
+    const { repository, pages } = setup()
+    repository.activeTabId = 'first-tab'
+    getCommitGraphPage.mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'First scope failed' } })
+      .mockResolvedValueOnce(respond(page([node(2)], null)))
+    expect(await pages.loadMore()).toBe(false)
+    const message = useMessagesStore().items.find(item => item.text === 'First scope failed')
+    const failure = useBackgroundTasksStore().failures.find(item => item.message === 'First scope failed')
+    expect(message).toBeDefined()
+    expect(failure).toBeDefined()
+    repository.activeTabId = 'second-tab'
+    expect(await pages.loadMore()).toBe(true)
+    expect(useMessagesStore().items.some(item => item.id === message?.id)).toBe(true)
+    expect(useBackgroundTasksStore().failures.some(item => item.id === failure?.id)).toBe(true)
+  })
+  it('retries cancellation against the job that failed', async () => {
+    const { pages } = setup()
+    let finish!: (value: unknown) => void
+    getCommitGraphPage.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    cancelJob.mockResolvedValueOnce({ status: 'error', error: { code: 'ipc', message: 'Cancellation failed' } })
+      .mockResolvedValueOnce({ status: 'ok', data: {} })
+    const loading = pages.loadMore()
+    await flushPromises()
+    const job = getCommitGraphPage.mock.calls[0]?.[2]
+    await pages.cancel()
+    const message = useMessagesStore().items.find(item => item.text === 'Cancellation failed')
+    expect(message?.action).toBeDefined()
+    expect(useBackgroundTasksStore().failures.some(item => item.message === 'Cancellation failed')).toBe(true)
+    await useMessagesStore().act(message!.id)
+    expect(cancelJob).toHaveBeenCalledTimes(2)
+    expect(cancelJob).toHaveBeenLastCalledWith({ job, reason: 'requestedByUser' })
+    expect(useMessagesStore().items.some(item => item.id === message?.id)).toBe(false)
+    expect(useBackgroundTasksStore().failures.some(item => item.message === 'Cancellation failed')).toBe(false)
+    finish(respond(page([node(1)], null)))
+    expect(await loading).toBe(false)
   })
   it('pages portable remote history with embedded refs without requesting desktop refs', async () => {
     const first = node(1)

@@ -16,8 +16,8 @@ import { ISSUE_RELATION_SOURCE_IDS, REPOSITORY_ISSUES_COPY } from '@/constants/r
 
 import { useHovercardPlacement } from '@/composables/useHovercardPlacement'
 
-const props = withDefaults(defineProps<{ id: string; target: IssueHoverTarget; loading: boolean; outcome: IssueHoverOutcome | null; pinned?: boolean }>(), { pinned: false })
-const emit = defineEmits<{ open: [reference: { connectionId: string; issueId: string }]; dismiss: []; close: [restoreFocus?: boolean]; enter: []; leave: [event: MouseEvent | FocusEvent]; element: [element: HTMLElement | null] }>()
+const props = withDefaults(defineProps<{ id: string; target: IssueHoverTarget; loading: boolean; outcome: IssueHoverOutcome | null; pinned?: boolean; avatarUrls?: Readonly<Record<string, string>> }>(), { pinned: false })
+const emit = defineEmits<{ open: [reference: { connectionId: string; issueId: string }]; dismiss: []; close: [restoreFocus?: boolean]; enter: []; leave: [event: MouseEvent | FocusEvent]; element: [element: HTMLElement | null]; avatarError: [assetId: string] }>()
 const { panel, left, top, width, maximumHeight, ready, update } = useHovercardPlacement(() => props.target.anchor, () => emit('dismiss'))
 const issue = computed(() => props.outcome?.kind === 'found' ? props.outcome.issue : null)
 const issueReference = computed(() => issue.value === null ? props.target.reference : { connectionId: issue.value.connectionId, issueId: issue.value.issueId })
@@ -42,7 +42,7 @@ onBeforeUnmount(() => { emit('element', null) })
       :style="{ position: 'fixed', zIndex: ISSUE_HOVER.layer, left: `${left}px`, top: `${top}px`, width: `${width}px`, maxHeight: `${maximumHeight}px`, overflow: 'auto', overflowWrap: 'anywhere', visibility: ready ? 'visible' : 'hidden' }"
       @mouseenter="emit('enter')" @focusin="emit('enter')" @mouseleave="emit('leave', $event)" @focusout="emit('leave', $event)">
       <header class="flex items-center gap-gc-8 border-b border-bd px-gc-14 py-gc-10">
-        <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-gc-6 bg-acbg font-semibold text-ac2" aria-hidden="true"><GcIssueTrackerAvatar :reference="issueReference" :asset="issue?.project.icon ?? null" :label="issue?.project.key ?? target.reference.issueId" /></span>
+        <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-gc-6 bg-acbg font-semibold text-ac2" aria-hidden="true"><GcIssueTrackerAvatar :url="issue?.project.icon ? avatarUrls?.[issue.project.icon.assetId] : null" :label="issue?.project.key ?? target.reference.issueId" @image-error="issue?.project.icon && emit('avatarError', issue.project.icon.assetId)" /></span>
         <div class="min-w-0 flex-1"><strong class="text-ac2">{{ target.reference.issueId }}</strong><p v-if="issue" class="truncate text-gc-11 text-tx3">{{ issue.project.name }}</p></div>
         <span v-if="pinned" data-hovercard-pin role="img" :aria-label="copy.pinned" class="text-ac2"><GcIcon name="pin" size="utility" /></span>
         <GcButton size="iconSmall" variant="mutedIcon" type="button" :aria-label="copy.close" @click="emit('close')"><GcIcon name="x" aria-hidden="true" /></GcButton>
@@ -50,7 +50,7 @@ onBeforeUnmount(() => { emit('element', null) })
       <div v-if="issue && !loading" class="space-y-gc-12 p-gc-14">
         <h3 class="text-gc-14 font-semibold leading-relaxed">{{ issue.summary }}</h3>
         <GcIssueDetailSections :issue="issue" variant="compact" :labels="{ ...REPOSITORY_ISSUES_COPY, ...copy }" :age-label="age" :source-label="sourceName">
-          <GcIssueFields :issue="issue" />
+          <GcIssueFields :issue="issue" :avatar-urls="avatarUrls" @avatar-error="emit('avatarError', $event)" />
         </GcIssueDetailSections>
         <GcButton size="action" variant="outlineAccent" type="button" data-ui="issue-hover.open" @click="emit('open', issueReference)"><span class="inline-flex items-center gap-gc-4">{{ copy.open }}<GcIcon name="externalLink" aria-hidden="true" size="utility" /></span></GcButton>
       </div>

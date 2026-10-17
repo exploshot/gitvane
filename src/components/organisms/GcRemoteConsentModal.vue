@@ -30,7 +30,7 @@ const proxyJump = computed(() => (request.value as (typeof request.value & { pro
 const missingResourceBundleStatus = computed(() => request.value !== null && request.value.resourceBundleStatus === undefined)
 watch(missingResourceBundleStatus, missing => {
   if (props.target === null) return
-  const source = { kind: 'component-progress' as const, subject: copy.title,
+  const source = { kind: 'component-progress' as const, repoPath: null, subject: copy.title,
     identityKey: remoteDeploymentConsentKey(props.target) }
   if (missing) useBackgroundTasksStore().recordFailure(source, copy.missingResourceBundleStatus,
     { available: () => props.open && props.target !== null && !preparing.value,

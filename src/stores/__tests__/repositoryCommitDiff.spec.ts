@@ -1,12 +1,15 @@
 import { installLazyFileResponses } from '@/stores/__tests__/lazyDiffFixtures'
+import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import { childCommit, makeBranch, rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
+import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
 import type { DiffFile } from '@/types/generated/bindings'
 
@@ -47,17 +50,25 @@ beforeEach(() => {
   installLazyFileResponses(commands.listDiffFiles, commands.getDiffFile)
   localStorage.clear()
 })
+afterEach(() => vi.useRealTimers())
 
 describe('repository store commit selection', () => {
-  it('routes commit diff scheduler saturation to the shared toast', async () => {
+  it('publishes commit diff scheduler saturation after the transient bound', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const store = openStore()
     store.registerTab('commit-diff-test')
     const saturated = { code: 'scheduler_saturated', message: 'scheduler saturated' }
-    commands.listDiffFiles.mockResolvedValueOnce({ status: 'error', error: saturated })
-    await store.selectCommit(childCommit.sha)
+    commands.listDiffFiles.mockResolvedValue({ status: 'error', error: saturated })
+    const loading = store.selectCommit(childCommit.sha)
+    await flushPromises()
+    for (let attempt = 1; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
+      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1))
+    }
+    await loading
     expect(store.commitDiffError).toEqual(saturated)
-    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
     expect(useToastStore().items).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(1)
   })
 
   it('retries a failed historical list once while excluding concurrent or successful retries', async () => {

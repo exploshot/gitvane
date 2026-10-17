@@ -206,6 +206,10 @@ def prepare(path, mode, root_tests=()):
             artifact = json.loads(line)
         except json.JSONDecodeError as error:
             raise ValueError(f'cargo emitted invalid artifact JSON: {error}') from error
+        if artifact.get('reason') == 'compiler-message':
+            sys.stderr.write(artifact['message']['rendered'])
+            sys.stderr.flush()
+            continue
         if artifact.get('reason') == 'build-script-executed':
             out_dirs.add(Path(artifact['out_dir']))
             continue

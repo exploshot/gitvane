@@ -442,7 +442,6 @@ impl DevicePlan {
     pub fn scratch_source(&self) -> &File {
         &self.scratch_source
     }
-    #[cfg(target_os = "macos")]
     pub(crate) fn restored_setup(&self) -> bool {
         self.restored_setup
     }

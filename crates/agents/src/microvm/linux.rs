@@ -31,7 +31,7 @@ use url::Url;
 use super::backend::{
     BackendDriver, BackendHandle, ConsoleTail, Device, DevicePlan, GuestExitFuture,
     KERNEL_COMMAND_LINE, ShareBinding, SnapshotFallbackReason, VmStartKind, VmStartTiming,
-    VmStream, copy_sparse, disk_digest,
+    VmStream, copy_sparse, disk_digest, restore_scratch_source,
 };
 
 const MANIFEST: &str = "manifest.json";
@@ -327,14 +327,19 @@ impl LinuxBackend {
         let virtio_profile_required = host.require_apparmor_profile(APPARMOR_VIRTIO)?;
         let vm_profile_required = host.require_apparmor_profile(APPARMOR_CLOUD)?;
         let session_id = plan.session_id().clone();
-        let snapshot = prepare_snapshot(
-            plan,
-            sidecars,
-            runtime_dir,
-            host,
-            virtio_profile_required,
-            vm_profile_required,
-        )?;
+        let snapshot = if plan.restored_setup() {
+            restore_scratch_source(plan)?;
+            SnapshotDecision::Fallback(SnapshotFallbackReason::RestoredSetup)
+        } else {
+            prepare_snapshot(
+                plan,
+                sidecars,
+                runtime_dir,
+                host,
+                virtio_profile_required,
+                vm_profile_required,
+            )?
+        };
         let snapshot = match snapshot {
             SnapshotDecision::Ready { path, .. } if !snapshot_setup_matches(plan, &path)? => {
                 SnapshotDecision::Fallback(plan.scratch_mismatch_reason())

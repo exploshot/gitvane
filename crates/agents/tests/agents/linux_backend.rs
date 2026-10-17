@@ -31,6 +31,7 @@ const KERNEL: &[u8] = b"linux kernel fixture";
 const BASE: &[u8] = b"base image fixture";
 const SCRATCH: &[u8] =
     b"scratch image fixture scratch image fixture scratch image fixture scratch image fixture";
+const DENSE_SETUP_BYTES: usize = 4 * 1024 * 1024;
 const MODIFIED_SCRATCH_BYTE: u8 = 1;
 const SHARE_IDENTITY_FILE: &str = "share.identity";
 const VIRTIO_SHARE_IDENTITY_FILE: &str = "virtiofsd.share-identity";
@@ -287,6 +288,10 @@ fn manifest_arch() -> &'static str {
 }
 
 fn fixture() -> Fixture {
+    fixture_with_scratch(SCRATCH)
+}
+
+fn fixture_with_scratch(scratch: &[u8]) -> Fixture {
     let root = tempfile::tempdir().expect("root");
     let sidecars = root.path().join("sidecars");
     let runtime = root.path().join("runtime");
@@ -297,7 +302,7 @@ fn fixture() -> Fixture {
     fs::create_dir(&share).expect("share");
     fs::write(root.path().join("kernel"), KERNEL).expect("kernel");
     fs::write(root.path().join("base"), BASE).expect("base");
-    fs::write(root.path().join("scratch"), SCRATCH).expect("scratch");
+    fs::write(root.path().join("scratch"), scratch).expect("scratch");
     for name in ["cloud-hypervisor", "virtiofsd"] {
         let script = FAKE_PROCESS
             .replace("@ARGS@", &root.path().join(format!("{name}.args")).display().to_string())
@@ -341,7 +346,7 @@ fn fixture() -> Fixture {
         GuestResources {
             vcpus: MIN_VCPUS,
             memory_bytes: MIN_MEMORY_BYTES,
-            scratch_bytes: SCRATCH.len() as u64,
+            scratch_bytes: scratch.len() as u64,
         },
     )
     .expect("spec");
@@ -784,52 +789,57 @@ fn snapshot_capture_exposes_task_material_rejection() {
 }
 
 #[test]
-fn restored_setup_survives_linux_backend_launch_preparation() {
-    let fixture = fixture();
+fn restored_setup_skips_linux_snapshot_allocation_and_preserves_source() {
+    let restored: Vec<u8> = (0..DENSE_SETUP_BYTES).map(|index| index as u8).collect();
+    let fixture = fixture_with_scratch(&restored);
     fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
-    let plan = fixture.plan();
     let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
     let host = FakeHost::new();
-    let first = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
-        .expect("template startup");
-    first.stop(Duration::from_secs(1)).expect("template stop");
-    let restored: Vec<u8> = (0..SCRATCH.len()).map(|index| index as u8).collect();
     let scratch_path = fixture.root.path().join("scratch");
-    fs::write(&scratch_path, &restored).expect("restored setup image");
     let source_path = fixture.root.path().join("published.img");
     fs::write(&source_path, &restored).expect("published setup image");
-    let source = fs::File::open(source_path).expect("open published setup image");
+    let source = fs::File::open(&source_path).expect("open published setup image");
     let share = fs::File::open(fixture.root.path().join("share")).expect("open share");
     let restored_plan = DevicePlan::from_spec_with_restored_source(&fixture.spec, &share, &source)
         .expect("restored setup plan");
-    assert_ne!(sidecars.snapshot_key(&plan), sidecars.snapshot_key(&restored_plan));
     let setup_template =
         fixture.runtime.join("snapshots").join(sidecars.snapshot_key(&restored_plan));
-    let setup_capture =
-        LinuxBackend::start_with_host(&restored_plan, &sidecars, &fixture.runtime, &host)
-            .expect("setup template capture");
-    assert_eq!(setup_capture.start_timing().expect("capture timing").kind, VmStartKind::ColdBoot);
-    assert_eq!(fs::read(setup_template.join("scratch.raw")).expect("template disk"), restored);
-    setup_capture.stop(Duration::from_secs(1)).expect("capture stop");
-    fs::write(&scratch_path, SCRATCH).expect("fresh run scratch");
-    let second = LinuxBackend::start_with_host(&restored_plan, &sidecars, &fixture.runtime, &host)
+    assert!(source.metadata().expect("source allocation").blocks() > 0);
+    assert!(fs::metadata(&scratch_path).expect("scratch allocation").blocks() > 0);
+    let first = LinuxBackend::start_with_host(&restored_plan, &sidecars, &fixture.runtime, &host)
         .expect("restored setup startup");
-    assert_eq!(second.start_timing().expect("timing").kind, VmStartKind::Restore);
+    assert_eq!(
+        first.start_timing().expect("startup timing").kind,
+        VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoredSetup)
+    );
+    let setup_blocks = match fs::metadata(setup_template.join("scratch.raw")) {
+        Ok(metadata) => metadata.blocks(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
+        Err(error) => panic!("snapshot allocation: {error}"),
+    };
+    assert_eq!(setup_blocks, 0);
+    assert!(!setup_template.exists());
+    assert_eq!(fs::read(&scratch_path).expect("launch disk"), restored);
+    first.stop(Duration::from_secs(1)).expect("restored setup stop");
+    fs::write(&scratch_path, vec![0_u8; restored.len()]).expect("mutate run disk");
+    let second = LinuxBackend::start_with_host(&restored_plan, &sidecars, &fixture.runtime, &host)
+        .expect("restored setup relaunch");
+    assert_eq!(
+        second.start_timing().expect("timing").kind,
+        VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoredSetup)
+    );
     assert_eq!(fs::read(&scratch_path).expect("launch disk"), restored);
     second.stop(Duration::from_secs(1)).expect("restored setup stop");
-    fs::write(&scratch_path, SCRATCH).expect("mutate run disk");
-    assert_eq!(fs::read(setup_template.join("scratch.raw")).expect("template disk"), restored);
-    fs::write(&scratch_path, &restored).expect("restore run disk");
-    fs::write(setup_template.join("scratch.raw"), SCRATCH).expect("changed template disk");
-    let mismatch =
+    fs::write(&source_path, vec![0_u8; restored.len()]).expect("change published image");
+    let late_change =
         LinuxBackend::start_with_host(&restored_plan, &sidecars, &fixture.runtime, &host)
-            .expect("mismatched setup falls back cold");
+            .expect("changed published source cold boots");
     assert_eq!(
-        mismatch.start_timing().expect("mismatch timing").kind,
-        VmStartKind::ColdBootFallback(SnapshotFallbackReason::SetupDiskMismatch)
+        late_change.start_timing().expect("late change timing").kind,
+        VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoredSetup)
     );
     assert_eq!(fs::read(&scratch_path).expect("cold launch disk"), restored);
-    mismatch.stop(Duration::from_secs(1)).expect("mismatch stop");
+    late_change.stop(Duration::from_secs(1)).expect("late change stop");
 }
 
 #[test]

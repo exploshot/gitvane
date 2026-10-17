@@ -17,8 +17,8 @@ use crate::repository::git_err;
 use crate::repository::{open_repository, open_repository_worktree, repository_identity};
 use crate::status::worktree_ignored_path_count;
 use crate::worktrees::{
-    REMOVAL_STAGING_DIRECTORY, add_detached_agent_worktree, get_worktree_state,
-    prune_agent_worktree_registration, remove_worktree, with_rollback,
+    REMOVAL_STAGING_DIRECTORY, add_detached_agent_worktree, prune_agent_worktree_registration,
+    remove_worktree, with_rollback, worktree_state,
 };
 
 const WORKTREE_NAME_PREFIX: &str = "gitvane-agent-";
@@ -401,7 +401,7 @@ pub fn inspect_agent_worktree_pinned(
     }
     read_marker(&repo, identity, run_id)?;
     let path_text = path.to_str().ok_or_else(invalid_request)?;
-    let state = get_worktree_state(repo_path, path_text).map_err(|_| changed(run_id))?;
+    let state = worktree_state(&repo, &worktree).map_err(|_| changed(run_id))?;
     if state.worktree.prunable || state.worktree.unavailable_reason.is_some() {
         return Err(changed(run_id));
     }

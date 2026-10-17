@@ -143,7 +143,7 @@ struct MergeCleanupQuarantine {
 struct MergeCleanupBackupRecord {
     path: std::path::PathBuf,
     identity: Option<(u64, u64)>,
-    directory_identity: (u64, u64),
+    directory_identity: Option<(u64, u64)>,
     #[serde(default)]
     snapshot: Option<Vec<SnapshotEntry>>,
 }
@@ -836,23 +836,31 @@ fn restore_staged_worktree(
     }
 }
 
-fn recovery_checkout(
+pub fn recovery_checkout_with(
     staged: &std::path::Path,
+    after_directory_created: impl FnOnce(&std::path::Path) -> std::io::Result<()>,
 ) -> Result<(std::path::PathBuf, Vec<SnapshotEntry>), Error> {
     let parent = staged
         .parent()
         .and_then(std::path::Path::parent)
         .ok_or_else(|| Error::Git { operation: OPERATION, detail: OPERATION_ACTIVE.to_owned() })?;
-    let directory = tempfile::Builder::new()
-        .prefix(STAGING_PREFIX)
-        .tempdir_in(parent)
-        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?
-        .keep();
-    let recovery = directory.join(RECOVERY_CHECKOUT);
     #[cfg(unix)]
-    {
+    let directory = {
         use std::os::unix::fs::MetadataExt;
 
+        let mut nonce = [0_u8; STAGING_NONCE_BYTES];
+        getrandom::fill(&mut nonce)
+            .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+        let directory = parent.join(format!("{STAGING_PREFIX}{:032x}", u128::from_ne_bytes(nonce)));
+        if merge_cleanup_metadata(&directory)
+            .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?
+            .is_some()
+        {
+            return Err(Error::Git {
+                operation: OPERATION,
+                detail: std::io::Error::from(std::io::ErrorKind::AlreadyExists).to_string(),
+            });
+        }
         let staging = staged.parent().ok_or_else(|| Error::Git {
             operation: OPERATION,
             detail: OPERATION_ACTIVE.to_owned(),
@@ -861,8 +869,9 @@ fn recovery_checkout(
             .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
         let mut record = read_merge_cleanup_journal(&journal_path)
             .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
-        let metadata = std::fs::symlink_metadata(&directory)
-            .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+        if record.backup.is_some() {
+            return Err(Error::Git { operation: OPERATION, detail: OPERATION_ACTIVE.to_owned() });
+        }
         record.snapshot = Some(
             record_staged_checkout_snapshot(
                 staging,
@@ -873,14 +882,41 @@ fn recovery_checkout(
             .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?,
         );
         record.backup = Some(MergeCleanupBackupRecord {
-            path: recovery.clone(),
+            path: directory.join(RECOVERY_CHECKOUT),
             identity: None,
-            directory_identity: (metadata.dev(), metadata.ino()),
+            directory_identity: None,
             snapshot: None,
         });
         write_merge_cleanup_journal(staging, &record, true)
             .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
-    }
+        std::fs::create_dir(&directory)
+            .and_then(|()| std::fs::File::open(parent)?.sync_all())
+            .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+        after_directory_created(&directory)
+            .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+        let metadata = std::fs::symlink_metadata(&directory)
+            .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+        let backup = record.backup.as_mut().ok_or_else(|| Error::Git {
+            operation: OPERATION,
+            detail: OPERATION_ACTIVE.to_owned(),
+        })?;
+        backup.directory_identity = Some((metadata.dev(), metadata.ino()));
+        write_merge_cleanup_journal(staging, &record, true)
+            .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+        directory
+    };
+    #[cfg(not(unix))]
+    let directory = {
+        let directory = tempfile::Builder::new()
+            .prefix(STAGING_PREFIX)
+            .tempdir_in(parent)
+            .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?
+            .keep();
+        after_directory_created(&directory)
+            .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+        directory
+    };
+    let recovery = directory.join(RECOVERY_CHECKOUT);
     match copy_checkout(staged, &recovery) {
         Ok(entries) => {
             #[cfg(unix)]
@@ -909,7 +945,10 @@ fn recovery_checkout(
                     record_staged_checkout_snapshot(
                         &directory,
                         RECOVERY_CHECKOUT,
-                        backup.directory_identity,
+                        backup.directory_identity.ok_or_else(|| Error::Git {
+                            operation: OPERATION,
+                            detail: OPERATION_ACTIVE.to_owned(),
+                        })?,
                         (metadata.dev(), metadata.ino()),
                     )
                     .map_err(|error| Error::Git {
@@ -957,7 +996,7 @@ pub fn move_merge_cleanup_recovery_with(
     record.backup = Some(MergeCleanupBackupRecord {
         path: backup.to_path_buf(),
         identity: Some((backup_metadata.dev(), backup_metadata.ino())),
-        directory_identity: (backup_staging_metadata.dev(), backup_staging_metadata.ino()),
+        directory_identity: Some((backup_staging_metadata.dev(), backup_staging_metadata.ino())),
         snapshot: Some(record_staged_checkout_snapshot(
             backup_staging,
             RECOVERY_CHECKOUT,
@@ -995,7 +1034,7 @@ pub fn remove_merge_cleanup_snapshot_with(
             Ok(MergeCleanupBackupRecord {
                 path: path.to_path_buf(),
                 identity: Some((metadata.dev(), metadata.ino())),
-                directory_identity: (staging_metadata.dev(), staging_metadata.ino()),
+                directory_identity: Some((staging_metadata.dev(), staging_metadata.ino())),
                 snapshot: None,
             })
         })
@@ -1035,12 +1074,44 @@ pub fn remove_merge_cleanup_snapshot_with(
 
 #[cfg(unix)]
 fn finish_merge_cleanup_stage(repo: &Repository, staging: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::MetadataExt;
+
     let root = staging.parent().ok_or(std::io::ErrorKind::InvalidData)?;
     let journal = merge_cleanup_journal_path(staging)?;
     let record = read_merge_cleanup_journal(&journal)?;
     let common = merge_cleanup_identity(repo)?;
     if record.repository_identity != common || record.staging != staging {
         return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    if let Some(backup) = &record.backup
+        && backup.directory_identity.is_none()
+    {
+        let backup_staging = backup.path.parent().ok_or(std::io::ErrorKind::InvalidData)?;
+        let name = backup_staging.file_name().ok_or(std::io::ErrorKind::InvalidData)?;
+        let nonce = name.as_bytes().strip_prefix(STAGING_PREFIX.as_bytes());
+        if backup.identity.is_some()
+            || backup.snapshot.is_some()
+            || backup.path.file_name() != Some(std::ffi::OsStr::new(RECOVERY_CHECKOUT))
+            || backup_staging.parent() != Some(root)
+            || backup_staging == staging
+            || !nonce.is_some_and(|bytes| {
+                bytes.len() == STAGING_NONCE_BYTES * 2
+                    && bytes.iter().all(|byte| byte.is_ascii_hexdigit())
+            })
+            || merge_cleanup_metadata(&backup.path)?.is_some()
+        {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+        if let Some(metadata) = merge_cleanup_metadata(backup_staging)? {
+            if !metadata.is_dir() {
+                return Err(std::io::ErrorKind::InvalidData.into());
+            }
+            remove_unrecorded_merge_cleanup_staging(
+                backup_staging,
+                (metadata.dev(), metadata.ino()),
+            )?;
+        }
     }
     let pointer = merge_cleanup_pointer_path(&common, staging)?;
     if merge_cleanup_metadata(staging)?.is_some() {
@@ -1117,7 +1188,7 @@ fn record_incomplete_merge_cleanup_backup(
     let snapshot = record_staged_checkout_snapshot(
         backup_staging,
         RECOVERY_CHECKOUT,
-        backup.directory_identity,
+        backup.directory_identity.ok_or(std::io::ErrorKind::InvalidData)?,
         (backup_metadata.dev(), backup_metadata.ino()),
     )?;
     let source_entries = source
@@ -1185,12 +1256,21 @@ fn replay_merge_cleanup_record(
         match std::fs::symlink_metadata(backup_staging) {
             Ok(metadata)
                 if metadata.is_dir()
-                    && (metadata.dev(), metadata.ino()) == backup.directory_identity => {}
+                    && backup
+                        .directory_identity
+                        .is_none_or(|identity| (metadata.dev(), metadata.ino()) == identity) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Ok(_) => return Err(std::io::ErrorKind::InvalidData.into()),
             Err(error) => return Err(error),
         }
-        if let Some(metadata) = merge_cleanup_metadata(&backup.path)?
+        if backup.directory_identity.is_none() {
+            if backup.identity.is_some()
+                || backup.snapshot.is_some()
+                || merge_cleanup_metadata(&backup.path)?.is_some()
+            {
+                return Err(std::io::ErrorKind::InvalidData.into());
+            }
+        } else if let Some(metadata) = merge_cleanup_metadata(&backup.path)?
             && (!metadata.is_dir()
                 || backup
                     .identity
@@ -1314,14 +1394,16 @@ fn replay_merge_cleanup_record(
     if let Some(backup) = &record.backup {
         let backup_staging = backup.path.parent().ok_or(std::io::ErrorKind::InvalidData)?;
         if merge_cleanup_metadata(backup_staging)?.is_some() {
-            if merge_cleanup_metadata(&backup.path)?.is_some() {
-                remove_recorded_snapshot_directory(
-                    &backup.path,
-                    backup.identity.ok_or(std::io::ErrorKind::InvalidData)?,
-                    backup.snapshot.as_deref().ok_or(std::io::ErrorKind::InvalidData)?,
-                )?;
+            if let Some(directory_identity) = backup.directory_identity {
+                if merge_cleanup_metadata(&backup.path)?.is_some() {
+                    remove_recorded_snapshot_directory(
+                        &backup.path,
+                        backup.identity.ok_or(std::io::ErrorKind::InvalidData)?,
+                        backup.snapshot.as_deref().ok_or(std::io::ErrorKind::InvalidData)?,
+                    )?;
+                }
+                remove_empty_directory_identity_bound(backup_staging, directory_identity)?;
             }
-            remove_empty_directory_identity_bound(backup_staging, backup.directory_identity)?;
         }
     }
     finish_merge_cleanup_stage(repo, &staging)
@@ -1925,7 +2007,7 @@ pub fn cleanup_branch(
             )?;
             return Err(error);
         }
-        let (backup, entries) = match recovery_checkout(&staging) {
+        let (backup, entries) = match recovery_checkout_with(&staging, |_| Ok(())) {
             Ok(recovery) => recovery,
             Err(error) => {
                 restore_staged_worktree(&linked, path, &staging, &branch_ref).map_err(

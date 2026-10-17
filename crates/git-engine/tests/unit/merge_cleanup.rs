@@ -403,6 +403,43 @@ fn merge_cleanup_replays_quarantine_creation_before_identity_publication() {
 
 #[cfg(unix)]
 #[test]
+fn merge_cleanup_replays_backup_created_before_identity_publication() {
+    let fixture = detached_replay_fixture();
+    let mut backup_staging = None;
+    let result = git_engine::recovery_checkout_with(&fixture.staged, |directory| {
+        let record: serde_json::Value = serde_json::from_slice(&std::fs::read(&fixture.record)?)
+            .map_err(std::io::Error::other)?;
+        assert_eq!(record["backup"]["path"], serde_json::json!(directory.join("recovery")));
+        assert!(record["backup"]["directory_identity"].is_null());
+        assert!(record["backup"]["identity"].is_null());
+        assert!(directory.is_dir());
+        std::fs::write(directory.join(".DS_Store"), b"finder")?;
+        backup_staging = Some(directory.to_path_buf());
+        Err(std::io::ErrorKind::Interrupted.into())
+    });
+    assert!(matches!(result, Err(shared_errors::Error::Git { .. })));
+    let backup_staging = backup_staging.expect("recorded backup staging");
+    let staging_root = fixture.staging.parent().expect("staging root");
+    assert!(backup_staging.is_dir());
+    assert!(fixture.record.is_file());
+
+    git_engine::prune_worktrees(
+        fixture.repo.workdir().expect("workdir").to_str().expect("repository path"),
+    )
+    .expect("replay pending backup directory");
+
+    let linked = git2::Repository::open(&fixture.checkout).expect("restored linked repository");
+    assert_eq!(linked.head().expect("branch HEAD").name(), Some("refs/heads/feature"));
+    assert!(fixture.checkout.join("tracked").is_file());
+    assert!(!backup_staging.exists());
+    assert!(!fixture.staging.exists());
+    assert!(!staging_root.exists());
+    assert!(!fixture.record.exists());
+    assert!(!fixture.pointer.exists());
+}
+
+#[cfg(unix)]
+#[test]
 fn merge_cleanup_replay_cleans_partial_backup_copy() {
     use std::os::unix::fs::MetadataExt;
 

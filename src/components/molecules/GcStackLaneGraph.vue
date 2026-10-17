@@ -21,7 +21,8 @@ const props = withDefaults(defineProps<{
   showStep?: boolean
   showLegend?: boolean
   overview?: boolean
-}>(), { canonicalStepOrder: () => [], nativeChildByBranch: () => ({}), compact: false, nodeColors: () => ({}), selectedBranch: null, currentBranch: null, unimportableItems: () => [], expandedBranches: () => [], richRows: false, detailsHeader: STACK_GRAPH_COPY.details, showStep: true, showLegend: true, overview: false })
+  forkTrunkChildren?: boolean
+}>(), { canonicalStepOrder: () => [], nativeChildByBranch: () => ({}), compact: false, nodeColors: () => ({}), selectedBranch: null, currentBranch: null, unimportableItems: () => [], expandedBranches: () => [], richRows: false, detailsHeader: STACK_GRAPH_COPY.details, showStep: true, showLegend: true, overview: false, forkTrunkChildren: false })
 const emit = defineEmits<{ select: [branchName: string] }>()
 const collapsed = ref<Set<string>>(new Set())
 const graph = ref<HTMLElement | null>(null)
@@ -43,7 +44,7 @@ watch(() => props.selectedBranch, (branchName) => {
   }
   collapsed.value = next
 })
-const layout = computed(() => computeStackLaneLayout(props.stack, collapsed.value, props.unimportableItems, props.nativeChildByBranch, props.canonicalStepOrder))
+const layout = computed(() => computeStackLaneLayout(props.stack, collapsed.value, props.unimportableItems, props.nativeChildByBranch, props.canonicalStepOrder, props.forkTrunkChildren))
 const tabBranch = computed(() => {
   const preferred = focusedBranch.value ?? props.selectedBranch
   return layout.value.rows.find((row) => row.branchName === preferred)?.branchName
@@ -153,7 +154,7 @@ function toggle(branchName: string): void {
           <GcButton unstyled v-if="row.descendantCount > 0 && !overview" class="stack-lane-graph__toggle" type="button" tabindex="-1"
             :aria-label="row.collapsed ? STACK_GRAPH_COPY.expand : STACK_GRAPH_COPY.collapse"
             :aria-expanded="!row.collapsed" @click="toggle(row.branchName)">{{ row.collapsed ? '▸' : '▾' }}</GcButton>
-          <GcButton unstyled class="stack-lane-graph__name" type="button" tabindex="-1" :aria-pressed="selectedBranch === row.branchName" :title="row.branchName" @click="focusBranch(row.branchName); emit('select', row.branchName)">
+          <GcButton unstyled class="stack-lane-graph__name truncate" type="button" tabindex="-1" :aria-pressed="selectedBranch === row.branchName" :aria-label="row.branchName" :title="row.branchName" @click="focusBranch(row.branchName); emit('select', row.branchName)">
             <GcRefChip v-if="overview" :label="row.branchName" :tone="row.branchName === stack.trunkBranch ? 'trunk' : currentBranch === row.branchName ? 'head' : 'remote'" />
             <template v-else>{{ row.branchName }}</template>
           </GcButton>
@@ -199,7 +200,7 @@ function toggle(branchName: string): void {
 .stack-lane-graph.is-rich .stack-lane-graph__details { flex: 1; }
 .stack-lane-graph__step { width: 20px; flex-shrink: 0; text-align: center; opacity: .5; font-family: monospace; }
 .stack-lane-graph__branch { display: flex; align-items: center; gap: 5px; padding-left: var(--lane-width); flex: 1; min-width: 0; }
-.stack-lane-graph__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: monospace; text-align: left; }
+.stack-lane-graph__name { font-family: monospace; text-align: left; }
 .stack-lane-graph__toggle { width: 12px; flex-shrink: 0; opacity: .65; }
 .stack-lane-graph__folded { opacity: .65; white-space: nowrap; font-size: 10px; }
 .stack-lane-graph__state { flex: 1; min-width: 0; }

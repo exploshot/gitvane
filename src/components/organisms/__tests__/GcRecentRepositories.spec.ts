@@ -47,6 +47,8 @@ const REMOTE_SESSION_ID = 'session_a_1234567'
 const REMOTE_ENDPOINT = `remote://${REMOTE_SESSION_ID.length}-${REMOTE_SESSION_ID}-incarnation_12345/grant_12345678901`
 const RECONNECTED_SESSION_ID = 'session_b_1234567'
 const RECONNECTED_ENDPOINT = `remote://${RECONNECTED_SESSION_ID.length}-${RECONNECTED_SESSION_ID}-incarnation_12345/grant_12345678901`
+const THIRD_SESSION_ID = 'session_c_1234567'
+const THIRD_ENDPOINT = `remote://${THIRD_SESSION_ID.length}-${THIRD_SESSION_ID}-incarnation_12345/grant_12345678901`
 
 function remoteCatalog(sessionId: string, endpoint: string) {
   return { status: 'ok', data: { schemaVersion: 1, sessionId,
@@ -471,9 +473,50 @@ describe('GcRecentRepositories', () => {
 
     finishLoad()
     await flushPromises()
-    expect(messages.items).toHaveLength(0)
-    expect(toasts.items).toHaveLength(0)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.key).toBe(`remote-disconnect:${REMOTE_ENDPOINT}`)
+    expect(toasts.items).toHaveLength(1)
     expect(connect).toHaveBeenCalledTimes(2)
+  })
+
+  it('dismisses only the recovered session when two disconnected tabs share a recent URI', async () => {
+    const { wrapper, recent, repository, messages, toasts, pinia } = mountRecent()
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
+    connect.mockResolvedValueOnce(remoteCatalog(REMOTE_SESSION_ID, REMOTE_ENDPOINT))
+      .mockResolvedValueOnce(remoteCatalog(RECONNECTED_SESSION_ID, RECONNECTED_ENDPOINT))
+      .mockResolvedValueOnce(remoteCatalog(THIRD_SESSION_ID, THIRD_ENDPOINT))
+    vi.spyOn(repository, 'loadRepository').mockImplementation(async repoPath => {
+      repository.$patch({ repoPath, loadState: 'ready', error: null })
+      return { status: 'ready' }
+    })
+    await wrapper.vm.$nextTick()
+    await wrapper.get('.repo-open').trigger('click')
+    await flushPromises()
+
+    const connections = useRemoteConnectionsStore(pinia)
+    const workspace = useWorkspaceStore(pinia)
+    expect(await connections.connect(REMOTE_DRAFT)).not.toBeNull()
+    const otherTab = workspace.openRepositoryTab(RECONNECTED_ENDPOINT)
+    workspace.setRepositoryTabRecentPath(otherTab, REMOTE_RECENT_URI)
+    connections.applyEvent({ schemaVersion: 1, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', event: { type: 'disconnected', reason: 'transportLost', cause: null } })
+    connections.applyEvent({ schemaVersion: 1, endpoint: RECONNECTED_ENDPOINT, sessionId: RECONNECTED_SESSION_ID,
+      incarnation: 'incarnation_12345', event: { type: 'disconnected', reason: 'transportLost', cause: null } })
+    expect(messages.items).toHaveLength(2)
+    expect(toasts.items).toHaveLength(2)
+
+    const recovering = messages.items.find(item => item.key === `remote-disconnect:${REMOTE_ENDPOINT}`)
+    expect(recovering?.action).toBeDefined()
+    await recovering?.action?.run()
+    await flushPromises()
+
+    expect(connect).toHaveBeenCalledTimes(3)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.key).toBe(`remote-disconnect:${RECONNECTED_ENDPOINT}`)
+    expect(toasts.items).toHaveLength(1)
+    expect(toasts.items[0]?.key).toBe(`remote-disconnect:${RECONNECTED_ENDPOINT}`)
+    expect(workspace.tabFor(otherTab)?.repoPath).toBe(RECONNECTED_ENDPOINT)
+    expect(connections.recordFor(RECONNECTED_ENDPOINT)?.health.status).toBe('disconnected')
   })
 
   it('shows remote reconnect progress only in Background jobs', async () => {

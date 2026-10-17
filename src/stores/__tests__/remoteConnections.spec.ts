@@ -378,9 +378,25 @@ describe('useRemoteConnectionsStore applyEvent', () => {
     expect(messages.items).toHaveLength(1)
     expect(messages.items[0]?.action).toBeDefined()
     expect(tasks.failures).toHaveLength(1)
-    commands.connect.mockResolvedValueOnce({ status: 'ok', data: catalog() })
+    const pendingSession = 'session_b_1234567'
+    const pendingEndpoint = `remote://${pendingSession.length}-${pendingSession}-incarnation_12345/grant_12345678901`
+    const recoveredSession = 'session_c_1234567'
+    const recoveredEndpoint = `remote://${recoveredSession.length}-${recoveredSession}-incarnation_12345/grant_12345678901`
+    commands.connect.mockResolvedValueOnce({ status: 'ok', data: catalog({
+      sessionId: pendingSession, repositories: [{ endpoint: pendingEndpoint, grantId: 'grant_12345678901',
+        label: DRAFT.label, repositoryPath: DRAFT.path }],
+    }) }).mockResolvedValueOnce({ status: 'ok', data: catalog({
+      sessionId: recoveredSession, repositories: [{ endpoint: recoveredEndpoint, grantId: 'grant_12345678901',
+        label: DRAFT.label, repositoryPath: DRAFT.path }],
+    }) })
+    navigationOpenPath.mockResolvedValueOnce({ status: 'pending' }).mockResolvedValueOnce({ status: 'opened' })
     await messages.items[0]?.action?.run()
-    expect(navigationOpenPath).toHaveBeenCalledWith(ENDPOINT, null, { publishFailure: false })
+    expect(navigationOpenPath).toHaveBeenCalledWith(pendingEndpoint, null, { publishFailure: false })
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.key).toBe(`remote-disconnect:${ENDPOINT}`)
+    expect(messages.items[0]?.action).toBeDefined()
+    await messages.items[0]?.action?.run()
+    expect(navigationOpenPath).toHaveBeenLastCalledWith(recoveredEndpoint, null, { publishFailure: false })
     expect(messages.items).toHaveLength(0)
   })
 

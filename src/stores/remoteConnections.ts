@@ -404,27 +404,14 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       if (record === undefined) return null
       return this.connect({ host: record.host, user: record.user ?? '', port: record.port, path: record.path, label: record.label })
     },
-    dismissRecoveredDisconnects(recentPath: string): void {
-      const key = remoteRecentRepositoryKey(recentPath)
-      if (key === null) return
-      const messages = useMessagesStore()
-      for (const record of Object.values(this.connections)) {
-        if (record.health.status !== 'disconnected') continue
-        const recordKey = remoteRecentRepositoryKey(remoteRecentRepositoryUri({
-          host: record.host, user: record.user ?? '', port: record.port,
-          path: record.path, label: record.label,
-        }))
-        if (recordKey === key) messages.dismissKey(`remote-disconnect:${record.endpoint}`)
-      }
-    },
     async reconnectAndOpen(endpoint: string): Promise<void> {
       const record = this.connections[endpoint]
-      if (record === undefined || this.connecting) return
+      if (record === undefined || record.health.status !== 'disconnected' || this.connecting) return
       const tab = useWorkspaceStore().repositoryTabFor(endpoint)
       const recentPath = tab?.kind === REPOSITORY_TAB_KIND ? tab.recentPath ?? null : null
       if (recentPath !== null) {
         const { useDashboardRepositoriesStore } = await import('@/stores/dashboardRepositories')
-        if (await useDashboardRepositoriesStore().retryRemoteRecent(recentPath)) {
+        if (await useDashboardRepositoriesStore().retryRemoteRecent(recentPath, endpoint)) {
           useMessagesStore().dismissKey(`remote-disconnect:${endpoint}`)
         }
         return
@@ -456,13 +443,17 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         const opened = await useRepositoryNavigation().openPath(binding.endpoint, null, { publishFailure: false })
         const connected = this.recordFor(binding.endpoint)
         if (opened.status === 'unavailable' || claim.message !== null || connected === null
-          || connected.health.status === 'disconnected') {
+          || connected.health.status !== 'connected'
+          || (connected.sessionId === record.sessionId && connected.incarnation === record.incarnation)) {
           fail(claim.message ?? (opened.status === 'unavailable' ? opened.error?.message : null)
             ?? REMOTE_CONNECT_COPY.connectFailed, opened.status === 'unavailable' ? opened.error?.code : undefined)
           return
         }
-        if (opened.status === 'pending') tasks.abandon(task)
-        else tasks.settle(task)
+        if (opened.status === 'pending') {
+          tasks.abandon(task)
+          return
+        }
+        tasks.settle(task)
         messages.dismissKey(`remote-disconnect:${endpoint}`)
       } catch (reason: unknown) {
         fail(errorMessage(reason, REMOTE_CONNECT_COPY.connectFailed))

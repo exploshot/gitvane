@@ -204,14 +204,16 @@ async function attemptConnect(requestedDraft: RemoteConnectDraft = draft.value,
       subject: copy.connecting, identityKey: legacyPath ?? JSON.stringify([attemptedDraft.host, attemptedDraft.port, attemptedDraft.path]) })
     const catalog = await connections.connect(attemptedDraft, {
       reviewApproval: code => dashboard.requestRemoteConsent(attemptedDraft, code,
-        () => legacyPath === null ? attemptConnect(attemptedDraft, null)
-          : dashboard.openRecentRepository(legacyPath, { remoteDraft: attemptedDraft })) })
+        async () => {
+          if (legacyPath === null) await attemptConnect(attemptedDraft, null)
+          else await dashboard.openRecentRepository(legacyPath, { remoteDraft: attemptedDraft })
+        }) })
     if (catalog === null) {
       if (legacyPath !== null) {
         const code = connections.connectFailure?.code
         const review = code === 'consentMissing' || code === 'consentArtifactUnapproved'
           ? () => dashboard.requestRemoteConsent(attemptedDraft, code,
-            () => dashboard.openRecentRepository(legacyPath, { remoteDraft: attemptedDraft })) : null
+            async () => { await dashboard.openRecentRepository(legacyPath, { remoteDraft: attemptedDraft }) }) : null
         dashboard.reportRemoteReopenFailure(legacyPath, claim?.message ?? connections.failureMessage ?? copy.connectFailed,
           task, attemptedDraft, review)
       }

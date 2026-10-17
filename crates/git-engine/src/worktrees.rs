@@ -1476,6 +1476,8 @@ fn remove_worktree_internal(
 ) -> Result<WorktreeState, Error> {
     let repo = open_repository(repo_path)?;
     let _lease = crate::checkout_reservations::lock(repo_path)?;
+    #[cfg(unix)]
+    crate::merge_cleanup::replay_merge_cleanup_quarantines(&repo)?;
     let target_path = resolve_worktree_path(&repo, worktree_path, REMOVE_OPERATION)
         .map_err(|err| not_a_working_tree_if_unmatched(err, worktree_path))?;
     let worktree =
@@ -2551,6 +2553,8 @@ fn prune_worktrees_inner(
         .canonicalize()
         .map_err(|error| repository_directory_error(repo.commondir(), error))?;
     let _lease = crate::checkout_reservations::lock(repo_path)?;
+    #[cfg(unix)]
+    crate::merge_cleanup::replay_merge_cleanup_quarantines(&repo)?;
     let names = repo.worktrees().map_err(|err| git_err(LIST_OPERATION, err))?;
     let mut checkout_parents = HashSet::new();
     if let Some(workdir) = repo.workdir() {

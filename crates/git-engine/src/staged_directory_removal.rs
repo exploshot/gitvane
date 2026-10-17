@@ -301,12 +301,10 @@ pub fn remove_snapshot_directory(
     entries: &[SnapshotEntry],
     record_quarantine: impl FnMut(&Path, StagedQuarantineIdentity) -> io::Result<()>,
 ) -> io::Result<()> {
-    remove_snapshot_directory_bound_with(
+    remove_snapshot_directory_bound_with_record(
         root,
         entries,
-        None,
-        None,
-        None,
+        SnapshotBounds { parent: None, root: None, protected: None },
         |_| Ok(()),
         record_quarantine,
         |_, _| Ok(()),
@@ -320,12 +318,10 @@ pub fn remove_snapshot_directory_with(
     before_move: impl FnMut(&Path) -> io::Result<()>,
     record_quarantine: impl FnMut(&Path, StagedQuarantineIdentity) -> io::Result<()>,
 ) -> io::Result<()> {
-    remove_snapshot_directory_bound_with(
+    remove_snapshot_directory_bound_with_record(
         root,
         entries,
-        None,
-        None,
-        None,
+        SnapshotBounds { parent: None, root: None, protected: None },
         before_move,
         record_quarantine,
         |_, _| Ok(()),
@@ -339,12 +335,10 @@ pub fn remove_snapshot_directory_recorded_with(
     record_quarantine: impl FnMut(&Path, StagedQuarantineIdentity) -> io::Result<()>,
     after_phase: impl FnMut(SnapshotRemovalPhase, &Path) -> io::Result<()>,
 ) -> io::Result<()> {
-    remove_snapshot_directory_bound_with(
+    remove_snapshot_directory_bound_with_record(
         root,
         entries,
-        None,
-        None,
-        None,
+        SnapshotBounds { parent: None, root: None, protected: None },
         |_| Ok(()),
         record_quarantine,
         after_phase,
@@ -360,12 +354,14 @@ pub fn remove_snapshot_directory_bound(
     protected_entry: &str,
     record_quarantine: impl FnMut(&Path, StagedQuarantineIdentity) -> io::Result<()>,
 ) -> io::Result<()> {
-    remove_snapshot_directory_bound_with(
+    remove_snapshot_directory_bound_with_record(
         root,
         entries,
-        Some(expected_parent),
-        Some(expected_root),
-        Some(protected_entry),
+        SnapshotBounds {
+            parent: Some(expected_parent),
+            root: Some(expected_root),
+            protected: Some(protected_entry),
+        },
         |_| Ok(()),
         record_quarantine,
         |_, _| Ok(()),
@@ -381,12 +377,14 @@ pub fn remove_snapshot_directory_bound_all(
     protected_entry: Option<&str>,
     record_quarantine: impl FnMut(&Path, StagedQuarantineIdentity) -> io::Result<()>,
 ) -> io::Result<()> {
-    remove_snapshot_directory_bound_with(
+    remove_snapshot_directory_bound_with_record(
         root,
         entries,
-        Some(expected_parent),
-        Some(expected_root),
-        protected_entry,
+        SnapshotBounds {
+            parent: Some(expected_parent),
+            root: Some(expected_root),
+            protected: protected_entry,
+        },
         |_| Ok(()),
         record_quarantine,
         |_, _| Ok(()),
@@ -432,27 +430,6 @@ pub fn remove_snapshot_directory_bound_all_recorded_with(
             protected: protected_entry,
         },
         |_| Ok(()),
-        record_quarantine,
-        after_phase,
-    )
-}
-
-#[cfg(unix)]
-fn remove_snapshot_directory_bound_with(
-    root: &Path,
-    entries: &[SnapshotEntry],
-    expected_parent: Option<(u64, u64)>,
-    expected_root: Option<(u64, u64)>,
-    protected_entry: Option<&str>,
-    before_move: impl FnMut(&Path) -> io::Result<()>,
-    record_quarantine: impl FnMut(&Path, StagedQuarantineIdentity) -> io::Result<()>,
-    after_phase: impl FnMut(SnapshotRemovalPhase, &Path) -> io::Result<()>,
-) -> io::Result<()> {
-    remove_snapshot_directory_bound_with_record(
-        root,
-        entries,
-        SnapshotBounds { parent: expected_parent, root: expected_root, protected: protected_entry },
-        before_move,
         record_quarantine,
         after_phase,
     )
@@ -1660,6 +1637,46 @@ pub fn reconcile_snapshot_quarantine(
     } else {
         QuarantineReconciliation::Removed
     })
+}
+
+#[cfg(unix)]
+pub(crate) fn remove_snapshot_directory_identity_bound(
+    path: &Path,
+    expected: (u64, u64),
+) -> io::Result<()> {
+    let parent_path = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let parent = open(
+        parent_path,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(io::Error::from)?;
+    let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    let present = observed_bound_directory(&parent, name, expected)?;
+    match present {
+        Some(false) => Ok(()),
+        Some(true) => {
+            let removed = remove_staged_directory_until_done(|| {
+                match remove_bound_tree(&parent, name, expected) {
+                    Ok(()) => Ok(true),
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::DirectoryNotEmpty | io::ErrorKind::NotFound
+                        ) =>
+                    {
+                        Ok(false)
+                    }
+                    Err(error) => Err(error),
+                }
+            })?;
+            if !removed {
+                return Err(io::ErrorKind::DirectoryNotEmpty.into());
+            }
+            std::fs::File::open(parent_path)?.sync_all()
+        }
+        None => Err(io::ErrorKind::InvalidData.into()),
+    }
 }
 
 #[cfg(unix)]

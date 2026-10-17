@@ -130,6 +130,76 @@ fn merge_cleanup_records_quarantine_before_snapshot_renames() {
     assert!(!recovery.exists());
 }
 
+#[cfg(unix)]
+fn replay_merge_cleanup_after_phase(
+    interrupted_phase: git_engine::staged_directory_removal::SnapshotRemovalPhase,
+) {
+    use git_engine::staged_directory_removal::SnapshotRemovalPhase;
+
+    let root = tempfile::tempdir().expect("fixture root");
+    let repo_path = root.path().join("repo");
+    git2::Repository::init(&repo_path).expect("repository");
+    let checkout = root.path().join("checkout");
+    std::fs::create_dir(&checkout).expect("checkout");
+    std::fs::write(checkout.join("tracked"), b"tracked").expect("tracked file");
+    let staging = tempfile::Builder::new()
+        .prefix("gitvane-merge-cleanup-")
+        .tempdir_in(root.path())
+        .expect("staging")
+        .keep();
+    let recovery = staging.join("recovery");
+    std::fs::rename(&checkout, &recovery).expect("stage checkout");
+    let mut entries = [SnapshotEntry::new("tracked".into(), SnapshotKind::File)];
+    record_entries(&recovery, &mut entries);
+    let record = staging.join(git_engine::MERGE_CLEANUP_QUARANTINE_RECORD);
+    let mut quarantine = None;
+
+    let result =
+        git_engine::remove_merge_cleanup_snapshot_with(&recovery, &entries, |phase, path| {
+            if matches!(phase, SnapshotRemovalPhase::Recorded) {
+                quarantine = Some(path.to_path_buf());
+            }
+            if std::mem::discriminant(&phase) == std::mem::discriminant(&interrupted_phase) {
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
+            Ok(())
+        });
+
+    assert!(matches!(result, Err(error) if error.kind() == std::io::ErrorKind::Interrupted));
+    let quarantine = quarantine.expect("recorded quarantine");
+    assert!(record.is_file());
+    assert!(quarantine.is_dir());
+    match interrupted_phase {
+        SnapshotRemovalPhase::Recorded => assert!(recovery.is_dir()),
+        SnapshotRemovalPhase::RootMoved => assert!(quarantine.join("root").is_dir()),
+    }
+
+    git_engine::prune_worktrees(repo_path.to_str().expect("repository path"))
+        .expect("restart replays merge cleanup");
+
+    assert!(!checkout.exists());
+    assert!(!recovery.exists());
+    assert!(!quarantine.exists());
+    assert!(!record.exists());
+    assert!(!staging.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_replays_record_written_before_first_rename() {
+    replay_merge_cleanup_after_phase(
+        git_engine::staged_directory_removal::SnapshotRemovalPhase::Recorded,
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_replays_record_after_root_rename() {
+    replay_merge_cleanup_after_phase(
+        git_engine::staged_directory_removal::SnapshotRemovalPhase::RootMoved,
+    );
+}
+
 #[test]
 fn snapshot_removal_preserves_file_added_after_validation() {
     let root = tempfile::tempdir().expect("fixture root");

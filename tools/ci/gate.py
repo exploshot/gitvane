@@ -195,9 +195,11 @@ def routed_engine(args):
     settings_available = (ROOT / '.git').exists() or any((ROOT / name).exists() for name in ENV_FILES)
     if not engine and settings_available and not optional_empty:
         engine = dagger_variable('_EXPERIMENTAL_DAGGER_RUNNER_HOST')
-    docker_host = args.docker_host or environment.get('DOCKER_HOST')
-    if not docker_host and settings_available:
-        docker_host = dagger_variable('DOCKER_HOST')
+    docker_host = args.docker_host
+    if not args.engine and not docker_host:
+        docker_host = environment.get('DOCKER_HOST')
+        if not docker_host and settings_available:
+            docker_host = dagger_variable('DOCKER_HOST')
     if not engine and not optional_empty:
         version = ENGINE_VERSION.search(FLAKE.read_text())
         if version is None:

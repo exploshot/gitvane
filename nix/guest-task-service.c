@@ -1159,6 +1159,26 @@ static int overlay_directory_opaque(int directory)
     return 0;
 }
 
+static char *read_overlay_link(int directory, const char *name, off_t reported_size)
+{
+    if (reported_size < 0 || (uintmax_t)reported_size >= SIZE_MAX) { return NULL; }
+    size_t capacity = (size_t)reported_size + 1;
+    char *link = NULL;
+    for (;;) {
+        char *expanded = realloc(link, capacity);
+        if (expanded == NULL) { free(link); return NULL; }
+        link = expanded;
+        ssize_t size = readlinkat(directory, name, link, capacity);
+        if (size < 0) { free(link); return NULL; }
+        if ((size_t)size < capacity) {
+            link[size] = '\0';
+            return link;
+        }
+        if (capacity > SIZE_MAX / 2) { free(link); return NULL; }
+        capacity *= 2;
+    }
+}
+
 static int sync_overlay_directory(int source, int target)
 {
     int opaque = overlay_directory_opaque(source);
@@ -1229,19 +1249,17 @@ static int sync_overlay_directory(int source, int target)
             if (!copied) { closedir(changes); return -1; }
             continue;
         }
-        if (remove_overlay_entry(target, name) != 0) { closedir(changes); return -1; }
         if (S_ISLNK(metadata.st_mode)) {
-            char link[SETUP_STAGE_PATH_BYTES];
-            ssize_t size = readlinkat(source, name, link, sizeof(link));
-            if (size < 0 || (size_t)size >= sizeof(link)) {
-                closedir(changes);
-                return -1;
-            }
-            link[size] = '\0';
-            if (symlinkat(link, target, name) != 0) { closedir(changes); return -1; }
+            char *link = read_overlay_link(source, name, metadata.st_size);
+            if (link == NULL) { closedir(changes); return -1; }
+            int copied = remove_overlay_entry(target, name) == 0
+                && symlinkat(link, target, name) == 0;
+            free(link);
+            if (!copied) { closedir(changes); return -1; }
             continue;
         }
         if (!S_ISREG(metadata.st_mode)) { closedir(changes); return -1; }
+        if (remove_overlay_entry(target, name) != 0) { closedir(changes); return -1; }
         int from = openat(source, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
         int to = openat(target, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
             metadata.st_mode & SETUP_PERMISSION_BITS);

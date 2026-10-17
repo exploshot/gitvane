@@ -214,6 +214,16 @@ static int agent_write(const char *name, const char *content)
     int written = write(descriptor, content, size) == (ssize_t)size;
     return close(descriptor) == 0 && written ? 0 : -1;
 }
+static int agent_link(const char *name, const char *target)
+{
+    char host[4096];
+    char guest[4096];
+    int length = snprintf(guest, sizeof(guest), SETUP_AGENT_PREFIX "%ld/"
+        SETUP_AGENT_UPPER "/%s", (long)getpid(), name);
+    if (length < 0 || (size_t)length >= sizeof(guest)
+        || mapped_path(guest, host, sizeof(host)) != 0) { return -1; }
+    return symlink(target, host);
+}
 static int record_marker(void)
 {
     char host[4096];
@@ -226,12 +236,17 @@ static int record_marker(void)
 }
 int main(int argc, char **argv)
 {
-    if (argc != 2 && argc != 3) { return 2; }
+    if (argc != 2 && argc != 3 && argc != 4) { return 2; }
     host_root = argv[1];
-    if (argc == 3 && strcmp(argv[2], "restore") == 0) {
+    if (argc >= 3 && strcmp(argv[2], "restore") == 0) {
         if (prepare_agent_workspace() != 0) { return 61; }
         if (mount_namespace != 1 || saw_overlay != 1) { return 62; }
         if (guest_read(TASK_ROOT "/installed.txt", "setup dependency") != 0) { return 63; }
+        if (argc == 4) {
+            if (agent_link("tracked.txt", argv[3]) != 0
+                || sync_agent_overlay(getpid()) != 0) { return 64; }
+            return 0;
+        }
         if (agent_write("tracked.txt", "restored agent edit") != 0
             || agent_write("agent-edit.txt", "restored new file") != 0
             || sync_agent_overlay(getpid()) != 0) { return 64; }
@@ -367,6 +382,33 @@ class GuestSetupOverlayTests(unittest.TestCase):
             self.assertEqual((root / 'worktree/tracked.txt').read_text(), 'restored agent edit')
             self.assertEqual((root / 'worktree/agent-edit.txt').read_text(), 'restored new file')
             self.assertFalse((root / 'worktree/installed.txt').exists())
+
+    def test_long_agent_symlink_survives_overlay_teardown(self):
+        compiler = shutil.which('cc')
+        self.assertIsNotNone(compiler)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'worktree').mkdir()
+            (root / 'worktree/tracked.txt').write_text('original')
+            (root / 'run/gitvane').mkdir(parents=True)
+            upper = root / 'scratch/agent-setup-output/upper'
+            upper.mkdir(parents=True, mode=0o700)
+            upper.parent.chmod(0o700)
+            (upper / 'installed.txt').write_text('setup dependency')
+            (upper.parent / 'complete').write_text('1')
+            program = root / 'overlay-harness'
+            built = subprocess.run(
+                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+                 '-x', 'c', '-', '-o', str(program)],
+                input=setup_harness_source(), text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(built.returncode, 0, built.stderr)
+            target = '../' * 100 + 'target'
+            self.assertGreaterEqual(len(target), 256)
+            result = subprocess.run([str(program), str(root), 'restore', target],
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((root / 'worktree/tracked.txt').readlink().as_posix(), target)
 
     def test_restored_setup_without_recorded_output_refuses_agent(self):
         compiler = shutil.which('cc')

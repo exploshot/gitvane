@@ -38,6 +38,7 @@ import {
   REVIEW_CAPTURE_REFUSAL_KIND,
   REVIEW_CAPTURE_SYNC_REFUSALS,
   REVIEW_FAILURE_TOAST_PREFIX,
+  REVIEW_PROVIDER_ERROR_CODE,
   REVIEW_PAGE_WINDOW_RADIUS,
   REVIEW_PRECOMPUTE_POLL_MS,
   REVIEW_HEAD_RESTART_LIMIT,
@@ -112,8 +113,7 @@ function pageRecovery(reason: unknown): ReviewPageRecovery {
   if (recovery !== null) return recovery
   if (!(reason instanceof ReviewAnalysisApiError)) return 'reanalyze'
   const code = reason.ipcError.code
-  return code === 'transport' || code === 'busy' || code === 'scheduler_saturated'
-    || code === 'remote_request_capacity_busy' || code === 'review_precompute_capacity_busy'
+  return code === 'transport' || code === REVIEW_PROVIDER_ERROR_CODE || isTransientBusy(reason)
     ? 'retry' : 'reanalyze'
 }
 
@@ -202,7 +202,7 @@ interface ReviewAnalysisState {
   diffGeneration: number
   selectedDiffTaskId: BackgroundTaskId | null
   analysisTasks: Record<string, ReviewAnalysisTask>
-  failureScopes: Record<string, { review: WorkspaceReview; scopeKey: string | null; headOid: string | null }>
+  failureScopes: Record<string, { scopeKey: string | null }>
 }
 
 export interface ReviewAnalysisTask {
@@ -277,7 +277,7 @@ export function reviewAnalysisMessage(reason: unknown, operation: ReviewAnalysis
       : code === 'store' ? REVIEW_ANALYSIS_COPY.storageFailed
         : code === 'transport' ? REVIEW_ANALYSIS_COPY.connectionFailed
           : isTransientBusy(reason) ? REVIEW_ANALYSIS_COPY.busyFailed
-            : code === 'provider' ? REVIEW_ANALYSIS_COPY.providerFailed : REVIEW_ANALYSIS_COPY.loadFailed
+            : code === REVIEW_PROVIDER_ERROR_CODE ? REVIEW_ANALYSIS_COPY.providerFailed : REVIEW_ANALYSIS_COPY.loadFailed
     return { message, recovery: null }
   }
   return { message: REVIEW_ANALYSIS_COPY.loadFailed, recovery: null }
@@ -672,44 +672,6 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     setRecoveryHandlers(handlers: ReviewAnalysisRecoveryHandlers | null): void {
       this.recoveryHandlers = handlers === null ? null : markRaw(handlers)
     },
-    retireReviewScope(review: WorkspaceReview, scopeKey: string | null, headOid: string | null): void {
-      const base = failureToastKey(review, scopeKey, headOid)
-      const belongs = (key: string): boolean => key === base || key.startsWith(`${base}:`)
-      const tasks = useBackgroundTasksStore()
-      for (const failure of [...tasks.failures]) {
-        if (failure.messageKey !== null && belongs(failure.messageKey)) tasks.dismiss(failure.id)
-      }
-      const messages = useMessagesStore()
-      for (const item of [...messages.items]) {
-        if (item.identity.kind === 'review-analysis' && belongs(item.key)) messages.dismiss(item.id)
-      }
-      for (const key of Object.keys(this.failureScopes)) {
-        if (belongs(key)) delete this.failureScopes[key]
-      }
-      if (scopeKey !== null) {
-        const record = this.records[scopeKey]
-        if (record !== undefined) this.invalidatePageRequests(record)
-        delete this.records[scopeKey]
-      }
-    },
-    retireMovedHead(review: WorkspaceReview, headOid: string | null, moved = false): void {
-      if (headOid === null && !moved) return
-      if (this.activeReview !== null && sameReview(this.activeReview, review)
-        && this.activeScopeKey === null && (moved || this.activeHeadOid !== headOid)) {
-        this.retireReviewScope(review, null, this.activeHeadOid)
-      }
-      for (const [scopeKey, record] of Object.entries(this.records)) {
-        if (record.review !== null && sameReview(record.review, review)
-          && (moved || reviewScopeHeadOid(scopeKey) !== headOid)) {
-          this.retireReviewScope(review, scopeKey, reviewScopeHeadOid(scopeKey))
-        }
-      }
-      for (const failure of Object.values(this.failureScopes)) {
-        if (sameReview(failure.review, review) && (moved || failure.headOid !== headOid)) {
-          this.retireReviewScope(review, failure.scopeKey, failure.headOid)
-        }
-      }
-    },
     async recoverFailure(): Promise<void> {
       const owner = toRaw(this)
       const review = this.activeReview
@@ -774,9 +736,18 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const scopeKey = this.activeScopeKey
       if (update.kind === 'success') {
         if (scopeKey !== null && reviewScopeHeadOid(scopeKey) !== update.headOid) return
-        const key = failureMessageKey(update.review, update.source ?? REVIEW_ANALYSIS_SOURCE, scopeKey, update.headOid)
-        messages.dismissKey(key)
-        delete this.failureScopes[key]
+        const source = update.source ?? REVIEW_ANALYSIS_SOURCE
+        const key = failureMessageKey(update.review, source, scopeKey, update.headOid)
+        const keys = source === REVIEW_ANALYSIS_SOURCE && scopeKey !== null
+          ? [key, failureMessageKey(update.review, source, null, update.headOid)] : [key]
+        for (const failureKey of keys) {
+          messages.dismissKey(failureKey)
+          delete this.failureScopes[failureKey]
+          if (source === REVIEW_ANALYSIS_SOURCE) useBackgroundTasksStore().resolveFailure({
+            kind: 'review-analysis', repoPath: null,
+            subject: `${update.review.fullPath}#${update.review.number}`, identityKey: failureKey,
+          })
+        }
         return
       }
       if (update.kind !== 'failure') return
@@ -867,7 +838,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           provider: review.connectionId, repository: review.fullPath },
         severity: 'error', source: REVIEW_ANALYSIS_COPY.title, text: failure.message,
         detail: failure.details, action })
-      this.failureScopes[key] = { review, scopeKey, headOid: keyHeadOid }
+      this.failureScopes[key] = { scopeKey }
     },
     async requestFailedPages(ordinals: readonly number[], retry: boolean, refreshed = false): Promise<void> {
       let next = 0
@@ -906,7 +877,6 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       if (this.activeReview === null || !sameReview(this.activeReview, review)
         || headOid !== null && this.activeHeadOid === headOid) return
       const count = this.active.headRestartCount + 1
-      this.retireMovedHead(review, headOid, true)
       const account = useProvidersStore().accounts.find(candidate => candidate.connectionId === review.connectionId) ?? null
       const task = this.analysisTask(providerReviewTaskKey(review, account))
       this.recordHeadRestart(review, headOid, count)
@@ -954,11 +924,15 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             if (this.active.credentialWaitingSources.size > 0) { tasks.abandon(taskId); return }
             const analysisSource = failureSource(REVIEW_FAILURE_SOURCE.analysis)
             const failure = this.active.failures[analysisSource]
-            if (failure !== undefined && failure.code !== CREDENTIAL_STORE_PENDING_CODE) tasks.fail(taskId, failure.message, {
-              available: () => this.activeReview !== null && sameReview(this.activeReview, review),
-              run: () => { void this.retryTrackedAnalysis(review, headOid) },
-            }, false, failure.code, failureMessageKey(review, analysisSource, this.activeScopeKey, this.activeHeadOid))
-            else tasks.settle(taskId)
+            if (failure !== undefined && failure.code !== CREDENTIAL_STORE_PENDING_CODE) {
+              const failureKey = failureMessageKey(review, analysisSource, this.activeScopeKey, this.activeHeadOid)
+              tasks.abandon(taskId)
+              tasks.recordFailure({ kind: 'review-analysis', subject: `${review.fullPath}#${review.number}`,
+                identityKey: failureKey }, failure.message, {
+                available: () => this.activeReview !== null && sameReview(this.activeReview, review),
+                run: () => { void this.retryTrackedAnalysis(review, headOid) },
+              }, false, failure.code, failureKey)
+            } else tasks.settle(taskId)
           }
         } finally {
           this.removeAnalysisTask(ownerKey, taskId)
@@ -1219,19 +1193,6 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         this.clearSelectedDiff()
         this.invalidateFileDiffRequests()
       }
-      if (this.activeReview !== null) this.retireReviewScope(this.activeReview, null, this.activeHeadOid)
-      for (const failure of Object.values(this.failureScopes)) {
-        if (this.activeReview !== null && sameReview(failure.review, this.activeReview)
-          && failure.scopeKey !== key) {
-          this.retireReviewScope(failure.review, failure.scopeKey, failure.headOid)
-        }
-      }
-      for (const [previousKey, previous] of Object.entries(this.records)) {
-        if (previousKey !== key && previous.review !== null && this.activeReview !== null
-          && sameReview(previous.review, this.activeReview)) {
-          this.retireReviewScope(previous.review, previousKey, reviewScopeHeadOid(previousKey))
-        }
-      }
       this.activeScopeKey = key
       const record = this.records[key] ?? emptyRecord()
       delete this.records[key]
@@ -1447,7 +1408,6 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       if (!reload && this.activeKey === key && (this.active.loading || this.active.analyzing || this.active.preferencesLoading)) return
       const headRestartCount = reload && this.activeReview !== null && sameReview(this.activeReview, review)
         ? this.active.headRestartCount : 0
-      this.retireMovedHead(review, headOid)
       const generation = ++this.requestGeneration
       this.activeKey = key
       this.activeHeadOid = headOid
@@ -1587,7 +1547,6 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     async analyze(review: WorkspaceReview, headOid: string | null, initialHeadRestartCount = 0): Promise<void> {
       let key = reviewKey(review, headOid)
       if (this.activeKey === key && (this.active.analyzing || this.active.preferencesLoading)) return
-      this.retireMovedHead(review, headOid)
       const generation = ++this.requestGeneration
       this.activeKey = key
       this.activeHeadOid = headOid
@@ -1609,7 +1568,6 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       let expectedHeadOid = headOid
       let restartCount = initialHeadRestartCount
       const restart = (nextHeadOid: string | null): void => {
-        this.retireMovedHead(review, nextHeadOid, true)
         restartCount += 1
         expectedHeadOid = nextHeadOid
         key = reviewKey(review, nextHeadOid)

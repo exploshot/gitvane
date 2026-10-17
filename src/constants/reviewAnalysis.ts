@@ -27,6 +27,7 @@ export const REVIEW_PRIORITY_TONES: Record<ReviewPriority, StatusTone> = {
 
 export const REVIEW_UNKNOWN_COUNT = '—'
 export const REVIEW_FAILURE_TOAST_PREFIX = 'review-analysis:'
+export const REVIEW_PROVIDER_ERROR_CODE = 'provider'
 export const REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS = 180_000
 export const REVIEW_HEAD_RESTART_LIMIT = 2
 export const REVIEW_FIRST_PAGE_ORDINAL = 0

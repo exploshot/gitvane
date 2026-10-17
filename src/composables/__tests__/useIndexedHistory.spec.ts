@@ -7,6 +7,8 @@ import { effectScope, nextTick, ref } from 'vue'
 import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { INDEX_CACHE_LIMIT, INDEX_LAYOUT_POLL_MS, INDEX_POLL_MS, INDEX_RECOVERY_MS, INDEX_ROW_HEIGHT, INDEX_TRACK_LIMIT, logicalScroll, physicalScroll, pruneIndexCache, useIndexedHistory } from '@/composables/useIndexedHistory'
 import { INDEX_BUSY_ERROR_CODE, INDEX_COPY, INDEX_FAILURE_MAX_ATTEMPTS, INDEX_RETRY_MULTIPLIER, INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS, INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS } from '@/constants/indexedHistory'
+import { IPC_BUSY_ERROR_CODES } from '@/constants/ipcContract'
+import { isTransientBusy } from '@/utils/ipcError'
 import type { CommitNode, GraphSeedFilter } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitIndexProgress: vi.fn(), getCommitRange: vi.fn() }))
@@ -18,6 +20,7 @@ const INITIAL_INDEXED_COUNT = 200_000
 const EXPANDED_INDEXED_COUNT = 210_000
 const INITIAL_DISPLAY_COUNT = 200_002
 const EXACT_DISPLAY_COUNT = 1_000_002
+const NON_LITERAL_BUSY_CODE = 'history_index_retry'
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 beforeEach(() => { setActivePinia(createPinia()); vi.useFakeTimers(); vi.resetAllMocks() })
 afterEach(() => { vi.useRealTimers() })
@@ -290,6 +293,32 @@ it('retries a busy commit range without reporting an error', async () => {
   expect(history.nodes.value.get(0)?.sha).toBe(childCommit.sha)
   expect(history.error.value).toBeNull()
   expect(useMessagesStore().items).toHaveLength(0)
+  scope.stop()
+})
+
+it.each(['status', 'range'] as const)('retries a shared-predicate busy %s without publishing a failure', async read => {
+  expect(IPC_BUSY_ERROR_CODES.size).toBeGreaterThan(1)
+  expect(isTransientBusy({ code: NON_LITERAL_BUSY_CODE })).toBe(true)
+  const ready = { status: 'ok', data: { refs: [], snapshot: 'ready', indexedCount: 1,
+    totalCount: 1, isComplete: true } }
+  const loaded = { status: 'ok', data: { snapshot: 'ready', start: 0, indexedCount: 1,
+    isComplete: true, layoutPending: false, nodes: [childCommit],
+    layout: [{ sha: childCommit.sha, row: 0, lane: 0, edges: [] }] } }
+  const transient = { status: 'error', error: { code: NON_LITERAL_BUSY_CODE, message: 'Index retry pending' } }
+  commands.getCommitIndexStatus.mockResolvedValue(ready)
+  commands.getCommitRange.mockResolvedValue(loaded)
+  if (read === 'status') commands.getCommitIndexStatus.mockResolvedValueOnce(transient)
+  else commands.getCommitRange.mockResolvedValueOnce(transient)
+  const scope = effectScope()
+  const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
+  await vi.advanceTimersByTimeAsync(0)
+  expect(useMessagesStore().items).toHaveLength(0)
+  expect(useBackgroundTasksStore().failures).toHaveLength(0)
+  await vi.advanceTimersByTimeAsync(INDEX_POLL_MS + INDEX_LAYOUT_POLL_MS)
+  expect(read === 'status' ? commands.getCommitIndexStatus : commands.getCommitRange).toHaveBeenCalledTimes(2)
+  expect(history.nodes.value.get(0)?.sha).toBe(childCommit.sha)
+  expect(useMessagesStore().items).toHaveLength(0)
+  expect(useBackgroundTasksStore().failures).toHaveLength(0)
   scope.stop()
 })
 

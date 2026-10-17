@@ -1,8 +1,8 @@
 import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
 
-import { errorMessage, ipcErrorCode, isJobCancelled, isJobSuperseded } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isJobCancelled, isJobSuperseded, isTransientBusy } from '@/utils/ipcError'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
-import { INDEX_BACKGROUND_MIN_NEW_COMMITS, INDEX_BUSY_ERROR_CODE, INDEX_COPY, INDEX_FAILURE_MAX_ATTEMPTS, INDEX_RETRY_MULTIPLIER, INDEX_STATUS_RETRIES, INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS, INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS } from '@/constants/indexedHistory'
+import { INDEX_BACKGROUND_MIN_NEW_COMMITS, INDEX_COPY, INDEX_FAILURE_MAX_ATTEMPTS, INDEX_RETRY_MULTIPLIER, INDEX_STATUS_RETRIES, INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS, INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS } from '@/constants/indexedHistory'
 import { isCommitNodeArray } from '@/stores/repository'
 import { isGraphPageRef } from '@/composables/graphPageRefs'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -268,7 +268,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       const result = await commands.getCommitRange(repo, { snapshot: token, start: first, count, pinnedSha: pinnedSha.value })
       if (disposed || owned !== generation || token !== snapshot.value) return
       if (result.status === 'error') {
-        if (result.error.code === INDEX_BUSY_ERROR_CODE) {
+        if (isTransientBusy(result.error)) {
           retryRange(rangeKey, first, count, result.error)
           return
         }
@@ -328,9 +328,10 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       syncRangeError()
     } catch (reason: unknown) {
       if (owned !== generation || token !== snapshot.value) return
-      if (ipcErrorCode(reason) === INDEX_BUSY_ERROR_CODE) {
+      const code = ipcErrorCode(reason)
+      if (code !== undefined && isTransientBusy(reason)) {
         retryRange(rangeKey, first, count, reason instanceof IpcApiError ? reason.ipcError : {
-          code: INDEX_BUSY_ERROR_CODE, message: errorMessage(reason, INDEX_COPY.rangeUnavailable),
+          code, message: errorMessage(reason, INDEX_COPY.rangeUnavailable),
         })
       } else if (isJobSuperseded(reason) || isJobCancelled(reason)) {
         queueProgress()
@@ -388,7 +389,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
         : await commands.getCommitIndexProgress(repo, token)
       if (result.status === 'error') {
         if (owned !== generation || disposed) return
-        if (result.error.code === INDEX_BUSY_ERROR_CODE) {
+        if (isTransientBusy(result.error)) {
           retryTransientStatus(owned, result.error)
           return
         }
@@ -447,9 +448,10 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       schedule()
       if (!value.isComplete) timer = setTimeout(() => { timer = null; void status(owned) }, INDEX_POLL_MS)
     } catch (reason: unknown) {
-      if (owned === generation && ipcErrorCode(reason) === INDEX_BUSY_ERROR_CODE) {
+      const code = ipcErrorCode(reason)
+      if (owned === generation && code !== undefined && isTransientBusy(reason)) {
         retryTransientStatus(owned, reason instanceof IpcApiError ? reason.ipcError : {
-          code: INDEX_BUSY_ERROR_CODE, message: errorMessage(reason, INDEX_COPY.indexUnavailable),
+          code, message: errorMessage(reason, INDEX_COPY.indexUnavailable),
         })
       } else if (owned === generation && (isJobSuperseded(reason) || isJobCancelled(reason))) {
         timer = setTimeout(() => { timer = null; void status(owned) }, INDEX_RECOVERY_MS)

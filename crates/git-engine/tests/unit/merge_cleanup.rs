@@ -24,6 +24,8 @@ const TEST_QUARANTINE_RECORD: &str = "snapshot-quarantine-record";
 const TEST_JOURNAL_POINTER_PREFIX: &str = "gitvane-merge-cleanup-journal-";
 #[cfg(unix)]
 const TEST_STAGING_INTENT_PREFIX: &str = "gitvane-merge-cleanup-intent-";
+#[cfg(unix)]
+const TEST_PENDING_QUARANTINE_NAME: &str = "gitvane-staged-prune-0123456789abcdef0123456789abcdef";
 
 #[cfg(unix)]
 fn assert_atomic_initial_record_publish(function_name: &str) {
@@ -354,6 +356,53 @@ fn merge_cleanup_replay_reattaches_branch_without_recorded_backup() {
 
 #[cfg(unix)]
 #[test]
+fn merge_cleanup_replays_quarantine_creation_before_identity_publication() {
+    use std::os::unix::fs::MetadataExt;
+
+    let fixture = detached_replay_fixture();
+    let recovery = fixture.staging.join("recovery");
+    std::fs::rename(&fixture.staged, &recovery).expect("move checkout to recovery");
+    let metadata = std::fs::metadata(&recovery).expect("recovery identity");
+    let mut entries = [SnapshotEntry::new("tracked".into(), SnapshotKind::File)];
+    record_entries(&recovery, &mut entries);
+    let quarantine = fixture.staging.join(TEST_PENDING_QUARANTINE_NAME);
+    let mut record: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&fixture.record).expect("journal"))
+            .expect("parse journal");
+    record["snapshot"] = serde_json::to_value(&entries).expect("snapshot value");
+    record["quarantine"] = serde_json::json!({
+        "path": quarantine,
+        "staged": [metadata.dev(), metadata.ino()],
+        "quarantine": [0, 0],
+    });
+    std::fs::write(&fixture.record, serde_json::to_vec(&record).expect("journal bytes"))
+        .expect("publish pending record");
+    std::fs::File::open(&fixture.record).expect("journal file").sync_all().expect("sync journal");
+    std::fs::File::open(fixture.staging.parent().expect("staging root"))
+        .expect("staging root")
+        .sync_all()
+        .expect("sync staging root");
+    std::fs::create_dir(&quarantine).expect("quarantine created before crash");
+    std::fs::write(quarantine.join(".DS_Store"), b"finder").expect("Finder metadata");
+    std::fs::File::open(&quarantine)
+        .expect("quarantine directory")
+        .sync_all()
+        .expect("sync quarantine");
+
+    git_engine::prune_worktrees(
+        fixture.repo.workdir().expect("workdir").to_str().expect("repository path"),
+    )
+    .expect("replay pending quarantine");
+
+    assert!(fixture.checkout.join("tracked").is_file());
+    assert!(!quarantine.exists());
+    assert!(!fixture.staging.exists());
+    assert!(!fixture.record.exists());
+    assert!(!fixture.pointer.exists());
+}
+
+#[cfg(unix)]
+#[test]
 fn merge_cleanup_replay_cleans_partial_backup_copy() {
     use std::os::unix::fs::MetadataExt;
 
@@ -602,6 +651,35 @@ fn snapshot_removal_deletes_recorded_entries_when_checkout_is_unchanged() {
         .expect("remove recorded checkout");
 
     assert!(!staged.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn snapshot_quarantine_intent_is_durable_before_directory_creation() {
+    let root = tempfile::tempdir().expect("fixture root");
+    let recovery = root.path().join("recovery");
+    std::fs::create_dir(&recovery).expect("recovery directory");
+    std::fs::write(recovery.join("tracked"), b"tracked").expect("tracked file");
+    let mut entries = [SnapshotEntry::new("tracked".into(), SnapshotKind::File)];
+    record_entries(&recovery, &mut entries);
+    let mut publications = Vec::new();
+
+    remove_snapshot_directory(&recovery, &entries, |path, identity| {
+        if identity.quarantine == git_engine::staged_directory_removal::PENDING_QUARANTINE_IDENTITY
+        {
+            assert!(!path.exists());
+        } else {
+            assert!(path.is_dir());
+        }
+        record_test_quarantine(path, identity)?;
+        publications.push(path.to_path_buf());
+        Ok(())
+    })
+    .expect("snapshot removal");
+
+    assert_eq!(publications.len(), 2);
+    assert_eq!(publications[0], publications[1]);
+    assert!(!recovery.exists());
 }
 
 #[cfg(unix)]

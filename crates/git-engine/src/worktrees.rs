@@ -253,6 +253,19 @@ struct RemovalQuarantine {
     snapshot_checkout: bool,
 }
 
+fn quarantine_is_pending(quarantine: &RemovalQuarantine) -> bool {
+    (quarantine.quarantine_device, quarantine.quarantine_inode)
+        == crate::staged_directory_removal::PENDING_QUARANTINE_IDENTITY
+        && quarantine.stage_token_identity.is_none()
+        && quarantine.sidecar_identity.is_none()
+        && quarantine.holder.is_none()
+}
+
+fn quarantine_identity_is_valid(quarantine: &RemovalQuarantine) -> bool {
+    quarantine_is_pending(quarantine)
+        || (quarantine.quarantine_device != 0 && quarantine.quarantine_inode != 0)
+}
+
 struct ValidatedRemovalProvenance {
     staged_checkout_present: bool,
     #[cfg(unix)]
@@ -1809,13 +1822,23 @@ fn remove_checkout_with_retry(
                 if (quarantine.staging_device, quarantine.staging_inode) != checkout_identity {
                     return Err(std::io::ErrorKind::InvalidData.into());
                 }
-                match crate::staged_directory_removal::reconcile_snapshot_quarantine(
-                    &staged,
-                    &quarantine.path,
-                    &recorded_quarantine_identity(&quarantine),
-                    None,
-                    initial_entries.is_some(),
-                )? {
+                let reconciliation = if quarantine_is_pending(&quarantine) {
+                    crate::staged_directory_removal::reconcile_pending_quarantine(
+                        &staged,
+                        &quarantine.path,
+                        checkout_identity,
+                        false,
+                    )?
+                } else {
+                    crate::staged_directory_removal::reconcile_snapshot_quarantine(
+                        &staged,
+                        &quarantine.path,
+                        &recorded_quarantine_identity(&quarantine),
+                        None,
+                        initial_entries.is_some(),
+                    )?
+                };
+                match reconciliation {
                     crate::staged_directory_removal::QuarantineReconciliation::Removed => {
                         return Ok(());
                     }
@@ -2240,6 +2263,19 @@ fn reconcile_recorded_removal_quarantine(
     quarantine: &RemovalQuarantine,
 ) -> std::io::Result<crate::staged_directory_removal::QuarantineReconciliation> {
     let identity = recorded_quarantine_identity(quarantine);
+    if quarantine_is_pending(quarantine) {
+        let root = if quarantine.snapshot_checkout {
+            provenance.staging_directory.join(STAGED_CHECKOUT_DIRECTORY)
+        } else {
+            provenance.staging_directory.clone()
+        };
+        return crate::staged_directory_removal::reconcile_pending_quarantine(
+            &root,
+            &quarantine.path,
+            identity.staged,
+            !quarantine.snapshot_tree,
+        );
+    }
     if quarantine.snapshot_tree {
         let root = if quarantine.snapshot_checkout {
             provenance.staging_directory.join(STAGED_CHECKOUT_DIRECTORY)
@@ -2292,8 +2328,7 @@ fn reconcile_recorded_checkout_quarantine(
         || !quarantine.path.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
             name.starts_with(crate::staged_directory_removal::STAGED_DELETE_QUARANTINE_PREFIX)
         })
-        || quarantine.quarantine_device == 0
-        || quarantine.quarantine_inode == 0
+        || !quarantine_identity_is_valid(quarantine)
         || quarantine.holder.as_ref().is_some_and(|holder| {
             holder.path.parent() != root.parent()
                 || !absolute_normal_path(&holder.path)
@@ -2307,6 +2342,15 @@ fn reconcile_recorded_checkout_quarantine(
         return Ok(crate::staged_directory_removal::QuarantineReconciliation::Unrecovered);
     }
     let identity = recorded_quarantine_identity(quarantine);
+    if quarantine_is_pending(quarantine) {
+        return crate::staged_directory_removal::reconcile_pending_quarantine(
+            &root,
+            &quarantine.path,
+            identity.staged,
+            !quarantine.snapshot_tree,
+        )
+        .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()));
+    }
     if quarantine.snapshot_tree {
         return crate::staged_directory_removal::reconcile_snapshot_quarantine(
             &root,
@@ -3275,13 +3319,23 @@ fn remove_identity_bound_staging_tree(
                 if (quarantine.staging_device, quarantine.staging_inode) != stage_identity {
                     return Err(std::io::ErrorKind::InvalidData.into());
                 }
-                match crate::staged_directory_removal::reconcile_snapshot_quarantine(
-                    staging,
-                    &quarantine.path,
-                    &recorded_quarantine_identity(&quarantine),
-                    Some(STAGED_CHECKOUT_DIRECTORY),
-                    false,
-                )? {
+                let reconciliation = if quarantine_is_pending(&quarantine) {
+                    crate::staged_directory_removal::reconcile_pending_quarantine(
+                        staging,
+                        &quarantine.path,
+                        stage_identity,
+                        false,
+                    )?
+                } else {
+                    crate::staged_directory_removal::reconcile_snapshot_quarantine(
+                        staging,
+                        &quarantine.path,
+                        &recorded_quarantine_identity(&quarantine),
+                        Some(STAGED_CHECKOUT_DIRECTORY),
+                        false,
+                    )?
+                };
+                match reconciliation {
                     crate::staged_directory_removal::QuarantineReconciliation::Removed => {
                         return Ok(());
                     }
@@ -3554,8 +3608,7 @@ fn provenance_paths_match(
                 || quarantine.path == provenance.staging_directory.join(STAGED_CHECKOUT_DIRECTORY)
                 || quarantine.staging_device == 0
                 || quarantine.staging_inode == 0
-                || quarantine.quarantine_device == 0
-                || quarantine.quarantine_inode == 0
+                || !quarantine_identity_is_valid(quarantine)
                 || quarantine
                     .stage_token_identity
                     .is_some_and(|(device, inode)| device == 0 || inode == 0)
@@ -3655,6 +3708,10 @@ fn quarantine_provenance_is_verifiable(
     }
     let expected = (quarantine.staging_device, quarantine.staging_inode);
     let staged = &provenance.staging_directory;
+    if quarantine_is_pending(quarantine) {
+        return Ok(validated_removal_provenance_at(provenance, staged, staged)?
+            .is_some_and(|validated| validated.staging_identity == expected));
+    }
     if validated_removal_provenance_at(provenance, staged, staged)?
         .is_some_and(|validated| validated.staging_identity == expected)
     {

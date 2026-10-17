@@ -1212,6 +1212,25 @@ fn replay_merge_cleanup_record(
     }
     let staged = staging.join(STAGED_CHECKOUT);
     let recovery = staging.join(RECOVERY_CHECKOUT);
+    if let Some(quarantine) = &record.quarantine
+        && quarantine.quarantine == crate::staged_directory_removal::PENDING_QUARANTINE_IDENTITY
+    {
+        if record.snapshot.is_none()
+            || !matches!(
+                crate::staged_directory_removal::reconcile_pending_quarantine(
+                    &recovery,
+                    &quarantine.path,
+                    record.checkout_identity,
+                    false,
+                )?,
+                QuarantineReconciliation::Staged
+            )
+        {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+        record.quarantine = None;
+        write_merge_cleanup_journal(&staging, &record, true)?;
+    }
     let branch_exists = match repo.find_reference(&record.branch_ref) {
         Ok(_) => true,
         Err(error) if error.code() == ErrorCode::NotFound => false,

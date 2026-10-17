@@ -135,6 +135,27 @@ describe('GcRepositorySettings integrations', () => {
     expect(toggle.text()).toBe(WORKBENCH_COPY.structuralMergeEnabled)
   })
 
+  it.each([
+    ['null data', null],
+    ['invalid structural merge flag', { structuralMergeEnabled: null, osSandboxAgentsEnabled: false }],
+    ['invalid OS sandbox flag', { structuralMergeEnabled: true, osSandboxAgentsEnabled: null }],
+  ])('publishes one settings failure for successful IPC with %s', async (_case, data) => {
+    commands.getRepositorySettings.mockResolvedValueOnce({ status: 'ok', data })
+    useRepositoryStore().repoPath = '/repo/main'
+    const wrapper = mountSettings()
+    await flushPromises()
+
+    expect(wrapper.get('[data-ui="repo.settings.structural-merge"]').text()).toBe(WORKBENCH_COPY.retry)
+    const agentsTab = wrapper.findAll('nav button').find(button => button.text() === WORKBENCH_COPY.agents)
+    if (agentsTab === undefined) throw new Error('Expected Agents tab')
+    await agentsTab.trigger('click')
+    expect(wrapper.get('[data-ui="repo.settings.os-sandbox-agents"]').text()).toBe(WORKBENCH_COPY.retry)
+    const failures = useMessagesStore().items.filter(item => item.text === WORKBENCH_COPY.structuralMergeFailed)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
+  })
+
   it('ignores a settings failure from the previous repository', async () => {
     let finishOld: (value: unknown) => void = () => undefined
     commands.getRepositorySettings.mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve }))

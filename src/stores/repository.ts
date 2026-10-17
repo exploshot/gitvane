@@ -1073,7 +1073,12 @@ export const useRepositoryStore = defineStore('repository', {
       try {
         const result = await commands.getRepositorySettings(path)
         if (!current() || this.repoPath !== path) return null
-        if (result.status === 'ok') return result.data
+        if (result.status === 'ok' && isRecord(result.data)
+          && typeof result.data.structuralMergeEnabled === 'boolean'
+          && typeof result.data.osSandboxAgentsEnabled === 'boolean') {
+          return { structuralMergeEnabled: result.data.structuralMergeEnabled,
+            osSandboxAgentsEnabled: result.data.osSandboxAgentsEnabled }
+        }
       } catch {
         if (!current() || this.repoPath !== path) return null
       }

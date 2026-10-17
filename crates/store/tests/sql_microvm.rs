@@ -106,6 +106,40 @@ fn record(connection: &mut SqliteConnection, seed: u8) -> NewMicroVmRecord {
 }
 
 #[test]
+fn microvm_session_requires_persisted_agent_run() {
+    const RUN_SEED: u8 = 24;
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let run = agent_run(RUN_SEED);
+    let session = NewMicroVmRecord {
+        session: SessionDescription::new(
+            run.run.run_id,
+            IsolationClass::MicroVm,
+            GuestArchitecture::X86_64,
+            GUEST_DIGEST.to_owned(),
+        )
+        .expect("session description"),
+        run_fence: u64::from(RUN_SEED),
+        sidecar_digest: Some(SIDECAR_DIGEST.to_owned()),
+        process_identity: "process-parent-check".to_owned(),
+        scratch_path: "/scratch/parent-check".to_owned(),
+        worktree_identity: "worktree-parent-check".to_owned(),
+        user_layer: None,
+    };
+    assert!(matches!(
+        MicroVmRepository::record_microvm_preparing(&mut connection, &session),
+        Err(Error::Store { operation: "microvm_insert", table: "microvm_sessions", .. })
+    ));
+    AgentRunRepository::insert(&mut connection, &run).expect("persist parent run");
+    MicroVmRepository::record_microvm_preparing(&mut connection, &session)
+        .expect("persist child session");
+    let rows = MicroVmRepository::list_unsettled_microvms(&mut connection).expect("sessions");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].session.run_id, run.run.run_id);
+}
+
+#[test]
 fn migration_down_and_up_preserves_existing_agent_runs() {
     let directory = scratch();
     let mut connection = open_in(directory.path());

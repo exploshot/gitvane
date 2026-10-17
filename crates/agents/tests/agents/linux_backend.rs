@@ -23,6 +23,7 @@ use agents::microvm::{
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::microvm::GuestArchitecture;
+use shared_types::sidecar_manifest::SidecarName;
 use tempfile::TempDir;
 
 const SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
@@ -55,6 +56,7 @@ const EXPECTED_STATE_FILES: usize = 3;
 const SNAPSHOT_FILES: [&str; 4] =
     ["scratch.raw", "snapshot/config.json", "snapshot/state.json", "snapshot/memory-ranges"];
 const FAKE_PROCESS: &str = r##"#!/bin/sh
+printf '%s\n' "$0" > '@EXEC_PATH@'
 exec python3 - "$@" <<'PY'
 import json, os, select, socket, sys
 from pathlib import Path
@@ -290,6 +292,7 @@ fn fixture() -> Fixture {
     for name in ["cloud-hypervisor", "virtiofsd"] {
         let script = FAKE_PROCESS
             .replace("@ARGS@", &root.path().join(format!("{name}.args")).display().to_string())
+            .replace("@EXEC_PATH@", &root.path().join(format!("{name}.exec")).display().to_string())
             .replace("@PID@", &root.path().join(format!("{name}.pid")).display().to_string())
             .replace("@HANDSHAKE@", &root.path().join("handshake").display().to_string())
             .replace("@SNAPSHOT_MARKER@", &root.path().join(SNAPSHOT_MARKER).display().to_string())
@@ -466,6 +469,43 @@ fn child_pre_exec_isolation_failures_have_typed_refusals() {
         child_spawn_error(&ordinary_error, MicroVmStage::Mount, &session_id),
         Error::MicroVmFailed { stage: MicroVmStage::Mount, .. }
     ));
+}
+
+#[test]
+fn virtiofsd_command_executes_absolute_sidecar_path() {
+    let fixture = fixture();
+    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let command = sidecars.command(SidecarName::Virtiofsd).expect("virtiofsd command");
+    let program = Path::new(command.get_program());
+    assert!(program.is_absolute());
+    assert!(program.starts_with(&fixture.sidecars));
+    assert_eq!(program, fixture.sidecars.join("virtiofsd"));
+    assert!(command.get_args().next().is_none());
+    let plan = fixture.plan();
+    let handle =
+        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
+            .expect("start");
+    let executed =
+        fs::read_to_string(fixture.root.path().join("virtiofsd.exec")).expect("exec path");
+    assert_eq!(Path::new(executed.trim_end()), program);
+    handle.stop(Duration::from_secs(1)).expect("stop");
+}
+
+#[test]
+fn denied_virtiofsd_exec_is_typed_isolation_refusal() {
+    let fixture = fixture();
+    let plan = fixture.plan();
+    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    fs::set_permissions(fixture.sidecars.join("virtiofsd"), fs::Permissions::from_mode(0o644))
+        .expect("remove execute permission");
+    assert!(matches!(
+        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new()),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InsufficientIsolation
+        })
+    ));
+    assert!(!fixture.root.path().join("virtiofsd.pid").exists());
 }
 
 #[test]
@@ -877,19 +917,23 @@ fn share_launch_uses_held_directory_after_visible_path_swap() {
 }
 
 #[test]
-fn resolved_sidecars_execute_verified_bytes_after_in_place_replacement() {
-    let fixture = fixture();
-    let plan = fixture.plan();
-    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+fn resolved_sidecars_refuse_in_place_replacement() {
+    let mut checked = 0;
     for name in ["cloud-hypervisor", "virtiofsd"] {
+        let fixture = fixture();
+        let plan = fixture.plan();
+        let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
         fs::write(fixture.sidecars.join(name), b"#!/bin/sh\nexit 99\n").expect("replace bytes");
+        assert!(matches!(
+            LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new()),
+            Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Artifact,
+                reason: MicroVmRefusal::SidecarDigestMismatch
+            })
+        ));
+        checked += 1;
     }
-    let handle =
-        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
-            .expect("verified sidecars start");
-    assert!(fixture.root.path().join("cloud-hypervisor.args").exists());
-    assert!(fixture.root.path().join("virtiofsd.args").exists());
-    handle.stop(Duration::from_secs(1)).expect("stop");
+    assert_eq!(checked, 2);
 }
 
 #[test]

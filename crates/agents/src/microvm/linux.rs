@@ -24,7 +24,10 @@ use shared_errors::{
 };
 use shared_types::{
     microvm::{GuestArchitecture, GuestExit},
-    sidecar_manifest::{MAX_SIDECAR_MANIFEST_BYTES, SidecarArchitecture, decode_sidecar_manifest},
+    sidecar_manifest::{
+        MAX_SIDECAR_MANIFEST_BYTES, SidecarArchitecture, SidecarBinary, SidecarName,
+        decode_sidecar_manifest,
+    },
 };
 use url::Url;
 
@@ -100,10 +103,12 @@ const POWER_BUTTON_REQUEST: &[u8] =
 
 pub struct LinuxSidecars {
     architecture: SidecarArchitecture,
+    directory: File,
+    directory_path: PathBuf,
     cloud: File,
     virtiofsd: File,
-    cloud_sha256: String,
-    virtiofsd_sha256: String,
+    cloud_binary: SidecarBinary,
+    virtiofsd_binary: SidecarBinary,
 }
 
 impl LinuxSidecars {
@@ -119,6 +124,16 @@ impl LinuxSidecars {
             open(dir, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW, Mode::empty())
                 .map(File::from)
                 .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar))?;
+        let directory_path = std::fs::canonicalize(dir)
+            .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar))?;
+        let opened = directory
+            .metadata()
+            .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar))?;
+        let visible = std::fs::metadata(&directory_path)
+            .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar))?;
+        if !same_file(&opened, &visible) {
+            return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar));
+        }
         let manifest = open_sidecar(&directory, MANIFEST)?;
         let mut bytes = Vec::new();
         manifest
@@ -131,21 +146,52 @@ impl LinuxSidecars {
         let virtiofsd = verify_sidecar(&directory, VIRTIOFSD, &decoded.binaries()[1])?;
         Ok(Self {
             architecture: expected,
+            directory,
+            directory_path,
             cloud,
             virtiofsd,
-            cloud_sha256: decoded.binaries()[0].sha256().to_owned(),
-            virtiofsd_sha256: decoded.binaries()[1].sha256().to_owned(),
+            cloud_binary: decoded.binaries()[0].clone(),
+            virtiofsd_binary: decoded.binaries()[1].clone(),
         })
+    }
+
+    pub fn command(&self, name: SidecarName) -> Result<Command> {
+        let (basename, pinned, expected) = match name {
+            SidecarName::CloudHypervisor => (CLOUD_HYPERVISOR, &self.cloud, &self.cloud_binary),
+            SidecarName::Virtiofsd => (VIRTIOFSD, &self.virtiofsd, &self.virtiofsd_binary),
+        };
+        let path = self.directory_path.join(basename);
+        let current = verify_sidecar(&self.directory, basename, expected)?;
+        let metadata = |result: io::Result<std::fs::Metadata>| {
+            result
+                .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))
+        };
+        let directory = metadata(self.directory.metadata())?;
+        let visible_directory = metadata(std::fs::metadata(&self.directory_path))?;
+        let pinned = metadata(pinned.metadata())?;
+        let current = metadata(current.metadata())?;
+        let visible = metadata(std::fs::symlink_metadata(&path))?;
+        if !same_file(&directory, &visible_directory)
+            || !same_file(&pinned, &current)
+            || !same_file(&current, &visible)
+        {
+            return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch));
+        }
+        Ok(Command::new(path))
     }
 
     pub fn snapshot_key(&self, plan: &DevicePlan) -> String {
         let mut digest = Sha256::new();
         digest.update(SNAPSHOT_LINUX_CONFIG_DOMAIN);
         digest.update(plan.snapshot_key().as_bytes());
-        digest.update(self.cloud_sha256.as_bytes());
-        digest.update(self.virtiofsd_sha256.as_bytes());
+        digest.update(self.cloud_binary.sha256().as_bytes());
+        digest.update(self.virtiofsd_binary.sha256().as_bytes());
         format!("{:x}", digest.finalize())
     }
+}
+
+fn same_file(left: &std::fs::Metadata, right: &std::fs::Metadata) -> bool {
+    left.dev() == right.dev() && left.ino() == right.ino()
 }
 
 fn open_sidecar(directory: &File, name: &str) -> Result<File> {
@@ -180,13 +226,6 @@ fn verify_sidecar(
     {
         return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch));
     }
-    let descriptor = unsafe {
-        libc::memfd_create(c"gitvane-sidecar".as_ptr(), libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING)
-    };
-    if descriptor < 0 {
-        return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch));
-    }
-    let mut sealed = unsafe { File::from_raw_fd(descriptor) };
     let mut hasher = Sha256::new();
     let mut buffer = [0_u8; HASH_BUFFER_BYTES];
     let mut copied = 0_u64;
@@ -199,9 +238,6 @@ fn verify_sidecar(
             return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch));
         }
         hasher.update(&buffer[..count]);
-        sealed
-            .write_all(&buffer[..count])
-            .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?;
         copied += count as u64;
     }
     let mut extra = [0_u8; 1];
@@ -213,11 +249,7 @@ fn verify_sidecar(
     {
         return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch));
     }
-    let seals = libc::F_SEAL_WRITE | libc::F_SEAL_GROW | libc::F_SEAL_SHRINK | libc::F_SEAL_SEAL;
-    if unsafe { libc::fcntl(sealed.as_raw_fd(), libc::F_ADD_SEALS, seals) } != 0 {
-        return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch));
-    }
-    Ok(sealed)
+    Ok(file)
 }
 
 pub trait LinuxHost: Send + Sync {
@@ -878,7 +910,7 @@ impl LinuxDriver {
     ) -> Result<()> {
         let LaunchEnvironment { sidecars, host, virtio_profile_required, vm_profile_required } =
             *environment;
-        let mut virtio = verified_command(&sidecars.virtiofsd);
+        let mut virtio = sidecars.command(SidecarName::Virtiofsd)?;
         virtio
             .arg("--shared-dir")
             .arg(HELD_SHARE_PATH)
@@ -896,7 +928,7 @@ impl LinuxDriver {
         }
         prepare_child(
             &mut virtio,
-            &[&sidecars.virtiofsd],
+            &[],
             host.enter_user_namespace(),
             Some(share),
             virtio_profile_required.then(|| host.child_profile(APPARMOR_VIRTIO)),
@@ -911,7 +943,7 @@ impl LinuxDriver {
         }
         self.await_socket(&self.paths.virtiofs, false)?;
 
-        let mut vm = verified_command(&sidecars.cloud);
+        let mut vm = sidecars.command(SidecarName::CloudHypervisor)?;
         let (kernel, base, task_scratch) = plan.artifact_files();
         let scratch = match scratch_override {
             Some(file) => file,
@@ -934,7 +966,7 @@ impl LinuxDriver {
             )?,
         }
         vm.stdout(Stdio::piped()).stderr(Stdio::null());
-        let mut inherited = vec![&sidecars.cloud, kernel, base, scratch];
+        let mut inherited = vec![kernel, base, scratch];
         inherited.extend(plan.layer_files().iter());
         prepare_child(
             &mut vm,
@@ -1248,10 +1280,6 @@ impl Drop for LinuxDriver {
             let _ = child.wait();
         }
     }
-}
-
-fn verified_command(file: &File) -> Command {
-    Command::new(format!("{PROC_FD_PATH_PREFIX}{}", file.as_raw_fd()))
 }
 
 fn build_vm_args(
@@ -1658,6 +1686,9 @@ pub fn child_spawn_error(
         }
         Some(CHILD_USER_NAMESPACE_FAILURE_ERRNO) => {
             refused(MicroVmStage::Preflight, MicroVmRefusal::UserNamespaceDenied)
+        }
+        Some(libc::EACCES | libc::EPERM) => {
+            refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation)
         }
         _ => failed(stage, session_id),
     }

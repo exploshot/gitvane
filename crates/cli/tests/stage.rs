@@ -13,6 +13,39 @@ const NEW_FILE: &str = "new.txt";
 const UNMATCHED_FILE: &str = "absent.txt";
 const ROOT_README: &str = "README.md";
 const GIT_PATHSPEC_EXIT: i32 = 128;
+const EMBEDDED_PATH: &str = "scratch/deep/checkout";
+const EMBEDDED_SIBLING: &str = "scratch/deep/sibling.txt";
+const EMBEDDED_INDEX_POPULATION: usize = 3;
+
+fn add_embedded_repository(path: &Path) -> git2::Oid {
+    let nested = path.join(EMBEDDED_PATH);
+    fs::create_dir_all(&nested).unwrap();
+    let repo = git2::Repository::init(&nested).unwrap();
+    fs::write(nested.join("inner.txt"), "inner\n").unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(Path::new("inner.txt")).unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    repo.commit(Some("HEAD"), &signature, &signature, "embedded", &tree, &[]).unwrap()
+}
+
+fn add_unborn_embedded_repository(path: &Path) {
+    let nested = path.join(EMBEDDED_PATH);
+    fs::create_dir_all(&nested).unwrap();
+    git2::Repository::init(&nested).unwrap();
+    fs::write(nested.join("inner.txt"), "inner\n").unwrap();
+}
+
+fn json_stage_from(directory: &Path, pathspec: &str) -> (i32, Value) {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .current_dir(directory)
+        .args(["stage", pathspec, "--json"])
+        .output()
+        .unwrap();
+    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    (output.status.code().unwrap(), serde_json::from_slice(&output.stdout).unwrap())
+}
 
 #[test]
 fn hunk_mutations_reject_a_different_successful_mutation_result() {
@@ -747,6 +780,105 @@ fn dot_pathspec_stages_whole_repository_like_stock_git() {
     assert!(gv_staged.iter().any(|path| path == "nested/child.txt"));
     assert!(gv_staged.iter().any(|path| path == ".gitignore"));
     assert!(!gv_staged.iter().any(|path| path == "ignored.log"));
+}
+
+#[test]
+fn stage_dot_reports_typed_embedded_repository_warning_in_json_and_text() {
+    let json_fixture = repository();
+    fs::write(json_fixture.path.join(TRACKED), "changed\n").unwrap();
+    add_embedded_repository(&json_fixture.path);
+    let (exit, reply) = json_in(&json_fixture.path, ["stage", "."]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_eq!(reply["status"], "success");
+    assert_eq!(reply["result"]["warnings"].as_array().unwrap().len(), 1);
+    assert_eq!(reply["result"]["warnings"][0]["kind"], "embedded_repository");
+    assert_eq!(reply["result"]["warnings"][0]["path"], EMBEDDED_PATH);
+    assert!(reply["warning"].as_str().unwrap().contains(EMBEDDED_PATH));
+    let staged = indexed_paths(&json_fixture.repo);
+    assert_eq!(staged.len(), 2);
+    assert!(staged.iter().any(|path| path == TRACKED));
+    assert!(staged.iter().any(|path| path == EMBEDDED_PATH));
+
+    let text_fixture = repository();
+    add_embedded_repository(&text_fixture.path);
+    let output = gv_in(&text_fixture.path, ["stage", "."]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("warning: adding embedded git repository"), "{stderr}");
+    assert!(stderr.contains(EMBEDDED_PATH), "{stderr}");
+}
+
+#[test]
+fn stage_directory_pathspecs_from_root_and_subdirectories_match_git_add() {
+    for (invocation, pathspec) in [("", "scratch"), ("scratch", "deep"), ("scratch/deep", ".")] {
+        let gv_fixture = repository();
+        let git_fixture = repository();
+        let gv_head = add_embedded_repository(&gv_fixture.path);
+        let git_head = add_embedded_repository(&git_fixture.path);
+        for fixture in [&gv_fixture, &git_fixture] {
+            fs::write(fixture.path.join(EMBEDDED_SIBLING), "sibling\n").unwrap();
+            fs::write(fixture.path.join(NEW_FILE), "outside\n").unwrap();
+        }
+        let (exit, reply) = json_stage_from(&gv_fixture.path.join(invocation), pathspec);
+        assert_eq!(exit, 0, "{reply}");
+        assert_eq!(reply["status"], "success");
+        let paths = reply["result"]["paths"].as_array().unwrap();
+        assert_eq!(paths.len(), 2);
+        assert!(paths.iter().any(|path| path.as_str() == Some(EMBEDDED_PATH)));
+        assert!(paths.iter().any(|path| path.as_str() == Some(EMBEDDED_SIBLING)));
+        let warnings = reply["result"]["warnings"].as_array().unwrap();
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0]["kind"], "embedded_repository");
+        assert_eq!(warnings[0]["path"], EMBEDDED_PATH);
+        let git_output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(git_fixture.path.join(invocation))
+            .args(["add", "--", pathspec])
+            .output()
+            .unwrap();
+        assert!(git_output.status.success(), "{}", String::from_utf8_lossy(&git_output.stderr));
+        assert_eq!(indexed_paths(&gv_fixture.repo), indexed_paths(&git_fixture.repo));
+        for (fixture, head) in [(&gv_fixture, gv_head), (&git_fixture, git_head)] {
+            let mut index = fixture.repo.index().unwrap();
+            index.read(true).unwrap();
+            assert_eq!(index.len(), EMBEDDED_INDEX_POPULATION);
+            let embedded = index.get_path(Path::new(EMBEDDED_PATH), 0).unwrap();
+            assert_eq!(embedded.mode, u32::from(git2::FileMode::Commit));
+            assert_eq!(embedded.id, head);
+            assert!(index.get_path(Path::new(EMBEDDED_SIBLING), 0).is_some());
+            assert!(index.get_path(Path::new(NEW_FILE), 0).is_none());
+        }
+    }
+}
+
+#[test]
+fn stage_directory_pathspecs_with_unborn_embedded_repository_return_typed_error() {
+    for (invocation, pathspec) in [("scratch", "deep"), ("scratch/deep", ".")] {
+        let gv_fixture = repository();
+        let git_fixture = repository();
+        for fixture in [&gv_fixture, &git_fixture] {
+            add_unborn_embedded_repository(&fixture.path);
+            fs::write(fixture.path.join(EMBEDDED_SIBLING), "sibling\n").unwrap();
+        }
+        let (exit, reply) = json_stage_from(&gv_fixture.path.join(invocation), pathspec);
+        assert_ne!(exit, 0);
+        common::assert_failure(&reply, "staging", "internal");
+        assert!(reply["message"].as_str().unwrap().contains("index_add_path"));
+        let git_output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(git_fixture.path.join(invocation))
+            .args(["add", "--", pathspec])
+            .output()
+            .unwrap();
+        assert!(!git_output.status.success());
+        let gv_paths = indexed_paths(&gv_fixture.repo);
+        let git_paths = indexed_paths(&git_fixture.repo);
+        let head_population = gv_fixture.repo.head().unwrap().peel_to_tree().unwrap().len();
+        assert!(head_population > 0);
+        assert_eq!(gv_paths.len(), head_population);
+        assert_eq!(git_paths.len(), head_population);
+        assert_eq!(gv_paths, git_paths);
+    }
 }
 
 #[test]

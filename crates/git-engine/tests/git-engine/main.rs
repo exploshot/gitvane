@@ -282,6 +282,8 @@ mod stack_submission_plan;
 mod stack_view;
 #[path = "../staging.rs"]
 mod staging;
+#[path = "../staging_embedded_repository.rs"]
+mod staging_embedded_repository;
 #[path = "../staging_ignore.rs"]
 mod staging_ignore;
 #[path = "../staging_publication.rs"]

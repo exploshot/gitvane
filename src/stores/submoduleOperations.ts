@@ -32,7 +32,8 @@ export const useSubmoduleOperationsStore = defineStore('submoduleOperations', ()
     if (isSchedulerSaturated(error)) return
     messages.add({
       key: SUBMODULE_MESSAGE_IDENTITY.failureKey(repository, operation, error.code),
-      identity: { kind: SUBMODULE_MESSAGE_IDENTITY.kind, subject: JSON.stringify([repository, operation, error.code]) },
+      identity: { kind: SUBMODULE_MESSAGE_IDENTITY.kind,
+        subject: SUBMODULE_MESSAGE_IDENTITY.failureSubject(repository, operation, error.code) },
       failure: { kind: SUBMODULE_MESSAGE_IDENTITY.kind, code: error.code, repository },
       severity: 'error', source: SUBMODULE_COPY.heading, text: error.message,
     })
@@ -150,20 +151,23 @@ export const useSubmoduleOperationsStore = defineStore('submoduleOperations', ()
 
   function acceptListing(repository: string, listing: SubmoduleListing): void {
     for (const issue of listing.issues) warnOnce({
-      key: `submodule-issue:${repository}:${issue.path ?? ''}:${issue.reason}`,
-      identity: { kind: SUBMODULE_MESSAGE_IDENTITY.kind, subject: `${repository}:issue:${issue.path ?? ''}:${issue.reason}` },
+      key: SUBMODULE_MESSAGE_IDENTITY.issueKey(repository, issue.path, issue.reason),
+      identity: { kind: SUBMODULE_MESSAGE_IDENTITY.kind,
+        subject: SUBMODULE_MESSAGE_IDENTITY.issueSubject(repository, issue.path, issue.reason) },
       severity: 'warning', source: SUBMODULE_COPY.heading, text: SUBMODULE_ISSUE_LABELS[issue.reason],
       detail: issue.path ?? undefined,
     })
     for (const entry of listing.entries) if (entry.presence.kind === 'refused') warnOnce({
-      key: `submodule-presence:${repository}:${entry.path}`,
-      identity: { kind: SUBMODULE_MESSAGE_IDENTITY.kind, subject: `${repository}:presence:${entry.path}` },
+      key: SUBMODULE_MESSAGE_IDENTITY.presenceKey(repository, entry.path),
+      identity: { kind: SUBMODULE_MESSAGE_IDENTITY.kind,
+        subject: SUBMODULE_MESSAGE_IDENTITY.presenceSubject(repository, entry.path) },
       severity: 'warning', source: SUBMODULE_COPY.heading, text: SUBMODULE_REFUSAL_LABELS[entry.presence.reason],
       detail: entry.path,
     })
     if (listing.truncation !== null) warnOnce({
-      key: `submodule-truncation:${repository}`,
-      identity: { kind: SUBMODULE_MESSAGE_IDENTITY.kind, subject: `${repository}:truncation` },
+      key: SUBMODULE_MESSAGE_IDENTITY.truncationKey(repository),
+      identity: { kind: SUBMODULE_MESSAGE_IDENTITY.kind,
+        subject: SUBMODULE_MESSAGE_IDENTITY.truncationSubject(repository) },
       severity: 'warning', source: SUBMODULE_COPY.heading,
       text: SUBMODULE_TRUNCATION_LABELS[listing.truncation],
     })
@@ -176,15 +180,17 @@ export const useSubmoduleOperationsStore = defineStore('submoduleOperations', ()
         : checkout.kind === 'available' && checkout.dirty.kind === 'unknown'
           ? SUBMODULE_DIRTY_UNKNOWN_LABELS[checkout.dirty.reason] : null
     const alreadyReported = checkout.kind === 'refused' && messages.items.some(item =>
-      item.key === `submodule-presence:${repository}:${path}` && item.text === reason)
+      item.key === SUBMODULE_MESSAGE_IDENTITY.presenceKey(repository, path) && item.text === reason)
     if (reason !== null && !alreadyReported) warnOnce({
-      key: `submodule-checkout:${repository}:${path}:${reason}`,
-      identity: { kind: SUBMODULE_MESSAGE_IDENTITY.kind, subject: `${repository}:checkout:${path}:${reason}` },
+      key: SUBMODULE_MESSAGE_IDENTITY.checkoutKey(repository, path, reason),
+      identity: { kind: SUBMODULE_MESSAGE_IDENTITY.kind,
+        subject: SUBMODULE_MESSAGE_IDENTITY.checkoutSubject(repository, path, reason) },
       severity: 'warning', source: SUBMODULE_COPY.heading, text: reason, detail: path,
     })
     if (checkout.kind === 'available' && checkout.dirty.kind === 'dirty' && checkout.dirty.truncated) warnOnce({
-      key: `submodule-dirty-truncated:${repository}:${path}`,
-      identity: { kind: SUBMODULE_MESSAGE_IDENTITY.kind, subject: `${repository}:dirty-truncated:${path}` },
+      key: SUBMODULE_MESSAGE_IDENTITY.dirtyTruncatedKey(repository, path),
+      identity: { kind: SUBMODULE_MESSAGE_IDENTITY.kind,
+        subject: SUBMODULE_MESSAGE_IDENTITY.dirtyTruncatedSubject(repository, path) },
       severity: 'warning', source: SUBMODULE_COPY.inspector, text: SUBMODULE_COPY.dirtyTruncated,
     })
   }
@@ -192,8 +198,8 @@ export const useSubmoduleOperationsStore = defineStore('submoduleOperations', ()
   function validateAdd(prefix: string, remoteUrl: string, namespace: string): boolean {
     const failure = validateAddSubtreeInput(prefix, remoteUrl)
     if (failure === null) return true
-    messages.add({ key: `subtree-add-validation:${namespace}`,
-      identity: { kind: SUBMODULE_MESSAGE_IDENTITY.kind, subject: `subtree-add-validation:${namespace}` },
+    messages.add({ key: SUBMODULE_MESSAGE_IDENTITY.addValidationKey(namespace),
+      identity: { kind: SUBMODULE_MESSAGE_IDENTITY.kind, subject: SUBMODULE_MESSAGE_IDENTITY.addValidationKey(namespace) },
       severity: 'error', source: SUBMODULE_COPY.addSubtreeHeading, text: failure })
     return false
   }
@@ -201,15 +207,17 @@ export const useSubmoduleOperationsStore = defineStore('submoduleOperations', ()
   function validatePull(remoteUrl: string, repository: string | null | undefined, prefix: string): boolean {
     const failure = validateSubtreeRemoteUrl(remoteUrl)
     if (failure === null) return true
-    messages.add({ key: `subtree-pull-validation:${repository ?? ''}:${prefix}`,
-      identity: { kind: SUBMODULE_MESSAGE_IDENTITY.kind, subject: `subtree-pull-validation:${repository ?? ''}:${prefix}` },
+    messages.add({ key: SUBMODULE_MESSAGE_IDENTITY.pullValidationKey(repository, prefix),
+      identity: { kind: SUBMODULE_MESSAGE_IDENTITY.kind,
+        subject: SUBMODULE_MESSAGE_IDENTITY.pullValidationKey(repository, prefix) },
       severity: 'error', source: SUBMODULE_COPY.subtreesHeading, text: failure })
     return false
   }
 
   function requestRemoval(repository: string | null | undefined, path: string): void {
-    messages.add({ key: `submodule-remove-warning:${repository ?? ''}:${path}`,
-      identity: { kind: SUBMODULE_MESSAGE_IDENTITY.kind, subject: `submodule-remove-warning:${repository ?? ''}:${path}` },
+    messages.add({ key: SUBMODULE_MESSAGE_IDENTITY.removalKey(repository, path),
+      identity: { kind: SUBMODULE_MESSAGE_IDENTITY.kind,
+        subject: SUBMODULE_MESSAGE_IDENTITY.removalKey(repository, path) },
       severity: 'warning', source: SUBMODULE_COPY.inspector, text: SUBMODULE_COPY.removeConfirmWarning })
   }
 

@@ -14,6 +14,9 @@ import repositoryViewState from '@/composables/useRepositoryViewState.ts?raw'
 import submoduleConstants from '@/constants/submodules.ts?raw'
 import submoduleOperations from '@/stores/submoduleOperations.ts?raw'
 import viewStateConstants from '@/constants/worktreeViewPersistence.ts?raw'
+import worktreeConstants from '@/constants/worktrees.ts?raw'
+import worktreeInspection from '@/stores/worktreeInspectionOperations.ts?raw'
+import repositoryCommands from '@/composables/useRepositoryCommands.ts?raw'
 
 describe('NGG-1948 failure ownership', () => {
   it('routes flow notices through owning actions', () => {
@@ -65,6 +68,24 @@ describe('NGG-1948 failure ownership', () => {
     expect(submoduleOperations).toContain('SUBMODULE_MESSAGE_IDENTITY.kind')
     expect(submoduleOperations).not.toContain('key: `submodule:${repository}:${operation}:${error.code}`')
     expect(submoduleOperations).not.toContain("kind: 'submodule-inspection'")
+  })
+
+  it('keeps submodule warning and worktree inspection identities in constants', () => {
+    expect(submoduleOperations).toContain('SUBMODULE_MESSAGE_IDENTITY.issueKey(')
+    expect(submoduleOperations).toContain('SUBMODULE_MESSAGE_IDENTITY.checkoutKey(')
+    expect(submoduleOperations).not.toMatch(/key: `(?:submodule-issue|submodule-checkout|submodule-presence|submodule-truncation|submodule-dirty-truncated):/)
+    expect(worktreeConstants).toContain('WORKTREE_INSPECTION_MESSAGE_IDENTITY')
+    expect(worktreeInspection).toContain('WORKTREE_INSPECTION_MESSAGE_IDENTITY.key(')
+    expect(worktreeInspection).toContain('WORKTREE_INSPECTION_MESSAGE_IDENTITY.kind')
+    expect(worktreeInspection).not.toContain('`worktree-inspection:${subject}`')
+  })
+
+  it('routes remote command failures through repository actions', () => {
+    expect(repositoryCommands).toContain('repository.fetchRepositoryRemote(')
+    expect(repositoryCommands).toContain('repository.pullRepositoryBranch(')
+    expect(repositoryCommands).not.toContain('taskFailed(')
+    expect(repository).toContain('fetchRepositoryRemote(')
+    expect(repository).toContain('pullRepositoryBranch(')
   })
 
   it('uses named identities for persisted-view failures', () => {

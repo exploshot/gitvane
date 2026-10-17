@@ -39,14 +39,14 @@ import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
 import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
 import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
 import type { TabId } from '@/stores/workspace'
-import { retryAlways, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { retryAlways, TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { ephemeralJobId } from '@/utils/jobId'
 import { READ_LANE, REFRESH_COPY, REPOSITORY_LOSS_ERROR_CODES, REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_SETTINGS_TASK_IDENTITY, REPOSITORY_UNAVAILABLE_ERROR_CODES, TRANSIENT_READ_CODES, TRANSIENT_READ_RETRY, WORKTREE_MISSING_ERROR_CODES, isRepositoryChangeToken } from '@/constants/repositoryRefresh'
 import type { ReadLane } from '@/constants/repositoryRefresh'
-import { REPOSITORY_COMMAND_COMPLETION, REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
+import { PULL_REFUSAL_COPY, PULL_STATUS_COPY, REPOSITORY_COMMAND_COMPLETION, REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK, REPOSITORY_FETCH_REFSPEC } from '@/constants/repositoryCommands'
 import type { RepositoryCommandCompletion } from '@/constants/repositoryCommands'
-import type { BackgroundTaskId, BackgroundTaskOutcome, BackgroundTaskRetry, BackgroundTaskStart, BackgroundTaskTracking } from '@/stores/backgroundTasks'
+import type { BackgroundTaskId, BackgroundTaskRetry } from '@/stores/backgroundTasks'
 import { activateTabSlice, registerTabSlice } from '@/stores/tabScope'
 
 import { INDEX_SELECTED_CACHE_LIMIT } from '@/constants/indexedHistory'
@@ -55,8 +55,10 @@ import { diffFilePath } from '@/composables/useDiffStats'
 import { remoteNameOf } from '@/composables/useRefTone'
 import { repositoryDisplay } from '@/composables/useRepositoryPath'
 import { FIRST_PARENT_INDEX } from '@/constants/repositoryView'
-import type { AgentWorktreeLease, BranchRef, CommitGraph, CommitNode, DiffFile, DiffFileSummary, DiffTarget, GraphLayoutRow, IpcError, JobId, PullOutcome, PushOutcome, RemoteEntry, RepositoryStatus, Result, Worktree, WorkingFileVersion } from '@/types/generated/bindings'
+import type { AgentWorktreeLease, BranchRef, CommitGraph, CommitNode, DiffFile, DiffFileSummary, DiffTarget, FetchOutcome, GraphLayoutRow, IpcError, JobId, PullOutcome, PullPolicy, PushOutcome, RemoteEntry, RepositoryStatus, Result, Worktree, WorkingFileVersion } from '@/types/generated/bindings'
 import { isPushOutcome, pushWarningMessages } from '@/composables/pushWarnings'
+import { isPullOutcome } from '@/composables/usePullOutcome'
+import { isFetchOutcome } from '@/composables/fetchOutcome'
 
 const STATUS_JOB_PREFIX = 'repository-status:'
 const DIFF_JOB_PREFIX = 'repository-diff:'
@@ -789,15 +791,42 @@ export const useRepositoryStore = defineStore('repository', {
     },
   },
   actions: {
-    trackRepositoryCommand<T>(start: BackgroundTaskStart, run: () => Promise<Result<T, IpcError>>,
-      outcome: (result: Result<T, IpcError>) => BackgroundTaskOutcome,
-      retry: BackgroundTaskTracking<Result<T, IpcError>>['retry']): Promise<Result<T, IpcError>> {
-      return useBackgroundTasksStore().track(start, run, { outcome, retry })
+    fetchRepositoryRemote(path: string, remoteName: string, prune: boolean, downloadTags: boolean,
+      job: JobId, retry: BackgroundTaskRetry): Promise<Result<FetchOutcome, IpcError>> {
+      return useBackgroundTasksStore().track({ kind: 'fetch', repoPath: path, subject: remoteName, job },
+        async (): Promise<Result<FetchOutcome, IpcError>> => {
+          const result = await commands.fetchRemote(path,
+            { remoteName, refspecs: [REPOSITORY_FETCH_REFSPEC(remoteName)], prune, downloadTags }, job)
+          if (result.status === 'error') return result
+          if (!isFetchOutcome(result.data, remoteName)) {
+            return { status: 'error', error: { code: 'validation', message: REPOSITORY_COMMAND_COPY.invalid } }
+          }
+          return result
+        }, { outcome: result => result.status === 'error'
+          ? taskFailed(result.error.message, result.error.code) : TASK_SETTLED, retry })
+    },
+    pullRepositoryBranch(path: string, policy: PullPolicy, job: JobId, cancel: () => void,
+      retry: BackgroundTaskRetry): Promise<Result<PullOutcome, IpcError>> {
+      return useBackgroundTasksStore().track({ kind: 'pull', repoPath: path, subject: this.currentBranch?.name ?? null,
+        job, cancel }, async (): Promise<Result<PullOutcome, IpcError>> => {
+        const result = await commands.pullBranch(path, { policy }, job)
+        if (result.status === 'error') return result
+        if (!isPullOutcome(result.data)) {
+          return { status: 'error', error: { code: 'validation', message: REPOSITORY_COMMAND_COPY.invalid } }
+        }
+        return result
+      }, { outcome: result => {
+        if (result.status === 'error') return taskFailed(result.error.message, result.error.code)
+        if (result.data.status === 'cancelled') return TASK_ABANDONED
+        if (result.data.status === 'refused') return taskFailed(result.data.refusalReason === null
+          ? PULL_STATUS_COPY.refused : PULL_REFUSAL_COPY[result.data.refusalReason])
+        return TASK_SETTLED
+      }, retry })
     },
     async pushRepositoryBranch(path: string, remoteName: string, branchName: string, job: JobId,
       current: () => boolean, retry: BackgroundTaskRetry): Promise<Result<PushOutcome, IpcError>> {
       let warnings: string[] = []
-      const result = await this.trackRepositoryCommand({ kind: 'push', repoPath: path, subject: remoteName, job },
+      const result = await useBackgroundTasksStore().track({ kind: 'push', repoPath: path, subject: remoteName, job },
         async (): Promise<Result<PushOutcome, IpcError>> => {
           const response = await commands.pushBranch(path, { remoteName, branchName, force: false }, job)
           if (response.status === 'error') return response
@@ -808,8 +837,8 @@ export const useRepositoryStore = defineStore('repository', {
           warnings = parsed
           return response
         },
-        response => response.status === 'error' ? taskFailed(response.error.message, response.error.code) : TASK_SETTLED,
-        retry)
+        { outcome: response => response.status === 'error'
+          ? taskFailed(response.error.message, response.error.code) : TASK_SETTLED, retry })
       if (result.status === 'ok' && current()) warnings.forEach((warning, index) => {
         useBackgroundTasksStore().warn({ kind: 'push', repoPath: path,
           subject: remoteName, identityKey: JSON.stringify([branchName, index]) }, warning)
@@ -817,6 +846,7 @@ export const useRepositoryStore = defineStore('repository', {
       return result
     },
     completeRepositoryPullOutcome(path: string, status: PullOutcome['status'], message: string): void {
+      if (status === 'refused') return
       useMessagesStore().add({ key: `repository-command:${path}:pull:${status}`,
         severity: 'info', source: REPOSITORY_COMMAND_COPY.pull, text: message })
     },
@@ -1522,7 +1552,7 @@ export const useRepositoryStore = defineStore('repository', {
           && slice.state.refreshState === 'error' ? slice.state.refreshError : null
         if (isSchedulerSaturated(failure)) tasks.abandon(task)
         else if (failure !== null) tasks.fail(task, failure.message, slice?.state.loadState === 'ready'
-          ? retryAlways(() => { void this.refreshRepository(scope) }) : null, true, failure.code)
+          ? retryAlways(() => { void this.refreshRepository(scope) }) : null, !holdsCommandLock, failure.code)
         else if (refreshed) tasks.settle(task)
         else tasks.abandon(task)
       })

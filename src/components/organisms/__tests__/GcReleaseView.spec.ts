@@ -152,27 +152,11 @@ describe('GcReleaseView', () => {
     expect(wrapper.get('[data-ui="release-no-tags"]').text()).toBe(RELEASE_COPY.noTags)
   })
 
-  it('publishes one missing-repository failure through the enabled load action', async () => {
-    const wrapper = mountView(null)
-    expect(wrapper.find('[data-ui="release-unavailable"]').exists()).toBe(false)
-    expect(wrapper.get('[data-ui="release-load"]').attributes('disabled')).toBeUndefined()
-    await wrapper.get('[data-ui="release-load"]').trigger('click')
-    await flushPromises()
-    expect(commands.getChangelog).not.toHaveBeenCalled()
-    const failures = useMessagesStore().items.filter(item => item.text === RELEASE_COPY.unavailable)
-    expect(failures).toHaveLength(1)
-    expect(failures[0]?.count).toBe(1)
-  })
-
-  it.each([{ tags: [] as string[] }, { tags: ['v1'] }])('publishes a missing repository with $tags tags through the load action', async ({ tags }) => {
+  it.each([{ tags: [] as string[] }, { tags: ['v1'] }, { tags: TAGS }])('disables load without a repository for $tags tags', async ({ tags }) => {
     const wrapper = mountView(null, tags)
-    expect(wrapper.get('[data-ui="release-no-tags"]').text()).toBe(RELEASE_COPY.noTags)
-    expect(wrapper.get('[data-ui="release-load"]').attributes('disabled')).toBeUndefined()
-    await wrapper.get('[data-ui="release-load"]').trigger('click')
+    expect(wrapper.get('[data-ui="release-load"]').attributes('disabled')).toBeDefined()
     await flushPromises()
     expect(commands.getChangelog).not.toHaveBeenCalled()
-    const failures = useMessagesStore().items.filter(item => item.text === RELEASE_COPY.unavailable)
-    expect(failures).toHaveLength(1)
-    expect(failures[0]?.count).toBe(1)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 })

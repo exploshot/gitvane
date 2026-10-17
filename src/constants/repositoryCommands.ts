@@ -4,6 +4,7 @@ import type { PullRefusalReason, PullStatus } from '@/types/generated/bindings'
 import { pluralize } from '@/utils/pluralize'
 
 export const REPOSITORY_COMMAND_LOCK = 'repository-command'
+export const REPOSITORY_FETCH_REFSPEC = (remoteName: string) => `+refs/heads/*:refs/remotes/${remoteName}/*`
 export const REPOSITORY_COMMAND_COMPLETION = {
   completed: 'completed', refreshFailed: 'refreshFailed', abandoned: 'abandoned',
 } as const

@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 
 import { commands, commandsForOwner } from '@/api/ipcCommands'
-import { WORKTREE_COPY } from '@/constants/worktrees'
+import { WORKTREE_COPY, WORKTREE_INSPECTION_MESSAGE_IDENTITY } from '@/constants/worktrees'
 import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
 import { WORKTREE_MISSING_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { isWorktreeState, worktreeError } from '@/composables/useWorktrees'
@@ -21,12 +21,12 @@ export const useWorktreeInspectionOperationsStore = defineStore('worktreeInspect
 
   function reportFailure(repository: string | null, path: string, error: IpcError, includeMissing = false, once = false): void {
     if ((!includeMissing && WORKTREE_MISSING_ERROR_CODES.has(error.code)) || isJobSuperseded(error)) return
-    const subject = JSON.stringify([repository, path, error.code])
-    const key = `worktree-inspection:${subject}`
+    const subject = WORKTREE_INSPECTION_MESSAGE_IDENTITY.subject(repository, path, error.code)
+    const key = WORKTREE_INSPECTION_MESSAGE_IDENTITY.key(subject)
     if (once && messages.items.some(item => item.key === key && item.text === error.message)) return
     messages.add({ key,
-      identity: { kind: 'worktree-inspection', subject },
-      failure: { kind: 'worktree-inspection', code: error.code, repository },
+      identity: { kind: WORKTREE_INSPECTION_MESSAGE_IDENTITY.kind, subject },
+      failure: { kind: WORKTREE_INSPECTION_MESSAGE_IDENTITY.kind, code: error.code, repository },
       severity: 'error', source: WORKTREE_COPY.heading, text: error.message })
   }
 

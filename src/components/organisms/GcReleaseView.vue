@@ -135,7 +135,7 @@ function exportMarkdown(): void {
             <option v-for="tag in tagNames" :key="tag" :value="tag">{{ tag }}</option>
           </GcSelect>
         </GcFormField>
-        <GcButton data-ui="release-load" :disabled="(repoPath !== null && tagNames.length < 2) || state === 'loading'" @click="load">{{ RELEASE_COPY.load }}</GcButton>
+        <GcButton data-ui="release-load" :disabled="repoPath === null || tagNames.length < 2 || state === 'loading'" @click="load">{{ RELEASE_COPY.load }}</GcButton>
       </form>
       <GcEmptyState v-if="tagNames.length < 2" data-ui="release-no-tags" icon="warning" :line="RELEASE_COPY.noTags" />
 

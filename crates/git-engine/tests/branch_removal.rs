@@ -29,6 +29,7 @@ const UNCLASSIFIED_BRANCH: &str = "wip/unclassified";
 const RETENTION_BRANCH: &str = "wip/retention";
 const MISMATCH_BRANCH: &str = "wip/mismatch";
 const CLEAN_WORKTREE_BRANCH: &str = "wip/clean-worktree";
+const FRESH_BRANCH: &str = "wip/fresh-worktree";
 const MISSING_BRANCH: &str = "wip/missing";
 const MISSING_BASE_REF: &str = "no-such-base";
 const EMPTY_BASE_REF: &str = "";
@@ -720,6 +721,41 @@ fn a_landed_branch_with_a_clean_worktree_removes_both_together() {
     assert_eq!(outcome.removed_worktree_path, Some(state.worktree.path.clone()));
     assert!(!Path::new(&state.worktree.path).exists());
     assert!(scratch.repo.find_branch(CLEAN_WORKTREE_BRANCH, git2::BranchType::Local).is_err());
+}
+
+#[test]
+fn a_fresh_verdict_is_refused_when_the_base_tip_moves() {
+    let scratch = init_repo("removal-fresh-base-moved");
+    let root = root_commit(&scratch.repo);
+    checkout_main(&scratch, root);
+    let state = git_engine::add_worktree(
+        scratch.path(),
+        WORKTREE_NAME,
+        WORKTREE_PATH,
+        FRESH_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let base_tip =
+        commit_with_files(&scratch.repo, root, OTHER_MESSAGE, &[(OTHER_FILE, OTHER_CONTENT)]);
+    checkout_main(&scratch, base_tip);
+
+    let error = remove_branch_and_worktree(
+        scratch.path(),
+        BASE_BRANCH,
+        &removal_request(FRESH_BRANCH, root, BranchHygieneVerdict::Fresh),
+    )
+    .unwrap_err();
+    let (branch_name, tip_oid, observed, recomputed) = verdict_mismatch(error);
+    assert_eq!(branch_name, FRESH_BRANCH);
+    assert_eq!(tip_oid, root.to_string());
+    assert_eq!(observed, BranchVerdictKind::Fresh);
+    assert_eq!(recomputed, BranchVerdictKind::Landed);
+    assert!(Path::new(&state.worktree.path).exists());
+    assert_eq!(
+        scratch.repo.find_branch(FRESH_BRANCH, git2::BranchType::Local).unwrap().get().target(),
+        Some(root)
+    );
 }
 
 #[test]

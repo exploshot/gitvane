@@ -80,7 +80,10 @@ pub fn remove_branch_and_worktree(
 
     let observed_kind = verdict_kind(&request.observed_verdict);
     match observed_kind {
-        BranchVerdictKind::Landed | BranchVerdictKind::Superseded | BranchVerdictKind::Gone => {}
+        BranchVerdictKind::Fresh
+        | BranchVerdictKind::Landed
+        | BranchVerdictKind::Superseded
+        | BranchVerdictKind::Gone => {}
         BranchVerdictKind::Diverged => {
             return Err(rejected(BranchRemovalRejection::VerdictDiverged {
                 branch_name: branch_name.to_string(),
@@ -123,7 +126,17 @@ pub fn remove_branch_and_worktree(
     let recomputed_verdict =
         classify_local_branch(repo_path, base_ref, branch_name, BranchHygieneLimits::standard())?;
     let recomputed_kind = verdict_kind(&recomputed_verdict);
-    if !kind_is_removable(recomputed_kind) || recomputed_kind != observed_kind {
+    let fresh_tip_matches_base = if observed_kind == BranchVerdictKind::Fresh {
+        let base_tip =
+            base_reference.peel_to_commit().map_err(|err| git_err(REMOVE_OPERATION, err))?.id();
+        current_tip == base_tip
+    } else {
+        true
+    };
+    if !fresh_tip_matches_base
+        || !kind_is_removable(recomputed_kind)
+        || recomputed_kind != observed_kind
+    {
         return Err(rejected(BranchRemovalRejection::VerdictMismatch {
             branch_name: branch_name.to_string(),
             tip_oid: current_tip.to_string(),
@@ -383,19 +396,22 @@ fn rejected(reason: BranchRemovalRejection) -> Error {
 
 fn verdict_kind(verdict: &BranchHygieneVerdict) -> BranchVerdictKind {
     match verdict {
+        BranchHygieneVerdict::Fresh => BranchVerdictKind::Fresh,
         BranchHygieneVerdict::Landed { .. } => BranchVerdictKind::Landed,
         BranchHygieneVerdict::Superseded { .. } => BranchVerdictKind::Superseded,
         BranchHygieneVerdict::Gone { .. } => BranchVerdictKind::Gone,
         BranchHygieneVerdict::Diverged { .. } => BranchVerdictKind::Diverged,
         BranchHygieneVerdict::Unclassified { .. } => BranchVerdictKind::Unclassified,
-        BranchHygieneVerdict::Fresh => BranchVerdictKind::Unclassified,
     }
 }
 
 fn kind_is_removable(kind: BranchVerdictKind) -> bool {
     matches!(
         kind,
-        BranchVerdictKind::Landed | BranchVerdictKind::Superseded | BranchVerdictKind::Gone
+        BranchVerdictKind::Fresh
+            | BranchVerdictKind::Landed
+            | BranchVerdictKind::Superseded
+            | BranchVerdictKind::Gone
     )
 }
 

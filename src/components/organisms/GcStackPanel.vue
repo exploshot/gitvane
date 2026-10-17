@@ -2,7 +2,7 @@
 import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import GcCountBadge from '@/components/atoms/GcCountBadge.vue'
 import GcFormField from '@/components/molecules/GcFormField.vue'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -59,6 +59,9 @@ const showAllRestorePoints = ref(false)
 const expandedRestorePoints = ref<string[]>([])
 const visibleRestorePoints = computed(() => showAllRestorePoints.value ? restorePoints.value : restorePoints.value.slice(0, STACK_RESTORE_POINT_PREVIEW_LIMIT))
 const showRestoreAside = computed(() => stack.value === null && (restorePoints.value.length > 0 || state.value.restorePointLoadState === 'error'))
+watch(() => state.value.stacks.length, (count, previous) => {
+  if (previous === 0 && count > 0) importReview.value = false
+})
 const latestUndoableRestackId = computed(() => timeline.value.find((entry) => entry.kind === 'restack' && entry.state.kind === 'completed' && state.value.restoresByStack[entry.stackId]?.operationId !== entry.id)?.id ?? null)
 const previewActionLabel = computed(() => {
   if (state.value.previewState === 'loading') return STACK_COPY.buildingPreview
@@ -95,12 +98,11 @@ function toggleRestorePoint(operationId: string) {
       :shape-label="shapeLabel" :provenance-label="provenanceLabel"
       :operation-label="operationLabel" @select-stack="selectStack"
       @select-recovery="selectRecovery" @review-recoveries="showRecoveries = true"
-    >
-      <div v-if="repositoryReady" v-show="state.loadState === 'ready'" class="sp-import"><GcStackImportOffer :repo-path="repoPath" review-target="#stack-import-review" :review-open="importReview" @review="importReview = $event" /></div>
-    </GcStackRail>
+    />
     <GcSurface variant="island" as="main" class="sp-main">
       <div id="stack-import-review" />
       <div v-show="!importReview || !repositoryReady || state.loadState !== 'ready'" class="sp-main-content">
+      <GcStackImportOffer v-if="repositoryReady && state.loadState === 'ready' && state.stacks.length > 0" :repo-path="repoPath" review-target="#stack-import-review" :review-open="importReview" @review="importReview = $event" />
       <GcEmptyState v-if="!repositoryReady" icon="branch" :line="STACK_COPY.idle" data-stack-unavailable />
           <GcSkeleton v-if="repositoryReady && state.loadState === 'loading'" data-stack-loading :label="STACK_COPY.loading" :lines="STACK_LOADING_SKELETON_LINES" />
           <section v-if="state.loadState === 'ready' && state.discoveryState === 'available' && state.discoveryCandidates.length > 0" class="min-w-0 border-b border-bd" data-stack-candidates>
@@ -117,12 +119,17 @@ function toggleRestorePoint(operationId: string) {
           </section>
           <GcEmptyState
             v-if="state.loadState === 'ready' && state.stacks.length === 0" icon="branch"
-            :line="state.discoveryState === 'repositoryUnavailable' || state.discoveryCandidates.length > 0 ? STACK_VIEW_COPY.noStacks : state.importDetection.kind === 'importable' ? STACK_COPY.emptyWithImportOffer : STACK_COPY.empty"
+            :line="state.discoveryState === 'repositoryUnavailable' || state.discoveryCandidates.length > 0 || state.importDetection.kind === 'importable' ? STACK_VIEW_COPY.noStacks : STACK_COPY.empty"
             :detail="state.discoveryState === 'repositoryUnavailable' ? STACK_VIEW_COPY.repositoryUnavailable : state.discoveryCandidates.length > 0 ? STACK_VIEW_COPY.candidatesReason : state.importDetection.kind === 'importable' ? STACK_VIEW_COPY.importableReason : state.importDetection.kind === 'unsupportedVersion' ? STACK_VIEW_COPY.unsupportedReason : STACK_VIEW_COPY.noStacksReason"
             layout="stage" data-stack-empty
           >
-            <GcButton data-stack-create variant="primary" @click="openCreateStack">{{ STACK_VIEW_COPY.createStack }}</GcButton>
-            <GcButton data-stack-import variant="secondary" @click="openImport">{{ STACK_VIEW_COPY.importStack }}</GcButton>
+            <div class="sp-empty-offer">
+              <div class="sp-empty-actions">
+                <GcButton data-stack-create variant="primary" @click="openCreateStack">{{ STACK_VIEW_COPY.createStack }}</GcButton>
+                <GcButton v-if="state.importDetection.kind !== 'importable'" data-stack-import variant="secondary" @click="openImport">{{ STACK_VIEW_COPY.importStack }}</GcButton>
+              </div>
+              <GcStackImportOffer :repo-path="repoPath" review-target="#stack-import-review" :review-open="importReview" @review="importReview = $event" />
+            </div>
           </GcEmptyState>
           <GcEmptyState v-if="state.loadState === 'ready' && stack?.nodes.length === 0 && !trunkAvailable" icon="branch" line="" data-stack-trunk-unavailable />
           <GcSurface variant="island" v-else-if="state.loadState === 'ready' && stack?.nodes.length === 0" class="sp-trunk-empty" data-stack-trunk-empty>
@@ -131,7 +138,7 @@ function toggleRestorePoint(operationId: string) {
               <p :class="SECTION_LABEL_CLASSES">{{ STACK_VIEW_COPY.buildFromTrunk }}</p>
               <GcEmptyState class="sp-trunk-message" icon="branch" layout="stage" appearance="stackTrunk" heading :line="STACK_VIEW_COPY.trunkOnlyHeading" :detail="STACK_VIEW_COPY.trunkOnlyDetail(stack.trunkBranch)">
                 <GcButton data-stack-create variant="primary" @click="openCreateStack">{{ STACK_VIEW_COPY.createStack }}</GcButton>
-                <GcButton data-stack-import variant="secondary" @click="openImport">{{ STACK_VIEW_COPY.importStack }}</GcButton>
+                <GcButton v-if="state.importDetection.kind !== 'importable'" data-stack-import variant="secondary" @click="openImport">{{ STACK_VIEW_COPY.importStack }}</GcButton>
               </GcEmptyState>
             </div>
             </div>
@@ -465,7 +472,10 @@ function toggleRestorePoint(operationId: string) {
 .sp-main { grid-column: 2; grid-row: 1; display: flex; flex-direction: column; padding: 0; }
 .sp-main-content { display: flex; flex: 1; flex-direction: column; }
 .sp-inspector, .sp-restores-aside { grid-column: 3; grid-row: 1; padding: 0; }
-.sp-import { max-height: var(--gc-size-238); overflow: auto; }
+.sp-empty-offer { width: 100%; max-width: var(--gc-size-850); text-align: left; }
+.sp-empty-actions { display: flex; justify-content: center; gap: var(--gc-size-8); }
+.sp-main-content > [data-stack-empty] { flex: 1; }
+.sp-main-content > [data-stack-empty] :deep(.gc-empty-state-actions) { display: block; width: 100%; }
 .sp-title { padding: var(--gc-size-20) var(--gc-size-22) var(--gc-size-18); border: 0; border-bottom: 1px solid var(--gc-bd); border-radius: 0; box-shadow: none; }
 .sp-title-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gc-size-8); margin-top: var(--gc-size-8); }
 .sp-subtitle { margin: var(--gc-size-7) 0 var(--gc-size-14); color: var(--gc-tx2); font-size: var(--gc-size-12); }

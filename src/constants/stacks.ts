@@ -256,7 +256,7 @@ export const STACK_REFUSAL_COPY: Record<IpcStackRefusal, string> = {
   restackPreviewStale: 'The stack changed since this preview was built. Preview again before applying.',
   checkedOutBranchDirty: 'A branch in this stack is checked out with uncommitted changes. Commit or stash first.',
   checkedOutBranchMissing: 'A branch in this stack is checked out in a locked worktree whose directory is missing. Restore or unlock that worktree first.',
-  checkedOutBranchStale: 'A branch in this stack is checked out in a worktree that still holds the pre-undo files, so the undo stopped. Refresh that worktree below, then undo again.',
+  checkedOutBranchStale: 'A branch in this stack is checked out in a worktree that still holds the pre-undo files, so the undo stopped. Refresh that worktree, then undo again.',
   stackCheckoutRefreshMainWorktree: 'That branch is checked out in the main worktree or the checkout you are using. Open another checkout before refreshing it.',
   stackCheckoutRefreshUntrackedCollision: 'Refreshing this worktree would overwrite an untracked file. Move that file before refreshing.',
   stackCheckoutRefreshNothingStale: 'No worktree in this stack is holding stale files, so there was nothing to refresh.',
@@ -331,7 +331,6 @@ export const STACK_COPY = {
   discoveryAdopt: 'Adopt stack',
   discoveryAdoptInto: 'Update saved stack',
   empty: 'No stacks in this repository yet. Discover local branches and adopt a chain, or import one from gh-stack, Graphite or GitButler.',
-  emptyWithImportOffer: 'No stacks yet. Review the import offer above.',
   nodeCount: (count: number) => pluralize(count, 'branch', 'branches'),
   provenanceNative: 'Native',
   provenanceImported: (tool: string) => `Imported from ${tool}`,
@@ -463,8 +462,9 @@ export const STACK_COPY = {
 
   importOfferHeading: (tool: string) => `Import your ${tool} stack`,
   importOfferAction: 'Review import',
+  importDetectionProgress: 'Checking for importable stacks',
+  importConfirmationProgress: 'Importing stack',
   importOfferDismiss: 'Not now',
-  importBusy: (tool: string) => `${tool} is mid-operation. Try again once it finishes.`,
   importUnsupportedVersion: (tool: string) => `This ${tool} version cannot be imported.`,
   importNothingImportable: (tool: string) => `A ${tool} stack was found, but nothing in it can be imported.`,
   importPreviewHeading: 'Import preview',
@@ -477,7 +477,6 @@ export const STACK_COPY = {
   importPreviewAlreadyImported: 'Already imported — existing membership retained',
   importPreviewFrozen: (count: number) => `${pluralize(count, 'branch', 'branches')} frozen by the foreign tool`,
   importConfirm: 'Import',
-  importing: 'Importing…',
   importFailed: 'Import failed.',
   importDetectionFailed: 'Could not check for additional stacks.',
   importDetectionRetry: 'Check again',
@@ -503,11 +502,11 @@ export const STACK_COPY = {
   anchorDeclineBadge: 'Anchor declined',
   anchorDeclineHeading: 'Paused by a rewritten upstream, not by a plain content conflict',
   anchorDeclinePartiallyMerged: (graphMergeBaseOid: string) =>
-    `Part of the parent branch was squashed or rebased onto the trunk and part of it was not, so the graph merge base (${graphMergeBaseOid}) no longer describes where this branch forked. GitVane declined to replay against a recovered anchor that would have discarded the parent commits still waiting to land, and fell back to a commit-by-commit replay. The conflicts below come from that upstream rewrite.`,
+    `Part of the parent branch was squashed or rebased onto the trunk and part of it was not, so the graph merge base (${graphMergeBaseOid}) no longer describes where this branch forked. GitVane declined to replay against a recovered anchor that would have discarded the parent commits still waiting to land, and fell back to a commit-by-commit replay. The conflicts come from that upstream rewrite.`,
   anchorDeclineRebaseMerged: (graphMergeBaseOid: string) =>
-    `The parent branch landed on the trunk through a rebase, so the graph merge base (${graphMergeBaseOid}) no longer describes where this branch forked. GitVane could not prove a safe content-equivalent anchor and fell back to a commit-by-commit replay. The conflicts below come from that upstream rewrite.`,
+    `The parent branch landed on the trunk through a rebase, so the graph merge base (${graphMergeBaseOid}) no longer describes where this branch forked. GitVane could not prove a safe content-equivalent anchor and fell back to a commit-by-commit replay. The conflicts come from that upstream rewrite.`,
   anchorDeclineForkUnpaired: (graphMergeBaseOid: string) =>
-    `The parent branch landed on the trunk, but this branch's fork commit has no content-equivalent commit there, so the graph merge base (${graphMergeBaseOid}) cannot be replaced safely. GitVane declined the recovered anchor and fell back to a commit-by-commit replay. The conflicts below come from that upstream rewrite.`,
+    `The parent branch landed on the trunk, but this branch's fork commit has no content-equivalent commit there, so the graph merge base (${graphMergeBaseOid}) cannot be replaced safely. GitVane declined the recovered anchor and fell back to a commit-by-commit replay. The conflicts come from that upstream rewrite.`,
   anchorDeclineReparentNextStep: 'The parent has fully landed on the trunk, so reparenting this branch onto the merged upstream avoids replaying it against a rewritten base.',
   anchorDeclineNoReparent: 'Reparenting onto the merged upstream is not offered here, because the parent has not fully landed on the trunk. Land the rest of it, then restack.',
 } as const

@@ -1,8 +1,9 @@
 {
   "version": 1,
-  "baselineCommit": "ebe469d701c339bd3e5123e78022c49add6fdb5d",
-  "commandCount": 414,
+  "baselineCommit": "f25952daf6162a6c99d1fb1853da917acfcc2835",
+  "commandCount": 415,
   "commands": [
+    "get_host_platform",
     "get_guest_layer_status",
     "fetch_guest_layer",
     "remove_guest_layer",
@@ -418,6 +419,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 291126,
-  "sha256": "6b70dc70858dae52a850711c5747fe4482a06d13d4a7e252d2d069a5fdbbbb72"
+  "byteLength": 291447,
+  "sha256": "79551ae245070712f057311d378a5c945103724fba52d8c0288743fd90ac36fe"
 }

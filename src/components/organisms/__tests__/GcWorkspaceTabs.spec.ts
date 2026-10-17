@@ -6,6 +6,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { parse as parseCss } from 'postcss'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
+import { setTestHostPlatform } from '@/tests/support/hostPlatform'
 
 import GcWorkspaceTabs from '@/components/organisms/GcWorkspaceTabs.vue'
 import { REPOSITORY_COPY } from '@/constants/copy'
@@ -81,7 +82,6 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.restoreAllMocks()
-  vi.unstubAllEnvs()
 })
 
 function setup() {
@@ -785,7 +785,7 @@ describe('GcWorkspaceTabs reorder', () => {
   })
 
   it('closes the active tab with the close-tab shortcut and ignores it on the dashboard', async () => {
-    vi.stubEnv('TAURI_ENV_PLATFORM', 'darwin')
+    setTestHostPlatform('macos')
     const { workspace, shell } = setup()
     shell.activeView = 'repository'
     const closing = workspace.activeTabId
@@ -802,7 +802,7 @@ describe('GcWorkspaceTabs reorder', () => {
   })
 
   it('opens the repository picker with the new-tab shortcut', async () => {
-    vi.stubEnv('TAURI_ENV_PLATFORM', 'darwin')
+    setTestHostPlatform('macos')
     const pinia = createPinia()
     const workspace = useWorkspaceStore(pinia)
     mockRepositoryReady(pinia)

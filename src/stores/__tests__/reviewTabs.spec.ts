@@ -45,6 +45,13 @@ function review(number = 7, head = HEAD): ProviderReviewDetail {
     checks: { items: [], nextCursor: null, diagnostics: [] }, statuses: { items: [], nextCursor: null, diagnostics: [] }, actions: ['comment', 'approve', 'requestChanges'], diagnostics: [] }
 }
 
+function reviewWithCheck(conclusion: 'failure' | 'success'): ProviderReviewDetail {
+  const detail = review()
+  detail.checks.items = [{ id: 'check-1', name: 'build', workflow: null, jobId: null,
+    status: 'completed', conclusion, headOid: HEAD, webUrl: null, startedAt: null, completedAt: null }]
+  return detail
+}
+
 function checkDiagnostic(runId: string, message: string): ProviderCheckDiagnostic {
   return { runId, message }
 }
@@ -927,6 +934,65 @@ describe('auto-paging the files section', () => {
     expect(messages.items.find(item => item.id === failed?.id)).toBeUndefined()
   })
 
+  it('keeps a failed page and its Background failure when another page in the section succeeds', async () => {
+    const reviews = useReviewTabsStore(), messages = useMessagesStore(), tasks = useBackgroundTasksStore()
+    const id = open()
+    await reviews.load(id)
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'transport', message: 'Page A unavailable',
+    } })
+    expect(await reviews.more(id, 'comments')).toBe(false)
+    const failed = messages.items.find(item => item.detail === 'Page A unavailable')
+    const failure = tasks.failures.find(item => item.kind === 'pr-comments')
+    expect(failed).toBeDefined()
+    expect(failure).toBeDefined()
+
+    const detail = reviews.records[id]?.detail
+    if (detail === null || detail === undefined) throw new Error('Review detail fixture missing')
+    detail.comments.nextCursor = 'comments-next-2'
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'comments', page: {
+      items: [], nextCursor: 'comments-next-3',
+    } } })
+    expect(await reviews.more(id, 'comments')).toBe(true)
+    expect(messages.items.some(item => item.id === failed?.id)).toBe(true)
+    expect(tasks.failures.some(item => item.id === failure?.id)).toBe(true)
+
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: review() })
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'comments', page: {
+      items: [], nextCursor: null,
+    } } })
+    await messages.act(failed!.id)
+    expect(commands.loadProviderReviewPage.mock.calls.map(call => call[4])).toEqual([
+      'comments-next', 'comments-next-2', 'comments-next',
+    ])
+    expect(messages.items.some(item => item.id === failed?.id)).toBe(false)
+    expect(tasks.failures.some(item => item.id === failure?.id)).toBe(false)
+  })
+
+  it('recovers an account lost during a page read from the page error action', async () => {
+    const reviews = useReviewTabsStore(), providers = useProvidersStore(), messages = useMessagesStore()
+    const id = open()
+    await reviews.load(id)
+    commands.loadProviderReviewPage.mockImplementationOnce(async () => {
+      providers.accounts = []
+      return { status: 'ok', data: { kind: 'comments', page: { items: [], nextCursor: null } } }
+    })
+    expect(await reviews.more(id, 'comments')).toBe(false)
+    const failed = messages.items.find(item => item.detail === REVIEW_TAB_COPY.unavailable)
+    expect(failed?.action?.disabled?.()).toBe(false)
+    expect(useBackgroundTasksStore().failures.filter(item => item.kind === 'pr-comments')).toHaveLength(1)
+
+    commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: { accounts: [account], unavailable: [] } })
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'comments', page: {
+      items: [], nextCursor: null,
+    } } })
+    await messages.act(failed!.id)
+    expect(commands.listProviderAccounts).toHaveBeenCalledTimes(1)
+    expect(commands.loadProviderReviewPage).toHaveBeenCalledTimes(2)
+    expect(messages.items.some(item => item.id === failed?.id)).toBe(false)
+    expect(useBackgroundTasksStore().failures.filter(item => item.kind === 'pr-comments')).toHaveLength(0)
+  })
+
   it('publishes one failure when a provider file page fails', async () => {
     const reviews = useReviewTabsStore(), tasks = useBackgroundTasksStore(), messages = useMessagesStore()
     const id = open()
@@ -1267,6 +1333,26 @@ describe('auto-paging the files section', () => {
     commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: recovered })
     expect(await reviews.load(id)).toBe(true)
     expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('keeps one check failure across tab reopen and clears it on success', async () => {
+    const reviews = useReviewTabsStore(), workspace = useWorkspaceStore(), messages = useMessagesStore()
+    const firstId = open()
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: reviewWithCheck('failure') })
+    await reviews.load(firstId)
+    const firstMessage = messages.items.find(item => item.identity.kind === 'provider-check')
+    expect(firstMessage).toBeDefined()
+
+    workspace.closeTab(firstId)
+    const nextId = open()
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: reviewWithCheck('failure') })
+    await reviews.load(nextId)
+    expect(messages.items.filter(item => item.identity.kind === 'provider-check')).toHaveLength(1)
+    expect(messages.items.find(item => item.identity.kind === 'provider-check')?.id).toBe(firstMessage?.id)
+
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: reviewWithCheck('success') })
+    await reviews.load(nextId)
+    expect(messages.items.filter(item => item.identity.kind === 'provider-check')).toHaveLength(0)
   })
 
   it('dismisses only the successful job log request for the same check and job', async () => {

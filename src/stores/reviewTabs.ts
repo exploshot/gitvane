@@ -45,10 +45,10 @@ function githubFileWindowCursors(cursor: string, count: number): string[] | null
   }
 }
 
-function publishProviderCheckFailures(id: string, checks: readonly ProviderCheck[]): void {
+function publishProviderCheckFailures(context: WorkspaceReview, checks: readonly ProviderCheck[]): void {
   for (const check of checks) {
     const outcome = check.conclusion ?? check.status
-    const subject = JSON.stringify([id, check.id])
+    const subject = JSON.stringify([reviewScope(context), check.headOid, check.id])
     if (!PROVIDER_FAILURE_CHECK_OUTCOMES.has(outcome)) {
       useMessagesStore().dismissKey(`provider-check:${subject}`)
       continue
@@ -62,11 +62,21 @@ function reviewScope(context: WorkspaceReview): string {
   return JSON.stringify([context.connectionId, context.remoteId, context.fullPath, context.number])
 }
 
+function reviewPageFailureKey(context: WorkspaceReview, headOid: string, section: ProviderReviewSection, cursor: string): string {
+  return `provider-review-page:${JSON.stringify([reviewScope(context), headOid, section, cursor])}`
+}
+
 function currentReviewTab(context: WorkspaceReview): { id: string; record: ReviewTabState } | null {
   for (const [id, record] of Object.entries(useReviewTabsStore().records)) {
     if (reviewScope(record.context) === reviewScope(context)) return { id, record }
   }
   return null
+}
+
+function retryableReviewPage(context: WorkspaceReview, headOid: string): { id: string; record: ReviewTabState } | null {
+  const tab = currentReviewTab(context)
+  if (tab === null || tab.record.detail?.request.headOid !== headOid) return null
+  return tab
 }
 
 function checkEnrichmentKeyPrefix(context: WorkspaceReview, headOid: string, cursor?: string | null): string {
@@ -525,7 +535,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         record.detail = result.data
         record.unavailable = null
         useMessagesStore().dismissKey(`provider-review-refresh:${identityKey}`)
-        publishProviderCheckFailures(id, result.data.checks.items)
+        publishProviderCheckFailures(record.context, result.data.checks.items)
         publishCheckEnrichmentDiagnostics(record.context, result.data.request.headOid, null, result.data.checks.diagnostics)
         for (const head of Object.keys(record.drafts)) {
           if (head !== result.data.request.headOid) delete record.drafts[head]
@@ -590,51 +600,77 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         }
       }
     },
-    setSectionError(record: ReviewTabState, section: ProviderReviewSection, value: string): void {
+    setSectionError(record: ReviewTabState, detail: ProviderReviewDetail,
+      section: ProviderReviewSection, cursor: string, value: string): void {
       if (section === 'files') record.filesPageError = value
-      else reportCachedOperationFailure(record, value, section, async () => {
-        const tab = currentReviewTab(record.context)
-        if (tab === null) return
-        if (tab.record.pageCounts[section] >= PROVIDER_PAGE_LIMIT) await this.load(tab.id)
-        else await this.more(tab.id, section)
-      })
+      else {
+        const headOid = detail.request.headOid
+        const key = reviewPageFailureKey(record.context, headOid, section, cursor)
+        useMessagesStore().add({ key, identity: { kind: section === 'comments' ? 'pr-comments' : 'pr-checks', subject: key },
+          severity: 'error', source: PROVIDER_COPY.operationFailedTitle,
+          text: PROVIDER_COPY.operationFailed, detail: value,
+          action: { label: REVIEW_TAB_COPY.retry,
+            disabled: () => retryableReviewPage(record.context, headOid) === null,
+            run: async () => { await this.retryPage(record.context, headOid, section, cursor) } } }, { toast: false })
+      }
+    },
+    async retryPage(context: WorkspaceReview, headOid: string, section: ProviderReviewSection, cursor: string): Promise<void> {
+      const tab = retryableReviewPage(context, headOid)
+      if (tab === null) return
+      if (!this.available(tab.record)) await useProvidersStore().loadAccounts()
+      let current = retryableReviewPage(context, headOid)
+      if (current === null || !this.available(current.record)) return
+      if (current.record.detail?.[section].nextCursor !== cursor) {
+        if (!await this.load(current.id)) return
+        current = retryableReviewPage(context, headOid)
+      }
+      for (let page = 0; page < PROVIDER_PAGE_LIMIT; page += 1) {
+        if (current === null || current.record.detail === null) return
+        const next = current.record.detail[section].nextCursor
+        if (next === null || !await this.more(current.id, section)) return
+        if (next === cursor) return
+        current = retryableReviewPage(context, headOid)
+      }
     },
     async more(id: string, section: ProviderReviewSection): Promise<boolean> {
       const record = this.records[id]
       const detail = record?.detail
       if (!record || !detail || (record.busy && section !== 'files') || record.submitting
         || (section === 'files' && record.filesPaging)) return false
-      if (!this.available(record)) { reportCachedOperationFailure(record, REVIEW_TAB_COPY.unavailable, section); return false }
       const cursor = detail[section].nextCursor
       if (cursor === null) return false
       const pageLimit = section === 'files' && useProvidersStore().accounts.find(account => account.connectionId === record.context.connectionId)?.kind === 'gitHub'
         ? GITHUB_CHANGED_FILES_PAGE_LIMIT : PROVIDER_PAGE_LIMIT
-      if (record.pageCounts[section] >= pageLimit) { this.setSectionError(record, section, PROVIDER_COPY.pageLimit); return false }
+      if (record.pageCounts[section] >= pageLimit) { this.setSectionError(record, detail, section, cursor, PROVIDER_COPY.pageLimit); return false }
       const generation = record.generation
       const tasks = useBackgroundTasksStore()
       const taskKind = section === 'comments' ? 'pr-comments' : section === 'files' ? null : 'pr-checks'
+      const failureKey = reviewPageFailureKey(record.context, detail.request.headOid, section, cursor)
       const pageTaskId = taskKind === null ? null : tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: taskKind,
         subject: JSON.stringify([taskSubject(record.context), section]),
-        identityKey: record.identityKey ?? taskIdentity(record.context) })
+        identityKey: failureKey })
+      const failPage = (message: string, code?: string): void => {
+        this.setSectionError(record, detail, section, cursor, message)
+        if (pageTaskId !== null) tasks.fail(pageTaskId, message,
+          { available: () => retryableReviewPage(record.context, detail.request.headOid) !== null,
+            run: () => { void this.retryPage(record.context, detail.request.headOid, section, cursor) } },
+          false, code, failureKey)
+      }
       if (pageTaskId !== null) tasks.report(pageTaskId, detail[section].items.length, null)
+      if (!this.available(record)) { failPage(REVIEW_TAB_COPY.unavailable); return false }
       if (section === 'files') record.filesPaging = true
       else record.busy = true
       try {
         const result = await retryTransientRead(() => commands.loadProviderReviewPage(
           repository(record.context), record.context.number, detail.request.headOid, section, cursor))
         if (!this.current(id, record, generation) || record.detail !== detail) return false
-        if (!this.available(record)) { reportCachedOperationFailure(record, REVIEW_TAB_COPY.unavailable, section); return false }
+        if (!this.available(record)) { failPage(REVIEW_TAB_COPY.unavailable); return false }
         if (result.status === 'error') {
           if (isNonFailureOperation(result.error)) {
             if (pageTaskId !== null) tasks.abandon(pageTaskId)
             return false
           }
-          this.setSectionError(record, section, result.error.message)
-          if (pageTaskId !== null) tasks.fail(pageTaskId, result.error.message,
-            { available: () => currentReviewTab(record.context) !== null,
-              run: () => { const tab = currentReviewTab(record.context); if (tab !== null) void this.more(tab.id, section) } },
-            false, result.error.code,
-            `provider-review-operation:${record.identityKey ?? taskIdentity(record.context)}:${section}`)
+          failPage(result.error.message, result.error.code)
           return false
         }
         const page = result.data
@@ -644,7 +680,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           case 'checks':
             detail.checks.items.push(...page.page.items)
             detail.checks.nextCursor = page.page.nextCursor
-            publishProviderCheckFailures(id, page.page.items)
+            publishProviderCheckFailures(record.context, page.page.items)
             publishCheckEnrichmentDiagnostics(record.context, detail.request.headOid, cursor, page.page.diagnostics)
             break
           case 'statuses': detail.statuses.items.push(...page.page.items); detail.statuses.nextCursor = page.page.nextCursor; break
@@ -654,7 +690,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           tasks.report(pageTaskId, detail[section].items.length, null)
           tasks.settle(pageTaskId)
         }
-        useMessagesStore().dismissKey(`provider-review-operation:${record.identityKey ?? taskIdentity(record.context)}:${section}`)
+        useMessagesStore().dismissKey(failureKey)
         return true
       } catch (error) {
         if (this.current(id, record, generation)) {
@@ -663,12 +699,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
             return false
           }
           const message = errorMessage(error, PROVIDER_COPY.operationFailed)
-          this.setSectionError(record, section, message)
-          if (pageTaskId !== null) tasks.fail(pageTaskId, message,
-            { available: () => currentReviewTab(record.context) !== null,
-              run: () => { const tab = currentReviewTab(record.context); if (tab !== null) void this.more(tab.id, section) } },
-            false, ipcErrorCode(error),
-            `provider-review-operation:${record.identityKey ?? taskIdentity(record.context)}:${section}`)
+          failPage(message, ipcErrorCode(error))
         }
         return false
       } finally {
@@ -709,22 +740,24 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           repository(record.context), record.context.number, detail.request.headOid, 'files', pageCursor,
         ))))
         if (!this.current(id, record, generation) || record.detail !== detail) return false
-        if (!this.available(record)) { reportCachedOperationFailure(record, REVIEW_TAB_COPY.unavailable, 'files'); return false }
+        if (!this.available(record)) { this.setSectionError(record, detail, 'files', cursor, REVIEW_TAB_COPY.unavailable); return false }
         for (const [index, result] of results.entries()) {
           if (detail.files.nextCursor === null) break
+          const pageCursor = cursors[index]
+          if (pageCursor === undefined) return false
           if (result.status === 'error') {
             if (isNonFailureOperation(result.error)) return false
-            this.setSectionError(record, 'files', result.error.message)
+            this.setSectionError(record, detail, 'files', pageCursor, result.error.message)
             return false
           }
           if (result.data.kind !== 'files') {
-            this.setSectionError(record, 'files', REVIEW_TAB_COPY.refreshFailed)
+            this.setSectionError(record, detail, 'files', pageCursor, REVIEW_TAB_COPY.refreshFailed)
             return false
           }
           const expectedNext = cursors[index + 1]
           if (expectedNext !== undefined && result.data.page.nextCursor !== null
             && new URL(result.data.page.nextCursor).searchParams.get('page') !== new URL(expectedNext).searchParams.get('page')) {
-            this.setSectionError(record, 'files', REVIEW_TAB_COPY.refreshFailed)
+            this.setSectionError(record, detail, 'files', pageCursor, REVIEW_TAB_COPY.refreshFailed)
             return false
           }
           detail.files.items = markRaw([...detail.files.items, ...result.data.page.items])
@@ -734,7 +767,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         return true
       } catch (reason: unknown) {
         if (this.current(id, record, generation) && !isNonFailureOperation(reason)) {
-          this.setSectionError(record, 'files', errorMessage(reason, PROVIDER_COPY.operationFailed))
+          this.setSectionError(record, detail, 'files', cursor, errorMessage(reason, PROVIDER_COPY.operationFailed))
         }
         return false
       } finally {
@@ -870,12 +903,14 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         return publishLinkedFilesFailure(record.context, detail, 'request', reason)
       }
     },
-    retryFilesAutoPage(id: string): void {
+    async retryFilesAutoPage(id: string): Promise<void> {
       const record = this.records[id]
       if (!record) return
+      if (!this.available(record)) await useProvidersStore().loadAccounts()
+      if (this.records[id] !== record || !this.available(record)) return
       record.filesPageError = null
       record.filesTruncated = 0
-      void this.autoPageFiles(id)
+      await this.autoPageFiles(id)
     },
     async submit(id: string): Promise<void> {
       const record = this.records[id]

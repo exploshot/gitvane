@@ -45,15 +45,22 @@ function githubFileWindowCursors(cursor: string, count: number): string[] | null
   }
 }
 
-function publishProviderCheckFailures(context: WorkspaceReview, headOid: string, checks: readonly ProviderCheck[]): void {
+function providerCheckSubject(context: WorkspaceReview, headOid: string, check: ProviderCheck): string {
+  return JSON.stringify([reviewScope(context), headOid, check.headOid, check.id])
+}
+
+function publishProviderCheckFailures(context: WorkspaceReview, headOid: string,
+  checks: readonly ProviderCheck[], completeChecks: readonly ProviderCheck[] | null): void {
+  const messages = useMessagesStore()
   for (const check of checks) {
     const outcome = check.conclusion ?? check.status
-    const subject = JSON.stringify([reviewScope(context), headOid, check.headOid, check.id])
+    const subject = providerCheckSubject(context, headOid, check)
+    const key = `provider-check:${subject}`
     if (!PROVIDER_FAILURE_CHECK_OUTCOMES.has(outcome)) {
-      useMessagesStore().dismissKey(`provider-check:${subject}`)
+      messages.dismissKey(key)
       continue
     }
-    useMessagesStore().add({ key: `provider-check:${subject}`, identity: { kind: 'provider-check', subject },
+    messages.add({ key, identity: { kind: 'provider-check', subject },
       severity: 'error', source: PROVIDER_COPY.checks, text: PROVIDER_COPY.checkFailure(check.name, outcome),
       action: { label: REVIEW_TAB_COPY.retry,
         disabled: () => currentReviewTab(context)?.record.detail?.request.headOid !== headOid,
@@ -61,6 +68,13 @@ function publishProviderCheckFailures(context: WorkspaceReview, headOid: string,
           const tab = currentReviewTab(context)
           if (tab?.record.detail?.request.headOid === headOid) await useReviewTabsStore().load(tab.id)
         } } })
+  }
+  if (completeChecks !== null) {
+    const prefix = reviewFailurePrefix('provider-check', context, headOid)
+    const reported = new Set(completeChecks.map(check => `provider-check:${providerCheckSubject(context, headOid, check)}`))
+    for (const item of [...messages.items]) {
+      if (item.key.startsWith(prefix) && !reported.has(item.key)) messages.dismiss(item.id)
+    }
   }
 }
 
@@ -585,7 +599,8 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         record.detail = result.data
         record.unavailable = null
         useMessagesStore().dismissKey(`provider-review-refresh:${identityKey}`)
-        publishProviderCheckFailures(record.context, result.data.request.headOid, result.data.checks.items)
+        publishProviderCheckFailures(record.context, result.data.request.headOid,
+          result.data.checks.items, result.data.checks.nextCursor === null ? result.data.checks.items : null)
         publishCheckEnrichmentDiagnostics(record.context, result.data.request.headOid, null, result.data.checks.diagnostics)
         for (const head of Object.keys(record.drafts)) {
           if (head !== result.data.request.headOid) delete record.drafts[head]
@@ -745,7 +760,8 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           case 'checks':
             detail.checks.items.push(...page.page.items)
             detail.checks.nextCursor = page.page.nextCursor
-            publishProviderCheckFailures(record.context, detail.request.headOid, page.page.items)
+            publishProviderCheckFailures(record.context, detail.request.headOid,
+              page.page.items, detail.checks.nextCursor === null ? detail.checks.items : null)
             publishCheckEnrichmentDiagnostics(record.context, detail.request.headOid, cursor, page.page.diagnostics)
             break
           case 'statuses': detail.statuses.items.push(...page.page.items); detail.statuses.nextCursor = page.page.nextCursor; break

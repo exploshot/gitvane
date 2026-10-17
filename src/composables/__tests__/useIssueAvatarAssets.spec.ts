@@ -6,6 +6,8 @@ import { useIssueAvatarAssets } from '@/composables/useIssueAvatarAssets'
 import type { AvatarIssue } from '@/composables/useIssueAvatarAssets'
 import { useMessagesStore } from '@/stores/messages'
 import { ISSUE_ASSET_COPY } from '@/constants/issueAssets'
+import type { IssueTrackerAssetLoader, IssueTrackerAssetOutcome } from '@/composables/useIssueTrackerAssets'
+import type { IssueHoverReference } from '@/composables/useIssueHovercard'
 
 const NativeURL = URL
 const create = vi.fn()
@@ -26,6 +28,11 @@ function issue(assetId: string): AvatarIssue {
   return { connectionId: 'work', issueId: 'NGG-1', project: { icon: { assetId } }, assignees: [] }
 }
 
+function retryable<T extends (reference: IssueHoverReference, assetId: string) => Promise<IssueTrackerAssetOutcome>>(
+  load: T): IssueTrackerAssetLoader {
+  return Object.assign(load, { retryFor: (reference: IssueHoverReference, assetId: string) => () => load(reference, assetId) })
+}
+
 it('retries an avatar failure in Messages and revokes the loaded URL on replacement', async () => {
   const current = shallowRef<AvatarIssue | null>(issue('first'))
   const identity = shallowRef('work:NGG-1')
@@ -33,7 +40,7 @@ it('retries an avatar failure in Messages and revokes the loaded URL on replacem
     .mockResolvedValue({ kind: 'loaded', bytes: new Uint8Array([1]) })
   create.mockReturnValueOnce('blob:first').mockReturnValueOnce('blob:second')
   const scope = effectScope(); scopes.push(scope)
-  const avatars = scope.run(() => useIssueAvatarAssets(current, identity, load))!
+  const avatars = scope.run(() => useIssueAvatarAssets(current, identity, retryable(load)))!
   await flushPromises()
   const message = useMessagesStore().items.find(item => item.text === ISSUE_ASSET_COPY.failed)
   expect(message?.action?.label).toBe(ISSUE_ASSET_COPY.retry)
@@ -56,7 +63,7 @@ it('ignores an asset result from a previous issue generation', async () => {
   const current = shallowRef<AvatarIssue | null>(issue('first'))
   const identity = shallowRef('work:NGG-1')
   const scope = effectScope(); scopes.push(scope)
-  const avatars = scope.run(() => useIssueAvatarAssets(current, identity, load))!
+  const avatars = scope.run(() => useIssueAvatarAssets(current, identity, retryable(load)))!
   current.value = { ...issue('second'), issueId: 'NGG-2' }
   identity.value = 'work:NGG-2'
   finish({ kind: 'loaded', bytes: new Uint8Array([1]) })
@@ -73,7 +80,7 @@ it('keeps a failed avatar retryable after changing issues and unmounting', async
     .mockResolvedValueOnce({ kind: 'error' })
     .mockResolvedValueOnce({ kind: 'loaded', bytes: new Uint8Array([1]) })
   const scope = effectScope(); scopes.push(scope)
-  scope.run(() => useIssueAvatarAssets(current, identity, load))
+  scope.run(() => useIssueAvatarAssets(current, identity, retryable(load)))
   await flushPromises()
   const messages = useMessagesStore()
   const failed = messages.items.find(item => item.text === ISSUE_ASSET_COPY.failed)
@@ -100,9 +107,11 @@ it('keeps a failed avatar retryable when its hovercard unmounts', async () => {
   const current = shallowRef<AvatarIssue | null>(issue('first'))
   const identity = shallowRef('work:NGG-1')
   const load = vi.fn().mockResolvedValueOnce({ kind: 'error' })
-    .mockResolvedValueOnce({ kind: 'loaded', bytes: new Uint8Array([1]) })
+    .mockResolvedValue({ kind: 'missing' })
+  const retry = vi.fn().mockResolvedValue({ kind: 'loaded', bytes: new Uint8Array([1]) })
+  const assetLoader = Object.assign(load, { retryFor: () => retry })
   const scope = effectScope(); scopes.push(scope)
-  scope.run(() => useIssueAvatarAssets(current, identity, load))
+  scope.run(() => useIssueAvatarAssets(current, identity, assetLoader))
   await flushPromises()
   const messages = useMessagesStore()
   const failed = messages.items.find(item => item.text === ISSUE_ASSET_COPY.failed)
@@ -111,7 +120,8 @@ it('keeps a failed avatar retryable when its hovercard unmounts', async () => {
   scope.stop()
   expect(messages.items.find(item => item.id === failed?.id)).toBeDefined()
   await messages.act(failed!.id)
-  expect(load).toHaveBeenCalledTimes(2)
+  expect(load).toHaveBeenCalledTimes(1)
+  expect(retry).toHaveBeenCalledTimes(1)
   expect(messages.items.find(item => item.id === failed?.id)).toBeUndefined()
   expect(create).not.toHaveBeenCalled()
 })

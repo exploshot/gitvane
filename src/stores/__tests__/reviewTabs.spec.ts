@@ -1390,6 +1390,20 @@ describe('auto-paging the files section', () => {
     expect(useMessagesStore().items).toHaveLength(0)
   })
 
+  it('dismisses a failed check absent from a complete fresh review', async () => {
+    const reviews = useReviewTabsStore(), messages = useMessagesStore()
+    const id = open()
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: reviewWithCheck('failure') })
+    expect(await reviews.load(id)).toBe(true)
+    const failure = messages.items.find(item => item.identity.kind === 'provider-check')
+    expect(failure).toBeDefined()
+
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: review() })
+    expect(await reviews.load(id)).toBe(true)
+    expect(messages.items.find(item => item.id === failure?.id)).toBeUndefined()
+    expect(messages.items.filter(item => item.identity.kind === 'provider-check')).toHaveLength(0)
+  })
+
   it('keeps one check failure across tab reopen and clears it on success', async () => {
     const reviews = useReviewTabsStore(), workspace = useWorkspaceStore(), messages = useMessagesStore()
     const firstId = open()

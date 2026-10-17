@@ -2,7 +2,7 @@ import { onScopeDispose, ref, watch } from 'vue'
 import type { Ref } from 'vue'
 import type { TrackerAsset } from '@/types/generated/bindings'
 import type { IssueHoverReference } from '@/composables/useIssueHovercard'
-import type { IssueTrackerAssetOutcome } from '@/composables/useIssueTrackerAssets'
+import type { IssueTrackerAssetLoader } from '@/composables/useIssueTrackerAssets'
 import { ISSUE_ASSETS, ISSUE_ASSET_COPY } from '@/constants/issueAssets'
 import { useMessagesStore } from '@/stores/messages'
 
@@ -14,7 +14,7 @@ export interface AvatarIssue {
 }
 
 export function useIssueAvatarAssets(issue: Readonly<Ref<AvatarIssue | null>>,
-  identity: Readonly<Ref<string>>, loadAsset: ((reference: IssueHoverReference, assetId: string) => Promise<IssueTrackerAssetOutcome>) | null) {
+  identity: Readonly<Ref<string>>, loadAsset: IssueTrackerAssetLoader | null) {
   const urls = ref<Record<string, string>>({})
   const messages = useMessagesStore()
   let generation = 0
@@ -27,17 +27,17 @@ export function useIssueAvatarAssets(issue: Readonly<Ref<AvatarIssue | null>>,
     assets = new Set()
   }
   function fail(assetId: string, reference: IssueHoverReference,
-    failureKey = key(assetId), failureIdentity = identity.value): void {
-    const readAsset = loadAsset
-    if (readAsset === null) return
+    failureKey = key(assetId), failureIdentity = identity.value,
+    retryAsset = loadAsset?.retryFor(reference, assetId)): void {
+    if (retryAsset === undefined) return
     messages.add({ key: failureKey, severity: 'error', source: ISSUE_ASSET_COPY.failed,
       text: ISSUE_ASSET_COPY.failed, action: { label: ISSUE_ASSET_COPY.retry,
         run: async () => {
           try {
-            const result = await readAsset(reference, assetId)
+            const result = await retryAsset()
             if (result.kind !== 'loaded') {
               if (result.kind === 'error' && messages.items.some(item => item.key === failureKey)) {
-                fail(assetId, reference, failureKey, failureIdentity)
+                fail(assetId, reference, failureKey, failureIdentity, retryAsset)
               }
               return
             }
@@ -51,7 +51,7 @@ export function useIssueAvatarAssets(issue: Readonly<Ref<AvatarIssue | null>>,
             }
             messages.dismissKey(failureKey)
           } catch {
-            if (messages.items.some(item => item.key === failureKey)) fail(assetId, reference, failureKey, failureIdentity)
+            if (messages.items.some(item => item.key === failureKey)) fail(assetId, reference, failureKey, failureIdentity, retryAsset)
           }
         } } })
   }

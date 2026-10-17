@@ -80,7 +80,7 @@ function publishRemoteEntriesFailure(repoPath: string, failure: IpcError, retry:
     identity: { kind: 'component-progress', subject: JSON.stringify([repoPath, WORKBENCH_COPY.remoteLoading]) },
     severity: 'error', source: WORKBENCH_COPY.remoteLoading, text: failure.message,
     failure: { kind: 'repository-remotes', code: failure.code, repository: repoPath },
-    action: { label: WORKBENCH_COPY.retry, run: retry } })
+    action: { label: REPOSITORY_COPY.retry, run: retry } }, { toast: false })
 }
 
 function resolveRemoteEntriesFailure(repoPath: string): void {
@@ -2403,12 +2403,13 @@ export const useRepositoryStore = defineStore('repository', {
       }
     },
     // see NGG-294
-    async loadRemoteEntries(tabId: TabId | null = null): Promise<void> {
+    async loadRemoteEntries(tabId: TabId | null = null, publishFailure = true,
+      retainError = true): Promise<IpcError | null> {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
-      if (tab === null) return
+      if (tab === null) return null
       const repoPath = tab.state.repoPath
-      if (repoPath === null) return
+      if (repoPath === null) return null
       const generation = tab.handles.loadGeneration
       const remoteGeneration = ++tab.handles.remoteEntriesGeneration
       const current = (): RepositoryTabSlice | null => {
@@ -2417,19 +2418,22 @@ export const useRepositoryStore = defineStore('repository', {
           && remoteGeneration === live.handles.remoteEntriesGeneration
           && repoPath === live.state.repoPath ? live : null
       }
+      const report = (error: IpcError): IpcError => {
+        if (publishFailure) publishRemoteEntriesFailure(repoPath, error, async () => { await this.loadRemoteEntries(scope) })
+        return error
+      }
       try {
         const result = await retryTransientRead(() => commands.listRemotes(repoPath))
         const live = current()
-        if (live === null) return
+        if (live === null) return null
         if (result.status === 'error') {
-          live.state.remoteEntriesError = result.error
-          publishRemoteEntriesFailure(repoPath, result.error, () => this.loadRemoteEntries(scope))
-          return
+          if (retainError) live.state.remoteEntriesError = result.error
+          return report(result.error)
         }
         if (!isRemoteEntryArray(result.data)) {
-          live.state.remoteEntriesError = { code: 'validation', message: SHELL_COPY.invalidDto }
-          publishRemoteEntriesFailure(repoPath, live.state.remoteEntriesError, () => this.loadRemoteEntries(scope))
-          return
+          const error: IpcError = { code: 'validation', message: SHELL_COPY.invalidDto }
+          if (retainError) live.state.remoteEntriesError = error
+          return report(error)
         }
         live.state.remoteEntries = result.data
         live.state.remoteEntriesLoaded = true
@@ -2438,17 +2442,19 @@ export const useRepositoryStore = defineStore('repository', {
       } catch (reason: unknown) {
         const live = current()
         if (live !== null) {
-          live.state.remoteEntriesError = toIpcError(reason, SHELL_COPY.ipcFailed)
-          publishRemoteEntriesFailure(repoPath, live.state.remoteEntriesError, () => this.loadRemoteEntries(scope))
+          const error = toIpcError(reason, SHELL_COPY.ipcFailed)
+          if (retainError) live.state.remoteEntriesError = error
+          return report(error)
         }
       }
+      return null
     },
     clearCommitIndexError(repoPath: string, tabId: TabId | null = null): void {
       const tab = this.resolveTab(tabId ?? this.activeTabId)
       if (tab === null || tab.state.repoPath !== repoPath) return
       tab.state.commitIndexError = null
     },
-    markRecentUnavailable(repoPath: string, scope: TabId): boolean {
+    markRecentUnavailable(repoPath: string, scope: TabId, publishFailure = true): boolean {
       const availability = useRecentRepositories().repositories.find(entry => entry.path === repoPath)?.availability
       if (availability === undefined || availability === 'available') return false
       const tab = this.resolveTab(scope)
@@ -2457,17 +2463,18 @@ export const useRepositoryStore = defineStore('repository', {
         tab.state.unavailableScope = 'repository'
         tab.state.loadState = 'error'
         tab.state.error = { code: REPOSITORY_SESSION_ERROR_CODE, message: REPOSITORY_COPY.unavailableDetail }
-        useBackgroundTasksStore().recordFailure({ kind: 'repository-load', repoPath },
+        if (publishFailure) useBackgroundTasksStore().recordFailure({ kind: 'repository-load', repoPath },
           tab.state.error.message, retryAlways(() => { void this.loadRepository(repoPath, scope, true) }),
           true, tab.state.error.code)
       }
       return true
     },
-    loadRepository(repoPath: string, tabId: TabId | null = null, reloadGranted = false): Promise<RepositoryLoadResult> {
+    loadRepository(repoPath: string, tabId: TabId | null = null, reloadGranted = false,
+      publishFailure = true): Promise<RepositoryLoadResult> {
       const scope = tabId ?? this.activeTabId
       if (scope === null) return Promise.resolve({ status: 'unavailable', error: null })
       const recents = useRecentRepositories()
-      if (!reloadGranted && this.markRecentUnavailable(repoPath, scope)) {
+      if (!reloadGranted && this.markRecentUnavailable(repoPath, scope, publishFailure)) {
         return Promise.resolve({ status: 'unavailable', error: this.resolveTab(scope)?.state.error ?? null })
       }
       const entries = loadEntries(toRaw(this))
@@ -2479,11 +2486,18 @@ export const useRepositoryStore = defineStore('repository', {
       const task = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'repository-load', repoPath })
       const result = (async () => {
         await recents.load()
-        if (!reloadGranted && this.markRecentUnavailable(repoPath, scope)) {
+        if (!reloadGranted && this.markRecentUnavailable(repoPath, scope, publishFailure)) {
           publication.reportedPathFailure = true
           return
         }
-        await this.performRepositoryLoad(repoPath, scope, publication)
+        for (let attempt = 0; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
+          await this.performRepositoryLoad(repoPath, scope, publication, publishFailure)
+          const loaded = this.resolveTab(scope)
+          const failure = loaded?.state.graphLoadError ?? null
+          if (loaded?.state.repoPath !== repoPath || failure === null || !isTransientBusy(failure)) return
+          if (attempt + 1 === TRANSIENT_READ_RETRY.attempts) return
+          await new Promise(resolve => setTimeout(resolve, TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** attempt))
+        }
       })().then(async (): Promise<RepositoryLoadResult> => {
         const loaded = this.resolveTab(scope)
         if (entries.get(scope)?.result !== result || loaded?.state.repoPath !== repoPath) {
@@ -2500,13 +2514,28 @@ export const useRepositoryStore = defineStore('repository', {
         }
         if (loaded.state.loadState === 'ready') {
           useMessagesStore().dismissKey(`repository-contract:${repoPath}`)
+          const graphError = loaded.state.graphLoadError
           if (useSettingsStore().settings.worktrees.pruneStaleOnOpen) void this.pruneStaleWorktreesOnOpen(repoPath)
-          if (loaded.state.graphLoadError === null) {
-            tasks.resolveFailure({ kind: 'repository-load', repoPath, subject: null, identityKey: null })
-            tasks.settle(task)
+          if (graphError === null) tasks.settle(task)
+          else if (isTransientBusy(graphError)) {
+            if (publishFailure && !sameRepositoryFailure(publication.reportedStatusFailure, graphError)) {
+              tasks.fail(task, graphError.message,
+                retryAlways(() => { void this.loadRepository(repoPath, scope, true) }), true, graphError.code)
+              publication.reportedLoadFailure = graphError
+            }
+            else tasks.abandon(task)
+            loaded.state.graphLoadError = null
+            loaded.handles.graphStale = true
           }
-          else tasks.fail(task, loaded.state.graphLoadError.message,
-            retryAlways(() => { void this.loadRepository(repoPath, scope, true) }), true, loaded.state.graphLoadError.code)
+          else if (publishFailure && !sameRepositoryFailure(publication.reportedStatusFailure, graphError)) {
+            tasks.fail(task, graphError.message,
+              retryAlways(() => { void this.loadRepository(repoPath, scope, true) }), true, graphError.code)
+            publication.reportedLoadFailure = graphError
+          }
+          else tasks.abandon(task)
+          if (!publishFailure && graphError !== null) {
+            return { status: 'unavailable', error: graphError }
+          }
           return { status: 'ready' }
         }
         const error = loaded.state.error ?? loaded.state.graphLoadError
@@ -2515,6 +2544,7 @@ export const useRepositoryStore = defineStore('repository', {
         }
         if (error === null || sameRepositoryFailure(publication.reportedStatusFailure, error)
           || REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code) && publication.reportedPathFailure) tasks.abandon(task)
+        else if (!publishFailure) tasks.abandon(task)
         else {
           tasks.fail(task, error.message,
             retryAlways(() => { void this.loadRepository(repoPath, scope, true) }), true, error.code)
@@ -2544,7 +2574,7 @@ export const useRepositoryStore = defineStore('repository', {
           markBindingsOutOfDate(loaded.state, error)
           if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) transitionRepositoryUnavailable(loaded.state, error)
         }
-        if (sameRepositoryFailure(publication.reportedStatusFailure, error)
+        if (!publishFailure || sameRepositoryFailure(publication.reportedStatusFailure, error)
           || REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code) && publication.reportedPathFailure) tasks.abandon(task)
         else {
           tasks.fail(task, error.message,
@@ -2667,7 +2697,8 @@ export const useRepositoryStore = defineStore('repository', {
     pendingRepositoryLoad(tabId: TabId): Promise<RepositoryLoadResult> | null {
       return loadEntries(toRaw(this)).get(tabId)?.result ?? null
     },
-    async performRepositoryLoad(repoPath: string, scope: TabId, publication: RepositoryFailurePublication): Promise<void> {
+    async performRepositoryLoad(repoPath: string, scope: TabId, publication: RepositoryFailurePublication,
+      publishFailure = true): Promise<void> {
       const tab = this.resolveTab(scope)
       if (tab === null) return
       tab.state.branchCheckoutError = null
@@ -2743,6 +2774,10 @@ export const useRepositoryStore = defineStore('repository', {
       statusTaskEntries(toRaw(this)).set(scope, statusTask)
       const retryStatus = retryAlways(() => { void this.loadRepository(repoPath, scope, true) })
       const publishStatusFailure = (error: IpcError): void => {
+        if (!publishFailure) {
+          statusTasks.abandon(statusTask)
+          return
+        }
         if (sameRepositoryFailure(publication.reportedStatusFailure, error)) {
           statusTasks.abandon(statusTask)
           return
@@ -2778,7 +2813,8 @@ export const useRepositoryStore = defineStore('repository', {
         }
         if (result.status === 'error') {
           failRepositoryStatus(live.state, result.error)
-          if (sameRepositoryFailure(publication.reportedLoadFailure, result.error)
+          if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(result.error.code) && publication.reportedPathFailure
+            || sameRepositoryFailure(publication.reportedLoadFailure, result.error)
             && !REPOSITORY_UNAVAILABLE_ERROR_CODES.has(result.error.code)) statusTasks.abandon(statusTask)
           else publishStatusFailure(result.error)
         } else if (!isRepositoryStatus(result.data)) {
@@ -2792,6 +2828,7 @@ export const useRepositoryStore = defineStore('repository', {
             ? { ...row, state: { worktree: row.worktree, isCurrent: true, status: result.data }, error: null }
             : row)
           statusTasks.settle(statusTask)
+          publication.reportedStatusFailure = null
         }
       }).catch((reason: unknown) => {
         const live = current()
@@ -2799,7 +2836,8 @@ export const useRepositoryStore = defineStore('repository', {
         if (live !== null && startupStatusGeneration === live.handles.statusGeneration) {
           const error = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
           failRepositoryStatus(live.state, error)
-          if (sameRepositoryFailure(publication.reportedLoadFailure, error)
+          if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code) && publication.reportedPathFailure
+            || sameRepositoryFailure(publication.reportedLoadFailure, error)
             && !REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) statusTasks.abandon(statusTask)
           else publishStatusFailure(error)
         } else {
@@ -2874,15 +2912,32 @@ export const useRepositoryStore = defineStore('repository', {
         live.state.branches = result.data
         live.state.branchesLoaded = true
       })
-      void this.loadRemoteEntries(scope)
-      void statusPromise
+      const remoteEntries = this.loadRemoteEntries(scope, false, publishFailure)
       await Promise.all([graphPromise, branchesPromise])
+      if (publishFailure) void statusPromise
+      else await statusPromise
+      if (!publishFailure) {
+        const remoteError = await remoteEntries
+        const settled = current()
+        if (remoteError !== null && settled !== null && settled.state.loadState === 'ready'
+          && settled.state.graphLoadError === null) {
+          settled.state.error = remoteError
+          settled.state.loadState = 'error'
+        }
+      }
       const live = current()
       if (live !== null && (live.state.error !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(live.state.error.code)
         || live.state.graphLoadError !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(live.state.graphLoadError.code))) {
         await Promise.race([statusPromise, new Promise<void>(resolve => setTimeout(resolve, STARTUP_STATUS_SETTLE_DELAY_MS))])
       }
       if (live === null || live.state.loadState !== 'ready' || live.state.graphLoadError !== null) return
+      if (publishFailure) void remoteEntries.then(error => {
+        const settled = current()
+        if (error !== null && settled !== null && settled.state.loadState === 'ready'
+          && settled.state.graphLoadError === null) {
+          publishRemoteEntriesFailure(repoPath, error, async () => { await this.loadRemoteEntries(scope) })
+        }
+      })
       useRecentRepositories().recordRepository(repoPath)
     },
   },

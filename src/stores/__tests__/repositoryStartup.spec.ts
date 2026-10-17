@@ -360,6 +360,26 @@ it('does not republish a graph path failure when status fails later', async () =
   expect(useBackgroundTasksStore().failures.filter(failure => failure.kind === 'repository-status')).toHaveLength(0)
 })
 
+it('returns a failed load to its caller without a second failure publisher', async () => {
+  setActivePinia(createPinia())
+  const store = useRepositoryStore()
+  store.registerTab(TEST_TAB_ID)
+  const refused = { code: 'repository_not_in_session' as const, message: 'Remote session closed' }
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: CHANGE_TOKEN })
+  commands.getCommitGraph.mockResolvedValue({ status: 'error', error: refused })
+  commands.listBranches.mockResolvedValue({ status: 'error', error: refused })
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'error', error: refused })
+
+  expect(await store.loadRepository('/remote-endpoint', TEST_TAB_ID, false, false))
+    .toEqual({ status: 'unavailable', error: refused })
+  await flushPromises()
+
+  expect(commands.getCommitGraph).toHaveBeenCalled()
+  expect(commands.getRepositoryStatus).toHaveBeenCalled()
+  expect(useBackgroundTasksStore().failures).toHaveLength(0)
+  expect(useMessagesStore().items).toHaveLength(0)
+})
+
 it.each([
   ['status', 'repository_path_unavailable'],
   ['status', 'repository_not_in_session'],

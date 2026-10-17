@@ -20,11 +20,16 @@ import {
   deriveRemoteRepositoryLabel, describeSshConfigHost, REMOTE_CONNECT_COPY as copy,
   REMOTE_CONNECT_PORT, SSH_CONFIG_PORT, SSH_HOST_FILTER_MIN_COUNT,
 } from '@/constants/remoteConnect'
-import { buildRemoteDeploymentTarget } from '@/constants/remoteDeploymentConsent'
+import { REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
+import { REMOTE_SESSION_UNAVAILABLE_ERROR_CODE } from '@/constants/repositoryRefresh'
 import { useRemoteCloneStore } from '@/stores/remoteClone'
-import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
+import { hasFailedBundleVerification, useRemoteConnectionsStore } from '@/stores/remoteConnections'
+import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
+import { useMessagesStore } from '@/stores/messages'
+import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
 import type { RemoteConnectDraft, RemoteConnectValidationField } from '@/stores/remoteConnections'
-import type { RemoteDeploymentTarget, SshConfigHost } from '@/types/generated/bindings'
+import type { SshConfigHost } from '@/types/generated/bindings'
 
 defineOptions({ inheritAttrs: false })
 
@@ -44,7 +49,7 @@ const manualPort = ref<number | string>('')
 const path = ref('')
 const label = ref('')
 const labelTouched = ref(false)
-const emptyCatalog = ref(false)
+const legacyRecentPath = ref<string | null>(null)
 
 const hostListRoot = ref<HTMLElement | null>(null)
 const searchInput = ref<InstanceType<typeof GcSearchInput> | null>(null)
@@ -52,6 +57,8 @@ const manualHostInput = ref<InstanceType<typeof GcTextInput> | null>(null)
 const pathField = ref<InstanceType<typeof GcRemoteDirectoryPathField> | null>(null)
 
 const connections = useRemoteConnectionsStore()
+const dashboard = useDashboardRepositoriesStore()
+const backgroundTasks = useBackgroundTasksStore()
 const clones = useRemoteCloneStore()
 const navigation = useRepositoryNavigation()
 const sshHosts = useSshConfigHosts()
@@ -94,32 +101,6 @@ const pathFieldCoordinates = computed<RemoteHostCoordinates | null>(() => {
   }
   return null
 })
-
-// see NGG-277: these are the only two failures a consent modal can resolve -
-// every other RemoteConnectFailureCode dead-ends here same as before.
-const consentFailureCode = computed<'consentMissing' | 'consentArtifactUnapproved' | null>(() => {
-  const code = connections.connectFailure?.code
-  return code === 'consentMissing' || code === 'consentArtifactUnapproved' ? code : null
-})
-const showConsentModal = ref(false)
-const consentTarget = ref<RemoteDeploymentTarget | null>(null)
-const consentReapproval = computed(() => consentFailureCode.value === 'consentArtifactUnapproved')
-
-function openConsent(): void {
-  consentTarget.value = buildRemoteDeploymentTarget(draft.value)
-  showConsentModal.value = true
-}
-
-function declineConsent(): void {
-  showConsentModal.value = false
-  consentTarget.value = null
-}
-
-async function approveConsent(): Promise<void> {
-  showConsentModal.value = false
-  consentTarget.value = null
-  await attemptConnect()
-}
 
 function invalid(field: RemoteConnectValidationField): boolean {
   return connections.validationFailure?.field === field
@@ -169,13 +150,15 @@ function resetForm(): void {
   path.value = ''
   label.value = ''
   labelTouched.value = false
-  emptyCatalog.value = false
-  showConsentModal.value = false
-  consentTarget.value = null
+  legacyRecentPath.value = null
+  dashboard.declineRemoteConsent()
 }
 
-function show(): void {
+function show(options: { legacyRecentPath?: string; label?: string } = {}): void {
   resetForm()
+  legacyRecentPath.value = options.legacyRecentPath ?? null
+  label.value = options.label ?? ''
+  labelTouched.value = label.value.length > 0
   open.value = true
   void sshHosts.load()
 }
@@ -209,20 +192,92 @@ async function backToHosts(): Promise<void> {
   focusHostListEntry()
 }
 
-async function attemptConnect(): Promise<void> {
-  emptyCatalog.value = false
-  const catalog = await connections.connect(draft.value)
-  if (catalog === null) return
-  const binding = catalog.repositories[0]
-  if (binding === undefined) {
-    emptyCatalog.value = true
-    return
+async function attemptConnect(requestedDraft: RemoteConnectDraft = draft.value,
+  legacyPath: string | null = legacyRecentPath.value): Promise<void> {
+  if (connections.connecting) return
+  const attemptedDraft = { ...requestedDraft }
+  const claim = legacyPath === null ? null : connections.claimReopenFailure(
+    connections.endpointForRecent(legacyPath) ?? legacyPath, attemptedDraft)
+  if (legacyPath !== null && claim === null) return
+  try {
+    const catalogKey = `remote-catalog:${JSON.stringify([attemptedDraft.host, attemptedDraft.user, attemptedDraft.port])}`
+    let task = backgroundTasks.begin({ phase: 'running', kind: 'component-progress', repoPath: legacyPath,
+      subject: copy.connecting, identityKey: legacyPath ?? JSON.stringify([attemptedDraft.host, attemptedDraft.port, attemptedDraft.path]) })
+    const catalog = await connections.connect(attemptedDraft, {
+      reviewApproval: code => dashboard.requestRemoteConsent(attemptedDraft, code,
+        () => legacyPath === null ? attemptConnect(attemptedDraft, null)
+          : dashboard.openRecentRepository(legacyPath, { remoteDraft: attemptedDraft })) })
+    if (catalog === null) {
+      if (legacyPath !== null) {
+        const code = connections.connectFailure?.code
+        const review = code === 'consentMissing' || code === 'consentArtifactUnapproved'
+          ? () => dashboard.requestRemoteConsent(attemptedDraft, code,
+            () => dashboard.openRecentRepository(legacyPath, { remoteDraft: attemptedDraft })) : null
+        dashboard.reportRemoteReopenFailure(legacyPath, claim?.message ?? connections.failureMessage ?? copy.connectFailed,
+          task, attemptedDraft, review, claim?.code ?? code)
+      }
+      else backgroundTasks.fail(task, connections.failureMessage ?? copy.connectFailed, null, false,
+        connections.connectFailure?.code ?? REMOTE_SESSION_UNAVAILABLE_ERROR_CODE)
+      return
+    }
+    if (legacyPath !== null && ((claim !== null && claim.message !== null) || hasFailedBundleVerification(catalog))) {
+      dashboard.reportRemoteReopenFailure(legacyPath,
+        claim?.message ?? REMOTE_CONSENT_COPY.containedFailedVerification, task, attemptedDraft, null,
+        claim?.code ?? undefined)
+      return
+    }
+    const binding = catalog.repositories[0]
+    if (binding === undefined) {
+      if (legacyPath !== null) dashboard.reportRemoteReopenFailure(legacyPath, copy.catalogEmpty, task, attemptedDraft)
+      else {
+        const retry = () => attemptConnect(attemptedDraft, legacyPath)
+        backgroundTasks.fail(task, copy.catalogEmpty, retryAlways(() => { void retry() }), false,
+          REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, catalogKey)
+        useMessagesStore().add({ key: catalogKey, identity: { kind: 'remote-connect', subject: catalogKey },
+          failure: { kind: 'remote-connect', code: REMOTE_SESSION_UNAVAILABLE_ERROR_CODE,
+            repository: attemptedDraft.path }, severity: 'error', source: copy.connectFailed, text: copy.catalogEmpty,
+          action: { label: copy.retry, run: retry } }, { toast: false })
+      }
+      return
+    }
+    const recentPath = legacyPath === null ? null : dashboard.upgradeRemoteRecent(legacyPath, binding.endpoint)
+    if (legacyPath !== null && recentPath === null) {
+      dashboard.reportRemoteReopenFailure(legacyPath, copy.connectFailed, task, attemptedDraft)
+      return
+    }
+    if (legacyPath !== null && recentPath !== null) task = dashboard.rekeyRemoteReopenTask(task, legacyPath, recentPath)
+    if (legacyPath === null) useMessagesStore().dismissKey(catalogKey)
+    const returningToClone = clones.consumeRemoteConnectReturn()
+    resetForm()
+    open.value = false
+    if (returningToClone && legacyPath === null) {
+      backgroundTasks.settle(task)
+      emit('return-to-clone')
+      return
+    }
+    try {
+      const result = recentPath === null ? await navigation.openPath(binding.endpoint)
+        : await navigation.openPath(binding.endpoint, null, { publishFailure: false,
+          recentPath })
+      if (recentPath !== null) {
+        if ((claim !== null && claim.message !== null) || result.status === 'unavailable') {
+          dashboard.reportRemoteReopenFailure(recentPath,
+            claim?.message ?? (result.status === 'unavailable' ? result.error?.message : null) ?? copy.connectFailed,
+            task, attemptedDraft, null, claim?.code ?? (result.status === 'unavailable' ? result.error?.code : undefined))
+        } else if (result.status === 'pending') backgroundTasks.abandon(task)
+        else dashboard.settleRemoteReopen(recentPath, binding.endpoint, task)
+      } else backgroundTasks.settle(task)
+    } catch (reason: unknown) {
+      if (recentPath !== null) dashboard.reportRemoteReopenFailure(recentPath, errorMessage(reason, copy.connectFailed),
+        task, attemptedDraft, null, claim?.code ?? ipcErrorCode(reason))
+      else {
+        backgroundTasks.fail(task, errorMessage(reason, copy.connectFailed), null, true, ipcErrorCode(reason))
+        throw reason
+      }
+    }
+  } finally {
+    if (claim !== null) connections.releaseReopenFailure(claim)
   }
-  const returningToClone = clones.consumeRemoteConnectReturn()
-  resetForm()
-  open.value = false
-  if (returningToClone) { emit('return-to-clone'); return }
-  await navigation.openPath(binding.endpoint)
 }
 
 async function submit(): Promise<void> {
@@ -233,7 +288,7 @@ defineExpose({ show, close })
 </script>
 
 <template>
-  <GcButton v-if="showTrigger" v-bind="$attrs" data-ui="remote-connect.trigger" :title="copy.triggerLabel" :aria-label="copy.triggerLabel" @click="show">
+  <GcButton v-if="showTrigger" v-bind="$attrs" data-ui="remote-connect.trigger" :title="copy.triggerLabel" :aria-label="copy.triggerLabel" @click="show()">
     <GcIcon name="remote" size="control" />
     {{ copy.trigger }}
   </GcButton>
@@ -293,7 +348,6 @@ defineExpose({ show, close })
 
         <GcSectionHeader :id="detailsHeadingId" variant="eyebrow" as="h3" :title="copy.repositoryDetailsHeading" />
         <form class="flex min-w-0 flex-col gap-gc-12" data-ui="remote-connect.form" @submit.prevent="submit">
-          <GcSurface v-if="emptyCatalog" role="status" data-ui="remote-connect.catalog-empty"><GcEmptyState icon="folder" :line="copy.catalogEmpty" /></GcSurface>
           <label class="flex flex-col gap-gc-4">{{ copy.path }}
             <GcRemoteDirectoryPathField
               ref="pathField" v-model="path" :disabled="connections.connecting" :invalid="invalid('path')"
@@ -310,15 +364,12 @@ defineExpose({ show, close })
             />
           </label>
 
-          <GcButton size="textSm" variant="accent" v-if="consentFailureCode !== null" type="button" data-ui="remote-connect.review-consent" class="self-start" @click="openConsent">{{ copy.reviewApproval }}</GcButton>
           <div class="flex gap-gc-8">
             <GcButton size="sm" type="button" data-ui="remote-connect.cancel" :disabled="connections.connecting" @click="close">{{ copy.cancel }}</GcButton>
             <GcButton size="sm" variant="primary"
               type="submit" data-ui="remote-connect.submit" :disabled="connections.connecting"
-              :aria-busy="connections.connecting"
             >
-              <GcIcon v-if="connections.connecting" name="spinner" size="control" class="animate-spin" />
-              {{ connections.connecting ? copy.connecting : copy.connect }}
+              {{ copy.connect }}
             </GcButton>
           </div>
         </form>
@@ -330,7 +381,6 @@ defineExpose({ show, close })
           <GcButton size="textXs" variant="accent" type="button" data-ui="remote-connect.back-to-hosts"  @click="backToHosts">{{ copy.backToHosts }}</GcButton>
         </div>
         <form class="flex min-w-0 flex-col gap-gc-12" data-ui="remote-connect.form" @submit.prevent="submit">
-          <GcSurface v-if="emptyCatalog" role="status" data-ui="remote-connect.catalog-empty"><GcEmptyState icon="folder" :line="copy.catalogEmpty" /></GcSurface>
           <label class="flex flex-col gap-gc-4">{{ copy.host }}
             <GcTextInput
               ref="manualHostInput" v-model.trim="manualHost" type="text" required :placeholder="copy.hostPlaceholder" :disabled="connections.connecting"
@@ -368,15 +418,12 @@ defineExpose({ show, close })
             />
           </label>
 
-          <GcButton size="textSm" variant="accent" v-if="consentFailureCode !== null" type="button" data-ui="remote-connect.review-consent" class="self-start" @click="openConsent">{{ copy.reviewApproval }}</GcButton>
           <div class="flex gap-gc-8">
             <GcButton size="sm" type="button" data-ui="remote-connect.cancel" :disabled="connections.connecting" @click="close">{{ copy.cancel }}</GcButton>
             <GcButton size="sm" variant="primary"
               type="submit" data-ui="remote-connect.submit" :disabled="connections.connecting"
-              :aria-busy="connections.connecting"
             >
-              <GcIcon v-if="connections.connecting" name="spinner" size="control" class="animate-spin" />
-              {{ connections.connecting ? copy.connecting : copy.connect }}
+              {{ copy.connect }}
             </GcButton>
           </div>
         </form>
@@ -384,7 +431,8 @@ defineExpose({ show, close })
     </div>
   </GcModal>
   <GcRemoteConsentModal
-    :open="showConsentModal" :target="consentTarget" :reapproval="consentReapproval"
-    @approve="approveConsent" @decline="declineConsent"
+    :open="dashboard.remoteConsentRequest !== null" :target="dashboard.remoteConsentRequest?.target ?? null"
+    :reapproval="dashboard.remoteConsentRequest?.code === 'consentArtifactUnapproved'"
+    @approve="dashboard.approveRemoteConsent" @decline="dashboard.declineRemoteConsent"
  />
 </template>

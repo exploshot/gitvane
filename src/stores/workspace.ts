@@ -88,6 +88,7 @@ export interface RepositoryWorkspaceTab {
   id: TabId
   kind: typeof REPOSITORY_TAB_KIND
   repoPath: string
+  recentPath?: string | null
   label: string
   available: boolean
 }
@@ -199,6 +200,10 @@ export const useWorkspaceStore = defineStore('workspace', {
       const canonical = canonicalRepositoryPath(repoPath)
       return this.tabs.find((tab) => tab.kind === REPOSITORY_TAB_KIND && tab.repoPath === canonical) ?? null
     },
+    setRepositoryTabRecentPath(id: TabId, recentPath: string): void {
+      const tab = this.tabFor(id)
+      if (tab?.kind === REPOSITORY_TAB_KIND) tab.recentPath = recentPath
+    },
     openRepositoryTab(repoPath: string): TabId {
       const canonical = canonicalRepositoryPath(repoPath)
       const existing = this.repositoryTabFor(canonical)
@@ -220,6 +225,7 @@ export const useWorkspaceStore = defineStore('workspace', {
         id,
         kind: REPOSITORY_TAB_KIND,
         repoPath: canonical,
+        recentPath: null,
         label: repositoryTabLabel(canonical),
         available: true,
       })

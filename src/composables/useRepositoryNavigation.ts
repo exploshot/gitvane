@@ -96,10 +96,12 @@ export function useRepositoryNavigation() {
   }
 
   async function openPath(path: string, parent: TabId | null = null,
-    options: { deferNavigation?: boolean; reloadGranted?: boolean; grantConfirmed?: boolean } = {}): Promise<OpenRepositoryPathResult> {
+    options: { deferNavigation?: boolean; reloadGranted?: boolean; grantConfirmed?: boolean;
+      publishFailure?: boolean; recentPath?: string } = {}): Promise<OpenRepositoryPathResult> {
     const repoPath = canonicalRepositoryPath(path)
     const origin = parent !== null && workspace.activeTabId === parent ? parent : null
     const tabId = workspace.openRepositoryTab(repoPath)
+    if (options.recentPath !== undefined) workspace.setRepositoryTabRecentPath(tabId, options.recentPath)
     if (origin !== null) workspace.linkParentTab(tabId, origin)
     const target = repository.resolveTab(tabId)
     if (target === null) return { status: 'unavailable', error: null }
@@ -174,9 +176,11 @@ export function useRepositoryNavigation() {
       saving.restoring = false
     }
     try {
-      const loaded = options.reloadGranted === true
-        ? await repository.loadRepository(repoPath, tabId, true)
-        : await repository.loadRepository(repoPath, tabId)
+      const loaded = options.publishFailure === false
+        ? await repository.loadRepository(repoPath, tabId, options.reloadGranted === true, false)
+        : options.reloadGranted === true
+          ? await repository.loadRepository(repoPath, tabId, true)
+          : await repository.loadRepository(repoPath, tabId)
       if (saving !== null) {
         saving.loading = false
         if (saved.get(tabId) === saving

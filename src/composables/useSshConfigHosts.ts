@@ -3,7 +3,6 @@ import { onScopeDispose, ref } from 'vue'
 import { REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
 import { commands } from '@/api/ipcCommands'
 import { useBackgroundTaskHandle } from '@/composables/useBackgroundTaskHandle'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { ipcErrorCode, retryTransientRead } from '@/utils/ipcError'
 import type { SshConfigHost } from '@/types/generated/bindings'
 
@@ -22,8 +21,6 @@ export function useSshConfigHosts() {
     state.value = 'idle'
     hosts.value = []
     error.value = null
-    useBackgroundTasksStore().resolveFailure({ kind: 'component-progress', repoPath: null,
-      subject: REMOTE_CONNECT_COPY.hostsTask, identityKey: REMOTE_CONNECT_COPY.hostsIdentity })
   }
 
   async function load(): Promise<void> {

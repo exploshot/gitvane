@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import GcSurface from '@/components/atoms/GcSurface.vue'
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 
 import GcWindowControls from '@/components/atoms/GcWindowControls.vue'
@@ -18,9 +18,11 @@ import { REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
 import { TOPBAR_DRAG_REGION_CLASSES } from '@/constants/shell'
 import { useShellStore, windowControlFailureKey } from '@/stores/shell'
 import { useMessagesStore } from '@/stores/messages'
+import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
 
 const { openRepository, opening, openResult } = useOpenRepositoryStore().createSession()
 const shell = useShellStore()
+const dashboard = useDashboardRepositoriesStore()
 const { canGoBack, canGoForward } = storeToRefs(shell)
 const openButton = ref<InstanceType<typeof GcButton> | null>(null)
 const remoteConnectDialog = ref<InstanceType<typeof GcRemoteConnectDialog> | null>(null)
@@ -39,6 +41,10 @@ function openClone(): void {
 function reopenCloneOnRemoteTab(): void {
   cloneModal.value?.reopenOnRemoteTab()
 }
+
+watch(() => dashboard.remoteConnectRequest, (request) => {
+  if (request !== null) remoteConnectDialog.value?.show({ legacyRecentPath: request.path, label: request.label })
+})
 </script>
 
 <template>

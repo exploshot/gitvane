@@ -8,14 +8,23 @@ import { remoteConnectionBannerVisible } from '@/composables/remoteConnectionPre
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { REMOTE_CONNECTION_BANNER_COPY } from '@/constants/remoteConnect'
 import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
+import { REPOSITORY_TAB_KIND } from '@/constants/workspace'
+import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
+import { useWorkspaceStore } from '@/stores/workspace'
 
 const props = defineProps<{ repoPath: string | null; unavailableReason?: string | null }>()
 
 const connections = useRemoteConnectionsStore()
 const navigation = useRepositoryNavigation()
+const dashboard = useDashboardRepositoriesStore()
+const workspace = useWorkspaceStore()
 
 const record = computed(() => isRemoteRepository(props.repoPath) ? connections.recordFor(props.repoPath) : null)
+const recentPath = computed(() => {
+  const tab = props.repoPath === null ? null : workspace.repositoryTabFor(props.repoPath)
+  return tab?.kind === REPOSITORY_TAB_KIND ? tab.recentPath ?? null : null
+})
 const repositoryUnavailable = computed(() => props.unavailableReason !== null && props.unavailableReason !== undefined
   && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(props.unavailableReason))
 const visible = computed(() => record.value !== null
@@ -23,6 +32,10 @@ const visible = computed(() => record.value !== null
 async function connectAgain(): Promise<void> {
   const current = record.value
   if (current === null || connections.connecting) return
+  if (recentPath.value !== null) {
+    await dashboard.retryRemoteRecent(recentPath.value)
+    return
+  }
   const catalog = await connections.connectAgain(current.endpoint)
   const binding = catalog?.repositories[0]
   if (binding !== undefined) await navigation.openPath(binding.endpoint)
@@ -45,7 +58,7 @@ async function connectAgain(): Promise<void> {
       class="shrink-0"
       @click="connectAgain"
     >
-      {{ connections.connecting ? REMOTE_CONNECTION_BANNER_COPY.connectAgainPending : REMOTE_CONNECTION_BANNER_COPY.connectAgain }}
+      {{ recentPath === null && connections.connecting ? REMOTE_CONNECTION_BANNER_COPY.connectAgainPending : REMOTE_CONNECTION_BANNER_COPY.connectAgain }}
     </GcButton>
   </div>
 </template>

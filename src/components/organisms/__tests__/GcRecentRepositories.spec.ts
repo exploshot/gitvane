@@ -1,30 +1,51 @@
-import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRepoCard from '@/components/molecules/GcRepoCard.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcRecentRepositories from '@/components/organisms/GcRecentRepositories.vue'
+import GcRemoteConnectionBanner from '@/components/organisms/GcRemoteConnectionBanner.vue'
+import GcTopBar from '@/components/organisms/GcTopBar.vue'
 import { useRecentRepositories } from '@/stores/recentRepositories'
 import { WORKSPACE_COPY } from '@/constants/dashboard'
-import { currentRecentRepositoriesKey, currentRecentRepositoriesProfile, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSITORIES_PREVIEW } from '@/constants/shell'
+import { currentRecentRepositoriesKey, currentRecentRepositoriesProfile, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSITORIES_PREVIEW,
+  RECENT_REPOSITORY_PATH_MAX_BYTES } from '@/constants/shell'
 import { useRepositoryStore } from '@/stores/repository'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { parseRemoteRecentRepositoryUri, remoteRecentRepositoryUri, REMOTE_CONNECT_COPY,
+  REMOTE_CONNECT_LIMITS, SSH_CONFIG_PORT } from '@/constants/remoteConnect'
+import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
+import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
+import { useWorkspaceStore } from '@/stores/workspace'
+import { REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
 
-const { loadRecentRepositories, replaceRecentRepositories, openRepository, canonicalizeRepositoryPath, listRepositoryGrants } = vi.hoisted(() => ({
+const { loadRecentRepositories, replaceRecentRepositories, openRepository, canonicalizeRepositoryPath, listRepositoryGrants,
+  registerWindow, connect, listSshConfigHosts, listRemoteDirectory } = vi.hoisted(() => ({
   loadRecentRepositories: vi.fn(),
   replaceRecentRepositories: vi.fn(),
   openRepository: vi.fn(),
   canonicalizeRepositoryPath: vi.fn(),
   listRepositoryGrants: vi.fn(),
+  registerWindow: vi.fn(),
+  connect: vi.fn(),
+  listSshConfigHosts: vi.fn(),
+  listRemoteDirectory: vi.fn(),
 }))
 
 vi.mock('@/types/generated/bindings', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/types/generated/bindings')>()
   return { ...original, commands: { ...original.commands, loadRecentRepositories, replaceRecentRepositories,
-    openRepository, canonicalizeRepositoryPath, listRepositoryGrants } }
+    openRepository, canonicalizeRepositoryPath, listRepositoryGrants, registerWindow, connect, listSshConfigHosts,
+    listRemoteDirectory } }
 })
+
+const REMOTE_DRAFT = { host: 'remote-host', user: 'ada', port: 22, path: '/home/ada/repo', label: 'Remote repo' }
+const REMOTE_RECENT_URI = remoteRecentRepositoryUri(REMOTE_DRAFT)
+const REMOTE_SESSION_ID = 'session_a_1234567'
+const REMOTE_ENDPOINT = `remote://${REMOTE_SESSION_ID.length}-${REMOTE_SESSION_ID}-incarnation_12345/grant_12345678901`
 
 enableAutoUnmount(afterEach)
 beforeEach(() => {
@@ -34,6 +55,11 @@ beforeEach(() => {
   openRepository.mockReset()
   canonicalizeRepositoryPath.mockReset()
   listRepositoryGrants.mockReset().mockResolvedValue({ status: 'ok', data: { grants: [], unreadableCount: 0 } })
+  registerWindow.mockReset().mockResolvedValue({ status: 'ok', data: null })
+  connect.mockReset()
+  listSshConfigHosts.mockReset().mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, hosts: [] } })
+  listRemoteDirectory.mockReset().mockResolvedValue({ status: 'error', error: {
+    code: 'remote_directory', message: 'Directory listing unavailable in fixture' } })
 })
 afterEach(() => vi.restoreAllMocks())
 
@@ -43,10 +69,535 @@ function mountRecent() {
   const recent = useRecentRepositories(pinia)
   const repository = useRepositoryStore(pinia)
   const wrapper = mount(GcRecentRepositories, { global: { plugins: [pinia] } })
-  return { wrapper, recent, repository, toasts: useToastStore(pinia), messages: useMessagesStore(pinia) }
+  return { wrapper, recent, repository, pinia, toasts: useToastStore(pinia), messages: useMessagesStore(pinia) }
 }
 
 describe('GcRecentRepositories', () => {
+  it('reconnects a saved remote URI and opens the returned endpoint without a local picker', async () => {
+    const { wrapper, recent, repository } = mountRecent()
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
+    connect.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      repositories: [{ endpoint: REMOTE_ENDPOINT, grantId: 'grant_12345678901',
+        label: REMOTE_DRAFT.label, repositoryPath: REMOTE_DRAFT.path }] } })
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async (repoPath) => {
+      repository.$patch({ repoPath, loadState: 'ready' })
+      return { status: 'ready' }
+    })
+    await wrapper.vm.$nextTick()
+
+    const card = wrapper.getComponent(GcRepoCard)
+    expect(card.props('regrant')).toBe(false)
+    expect(card.get('.repo-open').text()).toBe(WORKSPACE_COPY.openRecent)
+    expect(card.text()).toContain(REMOTE_DRAFT.label)
+    expect(card.text()).toContain(`${REMOTE_DRAFT.host}:${REMOTE_DRAFT.path}`)
+    expect(card.get('.repo-identity').text().replace(/\s+/g, ''))
+      .toBe(`${REMOTE_DRAFT.label}${REMOTE_DRAFT.host}:${REMOTE_DRAFT.path}`.replace(/\s+/g, ''))
+    expect(card.find('[role="status"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="repository-unavailable-badge"]').exists()).toBe(false)
+    await card.get('.repo-open').trigger('click')
+    await flushPromises()
+
+    expect(openRepository).not.toHaveBeenCalled()
+    expect(connect).toHaveBeenCalledWith(expect.objectContaining({ host: REMOTE_DRAFT.host,
+      user: REMOTE_DRAFT.user, port: REMOTE_DRAFT.port,
+      repository: { label: REMOTE_DRAFT.label, path: REMOTE_DRAFT.path } }))
+    expect(load).toHaveBeenCalledWith(REMOTE_ENDPOINT, expect.any(String), false, false)
+    expect(useRemoteConnectionsStore().recordFor(REMOTE_ENDPOINT)).not.toBeNull()
+  })
+
+  it('reopens a parameterless recent as one canonical durable entry', async () => {
+    const shorthand = 'remote://remote-host/home/ada/repo'
+    const canonical = remoteRecentRepositoryUri({ host: REMOTE_DRAFT.host, user: '', port: SSH_CONFIG_PORT,
+      path: REMOTE_DRAFT.path, label: 'repo' })
+    const { wrapper, recent, repository, messages } = mountRecent()
+    recent.repositories = [{ path: shorthand, openedAt: 1 }]
+    connect.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      repositories: [{ endpoint: REMOTE_ENDPOINT, grantId: 'grant_12345678901',
+        label: 'repo', repositoryPath: REMOTE_DRAFT.path }] } })
+    vi.spyOn(repository, 'loadRepository').mockImplementation(async repoPath => {
+      repository.$patch({ repoPath, loadState: 'ready' })
+      return { status: 'ready' }
+    })
+    await wrapper.vm.$nextTick()
+
+    await wrapper.get('.repo-open').trigger('click')
+    await flushPromises()
+
+    expect(connect).toHaveBeenCalledWith(expect.objectContaining({ host: REMOTE_DRAFT.host, user: null,
+      port: SSH_CONFIG_PORT, repository: { label: 'repo', path: REMOTE_DRAFT.path } }))
+    expect(recent.repositories).toEqual([{ path: canonical, openedAt: 1 }])
+    expect(replaceRecentRepositories).toHaveBeenCalledWith(expect.anything(), [{ path: canonical, openedAt: 1 }])
+    expect(messages.items).toHaveLength(0)
+  })
+
+  it('automatically reconnects a recent whose valid host resembles a session endpoint', async () => {
+    const draft = { ...REMOTE_DRAFT, host: '16-abcdefghijklmnop-abcdefghijklmnop', path: '/abcdefghijklmnop' }
+    const uri = remoteRecentRepositoryUri(draft)
+    const { wrapper, recent, repository, pinia } = mountRecent()
+    recent.repositories = [{ path: uri, openedAt: 1 }]
+    connect.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      repositories: [{ endpoint: REMOTE_ENDPOINT, grantId: 'grant_12345678901',
+        label: draft.label, repositoryPath: draft.path }] } })
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async (repoPath) => {
+      repository.$patch({ repoPath, loadState: 'ready' })
+      return { status: 'ready' }
+    })
+    await wrapper.vm.$nextTick()
+
+    await wrapper.get('.repo-open').trigger('click')
+    await flushPromises()
+
+    expect(connect).toHaveBeenCalledWith(expect.objectContaining({ host: draft.host,
+      repository: { label: draft.label, path: draft.path } }))
+    expect(load).toHaveBeenCalledWith(REMOTE_ENDPOINT, expect.any(String), false, false)
+    expect(openRepository).not.toHaveBeenCalled()
+    expect(useDashboardRepositoriesStore(pinia).remoteConnectRequest).toBeNull()
+  })
+
+  it('records and reopens a remote with the longest accepted path, host, and user', async () => {
+    const draft = { host: 'h'.repeat(REMOTE_CONNECT_LIMITS.hostBytes),
+      user: 'u'.repeat(REMOTE_CONNECT_LIMITS.userBytes), port: 65535,
+      path: `/${'p'.repeat(REMOTE_CONNECT_LIMITS.pathBytes - 1)}`, label: 'Long remote' }
+    const { wrapper, recent, repository, messages } = mountRecent()
+    useRemoteConnectionsStore().connections[REMOTE_ENDPOINT] = {
+      ...draft, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+      resourceBundleStatus: 'available', health: { status: 'connected' },
+    }
+    recent.recordRepository(REMOTE_ENDPOINT, 1)
+    await recent.flush()
+    const uri = remoteRecentRepositoryUri(draft)
+    expect(new TextEncoder().encode(draft.path)).toHaveLength(REMOTE_CONNECT_LIMITS.pathBytes)
+    expect(new TextEncoder().encode(uri).length).toBeGreaterThan(REMOTE_CONNECT_LIMITS.pathBytes)
+    expect(new TextEncoder().encode(uri).length).toBeLessThanOrEqual(RECENT_REPOSITORY_PATH_MAX_BYTES)
+    expect(recent.repositories).toEqual([{ path: uri, openedAt: 1 }])
+    expect(replaceRecentRepositories).toHaveBeenCalledWith(expect.anything(), [{ path: uri, openedAt: 1 }])
+    expect(parseRemoteRecentRepositoryUri(uri)).toEqual(draft)
+    connect.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      repositories: [{ endpoint: REMOTE_ENDPOINT, grantId: 'grant_12345678901',
+        label: draft.label, repositoryPath: draft.path }] } })
+    vi.spyOn(repository, 'loadRepository').mockImplementation(async repoPath => {
+      repository.$patch({ repoPath, loadState: 'ready' })
+      return { status: 'ready' }
+    })
+    await wrapper.vm.$nextTick()
+    await wrapper.get('.repo-open').trigger('click')
+    await flushPromises()
+    expect(openRepository).not.toHaveBeenCalled()
+    expect(connect).toHaveBeenCalledWith(expect.objectContaining({ host: draft.host,
+      user: draft.user, port: draft.port,
+      repository: { label: draft.label, path: draft.path } }))
+    expect(messages.items).toHaveLength(0)
+  })
+
+  it('sends a failed remote reconnect to one message with a retry and no inline error', async () => {
+    const { wrapper, recent, messages, toasts } = mountRecent()
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
+    connect.mockResolvedValue({ status: 'error', error: { code: 'remote_connect', message: 'Host unreachable' } })
+    await wrapper.vm.$nextTick()
+
+    await wrapper.get('.repo-open').trigger('click')
+    await flushPromises()
+
+    expect(openRepository).not.toHaveBeenCalled()
+    expect(connect).toHaveBeenCalledTimes(1)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]).toMatchObject({ key: `remote-reopen:${REMOTE_RECENT_URI}`,
+      identity: { kind: 'remote-connect', subject: REMOTE_RECENT_URI }, text: 'Host unreachable',
+      action: { label: REMOTE_CONNECT_COPY.retry } })
+    expect(toasts.items).toHaveLength(0)
+    const tasks = useBackgroundTasksStore()
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(1)
+    expect(tasks.failures[0]).toMatchObject({ repoPath: REMOTE_RECENT_URI, identityKey: REMOTE_RECENT_URI,
+      message: 'Host unreachable' })
+    expect(wrapper.text()).not.toContain('Host unreachable')
+    const message = messages.items[0]
+    if (message === undefined) throw new Error('Remote failure must have a message')
+    await messages.act(message.id)
+    await flushPromises()
+    expect(connect).toHaveBeenCalledTimes(2)
+    expect(messages.items).toHaveLength(1)
+  })
+
+  it('keeps an early disconnect under one recent failure whose retry reconnects and opens', async () => {
+    const { wrapper, recent, repository, messages, pinia } = mountRecent()
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
+    const catalog = { schemaVersion: 1, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      repositories: [{ endpoint: REMOTE_ENDPOINT, grantId: 'grant_12345678901',
+        label: REMOTE_DRAFT.label, repositoryPath: REMOTE_DRAFT.path }] }
+    let finishConnect!: (result: { status: 'ok'; data: typeof catalog }) => void
+    connect.mockImplementationOnce(() => new Promise<{ status: 'ok'; data: typeof catalog }>(resolve => {
+      finishConnect = resolve
+    })).mockResolvedValue({ status: 'ok', data: catalog })
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async (repoPath) => {
+      repository.$patch({ repoPath, loadState: 'ready' })
+      return { status: 'ready' }
+    })
+    await wrapper.vm.$nextTick()
+
+    await wrapper.get('.repo-open').trigger('click')
+    await vi.waitFor(() => expect(connect).toHaveBeenCalledTimes(1))
+    const connections = useRemoteConnectionsStore(pinia)
+    connections.applyEvent({ schemaVersion: 1, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
+      incarnation: catalog.incarnation, event: { type: 'disconnected', reason: 'transportLost', cause: null } })
+    finishConnect({ status: 'ok', data: catalog })
+    await flushPromises()
+
+    const tasks = useBackgroundTasksStore(pinia)
+    expect(connections.recordFor(REMOTE_ENDPOINT)?.health.status).toBe('disconnected')
+    expect(load).not.toHaveBeenCalled()
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]).toMatchObject({ key: `remote-reopen:${REMOTE_RECENT_URI}`,
+      identity: { kind: 'remote-connect', subject: REMOTE_RECENT_URI },
+      action: { label: REMOTE_CONNECT_COPY.retry } })
+    expect(tasks.failures).toHaveLength(1)
+    expect(tasks.failures[0]?.identityKey).toBe(REMOTE_RECENT_URI)
+    const failure = messages.items[0]
+    if (failure === undefined) throw new Error('Early disconnect must have a recent failure')
+    await messages.act(failure.id)
+    await flushPromises()
+
+    expect(connect).toHaveBeenCalledTimes(2)
+    expect(load).toHaveBeenCalledWith(REMOTE_ENDPOINT, expect.any(String), false, false)
+    expect(messages.items).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(0)
+  })
+
+  it('keeps a retained remote status and error out of a closed row', async () => {
+    const { wrapper, recent, repository } = mountRecent()
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
+    useRemoteConnectionsStore().connections[REMOTE_ENDPOINT] = {
+      ...REMOTE_DRAFT, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+      resourceBundleStatus: 'available', health: { status: 'connected' },
+    }
+    useWorkspaceStore().openRepositoryTab(REMOTE_ENDPOINT)
+    repository.$patch({ repoPath: REMOTE_ENDPOINT, loadState: 'error',
+      status: { head: 'main', headSha: null, detached: false, entries: [] },
+      error: { code: 'ipc', message: 'Retained remote error' } })
+    await wrapper.vm.$nextTick()
+
+    expect(useDashboardRepositoriesStore().rows).toHaveLength(1)
+    expect(useDashboardRepositoriesStore().rows[0]?.phase).toBe('remoteClosed')
+    const card = wrapper.getComponent(GcRepoCard)
+    expect(card.find('[role="status"]').exists()).toBe(false)
+    expect(card.text()).not.toContain('Retained remote error')
+    expect(card.text()).not.toContain(WORKSPACE_COPY.stale)
+    expect(wrapper.find('[data-ui="repository-unavailable-badge"]').exists()).toBe(false)
+  })
+
+  it('keeps a failed bundle verification under the recent URI alone', async () => {
+    const { wrapper, recent, messages } = mountRecent()
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
+    connect.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'failedVerification',
+      repositories: [{ endpoint: REMOTE_ENDPOINT, grantId: 'grant_12345678901',
+        label: REMOTE_DRAFT.label, repositoryPath: REMOTE_DRAFT.path }] } })
+    await wrapper.vm.$nextTick()
+
+    await wrapper.get('.repo-open').trigger('click')
+    await flushPromises()
+
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]).toMatchObject({ key: `remote-reopen:${REMOTE_RECENT_URI}`,
+      identity: { kind: 'remote-connect', subject: REMOTE_RECENT_URI },
+      text: REMOTE_CONSENT_COPY.containedFailedVerification,
+      action: { label: REMOTE_CONNECT_COPY.retry } })
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
+    expect(useBackgroundTasksStore().failures[0]?.identityKey).toBe(REMOTE_RECENT_URI)
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    expect(openRepository).not.toHaveBeenCalled()
+  })
+
+  it('keeps a failed remotes listing under the recent identity and retries reconnect plus open', async () => {
+    const { wrapper, recent, repository, messages } = mountRecent()
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
+    connect.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      repositories: [{ endpoint: REMOTE_ENDPOINT, grantId: 'grant_12345678901',
+        label: REMOTE_DRAFT.label, repositoryPath: REMOTE_DRAFT.path }] } })
+    const failure = { code: 'ipc' as const, message: 'Remote config unavailable' }
+    const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue({ status: 'unavailable', error: failure })
+    await wrapper.vm.$nextTick()
+
+    await wrapper.get('.repo-open').trigger('click')
+    await flushPromises()
+
+    const tasks = useBackgroundTasksStore()
+    expect(connect).toHaveBeenCalledTimes(1)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]).toMatchObject({ key: `remote-reopen:${REMOTE_RECENT_URI}`,
+      identity: { kind: 'remote-connect', subject: REMOTE_RECENT_URI }, text: failure.message })
+    expect(tasks.failures).toHaveLength(1)
+    expect(tasks.failures[0]).toMatchObject({ repoPath: REMOTE_RECENT_URI,
+      identityKey: REMOTE_RECENT_URI, message: failure.message })
+    const failed = tasks.failures[0]
+    if (failed === undefined) throw new Error('Remote reopen must have a Background jobs failure')
+    tasks.retry(failed.id)
+    await flushPromises()
+    expect(connect).toHaveBeenCalledTimes(2)
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(messages.items).toHaveLength(1)
+    expect(tasks.failures).toHaveLength(1)
+    const message = messages.items[0]
+    if (message === undefined) throw new Error('Remote reopen must have a message')
+    await messages.act(message.id)
+    await flushPromises()
+    expect(connect).toHaveBeenCalledTimes(3)
+    expect(load).toHaveBeenCalledTimes(3)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.key).toBe(`remote-reopen:${REMOTE_RECENT_URI}`)
+    expect(messages.items.some(item => item.key === `repository-remotes:${REMOTE_ENDPOINT}`)).toBe(false)
+  })
+
+  it('keeps a failed repository load under the recent URI and routes Connect again through its retry', async () => {
+    const { wrapper, recent, repository, messages, pinia } = mountRecent()
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
+    connect.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      repositories: [{ endpoint: REMOTE_ENDPOINT, grantId: 'grant_12345678901',
+        label: REMOTE_DRAFT.label, repositoryPath: REMOTE_DRAFT.path }] } })
+    const refused = { code: 'repository_not_in_session' as const, message: 'Remote session closed' }
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementationOnce(async (repoPath) => {
+      repository.$patch({ repoPath, loadState: 'error', error: refused })
+      return { status: 'unavailable', error: refused }
+    }).mockImplementationOnce(async (repoPath) => {
+      repository.$patch({ repoPath, loadState: 'ready', error: null })
+      return { status: 'ready' }
+    })
+    await wrapper.vm.$nextTick()
+
+    await wrapper.get('.repo-open').trigger('click')
+    await flushPromises()
+
+    const tab = useWorkspaceStore(pinia).repositoryTabFor(REMOTE_ENDPOINT)
+    expect(tab?.kind).toBe('repository')
+    if (tab?.kind !== 'repository') throw new Error('Recent reopen must have a repository tab')
+    expect(tab.recentPath).toBe(REMOTE_RECENT_URI)
+    expect(recent.repositories).toEqual([{ path: REMOTE_RECENT_URI, openedAt: 1 }])
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]).toMatchObject({ key: `remote-reopen:${REMOTE_RECENT_URI}`,
+      failure: { kind: 'remote-connect', repository: REMOTE_RECENT_URI }, text: refused.message })
+    const connections = useRemoteConnectionsStore(pinia)
+    const endpointOnlyRetry = vi.spyOn(connections, 'connectAgain')
+    const banner = mount(GcRemoteConnectionBanner, { props: { repoPath: REMOTE_ENDPOINT,
+      unavailableReason: refused.code }, global: { plugins: [pinia] } })
+    await banner.get('[data-ui="remote-connection.connect-again"]').trigger('click')
+    await flushPromises()
+
+    expect(endpointOnlyRetry).not.toHaveBeenCalled()
+    expect(connect).toHaveBeenCalledTimes(2)
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(recent.repositories).toEqual([{ path: REMOTE_RECENT_URI, openedAt: 1 }])
+    expect(messages.items).toHaveLength(0)
+  })
+
+  it('shows remote reconnect progress only in Background jobs', async () => {
+    const { wrapper, recent, messages, pinia } = mountRecent()
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
+    let finishConnect!: (result: { status: 'error'; error: { code: string; message: string } }) => void
+    connect.mockReturnValue(new Promise(resolve => { finishConnect = resolve }))
+    await wrapper.vm.$nextTick()
+
+    await wrapper.get('.repo-open').trigger('click')
+    await flushPromises()
+
+    const tasks = useBackgroundTasksStore(pinia)
+    expect(connect).toHaveBeenCalledTimes(1)
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]).toMatchObject({ identityKey: REMOTE_RECENT_URI, phase: 'running' })
+    expect(messages.items).toHaveLength(0)
+    expect(wrapper.text()).not.toContain(REMOTE_CONNECT_COPY.connecting)
+    expect(wrapper.getComponent(GcRepoCard).props('disabled')).toBe(true)
+    expect(wrapper.find('[data-ui="repository-unavailable-badge"]').exists()).toBe(false)
+
+    finishConnect({ status: 'error', error: { code: 'remote_connect', message: 'Host unreachable' } })
+    await flushPromises()
+    expect(tasks.tasks).toHaveLength(0)
+  })
+
+  it('disables every remote Open while a connection runs and ignores a forced second Open', async () => {
+    const { wrapper, recent, messages, toasts, pinia } = mountRecent()
+    const other = remoteRecentRepositoryUri({ ...REMOTE_DRAFT, path: '/home/ada/other', label: 'Other repo' })
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 2 }, { path: other, openedAt: 1 }]
+    let finishConnect!: (result: { status: 'error'; error: { code: string; message: string } }) => void
+    connect.mockReturnValue(new Promise(resolve => { finishConnect = resolve }))
+    await wrapper.vm.$nextTick()
+
+    await wrapper.findAll('.repo-open')[0]?.trigger('click')
+    await flushPromises()
+
+    const cards = wrapper.findAllComponents(GcRepoCard)
+    expect(cards).toHaveLength(2)
+    for (const card of cards) {
+      expect(card.props('disabled')).toBe(true)
+      expect((card.get('.repo-open').element as HTMLButtonElement).disabled).toBe(true)
+      expect(card.get('.repo-open').text()).toBe(WORKSPACE_COPY.openRecent)
+      expect(card.get('.repo-open').find('svg').exists()).toBe(false)
+    }
+    expect(wrapper.text()).not.toContain(REMOTE_CONNECT_COPY.connecting)
+    const tasks = useBackgroundTasksStore(pinia)
+    expect(tasks.tasks).toHaveLength(1)
+    await useDashboardRepositoriesStore(pinia).openRecentRepository(other)
+    expect(connect).toHaveBeenCalledTimes(1)
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.failures).toHaveLength(0)
+    expect(messages.items).toHaveLength(0)
+    expect(toasts.items).toHaveLength(0)
+
+    finishConnect({ status: 'error', error: { code: 'remote_connect', message: 'Host unreachable' } })
+    await flushPromises()
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.key).toBe(`remote-reopen:${REMOTE_RECENT_URI}`)
+    expect(tasks.failures).toHaveLength(1)
+    expect(wrapper.findAllComponents(GcRepoCard)[1]?.props('disabled')).toBe(false)
+  })
+
+  it('opens the remote connection dialog for an opaque recent without using the local picker', async () => {
+    const { wrapper, recent, repository, messages, pinia } = mountRecent()
+    const newEndpoint = `remote://${REMOTE_SESSION_ID.length}-${REMOTE_SESSION_ID}-incarnation_67890/grant_12345678901`
+    connect.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_67890', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      repositories: [{ endpoint: newEndpoint, grantId: 'grant_12345678901',
+        label: REMOTE_DRAFT.label, repositoryPath: REMOTE_DRAFT.path }] } })
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async (repoPath) => {
+      repository.$patch({ repoPath, loadState: 'ready' })
+      return { status: 'ready' }
+    })
+    const topbar = mount(GcTopBar, { attachTo: document.body, global: { plugins: [pinia], stubs: {
+      GcWorkspaceTabs: true, GcGlobalSearch: true, GcCloneModal: true,
+      GcWindowControls: true, GcNavigationHistory: true,
+    } } })
+    recent.repositories = [{ path: REMOTE_ENDPOINT, openedAt: 1 }]
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.getComponent(GcRepoCard).props('regrant')).toBe(false)
+    await wrapper.get('.repo-open').trigger('click')
+    await flushPromises()
+
+    expect(openRepository).not.toHaveBeenCalled()
+    expect(connect).not.toHaveBeenCalled()
+    expect(messages.items).toHaveLength(0)
+    expect(document.body.querySelector('[data-ui="remote-connect.body"]')).not.toBeNull()
+    expect(topbar.findComponent({ name: 'GcRemoteConnectDialog' }).exists()).toBe(true)
+    const body = new DOMWrapper(document.body)
+    await body.get('[data-ui="remote-connect.manual-entry"]').trigger('click')
+    await body.get('[data-ui="remote-connect.host"]').setValue(REMOTE_DRAFT.host)
+    await body.get('[data-ui="remote-connect.user"]').setValue(REMOTE_DRAFT.user)
+    await body.get('[data-ui="remote-connect.port"]').setValue(REMOTE_DRAFT.port)
+    await body.get('[data-ui="remote-connect.path"]').setValue(REMOTE_DRAFT.path)
+    await body.get('[data-ui="remote-connect.label"]').setValue(REMOTE_DRAFT.label)
+    await body.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+
+    expect(openRepository).not.toHaveBeenCalled()
+    expect(connect).toHaveBeenCalledTimes(1)
+    expect(recent.repositories).toHaveLength(1)
+    expect(recent.repositories[0]?.path).toBe(REMOTE_RECENT_URI)
+    expect(replaceRecentRepositories).toHaveBeenCalledTimes(1)
+    expect(load).toHaveBeenCalledWith(newEndpoint, expect.any(String), false, false)
+    expect(document.body.querySelector('[data-ui="remote-connect.body"]')).toBeNull()
+  })
+
+  it('reopens a live opaque endpoint and replaces its recent entry', async () => {
+    const { wrapper, recent, repository, messages, pinia } = mountRecent()
+    mount(GcTopBar, { attachTo: document.body, global: { plugins: [pinia], stubs: {
+      GcWorkspaceTabs: true, GcGlobalSearch: true, GcCloneModal: true,
+      GcWindowControls: true, GcNavigationHistory: true,
+    } } })
+    recent.repositories = [{ path: REMOTE_ENDPOINT, openedAt: 1 }]
+    useRemoteConnectionsStore().connections[REMOTE_ENDPOINT] = {
+      ...REMOTE_DRAFT, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+      resourceBundleStatus: 'available', health: { status: 'connected' },
+    }
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async (repoPath) => {
+      repository.$patch({ repoPath, loadState: 'ready' })
+      return { status: 'ready' }
+    })
+    await wrapper.vm.$nextTick()
+
+    await wrapper.get('.repo-open').trigger('click')
+    await flushPromises()
+
+    expect(openRepository).not.toHaveBeenCalled()
+    expect(connect).not.toHaveBeenCalled()
+    expect(document.body.querySelector('[data-ui="remote-connect.body"]')).toBeNull()
+    expect(useDashboardRepositoriesStore(pinia).remoteConnectRequest).toBeNull()
+    expect(load).toHaveBeenCalledWith(REMOTE_ENDPOINT, expect.any(String), false, false)
+    expect(recent.repositories).toHaveLength(1)
+    expect(recent.repositories[0]?.path).toBe(REMOTE_RECENT_URI)
+    expect(replaceRecentRepositories).toHaveBeenCalledTimes(1)
+    expect(messages.items).toHaveLength(0)
+  })
+
+  it('keeps the recent failure while a live opaque tab is still loading', async () => {
+    const { wrapper, recent, repository, messages } = mountRecent()
+    recent.repositories = [{ path: REMOTE_ENDPOINT, openedAt: 1 }]
+    useRemoteConnectionsStore().connections[REMOTE_ENDPOINT] = {
+      ...REMOTE_DRAFT, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+      resourceBundleStatus: 'available', health: { status: 'connected' },
+    }
+    const tabId = useWorkspaceStore().openRepositoryTab(REMOTE_ENDPOINT)
+    const tab = repository.resolveTab(tabId)
+    if (tab === null) throw new Error('Live remote must have a repository tab')
+    tab.state.repoPath = REMOTE_ENDPOINT
+    tab.state.loadState = 'loading'
+    const load = vi.spyOn(repository, 'loadRepository')
+    const dashboard = useDashboardRepositoriesStore()
+    const tasks = useBackgroundTasksStore()
+    const failedTask = tasks.begin({ phase: 'running', kind: 'component-progress', repoPath: REMOTE_ENDPOINT,
+      subject: REMOTE_CONNECT_COPY.connecting, identityKey: REMOTE_ENDPOINT })
+    dashboard.reportRemoteReopenFailure(REMOTE_ENDPOINT, WORKSPACE_COPY.remoteReopenFailed, failedTask, REMOTE_DRAFT)
+    const failure = tasks.failures[0]
+    const message = messages.items[0]
+    if (failure === undefined || message === undefined) throw new Error('Recent reopen failure must be journaled')
+    await wrapper.vm.$nextTick()
+
+    await wrapper.get('.repo-open').trigger('click')
+    await flushPromises()
+
+    expect(connect).not.toHaveBeenCalled()
+    expect(load).not.toHaveBeenCalled()
+    expect(repository.loadState).toBe('loading')
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(1)
+    expect(tasks.failures[0]?.id).toBe(failure.id)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.id).toBe(message.id)
+    expect(recent.repositories).toEqual([{ path: REMOTE_ENDPOINT, openedAt: 1 }])
+  })
+
+  it('keeps local unavailable Open on the grant picker path', async () => {
+    const path = '/work/missing'
+    const { wrapper, recent } = mountRecent()
+    recent.repositories = [{ path, openedAt: 2, availability: 'missing' },
+      { path: REMOTE_RECENT_URI, openedAt: 1 }]
+    openRepository.mockResolvedValue({ status: 'ok', data: null })
+    connect.mockResolvedValue({ status: 'error', error: { code: 'remote_connect', message: 'Host unreachable' } })
+    await wrapper.vm.$nextTick()
+
+    const cards = wrapper.findAllComponents(GcRepoCard)
+    expect(cards).toHaveLength(2)
+    expect(cards[0]!.props('regrant')).toBe(true)
+    await cards[0]!.get('.repo-open').trigger('click')
+    await flushPromises()
+
+    expect(openRepository).toHaveBeenCalledTimes(1)
+    expect(connect).not.toHaveBeenCalled()
+    await cards[1]!.get('.repo-open').trigger('click')
+    await flushPromises()
+    expect(openRepository).toHaveBeenCalledTimes(1)
+    expect(connect).toHaveBeenCalledTimes(1)
+  })
+
   it('regrants an identity-changed card, reloads grants, then opens the repository', async () => {
     const path = '/work/replaced'
     const { wrapper, recent, repository } = mountRecent()

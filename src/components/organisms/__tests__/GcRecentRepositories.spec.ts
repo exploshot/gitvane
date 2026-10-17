@@ -401,6 +401,7 @@ describe('GcRecentRepositories', () => {
     expect(view.findComponent({ name: 'GcRemoteConnectionBanner' }).exists()).toBe(false)
     expect(view.find('[data-ui="remote-connection.connect-again"]').exists()).toBe(false)
     await flushPromises()
+    view.unmount()
     const retryKey = `remote-reopen:${REMOTE_RECENT_URI}`
     const retryMessages = messages.items.filter(item => item.key === retryKey)
     expect(retryMessages).toHaveLength(1)

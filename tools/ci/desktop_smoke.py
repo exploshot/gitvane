@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -16,6 +17,10 @@ TERMINATE_SECONDS = 15
 DEFAULT_SETTLE_SECONDS = 10.0
 DEFAULT_TIMEOUT_SECONDS = 120.0
 DEFAULT_LAUNCHES = 2
+DAEMON_ARTIFACT_CATALOG_PREFIX = 'daemon artifact catalog'
+DAEMON_ARTIFACT_CATALOG_LINE = re.compile(
+    rf'^{re.escape(DAEMON_ARTIFACT_CATALOG_PREFIX)}: available=([0-9]+) base='
+)
 
 
 class SmokeFailure(Exception):
@@ -59,6 +64,14 @@ def log_tail(log: Path) -> str:
     return data[-LOG_TAIL_BYTES:].decode('utf-8', 'replace')
 
 
+def daemon_artifact_count(log: Path) -> int | None:
+    for line in log.read_text(errors='replace').splitlines():
+        match = DAEMON_ARTIFACT_CATALOG_LINE.match(line)
+        if match is not None:
+            return int(match.group(1))
+    return None
+
+
 def stop(process: subprocess.Popen) -> None:
     if process.poll() is not None:
         return
@@ -71,7 +84,8 @@ def stop(process: subprocess.Popen) -> None:
 
 
 def launch(command: list[str], environment: dict[str, str], expected: Path,
-           log: Path, settle: float, timeout: float) -> None:
+           log: Path, settle: float, timeout: float,
+           expected_daemon_artifacts: int | None) -> None:
     with log.open('wb') as output:
         process = subprocess.Popen(command, env=environment, stdout=output,
                                    stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
@@ -84,9 +98,23 @@ def launch(command: list[str], environment: dict[str, str], expected: Path,
             if status is not None:
                 raise SmokeFailure(f'{command[0]} exited with status {status} after '
                                    f'{elapsed:.1f}s\n{log_tail(log)}')
-            if elapsed >= settle and expected.is_file():
+            observed_daemon_artifacts = None
+            if expected_daemon_artifacts is not None:
+                observed_daemon_artifacts = daemon_artifact_count(log)
+                if (observed_daemon_artifacts is not None
+                        and observed_daemon_artifacts != expected_daemon_artifacts):
+                    raise SmokeFailure(f'{command[0]} daemon artifact catalog available='
+                                       f'{observed_daemon_artifacts}, expected='
+                                       f'{expected_daemon_artifacts}\n{log_tail(log)}')
+            if (elapsed >= settle and expected.is_file()
+                    and (expected_daemon_artifacts is None
+                         or observed_daemon_artifacts == expected_daemon_artifacts)):
                 return
             if elapsed >= timeout:
+                if expected.is_file() and expected_daemon_artifacts is not None:
+                    raise SmokeFailure(f'{command[0]} did not report '
+                                       f'{DAEMON_ARTIFACT_CATALOG_PREFIX} within '
+                                       f'{timeout:.0f}s\n{log_tail(log)}')
                 raise SmokeFailure(f'{command[0]} did not create {expected} within '
                                    f'{timeout:.0f}s\n{log_tail(log)}')
             time.sleep(POLL_SECONDS)
@@ -99,6 +127,8 @@ def run(arguments: argparse.Namespace) -> None:
         raise SmokeFailure('no executable given')
     if arguments.launches < 1:
         raise SmokeFailure('launches must be at least 1')
+    if arguments.expect_daemon_artifacts is not None and arguments.expect_daemon_artifacts < 0:
+        raise SmokeFailure('expected daemon artifact count must be non-negative')
     identifier = application_identifier(arguments.config)
     with tempfile.TemporaryDirectory(prefix='gitvane-smoke-') as temporary:
         home = Path(temporary)
@@ -107,9 +137,13 @@ def run(arguments: argparse.Namespace) -> None:
         for index in range(arguments.launches):
             log = home / f'launch-{index}.log'
             launch(arguments.command, environment, expected, log,
-                   arguments.settle, arguments.timeout)
+                   arguments.settle, arguments.timeout, arguments.expect_daemon_artifacts)
+            catalog = ('' if arguments.expect_daemon_artifacts is None else
+                       f' and reported {DAEMON_ARTIFACT_CATALOG_PREFIX}: '
+                       f'available={arguments.expect_daemon_artifacts}')
             print(f'desktop smoke: launch {index + 1}/{arguments.launches} of '
-                  f'{arguments.command[0]} stayed up and wrote {expected.name}', flush=True)
+                  f'{arguments.command[0]} stayed up and wrote {expected.name}'
+                  f'{catalog}', flush=True)
 
 
 def parse(argv: list[str]) -> argparse.Namespace:
@@ -118,6 +152,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
     parser.add_argument('--settle', type=float, default=DEFAULT_SETTLE_SECONDS)
     parser.add_argument('--timeout', type=float, default=DEFAULT_TIMEOUT_SECONDS)
     parser.add_argument('--launches', type=int, default=DEFAULT_LAUNCHES)
+    parser.add_argument('--expect-daemon-artifacts', type=int)
     parser.add_argument('command', nargs=argparse.REMAINDER)
     arguments = parser.parse_args(argv)
     if arguments.command[:1] == ['--']:

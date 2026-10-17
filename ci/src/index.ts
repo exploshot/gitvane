@@ -1757,7 +1757,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       ].join('\n')])
     const smoke = [
       'dbus-run-session', '--', 'xvfb-run', '-a',
-      'python3', '/smoke/desktop_smoke.py', '--config', '/smoke/tauri.conf.json', '--',
+      'python3', '/smoke/desktop_smoke.py', '--config', '/smoke/tauri.conf.json',
+      '--expect-daemon-artifacts', String(DAEMON_LINUX_TARGETS.length), '--',
     ].join(' ')
     const policy = dag.container()
       .from('ubuntu:24.04')

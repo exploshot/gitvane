@@ -8,7 +8,7 @@ import { dashboardRepositorySummary, isDashboardBranches, isDashboardRepositoryS
 import type { DashboardRepositorySnapshot } from '@/composables/dashboardRepositorySummary'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { isOpaqueRemoteRepositoryUri, parseRemoteRecentRepositoryUri, remoteRecentRepositoryKey,
-  remoteRecentRepositoryUri, REMOTE_DISCONNECT_COPY, REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
+  remoteRecentRepositoryUri, remoteDisconnectMessageKey, REMOTE_DISCONNECT_COPY, REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
 import { buildRemoteDeploymentTarget, REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import type { OpenRepositoryPathResult } from '@/composables/useRepositoryNavigation'
@@ -201,7 +201,7 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     backgroundTasks.fail(task, message, retryAlways(() => {
       void action()
     }), false)
-    messages.add({ key: recoveringEndpoint === undefined ? `remote-reopen:${path}` : `remote-disconnect:${recoveringEndpoint}`,
+    messages.add({ key: recoveringEndpoint === undefined ? `remote-reopen:${path}` : remoteDisconnectMessageKey(recoveringEndpoint),
       identity: recoveringEndpoint === undefined
         ? { kind: 'remote-connect', subject: path } : { kind: 'remote-disconnect', subject: recoveringEndpoint },
       failure: { kind: 'remote-connect', repository: path }, severity: 'error',
@@ -310,7 +310,7 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     messages.dismissKey(`remote-reopen:${path}`)
     if (binding !== null && tab?.kind === REPOSITORY_TAB_KIND && tab.id === binding.tabId
       && connections.recordFor(binding.disconnectedEndpoint)?.health.status === 'disconnected') {
-      messages.dismissKey(`remote-disconnect:${binding.disconnectedEndpoint}`)
+      messages.dismissKey(remoteDisconnectMessageKey(binding.disconnectedEndpoint))
     }
   }
 

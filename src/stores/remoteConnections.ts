@@ -6,7 +6,7 @@ import {
   isRemotePort, isRemoteProtocolText, isRemoteRepositoryPath, isRemoteSshLabel,
   REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY, REMOTE_DISCONNECT_COPY, REMOTE_CONNECT_LIMITS, REMOTE_CONNECT_SCHEMA_VERSION,
   REMOTE_HOST_SPECS_SCHEMA_VERSION, REMOTE_REPOSITORY_LISTENER_TASK_KEY, SSH_CONFIG_PORT,
-  remoteConnectFailureDetails, remoteRecentRepositoryKey, remoteRecentRepositoryUri,
+  remoteConnectFailureDetails, remoteDisconnectMessageKey, remoteRecentRepositoryKey, remoteRecentRepositoryUri,
 } from '@/constants/remoteConnect'
 import { isRemoteRepository, remoteInvalidationAllowed } from '@/composables/remoteRepositoryEvents'
 import { remoteLossDetails } from '@/composables/remoteConnectionPresentation'
@@ -84,7 +84,7 @@ function publishDisconnect(record: RemoteConnectionRecord): void {
   const health = record.health
   if (health.status !== 'disconnected') return
   const subject = record.endpoint
-  useMessagesStore().add({ key: `remote-disconnect:${subject}`,
+  useMessagesStore().add({ key: remoteDisconnectMessageKey(subject),
     identity: { kind: 'remote-disconnect', subject }, severity: 'error',
     source: record.host, text: REMOTE_DISCONNECT_COPY[health.reason](record.host),
     detail: health.cause === null ? undefined : remoteLossDetails(health.cause),
@@ -413,7 +413,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       if (recentPath !== null && useRecentRepositories().repositories.some(entry => entry.path === recentPath)) {
         const { useDashboardRepositoriesStore } = await import('@/stores/dashboardRepositories')
         if (await useDashboardRepositoriesStore().retryRemoteRecent(recentPath, endpoint)) {
-          useMessagesStore().dismissKey(`remote-disconnect:${endpoint}`)
+          useMessagesStore().dismissKey(remoteDisconnectMessageKey(endpoint))
         }
         return
       }
@@ -434,7 +434,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       const fail = (message: string, code?: string): void => {
         restoreTab()
         tasks.fail(task, message, retryAlways(() => { void this.reconnectAndOpen(endpoint) }), false, code)
-        messages.add({ key: `remote-disconnect:${endpoint}`,
+        messages.add({ key: remoteDisconnectMessageKey(endpoint),
           identity: { kind: 'remote-disconnect', subject: endpoint },
           failure: { kind: 'remote-connect', code }, severity: 'error',
           source: record.host, text: message,
@@ -492,7 +492,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           }
         }
         tasks.settle(task)
-        messages.dismissKey(`remote-disconnect:${endpoint}`)
+        messages.dismissKey(remoteDisconnectMessageKey(endpoint))
       } catch (reason: unknown) {
         fail(errorMessage(reason, REMOTE_CONNECT_COPY.connectFailed))
       } finally {

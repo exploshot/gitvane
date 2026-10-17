@@ -18,6 +18,7 @@ export const REMOTE_CONNECT_LIMITS = {
 export const REMOTE_CONNECT_PORT = { min: 1, max: 65535, default: 22 } as const
 export const SSH_CONFIG_PORT = 0
 const REMOTE_RECENT_SCHEME = 'remote:'
+const REMOTE_DISCONNECT_MESSAGE_PREFIX = 'remote-disconnect:'
 const REMOTE_RECENT_PARAMETERS = { user: 'user', port: 'port', label: 'label' } as const
 const REMOTE_RECENT_AUTHORITY_SEPARATOR = '//'
 const REMOTE_RECENT_QUERY_PREFIX = `?${REMOTE_RECENT_PARAMETERS.user}=`
@@ -38,6 +39,10 @@ const REMOTE_SESSION_IDENTIFIER = /^[A-Za-z0-9_-]+$/
 const REMOTE_SESSION_GRANT = /^\/[A-Za-z0-9_-]+$/
 const REMOTE_SESSION_IDENTIFIER_MIN = 16
 const REMOTE_SESSION_IDENTIFIER_MAX = 128
+
+export function remoteDisconnectMessageKey(endpoint: string): string {
+  return `${REMOTE_DISCONNECT_MESSAGE_PREFIX}${endpoint}`
+}
 
 function isRemoteSessionUri(host: string, path: string): boolean {
   const match = REMOTE_SESSION_AUTHORITY.exec(host)

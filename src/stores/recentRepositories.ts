@@ -11,7 +11,8 @@ import { WORKSPACE_COPY } from '@/constants/dashboard'
 import { REPOSITORY_UNAVAILABLE_REASON_COPY } from '@/constants/repositoryRefresh'
 import { isRecord } from '@/composables/validation'
 import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
-import { parseRemoteRecentRepositoryUri, remoteRecentRepositoryUri } from '@/constants/remoteConnect'
+import { isOpaqueRemoteRepositoryUri, parseRemoteRecentRepositoryUri, remoteRecentRepositoryKey,
+  remoteRecentRepositoryUri } from '@/constants/remoteConnect'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 
@@ -49,12 +50,18 @@ function isRecentRepository(value: unknown): value is RecentRepository {
   )
 }
 
-function normalize(entries: RecentRepository[]): RecentRepository[] {
+function recentRepositoryKey(path: string): string | null {
+  if (!isRemoteRepository(path)) return canonicalRepositoryPath(path)
+  return remoteRecentRepositoryKey(path) ?? (isOpaqueRemoteRepositoryUri(path) ? path : null)
+}
+
+function normalize(entries: RecentRepository[], onInvalid?: (path: string) => void): RecentRepository[] {
   const seen = new Set<string>()
   return [...entries]
     .sort((left, right) => right.openedAt - left.openedAt)
     .filter((entry) => {
-      const canonical = canonicalRepositoryPath(entry.path)
+      const canonical = recentRepositoryKey(entry.path)
+      if (canonical === null) { onInvalid?.(entry.path); return false }
       if (seen.has(canonical)) return false
       seen.add(canonical)
       return true
@@ -64,18 +71,19 @@ function normalize(entries: RecentRepository[]): RecentRepository[] {
       ? { path, openedAt } : { path, openedAt, availability })
 }
 
-export function readRecentRepositories(): RecentRepository[] {
+export function readRecentRepositories(onInvalid?: (path: string) => void): RecentRepository[] {
   const key = currentRecentRepositoriesKey()
   if (key === null) return []
   const entries = readStoredJson(key,
     (value): value is RecentRepository[] => Array.isArray(value) && value.every(isRecentRepository))
-  return entries === null ? [] : normalize(entries)
+  return entries === null ? [] : normalize(entries, onInvalid)
 }
 
 function applyMutation(entries: RecentRepository[], mutation: Mutation): RecentRepository[] {
   if (mutation.kind === 'snapshot') return mutation.entries
   if (mutation.kind === 'remove') return entries.filter((entry) => entry.path !== mutation.path)
-  return [mutation.entry, ...entries.filter((entry) => canonicalRepositoryPath(entry.path) !== mutation.entry.path)]
+  const key = recentRepositoryKey(mutation.entry.path)
+  return [mutation.entry, ...entries.filter((entry) => recentRepositoryKey(entry.path) !== key)]
     .slice(0, RECENT_REPOSITORIES_LIMIT)
 }
 
@@ -135,14 +143,15 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
     }
     loading = (async () => {
       try {
-        const result = await commands.loadRecentRepositories(profile, readRecentRepositories())
+        const result = await commands.loadRecentRepositories(profile, readRecentRepositories(reportInvalidEntry))
         if (result.status === 'error' || !Array.isArray(result.data) || !result.data.every(isRecentRepository)) {
           storageUnavailable.value = true
           reportFailure('load', result.status === 'error' ? result.error
             : { code: 'validation', message: WORKSPACE_COPY.invalidGrantResponse })
           return
         }
-        persisted = normalize(result.data)
+        persisted = normalize(result.data, reportInvalidEntry)
+        const needsRepair = persisted.length !== result.data.length
         repositories.value = pending.reduce(applyMutation, persisted)
         const reported = new Set<string>()
         const reportMismatch = (path: string) => {
@@ -179,6 +188,10 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
         }
         loaded = true
         storageUnavailable.value = false
+        if (needsRepair) {
+          queueMutation({ kind: 'snapshot', entries: [...repositories.value] })
+          void flush()
+        }
       } catch (reason: unknown) {
         storageUnavailable.value = true
         reportFailure('load', reason)
@@ -227,13 +240,16 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
 
   function recordRepository(path: string, openedAt = Date.now()): void {
     const record = isRemoteRepository(path) ? useRemoteConnectionsStore().recordFor(path) : null
-    if (record !== null && parseRemoteRecentRepositoryUri(path) === null
+    if (record !== null && isOpaqueRemoteRepositoryUri(path)
       && repositories.value.some((entry) => entry.path === path)
       && replaceLegacyRemoteRepository(path, path)) return
     const entry = { path: record === null ? canonicalRepositoryPath(path)
       : remoteRecentRepositoryUri({ host: record.host, user: record.user ?? '', port: record.port,
         path: record.path, label: record.label }), openedAt }
-    if (!isRecentRepository(entry)) { reportInvalidEntry(entry.path); return }
+    if (!isRecentRepository(entry) || recentRepositoryKey(entry.path) === null) {
+      reportInvalidEntry(entry.path)
+      return
+    }
     const mutation: Mutation = { kind: 'record', entry }
     repositories.value = applyMutation(repositories.value, mutation)
     queueMutation(mutation)
@@ -247,8 +263,10 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
     const path = remoteRecentRepositoryUri({ host: record.host, user: record.user ?? '', port: record.port,
       path: record.path, label: record.label })
     const entry = { path, openedAt: legacy.openedAt }
-    if (!isRecentRepository(entry)) { reportInvalidEntry(entry.path); return false }
-    const entries = repositories.value.filter((candidate) => candidate.path !== path || candidate.path === legacyPath)
+    const key = recentRepositoryKey(path)
+    if (!isRecentRepository(entry) || key === null) { reportInvalidEntry(entry.path); return false }
+    const entries = repositories.value.filter((candidate) => candidate.path === legacyPath
+      || recentRepositoryKey(candidate.path) !== key)
     const index = entries.findIndex((candidate) => candidate.path === legacyPath)
     if (index === MISSING_MUTATION_INDEX) return false
     entries.splice(index, 1, entry)
@@ -271,7 +289,10 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
   function restoreRepository(entry: RecentRepository, restoredAt = Date.now()): boolean {
     const restored = { path: canonicalRepositoryPath(entry.path),
       openedAt: Math.max(restoredAt, ...repositories.value.map((candidate) => candidate.openedAt)) }
-    if (!isRecentRepository(restored)) { reportInvalidEntry(restored.path); return false }
+    if (!isRecentRepository(restored) || recentRepositoryKey(restored.path) === null) {
+      reportInvalidEntry(restored.path)
+      return false
+    }
     const mutation: Mutation = { kind: 'record', entry: restored }
     repositories.value = applyMutation(repositories.value, mutation)
     queueMutation(mutation)
@@ -289,5 +310,6 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
   }
 
   return { repositories, storageUnavailable, displayRepositories, load, flush, recordRepository, replaceLegacyRemoteRepository,
+    reportInvalidEntry,
     removeRepository, restoreRepository, rollbackFailedMutation }
 })

@@ -7,7 +7,7 @@ import { currentRecentRepositoriesKey, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSIT
 import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
 import { REPOSITORY_UNAVAILABLE_REASON_COPY } from '@/constants/repositoryRefresh'
-import { remoteRecentRepositoryUri } from '@/constants/remoteConnect'
+import { remoteRecentRepositoryUri, SSH_CONFIG_PORT } from '@/constants/remoteConnect'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 
 const { loadRecentRepositories, replaceRecentRepositories, listRepositoryGrants } = vi.hoisted(() => ({
@@ -118,6 +118,46 @@ describe('useRecentRepositories', () => {
     expect(recent.repositories).toEqual(expected)
     expect(replaceRecentRepositories).toHaveBeenCalledTimes(1)
     expect(replaceRecentRepositories).toHaveBeenCalledWith(expect.any(String), expected)
+  })
+
+  it('collapses two spellings of one remote endpoint and records its canonical URI', async () => {
+    const draft = { host: 'box-96core', user: '', port: SSH_CONFIG_PORT,
+      path: '/home/ada/project', label: 'project' }
+    const shorthand = `remote://${draft.host}${draft.path}`
+    const canonical = remoteRecentRepositoryUri(draft)
+    const before = [{ path: shorthand, openedAt: 20 }, { path: canonical, openedAt: 10 }]
+    expect(before).toHaveLength(2)
+    loadRecentRepositories.mockResolvedValue({ status: 'ok', data: before })
+    const recent = useRecentRepositories()
+    await recent.load()
+    await recent.flush()
+    expect(recent.repositories).toEqual([{ path: shorthand, openedAt: 20 }])
+    expect(replaceRecentRepositories).toHaveBeenCalledWith(expect.any(String), [{ path: shorthand, openedAt: 20 }])
+    useRemoteConnectionsStore().connections[endpoint] = {
+      ...draft, endpoint, sessionId, incarnation: 'incarnation_12345',
+      daemonVersion: 'daemon-1', resourceBundleStatus: 'available', health: { status: 'connected' },
+    }
+
+    recent.recordRepository(endpoint, 30)
+    await recent.flush()
+
+    expect(recent.repositories).toEqual([{ path: canonical, openedAt: 30 }])
+    expect(replaceRecentRepositories).toHaveBeenCalledWith(expect.any(String), [{ path: canonical, openedAt: 30 }])
+  })
+
+  it('rejects a persisted remote with an invalid SSH host as one typed message', async () => {
+    const path = 'remote://host;command/home/ada/project'
+    loadRecentRepositories.mockResolvedValue({ status: 'ok', data: [{ path, openedAt: 1 }] })
+    const recent = useRecentRepositories()
+
+    await recent.load()
+
+    const supplied = await loadRecentRepositories.mock.results[0]?.value
+    expect(supplied.data.length).toBeGreaterThan(0)
+    expect(recent.repositories).toHaveLength(0)
+    expect(useMessagesStore().items).toMatchObject([{ key: `recent-repository-invalid:${path}`,
+      failure: { kind: 'recent-repository', code: 'validation', repository: path } }])
+    expect(useToastStore().items).toHaveLength(0)
   })
 
   it('reports a restored identity mismatch once with its path', async () => {

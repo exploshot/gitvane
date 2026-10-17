@@ -16,7 +16,7 @@ import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { parseRemoteRecentRepositoryUri, remoteRecentRepositoryUri, REMOTE_CONNECT_COPY,
-  REMOTE_CONNECT_LIMITS } from '@/constants/remoteConnect'
+  REMOTE_CONNECT_LIMITS, SSH_CONFIG_PORT } from '@/constants/remoteConnect'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -104,6 +104,32 @@ describe('GcRecentRepositories', () => {
       repository: { label: REMOTE_DRAFT.label, path: REMOTE_DRAFT.path } }))
     expect(load).toHaveBeenCalledWith(REMOTE_ENDPOINT, expect.any(String), false, false)
     expect(useRemoteConnectionsStore().recordFor(REMOTE_ENDPOINT)).not.toBeNull()
+  })
+
+  it('reopens a parameterless recent as one canonical durable entry', async () => {
+    const shorthand = 'remote://remote-host/home/ada/repo'
+    const canonical = remoteRecentRepositoryUri({ host: REMOTE_DRAFT.host, user: '', port: SSH_CONFIG_PORT,
+      path: REMOTE_DRAFT.path, label: 'repo' })
+    const { wrapper, recent, repository, messages } = mountRecent()
+    recent.repositories = [{ path: shorthand, openedAt: 1 }]
+    connect.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      repositories: [{ endpoint: REMOTE_ENDPOINT, grantId: 'grant_12345678901',
+        label: 'repo', repositoryPath: REMOTE_DRAFT.path }] } })
+    vi.spyOn(repository, 'loadRepository').mockImplementation(async repoPath => {
+      repository.$patch({ repoPath, loadState: 'ready' })
+      return { status: 'ready' }
+    })
+    await wrapper.vm.$nextTick()
+
+    await wrapper.get('.repo-open').trigger('click')
+    await flushPromises()
+
+    expect(connect).toHaveBeenCalledWith(expect.objectContaining({ host: REMOTE_DRAFT.host, user: null,
+      port: SSH_CONFIG_PORT, repository: { label: 'repo', path: REMOTE_DRAFT.path } }))
+    expect(recent.repositories).toEqual([{ path: canonical, openedAt: 1 }])
+    expect(replaceRecentRepositories).toHaveBeenCalledWith(expect.anything(), [{ path: canonical, openedAt: 1 }])
+    expect(messages.items).toHaveLength(0)
   })
 
   it('automatically reconnects a recent whose valid host resembles a session endpoint', async () => {
@@ -451,7 +477,7 @@ describe('GcRecentRepositories', () => {
 
     expect(openRepository).not.toHaveBeenCalled()
     expect(connect).not.toHaveBeenCalled()
-    expect(load).toHaveBeenCalledWith(REMOTE_ENDPOINT, expect.any(String), false, false, REMOTE_ENDPOINT)
+    expect(load).toHaveBeenCalledWith(REMOTE_ENDPOINT, expect.any(String), false, false)
     expect(recent.repositories).toHaveLength(1)
     expect(recent.repositories[0]?.path).toBe(REMOTE_RECENT_URI)
     expect(replaceRecentRepositories).toHaveBeenCalledTimes(1)

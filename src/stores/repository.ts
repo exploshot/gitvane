@@ -2423,7 +2423,7 @@ export const useRepositoryStore = defineStore('repository', {
       return true
     },
     loadRepository(repoPath: string, tabId: TabId | null = null, reloadGranted = false,
-      publishFailure = true, replaceRecentPath: string | null = null): Promise<RepositoryLoadResult> {
+      publishFailure = true): Promise<RepositoryLoadResult> {
       const scope = tabId ?? this.activeTabId
       if (scope === null) return Promise.resolve({ status: 'unavailable', error: null })
       const recents = useRecentRepositories()
@@ -2444,7 +2444,7 @@ export const useRepositoryStore = defineStore('repository', {
           return
         }
         for (let attempt = 0; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
-          await this.performRepositoryLoad(repoPath, scope, publication, publishFailure, replaceRecentPath)
+          await this.performRepositoryLoad(repoPath, scope, publication, publishFailure)
           const loaded = this.resolveTab(scope)
           const failure = loaded?.state.error ?? loaded?.state.graphLoadError ?? null
           if (loaded?.state.repoPath !== repoPath || failure === null || !TRANSIENT_READ_CODES.has(failure.code)) return
@@ -2655,7 +2655,7 @@ export const useRepositoryStore = defineStore('repository', {
       return loadEntries(toRaw(this)).get(tabId)?.result ?? null
     },
     async performRepositoryLoad(repoPath: string, scope: TabId, publication: RepositoryFailurePublication,
-      publishFailure = true, replaceRecentPath: string | null = null): Promise<void> {
+      publishFailure = true): Promise<void> {
       const tab = this.resolveTab(scope)
       if (tab === null) return
       tab.state.branchCheckoutError = null
@@ -2874,8 +2874,7 @@ export const useRepositoryStore = defineStore('repository', {
           publishRemoteEntriesFailure(repoPath, error, async () => { await this.loadRemoteEntries(scope) })
         }
       })
-      if (replaceRecentPath === null) useRecentRepositories().recordRepository(repoPath)
-      else useRecentRepositories().replaceLegacyRemoteRepository(replaceRecentPath, repoPath)
+      useRecentRepositories().recordRepository(repoPath)
     },
   },
 })

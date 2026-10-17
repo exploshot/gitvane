@@ -45,6 +45,8 @@ describe('useRemoteConnectionsStore connect', () => {
     expect(parseRemoteRecentRepositoryUri('remote://box-96core/home/ada/../other?user=ada&port=22&label=gitvane')).toBeNull()
     expect(parseRemoteRecentRepositoryUri(`${uri}&user=other`)).toBeNull()
     expect(parseRemoteRecentRepositoryUri(`${uri}#fragment`)).toBeNull()
+    expect(parseRemoteRecentRepositoryUri('remote://host;command/home/repo')).toBeNull()
+    expect(parseRemoteRecentRepositoryUri('remote://box-96core/home/repo?user=ada%3Bcommand&port=0&label=repo')).toBeNull()
   })
 
   it.each(['HOST-A', '256.256.256.256'])('preserves the accepted SSH host %s in a recent URI', host => {

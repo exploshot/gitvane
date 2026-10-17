@@ -6,7 +6,7 @@ import {
   isRemotePort, isRemoteProtocolText, isRemoteRepositoryPath, isRemoteSshLabel,
   REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY, REMOTE_CONNECTION_BANNER_COPY, REMOTE_CONNECT_LIMITS, REMOTE_CONNECT_SCHEMA_VERSION,
   REMOTE_HOST_SPECS_SCHEMA_VERSION, REMOTE_REPOSITORY_LISTENER_TASK_KEY, SSH_CONFIG_PORT,
-  remoteConnectFailureDetails, remoteRecentRepositoryUri,
+  remoteConnectFailureDetails, remoteRecentRepositoryKey, remoteRecentRepositoryUri,
 } from '@/constants/remoteConnect'
 import { isRemoteRepository, remoteInvalidationAllowed } from '@/composables/remoteRepositoryEvents'
 import { remoteLossDetails } from '@/composables/remoteConnectionPresentation'
@@ -176,10 +176,12 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       return (path: string): string | null => {
         const existing = state.connections[path]
         if (existing !== undefined && existing.health.status !== 'disconnected') return path
-        const record = Object.values(state.connections).find(candidate => remoteRecentRepositoryUri({
+        const key = remoteRecentRepositoryKey(path)
+        if (key === null) return null
+        const record = Object.values(state.connections).find(candidate => remoteRecentRepositoryKey(remoteRecentRepositoryUri({
           host: candidate.host, user: candidate.user ?? '', port: candidate.port,
           path: candidate.path, label: candidate.label,
-        }) === path && candidate.health.status !== 'disconnected')
+        })) === key && candidate.health.status !== 'disconnected')
         return record?.endpoint ?? null
       }
     },

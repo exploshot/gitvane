@@ -55,6 +55,13 @@ function isRemoteSessionUri(host: string, path: string): boolean {
     && grant.length >= REMOTE_SESSION_IDENTIFIER_MIN && grant.length <= REMOTE_SESSION_IDENTIFIER_MAX
 }
 
+export function isOpaqueRemoteRepositoryUri(uri: string): boolean {
+  const prefix = `${REMOTE_RECENT_SCHEME}${REMOTE_RECENT_AUTHORITY_SEPARATOR}`
+  if (!uri.startsWith(prefix)) return false
+  const pathStart = uri.indexOf('/', prefix.length)
+  return pathStart >= 0 && isRemoteSessionUri(uri.slice(prefix.length, pathStart), uri.slice(pathStart))
+}
+
 export interface RemoteRecentConnection {
   host: string
   user: string
@@ -107,6 +114,12 @@ export function parseRemoteRecentRepositoryUri(path: string): RemoteRecentConnec
     || label === null || !isRemoteProtocolText(label)) return null
   const connection = { host: authority, user, port, path: repositoryPath, label }
   return remoteRecentRepositoryUri(connection) === path ? connection : null
+}
+
+export function remoteRecentRepositoryKey(path: string): string | null {
+  const connection = parseRemoteRecentRepositoryUri(path)
+  return connection === null ? null
+    : JSON.stringify([connection.host, connection.user, connection.port, connection.path])
 }
 // see NGG-272: below this host count the list stays scannable without a filter.
 export const SSH_HOST_FILTER_MIN_COUNT = 6

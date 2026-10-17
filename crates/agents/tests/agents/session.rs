@@ -1755,6 +1755,7 @@ struct FakeBackend {
     log: Log,
     failure: Option<Failure>,
     change_before_restore: Arc<Mutex<Option<RestoreCacheChange>>>,
+    change_after_restore: Arc<Mutex<Option<(PathBuf, Vec<u8>)>>>,
     stop_fails: Arc<AtomicBool>,
     console_fails: Arc<AtomicBool>,
     in_process_vm_active: Arc<AtomicBool>,
@@ -1798,11 +1799,15 @@ impl SessionBackend for FakeBackend {
 
     fn launch(
         &self,
-        _spec: &SessionSpec,
+        spec: &mut SessionSpec,
         share: &agents::microvm::share::WorktreeShare,
         scratch: &agents::microvm::overlay::ScratchLayer,
     ) -> Result<BackendHandle> {
         self.log.lock().expect("log").push("launch");
+        if let Some((path, bytes)) = self.change_after_restore.lock().expect("late change").take() {
+            fs::write(path, bytes).expect("change published image after restore");
+            spec.prepare_device_plan_for_test(share, scratch)?;
+        }
         if self.failure == Some(Failure::PendingLaunch) {
             let (ready, signal) = &*self.launch_gate;
             let mut released = ready.lock().expect("launch gate");
@@ -2904,6 +2909,7 @@ struct Fixture {
     spec: SessionSpec,
     log: Log,
     change_before_restore: Arc<Mutex<Option<RestoreCacheChange>>>,
+    change_after_restore: Arc<Mutex<Option<(PathBuf, Vec<u8>)>>>,
     records: Arc<Mutex<Vec<MicroVmRecord>>>,
     profile_frames: Arc<Mutex<Vec<Vec<u8>>>>,
     egress_replies: EgressReplies,
@@ -3077,6 +3083,7 @@ impl Fixture {
         .expect("spec");
         let log = Arc::new(Mutex::new(Vec::new()));
         let change_before_restore = Arc::new(Mutex::new(None));
+        let change_after_restore = Arc::new(Mutex::new(None));
         let records = Arc::new(Mutex::new(Vec::new()));
         let profile_frames = Arc::new(Mutex::new(Vec::new()));
         let egress_replies = Arc::new(Mutex::new(Vec::new()));
@@ -3104,6 +3111,7 @@ impl Fixture {
             log: Arc::clone(&log),
             failure,
             change_before_restore: Arc::clone(&change_before_restore),
+            change_after_restore: Arc::clone(&change_after_restore),
             stop_fails: Arc::clone(&stop_fails),
             console_fails: Arc::clone(&console_fails),
             in_process_vm_active: Arc::clone(&in_process_vm_active),
@@ -3163,6 +3171,7 @@ impl Fixture {
             spec,
             log,
             change_before_restore,
+            change_after_restore,
             records,
             profile_frames,
             egress_replies,
@@ -4642,6 +4651,7 @@ enum RestoreChangeKind {
     None,
     Evict,
     Corrupt,
+    LateCorrupt,
 }
 
 async fn launch_with_published_setup_image(change: RestoreChangeKind) {
@@ -4701,6 +4711,18 @@ async fn launch_with_published_setup_image(change: RestoreChangeKind) {
                         .join(format!("{snapshot_key}.img")),
                     corrupt,
                 ));
+        }
+        RestoreChangeKind::LateCorrupt => {
+            let mut corrupt = bytes.clone();
+            corrupt[SETUP_MARKER_OFFSET] ^= SETUP_MARKER_BYTE;
+            *fixture.change_after_restore.lock().expect("late change") = Some((
+                fixture
+                    ._root
+                    .path()
+                    .join("agent-environment-cache")
+                    .join(format!("{snapshot_key}.img")),
+                corrupt,
+            ));
         }
     }
     let context = RunContext {
@@ -4762,10 +4784,30 @@ async fn launch_with_published_setup_image(change: RestoreChangeKind) {
         }),
         restored_environment_key: Some(snapshot_key.clone()),
     };
+    let artifacts = if change == RestoreChangeKind::LateCorrupt {
+        fs::write(fixture._root.path().join("kernel"), WORKER_KERNEL_BYTES).expect("plan kernel");
+        SessionArtifacts::new(
+            SessionArtifactFiles {
+                manifest: fixture._root.path().join("manifest"),
+                manifest_bytes: WORKER_MANIFEST_BYTES.len() as u64,
+                kernel: fixture._root.path().join("kernel"),
+                kernel_sha256: sha2::Sha256::digest(WORKER_KERNEL_BYTES).into(),
+                kernel_bytes: WORKER_KERNEL_BYTES.len() as u64,
+                base_disk: fixture.base_path.clone(),
+                base_disk_sha256: sha2::Sha256::digest(BASE_BYTES).into(),
+                base_disk_bytes: BASE_BYTES.len() as u64,
+            },
+            None,
+            fixture._root.path().join("runtime"),
+        )
+        .expect("plan artifacts")
+    } else {
+        fixture.artifacts.clone()
+    };
     let runner = MicroVmRunner::new(
         GuestArchitecture::X86_64,
         MANIFEST_DIGEST.to_owned(),
-        fixture.artifacts,
+        artifacts,
         fixture.scratch_root,
         fixture.limits,
         REVISION,
@@ -4810,6 +4852,12 @@ async fn evicted_setup_image_before_scratch_copy_runs_setup_cold() {
 #[tokio::test]
 async fn changed_setup_image_before_scratch_copy_runs_setup_cold() {
     launch_with_published_setup_image(RestoreChangeKind::Corrupt).await;
+}
+
+#[cfg(target_arch = "x86_64")]
+#[tokio::test]
+async fn changed_setup_image_after_scratch_copy_runs_setup_cold() {
+    launch_with_published_setup_image(RestoreChangeKind::LateCorrupt).await;
 }
 
 async fn setup_start_refusal(reply: Vec<u8>, stop_fails: bool) -> Error {
@@ -7436,7 +7484,7 @@ impl SessionBackend for DelayedNativeBackend {
 
     fn launch(
         &self,
-        spec: &SessionSpec,
+        spec: &mut SessionSpec,
         share: &agents::microvm::share::WorktreeShare,
         scratch: &ScratchLayer,
     ) -> Result<BackendHandle> {

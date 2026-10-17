@@ -50,6 +50,7 @@ const UNCONFINED_PARENT_PROFILE: &str = "unconfined";
 const COMPLAIN_PARENT_PROFILE: &str = "gitvane (complain)";
 const DIFFERENT_PARENT_PROFILE: &str = "another-profile (enforce)";
 const SNAPSHOT_MARKER: &str = "snapshot-enabled";
+const LATE_TEMPLATE_CHANGE: &str = "late-template-change";
 const SNAPSHOT_REQUEST_LOG: &str = "snapshot-request";
 const SNAPSHOT_SECRET: &[u8] = b"snapshot-profile-secret";
 const SNAPSHOT_NONCE: &[u8] = b"snapshot-challenge-nonce";
@@ -68,6 +69,13 @@ def option(name):
     return sys.argv[index + 1]
 
 Path('@ARGS@').write_text('\n'.join(sys.argv[1:]))
+late_change = Path('@LATE_TEMPLATE_CHANGE@')
+if late_change.exists():
+    target = Path(late_change.read_text())
+    image = bytearray(target.read_bytes())
+    image[0] ^= 1
+    target.write_bytes(image)
+    late_change.unlink()
 if '--shared-dir' in sys.argv:
     shared = option('--shared-dir')
     assert shared == '.'
@@ -296,6 +304,10 @@ fn fixture() -> Fixture {
             .replace("@PID@", &root.path().join(format!("{name}.pid")).display().to_string())
             .replace("@HANDSHAKE@", &root.path().join("handshake").display().to_string())
             .replace("@SNAPSHOT_MARKER@", &root.path().join(SNAPSHOT_MARKER).display().to_string())
+            .replace(
+                "@LATE_TEMPLATE_CHANGE@",
+                &root.path().join(LATE_TEMPLATE_CHANGE).display().to_string(),
+            )
             .replace(
                 "@SNAPSHOT_REQUEST_LOG@",
                 &root.path().join(SNAPSHOT_REQUEST_LOG).display().to_string(),
@@ -719,6 +731,35 @@ fn snapshot_request_and_published_files_exclude_task_material() {
         VmStartKind::ColdBootFallback(SnapshotFallbackReason::Invalid)
     );
     fallback.stop(Duration::from_secs(1)).expect("fallback stop");
+}
+
+#[test]
+fn late_template_scratch_change_restores_source_before_cold_boot() {
+    let fixture = fixture();
+    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
+    let plan = fixture.plan();
+    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let host = FakeHost::new();
+    let first = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .expect("publish template");
+    first.stop(Duration::from_secs(1)).expect("stop first launch");
+    let template = fixture.runtime.join("snapshots").join(sidecars.snapshot_key(&plan));
+    let image = template.join("scratch.raw");
+    assert_eq!(fs::read(&image).expect("original template"), SCRATCH);
+    fs::write(
+        fixture.root.path().join(LATE_TEMPLATE_CHANGE),
+        image.to_str().expect("template path"),
+    )
+    .expect("schedule change after digest check");
+    let fallback = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .expect("cold launch after late template change");
+    assert_eq!(
+        fallback.start_timing().expect("timing").kind,
+        VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed)
+    );
+    assert_eq!(fs::read(fixture.root.path().join("scratch")).expect("attached scratch"), SCRATCH);
+    assert_ne!(fs::read(image).expect("changed template"), SCRATCH);
+    fallback.stop(Duration::from_secs(1)).expect("stop fallback");
 }
 
 #[test]

@@ -304,6 +304,14 @@ impl ScratchLayer {
         Ok(Some(source))
     }
 
+    pub fn reset_environment(&self) -> Result<()> {
+        let bytes = self.scratch.metadata().map_err(|_| failed(MicroVmStage::Boot))?.len();
+        self.scratch.set_len(0).map_err(|_| failed(MicroVmStage::Boot))?;
+        fallocate(&self.scratch, FallocateFlags::empty(), 0, bytes)
+            .map_err(|_| failed(MicroVmStage::Boot))?;
+        self.scratch.sync_all().map_err(|_| failed(MicroVmStage::Boot))
+    }
+
     pub fn publish_environment(&self, cache: &AgentEnvironmentCache, key: &str) -> Result<()> {
         let length = self.scratch.metadata().map_err(|_| failed(MicroVmStage::Stream))?.len();
         let mut snapshot = cache.stage_image()?;

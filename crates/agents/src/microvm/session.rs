@@ -1118,6 +1118,55 @@ impl SessionSpec {
         self
     }
 
+    fn device_plan(
+        &self,
+        share: &WorktreeShare,
+        scratch: &ScratchLayer,
+        restored_source: Option<&std::fs::File>,
+    ) -> Result<DevicePlan> {
+        self.artifacts.device_plan(DevicePlanRequest {
+            session_id: self.description.session_id.clone(),
+            architecture: self.description.architecture,
+            scratch_disk: scratch.scratch_path(),
+            share: self.worktree.canonical_path.clone(),
+            resources: GuestResources {
+                vcpus: self.limits.vcpus,
+                memory_bytes: self.limits.memory_bytes,
+                scratch_bytes: self.limits.scratch_bytes,
+            },
+            held_share: Some(share.directory()?),
+            restored_source,
+            read_only_share: false,
+        })
+    }
+
+    fn prepare_device_plan(
+        &mut self,
+        share: &WorktreeShare,
+        scratch: &ScratchLayer,
+    ) -> Result<DevicePlan> {
+        match self.device_plan(share, scratch, self.restored_source.as_ref()) {
+            Err(Error::AgentRun { reason: AgentRunError::EnvironmentRestoreUnavailable })
+                if self.restored_source.is_some() =>
+            {
+                scratch.reset_environment()?;
+                self.restored_source = None;
+                self.restored_environment = None;
+                self.device_plan(share, scratch, None)
+            }
+            result => result,
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn prepare_device_plan_for_test(
+        &mut self,
+        share: &WorktreeShare,
+        scratch: &ScratchLayer,
+    ) -> Result<DevicePlan> {
+        self.prepare_device_plan(share, scratch)
+    }
+
     pub fn with_egress_account_id(
         mut self,
         account_id: Option<shared_types::account_registry::AccountId>,
@@ -1146,7 +1195,7 @@ pub trait SessionBackend: Send + Sync {
     fn verify_sandbox(&self, spec: &SessionSpec) -> Result<()>;
     fn launch(
         &self,
-        spec: &SessionSpec,
+        spec: &mut SessionSpec,
         share: &WorktreeShare,
         scratch: &ScratchLayer,
     ) -> Result<BackendHandle>;
@@ -1531,7 +1580,7 @@ impl StartupGuard {
         result
     }
 
-    fn launch(&mut self, spec: &SessionSpec) -> Result<Arc<BackendHandle>> {
+    fn launch(&mut self, spec: &mut SessionSpec) -> Result<Arc<BackendHandle>> {
         let share = self.share.as_ref().ok_or_else(|| failed(MicroVmStage::Boot, &self.id))?;
         let scratch = self.scratch.as_ref().ok_or_else(|| failed(MicroVmStage::Boot, &self.id))?;
         share.revalidate()?;
@@ -1721,8 +1770,7 @@ impl MicroVmSession {
         } else {
             None
         };
-        let restored_environment = restored_source.is_some();
-        if !restored_environment {
+        if restored_source.is_none() {
             spec.restored_environment = None;
         }
         spec.restored_source = restored_source;
@@ -1751,12 +1799,13 @@ impl MicroVmSession {
         }
         let launch_id = spec.description.session_id.clone();
         let launched = tokio::task::spawn_blocking(move || {
-            let result = guard.launch(&spec);
+            let result = guard.launch(&mut spec);
             (guard, spec, result)
         })
         .await
         .map_err(|_| failed(MicroVmStage::Boot, &launch_id))?;
         let (mut guard, spec, launched) = launched;
+        let restored_environment = spec.restored_source.is_some();
         let backend = match launched {
             Ok(backend) => backend,
             Err(error) => return guard.abort(error).await,
@@ -3700,25 +3749,12 @@ impl SessionBackend for NativeSessionBackend {
 
     fn launch(
         &self,
-        spec: &SessionSpec,
+        spec: &mut SessionSpec,
         share: &WorktreeShare,
         scratch: &ScratchLayer,
     ) -> Result<BackendHandle> {
         share.revalidate()?;
-        let plan = spec.artifacts.device_plan(DevicePlanRequest {
-            session_id: spec.description.session_id.clone(),
-            architecture: spec.description.architecture,
-            scratch_disk: scratch.scratch_path(),
-            share: spec.worktree.canonical_path.clone(),
-            resources: GuestResources {
-                vcpus: spec.limits.vcpus,
-                memory_bytes: spec.limits.memory_bytes,
-                scratch_bytes: spec.limits.scratch_bytes,
-            },
-            held_share: Some(share.directory()?),
-            restored_source: spec.restored_source.as_ref(),
-            read_only_share: false,
-        })?;
+        let plan = spec.prepare_device_plan(share, scratch)?;
         #[cfg(target_os = "linux")]
         {
             let directory =

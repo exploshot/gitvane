@@ -359,6 +359,7 @@ impl LinuxBackend {
                 if snapshot.path().is_none() || matches!(error, Error::MicroVmRefused { .. }) {
                     return Err(error);
                 }
+                super::backend::restore_scratch_source(plan)?;
                 let directory = private_runtime_dir(runtime_dir, session_id.as_str(), &session_id)?;
                 driver = LinuxDriver {
                     session_id: session_id.clone(),

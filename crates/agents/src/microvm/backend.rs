@@ -15,7 +15,7 @@ use std::{
 
 use rustix::fs::{Mode, OFlags, open};
 use sha2::{Digest, Sha256};
-use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
+use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::microvm::{GuestArchitecture, GuestExit, read_bounded_sha256};
 
 pub const MIN_VCPUS: u8 = 1;
@@ -376,13 +376,14 @@ impl DevicePlan {
                 })?
                 .len();
             if source_length != spec.scratch_bytes {
-                return Err(refusal(MicroVmStage::Mount, MicroVmRefusal::DiskLimit));
+                return Err(Error::AgentRun {
+                    reason: AgentRunError::EnvironmentRestoreUnavailable,
+                });
             }
             let source_digest = disk_digest(source, &spec.session_id)?;
             if disk_digest(&scratch_file, &spec.session_id)? != source_digest {
-                return Err(Error::MicroVmFailed {
-                    stage: MicroVmStage::Boot,
-                    session_id: spec.session_id.clone(),
+                return Err(Error::AgentRun {
+                    reason: AgentRunError::EnvironmentRestoreUnavailable,
                 });
             }
             let source = source.try_clone().map_err(|_| Error::MicroVmFailed {
@@ -557,6 +558,21 @@ pub(crate) fn disk_digest(
         offset += count as u64;
     }
     Ok(digest.finalize().into())
+}
+
+pub(crate) fn restore_scratch_source(plan: &DevicePlan) -> Result<()> {
+    let (_, _, scratch) = plan.artifact_files();
+    if disk_digest(scratch, plan.session_id())? == plan.scratch_digest() {
+        return Ok(());
+    }
+    copy_sparse(plan.scratch_source(), scratch, plan.session_id())?;
+    if disk_digest(scratch, plan.session_id())? != plan.scratch_digest() {
+        return Err(Error::MicroVmFailed {
+            stage: MicroVmStage::Boot,
+            session_id: plan.session_id().clone(),
+        });
+    }
+    Ok(())
 }
 
 fn pin_scratch_source(
@@ -853,7 +869,10 @@ pub fn publish_macos_template_for_test(
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]
-pub fn prepare_macos_launch_scratch_for_test(plan: &DevicePlan, snapshot: &Path) -> Result<()> {
+pub fn prepare_macos_launch_scratch_for_test(
+    plan: &DevicePlan,
+    snapshot: &Path,
+) -> Result<VmStartKind> {
     super::macos::prepare_launch_scratch_for_test(plan, snapshot)
 }
 

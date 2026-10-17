@@ -33,7 +33,8 @@ use tempfile::TempDir;
 use super::backend::{
     BackendDriver, BackendHandle, ConsoleTail, Device, DevicePlan, EGRESS_PORT, GuestExitFuture,
     KERNEL_COMMAND_LINE, RELAY_PORT, SHA256_BYTES, ShareBinding, SnapshotFallbackReason,
-    VmStartKind, VmStartTiming, VmStream, copy_sparse, disk_digest, verify_digest,
+    VmStartKind, VmStartTiming, VmStream, copy_sparse, disk_digest, restore_scratch_source,
+    verify_digest,
 };
 use super::overlay::{STAGED_SCRATCH_FILE_NAME, StagedScratch};
 
@@ -91,7 +92,7 @@ impl VzActor {
             TemplateState::Fallback(SnapshotFallbackReason::Unsupported)
         };
         let template = checked_template_setup(plan, &snapshot, template)?;
-        prepare_launch_scratch(plan, &snapshot, &template)?;
+        let template = prepare_launch_scratch(plan, &snapshot, template)?;
         let (staged_artifacts, staged_scratch, devices) = stage_artifacts(plan)?;
         let (mut actor, save_supported) =
             Self::build(plan, staged_artifacts, staged_scratch, devices, snapshot_supported)?;
@@ -526,41 +527,63 @@ fn checked_template_setup(
     }
 }
 
-fn copy_template_scratch(plan: &DevicePlan, snapshot: &Path) -> Result<()> {
+fn copy_template_scratch(plan: &DevicePlan, snapshot: &Path) -> Result<bool> {
     let path = snapshot.join(TEMPLATE_SCRATCH);
     if !snapshot_file_valid(&path)? {
-        return Err(failure(MicroVmStage::Boot, plan.session_id()));
+        return Ok(false);
     }
-    let source = File::open(path).map_err(|_| failure(MicroVmStage::Boot, plan.session_id()))?;
+    let source = match File::open(path) {
+        Ok(source) => source,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(_) => return Err(failure(MicroVmStage::Boot, plan.session_id())),
+    };
     let (_, _, scratch) = plan.artifact_files();
     let expected =
         scratch.metadata().map_err(|_| failure(MicroVmStage::Boot, plan.session_id()))?.len();
     if source.metadata().map_err(|_| failure(MicroVmStage::Boot, plan.session_id()))?.len()
         != expected
     {
-        return Err(failure(MicroVmStage::Boot, plan.session_id()));
+        return Ok(false);
     }
-    copy_sparse(&source, scratch, plan.session_id())?;
+    if disk_digest(&source, plan.session_id())? != plan.scratch_digest() {
+        return Ok(false);
+    }
+    if let Err(error) = copy_sparse(&source, scratch, plan.session_id()) {
+        if disk_digest(&source, plan.session_id())? == plan.scratch_digest() {
+            return Err(error);
+        }
+        restore_scratch_source(plan)?;
+        return Ok(false);
+    }
     if disk_digest(scratch, plan.session_id())? != plan.scratch_digest() {
-        return Err(failure(MicroVmStage::Boot, plan.session_id()));
+        restore_scratch_source(plan)?;
+        return Ok(false);
     }
-    Ok(())
+    Ok(true)
 }
 
 fn prepare_launch_scratch(
     plan: &DevicePlan,
     snapshot: &Path,
-    template: &TemplateState,
-) -> Result<()> {
-    if matches!(template, TemplateState::Ready { .. }) {
-        copy_template_scratch(plan, snapshot)?;
+    template: TemplateState,
+) -> Result<TemplateState> {
+    match template {
+        TemplateState::Ready { .. } if !copy_template_scratch(plan, snapshot)? => {
+            Ok(TemplateState::Fallback(plan.scratch_mismatch_reason()))
+        }
+        state => Ok(state),
     }
-    Ok(())
 }
 
 #[cfg(feature = "test-support")]
-pub(crate) fn prepare_launch_scratch_for_test(plan: &DevicePlan, snapshot: &Path) -> Result<()> {
-    prepare_launch_scratch(plan, snapshot, &TemplateState::Ready { built_now: false })
+pub(crate) fn prepare_launch_scratch_for_test(
+    plan: &DevicePlan,
+    snapshot: &Path,
+) -> Result<VmStartKind> {
+    Ok(match prepare_launch_scratch(plan, snapshot, TemplateState::Ready { built_now: false })? {
+        TemplateState::Ready { .. } => VmStartKind::Restore,
+        TemplateState::Fallback(reason) => VmStartKind::ColdBootFallback(reason),
+    })
 }
 
 #[cfg(feature = "test-support")]

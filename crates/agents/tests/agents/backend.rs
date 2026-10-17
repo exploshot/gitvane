@@ -22,7 +22,7 @@ use agents::microvm::preview::{
 use agents::microvm::session::{DevicePlanRequest, SessionArtifactFiles, SessionArtifacts};
 use agents::microvm::task_protocol::MAX_PROCESS_CAP;
 use sha2::{Digest, Sha256};
-use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage};
+use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage};
 use shared_types::microvm::{GuestArchitecture, GuestExit};
 use shared_types::preview::{GuestLiveness, PreviewGuestLimits};
 use std::fs;
@@ -136,6 +136,24 @@ fn restored_setup_uses_the_published_image_without_a_new_scratch_copy() {
     fs::write(root.path().join("scratch"), CHANGED_SCRATCH_BYTES).expect("change run scratch");
     assert_eq!(plan.scratch_digest(), Sha256::digest(SCRATCH_BYTES).into());
     assert_eq!(plan.scratch_source().metadata().expect("held source").nlink(), 0);
+}
+
+#[test]
+fn changed_published_source_after_scratch_copy_is_unavailable_for_restore() {
+    let (root, spec) = fixture();
+    let published = root.path().join("published.img");
+    fs::write(&published, SCRATCH_BYTES).expect("published image");
+    let source = fs::File::open(&published).expect("open published image");
+    let share = fs::File::open(root.path().join("share")).expect("open share");
+    fs::write(&published, CHANGED_SCRATCH_BYTES).expect("change published image after copy");
+    let error = DevicePlan::from_spec_with_restored_source(&spec, &share, &source)
+        .err()
+        .expect("changed source must refuse restore");
+    assert!(matches!(
+        error,
+        Error::AgentRun { reason: AgentRunError::EnvironmentRestoreUnavailable }
+    ));
+    assert_eq!(fs::read(root.path().join("scratch")).expect("copied image"), SCRATCH_BYTES);
 }
 
 #[test]
@@ -318,6 +336,22 @@ fn restored_setup_survives_macos_backend_launch_preparation() {
             agents::microvm::backend::SnapshotFallbackReason::SetupDiskMismatch
         )
     );
+    fs::write(template.join(TEMPLATE_SCRATCH), &restored).expect("restore template setup");
+    assert_eq!(
+        macos_template_setup_kind_for_test(&plan, &template).expect("checked setup"),
+        VmStartKind::Restore
+    );
+    fs::write(template.join(TEMPLATE_SCRATCH), SCRATCH_BYTES)
+        .expect("change template after setup check");
+    fs::write(&scratch, &restored).expect("original restored scratch");
+    assert_eq!(
+        prepare_macos_launch_scratch_for_test(&plan, &template).expect("late template fallback"),
+        VmStartKind::ColdBootFallback(
+            agents::microvm::backend::SnapshotFallbackReason::SetupDiskMismatch
+        )
+    );
+    assert_eq!(fs::read(&scratch).expect("fallback scratch"), restored);
+    fs::write(&scratch, SCRATCH_BYTES).expect("fresh scratch");
     let fresh_plan = DevicePlan::from_spec(&spec).expect("fresh plan");
     assert_ne!(plan.snapshot_key(), fresh_plan.snapshot_key());
     prepare_macos_launch_scratch_for_test(&fresh_plan, &template).expect("fresh preparation");

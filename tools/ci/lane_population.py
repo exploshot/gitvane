@@ -124,6 +124,20 @@ SERIAL_BUDGET_TESTS = {
     'providers/providers_integration': (
         'credential_store::retry_replaces_a_timed_out_pending_call',
     ),
+    'providers-remote/daemon_artifact': (
+        'artifact_verification_rejects_missing_links_directories_and_fifos_without_blocking',
+    ),
+    'providers-remote/ssh_destination': (
+        'hanging_ssh_configuration_is_stopped',
+        'timed_out_descendant_does_not_retain_the_reader_pipe',
+        'oversized_ssh_configuration_stops_the_child_immediately',
+    ),
+    'providers-remote/ssh_directory': (
+        'a_stalled_session_times_out_within_its_deadline',
+    ),
+    'providers-remote/ssh_probe': (
+        'inherited_pipes_are_bounded_after_the_direct_child_exits',
+    ),
     'review-analysis/analysis_scale': (
         'measures_analysis_scale_phase_budgets',
         'records_authoritative_diff_for_bounded_review_inventory',
@@ -187,8 +201,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-core', 'review_analysis', 15),
     ('review-analysis', 'ordering', 76),
 )
-TOOLS_CI_TEST_COUNT = 475
-TOOLS_CI_TEST_DIGEST = 'e5bc0fcfbcd67c4c37fe409be275d640e912c8b69a58141ed10f7046d7191ae2'
+TOOLS_CI_TEST_COUNT = 478
+TOOLS_CI_TEST_DIGEST = 'd92f4a50577ce766c7a66f3fad3240cda3cda1d15aa02ec56c6e234f718065d8'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',

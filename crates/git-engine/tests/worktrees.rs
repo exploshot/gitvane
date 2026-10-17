@@ -2087,7 +2087,7 @@ fn prune_removes_validated_staged_checkout_snapshot() {
 #[cfg(unix)]
 #[test]
 fn prune_keeps_marker_when_recorded_quarantine_has_no_staged_provenance() {
-    let fixture = build_fixture("prune-recorded-quarantine-after-stage-delete");
+    let fixture = build_fixture_at(tempfile::tempdir().unwrap().keep());
     let added = git_engine::add_worktree(
         repo_path(&fixture),
         FEATURE_WORKTREE_NAME,

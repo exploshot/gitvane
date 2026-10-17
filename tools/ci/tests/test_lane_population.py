@@ -4,6 +4,7 @@ import hashlib
 import io
 import re
 import tempfile
+import tomllib
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -20,6 +21,87 @@ MIN_WORKSPACE_RUNTIME_TESTS = 500
 EXPECTED_LIVE_OUTCOME_PRODUCERS = 9
 
 
+def has_elapsed_upper_bound(body, parser):
+    aliases = set()
+    for position in range(len(body) - 4):
+        if body[position] != 'let':
+            continue
+        binding = position + 1 + (body[position + 1] == 'mut')
+        if body[binding + 1] != '=' or ';' not in body[binding + 2:]:
+            continue
+        end = body.index(';', binding + 2)
+        if any(body[offset:offset + 4] == ['.', 'elapsed', '(', ')']
+               for offset in range(binding + 2, end)):
+            aliases.add(body[binding])
+    for position in range(len(body) - 2):
+        if body[position:position + 3] != ['assert', '!', '(']:
+            continue
+        assertion, _ = parser.balanced(body, position + 2, '(', ')')
+        expression = parser.attribute_arguments(assertion)[0]
+        boundaries = [0]
+        boundaries.extend(offset + 2 for offset in range(len(expression) - 1)
+                          if expression[offset:offset + 2] in (['&', '&'], ['|', '|']))
+        boundaries.append(len(expression))
+        for offset, operator in enumerate(expression):
+            if operator not in ('<', '>'):
+                continue
+            start = max(boundary for boundary in boundaries if boundary <= offset)
+            end = min(boundary for boundary in boundaries if boundary > offset)
+            side = (expression[start:offset] if operator == '<'
+                    else expression[offset + 1:end])
+            if (any(side[start:start + 4] == ['.', 'elapsed', '(', ')']
+                    for start in range(len(side) - 3))
+                    or aliases.intersection(side)):
+                return True
+    return False
+
+
+def elapsed_budget_names(source, parser, features):
+    names = set()
+    items = parser.tokens(source)
+    if 'elapsed' not in items:
+        return names
+
+    def visit(items):
+        index = 0
+        while index < len(items):
+            if items[index:index + 3] == ['#', '!', '[']:
+                attribute, index = parser.balanced(items, index + 2, '[', ']')
+                if not parser.enabled([attribute], features):
+                    return
+                continue
+            attributes, start = parser.attributes(items, index)
+            attributes = parser.effective_attributes(attributes, features)
+            if not parser.enabled(attributes, features):
+                index = parser.skip_item(items, start)
+                continue
+            cursor = start
+            if items[cursor:cursor + 1] == ['pub']:
+                cursor += 1
+                if items[cursor:cursor + 1] == ['(']:
+                    _, cursor = parser.balanced(items, cursor, '(', ')')
+            while items[cursor:cursor + 1] in (['async'], ['unsafe'], ['const']):
+                cursor += 1
+            if items[cursor:cursor + 1] == ['mod'] and items[cursor + 2:cursor + 3] == ['{']:
+                nested, index = parser.balanced(items, cursor + 2, '{', '}')
+                visit(nested)
+                continue
+            if items[cursor:cursor + 1] == ['fn'] and parser.test_attribute(attributes):
+                name = items[cursor + 1]
+                while cursor < len(items) and items[cursor] != '{':
+                    cursor += 1
+                if cursor == len(items):
+                    raise ValueError(f'{name}: missing test body')
+                body, index = parser.balanced(items, cursor, '{', '}')
+                if has_elapsed_upper_bound(body, parser):
+                    names.add(name)
+                continue
+            index = parser.skip_item(items, start)
+
+    visit(items)
+    return names
+
+
 def additional_count(package, target):
     matches = [count for owner, name, count in module.ADDITIONAL_TESTS if owner == package and name == target]
     if len(matches) != 1:
@@ -28,6 +110,48 @@ def additional_count(package, target):
 
 
 class LanePopulationTests(unittest.TestCase):
+    def test_elapsed_budget_parser_handles_aliases_and_cfg(self):
+        source = '''
+#[test]
+fn direct() { let start = Instant::now(); assert!(start.elapsed() < Duration::from_secs(1)); }
+#[test]
+fn alias() { let start = Instant::now(); let elapsed = start.elapsed(); assert!(elapsed <= LIMIT); }
+#[test]
+fn lower() { let start = Instant::now(); assert!(start.elapsed() > Duration::ZERO); }
+#[test]
+fn lower_with_condition() { let start = Instant::now(); assert!(start.elapsed() > Duration::ZERO && 1 < 2); }
+#[test]
+fn text_only() { let text = "assert!(start.elapsed() < LIMIT)"; assert!(!text.is_empty()); }
+#[cfg(target_os = "macos")]
+mod mac { #[test] fn disabled() { let start = Instant::now(); assert!(start.elapsed() < LIMIT); } }
+'''
+        self.assertEqual(elapsed_budget_names(source, module.source_parser(), set()),
+                         {'direct', 'alias'})
+
+    def test_serial_budget_pins_cover_elapsed_upper_bounds(self):
+        root = MODULE_PATH.parents[2]
+        parser = module.source_parser()
+        found = []
+        sources = sorted((root / 'crates').rglob('*.rs'))
+        sources.extend(sorted((root / 'src-tauri').rglob('*.rs')))
+        packages = {}
+        features = {}
+        for source in sources:
+            crate = next(parent for parent in source.parents
+                         if (parent / 'Cargo.toml').is_file())
+            if crate not in packages:
+                packages[crate] = tomllib.loads((crate / 'Cargo.toml').read_text())['package']['name']
+                features[crate] = parser.dev_features(crate)
+            for name in elapsed_budget_names(source.read_text(), parser,
+                                             features[crate]):
+                found.append((packages[crate], name))
+        pinned = {(key.split('/')[0], name.rsplit('::', 1)[-1])
+                  for key, names in module.SERIAL_BUDGET_TESTS.items()
+                  for name in names}
+        self.assertGreater(len(found), 0)
+        self.assertEqual(len(found), len(set(found)))
+        self.assertEqual(set(found) - pinned, set())
+
     def test_workspace_runtime_pins_match_repin_population(self):
         repin_path = MODULE_PATH.with_name('repin.py')
         spec = importlib.util.spec_from_file_location('repin_for_workspace_runtime', repin_path)

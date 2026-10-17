@@ -33,6 +33,7 @@ COPY_ROOT = Path(json.loads(COPY_CONFIG.read_text())['copyRoot']).resolve()
 MIN_SELECTED_TESTS = {'workspace': 10000, 'lease': 40}
 MIN_TEST_BINARIES = {'workspace': 150, 'lease': 1}
 OUTPUT_TAIL_LINES = 8
+RUNTIME_DIRECTORY_MODE = 0o700
 
 
 def capture(command, cwd=None, env=None):
@@ -320,12 +321,18 @@ def shard_environment(root, unprivileged):
         'XDG_CONFIG_HOME': home / '.config',
         'XDG_DATA_HOME': home / '.local/share',
         'XDG_CACHE_HOME': home / '.cache',
+        'XDG_STATE_HOME': home / '.local/state',
+        'XDG_RUNTIME_DIR': root / 'run',
+        'GITVANE_DATA_DIR': root / 'data',
+        'GITVANE_DAEMON_RUNTIME_BASE': root / 'daemon-runtime',
         'TMPDIR': root / 'tmp',
         'TMP': root / 'tmp',
         'TEMP': root / 'tmp',
     }
     for path in paths.values():
         path.mkdir(parents=True, exist_ok=True)
+    paths['XDG_RUNTIME_DIR'].chmod(RUNTIME_DIRECTORY_MODE)
+    paths['GITVANE_DAEMON_RUNTIME_BASE'].chmod(RUNTIME_DIRECTORY_MODE)
     source_home = (Path(os.environ['RUST_TEST_HOME'])
                    if unprivileged else Path(os.environ['HOME']))
     config = source_home / '.gitconfig'

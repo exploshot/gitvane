@@ -319,9 +319,48 @@ class ShardedCargoTests(unittest.TestCase):
             self.assertNotEqual(first['TMPDIR'], second['TMPDIR'])
             self.assertNotEqual(first['HOME'], second['HOME'])
             self.assertNotEqual(first['XDG_DATA_HOME'], second['XDG_DATA_HOME'])
+            self.assertNotEqual(first['XDG_RUNTIME_DIR'], second['XDG_RUNTIME_DIR'])
+            self.assertNotEqual(first['GITVANE_DATA_DIR'], second['GITVANE_DATA_DIR'])
+            self.assertNotEqual(first['GITVANE_DAEMON_RUNTIME_BASE'],
+                                second['GITVANE_DAEMON_RUNTIME_BASE'])
+            self.assertTrue(all(Path(path).is_dir() for path in first.values()))
+            self.assertTrue(all(Path(path).is_dir() for path in second.values()))
+            self.assertEqual(Path(first['XDG_RUNTIME_DIR']).stat().st_mode & 0o777,
+                             shards.RUNTIME_DIRECTORY_MODE)
+            self.assertEqual(Path(first['GITVANE_DAEMON_RUNTIME_BASE']).stat().st_mode & 0o777,
+                             shards.RUNTIME_DIRECTORY_MODE)
+            owned = {call.args[0] for call in chown.call_args_list}
+            self.assertTrue({Path(first[name]) for name in ('TMPDIR', 'HOME',
+                                                             'XDG_RUNTIME_DIR',
+                                                             'GITVANE_DATA_DIR',
+                                                             'GITVANE_DAEMON_RUNTIME_BASE')} <= owned)
             self.assertEqual((Path(first['HOME']) / '.gitconfig').read_text(),
                              (source / '.gitconfig').read_text())
             self.assertGreater(chown.call_count, 0)
+
+    def test_two_runnable_shards_receive_distinct_temp_and_home(self):
+        items = [binary('store', f'integration_{index}',
+                        [f'repository_leases::test_{index}'])
+                 for index in range(2)]
+        data = manifest('lease', items)
+        environments = []
+
+        def run_binary(_binary, _names, _unprivileged, environment):
+            environments.append(environment)
+            return True, 1, 0, 1
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'manifest.json'
+            path.write_text(json.dumps(data))
+            with mock.patch.object(shards, 'validate_manifest_executables'), \
+                    mock.patch.object(shards, 'run_binary', side_effect=run_binary), \
+                    redirect_stdout(io.StringIO()):
+                shards.run(path, 0, 2)
+                shards.run(path, 1, 2)
+        self.assertEqual(len(environments), 2)
+        for name in ('TMPDIR', 'HOME', 'XDG_DATA_HOME', 'XDG_RUNTIME_DIR',
+                     'GITVANE_DATA_DIR', 'GITVANE_DAEMON_RUNTIME_BASE'):
+            self.assertNotEqual(environments[0][name], environments[1][name])
 
     def test_binary_receives_private_temp_and_home(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -335,6 +374,9 @@ class ShardedCargoTests(unittest.TestCase):
                 'assert Path(os.environ["TMPDIR"]).is_dir()\n'
                 'assert Path(os.environ["HOME"]).is_dir()\n'
                 'assert Path(os.environ["XDG_DATA_HOME"]).is_dir()\n'
+                'assert Path(os.environ["XDG_RUNTIME_DIR"]).is_dir()\n'
+                'assert Path(os.environ["GITVANE_DATA_DIR"]).is_dir()\n'
+                'assert Path(os.environ["GITVANE_DAEMON_RUNTIME_BASE"]).is_dir()\n'
                 'print("test one ... ok")\n'
                 'print("test result: ok. 1 passed; 0 failed; 0 ignored; '
                 '0 measured; 0 filtered out; finished in 0.00s")\n'

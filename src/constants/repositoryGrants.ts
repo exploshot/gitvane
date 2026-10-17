@@ -4,6 +4,14 @@ import { pluralize } from '@/utils/pluralize'
 
 export const GRANT_DATE_FORMAT = { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' } as const
 
+export const REPOSITORY_GRANTS_MESSAGE_IDENTITY = {
+  unreadable: (count: number) => `repository-grants:unreadable:${count}`,
+  revoke: (identity: string) => `repository-grants:revoke:${identity}`,
+  read: 'repository-grants:read',
+  authorize: 'repository-grants:authorize',
+  stale: (identity: string) => `repository-grants:stale:${identity}`,
+} as const
+
 export function formatGrantedAt(unixSeconds: number): string {
   return new Intl.DateTimeFormat(UI_LOCALE, GRANT_DATE_FORMAT).format(new Date(unixSeconds * MILLISECONDS_PER_SECOND))
 }

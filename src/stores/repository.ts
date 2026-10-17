@@ -21,7 +21,7 @@ import { isSuperseded } from '@/utils/superseded'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { AGENT_LEASE_COPY } from '@/constants/agentWorktreeLease'
 import { BRANCH_HEALTH_COPY } from '@/constants/branchHealth'
-import { REPOSITORY_GRANTS_COPY } from '@/constants/repositoryGrants'
+import { REPOSITORY_GRANTS_COPY, REPOSITORY_GRANTS_MESSAGE_IDENTITY } from '@/constants/repositoryGrants'
 import { SUBMODULE_COPY } from '@/constants/submodules'
 import { useMessagesStore } from '@/stores/messages'
 import { isAgentWorktreeLeaseList, isWorktreeList, isWorktreeState, worktreeError } from '@/composables/useWorktrees'
@@ -894,22 +894,22 @@ export const useRepositoryStore = defineStore('repository', {
       }
     },
     reportUnreadableRepositoryGrants(count: number): void {
-      const key = `repository-grants:unreadable:${count}`
+      const key = REPOSITORY_GRANTS_MESSAGE_IDENTITY.unreadable(count)
       const messages = useMessagesStore()
       if (messages.items.some(item => item.key === key)) return
       messages.add({ key, severity: 'warning', source: REPOSITORY_GRANTS_COPY.loading,
         text: REPOSITORY_GRANTS_COPY.unreadable(count) })
     },
     reportRepositoryGrantRevocationFailure(identity: string, message: string): void {
-      useMessagesStore().add({ key: `repository-grants:revoke:${identity}`, severity: 'error',
+      useMessagesStore().add({ key: REPOSITORY_GRANTS_MESSAGE_IDENTITY.revoke(identity), severity: 'error',
         source: REPOSITORY_GRANTS_COPY.revoke, text: message })
     },
     reportRepositoryGrantReadFailure(message: string): void {
-      useMessagesStore().add({ key: 'repository-grants:read', severity: 'error',
+      useMessagesStore().add({ key: REPOSITORY_GRANTS_MESSAGE_IDENTITY.read, severity: 'error',
         source: REPOSITORY_GRANTS_COPY.loading, text: message })
     },
     reportRepositoryGrantAuthorizationFailure(message: string): void {
-      useMessagesStore().add({ key: 'repository-grants:authorize', severity: 'error',
+      useMessagesStore().add({ key: REPOSITORY_GRANTS_MESSAGE_IDENTITY.authorize, severity: 'error',
         source: REPOSITORY_GRANTS_COPY.authorize, text: message })
     },
     async readRepositoryGrants(current: () => boolean) {
@@ -939,7 +939,7 @@ export const useRepositoryStore = defineStore('repository', {
       try {
         const result = await commands.revokeRepositoryGrant(identity)
         if (current() && result.status === 'error') this.reportRepositoryGrantRevocationFailure(identity, result.error.message)
-        else if (current() && result.status === 'ok' && !result.data) useMessagesStore().add({ key: `repository-grants:stale:${identity}`,
+        else if (current() && result.status === 'ok' && !result.data) useMessagesStore().add({ key: REPOSITORY_GRANTS_MESSAGE_IDENTITY.stale(identity),
           severity: 'warning', source: REPOSITORY_GRANTS_COPY.loading, text: REPOSITORY_GRANTS_COPY.staleNotice })
         return result
       } catch (reason: unknown) {

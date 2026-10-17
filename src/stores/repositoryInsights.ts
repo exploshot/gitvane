@@ -26,7 +26,11 @@ export const useRepositoryInsightsStore = defineStore('repositoryInsights', {
     async readIndex(path: string, current: () => boolean): Promise<IndexRead> {
       try {
         const result = await commands.getCommitIndexStatus(path, null, false)
-        if (result.status === 'ok') return { snapshot: result.data.snapshot, error: null }
+        if (result.status === 'ok') {
+          const snapshot = result.data?.snapshot
+          if (typeof snapshot !== 'string' || snapshot.length === 0) throw new Error(INSIGHTS_COPY.failed)
+          return { snapshot, error: null }
+        }
         this.reportReadFailure(path, result.error, current)
         return { snapshot: null, error: result.error }
       } catch {

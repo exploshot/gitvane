@@ -6,6 +6,18 @@ import { pluralize, pluralNoun } from '@/utils/pluralize'
 // REMOTE_CONSENT_SCHEMA_VERSION, a distinct wire schema from remote connect.
 export const REMOTE_CONSENT_SCHEMA_VERSION = 1
 
+export const REMOTE_CONSENT_GRANTS_MESSAGE_IDENTITY = {
+  unreadable: (count: number) => `remote-consent-grants:unreadable:${count}`,
+  revoke: (identity: string) => `remote-consent-grants:revoke:${identity}`,
+  read: 'remote-consent-grants:read',
+  stale: (identity: string) => `remote-consent-grants:stale:${identity}`,
+} as const
+
+export const REMOTE_CONSENT_MESSAGE_IDENTITY = {
+  bundle: (identity: string) => `remote-consent:bundle:${identity}`,
+  grant: (identity: string) => `remote-consent:grant:${identity}`,
+} as const
+
 export function buildRemoteDeploymentTarget(destination: { host: string; user: string; port: number }): RemoteDeploymentTarget {
   return {
     schemaVersion: REMOTE_CONSENT_SCHEMA_VERSION,

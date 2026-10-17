@@ -7,7 +7,7 @@ import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
-import { REMOTE_CONSENT_COPY, REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY } from '@/constants/remoteDeploymentConsent'
+import { REMOTE_CONSENT_COPY, REMOTE_CONSENT_GRANTS_MESSAGE_IDENTITY, REMOTE_CONSENT_MESSAGE_IDENTITY, REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY } from '@/constants/remoteDeploymentConsent'
 import { commands } from '@/api/ipcCommands'
 import { worktreeError } from '@/composables/useWorktrees'
 import { isSchedulerSaturated } from '@/utils/ipcError'
@@ -60,21 +60,21 @@ export const useRemoteWorkersStore = defineStore('remoteWorkers', {
   }),
   actions: {
     reportUnreadableRemoteConsentGrants(count: number): void {
-      const key = `remote-consent-grants:unreadable:${count}`
+      const key = REMOTE_CONSENT_GRANTS_MESSAGE_IDENTITY.unreadable(count)
       const messages = useMessagesStore()
       if (messages.items.some(item => item.key === key)) return
       messages.add({ key, severity: 'warning', source: REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.loading,
         text: REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.unreadable(count) })
     },
     reportRemoteConsentGrantRevocationFailure(identity: string, message: string): void {
-      useMessagesStore().add({ key: `remote-consent-grants:revoke:${identity}`, severity: 'error',
+      useMessagesStore().add({ key: REMOTE_CONSENT_GRANTS_MESSAGE_IDENTITY.revoke(identity), severity: 'error',
         source: REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.revoke, text: message })
     },
     async readRemoteConsentGrants(current: () => boolean) {
       try {
         const result = await commands.listRemoteDeploymentConsent()
         if (current() && result.status === 'error' && !isSchedulerSaturated(result.error)) {
-          useMessagesStore().add({ key: 'remote-consent-grants:read', severity: 'error',
+          useMessagesStore().add({ key: REMOTE_CONSENT_GRANTS_MESSAGE_IDENTITY.read, severity: 'error',
             source: REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.loading, text: result.error.message })
         } else if (current() && result.status === 'ok' && result.data.unreadableCount > 0) {
           this.reportUnreadableRemoteConsentGrants(result.data.unreadableCount)
@@ -82,7 +82,7 @@ export const useRemoteWorkersStore = defineStore('remoteWorkers', {
         return result
       } catch (reason: unknown) {
         const error = worktreeError(reason)
-        if (current() && !isSchedulerSaturated(error)) useMessagesStore().add({ key: 'remote-consent-grants:read', severity: 'error',
+        if (current() && !isSchedulerSaturated(error)) useMessagesStore().add({ key: REMOTE_CONSENT_GRANTS_MESSAGE_IDENTITY.read, severity: 'error',
           source: REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.loading, text: error.message })
         return { status: 'error', error } as const
       }
@@ -91,7 +91,7 @@ export const useRemoteWorkersStore = defineStore('remoteWorkers', {
       try {
         const result = await commands.revokeRemoteDeploymentConsent(target)
         if (result.status === 'error') this.reportRemoteConsentGrantRevocationFailure(identity, result.error.message)
-        else if (!result.data) useMessagesStore().add({ key: `remote-consent-grants:stale:${identity}`,
+        else if (!result.data) useMessagesStore().add({ key: REMOTE_CONSENT_GRANTS_MESSAGE_IDENTITY.stale(identity),
           severity: 'warning', source: REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.loading,
           text: REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.staleNotice })
         return result
@@ -102,11 +102,11 @@ export const useRemoteWorkersStore = defineStore('remoteWorkers', {
       }
     },
     reportConsentBundleFailure(identityKey: string): void {
-      useMessagesStore().add({ key: `remote-consent:bundle:${identityKey}`, severity: 'error',
+      useMessagesStore().add({ key: REMOTE_CONSENT_MESSAGE_IDENTITY.bundle(identityKey), severity: 'error',
         source: REMOTE_CONSENT_COPY.title, text: REMOTE_CONSENT_COPY.containedFailedVerification })
     },
     reportConsentGrantFailure(identityKey: string, message: string): void {
-      useMessagesStore().add({ key: `remote-consent:grant:${identityKey}`, severity: 'error',
+      useMessagesStore().add({ key: REMOTE_CONSENT_MESSAGE_IDENTITY.grant(identityKey), severity: 'error',
         source: REMOTE_CONSENT_COPY.title, text: message })
     },
     subscriptionReady(): void { this.ready = true; this.connectionError = null },

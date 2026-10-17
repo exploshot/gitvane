@@ -9,7 +9,7 @@ import GcRepositoryInsights from '@/components/organisms/GcRepositoryInsights.vu
 import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import {
   INSIGHTS_CALENDAR_MAX_CELL, INSIGHTS_CALENDAR_SIDE_BY_SIDE_MAX_WEEKS,
-  INSIGHTS_COPY, INSIGHTS_DATE_PRESETS, INSIGHTS_DAY_MS, INSIGHTS_HOURS, INSIGHTS_MINUTES_PER_HOUR,
+  INSIGHTS_COPY, INSIGHTS_DATE_PRESETS, INSIGHTS_DAY_MS, INSIGHTS_HOURS, INSIGHTS_MESSAGE_IDENTITY, INSIGHTS_MINUTES_PER_HOUR,
   INSIGHTS_POLL_MS, INSIGHTS_PUNCH_MIN_RADIUS,
   INSIGHTS_SECONDS_PER_MINUTE, INSIGHTS_WEEKDAYS,
 } from '@/constants/repositoryInsights'
@@ -294,6 +294,24 @@ describe('repository insights', () => {
     await flushPromises()
     expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toContain('validation: Invalid date range')
     expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(false)
+  })
+
+  it.each([null, ''])('reports one malformed index snapshot through its store (%s)', async snapshot => {
+    const pinia = createPinia()
+    commands.getCommitIndexStatus.mockResolvedValueOnce({ status: 'ok', data: {
+      snapshot, indexedCount: 1, isComplete: true, totalCount: 1,
+    } })
+    const wrapper = mount(GcRepositoryInsights, { props: { repoPath: '/repo' }, global: { plugins: [pinia] } })
+    await flushPromises()
+    expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(1)
+    expect(commands.getRepositoryActivity).not.toHaveBeenCalled()
+    const published = useMessagesStore(pinia).items.filter(item => item.key === JSON.stringify([INSIGHTS_MESSAGE_IDENTITY, '/repo', 'ipc']))
+    expect(published).toHaveLength(1)
+    expect(published[0]).toMatchObject({ severity: 'error', text: `ipc: ${INSIGHTS_COPY.failed}`, count: 1 })
+    expect(useBackgroundTasksStore(pinia).failures).toMatchObject([
+      { kind: 'refresh', repoPath: '/repo', message: `ipc: ${INSIGHTS_COPY.failed}` },
+    ])
+    wrapper.unmount()
   })
 
   it.each([null, undefined])('reports one malformed activity response through its store (%s)', async data => {

@@ -443,6 +443,87 @@ describe('GcRecentRepositories', () => {
     expect(toasts.items).toHaveLength(0)
   })
 
+  it('keeps one disconnect retry when a recent-tab reconnect fails', async () => {
+    const { wrapper, recent, repository, messages, toasts, pinia } = mountRecent()
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
+    connect.mockResolvedValueOnce(remoteCatalog(REMOTE_SESSION_ID, REMOTE_ENDPOINT))
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'remote_connect', message: 'Connection refused' } })
+      .mockResolvedValueOnce(remoteCatalog(RECONNECTED_SESSION_ID, RECONNECTED_ENDPOINT))
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async repoPath => {
+      repository.$patch({ repoPath, loadState: 'ready', error: null })
+      return { status: 'ready' }
+    })
+    await wrapper.vm.$nextTick()
+    await wrapper.get('.repo-open').trigger('click')
+    await flushPromises()
+
+    const connections = useRemoteConnectionsStore(pinia)
+    connections.applyEvent({ schemaVersion: 1, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', event: { type: 'disconnected', reason: 'transportLost', cause: null } })
+    expect(messages.items).toHaveLength(1)
+    const disconnect = messages.items[0]
+    expect(disconnect?.action).toBeDefined()
+    await disconnect?.action?.run()
+    await flushPromises()
+
+    expect(connect).toHaveBeenCalledTimes(2)
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.key).toBe(`remote-disconnect:${REMOTE_ENDPOINT}`)
+    expect(messages.items[0]?.action).toBeDefined()
+    expect(toasts.items).toHaveLength(1)
+    await messages.items[0]?.action?.run()
+    await flushPromises()
+
+    expect(connect).toHaveBeenCalledTimes(3)
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(load).toHaveBeenLastCalledWith(RECONNECTED_ENDPOINT, expect.any(String), false, false)
+    expect(messages.items).toHaveLength(0)
+    expect(toasts.items).toHaveLength(0)
+  })
+
+  it('keeps one disconnect retry when the recent-tab repository load fails', async () => {
+    const { wrapper, recent, repository, messages, toasts, pinia } = mountRecent()
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
+    connect.mockResolvedValueOnce(remoteCatalog(REMOTE_SESSION_ID, REMOTE_ENDPOINT))
+      .mockResolvedValueOnce(remoteCatalog(RECONNECTED_SESSION_ID, RECONNECTED_ENDPOINT))
+      .mockResolvedValueOnce(remoteCatalog(THIRD_SESSION_ID, THIRD_ENDPOINT))
+    const refused = { code: 'repository_not_in_session' as const, message: 'Remote repository unavailable' }
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async repoPath => {
+      if (repoPath === RECONNECTED_ENDPOINT) {
+        repository.$patch({ repoPath, loadState: 'error', error: refused })
+        return { status: 'unavailable', error: refused }
+      }
+      repository.$patch({ repoPath, loadState: 'ready', error: null })
+      return { status: 'ready' }
+    })
+    await wrapper.vm.$nextTick()
+    await wrapper.get('.repo-open').trigger('click')
+    await flushPromises()
+
+    const connections = useRemoteConnectionsStore(pinia)
+    connections.applyEvent({ schemaVersion: 1, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', event: { type: 'disconnected', reason: 'transportLost', cause: null } })
+    expect(messages.items).toHaveLength(1)
+    await messages.items[0]?.action?.run()
+    await flushPromises()
+
+    expect(connect).toHaveBeenCalledTimes(2)
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.key).toBe(`remote-disconnect:${REMOTE_ENDPOINT}`)
+    expect(messages.items[0]?.action).toBeDefined()
+    expect(toasts.items).toHaveLength(1)
+    await messages.items[0]?.action?.run()
+    await flushPromises()
+
+    expect(connect).toHaveBeenCalledTimes(3)
+    expect(load).toHaveBeenCalledTimes(3)
+    expect(load).toHaveBeenLastCalledWith(THIRD_ENDPOINT, expect.any(String), false, false)
+    expect(messages.items).toHaveLength(0)
+    expect(toasts.items).toHaveLength(0)
+  })
+
   it('keeps disconnect recovery while reopening, then retires only the recovered session', async () => {
     const { wrapper, recent, repository, messages, toasts, pinia } = mountRecent()
     recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]

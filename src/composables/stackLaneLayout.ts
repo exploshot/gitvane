@@ -45,6 +45,7 @@ export function computeStackLaneLayout(
   excluded: readonly StackUnimportableItem[] = [],
   nativeChildByBranch: Readonly<StackProviderProjection['nativeChildByBranch']> = {},
   canonicalStepOrder: readonly string[] = [],
+  forkTrunkChildren = false,
 ): StackLaneLayout {
   const nodes = new Map<string, StackNode | null>(stack.nodes.map((node) => [node.branchName, node]))
   for (const item of excluded) {
@@ -157,8 +158,9 @@ export function computeStackLaneLayout(
     const visibleChildren = (children.get(branchName) ?? [])
       .map((child) => rowByBranch.get(child)).filter((row): row is StackLaneRow => row !== undefined)
     const nativeChild = nativeChildByBranch[branchName]
-    const continuation = nativeChild === undefined ? visibleChildren[0]
-      : visibleChildren.find((child) => child.branchName === nativeChild)
+    const continuation = forkTrunkChildren && branchName === stack.trunkBranch ? undefined
+      : nativeChild === undefined ? visibleChildren[0]
+        : visibleChildren.find((child) => child.branchName === nativeChild)
     reserve(parent.lane, continuation?.row ?? parent.row, parent.row)
     visibleChildren.forEach((child) => {
       child.lane = child === continuation ? parent.lane

@@ -58,9 +58,11 @@ export const useFlowWorkspaceOperationsStore = defineStore('flowWorkspaceOperati
   async function loadLinkedExecution(repository: string | null, executionId: string | null,
     runId: AgentRunId | null, current: () => boolean): Promise<FlowExecution | null> {
     try {
-      return executionId === null
+      const linked = executionId === null
         ? runId === null ? null : await getFlowExecutionForRun(runId)
         : await getFlowExecution(executionId)
+      if (linked !== null && current()) recordExecutionFailures([linked])
+      return linked
     } catch (reason: unknown) {
       if (current()) recordExecutionListFailure(repository)
       throw reason

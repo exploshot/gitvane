@@ -1,4 +1,5 @@
 import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useFlowWorkspaceOperationsStore } from '@/stores/flowWorkspaceOperations'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { reactive } from 'vue'
@@ -656,6 +657,22 @@ describe('GcFlowsView', () => {
     const failures = useMessagesStore().items.filter(item => item.text === 'Execution refused')
     expect(failures).toHaveLength(1)
     expect(failures[0]?.count).toBe(1)
+  })
+
+  it('publishes a linked execution failure absent from the execution list once', async () => {
+    const failed = executionFixture()
+    failed.state = 'unavailable'
+    failed.events.push({ sequence: 4, nodeId: 'worker', state: 'failed', outcome: 'Linked execution refused', attempt: 2, atMs: 4_000 })
+    mocks.getFlowExecution.mockResolvedValue(failed)
+    const wrapper = mount(GcFlowsView, { props: { repositoryPath: '/tmp/example', executionId: failed.id } })
+    await flushPromises()
+    expect(mocks.listFlowExecutions).toHaveBeenCalledWith(failed.flowId)
+    expect(mocks.getFlowExecution).toHaveBeenCalledWith(failed.id)
+    expect(wrapper.get('[data-ui="flow.execution-panel"]').text()).toContain(failed.package.title)
+    const failures = useMessagesStore().items.filter(item => item.text === 'Linked execution refused')
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+    expect(useBackgroundTasksStore().failures.filter(item => item.message === 'Linked execution refused')).toHaveLength(1)
   })
 
   it('loads refused receipts through the owning store and publishes once', async () => {

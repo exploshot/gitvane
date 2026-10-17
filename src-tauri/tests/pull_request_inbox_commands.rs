@@ -539,7 +539,12 @@ async fn sweep_covers_every_connected_account_and_reports_reconnect_and_failures
         &store,
         &connected,
         &reconnect,
-        PrInboxListRequest { bucket: PrInboxBucket::Authored, filter: every_row(), limit: 50 },
+        PrInboxListRequest {
+            bucket: PrInboxBucket::Authored,
+            filter: every_row(),
+            limit: 50,
+            provider_account_id: None,
+        },
         &clock,
     )
     .await
@@ -648,7 +653,12 @@ async fn an_account_that_was_never_swept_is_reported_as_never_synced() {
         &store,
         &connected,
         &[],
-        PrInboxListRequest { bucket: PrInboxBucket::Authored, filter: every_row(), limit: 50 },
+        PrInboxListRequest {
+            bucket: PrInboxBucket::Authored,
+            filter: every_row(),
+            limit: 50,
+            provider_account_id: None,
+        },
         &clock,
     )
     .await
@@ -707,6 +717,7 @@ async fn listing_honours_the_draft_filter() {
             bucket: PrInboxBucket::ReviewRequested,
             filter: every_row(),
             limit: 50,
+            provider_account_id: None,
         },
         &clock,
     )
@@ -732,6 +743,7 @@ async fn listing_honours_the_draft_filter() {
             bucket: PrInboxBucket::ReviewRequested,
             filter: PrInboxFilter { query: None, include_drafts: false },
             limit: 50,
+            provider_account_id: None,
         },
         &clock,
     )
@@ -790,7 +802,12 @@ async fn failed_sweep_keeps_the_signal_validators_uncommitted() {
         &store,
         &[accounts[0].id.clone()],
         &[],
-        PrInboxListRequest { bucket: PrInboxBucket::Authored, filter: every_row(), limit: 1 },
+        PrInboxListRequest {
+            bucket: PrInboxBucket::Authored,
+            filter: every_row(),
+            limit: 1,
+            provider_account_id: None,
+        },
         &clock,
     )
     .await

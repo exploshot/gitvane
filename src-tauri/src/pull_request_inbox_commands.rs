@@ -13,7 +13,7 @@ pub use gitvane_core::pull_request_inbox::{
     sweep_pull_request_inbox_with,
 };
 use gitvane_core::pull_request_inbox::{
-    enqueue_fact_refreshes_for_connected_accounts, list_pull_request_inbox_service,
+    enqueue_fact_refreshes_for_connected_accounts, list_pull_request_inbox_service_scoped,
     poll_pull_request_inbox_service, sweep_pull_request_inbox_service,
 };
 use providers::contract::time::{Clock, SystemClock};
@@ -100,9 +100,16 @@ pub async fn list_pull_request_inbox(
     store: State<'_, Arc<store::SqlStore>>,
     request: PrInboxListRequest,
 ) -> Result<PrInboxPage, IpcError> {
-    list_pull_request_inbox_service(&provider, &store, request, &SystemClock)
-        .await
-        .map_err(IpcError::from)
+    let scope = request.provider_account_id.clone();
+    list_pull_request_inbox_service_scoped(
+        &provider,
+        &store,
+        scope.as_deref(),
+        request,
+        &SystemClock,
+    )
+    .await
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]

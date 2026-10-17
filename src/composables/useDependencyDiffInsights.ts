@@ -100,7 +100,10 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
     message.value = result.message
     status.value = result.status
   }
-  const mapped = computed(() => store.mapDiff(report.value, input.value))
+  const mapped = shallowRef(store.mapDiff(report.value, input.value))
+  watch([report, input, () => store.corpusSyncOutcome], () => {
+    mapped.value = store.mapDiff(report.value, input.value)
+  }, { deep: true })
   const summary = computed(() => {
     const own = (report.value?.insights ?? []).filter(insight =>
       insight.identity.manifestPath === input.value.path || insight.resolved?.lockfilePath === input.value.path)

@@ -354,6 +354,7 @@ fn two_account_inbox_pages_keep_account_statuses_isolated() {
         bucket: PrInboxBucket::Authored,
         filter: PrInboxFilter { query: None, include_drafts: true },
         limit: 1,
+        provider_account_id: None,
     };
     let first_page = runtime
         .block_on(gitvane_core::pull_request_inbox::list_pull_request_inbox_with(
@@ -972,6 +973,7 @@ async fn two_account_paged_sweep_and_poll_keep_validators_isolated() {
             bucket: PrInboxBucket::Authored,
             filter: PrInboxFilter { query: None, include_drafts: true },
             limit: 1,
+            provider_account_id: None,
         },
         &providers::contract::time::SystemClock,
     )

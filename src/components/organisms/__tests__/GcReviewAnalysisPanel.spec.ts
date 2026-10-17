@@ -288,7 +288,7 @@ describe('GcReviewAnalysisPanel', () => {
   })
 
   it('shows a typed hotspot scope refusal as an error', async () => {
-    const load = vi.spyOn(useReviewHotspotsStore(), 'load')
+    const createSession = vi.spyOn(useReviewHotspotsStore(), 'createSession')
     const repository = useRepositoryStore()
     repository.registerTab('hotspot-scope-refusal')
     repository.$patch({ repoPath: '/repo', loadState: 'ready' })
@@ -301,10 +301,41 @@ describe('GcReviewAnalysisPanel', () => {
     await flushPromises()
     expect(wrapper.find('.review-analysis-panel > .review-analysis-unavailable').exists()).toBe(false)
     expect(wrapper.find('.review-analysis-error').exists()).toBe(false)
-    expect(load).toHaveBeenCalledOnce()
+    expect(commands.getFileHotspots).toHaveBeenCalledOnce()
+    expect(createSession).toHaveBeenCalledOnce()
     const failures = useMessagesStore().items.filter(item => item.text.includes('not open in this session'))
     expect(failures).toHaveLength(1)
     expect(failures[0]?.count).toBe(1)
+  })
+
+  it('keeps concurrent repository hotspot results in their own panels', async () => {
+    type Reply = Awaited<ReturnType<typeof commands.getFileHotspots>>
+    let finishFirst!: (reply: Reply) => void
+    let finishSecond!: (reply: Reply) => void
+    vi.spyOn(commands, 'getFileHotspots').mockImplementation(repositoryPath =>
+      new Promise<Reply>(resolve => {
+        if (repositoryPath === '/repo-a') finishFirst = resolve
+        else finishSecond = resolve
+      }))
+    const first = mount(GcReviewAnalysisPanel, { props: {
+      analysis: analysis(), density: '10x', repositoryPath: '/repo-a',
+    } })
+    const second = mount(GcReviewAnalysisPanel, { props: {
+      analysis: analysis(), density: '10x', repositoryPath: '/repo-b',
+    } })
+    expect(commands.getFileHotspots).toHaveBeenCalledTimes(2)
+    finishSecond({ status: 'ok', data: { state: 'available', since: 0, files: [{
+      path: 'src/request.ts', insertions: 2, deletions: 1, commitCount: 2, lastTouch: 1_700_000_100, hotspot: true,
+    }] } })
+    await flushPromises()
+    expect(second.get('.review-analysis-hotspot').text()).toContain('2 commits')
+    expect(first.find('.review-analysis-hotspot').exists()).toBe(false)
+    finishFirst({ status: 'ok', data: { state: 'available', since: 0, files: [{
+      path: 'src/request.ts', insertions: 3, deletions: 1, commitCount: 3, lastTouch: 1_700_000_100, hotspot: true,
+    }] } })
+    await flushPromises()
+    expect(first.get('.review-analysis-hotspot').text()).toContain('3 commits')
+    expect(second.get('.review-analysis-hotspot').text()).toContain('2 commits')
   })
 
   it.each(['returned', 'rejected'] as const)('keeps a %s superseded hotspot silent', async outcome => {

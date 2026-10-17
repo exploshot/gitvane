@@ -480,36 +480,59 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
         if (generation === this.generation) this.loading = false
       }
     },
-    async refreshAccountStatuses(): Promise<void> {
+    async refreshAccountStatuses(providerAccountId?: string): Promise<void> {
       const generation = this.generation
       const bucket = this.bucket
       const filter = this.filter
       const buckets = bucket === null ? PR_INBOX_BUCKETS : [bucket]
       if (buckets.some(selected => this.pages[selected] === null)) return
-      try {
-        const pages = await Promise.all(buckets.map(selected =>
-          listPullRequestInbox({ bucket: selected, filter, limit: PR_INBOX_COUNT_ONLY_LIMIT })))
-        if (generation !== this.generation || bucket !== this.bucket || filter !== this.filter) return
-        const nextPages = { ...this.pages }
-        for (const page of pages) {
-          const current = nextPages[page.bucket]
-          if (current === null) return
-          nextPages[page.bucket] = { ...current, accounts: page.accounts }
+      const accountIds = providerAccountId === undefined
+        ? [...new Set(this.accountStatuses.map(status => status.providerAccountId).filter((id): id is string => id !== null))]
+        : [providerAccountId]
+      const scopes = accountIds.length === 0 ? [null] : accountIds
+      const requests = buckets.flatMap(selected => scopes.map(scope => ({ bucket: selected, scope })))
+      const outcomes = await Promise.all(requests.map(async request => {
+        try {
+          const parameters = request.scope === null
+            ? { bucket: request.bucket, filter, limit: PR_INBOX_COUNT_ONLY_LIMIT }
+            : { bucket: request.bucket, filter, limit: PR_INBOX_COUNT_ONLY_LIMIT, providerAccountId: request.scope }
+          return { ...request, page: await listPullRequestInbox(parameters), reason: null }
+        } catch (reason: unknown) {
+          return { ...request, page: null, reason }
         }
-        this.pages = nextPages
-        publishAccountFailures(pages)
-        this.statusRefreshError = null
-      } catch (reason: unknown) {
-        if (generation !== this.generation || bucket !== this.bucket || filter !== this.filter) return
-        this.statusRefreshError = reason instanceof PullRequestInboxApiError && reason.ipcError.code === 'validation'
+      }))
+      if (generation !== this.generation || bucket !== this.bucket || filter !== this.filter) return
+      const nextPages = { ...this.pages }
+      const succeeded: PrInboxPage[] = []
+      let failure: string | null = null
+      for (const outcome of outcomes) {
+        if (outcome.page !== null) {
+          const current = nextPages[outcome.bucket]
+          if (current === null) return
+          const subject = JSON.stringify([outcome.bucket, outcome.scope])
+          useMessagesStore().dismissKey(`pr-inbox-status-refresh:${subject}`)
+          useToastStore().remove(`pr-inbox-status-refresh:${subject}`)
+          nextPages[outcome.bucket] = { ...current, accounts: outcome.scope === null ? outcome.page.accounts
+            : [...current.accounts.filter(status => status.providerAccountId !== outcome.scope), ...outcome.page.accounts] }
+          succeeded.push(outcome.page)
+          continue
+        }
+        const message = outcome.reason instanceof PullRequestInboxApiError && outcome.reason.ipcError.code === 'validation'
           ? PR_INBOX_COPY.invalidPayload : PR_INBOX_COPY.operationFailed
-        useMessagesStore().add({ key: 'pr-inbox-status-refresh',
-          identity: { kind: 'pr-inbox-status-refresh', subject: bucket ?? 'all' },
-          severity: 'error', source: PR_INBOX_COPY.tabs, text: this.statusRefreshError,
+        failure = message
+        const subject = JSON.stringify([outcome.bucket, outcome.scope])
+        useMessagesStore().add({ key: `pr-inbox-status-refresh:${subject}`,
+          identity: { kind: 'pr-inbox-status-refresh', subject },
+          failure: { kind: 'pr-inbox-status-refresh', provider: outcome.scope },
+          severity: 'error', source: PR_INBOX_COPY.tabs, text: message,
           action: { label: PR_INBOX_COPY.refresh,
-            disabled: () => this.bucket !== bucket || this.filter !== filter,
-            run: async () => { await this.refreshAccountStatuses() } } })
+            disabled: () => this.bucket !== bucket || this.filter !== filter
+              || outcome.scope !== null && !this.accountStatuses.some(status => status.providerAccountId === outcome.scope),
+            run: async () => { await this.refreshAccountStatuses(outcome.scope ?? undefined) } } })
       }
+      this.pages = nextPages
+      publishAccountFailures(succeeded)
+      this.statusRefreshError = failure
     },
     async sweep(): Promise<void> {
       if (this.syncing) return

@@ -91,7 +91,7 @@ const view = useReviewDensity(
   () => props.density,
   () => props.expandedNodeKeysByStackId,
 )
-const hotspots = useReviewHotspotsStore()
+const hotspots = useReviewHotspotsStore().createSession()
 const ownership = useOwnershipGaps(() => props.repositoryPath)
 watch(() => [props.repositoryPath, props.analysis?.scope.headOid,
   ownership.repositoryAvailable.value, ownership.repositoryRevision.value] as const,
@@ -100,8 +100,8 @@ watch(() => [props.repositoryPath, props.analysis?.scope.headOid,
     onCleanup(hotspots.cancel)
   }, { immediate: true })
 const hotspotsByPath = computed(() => new Map<string, FileHotspot>(
-  hotspots.result?.state === 'available'
-    ? hotspots.result.files.filter(file => file.hotspot).map(file => [file.path, file])
+  hotspots.state.result?.state === 'available'
+    ? hotspots.state.result.files.filter(file => file.hotspot).map(file => [file.path, file])
     : [],
 ))
 const expandedNodeKeysByStackId = computed(() => props.expandedNodeKeysByStackId)

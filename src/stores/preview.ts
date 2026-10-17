@@ -1,28 +1,15 @@
 import { defineStore } from 'pinia'
 import { reactive, ref } from 'vue'
-import { PreviewApiError, approvePreviewConfiguration, exportPreviewConfiguration, getPreviewConfiguration, getPreviewSession, readPreviewConfigurationSource, resolvePreviewIdentity, savePreviewProposal, startPreview, stopPreview, writePreviewConfiguration } from '@/api/preview'
+import { PreviewApiError, approvePreviewConfiguration, closePreviewWebview, exportPreviewConfiguration, focusPreviewInstance, getPreviewAdapter, getPreviewConfiguration, getPreviewSession, navigatePreview, openPreviewWebview, readPreviewConfigurationSource, resolvePreviewIdentity, savePreviewProposal, setPreviewViewport, startPreview, stopPreview, writePreviewConfiguration } from '@/api/preview'
 import { IpcApiError } from '@/api/ipcResult'
 import { PREVIEW_COPY } from '@/constants/preview'
 import { REPOSITORY_LOSS_ERROR_CODES, REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
-import type { IpcError, PreviewAdapterSnapshot, PreviewConfigurationSource, PreviewIdentity, PreviewProposal, PreviewProposalLayer, PreviewRejection, PreviewSession, PreviewSessionOutcome, PreviewSettings, PreviewUnavailable, ResolutionContext } from '@/types/generated/bindings'
+import type { IpcError, PreviewAdapterSnapshot, PreviewBounds, PreviewConfigurationSource, PreviewIdentity, PreviewNavigation, PreviewProposal, PreviewProposalLayer, PreviewRejection, PreviewSession, PreviewSessionOutcome, PreviewSettings, PreviewUnavailable, ResolutionContext } from '@/types/generated/bindings'
 
 export type PreviewRouteAvailability = 'available' | 'notFoundByProbe' | 'unknown' | 'unavailable'
-
-export interface PreviewPanelInspection {
-  tabId: string
-  routeResult: { route: string; availability: PreviewRouteAvailability } | null
-  browserUnavailable: boolean
-  adapter: PreviewAdapterSnapshot | null
-  changedPaths: string[] | null | undefined
-  changedPathsComplete: boolean | undefined
-  projectRoot: string | null | undefined
-  selectedPath: string | null | undefined
-  selectedSourceAbsent: boolean | undefined
-  stale: boolean
-}
 
 export interface PreviewComparisonInspection {
   tabId: string
@@ -187,32 +174,97 @@ export const usePreviewStore = defineStore('preview', () => {
       severity, source: PREVIEW_COPY.compare, text: message })
   }
 
-  function inspectPanel(observation: PreviewPanelInspection): void {
-    const { tabId, routeResult, browserUnavailable, adapter, changedPaths, changedPathsComplete,
-      projectRoot, selectedPath, selectedSourceAbsent, stale } = observation
-    if (routeResult !== null && routeResult.availability !== 'available') publishPanelNotice(tabId,
-      `route:${routeResult.route}`, routeResult.availability === 'notFoundByProbe'
-        ? PREVIEW_COPY.routeNotFoundByProbe(routeResult.route)
-        : routeResult.availability === 'unknown' ? PREVIEW_COPY.routeUnknown : PREVIEW_COPY.routeUnavailable,
-      routeResult.route)
-    if (browserUnavailable) publishPanelNotice(tabId, 'browser', PREVIEW_COPY.browserUnavailable)
-    if (adapter?.status === 'error' || adapter?.status === 'unavailable' || adapter?.status === 'unsupported') {
+  function inspectSelectedSource(tabId: string, selectedPath: string | null | undefined,
+    selectedSourceAbsent: boolean | undefined): void {
+    if (selectedSourceAbsent === true && selectedPath != null) publishPanelNotice(tabId,
+      `source:${selectedPath}`, PREVIEW_COPY.sourceAbsentAtRevision(selectedPath), selectedPath)
+  }
+
+  function inspectStaleRevision(tabId: string, stale: boolean): void {
+    if (stale) publishPanelNotice(tabId, 'stale', PREVIEW_COPY.stale)
+  }
+
+  function inspectPanelBounds(tabId: string, bounds: PreviewBounds | null): boolean {
+    if (bounds !== null) return true
+    publishPanelNotice(tabId, 'browser', PREVIEW_COPY.browserUnavailable)
+    return false
+  }
+
+  async function setPanelViewport(tabId: string, sessionId: string, bounds: PreviewBounds | null, owner: number): Promise<void> {
+    try { await setPreviewViewport(sessionId, bounds, owner) }
+    catch (reason: unknown) {
+      publishPanelNotice(tabId, 'browser', PREVIEW_COPY.browserUnavailable)
+      throw reason
+    }
+  }
+
+  async function openPanelBrowser(tabId: string, sessionId: string, owner: number, changedPaths: string[]): Promise<void> {
+    try { await openPreviewWebview(sessionId, owner, changedPaths) }
+    catch (reason: unknown) {
+      publishPanelNotice(tabId, 'browser', PREVIEW_COPY.browserUnavailable)
+      throw reason
+    }
+  }
+
+  async function closePanelBrowser(tabId: string, sessionId: string, owner: number): Promise<void> {
+    try { await closePreviewWebview(sessionId, owner) }
+    catch (reason: unknown) {
+      publishPanelNotice(tabId, 'browser', PREVIEW_COPY.browserUnavailable)
+      throw reason
+    }
+  }
+
+  async function navigatePanelRoute(tabId: string, sessionId: string | null, path: string,
+    current: () => boolean): Promise<PreviewRouteAvailability> {
+    let availability: PreviewRouteAvailability
+    try { availability = sessionId === null ? 'unavailable' : await navigatePreview(sessionId, { route: { path } }) }
+    catch { availability = 'unavailable' }
+    if (current() && availability !== 'available') publishPanelNotice(tabId, `route:${path}`,
+      availability === 'notFoundByProbe' ? PREVIEW_COPY.routeNotFoundByProbe(path)
+        : availability === 'unknown' ? PREVIEW_COPY.routeUnknown : PREVIEW_COPY.routeUnavailable, path)
+    return availability
+  }
+
+  async function navigatePanel(tabId: string, sessionId: string, direction: PreviewNavigation): Promise<void> {
+    try { await navigatePreview(sessionId, direction) }
+    catch (reason: unknown) {
+      publishPanelNotice(tabId, 'browser', PREVIEW_COPY.browserUnavailable)
+      throw reason
+    }
+  }
+
+  async function readPanelAdapter(tabId: string, sessionId: string, changedPaths: string[] | null | undefined,
+    changedPathsComplete: boolean | undefined, projectRoot: string | null | undefined,
+    current: () => boolean): Promise<PreviewAdapterSnapshot | null> {
+    let adapter: PreviewAdapterSnapshot
+    try { adapter = await getPreviewAdapter(sessionId, changedPaths ?? null) }
+    catch {
+      if (current()) publishPanelNotice(tabId, 'adapter', PREVIEW_COPY.adapterUnavailable)
+      return null
+    }
+    if (!current()) return adapter
+    if (adapter.status === 'error' || adapter.status === 'unavailable' || adapter.status === 'unsupported') {
       publishPanelNotice(tabId, 'adapter', adapter.status === 'error' ? PREVIEW_COPY.adapterError
         : adapter.status === 'unsupported' ? PREVIEW_COPY.adapterUnsupported : PREVIEW_COPY.adapterUnavailable)
     }
-    if (adapter?.status === 'available' && (adapter.adapterName === 'vue'
+    if (adapter.status === 'available' && (adapter.adapterName === 'vue'
       && (changedPaths == null || changedPathsComplete === false)
       || adapter.adapterName === 'svelte' && (changedPathsComplete !== true || changedPaths == null)
       || adapter.adapterName !== 'svelte' && changedPaths === null)) {
       publishPanelNotice(tabId, 'changed-files', PREVIEW_COPY.adapterChangedFilesUnavailable)
     }
-    if (adapter?.adapterName === 'svelte' && projectRoot == null) {
+    if (adapter.adapterName === 'svelte' && projectRoot == null) {
       publishPanelNotice(tabId, 'project-root', PREVIEW_COPY.adapterUnavailable)
     }
-    if (selectedSourceAbsent === true && selectedPath != null) {
-      publishPanelNotice(tabId, `source:${selectedPath}`, PREVIEW_COPY.sourceAbsentAtRevision(selectedPath), selectedPath)
+    return adapter
+  }
+
+  async function focusPanelInstance(tabId: string, sessionId: string, instanceId: string): Promise<void> {
+    try { await focusPreviewInstance(sessionId, instanceId) }
+    catch (reason: unknown) {
+      publishPanelNotice(tabId, 'adapter', PREVIEW_COPY.adapterUnavailable)
+      throw reason
     }
-    if (stale) publishPanelNotice(tabId, 'stale', PREVIEW_COPY.stale)
   }
 
   function inspectComparison(observation: PreviewComparisonInspection): void {
@@ -700,5 +752,6 @@ export const usePreviewStore = defineStore('preview', () => {
   }
 
   return { records, open, refresh, start, stop, editDraft, saveDetectedDraft, approve, exportDraft,
-    inspectPanel, inspectComparison }
+    inspectSelectedSource, inspectStaleRevision, inspectPanelBounds, setPanelViewport, openPanelBrowser,
+    closePanelBrowser, navigatePanelRoute, navigatePanel, readPanelAdapter, focusPanelInstance, inspectComparison }
 })

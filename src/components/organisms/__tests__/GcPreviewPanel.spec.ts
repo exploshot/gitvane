@@ -6,7 +6,7 @@ import GcPreviewPanel from '@/components/organisms/GcPreviewPanel.vue'
 import { PREVIEW_COPY, PREVIEW_LOG_CHAR_LIMIT, PREVIEW_PANEL_DEFAULT_WIDTH_PX, PREVIEW_POLL_MS, PREVIEW_RESIZE_STEP_PX, PREVIEW_VIEWPORT_THROTTLE_MS } from '@/constants/preview'
 import { useMessagesStore } from '@/stores/messages'
 
-const preview = vi.hoisted(() => ({ records: {} as Record<string, unknown>, open: vi.fn(), refresh: vi.fn(), start: vi.fn(), stop: vi.fn(), editDraft: vi.fn(), saveDetectedDraft: vi.fn(), approve: vi.fn(), exportDraft: vi.fn() }))
+const preview = vi.hoisted(() => ({ records: {} as Record<string, unknown>, open: vi.fn(), refresh: vi.fn(), start: vi.fn(), stop: vi.fn(), editDraft: vi.fn(), saveDetectedDraft: vi.fn(), approve: vi.fn(), exportDraft: vi.fn(), navigatePanelRoute: vi.fn(), readPanelAdapter: vi.fn() }))
 const browser = vi.hoisted(() => ({
   owner: 0,
   nextPreviewWebviewOwner: vi.fn(),
@@ -20,7 +20,19 @@ const browser = vi.hoisted(() => ({
 }))
 vi.mock('@/stores/preview', async importOriginal => {
   const actual = await importOriginal<typeof import('@/stores/preview')>()
-  return { ...actual, usePreviewStore: () => ({ ...preview, inspectPanel: actual.usePreviewStore().inspectPanel }) }
+  return { ...actual, usePreviewStore: () => {
+    const owner = actual.usePreviewStore()
+    return { ...owner, ...preview,
+      navigatePanelRoute: (...args: Parameters<typeof owner.navigatePanelRoute>) => {
+        preview.navigatePanelRoute(...args)
+        return owner.navigatePanelRoute(...args)
+      },
+      readPanelAdapter: (...args: Parameters<typeof owner.readPanelAdapter>) => {
+        preview.readPanelAdapter(...args)
+        return owner.readPanelAdapter(...args)
+      },
+    }
+  } }
 })
 vi.mock('@/api/preview', () => browser)
 
@@ -494,6 +506,7 @@ describe('GcPreviewPanel', () => {
     ])
     expect(browser.navigatePreview).toHaveBeenCalledWith(expect.stringContaining(REVISION),
       { route: { path: '/removed' } })
+    expect(preview.navigatePanelRoute).toHaveBeenCalledOnce()
     expect(wrapper.get(`button[aria-label="${PREVIEW_COPY.reload}"]`).attributes('disabled')).toBeUndefined()
     await wrapper.get(`button[aria-label="${PREVIEW_COPY.reload}"]`).trigger('click')
     expect(browser.navigatePreview).toHaveBeenLastCalledWith(expect.stringContaining(REVISION), 'reload')
@@ -583,6 +596,7 @@ describe('GcPreviewPanel', () => {
     expect(useMessagesStore().items.filter(item => item.text === PREVIEW_COPY.adapterError)).toMatchObject([
       { identity: { kind: 'preview', subject: JSON.stringify([props.tabId, 'adapter']) } },
     ])
+    expect(preview.readPanelAdapter).toHaveBeenCalledOnce()
     await wrapper.get(`button[aria-label="${PREVIEW_COPY.back}"]`).trigger('click')
     expect(browser.navigatePreview).toHaveBeenCalledWith(expect.any(String), 'back')
   })

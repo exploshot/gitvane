@@ -52,6 +52,7 @@ fn request() -> PrInboxListRequest {
         bucket: PrInboxBucket::Authored,
         filter: PrInboxFilter { query: None, include_drafts: true },
         limit: MIN_PR_INBOX_LIST_LIMIT,
+        provider_account_id: None,
     }
 }
 

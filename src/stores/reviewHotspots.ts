@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { reactive } from 'vue'
 
 import { unwrapIpc } from '@/api/ipcResult'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
@@ -10,12 +10,14 @@ import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import { commands, type FileHotspots } from '@/types/generated/bindings'
 import { errorMessage, isJobSuperseded } from '@/utils/ipcError'
 
-export const useReviewHotspotsStore = defineStore('reviewHotspots', () => {
-  const result = ref<FileHotspots | null>(null)
-  const error = ref<string | null>(null)
-  const loading = ref(false)
-  const cancelled = ref(false)
-  const path = ref<string | null>(null)
+function createSession() {
+  const state = reactive({
+    result: null as FileHotspots | null,
+    error: null as string | null,
+    loading: false,
+    cancelled: false,
+    path: null as string | null,
+  })
   let available = false
   let sequence = 0
   let timer: ReturnType<typeof setTimeout> | null = null
@@ -27,27 +29,27 @@ export const useReviewHotspotsStore = defineStore('reviewHotspots', () => {
     timer = null
     if (taskId !== null) useBackgroundTasksStore().abandon(taskId)
     taskId = null
-    loading.value = false
+    state.loading = false
   }
 
   async function read(repositoryPath: string, request: number, since: number): Promise<void> {
     const tasks = useBackgroundTasksStore()
     const current = (): boolean => request === sequence
-    cancelled.value = false
-    error.value = null
-    loading.value = true
+    state.cancelled = false
+    state.error = null
+    state.loading = true
     const started = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'component-progress',
       repoPath: repositoryPath, subject: REVIEW_ANALYSIS_COPY.hotspotsUnavailable, identityKey: repositoryPath })
     taskId = started
     try {
       const next = unwrapIpc(await commands.getFileHotspots(repositoryPath, since))
       if (!current()) return
-      result.value = next
+      state.result = next
       if (next.state === 'unavailable') {
         const message = REVIEW_ANALYSIS_COPY.hotspotsUnavailable
-        error.value = message
-        tasks.fail(started, message, { available: () => path.value === repositoryPath && available,
-          run: () => { void load(repositoryPath, true) } })
+        state.error = message
+        tasks.fail(started, message, { available: () => state.path === repositoryPath && available,
+          run: () => { load(repositoryPath, true) } })
       } else {
         tasks.settle(started)
         if (next.state === 'indexBuilding' || next.state === 'snapshotReplaced') {
@@ -57,40 +59,42 @@ export const useReviewHotspotsStore = defineStore('reviewHotspots', () => {
     } catch (reason: unknown) {
       if (!current()) return
       if (isJobSuperseded(reason)) {
-        cancelled.value = true
+        state.cancelled = true
         tasks.abandon(started)
       } else {
-        result.value = null
+        state.result = null
         const message = errorMessage(reason, REVIEW_ANALYSIS_COPY.hotspotsUnavailable)
-        error.value = message
-        tasks.fail(started, message, { available: () => path.value === repositoryPath && available,
-          run: () => { void load(repositoryPath, true) } })
+        state.error = message
+        tasks.fail(started, message, { available: () => state.path === repositoryPath && available,
+          run: () => { load(repositoryPath, true) } })
       }
     } finally {
       if (current()) {
         taskId = null
-        loading.value = false
+        state.loading = false
       }
     }
   }
 
   function load(repositoryPath: string | null | undefined, repositoryAvailable: boolean): void {
-    const previousPath = path.value
+    const previousPath = state.path
     const previousAvailable = available
-    const previousResult = result.value
+    const previousResult = state.result
     cancel()
-    path.value = repositoryPath ?? null
+    state.path = repositoryPath ?? null
     available = repositoryAvailable
-    result.value = repositoryPath === null || repositoryPath === undefined || !repositoryAvailable
+    state.result = repositoryPath === null || repositoryPath === undefined || !repositoryAvailable
       ? { state: 'unavailable', reason: REVIEW_ANALYSIS_COPY.hotspotsRepositoryUnavailable }
       : previousPath === repositoryPath && previousAvailable && previousResult?.state === 'unavailable'
         ? previousResult : null
-    if (previousPath !== repositoryPath || !repositoryAvailable) error.value = null
+    if (previousPath !== repositoryPath || !repositoryAvailable) state.error = null
     if (repositoryPath !== null && repositoryPath !== undefined && repositoryAvailable) {
       const since = Math.floor(Date.now() / MILLISECONDS_PER_SECOND) - REVIEW_HOTSPOT_WINDOW_SECONDS
       void read(repositoryPath, sequence, since)
     }
   }
 
-  return { result, error, loading, cancelled, load, cancel }
-})
+  return { state, load, cancel }
+}
+
+export const useReviewHotspotsStore = defineStore('reviewHotspots', () => ({ createSession }))

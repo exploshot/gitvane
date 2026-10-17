@@ -562,6 +562,23 @@ describe('dependency integration', () => {
     expect(wrapper.find('[data-dependency-incomplete]').exists()).toBe(false)
     expect(useMessagesStore().items.some(item => item.text === COPY.spanUnavailable)).toBe(true)
   })
+  it.each(['dismiss', 'clear'] as const)('does not republish incomplete mapping after %s', async action => {
+    const data = report()
+    data.insights[0]!.declared.span = null
+    commands.analyzeDependencies.mockImplementationOnce((_repo: string, requestScope: DependencyAnalysisScope) => Promise.resolve({
+      status: 'ok', data: { ...data, scope: requestScope },
+    }))
+    const wrapper = history()
+    await flushPromises()
+    const messages = useMessagesStore()
+    const warnings = messages.items.filter(item => item.text === COPY.spanUnavailable)
+    expect(warnings).toHaveLength(1)
+    if (action === 'dismiss') messages.dismiss(warnings[0]!.id)
+    else messages.clear()
+    await flushPromises()
+    expect(wrapper.exists()).toBe(true)
+    expect(messages.items.filter(item => item.text === COPY.spanUnavailable)).toHaveLength(0)
+  })
   it('pr and history views use the same analysis contract', async () => {
     const pr = mount(GcPrDiffViewer, {
       props: { files: [providerFile], selectedPath: PATH, reviewTabId: TAB, headOid: HEAD, baseOid: BASE },

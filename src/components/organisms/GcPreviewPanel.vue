@@ -9,14 +9,13 @@ import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcPreviewMetadata from '@/components/molecules/GcPreviewMetadata.vue'
 import GcPreviewAdapter from '@/components/molecules/GcPreviewAdapter.vue'
 import GcPreviewDraft from '@/components/molecules/GcPreviewDraft.vue'
-import { closePreviewWebview, focusPreviewInstance, getPreviewAdapter, navigatePreview, nextPreviewWebviewOwner, openPreviewWebview, setPreviewViewport } from '@/api/preview'
+import { nextPreviewWebviewOwner } from '@/api/preview'
 import {
   PREVIEW_COPY as copy, PREVIEW_LOG_CHAR_LIMIT, PREVIEW_PANEL_MAX_VIEWPORT_FRACTION,
   PREVIEW_PANEL_MIN_WIDTH_PX, PREVIEW_POLL_MS, PREVIEW_RESIZE_STEP_PX,
   PREVIEW_VIEWPORT_THROTTLE_MS, PREVIEW_TABLET_WIDTH_PX, PREVIEW_MOBILE_WIDTH_PX,
 } from '@/constants/preview'
 import { usePreviewStore } from '@/stores/preview'
-import type { PreviewRouteAvailability } from '@/stores/preview'
 import type { PreviewAdapterSnapshot, PreviewBounds, PreviewNavigation } from '@/types/generated/bindings'
 const props = withDefaults(defineProps<{
   tabId: string
@@ -61,11 +60,9 @@ const viewport = ref<'desktop' | 'tablet' | 'mobile'>('desktop')
 const panel = ref<HTMLElement | null>(null)
 const surface = ref<HTMLElement | null>(null)
 const browserReady = ref(false)
-const browserUnavailable = ref(false)
 const adapter = ref<PreviewAdapterSnapshot | null>(null)
 const webviewOwner = nextPreviewWebviewOwner()
 const route = ref('/')
-const routeResult = ref<{ route: string; sessionId: string | null; revision: string; availability: PreviewRouteAvailability } | null>(null)
 const logs = computed(() => {
   if (repositoryUnavailable.value) return ''
   const bytes = session.value?.logs
@@ -91,11 +88,6 @@ const sessionId = computed(() => {
   const activeSession = session.value
   if (endpoint.value === null || activeSession === null) return null
   return JSON.stringify({ identity: activeSession.identity, generation: activeSession.generation })
-})
-const visibleRouteResult = computed(() => {
-  const result = routeResult.value
-  return result !== null && result.route === route.value
-    && result.sessionId === sessionId.value && result.revision === props.revision ? result : null
 })
 const sourceManifest = computed(() => JSON.stringify(props.changedPaths ?? []))
 const status = computed(() => {
@@ -177,13 +169,11 @@ const adapterMessage = computed(() => {
     default: return copy.adapterAbsent
   }
 })
-watch(() => ({ tabId: props.tabId, routeResult: visibleRouteResult.value,
-  browserUnavailable: browserUnavailable.value, adapter: visibleAdapter.value,
-  changedPaths: props.changedPaths, changedPathsComplete: props.changedPathsComplete,
-  projectRoot: state.value?.settings?.proposal.projectRoot,
-  selectedPath: props.selectedPath, selectedSourceAbsent: props.selectedSourceAbsent,
-  stale: stale.value,
-}), observation => store.inspectPanel(observation), { immediate: true })
+watch(() => [props.tabId, props.selectedPath, props.selectedSourceAbsent] as const,
+  ([tabId, selectedPath, selectedSourceAbsent]) => store.inspectSelectedSource(tabId, selectedPath, selectedSourceAbsent),
+  { immediate: true })
+watch(() => [props.tabId, stale.value] as const,
+  ([tabId, isStale]) => store.inspectStaleRevision(tabId, isStale), { immediate: true })
 const unreportedSveltePaths = computed(() => {
   const paths = svelteChangedPaths.value
   if (paths === null) return []
@@ -197,11 +187,10 @@ function loseBrowser(id: string): void {
   if (sessionId.value !== id) return
   ++adapterPollToken
   browserReady.value = false
-  browserUnavailable.value = true
   adapter.value = null
   if (attachedSessionId === id) {
     attachedSessionId = null
-    void closePreviewWebview(id, webviewOwner).catch(() => undefined)
+    void store.closePanelBrowser(props.tabId, id, webviewOwner).catch(() => undefined)
   }
   void store.refresh(props.tabId)
 }
@@ -219,17 +208,16 @@ function surfaceBounds(): PreviewBounds | null {
 async function updateViewport(id: string): Promise<boolean> {
   if (!browserIsVisible()) return false
   const bounds = surfaceBounds()
-  if (bounds === null) {
+  if (!store.inspectPanelBounds(props.tabId, bounds)) {
     waitingForBounds = true
     if (attachedSessionId === id) loseBrowser(id)
-    else browserUnavailable.value = true
     return false
   }
   waitingForBounds = false
   try {
-    await setPreviewViewport(id, bounds, webviewOwner)
+    await store.setPanelViewport(props.tabId, id, bounds, webviewOwner)
     if (!browserIsVisible()) {
-      await setPreviewViewport(id, null, webviewOwner)
+      await store.setPanelViewport(props.tabId, id, null, webviewOwner)
       return false
     }
     return true
@@ -245,16 +233,15 @@ async function attachBrowser(id: string, epoch: number): Promise<void> {
   try {
     const paths = [...(props.changedPaths ?? [])]
     const manifest = JSON.stringify(paths)
-    await openPreviewWebview(id, webviewOwner, paths)
+    await store.openPanelBrowser(props.tabId, id, webviewOwner, paths)
     if (epoch !== browserEpoch || sessionId.value !== id) {
-      await closePreviewWebview(id, webviewOwner)
+      await store.closePanelBrowser(props.tabId, id, webviewOwner)
       return
     }
     attachedSessionId = id
-    if (!browserIsVisible()) await setPreviewViewport(id, null, webviewOwner)
+    if (!browserIsVisible()) await store.setPanelViewport(props.tabId, id, null, webviewOwner)
     attachedSourceManifest = manifest
     browserReady.value = true
-    browserUnavailable.value = false
     void refreshAdapter(id)
     if (sourceManifest.value !== manifest) void syncSourceManifest(id)
   } catch {
@@ -274,7 +261,7 @@ async function syncSourceManifest(id: string): Promise<void> {
       const paths = [...(props.changedPaths ?? [])]
       const manifest = JSON.stringify(paths)
       try {
-        await openPreviewWebview(id, webviewOwner, paths)
+        await store.openPanelBrowser(props.tabId, id, webviewOwner, paths)
       } catch {
         if (epoch === browserEpoch && attachedSessionId === id) {
           const snapshot = await refreshAdapter(id)
@@ -302,21 +289,18 @@ async function syncSourceManifest(id: string): Promise<void> {
 async function refreshAdapter(id: string): Promise<PreviewAdapterSnapshot | null> {
   if (attachedSessionId !== id || sessionId.value !== id || !browserReady.value) return null
   const token = ++adapterPollToken
-  try {
-    const next = await getPreviewAdapter(id, props.changedPaths ?? null)
-    if (token === adapterPollToken && attachedSessionId === id && sessionId.value === id && browserReady.value) adapter.value = next
-    return next
-  } catch {
-    if (token === adapterPollToken && attachedSessionId === id && sessionId.value === id) adapter.value = null
-    return null
-  }
+  const current = () => token === adapterPollToken && attachedSessionId === id && sessionId.value === id && browserReady.value
+  const next = await store.readPanelAdapter(props.tabId, id, props.changedPaths,
+    props.changedPathsComplete, state.value?.settings?.proposal.projectRoot, current)
+  if (current()) adapter.value = next
+  return next
 }
 
 async function focusInstance(instanceId: string): Promise<void> {
   const id = attachedSessionId
   if (id === null || sessionId.value !== id) return
   try {
-    await focusPreviewInstance(id, instanceId)
+    await store.focusPanelInstance(props.tabId, id, instanceId)
   } catch {
     await refreshAdapter(id)
   }
@@ -339,16 +323,14 @@ watch(sessionId, (id) => {
   ++routeEpoch
   ++adapterPollToken
   browserReady.value = false
-  browserUnavailable.value = false
-  routeResult.value = null
   adapter.value = null
   waitingForBounds = false
   const previous = attachedSessionId
   attachedSessionId = null
   attachedSourceManifest = null
   sourceSyncing = false
-  if (previous !== null) void closePreviewWebview(previous, webviewOwner).catch(() => {
-    if (sessionId.value === previous) browserUnavailable.value = true
+  if (previous !== null) void store.closePanelBrowser(props.tabId, previous, webviewOwner).catch(() => {
+    if (sessionId.value === previous) waitingForBounds = true
   })
   if (id !== null && browserIsVisible()) void attachBrowser(id, browserEpoch)
 }, { immediate: true })
@@ -359,8 +341,8 @@ watch(() => props.browserVisible, async visible => {
   if (id === null) return
   if (visible === false) {
     if (attachedSessionId === id) {
-      try { await setPreviewViewport(id, null, webviewOwner) } catch {
-        if (sessionId.value === id) browserUnavailable.value = true
+      try { await store.setPanelViewport(props.tabId, id, null, webviewOwner) } catch {
+        if (sessionId.value === id) waitingForBounds = true
       }
     }
     return
@@ -370,11 +352,10 @@ watch(() => props.browserVisible, async visible => {
   if (attachedSessionId === id) void updateViewport(id)
   else void attachBrowser(id, browserEpoch)
 })
-watch(route, () => { ++routeEpoch; routeResult.value = null }, { flush: 'sync' })
+watch(route, () => { ++routeEpoch }, { flush: 'sync' })
 watch(repositoryUnavailable, unavailable => {
   if (!unavailable) return
   ++routeEpoch
-  routeResult.value = null
 }, { flush: 'sync' })
 watch(viewport, value => emit('viewportChange', value))
 watch(() => props.comparisonViewport, value => {
@@ -382,6 +363,9 @@ watch(() => props.comparisonViewport, value => {
 }, { immediate: true })
 watch(sourceManifest, () => {
   if (attachedSessionId !== null) void syncSourceManifest(attachedSessionId)
+})
+watch(() => [props.changedPathsComplete, state.value?.settings?.proposal.projectRoot] as const, () => {
+  if (attachedSessionId !== null) void refreshAdapter(attachedSessionId)
 })
 
 onMounted(() => {
@@ -430,7 +414,7 @@ onUnmounted(() => {
   if (viewportTimer !== undefined) clearTimeout(viewportTimer)
   observer?.disconnect()
   const id = panelClosing ? null : attachedSessionId ?? sessionId.value
-  if (id !== null) void closePreviewWebview(id, webviewOwner).catch(() => undefined)
+  if (id !== null) void store.closePanelBrowser(props.tabId, id, webviewOwner).catch(() => undefined)
 })
 
 async function closePanel(): Promise<void> {
@@ -442,7 +426,7 @@ async function closePanel(): Promise<void> {
   const id = attachedSessionId ?? sessionId.value
   attachedSessionId = null
   if (id !== null) {
-    try { await closePreviewWebview(id, webviewOwner) } catch { browserUnavailable.value = true }
+    try { await store.closePanelBrowser(props.tabId, id, webviewOwner) } catch { waitingForBounds = true }
   }
   emit('close')
 }
@@ -462,7 +446,7 @@ async function exportDraft(): Promise<void> {
 function navigate(direction: PreviewNavigation): void {
   const id = attachedSessionId
   if (id === null || sessionId.value !== id) return
-  void navigatePreview(id, direction).catch(() => {
+  void store.navigatePanel(props.tabId, id, direction).catch(() => {
     loseBrowser(id)
   })
 }
@@ -471,21 +455,9 @@ async function openRoute(path: string): Promise<void> {
   route.value = path
   const request = ++routeEpoch
   const id = attachedSessionId
-  if (id === null || sessionId.value !== id) {
-    routeResult.value = { route: path, sessionId: sessionId.value, revision: props.revision, availability: 'unavailable' }
-    return
-  }
-  try {
-    const availability = await navigatePreview(id, { route: { path } })
-    if (sessionId.value === id && routeEpoch === request && route.value === path) {
-      routeResult.value = { route: path, sessionId: id, revision: props.revision, availability }
-    }
-  } catch {
-    if (sessionId.value === id && routeEpoch === request && route.value === path) {
-      routeResult.value = { route: path, sessionId: id, revision: props.revision, availability: 'unavailable' }
-      void store.refresh(props.tabId)
-    }
-  }
+  const current = () => sessionId.value === id && routeEpoch === request && route.value === path
+  const availability = await store.navigatePanelRoute(props.tabId, id, path, current)
+  if (current() && id !== null && availability === 'unavailable') void store.refresh(props.tabId)
 }
 
 function navigateRoute(): void { void openRoute(route.value) }

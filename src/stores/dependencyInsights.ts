@@ -260,11 +260,8 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
       if (result.incomplete) {
         const subject = JSON.stringify([input.repoPath, input.headRevision, input.path])
         const identity = { kind: 'dependency-insight' as const, subject: `${subject}:diff-mapping` }
-        const messages = useMessagesStore()
-        if (!messages.items.some(item => item.identity.kind === identity.kind && item.identity.subject === identity.subject)) {
-          messages.add({ key: `dependency-diff:${subject}:mapping`, identity,
-            severity: 'warning', source: DEPENDENCY_INTEGRATION_COPY.history, text: DEPENDENCY_INTEGRATION_COPY.spanUnavailable })
-        }
+        useMessagesStore().add({ key: `dependency-diff:${subject}:mapping`, identity,
+          severity: 'warning', source: DEPENDENCY_INTEGRATION_COPY.history, text: DEPENDENCY_INTEGRATION_COPY.spanUnavailable })
       }
       return result
     },

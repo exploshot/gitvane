@@ -50,6 +50,7 @@ use shared_types::repository_insights::AgentRunUsage;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use std::ffi::OsString;
 use std::future::Future;
+use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -129,6 +130,7 @@ const DIRTY_PROCESS_ARGUMENT: &str = "read -r task || :; touch dirty-artifact; e
 const THIRD_PARTY_TASK_REF: &str = "provider-pr-review-123";
 const DIRTY_ARTIFACT: &str = "dirty-artifact";
 const AGENT_CHECKOUT_DIRECTORY: &str = "checkout";
+const INVALID_WORKTREE_NAME_BYTE: u8 = 0xff;
 const PATH_VARIABLE: &str = "PATH";
 const LIVE_STATE_DEADLINE: Duration = Duration::from_secs(5);
 const TEST_OPERATION_DEADLINE: Duration = Duration::from_secs(30);
@@ -7517,6 +7519,22 @@ async fn queued_run_behind_active_repository_does_not_hold_another_repository_sl
     })
     .await
     .expect("test operation deadline");
+}
+
+#[tokio::test]
+async fn unrelated_invalid_worktree_record_does_not_refuse_queued_source() {
+    let fixture = fixture().await;
+    let queued =
+        fixture.services.admit_queued_for_test(request(&fixture.path)).await.expect("queued run");
+    let admin = fixture
+        .path
+        .join(".git")
+        .join("worktrees")
+        .join(OsString::from_vec(vec![INVALID_WORKTREE_NAME_BYTE]));
+    std::fs::create_dir_all(admin).expect("invalid unrelated worktree record");
+    let repository_path = fixture.path.to_str().expect("repository path");
+    assert!(git_engine::list_worktrees(repository_path).is_err());
+    fixture.services.admit_source_for_test(queued.run_id).await.expect("valid source admission");
 }
 
 #[tokio::test]

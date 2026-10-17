@@ -26,7 +26,7 @@ use agents::{
     WorktreeAuthority, apply_run_transition,
 };
 use git_engine::{
-    AgentWorktreeIdentity, agent_worktree_path, inspect_agent_worktree,
+    AgentWorktreeIdentity, agent_worktree_path, current_worktree_path, inspect_agent_worktree,
     inspect_agent_worktree_pinned, list_worktrees, validate_agent_worktree_directory,
 };
 use rustix::fs::{Mode, OFlags, open};
@@ -1533,6 +1533,12 @@ impl RunServices {
     pub async fn admit_queued_for_test(&self, request: AgentRunRequest) -> Result<AgentRun> {
         let _dispatch = self.dispatch_lock.lock().await;
         self.admit_queued(request).await
+    }
+
+    #[cfg(feature = "test-support")]
+    pub async fn admit_source_for_test(&self, run_id: AgentRunId) -> Result<()> {
+        let record = self.store.get_agent_run(run_id).await?;
+        self.admit_source(&record).map(|_| ())
     }
 
     #[cfg(feature = "test-support")]
@@ -4494,7 +4500,7 @@ impl RunServices {
         let admission = self.scope.admit(path)?;
         if admission.common() != Path::new(&record.run.repository_id)
             || admission.canonical() != path
-            || !list_worktrees(source)?.iter().any(|worktree| worktree.path == source)
+            || current_worktree_path(source)?.as_deref() != Some(source)
         {
             return Err(run_error(AgentRunError::WorktreeChanged {
                 run_id: record.run.run_id.to_hex(),

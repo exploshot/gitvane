@@ -19,6 +19,9 @@ def setup_harness_source():
                         if line.startswith(('#define TASK_ROOT ', '#define SETUP_STAGE_NAME ',
                                             '#define SETUP_STAGE_PREFIX ',
                                             '#define SETUP_COPY_STAGE_PREFIX ',
+                                            '#define SETUP_MERGE_STAGE_PREFIX ',
+                                            '#define SETUP_MERGE_NEXT ',
+                                            '#define SETUP_MERGE_OLD ',
                                             '#define SETUP_COPY_STAGE_MODE ',
                                             '#define SETUP_OUTPUT_DIRECTORY ',
                                             '#define SETUP_OUTPUT_TMP ', '#define SETUP_OUTPUT_UPPER ',
@@ -32,14 +35,20 @@ def setup_harness_source():
                                             '#define SETUP_COPY_BYTES ',
                                             '#define SETUP_DIRECTORY_MODE ',
                                             '#define SETUP_PERMISSION_BITS ',
+                                            '#define SETUP_PRESERVED_MODE_BITS ',
                                             '#define SETUP_DEPENDENCY_ROOT ',
                                             '#define SETUP_OVERLAY_OPTIONS_BYTES ',
                                             '#define SETUP_STAGE_PATH_BYTES ')))
     return '\n'.join((defines, r'''
 #define _GNU_SOURCE
+#ifdef __APPLE__
+#define st_atim st_atimespec
+#define st_mtim st_mtimespec
+#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -68,6 +77,12 @@ static int saw_tmp_bind;
 static int saw_overlay;
 static int fail_overlay_read;
 static int fail_overlay_write;
+static int fail_overlay_symlink;
+static int fail_overlay_directory;
+static int opaque_overlay;
+static int fail_overlay_commit;
+static int overlay_installs;
+static int mapped_path(const char *guest, char *host, size_t size);
 static ssize_t fake_read(int descriptor, void *bytes, size_t size)
 {
     if (fail_overlay_read) {
@@ -89,6 +104,46 @@ static ssize_t fake_write(int descriptor, const void *bytes, size_t size)
         return -1;
     }
     return write(descriptor, bytes, size);
+}
+static int fake_symlinkat(const char *link, int directory, const char *name)
+{
+    if (fail_overlay_symlink) {
+        errno = EIO;
+        return -1;
+    }
+    return symlinkat(link, directory, name);
+}
+static int fake_openat(int directory, const char *name, int flags, ...)
+{
+    if (fail_overlay_directory && strcmp(name, "tracked.txt") == 0
+        && (flags & O_DIRECTORY) != 0) {
+        fail_overlay_directory = 0;
+        errno = EIO;
+        return -1;
+    }
+    if ((flags & O_CREAT) == 0) { return openat(directory, name, flags); }
+    va_list arguments;
+    va_start(arguments, flags);
+    mode_t mode = va_arg(arguments, int);
+    va_end(arguments);
+    return openat(directory, name, flags, mode);
+}
+static int fake_renameat(int from, const char *source, int to, const char *name)
+{
+    if (fail_overlay_commit) {
+        char path[4096];
+        struct stat target;
+        struct stat directory;
+        if (mapped_path(TASK_ROOT, path, sizeof(path)) == 0
+            && stat(path, &target) == 0 && fstat(to, &directory) == 0
+            && target.st_dev == directory.st_dev
+            && target.st_ino == directory.st_ino
+            && ++overlay_installs == 2) {
+            errno = EIO;
+            return -1;
+        }
+    }
+    return renameat(from, source, to, name);
 }
 static int mapped_path(const char *guest, char *host, size_t size)
 {
@@ -125,7 +180,11 @@ static int fake_unshare(int flags)
 }
 static ssize_t fake_fgetxattr(int descriptor, const char *name, void *value, size_t size)
 {
-    (void)descriptor; (void)name; (void)value; (void)size;
+    (void)descriptor;
+    if (opaque_overlay && strcmp(name, "user.overlay.opaque") == 0 && size == 1) {
+        *(char *)value = 'y';
+        return 1;
+    }
     errno = ENODATA;
     return -1;
 }
@@ -194,6 +253,9 @@ static int fake_mount(const char *source, const char *target,
 #define fgetxattr fake_fgetxattr
 #define read fake_read
 #define write fake_write
+#define symlinkat fake_symlinkat
+#define openat fake_openat
+#define renameat fake_renameat
 ''', setup, r'''
 #undef open
 #undef mkdir
@@ -203,6 +265,9 @@ static int fake_mount(const char *source, const char *target,
 #undef fgetxattr
 #undef read
 #undef write
+#undef symlinkat
+#undef openat
+#undef renameat
 static int guest_path(const char *name, char *host, size_t size)
 {
     if (overlay_namespace != mount_namespace) { return -1; }
@@ -273,6 +338,34 @@ int main(int argc, char **argv)
         if (mount_namespace != 1 || saw_overlay != 1) { return 62; }
         if (guest_read(TASK_ROOT "/installed.txt", "setup dependency") != 0) { return 63; }
         if (argc == 4) {
+            if (strcmp(argv[3], "symlink-create-failure") == 0) {
+                if (agent_link("tracked.txt", "replacement") != 0) { return 64; }
+                fail_overlay_symlink = 1;
+                return sync_agent_overlay(getpid()) == -1 ? 0 : 65;
+            }
+            if (strcmp(argv[3], "directory-open-failure") == 0) {
+                char host[4096];
+                char guest[4096];
+                int length = snprintf(guest, sizeof(guest), SETUP_AGENT_PREFIX "%ld/"
+                    SETUP_AGENT_UPPER "/tracked.txt", (long)getpid());
+                if (length < 0 || (size_t)length >= sizeof(guest)
+                    || mapped_path(guest, host, sizeof(host)) != 0
+                    || mkdir(host, 0700) != 0) { return 64; }
+                fail_overlay_directory = 1;
+                return sync_agent_overlay(getpid()) == -1 ? 0 : 65;
+            }
+            if (strcmp(argv[3], "opaque-copy-failure") == 0) {
+                if (agent_write("new.txt", "replacement") != 0) { return 64; }
+                opaque_overlay = 1;
+                fail_overlay_read = 1;
+                return sync_agent_overlay(getpid()) == -1 ? 0 : 65;
+            }
+            if (strcmp(argv[3], "commit-install-failure") == 0) {
+                if (agent_write("tracked.txt", "replacement") != 0
+                    || agent_write("other.txt", "replacement") != 0) { return 64; }
+                fail_overlay_commit = 1;
+                return sync_agent_overlay(getpid()) == -1 ? 0 : 65;
+            }
             if (strcmp(argv[3], "copy-read-failure") == 0
                 || strcmp(argv[3], "copy-write-failure") == 0) {
                 if (agent_write("tracked.txt", "restored agent edit") != 0) { return 64; }
@@ -476,6 +569,66 @@ class GuestSetupOverlayTests(unittest.TestCase):
                     self.assertEqual((root / 'worktree/tracked.txt').read_text(), 'original')
                     self.assertEqual({path.name for path in (root / 'worktree').iterdir()},
                                      {'tracked.txt'})
+
+    def test_failed_agent_merge_preserves_replaced_entries(self):
+        compiler = shutil.which('cc')
+        self.assertIsNotNone(compiler)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'worktree').mkdir()
+            (root / 'run/gitvane').mkdir(parents=True)
+            upper = root / 'scratch/agent-setup-output/upper'
+            upper.mkdir(parents=True, mode=0o700)
+            upper.parent.chmod(0o700)
+            (upper / 'installed.txt').write_text('setup dependency')
+            (upper.parent / 'complete').write_text('1')
+            program = root / 'overlay-harness'
+            built = subprocess.run(
+                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+                 '-x', 'c', '-', '-o', str(program)],
+                input=setup_harness_source(), text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(built.returncode, 0, built.stderr)
+            for failure in ('symlink-create-failure', 'directory-open-failure',
+                            'opaque-copy-failure'):
+                with self.subTest(failure=failure):
+                    (root / 'worktree/tracked.txt').write_text('original')
+                    result = subprocess.run([str(program), str(root), 'restore', failure],
+                                            capture_output=True, text=True, check=False)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual((root / 'worktree/tracked.txt').read_text(), 'original')
+                    self.assertEqual({path.name for path in (root / 'worktree').iterdir()},
+                                     {'tracked.txt'})
+
+    def test_failed_agent_commit_rolls_back_prior_entries(self):
+        compiler = shutil.which('cc')
+        self.assertIsNotNone(compiler)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'worktree').mkdir()
+            (root / 'worktree/tracked.txt').write_text('first original')
+            (root / 'worktree/other.txt').write_text('second original')
+            (root / 'run/gitvane').mkdir(parents=True)
+            upper = root / 'scratch/agent-setup-output/upper'
+            upper.mkdir(parents=True, mode=0o700)
+            upper.parent.chmod(0o700)
+            (upper / 'installed.txt').write_text('setup dependency')
+            (upper.parent / 'complete').write_text('1')
+            program = root / 'overlay-harness'
+            built = subprocess.run(
+                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+                 '-x', 'c', '-', '-o', str(program)],
+                input=setup_harness_source(), text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(built.returncode, 0, built.stderr)
+            result = subprocess.run([str(program), str(root), 'restore',
+                                     'commit-install-failure'],
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((root / 'worktree/tracked.txt').read_text(), 'first original')
+            self.assertEqual((root / 'worktree/other.txt').read_text(), 'second original')
+            self.assertEqual({path.name for path in (root / 'worktree').iterdir()},
+                             {'tracked.txt', 'other.txt'})
 
     def test_restored_setup_without_recorded_output_refuses_agent(self):
         compiler = shutil.which('cc')

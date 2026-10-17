@@ -30,6 +30,9 @@ export const useCiInsightsStore = defineStore('ciInsights', () => {
 
   async function refresh(key: string, repository: ProviderRepository, number: number): Promise<void> {
     const state = record(key)
+    const messageKey = JSON.stringify(['ci-insights', repository.connectionId, repository.remoteId,
+      repository.fullPath, number])
+    const identity = { kind: 'message' as const, subject: messageKey }
     const generation = ++state.generation
     state.result = emptyResult()
     state.failure = null
@@ -38,7 +41,7 @@ export const useCiInsightsStore = defineStore('ciInsights', () => {
       const report = await getCiInsights(repository, number)
       if (state.generation !== generation) return
       state.result = report
-      if (report.kind === 'unavailable') useMessagesStore().add({ key: `ci-insights:${key}`,
+      if (report.kind === 'unavailable') useMessagesStore().add({ key: messageKey, identity,
         severity: 'warning', source: CI_INSIGHTS_COPY.title, text: CI_INSIGHTS_COPY.unavailable[report.data.reason] })
     } catch (error) {
       if (state.generation !== generation) return
@@ -48,10 +51,10 @@ export const useCiInsightsStore = defineStore('ciInsights', () => {
         state.result = { kind: 'unavailable', data: { reason: 'remoteSession' } }
       } else {
         state.failure = error instanceof CiInsightsApiError ? error.ipcError : { code: 'ipc', message: CI_INSIGHTS_COPY.failed }
-        useMessagesStore().add({ key: `ci-insights:${key}`, severity: 'error', source: CI_INSIGHTS_COPY.title,
+        useMessagesStore().add({ key: messageKey, identity, severity: 'error', source: CI_INSIGHTS_COPY.title,
           text: state.failure.message })
       }
-      if (state.failure === null && state.result.kind === 'unavailable') useMessagesStore().add({ key: `ci-insights:${key}`,
+      if (state.failure === null && state.result.kind === 'unavailable') useMessagesStore().add({ key: messageKey, identity,
         severity: 'warning', source: CI_INSIGHTS_COPY.title, text: CI_INSIGHTS_COPY.unavailable[state.result.data.reason] })
     } finally {
       if (state.generation === generation) state.loading = false

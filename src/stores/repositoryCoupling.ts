@@ -26,6 +26,11 @@ export const useRepositoryCouplingStore = defineStore('repositoryCoupling', () =
 
   async function load(key: string, repoPath: string, paths: string[], context: 'review' | 'commit'): Promise<void> {
     const state = record(key)
+    const messageKey = JSON.stringify(['coupling', repoPath, [...paths].sort(), context])
+    const notice = (subject: string) => {
+      const key = JSON.stringify([messageKey, subject])
+      return { key, identity: { kind: 'message' as const, subject: key } }
+    }
     const generation = ++state.generation
     state.status = 'loading'
     state.failure = null
@@ -37,7 +42,8 @@ export const useRepositoryCouplingStore = defineStore('repositoryCoupling', () =
       if (result.status === 'error') {
         state.failure = result.error.message
         state.status = 'error'
-        messages.add({ key: `coupling:${key}:failure`, severity: 'error', source: COUPLING_COPY.working, text: state.failure })
+        messages.add({ ...notice('failure'), severity: 'error',
+          source: COUPLING_COPY.working, text: state.failure })
         return
       }
       const report = result.data
@@ -50,15 +56,17 @@ export const useRepositoryCouplingStore = defineStore('repositoryCoupling', () =
       if (report.status === 'unavailable'
         || !paths.every(path => report.observedPaths.includes(path) || report.unobservedPaths.includes(path))) {
         state.status = 'unavailable'
-        messages.add({ key: `coupling:${key}:unavailable`, severity: 'warning', source: COUPLING_COPY.working,
+        messages.add({ ...notice('unavailable'), severity: 'warning', source: COUPLING_COPY.working,
           text: COUPLING_COPY.unavailable })
         return
       }
-      for (const warning of report.missing) messages.add({ key: JSON.stringify(['coupling', key, warning.path, warning.companion]),
-        severity: 'warning', source: COUPLING_COPY.working,
-        text: context === 'review' ? COUPLING_COPY.reviewWarning(warning.path, warning.companion)
-          : COUPLING_COPY.commitWarning(warning.path, warning.companion) })
-      if (report.unobservedPaths.length > 0) messages.add({ key: `coupling:${key}:unobserved`,
+      for (const warning of report.missing) {
+        messages.add({ ...notice(JSON.stringify([warning.path, warning.companion])),
+          severity: 'warning', source: COUPLING_COPY.working,
+          text: context === 'review' ? COUPLING_COPY.reviewWarning(warning.path, warning.companion)
+            : COUPLING_COPY.commitWarning(warning.path, warning.companion) })
+      }
+      if (report.unobservedPaths.length > 0) messages.add({ ...notice('unobserved'),
         severity: 'warning', source: COUPLING_COPY.working,
         text: COUPLING_COPY.unobservedPaths(report.unobservedPaths.length), detail: report.unobservedPaths.join('\n') })
       state.status = 'ready'
@@ -66,7 +74,8 @@ export const useRepositoryCouplingStore = defineStore('repositoryCoupling', () =
       if (generation !== state.generation) return
       state.failure = errorMessage(reason, COUPLING_COPY.unavailable)
       state.status = 'error'
-      messages.add({ key: `coupling:${key}:failure`, severity: 'error', source: COUPLING_COPY.working, text: state.failure })
+      messages.add({ ...notice('failure'), severity: 'error',
+        source: COUPLING_COPY.working, text: state.failure })
     }
   }
 

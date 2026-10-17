@@ -575,6 +575,24 @@ describe('GcPreviewPanel', () => {
     expect(wrapper.find('[data-ui="preview.route-not-found-by-probe"]').exists()).toBe(false)
   })
 
+  it.each(['unmount', 'close'] as const)('discards a late route result after panel %s', async action => {
+    runningSession()
+    measuredSurface()
+    let finish: ((result: string) => void) | undefined
+    browser.navigatePreview.mockReturnValueOnce(new Promise<string>(resolve => { finish = resolve }))
+    const wrapper = mount(GcPreviewPanel, { props })
+    await flushPromises()
+    await wrapper.get(`button[aria-label="${PREVIEW_COPY.openRoute}"]`).trigger('click')
+    expect(preview.navigatePanelRoute).toHaveBeenCalledOnce()
+    expect(finish).toBeDefined()
+    if (action === 'unmount') wrapper.unmount()
+    else await wrapper.get(`button[aria-label="${PREVIEW_COPY.close}"]`).trigger('click')
+    finish?.('notFoundByProbe')
+    await flushPromises()
+    expect(useMessagesStore().items.filter(item => item.text === PREVIEW_COPY.routeNotFoundByProbe('/'))).toHaveLength(0)
+    expect(preview.refresh).not.toHaveBeenCalled()
+  })
+
   it('keeps manual navigation available when the adapter is absent', async () => {
     runningSession()
     measuredSurface()

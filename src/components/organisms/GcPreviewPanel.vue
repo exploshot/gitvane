@@ -406,6 +406,7 @@ poll = setInterval(() => {
 }, PREVIEW_POLL_MS)
 onUnmounted(() => {
   ++browserEpoch
+  ++routeEpoch
   ++adapterPollToken
   browserReady.value = false
   adapter.value = null
@@ -420,6 +421,7 @@ onUnmounted(() => {
 async function closePanel(): Promise<void> {
   panelClosing = true
   ++browserEpoch
+  ++routeEpoch
   ++adapterPollToken
   browserReady.value = false
   adapter.value = null

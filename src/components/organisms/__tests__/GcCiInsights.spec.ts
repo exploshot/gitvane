@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import GcCiInsights from '@/components/organisms/GcCiInsights.vue'
 import { CiInsightsApiError } from '@/api/ciInsights'
 import { CI_INSIGHTS_COPY } from '@/constants/ciInsights'
+import { MESSAGE_DEDUPE_WINDOW_MS } from '@/constants/messages'
 
 const commands = vi.hoisted(() => ({ getCiInsights: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
@@ -73,6 +74,27 @@ describe('GcCiInsights', () => {
     await flushPromises()
     expect(useMessagesStore().items.filter(item => item.severity === 'error' && item.text === 'Invalid check history')).toHaveLength(1)
     expect(wrapper.find('[data-ui="ci-insights.unavailable"]').exists()).toBe(false)
+  })
+
+  it('keeps one failure message when the same CI consumer remounts', async () => {
+    commands.getCiInsights.mockResolvedValue({ status: 'error', error: {
+      code: 'validation', message: 'Invalid check history',
+    } })
+    const first = mount(GcCiInsights, { props: { repository, number: 7, repoPath: '/repo' } })
+    await flushPromises()
+    const messages = useMessagesStore()
+    expect(messages.items).toHaveLength(1)
+    const timestamp = messages.items[0]?.timestamp
+    if (timestamp === undefined) throw new Error('Missing CI failure message')
+    first.unmount()
+    const now = vi.spyOn(Date, 'now').mockReturnValue(timestamp + MESSAGE_DEDUPE_WINDOW_MS + 1)
+    const second = mount(GcCiInsights, { props: { repository, number: 7, repoPath: '/repo' } })
+    await flushPromises()
+    now.mockRestore()
+    expect(commands.getCiInsights).toHaveBeenCalledTimes(2)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.count).toBe(2)
+    second.unmount()
   })
 
   it('renders unavailable for a typed missing CI repository', async () => {

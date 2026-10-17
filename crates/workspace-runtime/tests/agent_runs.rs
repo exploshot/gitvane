@@ -3992,9 +3992,10 @@ async fn author_retry_mcp_launch_resolves_own_branch_with_prunable_unrelated_wor
         .expect("active server");
     assert_eq!(admitted.effective.applied_scopes.len(), EXPECTED_AUTHOR_CONFIGURATION_SCOPES);
     assert!(admitted.effective.applied_scopes.contains(&branch_scope));
-    std::fs::rename(invalid_admin, original_admin).expect("restore prunable registration");
     let artifact = complete_author_run(&services, retry).await;
     assert!(matches!(artifact, AuthorArtifact::New { .. }));
+    assert!(git_engine::list_worktrees(source).is_err());
+    std::fs::rename(invalid_admin, original_admin).expect("restore prunable registration");
 }
 
 #[tokio::test]

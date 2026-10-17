@@ -286,7 +286,7 @@ pub fn current_worktree_branch(repo_path: &str) -> Result<WorktreeBranch, Error>
         return Err(worktree_err(CURRENT_WORKTREE_OPERATION, BARE_REPOSITORY_WORKTREE));
     }
     let head = repo.head().map_err(|err| git_err(CURRENT_WORKTREE_OPERATION, err))?;
-    if repo.head_detached().map_err(|err| git_err(CURRENT_WORKTREE_OPERATION, err))? {
+    if !head.is_branch() {
         return Ok(WorktreeBranch::Detached);
     }
     Ok(WorktreeBranch::Named(
@@ -494,7 +494,9 @@ fn add_worktree_with_placement_internal(
         }
     };
     rollback.created_branch = created_branch;
-    if let Err(err) = require_worktree_branch_available(&repo, branch_name) {
+    if !matches!(placement, AddPlacement::Agent(_))
+        && let Err(err) = require_worktree_branch_available(&repo, branch_name)
+    {
         return Err(with_rollback(err, rollback_add(&repo, &rollback, true)));
     }
     let new_oid = match branch.get().peel_to_commit() {
@@ -931,7 +933,14 @@ fn add_worktree_detached_at_revision(
             environment,
         )?;
     }
-    get_worktree_state(repo_path, &state.worktree.path).map_err(|error| {
+    let final_state = if matches!(placement, AddPlacement::Agent(_)) {
+        repo.find_worktree(name)
+            .map_err(|error| git_err(STATE_OPERATION, error))
+            .and_then(|worktree| worktree_state(repo, &worktree))
+    } else {
+        get_worktree_state(repo_path, &state.worktree.path)
+    };
+    final_state.map_err(|error| {
         with_rollback(
             error,
             rollback_detached_worktree(repo_path, &state.worktree.path, &temp_branch_name),
@@ -3717,7 +3726,10 @@ fn find_worktree_at_path(repo: &Repository, target_path: &Path) -> Result<GitWor
     Err(invalid_worktree(FIND_OPERATION, NO_MATCHING_WORKTREE))
 }
 
-fn worktree_state(repo: &Repository, worktree: &GitWorktree) -> Result<WorktreeState, Error> {
+pub(crate) fn worktree_state(
+    repo: &Repository,
+    worktree: &GitWorktree,
+) -> Result<WorktreeState, Error> {
     let worktree_path = worktree.path();
     let record = worktree_record(repo, worktree)?;
     let is_current = match repo.workdir() {

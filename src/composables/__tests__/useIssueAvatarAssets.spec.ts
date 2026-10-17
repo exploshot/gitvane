@@ -6,6 +6,8 @@ import { useIssueAvatarAssets } from '@/composables/useIssueAvatarAssets'
 import type { AvatarIssue } from '@/composables/useIssueAvatarAssets'
 import { useMessagesStore } from '@/stores/messages'
 import { ISSUE_ASSET_COPY } from '@/constants/issueAssets'
+import { CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
+import { IPC_JOB_CANCELLED_ERROR_CODE } from '@/constants/ipcContract'
 import type { IssueTrackerAssetLoader, IssueTrackerAssetOutcome } from '@/composables/useIssueTrackerAssets'
 import type { IssueHoverReference } from '@/composables/useIssueHovercard'
 
@@ -70,6 +72,19 @@ it('ignores an asset result from a previous issue generation', async () => {
   await flushPromises()
   expect(create).not.toHaveBeenCalled()
   expect(avatars.urls.value).toEqual({})
+})
+it('does not publish rejected credential interruptions from an avatar loader', async () => {
+  const current = shallowRef<AvatarIssue | null>(issue('first'))
+  const identity = shallowRef('work:NGG-1')
+  const load = vi.fn().mockRejectedValueOnce({ code: CREDENTIAL_STORE_PENDING_CODE, message: 'Waiting' })
+    .mockRejectedValueOnce({ code: IPC_JOB_CANCELLED_ERROR_CODE, message: 'Cancelled' })
+  const scope = effectScope(); scopes.push(scope)
+  scope.run(() => useIssueAvatarAssets(current, identity, retryable(load)))
+  await flushPromises()
+  current.value = issue('second')
+  await flushPromises()
+  expect(load).toHaveBeenCalledTimes(2)
+  expect(useMessagesStore().items).toHaveLength(0)
 })
 
 it('keeps a failed avatar retryable after changing issues and unmounting', async () => {

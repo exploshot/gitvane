@@ -3,7 +3,7 @@ import type { Ref } from 'vue'
 import type { IssueHoverReference } from '@/composables/useIssueHovercard'
 import { ISSUE_ASSETS, ISSUE_ASSET_PNG_SIGNATURE } from '@/constants/issueAssets'
 import { commands } from '@/api/ipcCommands'
-import { retryTransientRead } from '@/utils/ipcError'
+import { isNonFailureOperation, retryTransientRead } from '@/utils/ipcError'
 export type IssueTrackerAssetOutcome = { kind: 'loaded'; bytes: Uint8Array } | { kind: 'missing' } | { kind: 'error' }
 export interface IssueTrackerAssetLoader {
   (reference: IssueHoverReference, assetId: string): Promise<IssueTrackerAssetOutcome>
@@ -14,13 +14,13 @@ async function readAsset(path: string, reference: IssueHoverReference, assetId: 
   try {
     const result = await retryTransientRead(() => commands.getIssueTrackerAsset(path,
       reference.connectionId, reference.issueId, assetId))
-    if (result.status === 'error') return { kind: 'error' }
+    if (result.status === 'error') return { kind: isNonFailureOperation(result.error) ? 'missing' : 'error' }
     const bytes = result.data
     if (bytes.length > ISSUE_ASSETS.maxBytes || bytes.length < ISSUE_ASSET_PNG_SIGNATURE.length
       || !ISSUE_ASSET_PNG_SIGNATURE.every((value, index) => bytes[index] === value)
       || !bytes.every(value => Number.isInteger(value) && value >= 0 && value <= 255)) return { kind: 'error' }
     return { kind: 'loaded', bytes: Uint8Array.from(bytes) }
-  } catch { return { kind: 'error' } }
+  } catch (reason) { return { kind: isNonFailureOperation(reason) ? 'missing' : 'error' } }
 }
 export function useIssueTrackerAssets(context: Readonly<Ref<string>>, repoPath: Readonly<Ref<string | null>>) {
   let generation = 0

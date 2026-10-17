@@ -710,10 +710,18 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         if (!await this.load(current.id)) return
         current = retryableReviewPage(context, headOid)
       }
-      for (let page = 0; page < PROVIDER_PAGE_LIMIT; page += 1) {
+      for (let page = 0; page <= PROVIDER_PAGE_LIMIT; page += 1) {
         if (current === null || current.record.detail === null) return
         const next = current.record.detail[section].nextCursor
-        if (next === null || !await this.more(current.id, section)) return
+        if (next === null) {
+          const failureKey = reviewPageFailureKey(context, headOid, section, cursor)
+          useMessagesStore().dismissKey(failureKey)
+          const kind = section === 'comments' ? 'pr-comments' : section === 'files' ? null : 'pr-checks'
+          if (kind !== null) useBackgroundTasksStore().resolveFailure({ kind, repoPath: null,
+            subject: JSON.stringify([taskSubject(context), section]), identityKey: failureKey })
+          return
+        }
+        if (!await this.more(current.id, section)) return
         if (next === cursor) return
         current = retryableReviewPage(context, headOid)
       }

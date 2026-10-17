@@ -5,6 +5,7 @@ import type { IssueHoverReference } from '@/composables/useIssueHovercard'
 import type { IssueTrackerAssetLoader } from '@/composables/useIssueTrackerAssets'
 import { ISSUE_ASSETS, ISSUE_ASSET_COPY } from '@/constants/issueAssets'
 import { useMessagesStore } from '@/stores/messages'
+import { isNonFailureOperation } from '@/utils/ipcError'
 
 export interface AvatarIssue {
   connectionId: string
@@ -50,8 +51,10 @@ export function useIssueAvatarAssets(issue: Readonly<Ref<AvatarIssue | null>>,
               urls.value = { ...urls.value, [assetId]: url }
             }
             messages.dismissKey(failureKey)
-          } catch {
-            if (messages.items.some(item => item.key === failureKey)) fail(assetId, reference, failureKey, failureIdentity, retryAsset)
+          } catch (reason) {
+            if (!isNonFailureOperation(reason) && messages.items.some(item => item.key === failureKey)) {
+              fail(assetId, reference, failureKey, failureIdentity, retryAsset)
+            }
           }
         } } })
   }
@@ -70,8 +73,8 @@ export function useIssueAvatarAssets(issue: Readonly<Ref<AvatarIssue | null>>,
       if (previous !== undefined) URL.revokeObjectURL(previous)
       urls.value = { ...urls.value, [assetId]: url }
       messages.dismissKey(key(assetId))
-    } catch {
-      if (request === generation && currentIdentity === identity.value) fail(assetId, reference)
+    } catch (reason) {
+      if (!isNonFailureOperation(reason) && request === generation && currentIdentity === identity.value) fail(assetId, reference)
     }
   }
   function imageFailed(assetId: string): void {

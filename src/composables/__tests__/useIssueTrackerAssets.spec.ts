@@ -5,6 +5,8 @@ import { useIssueTrackerAssets } from '@/composables/useIssueTrackerAssets'
 import { useIssueAvatarAssets } from '@/composables/useIssueAvatarAssets'
 import { useMessagesStore } from '@/stores/messages'
 import { ISSUE_ASSETS, ISSUE_ASSET_COPY, ISSUE_ASSET_PNG_SIGNATURE } from '@/constants/issueAssets'
+import { CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
+import { IPC_JOB_CANCELLED_ERROR_CODE } from '@/constants/ipcContract'
 const ipc = vi.hoisted(() => ({ getIssueTrackerAsset: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands: ipc }))
 const scopes: ReturnType<typeof effectScope>[] = []
@@ -28,6 +30,18 @@ it('requests only scoped opaque assets through IPC and validates normalized PNG 
   expect(await load(reference, 'failed')).toEqual({ kind: 'error' })
   ipc.getIssueTrackerAsset.mockRejectedValueOnce(new Error('offline'))
   expect(await load(reference, 'rejected')).toEqual({ kind: 'error' })
+})
+it('treats returned and rejected credential interruptions as missing assets', async () => {
+  const { load } = loader()
+  const reference = { connectionId: 'tracker', issueId: 'NGG-1' }
+  for (const code of [CREDENTIAL_STORE_PENDING_CODE, IPC_JOB_CANCELLED_ERROR_CODE]) {
+    ipc.getIssueTrackerAsset.mockResolvedValueOnce({ status: 'error', error: { code, message: 'Interrupted' } })
+    expect(await load(reference, `returned-${code}`)).toEqual({ kind: 'missing' })
+    ipc.getIssueTrackerAsset.mockRejectedValueOnce({ code, message: 'Interrupted' })
+    expect(await load(reference, `rejected-${code}`)).toEqual({ kind: 'missing' })
+  }
+  expect(ipc.getIssueTrackerAsset).toHaveBeenCalledTimes(4)
+  expect(useMessagesStore().items).toHaveLength(0)
 })
 it('bounds outstanding work and rejects stale results while retaining occupied request slots', async () => {
   const { load, context, path } = loader()

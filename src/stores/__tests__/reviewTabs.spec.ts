@@ -969,6 +969,33 @@ describe('auto-paging the files section', () => {
     expect(tasks.failures.some(item => item.id === failure?.id)).toBe(false)
   })
 
+  it.each(['missing', 'replaced'] as const)('clears a failed page after refresh makes its cursor %s', async outcome => {
+    const reviews = useReviewTabsStore(), messages = useMessagesStore(), tasks = useBackgroundTasksStore()
+    const id = open()
+    await reviews.load(id)
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'transport', message: 'Old page unavailable',
+    } })
+    expect(await reviews.more(id, 'comments')).toBe(false)
+    const failed = messages.items.find(item => item.detail === 'Old page unavailable')
+    const failure = tasks.failures.find(item => item.kind === 'pr-comments')
+    expect(failed).toBeDefined()
+    expect(failure).toBeDefined()
+
+    const fresh = review()
+    fresh.comments.nextCursor = outcome === 'missing' ? null : 'comments-replacement'
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: fresh })
+    if (outcome === 'replaced') commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok',
+      data: { kind: 'comments', page: { items: [], nextCursor: null } } })
+    await messages.act(failed!.id)
+
+    expect(commands.getProviderReview).toHaveBeenCalledTimes(2)
+    expect(commands.loadProviderReviewPage.mock.calls.map(call => call[4])).toEqual(outcome === 'missing'
+      ? ['comments-next'] : ['comments-next', 'comments-replacement'])
+    expect(messages.items.some(item => item.id === failed?.id)).toBe(false)
+    expect(tasks.failures.some(item => item.id === failure?.id)).toBe(false)
+  })
+
   it('recovers an account lost during a page read from the page error action', async () => {
     const reviews = useReviewTabsStore(), providers = useProvidersStore(), messages = useMessagesStore()
     const id = open()

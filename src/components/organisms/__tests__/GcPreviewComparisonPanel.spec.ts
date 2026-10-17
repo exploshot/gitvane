@@ -3,6 +3,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { usePreviewStore } from '@/stores/preview'
 import GcPreviewComparisonPanel from '@/components/organisms/GcPreviewComparisonPanel.vue'
 import GcPreviewPanel from '@/components/organisms/GcPreviewPanel.vue'
@@ -183,6 +184,26 @@ describe('GcPreviewComparisonPanel', () => {
     expect(store.stop).not.toHaveBeenCalledWith(baseId)
     expect(store.stop).toHaveBeenCalledWith(headId)
     expect(wrapper.findAllComponents(GcPreviewPanel)[1]?.props('revision')).toBe(NEXT_HEAD)
+  })
+
+  it('publishes one stop failure from the owning store with the comparison mounted', async () => {
+    store.records[headId] = { status: { kind: 'configured', session: { phase: 'running', guestRunning: true } } }
+    store.stop.mockResolvedValue(false)
+    const stopComparison = vi.spyOn(store, 'stopComparison')
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+
+    await wrapper.get(`button[aria-label="${PREVIEW_COPY.close}"]`).trigger('click')
+    await flushPromises()
+
+    expect(stopComparison).toHaveBeenCalledOnce()
+    expect(store.stop).toHaveBeenCalledWith(headId)
+    expect(wrapper.get('[data-ui="preview.retry-stop"]').text()).toBe(PREVIEW_COPY.retryStop)
+    const messages = useMessagesStore().items.filter(item => item.text === PREVIEW_COPY.stopRequired)
+    const failures = useBackgroundTasksStore().failures.filter(item => item.message === PREVIEW_COPY.stopRequired)
+    expect(messages.length).toBeGreaterThan(0)
+    expect(failures.length).toBeGreaterThan(0)
+    expect(messages).toHaveLength(1)
+    expect(failures).toHaveLength(1)
   })
 
   it('shows an unavailable base while the head stays independently available', () => {
@@ -664,6 +685,7 @@ describe('GcPreviewComparisonPanel', () => {
   })
 
   it('does not report a copy when revoking Before approval fails', async () => {
+    const copyAction = vi.spyOn(store, 'copyComparisonConfiguration')
     const identity = { repositoryIdentity: 'directory:1:2', providerRepositoryId: 'provider:1',
       pullRequestId: props.pullRequestId, revision: BASE }
     const proposal = { image: 'sha256:same', toolchain: 'same', requirements: [] }
@@ -678,7 +700,13 @@ describe('GcPreviewComparisonPanel', () => {
     expect(api.revokePreviewAuthorization).toHaveBeenCalledWith(identity)
     expect(store.open).not.toHaveBeenCalled()
     expect(wrapper.find('[data-ui="preview.configuration-source"]').exists()).toBe(false)
-    expect(useMessagesStore().items.at(-1)?.text).toBe(PREVIEW_COPY.copyConfigurationFailed)
+    expect(copyAction).toHaveBeenCalledOnce()
+    const messages = useMessagesStore().items.filter(item => item.text === PREVIEW_COPY.copyConfigurationFailed)
+    const failures = useBackgroundTasksStore().failures.filter(item => item.message === PREVIEW_COPY.copyConfigurationFailed)
+    expect(messages.length).toBeGreaterThan(0)
+    expect(failures.length).toBeGreaterThan(0)
+    expect(messages).toHaveLength(1)
+    expect(failures).toHaveLength(1)
   })
 
   it('hides the copy action when both proposals match', () => {

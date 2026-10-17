@@ -156,15 +156,6 @@ describe('preview store', () => {
     wrapper.unmount()
   })
 
-  it('records a comparison stop failure once in Background jobs and the message centre', () => {
-    const store = usePreviewStore()
-    const observation = { tabId: TAB, repoPath: REPOSITORY, stale: false, stopError: true, configurationError: null }
-    store.inspectComparison(observation)
-    store.inspectComparison(observation)
-    expect(useMessagesStore().items.filter(item => item.text === PREVIEW_COPY.stopRequired)).toHaveLength(1)
-    expect(useBackgroundTasksStore().failures.filter(item => item.message === PREVIEW_COPY.stopRequired)).toHaveLength(1)
-  })
-
   it('publishes one repository loss message with the full preview consumer mounted', async () => {
     api.resolvePreviewIdentity.mockResolvedValueOnce({ kind: 'unavailable', value: 'repository' })
     const wrapper = mount(GcPreviewPanel, { props: { tabId: TAB, repositoryPath: REPOSITORY,

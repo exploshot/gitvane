@@ -25,6 +25,7 @@ function createSession() {
 
   function cancel(): void {
     sequence += 1
+    available = false
     if (timer !== null) clearTimeout(timer)
     timer = null
     if (taskId !== null) useBackgroundTasksStore().abandon(taskId)

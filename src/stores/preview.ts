@@ -11,12 +11,14 @@ import type { IpcError, PreviewAdapterSnapshot, PreviewBounds, PreviewConfigurat
 
 export type PreviewRouteAvailability = 'available' | 'notFoundByProbe' | 'unknown' | 'unavailable'
 
-export interface PreviewComparisonInspection {
+export interface PreviewComparisonCopyRequest {
   tabId: string
-  repoPath: string | null
-  stale: boolean
-  stopError: boolean
-  configurationError: string | null
+  baseId: string
+  headId: string
+  repositoryPath: string | null
+  pullRequestId: string | null
+  baseRevision: string
+  current: () => boolean
 }
 
 export interface PreviewState {
@@ -150,6 +152,21 @@ function unsavedDraft(state: PreviewState): boolean {
       || state.draftText !== JSON.stringify(state.settings.proposal, null, 2))
 }
 
+export function comparisonSessionActive(state: PreviewState | null): boolean {
+  const session = state?.status?.kind === 'configured' ? state.status.session : null
+  return state?.status?.kind === 'loading' || (state?.sessionLookups ?? 0) > 0
+    || state?.starting === true || state?.stopping === true
+    || state?.startPendingConfirmation === true || state?.stopPendingConfirmation === true
+    || state?.unavailableFromSessionLookup === true || state?.liveGeneration != null || session?.guestRunning === true
+    || session?.phase === 'running' || session?.phase === 'ready' || session?.phase === 'stopping'
+}
+
+export function comparisonCopyBlocked(state: PreviewState | null): boolean {
+  return state === null || state.status?.kind === 'loading' || (state.sessionLookups ?? 0) > 0
+    || state?.status?.kind === 'unavailable' || state?.status?.kind === 'rejected'
+    || state?.status?.kind === 'conflict' || state?.error != null
+}
+
 export const usePreviewStore = defineStore('preview', () => {
   const records = ref<Record<string, PreviewState>>({})
 
@@ -267,11 +284,59 @@ export const usePreviewStore = defineStore('preview', () => {
     }
   }
 
-  function inspectComparison(observation: PreviewComparisonInspection): void {
-    const { tabId, repoPath, stale, stopError, configurationError } = observation
+  function inspectComparison(tabId: string, repoPath: string | null, stale: boolean): void {
     if (stale) publishComparisonNotice(tabId, 'stale-pair', PREVIEW_COPY.stalePair, 'warning', repoPath)
-    if (stopError) publishComparisonNotice(tabId, 'stop', PREVIEW_COPY.stopRequired, 'error', repoPath)
-    if (configurationError !== null) publishComparisonNotice(tabId, 'copy-configuration', configurationError, 'error', repoPath)
+  }
+
+  async function stopComparison(tabId: string, repoPath: string | null, targets: readonly string[]): Promise<boolean[]> {
+    const results = await Promise.allSettled(targets.map(id => usePreviewStore().stop(id)))
+    const stopped = results.map(result => result.status === 'fulfilled' && result.value)
+    if (stopped.some(result => !result)) publishComparisonNotice(tabId, 'stop', PREVIEW_COPY.stopRequired, 'error', repoPath)
+    return stopped
+  }
+
+  async function copyComparisonConfiguration(request: PreviewComparisonCopyRequest): Promise<'copied' | 'failed' | 'cancelled'> {
+    const { tabId, baseId, headId, repositoryPath, pullRequestId, baseRevision, current } = request
+    const before = records.value[baseId]
+    const identity = before?.identity
+    const source = records.value[headId]?.settings
+    if (identity == null || identity.revision !== baseRevision || source == null || !current()
+      || comparisonCopyBlocked(before ?? null)) return 'cancelled'
+    const failed = (): 'failed' => {
+      publishComparisonNotice(tabId, 'copy-configuration', PREVIEW_COPY.copyConfigurationFailed, 'error', repositoryPath)
+      return 'failed'
+    }
+    const layers: PreviewProposalLayer[] = [{ scope: { kind: 'repository' }, proposal: source.proposal }]
+    const context: ResolutionContext = { branchName: null, worktreeIdentity: null }
+    try {
+      if (comparisonSessionActive(before ?? null)) {
+        const stopped = await usePreviewStore().stop(baseId)
+        if (!current()) return 'cancelled'
+        if (!stopped || comparisonSessionActive(records.value[baseId] ?? null)
+          || comparisonCopyBlocked(records.value[baseId] ?? null)) return failed()
+      }
+      if (comparisonCopyBlocked(records.value[baseId] ?? null)) return failed()
+      await savePreviewProposal(identity, layers, context, before?.settings?.proposalSha256 ?? null)
+      if (!current()) return 'cancelled'
+      if (comparisonCopyBlocked(records.value[baseId] ?? null)
+        || comparisonSessionActive(records.value[baseId] ?? null)) return failed()
+      if (source.localAuthorization === null) await revokePreviewAuthorization(identity)
+      else await authorizePreviewConfiguration(identity, source.localAuthorization)
+      if (!current()) return 'cancelled'
+      await usePreviewStore().open(baseId, repositoryPath, pullRequestId, baseRevision, true)
+      if (!current()) return 'cancelled'
+      const refreshed = records.value[baseId]
+      if (refreshed === undefined || refreshed.identity === null || refreshed.settings === null
+        || refreshed.error !== null
+        || refreshed.status.kind === 'unavailable' || refreshed.status.kind === 'rejected'
+        || refreshed.status.kind === 'authorization' || refreshed.status.kind === 'conflict'
+        || !identityMatches(refreshed.identity, identity)
+        || JSON.stringify(refreshed.settings.proposal) !== JSON.stringify(source.proposal)
+        || JSON.stringify(refreshed.settings.localAuthorization) !== JSON.stringify(source.localAuthorization)) return failed()
+      return 'copied'
+    } catch {
+      return current() ? failed() : 'cancelled'
+    }
   }
 
   function publishRepositoryFailure(tabId: string): void {
@@ -753,5 +818,6 @@ export const usePreviewStore = defineStore('preview', () => {
 
   return { records, open, refresh, start, stop, editDraft, saveDetectedDraft, approve, exportDraft,
     inspectSelectedSource, inspectStaleRevision, inspectPanelBounds, setPanelViewport, openPanelBrowser,
-    closePanelBrowser, navigatePanelRoute, navigatePanel, readPanelAdapter, focusPanelInstance, inspectComparison }
+    closePanelBrowser, navigatePanelRoute, navigatePanel, readPanelAdapter, focusPanelInstance, inspectComparison,
+    stopComparison, copyComparisonConfiguration }
 })

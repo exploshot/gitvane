@@ -7,6 +7,7 @@ import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.
 import { getOwnershipGaps, type OwnershipGaps } from '@/api/ownershipGaps'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useReviewHotspotsStore } from '@/stores/reviewHotspots'
 import { commands, type IpcError, type ReviewAnalysis, type ReviewAnalysisManifest, type ReviewDensity, type ReviewNodeId, type SetReviewNodesExpandedRequest } from '@/types/generated/bindings'
 import { expansionNodeKey } from '@/composables/useReviewDensity'
@@ -306,6 +307,29 @@ describe('GcReviewAnalysisPanel', () => {
     const failures = useMessagesStore().items.filter(item => item.text.includes('not open in this session'))
     expect(failures).toHaveLength(1)
     expect(failures[0]?.count).toBe(1)
+  })
+
+  it('disables a failed hotspot retry after its panel unmounts', async () => {
+    const repository = useRepositoryStore()
+    repository.registerTab('hotspot-unmount-retry')
+    repository.$patch({ repoPath: '/repo', loadState: 'ready' })
+    const request = vi.spyOn(commands, 'getFileHotspots').mockResolvedValue({ status: 'error', error: {
+      code: 'repository_not_in_session', message: 'Repository is not open in this session',
+    } })
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: analysis(), density: '10x', repositoryPath: '/repo',
+    } })
+    await flushPromises()
+    const failures = useBackgroundTasksStore().failures.filter(item => item.message.includes('not open in this session'))
+    expect(failures.length).toBeGreaterThan(0)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.retry?.available()).toBe(true)
+
+    wrapper.unmount()
+    expect(failures[0]?.retry?.available()).toBe(false)
+    useBackgroundTasksStore().retry(failures[0]!.id)
+    await flushPromises()
+    expect(request).toHaveBeenCalledOnce()
   })
 
   it('keeps concurrent repository hotspot results in their own panels', async () => {

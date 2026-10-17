@@ -480,14 +480,14 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
         if (generation === this.generation) this.loading = false
       }
     },
-    async refreshAccountStatuses(providerAccountId?: string): Promise<void> {
+    async refreshAccountStatuses(providerAccountId?: string | null): Promise<void> {
       const generation = this.generation
       const bucket = this.bucket
       const filter = this.filter
       const buckets = bucket === null ? PR_INBOX_BUCKETS : [bucket]
       if (buckets.some(selected => this.pages[selected] === null)) return
       const accountIds = providerAccountId === undefined
-        ? [...new Set(this.accountStatuses.map(status => status.providerAccountId).filter((id): id is string => id !== null))]
+        ? [...new Set(this.accountStatuses.map(status => status.providerAccountId))]
         : [providerAccountId]
       const scopes = accountIds.length === 0 ? [null] : accountIds
       const requests = buckets.flatMap(selected => scopes.map(scope => ({ bucket: selected, scope })))
@@ -512,9 +512,15 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
           const subject = JSON.stringify([outcome.bucket, outcome.scope])
           useMessagesStore().dismissKey(`pr-inbox-status-refresh:${subject}`)
           useToastStore().remove(`pr-inbox-status-refresh:${subject}`)
-          nextPages[outcome.bucket] = { ...current, accounts: outcome.scope === null ? outcome.page.accounts
-            : [...current.accounts.filter(status => status.providerAccountId !== outcome.scope), ...outcome.page.accounts] }
-          succeeded.push(outcome.page)
+          const refreshedAccounts = outcome.scope === null && accountIds.length === 0
+            ? outcome.page.accounts
+            : outcome.page.accounts.filter(status => status.providerAccountId === outcome.scope)
+          nextPages[outcome.bucket] = { ...current, accounts: outcome.scope === null && accountIds.length === 0
+            ? refreshedAccounts : [
+              ...current.accounts.filter(status => status.providerAccountId !== outcome.scope),
+              ...refreshedAccounts,
+            ] }
+          succeeded.push({ ...outcome.page, accounts: refreshedAccounts })
           continue
         }
         const message = outcome.reason instanceof PullRequestInboxApiError && outcome.reason.ipcError.code === 'validation'
@@ -528,7 +534,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
           action: { label: PR_INBOX_COPY.refresh,
             disabled: () => this.bucket !== bucket || this.filter !== filter
               || outcome.scope !== null && !this.accountStatuses.some(status => status.providerAccountId === outcome.scope),
-            run: async () => { await this.refreshAccountStatuses(outcome.scope ?? undefined) } } })
+            run: async () => { await this.refreshAccountStatuses(outcome.scope) } } })
       }
       this.pages = nextPages
       publishAccountFailures(succeeded)

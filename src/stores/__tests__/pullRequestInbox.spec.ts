@@ -412,6 +412,46 @@ describe('pull request inbox store', () => {
     expect(store.statusRefreshError).toBeNull()
   })
 
+  it('refreshes and retries a null-ID account alongside a scoped account', async () => {
+    const known = inboxAccountStatus({ state: { kind: 'complete' } })
+    const reconnect = inboxAccountStatus({ connectionId: 'github|reconnect', providerAccountId: null,
+      state: { kind: 'complete' } })
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [inboxRow(1)], [known, reconnect])))
+    const store = usePullRequestInboxStore()
+    store.bucket = 'authored'
+    await store.load()
+    const knownUpdated = { ...known, state: { kind: 'failed' as const, reason: 'authentication' as const } }
+    const reconnectUpdated = { ...reconnect, state: { kind: 'reconnectRequired' as const } }
+    let unscopedAttempts = 0
+    mockCommands.listPullRequestInbox.mockClear().mockImplementation(async (request: { bucket: 'authored'; providerAccountId?: string }) => {
+      if (request.providerAccountId !== undefined) return ok(inboxPage('authored', [], [knownUpdated]))
+      unscopedAttempts += 1
+      return unscopedAttempts === 1
+        ? { status: 'error', error: { code: 'provider', message: 'Reconnect status unavailable' } }
+        : ok(inboxPage('authored', [], [knownUpdated, reconnectUpdated]))
+    })
+
+    await store.refreshAccountStatuses()
+
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(2)
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledWith({
+      bucket: 'authored', filter: { query: null, includeDrafts: true }, limit: PR_INBOX_COUNT_ONLY_LIMIT,
+    })
+    const failures = useMessagesStore().items.filter(item => item.identity.kind === 'pr-inbox-status-refresh')
+    expect(failures.length).toBeGreaterThan(0)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.failure?.provider).toBeNull()
+    mockCommands.listPullRequestInbox.mockClear()
+    await useMessagesStore().act(failures[0]!.id)
+
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledOnce()
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledWith({
+      bucket: 'authored', filter: { query: null, includeDrafts: true }, limit: PR_INBOX_COUNT_ONLY_LIMIT,
+    })
+    expect(store.accountStatuses).toEqual([knownUpdated, reconnectUpdated])
+    expect(useMessagesStore().items.filter(item => item.identity.kind === 'pr-inbox-status-refresh')).toHaveLength(0)
+  })
+
   it('keeps rows and an existing toast stable across repeated background list failures', async () => {
     const store = usePullRequestInboxStore()
     await store.load()

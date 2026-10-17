@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 
 import { commands } from '@/api/ipcCommands'
-import { INSIGHTS_COPY } from '@/constants/repositoryInsights'
+import { INSIGHTS_COPY, INSIGHTS_MESSAGE_IDENTITY } from '@/constants/repositoryInsights'
 import { REMOTE_SESSION_ERROR_CODES, REPOSITORY_GONE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { useMessagesStore } from '@/stores/messages'
 import type { ActivityQuery, IpcError, RepositoryActivity } from '@/types/generated/bindings'
@@ -20,7 +20,7 @@ export const useRepositoryInsightsStore = defineStore('repositoryInsights', {
   actions: {
     reportReadFailure(path: string, error: IpcError, current: () => boolean): void {
       if (!current() || REPOSITORY_GONE_ERROR_CODES.has(error.code) || REMOTE_SESSION_ERROR_CODES.has(error.code)) return
-      useMessagesStore().add({ key: JSON.stringify(['repository-insights', path, error.code]),
+      useMessagesStore().add({ key: JSON.stringify([INSIGHTS_MESSAGE_IDENTITY, path, error.code]),
         severity: 'error', source: INSIGHTS_COPY.heading, text: `${error.code}: ${error.message}` })
     },
     async readIndex(path: string, current: () => boolean): Promise<IndexRead> {

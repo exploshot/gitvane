@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 
-import { RELEASE_COPY } from '@/constants/releases'
+import { RELEASE_COPY, RELEASE_MESSAGE_IDENTITY } from '@/constants/releases'
 import { commands } from '@/api/ipcCommands'
 import { useMessagesStore } from '@/stores/messages'
 import type { ChangelogReport } from '@/types/generated/bindings'
@@ -14,7 +14,7 @@ export const useReleasesStore = defineStore('releases', {
   actions: {
     async loadChangelog(path: string | null, tags: string[], from: string, to: string, current: () => boolean): Promise<ReleaseLoad> {
       const fail = (message: string): ReleaseLoad => {
-        if (current()) useMessagesStore().add({ key: JSON.stringify(['release', path, from, to, message]),
+        if (current()) useMessagesStore().add({ key: JSON.stringify([RELEASE_MESSAGE_IDENTITY, path, from, to, message]),
           severity: 'error', source: RELEASE_COPY.progress, text: message })
         return { report: null, error: message }
       }

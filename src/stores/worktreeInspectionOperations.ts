@@ -110,7 +110,11 @@ export const useWorktreeInspectionOperationsStore = defineStore('worktreeInspect
       }
       return result
     } catch (reason: unknown) {
-      if (current()) reportFailure(repository, path, worktreeError(reason))
+      if (current()) {
+        const error = worktreeError(reason)
+        if (WORKTREE_MISSING_ERROR_CODES.has(error.code)) failDeferredState(repository, path, error)
+        else reportFailure(repository, path, error)
+      }
       throw reason
     }
   }

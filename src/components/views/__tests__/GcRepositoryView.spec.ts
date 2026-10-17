@@ -1344,6 +1344,27 @@ describe('GcRepositoryView', () => {
       failure.message === 'Path vanished' && failure.subject === '/linked')).toHaveLength(1)
   })
 
+  it('publishes a rejected deferred worktree read once while refreshing the worktree list', async () => {
+    const { store, wrapper, pinia } = mountView()
+    await flushPromises()
+    const tree = { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
+    store.$patch({ repoPath: '/repo', loadState: 'ready', worktreeLoadState: 'ready',
+      commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout,
+      worktreeRows: [{ worktree: tree, state: null, error: null }] })
+    commands.getWorktreeState.mockRejectedValueOnce({ code: 'worktree_not_a_working_tree', message: 'Path vanished' })
+    commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [] })
+    await flushPromises()
+    useMessagesStore(pinia).clear()
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', '/linked')
+    await flushPromises()
+    const failures = useMessagesStore(pinia).items.filter(item => item.failure?.code === 'worktree_not_a_working_tree')
+    expect(failures).toMatchObject([{ text: 'Path vanished', count: 1,
+      failure: { repository: '/repo' } }])
+    expect(useBackgroundTasksStore(pinia).failures.filter(failure =>
+      failure.message === 'Path vanished' && failure.subject === '/linked')).toHaveLength(1)
+    expect(commands.listWorktrees).toHaveBeenCalledWith('/repo')
+  })
+
   it('grants session admission through getWorktreeState before opening an inspected worktree', async () => {
     const { store, wrapper } = mountView()
     await flushPromises()

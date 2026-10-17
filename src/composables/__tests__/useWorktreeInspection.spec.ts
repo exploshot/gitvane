@@ -8,6 +8,7 @@ import { WORKTREE_COPY } from '@/constants/worktrees'
 import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import { useWorktreeInspection } from '@/composables/useWorktreeInspection'
+import { useMessagesStore } from '@/stores/messages'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -64,6 +65,7 @@ describe('worktree inspection', () => {
     expect(inspection.path.value).toBeNull()
     expect(store.repoPath).toBe('/repo')
     expect(refresh).toHaveBeenCalledOnce()
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('loads deferred status only for the inspected worktree before choosing its diff', async () => {
@@ -90,6 +92,8 @@ describe('worktree inspection', () => {
     await inspection.inspect('/worktree')
     await nextTick()
     expect(getWorktreeState).toHaveBeenCalledOnce()
+    expect(useMessagesStore().items).toMatchObject([{ text: 'Worktree was removed', count: 1,
+      failure: { code: 'worktree_not_a_working_tree', repository: '/repo' } }])
   })
   it('reads a known checkout without changing the active repository or staging', async () => {
     const { store, inspection } = setup()
@@ -107,8 +111,11 @@ describe('worktree inspection', () => {
     listDiffFiles.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Diff unavailable' } })
     await inspection.inspect('/worktree')
     expect(inspection.error.value?.message).toBe('Diff unavailable')
+    expect(useMessagesStore().items).toMatchObject([{ text: 'Diff unavailable', count: 1,
+      failure: { code: 'git', repository: '/repo' } }])
     store.$patch({ repoPath: '/other', loadGeneration: store.loadGeneration + 1 })
     await nextTick()
+    expect(useMessagesStore().items).toHaveLength(1)
   })
   it.each(['returned', 'rejected'] as const)('leaves a %s superseded list unloaded until the next result', async outcome => {
     const { inspection } = setup()
@@ -122,12 +129,14 @@ describe('worktree inspection', () => {
     expect(inspection.loadedFor.value).toBeNull()
     expect(inspection.entries.value).toEqual([])
     expect(inspection.error.value).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
 
     await inspection.load()
     expect(listDiffFiles).toHaveBeenCalledTimes(2)
     expect(inspection.loadedFor.value).not.toBeNull()
     expect(inspection.entries.value).toHaveLength(1)
     expect(inspection.selectedFile.value).toEqual(diffFile)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
   it.each(['returned', 'rejected'] as const)('preserves a loaded list after a %s superseded refresh', async outcome => {
     const { inspection } = setup()
@@ -148,6 +157,7 @@ describe('worktree inspection', () => {
     expect(inspection.entries.value).toBe(previousEntries)
     expect(inspection.selectedFile.value).toBe(previousFile)
     expect(inspection.error.value).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
   })
   it.each(['missing', 'unavailable'] as const)('refuses a %s worktree before IPC', async mode => {
     const { store, inspection } = setup()

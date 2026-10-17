@@ -37,6 +37,7 @@ def setup_harness_source():
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -127,16 +128,26 @@ static int fake_mount(const char *source, const char *target,
         saw_tmp_bind++;
         return 0;
     }
-    char agent_upper[256];
-    char agent_work[256];
-    char agent_options[512];
-    snprintf(agent_upper, sizeof(agent_upper), SETUP_AGENT_PREFIX "%ld/" SETUP_AGENT_UPPER,
-        (long)getpid());
-    snprintf(agent_work, sizeof(agent_work), SETUP_AGENT_PREFIX "%ld/" SETUP_AGENT_WORK,
-        (long)getpid());
-    snprintf(agent_options, sizeof(agent_options), "lowerdir=" SETUP_OUTPUT_UPPER ":" TASK_ROOT
+    enum {
+        AGENT_PATH_BYTES = PATH_MAX,
+        AGENT_OPTIONS_BYTES = sizeof("lowerdir=" SETUP_OUTPUT_UPPER ":" TASK_ROOT
+            ",upperdir=,workdir=,metacopy=off,redirect_dir=off")
+            + AGENT_PATH_BYTES + AGENT_PATH_BYTES
+    };
+    char agent_upper[AGENT_PATH_BYTES];
+    char agent_work[AGENT_PATH_BYTES];
+    char agent_options[AGENT_OPTIONS_BYTES];
+    int upper_length = snprintf(agent_upper, sizeof(agent_upper),
+        SETUP_AGENT_PREFIX "%ld/" SETUP_AGENT_UPPER, (long)getpid());
+    int work_length = snprintf(agent_work, sizeof(agent_work),
+        SETUP_AGENT_PREFIX "%ld/" SETUP_AGENT_WORK, (long)getpid());
+    if (upper_length < 0 || (size_t)upper_length >= sizeof(agent_upper)
+        || work_length < 0 || (size_t)work_length >= sizeof(agent_work)) { return -1; }
+    int options_length = snprintf(agent_options, sizeof(agent_options),
+        "lowerdir=" SETUP_OUTPUT_UPPER ":" TASK_ROOT
         ",upperdir=%s,workdir=%s,metacopy=off,redirect_dir=off",
         agent_upper, agent_work);
+    if (options_length < 0 || (size_t)options_length >= sizeof(agent_options)) { return -1; }
     if (source != NULL && strcmp(source, "overlay") == 0
         && strcmp(target, TASK_ROOT) == 0 && filesystem != NULL
         && strcmp(filesystem, "overlay") == 0 && flags == (MS_NODEV | MS_NOSUID)

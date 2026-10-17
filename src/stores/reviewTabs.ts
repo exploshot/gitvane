@@ -61,23 +61,27 @@ function checkEnrichmentKeyPrefix(id: string, headOid: string, cursor?: string |
   return cursor === undefined ? prefix : `${prefix}${JSON.stringify(cursor)}:`
 }
 
-function clearCheckEnrichmentDiagnostics(id: string, headOid: string, cursor: string | null): void {
-  const messages = useMessagesStore()
-  const prefix = checkEnrichmentKeyPrefix(id, headOid, cursor)
-  for (const item of messages.items.filter(message => message.key.startsWith(prefix))) messages.dismissKey(item.key)
-}
-
 function publishCheckEnrichmentDiagnostics(id: string, context: WorkspaceReview, headOid: string,
   cursor: string | null, diagnostics: readonly string[]): void {
-  for (const [index, message] of diagnostics.entries()) {
-    const key = `${checkEnrichmentKeyPrefix(id, headOid, cursor)}${index}`
+  const messages = useMessagesStore()
+  const prefix = checkEnrichmentKeyPrefix(id, headOid, cursor)
+  const reported = new Set<string>()
+  const occurrences = new Map<string, number>()
+  for (const message of diagnostics) {
+    const occurrence = occurrences.get(message) ?? 0
+    occurrences.set(message, occurrence + 1)
+    const key = `${prefix}${JSON.stringify([message, occurrence])}`
+    reported.add(key)
     const available = () => useReviewTabsStore().records[id]?.detail?.request.headOid === headOid
       && useMessagesStore().items.some(item => item.key === key)
-    useMessagesStore().add({ key,
-      identity: { kind: 'pr-checks', subject: JSON.stringify([id, taskSubject(context), headOid, cursor, index]) },
+    messages.add({ key,
+      identity: { kind: 'pr-checks', subject: JSON.stringify([id, taskSubject(context), headOid, cursor, message, occurrence]) },
       severity: 'error', source: PROVIDER_COPY.checks, text: message,
       action: { label: BACKGROUND_TASK_COPY.retry, disabled: () => !available(),
         run: async () => { if (available()) await useReviewTabsStore().retryCheckEnrichment(id, headOid, cursor) } } })
+  }
+  for (const item of messages.items.filter(item => item.key.startsWith(prefix) && !reported.has(item.key))) {
+    messages.dismiss(item.id)
   }
 }
 
@@ -285,6 +289,9 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       if (record === undefined) return
       this.invalidateTasks(record, PR_LOAD_TASK_KINDS)
       useReviewAnalysisStore().closeReview(record.context)
+      const messages = useMessagesStore()
+      const prefix = jobLogScopePrefix(record)
+      for (const item of messages.items.filter(item => item.key.startsWith(prefix))) messages.dismiss(item.id)
       delete this.records[id]
       delete this.jobLogs[id]
     },
@@ -487,7 +494,6 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         record.unavailable = null
         useMessagesStore().dismissKey(`provider-review-refresh:${identityKey}`)
         publishProviderCheckFailures(id, result.data.checks.items)
-        clearCheckEnrichmentDiagnostics(id, result.data.request.headOid, null)
         publishCheckEnrichmentDiagnostics(id, record.context, result.data.request.headOid, null, result.data.checks.diagnostics)
         for (const head of Object.keys(record.drafts)) {
           if (head !== result.data.request.headOid) delete record.drafts[head]
@@ -591,7 +597,6 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
             detail.checks.items.push(...page.page.items)
             detail.checks.nextCursor = page.page.nextCursor
             publishProviderCheckFailures(id, page.page.items)
-            clearCheckEnrichmentDiagnostics(id, detail.request.headOid, cursor)
             publishCheckEnrichmentDiagnostics(id, record.context, detail.request.headOid, cursor, page.page.diagnostics)
             break
           case 'statuses': detail.statuses.items.push(...page.page.items); detail.statuses.nextCursor = page.page.nextCursor; break

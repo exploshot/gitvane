@@ -900,6 +900,74 @@ describe('auto-paging the files section', () => {
     expect(messages[0]?.identity.kind).toBe('pr-checks')
   })
 
+  it('keeps one first-page enrichment message and ID when the same lookup fails again', async () => {
+    const reviews = useReviewTabsStore()
+    const messages = useMessagesStore()
+    const id = open()
+    const failed = review()
+    failed.checks.diagnostics = ['Workflow lookup failed']
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: failed })
+    expect(await reviews.load(id)).toBe(true)
+    expect(messages.items).toHaveLength(1)
+    const messageId = messages.items[0]!.id
+
+    const failedAgain = review()
+    failedAgain.checks.diagnostics = ['Workflow lookup failed']
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: failedAgain })
+    await messages.act(messageId)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.id).toBe(messageId)
+  })
+
+  it('dismisses only the recovered first-page enrichment lookup', async () => {
+    const reviews = useReviewTabsStore()
+    const messages = useMessagesStore()
+    const id = open()
+    const failed = review()
+    failed.checks.diagnostics = ['Workflow lookup A failed', 'Workflow lookup B failed']
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: failed })
+    expect(await reviews.load(id)).toBe(true)
+    expect(messages.items).toHaveLength(2)
+    const remainingId = messages.items.find(item => item.text === 'Workflow lookup B failed')?.id
+    expect(remainingId).toBeDefined()
+
+    const partial = review()
+    partial.checks.diagnostics = ['Workflow lookup B failed']
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: partial })
+    await messages.act(remainingId!)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.id).toBe(remainingId)
+    expect(messages.items[0]?.text).toBe('Workflow lookup B failed')
+  })
+
+  it('dismisses only the recovered paged enrichment lookup', async () => {
+    const reviews = useReviewTabsStore()
+    const messages = useMessagesStore()
+    const id = open()
+    const first = review()
+    first.checks.nextCursor = 'checks-next'
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: first })
+    expect(await reviews.load(id)).toBe(true)
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'checks', page: {
+      items: [], nextCursor: null, diagnostics: ['Workflow lookup A failed', 'Workflow lookup B failed'],
+    } } })
+    expect(await reviews.more(id, 'checks')).toBe(true)
+    expect(messages.items).toHaveLength(2)
+    const remainingId = messages.items.find(item => item.text === 'Workflow lookup B failed')?.id
+    expect(remainingId).toBeDefined()
+
+    const refreshed = review()
+    refreshed.checks.nextCursor = 'checks-next'
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: refreshed })
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'checks', page: {
+      items: [], nextCursor: null, diagnostics: ['Workflow lookup B failed'],
+    } } })
+    await messages.act(remainingId!)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.id).toBe(remainingId)
+    expect(messages.items[0]?.text).toBe('Workflow lookup B failed')
+  })
+
   it('keeps a later check-page failure when only the first page refreshes', async () => {
     const reviews = useReviewTabsStore()
     const messages = useMessagesStore()
@@ -984,6 +1052,27 @@ describe('auto-paging the files section', () => {
     expect(useMessagesStore().items).toHaveLength(2)
     await reviews.openJobLog(id, 'check-1', 'job-1')
     expect(useMessagesStore().items).toMatchObject([{ text: 'Second log failed' }])
+  })
+
+  it('dismisses an orphaned job-log retry when the review closes before registration again', async () => {
+    const reviews = useReviewTabsStore()
+    const messages = useMessagesStore()
+    const tasks = useBackgroundTasksStore()
+    const id = 'closed-job-log'
+    const context = { connectionId: account.connectionId, remoteId: repository.remoteId,
+      fullPath: repository.fullPath, number: 7 }
+    reviews.register(id, context)
+    commands.getProviderJobLog.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'transport', message: 'Job log failed',
+    } })
+    await reviews.openJobLog(id, 'check-1', 'job-1')
+    expect(messages.items).toHaveLength(1)
+    expect(tasks.failures).toHaveLength(1)
+
+    reviews.close(id)
+    reviews.register(id, context)
+    expect(messages.items).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(0)
   })
 
   it('retries a busy job-log read without publishing before success', async () => {

@@ -560,6 +560,7 @@ fn launch_worker_vm(
             scratch_bytes: config.limits.scratch_bytes,
         },
         held_share: Some(launch.directory()),
+        restored_source: None,
         read_only_share: false,
     })?;
     lock(state, id)?.attempted_launch = true;
@@ -834,6 +835,7 @@ pub struct DevicePlanRequest<'a> {
     pub share: PathBuf,
     pub resources: GuestResources,
     pub held_share: Option<&'a std::fs::File>,
+    pub restored_source: Option<&'a std::fs::File>,
     pub read_only_share: bool,
 }
 
@@ -886,6 +888,7 @@ impl SessionArtifacts {
             share,
             resources,
             held_share,
+            restored_source,
             read_only_share,
         } = request;
         let mut spec = BackendSpec::new(
@@ -899,9 +902,13 @@ impl SessionArtifacts {
         if read_only_share {
             spec = spec.read_only_share();
         }
-        match held_share {
-            Some(share) => DevicePlan::from_spec_with_share(&spec, share),
-            None => DevicePlan::from_spec(&spec),
+        match (held_share, restored_source) {
+            (Some(share), Some(source)) => {
+                DevicePlan::from_spec_with_restored_source(&spec, share, source)
+            }
+            (Some(share), None) => DevicePlan::from_spec_with_share(&spec, share),
+            (None, None) => DevicePlan::from_spec(&spec),
+            (None, Some(_)) => Err(failed(MicroVmStage::Preflight, spec.session_id())),
         }
     }
 
@@ -1051,6 +1058,7 @@ pub struct SessionSpec {
     network_policy: Option<Vec<String>>,
     selected_cli_profile: Option<SelectedCliProfile>,
     restored_environment: Option<(Arc<AgentEnvironmentCache>, String)>,
+    restored_source: Option<std::fs::File>,
 }
 
 #[derive(Clone)]
@@ -1096,6 +1104,7 @@ impl SessionSpec {
             network_policy: None,
             selected_cli_profile: None,
             restored_environment: None,
+            restored_source: None,
         })
     }
 
@@ -1699,7 +1708,7 @@ impl MicroVmSession {
             share,
             scratch,
         );
-        let restored_environment = if let Some((cache, key)) = spec.restored_environment.as_ref() {
+        let restored_source = if let Some((cache, key)) = spec.restored_environment.as_ref() {
             let restored = guard
                 .scratch
                 .as_ref()
@@ -1710,11 +1719,13 @@ impl MicroVmSession {
                 Err(error) => return guard.abort(error).await,
             }
         } else {
-            false
+            None
         };
+        let restored_environment = restored_source.is_some();
         if !restored_environment {
             spec.restored_environment = None;
         }
+        spec.restored_source = restored_source;
         let scratch_path = guard.scratch_path()?;
         let record = NewMicroVmRecord {
             session: spec.description.clone(),
@@ -3705,10 +3716,9 @@ impl SessionBackend for NativeSessionBackend {
                 scratch_bytes: spec.limits.scratch_bytes,
             },
             held_share: Some(share.directory()?),
+            restored_source: spec.restored_source.as_ref(),
             read_only_share: false,
         })?;
-        let plan =
-            if spec.restored_environment.is_some() { plan.with_restored_setup()? } else { plan };
         #[cfg(target_os = "linux")]
         {
             let directory =

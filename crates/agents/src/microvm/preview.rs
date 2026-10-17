@@ -294,6 +294,7 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
                 share: share.clone(),
                 resources,
                 held_share: Some(&copied),
+                restored_source: None,
                 read_only_share: true,
             })?;
             #[cfg(target_os = "linux")]

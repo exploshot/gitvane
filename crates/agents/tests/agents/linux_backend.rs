@@ -755,7 +755,12 @@ fn restored_setup_survives_linux_backend_launch_preparation() {
     let restored: Vec<u8> = (0..SCRATCH.len()).map(|index| index as u8).collect();
     let scratch_path = fixture.root.path().join("scratch");
     fs::write(&scratch_path, &restored).expect("restored setup image");
-    let restored_plan = fixture.plan().with_restored_setup().expect("restored setup digest");
+    let source_path = fixture.root.path().join("published.img");
+    fs::write(&source_path, &restored).expect("published setup image");
+    let source = fs::File::open(source_path).expect("open published setup image");
+    let share = fs::File::open(fixture.root.path().join("share")).expect("open share");
+    let restored_plan = DevicePlan::from_spec_with_restored_source(&fixture.spec, &share, &source)
+        .expect("restored setup plan");
     assert_ne!(sidecars.snapshot_key(&plan), sidecars.snapshot_key(&restored_plan));
     let setup_template =
         fixture.runtime.join("snapshots").join(sidecars.snapshot_key(&restored_plan));

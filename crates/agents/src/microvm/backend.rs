@@ -256,7 +256,6 @@ pub struct DevicePlan {
     restored_setup: bool,
     scratch_digest: [u8; SHA256_BYTES],
     scratch_source: File,
-    scratch_path: PathBuf,
     kernel_file: File,
     base_file: File,
     scratch_file: File,
@@ -281,6 +280,22 @@ impl DevicePlan {
     }
 
     pub fn from_spec_with_share(spec: &BackendSpec, held_share: &File) -> Result<Self> {
+        Self::from_spec_with_share_source(spec, held_share, None)
+    }
+
+    pub fn from_spec_with_restored_source(
+        spec: &BackendSpec,
+        held_share: &File,
+        source: &File,
+    ) -> Result<Self> {
+        Self::from_spec_with_share_source(spec, held_share, Some(source))
+    }
+
+    fn from_spec_with_share_source(
+        spec: &BackendSpec,
+        held_share: &File,
+        restored_source: Option<&File>,
+    ) -> Result<Self> {
         if spec.architecture != host_architecture()? {
             return Err(refusal(MicroVmStage::Preflight, MicroVmRefusal::WrongArchitecture));
         }
@@ -352,8 +367,32 @@ impl DevicePlan {
             Device::Vsock { guest_cid: GUEST_CID, relay_port: RELAY_PORT },
             Device::Console,
         ]);
-        let (scratch_source, scratch_digest) =
-            pin_scratch_source(&scratch_file, &spec.scratch_disk, &spec.session_id)?;
+        let (scratch_source, scratch_digest) = if let Some(source) = restored_source {
+            let source_length = source
+                .metadata()
+                .map_err(|_| Error::MicroVmFailed {
+                    stage: MicroVmStage::Boot,
+                    session_id: spec.session_id.clone(),
+                })?
+                .len();
+            if source_length != spec.scratch_bytes {
+                return Err(refusal(MicroVmStage::Mount, MicroVmRefusal::DiskLimit));
+            }
+            let source_digest = disk_digest(source, &spec.session_id)?;
+            if disk_digest(&scratch_file, &spec.session_id)? != source_digest {
+                return Err(Error::MicroVmFailed {
+                    stage: MicroVmStage::Boot,
+                    session_id: spec.session_id.clone(),
+                });
+            }
+            let source = source.try_clone().map_err(|_| Error::MicroVmFailed {
+                stage: MicroVmStage::Boot,
+                session_id: spec.session_id.clone(),
+            })?;
+            (source, source_digest)
+        } else {
+            pin_scratch_source(&scratch_file, &spec.scratch_disk, &spec.session_id)?
+        };
         Ok(Self {
             session_id: spec.session_id.clone(),
             architecture: spec.architecture,
@@ -361,10 +400,9 @@ impl DevicePlan {
             vcpus: spec.vcpus,
             memory_bytes: spec.memory_bytes,
             scratch_bytes: spec.scratch_bytes,
-            restored_setup: false,
+            restored_setup: restored_source.is_some(),
             scratch_digest,
             scratch_source,
-            scratch_path: spec.scratch_disk.clone(),
             kernel_file,
             base_file,
             scratch_file,
@@ -394,14 +432,6 @@ impl DevicePlan {
     pub fn scratch_bytes(&self) -> u64 {
         self.scratch_bytes
     }
-    pub fn with_restored_setup(mut self) -> Result<Self> {
-        let (scratch_source, scratch_digest) =
-            pin_scratch_source(&self.scratch_file, &self.scratch_path, &self.session_id)?;
-        self.scratch_source = scratch_source;
-        self.scratch_digest = scratch_digest;
-        self.restored_setup = true;
-        Ok(self)
-    }
     pub fn scratch_digest(&self) -> [u8; SHA256_BYTES] {
         self.scratch_digest
     }
@@ -415,7 +445,7 @@ impl DevicePlan {
     pub fn artifact_files(&self) -> (&File, &File, &File) {
         (&self.kernel_file, &self.base_file, &self.scratch_file)
     }
-    pub(crate) fn scratch_source(&self) -> &File {
+    pub fn scratch_source(&self) -> &File {
         &self.scratch_source
     }
     pub fn layer_digests(&self) -> &[[u8; SHA256_BYTES]] {

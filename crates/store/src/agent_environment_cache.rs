@@ -359,22 +359,30 @@ impl AgentEnvironmentCache {
     }
 
     pub fn restore_into(&self, key: &str, destination: &mut File) -> Result<bool> {
+        Ok(self.restore_into_with_source(key, destination)?.is_some())
+    }
+
+    pub fn restore_into_with_source(
+        &self,
+        key: &str,
+        destination: &mut File,
+    ) -> Result<Option<File>> {
         if !valid_key(key) {
             return Err(failure("key", "invalid snapshot key"));
         }
         let _lock = self.lock()?;
         let Some(record) = self.read_record(key)? else {
-            return Ok(false);
+            return Ok(None);
         };
         let path = self.directory.join(image_name(key));
         match fs::symlink_metadata(&path) {
             Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(failure("image_metadata", error)),
         }
         let mut image = private_file(&path)?;
         if image.metadata().map_err(|error| failure("metadata", error))?.len() != record.bytes {
-            return Err(failure("restore", "snapshot length changed"));
+            return Ok(None);
         }
         if destination.metadata().map_err(|error| failure("destination", error))?.len()
             != record.bytes
@@ -383,21 +391,39 @@ impl AgentEnvironmentCache {
         }
         let mut hasher = Sha256::new();
         let mut buffer = [0_u8; COPY_BUFFER_BYTES];
-        destination.seek(SeekFrom::Start(0)).map_err(|error| failure("seek", error))?;
         loop {
             let count = image.read(&mut buffer).map_err(|error| failure("read", error))?;
             if count == 0 {
                 break;
             }
             hasher.update(&buffer[..count]);
-            destination.write_all(&buffer[..count]).map_err(|error| failure("write", error))?;
         }
         if format!("{:x}", hasher.finalize()) != record.sha256 {
-            return Err(failure("restore", "snapshot digest changed"));
+            return Ok(None);
+        }
+        image.seek(SeekFrom::Start(0)).map_err(|error| failure("seek", error))?;
+        destination.seek(SeekFrom::Start(0)).map_err(|error| failure("seek", error))?;
+        let mut copied = 0_u64;
+        let mut copied_hasher = Sha256::new();
+        while copied < record.bytes {
+            let remaining = (record.bytes - copied).min(buffer.len() as u64) as usize;
+            let count =
+                image.read(&mut buffer[..remaining]).map_err(|error| failure("read", error))?;
+            if count == 0 {
+                reset_destination(destination, record.bytes)?;
+                return Ok(None);
+            }
+            copied_hasher.update(&buffer[..count]);
+            destination.write_all(&buffer[..count]).map_err(|error| failure("write", error))?;
+            copied += count as u64;
+        }
+        if format!("{:x}", copied_hasher.finalize()) != record.sha256 {
+            reset_destination(destination, record.bytes)?;
+            return Ok(None);
         }
         destination.sync_all().map_err(|error| failure("sync", error))?;
         image.set_modified(SystemTime::now()).map_err(|error| failure("touch", error))?;
-        Ok(true)
+        Ok(Some(image))
     }
 
     pub fn publish(&self, key: &str, source: &Path) -> Result<()> {
@@ -513,4 +539,16 @@ impl AgentEnvironmentCache {
         }
         Ok(count)
     }
+}
+
+fn reset_destination(destination: &mut File, bytes: u64) -> Result<()> {
+    destination.seek(SeekFrom::Start(0)).map_err(|error| failure("seek", error))?;
+    let zeros = [0_u8; COPY_BUFFER_BYTES];
+    let mut cleared = 0_u64;
+    while cleared < bytes {
+        let remaining = (bytes - cleared).min(zeros.len() as u64) as usize;
+        destination.write_all(&zeros[..remaining]).map_err(|error| failure("write", error))?;
+        cleared += remaining as u64;
+    }
+    destination.sync_all().map_err(|error| failure("sync", error))
 }

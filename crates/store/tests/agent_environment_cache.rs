@@ -1,5 +1,6 @@
 use std::fs::{self, File};
 use std::io::{Read, Write};
+use std::os::unix::fs::FileExt;
 
 use store::AgentEnvironmentCache;
 
@@ -34,7 +35,7 @@ fn snapshot_cache_restores_verified_bytes_and_evicts_to_budget() {
 }
 
 #[test]
-fn snapshot_cache_rejects_corrupt_image_and_unsafe_key() {
+fn snapshot_cache_misses_corrupt_image_and_rejects_unsafe_key() {
     let root = tempfile::tempdir().unwrap();
     let cache = AgentEnvironmentCache::with_budget(root.path(), 10).unwrap();
     let source = root.path().join("source.img");
@@ -46,7 +47,11 @@ fn snapshot_cache_rejects_corrupt_image_and_unsafe_key() {
     let destination = root.path().join("destination.img");
     let mut restored = File::create(&destination).unwrap();
     restored.set_len(6).unwrap();
-    assert!(cache.restore_into(FIRST_KEY, &mut restored).is_err());
+    assert!(!cache.restore_into(FIRST_KEY, &mut restored).unwrap());
+    assert_eq!(fs::read(&destination).unwrap(), vec![0; 6]);
+    fs::write(&image, b"short").unwrap();
+    assert!(!cache.restore_into(FIRST_KEY, &mut restored).unwrap());
+    assert_eq!(fs::read(&destination).unwrap(), vec![0; 6]);
     assert!(cache.contains("../unsafe").is_err());
     cache.rebuild(FIRST_KEY).unwrap();
     assert!(!cache.contains(FIRST_KEY).unwrap());
@@ -67,6 +72,24 @@ fn missing_published_image_is_a_cache_miss() {
     restored.set_len(6).unwrap();
     assert!(!cache.restore_into(FIRST_KEY, &mut restored).unwrap());
     assert_eq!(fs::read(destination).unwrap(), vec![0; 6]);
+}
+
+#[test]
+fn restored_source_stays_open_after_cache_eviction() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = AgentEnvironmentCache::with_budget(root.path(), 10).unwrap();
+    let image = root.path().join("source.img");
+    fs::write(&image, b"123456").unwrap();
+    cache.publish(FIRST_KEY, &image).unwrap();
+    let destination = root.path().join("destination.img");
+    let mut restored = File::create(&destination).unwrap();
+    restored.set_len(6).unwrap();
+    let source = cache.restore_into_with_source(FIRST_KEY, &mut restored).unwrap().unwrap();
+    cache.rebuild(FIRST_KEY).unwrap();
+    let mut bytes = [0_u8; 6];
+    source.read_exact_at(&mut bytes, 0).unwrap();
+    assert_eq!(&bytes, b"123456");
+    assert_eq!(fs::read(destination).unwrap(), bytes);
 }
 
 #[test]

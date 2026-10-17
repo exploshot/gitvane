@@ -482,6 +482,7 @@ impl MicroVmBundle {
                 scratch_bytes: PROBE_SCRATCH_BYTES,
             },
             held_share: None,
+            restored_source: None,
             read_only_share: false,
         })?;
         let handle = LinuxBackend::start(&plan, &sidecars, self.artifacts.runtime_directory())?;

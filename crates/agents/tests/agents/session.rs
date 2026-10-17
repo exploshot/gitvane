@@ -1746,10 +1746,15 @@ enum Failure {
     TransportClose,
 }
 
+enum RestoreCacheChange {
+    Evict(Arc<AgentEnvironmentCache>, String),
+    Corrupt(PathBuf, Vec<u8>),
+}
+
 struct FakeBackend {
     log: Log,
     failure: Option<Failure>,
-    evict_before_restore: Arc<Mutex<Option<(Arc<AgentEnvironmentCache>, String)>>>,
+    change_before_restore: Arc<Mutex<Option<RestoreCacheChange>>>,
     stop_fails: Arc<AtomicBool>,
     console_fails: Arc<AtomicBool>,
     in_process_vm_active: Arc<AtomicBool>,
@@ -1780,8 +1785,13 @@ impl SessionBackend for FakeBackend {
 
     fn verify_sandbox(&self, _spec: &SessionSpec) -> Result<()> {
         self.log.lock().expect("log").push("sandbox");
-        if let Some((cache, key)) = self.evict_before_restore.lock().expect("eviction").take() {
-            cache.rebuild(&key)?;
+        if let Some(change) = self.change_before_restore.lock().expect("cache change").take() {
+            match change {
+                RestoreCacheChange::Evict(cache, key) => cache.rebuild(&key)?,
+                RestoreCacheChange::Corrupt(path, bytes) => {
+                    fs::write(path, bytes).expect("change published image");
+                }
+            }
         }
         self.refuse(Failure::Sandbox, MicroVmStage::Preflight)
     }
@@ -2893,7 +2903,7 @@ struct Fixture {
     _root: TempDir,
     spec: SessionSpec,
     log: Log,
-    evict_before_restore: Arc<Mutex<Option<(Arc<AgentEnvironmentCache>, String)>>>,
+    change_before_restore: Arc<Mutex<Option<RestoreCacheChange>>>,
     records: Arc<Mutex<Vec<MicroVmRecord>>>,
     profile_frames: Arc<Mutex<Vec<Vec<u8>>>>,
     egress_replies: EgressReplies,
@@ -3066,7 +3076,7 @@ impl Fixture {
         )
         .expect("spec");
         let log = Arc::new(Mutex::new(Vec::new()));
-        let evict_before_restore = Arc::new(Mutex::new(None));
+        let change_before_restore = Arc::new(Mutex::new(None));
         let records = Arc::new(Mutex::new(Vec::new()));
         let profile_frames = Arc::new(Mutex::new(Vec::new()));
         let egress_replies = Arc::new(Mutex::new(Vec::new()));
@@ -3093,7 +3103,7 @@ impl Fixture {
         let backend_service: Arc<dyn SessionBackend> = Arc::new(FakeBackend {
             log: Arc::clone(&log),
             failure,
-            evict_before_restore: Arc::clone(&evict_before_restore),
+            change_before_restore: Arc::clone(&change_before_restore),
             stop_fails: Arc::clone(&stop_fails),
             console_fails: Arc::clone(&console_fails),
             in_process_vm_active: Arc::clone(&in_process_vm_active),
@@ -3152,7 +3162,7 @@ impl Fixture {
             _root: root,
             spec,
             log,
-            evict_before_restore,
+            change_before_restore,
             records,
             profile_frames,
             egress_replies,
@@ -4627,7 +4637,14 @@ async fn non_subscription_runner_passes_toolchain_path_to_setup_and_agent() {
     runner.stop(&handle).await.expect("stop");
 }
 
-async fn launch_with_published_setup_image(evict_before_restore: bool) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RestoreChangeKind {
+    None,
+    Evict,
+    Corrupt,
+}
+
+async fn launch_with_published_setup_image(change: RestoreChangeKind) {
     const SETUP_MARKER_OFFSET: usize = 0;
     const SETUP_MARKER_BYTE: u8 = b'!';
     let fixture = Fixture::new(None);
@@ -4666,9 +4683,25 @@ async fn launch_with_published_setup_image(evict_before_restore: bool) {
     fs::write(&image, &bytes).expect("recorded setup image");
     cache.publish(&snapshot_key, &image).expect("publish setup image");
     cache.record_setup(&snapshot_key).expect("record setup key");
-    if evict_before_restore {
-        *fixture.evict_before_restore.lock().expect("eviction") =
-            Some((Arc::clone(&cache), snapshot_key.clone()));
+    match change {
+        RestoreChangeKind::None => {}
+        RestoreChangeKind::Evict => {
+            *fixture.change_before_restore.lock().expect("cache change") =
+                Some(RestoreCacheChange::Evict(Arc::clone(&cache), snapshot_key.clone()));
+        }
+        RestoreChangeKind::Corrupt => {
+            let mut corrupt = bytes.clone();
+            corrupt[SETUP_MARKER_OFFSET] ^= SETUP_MARKER_BYTE;
+            *fixture.change_before_restore.lock().expect("cache change") =
+                Some(RestoreCacheChange::Corrupt(
+                    fixture
+                        ._root
+                        .path()
+                        .join("agent-environment-cache")
+                        .join(format!("{snapshot_key}.img")),
+                    corrupt,
+                ));
+        }
     }
     let context = RunContext {
         run_id: fixture.spec.description().run_id,
@@ -4746,7 +4779,7 @@ async fn launch_with_published_setup_image(evict_before_restore: bool) {
     let scratch_path = records[0].scratch_path.clone();
     drop(records);
     let attached = fs::read(scratch_path).expect("attached scratch");
-    if evict_before_restore {
+    if change != RestoreChangeKind::None {
         assert_eq!(sent.len(), 2);
         assert_eq!(sent[0][GUEST_REQUEST_WORKSPACE_INDEX], GUEST_REQUEST_SETUP_MODE);
         assert_eq!(sent[1][GUEST_REQUEST_WORKSPACE_INDEX], GUEST_REQUEST_AGENT_OVERLAY_MODE);
@@ -4766,12 +4799,17 @@ async fn launch_with_published_setup_image(evict_before_restore: bool) {
 
 #[tokio::test]
 async fn restored_setup_image_skips_setup_and_launches_agent() {
-    launch_with_published_setup_image(false).await;
+    launch_with_published_setup_image(RestoreChangeKind::None).await;
 }
 
 #[tokio::test]
 async fn evicted_setup_image_before_scratch_copy_runs_setup_cold() {
-    launch_with_published_setup_image(true).await;
+    launch_with_published_setup_image(RestoreChangeKind::Evict).await;
+}
+
+#[tokio::test]
+async fn changed_setup_image_before_scratch_copy_runs_setup_cold() {
+    launch_with_published_setup_image(RestoreChangeKind::Corrupt).await;
 }
 
 async fn setup_start_refusal(reply: Vec<u8>, stop_fails: bool) -> Error {

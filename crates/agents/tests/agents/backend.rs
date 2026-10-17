@@ -120,6 +120,25 @@ fn snapshot_key_includes_scratch_source_digest() {
 }
 
 #[test]
+fn restored_setup_uses_the_published_image_without_a_new_scratch_copy() {
+    let (root, spec) = fixture();
+    let published = root.path().join("published.img");
+    fs::write(&published, SCRATCH_BYTES).expect("published image");
+    let source = fs::File::open(&published).expect("open published image");
+    let share = fs::File::open(root.path().join("share")).expect("open share");
+    let plan = DevicePlan::from_spec_with_restored_source(&spec, &share, &source)
+        .expect("restored source plan");
+    assert_eq!(
+        plan.scratch_source().metadata().expect("source identity").ino(),
+        source.metadata().expect("published identity").ino()
+    );
+    fs::remove_file(published).expect("evict published image");
+    fs::write(root.path().join("scratch"), CHANGED_SCRATCH_BYTES).expect("change run scratch");
+    assert_eq!(plan.scratch_digest(), Sha256::digest(SCRATCH_BYTES).into());
+    assert_eq!(plan.scratch_source().metadata().expect("held source").nlink(), 0);
+}
+
+#[test]
 fn snapshot_key_changes_with_cpu_memory_and_scratch_configuration() {
     let (root, spec) = fixture();
     let original = DevicePlan::from_spec(&spec).expect("original plan").snapshot_key();
@@ -277,10 +296,12 @@ fn restored_setup_survives_macos_backend_launch_preparation() {
         .expect("private template setup image");
     let scratch = root.path().join("scratch");
     fs::write(&scratch, &restored).expect("restored setup image");
-    let plan = DevicePlan::from_spec(&spec)
-        .expect("plan")
-        .with_restored_setup()
-        .expect("restored setup digest");
+    let source_path = root.path().join("published.img");
+    fs::write(&source_path, &restored).expect("published setup image");
+    let source = fs::File::open(source_path).expect("open published setup image");
+    let share = fs::File::open(root.path().join("share")).expect("open share");
+    let plan = DevicePlan::from_spec_with_restored_source(&spec, &share, &source)
+        .expect("restored setup plan");
     assert_eq!(
         macos_template_setup_kind_for_test(&plan, &template).expect("matching setup"),
         VmStartKind::Restore
@@ -429,6 +450,7 @@ fn every_vm_launch_path_attaches_installed_layer() {
                     scratch_bytes: SCRATCH_BYTES.len() as u64,
                 },
                 held_share: held,
+                restored_source: None,
                 read_only_share: read_only,
             })
             .expect(path);

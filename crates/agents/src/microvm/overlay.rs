@@ -280,13 +280,19 @@ impl ScratchLayer {
         BlockDevice { file: self.scratch.clone(), read_only: false }
     }
 
-    pub fn restore_environment(&self, cache: &AgentEnvironmentCache, key: &str) -> Result<bool> {
+    pub fn restore_environment(
+        &self,
+        cache: &AgentEnvironmentCache,
+        key: &str,
+    ) -> Result<Option<File>> {
         let unavailable =
             || Error::AgentRun { reason: AgentRunError::EnvironmentRestoreUnavailable };
         let mut destination = self.scratch.try_clone().map_err(|_| unavailable())?;
-        if !cache.restore_into(key, &mut destination).map_err(|_| unavailable())? {
-            return Ok(false);
-        }
+        let Some(source) =
+            cache.restore_into_with_source(key, &mut destination).map_err(|_| unavailable())?
+        else {
+            return Ok(None);
+        };
         let mut magic = [0_u8; EXT4_MAGIC.len()];
         let count = self
             .scratch
@@ -295,7 +301,7 @@ impl ScratchLayer {
         if count != magic.len() || magic != EXT4_MAGIC {
             return Err(unavailable());
         }
-        Ok(true)
+        Ok(Some(source))
     }
 
     pub fn publish_environment(&self, cache: &AgentEnvironmentCache, key: &str) -> Result<()> {

@@ -2354,7 +2354,7 @@ it('registers one workspace restore task and one message for a failed read', asy
   expect(begin.mock.calls.filter(([start]) => start.kind === 'workspace-restore')).toHaveLength(1)
   expect(begin).toHaveBeenCalledWith(expect.objectContaining({ kind: 'workspace-restore', repoPath: '/toast-repo' }))
   const restoreCall = begin.mock.calls.findIndex(([start]) => start.kind === 'workspace-restore')
-  expect(fail).toHaveBeenCalledWith(begin.mock.results[restoreCall]?.value, expect.stringContaining('Storage offline'), null, true, undefined)
+  expect(fail).toHaveBeenCalledWith(begin.mock.results[restoreCall]?.value, expect.stringContaining('Storage offline'), null, false, undefined)
   expect(fail.mock.calls.filter(([id]) => id === begin.mock.results[restoreCall]?.value)).toHaveLength(1)
   expect(tasks.tasks.filter(task => task.kind === 'workspace-restore')).toHaveLength(0)
   expect(tasks.failures.filter(entry => entry.kind === 'workspace-restore')).toHaveLength(1)
@@ -2362,6 +2362,7 @@ it('registers one workspace restore task and one message for a failed read', asy
   expect(failures()).toHaveLength(1)
   expect(failures()[0]?.count).toBe(1)
   expect(failures()[0]?.text).toContain('Storage offline')
+  expect(messages.items.filter(item => item.text.includes('Storage offline'))).toHaveLength(1)
   expect(restoreToasts()).toHaveLength(0)
   expect(wrapper.find('[data-ui="repo.view-state.retry"]').exists()).toBe(false)
   const failure = failures()[0]

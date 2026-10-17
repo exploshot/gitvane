@@ -1,5 +1,14 @@
 import { isRecord } from '@/composables/validation'
 import { PUSH_WARNING_COPY } from '@/constants/pushWarnings'
+import type { PushOutcome } from '@/types/generated/bindings'
+
+const validOid = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{40}$/i.test(value)
+
+export function isPushOutcome(value: unknown, remoteName: string, branchName: string): value is PushOutcome {
+  return isRecord(value) && value.remoteName === remoteName && value.branchName === branchName
+    && validOid(value.localOid) && (value.advertisedRemoteOid === null || validOid(value.advertisedRemoteOid))
+    && Array.isArray(value.warnings) && validOid(value.remoteOid)
+}
 
 export function pushWarningMessages(outcome: unknown): string[] | null {
   if (!isRecord(outcome) || !Array.isArray(outcome.warnings)) return null

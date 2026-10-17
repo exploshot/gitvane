@@ -5,7 +5,7 @@ import { errorMessage, ipcErrorCode, isJobSuperseded } from '@/utils/ipcError'
 import { isRecord as record } from '@/composables/validation'
 import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_LOCK, PULL_REFUSAL_COPY, PULL_STATUS_COPY } from '@/constants/repositoryCommands'
 import { isPullOutcome } from '@/composables/usePullOutcome'
-import { pushWarningMessages } from '@/composables/pushWarnings'
+import { isPushOutcome, pushWarningMessages } from '@/composables/pushWarnings'
 import { TOAST_SUCCESS_MS } from '@/constants/toasts'
 import { TASK_ABANDONED, TASK_SETTLED, taskFailed } from '@/stores/backgroundTasks'
 import type { BackgroundTaskOutcome, BackgroundTaskStart } from '@/stores/backgroundTasks'
@@ -25,11 +25,6 @@ const isRefUpdate = (value: unknown): boolean => record(value)
   && typeof value.refName === 'string' && validOid(value.oldOid) && validOid(value.newOid)
 const isFetchOutcome = (value: unknown, remoteName: string): value is FetchOutcome => record(value)
   && value.remoteName === remoteName && Array.isArray(value.updates) && value.updates.every(isRefUpdate)
-const isPushOutcome = (value: unknown, remoteName: string, branchName: string): value is PushOutcome => record(value)
-  && value.remoteName === remoteName && value.branchName === branchName && validOid(value.localOid)
-  && (value.advertisedRemoteOid === null || validOid(value.advertisedRemoteOid))
-  && Array.isArray(value.warnings)
-  && validOid(value.remoteOid)
 
 export function useRepositoryCommands() {
   const repository = useRepositoryStore()
@@ -245,15 +240,13 @@ export function useRepositoryCommands() {
     pushOutcome.value = null
     pushWarnings.value = []
     const job = await ephemeralJobId(PUSH_JOB_PREFIX, [repoPath, remoteName, branchName])
-    return execute(tracked({ kind: 'push', subject: remoteName, job },
-      path => commands.pushBranch(path, { remoteName, branchName, force: false }, job),
-      () => { void push(remoteName) }), data => {
+    return execute((path, current) => repository.pushRepositoryBranch(path, remoteName, branchName, job, current,
+      { available: () => repository.repoPath === path && !busy.value, run: () => { void push(remoteName) } }), data => {
       const warnings = pushWarningMessages(data)
       if (!isPushOutcome(data, remoteName, branchName) || warnings === null) return false
       if (requestEpoch === epoch) {
         pushOutcome.value = data
         pushWarnings.value = warnings
-        warnings.forEach((warning, index) => repository.warnRepositoryPush(repoPath, remoteName, branchName, warning, index))
       }
       return true
     }).then(success => {

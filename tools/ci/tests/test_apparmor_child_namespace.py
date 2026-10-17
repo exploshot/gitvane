@@ -104,6 +104,19 @@ class AppArmorChildNamespaceTests(unittest.TestCase):
         self.assertEqual(set(capabilities['gitvane-virtiofsd']),
                          {'sys_admin', 'setuid', 'setgid'})
 
+    def test_signal_and_ptrace_peers_are_only_bundled_profiles(self):
+        profile = PROFILE.read_text()
+        peers = {'gitvane', 'gitvane-cloud-hypervisor', 'gitvane-virtiofsd'}
+        rules = re.findall(
+            r'^\s*(?:(?:allow|deny|audit|owner)\s+)*(?:signal|ptrace)\b[^\n]*$',
+            profile, re.MULTILINE)
+        self.assertEqual(len(rules), 14)
+        for rule in rules:
+            peer = re.findall(r'\bpeer=([A-Za-z0-9-]+)\b', rule)
+            self.assertEqual(len(peer), 1)
+            self.assertIn(peer[0], peers)
+            self.assertTrue(rule.rstrip().endswith(','))
+
 
 if __name__ == '__main__':
     unittest.main()

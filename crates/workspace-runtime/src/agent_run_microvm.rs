@@ -1,5 +1,7 @@
 use agents::ContainedWorkerBackend;
 use agents::microvm::backend::GuestLayerDisk;
+#[cfg(all(target_os = "linux", feature = "test-support"))]
+use agents::microvm::linux::SidecarOwnerPolicy;
 use agents::microvm::overlay::ScratchRoot;
 use agents::microvm::preview::MicroVmPreviewLauncher;
 #[cfg(target_os = "linux")]
@@ -562,13 +564,20 @@ impl MicroVmBundle {
                 None,
                 false,
                 verify_external_scratch,
+                |artifacts| artifacts,
             )
         }
         #[cfg(not(target_os = "macos"))]
         {
-            Self::locate_with_verifier(resource_dir, app_data_dir, limits, None, false, |_, _| {
-                Ok(())
-            })
+            Self::locate_with_verifier(
+                resource_dir,
+                app_data_dir,
+                limits,
+                None,
+                false,
+                |_, _| Ok(()),
+                |artifacts| artifacts,
+            )
         }
     }
 
@@ -590,6 +599,7 @@ impl MicroVmBundle {
                 None,
                 true,
                 verify_external_scratch,
+                |artifacts| artifacts,
             )
         }
         #[cfg(not(target_os = "macos"))]
@@ -601,6 +611,7 @@ impl MicroVmBundle {
                 None,
                 true,
                 |_, _| Ok(()),
+                |artifacts| artifacts,
             )
         }
     }
@@ -621,6 +632,7 @@ impl MicroVmBundle {
                 Some(trusted_manifest_digest),
                 true,
                 verify_external_scratch,
+                |artifacts| artifacts,
             )
         }
         #[cfg(not(target_os = "macos"))]
@@ -632,8 +644,28 @@ impl MicroVmBundle {
                 Some(trusted_manifest_digest),
                 true,
                 |_, _| Ok(()),
+                |artifacts| artifacts,
             )
         }
+    }
+
+    #[cfg(all(target_os = "linux", feature = "test-support"))]
+    pub fn locate_with_trusted_sidecar_owner_for_test(
+        resource_dir: &Path,
+        app_data_dir: &Path,
+        limits: ResourceLimits,
+        trusted_manifest_digest: &str,
+        owner_policy: SidecarOwnerPolicy,
+    ) -> Result<Self> {
+        Self::locate_with_verifier(
+            resource_dir,
+            app_data_dir,
+            limits,
+            Some(trusted_manifest_digest),
+            true,
+            |_, _| Ok(()),
+            |artifacts| artifacts.with_trusted_sidecar_owner_for_test(owner_policy),
+        )
     }
 
     #[cfg(all(target_os = "macos", feature = "test-support"))]
@@ -652,19 +684,22 @@ impl MicroVmBundle {
             Some(trusted_manifest_digest),
             true,
             |_, root| verify_external_scratch_with(root, app_device, diskutil_path),
+            |artifacts| artifacts,
         )
     }
 
-    fn locate_with_verifier<F>(
+    fn locate_with_verifier<F, G>(
         resource_dir: &Path,
         app_data_dir: &Path,
         limits: ResourceLimits,
         trusted_manifest_digest: Option<&str>,
         include_user_layer: bool,
         verify_scratch: F,
+        configure_artifacts: G,
     ) -> Result<Self>
     where
         F: FnOnce(&Path, &ScratchRoot) -> Result<()>,
+        G: FnOnce(SessionArtifacts) -> SessionArtifacts,
     {
         if !resource_dir.is_absolute() || !app_data_dir.is_absolute() {
             return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
@@ -767,7 +802,7 @@ impl MicroVmBundle {
         } else {
             None
         };
-        let artifacts = SessionArtifacts::new(
+        let artifacts = configure_artifacts(SessionArtifacts::new(
             SessionArtifactFiles {
                 manifest: manifest_path,
                 manifest_bytes: bytes.len() as u64,
@@ -780,7 +815,7 @@ impl MicroVmBundle {
             },
             sidecar,
             runtime_directory,
-        )?
+        )?)
         .with_layers(layers)
         .with_user_layer(user_layer)
         .with_artifact_leases(artifact_leases);

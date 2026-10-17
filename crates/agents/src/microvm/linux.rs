@@ -9,7 +9,7 @@ use std::{
             process::CommandExt,
         },
     },
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -67,7 +67,6 @@ const KVM_DEVICE: &str = "/dev/kvm";
 const RUNTIME_MODE: u32 = 0o700;
 const UNTRUSTED_MODE_BITS: u32 = 0o077;
 const NON_ROOT_WRITE_BITS: u32 = 0o022;
-const OWNER_WRITE_BIT: u32 = 0o200;
 const ROOT_UID: u32 = 0;
 const SINGLE_LINK: u64 = 1;
 const FIRST_NON_STD_FD: u32 = 3;
@@ -112,10 +111,66 @@ pub struct LinuxSidecars {
     virtiofsd: File,
     cloud_binary: SidecarBinary,
     virtiofsd_binary: SidecarBinary,
+    owner_policy: SidecarOwnerPolicy,
+}
+
+#[derive(Clone, Copy)]
+pub struct SidecarOwnerPolicy {
+    file_owner: u32,
+    manifest_owner: u32,
+    trusted_fixture_directories: bool,
+}
+
+impl SidecarOwnerPolicy {
+    const ROOT: Self =
+        Self { file_owner: ROOT_UID, manifest_owner: ROOT_UID, trusted_fixture_directories: false };
+
+    pub(crate) const fn root() -> Self {
+        Self::ROOT
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn trusted_fixture_owner(owner: u32) -> Self {
+        Self { file_owner: owner, manifest_owner: owner, trusted_fixture_directories: true }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn trusted_fixture_directories(owner: u32) -> Self {
+        Self { file_owner: ROOT_UID, manifest_owner: owner, trusted_fixture_directories: true }
+    }
+
+    fn accepts_directory(self, metadata: &std::fs::Metadata) -> bool {
+        metadata.is_dir()
+            && (metadata.uid() == ROOT_UID
+                || (self.trusted_fixture_directories && metadata.uid() == self.manifest_owner))
+            && (self.trusted_fixture_directories || metadata.mode() & NON_ROOT_WRITE_BITS == 0)
+    }
+
+    fn accepts_file(self, metadata: &std::fs::Metadata, name: &str) -> bool {
+        let owner = if name == MANIFEST { self.manifest_owner } else { self.file_owner };
+        metadata.uid() == owner && metadata.mode() & NON_ROOT_WRITE_BITS == 0
+    }
 }
 
 impl LinuxSidecars {
     pub fn resolve(dir: &Path, arch: GuestArchitecture) -> Result<Self> {
+        Self::resolve_with_owner_policy(dir, arch, SidecarOwnerPolicy::ROOT)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn resolve_with_trusted_owner(
+        dir: &Path,
+        arch: GuestArchitecture,
+        owner_policy: SidecarOwnerPolicy,
+    ) -> Result<Self> {
+        Self::resolve_with_owner_policy(dir, arch, owner_policy)
+    }
+
+    pub(crate) fn resolve_with_owner_policy(
+        dir: &Path,
+        arch: GuestArchitecture,
+        owner_policy: SidecarOwnerPolicy,
+    ) -> Result<Self> {
         if !dir.is_absolute() {
             return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar));
         }
@@ -123,12 +178,8 @@ impl LinuxSidecars {
             GuestArchitecture::Aarch64 => SidecarArchitecture::Aarch64Linux,
             GuestArchitecture::X86_64 => SidecarArchitecture::X86_64Linux,
         };
-        let directory =
-            open(dir, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW, Mode::empty())
-                .map(File::from)
-                .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar))?;
-        let directory_path = std::fs::canonicalize(dir)
-            .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar))?;
+        let directory = open_sidecar_directory(dir, owner_policy)?;
+        let directory_path = dir.to_path_buf();
         let opened = directory
             .metadata()
             .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar))?;
@@ -137,7 +188,7 @@ impl LinuxSidecars {
         if !same_file(&opened, &visible) {
             return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar));
         }
-        let manifest = open_sidecar(&directory, MANIFEST)?;
+        let manifest = open_sidecar(&directory, MANIFEST, owner_policy)?;
         let mut bytes = Vec::new();
         manifest
             .take((MAX_SIDECAR_MANIFEST_BYTES + 1) as u64)
@@ -145,8 +196,10 @@ impl LinuxSidecars {
             .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?;
         let decoded = decode_sidecar_manifest(&bytes, expected)
             .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?;
-        let (cloud, _) = verify_sidecar(&directory, CLOUD_HYPERVISOR, &decoded.binaries()[0])?;
-        let (virtiofsd, _) = verify_sidecar(&directory, VIRTIOFSD, &decoded.binaries()[1])?;
+        let (cloud, _) =
+            verify_sidecar(&directory, CLOUD_HYPERVISOR, &decoded.binaries()[0], owner_policy)?;
+        let (virtiofsd, _) =
+            verify_sidecar(&directory, VIRTIOFSD, &decoded.binaries()[1], owner_policy)?;
         Ok(Self {
             architecture: expected,
             directory,
@@ -155,6 +208,7 @@ impl LinuxSidecars {
             virtiofsd,
             cloud_binary: decoded.binaries()[0].clone(),
             virtiofsd_binary: decoded.binaries()[1].clone(),
+            owner_policy,
         })
     }
 
@@ -164,7 +218,8 @@ impl LinuxSidecars {
             SidecarName::Virtiofsd => (VIRTIOFSD, &self.virtiofsd, &self.virtiofsd_binary),
         };
         let path = self.directory_path.join(basename);
-        let (current, expected_stamp) = verify_sidecar(&self.directory, basename, expected)?;
+        let (current, expected_stamp) =
+            verify_sidecar(&self.directory, basename, expected, self.owner_policy)?;
         let metadata = |result: io::Result<std::fs::Metadata>| {
             result
                 .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))
@@ -182,11 +237,14 @@ impl LinuxSidecars {
             return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch));
         }
         let descriptor = current.as_raw_fd();
+        let owner_policy = self.owner_policy;
         let mut command = Command::new(format!("{PROC_FD_PATH_PREFIX}{descriptor}"));
         unsafe {
             command.pre_exec(move || {
                 let mut actual: libc::stat = std::mem::zeroed();
-                if libc::fstat(descriptor, &mut actual) != 0 || !expected_stamp.matches(&actual) {
+                if libc::fstat(descriptor, &mut actual) != 0
+                    || !expected_stamp.matches(&actual, owner_policy)
+                {
                     return Err(io::Error::from_raw_os_error(CHILD_SIDECAR_FAILURE_ERRNO));
                 }
                 Ok(())
@@ -239,7 +297,7 @@ impl SidecarStamp {
         })
     }
 
-    fn matches(&self, actual: &libc::stat) -> bool {
+    fn matches(&self, actual: &libc::stat, owner_policy: SidecarOwnerPolicy) -> bool {
         self.device == actual.st_dev
             && self.inode == actual.st_ino
             && self.size == actual.st_size
@@ -250,11 +308,51 @@ impl SidecarStamp {
             && self.changed_seconds == actual.st_ctime
             && self.changed_nanoseconds == actual.st_ctime_nsec
             && actual.st_mode & NON_ROOT_WRITE_BITS == 0
-            && (actual.st_uid == ROOT_UID || actual.st_mode & OWNER_WRITE_BIT == 0)
+            && actual.st_uid == owner_policy.file_owner
     }
 }
 
-fn open_sidecar(directory: &File, name: &str) -> Result<File> {
+fn open_sidecar_directory(path: &Path, owner_policy: SidecarOwnerPolicy) -> Result<File> {
+    let mut directory = File::from(
+        open(Path::new("/"), OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW, Mode::empty())
+            .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar))?,
+    );
+    for component in path.components() {
+        match component {
+            Component::RootDir => {}
+            Component::Normal(name) => {
+                let metadata = directory.metadata().map_err(|_| {
+                    refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch)
+                })?;
+                if !owner_policy.accepts_directory(&metadata) {
+                    return Err(refused(
+                        MicroVmStage::Artifact,
+                        MicroVmRefusal::SidecarDigestMismatch,
+                    ));
+                }
+                directory = File::from(
+                    openat(
+                        &directory,
+                        name,
+                        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW,
+                        Mode::empty(),
+                    )
+                    .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar))?,
+                );
+            }
+            _ => return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar)),
+        }
+    }
+    let metadata = directory
+        .metadata()
+        .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?;
+    if !owner_policy.accepts_directory(&metadata) {
+        return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch));
+    }
+    Ok(directory)
+}
+
+fn open_sidecar(directory: &File, name: &str, owner_policy: SidecarOwnerPolicy) -> Result<File> {
     let fd =
         openat(directory, name, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
             .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar))?;
@@ -264,7 +362,7 @@ fn open_sidecar(directory: &File, name: &str) -> Result<File> {
         .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?;
     if !metadata.is_file()
         || metadata.nlink() != SINGLE_LINK
-        || (metadata.uid() != ROOT_UID && metadata.uid() != unsafe { libc::geteuid() })
+        || !owner_policy.accepts_file(&metadata, name)
     {
         return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch));
     }
@@ -275,16 +373,14 @@ fn verify_sidecar(
     directory: &File,
     name: &str,
     expected: &shared_types::sidecar_manifest::SidecarBinary,
+    owner_policy: SidecarOwnerPolicy,
 ) -> Result<(File, SidecarStamp)> {
-    let mut file = open_sidecar(directory, name)?;
+    let mut file = open_sidecar(directory, name, owner_policy)?;
     let length = expected.byte_length();
     let metadata = file
         .metadata()
         .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?;
-    if metadata.len() != length
-        || metadata.mode() & NON_ROOT_WRITE_BITS != 0
-        || (metadata.uid() != ROOT_UID && metadata.mode() & OWNER_WRITE_BIT != 0)
-    {
+    if metadata.len() != length || !owner_policy.accepts_file(&metadata, name) {
         return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch));
     }
     let stamp = SidecarStamp::from_metadata(&metadata)?;

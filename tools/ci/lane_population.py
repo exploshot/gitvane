@@ -27,7 +27,7 @@ DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILI
 CONSOLIDATED_TESTS = {
     'agent-mcp': ('agent_mcp_integration', 81),
     'git-engine': ('git_engine_integration', 2264),
-    'agents': ('agents_integration', 353),
+    'agents': ('agents_integration', 354),
     'gitvane-core': ('issue_tracker_origin', 32),
     'store': ('store_integration', 1060),
     'ngg': ('ngg_integration', 667),
@@ -54,8 +54,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-core', 'review_analysis', 15),
     ('review-analysis', 'ordering', 76),
 )
-TOOLS_CI_TEST_COUNT = 445
-TOOLS_CI_TEST_DIGEST = '2379c108f52b741286feb47798d4e6df22d4af98fe8c66ec1ad23126c07dce30'
+TOOLS_CI_TEST_COUNT = 446
+TOOLS_CI_TEST_DIGEST = '911b271633e45831cf3eb03a002a16ad50537dd15d95489da7ab34b77c25508a'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',
@@ -77,7 +77,7 @@ FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-te
 EXPECTED_NAME_DIGESTS = {
     'agent-mcp': '2f8f52427ee17a29e1f4cfc26fc7de3d2ea6db86b0f7342e4f5b7722ef1b905d',
     'git-engine': '27a87b0b9715fe4e9abe524260bb4b439486f48c7ed9c03f06ac8e60202b25cf',
-    'agents': '478a9bd7166eef3f7973d27af3be6ddbfdba5975a25d94bf869afd4f7f579a7f',
+    'agents': 'adf8b9530380f9b8df7f48888d94f6d10223d69807f9d8042fc9b63b98dee36d',
     'ngg': 'd66ca5c93492505167f7985538e9b0161a45401e2e285d853b7da878b002c50c',
     'gitvane-core': 'b414d745436f127d94cdfeb4dce3ac6b50bc9941ce8b3bb726e8574e33079480',
     'gitvane-core/remote_consent': 'aeee09e0d1756c4e0403481fbf27e7d4d109d98ce360b35ce3b8fff59da09ca0',

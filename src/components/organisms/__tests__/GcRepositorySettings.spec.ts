@@ -208,6 +208,30 @@ describe('GcRepositorySettings integrations', () => {
     expect(useBackgroundTasksStore().failures).toHaveLength(1)
   })
 
+  it.each([
+    ['missing flags', {}],
+    ['invalid OS sandbox flag', { structuralMergeEnabled: true, osSandboxAgentsEnabled: 'on' }],
+    ['invalid structural merge flag', { structuralMergeEnabled: null, osSandboxAgentsEnabled: true }],
+  ])('publishes one OS sandbox write failure for successful IPC with %s', async (_case, data) => {
+    commands.setOsSandboxAgentsEnabled.mockResolvedValueOnce({ status: 'ok', data })
+    useRepositoryStore().repoPath = '/repo/main'
+    const wrapper = mountSettings()
+    await flushPromises()
+    const agentsTab = wrapper.findAll('nav button').find(button => button.text() === WORKBENCH_COPY.agents)
+    if (agentsTab === undefined) throw new Error('Expected Agents tab')
+    await agentsTab.trigger('click')
+    const toggle = wrapper.get('[data-ui="repo.settings.os-sandbox-agents"]')
+    await toggle.trigger('click')
+    await flushPromises()
+
+    expect(commands.setOsSandboxAgentsEnabled).toHaveBeenCalledOnce()
+    expect(toggle.text()).toBe(WORKBENCH_COPY.retry)
+    const failures = useMessagesStore().items.filter(item => item.text === WORKBENCH_COPY.osSandboxAgentsFailed)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
+  })
+
   it('reloads the saved value after a failed structural merge settings write', async () => {
     commands.setRepositorySettings.mockRejectedValueOnce(new Error('unavailable'))
     const repository = useRepositoryStore()
@@ -232,6 +256,27 @@ describe('GcRepositorySettings integrations', () => {
     expect(commands.setRepositorySettings).toHaveBeenCalledTimes(1)
     expect(commands.getRepositorySettings).toHaveBeenCalledTimes(2)
     expect(toggle.text()).toBe(WORKBENCH_COPY.structuralMergeEnabled)
+  })
+
+  it.each([
+    ['missing flags', {}],
+    ['invalid structural merge flag', { structuralMergeEnabled: 'off', osSandboxAgentsEnabled: false }],
+    ['invalid OS sandbox flag', { structuralMergeEnabled: false, osSandboxAgentsEnabled: null }],
+  ])('publishes one structural merge write failure for successful IPC with %s', async (_case, data) => {
+    commands.setRepositorySettings.mockResolvedValueOnce({ status: 'ok', data })
+    useRepositoryStore().repoPath = '/repo/main'
+    const wrapper = mountSettings()
+    await flushPromises()
+    const toggle = wrapper.get('[data-ui="repo.settings.structural-merge"]')
+    await toggle.trigger('click')
+    await flushPromises()
+
+    expect(commands.setRepositorySettings).toHaveBeenCalledOnce()
+    expect(toggle.text()).toBe(WORKBENCH_COPY.retry)
+    const failures = useMessagesStore().items.filter(item => item.text === WORKBENCH_COPY.structuralMergeFailed)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
   })
 
   it('does not publish a stale structural merge write after switching repositories', async () => {

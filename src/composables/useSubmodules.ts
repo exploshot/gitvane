@@ -1,5 +1,5 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue';
-import { SUBMODULE_COPY, SUBMODULE_INSPECT_JOB_PREFIX, SUBMODULE_LIST_JOB_PREFIX, SUBTREE_ADD_ACTION_KEY, SUBTREE_LIST_JOB_PREFIX, SUBTREE_PULL_ACTION_KEY_PREFIX } from '@/constants/submodules';
+import { SUBMODULE_INSPECT_JOB_PREFIX, SUBMODULE_LIST_JOB_PREFIX, SUBTREE_ADD_ACTION_KEY, SUBTREE_LIST_JOB_PREFIX, SUBTREE_PULL_ACTION_KEY_PREFIX } from '@/constants/submodules';
 import { useRepositoryStore } from '@/stores/repository';
 import { SUBMODULE_OPERATION, useSubmoduleOperationsStore } from '@/stores/submoduleOperations';
 import { isSuperseded } from '@/utils/superseded';

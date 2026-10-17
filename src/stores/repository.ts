@@ -727,6 +727,13 @@ function isRemoteEntryArray(value: unknown): value is RemoteEntry[] {
   return Array.isArray(value) && value.every(isRemoteEntry)
 }
 
+type RepositorySettingsFlags = { structuralMergeEnabled: boolean; osSandboxAgentsEnabled: boolean }
+
+function isRepositorySettingsFlags(value: unknown): value is RepositorySettingsFlags {
+  return isRecord(value) && typeof value.structuralMergeEnabled === 'boolean'
+    && typeof value.osSandboxAgentsEnabled === 'boolean'
+}
+
 export const useRepositoryStore = defineStore('repository', {
   state: (): RepositoryStoreState => ({
     ...initialTabState(),
@@ -1069,13 +1076,11 @@ export const useRepositoryStore = defineStore('repository', {
       }
       return outcome
     },
-    async readRepositorySettings(path: string, current: () => boolean): Promise<{ structuralMergeEnabled: boolean; osSandboxAgentsEnabled: boolean } | null> {
+    async readRepositorySettings(path: string, current: () => boolean): Promise<RepositorySettingsFlags | null> {
       try {
         const result = await commands.getRepositorySettings(path)
         if (!current() || this.repoPath !== path) return null
-        if (result.status === 'ok' && isRecord(result.data)
-          && typeof result.data.structuralMergeEnabled === 'boolean'
-          && typeof result.data.osSandboxAgentsEnabled === 'boolean') {
+        if (result.status === 'ok' && isRepositorySettingsFlags(result.data)) {
           return { structuralMergeEnabled: result.data.structuralMergeEnabled,
             osSandboxAgentsEnabled: result.data.osSandboxAgentsEnabled }
         }
@@ -1091,7 +1096,7 @@ export const useRepositoryStore = defineStore('repository', {
       try {
         const result = await commands.setRepositorySettings(path, enabled)
         if (!current() || this.repoPath !== path) return null
-        if (result.status === 'ok') return result.data.structuralMergeEnabled
+        if (result.status === 'ok' && isRepositorySettingsFlags(result.data)) return result.data.structuralMergeEnabled
       } catch {
         if (!current() || this.repoPath !== path) return null
       }
@@ -1104,7 +1109,7 @@ export const useRepositoryStore = defineStore('repository', {
       try {
         const result = await commands.setOsSandboxAgentsEnabled(path, enabled)
         if (!current() || this.repoPath !== path) return null
-        if (result.status === 'ok') return result.data.osSandboxAgentsEnabled
+        if (result.status === 'ok' && isRepositorySettingsFlags(result.data)) return result.data.osSandboxAgentsEnabled
       } catch {
         if (!current() || this.repoPath !== path) return null
       }

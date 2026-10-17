@@ -91,7 +91,7 @@ export const useMessagesStore = defineStore('messages', () => {
           journaled: true }
         if (toasts.items.some(item => item.key === previous.key)) toasts.update(toast)
         else toasts.show(toast)
-      }
+      } else toasts.remove(previous.key)
       return previous.id
     }
     const id = ++sequence.value

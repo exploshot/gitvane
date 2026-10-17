@@ -654,6 +654,40 @@ describe('GcRecentRepositories', () => {
     expect(connections.recordFor(RECONNECTED_ENDPOINT)?.health.status).toBe('disconnected')
   })
 
+  it('retires the disconnect toast when recent reconnect needs approval', async () => {
+    const { wrapper, recent, repository, messages, toasts, pinia } = mountRecent()
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
+    connect.mockResolvedValueOnce(remoteCatalog(REMOTE_SESSION_ID, REMOTE_ENDPOINT))
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'remote_connect', message: 'raw',
+        remoteConnect: { schemaVersion: 2, code: 'consentMissing', phase: null, exitCode: null,
+          cleanupCode: null, stagingPath: null } } })
+    vi.spyOn(repository, 'loadRepository').mockImplementation(async repoPath => {
+      repository.$patch({ repoPath, loadState: 'ready', error: null })
+      return { status: 'ready' }
+    })
+    await wrapper.vm.$nextTick()
+    await wrapper.get('.repo-open').trigger('click')
+    await flushPromises()
+
+    const connections = useRemoteConnectionsStore(pinia)
+    connections.applyEvent({ schemaVersion: 1, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', event: { type: 'disconnected', reason: 'transportLost', cause: null } })
+    expect(messages.items).toHaveLength(1)
+    expect(toasts.items).toHaveLength(1)
+    expect(toasts.items[0]?.action?.label).not.toBe(REMOTE_CONNECT_COPY.reviewApproval)
+    await messages.items[0]?.action?.run()
+    await flushPromises()
+
+    expect(connect).toHaveBeenCalledTimes(2)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]).toMatchObject({ key: `remote-disconnect:${REMOTE_ENDPOINT}`,
+      action: { label: REMOTE_CONNECT_COPY.reviewApproval } })
+    expect(toasts.items).toHaveLength(0)
+    await messages.items[0]?.action?.run()
+    expect(useDashboardRepositoriesStore(pinia).remoteConsentRequest?.code).toBe('consentMissing')
+    expect(connect).toHaveBeenCalledTimes(2)
+  })
+
   it('shows remote reconnect progress only in Background jobs', async () => {
     const { wrapper, recent, messages, pinia } = mountRecent()
     recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]

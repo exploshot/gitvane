@@ -32,7 +32,6 @@ export const IPC_BUSY_ERROR_CODES: ReadonlySet<string> = new Set([
   'review_precompute_capacity_busy',
   'remote_request_capacity_busy',
   'remote_worktree_occupied_by_agent',
-  'account_registry',
 ])
 
 export const IPC_CONTRACT_MISMATCH_PATTERNS = [

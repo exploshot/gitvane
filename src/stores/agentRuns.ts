@@ -7,6 +7,8 @@ import {
 } from '@/api/agentRuns'
 import { AGENT_RUN_ALREADY_ADMITTED_CODE, AGENT_RUN_COPY, AGENT_RUN_GROUPS, AGENT_RUN_PAGE_LIMIT, agentRunGroup, agentRunUnavailableReason } from '@/constants/agentRuns'
 import { useMessagesStore } from '@/stores/messages'
+import { TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { isRepositoryUnavailableCode, REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
 import type { AgentRunGroup } from '@/constants/agentRuns'
 import type { AgentRun, AgentRunEvent, AgentWorktreeOwnership } from '@/types/generated/bindings'
@@ -92,7 +94,7 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
     useMessagesStore().add({ key: `agent-runs:${path}:load`, severity: 'error',
       source: AGENT_RUN_COPY.failed, text: detail,
       action: { label: AGENT_RUN_COPY.retry, disabled: () => !current(path, epoch),
-        run: () => open(path) } })
+        run: () => openTracked(path) } })
   }
 
   async function loadRows(path: string, epoch: number): Promise<void> {
@@ -127,7 +129,7 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
       useMessagesStore().add({ key: `agent-runs:${path}:ownership`, severity: 'error',
         source: AGENT_RUN_COPY.title, text: AGENT_RUN_COPY.unavailable,
         action: { label: AGENT_RUN_COPY.retry, disabled: () => !current(path, epoch),
-          run: () => open(path) } })
+          run: () => openTracked(path) } })
       return
     }
     owners.value = snapshot.value.rows
@@ -250,6 +252,16 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
     } catch (reason) { publishOperationFailure(reason, path, epoch) }
   }
 
+  function openTracked(path: string): Promise<void> {
+    if (repositoryPath.value === path && (phase.value === 'loading' || phase.value === 'ready')) return Promise.resolve()
+    return useBackgroundTasksStore().track({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE,
+      kind: 'agentRuns', repoPath: path, subject: AGENT_RUN_COPY.loading }, () => open(path), {
+      outcome: () => phase.value === 'error' ? taskFailed(AGENT_RUN_COPY.failed) : TASK_SETTLED,
+      retry: { available: () => repositoryPath.value === path, run: () => { void openTracked(path) } },
+      publishMessage: false,
+    })
+  }
+
   async function act(run: AgentRun, action: AgentRunAction): Promise<void> {
     const path = repositoryPath.value
     if (path === null || phase.value !== 'ready' || pending.value[run.runId]) return
@@ -287,5 +299,5 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
   }
 
   return { repositoryPath, phase, error: message, runs, owners, lastSequence, pending, groupedRuns,
-    open, stop, act, reportArtifactDownloadFailure }
+    open, openTracked, stop, act, reportArtifactDownloadFailure }
 })

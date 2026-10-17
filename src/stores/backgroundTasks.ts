@@ -233,6 +233,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   const jobTimers = new Map<BackgroundTaskId, ReturnType<typeof setInterval>>()
   const busyPolls = new Map<BackgroundTaskId, { attempts: number; nextAt: number }>()
   const owners = new Map<BackgroundTaskId, { rowId: BackgroundTaskId; cancel: (() => void) | null }>()
+  const trackedOwners = new Set<BackgroundTaskId>()
   const failedRows = new Set<BackgroundTaskId>()
   let nextId = 0
   let nextCompletionSequence = 0
@@ -310,6 +311,13 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       }
       current.appliedPollSequence = sequence
       if (result.data.phase.kind === 'succeeded') {
+        if ([...trackedOwners].some(owner => owners.get(owner)?.rowId === current.id)) {
+          report(id, result.data.completedUnits, result.data.totalUnits)
+          const timer = jobTimers.get(id)
+          if (timer !== undefined) clearInterval(timer)
+          jobTimers.delete(id)
+          return
+        }
         const finished = remove(current.id)
         if (finished !== undefined) clearFailures(finished)
         return
@@ -696,6 +704,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   async function track<T>(start: BackgroundTaskStart, run: (submitJob: (job: JobId) => void) => Promise<T>, tracking: BackgroundTaskTracking<T> = {}): Promise<T> {
     const store = useBackgroundTasksStore()
     const id = begin(start)
+    trackedOwners.add(id)
     try {
       const pending = run(job => submitted(id, job))
       if (tracking.pollDuringRun && start.job !== undefined) submitted(id, start.job)
@@ -711,6 +720,8 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       const code = ipcErrorCode(reason)
       store.fail(id, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), tracking.retry ?? null, tracking.publishMessage !== false, code)
       throw reason
+    } finally {
+      trackedOwners.delete(id)
     }
   }
 

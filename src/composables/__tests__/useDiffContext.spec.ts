@@ -90,7 +90,8 @@ it('keeps recovered scheduler saturation out of the diff context error row', asy
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   getDiffContext.mockResolvedValueOnce({ status: 'error', error: {
     code: 'scheduler_saturated', message: 'queue is full',
-  } }).mockResolvedValueOnce({ status: 'ok', data: lines(34, 35, DIFF_CONTEXT.linesPerRequest) })
+  } }).mockImplementationOnce(async (_path: string, request: { oldStart: number; newStart: number; count: number }) =>
+    ({ status: 'ok', data: lines(request.oldStart, request.newStart, request.count) }))
   const { state } = setup()
   const loading = state.expand(1, 'up')
   await flushPromises()

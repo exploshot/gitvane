@@ -191,6 +191,37 @@ describe('provider accounts', () => {
       .toMatchObject([{ failure: { code }, text: copy, detail: unavailable.detail }])
     expect(useToastStore().items.filter(item => item.key === `provider-account:${account.connectionId}`))
       .toMatchObject([{ message: copy }])
+    const failures = useMessagesStore().items.filter(item => item.key === `provider-account:${account.connectionId}`)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.action?.label).toBe(PROVIDER_COPY.retryAccounts)
+    await failures[0]?.action?.run()
+    expect(commands.listProviderAccounts).toHaveBeenCalledTimes(2)
+    expect(useMessagesStore().items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(0)
+  })
+
+  it('keeps one account failure identity and retry when keychain refusal changes', async () => {
+    const store = useProvidersStore()
+    const messages = useMessagesStore()
+    const unavailable = (reason: 'locked' | 'denied') => ({ connectionId: account.connectionId,
+      detail: `credential store unavailable: ${reason}`, errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE,
+      credentialStoreReason: reason, canDisconnect: true })
+    commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: {
+      accounts: [], unavailable: [unavailable('locked')],
+    } }).mockResolvedValueOnce({ status: 'ok', data: {
+      accounts: [], unavailable: [unavailable('denied')],
+    } })
+
+    await store.loadAccounts()
+    const first = messages.items.find(item => item.key === `provider-account:${account.connectionId}`)
+    expect(first?.failure?.code).toBe(CREDENTIAL_STORE_LOCKED_CODE)
+    await first?.action?.run()
+    const failures = messages.items.filter(item => item.key === `provider-account:${account.connectionId}`)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.id).toBe(first?.id)
+    expect(failures[0]?.failure?.code).toBe(CREDENTIAL_STORE_DENIED_CODE)
+    expect(failures[0]?.action?.label).toBe(PROVIDER_COPY.retryAccounts)
+    await failures[0]?.action?.run()
+    expect(messages.items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(0)
   })
 
   it('does not call an untyped credential failure pending', async () => {

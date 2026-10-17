@@ -253,6 +253,7 @@ export const useProvidersStore = defineStore('providers', {
         text: next.kind === 'credentialLocked' ? CREDENTIAL_STORE_COPY.locked
             : next.kind === 'credentialDenied' ? CREDENTIAL_STORE_COPY.denied : PROVIDER_COPY.operationFailed,
         detail: next.account.detail,
+        action: { label: PROVIDER_COPY.retryAccounts, run: () => this.loadAccounts() },
       })
     },
     async loadAccounts(): Promise<void> {

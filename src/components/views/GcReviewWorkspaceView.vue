@@ -15,7 +15,7 @@ import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useShellStore } from '@/stores/shell'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
-import { REVIEW_ANALYSIS_SOURCE, reviewAnalysisFailureMessageKey, useReviewAnalysisStore } from '@/stores/reviewAnalysis'
+import { REVIEW_ANALYSIS_SOURCE, useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { providerReviewTaskKey, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
@@ -197,7 +197,7 @@ function load(): void {
   if (providerTab.value) void reviews.load(providerTab.value.id)
   else if (localTab.value) void localPullRequests.loadReview(localTab.value.id)
 }
-async function trackAnalysis(review: WorkspaceReview, headOid: string | null, run: () => Promise<void>, retry: () => void,
+async function trackAnalysis(review: WorkspaceReview, headOid: string | null, run: () => Promise<void>,
   replaceExisting = false): Promise<void> {
   const taskAccount = accountFor(review.connectionId)
   const ownerKey = providerReviewTaskKey(review, taskAccount)
@@ -244,11 +244,7 @@ async function trackAnalysis(review: WorkspaceReview, headOid: string | null, ru
       if (!isCurrentReview()) { backgroundTasks.abandon(taskId); return }
       if (analysis.active.credentialWaitingSources.size > 0) { backgroundTasks.abandon(taskId); return }
       const failure = analysis.active.failures[REVIEW_ANALYSIS_SOURCE]
-      if (failure !== undefined && failure.code !== CREDENTIAL_STORE_PENDING_CODE) backgroundTasks.fail(taskId, failure.message, {
-        available: () => activeAnalysisOwnerKey.value === ownerKey,
-        run: retry,
-      }, false, failure.code, reviewAnalysisFailureMessageKey(review, analysis.activeScopeKey, analysis.activeHeadOid))
-      else if (failure === undefined) backgroundTasks.settle(taskId)
+      if (failure === undefined) backgroundTasks.settle(taskId)
       else backgroundTasks.abandon(taskId)
     } finally {
       analysis.removeAnalysisTask(ownerKey, taskId)
@@ -279,7 +275,6 @@ function loadAnalysis(): void {
   void trackAnalysis(
     current.review, headOid,
     () => analysis.load(current.review, headOid),
-    loadAnalysis,
   )
 }
 function analyze(): void {
@@ -290,7 +285,7 @@ function analyze(): void {
     void analysis.recoverFailure()
     return
   }
-  void trackAnalysis(current.review, headOid, () => analysis.analyze(current.review, headOid), analyze)
+  void trackAnalysis(current.review, headOid, () => analysis.analyze(current.review, headOid))
 }
 async function linkRepository(): Promise<boolean> {
   const current = providerTab.value
@@ -325,7 +320,7 @@ async function linkRepository(): Promise<boolean> {
     shell.repositoryPickerOpen = false
     await trackAnalysis(current.review, headOid,
       () => hasManifest ? analysis.load(current.review, headOid, true) : analysis.analyze(current.review, headOid),
-      loadAnalysis, true)
+      true)
     return true
   } catch {
     toasts.show({ key: linkKey ?? pickerKey, kind: 'error', message: REVIEW_REPOSITORY_LINK_COPY.failed })
@@ -345,7 +340,7 @@ async function recover(deferAnalysis = false): Promise<boolean> {
     if (headOid === undefined) return false
     if (deferAnalysis) return true
     recovering.value = false
-    await trackAnalysis(current.review, headOid, () => analysis.analyze(current.review, headOid), analyze, true)
+    await trackAnalysis(current.review, headOid, () => analysis.analyze(current.review, headOid), true)
     return true
   } finally { recovering.value = false }
 }
@@ -548,7 +543,7 @@ watch(() => [providerTab.value?.id, drafts.records[providerTab.value?.id ?? '']?
     || analysis.active.recovery !== 'linkLocalRepository' || providerTab.value === null) return
   const current = providerTab.value
   const headOid = record.value?.detail?.request.headOid ?? null
-  void trackAnalysis(current.review, headOid, () => analysis.load(current.review, headOid, true), loadAnalysis)
+  void trackAnalysis(current.review, headOid, () => analysis.load(current.review, headOid, true))
 })
 watch(() => [tab.value?.id, record.value?.detail?.request.headOid] as const, () => {
   dependencyPaneOpen.value = false

@@ -609,6 +609,7 @@ describe('GcReviewWorkspaceView', () => {
 
     const returnedView = mountWorkspace()
     await flushPromises()
+    expect(commands.analyzePullRequest).toHaveBeenCalledTimes(1)
     expect(tasks.tasks.filter(task => task.kind === 'review-analysis').map(task => task.id)).toEqual([taskId])
     progress.onmessage({ phase: 'preparingRepository' })
     await flushPromises()

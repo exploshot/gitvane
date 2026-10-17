@@ -448,6 +448,32 @@ describe('background tasks store', () => {
     expect(tasks.tasks).toHaveLength(0)
   })
 
+  it('keeps a tracked task after poll success until a later command rejection publishes once', async () => {
+    const tasks = useBackgroundTasksStore()
+    const messages = useMessagesStore()
+    const job = { queryKey: 'poll-success-command-rejection', sequence: 1 }
+    getJobProgress.mockResolvedValue({ status: 'ok', data: {
+      job, phase: { kind: 'succeeded' }, completedUnits: 2, totalUnits: 2,
+    } })
+    let reject!: (reason: Error) => void
+    const pending = new Promise<string>((_, fail) => { reject = fail })
+    const tracked = tasks.track({ kind: 'guest-layer', repoPath: REPO, job }, () => pending, { pollDuringRun: true })
+
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(getJobProgress).toHaveBeenCalledOnce()
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]?.progress).toEqual({ completed: 2, total: 2 })
+    expect(messages.items).toHaveLength(0)
+
+    const reason = new Error('command failed after progress')
+    reject(reason)
+    await expect(tracked).rejects.toBe(reason)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(1)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.text).toBe(reason.message)
+  })
+
   it('surfaces an error result and stops polling the failed job', async () => {
     const tasks = useBackgroundTasksStore()
     const job = { queryKey: 'failed-result', sequence: 1 }

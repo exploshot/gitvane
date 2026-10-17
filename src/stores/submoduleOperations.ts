@@ -23,7 +23,7 @@ export const SUBMODULE_OPERATION = {
 export const useSubmoduleOperationsStore = defineStore('submoduleOperations', () => {
   const messages = useMessagesStore()
 
-  function reportFailure(repository: string, operation: string, error: IpcError): void {
+  function reportFailure(repository: string | null, operation: string, error: IpcError): void {
     if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) return
     messages.add({
       key: `submodule:${repository}:${operation}:${error.code}`,
@@ -31,6 +31,12 @@ export const useSubmoduleOperationsStore = defineStore('submoduleOperations', ()
       failure: { kind: 'submodule-inspection', code: error.code, repository },
       severity: 'error', source: SUBMODULE_COPY.heading, text: error.message,
     })
+  }
+
+  function rejectActionWithoutRepository(path: string): IpcError {
+    const error: IpcError = { code: 'validation', message: SUBMODULE_COPY.actionNoRepository }
+    reportFailure(null, `action:${path}`, error)
+    return error
   }
 
   async function allocateJob(key: string, repository: string, operation: string,
@@ -202,7 +208,7 @@ export const useSubmoduleOperationsStore = defineStore('submoduleOperations', ()
       severity: 'warning', source: SUBMODULE_COPY.inspector, text: SUBMODULE_COPY.removeConfirmWarning })
   }
 
-  return { allocateJob, cancelJob, loadListing, loadInspection, loadSubtrees,
+  return { allocateJob, cancelJob, loadListing, loadInspection, loadSubtrees, rejectActionWithoutRepository,
     initSubmodule, syncSubmoduleUrl, updateSubmoduleToRecordedCommit, removeSubmodule,
     addSubtree, pullSubtree, validateAdd, validatePull, requestRemoval }
 })

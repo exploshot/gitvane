@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { commands } from '@/api/ipcCommands'
-import { DESTRUCTIVE_CONFIRMATION_COPY, DESTRUCTIVE_CONFIRMATION_FAILURE_KEY, destructiveConfirmationTitle } from '@/constants/destructiveConfirmation'
-import type { DestructiveConfirmationFailure } from '@/constants/destructiveConfirmation'
+import { DESTRUCTIVE_CONFIRMATION_COPY, DESTRUCTIVE_CONFIRMATION_FAILURE_KEY, DESTRUCTIVE_CONFIRMATION_WARNING_KEY, destructiveConfirmationTitle } from '@/constants/destructiveConfirmation'
+import type { ConfirmationOperation, DestructiveConfirmationFailure } from '@/constants/destructiveConfirmation'
 import { isRecord } from '@/composables/validation'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import { useMessagesStore } from '@/stores/messages'
@@ -29,6 +29,12 @@ type DestructiveConfirmationResult = { kind: 'success' } | { kind: 'failure'; fa
 
 export const useDestructiveConfirmationStore = defineStore('destructiveConfirmation', {
   actions: {
+    warn(repoPath: string | null, operation: ConfirmationOperation): void {
+      const subject = JSON.stringify([repoPath, operation])
+      useMessagesStore().add({ key: `${DESTRUCTIVE_CONFIRMATION_WARNING_KEY}:${subject}`,
+        identity: { kind: 'message', subject }, severity: 'warning',
+        source: destructiveConfirmationTitle(operation), text: DESTRUCTIVE_CONFIRMATION_COPY.warning }, { toast: false })
+    },
     publishDestructiveFailure(operation: DestructiveOperation, failure: DestructiveConfirmationFailure): void {
       if (failure.alreadyPublished === true) return
       useMessagesStore().add({ key: `${DESTRUCTIVE_CONFIRMATION_FAILURE_KEY}:${operation.kind}:${failure.code}`,
@@ -39,6 +45,7 @@ export const useDestructiveConfirmationStore = defineStore('destructiveConfirmat
         const result = await commands.previewDestructiveOperation(repoPath, operation)
         if (!isCurrent()) return null
         if (result.status === 'error') this.publishDestructiveFailure(operation, result.error)
+        else this.warn(repoPath, operation)
         return result
       } catch (reason: unknown) {
         if (!isCurrent()) return null

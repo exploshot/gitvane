@@ -662,6 +662,9 @@ describe('submodule actions', () => {
     expect(succeeded).toBe(false)
     expect(submodules.actionError.value?.message).toBe(SUBMODULE_COPY.actionNoRepository)
     expect(initSubmodule).not.toHaveBeenCalled()
+    const failures = useMessagesStore().items.filter(item => item.text === SUBMODULE_COPY.actionNoRepository)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.severity).toBe('error')
   })
 })
 

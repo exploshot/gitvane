@@ -1,4 +1,3 @@
-import { useComponentErrorRouting } from '@/composables/componentFailureRouting';
 import { useFlowDesigner } from '@/composables/useFlowDesigner';
 
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
@@ -6,7 +5,8 @@ import { computed, inject, onBeforeUnmount, onMounted, ref, watch, type Injectio
 import { archiveFlow, createFlow, duplicateFlow, getFlow, getFlowExecution, getFlowExecutionForRun, importFlowYaml, listFlowExecutions, listFlows, restoreFlow, startFlowExecution, saveFlowDraft, saveFlowVersion, validateFlow } from '@/api/flows';
 import { listRecentBusInbox } from '@/api/agentBus';
 import { layoutFlow } from '@/composables/flowLayout';
-import { FLOW_BUILTIN_ID, FLOW_COPY, FLOW_DELIVERY_APPROVED_OUTCOME, FLOW_DUPLICATE_SUFFIX, FLOW_EXECUTION_POLL_MS, FLOW_ID_PREFIX, FLOW_DELIVERY_INTEGRATE, FLOW_GATE_OUTCOMES, FLOW_MAX_YAML_BYTES, FLOW_VALIDATION_COPY, FLOW_FAILURE_STATES, FLOW_POLLING_STATES } from '@/constants/flows';
+import { FLOW_BUILTIN_ID, FLOW_COPY, FLOW_DELIVERY_APPROVED_OUTCOME, FLOW_DUPLICATE_SUFFIX, FLOW_EXECUTION_POLL_MS, FLOW_ID_PREFIX, FLOW_DELIVERY_INTEGRATE, FLOW_GATE_OUTCOMES, FLOW_FAILURE_STATES, FLOW_POLLING_STATES, FLOW_WORKSPACE_FAILURE_IDENTITY } from '@/constants/flows';
+import type { FlowWorkspaceFailureIdentity } from '@/constants/flows';
 import { AGENT_BUS_PAGE_LIMIT } from '@/constants/agentBus';
 import type { AgentRunDetail, AgentRunId, BusConversationEntry, BusConversationReceipt, BusPrincipalId, FlowDefinition, FlowExecution, FlowRecord, FlowSimulation, FlowSummary } from '@/types/generated/bindings';
 import type { NodeCanvasGraph } from '@/types/nodeCanvas';
@@ -20,6 +20,7 @@ import { useShellStore } from '@/stores/shell';
 import { commands } from '@/api/ipcCommands';
 import { storeToRefs } from 'pinia';
 import { useFlowExecutionsStore } from '@/stores/flowExecutions';
+import { useFlowWorkspaceOperationsStore } from '@/stores/flowWorkspaceOperations';
 
 
 type FlowTab = 'overview' | 'designer' | 'runs' | 'simulations' | 'versions'
@@ -48,6 +49,13 @@ const workspaceReceipts = computed(() => props.workspaceReceipts?.filter(row => 
 
 const backgroundTasks = useBackgroundTasksStore()
 const flowExecutions = useFlowExecutionsStore()
+const flowOperations = useFlowWorkspaceOperationsStore()
+function runWorkspaceOperation<T>(identity: FlowWorkspaceFailureIdentity, operation: () => Promise<T>,
+  current: () => boolean = () => true, failureMessage?: string): Promise<T> {
+  const repository = props.repositoryPath ?? null
+  return flowOperations.run(repository, identity, () => current() && (props.repositoryPath ?? null) === repository,
+    operation, failureMessage)
+}
 const { executionList } = storeToRefs(flowExecutions)
 const settings = useSettingsStore()
 const shell = useShellStore()
@@ -142,16 +150,7 @@ const yamlText = ref('')
 const yamlError = ref<string | null>(null)
 const yamlErrorLine = ref<number | null>(null)
 const operationError = ref<string | null>(null)
-useComponentErrorRouting(operationError, backgroundTasks, () => ({
-  repoPath: props.repositoryPath, subject: FLOW_COPY.title, identityKey: 'operation',
-}))
 const validationError = ref<string | null>(null)
-useComponentErrorRouting(validationError, backgroundTasks, () => ({
-  repoPath: props.repositoryPath, subject: FLOW_COPY.title, identityKey: 'validation',
-}))
-useComponentErrorRouting(yamlError, backgroundTasks, () => ({
-  repoPath: props.repositoryPath, subject: FLOW_COPY.title, identityKey: 'yaml',
-}))
 const validating = ref(false)
 const pending = ref(false)
 const versionYaml = ref<Record<number, string>>({})
@@ -263,6 +262,7 @@ const { selectedNode, nodeType, branchingNodes, canSaveVersion, simulationEvents
   insertNode, copyNodes, pasteNodes, duplicateNodes, autoLayout, setNodeLabel, focusInspector,
   setNodeSetting, switchEditor, applyYaml, showVersionYaml, copyVersion, runSimulation } = useFlowDesigner({
   draft, editor, selectedNodeId, labelInput, yamlText, yamlError, yamlErrorLine, validationError,
+  repositoryPath: () => props.repositoryPath ?? null,
   validating, pending, versionYaml, choices, simulation, simulationStep, clipboard, past, future,
   dirty, tab, record, operationError, availableExecutions: () => availableExecutions.value,
   selectedExecution: () => selectedExecution.value, persistDraft,
@@ -325,15 +325,13 @@ async function refresh(): Promise<void> {
   phase.value = 'loading'
   operationError.value = null
   try {
-    summaries.value = await listFlows()
+    summaries.value = await runWorkspaceOperation(FLOW_WORKSPACE_FAILURE_IDENTITY.list, () => listFlows())
     phase.value = 'ready'
-  } catch (reason: unknown) {
+  } catch {
     summaries.value = []
     record.value = null
     draft.value = null
     phase.value = 'unavailable'
-    backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: props.repositoryPath,
-      subject: FLOW_COPY.title, identityKey: 'list' }, errorText(reason), null)
   }
 }
 
@@ -342,6 +340,7 @@ async function openFlow(id: string): Promise<void> {
   pending.value = true
   operationError.value = null
   try {
+    await runWorkspaceOperation(FLOW_WORKSPACE_FAILURE_IDENTITY.operation, async () => {
     const loaded = await getFlow(id)
     if (generation !== selectionGeneration) return
     record.value = loaded
@@ -384,6 +383,7 @@ async function openFlow(id: string): Promise<void> {
     future.value = []
     versionYaml.value = {}
     applyIssueFlowDraft()
+    }, () => generation === selectionGeneration, FLOW_COPY.unavailableDetail)
   } catch {
     if (generation === selectionGeneration) {
       operationError.value = FLOW_COPY.unavailableDetail
@@ -444,10 +444,10 @@ function startExecution(): void {
   checkpointPending.value = true
   operationError.value = null
   executionPoll = setInterval(() => { void refreshExecutions(flow.summary.id) }, FLOW_EXECUTION_POLL_MS)
-  void backgroundTasks.track({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'flows', repoPath: repositoryPath, subject: flow.summary.name },
+  void runWorkspaceOperation(FLOW_WORKSPACE_FAILURE_IDENTITY.operation, () => backgroundTasks.track({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'flows', repoPath: repositoryPath, subject: flow.summary.name },
     () => startFlowExecution(flow.summary.id, version, {
       repositoryPath, targetBranch, title, brief, plan: plan.length > 0 ? plan : null,
-    }), { publishMessage: false }).then(execution => {
+    }), { publishMessage: false })).then(execution => {
       selectedExecutionId.value = execution.id
       runModalOpen.value = false
       tab.value = 'runs'
@@ -465,8 +465,8 @@ function actOnCheckpoint(action: 'approve' | 'reject' | 'stop', nodeId: string, 
   checkpointPending.value = true
   operationError.value = null
   executionPoll = setInterval(() => { void refreshExecutions(execution.flowId) }, FLOW_EXECUTION_POLL_MS)
-  void backgroundTasks.track({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'flows', repoPath: execution.package.repositoryPath, subject: execution.definition.name },
-    () => flowExecutions.decide(action, execution.id, revision)).then(() => {
+  void runWorkspaceOperation(FLOW_WORKSPACE_FAILURE_IDENTITY.operation, () => backgroundTasks.track({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'flows', repoPath: execution.package.repositoryPath, subject: execution.definition.name },
+    () => flowExecutions.decide(action, execution.id, revision), { publishMessage: false })).then(() => {
       return refreshExecutions(execution.flowId)
     }).catch(error => { operationError.value = errorText(error) }).finally(() => {
       checkpointPending.value = false
@@ -481,6 +481,7 @@ async function create(): Promise<void> {
   pending.value = true
   operationError.value = null
   try {
+    await runWorkspaceOperation(FLOW_WORKSPACE_FAILURE_IDENTITY.operation, async () => {
     const source = summaries.value.find(item => item.id === FLOW_BUILTIN_ID)
     if (source === undefined) throw new Error(FLOW_COPY.unavailable)
     const builtIn = await getFlow(source.id)
@@ -499,6 +500,7 @@ async function create(): Promise<void> {
     past.value = []
     future.value = []
     dirty.value = false
+    })
   } catch (error) {
     operationError.value = errorText(error)
   } finally {
@@ -511,6 +513,7 @@ async function importYaml(): Promise<void> {
   pending.value = true
   operationError.value = null
   try {
+    await runWorkspaceOperation(FLOW_WORKSPACE_FAILURE_IDENTITY.operation, async () => {
     const created = await importFlowYaml(importText.value)
     summaries.value = await listFlows()
     record.value = created
@@ -520,6 +523,7 @@ async function importYaml(): Promise<void> {
     tab.value = 'designer'
     editor.value = 'visual'
     dirty.value = false
+    })
   } catch (error) {
     operationError.value = errorText(error)
   } finally {
@@ -530,16 +534,11 @@ async function importYaml(): Promise<void> {
 async function readImportFile(event: Event): Promise<void> {
   const file = (event.target as HTMLInputElement).files?.[0]
   if (file === undefined) return
-  if (file.size > FLOW_MAX_YAML_BYTES) {
-    operationError.value = FLOW_VALIDATION_COPY.flow_yaml
-    return
-  }
-  try {
-    importText.value = await file.text()
-    operationError.value = null
-  } catch {
-    operationError.value = FLOW_COPY.fileReadFailed
-  }
+  const repository = props.repositoryPath ?? null
+  const result = await flowOperations.readImportFile(repository, file, () => (props.repositoryPath ?? null) === repository)
+  if ((props.repositoryPath ?? null) !== repository) return
+  if (result.status === 'error') operationError.value = result.message
+  else { importText.value = result.text; operationError.value = null }
 }
 
 async function duplicate(id: string): Promise<void> {
@@ -549,9 +548,11 @@ async function duplicate(id: string): Promise<void> {
   pending.value = true
   operationError.value = null
   try {
+    await runWorkspaceOperation(FLOW_WORKSPACE_FAILURE_IDENTITY.operation, async () => {
     const created = await duplicateFlow(id, `${FLOW_ID_PREFIX}${crypto.randomUUID()}`, `${source.name}${FLOW_DUPLICATE_SUFFIX}`)
     summaries.value = await listFlows()
     await openFlow(created.summary.id)
+    })
   } catch (error) {
     operationError.value = errorText(error)
   } finally {
@@ -564,9 +565,11 @@ async function setArchived(id: string, archived: boolean): Promise<void> {
   pending.value = true
   operationError.value = null
   try {
+    await runWorkspaceOperation(FLOW_WORKSPACE_FAILURE_IDENTITY.operation, async () => {
     const summary = archived ? await archiveFlow(id) : await restoreFlow(id)
     summaries.value = summaries.value.map(item => item.id === id ? summary : item)
     if (record.value?.summary.id === id) record.value = { ...record.value, summary }
+    })
   } catch (error) {
     operationError.value = errorText(error)
   } finally {
@@ -590,8 +593,10 @@ async function saveDraft(): Promise<void> {
   pending.value = true
   operationError.value = null
   try {
+    await runWorkspaceOperation(FLOW_WORKSPACE_FAILURE_IDENTITY.operation, async () => {
     await persistDraft()
     summaries.value = await listFlows()
+    })
   } catch (error) {
     operationError.value = errorText(error)
   } finally {
@@ -600,18 +605,21 @@ async function saveDraft(): Promise<void> {
 }
 
 async function saveVersion(): Promise<void> {
-  if (!canSaveVersion.value || draft.value === null) return
-  const snapshot = clone(draft.value)
+  const definition = draft.value
+  if (!canSaveVersion.value || definition === null) return
+  const snapshot = clone(definition)
   pending.value = true
   operationError.value = null
   try {
-    await validateFlow(draft.value)
+    await runWorkspaceOperation(FLOW_WORKSPACE_FAILURE_IDENTITY.operation, async () => {
+    await validateFlow(definition)
     const saved = await persistDraft()
     if (saved === null) return
     await saveFlowVersion(saved.summary.id)
     record.value = await getFlow(saved.summary.id)
     summaries.value = await listFlows()
     dirty.value = draft.value !== null && JSON.stringify(draft.value) !== JSON.stringify(snapshot)
+    })
   } catch (error) {
     operationError.value = errorText(error)
   } finally {

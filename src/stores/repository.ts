@@ -41,7 +41,7 @@ import type { TabId } from '@/stores/workspace'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { ephemeralJobId } from '@/utils/jobId'
-import { READ_LANE, REPOSITORY_LOSS_ERROR_CODES, REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_UNAVAILABLE_ERROR_CODES, TRANSIENT_READ_CODES, TRANSIENT_READ_RETRY, WORKTREE_MISSING_ERROR_CODES } from '@/constants/repositoryRefresh'
+import { READ_LANE, REFRESH_COPY, REPOSITORY_LOSS_ERROR_CODES, REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_SETTINGS_TASK_IDENTITY, REPOSITORY_UNAVAILABLE_ERROR_CODES, TRANSIENT_READ_CODES, TRANSIENT_READ_RETRY, WORKTREE_MISSING_ERROR_CODES, isRepositoryChangeToken } from '@/constants/repositoryRefresh'
 import type { ReadLane } from '@/constants/repositoryRefresh'
 import { REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
 import type { BackgroundTaskId, BackgroundTaskOutcome, BackgroundTaskStart, BackgroundTaskTracking } from '@/stores/backgroundTasks'
@@ -904,6 +904,40 @@ export const useRepositoryStore = defineStore('repository', {
       useBackgroundTasksStore().recordFailure({ kind: 'refresh', repoPath: path }, failure.message,
         retryAlways(retry), true, failure.code)
     },
+    async readAutomaticRefreshToken(path: string): Promise<string> {
+      const result = await commands.getRepositoryChangeToken(path)
+      if (result.status === 'error') throw result.error
+      if (!isRepositoryChangeToken(result.data)) {
+        const failure: IpcError = { code: 'validation', message: REFRESH_COPY.invalid }
+        throw failure
+      }
+      return result.data
+    },
+    async readAutomaticStackRevision(path: string): Promise<Result<number, IpcError>> {
+      const result = await commands.stackRevision(path)
+      if (result.status === 'error') return result
+      if (!Number.isSafeInteger(result.data) || result.data < 0) {
+        const failure: IpcError = { code: 'validation', message: REFRESH_COPY.invalidStackRevision }
+        throw failure
+      }
+      return result
+    },
+    async runAutomaticRefreshOperation(tabId: TabId, path: string, current: () => boolean,
+      retry: () => void, operation: () => Promise<void>, handled: (failure: IpcError) => boolean): Promise<void> {
+      try {
+        await operation()
+      } catch (reason: unknown) {
+        if (!current()) return
+        let failure: IpcError
+        if (typeof reason === 'object' && reason !== null && 'message' in reason
+          && typeof reason.message === 'string' && reason.message.length > 0) {
+          failure = 'code' in reason && typeof reason.code === 'string' && isIpcErrorCode(reason.code)
+            ? { code: reason.code, message: reason.message }
+            : { code: 'ipc', message: reason.message }
+        } else failure = toIpcError(reason, REFRESH_COPY.failed)
+        if (!handled(failure)) this.settleRepositoryRefreshFailure(tabId, path, failure, retry)
+      }
+    },
     async readRepositorySettings(path: string, current: () => boolean): Promise<{ structuralMergeEnabled: boolean; osSandboxAgentsEnabled: boolean } | null> {
       try {
         const result = await commands.getRepositorySettings(path)
@@ -913,7 +947,7 @@ export const useRepositoryStore = defineStore('repository', {
         if (!current() || this.repoPath !== path) return null
       }
       useBackgroundTasksStore().recordFailure({ kind: 'component-progress', repoPath: path,
-        subject: WORKBENCH_COPY.settings, identityKey: 'repository-settings-read' },
+        subject: WORKBENCH_COPY.settings, identityKey: REPOSITORY_SETTINGS_TASK_IDENTITY.read },
         WORKBENCH_COPY.structuralMergeFailed, null)
       return null
     },
@@ -926,7 +960,7 @@ export const useRepositoryStore = defineStore('repository', {
         if (!current() || this.repoPath !== path) return null
       }
       useBackgroundTasksStore().recordFailure({ kind: 'component-progress', repoPath: path,
-        subject: WORKBENCH_COPY.structuralMerge, identityKey: 'structural-merge-setting' },
+        subject: WORKBENCH_COPY.structuralMerge, identityKey: REPOSITORY_SETTINGS_TASK_IDENTITY.structuralMerge },
         WORKBENCH_COPY.structuralMergeFailed, null)
       return null
     },

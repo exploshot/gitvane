@@ -1,6 +1,5 @@
 import { defineStore } from 'pinia'
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
-import type { WatchSource } from 'vue'
 import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 
@@ -136,12 +135,6 @@ export interface BackgroundGapTask {
   error: string | null
   job: JobId | null
   submitted: boolean
-}
-
-export interface ComponentFailureTarget {
-  repoPath?: string | null
-  subject: string
-  identityKey: string
 }
 
 interface HistoryProgress {
@@ -559,12 +552,6 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     }
   }
 
-  function observeComponentFailure(source: WatchSource<string | null>, target: () => ComponentFailureTarget): () => void {
-    return watch(source, message => {
-      if (message !== null) publishFailure({ kind: 'component-progress', ...target() }, message, null)
-    })
-  }
-
   function reveal(id: BackgroundTaskId): void {
     const timer = revealTimers.get(id)
     if (timer !== undefined) clearTimeout(timer)
@@ -872,5 +859,5 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     if (task !== undefined && (task.subject === null || Number(task.subject) < revision)) task.subject = String(revision)
   }
 
-  return { tasks, failures: history, running, queued, completed, begin, reveal, setPhase, observeStatus, bindStatus, createStatusRequest, observeNotices, observeGaps, observeComponentFailure, setJob, submitted, report, setCancelling, describe, settle, abandon, finishClone, abandonOwner, fail, warn, recordFailure: publishFailure, recordIndexingFailure, subscribeHistoryProgress, createHandle, openCompletedClone, cancel, dismiss, retry, track, trackMailboxRefresh, updateMailboxRefreshRevision }
+  return { tasks, failures: history, running, queued, completed, begin, reveal, setPhase, observeStatus, bindStatus, createStatusRequest, observeNotices, observeGaps, setJob, submitted, report, setCancelling, describe, settle, abandon, finishClone, abandonOwner, fail, warn, recordFailure: publishFailure, recordIndexingFailure, subscribeHistoryProgress, createHandle, openCompletedClone, cancel, dismiss, retry, track, trackMailboxRefresh, updateMailboxRefreshRevision }
 })

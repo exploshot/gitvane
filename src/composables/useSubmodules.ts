@@ -327,7 +327,7 @@ export function useSubmodules() {
   ): Promise<boolean> {
     const repoPath = repository.repoPath
     if (repoPath === null) {
-      actionError.value = { code: 'validation', message: SUBMODULE_COPY.actionNoRepository }
+      actionError.value = operations.rejectActionWithoutRepository(path)
       return false
     }
     if (isActionPending(path)) return false

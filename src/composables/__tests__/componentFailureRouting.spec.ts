@@ -1,32 +1,37 @@
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
-import { defineComponent, nextTick, ref } from 'vue'
-import { expect, it, vi } from 'vitest'
+import { defineComponent, h } from 'vue'
+import { expect, it } from 'vitest'
 
-import { schedulerFailureMessage, useComponentErrorRouting } from '@/composables/componentFailureRouting'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { schedulerFailureMessage } from '@/composables/componentFailureRouting'
+import { FLOW_COPY, FLOW_WORKSPACE_FAILURE_IDENTITY } from '@/constants/flows'
+import { useFlowWorkspaceOperationsStore } from '@/stores/flowWorkspaceOperations'
 import { useMessagesStore } from '@/stores/messages'
 
-it('routes one failure through the background task store with the full consumer mounted', async () => {
+it('publishes a flow failure from the operation action with the consumer mounted', async () => {
   const pinia = createPinia()
-  const tasks = useBackgroundTasksStore(pinia)
+  const operations = useFlowWorkspaceOperationsStore(pinia)
   const messages = useMessagesStore(pinia)
-  const observeComponentFailure = vi.spyOn(tasks, 'observeComponentFailure')
-  const failure = ref<string | null>(null)
   const host = defineComponent({
     setup() {
-      useComponentErrorRouting(failure, tasks, () => ({
-        repoPath: '/repo', subject: 'flow', identityKey: 'validation',
-      }))
-      return () => null
+      const run = async () => {
+        try {
+          await operations.run('/repo', FLOW_WORKSPACE_FAILURE_IDENTITY.operation, () => true,
+            async () => { throw new Error('failed') })
+        } catch {
+          return
+        }
+      }
+      return () => h('button', { onClick: run }, 'Run')
     },
   })
   const wrapper = mount(host, { global: { plugins: [pinia] } })
   expect(schedulerFailureMessage({ code: 'scheduler_saturated', message: 'busy' })).toBe('busy')
-  expect(observeComponentFailure).toHaveBeenCalledOnce()
-  failure.value = 'failed'
-  await nextTick()
-  expect(messages.items.filter(item => item.text === 'failed')).toHaveLength(1)
-  expect(messages.items[0]?.count).toBe(1)
+  await wrapper.get('button').trigger('click')
+  await flushPromises()
+  const failures = messages.items.filter(item => item.identity.kind === 'component-progress')
+  expect(failures).toHaveLength(1)
+  expect(failures[0]?.text).toBe(FLOW_COPY.operationFailed)
+  expect(failures[0]?.count).toBe(1)
   wrapper.unmount()
 })

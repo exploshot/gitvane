@@ -14,6 +14,7 @@ import { useToastStore } from '@/stores/toasts'
 import { readStoredJson } from '@/utils/storedJson'
 import { applyInterfaceScale } from '@/composables/interfaceScale'
 import { useMessagesStore } from '@/stores/messages'
+import { MESSAGE_COPY } from '@/constants/messages'
 import { errorMessage } from '@/utils/ipcError'
 import { LOCAL_PULL_REQUEST_SESSION_PREFIX, localPullRequestIdFromSurface } from '@/constants/localPullRequests'
 
@@ -493,13 +494,15 @@ export const useSettingsStore = defineStore('settings', {
           await persistence.retrySessionPersistence()
         },
       }
-      useMessagesStore().add({ key, severity: 'error',
+      const messages = useMessagesStore()
+      const previous = messages.items.find(item => item.key === key)
+      messages.add({ key, severity: 'error',
         source: saving ? SETTINGS_COPY.sessionSaveSource : SETTINGS_COPY.sessionRestoreSource,
         text: message, detail, action }, { toast: false })
       useToastStore().show({
         key,
         kind: 'error',
-        message,
+        message: previous === undefined ? message : `${message} (${MESSAGE_COPY.repeated(previous.count)})`,
         journaled: true,
         source: saving ? SETTINGS_COPY.sessionSaveSource : SETTINGS_COPY.sessionRestoreSource,
         details: detail,

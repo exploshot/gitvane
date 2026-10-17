@@ -54,13 +54,14 @@ beforeEach(() => {
 })
 afterEach(() => { wrapper?.unmount(); wrapper = undefined; vi.restoreAllMocks(); vi.useRealTimers() })
 
-function setup(tabId = 'tab-a') {
+function setup(tabId = 'tab-a', beforeMount?: (store: ReturnType<typeof useRepositoryStore>) => void) {
   const pinia = createPinia()
   const store = useRepositoryStore(pinia)
   const stacks = useStacksStore(pinia)
   store.registerTab(tabId)
   store.$patch({ repoPath: '/repo', loadState: 'ready' })
   const refresh = vi.spyOn(store, 'refreshRepository').mockResolvedValue(true)
+  beforeMount?.(store)
   wrapper = mount(defineComponent({ setup() { useRepositoryAutoRefresh(); return () => null } }), { global: { plugins: [pinia] } })
   return { store, stacks, refresh, tabId }
 }
@@ -406,9 +407,15 @@ describe('automatic repository refresh', () => {
   it('preserves the message of a rejected token check with an unfamiliar code', async () => {
     const failure = { code: 'future_error_code', message: 'Authentication expired' }
     getToken.mockRejectedValueOnce(failure)
-    const { store, refresh } = setup()
+    let operationCalls = 0
+    const { store, refresh } = setup('tab-a', subject => {
+      subject.$onAction(({ name }) => {
+        if (name === 'runAutomaticRefreshOperation') operationCalls += 1
+      })
+    })
     const settle = vi.spyOn(store, 'settleRepositoryRefreshFailure')
     await flushPromises()
+    expect(operationCalls).toBe(1)
     expect(settle).toHaveBeenCalledOnce()
     expect(store.refreshState).toBe('error')
     expect(store.refreshError).toEqual({ code: 'ipc', message: failure.message })

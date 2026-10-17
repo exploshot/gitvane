@@ -308,6 +308,10 @@ describe('useDestructiveConfirmation', () => {
     expect(previewDestructiveOperation).toHaveBeenCalledWith(REPO_PATH, OPERATIONS.dropCommit)
     expect(confirmation.state.value?.consequence).toEqual(CONSEQUENCES.dropCommit)
     expect(confirmation.state.value?.pending).toBe(false)
+    const warnings = useMessagesStore().items.filter(item => item.text === DESTRUCTIVE_CONFIRMATION_COPY.warning)
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]?.severity).toBe('warning')
+    expect(warnings[0]?.identity.subject).toBe(JSON.stringify([REPO_PATH, OPERATIONS.dropCommit]))
 
     await confirmation.confirm()
     expect(handler).toHaveBeenCalledWith(OPERATIONS.dropCommit)

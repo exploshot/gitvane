@@ -1,32 +1,26 @@
 import { defineStore } from 'pinia'
-import { watch } from 'vue'
 
 import { commands, commandsForOwner } from '@/api/ipcCommands'
 import { WORKTREE_COPY } from '@/constants/worktrees'
+import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
 import { WORKTREE_MISSING_ERROR_CODES } from '@/constants/repositoryRefresh'
+import { isWorktreeState, worktreeError } from '@/composables/useWorktrees'
+import type { WorktreeRow } from '@/composables/useWorktrees'
+import { isDiffFileSummaryArray } from '@/composables/useDiffFileStats'
+import { validateDiffFiles } from '@/composables/useDiffValidation'
+import { diffFilePath } from '@/composables/useDiffStats'
+import { isSuperseded } from '@/utils/superseded'
+import { isJobSuperseded } from '@/utils/ipcError'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import type { DiffTarget, IpcError } from '@/types/generated/bindings'
-
-interface InspectionFailureState {
-  repository: string | null
-  path: string | null
-  error: IpcError | null
-  loading: boolean
-}
 
 export const useWorktreeInspectionOperationsStore = defineStore('worktreeInspectionOperations', () => {
   const messages = useMessagesStore()
   const backgroundTasks = useBackgroundTasksStore()
 
-  function observeFailure(source: () => InspectionFailureState): () => void {
-    return watch(source, ({ repository, path, error, loading }) => {
-      if (error === null || path === null || loading || WORKTREE_MISSING_ERROR_CODES.has(error.code)) return
-      reportFailure(repository, path, error)
-    }, { flush: 'sync' })
-  }
-
-  function reportFailure(repository: string | null, path: string, error: IpcError): void {
+  function reportFailure(repository: string | null, path: string, error: IpcError, includeMissing = false): void {
+    if ((!includeMissing && WORKTREE_MISSING_ERROR_CODES.has(error.code)) || isJobSuperseded(error)) return
     const subject = JSON.stringify([repository, path, error.code])
     messages.add({ key: `worktree-inspection:${subject}`,
       identity: { kind: 'worktree-inspection', subject },
@@ -38,25 +32,87 @@ export const useWorktreeInspectionOperationsStore = defineStore('worktreeInspect
     backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: repository,
       subject: path, identityKey: JSON.stringify([repository, path]) },
     error.message, null, false, error.code)
+    reportFailure(repository, path, error, true)
+  }
+
+  function availablePath(repository: string | null, path: string, operationPath: string | null) {
+    if (operationPath !== null) return { status: 'ok', data: operationPath } as const
+    const error: IpcError = { code: 'worktree', message: WORKTREE_COPY.remoteMissing }
     reportFailure(repository, path, error)
+    return { status: 'error', error } as const
   }
 
-  function listDiffFiles(path: string, target: DiffTarget, owner: object) {
-    return commandsForOwner(owner).listDiffFiles(path, target, null)
+  function readableRow(repository: string | null, path: string, row: WorktreeRow | undefined): IpcError | null {
+    if (row !== undefined && row.state !== null && row.error === null
+      && !row.state.worktree.prunable && row.state.worktree.unavailableReason == null) return null
+    const error: IpcError = row?.error ?? { code: 'worktree_not_a_working_tree', message: WORKBENCH_COPY.worktreeMissing }
+    reportFailure(repository, path, error)
+    return error
   }
 
-  function getDiffFile(path: string, target: DiffTarget, filePath: string, owner: object) {
-    return commandsForOwner(owner).getDiffFile(path, target, filePath, null)
+  async function listDiffFiles(repository: string | null, path: string, target: DiffTarget,
+    owner: object, current: () => boolean) {
+    try {
+      const result = await commandsForOwner(owner).listDiffFiles(path, target, null)
+      if (!current() || isSuperseded(result)) return result
+      if (result.status === 'error') reportFailure(repository, path, result.error)
+      else if (!isDiffFileSummaryArray(result.data)) {
+        const error: IpcError = { code: 'ipc', message: WORKBENCH_COPY.invalidDiff }
+        reportFailure(repository, path, error)
+        return { status: 'error', error } as const
+      }
+      return result
+    } catch (reason: unknown) {
+      if (current()) reportFailure(repository, path, worktreeError(reason))
+      throw reason
+    }
+  }
+
+  async function getDiffFile(repository: string | null, path: string, target: DiffTarget,
+    filePath: string, owner: object, current: () => boolean) {
+    try {
+      const result = await commandsForOwner(owner).getDiffFile(path, target, filePath, null)
+      if (current() && result.status === 'error' && !isJobSuperseded(result.error)) {
+        const failure = { ...result.error, message: WORKBENCH_COPY.fileDiffError(filePath, result.error.message) }
+        reportFailure(repository, path, failure)
+        return { status: 'error', error: failure } as const
+      }
+      if (current() && result.status === 'ok') {
+        const valid = await validateDiffFiles([result.data], current)
+        if (current() && (!valid || diffFilePath(result.data) !== filePath)) {
+          const error: IpcError = { code: 'ipc', message: WORKBENCH_COPY.invalidDiff }
+          reportFailure(repository, path, error)
+          return { status: 'error', error } as const
+        }
+      }
+      return result
+    } catch (reason: unknown) {
+      if (current() && !isJobSuperseded(reason)) {
+        const failure = worktreeError(reason)
+        reportFailure(repository, path, { ...failure, message: WORKBENCH_COPY.fileDiffError(filePath, failure.message) })
+      }
+      throw reason
+    }
   }
 
   async function getWorktreeState(repository: string, operationPath: string, path: string,
     current: () => boolean) {
-    const result = await commands.getWorktreeState(operationPath, path)
-    if (current() && result.status === 'error' && WORKTREE_MISSING_ERROR_CODES.has(result.error.code)) {
-      failDeferredState(repository, path, result.error)
+    try {
+      const result = await commands.getWorktreeState(operationPath, path)
+      if (!current()) return result
+      if (result.status === 'error') {
+        if (WORKTREE_MISSING_ERROR_CODES.has(result.error.code)) failDeferredState(repository, path, result.error)
+        else reportFailure(repository, path, result.error)
+      } else if (!isWorktreeState(result.data) || result.data.worktree.path !== path) {
+        const error: IpcError = { code: 'worktree_not_a_working_tree', message: WORKBENCH_COPY.worktreeMissing }
+        return { status: 'error', error }
+      }
+      return result
+    } catch (reason: unknown) {
+      if (current()) reportFailure(repository, path, worktreeError(reason))
+      throw reason
     }
-    return result
   }
 
-  return { observeFailure, listDiffFiles, getDiffFile, getWorktreeState }
+  return { availablePath, readableRow, listDiffFiles, getDiffFile, getWorktreeState }
 })

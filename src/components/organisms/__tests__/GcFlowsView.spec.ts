@@ -1,4 +1,5 @@
 import { useMessagesStore } from '@/stores/messages'
+import { useFlowWorkspaceOperationsStore } from '@/stores/flowWorkspaceOperations'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { reactive } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
@@ -1261,9 +1262,13 @@ describe('GcFlowsView', () => {
 
   it('shows unavailable library state when the store cannot open', async () => {
     mocks.listFlows.mockRejectedValue(new Error('unavailable'))
+    const operation = vi.spyOn(useFlowWorkspaceOperationsStore(), 'run')
     const wrapper = mount(GcFlowsView)
     await flushPromises()
-    expect(useMessagesStore().items.some(item => item.text.includes(FLOW_COPY.operationFailed))).toBe(true)
+    expect(operation).toHaveBeenCalledOnce()
+    const failures = useMessagesStore().items.filter(item => item.text === FLOW_COPY.operationFailed)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
     expect(wrapper.find('[data-flow="example"]').exists()).toBe(false)
   })
 

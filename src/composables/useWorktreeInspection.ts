@@ -1,10 +1,9 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
-import { isDiffFileSummaryArray, useDiffFileStats } from '@/composables/useDiffFileStats'
+import { useDiffFileStats } from '@/composables/useDiffFileStats'
 import { diffFilePath } from '@/composables/useDiffStats'
-import { validateDiffFiles } from '@/composables/useDiffValidation'
-import { isWorktreeState, worktreeError } from '@/composables/useWorktrees'
+import { worktreeError } from '@/composables/useWorktrees'
 import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
 import { WORKTREE_MISSING_ERROR_CODES } from '@/constants/repositoryRefresh'
 import type { WorkingComparison, WorkingListScope } from '@/constants/repositoryWorkbench'
@@ -58,9 +57,6 @@ export function useWorktreeInspection() {
   const fileLoading = ref(false)
   const loading = computed(() => listLoading.value || fileLoading.value)
   const error = ref<IpcError | null>(null)
-  const stopFailureNotices = operations.observeFailure(() => ({ repository: store.repoPath,
-    path: path.value, error: error.value, loading: loading.value }))
-  onScopeDispose(stopFailureNotices)
   const counts = useDiffFileStats()
   let generation = 0
   let fileGeneration = 0
@@ -103,14 +99,15 @@ export function useWorktreeInspection() {
     const requestedPath = path.value
     if (requestedPath === null || !entries.value.some(entry => diffFilePath(entry) === nextPath)) return
     const repository = store.repoPath
-    const opPath = operationPath.value
-    if (opPath === null) {
-      error.value = { code: 'worktree', message: WORKTREE_COPY.remoteMissing }
+    const available = operations.availablePath(repository, requestedPath, operationPath.value)
+    if (available.status === 'error') {
+      error.value = available.error
       counts.stop()
       files.value = []
       fileLoading.value = false
       return
     }
+    const opPath = available.data
     const request = ++fileGeneration
     const collection = generation
     const repositoryGeneration = store.loadGeneration
@@ -126,15 +123,17 @@ export function useWorktreeInspection() {
     selectedPath.value = nextPath
     error.value = null
     fileLoading.value = true
-    if (row.value === undefined || row.value.state === null || row.value.error !== null || row.value.state.worktree.prunable || row.value.state.worktree.unavailableReason != null) {
-      error.value = row.value?.error ?? { code: 'worktree_not_a_working_tree', message: WORKBENCH_COPY.worktreeMissing }
+    const rowFailure = operations.readableRow(repository, requestedPath, row.value)
+    if (rowFailure !== null) {
+      error.value = rowFailure
       fileLoading.value = false
       files.value = []
       counts.stop()
       return
     }
     try {
-      const result = await operations.getDiffFile(capturedOpPath, { kind: comparison.value }, nextPath, readOwner)
+      const result = await operations.getDiffFile(repository, capturedOpPath, { kind: comparison.value }, nextPath, readOwner,
+        () => current() && worktreeGeneration === store.worktreeGeneration)
       if (!current() || isSuperseded(result)) return
       if (worktreeGeneration !== store.worktreeGeneration) {
         error.value = { code: 'worktree_not_a_working_tree', message: WORKBENCH_COPY.worktreeMissing }
@@ -142,17 +141,11 @@ export function useWorktreeInspection() {
       }
       if (result.status === 'error') {
         if (isJobSuperseded(result.error)) return
-        error.value = { ...result.error, message: WORKBENCH_COPY.fileDiffError(nextPath, result.error.message) }
+        error.value = result.error
         return
       }
-      const valid = await validateDiffFiles([result.data], () => current() && worktreeGeneration === store.worktreeGeneration)
-      if (!current() || isSuperseded(result)) return
-      if (worktreeGeneration !== store.worktreeGeneration) {
-        error.value = { code: 'worktree_not_a_working_tree', message: WORKBENCH_COPY.worktreeMissing }
-        return
-      }
-      if (!valid || diffFilePath(result.data) !== nextPath) error.value = { code: 'ipc', message: WORKBENCH_COPY.invalidDiff }
-      else { files.value = [result.data]; counts.hydrate(result.data) }
+      files.value = [result.data]
+      counts.hydrate(result.data)
     } catch (reason: unknown) {
       if (current() && !isJobSuperseded(reason)) {
         const failure = worktreeError(reason)
@@ -172,9 +165,9 @@ export function useWorktreeInspection() {
     const requestedPath = path.value
     if (requestedPath === null) return
     const repository = store.repoPath
-    const opPath = operationPath.value
-    if (opPath === null) {
-      error.value = { code: 'worktree', message: WORKTREE_COPY.remoteMissing }
+    const available = operations.availablePath(repository, requestedPath, operationPath.value)
+    if (available.status === 'error') {
+      error.value = available.error
       counts.stop()
       clearEntries()
       files.value = []
@@ -182,6 +175,7 @@ export function useWorktreeInspection() {
       listLoading.value = false
       return
     }
+    const opPath = available.data
     const request = ++generation
     fileLoading.value = false
     const repositoryGeneration = store.loadGeneration
@@ -198,14 +192,16 @@ export function useWorktreeInspection() {
     const listedComparison = comparison.value
     const listedFor = workingListScope(capturedOpPath, { kind: listedComparison })
     let superseded = false
-    if (row.value === undefined || row.value.state === null || row.value.error !== null || row.value.state.worktree.prunable || row.value.state.worktree.unavailableReason != null) {
-      error.value = row.value?.error ?? { code: 'worktree_not_a_working_tree', message: WORKBENCH_COPY.worktreeMissing }
+    const rowFailure = operations.readableRow(repository, requestedPath, row.value)
+    if (rowFailure !== null) {
+      error.value = rowFailure
       loadedFor.value = listedFor
       listLoading.value = false
       return
     }
     try {
-      const result = await operations.listDiffFiles(capturedOpPath, { kind: listedComparison }, readOwner)
+      const result = await operations.listDiffFiles(repository, capturedOpPath, { kind: listedComparison }, readOwner,
+        () => current() && worktreeGeneration === store.worktreeGeneration)
       if (!current()) return
       if (isSuperseded(result)) { superseded = true; return }
       if (worktreeGeneration !== store.worktreeGeneration || row.value === undefined || row.value.state === null || row.value.error !== null) {
@@ -217,7 +213,6 @@ export function useWorktreeInspection() {
         else error.value = result.error
         return
       }
-      if (!isDiffFileSummaryArray(result.data)) { error.value = { code: 'ipc', message: WORKBENCH_COPY.invalidDiff }; return }
       const previousPath = preserve ? selectedPath.value : null
       fileGeneration += 1
       fileLoading.value = false
@@ -277,14 +272,12 @@ export function useWorktreeInspection() {
           error.value = result.error
           return
         }
-        if (!isWorktreeState(result.data) || result.data.worktree.path !== nextPath) {
-          error.value = { code: 'worktree_not_a_working_tree', message: WORKBENCH_COPY.worktreeMissing }
-          return
-        }
         row.value.state = result.data
       } catch (reason: unknown) {
         if (request === generation && operationPath.value === capturedOperation
-          && operationScope.value === capturedScope) error.value = worktreeError(reason)
+          && operationScope.value === capturedScope) {
+            error.value = worktreeError(reason)
+          }
         return
       } finally {
         if (request === generation) listLoading.value = false

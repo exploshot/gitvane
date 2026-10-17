@@ -34,7 +34,7 @@ mod daemon_artifact;
 mod resource_bundle;
 pub use daemon_artifact::{
     DAEMON_ARTIFACT_TARGETS, VerifiedDaemonArtifact, load_daemon_artifact_catalog,
-    verify_daemon_artifact_bundle,
+    load_daemon_artifact_catalog_for_targets, verify_daemon_artifact_bundle,
 };
 pub use resource_bundle::VerifiedResourceBundle;
 #[cfg(feature = "test-support")]

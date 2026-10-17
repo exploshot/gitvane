@@ -22,6 +22,8 @@ const CHANGED_MTIME_OFFSET: std::time::Duration = std::time::Duration::from_secs
 const TEST_QUARANTINE_RECORD: &str = "snapshot-quarantine-record";
 #[cfg(unix)]
 const TEST_JOURNAL_POINTER_PREFIX: &str = "gitvane-merge-cleanup-journal-";
+#[cfg(unix)]
+const TEST_STAGING_INTENT_PREFIX: &str = "gitvane-merge-cleanup-intent-";
 
 #[cfg(unix)]
 fn assert_atomic_initial_record_publish(function_name: &str) {
@@ -112,6 +114,7 @@ fn replay_with_truncated_temporary_record(writer: &str, pointer_temporary: bool)
         .expect("sync parent");
     if !pointer_temporary {
         std::fs::remove_file(&journal).expect("unpublished initial journal");
+        std::fs::write(staging.join(".DS_Store"), b"finder").expect("Finder metadata");
     }
     assert!(temporary.is_file());
     assert_eq!(journal.is_file(), pointer_temporary);
@@ -124,6 +127,65 @@ fn replay_with_truncated_temporary_record(writer: &str, pointer_temporary: bool)
     assert!(!staging.exists());
     assert!(!journal.exists());
     assert!(!pointer.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_replays_staging_created_before_pointer_publish() {
+    use git_engine::MergeCleanupMovePhase;
+
+    let root = tempfile::tempdir().expect("fixture root");
+    let repo_path = root.path().join("repo");
+    let repo = git2::Repository::init(&repo_path).expect("repository");
+    let checkout = root.path().join("checkout");
+    std::fs::create_dir(&checkout).expect("checkout");
+    std::fs::write(checkout.join("tracked"), b"tracked").expect("tracked file");
+    let mut staging = None;
+    let result = git_engine::stage_merge_cleanup_worktree_with(
+        &repo,
+        checkout.to_str().expect("checkout path"),
+        "feature",
+        "refs/heads/feature",
+        |phase, path| {
+            if phase == MergeCleanupMovePhase::StagingCreated {
+                staging = Some(path.to_path_buf());
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
+            Ok(())
+        },
+    );
+    assert!(matches!(result, Err(shared_errors::Error::Git { .. })));
+    let staging = staging.expect("created staging path");
+    let staging_root = staging.parent().expect("staging root");
+    let journal = git_engine::merge_cleanup_journal_path(&staging).expect("journal path");
+    let name = staging.file_name().expect("staging name").to_string_lossy();
+    let pointer = repo.commondir().join(format!("{TEST_JOURNAL_POINTER_PREFIX}{name}.json"));
+    let intent = repo.commondir().join(format!("{TEST_STAGING_INTENT_PREFIX}{name}.json"));
+    assert!(staging.is_dir());
+    assert!(intent.is_file());
+    assert!(!pointer.exists());
+    assert!(!journal.exists());
+    std::fs::write(staging.join(".DS_Store"), b"finder").expect("Finder metadata");
+    let temporary = repo.commondir().join(".tmp-unpublished-merge-cleanup-pointer");
+    std::fs::write(&temporary, b"{").expect("truncated pointer temporary");
+    std::fs::File::open(&temporary)
+        .expect("pointer temporary")
+        .sync_all()
+        .expect("sync pointer temporary");
+    std::fs::File::open(repo.commondir())
+        .expect("common directory")
+        .sync_all()
+        .expect("sync common directory");
+
+    git_engine::prune_worktrees(repo_path.to_str().expect("repository path"))
+        .expect("replay created staging");
+
+    assert!(checkout.join("tracked").is_file());
+    assert!(!staging.exists());
+    assert!(!staging_root.exists());
+    assert!(!intent.exists());
+    assert!(!pointer.exists());
+    assert!(temporary.is_file());
 }
 
 #[cfg(unix)]
@@ -914,6 +976,7 @@ fn replay_merge_cleanup_after_staging_removal_failure(
     let record = git_engine::merge_cleanup_journal_path(&staging).expect("journal path");
     let late = staging.join("late-file");
     std::fs::write(&late, b"keep").expect("concurrent file");
+    std::fs::write(staging.join(".DS_Store"), b"finder").expect("Finder metadata");
 
     let error = git_engine::prune_worktrees(repo_path.to_str().expect("repository path"))
         .expect_err("staging removal must fail");

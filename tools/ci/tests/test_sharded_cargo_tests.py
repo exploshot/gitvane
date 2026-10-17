@@ -1,0 +1,848 @@
+import importlib.util
+import io
+import json
+from contextlib import redirect_stdout
+from pathlib import Path
+import re
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+
+SCRIPT = Path(__file__).resolve().parents[1] / 'sharded_cargo_tests.py'
+sys.path.insert(0, str(SCRIPT.parent))
+SPEC = importlib.util.spec_from_file_location('sharded_cargo_tests', SCRIPT)
+shards = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(shards)
+
+
+def binary(package, target, names, executable='/usr/bin/true'):
+    return {'package': package, 'target': target, 'names': names,
+            'executable': executable, 'cwd': '/tmp'}
+
+
+def manifest(mode, binaries, skips=()):
+    return {'mode': mode, 'skips': list(skips),
+            'selected': sum(len(shards.selected_names(item, mode, skips))
+                            for item in binaries),
+            'built': [{key: value for key, value in item.items() if key != 'names'}
+                      for item in binaries], 'binaries': binaries}
+
+
+class ShardedCargoTests(unittest.TestCase):
+    def test_copy_root_is_shared_with_ci_and_cache_is_unmounted(self):
+        root = SCRIPT.parents[2]
+        config = root / 'ci/src/sharded_cargo_paths.json'
+        source = (root / 'ci/src/index.ts').read_text()
+        self.assertEqual(shards.COPY_ROOT,
+                         Path(json.loads(config.read_text())['copyRoot']))
+        self.assertIn("import shardPaths from './sharded_cargo_paths.json'", source)
+        self.assertIn('const SHARDED_TEST_COPY_ROOT = shardPaths.copyRoot', source)
+        self.assertIn('.withoutMount(CARGO_TARGET_PATH)', source)
+        self.assertIn('prepared.directory(`${SHARDED_TEST_COPY_ROOT}/${inventory.mode}`)',
+                      source)
+        self.assertIn(".withExec(['chown', '-R', RUST_TEST_USER, CARGO_TARGET_PATH])",
+                      source)
+        self.assertIn("'ci/src/sharded_cargo_paths.json'", source)
+
+    def test_prepare_snapshots_artifact_paths_without_rewriting_manifest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            target = root / 'target'
+            deps = target / 'debug/deps'
+            deps.mkdir(parents=True)
+            executable = deps / 'store-hash'
+            executable.write_text('binary')
+            executable.chmod(0o755)
+            sidecar = target / 'debug/gv'
+            sidecar.write_text('sidecar')
+            sidecar.chmod(0o755)
+            out_dir = target / 'debug/build/ngg-hash/out'
+            out_dir.mkdir(parents=True)
+            capability = out_dir / 'capabilities.json'
+            capability.write_text('{}')
+            unreported = target / 'debug/unreported'
+            unreported.write_text('unreported')
+            unreported.chmod(0o755)
+            library = deps / 'libsample.so'
+            library.write_text('library')
+            fingerprint = target / 'debug/.fingerprint/sample'
+            fingerprint.parent.mkdir(parents=True)
+            fingerprint.write_text('fingerprint')
+            incremental = target / 'debug/incremental/sample'
+            incremental.parent.mkdir(parents=True)
+            incremental.write_text('incremental')
+            artifact = {'reason': 'compiler-artifact', 'executable': str(executable),
+                        'profile': {'test': True}, 'package_id': 'store-id',
+                        'target': {'name': 'store_integration', 'kind': ['test']}}
+            sidecar_artifact = {'reason': 'compiler-artifact',
+                                'executable': str(sidecar),
+                                'profile': {'test': False},
+                                'target': {'name': 'gv', 'kind': ['bin']}}
+            build_script = {'reason': 'build-script-executed',
+                            'out_dir': str(out_dir)}
+            process = mock.Mock(stdout=[json.dumps(item) for item in
+                                        (artifact, sidecar_artifact, build_script)])
+            process.wait.return_value = 0
+            output = root / 'manifest.json'
+            copied = root / 'copied'
+            with mock.patch.object(shards, 'TARGET_ROOT', target), \
+                    mock.patch.object(shards, 'COPY_ROOT', copied), \
+                    mock.patch.object(shards, 'package_metadata', return_value={
+                        'store-id': {'name': 'store',
+                                     'manifest_path': '/src/crates/store/Cargo.toml'}}), \
+                    mock.patch.object(shards.subprocess, 'Popen', return_value=process), \
+                    mock.patch.object(shards, 'test_names',
+                                      return_value=['repository_leases::one']), \
+                    mock.patch.object(shards, 'MIN_TEST_BINARIES', {'lease': 1}), \
+                    mock.patch.object(shards, 'MIN_SELECTED_TESTS', {'lease': 1}):
+                shards.prepare(output, 'lease')
+                data = json.loads(output.read_text())
+                shards.validate_manifest_executables(data)
+            recorded = Path(data['binaries'][0]['executable'])
+            self.assertEqual(recorded, executable)
+            self.assertEqual(data['built'][0]['executable'], str(recorded))
+            snapshot = copied / 'lease'
+            self.assertEqual((snapshot / 'debug/deps/store-hash').read_text(),
+                             executable.read_text())
+            self.assertEqual((copied / 'lease/debug/gv').read_text(),
+                             sidecar.read_text())
+            self.assertEqual((snapshot / 'debug/build/ngg-hash/out/capabilities.json').read_text(),
+                             capability.read_text())
+            self.assertTrue((snapshot / 'tmp').is_dir())
+            self.assertFalse((snapshot / 'debug/unreported').exists())
+            self.assertFalse((snapshot / 'debug/deps/libsample.so').exists())
+            self.assertFalse((snapshot / 'debug/.fingerprint').exists())
+            self.assertFalse((snapshot / 'debug/incremental').exists())
+
+    def test_manifest_rejects_external_path_even_when_executable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            copied = root / 'copied'
+            runtime = copied / 'lease'
+            runtime.mkdir(parents=True)
+            external = root / 'outside'
+            external.write_text('binary')
+            external.chmod(0o755)
+            item = binary('store', 'store_integration',
+                          ['repository_leases::one'], str(external))
+            with mock.patch.object(shards, 'TARGET_ROOT', root / 'target'), \
+                    mock.patch.object(shards, 'COPY_ROOT', copied):
+                with self.assertRaises(ValueError) as caught:
+                    shards.validate_manifest_executables(manifest('lease', [item]))
+            self.assertEqual(str(caught.exception),
+                             f'test executable is outside the target directory: {external}')
+
+    def test_shard_rejects_missing_snapshot_executable_with_manifest_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            target = root / 'target'
+            executable = target / 'debug/deps/harness'
+            executable.parent.mkdir(parents=True)
+            executable.write_text('binary')
+            executable.chmod(0o755)
+            copied = root / 'copied'
+            (copied / 'lease').mkdir(parents=True)
+            item = binary('store', 'store_integration',
+                          ['repository_leases::one'], str(executable))
+            path = root / 'manifest.json'
+            path.write_text(json.dumps(manifest('lease', [item])))
+            with mock.patch.object(shards, 'TARGET_ROOT', target), \
+                    mock.patch.object(shards, 'COPY_ROOT', copied), \
+                    mock.patch.object(shards, 'run_binary') as run_binary:
+                with self.assertRaises(ValueError) as caught:
+                    shards.run(path, 0, 1)
+            self.assertEqual(str(caught.exception),
+                             f'missing test executable from target snapshot: {executable}')
+            run_binary.assert_not_called()
+
+    def test_snapshot_binary_runs_at_original_target_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            target = root / 'target'
+            copied = root / 'copied'
+            runtime = copied / 'lease'
+            executable = target / 'debug/deps/harness'
+            executable.parent.mkdir(parents=True)
+            executable.write_text(
+                '#!/usr/bin/env python3\n'
+                'import os\n'
+                'import sys\n'
+                'from pathlib import Path\n'
+                'assert os.environ["LD_LIBRARY_PATH"].startswith(os.environ["TARGET_PATH"])\n'
+                'Path(sys.argv[sys.argv.index("--logfile") + 1]).write_text('
+                '"ok repository_leases::one\\n")\n'
+                'print("test result: ok. 1 passed; 0 failed; 0 ignored; '
+                '0 measured; 0 filtered out; finished in 0.00s")\n'
+            )
+            executable.chmod(0o755)
+            snapshot = runtime / 'debug/deps/harness'
+            snapshot.parent.mkdir(parents=True)
+            snapshot.write_text(executable.read_text())
+            snapshot.chmod(0o755)
+            item = binary('store', 'store_integration',
+                          ['repository_leases::one'], str(executable))
+            path = root / 'manifest.json'
+            path.write_text(json.dumps(manifest('lease', [item])))
+            with mock.patch.object(shards, 'TARGET_ROOT', target), \
+                    mock.patch.object(shards, 'COPY_ROOT', copied), \
+                    mock.patch.dict(shards.os.environ,
+                                    {'TARGET_PATH': str(target)}):
+                shards.run(path, 0, 1)
+
+    def test_zero_accounted_tests_fail(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            copied = root / 'copied'
+            runtime = copied / 'lease'
+            target = root / 'target'
+            executable = target / 'debug/deps/harness'
+            executable.parent.mkdir(parents=True)
+            executable.write_text('binary')
+            executable.chmod(0o755)
+            snapshot = runtime / 'debug/deps/harness'
+            snapshot.parent.mkdir(parents=True)
+            snapshot.write_text('binary')
+            snapshot.chmod(0o755)
+            item = binary('store', 'store_integration',
+                          ['repository_leases::one'], str(executable))
+            path = root / 'manifest.json'
+            path.write_text(json.dumps(manifest('lease', [item])))
+            with mock.patch.object(shards, 'TARGET_ROOT', target), \
+                    mock.patch.object(shards, 'COPY_ROOT', copied), \
+                    mock.patch.object(shards, 'run_binary',
+                                      return_value=(True, 0, 0, 0)):
+                with self.assertRaisesRegex(ValueError,
+                                            '0 tests accounted, expected 1'):
+                    shards.run(path, 0, 1)
+
+    def test_root_only_exclusion_requires_discovered_lane_identity(self):
+        item = binary('store', 'store_integration',
+                      ['sql_permissions::requires_root', 'sql_permissions::ordinary'])
+        roots = [{'package': 'store', 'target': 'store_integration',
+                  'name': 'sql_permissions::requires_root'}]
+        with mock.patch.object(shards, 'MIN_TEST_BINARIES', {'workspace': 1}), \
+                mock.patch.object(shards, 'MIN_SELECTED_TESTS', {'workspace': 1}), \
+                mock.patch.dict(shards.lane_population.ADDED_TEST_NAMES, {}, clear=True), \
+                mock.patch.dict(shards.lane_population.REQUIRED_TEST_NAMES, {}, clear=True):
+            self.assertEqual(shards.check_discovery([item], [item], 'workspace',
+                                                    ['requires_root'], roots), 1)
+            with self.assertRaisesRegex(ValueError, 'root-only test identities differ'):
+                shards.check_discovery([item], [item], 'workspace',
+                                       ['requires_root'], [])
+
+    def test_root_only_ignored_or_missing_outcome_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            target = root / 'target'
+            executable = target / 'debug/deps/harness'
+            executable.parent.mkdir(parents=True)
+            executable.write_text('binary')
+            executable.chmod(0o755)
+            copied = root / 'copied'
+            snapshot = copied / 'workspace/debug/deps/harness'
+            snapshot.parent.mkdir(parents=True)
+            snapshot.write_text('binary')
+            snapshot.chmod(0o755)
+            item = binary('store', 'store_integration',
+                          ['sql_permissions::requires_root'], str(executable))
+            data = manifest('workspace', [item], ['requires_root'])
+            root_test = {'package': 'store', 'target': 'store_integration',
+                         'name': 'sql_permissions::requires_root'}
+            data['rootTests'] = [root_test]
+            path = root / 'manifest.json'
+            path.write_text(json.dumps(data))
+            for result in ((True, 0, 1, 1), (True, 0, 0, 0)):
+                with self.subTest(result=result), \
+                        mock.patch.object(shards, 'TARGET_ROOT', target), \
+                        mock.patch.object(shards, 'COPY_ROOT', copied), \
+                        mock.patch.object(shards, 'run_binary', return_value=result), \
+                        mock.patch.object(shards, 'MIN_TEST_BINARIES', {'workspace': 1}), \
+                        mock.patch.object(shards, 'MIN_SELECTED_TESTS', {'workspace': 0}), \
+                        mock.patch.dict(shards.lane_population.ADDED_TEST_NAMES, {}, clear=True), \
+                        mock.patch.dict(shards.lane_population.REQUIRED_TEST_NAMES, {}, clear=True):
+                    with self.assertRaises(ValueError) as caught:
+                        shards.run_root(path)
+                    self.assertEqual(str(caught.exception),
+                                     f'root-only test did not pass: {root_test}')
+
+    def test_ci_parser_accepts_passed_and_ignored_population(self):
+        source = (SCRIPT.parents[2] / 'ci/src/index.ts').read_text()
+        matcher = re.search(r'output\.matchAll\(/(\^LANE_POPULATION.+\$)/gm\)', source)
+        self.assertIsNotNone(matcher)
+        sample = ('LANE_POPULATION shard=0 selected=2 accounted=2 '
+                  'passed=1 ignored=1 binaries=1')
+        population = re.fullmatch(matcher.group(1), sample)
+        self.assertIsNotNone(population)
+        self.assertEqual(tuple(map(int, population.groups())), (0, 2, 2, 1, 1, 1))
+
+    def test_built_binary_missing_from_discovery_fails(self):
+        first = binary('package', 'first', ['one'], '/tmp/first')
+        second = binary('package', 'second', ['two'], '/tmp/second')
+        data = manifest('workspace', [first])
+        data['built'].append({key: value for key, value in second.items()
+                              if key != 'names'})
+        with self.assertRaisesRegex(ValueError, 'binary identities differ'):
+            shards.check_partition(data, shards.shard_selections(data, 1))
+
+    def test_missing_discovered_test_replaced_by_extra_fails(self):
+        item = binary('package', 'first', ['one', 'two'])
+        data = manifest('workspace', [item])
+        selections = [[(item, ['one', 'three'])]]
+        self.assertEqual(len(item['names']), len(selections[0][0][1]))
+        with self.assertRaisesRegex(ValueError, 'test identities differ'):
+            shards.check_partition(data, selections)
+
+    def test_test_assigned_to_two_shards_fails(self):
+        item = binary('package', 'first', ['one'])
+        data = manifest('workspace', [item])
+        selections = [[(item, ['one'])], [(item, ['one'])]]
+        with self.assertRaisesRegex(ValueError, 'test identities differ'):
+            shards.check_partition(data, selections)
+
+    def test_shard_environment_is_private_and_preserves_git_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            source = base / 'original-home'
+            source.mkdir()
+            (source / '.gitconfig').write_text('[user]\nname = Test\n')
+            with mock.patch.dict(shards.os.environ,
+                                 {'RUST_TEST_USER': 'test-runner',
+                                  'RUST_TEST_HOME': str(source)}), \
+                    mock.patch.object(shards.pwd, 'getpwnam') as account, \
+                    mock.patch.object(shards.os, 'chown') as chown:
+                account.return_value.pw_uid = 123
+                account.return_value.pw_gid = 456
+                first = shards.shard_environment(base / 'first', True)
+                second = shards.shard_environment(base / 'second', True)
+            self.assertNotEqual(first['TMPDIR'], second['TMPDIR'])
+            self.assertNotEqual(first['HOME'], second['HOME'])
+            self.assertNotEqual(first['XDG_DATA_HOME'], second['XDG_DATA_HOME'])
+            self.assertNotEqual(first['XDG_RUNTIME_DIR'], second['XDG_RUNTIME_DIR'])
+            self.assertNotEqual(first['GITVANE_DATA_DIR'], second['GITVANE_DATA_DIR'])
+            self.assertNotEqual(first['GITVANE_DAEMON_RUNTIME_BASE'],
+                                second['GITVANE_DAEMON_RUNTIME_BASE'])
+            self.assertTrue(all(Path(path).is_dir() for path in first.values()))
+            self.assertTrue(all(Path(path).is_dir() for path in second.values()))
+            self.assertEqual(Path(first['XDG_RUNTIME_DIR']).stat().st_mode & 0o777,
+                             shards.RUNTIME_DIRECTORY_MODE)
+            self.assertEqual(Path(first['GITVANE_DAEMON_RUNTIME_BASE']).stat().st_mode & 0o777,
+                             shards.RUNTIME_DIRECTORY_MODE)
+            owned = {call.args[0] for call in chown.call_args_list}
+            self.assertTrue({Path(first[name]) for name in ('TMPDIR', 'HOME',
+                                                             'XDG_RUNTIME_DIR',
+                                                             'GITVANE_DATA_DIR',
+                                                             'GITVANE_DAEMON_RUNTIME_BASE')} <= owned)
+            self.assertEqual((Path(first['HOME']) / '.gitconfig').read_text(),
+                             (source / '.gitconfig').read_text())
+            self.assertGreater(chown.call_count, 0)
+
+    def test_two_runnable_shards_receive_distinct_temp_and_home(self):
+        items = [binary('store', f'integration_{index}',
+                        [f'repository_leases::test_{index}'])
+                 for index in range(2)]
+        data = manifest('lease', items)
+        environments = []
+
+        def run_binary(_binary, _names, _unprivileged, environment):
+            environments.append(environment)
+            return True, 1, 0, 1
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'manifest.json'
+            path.write_text(json.dumps(data))
+            with mock.patch.object(shards, 'validate_manifest_executables'), \
+                    mock.patch.object(shards, 'run_binary', side_effect=run_binary), \
+                    redirect_stdout(io.StringIO()):
+                shards.run(path, 0, 2)
+                shards.run(path, 1, 2)
+        self.assertEqual(len(environments), 2)
+        for name in ('TMPDIR', 'HOME', 'XDG_DATA_HOME', 'XDG_RUNTIME_DIR',
+                     'GITVANE_DATA_DIR', 'GITVANE_DAEMON_RUNTIME_BASE'):
+            self.assertNotEqual(environments[0][name], environments[1][name])
+
+    def test_binary_receives_private_temp_and_home(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            executable = root / 'harness'
+            executable.write_text(
+                '#!/usr/bin/env python3\n'
+                'import os\n'
+                'import sys\n'
+                'from pathlib import Path\n'
+                'assert Path(os.environ["TMPDIR"]).is_dir()\n'
+                'assert Path(os.environ["HOME"]).is_dir()\n'
+                'assert Path(os.environ["XDG_DATA_HOME"]).is_dir()\n'
+                'assert Path(os.environ["XDG_RUNTIME_DIR"]).is_dir()\n'
+                'assert Path(os.environ["GITVANE_DATA_DIR"]).is_dir()\n'
+                'assert Path(os.environ["GITVANE_DAEMON_RUNTIME_BASE"]).is_dir()\n'
+                'print("test one ... ok")\n'
+                'print("test result: ok. 1 passed; 0 failed; 0 ignored; '
+                '0 measured; 0 filtered out; finished in 0.00s")\n'
+                'Path(sys.argv[sys.argv.index("--logfile") + 1]).write_text("ok one\\n")\n'
+            )
+            executable.chmod(0o755)
+            item = binary('store', 'store_integration', ['one'], str(executable))
+            item['cwd'] = directory
+            environment = shards.shard_environment(root / 'shard', False)
+            self.assertEqual(shards.run_binary(item, ['one'], False, environment),
+                             (True, 1, 0, 1))
+
+    def test_empty_inherited_data_dir_is_unset_for_test_binary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / 'harness'
+            executable.write_text(
+                '#!/usr/bin/env python3\n'
+                'import os\n'
+                'import sys\n'
+                'from pathlib import Path\n'
+                'assert "GITVANE_DATA_DIR" not in os.environ\n'
+                'Path(sys.argv[sys.argv.index("--logfile") + 1]).write_text("ok one\\n")\n'
+                'print("test result: ok. 1 passed; 0 failed; 0 ignored; '
+                '0 measured; 0 filtered out; finished in 0.00s")\n'
+            )
+            executable.chmod(0o755)
+            item = binary('store', 'store_integration', ['one'], str(executable))
+            item['cwd'] = directory
+            with mock.patch.dict(shards.os.environ, {'GITVANE_DATA_DIR': ''}):
+                self.assertEqual(shards.run_binary(item, ['one'], False),
+                                 (True, 1, 0, 1))
+
+    def test_binary_without_summary_reports_key_status_and_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / 'harness'
+            executable.write_text(
+                '#!/usr/bin/env python3\n'
+                'import sys\n'
+                'print("binary stopped before summary")\n'
+                'sys.exit(137)\n'
+            )
+            executable.chmod(0o755)
+            item = binary('store', 'store_integration', ['one'], str(executable))
+            item['cwd'] = directory
+            output = io.StringIO()
+            with redirect_stdout(output):
+                result = shards.run_binary(item, ['one'], False)
+            self.assertEqual(result, (False, 0, 0, 0))
+            self.assertIn('store/store_integration: missing final test summary; '
+                          'exit status 137; summary count 0',
+                          output.getvalue())
+            self.assertIn('last output lines:', output.getvalue())
+            self.assertIn('binary stopped before summary', output.getvalue())
+
+    def test_nested_child_summary_uses_final_harness_summary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / 'harness'
+            executable.write_text(
+                '#!/usr/bin/env python3\n'
+                'import sys\n'
+                'from pathlib import Path\n'
+                'print("test result: ok. 1 passed; 0 failed; 0 ignored; '
+                '0 measured; 1 filtered out; finished in 0.00s")\n'
+                'Path(sys.argv[sys.argv.index("--logfile") + 1]).write_text('
+                '"ok one\\nok two\\n")\n'
+                'print("test result: ok. 2 passed; 0 failed; 0 ignored; '
+                '0 measured; 0 filtered out; finished in 0.01s")\n'
+            )
+            executable.chmod(0o755)
+            item = binary('store', 'store_integration', ['one', 'two'], str(executable))
+            item['cwd'] = directory
+            self.assertEqual(shards.run_binary(item, item['names'], False),
+                             (True, 2, 0, 2))
+
+    def test_serial_budget_phase_runs_pinned_names_and_accounts_them(self):
+        item = binary('store', 'store_integration', ['timed_one', 'timed_two', 'ordinary'])
+        data = manifest('workspace', [item])
+        data['serialSelected'] = 2
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'manifest.json'
+            path.write_text(json.dumps(data))
+            output = io.StringIO()
+            with mock.patch.dict(shards.lane_population.SERIAL_BUDGET_TESTS,
+                                 {'store/store_integration': ('timed_one', 'timed_two')},
+                                 clear=True), \
+                    mock.patch.object(shards, 'validate_manifest_executables'), \
+                    mock.patch.object(shards, 'shard_environment', return_value={}), \
+                    mock.patch.object(shards, 'run_binary', return_value=(True, 1, 0, 1)) as run_binary, \
+                    redirect_stdout(output):
+                selections = shards.shard_selections(data, 2)
+                shards.check_partition(data, selections)
+                self.assertEqual(selections[0][0][1], ['ordinary'])
+                shards.run_serial(path)
+            self.assertEqual([call.args[1] for call in run_binary.call_args_list],
+                             [['timed_one'], ['timed_two']])
+            self.assertIn('LANE_POPULATION serial selected=2 accounted=2 passed=2 ignored=0',
+                          output.getvalue())
+
+    def test_unknown_pinned_budget_name_fails_serial_phase(self):
+        item = binary('store', 'store_integration', ['ordinary'])
+        data = manifest('workspace', [item])
+        data['serialSelected'] = 1
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'manifest.json'
+            path.write_text(json.dumps(data))
+            with mock.patch.dict(shards.lane_population.SERIAL_BUDGET_TESTS,
+                                 {'store/store_integration': ('missing_budget_test',)},
+                                 clear=True), \
+                    mock.patch.object(shards, 'validate_manifest_executables'), \
+                    self.assertRaisesRegex(ValueError, 'missing_budget_test'):
+                shards.run_serial(path)
+
+    def test_binary_and_tests_partition_once(self):
+        names = [f'module::test_{index}' for index in range(80)]
+        data = manifest('workspace', [binary('store', 'store_integration', names)])
+        selections = shards.shard_selections(data, 4)
+        observed = [name for selection in selections for _, group in selection
+                    for name in group]
+        self.assertEqual(len(observed), len(names))
+        self.assertEqual(set(observed), set(names))
+        self.assertEqual(sum(bool(selection) for selection in selections), 1)
+        shards.check_partition(data, selections)
+
+    def test_ordinary_binary_stays_in_one_shard(self):
+        names = [f'module::test_{index}' for index in range(10)]
+        data = manifest('workspace', [binary('agents', 'worker', names)])
+        selections = shards.shard_selections(data, 4)
+        self.assertEqual(sum(bool(selection) for selection in selections), 1)
+        self.assertEqual(sum(len(group) for selection in selections
+                             for _, group in selection), len(names))
+
+    def test_lease_selection_excludes_other_feature_tests(self):
+        names = ['repository_leases::first', 'lease_gate::second',
+                 'other::third']
+        selected = shards.selected_names(binary('workspace-runtime',
+                                                  'workspace_runtime_integration', names),
+                                         'lease', [])
+        self.assertEqual(selected, names[:2])
+
+    def test_skipped_only_binary_is_not_executed(self):
+        data = manifest('workspace', [binary('store', 'store_integration',
+                                            ['sql_permissions::requires_root']),
+                                      binary('agents', 'worker', ['worker::one'])],
+                        ['requires_root'])
+        selections = shards.shard_selections(data, 2)
+        self.assertEqual(len(selections), 1)
+        self.assertEqual(sum(len(selection) for selection in selections), 2)
+        self.assertEqual(sum(len(names) for selection in selections
+                             for _, names in selection), 1)
+        shards.check_partition(data, selections)
+
+    def test_one_binary_with_two_requested_shards_executes_every_test(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / 'harness'
+            executable.write_text(
+                '#!/usr/bin/env python3\n'
+                'import sys\n'
+                'names = sys.argv[1:sys.argv.index("--exact")]\n'
+                'assert "--exact" in sys.argv\n'
+                'for name in names: print(f"test {name} ... ok")\n'
+                'open(sys.argv[sys.argv.index("--logfile") + 1], "w").write('
+                '"".join(f"ok {name}\\n" for name in names))\n'
+                'print(f"test result: ok. {len(names)} passed; 0 failed; '
+                '0 ignored; 0 measured; 0 filtered out; finished in 0.00s")\n'
+            )
+            executable.chmod(0o755)
+            item = binary('workspace-runtime', 'workspace_runtime_integration',
+                          ['repository_leases::one', 'lease_gate::two'],
+                          str(executable))
+            item['cwd'] = directory
+            data = manifest('lease', [item])
+            selections = shards.shard_selections(data, 2)
+            self.assertEqual(len(selections), 1)
+            self.assertEqual([sum(len(names) for _, names in selection)
+                              for selection in selections], [2])
+            shards.check_partition(data, selections)
+            path = Path(directory) / 'manifest.json'
+            path.write_text(json.dumps(data))
+            output = io.StringIO()
+            with redirect_stdout(output), \
+                    mock.patch.object(shards, 'validate_manifest_executables'):
+                shards.run(path, 0, 2)
+            self.assertIn('test repository_leases::one ... ok', output.getvalue())
+            self.assertIn('test lease_gate::two ... ok', output.getvalue())
+            self.assertIn('shard=0 selected=2 accounted=2 passed=2', output.getvalue())
+
+    def test_n_binaries_with_more_requested_shards_yields_n_nonempty_shards(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / 'harness'
+            executable.write_text(
+                '#!/usr/bin/env python3\n'
+                'import sys\n'
+                'names = sys.argv[1:sys.argv.index("--exact")]\n'
+                'for name in names: print(f"test {name} ... ok")\n'
+                'open(sys.argv[sys.argv.index("--logfile") + 1], "w").write('
+                '"".join(f"ok {name}\\n" for name in names))\n'
+                'print(f"test result: ok. {len(names)} passed; 0 failed; '
+                '0 ignored; 0 measured; 0 filtered out; finished in 0.00s")\n'
+            )
+            executable.chmod(0o755)
+            items = [binary('workspace-runtime', f'lease_{index}',
+                            [f'repository_leases::test_{index}'], str(executable))
+                     for index in range(3)]
+            for item in items:
+                item['cwd'] = directory
+            data = manifest('lease', items)
+            selections = shards.shard_selections(data, 5)
+            self.assertEqual(len(selections), len(items))
+            self.assertEqual([sum(len(names) for _, names in selection)
+                              for selection in selections], [1] * len(items))
+            shards.check_partition(data, selections)
+            path = Path(directory) / 'manifest.json'
+            path.write_text(json.dumps(data))
+            outputs = []
+            for index in range(len(items)):
+                output = io.StringIO()
+                with redirect_stdout(output), \
+                        mock.patch.object(shards, 'validate_manifest_executables'):
+                    shards.run(path, index, 5)
+                outputs.append(output.getvalue())
+            for item in items:
+                self.assertEqual(sum(f'test {item["names"][0]} ... ok' in output
+                                     for output in outputs), 1)
+            self.assertEqual(sum('selected=1 accounted=1 passed=1' in output
+                                 for output in outputs), len(items))
+
+    def test_exact_filters_use_unsharded_thread_default(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / 'harness'
+            executable.write_text(
+                '#!/usr/bin/env python3\n'
+                'import sys\n'
+                'names = sys.argv[1:sys.argv.index("--exact")]\n'
+                'assert not any(arg.startswith("--test-threads") for arg in sys.argv)\n'
+                'for name in names: print(f"test {name} ... ok")\n'
+                'open(sys.argv[sys.argv.index("--logfile") + 1], "w").write('
+                '"".join(f"ok {name}\\n" for name in names))\n'
+                'print(f"test result: ok. {len(names)} passed; 0 failed; '
+                '0 ignored; 0 measured; 0 filtered out; finished in 0.00s")\n'
+            )
+            executable.chmod(0o755)
+            item = binary('store', 'store_integration', ['one', 'two'],
+                          str(executable))
+            item['cwd'] = directory
+            self.assertEqual(shards.run_binary(item, ['one', 'two'], False),
+                             (True, 2, 0, 2))
+
+    def test_required_test_must_be_selected(self):
+        item = binary('git-engine', 'integration', ['required::one', 'other::two'])
+        with mock.patch.dict(shards.lane_population.REQUIRED_TEST_NAMES,
+                             {'git-engine': ('required::one',)}, clear=True), \
+                mock.patch.dict(shards.lane_population.ADDED_TEST_NAMES, {}, clear=True), \
+                mock.patch.object(shards, 'MIN_TEST_BINARIES', {'workspace': 1}), \
+                mock.patch.object(shards, 'MIN_SELECTED_TESTS', {'workspace': 1}):
+            self.assertEqual(shards.check_discovery([item], [item],
+                                                    'workspace', []), 2)
+            with self.assertRaisesRegex(ValueError, 'required tests absent'):
+                shards.check_discovery([item], [item], 'workspace', ['one'])
+
+    def test_phase4_added_test_must_be_selected(self):
+        item = binary('git-engine', 'integration', ['graph_pages::new', 'other::two'])
+        with mock.patch.dict(shards.lane_population.REQUIRED_TEST_NAMES, {}, clear=True), \
+                mock.patch.dict(shards.lane_population.ADDED_TEST_NAMES,
+                                {'git-engine': ('graph_pages::new',)}, clear=True), \
+                mock.patch.object(shards, 'MIN_TEST_BINARIES', {'workspace': 1}), \
+                mock.patch.object(shards, 'MIN_SELECTED_TESTS', {'workspace': 1}):
+            self.assertEqual(shards.check_discovery([item], [item],
+                                                    'workspace', []), 2)
+            with self.assertRaisesRegex(ValueError, 'required tests absent'):
+                shards.check_discovery([item], [item], 'workspace', ['new'])
+
+    def test_ignored_test_and_filtered_name_are_accounted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / 'harness'
+            executable.write_text(
+                '#!/usr/bin/env python3\n'
+                'import sys\n'
+                'assert not any(arg.startswith("--test-threads") for arg in sys.argv)\n'
+                'print("test one ... ok")\n'
+                'print("test two ... ignored")\n'
+                'open(sys.argv[sys.argv.index("--logfile") + 1], "w").write('
+                '"ok one\\nignored two\\n")\n'
+                'print("test result: ok. 1 passed; 0 failed; 1 ignored; '
+                '0 measured; 1 filtered out; finished in 0.00s")\n'
+            )
+            executable.chmod(0o755)
+            item = binary('store', 'store_integration', ['one', 'two', 'three'],
+                          str(executable))
+            item['cwd'] = directory
+            with mock.patch.dict(shards.lane_population.EXPECTED_IGNORED_TESTS,
+                                 {'store/store_integration': ('two',)}):
+                self.assertEqual(shards.run_binary(item, ['one', 'two'], False),
+                                 (True, 1, 1, 2))
+
+    def test_newly_ignored_test_fails_without_changing_discovery(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / 'harness'
+            executable.write_text(
+                '#!/usr/bin/env python3\n'
+                'import sys\n'
+                'print("test repository_leases::one ... ignored")\n'
+                'print("test repository_leases::two ... ok")\n'
+                'open(sys.argv[sys.argv.index("--logfile") + 1], "w").write('
+                '"ignored repository_leases::one\\nok repository_leases::two\\n")\n'
+                'print("test result: ok. 1 passed; 0 failed; 1 ignored; '
+                '0 measured; 0 filtered out; finished in 0.00s")\n'
+            )
+            executable.chmod(0o755)
+            names = ['repository_leases::one', 'repository_leases::two']
+            item = binary('store', 'store_integration', names,
+                          str(executable))
+            item['cwd'] = directory
+            self.assertEqual(shards.run_binary(item, names, False),
+                             (False, 1, 1, 2))
+            path = Path(directory) / 'manifest.json'
+            path.write_text(json.dumps(manifest('lease', [item])))
+            with self.assertRaisesRegex(ValueError, '1 binaries failed'), \
+                    mock.patch.object(shards, 'validate_manifest_executables'):
+                shards.run(path, 0, 1)
+
+    def test_same_summary_with_wrong_outcome_name_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / 'harness'
+            executable.write_text(
+                '#!/usr/bin/env python3\n'
+                'import sys\n'
+                'print("test other ... ok")\n'
+                'open(sys.argv[sys.argv.index("--logfile") + 1], "w").write('
+                '"ok other\\n")\n'
+                'print("test result: ok. 1 passed; 0 failed; 0 ignored; '
+                '0 measured; 0 filtered out; finished in 0.00s")\n'
+            )
+            executable.chmod(0o755)
+            item = binary('store', 'store_integration', ['one'], str(executable))
+            item['cwd'] = directory
+            self.assertEqual(shards.run_binary(item, ['one'], False),
+                             (False, 1, 0, 1))
+
+    def test_interleaved_child_output_still_accounts_every_test(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / 'harness'
+            executable.write_text(
+                '#!/usr/bin/env python3\n'
+                'import sys\n'
+                'sys.stdout.write("test one ... ")\n'
+                'print("child output")\n'
+                'print("ok")\n'
+                'print("test two ... ok")\n'
+                'open(sys.argv[sys.argv.index("--logfile") + 1], "w").write('
+                '"ok one\\nok two\\n")\n'
+                'print("test result: ok. 2 passed; 0 failed; 0 ignored; '
+                '0 measured; 0 filtered out; finished in 0.00s")\n'
+            )
+            executable.chmod(0o755)
+            item = binary('store', 'store_integration', ['one', 'two'],
+                          str(executable))
+            item['cwd'] = directory
+            self.assertEqual(shards.run_binary(item, ['one', 'two'], False),
+                             (True, 2, 0, 2))
+
+    def test_libtest_logfile_status_variants_parse(self):
+        with tempfile.TemporaryDirectory() as directory:
+            logfile = Path(directory) / 'outcomes.log'
+            names = ['one', 'two', 'three', 'four', 'five', 'six']
+            logfile.write_text(
+                'ok one <0.001s>\n'
+                'failed two\n'
+                'failed: assertion mismatch three\n'
+                'failed (time limit exceeded) four\n'
+                'ignored: requires root five\n'
+                '         1,234 ns/iter (+/- 12) six\n'
+            )
+            self.assertEqual(shards.logfile_outcomes(logfile, names),
+                             list(zip(names, ['ok', 'failed', 'failed',
+                                              'failed', 'ignored', 'bench'])))
+
+    def test_summary_logfile_count_mismatch_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / 'harness'
+            executable.write_text(
+                '#!/usr/bin/env python3\n'
+                'import sys\n'
+                'open(sys.argv[sys.argv.index("--logfile") + 1], "w").write('
+                '"ok one\\n")\n'
+                'print("test result: ok. 2 passed; 0 failed; 0 ignored; '
+                '0 measured; 0 filtered out; finished in 0.00s")\n'
+            )
+            executable.chmod(0o755)
+            item = binary('store', 'store_integration', ['one', 'two'],
+                          str(executable))
+            item['cwd'] = directory
+            self.assertEqual(shards.run_binary(item, ['one', 'two'], False),
+                             (False, 2, 0, 2))
+
+    def test_missing_logfile_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / 'harness'
+            executable.write_text(
+                '#!/usr/bin/env python3\n'
+                'print("test one ... ok")\n'
+                'print("test result: ok. 1 passed; 0 failed; 0 ignored; '
+                '0 measured; 0 filtered out; finished in 0.00s")\n'
+            )
+            executable.chmod(0o755)
+            item = binary('store', 'store_integration', ['one'], str(executable))
+            item['cwd'] = directory
+            self.assertEqual(shards.run_binary(item, ['one'], False),
+                             (False, 1, 0, 1))
+
+    def test_unparseable_logfile_line_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / 'harness'
+            executable.write_text(
+                '#!/usr/bin/env python3\n'
+                'import sys\n'
+                'open(sys.argv[sys.argv.index("--logfile") + 1], "w").write('
+                '"passed one\\n")\n'
+                'print("test result: ok. 1 passed; 0 failed; 0 ignored; '
+                '0 measured; 0 filtered out; finished in 0.00s")\n'
+            )
+            executable.chmod(0o755)
+            item = binary('store', 'store_integration', ['one'], str(executable))
+            item['cwd'] = directory
+            self.assertEqual(shards.run_binary(item, ['one'], False),
+                             (False, 1, 0, 1))
+
+    def test_same_name_in_separate_binaries_is_counted_twice(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / 'harness'
+            executable.write_text(
+                '#!/usr/bin/env python3\n'
+                'import sys\n'
+                'print("test repository_leases::one ... ok")\n'
+                'open(sys.argv[sys.argv.index("--logfile") + 1], "w").write('
+                '"ok repository_leases::one\\n")\n'
+                'print("test result: ok. 1 passed; 0 failed; 0 ignored; '
+                '0 measured; 0 filtered out; finished in 0.00s")\n'
+            )
+            executable.chmod(0o755)
+            first = binary('package', 'first', ['repository_leases::one'],
+                           str(executable))
+            second = binary('package', 'second', ['repository_leases::one'],
+                            str(executable))
+            first['cwd'] = second['cwd'] = directory
+            data = manifest('lease', [first, second])
+            path = Path(directory) / 'manifest.json'
+            path.write_text(json.dumps(data))
+            with mock.patch.object(shards, 'validate_manifest_executables'):
+                shards.run(path, 0, 1)
+
+    def test_empty_population_fails_before_execution(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'manifest.json'
+            path.write_text(json.dumps(manifest('workspace', [])))
+            with self.assertRaisesRegex(ValueError, 'no binaries with selected tests'):
+                shards.run(path, 0, 1)
+
+    def test_shard_index_above_effective_count_fails_before_execution(self):
+        item = binary('agents', 'worker', ['worker::one'])
+        data = manifest('workspace', [item])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'manifest.json'
+            path.write_text(json.dumps(data))
+            with self.assertRaisesRegex(ValueError, 'invalid shard index'):
+                shards.run(path, 1, 2)
+
+
+if __name__ == '__main__':
+    unittest.main()

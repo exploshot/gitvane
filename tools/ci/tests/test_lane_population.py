@@ -4,6 +4,7 @@ import hashlib
 import io
 import re
 import tempfile
+import tomllib
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -20,6 +21,123 @@ MIN_WORKSPACE_RUNTIME_TESTS = 500
 EXPECTED_LIVE_OUTCOME_PRODUCERS = 9
 
 
+def has_elapsed_upper_bound(body, parser):
+    instants = set()
+    durations = set()
+
+    def instant_expression(expression):
+        return (any(expression[index:index + 6] ==
+                    ['Instant', ':', ':', 'now', '(', ')']
+                    for index in range(len(expression) - 5))
+                or bool(instants.intersection(expression)))
+
+    def duration_expression(expression):
+        if (any(expression[index:index + 4] == ['.', 'elapsed', '(', ')']
+                for index in range(len(expression) - 3))
+                or durations.intersection(expression)):
+            return True
+        return any(instant_expression(expression[:index])
+                   and instant_expression(expression[index + 1:])
+                   for index, token in enumerate(expression) if token == '-')
+
+    def assertion_has_upper_bound(assertion):
+        arguments = parser.attribute_arguments(assertion)
+        if not arguments:
+            return False
+        expression = arguments[0]
+        boundaries = [0]
+        boundaries.extend(offset + 2 for offset in range(len(expression) - 1)
+                          if expression[offset:offset + 2] in (['&', '&'], ['|', '|']))
+        boundaries.append(len(expression))
+        for offset, operator in enumerate(expression):
+            if operator not in ('<', '>'):
+                continue
+            start = max(boundary for boundary in boundaries if boundary <= offset)
+            end = min(boundary for boundary in boundaries if boundary > offset)
+            side = (expression[start:offset] if operator == '<'
+                    else expression[offset + 1:end])
+            if duration_expression(side):
+                return True
+        return False
+
+    position = 0
+    while position < len(body):
+        if body[position] == 'let':
+            binding = position + 1 + (body[position + 1:position + 2] == ['mut'])
+            end = binding + 1
+            while end < len(body) and body[end] != ';':
+                if body[end] in ('(', '[', '{'):
+                    closing = {'(': ')', '[': ']', '{': '}'}[body[end]]
+                    _, end = parser.balanced(body, end, body[end], closing)
+                else:
+                    end += 1
+            if (body[binding].isidentifier() and '=' in body[binding + 1:end]):
+                assignment = body.index('=', binding + 1, end)
+                expression = body[assignment + 1:end]
+                name = body[binding]
+                instants.discard(name)
+                durations.discard(name)
+                if duration_expression(expression):
+                    durations.add(name)
+                elif instant_expression(expression):
+                    instants.add(name)
+            position += 1
+            continue
+        if body[position:position + 3] == ['assert', '!', '(']:
+            assertion, position = parser.balanced(body, position + 2, '(', ')')
+            if assertion_has_upper_bound(assertion):
+                return True
+            continue
+        position += 1
+    return False
+
+
+def elapsed_budget_names(source, parser, features):
+    names = set()
+    items = parser.tokens(source)
+    if not {'elapsed', 'Instant'}.intersection(items):
+        return names
+
+    def visit(items):
+        index = 0
+        while index < len(items):
+            if items[index:index + 3] == ['#', '!', '[']:
+                attribute, index = parser.balanced(items, index + 2, '[', ']')
+                if not parser.enabled([attribute], features):
+                    return
+                continue
+            attributes, start = parser.attributes(items, index)
+            attributes = parser.effective_attributes(attributes, features)
+            if not parser.enabled(attributes, features):
+                index = parser.skip_item(items, start)
+                continue
+            cursor = start
+            if items[cursor:cursor + 1] == ['pub']:
+                cursor += 1
+                if items[cursor:cursor + 1] == ['(']:
+                    _, cursor = parser.balanced(items, cursor, '(', ')')
+            while items[cursor:cursor + 1] in (['async'], ['unsafe'], ['const']):
+                cursor += 1
+            if items[cursor:cursor + 1] == ['mod'] and items[cursor + 2:cursor + 3] == ['{']:
+                nested, index = parser.balanced(items, cursor + 2, '{', '}')
+                visit(nested)
+                continue
+            if items[cursor:cursor + 1] == ['fn'] and parser.test_attribute(attributes):
+                name = items[cursor + 1]
+                while cursor < len(items) and items[cursor] != '{':
+                    cursor += 1
+                if cursor == len(items):
+                    raise ValueError(f'{name}: missing test body')
+                body, index = parser.balanced(items, cursor, '{', '}')
+                if has_elapsed_upper_bound(body, parser):
+                    names.add(name)
+                continue
+            index = parser.skip_item(items, start)
+
+    visit(items)
+    return names
+
+
 def additional_count(package, target):
     matches = [count for owner, name, count in module.ADDITIONAL_TESTS if owner == package and name == target]
     if len(matches) != 1:
@@ -28,6 +146,87 @@ def additional_count(package, target):
 
 
 class LanePopulationTests(unittest.TestCase):
+    def assert_elapsed_budget(self, body, expected):
+        source = f'#[test] fn budget() {{ {body} }}'
+        names = elapsed_budget_names(source, module.source_parser(), set())
+        self.assertEqual(names, {'budget'} if expected else set())
+
+    def test_elapsed_budget_parser_follows_typed_duration_binding(self):
+        self.assert_elapsed_budget(
+            'let start = Instant::now(); let elapsed: Duration = start.elapsed(); '
+            'assert!(elapsed < LIMIT);', True)
+
+    def test_elapsed_budget_parser_follows_inferred_duration_binding(self):
+        self.assert_elapsed_budget(
+            'let start = Instant::now(); let elapsed = start.elapsed(); '
+            'assert!(elapsed < LIMIT);', True)
+
+    def test_elapsed_budget_parser_finds_inline_elapsed_comparison(self):
+        self.assert_elapsed_budget(
+            'let start = Instant::now(); assert!(start.elapsed() < LIMIT);', True)
+
+    def test_elapsed_budget_parser_follows_duration_as_millis(self):
+        self.assert_elapsed_budget(
+            'let start = Instant::now(); let x: Duration = start.elapsed(); '
+            'assert!(x.as_millis() < N);', True)
+
+    def test_elapsed_budget_parser_follows_instant_difference(self):
+        self.assert_elapsed_budget(
+            'let start: Instant = Instant::now(); let end = Instant::now(); '
+            'let elapsed: Duration = end - start; assert!(elapsed < LIMIT);', True)
+        self.assert_elapsed_budget(
+            'let start = Instant::now(); '
+            'assert!(Instant::now() - start < LIMIT);', True)
+
+    def test_elapsed_budget_parser_ignores_unrelated_and_lower_bounds(self):
+        self.assert_elapsed_budget(
+            'let start = Instant::now(); let elapsed: Duration = start.elapsed(); '
+            'assert!(count < LIMIT); assert!(elapsed > MINIMUM);', False)
+
+    def test_elapsed_budget_parser_handles_aliases_and_cfg(self):
+        source = '''
+#[test]
+fn direct() { let start = Instant::now(); assert!(start.elapsed() < Duration::from_secs(1)); }
+#[test]
+fn alias() { let start = Instant::now(); let elapsed = start.elapsed(); assert!(elapsed <= LIMIT); }
+#[test]
+fn nested_assert() { let start = Instant::now(); let _value = { assert!(start.elapsed() < LIMIT); 1 }; }
+#[test]
+fn lower() { let start = Instant::now(); assert!(start.elapsed() > Duration::ZERO); }
+#[test]
+fn lower_with_condition() { let start = Instant::now(); assert!(start.elapsed() > Duration::ZERO && 1 < 2); }
+#[test]
+fn text_only() { let text = "assert!(start.elapsed() < LIMIT)"; assert!(!text.is_empty()); }
+#[cfg(target_os = "macos")]
+mod mac { #[test] fn disabled() { let start = Instant::now(); assert!(start.elapsed() < LIMIT); } }
+'''
+        self.assertEqual(elapsed_budget_names(source, module.source_parser(), set()),
+                         {'direct', 'alias', 'nested_assert'})
+
+    def test_serial_budget_pins_cover_elapsed_upper_bounds(self):
+        root = MODULE_PATH.parents[2]
+        parser = module.source_parser()
+        found = []
+        sources = sorted((root / 'crates').rglob('*.rs'))
+        sources.extend(sorted((root / 'src-tauri').rglob('*.rs')))
+        packages = {}
+        features = {}
+        for source in sources:
+            crate = next(parent for parent in source.parents
+                         if (parent / 'Cargo.toml').is_file())
+            if crate not in packages:
+                packages[crate] = tomllib.loads((crate / 'Cargo.toml').read_text())['package']['name']
+                features[crate] = parser.dev_features(crate)
+            for name in elapsed_budget_names(source.read_text(), parser,
+                                             features[crate]):
+                found.append((packages[crate], name))
+        pinned = {(key.split('/')[0], name.rsplit('::', 1)[-1])
+                  for key, names in module.SERIAL_BUDGET_TESTS.items()
+                  for name in names}
+        self.assertGreater(len(found), 0)
+        self.assertEqual(len(found), len(set(found)))
+        self.assertEqual(set(found) - pinned, set())
+
     def test_workspace_runtime_pins_match_repin_population(self):
         repin_path = MODULE_PATH.with_name('repin.py')
         spec = importlib.util.spec_from_file_location('repin_for_workspace_runtime', repin_path)

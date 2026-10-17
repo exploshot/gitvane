@@ -202,10 +202,15 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     }, { toast: false })
   }
 
-  async function retryRemoteRecent(path: string): Promise<void> {
+  async function retryRemoteRecent(path: string): Promise<boolean> {
     const action = recentRetryActions.get(path)
     if (action === undefined) await openRecentRepository(path)
     else await action()
+    const endpoint = connections.endpointForRecent(path)
+    const state = openState(path)
+    return !reopeningPaths.has(path) && endpoint !== null
+      && connections.recordFor(endpoint)?.health.status === 'connected'
+      && state?.loadState === 'ready' && state.error === null
   }
 
   function upgradeRemoteRecent(path: string, endpoint: string): string | null {
@@ -241,6 +246,7 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     if (tab?.kind === REPOSITORY_TAB_KIND) workspace.setRepositoryTabRecentPath(tab.id, recentPath)
     backgroundTasks.settle(task)
     messages.dismissKey(`remote-reopen:${path}`)
+    connections.dismissRecoveredDisconnects(recentPath)
     recentRetryActions.delete(path)
   }
 

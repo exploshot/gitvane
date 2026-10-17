@@ -404,6 +404,19 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       if (record === undefined) return null
       return this.connect({ host: record.host, user: record.user ?? '', port: record.port, path: record.path, label: record.label })
     },
+    dismissRecoveredDisconnects(recentPath: string): void {
+      const key = remoteRecentRepositoryKey(recentPath)
+      if (key === null) return
+      const messages = useMessagesStore()
+      for (const record of Object.values(this.connections)) {
+        if (record.health.status !== 'disconnected') continue
+        const recordKey = remoteRecentRepositoryKey(remoteRecentRepositoryUri({
+          host: record.host, user: record.user ?? '', port: record.port,
+          path: record.path, label: record.label,
+        }))
+        if (recordKey === key) messages.dismissKey(`remote-disconnect:${record.endpoint}`)
+      }
+    },
     async reconnectAndOpen(endpoint: string): Promise<void> {
       const record = this.connections[endpoint]
       if (record === undefined || this.connecting) return
@@ -411,8 +424,9 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       const recentPath = tab?.kind === REPOSITORY_TAB_KIND ? tab.recentPath ?? null : null
       if (recentPath !== null) {
         const { useDashboardRepositoriesStore } = await import('@/stores/dashboardRepositories')
-        await useDashboardRepositoriesStore().retryRemoteRecent(recentPath)
-        useMessagesStore().dismissKey(`remote-disconnect:${endpoint}`)
+        if (await useDashboardRepositoriesStore().retryRemoteRecent(recentPath)) {
+          useMessagesStore().dismissKey(`remote-disconnect:${endpoint}`)
+        }
         return
       }
       const draft = { host: record.host, user: record.user ?? '', port: record.port, path: record.path, label: record.label }

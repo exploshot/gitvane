@@ -1,11 +1,11 @@
 import { graphData } from '@/tests/support/graphData'
-import { enableAutoUnmount, mount } from '@vue/test-utils'
-import { createPinia } from 'pinia'
+import { enableAutoUnmount, shallowMount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { defineComponent } from 'vue'
 
 import GcCommitGraphPanel from '@/components/organisms/GcCommitGraphPanel.vue'
-import { childCommit, FIXTURE_NOW_MS, rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
+import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
+import { childCommit, rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { useRepositoryStore } from '@/stores/repository'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useMessagesStore } from '@/stores/messages'
@@ -38,31 +38,27 @@ function connectedRecord(): RemoteConnectionRecord {
   }
 }
 
-const Harness = defineComponent({
-  components: { GcCommitGraphPanel },
-  setup() {
-    return { now: FIXTURE_NOW_MS }
-  },
-  template: '<div><GcCommitGraphPanel :now="now" /></div>',
-})
-
-function mountHarness() {
+function mountView() {
   const pinia = createPinia()
+  setActivePinia(pinia)
   const repository = useRepositoryStore(pinia)
   const connections = useRemoteConnectionsStore(pinia)
-  const wrapper = mount(Harness, { global: { plugins: [pinia], stubs: { GcCommitGraphList: true, GcIndexedCommitGraph: true } } })
+  const wrapper = shallowMount(GcRepositoryView, { global: { plugins: [pinia],
+    stubs: { GcCommitGraphPanel: false, GcCommitGraphList: true, GcIndexedCommitGraph: true } } })
   return { repository, connections, wrapper }
 }
 
 describe('a terminal remote disconnect keeps already-rendered commit graph data', () => {
   it('retains every already-rendered row and publishes a recovery message after a transport-lost disconnect', async () => {
-    const { repository, connections, wrapper } = mountHarness()
+    const { repository, connections, wrapper } = mountView()
     connections.$patch({ connections: { [ENDPOINT]: connectedRecord() } })
     const seededCommits = [childCommit, rootCommit]
     expect(seededCommits.length).toBeGreaterThan(0)
     repository.$patch({ repoPath: ENDPOINT, commitGraph: seededCommits, commitGraphLayout: graphData(seededCommits).layout, loadState: 'ready' })
     await wrapper.vm.$nextTick()
 
+    expect(wrapper.get('[data-ui="repo.workspace"]').exists()).toBe(true)
+    expect(wrapper.getComponent(GcCommitGraphPanel).exists()).toBe(true)
     const before = wrapper.getComponent({ name: LIST_NAME }).props('commits')
     expect(before).toHaveLength(seededCommits.length)
 
@@ -80,6 +76,7 @@ describe('a terminal remote disconnect keeps already-rendered commit graph data'
     const recovery = useMessagesStore().items.filter(item => item.identity.kind === 'remote-disconnect')
     expect(recovery).toHaveLength(1)
     expect(recovery[0]?.action).toBeDefined()
+    expect(wrapper.findComponent({ name: 'GcRemoteConnectionBanner' }).exists()).toBe(false)
     expect(wrapper.find('[data-ui="remote-connection.connect-again"]').exists()).toBe(false)
     expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
     expect(wrapper.find('[aria-modal]').exists()).toBe(false)

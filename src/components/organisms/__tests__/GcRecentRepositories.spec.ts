@@ -45,6 +45,15 @@ const REMOTE_DRAFT = { host: 'remote-host', user: 'ada', port: 22, path: '/home/
 const REMOTE_RECENT_URI = remoteRecentRepositoryUri(REMOTE_DRAFT)
 const REMOTE_SESSION_ID = 'session_a_1234567'
 const REMOTE_ENDPOINT = `remote://${REMOTE_SESSION_ID.length}-${REMOTE_SESSION_ID}-incarnation_12345/grant_12345678901`
+const RECONNECTED_SESSION_ID = 'session_b_1234567'
+const RECONNECTED_ENDPOINT = `remote://${RECONNECTED_SESSION_ID.length}-${RECONNECTED_SESSION_ID}-incarnation_12345/grant_12345678901`
+
+function remoteCatalog(sessionId: string, endpoint: string) {
+  return { status: 'ok', data: { schemaVersion: 1, sessionId,
+    incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+    repositories: [{ endpoint, grantId: 'grant_12345678901',
+      label: REMOTE_DRAFT.label, repositoryPath: REMOTE_DRAFT.path }] } }
+}
 
 enableAutoUnmount(afterEach)
 beforeEach(() => {
@@ -398,13 +407,11 @@ describe('GcRecentRepositories', () => {
   })
 
   it('reconnects a disconnected recent tab from its message even when cached repository data is ready', async () => {
-    const { wrapper, recent, repository, messages, pinia } = mountRecent()
+    const { wrapper, recent, repository, messages, toasts, pinia } = mountRecent()
     recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
-    connect.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, sessionId: REMOTE_SESSION_ID,
-      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
-      repositories: [{ endpoint: REMOTE_ENDPOINT, grantId: 'grant_12345678901',
-        label: REMOTE_DRAFT.label, repositoryPath: REMOTE_DRAFT.path }] } })
-    vi.spyOn(repository, 'loadRepository').mockImplementation(async repoPath => {
+    connect.mockResolvedValueOnce(remoteCatalog(REMOTE_SESSION_ID, REMOTE_ENDPOINT))
+      .mockResolvedValueOnce(remoteCatalog(RECONNECTED_SESSION_ID, RECONNECTED_ENDPOINT))
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async repoPath => {
       repository.$patch({ repoPath, loadState: 'ready', error: null })
       return { status: 'ready' }
     })
@@ -417,12 +424,56 @@ describe('GcRecentRepositories', () => {
     connections.applyEvent({ schemaVersion: 1, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
       incarnation: 'incarnation_12345', event: { type: 'disconnected', reason: 'transportLost', cause: null } })
     expect(messages.items).toHaveLength(1)
+    expect(toasts.items).toHaveLength(1)
     expect(messages.items[0]?.action).toBeDefined()
     await messages.items[0]?.action?.run()
     await flushPromises()
 
     expect(connect).toHaveBeenCalledTimes(2)
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(load).toHaveBeenLastCalledWith(RECONNECTED_ENDPOINT, expect.any(String), false, false)
     expect(messages.items).toHaveLength(0)
+    expect(toasts.items).toHaveLength(0)
+  })
+
+  it('keeps disconnect recovery available while a recent reopen is already running', async () => {
+    const { wrapper, recent, repository, messages, toasts, pinia } = mountRecent()
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
+    connect.mockResolvedValueOnce(remoteCatalog(REMOTE_SESSION_ID, REMOTE_ENDPOINT))
+      .mockResolvedValueOnce(remoteCatalog(RECONNECTED_SESSION_ID, RECONNECTED_ENDPOINT))
+    let finishLoad: () => void = () => {}
+    let loads = 0
+    vi.spyOn(repository, 'loadRepository').mockImplementation(async repoPath => {
+      loads += 1
+      if (loads === 2) await new Promise<void>(resolve => { finishLoad = resolve })
+      repository.$patch({ repoPath, loadState: 'ready', error: null })
+      return { status: 'ready' }
+    })
+    await wrapper.vm.$nextTick()
+    await wrapper.get('.repo-open').trigger('click')
+    await flushPromises()
+
+    const connections = useRemoteConnectionsStore(pinia)
+    connections.applyEvent({ schemaVersion: 1, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', event: { type: 'disconnected', reason: 'transportLost', cause: null } })
+    expect(messages.items).toHaveLength(1)
+    expect(toasts.items).toHaveLength(1)
+
+    await wrapper.get('.repo-open').trigger('click')
+    await flushPromises()
+    expect(connect).toHaveBeenCalledTimes(2)
+    expect(loads).toBe(2)
+    await messages.items[0]?.action?.run()
+
+    expect(messages.items).toHaveLength(1)
+    expect(toasts.items).toHaveLength(1)
+    expect(connect).toHaveBeenCalledTimes(2)
+
+    finishLoad()
+    await flushPromises()
+    expect(messages.items).toHaveLength(0)
+    expect(toasts.items).toHaveLength(0)
+    expect(connect).toHaveBeenCalledTimes(2)
   })
 
   it('shows remote reconnect progress only in Background jobs', async () => {

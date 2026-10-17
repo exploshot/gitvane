@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
+import { useToastStore } from '@/stores/toasts'
 import type { IpcError, Result, SshConfigHosts } from '@/types/generated/bindings'
 
 const { listSshConfigHosts } = vi.hoisted(() => ({ listSshConfigHosts: vi.fn() }))
@@ -65,12 +66,14 @@ describe('useSshConfigHosts', () => {
     await sshHosts.load()
     const messages = useMessagesStore()
     expect(messages.items).toHaveLength(1)
+    expect(useToastStore().items).toHaveLength(1)
 
     await messages.items[0]?.action?.run()
     expect(listSshConfigHosts).toHaveBeenCalledTimes(2)
     expect(sshHosts.state.value).toBe('loaded')
     expect(sshHosts.hosts.value).toHaveLength(1)
     expect(messages.items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
   })
 
   it('reports an absent config as an empty, readable list, not an error', async () => {

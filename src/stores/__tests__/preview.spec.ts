@@ -143,6 +143,28 @@ beforeEach(() => {
 })
 
 describe('preview store', () => {
+  it('publishes one source absence notice from the mounted preview panel', async () => {
+    const path = 'src/Missing.vue'
+    const wrapper = mount(GcPreviewPanel, { props: { tabId: TAB, repositoryPath: REPOSITORY,
+      pullRequestId: PULL_REQUEST, revision: REVISION, width: PREVIEW_PANEL_DEFAULT_WIDTH_PX,
+      selectedPath: path, selectedSourceAbsent: true } })
+    await flushPromises()
+    expect(useMessagesStore().items.filter(item => item.text === PREVIEW_COPY.sourceAbsentAtRevision(path))).toHaveLength(1)
+    await wrapper.setProps({ selectedSourceAbsent: false })
+    await wrapper.setProps({ selectedSourceAbsent: true })
+    expect(useMessagesStore().items.filter(item => item.text === PREVIEW_COPY.sourceAbsentAtRevision(path))).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('records a comparison stop failure once in Background jobs and the message centre', () => {
+    const store = usePreviewStore()
+    const observation = { tabId: TAB, repoPath: REPOSITORY, stale: false, stopError: true, configurationError: null }
+    store.inspectComparison(observation)
+    store.inspectComparison(observation)
+    expect(useMessagesStore().items.filter(item => item.text === PREVIEW_COPY.stopRequired)).toHaveLength(1)
+    expect(useBackgroundTasksStore().failures.filter(item => item.message === PREVIEW_COPY.stopRequired)).toHaveLength(1)
+  })
+
   it('publishes one repository loss message with the full preview consumer mounted', async () => {
     api.resolvePreviewIdentity.mockResolvedValueOnce({ kind: 'unavailable', value: 'repository' })
     const wrapper = mount(GcPreviewPanel, { props: { tabId: TAB, repositoryPath: REPOSITORY,

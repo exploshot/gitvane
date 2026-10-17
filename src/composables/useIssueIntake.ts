@@ -1,5 +1,5 @@
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
-import { useIssueIntakeRequests } from '@/composables/useIssueIntakeRequests';
+import { useIssueIntakeRequestsStore } from '@/stores/issueIntakeRequests';
 import { useIssueIntakeRows } from '@/composables/useIssueIntakeRows';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { retryCredentialStore } from '@/api/credentialStore';
@@ -12,7 +12,6 @@ import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask';
 import { resolveRepositoryIssueProviderLink } from '@/composables/repositoryProviderLink';
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents';
 import { issueWorkBranchName, parseIssueReferences, referenceMatchesRepository } from '@/composables/issueReferences';
-import { trackerFailureDetail } from '@/composables/issueErrors';
 import { classifyProviderRepositoryError } from '@/composables/providerRepositoryErrors';
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink';
 import { ISSUE_FILTER_IDS, ISSUE_ROW_HEIGHT_PX, ISSUE_SOURCE_WIDTH_PX, ISSUE_SORT_IDS, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_SYNC_INTERVAL_MS, ISSUE_SYNC_MINIMUM_DELAY_MS, ISSUE_WORK_START_POINT, ISSUE_WORK_SLUG_MAX_LENGTH, ISSUE_WORK_EMPTY_SLUG, REPOSITORY_ISSUES_COPY as copy } from '@/constants/repositoryIssues';
@@ -132,29 +131,14 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
     trackerDetail.value = { kind: 'loading' }
     trackerDetailFailureCode.value = null
     if (path === null) { trackerDetail.value = { kind: 'unavailable', reason: copy.unavailable }; return }
-    try {
-      const result = await commands.getIssueTrackerPreview(path, entry.issue.connectionId, entry.issue.issueId)
-      if (request !== detailRequest.value || path !== props.repoPath || selectedRow.value?.key !== entry.key) return
-      if (result.status === 'error') {
-        if (classifyProviderRepositoryError(result.error) === 'unavailable') { unavailableRepository(result.error); return }
-        trackerDetailFailureCode.value = ipcErrorCode(result.error) ?? null
-        trackerDetail.value = { kind: 'unavailable', reason: copy.connectionUnavailable }
-        return
-      }
-      const outcome = result.data
-      const identity = outcome.kind === 'found' ? outcome.issue : outcome
-      if (identity.connectionId !== entry.issue.connectionId || identity.issueId !== entry.issue.issueId) {
-        trackerDetail.value = { kind: 'unavailable', reason: copy.invalidResponse }
-      } else if (outcome.kind === 'found') trackerDetail.value = { kind: 'ready', issue: outcome.issue }
-      else trackerDetail.value = { kind: 'unavailable', reason: outcome.kind === 'notFound' ? copy.issueNotFound
-        : outcome.kind === 'signInRequired' ? copy.signInRequired : trackerFailureDetail(outcome.reason) }
-    } catch (error) {
-      if (request === detailRequest.value && path === props.repoPath && selectedRow.value?.key === entry.key) {
-        if (classifyProviderRepositoryError(error) === 'unavailable') { unavailableRepository(error); return }
-        trackerDetailFailureCode.value = ipcErrorCode(error) ?? null
-        trackerDetail.value = { kind: 'unavailable', reason: copy.connectionUnavailable }
-      }
+    const result = await useIssueIntakeRequestsStore().trackerDetail(path, entry.issue.connectionId, entry.issue.issueId,
+      () => request === detailRequest.value && path === props.repoPath && selectedRow.value?.key === entry.key)
+    if (result.kind === 'unavailableRepository') { unavailableRepository(result.reason); return }
+    if (result.kind === 'failed') {
+      trackerDetailFailureCode.value = result.code
+      trackerDetail.value = { kind: 'unavailable', reason: result.reason }
     }
+    if (result.kind === 'ready') trackerDetail.value = { kind: 'ready', issue: result.issue }
   }
   watch([selectedKey, () => props.repoPath, () => selectedRow.value?.issue], () => { void loadTrackerDetail() }, { flush: 'sync' })
   const syncTooltip = computed(() => {
@@ -196,7 +180,7 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
     repoPath: () => props.repoPath, subject: () => selectedRow.value?.kind === 'tracker' ? copy.detailLoading : copy.details,
     identityKey: () => JSON.stringify([props.repoPath, selectedKey.value, detailRequest.value]),
     failure: () => selectedRow.value?.kind === 'tracker' && trackerDetail.value.kind === 'unavailable' ? trackerDetail.value.reason : null,
-    failureCode: () => trackerDetailFailureCode.value })
+    failureCode: () => trackerDetailFailureCode.value, publishMessage: false })
 
   function clearSyncTimer(): void { if (syncTimer !== undefined) clearTimeout(syncTimer); syncTimer = undefined }
   function scheduleSync(): void {
@@ -220,7 +204,7 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
   }
 
   const { failure, credentialStoreUnavailable, unavailableRepository,
-    loadMentionedIssues, loadTrackers, loadMentions, loadPage } = useIssueIntakeRequests({
+    loadMentionedIssues, loadTrackers, loadMentions, loadPage } = useIssueIntakeRequestsStore().create({
     props, state, issues, trackerIssues, mentionedProviderIssues, mentionedTrackerIssues,
     lookupFailures, trackerBindings, trackerLoading, trackerError, trackerOffsets, trackerPages,
     trackerHosts, trackerSources, mentioned, mentionsReady, providerListReady, trackerListReady, filter,

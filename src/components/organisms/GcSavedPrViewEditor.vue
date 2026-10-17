@@ -9,7 +9,7 @@ import { computed, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
-import { savedPrViewDraftToQuery, savedPrViewQueryToDraft, savedPrViewRejectedToDraft } from '@/composables/savedPrViewFilter'
+import { savedPrViewDraftToQuery, savedPrViewQueryToDraft } from '@/composables/savedPrViewFilter'
 import { useDebouncedFn } from '@/composables/useDebouncedFn'
 import type { SavedPrViewDraftClause } from '@/composables/savedPrViewFilter'
 import type { SavedPrViewEntry } from '@/composables/savedPrViewOrder'
@@ -26,7 +26,6 @@ import {
 } from '@/constants/savedPrViews'
 import type { SavedPrViewClauseField } from '@/constants/savedPrViews'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { savedPrViewErrorMessage } from '@/utils/savedPrViewError'
 import type { PrQuery, SavedPrViewInput, SavedPrViewMatchPreview } from '@/types/generated/bindings'
 
@@ -51,17 +50,12 @@ const operator = ref<'and' | 'or'>('and')
 const rawMode = ref(false)
 const rawQuery = ref('')
 const rejectedClauses = ref<string[]>([])
-const backgroundTasks = useBackgroundTasksStore()
-backgroundTasks.observeNotices(() => rejectedClauses.value, clauses => clauses.map(clause => ({
-  kind: 'message', input: { key: JSON.stringify([props.savedId ?? props.namespace, clause]),
-    severity: 'error', source: SAVED_PR_VIEW_COPY.editTitle, text: clause },
-})))
 const preview = ref<SavedPrViewMatchPreview | null>(null)
 const previewing = ref(false)
 const previewError = ref<string | null>(null)
 useStoreStatusTask({ kind: 'component-progress', active: () => previewing.value,
   subject: () => SAVED_PR_VIEW_COPY.previewPending, identityKey: () => props.savedId ?? props.namespace,
-  failure: () => previewError.value })
+  failure: () => previewError.value, publishMessage: false })
 let previewGeneration = 0
 
 function defaultClause(): SavedPrViewDraftClause {
@@ -98,7 +92,7 @@ const previewLabel = computed<string>(() => {
 })
 
 const debouncedPreview = useDebouncedFn((next: PrQuery, generation: number) => {
-  void store.previewMatches(next).then((matched) => {
+  void store.previewDraftMatches(next, props.savedId ?? props.namespace, () => generation === previewGeneration).then((matched) => {
     if (generation !== previewGeneration) return
     preview.value = matched
     previewing.value = false
@@ -129,7 +123,7 @@ function reset(): void {
   }
   name.value = entry.name
   if (entry.kind === 'rejected') {
-    const repair = savedPrViewRejectedToDraft(entry.rejection)
+    const repair = store.rejectedDraft(entry)
     rawMode.value = repair.rawMode
     rawQuery.value = repair.rawQuery
     operator.value = repair.operator

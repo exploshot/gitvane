@@ -1,4 +1,5 @@
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
+import { defineStore } from 'pinia'
 import { type Ref } from 'vue';
 import { commands } from '@/api/ipcCommands';
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore';
@@ -67,7 +68,36 @@ interface IssueIntakeRequestsContext {
   clearSyncTimer: () => void
   scheduleSync: () => void
 }
-export function useIssueIntakeRequests(context: IssueIntakeRequestsContext) {
+export const useIssueIntakeRequestsStore = defineStore('issueIntakeRequests', () => {
+async function trackerDetail(path: string, connectionId: string, issueId: string, isCurrent: () => boolean): Promise<
+  { kind: 'stale' } | { kind: 'unavailableRepository'; reason: unknown }
+  | { kind: 'failed'; reason: string; code: string | null } | { kind: 'ready'; issue: TrackerIssuePreview }> {
+  const fail = (reason: string, code: string | null) => {
+    useMessagesStore().add({ key: JSON.stringify(['issue-detail', path, connectionId, issueId]),
+      failure: { kind: 'issues', repository: path, provider: connectionId, code: code ?? undefined },
+      severity: 'error', source: copy.title, text: reason })
+    return { kind: 'failed' as const, reason, code }
+  }
+  try {
+    const result = await commands.getIssueTrackerPreview(path, connectionId, issueId)
+    if (!isCurrent()) return { kind: 'stale' }
+    if (result.status === 'error') {
+      if (classifyProviderRepositoryError(result.error) === 'unavailable') return { kind: 'unavailableRepository', reason: result.error }
+      return fail(copy.connectionUnavailable, ipcErrorCode(result.error) ?? null)
+    }
+    const outcome = result.data
+    const identity = outcome.kind === 'found' ? outcome.issue : outcome
+    if (identity.connectionId !== connectionId || identity.issueId !== issueId) return fail(copy.invalidResponse, null)
+    if (outcome.kind === 'found') return { kind: 'ready', issue: outcome.issue }
+    return fail(outcome.kind === 'notFound' ? copy.issueNotFound
+      : outcome.kind === 'signInRequired' ? copy.signInRequired : trackerFailureDetail(outcome.reason), null)
+  } catch (error) {
+    if (!isCurrent()) return { kind: 'stale' }
+    if (classifyProviderRepositoryError(error) === 'unavailable') return { kind: 'unavailableRepository', reason: error }
+    return fail(copy.connectionUnavailable, ipcErrorCode(error) ?? null)
+  }
+}
+function create(context: IssueIntakeRequestsContext) {
   const { props, state, issues, trackerIssues, mentionedProviderIssues, mentionedTrackerIssues,
     lookupFailures, trackerBindings, trackerLoading, trackerError, trackerOffsets, trackerPages,
     trackerHosts, trackerSources, mentioned, mentionsReady, providerListReady, trackerListReady, filter,
@@ -490,3 +520,5 @@ export function useIssueIntakeRequests(context: IssueIntakeRequestsContext) {
   return { failure, credentialStoreUnavailable, unavailableRepository,
     loadMentionedIssues, loadTrackers, loadMentions, loadPage }
 }
+return { create, trackerDetail }
+})

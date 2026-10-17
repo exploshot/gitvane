@@ -145,6 +145,7 @@ interface PullRequestInboxState {
 }
 
 export const EMPTY_PR_INBOX_FILTER: PrInboxFilter = { query: null, includeDrafts: true }
+const PR_FACT_REFRESH_ERROR_KEY = 'pr-fact-refresh-error'
 
 export function prInboxFilterFromFields(fields: PrInboxFilterFields, includeDrafts: boolean): PrInboxFilter {
   const clauses = [
@@ -281,6 +282,13 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
     },
   },
   actions: {
+    reportFactRefreshFailure(subject: string, outcome: 'syncFailed' | 'targetListingFailed' | 'listener', errorCode?: string): void {
+      const failureSubject = JSON.stringify([subject, outcome, errorCode ?? null])
+      useMessagesStore().add({ key: `${PR_FACT_REFRESH_ERROR_KEY}:${failureSubject}`,
+        identity: { kind: 'pr-fact-refresh', subject: failureSubject },
+        failure: errorCode === undefined ? undefined : { kind: 'pr-fact-refresh', code: errorCode },
+        severity: 'error', source: PR_DASHBOARD_COPY.heading, text: PR_DASHBOARD_COPY.syncError }, { toast: false })
+    },
     reportDashboardEventError(message: string): void {
       useMessagesStore().add({ key: DASHBOARD_PR_EVENT_ERROR_KEY,
         identity: { kind: 'pr-inbox-load', subject: DASHBOARD_PR_EVENT_ERROR_KEY },
@@ -497,7 +505,10 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
           ? PR_INBOX_COPY.invalidPayload : PR_INBOX_COPY.operationFailed
         useMessagesStore().add({ key: 'pr-inbox-status-refresh',
           identity: { kind: 'pr-inbox-status-refresh', subject: bucket ?? 'all' },
-          severity: 'error', source: PR_INBOX_COPY.tabs, text: this.statusRefreshError })
+          severity: 'error', source: PR_INBOX_COPY.tabs, text: this.statusRefreshError,
+          action: { label: PR_INBOX_COPY.refresh,
+            disabled: () => this.bucket !== bucket || this.filter !== filter,
+            run: async () => { await this.refreshAccountStatuses() } } })
       }
     },
     async sweep(): Promise<void> {

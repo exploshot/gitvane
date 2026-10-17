@@ -109,6 +109,16 @@ beforeEach(() => {
 })
 
 describe('dependency integration', () => {
+  it('publishes one analysis failure from a mounted consumer', async () => {
+    commands.analyzeDependencies.mockResolvedValue({ status: 'error', error: { code: 'transport', message: 'Analysis failed' } })
+    const context: DependencyDiffContext = { repoPath: REPO, reviewTabId: null, headRevision: HEAD, baseRevision: BASE,
+      path: PATH, hunks: historyFile.hunks, surface: 'history' }
+    const wrapper = mount(GcDependencyDiffInsights, { props: { context } })
+    await flushPromises()
+    expect(commands.analyzeDependencies).toHaveBeenCalledTimes(1)
+    expect(useMessagesStore().items.filter(item => item.text === 'Analysis failed')).toHaveLength(1)
+    wrapper.unmount()
+  })
   it('registers and settles one popover inspection task without inline loading status', async () => {
     const wrapper = history()
     await flushPromises()

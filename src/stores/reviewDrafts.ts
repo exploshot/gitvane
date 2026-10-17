@@ -4,13 +4,14 @@ import { REVIEW_REPOSITORY_AUTHORIZATION, REVIEW_REPOSITORY_NOT_FOUND, REVIEW_RE
 import { REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 
 import { errorMessage } from '@/utils/ipcError'
-import { MAX_REVIEW_COMPOSER_BODIES_PER_PR, REVIEW_DRAFT_COPY, REVIEW_DRAFT_SAVE_DELAY_MS } from '@/constants/reviewDrafts'
+import { MAX_REVIEW_COMPOSER_BODIES_PER_PR, MAX_REVIEW_SUMMARY_BYTES, REVIEW_DRAFT_COPY, REVIEW_DRAFT_SAVE_DELAY_MS } from '@/constants/reviewDrafts'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { resolveDiffSide, resolveLineNumber } from '@/composables/useAnchorContext'
 import { parseProviderPatch } from '@/composables/useProviderPatch'
 import { reportReviewRepositoryGrantRecoveries } from '@/composables/reportReviewRepositoryGrantRecoveries'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { commands } from '@/api/ipcCommands'
 import { IpcApiError } from '@/api/ipcResult'
 import type {
@@ -229,8 +230,22 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
     pullRequestRetryStates: {} as Record<string, 'waiting' | 'attempted'>,
     orphanedAnchors: {} as Record<string, string[]>,
     composerBodies: {} as Record<string, Record<string, ComposerDraft>>,
+    summaryValidationInvalid: false,
   }),
   actions: {
+    validateSummary(summary: string): boolean {
+      if (new TextEncoder().encode(summary).byteLength <= MAX_REVIEW_SUMMARY_BYTES) {
+        this.summaryValidationInvalid = false
+        return true
+      }
+      if (!this.summaryValidationInvalid) {
+        this.summaryValidationInvalid = true
+        useBackgroundTasksStore().recordFailure({ kind: 'component-progress',
+          subject: REVIEW_DRAFT_COPY.finishReviewTitle, identityKey: 'summary' },
+          REVIEW_DRAFT_COPY.summaryTooLong, null, true)
+      }
+      return false
+    },
     publishCommentFailure(id: string, path: string | null, failure: string): void {
       useMessagesStore().add({ key: `${id}:${path}:${failure}`, severity: 'error',
         source: REVIEW_DRAFT_COPY.addComment, text: failure, detail: path ?? undefined })

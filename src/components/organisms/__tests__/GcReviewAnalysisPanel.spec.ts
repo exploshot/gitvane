@@ -7,6 +7,7 @@ import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.
 import { getOwnershipGaps, type OwnershipGaps } from '@/api/ownershipGaps'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
+import { useReviewHotspotsStore } from '@/stores/reviewHotspots'
 import { commands, type IpcError, type ReviewAnalysis, type ReviewAnalysisManifest, type ReviewDensity, type ReviewNodeId, type SetReviewNodesExpandedRequest } from '@/types/generated/bindings'
 import { expansionNodeKey } from '@/composables/useReviewDensity'
 import {
@@ -287,6 +288,7 @@ describe('GcReviewAnalysisPanel', () => {
   })
 
   it('shows a typed hotspot scope refusal as an error', async () => {
+    const load = vi.spyOn(useReviewHotspotsStore(), 'load')
     const repository = useRepositoryStore()
     repository.registerTab('hotspot-scope-refusal')
     repository.$patch({ repoPath: '/repo', loadState: 'ready' })
@@ -299,7 +301,10 @@ describe('GcReviewAnalysisPanel', () => {
     await flushPromises()
     expect(wrapper.find('.review-analysis-panel > .review-analysis-unavailable').exists()).toBe(false)
     expect(wrapper.find('.review-analysis-error').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text.includes('not open in this session'))).toBe(true)
+    expect(load).toHaveBeenCalledOnce()
+    const failures = useMessagesStore().items.filter(item => item.text.includes('not open in this session'))
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
   })
 
   it.each(['returned', 'rejected'] as const)('keeps a %s superseded hotspot silent', async outcome => {

@@ -400,8 +400,16 @@ describe('pull request inbox store', () => {
     expect(toastStore.items.find(toast => toast.key === PR_INBOX_LOAD_ERROR_TOAST_KEY)?.id).toBe(toastId)
     expect(useMessagesStore().items.filter(message => message.key === 'pr-inbox-status-refresh')).toHaveLength(1)
     expect(useMessagesStore().items.find(message => message.key === 'pr-inbox-status-refresh')?.count).toBe(2)
+    expect(useMessagesStore().items.find(message => message.key === 'pr-inbox-status-refresh')?.action?.label).toBe(PR_INBOX_COPY.refresh)
     expect(toastStore.items.find(toast => toast.key === 'pr-inbox-status-refresh')?.message)
       .toBe(`${PR_INBOX_COPY.operationFailed} (${MESSAGE_COPY.repeated(2)})`)
+
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [])))
+    const failure = useMessagesStore().items.find(message => message.key === 'pr-inbox-status-refresh')
+    if (failure === undefined) throw new Error('Expected account status failure')
+    await useMessagesStore().act(failure.id)
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(4)
+    expect(store.statusRefreshError).toBeNull()
   })
 
   it('discards account status returned after a newer full load', async () => {

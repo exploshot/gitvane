@@ -99,6 +99,17 @@ function publishInsight(insight: DependencyInsight, subject: string): void {
       source: DEPENDENCY_DETAIL_COPY.releases, text: DEPENDENCY_RELEASE_COPY[insight.releases.state] })
   }
 }
+function publishPopoverInsight(insight: DependencyInsight, subject: string): void {
+  const status = insight.status === 'clear' && insight.provenance.freshness !== 'fresh'
+    ? insight.provenance.freshness : insight.status
+  const detail = [insight.unsupportedReason, dependencyFailureReason(insight)].filter((value): value is string => value !== null).join('\n')
+  if (status !== 'clear' || detail !== '') useMessagesStore().add({ key: `dependency-popover:${subject}`,
+    identity: { kind: 'dependency-popover', subject }, severity: 'warning',
+    source: DEPENDENCY_DETAIL_COPY.security, text: DEPENDENCY_STATUS_COPY[status], detail: detail || undefined })
+  if (insight.releases.state === 'offline' || insight.releases.state === 'unsupported') useMessagesStore().add({
+    key: `dependency-popover:${subject}:releases`, identity: { kind: 'dependency-popover', subject: `${subject}:releases` },
+    severity: 'warning', source: DEPENDENCY_DETAIL_COPY.releases, text: DEPENDENCY_RELEASE_COPY[insight.releases.state] })
+}
 export function sameDependencyIdentity(left: DependencyIdentity, right: DependencyIdentity): boolean {
   return left.ecosystem === right.ecosystem && left.name === right.name && left.aliasOf === right.aliasOf
     && left.source === right.source && left.manifestPath === right.manifestPath && left.workspaceRoot === right.workspaceRoot
@@ -161,6 +172,45 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
     detail: empty(), comparison: empty(), report: empty(), corpus: empty(),
   }),
   actions: {
+    publishDiffStatus(subject: string, status: DependencyViewStatus, message: string | null): void {
+      if (status === 'clear' || status === 'loading' || status === 'absent' || message !== null) return
+      useMessagesStore().add({ key: `dependency-diff:${subject}:status`,
+        identity: { kind: 'dependency-insight', subject: `${subject}:diff-status` },
+        severity: 'warning', source: DEPENDENCY_STATUS_COPY.loading, text: DEPENDENCY_STATUS_COPY[status] })
+    },
+    publishDiffFailure(subject: string, message: string): void {
+      useMessagesStore().add({ key: `dependency-diff:${subject}:failure`,
+        identity: { kind: 'dependency-insight', subject: `${subject}:diff-failure` },
+        severity: 'error', source: DEPENDENCY_STATUS_COPY.loading, text: message })
+    },
+    publishDiffMapping(subject: string): void {
+      useMessagesStore().add({ key: `dependency-diff:${subject}:mapping`,
+        identity: { kind: 'dependency-insight', subject: `${subject}:diff-mapping` },
+        severity: 'warning', source: DEPENDENCY_INTEGRATION_COPY.history, text: DEPENDENCY_INTEGRATION_COPY.spanUnavailable })
+    },
+    async loadPopover(subject: string, identity: DependencyIdentity, version: string | null,
+      fetchInsight: (identity: DependencyIdentity, version: string | null) => Promise<DependencyInsight>,
+      isCurrent: () => boolean,
+    ): Promise<{ kind: 'ready'; insight: DependencyInsight } | { kind: 'invalid' | 'failed' | 'stale' }> {
+      try {
+        const insight = await fetchInsight(identity, version)
+        if (!isCurrent()) return { kind: 'stale' }
+        if (!sameDependencyIdentity(insight.identity, identity) || (insight.resolved?.version ?? null) !== version) {
+          useMessagesStore().add({ key: `dependency-popover:${subject}`,
+            identity: { kind: 'dependency-popover', subject }, severity: 'error',
+            source: DEPENDENCY_DETAIL_COPY.security, text: DEPENDENCY_DETAIL_COPY.identityMismatch })
+          return { kind: 'invalid' }
+        }
+        publishPopoverInsight(insight, subject)
+        return { kind: 'ready', insight }
+      } catch (reason: unknown) {
+        if (!isCurrent()) return { kind: 'stale' }
+        useMessagesStore().add({ key: `dependency-popover:${subject}`,
+          identity: { kind: 'dependency-popover', subject }, severity: 'error',
+          source: DEPENDENCY_DETAIL_COPY.security, text: errorMessage(reason, DEPENDENCY_DETAIL_COPY.failed) })
+        return { kind: 'failed' }
+      }
+    },
     startCorpusEvents(): void {
       const runtime = this as typeof this & CorpusRuntime
       if (!isTauri() || runtime[corpusEventsKey] !== undefined) return

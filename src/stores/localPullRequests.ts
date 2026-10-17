@@ -6,6 +6,9 @@ import { ephemeralJobId } from '@/utils/jobId'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
+import { LOCAL_AGENT_REVIEW_COPY } from '@/constants/localAgentReview'
+import { getLocalAgentReviewCapability, listLocalAgentReviews, settleLocalAgentSuggestion, startLocalAgentReview } from '@/api/localAgentReview'
+import type { AgentReviewUnavailable, LocalAgentReviewIdentity, LocalAgentReviewReport } from '@/api/localAgentReview'
 import { PULL_REQUEST_ERROR_COPY, PULL_REQUEST_ERROR_TOAST_KEYS } from '@/constants/pullRequestErrors'
 import { startAgentRun } from '@/api/agentRuns'
 import { AGENT_AUTHOR_INSTRUCTIONS_MAX_BYTES, AGENT_AUTHOR_REVISION_PREFIX, AGENT_AUTHOR_RUN_ID_PATTERN, AGENT_RUN_COPY } from '@/constants/agentRuns'
@@ -33,6 +36,9 @@ import type {
   DiffFile,
   LocalCheckRun,
   LocalCheckVerdict,
+  LocalAgentReviewListOutcome,
+  LocalAgentReviewOutcome,
+  LocalAgentSuggestionOutcome,
   LocalMergeRefusal,
   LocalMergeStrategy,
   LocalPullRequestRecord,
@@ -160,6 +166,78 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
     reviews: {},
   }),
   actions: {
+    async loadAgentReports(tabId: string, identity: LocalAgentReviewIdentity, current: () => boolean,
+      retry: () => void): Promise<{ capable: boolean; result: LocalAgentReviewListOutcome } | null> {
+      try {
+        const [capable, result] = await Promise.all([getLocalAgentReviewCapability(), listLocalAgentReviews(identity)])
+        if (!current()) return null
+        if (result.kind === 'unavailable') this.reportAgentUnavailable(tabId,
+          { repoPath: identity.repositoryPath, localPullRequestId: identity.localPullRequestId }, 'list', result.data, retry)
+        return { capable, result }
+      } catch {
+        if (!current()) return null
+        const reason = 'storageUnavailable'
+        this.reportAgentUnavailable(tabId, { repoPath: identity.repositoryPath,
+          localPullRequestId: identity.localPullRequestId }, 'list', reason, retry)
+        return { capable: false, result: { kind: 'unavailable', data: reason } }
+      }
+    },
+    async runAgentReview(tabId: string, identity: LocalAgentReviewIdentity, revision: string,
+      current: () => boolean, retry: () => void): Promise<LocalAgentReviewOutcome | null> {
+      try {
+        await this.runChecks(tabId)
+        if (!current()) return null
+        const result = await startLocalAgentReview(identity, revision)
+        if (!current()) return null
+        if (result.kind === 'unavailable') this.reportAgentUnavailable(tabId,
+          { repoPath: identity.repositoryPath, localPullRequestId: identity.localPullRequestId }, 'run', result.data, retry)
+        return result
+      } catch {
+        if (!current()) return null
+        const reason = 'runtimeUnavailable'
+        this.reportAgentUnavailable(tabId, { repoPath: identity.repositoryPath,
+          localPullRequestId: identity.localPullRequestId }, 'run', reason, retry)
+        return { kind: 'unavailable', data: reason }
+      }
+    },
+    async settleAgentReviewSuggestion(tabId: string, identity: LocalAgentReviewIdentity, revision: string,
+      suggestionId: string, accept: boolean, current: () => boolean, retry: () => void): Promise<LocalAgentSuggestionOutcome | null> {
+      try {
+        const result = await settleLocalAgentSuggestion(identity, revision, suggestionId, accept)
+        if (!current()) return null
+        if (result.kind === 'unavailable') this.reportAgentUnavailable(tabId,
+          { repoPath: identity.repositoryPath, localPullRequestId: identity.localPullRequestId }, 'settle', result.data, retry)
+        return result
+      } catch {
+        if (!current()) return null
+        const reason = 'storageUnavailable'
+        this.reportAgentUnavailable(tabId, { repoPath: identity.repositoryPath,
+          localPullRequestId: identity.localPullRequestId }, 'settle', reason, retry)
+        return { kind: 'unavailable', data: reason }
+      }
+    },
+    reportStaleAgentSuggestions(identity: LocalPullRequestIdentity, reports: readonly LocalAgentReviewReport[], revision: string | undefined): void {
+      const tasks = useBackgroundTasksStore()
+      for (const report of reports) {
+        for (const suggestion of report.suggestions) {
+          if (suggestion.state === 'pending' && suggestion.sourceRevisionOid !== revision) {
+            tasks.warn({ kind: 'component-progress', repoPath: identity.repoPath,
+              subject: LOCAL_AGENT_REVIEW_COPY.tab, identityKey: suggestion.id }, LOCAL_AGENT_REVIEW_COPY.stale)
+          }
+        }
+      }
+    },
+    reportAgentUnavailable(tabId: string, identity: LocalPullRequestIdentity, operation: 'list' | 'run' | 'settle',
+      reason: AgentReviewUnavailable, retry: (() => void) | null): void {
+      const taskIdentity = JSON.stringify([identity.localPullRequestId, operation])
+      useBackgroundTasksStore().recordFailure({ kind: 'component-progress', repoPath: identity.repoPath,
+        subject: LOCAL_AGENT_REVIEW_COPY.running, identityKey: taskIdentity },
+        LOCAL_AGENT_REVIEW_COPY.unavailable[reason], retry === null ? null : {
+          available: () => this.reviews[tabId]?.identity.repoPath === identity.repoPath
+            && this.reviews[tabId]?.identity.localPullRequestId === identity.localPullRequestId,
+          run: retry,
+        }, true)
+    },
     clearRepository(): void {
       const path = this.repoPath
       const clearedGeneration = this.generation

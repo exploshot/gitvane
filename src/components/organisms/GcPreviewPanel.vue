@@ -16,7 +16,7 @@ import {
   PREVIEW_VIEWPORT_THROTTLE_MS, PREVIEW_TABLET_WIDTH_PX, PREVIEW_MOBILE_WIDTH_PX,
 } from '@/constants/preview'
 import { usePreviewStore } from '@/stores/preview'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import type { PreviewRouteAvailability } from '@/stores/preview'
 import type { PreviewAdapterSnapshot, PreviewBounds, PreviewNavigation } from '@/types/generated/bindings'
 const props = withDefaults(defineProps<{
   tabId: string
@@ -37,7 +37,6 @@ const props = withDefaults(defineProps<{
 }>(), { browserVisible: true, startAllowed: true })
 const emit = defineEmits<{ close: []; resize: [width: number]; viewportChange: [viewport: 'desktop' | 'tablet' | 'mobile'] }>()
 const store = usePreviewStore()
-const backgroundTasks = useBackgroundTasksStore()
 const state = computed(() => store.records[props.tabId] ?? null)
 const session = computed(() => {
   const current = state.value
@@ -66,8 +65,7 @@ const browserUnavailable = ref(false)
 const adapter = ref<PreviewAdapterSnapshot | null>(null)
 const webviewOwner = nextPreviewWebviewOwner()
 const route = ref('/')
-type RouteAvailability = 'available' | 'notFoundByProbe' | 'unknown' | 'unavailable'
-const routeResult = ref<{ route: string; sessionId: string | null; revision: string; availability: RouteAvailability } | null>(null)
+const routeResult = ref<{ route: string; sessionId: string | null; revision: string; availability: PreviewRouteAvailability } | null>(null)
 const logs = computed(() => {
   if (repositoryUnavailable.value) return ''
   const bytes = session.value?.logs
@@ -100,8 +98,6 @@ const visibleRouteResult = computed(() => {
     && result.sessionId === sessionId.value && result.revision === props.revision ? result : null
 })
 const sourceManifest = computed(() => JSON.stringify(props.changedPaths ?? []))
-const selectedSourceAbsentPath = computed(() => props.selectedSourceAbsent === true
-  && props.selectedPath !== null && props.selectedPath !== undefined ? props.selectedPath : null)
 const status = computed(() => {
   const current = state.value
   if (current === null || current.status.kind === 'loading') return ''
@@ -181,42 +177,13 @@ const adapterMessage = computed(() => {
     default: return copy.adapterAbsent
   }
 })
-backgroundTasks.observeNotices(() => visibleRouteResult.value, result => {
-  if (result === null || result.availability === 'available') return []
-  return [{ kind: 'warning', start: { kind: 'component-progress', repoPath: props.repositoryPath,
-    subject: copy.route, identityKey: JSON.stringify([props.tabId, result.route]), detail: result.route },
-  message: result.availability === 'notFoundByProbe' ? copy.routeNotFoundByProbe(result.route)
-    : result.availability === 'unknown' ? copy.routeUnknown : copy.routeUnavailable }]
-})
-backgroundTasks.observeNotices(() => browserUnavailable.value, unavailable => unavailable ? [{
-  kind: 'warning', start: { kind: 'component-progress', repoPath: props.repositoryPath,
-    subject: copy.title, identityKey: `${props.tabId}:browser` }, message: copy.browserUnavailable,
-}] : [])
-backgroundTasks.observeNotices(() => visibleAdapter.value, snapshot => {
-  if (snapshot?.status !== 'error' && snapshot?.status !== 'unavailable' && snapshot?.status !== 'unsupported') return []
-  return [{ kind: 'warning', start: { kind: 'component-progress', repoPath: props.repositoryPath,
-    subject: copy.adapter, identityKey: `${props.tabId}:adapter` },
-  message: snapshot.status === 'error' ? copy.adapterError : snapshot.status === 'unsupported' ? copy.adapterUnsupported : copy.adapterUnavailable }]
-})
-backgroundTasks.observeNotices(() => {
-  const snapshot = visibleAdapter.value
-  return snapshot?.status === 'available' && (changedFilesUnavailable.value
-    || snapshot.adapterName === 'svelte' && svelteChangedPaths.value === null
-    || snapshot.adapterName !== 'svelte' && props.changedPaths === null)
-}, unavailable => unavailable ? [{ kind: 'warning', start: { kind: 'component-progress', repoPath: props.repositoryPath,
-  subject: copy.title, identityKey: 'changed-files' }, message: copy.adapterChangedFilesUnavailable }] : [], { immediate: true })
-backgroundTasks.observeNotices(() => visibleAdapter.value?.adapterName === 'svelte' && state.value?.settings?.proposal.projectRoot == null,
-  unavailable => unavailable ? [{ kind: 'warning', start: { kind: 'component-progress', repoPath: props.repositoryPath,
-    subject: copy.title, identityKey: 'project-root' }, message: copy.adapterUnavailable }] : [], { immediate: true })
-backgroundTasks.observeNotices(() => selectedSourceAbsentPath.value, path => path !== null ? [{
-  kind: 'warning', start: { kind: 'component-progress', repoPath: props.repositoryPath,
-    subject: copy.adapter, identityKey: JSON.stringify([props.tabId, path]), detail: path },
-  message: copy.sourceAbsentAtRevision(path),
-}] : [], { immediate: true })
-backgroundTasks.observeNotices(() => stale.value, unavailable => unavailable ? [{
-  kind: 'warning', start: { kind: 'component-progress', repoPath: props.repositoryPath,
-    subject: copy.title, identityKey: `${props.tabId}:stale` }, message: copy.stale,
-}] : [], { immediate: true })
+watch(() => ({ tabId: props.tabId, routeResult: visibleRouteResult.value,
+  browserUnavailable: browserUnavailable.value, adapter: visibleAdapter.value,
+  changedPaths: props.changedPaths, changedPathsComplete: props.changedPathsComplete,
+  projectRoot: state.value?.settings?.proposal.projectRoot,
+  selectedPath: props.selectedPath, selectedSourceAbsent: props.selectedSourceAbsent,
+  stale: stale.value,
+}), observation => store.inspectPanel(observation), { immediate: true })
 const unreportedSveltePaths = computed(() => {
   const paths = svelteChangedPaths.value
   if (paths === null) return []

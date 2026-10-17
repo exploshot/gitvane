@@ -12,6 +12,7 @@ import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import type { ReviewAnalysisRecovery } from '@/stores/reviewAnalysis'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { useMessagesStore } from '@/stores/messages'
+import { useReviewPaneLayoutStore } from '@/stores/reviewPaneLayout'
 import type { DiffFile, ReviewAnchor, ReviewNodeId } from '@/types/generated/bindings'
 
 interface PaneOverrides {
@@ -93,6 +94,7 @@ describe('GcReviewDetailPane', () => {
   })
 
   it('records a message when pane settings cannot be saved', async () => {
+    const persist = vi.spyOn(useReviewPaneLayoutStore(), 'persist')
     vi.stubGlobal('localStorage', {
       getItem: vi.fn(() => null),
       setItem: vi.fn(() => { throw new Error('blocked') }),
@@ -102,7 +104,10 @@ describe('GcReviewDetailPane', () => {
     await wrapper.get(`[aria-label="${REVIEW_DETAIL_PANE_COPY.collapse}"]`).trigger('click')
 
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text === REVIEW_DETAIL_PANE_COPY.persistenceFailed)).toBe(true)
+    expect(persist).toHaveBeenCalledOnce()
+    const failures = useMessagesStore().items.filter(item => item.text === REVIEW_DETAIL_PANE_COPY.persistenceFailed)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
     wrapper.unmount()
   })
 

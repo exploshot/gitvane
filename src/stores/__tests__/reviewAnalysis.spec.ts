@@ -8,6 +8,7 @@ import { expansionNodeKey } from '@/composables/useReviewDensity'
 import { REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 import { BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
 import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_FAILURE_TOAST_PREFIX,
@@ -40,6 +41,7 @@ import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import GcMessages from '@/components/organisms/GcMessages.vue'
 import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.vue'
 import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.vue'
+import GcReviewDetailPane from '@/components/organisms/GcReviewDetailPane.vue'
 import { providerReviewTaskKey, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { reviewAnalysis, reviewFile, reviewSection, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
 import type { DiffFile, DiffTarget, IpcError, ProviderAccountUnavailable, ProviderAccountView, ProviderReviewDetail, ReviewAnalysis, ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnchor, ReviewRepositoryProgress, WorkspaceReview } from '@/types/generated/bindings'
@@ -1390,6 +1392,7 @@ describe('review analysis store', () => {
   })
 
   it('accepts a diff with no context when the provider gave a reason', async () => {
+    const warning = vi.spyOn(useBackgroundTasksStore(), 'warn')
     mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
     mockCommands.getReviewFileDiff.mockResolvedValue(ok({
       context: null,
@@ -1405,6 +1408,15 @@ describe('review analysis store', () => {
     await store.selectAnchor(anchor(), 'added')
     expect(store.diffError).toBeNull()
     expect(store.selectedDiff?.context).toBeNull()
+    const pane = mount(GcReviewDetailPane, { props: {
+      diff: store.selectedDiff, anchor: anchor(), failed: false, viewerKey: 'added-file',
+    } })
+    expect(warning).toHaveBeenCalledOnce()
+    const notices = useMessagesStore().items.filter(item =>
+      item.text === REVIEW_DETAIL_PANE_COPY.contextUnavailable('Added file: no surrounding context.'))
+    expect(notices).toHaveLength(1)
+    expect(notices[0]?.count).toBe(1)
+    pane.unmount()
   })
 
   it('reports an error only after the head restart limit is exhausted', async () => {

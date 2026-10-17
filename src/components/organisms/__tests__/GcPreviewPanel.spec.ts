@@ -6,7 +6,7 @@ import GcPreviewPanel from '@/components/organisms/GcPreviewPanel.vue'
 import { PREVIEW_COPY, PREVIEW_LOG_CHAR_LIMIT, PREVIEW_PANEL_DEFAULT_WIDTH_PX, PREVIEW_POLL_MS, PREVIEW_RESIZE_STEP_PX, PREVIEW_VIEWPORT_THROTTLE_MS } from '@/constants/preview'
 import { useMessagesStore } from '@/stores/messages'
 
-const preview = vi.hoisted(() => ({ records: {} as Record<string, unknown>, open: vi.fn(), refresh: vi.fn(), start: vi.fn(), stop: vi.fn(), editDraft: vi.fn(), saveDetectedDraft: vi.fn(), approve: vi.fn(), exportDraft: vi.fn() }))
+const preview = vi.hoisted(() => ({ records: {} as Record<string, unknown>, open: vi.fn(), refresh: vi.fn(), start: vi.fn(), stop: vi.fn(), editDraft: vi.fn(), saveDetectedDraft: vi.fn(), approve: vi.fn(), exportDraft: vi.fn(), inspectPanel: vi.fn() }))
 const browser = vi.hoisted(() => ({
   owner: 0,
   nextPreviewWebviewOwner: vi.fn(),
@@ -43,6 +43,19 @@ beforeEach(() => {
     buildMode: null, capabilities: [], instances: [], routeCandidates: [] })
   browser.focusPreviewInstance.mockResolvedValue(undefined)
   preview.records = {}
+  preview.inspectPanel.mockImplementation((observation: { tabId: string; routeResult: { route: string; availability: string } | null;
+    adapter: { status: string } | null; selectedPath?: string | null; selectedSourceAbsent?: boolean }) => {
+    const { tabId, routeResult, adapter, selectedPath, selectedSourceAbsent } = observation
+    if (routeResult !== null && routeResult.availability !== 'available') useMessagesStore().add({
+      key: JSON.stringify(['preview-panel', tabId, routeResult.route]), severity: 'warning', source: PREVIEW_COPY.title,
+      text: routeResult.availability === 'notFoundByProbe' ? PREVIEW_COPY.routeNotFoundByProbe(routeResult.route)
+        : routeResult.availability === 'unknown' ? PREVIEW_COPY.routeUnknown : PREVIEW_COPY.routeUnavailable })
+    if (adapter?.status === 'error') useMessagesStore().add({ key: JSON.stringify(['preview-panel', tabId, 'adapter']),
+      severity: 'warning', source: PREVIEW_COPY.title, text: PREVIEW_COPY.adapterError })
+    if (selectedSourceAbsent === true && selectedPath != null) useMessagesStore().add({
+      key: JSON.stringify(['preview-panel', tabId, selectedPath]), severity: 'warning', source: PREVIEW_COPY.title,
+      text: PREVIEW_COPY.sourceAbsentAtRevision(selectedPath) })
+  })
 })
 
 function runningSession(revision = REVISION): void {
@@ -64,7 +77,7 @@ describe('GcPreviewPanel', () => {
     const wrapper = mount(GcPreviewPanel, { props: { ...props,
       selectedPath: 'src/New.vue', selectedSourceAbsent: true } })
     expect(wrapper.find('[data-ui="preview.source-absent"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text === PREVIEW_COPY.sourceAbsentAtRevision('src/New.vue'))).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === PREVIEW_COPY.sourceAbsentAtRevision('src/New.vue'))).toHaveLength(1)
     await wrapper.setProps({ selectedSourceAbsent: false })
     expect(wrapper.find('[data-ui="preview.source-absent"]').exists()).toBe(false)
     await wrapper.setProps({ selectedSourceAbsent: true, selectedPath: null })

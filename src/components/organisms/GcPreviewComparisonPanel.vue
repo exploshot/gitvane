@@ -14,7 +14,6 @@ import {
   PREVIEW_COMPARISON_WIDTH_PX, PREVIEW_COPY as copy,
 } from '@/constants/preview'
 import { usePreviewStore } from '@/stores/preview'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { PreviewState } from '@/stores/preview'
 import type { PreviewProposalLayer, ResolutionContext } from '@/types/generated/bindings'
 
@@ -34,7 +33,6 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ close: [] }>()
 const store = usePreviewStore()
-const backgroundTasks = useBackgroundTasksStore()
 const closeButton = ref<InstanceType<typeof GcButton> | null>(null)
 const pair = ref({ tabId: props.tabId, repositoryPath: props.repositoryPath,
   pullRequestId: props.pullRequestId, baseRevision: props.baseRevision, headRevision: props.headRevision,
@@ -86,18 +84,9 @@ const stale = computed(() => pair.value.tabId !== props.tabId
   || pair.value.pullRequestId !== props.pullRequestId
   || pair.value.baseRevision !== props.baseRevision
   || pair.value.headRevision !== props.headRevision)
-backgroundTasks.observeNotices(() => stale.value, value => value ? [{
-  kind: 'warning', start: { kind: 'component-progress', repoPath: props.repositoryPath,
-    subject: copy.compare, identityKey: `${props.tabId}:stale-pair` }, message: copy.stalePair,
-}] : [])
-backgroundTasks.observeNotices(() => stopError.value, value => value ? [{
-  kind: 'failure', start: { kind: 'component-progress', repoPath: props.repositoryPath,
-    subject: copy.compare, identityKey: `${props.tabId}:stop` }, message: copy.stopRequired,
-}] : [])
-backgroundTasks.observeNotices(() => configurationError.value, value => value ? [{
-  kind: 'failure', start: { kind: 'component-progress', repoPath: props.repositoryPath,
-    subject: copy.compare, identityKey: `${props.tabId}:copy-configuration` }, message: value,
-}] : [])
+watch(() => ({ tabId: props.tabId, repoPath: props.repositoryPath, stale: stale.value,
+  stopError: stopError.value, configurationError: configurationError.value,
+}), observation => store.inspectComparison(observation), { immediate: true })
 const availableMemory = typeof navigator === 'undefined' ? undefined
   : (navigator as Navigator & { deviceMemory?: number }).deviceMemory
 const maxActive = availableMemory !== undefined

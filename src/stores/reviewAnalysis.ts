@@ -9,6 +9,7 @@ import { errorMessage, ipcErrorCode, isJobSuperseded } from '@/utils/ipcError'
 import { ephemeralJobId } from '@/utils/jobId'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
+import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
 import {
   analyzePullRequest,
   getReviewAnalysisManifest,
@@ -1703,6 +1704,11 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       })
       if (!current()) return
       this.selectedDiff = state.diff
+      if (state.diff !== null && state.diff.context === null && state.diff.contextUnavailableReason !== null) {
+        tasks.warn({ kind: 'component-progress', subject: REVIEW_ANALYSIS_COPY.title,
+          identityKey: JSON.stringify([scopeKey, fileId]) },
+          REVIEW_DETAIL_PANE_COPY.contextUnavailable(state.diff.contextUnavailableReason))
+      }
       this.diffError = state.error
       this.selectedDiffTaskId = null
       if (state.error !== null) {

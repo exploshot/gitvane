@@ -1,5 +1,6 @@
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { useMessagesStore } from '@/stores/messages'
+import { useIssueIntakeRequestsStore } from '@/stores/issueIntakeRequests'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { createPinia, setActivePinia } from 'pinia'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
@@ -1284,6 +1285,7 @@ it('shows a typed detail failure with Retry and clears stale description and com
 
 it.each(['error result', 'rejected promise'] as const)('reports a Jira preview %s in the message centre', async outcome => {
   configureTrackerDetail()
+  const trackerDetail = vi.spyOn(useIssueIntakeRequestsStore(), 'trackerDetail')
   ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [{
     connectionId: 'work', baseUrl: 'https://fixture.atlassian.net/', label: 'Jira', source: 'jira',
   }] })
@@ -1298,8 +1300,9 @@ it.each(['error result', 'rejected promise'] as const)('reports a Jira preview %
   expect(wrapper.get('[data-issue-key="work:NGG-59"]').attributes('data-source')).toBe('jira')
   expect(wrapper.get('.issue-detail').find('[role="alert"]').exists()).toBe(false)
   expect(wrapper.text()).not.toContain(previewError.message)
+  expect(trackerDetail).toHaveBeenCalledOnce()
   expect(useMessagesStore().items.filter(item => item.failure?.code === previewError.code)).toEqual([
-    expect.objectContaining({ severity: 'error', text: copy.connectionUnavailable }),
+    expect.objectContaining({ severity: 'error', text: copy.connectionUnavailable, count: 1 }),
   ])
 })
 

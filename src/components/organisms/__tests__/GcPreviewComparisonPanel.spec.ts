@@ -7,7 +7,7 @@ import GcPreviewComparisonPanel from '@/components/organisms/GcPreviewComparison
 import GcPreviewPanel from '@/components/organisms/GcPreviewPanel.vue'
 import { PREVIEW_COPY } from '@/constants/preview'
 
-const store = vi.hoisted(() => ({ records: {} as Record<string, unknown>, stop: vi.fn(), open: vi.fn() }))
+const store = vi.hoisted(() => ({ records: {} as Record<string, unknown>, stop: vi.fn(), open: vi.fn(), inspectComparison: vi.fn() }))
 const api = vi.hoisted(() => ({ savePreviewProposal: vi.fn(), authorizePreviewConfiguration: vi.fn(),
   revokePreviewAuthorization: vi.fn() }))
 const routes = vi.hoisted(() => ({ before: vi.fn(), after: vi.fn() }))
@@ -49,6 +49,16 @@ beforeEach(() => {
   setActivePinia(createPinia())
   vi.resetAllMocks()
   store.records = reactive({})
+  store.inspectComparison.mockImplementation((observation: { tabId: string; stale: boolean;
+    stopError: boolean; configurationError: string | null }) => {
+    const { tabId, stale, stopError, configurationError } = observation
+    if (stale) useMessagesStore().add({ key: JSON.stringify(['preview-comparison', tabId, 'stale-pair']),
+      severity: 'warning', source: PREVIEW_COPY.compare, text: PREVIEW_COPY.stalePair })
+    if (stopError) useMessagesStore().add({ key: JSON.stringify(['preview-comparison', tabId, 'stop']),
+      severity: 'error', source: PREVIEW_COPY.compare, text: PREVIEW_COPY.stopRequired })
+    if (configurationError !== null) useMessagesStore().add({ key: JSON.stringify(['preview-comparison', tabId, 'copy-configuration']),
+      severity: 'error', source: PREVIEW_COPY.compare, text: configurationError })
+  })
   store.stop.mockResolvedValue(true)
   store.open.mockImplementation(async (id: string) => {
     const before = store.records[id] as Record<string, unknown>
@@ -435,7 +445,7 @@ describe('GcPreviewComparisonPanel', () => {
     expect(store.stop).toHaveBeenCalledWith(baseId)
     expect(api.savePreviewProposal).not.toHaveBeenCalled()
     expect(api.revokePreviewAuthorization).not.toHaveBeenCalled()
-    expect(useMessagesStore().items.at(-1)?.text).toBe(PREVIEW_COPY.copyConfigurationFailed)
+    expect(useMessagesStore().items.filter(item => item.text === PREVIEW_COPY.copyConfigurationFailed)).toHaveLength(1)
   })
 
   it('keeps approval after a settled unavailable Before session lookup', async () => {

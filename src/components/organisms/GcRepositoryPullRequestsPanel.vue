@@ -27,7 +27,7 @@ import { REMOTE_SESSION_ERROR_CODES, REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, REPO
 import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { useRepositoryStore } from '@/stores/repository'
 import { useProvidersStore } from '@/stores/providers'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { usePullRequestProviderLinksStore } from '@/stores/pullRequestProviderLinks'
 import { useShellStore } from '@/stores/shell'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -36,7 +36,7 @@ import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
 
 const props = defineProps<{ repoPath: string | null }>()
 const repository = useRepositoryStore()
-const backgroundTasks = useBackgroundTasksStore()
+const links = usePullRequestProviderLinksStore()
 const shell = useShellStore()
 const workspace = useWorkspaceStore()
 const localPullRequests = useLocalPullRequestsStore()
@@ -66,12 +66,6 @@ const state = computed<PanelState>(() => {
   if (props.repoPath === null) return { kind: 'unavailable', scope: 'repository', message: COPY.noRepository }
   return { kind: 'loading' }
 })
-backgroundTasks.observeNotices(() => state.value.kind === 'resolved' ? state.value.staleRemoteUrl : null, stale => {
-  if (stale === null || stale === undefined || props.repoPath === null) return []
-  return [{ kind: 'warning', start: { kind: 'component-progress', repoPath: props.repoPath,
-    subject: COPY.heading, identityKey: 'stale-remote-url' },
-  message: COPY.staleRemoteUrl(stale.remoteFullPath, stale.currentFullPath) }]
-})
 const revalidating = ref(false)
 function mappingFailure(reason: unknown): PanelState {
   if (ipcErrorCode(reason) === CREDENTIAL_STORE_UNAVAILABLE_CODE) {
@@ -88,11 +82,11 @@ function mappingFailure(reason: unknown): PanelState {
 useStoreStatusTask({ kind: 'component-progress', active: () => state.value.kind === 'loading' && props.repoPath !== null,
   repoPath: () => props.repoPath, subject: () => COPY.heading, identityKey: () => PROVIDER_RESOLUTION_TASK_IDENTITY, toast: false,
   failure: () => state.value.kind === 'error' || state.value.kind === 'unavailable' || state.value.kind === 'authorization' ? state.value.message : null,
-  cancelled: () => state.value.kind === 'credentialStoreUnavailable' })
+  cancelled: () => state.value.kind === 'credentialStoreUnavailable', publishMessage: false })
 useStoreStatusTask({ kind: 'component-progress', active: () => revalidating.value,
   repoPath: () => props.repoPath, subject: () => COPY.heading, identityKey: () => PROVIDER_REVALIDATION_TASK_IDENTITY, toast: false,
   failure: () => state.value.kind === 'unavailable' || state.value.kind === 'authorization' ? state.value.message : null,
-  cancelled: () => state.value.kind === 'credentialStoreUnavailable' })
+  cancelled: () => state.value.kind === 'credentialStoreUnavailable', publishMessage: false })
 let generation = 0
 let expiryTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -119,14 +113,15 @@ function scheduleExpiry(repoPath: string, identity: string, key: string, signatu
 function showState(repoPath: string | null, value: PanelState): void {
   snapshot.value = { repoPath, state: value }
   if (value.kind === 'credentialStoreUnavailable') useProvidersStore().reportProviderCredentialUnavailable()
-  if (repoPath !== null && value.kind === 'notLinked') backgroundTasks.warn({ kind: 'component-progress',
-    repoPath, subject: COPY.notLinkedHeading, identityKey: value.reason }, COPY.notLinkedReason[value.reason])
+  if (repoPath !== null && value.kind === 'notLinked') links.reportNotLinked(repoPath, value.reason)
 }
 
 function showMapping(repoPath: string, value: ProviderMapping): void {
   showState(repoPath, value.kind === 'resolved'
     ? { kind: 'resolved', repository: value.mapped.repository, staleRemoteUrl: value.mapped.staleRemoteUrl }
     : value)
+  if (value.kind === 'resolved' && value.mapped.staleRemoteUrl !== null
+    && value.mapped.staleRemoteUrl !== undefined) links.reportStaleRemoteUrl(repoPath, value.mapped.staleRemoteUrl)
 }
 
 async function load(repoPath: string | null): Promise<void> {
@@ -156,7 +151,8 @@ async function load(repoPath: string | null): Promise<void> {
   else showState(repoPath, { kind: 'loading' })
   let link: RepositoryProviderLink
   try {
-    link = await resolveRepositoryProviderLink(repoPath)
+    link = await links.resolve(repoPath, () => resolveRepositoryProviderLink(repoPath),
+      () => owner === generation && repositoryIdentity(repoPath) === identity, 'panel')
   } catch (reason: unknown) {
     if (owner === generation) showState(repoPath, mappingFailure(reason))
     return
@@ -180,7 +176,9 @@ async function load(repoPath: string | null): Promise<void> {
     showState(repoPath, { kind: 'loading' })
     invalidateProviderMapping(repoPath, false)
   }
-  const value = await revalidateProviderMapping(repoPath, identity, key, link.connectionId, link.repository, link.linkedRemoteId, signature)
+  const value = await links.revalidate(repoPath, () => revalidateProviderMapping(
+    repoPath, identity, key, link.connectionId, link.repository, link.linkedRemoteId, signature),
+  () => owner === generation && repositoryIdentity(repoPath) === identity)
   if (owner !== generation || repositoryIdentity(repoPath) !== identity) return
   if (cachedProviderMapping(repoPath, identity, key, signature) !== null) {
     showMapping(repoPath, value)

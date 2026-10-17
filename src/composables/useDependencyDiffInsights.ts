@@ -263,6 +263,17 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
     const decorations: DependencyDecorations | undefined = result.size === 0 ? undefined : result
     return { decorations, incomplete }
   })
+  watch(() => [status.value, message.value] as const, ([currentStatus, currentMessage]) => {
+    if (!eligible.value) return
+    const subject = JSON.stringify([input.value.repoPath, input.value.headRevision, input.value.path])
+    if (currentMessage !== null) store.publishDiffFailure(subject, currentMessage)
+    else store.publishDiffStatus(subject, currentStatus, null)
+  })
+  watch(() => mapped.value.incomplete, incomplete => {
+    if (incomplete && eligible.value) store.publishDiffMapping(JSON.stringify([
+      input.value.repoPath, input.value.headRevision, input.value.path,
+    ]))
+  })
   const summary = computed(() => {
     const own = (report.value?.insights ?? []).filter(insight =>
       insight.identity.manifestPath === input.value.path || insight.resolved?.lockfilePath === input.value.path)

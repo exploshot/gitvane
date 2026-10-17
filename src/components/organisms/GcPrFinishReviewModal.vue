@@ -9,7 +9,7 @@ import GcModal from '@/components/atoms/GcModal.vue'
 import { renderSafeMarkdown } from '@/composables/useSafeMarkdown'
 import { MAX_REVIEW_SUMMARY_BYTES, REVIEW_DRAFT_COPY as copy, REVIEW_DRAFT_VERDICT_OPTIONS } from '@/constants/reviewDrafts'
 import type { PendingCommentSummary, SelectableVerdict } from '@/constants/reviewDrafts'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 
 const props = withDefaults(defineProps<{
   open: boolean
@@ -20,22 +20,19 @@ const emit = defineEmits<{ close: []; submit: [verdict: SelectableVerdict, summa
 
 const verdict = ref<SelectableVerdict>('commented')
 const summary = ref('')
+const drafts = useReviewDraftsStore()
 
 watch(() => props.open, (open) => {
   if (!open) return
   verdict.value = 'commented'
   summary.value = ''
+  drafts.validateSummary('')
 })
 
 const pendingSummaryLabel = computed(() => (
   props.comments.length > 0 ? copy.pendingComments(props.comments.length) : copy.noPendingComments
 ))
 const summaryTooLong = computed(() => new TextEncoder().encode(summary.value).byteLength > MAX_REVIEW_SUMMARY_BYTES)
-const tasks = useBackgroundTasksStore()
-tasks.observeNotices(() => summaryTooLong.value, invalid => invalid ? [{
-  kind: 'failure', start: { kind: 'component-progress', subject: copy.finishReviewTitle,
-    identityKey: 'summary' }, message: copy.summaryTooLong,
-}] : [])
 const TRAILING_HIGH_SURROGATE = /[\uD800-\uDBFF]$/u
 
 function updateSummary(event: Event): void {
@@ -44,6 +41,7 @@ function updateSummary(event: Event): void {
   if (TRAILING_HIGH_SURROGATE.test(bounded)) bounded = bounded.slice(0, -1)
   textarea.value = bounded
   summary.value = bounded
+  drafts.validateSummary(bounded)
 }
 
 function submit(): void {

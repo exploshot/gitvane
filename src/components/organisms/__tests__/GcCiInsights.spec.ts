@@ -71,7 +71,7 @@ describe('GcCiInsights', () => {
     } })
     const wrapper = mount(GcCiInsights, { props: { repository, number: 7, repoPath: '/repo' } })
     await flushPromises()
-    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe('Invalid check history')
+    expect(useMessagesStore().items.filter(item => item.severity === 'error' && item.text === 'Invalid check history')).toHaveLength(1)
     expect(wrapper.find('[data-ui="ci-insights.unavailable"]').exists()).toBe(false)
   })
 

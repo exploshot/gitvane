@@ -1,6 +1,6 @@
 import { shortOid } from '@/constants/oid'
 import { PR_DISPLAY_UNAVAILABLE } from '@/constants/pullRequestDashboard'
-import { DOMWrapper, enableAutoUnmount, mount } from '@vue/test-utils'
+import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -13,6 +13,8 @@ import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useSettingsStore } from '@/stores/settings'
+import { useMessagesStore } from '@/stores/messages'
+import { listCachedPullRequests } from '@/api/pullRequests'
 import type { NormalizedPullRequest, ProviderRepository } from '@/types/generated/bindings'
 
 vi.mock('@/types/generated/bindings', () => ({ commands: {} }))
@@ -58,6 +60,16 @@ function mountList() {
 }
 
 describe('GcPullRequestList', () => {
+  it('publishes one message when the mounted list load fails', async () => {
+    vi.mocked(listCachedPullRequests).mockRejectedValueOnce(new Error('List unavailable'))
+    const { store } = mountList()
+    store.setRepository(repository)
+    await flushPromises()
+
+    expect(store.loadState).toBe('error')
+    expect(useMessagesStore().items.filter(item => item.text === PR_DASHBOARD_COPY.listError)).toHaveLength(1)
+  })
+
   it('keeps review status beside the title instead of clipping the metadata row', async () => {
     const { wrapper, store } = mountList()
     store.$patch({ repository, items: [pr({ reviewDecision: 'reviewRequired' })], loadState: 'ready' })

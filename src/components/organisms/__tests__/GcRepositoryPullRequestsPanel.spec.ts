@@ -619,7 +619,8 @@ describe('GcRepositoryPullRequestsPanel', () => {
 
     await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('unavailable'))
     expect(wrapper.text()).not.toContain(COPY.unavailableHeading)
-    expect(useMessagesStore(pinia).items.some(item => item.text === message)).toBe(true)
+    expect(useMessagesStore(pinia).items.filter(item => item.text === message)).toHaveLength(1)
+    expect(useMessagesStore(pinia).items.find(item => item.text === message)?.identity.kind).toBe('repository-provider-link')
   })
 
   it('shows unavailable without a failed job or toast when a linked GitLab project was deleted', async () => {
@@ -679,7 +680,7 @@ describe('GcRepositoryPullRequestsPanel', () => {
     expect(wrapper.text()).not.toContain(COPY.repositoryUnavailableHeading)
     expect(wrapper.text()).not.toContain(COPY.repositoryUnavailable)
     expect(bindings.mapLinkedProviderRepository).not.toHaveBeenCalled()
-    expect(useMessagesStore(pinia).items.some(item => item.text === COPY.repositoryUnavailable)).toBe(true)
+    expect(useMessagesStore(pinia).items.filter(item => item.text === COPY.repositoryUnavailable)).toHaveLength(1)
     expect(useToastStore(pinia).items.some(item => item.message === COPY.repositoryUnavailable)).toBe(false)
   })
 
@@ -692,7 +693,8 @@ describe('GcRepositoryPullRequestsPanel', () => {
     await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('unavailable'))
     expect(wrapper.text()).not.toContain(COPY.unavailableHeading)
     expect(wrapper.text()).not.toContain('repository unavailable')
-    expect(useMessagesStore().items.some(item => item.text === 'repository unavailable')).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === 'repository unavailable')).toHaveLength(1)
+    expect(useMessagesStore().items.find(item => item.text === 'repository unavailable')?.identity.kind).toBe('repository-provider-link')
   })
 
   it('renders an error state when repository link resolution rejects', async () => {

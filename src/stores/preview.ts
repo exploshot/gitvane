@@ -7,7 +7,30 @@ import { REPOSITORY_LOSS_ERROR_CODES, REPOSITORY_SESSION_ERROR_CODE } from '@/co
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
-import type { IpcError, PreviewConfigurationSource, PreviewIdentity, PreviewProposal, PreviewProposalLayer, PreviewRejection, PreviewSession, PreviewSessionOutcome, PreviewSettings, PreviewUnavailable, ResolutionContext } from '@/types/generated/bindings'
+import type { IpcError, PreviewAdapterSnapshot, PreviewConfigurationSource, PreviewIdentity, PreviewProposal, PreviewProposalLayer, PreviewRejection, PreviewSession, PreviewSessionOutcome, PreviewSettings, PreviewUnavailable, ResolutionContext } from '@/types/generated/bindings'
+
+export type PreviewRouteAvailability = 'available' | 'notFoundByProbe' | 'unknown' | 'unavailable'
+
+export interface PreviewPanelInspection {
+  tabId: string
+  routeResult: { route: string; availability: PreviewRouteAvailability } | null
+  browserUnavailable: boolean
+  adapter: PreviewAdapterSnapshot | null
+  changedPaths: string[] | null | undefined
+  changedPathsComplete: boolean | undefined
+  projectRoot: string | null | undefined
+  selectedPath: string | null | undefined
+  selectedSourceAbsent: boolean | undefined
+  stale: boolean
+}
+
+export interface PreviewComparisonInspection {
+  tabId: string
+  repoPath: string | null
+  stale: boolean
+  stopError: boolean
+  configurationError: string | null
+}
 
 export interface PreviewState {
   key: string
@@ -142,6 +165,62 @@ function unsavedDraft(state: PreviewState): boolean {
 
 export const usePreviewStore = defineStore('preview', () => {
   const records = ref<Record<string, PreviewState>>({})
+
+  function publishPanelNotice(tabId: string, subject: string, message: string, detail?: string): void {
+    const messages = useMessagesStore()
+    const identity = { kind: 'preview' as const, subject: JSON.stringify([tabId, subject]) }
+    if (messages.items.some(item => item.identity.kind === identity.kind && item.identity.subject === identity.subject
+      && item.text === message && item.detail === detail)) return
+    messages.add({ key: JSON.stringify(['preview-panel', tabId, subject]), identity,
+      severity: 'warning', source: PREVIEW_COPY.title, text: message, detail })
+  }
+
+  function publishComparisonNotice(tabId: string, subject: string, message: string,
+    severity: 'warning' | 'error', repoPath: string | null): void {
+    const messages = useMessagesStore()
+    const identity = { kind: 'preview' as const, subject: JSON.stringify([tabId, subject]) }
+    if (messages.items.some(item => item.identity.kind === identity.kind && item.identity.subject === identity.subject
+      && item.text === message && item.severity === severity)) return
+    if (severity === 'error') useBackgroundTasksStore().recordFailure({ kind: 'component-progress',
+      repoPath, subject: PREVIEW_COPY.compare, identityKey: `${tabId}:${subject}` }, message, null, false)
+    messages.add({ key: JSON.stringify(['preview-comparison', tabId, subject]), identity,
+      severity, source: PREVIEW_COPY.compare, text: message })
+  }
+
+  function inspectPanel(observation: PreviewPanelInspection): void {
+    const { tabId, routeResult, browserUnavailable, adapter, changedPaths, changedPathsComplete,
+      projectRoot, selectedPath, selectedSourceAbsent, stale } = observation
+    if (routeResult !== null && routeResult.availability !== 'available') publishPanelNotice(tabId,
+      `route:${routeResult.route}`, routeResult.availability === 'notFoundByProbe'
+        ? PREVIEW_COPY.routeNotFoundByProbe(routeResult.route)
+        : routeResult.availability === 'unknown' ? PREVIEW_COPY.routeUnknown : PREVIEW_COPY.routeUnavailable,
+      routeResult.route)
+    if (browserUnavailable) publishPanelNotice(tabId, 'browser', PREVIEW_COPY.browserUnavailable)
+    if (adapter?.status === 'error' || adapter?.status === 'unavailable' || adapter?.status === 'unsupported') {
+      publishPanelNotice(tabId, 'adapter', adapter.status === 'error' ? PREVIEW_COPY.adapterError
+        : adapter.status === 'unsupported' ? PREVIEW_COPY.adapterUnsupported : PREVIEW_COPY.adapterUnavailable)
+    }
+    if (adapter?.status === 'available' && (adapter.adapterName === 'vue'
+      && (changedPaths == null || changedPathsComplete === false)
+      || adapter.adapterName === 'svelte' && (changedPathsComplete !== true || changedPaths == null)
+      || adapter.adapterName !== 'svelte' && changedPaths === null)) {
+      publishPanelNotice(tabId, 'changed-files', PREVIEW_COPY.adapterChangedFilesUnavailable)
+    }
+    if (adapter?.adapterName === 'svelte' && projectRoot == null) {
+      publishPanelNotice(tabId, 'project-root', PREVIEW_COPY.adapterUnavailable)
+    }
+    if (selectedSourceAbsent === true && selectedPath != null) {
+      publishPanelNotice(tabId, `source:${selectedPath}`, PREVIEW_COPY.sourceAbsentAtRevision(selectedPath), selectedPath)
+    }
+    if (stale) publishPanelNotice(tabId, 'stale', PREVIEW_COPY.stale)
+  }
+
+  function inspectComparison(observation: PreviewComparisonInspection): void {
+    const { tabId, repoPath, stale, stopError, configurationError } = observation
+    if (stale) publishComparisonNotice(tabId, 'stale-pair', PREVIEW_COPY.stalePair, 'warning', repoPath)
+    if (stopError) publishComparisonNotice(tabId, 'stop', PREVIEW_COPY.stopRequired, 'error', repoPath)
+    if (configurationError !== null) publishComparisonNotice(tabId, 'copy-configuration', configurationError, 'error', repoPath)
+  }
 
   function publishRepositoryFailure(tabId: string): void {
     useMessagesStore().add({ key: `preview:repository:${tabId}`,
@@ -620,5 +699,6 @@ export const usePreviewStore = defineStore('preview', () => {
     }
   }
 
-  return { records, open, refresh, start, stop, editDraft, saveDetectedDraft, approve, exportDraft }
+  return { records, open, refresh, start, stop, editDraft, saveDetectedDraft, approve, exportDraft,
+    inspectPanel, inspectComparison }
 })

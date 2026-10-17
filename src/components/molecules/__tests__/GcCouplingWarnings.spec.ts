@@ -103,7 +103,7 @@ describe('GcCouplingWarnings', () => {
     const wrapper = mountWarnings()
     await flushPromises()
     expect(wrapper.text()).toBe('')
-    expect(useMessagesStore().items.some(item => item.text.includes('not open in this session'))).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text.includes('not open in this session'))).toHaveLength(1)
   })
 
   it('settles a superseded coupling job when the reviewed file set becomes empty', async () => {

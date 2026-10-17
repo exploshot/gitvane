@@ -1,14 +1,16 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
-import { useIssueIntakeRequests } from '@/composables/useIssueIntakeRequests'
+import { createPinia, setActivePinia } from 'pinia'
+import { useIssueIntakeRequestsStore } from '@/stores/issueIntakeRequests'
 
 describe('useIssueIntakeRequests', () => {
   it('routes automatic failures to tasks and manual failures to messages', () => {
     const recordFailure = vi.fn()
     const add = vi.fn()
     const loadError = ref<string | null>(null)
-    const context = { loadError, background: { recordFailure }, messages: { add } } as unknown as Parameters<typeof useIssueIntakeRequests>[0]
-    const intake = useIssueIntakeRequests(context)
+    setActivePinia(createPinia())
+    const context = { loadError, background: { recordFailure }, messages: { add } } as unknown as Parameters<ReturnType<typeof useIssueIntakeRequestsStore>['create']>[0]
+    const intake = useIssueIntakeRequestsStore().create(context)
     intake.failure('/repo', true, { code: 'ipc', message: 'offline' })
     expect(loadError.value).not.toBeNull()
     expect(recordFailure).toHaveBeenCalledOnce()

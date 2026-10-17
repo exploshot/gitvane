@@ -334,19 +334,61 @@ fn write_merge_cleanup_journal(
 
     let path = merge_cleanup_journal_path(staging)?;
     let root = staging.parent().ok_or(std::io::ErrorKind::InvalidData)?;
+    let temporary_prefix = merge_cleanup_journal_temporary_prefix(staging)?;
     let bytes = serde_json::to_vec(record).map_err(std::io::Error::other)?;
     if bytes.len() as u64 > MAX_QUARANTINE_RECORD_BYTES {
         return Err(std::io::ErrorKind::InvalidData.into());
     }
     if replace {
-        let mut file = tempfile::NamedTempFile::new_in(root)?;
+        let mut file = tempfile::Builder::new().prefix(&temporary_prefix).tempfile_in(root)?;
         file.write_all(&bytes)?;
         file.as_file().sync_all()?;
         file.persist(&path).map_err(|error| error.error)?;
         std::fs::File::open(root)?.sync_all()
     } else {
-        crate::atomic_write::publish(&path, &bytes, true)
+        crate::atomic_write::publish_prefixed(&path, &bytes, true, &temporary_prefix)
     }
+}
+
+#[cfg(unix)]
+fn merge_cleanup_journal_temporary_prefix(staging: &std::path::Path) -> std::io::Result<String> {
+    let name = staging
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .ok_or(std::io::ErrorKind::InvalidData)?;
+    let nonce = name.as_bytes().strip_prefix(STAGING_PREFIX.as_bytes());
+    if !nonce.is_some_and(|bytes| {
+        bytes.len() == STAGING_NONCE_BYTES * 2 && bytes.iter().all(|byte| byte.is_ascii_hexdigit())
+    }) {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    Ok(format!(".{name}.tmp-"))
+}
+
+#[cfg(unix)]
+fn remove_merge_cleanup_journal_temporaries(staging: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::MetadataExt;
+
+    let root = staging.parent().ok_or(std::io::ErrorKind::InvalidData)?;
+    let prefix = merge_cleanup_journal_temporary_prefix(staging)?;
+    for entry in std::fs::read_dir(root)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let temporary_suffix = name.as_bytes().strip_prefix(prefix.as_bytes());
+        let temporary = temporary_suffix.is_some_and(|suffix| {
+            !suffix.is_empty() && suffix.iter().all(|byte| byte.is_ascii_alphanumeric())
+        });
+        if !temporary && name.as_bytes() != FINDER_FILE.as_bytes() {
+            continue;
+        }
+        let metadata = std::fs::symlink_metadata(entry.path())?;
+        if !metadata.is_file() || metadata.nlink() != 1 {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+        std::fs::remove_file(entry.path())?;
+    }
+    std::fs::File::open(root)?.sync_all()
 }
 
 #[cfg(unix)]
@@ -1120,7 +1162,7 @@ fn finish_merge_cleanup_stage(repo: &Repository, staging: &std::path::Path) -> s
     std::fs::File::open(root)?.sync_all()?;
     std::fs::remove_file(journal)?;
     std::fs::File::open(root)?.sync_all()?;
-    remove_merge_cleanup_staging_root_if_empty(root)?;
+    remove_merge_cleanup_staging_root_after_replay(root, staging, &common)?;
     std::fs::remove_file(pointer)?;
     std::fs::File::open(&common)?.sync_all()?;
     remove_merge_cleanup_intent(&common, staging)
@@ -1140,6 +1182,74 @@ fn remove_merge_cleanup_staging_root_if_empty(root: &std::path::Path) -> std::io
         }
         Err(error) => Err(error),
     }
+}
+
+#[cfg(unix)]
+fn remove_merge_cleanup_staging_root_after_replay(
+    root: &std::path::Path,
+    staging: &std::path::Path,
+    common: &std::path::Path,
+) -> std::io::Result<()> {
+    remove_merge_cleanup_journal_temporaries(staging)?;
+    match std::fs::remove_dir(root) {
+        Ok(()) => {
+            std::fs::File::open(root.parent().ok_or(std::io::ErrorKind::InvalidData)?)?.sync_all()
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error)
+            if error.kind() == std::io::ErrorKind::DirectoryNotEmpty
+                && merge_cleanup_root_has_other_record(root, staging, common)? =>
+        {
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(unix)]
+fn merge_cleanup_root_has_other_record(
+    root: &std::path::Path,
+    staging: &std::path::Path,
+    common: &std::path::Path,
+) -> std::io::Result<bool> {
+    use std::os::unix::ffi::OsStrExt;
+
+    for entry in std::fs::read_dir(common)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let bytes = name.as_bytes();
+        let path = entry.path();
+        let other = if bytes.starts_with(JOURNAL_POINTER_PREFIX.as_bytes())
+            && bytes.ends_with(JOURNAL_SUFFIX.as_bytes())
+        {
+            let record = read_merge_cleanup_pointer(&path)?;
+            if record.version != QUARANTINE_RECORD_VERSION
+                || record.repository_identity.as_path() != common
+                || merge_cleanup_pointer_path(common, &record.staging)? != path
+            {
+                return Err(std::io::ErrorKind::InvalidData.into());
+            }
+            record.staging
+        } else if bytes.starts_with(STAGING_INTENT_PREFIX.as_bytes())
+            && bytes.ends_with(JOURNAL_SUFFIX.as_bytes())
+        {
+            let record = read_merge_cleanup_intent(&path)?;
+            if record.version != QUARANTINE_RECORD_VERSION
+                || record.repository_identity.as_path() != common
+                || merge_cleanup_intent_path(common, &record.staging)? != path
+            {
+                return Err(std::io::ErrorKind::InvalidData.into());
+            }
+            record.staging
+        } else {
+            continue;
+        };
+        if other != staging && other.parent() == Some(root) {
+            merge_cleanup_journal_temporary_prefix(&other)?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 #[cfg(unix)]
@@ -1469,7 +1579,7 @@ fn replay_merge_cleanup_staging_intents(
             }
             if merge_cleanup_metadata(root)?.is_some() {
                 std::fs::File::open(root)?.sync_all()?;
-                remove_merge_cleanup_staging_root_if_empty(root)?;
+                remove_merge_cleanup_staging_root_after_replay(root, staging, common)?;
             }
             remove_merge_cleanup_intent(common, staging)
         })();
@@ -1536,7 +1646,7 @@ pub(crate) fn replay_merge_cleanup_quarantines(repo: &Repository) -> Result<(), 
             }
             if merge_cleanup_metadata(root)?.is_some() {
                 std::fs::File::open(root)?.sync_all()?;
-                remove_merge_cleanup_staging_root_if_empty(root)?;
+                remove_merge_cleanup_staging_root_after_replay(root, staging, &common)?;
             }
             std::fs::remove_file(&path)?;
             std::fs::File::open(&common)?.sync_all()?;

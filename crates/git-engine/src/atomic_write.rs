@@ -14,6 +14,15 @@ pub(crate) fn publish(path: &Path, bytes: &[u8], create_new: bool) -> io::Result
     publish_inner(path, bytes, create_new, None, || {}).map(|_| ())
 }
 
+pub(crate) fn publish_prefixed(
+    path: &Path,
+    bytes: &[u8],
+    create_new: bool,
+    prefix: &str,
+) -> io::Result<()> {
+    publish_inner_with_prefix(path, bytes, create_new, None, Some(prefix), || {}).map(|_| ())
+}
+
 pub(crate) fn publish_if_matches(path: &Path, bytes: &[u8], expected: &[u8]) -> io::Result<bool> {
     publish_inner(path, bytes, false, Some(expected), || {})
 }
@@ -23,6 +32,17 @@ pub(crate) fn publish_inner(
     bytes: &[u8],
     create_new: bool,
     expected: Option<&[u8]>,
+    checkpoint: impl FnOnce(),
+) -> io::Result<bool> {
+    publish_inner_with_prefix(path, bytes, create_new, expected, None, checkpoint)
+}
+
+fn publish_inner_with_prefix(
+    path: &Path,
+    bytes: &[u8],
+    create_new: bool,
+    expected: Option<&[u8]>,
+    prefix: Option<&str>,
     checkpoint: impl FnOnce(),
 ) -> io::Result<bool> {
     let parent = path.parent().ok_or_else(|| io::Error::other("destination has no parent"))?;
@@ -47,6 +67,9 @@ pub(crate) fn publish_inner(
         return Ok(false);
     }
     let mut builder = tempfile::Builder::new();
+    if let Some(prefix) = prefix {
+        builder.prefix(prefix);
+    }
     #[cfg(unix)]
     builder.permissions(match &original {
         Some(file) => file.metadata()?.permissions(),

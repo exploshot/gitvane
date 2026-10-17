@@ -31,7 +31,10 @@ const TEST_PENDING_QUARANTINE_NAME: &str = "gitvane-staged-prune-0123456789abcde
 fn assert_atomic_initial_record_publish(function_name: &str) {
     use syn::visit::Visit;
 
-    struct PublisherFound(bool);
+    struct PublisherFound {
+        found: bool,
+        expected: &'static str,
+    }
 
     impl<'ast> Visit<'ast> for PublisherFound {
         fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
@@ -41,17 +44,17 @@ fn assert_atomic_initial_record_publish(function_name: &str) {
                     .segments
                     .iter()
                     .map(|segment| segment.ident.to_string())
-                    .eq(["crate", "atomic_write", "publish"].into_iter().map(str::to_owned));
+                    .eq(["crate", "atomic_write", self.expected].into_iter().map(str::to_owned));
                 if atomic_publish
                     && matches!(
-                        call.args.last(),
+                        call.args.iter().nth(2),
                         Some(syn::Expr::Lit(syn::ExprLit {
                             lit: syn::Lit::Bool(value),
                             ..
                         })) if value.value
                     )
                 {
-                    self.0 = true;
+                    self.found = true;
                 }
             }
             syn::visit::visit_expr_call(self, call);
@@ -68,9 +71,16 @@ fn assert_atomic_initial_record_publish(function_name: &str) {
             _ => None,
         })
         .expect("record writer");
-    let mut found = PublisherFound(false);
+    let mut found = PublisherFound {
+        found: false,
+        expected: if function_name == "write_merge_cleanup_journal" {
+            "publish_prefixed"
+        } else {
+            "publish"
+        },
+    };
     found.visit_block(&function.block);
-    assert!(found.0, "{function_name} must atomically publish a new record");
+    assert!(found.found, "{function_name} must atomically publish a new record");
 }
 
 #[cfg(unix)]
@@ -100,6 +110,7 @@ fn replay_with_truncated_temporary_record(writer: &str, pointer_temporary: bool)
     );
     assert!(matches!(result, Err(shared_errors::Error::Git { .. })));
     let staging = staging.expect("recorded staging path");
+    let staging_root = staging.parent().expect("staging root");
     let journal = git_engine::merge_cleanup_journal_path(&staging).expect("journal path");
     let pointer = repo.commondir().join(format!(
         "{TEST_JOURNAL_POINTER_PREFIX}{}.json",
@@ -107,7 +118,14 @@ fn replay_with_truncated_temporary_record(writer: &str, pointer_temporary: bool)
     ));
     let temporary_parent =
         if pointer_temporary { repo.commondir() } else { staging.parent().expect("staging root") };
-    let temporary = temporary_parent.join(".tmp-truncated-merge-cleanup-record");
+    let temporary = if pointer_temporary {
+        temporary_parent.join(".tmp-truncated-merge-cleanup-record")
+    } else {
+        temporary_parent.join(format!(
+            ".{}.tmp-crash",
+            staging.file_name().expect("staging name").to_string_lossy()
+        ))
+    };
     std::fs::write(&temporary, b"{").expect("truncated temporary record");
     std::fs::File::open(&temporary).expect("temporary file").sync_all().expect("sync temporary");
     std::fs::File::open(temporary_parent)
@@ -117,6 +135,7 @@ fn replay_with_truncated_temporary_record(writer: &str, pointer_temporary: bool)
     if !pointer_temporary {
         std::fs::remove_file(&journal).expect("unpublished initial journal");
         std::fs::write(staging.join(".DS_Store"), b"finder").expect("Finder metadata");
+        std::fs::write(staging_root.join(".DS_Store"), b"finder").expect("root Finder metadata");
     }
     assert!(temporary.is_file());
     assert_eq!(journal.is_file(), pointer_temporary);
@@ -129,6 +148,10 @@ fn replay_with_truncated_temporary_record(writer: &str, pointer_temporary: bool)
     assert!(!staging.exists());
     assert!(!journal.exists());
     assert!(!pointer.exists());
+    if !pointer_temporary {
+        assert!(!temporary.exists());
+        assert!(!staging_root.exists());
+    }
 }
 
 #[cfg(unix)]
@@ -200,6 +223,55 @@ fn merge_cleanup_pointer_publish_ignores_truncated_temporary_record() {
 #[test]
 fn merge_cleanup_initial_journal_publish_ignores_truncated_temporary_record() {
     replay_with_truncated_temporary_record("write_merge_cleanup_journal", false);
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_keeps_recovery_record_for_unknown_staging_root_entry() {
+    use git_engine::MergeCleanupMovePhase;
+
+    let root = tempfile::tempdir().expect("fixture root");
+    let repo_path = root.path().join("repo");
+    let repo = git2::Repository::init(&repo_path).expect("repository");
+    let checkout = root.path().join("checkout");
+    std::fs::create_dir(&checkout).expect("checkout");
+    std::fs::write(checkout.join("tracked"), b"tracked").expect("tracked file");
+    let mut staging = None;
+    let result = git_engine::stage_merge_cleanup_worktree_with(
+        &repo,
+        checkout.to_str().expect("checkout path"),
+        "feature",
+        "refs/heads/feature",
+        |phase, path| {
+            if phase == MergeCleanupMovePhase::Recorded {
+                staging = Some(path.to_path_buf());
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
+            Ok(())
+        },
+    );
+    assert!(matches!(result, Err(shared_errors::Error::Git { .. })));
+    let staging = staging.expect("recorded staging path");
+    let staging_root = staging.parent().expect("staging root");
+    let name = staging.file_name().expect("staging name").to_string_lossy();
+    let pointer = repo.commondir().join(format!("{TEST_JOURNAL_POINTER_PREFIX}{name}.json"));
+    let intent = repo.commondir().join(format!("{TEST_STAGING_INTENT_PREFIX}{name}.json"));
+    let unknown = staging_root.join("unrelated");
+    std::fs::write(&unknown, b"keep").expect("unrelated entry");
+
+    let first = git_engine::prune_worktrees(repo_path.to_str().expect("repository path"));
+    assert!(matches!(first, Err(shared_errors::Error::Git { .. })));
+    assert!(unknown.is_file());
+    assert!(pointer.is_file());
+    assert!(intent.is_file());
+
+    std::fs::remove_file(unknown).expect("remove unrelated entry");
+    git_engine::prune_worktrees(repo_path.to_str().expect("repository path"))
+        .expect("replay after unrelated entry removed");
+    assert!(!staging_root.exists());
+    assert!(!pointer.exists());
+    assert!(!intent.exists());
+    assert!(checkout.join("tracked").is_file());
 }
 
 #[cfg(unix)]

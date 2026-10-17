@@ -10,6 +10,7 @@ import {
   SUBMODULE_COPY,
   SUBMODULE_INSPECT_JOB_PREFIX,
   SUBMODULE_LIST_JOB_PREFIX,
+  SUBMODULE_ISSUE_LABELS,
   SUBMODULE_REFUSAL_LABELS,
   SUBTREE_ADD_ACTION_KEY,
   SUBTREE_LIST_JOB_PREFIX,
@@ -65,7 +66,7 @@ function setup() {
   store.$patch({ repoPath: REPO })
   let submodules!: ReturnType<typeof useSubmodules>
   mount(defineComponent({ setup() { submodules = useSubmodules(); return () => null } }), { global: { plugins: [pinia] } })
-  return { store, submodules }
+  return { store, submodules, pinia }
 }
 
 function deferred<T>() {
@@ -87,6 +88,49 @@ function subtreesPromise() {
 }
 
 describe('submodule listing', () => {
+  it('publishes one HEAD warning and one subtree scan failure with settings mounted', async () => {
+    const { store, submodules, pinia } = setup()
+    listSubmodules.mockResolvedValue({ status: 'ok', data: listing({ issues: [{ path: null, reason: 'headUnreadable' }] }) })
+    listSubtrees.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Subtree scan failed' } })
+    const wrapper = mount(defineComponent({ setup() { return () => h(GcRepositorySubmoduleSettings, {
+      submodules: submodules.entries.value,
+      submoduleState: submodules.listState.value,
+      submoduleError: submodules.listError.value,
+      submoduleIssues: submodules.issues.value,
+      submoduleTruncation: submodules.truncation.value,
+      selectedSubmodule: submodules.selectedPath.value,
+      submoduleEntry: submodules.selectedEntry.value,
+      submoduleInspection: submodules.inspection.value,
+      submoduleInspectState: submodules.inspectState.value,
+      submoduleInspectError: submodules.inspectError.value,
+      submoduleIssuesFor: (path: string) => submodules.issuesFor(path),
+      submoduleOpenable: submodules.openable.value,
+      submoduleActionPending: false,
+      submoduleActionError: submodules.actionError.value,
+      repoPath: store.repoPath,
+      subtrees: submodules.subtrees.value,
+      subtreeComplete: submodules.subtreeComplete.value,
+      subtreeState: submodules.subtreeState.value,
+      subtreeError: submodules.subtreeError.value,
+      isSubtreePullPending: (path: string) => submodules.isActionPending(path),
+      isAddSubtreePending: false,
+      onReloadSubmodules: () => { void submodules.reload() },
+    }) } }), { global: { plugins: [pinia] } })
+    await submodules.reload()
+    await flushPromises()
+    expect(wrapper.exists()).toBe(true)
+    expect(listSubmodules).toHaveBeenCalledOnce()
+    expect(listSubtrees).toHaveBeenCalledOnce()
+    const messages = useMessagesStore().items
+    const warnings = messages.filter(item => item.text === SUBMODULE_ISSUE_LABELS.headUnreadable)
+    const failures = messages.filter(item => item.text === 'Subtree scan failed')
+    expect(messages).toHaveLength(2)
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]?.count).toBe(1)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+  })
+
   it('lists the current worktree with a typed job and no mutating call', async () => {
     const { submodules } = setup()
     listSubmodules.mockResolvedValue({ status: 'ok', data: listing({ truncation: 'entryBudgetExhausted', issues: [{ path: null, reason: 'headUnreadable' }] }) })

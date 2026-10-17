@@ -126,8 +126,6 @@ let pendingWrites = Promise.resolve()
 let noticeSequence = 0
 function failureKey(kind: 'save' | 'restore', path: string): string { return `workspace-view:${kind}:${path}` }
 function publishFailure(kind: 'save' | 'restore', path: string, message: string, retry: () => Promise<void>): void {
-  const existing = messages.items.find(item => item.key === failureKey(kind, path) && item.text === message)
-  if (existing !== undefined) { existing.action = { label: copy.retry, run: retry }; return }
   messages.add({ key: failureKey(kind, path), severity: 'error', source: copy.retry, text: message,
     action: { label: copy.retry, run: retry }, identity: { kind: 'workspace-restore', subject: JSON.stringify([kind, path]) } }, { toast: false })
 }

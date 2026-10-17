@@ -68,6 +68,23 @@ describe('worktree view patches', () => {
     expect(persistence.error.value).toBeNull()
   })
 
+  it('counts a repeated save failure when the retained patch retry also fails', async () => {
+    const { state, persistence } = setup(); await settle()
+    patchWorktreeViewState.mockRejectedValueOnce(new Error('disk unavailable'))
+      .mockRejectedValueOnce(new Error('disk unavailable'))
+    state.value.search = 'retained view'
+    await vi.advanceTimersByTimeAsync(VIEW_STATE_SAVE_DELAY_MS)
+    const messages = useMessagesStore()
+    const first = messages.items.filter(item => item.key === 'workspace-view:save:/repo')
+    expect(first).toHaveLength(1)
+    expect(first[0]?.count).toBe(1)
+    await persistence.retry()
+    const repeated = messages.items.filter(item => item.key === 'workspace-view:save:/repo')
+    expect(repeated).toHaveLength(1)
+    expect(repeated[0]?.count).toBe(2)
+    expect(persistence.error.value).toContain('disk unavailable')
+  })
+
   it('saves only the edited section before the initial read finishes and preserves other stored sections on hydration', async () => {
     let resolve!: (value: unknown) => void
     getWorktreeViewState.mockImplementationOnce(() => new Promise(done => { resolve = done }))

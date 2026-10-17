@@ -70,19 +70,19 @@ export const useRemoteWorkersStore = defineStore('remoteWorkers', {
       useMessagesStore().add({ key: `remote-consent-grants:revoke:${identity}`, severity: 'error',
         source: REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.revoke, text: message })
     },
-    async readRemoteConsentGrants() {
+    async readRemoteConsentGrants(current: () => boolean) {
       try {
         const result = await commands.listRemoteDeploymentConsent()
-        if (result.status === 'error' && !isSchedulerSaturated(result.error)) {
+        if (current() && result.status === 'error' && !isSchedulerSaturated(result.error)) {
           useMessagesStore().add({ key: 'remote-consent-grants:read', severity: 'error',
             source: REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.loading, text: result.error.message })
-        } else if (result.status === 'ok' && result.data.unreadableCount > 0) {
+        } else if (current() && result.status === 'ok' && result.data.unreadableCount > 0) {
           this.reportUnreadableRemoteConsentGrants(result.data.unreadableCount)
         }
         return result
       } catch (reason: unknown) {
         const error = worktreeError(reason)
-        if (!isSchedulerSaturated(error)) useMessagesStore().add({ key: 'remote-consent-grants:read', severity: 'error',
+        if (current() && !isSchedulerSaturated(error)) useMessagesStore().add({ key: 'remote-consent-grants:read', severity: 'error',
           source: REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.loading, text: error.message })
         return { status: 'error', error } as const
       }

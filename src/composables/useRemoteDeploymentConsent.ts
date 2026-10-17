@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { getCurrentScope, onScopeDispose, ref } from 'vue'
 
 import { worktreeError } from '@/composables/useWorktrees'
 import { REMOTE_CONSENT_COPY as copy, remoteConsentPrepareErrorMessage, remoteDeploymentConsentKey } from '@/constants/remoteDeploymentConsent'
@@ -12,6 +12,8 @@ import type {
 } from '@/types/generated/bindings'
 
 export function useRemoteDeploymentConsent() {
+  let disposed = false
+  let listGeneration = 0
   let prepareGeneration = 0
   let activeTargetKey: string | null = null
   let activePrepareTask: BackgroundTaskId | null = null
@@ -128,14 +130,17 @@ export function useRemoteDeploymentConsent() {
   }
 
   async function list(): Promise<void> {
+    const generation = ++listGeneration
+    const current = () => !disposed && generation === listGeneration
     listing.value = true
     listError.value = null
     try {
-      const result = await useRemoteWorkersStore().readRemoteConsentGrants()
+      const result = await useRemoteWorkersStore().readRemoteConsentGrants(current)
+      if (!current()) return
       if (result.status === 'error') { listError.value = result.error; return }
       grants.value = result.data.grants
     } finally {
-      listing.value = false
+      if (current()) listing.value = false
     }
   }
 
@@ -156,6 +161,8 @@ export function useRemoteDeploymentConsent() {
       revokingKey.value = null
     }
   }
+
+  if (getCurrentScope() !== undefined) onScopeDispose(() => { disposed = true; listGeneration += 1 })
 
   return {
     preparing, request, prepareError, prepare, invalidatePrepare, matchesRequest,

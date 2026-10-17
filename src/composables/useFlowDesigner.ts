@@ -47,11 +47,12 @@ const { draft, editor, selectedNodeId, labelInput, yamlText, yamlError, yamlErro
   dirty, tab, record, operationError, persistDraft } = context
 const availableExecutions = computed(context.availableExecutions)
 const selectedExecution = computed(context.selectedExecution)
+let disposed = false
 function runDesignerOperation<T>(identity: FlowWorkspaceFailureIdentity, current: () => boolean,
   operation: () => Promise<T>): Promise<T> {
   const repository = context.repositoryPath()
   return useFlowWorkspaceOperationsStore().run(repository, identity,
-    () => current() && context.repositoryPath() === repository, operation)
+    () => !disposed && current() && context.repositoryPath() === repository, operation)
 }
 let yamlValidationTimer: ReturnType<typeof setTimeout> | null = null
 let yamlValidationGeneration = 0
@@ -437,6 +438,10 @@ watch(draft, value => {
 }, { deep: false })
 
 onBeforeUnmount(() => {
+  disposed = true
+  yamlValidationGeneration += 1
+  validationGeneration += 1
+  yamlGeneration += 1
   if (yamlValidationTimer !== null) clearTimeout(yamlValidationTimer)
 })
 return {

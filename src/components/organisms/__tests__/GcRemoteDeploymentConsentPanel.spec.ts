@@ -92,6 +92,19 @@ describe('GcRemoteDeploymentConsentPanel', () => {
     expect(wrapper.find('[data-ui="remote-consent-grants.empty"]').exists()).toBe(false)
   })
 
+  it.each(['returned', 'rejected'] as const)('ignores a consent read failure %s after the panel unmounts', async outcome => {
+    let finish!: (value: unknown) => void
+    listRemoteDeploymentConsent.mockReturnValueOnce(new Promise((resolve, reject) => {
+      finish = outcome === 'returned' ? resolve : reject
+    }))
+    const wrapper = mountPanel()
+    expect(listRemoteDeploymentConsent).toHaveBeenCalledOnce()
+    wrapper.unmount()
+    finish(outcome === 'returned' ? { status: 'error', error: IPC_ERROR } : IPC_ERROR)
+    await flushPromises()
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
   it('revokes only after confirming, with the exact host target, then refreshes the list', async () => {
     listRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, grants: [GRANT_A], unreadableCount: 0 } })
     revokeRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: true })

@@ -1,18 +1,26 @@
-import { mount } from '@vue/test-utils'
-import { describe, expect, it, vi } from 'vitest'
-import { defineComponent, ref } from 'vue'
+import { flushPromises, mount } from '@vue/test-utils'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, nextTick, ref } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { useFlowDesigner } from '@/composables/useFlowDesigner'
 import { useFlowWorkspaceOperationsStore } from '@/stores/flowWorkspaceOperations'
+import { useMessagesStore } from '@/stores/messages'
 import type { FlowDefinition } from '@/types/generated/bindings'
 
 const renderFlowYaml = vi.hoisted(() => vi.fn().mockResolvedValue('version: 1'))
+const validateFlow = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
 vi.mock('@/api/flows', async importOriginal => ({
   ...(await importOriginal<typeof import('@/api/flows')>()),
   renderFlowYaml,
+  validateFlow,
 }))
 
 describe('useFlowDesigner', () => {
+  beforeEach(() => {
+    renderFlowYaml.mockReset().mockResolvedValue('version: 1')
+    validateFlow.mockReset().mockResolvedValue(undefined)
+  })
+
   it('keeps edits in undo and redo history through the owning flow operations', async () => {
     setActivePinia(createPinia())
     const draft = ref({ id: 'flow', name: 'Before', nodes: [], edges: [] } as unknown as FlowDefinition)
@@ -45,5 +53,40 @@ describe('useFlowDesigner', () => {
     expect(operation).toHaveBeenCalledOnce()
     expect(renderFlowYaml).toHaveBeenCalledOnce()
     wrapper.unmount()
+  })
+
+  it('does not publish pending validation and YAML failures after unmount', async () => {
+    setActivePinia(createPinia())
+    const draft = ref<FlowDefinition | null>(null)
+    const yamlText = ref('')
+    const yamlError = ref<string | null>(null)
+    const validationError = ref<string | null>(null)
+    let rejectValidation!: (reason: Error) => void
+    let rejectRender!: (reason: Error) => void
+    validateFlow.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectValidation = reject }))
+    renderFlowYaml.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectRender = reject }))
+    const wrapper = mount(defineComponent({ setup() {
+      useFlowDesigner({
+        repositoryPath: () => '/repo', draft, past: ref([]), future: ref([]), dirty: ref(false),
+        editor: ref('visual'), selectedNodeId: ref(null), labelInput: ref(null), yamlText,
+        yamlError, yamlErrorLine: ref(null), validationError, validating: ref(false), pending: ref(false),
+        versionYaml: ref({}), choices: ref({}), simulation: ref(null), simulationStep: ref(0),
+        clipboard: ref([]), tab: ref('designer'), record: ref(null), operationError: ref(null),
+        availableExecutions: () => [], selectedExecution: () => null, persistDraft: vi.fn(),
+      } as unknown as Parameters<typeof useFlowDesigner>[0])
+      return () => null
+    } }))
+    draft.value = { id: 'flow', name: 'Pending', nodes: [], edges: [] } as unknown as FlowDefinition
+    await nextTick()
+    expect(validateFlow).toHaveBeenCalledOnce()
+    expect(renderFlowYaml).toHaveBeenCalledOnce()
+    wrapper.unmount()
+    rejectValidation(new Error('validation failed'))
+    rejectRender(new Error('render failed'))
+    await flushPromises()
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(validationError.value).toBeNull()
+    expect(yamlError.value).toBeNull()
+    expect(yamlText.value).toBe('')
   })
 })

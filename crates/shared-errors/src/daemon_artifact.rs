@@ -1,5 +1,7 @@
 #[derive(Debug, thiserror::Error)]
 pub enum DaemonArtifactError {
+    #[error("daemon artifact directory is absent: {path:?}")]
+    Absent { path: std::path::PathBuf },
     #[error("daemon artifact operation {operation} failed: {source}")]
     Io { operation: &'static str, source: std::io::Error },
     #[error("daemon artifact resource is unsafe")]

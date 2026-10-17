@@ -5,7 +5,10 @@ use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use providers_remote::{load_daemon_artifact_catalog, verify_daemon_artifact_bundle};
+use providers_remote::{
+    load_daemon_artifact_catalog, load_daemon_artifact_catalog_for_targets,
+    verify_daemon_artifact_bundle,
+};
 use sha2::{Digest, Sha256};
 use shared_errors::DaemonArtifactError;
 use shared_types::daemon_artifact::{
@@ -205,6 +208,18 @@ fn artifact_verification_refuses_relative_parent_and_symlink_directory_component
     );
 }
 
+#[test]
+fn missing_bundle_root_is_typed_absent() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().canonicalize().unwrap();
+    let missing = base.join("daemon-bundles").join(TARGET.as_str());
+    assert!(!missing.exists());
+    assert!(matches!(
+        verify_daemon_artifact_bundle(&missing, TARGET, VERSION),
+        Err(DaemonArtifactError::Absent { path }) if path == missing
+    ));
+}
+
 fn manifest_json(target: DaemonArtifactTarget, byte_length: u64, sha256: String) -> Vec<u8> {
     serde_json::to_vec(&serde_json::json!({
         "schemaVersion": 1,
@@ -236,6 +251,27 @@ fn startup_catalog_verifies_a_present_target_and_skips_an_unbuilt_one() {
     assert_eq!(catalog.len(), 1, "expected exactly the one populated target to verify");
     assert_eq!(catalog[0].manifest().target(), TARGET);
     assert_eq!(catalog[0].bytes(), CONTENT);
+}
+
+#[test]
+fn packaged_catalog_loads_only_selected_targets() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().canonicalize().unwrap();
+    let targets = [TARGET, DaemonArtifactTarget::X86_64UnknownLinuxMusl];
+    assert_eq!(targets.len(), 2);
+    for target in targets {
+        let directory = base.join(target.as_str());
+        fs::create_dir(&directory).unwrap();
+        fs::write(directory.join(DAEMON_ARTIFACT_FILENAME), CONTENT).unwrap();
+        fs::write(
+            directory.join("manifest.json"),
+            manifest_json(target, CONTENT.len() as u64, format!("{:x}", Sha256::digest(CONTENT))),
+        )
+        .unwrap();
+    }
+    let catalog = load_daemon_artifact_catalog_for_targets(&base, VERSION, &[TARGET]);
+    assert_eq!(catalog.len(), 1);
+    assert_eq!(catalog[0].manifest().target(), TARGET);
 }
 
 #[test]

@@ -61,10 +61,16 @@ class SidecarBundleTests(unittest.TestCase):
         self.assertEqual(config['bundle']['resources']['resources/sidecar-manifest.json'],
                          'sidecar-manifest.json')
         resources = config['bundle']['resources']
-        self.assertEqual(len(resources), 4)
+        self.assertEqual(len(resources), 8)
         self.assertFalse(any('guest-image' in path for path in resources))
         for name in ('cloud-hypervisor', 'virtiofsd', 'manifest.json'):
             self.assertEqual(resources[f'resources/sidecars/{name}'], f'sidecars/{name}')
+        daemon_targets = ('x86_64-unknown-linux-musl', 'aarch64-unknown-linux-musl')
+        self.assertEqual(len(daemon_targets), 2)
+        for target in daemon_targets:
+            for name in ('gitvane-daemon', 'manifest.json'):
+                path = f'daemon-bundles/{target}/{name}'
+                self.assertEqual(resources[f'resources/{path}'], path)
         self.assertEqual(base['bundle']['linux']['deb']['files']['/etc/apparmor.d/gitvane'],
                          'linux/apparmor/gitvane')
         self.assertEqual(base['bundle']['linux']['deb']['postInstallScript'],

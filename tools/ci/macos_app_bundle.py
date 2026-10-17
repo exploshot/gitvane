@@ -9,6 +9,8 @@ from pathlib import Path
 
 ICON_FILE_NAME = 'icon.icns'
 RESOURCE_NAMES = ('LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'LIBGIT2_COPYING')
+DAEMON_TARGET = 'aarch64-apple-darwin'
+DAEMON_FILES = ('gitvane-daemon', 'manifest.json')
 SIDECAR_NAME = 'gitvane-structural-helper'
 EXECUTABLE_MODE = 0o755
 PACKAGE_TYPE = 'APPL'
@@ -87,6 +89,11 @@ def assemble(config_path: Path, executable: Path, sidecar: Path, icons: Path, re
         path = resources / name
         if not path.is_file() or path.stat().st_size == 0:
             raise BundleFailure(f'{path} is not a nonempty file')
+    daemon_source = resources / 'daemon-bundles' / DAEMON_TARGET
+    for name in DAEMON_FILES:
+        path = daemon_source / name
+        if not path.is_file() or path.stat().st_size == 0:
+            raise BundleFailure(f'{path} is not a nonempty file')
     if output.exists():
         raise BundleFailure(f'{output} already exists')
     config = json.loads(config_path.read_text())
@@ -106,6 +113,7 @@ def assemble(config_path: Path, executable: Path, sidecar: Path, icons: Path, re
     shutil.copyfile(icon_path, contents / 'Resources' / ICON_FILE_NAME)
     for name in RESOURCE_NAMES:
         shutil.copyfile(resources / name, contents / 'Resources' / name)
+    shutil.copytree(daemon_source, contents / 'Resources' / 'daemon-bundles' / DAEMON_TARGET)
     with (contents / 'Info.plist').open('wb') as handle:
         plistlib.dump(plist, handle, fmt=plistlib.FMT_XML, sort_keys=True)
     (contents / 'PkgInfo').write_text(f'{PACKAGE_TYPE}{PACKAGE_SIGNATURE}')

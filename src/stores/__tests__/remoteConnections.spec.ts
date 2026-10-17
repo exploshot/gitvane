@@ -2,7 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { RemoteConnectionCatalog, RemoteHostSpecs, RemoteRepositoryEvent, ResourceBundleStatus } from '@/types/generated/bindings'
-import { REMOTE_CONNECT_FAILURE_COPY, SSH_CONFIG_PORT } from '@/constants/remoteConnect'
+import { parseRemoteRecentRepositoryUri, remoteRecentRepositoryUri, REMOTE_CONNECT_FAILURE_COPY, SSH_CONFIG_PORT } from '@/constants/remoteConnect'
 import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 
 const commands = vi.hoisted(() => ({
@@ -34,6 +34,41 @@ beforeEach(() => {
 })
 
 describe('useRemoteConnectionsStore connect', () => {
+  it('round trips a reconnectable recent URI without treating a session endpoint as a host', () => {
+    const uri = remoteRecentRepositoryUri(DRAFT)
+    expect(parseRemoteRecentRepositoryUri(uri)).toEqual(DRAFT)
+    expect(parseRemoteRecentRepositoryUri(ENDPOINT)).toBeNull()
+    expect(parseRemoteRecentRepositoryUri('remote://16-abcdefghijklmnop-abcdefghijklmnop/abcdefghijklmnop')).toBeNull()
+    expect(parseRemoteRecentRepositoryUri('remote://box-96core:2222/home/ada/project')).toEqual({
+      host: DRAFT.host, user: '', port: 2222, path: DRAFT.path, label: 'project',
+    })
+    expect(parseRemoteRecentRepositoryUri('remote://box-96core/home/ada/../other?user=ada&port=22&label=gitvane')).toBeNull()
+    expect(parseRemoteRecentRepositoryUri(`${uri}&user=other`)).toBeNull()
+    expect(parseRemoteRecentRepositoryUri(`${uri}#fragment`)).toBeNull()
+    expect(parseRemoteRecentRepositoryUri('remote://host;command/home/repo')).toBeNull()
+    expect(parseRemoteRecentRepositoryUri('remote://box-96core/home/repo?user=ada%3Bcommand&port=0&label=repo')).toBeNull()
+  })
+
+  it.each(['HOST-A', '256.256.256.256'])('preserves the accepted SSH host %s in a recent URI', host => {
+    const draft = { ...DRAFT, host, label: 'A + B % 💾' }
+    expect(parseRemoteRecentRepositoryUri(remoteRecentRepositoryUri(draft))).toEqual(draft)
+  })
+
+  it('round trips a valid host that has the shape of a session authority', async () => {
+    const draft = { ...DRAFT, host: '16-abcdefghijklmnop-abcdefghijklmnop', path: '/abcdefghijklmnop' }
+    const uri = remoteRecentRepositoryUri(draft)
+    const parsed = parseRemoteRecentRepositoryUri(uri)
+    expect(parsed).toEqual(draft)
+    if (parsed === null) throw new Error('Reconnectable recent URI must parse')
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({ status: 'ok', data: catalog({ repositories: [
+      { endpoint: ENDPOINT, grantId: 'grant_12345678901', label: draft.label, repositoryPath: draft.path },
+    ] }) })
+    expect(await useRemoteConnectionsStore().connect(parsed)).not.toBeNull()
+    expect(commands.connect).toHaveBeenCalledWith(expect.objectContaining({ host: draft.host,
+      repository: { label: draft.label, path: draft.path } }))
+  })
+
   it('uses the connected daemon bundle status for a preapproved verified bundle', async () => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
     commands.connect.mockResolvedValue({ status: 'ok', data: { ...catalog(), resourceBundleStatus: 'available' } })
@@ -49,6 +84,42 @@ describe('useRemoteConnectionsStore connect', () => {
     await store.connect(DRAFT)
     expect(store.recordFor(ENDPOINT)?.resourceBundleStatus).toBe('failedVerification')
     expect(useMessagesStore().items.at(-1)?.text).toContain('failed verification')
+  })
+
+  it('publishes nothing for a caller-owned bundle verification failure', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({ status: 'ok', data: { ...catalog(), resourceBundleStatus: 'failedVerification' } })
+    const store = useRemoteConnectionsStore()
+    const claim = store.claimReopenFailure(remoteRecentRepositoryUri(DRAFT), DRAFT)
+    if (claim === null) throw new Error('Recent failure claim must be available')
+
+    const result = await store.connect(DRAFT)
+
+    expect(result).not.toBeNull()
+    expect(store.recordFor(ENDPOINT)?.resourceBundleStatus).toBe('failedVerification')
+    expect(claim.message).toContain('failed verification')
+    expect(useMessagesStore().items).toHaveLength(0)
+    store.releaseReopenFailure(claim)
+  })
+
+  it('ignores a forced second connect without clearing the active attempt or publishing a failure', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    let finishConnect!: (value: { status: 'ok'; data: RemoteConnectionCatalog }) => void
+    commands.connect.mockReturnValue(new Promise(resolve => { finishConnect = resolve }))
+    const store = useRemoteConnectionsStore()
+    const first = store.connect(DRAFT)
+    await vi.waitFor(() => expect(commands.connect).toHaveBeenCalledTimes(1))
+
+    expect(await store.connect({ ...DRAFT, path: '/home/ada/other' })).toBeNull()
+    expect(store.connecting).toBe(true)
+    expect(store.failureMessage).toBeNull()
+    expect(commands.connect).toHaveBeenCalledTimes(1)
+    expect(useMessagesStore().items).toHaveLength(0)
+
+    finishConnect({ status: 'ok', data: catalog() })
+    expect(await first).not.toBeNull()
+    expect(store.recordFor(ENDPOINT)).not.toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('rejects a connection catalog without a typed bundle status', async () => {

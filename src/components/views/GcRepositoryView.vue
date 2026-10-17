@@ -51,6 +51,7 @@ import { REPO_LAYOUT, WORKBENCH_COPY as copy } from '@/constants/repositoryWorkb
 import { STASH_COPY } from '@/constants/stash'
 import { SUBMODULE_COPY } from '@/constants/submodules'
 import { WORKTREE_VIEW_SEARCH_MAX_LENGTH } from '@/constants/explorer'
+import { REPOSITORY_TAB_KIND } from '@/constants/workspace'
 import { hunkControlLabel, hunkDiscardText, hunkStageText, stagingKey } from '@/constants/staging'
 import { canonicalRepositoryPath } from '@/composables/useRepositoryPath'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
@@ -65,7 +66,7 @@ const base = useRepositoryViewBase({
 })
 const persisted = useRepositoryViewState(base, value => { controls = value })
 const {
-  repository, historyPurge, picker, sessionGrantRequired, remoteRepository, recentUnavailableReason, repositoryFailure,
+  repository, historyPurge, workspace, picker, sessionGrantRequired, remoteRepository, recentUnavailableReason, repositoryFailure,
   repositoryUnavailable, removeUnavailableRepository, reopenRepository, inspection, submodules, submoduleActionPending, isSubtreePullPending, isAddSubtreePending,
   inspectorContent, commitComposer, repositoryCommands, workspaceSidebar, worktreeInitialBranch, now, leftWidth, rightWidth,
   diffHeight, leftCollapsed, rightCollapsed, settingsOpen, stashSaveDialogOpen, tab, historySearchOpen, search,
@@ -89,6 +90,11 @@ const {
   workingStats,
 } = base
 const { viewPersistence, captureScroll } = persisted
+const recentReopenFailure = computed(() => {
+  const active = workspace.activeTab
+  return active?.kind === REPOSITORY_TAB_KIND && active.recentPath != null
+    && active.repoPath === repoPath.value && repository.loadState === 'error'
+})
 const inspectorTabs = computed(() => [
   { id: 'history', label: REPOSITORY_INSPECTOR_COPY.commits, dataUi: 'repo.history' },
   { id: 'changes', label: REPOSITORY_INSPECTOR_COPY.workingChanges, count: changeCount.value ?? copy.unknownCount, dataUi: 'repo.changes' },
@@ -108,10 +114,10 @@ const stashTabs = computed(() => [
     <GcButton data-ui="repo.grant-action" :disabled="picker.opening.value" @click="reopenRepository">{{ REPOSITORY_COPY.sessionGrantAction }}</GcButton>
   </div>
   <div v-else-if="repositoryUnavailable" data-ui="repo.unavailable" class="flex flex-1 flex-col items-center justify-center gap-gc-8 p-gc-22">
-    <GcFilePath v-if="repoPath !== null" :path="repoPath" class="break-all" data-ui="repo.unavailable-path" />
-    <GcEmptyState icon="warning" :line="recentUnavailableReason ?? REPOSITORY_UNAVAILABLE_COPY[repositoryFailure?.code ?? ''] ?? REPOSITORY_COPY.unavailableDetail" />
+    <GcFilePath v-if="repoPath !== null && !recentReopenFailure" :path="repoPath" class="break-all" data-ui="repo.unavailable-path" />
+    <GcEmptyState v-if="!recentReopenFailure" icon="warning" :line="recentUnavailableReason ?? REPOSITORY_UNAVAILABLE_COPY[repositoryFailure?.code ?? ''] ?? REPOSITORY_COPY.unavailableDetail" />
     <GcRemoteConnectionBanner :repo-path="repoPath" :unavailable-reason="repositoryFailure?.code ?? null" />
-    <div class="flex gap-gc-8">
+    <div v-if="!recentReopenFailure" class="flex gap-gc-8">
       <GcButton v-if="!remoteRepository" data-ui="repo.reopen" :disabled="picker.opening.value" @click="reopenRepository">{{ REPOSITORY_COPY.reopenRepository }}</GcButton>
       <GcButton v-if="!remoteRepository" data-ui="repo.locate" :disabled="picker.opening.value" @click="picker.openRepository()">{{ REPOSITORY_COPY.locateRepository }}</GcButton>
       <GcButton data-ui="repo.remove-unavailable" @click="removeUnavailableRepository">{{ REPOSITORY_COPY.removeUnavailable }}</GcButton>

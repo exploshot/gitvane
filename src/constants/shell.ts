@@ -1,4 +1,5 @@
 import { isTauri } from '@tauri-apps/api/core'
+import { REMOTE_RECENT_URI_MAX_BYTES } from '@/constants/remoteConnect'
 
 export type ShellView = 'home' | 'repository' | 'pullRequests' | 'review' | 'agents' | 'settings'
 export type IconName = 'home' | 'repository' | 'pullRequests' | 'agents' | 'search' | 'settings' | 'folder' | 'branch' | 'clone' | 'check' | 'clock' | 'failed' | 'remote' | 'tag' | 'stash' | 'worktree' | 'merge' | 'plus' | 'file' | 'warning' | 'chevron' | 'copy' | 'close' | 'spinner' | 'pencil' | 'chevronDown' | 'chevronUp' | 'chevronLeft' | 'chevronRight' | 'chevronsLeft' | 'chevronsRight' | 'x' | 'maximize2' | 'minimize2' | 'panelRightClose' | 'panelRightOpen' | 'messageSquare' | 'messageSquarePlus' | 'zoomIn' | 'zoomOut' | 'scanSearch' | 'layers' | 'filter' | 'filePlus' | 'fileMinus' | 'fileDiff' | 'fileSymlink' | 'eye' | 'eyeOff' | 'checkCheck' | 'circleDot' | 'moreHorizontal' | 'externalLink' | 'keyboard' | 'gripVertical' | 'listOrdered' | 'gitCompare' | 'undo' | 'redo' | 'refresh' | 'palette' | 'key' | 'globe' | 'shield' | 'database' | 'gauge' | 'info' | 'pin'
@@ -37,7 +38,7 @@ export function currentRecentRepositoriesProfile(): RecentRepositoryProfile | nu
 
 export const RECENT_REPOSITORIES_LIMIT = 9
 export const RECENT_REPOSITORY_PENDING_LIMIT = RECENT_REPOSITORIES_LIMIT * 2
-export const RECENT_REPOSITORY_PATH_MAX_BYTES = 4096
+export const RECENT_REPOSITORY_PATH_MAX_BYTES = REMOTE_RECENT_URI_MAX_BYTES
 export const RECENT_REPOSITORIES_PREVIEW = RECENT_REPOSITORIES_LIMIT
 export const MORNING_END_HOUR = 12
 export const AFTERNOON_END_HOUR = 18

@@ -1343,6 +1343,33 @@ describe('auto-paging the files section', () => {
     expect(messages.items.find(item => item.id === failed?.id)).toBeUndefined()
   })
 
+  it('dismisses a paged enrichment failure when the refreshed first page has no next cursor', async () => {
+    const reviews = useReviewTabsStore()
+    const messages = useMessagesStore()
+    const id = open()
+    const first = review()
+    first.checks.nextCursor = 'checks-next'
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: first })
+    await reviews.load(id)
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'checks', page: {
+      items: [], nextCursor: null, diagnostics: [checkDiagnostic('901', 'Page enrichment failed')],
+    } } })
+    await reviews.more(id, 'checks')
+    const failed = messages.items.find(item => item.text === 'Page enrichment failed')
+    expect(failed).toBeDefined()
+
+    const refreshed = review()
+    refreshed.checks.nextCursor = null
+    refreshed.checks.diagnostics = [checkDiagnostic('902', 'First page enrichment failed')]
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: refreshed })
+    await messages.act(failed!.id)
+
+    expect(commands.getProviderReview).toHaveBeenCalledTimes(2)
+    expect(commands.loadProviderReviewPage).toHaveBeenCalledTimes(1)
+    expect(messages.items.find(item => item.id === failed?.id)).toBeUndefined()
+    expect(messages.items.map(item => item.text)).toEqual(['First page enrichment failed'])
+  })
+
   it('keeps one check-enrichment retry after closing and reopening its review', async () => {
     const reviews = useReviewTabsStore()
     const workspace = useWorkspaceStore()
@@ -2048,7 +2075,7 @@ describe('auto-paging the files section', () => {
     expect(reviews.records[reopenedId]?.detail?.files.items).toHaveLength(2)
   })
 
-  it.each(['base', 'head'] as const)('keeps linked-file failures separate when the %s revision changes', async revision => {
+  it.each(['base', 'head'] as const)('retires linked-file failures when the %s revision changes', async revision => {
     const reviews = useReviewTabsStore(), messages = useMessagesStore(), tasks = useBackgroundTasksStore()
     const id = open()
     const original = review()
@@ -2074,22 +2101,23 @@ describe('auto-paging the files section', () => {
     revised.files.nextCursor = null
     commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: revised })
     await reviews.load(id)
-    expect(oldFailure?.action?.disabled?.()).toBe(true)
+    expect(messages.items.some(item => item.id === oldFailure?.id)).toBe(false)
+    expect(tasks.failures.some(item => item.id === oldJob?.id)).toBe(false)
     commands.resolveReviewTabRepository.mockResolvedValueOnce({ status: 'error', error: {
       code: 'transport', message: 'New revision failed',
     } })
     await reviews.autoPageFiles(id)
-    expect(messages.items.filter(item => item.text.includes('revision failed'))).toHaveLength(2)
-    expect(tasks.failures.filter(item => item.kind === 'pr-files')).toHaveLength(2)
+    expect(messages.items.filter(item => item.text.includes('revision failed'))).toHaveLength(1)
+    expect(tasks.failures.filter(item => item.kind === 'pr-files')).toHaveLength(1)
     commands.listDiffFiles.mockResolvedValueOnce({ status: 'ok', data: [
       { oldPath: 'first.ts', newPath: 'first.ts', status: 'modified' },
       { oldPath: null, newPath: 'second.ts', status: 'added' },
     ] })
     await reviews.loadFilesFromLinkedRepository(id, record, record.generation)
-    expect(messages.items.some(item => item.id === oldFailure?.id)).toBe(true)
+    expect(messages.items.some(item => item.id === oldFailure?.id)).toBe(false)
     expect(messages.items.some(item => item.text === 'New revision failed')).toBe(false)
-    expect(tasks.failures.some(item => item.id === oldJob?.id)).toBe(true)
-    expect(tasks.failures.filter(item => item.kind === 'pr-files')).toHaveLength(1)
+    expect(tasks.failures.some(item => item.id === oldJob?.id)).toBe(false)
+    expect(tasks.failures.filter(item => item.kind === 'pr-files')).toHaveLength(0)
   })
 
   it('clears the linked-file Background job failure after its message retry succeeds', async () => {

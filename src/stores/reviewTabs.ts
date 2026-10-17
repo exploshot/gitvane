@@ -120,6 +120,15 @@ function checkEnrichmentKeyPrefix(context: WorkspaceReview, headOid: string, cur
   return cursor === undefined ? prefix : `${prefix}${JSON.stringify(cursor)}:`
 }
 
+function retirePagedCheckEnrichmentFailures(context: WorkspaceReview, headOid: string): void {
+  const prefix = checkEnrichmentKeyPrefix(context, headOid)
+  const firstPagePrefix = checkEnrichmentKeyPrefix(context, headOid, null)
+  const messages = useMessagesStore()
+  for (const item of [...messages.items]) {
+    if (item.key.startsWith(prefix) && !item.key.startsWith(firstPagePrefix)) messages.dismiss(item.id)
+  }
+}
+
 function publishCheckEnrichmentDiagnostics(context: WorkspaceReview, headOid: string,
   cursor: string | null, diagnostics: readonly ProviderCheckDiagnostic[]): void {
   const messages = useMessagesStore()
@@ -181,12 +190,18 @@ function publishJobLogFailure(record: ReviewTabState, checkId: string, jobId: st
     } }, { toast: false })
 }
 
-function retireReviewRevisionFailures(context: WorkspaceReview, baseOid: string | null, headOid: string | null): void {
+function linkedFilesFailurePrefix(context: WorkspaceReview, baseOid: string | null, headOid: string): string {
+  return `provider-linked-files:${JSON.stringify([reviewScope(context), baseOid, headOid]).slice(0, -1)},`
+}
+
+function retireReviewRevisionFailures(context: WorkspaceReview, baseOid: string | null, headOid: string | null,
+  filesIdentityKey: string | null): void {
   const jobLogPrefix = jobLogRevisionPrefix(context, baseOid, headOid)
   const prefixes = headOid === null ? [jobLogPrefix] : [jobLogPrefix,
     reviewFailurePrefix('provider-check', context, headOid),
     checkEnrichmentKeyPrefix(context, headOid),
-    reviewFailurePrefix('provider-review-page', context, headOid)]
+    reviewFailurePrefix('provider-review-page', context, headOid),
+    linkedFilesFailurePrefix(context, baseOid, headOid)]
   const messages = useMessagesStore()
   for (const item of [...messages.items]) {
     if (prefixes.some(prefix => item.key.startsWith(prefix))) messages.dismiss(item.id)
@@ -194,7 +209,8 @@ function retireReviewRevisionFailures(context: WorkspaceReview, baseOid: string 
   const tasks = useBackgroundTasksStore()
   for (const failure of [...tasks.failures]) {
     const identityKey = failure.identityKey
-    if (identityKey !== null && prefixes.some(prefix => identityKey.startsWith(prefix))) tasks.dismiss(failure.id)
+    if (identityKey !== null && (prefixes.some(prefix => identityKey.startsWith(prefix))
+      || failure.kind === 'pr-files' && identityKey === filesIdentityKey)) tasks.dismiss(failure.id)
   }
 }
 
@@ -347,7 +363,7 @@ function reportCachedOperationFailure(record: ReviewTabState, message: string, o
 }
 export const useReviewTabsStore = defineStore('reviewTabs', {
   state: () => ({ records: {} as Record<string, ReviewTabState>, jobLogs: {} as Record<string, ReviewJobLogState>,
-    closedRevisions: {} as Record<string, { baseOid: string | null; headOid: string }>, sequence: 0 }),
+    closedRevisions: {} as Record<string, { baseOid: string | null; headOid: string; filesIdentityKey: string }>, sequence: 0 }),
   actions: {
     async resolveCouplingRepositoryPath(connectionId: string, remoteId: string, current: () => boolean): Promise<string | null> {
       const start = { kind: 'component-progress' as const, subject: REVIEW_REPOSITORY_LINK_COPY.resolveFailed,
@@ -398,6 +414,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       useReviewAnalysisStore().closeReview(record.context)
       if (record.detail !== null) this.closedRevisions[reviewScope(record.context)] = {
         baseOid: record.detail.request.baseOid, headOid: record.detail.request.headOid,
+        filesIdentityKey: filesTaskIdentity(record, record.detail),
       }
       delete this.records[id]
       delete this.jobLogs[id]
@@ -515,6 +532,8 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       const suppressFailureMessage = options.suppressFailureMessage === true
       const record = this.records[id]
       if (!record || record.submitting || !retryAvailable(record)) return false
+      const previousFilesIdentityKey = record.detail === null
+        ? this.closedRevisions[reviewScope(record.context)]?.filesIdentityKey ?? null : filesTaskIdentity(record, record.detail)
       const generation = ++this.sequence
       record.generation = generation
       this.invalidateTasks(record, PR_LOAD_TASK_KINDS)
@@ -587,7 +606,8 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         const previous = record.detail?.request ?? this.closedRevisions[scope]
         if ((previous?.baseOid ?? null) !== result.data.request.baseOid
           || (previous?.headOid ?? null) !== result.data.request.headOid) {
-          retireReviewRevisionFailures(record.context, previous?.baseOid ?? null, previous?.headOid ?? null)
+          retireReviewRevisionFailures(record.context, previous?.baseOid ?? null, previous?.headOid ?? null,
+            previousFilesIdentityKey)
         }
         delete this.closedRevisions[scope]
         if (record.detail?.request.headOid !== result.data.request.headOid
@@ -602,6 +622,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         publishProviderCheckFailures(record.context, result.data.request.headOid,
           result.data.checks.items, result.data.checks.nextCursor === null ? result.data.checks.items : null)
         publishCheckEnrichmentDiagnostics(record.context, result.data.request.headOid, null, result.data.checks.diagnostics)
+        if (result.data.checks.nextCursor === null) retirePagedCheckEnrichmentFailures(record.context, result.data.request.headOid)
         for (const head of Object.keys(record.drafts)) {
           if (head !== result.data.request.headOid) delete record.drafts[head]
         }

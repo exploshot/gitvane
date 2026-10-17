@@ -339,7 +339,7 @@ impl LinuxBackend {
         )?;
         let snapshot = match snapshot {
             SnapshotDecision::Ready { path, .. } if !snapshot_setup_matches(plan, &path)? => {
-                SnapshotDecision::Fallback(SnapshotFallbackReason::SetupDiskMismatch)
+                SnapshotDecision::Fallback(plan.scratch_mismatch_reason())
             }
             decision => decision,
         };
@@ -545,12 +545,10 @@ fn prepare_snapshot(
     pristine_scratch
         .set_len(plan.scratch_bytes())
         .map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
-    if let Some(expected) = plan.setup_digest() {
-        let (_, _, setup_source) = plan.artifact_files();
-        copy_sparse(setup_source, &pristine_scratch, plan.session_id())?;
-        if disk_digest(&pristine_scratch, plan.session_id())? != expected {
-            return Ok(SnapshotDecision::Fallback(SnapshotFallbackReason::SetupDiskMismatch));
-        }
+    let (_, _, scratch_source) = plan.artifact_files();
+    copy_sparse(scratch_source, &pristine_scratch, plan.session_id())?;
+    if disk_digest(&pristine_scratch, plan.session_id())? != plan.scratch_digest() {
+        return Ok(SnapshotDecision::Fallback(plan.scratch_mismatch_reason()));
     }
     let mut template = LinuxDriver {
         session_id: plan.session_id().clone(),
@@ -658,13 +656,10 @@ fn snapshot_files_valid(root: &Path, session: &MicroVmSessionId) -> Result<bool>
 }
 
 fn snapshot_setup_matches(plan: &DevicePlan, snapshot: &Path) -> Result<bool> {
-    let Some(expected) = plan.setup_digest() else {
-        return Ok(true);
-    };
     let cache = snapshot.parent().ok_or_else(|| failed(MicroVmStage::Boot, plan.session_id()))?;
     let image = File::open(cache.join(SNAPSHOT_SCRATCH))
         .map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
-    Ok(disk_digest(&image, plan.session_id())? == expected)
+    Ok(disk_digest(&image, plan.session_id())? == plan.scratch_digest())
 }
 
 fn send_api_request(path: &Path, request: &[u8], session: &MicroVmSessionId) -> Result<()> {
@@ -885,9 +880,7 @@ impl LinuxDriver {
             return Err(failed(MicroVmStage::Boot, &self.session_id));
         }
         copy_sparse(&source, scratch, &self.session_id)?;
-        if let Some(expected) = plan.setup_digest()
-            && disk_digest(scratch, &self.session_id)? != expected
-        {
+        if disk_digest(scratch, &self.session_id)? != plan.scratch_digest() {
             return Err(failed(MicroVmStage::Boot, &self.session_id));
         }
         Ok(target)

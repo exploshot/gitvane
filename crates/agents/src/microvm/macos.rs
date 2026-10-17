@@ -203,10 +203,8 @@ impl VzActor {
         let root =
             snapshot.parent().ok_or_else(|| failure(MicroVmStage::Boot, plan.session_id()))?;
         let (pending, destination) = prepare_template_storage(plan, root)?;
-        if let Some(expected) = plan.setup_digest()
-            && disk_digest(&destination, plan.session_id())? != expected
-        {
-            return Ok(TemplateState::Fallback(SnapshotFallbackReason::SetupDiskMismatch));
+        if disk_digest(&destination, plan.session_id())? != plan.scratch_digest() {
+            return Ok(TemplateState::Fallback(plan.scratch_mismatch_reason()));
         }
         let share = pending.path().join(TEMPLATE_SHARE);
         let scratch = pending.path().join(TEMPLATE_SCRATCH);
@@ -445,10 +443,8 @@ fn prepare_template_storage(plan: &DevicePlan, root: &Path) -> Result<(TempDir, 
     scratch
         .set_len(plan.scratch_bytes())
         .map_err(|_| failure(MicroVmStage::Boot, plan.session_id()))?;
-    if plan.has_restored_setup() {
-        let (_, _, setup_source) = plan.artifact_files();
-        copy_sparse(setup_source, &scratch, plan.session_id())?;
-    }
+    let (_, _, scratch_source) = plan.artifact_files();
+    copy_sparse(scratch_source, &scratch, plan.session_id())?;
     Ok((pending, scratch))
 }
 
@@ -513,12 +509,9 @@ fn template_valid(snapshot: &Path) -> Result<bool> {
 }
 
 fn template_setup_matches(plan: &DevicePlan, snapshot: &Path) -> Result<bool> {
-    let Some(expected) = plan.setup_digest() else {
-        return Ok(true);
-    };
     let image = File::open(snapshot.join(TEMPLATE_SCRATCH))
         .map_err(|_| failure(MicroVmStage::Boot, plan.session_id()))?;
-    Ok(disk_digest(&image, plan.session_id())? == expected)
+    Ok(disk_digest(&image, plan.session_id())? == plan.scratch_digest())
 }
 
 fn checked_template_setup(
@@ -528,7 +521,7 @@ fn checked_template_setup(
 ) -> Result<TemplateState> {
     match template {
         TemplateState::Ready { .. } if !template_setup_matches(plan, snapshot)? => {
-            Ok(TemplateState::Fallback(SnapshotFallbackReason::SetupDiskMismatch))
+            Ok(TemplateState::Fallback(plan.scratch_mismatch_reason()))
         }
         state => Ok(state),
     }
@@ -549,9 +542,7 @@ fn copy_template_scratch(plan: &DevicePlan, snapshot: &Path) -> Result<()> {
         return Err(failure(MicroVmStage::Boot, plan.session_id()));
     }
     copy_sparse(&source, scratch, plan.session_id())?;
-    if let Some(expected) = plan.setup_digest()
-        && disk_digest(scratch, plan.session_id())? != expected
-    {
+    if disk_digest(scratch, plan.session_id())? != plan.scratch_digest() {
         return Err(failure(MicroVmStage::Boot, plan.session_id()));
     }
     Ok(())

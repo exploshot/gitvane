@@ -29,7 +29,7 @@ pub const PREVIEW_PORT: u32 = 1027;
 pub use super::protocol::SHARE_TAG;
 pub const MAX_SCRATCH_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 pub(crate) const SHA256_BYTES: usize = 32;
-const SNAPSHOT_KEY_DOMAIN: &[u8] = b"gitvane-microvm-configuration-v4\0";
+const SNAPSHOT_KEY_DOMAIN: &[u8] = b"gitvane-microvm-configuration-v5\0";
 pub const KERNEL_COMMAND_LINE: &str = "console=hvc0 root=/dev/vda rootfstype=squashfs ro";
 const AARCH64_ARCHITECTURE_TAG: u8 = 1;
 const X86_64_ARCHITECTURE_TAG: u8 = 2;
@@ -254,7 +254,7 @@ pub struct DevicePlan {
     memory_bytes: u64,
     scratch_bytes: u64,
     restored_setup: bool,
-    setup_digest: Option<[u8; SHA256_BYTES]>,
+    scratch_digest: [u8; SHA256_BYTES],
     kernel_file: File,
     base_file: File,
     scratch_file: File,
@@ -358,7 +358,7 @@ impl DevicePlan {
             memory_bytes: spec.memory_bytes,
             scratch_bytes: spec.scratch_bytes,
             restored_setup: false,
-            setup_digest: None,
+            scratch_digest: disk_digest(&scratch_file, &spec.session_id)?,
             kernel_file,
             base_file,
             scratch_file,
@@ -389,15 +389,19 @@ impl DevicePlan {
         self.scratch_bytes
     }
     pub fn with_restored_setup(mut self) -> Result<Self> {
-        self.setup_digest = Some(disk_digest(&self.scratch_file, &self.session_id)?);
+        self.scratch_digest = disk_digest(&self.scratch_file, &self.session_id)?;
         self.restored_setup = true;
         Ok(self)
     }
-    pub fn has_restored_setup(&self) -> bool {
-        self.restored_setup
+    pub fn scratch_digest(&self) -> [u8; SHA256_BYTES] {
+        self.scratch_digest
     }
-    pub fn setup_digest(&self) -> Option<[u8; SHA256_BYTES]> {
-        self.setup_digest
+    pub fn scratch_mismatch_reason(&self) -> SnapshotFallbackReason {
+        if self.restored_setup {
+            SnapshotFallbackReason::SetupDiskMismatch
+        } else {
+            SnapshotFallbackReason::BlankScratchDigestMismatch
+        }
     }
     pub fn artifact_files(&self) -> (&File, &File, &File) {
         (&self.kernel_file, &self.base_file, &self.scratch_file)
@@ -433,12 +437,8 @@ impl DevicePlan {
         digest.update([self.vcpus]);
         digest.update(self.memory_bytes.to_be_bytes());
         digest.update(self.scratch_bytes.to_be_bytes());
-        if let Some(setup_digest) = self.setup_digest {
-            digest.update([1]);
-            digest.update(setup_digest);
-        } else {
-            digest.update([0]);
-        }
+        digest.update(self.scratch_digest);
+        digest.update([u8::from(self.restored_setup)]);
         digest.update(self.kernel_sha256);
         digest.update(self.kernel_bytes.to_be_bytes());
         digest.update(self.base_disk_sha256);
@@ -491,6 +491,7 @@ pub enum SnapshotFallbackReason {
     CaptureFailed,
     RestoreFailed,
     SetupDiskMismatch,
+    BlankScratchDigestMismatch,
 }
 
 pub(crate) fn disk_digest(

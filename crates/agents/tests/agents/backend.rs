@@ -36,6 +36,8 @@ const KERNEL_BYTES: &[u8] = b"kernel image";
 const BASE_BYTES: &[u8] = b"base";
 const LAYER_BYTES: &[u8] = b"cached layer";
 const SCRATCH_BYTES: &[u8] = b"scratch";
+const CHANGED_SCRATCH_BYTES: &[u8] = b"scratcx";
+const MODIFIED_SCRATCH_BYTE: u8 = 1;
 const CHANGED_LAYER_BYTES: &[u8] = b"changed cached layer";
 const TIMING_SAMPLE: Duration = Duration::from_millis(17);
 
@@ -105,6 +107,15 @@ fn snapshot_key_changes_with_layer_digest_and_ignores_task_paths() {
         .expect("read-only share plan")
         .snapshot_key();
     assert_ne!(read_only, second);
+}
+
+#[test]
+fn snapshot_key_includes_scratch_source_digest() {
+    let (root, spec) = fixture();
+    let first = DevicePlan::from_spec(&spec).expect("first plan").snapshot_key();
+    fs::write(root.path().join("scratch"), CHANGED_SCRATCH_BYTES).expect("change scratch source");
+    let changed = DevicePlan::from_spec(&spec).expect("changed plan").snapshot_key();
+    assert_ne!(first, changed);
 }
 
 #[test]
@@ -286,6 +297,40 @@ fn restored_setup_survives_macos_backend_launch_preparation() {
     assert_ne!(plan.snapshot_key(), fresh_plan.snapshot_key());
     prepare_macos_launch_scratch_for_test(&fresh_plan, &template).expect("fresh preparation");
     assert_eq!(fs::read(&scratch).expect("fresh launch disk"), SCRATCH_BYTES.to_vec());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn blank_scratch_source_is_preserved_across_macos_snapshot_restore() {
+    use agents::microvm::backend::{
+        SnapshotFallbackReason, macos_template_setup_kind_for_test,
+        prepare_macos_launch_scratch_for_test,
+    };
+
+    const TEMPLATE_SCRATCH: &str = "scratch.raw";
+    let (root, spec) = fixture();
+    let blank = vec![0_u8; SCRATCH_BYTES.len()];
+    let scratch = root.path().join("scratch");
+    fs::write(&scratch, &blank).expect("blank scratch source");
+    let plan = DevicePlan::from_spec(&spec).expect("blank plan");
+    let template = root.path().join("template");
+    fs::create_dir(&template).expect("template directory");
+    fs::write(template.join(TEMPLATE_SCRATCH), &blank).expect("template image");
+    fs::set_permissions(template.join(TEMPLATE_SCRATCH), fs::Permissions::from_mode(0o600))
+        .expect("private template image");
+    assert_eq!(
+        macos_template_setup_kind_for_test(&plan, &template).expect("matching blank image"),
+        VmStartKind::Restore
+    );
+    prepare_macos_launch_scratch_for_test(&plan, &template).expect("restore preparation");
+    assert_eq!(fs::read(&scratch).expect("attached scratch"), blank);
+    let mut different = blank.clone();
+    different[0] = MODIFIED_SCRATCH_BYTE;
+    fs::write(template.join(TEMPLATE_SCRATCH), different).expect("change template image");
+    assert_eq!(
+        macos_template_setup_kind_for_test(&plan, &template).expect("different digest"),
+        VmStartKind::ColdBootFallback(SnapshotFallbackReason::BlankScratchDigestMismatch)
+    );
 }
 
 #[test]

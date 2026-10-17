@@ -26,6 +26,7 @@ const KERNEL: &[u8] = b"linux kernel fixture";
 const BASE: &[u8] = b"base image fixture";
 const SCRATCH: &[u8] =
     b"scratch image fixture scratch image fixture scratch image fixture scratch image fixture";
+const MODIFIED_SCRATCH_BYTE: u8 = 1;
 const SHARE_IDENTITY_FILE: &str = "share.identity";
 const VIRTIO_SHARE_IDENTITY_FILE: &str = "virtiofsd.share-identity";
 const VIRTIO_DIRECT_IO_FLAG: &str = "--allow-direct-io";
@@ -688,6 +689,41 @@ fn restored_setup_survives_linux_backend_launch_preparation() {
     );
     assert_eq!(fs::read(&scratch_path).expect("cold launch disk"), restored);
     mismatch.stop(Duration::from_secs(1)).expect("mismatch stop");
+}
+
+#[test]
+fn blank_scratch_source_is_preserved_across_linux_snapshot_restore() {
+    let fixture = fixture();
+    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
+    let blank = vec![0_u8; SCRATCH.len()];
+    let scratch_path = fixture.root.path().join("scratch");
+    fs::write(&scratch_path, &blank).expect("blank scratch source");
+    let plan = fixture.plan();
+    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let host = FakeHost::new();
+    let first = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .expect("capture blank template");
+    assert_eq!(first.start_timing().expect("capture timing").kind, VmStartKind::ColdBoot);
+    first.stop(Duration::from_secs(1)).expect("capture stop");
+    let template = fixture.runtime.join("snapshots").join(sidecars.snapshot_key(&plan));
+    assert_eq!(fs::read(template.join("scratch.raw")).expect("template image"), blank);
+    fs::write(&scratch_path, &blank).expect("fresh blank scratch");
+    let restored = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .expect("restore blank template");
+    assert_eq!(restored.start_timing().expect("restore timing").kind, VmStartKind::Restore);
+    assert_eq!(fs::read(&scratch_path).expect("attached scratch"), blank);
+    restored.stop(Duration::from_secs(1)).expect("restore stop");
+    let mut different = blank.clone();
+    different[0] = MODIFIED_SCRATCH_BYTE;
+    fs::write(template.join("scratch.raw"), &different).expect("change template image");
+    fs::write(&scratch_path, &blank).expect("fresh blank scratch");
+    let fallback = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .expect("different digest cold start");
+    assert_eq!(
+        fallback.start_timing().expect("fallback timing").kind,
+        VmStartKind::ColdBootFallback(SnapshotFallbackReason::BlankScratchDigestMismatch)
+    );
+    fallback.stop(Duration::from_secs(1)).expect("fallback stop");
 }
 
 #[test]

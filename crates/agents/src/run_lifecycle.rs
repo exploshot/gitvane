@@ -718,15 +718,19 @@ impl PreparedEnvironmentKey {
 }
 
 impl AgentEnvironmentRun {
-    pub fn with_scratch_capacity(mut self, scratch_bytes: u64) -> Self {
+    pub fn scratch_snapshot_key(snapshot_key: &str, scratch_bytes: u64) -> String {
         use sha2::{Digest, Sha256};
 
         const SCRATCH_KEY_DOMAIN: &[u8] = b"gitvane-agent-environment-scratch-v1\0";
         let mut digest = Sha256::new();
         digest.update(SCRATCH_KEY_DOMAIN);
-        digest.update(self.snapshot_key.as_bytes());
+        digest.update(snapshot_key.as_bytes());
         digest.update(scratch_bytes.to_be_bytes());
-        self.snapshot_key = format!("{:x}", digest.finalize());
+        format!("{:x}", digest.finalize())
+    }
+
+    pub fn with_scratch_capacity(mut self, scratch_bytes: u64) -> Self {
+        self.snapshot_key = Self::scratch_snapshot_key(&self.snapshot_key, scratch_bytes);
         self
     }
 

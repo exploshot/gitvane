@@ -170,6 +170,54 @@ describe('GcRemoteConsentModal', () => {
     expect(commands.prepareRemoteDeploymentConsent).toHaveBeenCalledTimes(2)
     expect(messages.items.filter(item => item.text.includes('Host unavailable'))).toHaveLength(0)
   })
+  it.each([false, true])('retires the retry when a %s consent modal closes', async contained => {
+    const prepareCommand = contained ? commands.prepareRemoteWorkerConsent : commands.prepareRemoteDeploymentConsent
+    prepareCommand.mockResolvedValueOnce({
+      status: 'error', error: { code: 'remote_connect', message: 'Host unavailable' },
+    })
+    const wrapper = mountModal({ open: true, target: TARGET, reapproval: contained, contained })
+    await flushPromises()
+
+    const messages = useMessagesStore()
+    const tasks = useBackgroundTasksStore()
+    const failures = messages.items.filter(item => item.text.includes('Host unavailable'))
+    expect(failures).toHaveLength(1)
+    expect(tasks.failures).toHaveLength(1)
+    expect(tasks.failures[0]?.retry).toBeNull()
+    const retry = failures[0]?.action
+
+    await wrapper.setProps({ open: false, target: null })
+    await flushPromises()
+    expect(messages.items.filter(item => item.text.includes('Host unavailable'))).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(0)
+    expect(useToastStore().items.filter(item => item.message.includes('Host unavailable'))).toHaveLength(0)
+    expect(retry?.disabled?.()).toBe(true)
+    await retry?.run()
+    expect(prepareCommand).toHaveBeenCalledTimes(1)
+
+    await wrapper.setProps({ open: true, target: TARGET })
+    await flushPromises()
+    expect(prepareCommand).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('[data-ui="remote-consent.approve"]').attributes('disabled')).toBeUndefined()
+  })
+  it('retires a contained consent retry when its panel unmounts', async () => {
+    commands.prepareRemoteWorkerConsent.mockResolvedValueOnce({
+      status: 'error', error: { code: 'remote_connect', message: 'Host unavailable' },
+    })
+    const wrapper = mountModal({ open: true, target: TARGET, reapproval: true, contained: true })
+    await flushPromises()
+    const messages = useMessagesStore()
+    const failures = messages.items.filter(item => item.text.includes('Host unavailable'))
+    expect(failures).toHaveLength(1)
+    const retry = failures[0]?.action
+
+    wrapper.unmount()
+    expect(messages.items.filter(item => item.text.includes('Host unavailable'))).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    expect(useToastStore().items.filter(item => item.message.includes('Host unavailable'))).toHaveLength(0)
+    await retry?.run()
+    expect(commands.prepareRemoteWorkerConsent).toHaveBeenCalledTimes(1)
+  })
   it('labels contained tasks unavailable when a host has no guest bundle while allowing daemon approval', async () => {
     commands.prepareRemoteDeploymentConsent.mockResolvedValue({
       status: 'ok', data: { ...REQUEST, resources: [], resourceBundleStatus: 'missing' },

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
-import { computed, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -35,6 +35,7 @@ watch(() => props.open && props.target !== null
   invalidatePrepare()
   if (key !== null && props.target !== null) void prepare(props.target, props.contained)
 }, { immediate: true, flush: 'sync' })
+onUnmounted(invalidatePrepare)
 
 async function copyDigest(sha256: string): Promise<void> {
   try {

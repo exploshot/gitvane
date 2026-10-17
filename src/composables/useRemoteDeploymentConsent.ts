@@ -4,11 +4,10 @@ import { worktreeError } from '@/composables/useWorktrees'
 import { REMOTE_CONSENT_COPY as copy, remoteConsentPrepareErrorMessage, remoteDeploymentConsentKey } from '@/constants/remoteDeploymentConsent'
 import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { commands } from '@/api/ipcCommands'
-import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { useRemoteWorkersStore } from '@/stores/remoteWorkers'
-import { useToastStore } from '@/stores/toasts'
-import type { BackgroundTaskId } from '@/stores/backgroundTasks'
+import type { BackgroundFailureId, BackgroundTaskId } from '@/stores/backgroundTasks'
 import type {
   IpcError, RemoteDeploymentConsentGrant, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
 } from '@/types/generated/bindings'
@@ -17,6 +16,7 @@ export function useRemoteDeploymentConsent() {
   let prepareGeneration = 0
   let activeTargetKey: string | null = null
   let activePrepareTask: BackgroundTaskId | null = null
+  let activePrepareFailure: { key: string; id: BackgroundFailureId | null } | null = null
   const preparing = ref(false)
   const request = ref<RemoteDeploymentConsentRequest | null>(null)
 
@@ -44,6 +44,11 @@ export function useRemoteDeploymentConsent() {
     request.value = null
     if (activePrepareTask !== null) useBackgroundTasksStore().abandon(activePrepareTask)
     activePrepareTask = null
+    if (activePrepareFailure !== null) {
+      useMessagesStore().dismissKey(activePrepareFailure.key)
+      if (activePrepareFailure.id !== null) useBackgroundTasksStore().dismiss(activePrepareFailure.id)
+      activePrepareFailure = null
+    }
   }
 
   function matchesRequest(target: RemoteDeploymentTarget | null): boolean {
@@ -83,7 +88,7 @@ export function useRemoteDeploymentConsent() {
       useBackgroundTasksStore().settle(taskId)
       const messageKey = prepareMessageKey(key, contained)
       useMessagesStore().dismissKey(messageKey)
-      useToastStore().remove(messageKey)
+      activePrepareFailure = null
       return result.data
     } catch (reason: unknown) {
       if (generation !== prepareGeneration || activeTargetKey !== key) return null
@@ -124,16 +129,21 @@ export function useRemoteDeploymentConsent() {
 
   function failPrepare(taskId: BackgroundTaskId, target: RemoteDeploymentTarget, contained: boolean,
     error: IpcError, message: string): void {
-    const key = prepareMessageKey(targetKey(target), contained)
+    const targetIdentity = targetKey(target)
+    const key = prepareMessageKey(targetIdentity, contained)
+    const generation = prepareGeneration
+    const available = (): boolean => generation === prepareGeneration
+      && activeTargetKey === targetIdentity && !preparing.value
     const retry = async (): Promise<void> => {
-      if (preparing.value) return
+      if (!available()) return
       await prepare(target, contained)
     }
-    useBackgroundTasksStore().fail(taskId, message, retryAlways(() => { void retry() }), false, error.code)
+    const failureId = useBackgroundTasksStore().fail(taskId, message, null, false, error.code)
+    activePrepareFailure = { key, id: failureId }
     useMessagesStore().add({ key, identity: { kind: 'component-progress', subject: key },
       failure: { kind: 'component-progress', code: error.code }, severity: 'error',
       source: copy.title, text: message,
-      action: { label: BACKGROUND_TASK_COPY.retry, disabled: () => preparing.value, run: retry } })
+      action: { label: BACKGROUND_TASK_COPY.retry, disabled: () => !available(), run: retry } })
   }
 
   function failGrant(taskId: BackgroundTaskId, identityKey: string, error: IpcError, message: string): void {

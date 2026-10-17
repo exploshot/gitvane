@@ -3,6 +3,7 @@ use crate::reply::{Failure, Output};
 use crate::target::Target;
 use crate::views;
 use clap::Args;
+use git_engine::{StagePathspecOutcome, StagePathspecWarning};
 use shared_errors::Error;
 use shared_types::DiffTarget;
 use workspace_runtime::hunk_id::{parse_hunk_id, resolve_selection};
@@ -17,6 +18,7 @@ pub const FORCE_HELP: &str = "Stage the path even if ignored by .gitignore";
 pub const EXACT_HELP: &str = "Treat one path as a literal file name";
 const EXACT_PATH_REQUIRED: &str = "--exact requires exactly one path";
 const STAGE_PATHSPEC_UNMATCHED_CODE: &str = "stage_pathspec_unmatched";
+const EMBEDDED_REPOSITORY_WARNING: &str = "adding embedded git repository";
 
 #[derive(Debug, Args, PartialEq, Eq)]
 #[group(required = true, multiple = false)]
@@ -47,16 +49,27 @@ pub async fn stage(
     }
     let pathspecs =
         paths.iter().map(|path| target.path_argument(path)).collect::<Result<Vec<_>, _>>()?;
-    let paths = stage_pathspecs(pathspecs, force, target).await?;
-    let text = views::staged(&paths);
-    Output::new(STAGE_COMMAND, &StageOutcome { paths }, text)
+    let outcome = stage_pathspecs(pathspecs, force, target).await?;
+    let text = views::staged(&outcome.paths);
+    let warning = outcome
+        .warnings
+        .iter()
+        .map(|warning| match warning {
+            StagePathspecWarning::EmbeddedRepository { path } => {
+                format!("{EMBEDDED_REPOSITORY_WARNING}: {path}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let warning = if warning.is_empty() { None } else { Some(warning) };
+    Ok(Output::new(STAGE_COMMAND, &outcome, text)?.with_warning(warning))
 }
 
 async fn stage_pathspecs(
     pathspecs: Vec<String>,
     force: bool,
     target: &Target,
-) -> Result<Vec<String>, Failure> {
+) -> Result<StagePathspecOutcome, Failure> {
     let result =
         target.mutate(MutationOperation::StagePathspec { paths: pathspecs, force }).await?;
     let MutationResult::StagePathspec(touched) = result else {

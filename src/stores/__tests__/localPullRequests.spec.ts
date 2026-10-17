@@ -2,7 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_LOAD_TOAST_KEY } from '@/constants/localPullRequests'
+import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_LOAD_MESSAGE_KEY } from '@/constants/localPullRequests'
 import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import GcLocalPullRequests from '@/components/organisms/GcLocalPullRequests.vue'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -168,18 +168,44 @@ describe('local pull requests', () => {
     expect(await store.load(REPO_PATH)).toBe(false)
     expect(store.loaded).toBe(false)
     expect(store.error).toBe(LOCAL_PULL_REQUEST_COPY.loadFailed('Local pull request metadata is corrupt: invalid manifest'))
-    expect(useToastStore().items[0]?.details).toContain('invalid manifest')
-    expect(useToastStore().items[0]?.message).toContain('invalid manifest')
+    expect(useMessagesStore().items[0]?.detail).toContain('invalid manifest')
+    expect(useMessagesStore().items[0]?.text).toContain('invalid manifest')
+    expect(useToastStore().items).toEqual([])
   })
 
-  it('names an IPC failure in the visible local list toast', async () => {
+  it('names an IPC failure in the local list message', async () => {
     const reason = 'Local pull request projection store is unavailable'
     commands.listLocalPullRequests.mockResolvedValue({ status: 'error', error: { code: 'storage', message: reason } })
     const store = useLocalPullRequestsStore()
 
     expect(await store.load(REPO_PATH)).toBe(false)
     expect(store.error).toBe(LOCAL_PULL_REQUEST_COPY.loadFailed(reason))
-    expect(useToastStore().items[0]?.message).toContain(reason)
+    expect(useMessagesStore().items[0]?.text).toContain(reason)
+    expect(useToastStore().items).toEqual([])
+  })
+
+  it('updates one scoped local list message when a retry fails differently', async () => {
+    const store = useLocalPullRequestsStore()
+    commands.listLocalPullRequests.mockResolvedValueOnce({ status: 'error',
+      error: { code: 'validation', message: 'repository path rejected' } })
+    commands.listLocalPullRequests.mockResolvedValueOnce({ status: 'error',
+      error: { code: 'storage', message: 'local metadata unavailable' } })
+
+    expect(await store.load(REPO_PATH)).toBe(false)
+    const original = useMessagesStore().items[0]
+    if (original === undefined) throw new Error('local list message is missing')
+    expect(await store.load(REPO_PATH)).toBe(false)
+
+    expect(useMessagesStore().items).toEqual([expect.objectContaining({
+      id: original.id, count: 2,
+      identity: { kind: 'localPullRequests', subject: JSON.stringify([REPO_PATH, LOCAL_PULL_REQUEST_LOAD_MESSAGE_KEY]) },
+      text: LOCAL_PULL_REQUEST_COPY.loadFailed('local metadata unavailable'),
+      detail: 'local metadata unavailable',
+      failure: expect.objectContaining({ code: 'storage' }),
+      action: expect.objectContaining({ label: LOCAL_PULL_REQUEST_COPY.refresh }),
+    })])
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
+    expect(useToastStore().items).toEqual([])
   })
 
   it('shows the repository grant failure from the typed local list IPC error', async () => {
@@ -191,14 +217,17 @@ describe('local pull requests', () => {
 
     expect(await store.load(REPO_PATH)).toBe(false)
     expect(store.error).toBe(LOCAL_PULL_REQUEST_COPY.loadFailed(reason))
-    expect(useToastStore().items).toEqual([expect.objectContaining({
-      key: `${LOCAL_PULL_REQUEST_LOAD_TOAST_KEY}:${REPO_PATH}`,
-      message: LOCAL_PULL_REQUEST_COPY.loadFailed(reason),
-      details: reason,
+    expect(useMessagesStore().items).toEqual([expect.objectContaining({
+      key: `${LOCAL_PULL_REQUEST_LOAD_MESSAGE_KEY}:${REPO_PATH}`,
+      identity: { kind: 'localPullRequests', subject: JSON.stringify([REPO_PATH, LOCAL_PULL_REQUEST_LOAD_MESSAGE_KEY]) },
+      text: LOCAL_PULL_REQUEST_COPY.loadFailed(reason),
+      detail: reason,
+      action: expect.objectContaining({ label: LOCAL_PULL_REQUEST_COPY.refresh }),
     })])
+    expect(useToastStore().items).toEqual([])
   })
 
-  it('maps a validation error to a toast and records a retryable footer failure', async () => {
+  it('maps a validation error to one retryable message and background failure', async () => {
     const raw = 'validation rejected input: repository path must identify its working directory'
     commands.listLocalPullRequests.mockResolvedValue({
       status: 'error',
@@ -211,12 +240,15 @@ describe('local pull requests', () => {
       expect.objectContaining({ queryKey: expect.stringContaining(REPO_PATH), sequence: 1 }))
     expect(store.error).toBe(LOCAL_PULL_REQUEST_COPY.invalidRepository)
     expect(store.error).not.toContain(raw)
-    expect(useToastStore().items).toEqual([expect.objectContaining({
-      key: `${LOCAL_PULL_REQUEST_LOAD_TOAST_KEY}:${REPO_PATH}`,
-      kind: 'error',
-      message: LOCAL_PULL_REQUEST_COPY.invalidRepository,
-      details: raw,
+    expect(useMessagesStore().items).toEqual([expect.objectContaining({
+      key: `${LOCAL_PULL_REQUEST_LOAD_MESSAGE_KEY}:${REPO_PATH}`,
+      identity: { kind: 'localPullRequests', subject: JSON.stringify([REPO_PATH, LOCAL_PULL_REQUEST_LOAD_MESSAGE_KEY]) },
+      severity: 'error',
+      text: LOCAL_PULL_REQUEST_COPY.invalidRepository,
+      detail: raw,
+      action: expect.objectContaining({ label: LOCAL_PULL_REQUEST_COPY.refresh }),
     })])
+    expect(useToastStore().items).toEqual([])
     const tasks = useBackgroundTasksStore()
     expect(tasks.failures.length).toBeGreaterThanOrEqual(LOCAL_PULL_REQUEST_POPULATION_FLOOR)
     expect(tasks.failures[0]?.message).toBe(LOCAL_PULL_REQUEST_COPY.invalidRepository)
@@ -226,16 +258,17 @@ describe('local pull requests', () => {
       status: 'ok',
       data: { kind: 'Listed', data: { records: [record] } },
     })
-    const toast = useToastStore().items[0]
-    if (toast === undefined) throw new Error('local pull request toast is missing')
-    await useToastStore().act(toast.id)
+    const message = useMessagesStore().items[0]
+    if (message === undefined) throw new Error('local pull request message is missing')
+    await useMessagesStore().act(message.id)
     expect(store.records.length).toBeGreaterThanOrEqual(LOCAL_PULL_REQUEST_POPULATION_FLOOR)
     expect(store.loaded).toBe(true)
     expect(useToastStore().items).toEqual([])
+    expect(useMessagesStore().items).toEqual([])
     expect(tasks.failures).toEqual([])
   })
 
-  it('keeps a validation failure out of the card and includes backend details in the toast', async () => {
+  it('keeps a validation failure out of the card and includes backend details in the message', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const raw = 'validation rejected input: repository path must identify its working directory'
@@ -248,11 +281,12 @@ describe('local pull requests', () => {
     await useLocalPullRequestsStore().load(REPO_PATH)
     await flushPromises()
 
-    expect(useToastStore().items).toEqual([expect.objectContaining({
-      kind: 'error',
-      message: LOCAL_PULL_REQUEST_COPY.invalidRepository,
-      details: raw,
+    expect(useMessagesStore().items).toEqual([expect.objectContaining({
+      severity: 'error',
+      text: LOCAL_PULL_REQUEST_COPY.invalidRepository,
+      detail: raw,
     })])
+    expect(useToastStore().items).toEqual([])
   })
 
   it('clears local pull request failures when a repository closes after leaving PRs', async () => {
@@ -267,7 +301,8 @@ describe('local pull requests', () => {
     const failure = { status: 'error', error: { code: 'validation', message: raw } }
     commands.listLocalPullRequests.mockResolvedValueOnce(failure)
     expect(await store.load(REPO_PATH)).toBe(false)
-    expect(useToastStore().items).toHaveLength(LOCAL_PULL_REQUEST_POPULATION_FLOOR)
+    expect(useMessagesStore().items).toHaveLength(LOCAL_PULL_REQUEST_POPULATION_FLOOR)
+    expect(useToastStore().items).toEqual([])
     expect(useBackgroundTasksStore().failures).toHaveLength(LOCAL_PULL_REQUEST_POPULATION_FLOOR)
 
     workspace.closeTab(tabId)
@@ -276,6 +311,7 @@ describe('local pull requests', () => {
     expect(useBackgroundTasksStore().tasks).toEqual([])
     expect(useBackgroundTasksStore().failures).toEqual([])
     expect(useToastStore().items).toEqual([])
+    expect(useMessagesStore().items).toEqual([])
 
     const reopenedTab = workspace.openRepositoryTab(REPO_PATH)
     repository.repoPath = REPO_PATH

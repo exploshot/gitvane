@@ -307,7 +307,9 @@ class ShardedCargoTests(unittest.TestCase):
             source = base / 'original-home'
             source.mkdir()
             (source / '.gitconfig').write_text('[user]\nname = Test\n')
-            with mock.patch.object(shards, 'RUST_TEST_HOME', source), \
+            with mock.patch.dict(shards.os.environ,
+                                 {'RUST_TEST_USER': 'test-runner',
+                                  'RUST_TEST_HOME': str(source)}), \
                     mock.patch.object(shards.pwd, 'getpwnam') as account, \
                     mock.patch.object(shards.os, 'chown') as chown:
                 account.return_value.pw_uid = 123
@@ -364,6 +366,86 @@ class ShardedCargoTests(unittest.TestCase):
             with mock.patch.dict(shards.os.environ, {'GITVANE_DATA_DIR': ''}):
                 self.assertEqual(shards.run_binary(item, ['one'], False),
                                  (True, 1, 0, 1))
+
+    def test_binary_without_summary_reports_key_status_and_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / 'harness'
+            executable.write_text(
+                '#!/usr/bin/env python3\n'
+                'import sys\n'
+                'print("binary stopped before summary")\n'
+                'sys.exit(137)\n'
+            )
+            executable.chmod(0o755)
+            item = binary('store', 'store_integration', ['one'], str(executable))
+            item['cwd'] = directory
+            output = io.StringIO()
+            with redirect_stdout(output):
+                result = shards.run_binary(item, ['one'], False)
+            self.assertEqual(result, (False, 0, 0, 0))
+            self.assertIn('store/store_integration: missing final test summary; '
+                          'exit status 137; summary count 0',
+                          output.getvalue())
+            self.assertIn('last output lines:', output.getvalue())
+            self.assertIn('binary stopped before summary', output.getvalue())
+
+    def test_nested_child_summary_uses_final_harness_summary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / 'harness'
+            executable.write_text(
+                '#!/usr/bin/env python3\n'
+                'import sys\n'
+                'from pathlib import Path\n'
+                'print("test result: ok. 1 passed; 0 failed; 0 ignored; '
+                '0 measured; 1 filtered out; finished in 0.00s")\n'
+                'Path(sys.argv[sys.argv.index("--logfile") + 1]).write_text('
+                '"ok one\\nok two\\n")\n'
+                'print("test result: ok. 2 passed; 0 failed; 0 ignored; '
+                '0 measured; 0 filtered out; finished in 0.01s")\n'
+            )
+            executable.chmod(0o755)
+            item = binary('store', 'store_integration', ['one', 'two'], str(executable))
+            item['cwd'] = directory
+            self.assertEqual(shards.run_binary(item, item['names'], False),
+                             (True, 2, 0, 2))
+
+    def test_serial_budget_phase_runs_pinned_names_and_accounts_them(self):
+        item = binary('store', 'store_integration', ['timed_one', 'timed_two', 'ordinary'])
+        data = manifest('workspace', [item])
+        data['serialSelected'] = 2
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'manifest.json'
+            path.write_text(json.dumps(data))
+            output = io.StringIO()
+            with mock.patch.dict(shards.lane_population.SERIAL_BUDGET_TESTS,
+                                 {'store/store_integration': ('timed_one', 'timed_two')},
+                                 clear=True), \
+                    mock.patch.object(shards, 'validate_manifest_executables'), \
+                    mock.patch.object(shards, 'shard_environment', return_value={}), \
+                    mock.patch.object(shards, 'run_binary', return_value=(True, 1, 0, 1)) as run_binary, \
+                    redirect_stdout(output):
+                selections = shards.shard_selections(data, 2)
+                shards.check_partition(data, selections)
+                self.assertEqual(selections[0][0][1], ['ordinary'])
+                shards.run_serial(path)
+            self.assertEqual([call.args[1] for call in run_binary.call_args_list],
+                             [['timed_one'], ['timed_two']])
+            self.assertIn('LANE_POPULATION serial selected=2 accounted=2 passed=2 ignored=0',
+                          output.getvalue())
+
+    def test_unknown_pinned_budget_name_fails_serial_phase(self):
+        item = binary('store', 'store_integration', ['ordinary'])
+        data = manifest('workspace', [item])
+        data['serialSelected'] = 1
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'manifest.json'
+            path.write_text(json.dumps(data))
+            with mock.patch.dict(shards.lane_population.SERIAL_BUDGET_TESTS,
+                                 {'store/store_integration': ('missing_budget_test',)},
+                                 clear=True), \
+                    mock.patch.object(shards, 'validate_manifest_executables'), \
+                    self.assertRaisesRegex(ValueError, 'missing_budget_test'):
+                shards.run_serial(path)
 
     def test_binary_and_tests_partition_once(self):
         names = [f'module::test_{index}' for index in range(80)]

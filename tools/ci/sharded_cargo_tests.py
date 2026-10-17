@@ -32,8 +32,7 @@ COPY_CONFIG = Path(__file__).resolve().parents[2] / 'ci/src/sharded_cargo_paths.
 COPY_ROOT = Path(json.loads(COPY_CONFIG.read_text())['copyRoot']).resolve()
 MIN_SELECTED_TESTS = {'workspace': 10000, 'lease': 40}
 MIN_TEST_BINARIES = {'workspace': 150, 'lease': 1}
-RUST_TEST_HOME = Path('/home/rust-test')
-RUST_TEST_USER = 'rust-test'
+OUTPUT_TAIL_LINES = 8
 
 
 def capture(command, cwd=None, env=None):
@@ -67,6 +66,36 @@ def selected_names(binary, mode, skips):
     if mode == 'lease':
         return [name for name in names if name.startswith(LEASE_PREFIXES)]
     return [name for name in names if name.rsplit('::', 1)[-1] not in skips]
+
+
+def serial_names(binary, mode, skips):
+    if mode != 'workspace':
+        return []
+    key = f'{binary["package"]}/{binary["target"]}'
+    pinned = lane_population.SERIAL_BUDGET_TESTS.get(key, ())
+    return [name for name in selected_names(binary, mode, skips) if name in pinned]
+
+
+def shard_names(binary, mode, skips):
+    serial = set(serial_names(binary, mode, skips))
+    return [name for name in selected_names(binary, mode, skips)
+            if name not in serial]
+
+
+def check_serial_inventory(binaries, mode, skips):
+    if mode != 'workspace':
+        return 0
+    pinned = lane_population.SERIAL_BUDGET_TESTS
+    expected = [(key, name) for key, names in pinned.items() for name in names]
+    if not expected or len(expected) != len(set(expected)):
+        raise ValueError('serial budget test inventory is empty or duplicated')
+    actual = Counter((f'{binary["package"]}/{binary["target"]}', name)
+                     for binary in binaries for name in serial_names(binary, mode, skips))
+    missing = set(expected) - set(actual)
+    if missing or any(count != 1 for count in actual.values()):
+        raise ValueError(f'serial budget test identities missing or duplicated: '
+                         f'{sorted(missing)}')
+    return sum(actual.values())
 
 
 def binary_identity(binary):
@@ -220,7 +249,8 @@ def prepare(path, mode, root_tests=()):
                      (binary['package'], binary['target'], binary['executable']))
     selected = check_discovery(list(built.values()), ordered, mode, skips,
                                root_tests if mode == 'workspace' else None)
-    selected_binaries = sum(bool(selected_names(binary, mode, skips))
+    serial_selected = check_serial_inventory(ordered, mode, skips)
+    selected_binaries = sum(bool(shard_names(binary, mode, skips))
                             for binary in ordered)
     copy_runtime_snapshot(ordered, runtime_executables, out_dirs, mode)
     copied_built = [{key: value for key, value in binary.items() if key != 'names'}
@@ -228,6 +258,7 @@ def prepare(path, mode, root_tests=()):
     Path(path).write_text(json.dumps({'mode': mode, 'skips': skips,
                                       'rootTests': root_tests,
                                       'selected': selected, 'built': copied_built,
+                                      'serialSelected': serial_selected,
                                       'selectedBinaries': selected_binaries,
                                       'binaries': ordered}))
     print(f'LANE_POPULATION prepared={selected} binaries={len(ordered)} mode={mode}')
@@ -236,8 +267,7 @@ def prepare(path, mode, root_tests=()):
 def shard_selections(manifest, shard_count):
     if shard_count < 1:
         raise ValueError('invalid shard count')
-    entries = [(binary, selected_names(binary, manifest['mode'],
-                                       manifest['skips']))
+    entries = [(binary, shard_names(binary, manifest['mode'], manifest['skips']))
                for binary in manifest['binaries']]
     active = [(binary, names) for binary, names in entries if names]
     if not active:
@@ -266,6 +296,10 @@ def check_partition(manifest, selections):
     actual = Counter((binary_identity(binary), name)
                      for selection in selections for binary, names in selection
                      for name in names)
+    serial = Counter((binary_identity(binary), name)
+                     for binary in manifest['binaries']
+                     for name in serial_names(binary, manifest['mode'], manifest['skips']))
+    actual.update(serial)
     if expected != actual or any(count != 1 for count in actual.values()):
         raise ValueError('discovered and assigned test identities differ')
     if (built != discovered or discovered != assigned
@@ -274,6 +308,9 @@ def check_partition(manifest, selections):
     if sum(actual.values()) != manifest['selected']:
         raise ValueError(f'{sum(actual.values())} partitioned tests; '
                          f'expected {manifest["selected"]}')
+    if sum(serial.values()) != manifest.get('serialSelected', 0):
+        raise ValueError(f'{sum(serial.values())} serial tests; '
+                         f'expected {manifest.get("serialSelected", 0)}')
 
 
 def shard_environment(root, unprivileged):
@@ -289,14 +326,15 @@ def shard_environment(root, unprivileged):
     }
     for path in paths.values():
         path.mkdir(parents=True, exist_ok=True)
-    source_home = RUST_TEST_HOME if unprivileged else Path(os.environ['HOME'])
+    source_home = (Path(os.environ['RUST_TEST_HOME'])
+                   if unprivileged else Path(os.environ['HOME']))
     config = source_home / '.gitconfig'
     if config.is_file():
         shutil.copy2(config, home / '.gitconfig')
     elif unprivileged:
         raise ValueError(f'missing test Git configuration: {config}')
     if unprivileged:
-        account = pwd.getpwnam(RUST_TEST_USER)
+        account = pwd.getpwnam(os.environ['RUST_TEST_USER'])
         for path in (root, home, home / '.local', *paths.values(),
                      home / '.gitconfig'):
             os.chown(path, account.pw_uid, account.pw_gid)
@@ -331,6 +369,14 @@ def logfile_outcomes(path, expected):
     return outcomes
 
 
+def report_binary_failure(key, returncode, summaries, output, reason):
+    status = (f'signal {-returncode}' if returncode < 0
+              else f'exit status {returncode}')
+    tail = '\n'.join(output.splitlines()[-OUTPUT_TAIL_LINES:]) or '<none>'
+    print(f'{key}: {reason}; {status}; summary count {len(summaries)}; '
+          f'last output lines:\n{tail}', flush=True)
+
+
 def run_binary(binary, names, unprivileged, shard_env=None):
     if unprivileged and shard_env is None:
         raise ValueError('unprivileged test binary requires a shard environment')
@@ -347,7 +393,7 @@ def run_binary(binary, names, unprivileged, shard_env=None):
     with tempfile.TemporaryDirectory(prefix='libtest-',
                                      dir=shard_env['TMPDIR'] if shard_env else None) as directory:
         if unprivileged:
-            account = pwd.getpwnam(RUST_TEST_USER)
+            account = pwd.getpwnam(os.environ['RUST_TEST_USER'])
             os.chown(directory, account.pw_uid, account.pw_gid)
         logfile = Path(directory) / 'outcomes.log'
         command = [binary['executable'], *names]
@@ -355,26 +401,36 @@ def run_binary(binary, names, unprivileged, shard_env=None):
             command.append('--exact')
         command.extend(('--logfile', str(logfile)))
         if unprivileged:
-            command = ['runuser', '-u', 'rust-test', '--', 'env',
+            command = ['runuser', '-u', os.environ['RUST_TEST_USER'], '--', 'env',
                        *(f'{name}={value}' for name, value in shard_env.items()),
                        *command]
-        result = subprocess.run(command, cwd=binary['cwd'], env=environment,
-                                text=True, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, check=False)
+        key = f'{binary["package"]}/{binary["target"]}'
+        try:
+            result = subprocess.run(command, cwd=binary['cwd'], env=environment,
+                                    text=True, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, check=False)
+        except OSError as error:
+            print(f'{key}: failed to start: {error}; summary count 0; '
+                  'last output lines:\n<none>', flush=True)
+            return False, 0, 0, 0
         expected = names if names else binary['names']
         try:
             outcomes = logfile_outcomes(logfile, expected)
         except (OSError, ValueError) as error:
-            print(f'{binary["package"]}/{binary["target"]}: {error}', flush=True)
+            outcome_error = str(error)
             outcomes = None
     print(f'Running {binary["package"]}/{binary["target"]}', flush=True)
     print(result.stdout, end='', flush=True)
     summaries = TEST_SUMMARY.findall(result.stdout)
-    if len(summaries) != 1:
+    if not summaries:
+        report_binary_failure(key, result.returncode, summaries,
+                              result.stdout, 'missing final test summary')
         return False, 0, 0, 0
-    passed, failed, ignored, measured, filtered = map(int, summaries[0])
+    passed, failed, ignored, measured, filtered = map(int, summaries[-1])
     accounted = passed + failed + ignored + measured
     if outcomes is None:
+        report_binary_failure(key, result.returncode, summaries,
+                              result.stdout, outcome_error)
         return False, passed, ignored, accounted
     outcome_names = [name for name, _ in outcomes]
     outcome_counts = tuple(sum(status == outcome for _, status in outcomes)
@@ -384,19 +440,23 @@ def run_binary(binary, names, unprivileged, shard_env=None):
             or len(outcomes) != accounted
             or sorted(outcome_names) != sorted(expected)
             or outcome_counts != (passed, failed, ignored, measured)):
-        print(f'{binary["package"]}/{binary["target"]}: expected '
-              f'{len(expected)} selected names, found {accounted} summary '
-              f'and {len(outcomes)} outcomes', flush=True)
+        report_binary_failure(key, result.returncode, summaries, result.stdout,
+                              f'expected {len(expected)} selected names, found '
+                              f'{accounted} summary and {len(outcomes)} outcomes')
         return False, passed, ignored, accounted
-    key = f'{binary["package"]}/{binary["target"]}'
     pinned = lane_population.EXPECTED_IGNORED_TESTS.get(key, ())
     expected_ignored = sorted(name for name in expected if name in pinned)
     actual_ignored = sorted(name for name, status in outcomes if status == 'ignored')
     if actual_ignored != expected_ignored:
-        print(f'{key}: expected ignored tests {expected_ignored}, '
-              f'found {actual_ignored}', flush=True)
+        report_binary_failure(key, result.returncode, summaries, result.stdout,
+                              f'expected ignored tests {expected_ignored}, '
+                              f'found {actual_ignored}')
         return False, passed, ignored, accounted
-    return result.returncode == 0 and failed == 0, passed, ignored, accounted
+    if result.returncode or failed:
+        report_binary_failure(key, result.returncode, summaries,
+                              result.stdout, f'{failed} tests failed')
+        return False, passed, ignored, accounted
+    return True, passed, ignored, accounted
 
 
 def run(path, shard, shard_count):
@@ -464,6 +524,36 @@ def run_root(path):
     print(f'LANE_POPULATION root-only={len(root_tests)} passed={passed}')
 
 
+def run_serial(path):
+    manifest = json.loads(Path(path).read_text())
+    if manifest['mode'] != 'workspace':
+        raise ValueError('serial budget tests require a workspace manifest')
+    validate_manifest_executables(manifest)
+    selected = check_serial_inventory(manifest['binaries'], manifest['mode'],
+                                      manifest['skips'])
+    if selected != manifest['serialSelected']:
+        raise ValueError(f'{selected} serial tests; expected {manifest["serialSelected"]}')
+    passed = 0
+    ignored = 0
+    accounted = 0
+    failures = 0
+    with tempfile.TemporaryDirectory(prefix='ngg-rust-serial-') as directory:
+        environment = shard_environment(Path(directory), True)
+        for binary in manifest['binaries']:
+            for name in serial_names(binary, manifest['mode'], manifest['skips']):
+                ok, passed_count, ignored_count, count = run_binary(
+                    binary, [name], True, environment)
+                passed += passed_count
+                ignored += ignored_count
+                accounted += count
+                failures += not ok
+    print(f'LANE_POPULATION serial selected={selected} accounted={accounted} '
+          f'passed={passed} ignored={ignored}', flush=True)
+    if accounted != selected or failures:
+        raise ValueError(f'serial: {accounted} tests accounted, '
+                         f'expected {selected}; {failures} binaries failed')
+
+
 def main(arguments):
     if len(arguments) >= 3 and arguments[0] == 'prepare':
         if arguments[2] == 'workspace' and len(arguments) == 4:
@@ -476,8 +566,10 @@ def main(arguments):
         run(arguments[1], int(arguments[2]), int(arguments[3]))
     elif len(arguments) == 2 and arguments[0] == 'run-root':
         run_root(arguments[1])
+    elif len(arguments) == 2 and arguments[0] == 'run-serial':
+        run_serial(arguments[1])
     else:
-        raise ValueError('usage: sharded_cargo_tests.py prepare PATH MODE [ROOT_TESTS_JSON] | run PATH INDEX COUNT | run-root PATH')
+        raise ValueError('usage: sharded_cargo_tests.py prepare PATH MODE [ROOT_TESTS_JSON] | run PATH INDEX COUNT | run-root PATH | run-serial PATH')
 
 
 if __name__ == '__main__':

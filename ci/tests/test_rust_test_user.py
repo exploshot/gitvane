@@ -55,6 +55,15 @@ class RustTestUserTests(unittest.TestCase):
         self.assertGreaterEqual(len(workspace_invocations), 2)
         self.assertTrue(all("'--doc'" in invocation for invocation in workspace_invocations))
 
+    def test_serial_budget_phase_follows_shards_and_accounts_population(self):
+        source = CI_SOURCE.read_text()
+        body = source.split('private async runPreparedTestShards(', 1)[1].split('\n  }', 1)[0]
+        self.assertLess(body.index('await verifyLanes('), body.index("'run-serial', manifest"))
+        self.assertIn('inventory.selected - inventory.serialSelected', body)
+        self.assertIn('if (inventory.mode === \'lease\') return output', body)
+        self.assertIn('Number(serialPopulation[0][2]) !== inventory.serialSelected', body)
+        self.assertIn('Number(serialPopulation[0][3]) + Number(serialPopulation[0][4])', body)
+
     def test_ci_lane_mounts_permission_test_sources(self):
         source = CI_SOURCE.read_text()
         matches = re.findall(r'const CI_TEST_SOURCE = (\[[^\]]*\])', source)
@@ -74,6 +83,7 @@ class RustTestUserTests(unittest.TestCase):
         )
         self.assertIsNotNone(runner)
         self.assertIn("withExec(['useradd', '--system', '--create-home', RUST_TEST_USER])", runner.group(1))
+        self.assertIn("withEnvVariable('RUST_TEST_USER', RUST_TEST_USER)", runner.group(1))
         self.assertIn('withEnvVariable(`CARGO_TARGET_${target}_RUNNER`, RUST_TEST_RUNNER)', runner.group(1))
         self.assertIn('runuser -u ${RUST_TEST_USER} --', source)
         self.assertIn('HOME=${RUST_TEST_HOME}', source)
@@ -102,7 +112,10 @@ class RustTestUserTests(unittest.TestCase):
         self.assertIn("SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'workspace', JSON.stringify(ROOT_ONLY_TESTS)", verify_lane)
         self.assertIn("SHARDED_CARGO_TESTS, 'run-root', RUST_TEST_MANIFEST", verify_lane)
         self.assertIn('this.runPreparedTestShards(preparedShards, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs)', verify_lane)
-        self.assertIn("'runuser', '-u', 'rust-test'", (ROOT / 'tools/ci/sharded_cargo_tests.py').read_text())
+        shard_runner = (ROOT / 'tools/ci/sharded_cargo_tests.py').read_text()
+        self.assertIn("command = ['runuser', '-u', os.environ['RUST_TEST_USER']", shard_runner)
+        self.assertIn("pwd.getpwnam(os.environ['RUST_TEST_USER'])", shard_runner)
+        self.assertNotIn("'rust-test'", shard_runner)
         self.assertLess(verify_lane.index("SHARDED_CARGO_TESTS, 'run-root'"), verify_lane.index('this.rustTestContainer(rust)'))
         self.assertIn("SHARDED_CARGO_TESTS, 'run-root', RUST_TEST_MANIFEST", package_lane)
         self.assertIn("'--skip', `${STORE_PERMISSION_TEST_PREFIX}${ROOT_OWNERSHIP_TEST}`", package_lane)

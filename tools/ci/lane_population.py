@@ -87,6 +87,74 @@ EXPECTED_IGNORED_TESTS = {
     'providers-remote/ssh_probe': ('ssh_probe_helper',),
     'providers-remote/ssh_connect': ('connect_process_helper',),
 }
+SERIAL_BUDGET_TESTS = {
+    'daemon-binding/watch_binding': (
+        'native_commit_pushes_bound_metadata_and_revocation_stops_the_watch',
+    ),
+    'daemon-binding/worker_binding': (
+        'aborted_launch_releases_owner_lock_on_same_runtime_before_deadline',
+    ),
+    'gitvane-daemon/probe': (
+        'probe_is_config_free_exits_and_prints_only_one_bounded_identity_line',
+        'probe_requires_exactly_one_argument_and_invalid_config_still_refuses_startup',
+        'version_is_config_free_and_prints_only_the_package_version',
+        'version_rejects_extra_arguments_and_mixed_discovery_flags',
+    ),
+    'git-engine/git_engine': (
+        'subtrees::fetch_process::tests::stalled_http_server_has_a_deadline_and_its_socket_is_closed',
+        'subtrees::fetch_process::tests::authentication_refusal_never_prompts',
+        'subtrees::fetch_process::tests::deadline_closes_descendant_held_stderr_and_stops_descendant_work',
+    ),
+    'git-engine/git_engine_integration': (
+        'clone_process::clone_process_cancel_terminates_the_child_and_removes_the_partial_destination',
+        'clone_process::clone_process_cancel_observed_after_a_successful_exit_keeps_the_clone',
+        'clone_process::clone_process_cancel_racing_a_fast_exit_never_hangs_or_deletes_a_finished_clone',
+        'review_diff_scale::measures_review_diff_lookup_scale_budget',
+        'review_diff_scale::measures_small_card_diff_budget_without_traversing_unrelated_large_subtrees',
+        'ssh_transport::stalled_ssh_fetch_times_out_and_kills_its_process_group',
+        'ssh_transport::ssh_pull_cancellation_stops_an_active_transfer',
+        'ssh_transport::stopped_ssh_group_returns_without_hanging',
+    ),
+    'gitvane-cli/gitvane_cli_integration': (
+        'pr_parity::browser_launcher_returns_before_a_long_running_handler_exits',
+    ),
+    'gitvane-core/accounts_issues_success': (
+        'jira_peer_rotation_after_timed_out_read_revalidates_cached_preview_client',
+    ),
+    'providers/providers_integration': (
+        'credential_store::retry_replaces_a_timed_out_pending_call',
+    ),
+    'review-analysis/analysis_scale': (
+        'measures_analysis_scale_phase_budgets',
+        'records_authoritative_diff_for_bounded_review_inventory',
+        'bounded_authoritative_diff_stays_within_recorded_ceiling',
+    ),
+    'review-analysis/reconciliation_scale': (
+        'measures_reconciliation_scale_budgets',
+    ),
+    'store/store_integration': (
+        'worktree_view_state::large_ref_filter_recovers_within_a_bounded_time',
+    ),
+    'workspace-runtime/workspace_runtime_integration': (
+        'interactive_reads::interactive_status_and_diff_reads_meet_budget_with_saturated_background_lane',
+        'jobs::interactive_admission_is_prompt_and_background_admission_is_bounded',
+        'jobs::queued_interactive_read_precedes_background_stream_with_one_permit',
+    ),
+    'ngg/ngg_integration': (
+        'ipc_dispatch::warm_registered_ipc_reads_serialize_under_budget_while_background_analysis_runs',
+    ),
+    'ngg/ngg': (
+        'review_analysis_commands::review_analysis_commands_tests::measures_ipc_card_read_budget_with_ticket_sized_analysis',
+    ),
+    'agents/agents_integration': (
+        'backend::preview_forwarding_releases_idle_stream_slots_and_stops_promptly',
+        'session::native_handshake_reader_rejects_silent_guest_within_deadline',
+        'session::guest_mcp_exchange_times_out_and_closes_session',
+    ),
+    'agents/worker': (
+        'non_cooperative_job_keeps_quarantined_lease_until_thread_finishes',
+    ),
+}
 DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
@@ -119,8 +187,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-core', 'review_analysis', 15),
     ('review-analysis', 'ordering', 76),
 )
-TOOLS_CI_TEST_COUNT = 471
-TOOLS_CI_TEST_DIGEST = '8171c8a4882d4d9749b37478599a7d72588ce278c0deee10c752f7e5828a4e19'
+TOOLS_CI_TEST_COUNT = 475
+TOOLS_CI_TEST_DIGEST = 'e5bc0fcfbcd67c4c37fe409be275d640e912c8b69a58141ed10f7046d7191ae2'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',

@@ -739,7 +739,9 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   private rustTestContainer(container: Container): Container {
-    let tests = container.withExec(['useradd', '--system', '--create-home', RUST_TEST_USER])
+    let tests = container.withEnvVariable('RUST_TEST_USER', RUST_TEST_USER)
+      .withEnvVariable('RUST_TEST_HOME', RUST_TEST_HOME)
+      .withExec(['useradd', '--system', '--create-home', RUST_TEST_USER])
       .withExec(['chown', RUST_TEST_USER, CARGO_TARGET_PATH])
       .withExec(['mkdir', '-p', CARGO_TARGET_TMP_PATH])
       .withExec(['chown', '-R', RUST_TEST_USER, CARGO_TARGET_TMP_PATH])
@@ -1072,8 +1074,11 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   private async runPreparedTestShards(prepared: Container, manifest: string, requestedCount: number, cargoJobs: number): Promise<string> {
-    const inventory = JSON.parse(await prepared.file(manifest).contents()) as { mode: string, selected: number, selectedBinaries: number, binaries: unknown[] }
+    const inventory = JSON.parse(await prepared.file(manifest).contents()) as { mode: string, selected: number, serialSelected: number, selectedBinaries: number, binaries: unknown[] }
     if (!Number.isSafeInteger(inventory.selected) || inventory.selected < 1
+      || !Number.isSafeInteger(inventory.serialSelected) || inventory.serialSelected < 0
+      || (inventory.mode === 'workspace' && inventory.serialSelected < 1)
+      || inventory.serialSelected >= inventory.selected
       || !Number.isSafeInteger(inventory.selectedBinaries) || inventory.selectedBinaries < 1
       || !['workspace', 'lease'].includes(inventory.mode)
       || !Array.isArray(inventory.binaries) || inventory.selectedBinaries > inventory.binaries.length) {
@@ -1094,10 +1099,19 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         || Number(population[3]) !== Number(population[2])
         || Number(population[4]) + Number(population[5]) !== Number(population[3])
         || Number(population[6]) < 1)
-      || populations.reduce((total, population) => total + Number(population[3]), 0) !== inventory.selected) {
+      || populations.reduce((total, population) => total + Number(population[3]), 0) !== inventory.selected - inventory.serialSelected) {
       throw new Error('shard populations do not equal the discovered test inventory')
     }
-    return output
+    if (inventory.mode === 'lease') return output
+    const serial = await frozen.withExec(['python3', SHARDED_CARGO_TESTS, 'run-serial', manifest]).stdout()
+    const serialPopulation = [...serial.matchAll(/^LANE_POPULATION serial selected=(\d+) accounted=(\d+) passed=(\d+) ignored=(\d+)$/gm)]
+    if (serialPopulation.length !== 1
+      || Number(serialPopulation[0][1]) !== inventory.serialSelected
+      || Number(serialPopulation[0][2]) !== inventory.serialSelected
+      || Number(serialPopulation[0][3]) + Number(serialPopulation[0][4]) !== inventory.serialSelected) {
+      throw new Error('serial budget population does not equal the discovered inventory')
+    }
+    return `${output}\n${serial}`
   }
 
   private async verifyRepositoryLeaseTests(source: Directory, runId: string, cargoJobs: number, prepared?: Container): Promise<string> {

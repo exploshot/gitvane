@@ -174,9 +174,9 @@ DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILI
 CONSOLIDATED_TESTS = {
     'agent-mcp': ('agent_mcp_integration', 81),
     'git-engine': ('git_engine_integration', 2265),
-    'agents': ('agents_integration', 351),
+    'agents': ('agents_integration', 357),
     'gitvane-core': ('issue_tracker_origin', 32),
-    'store': ('store_integration', 1059),
+    'store': ('store_integration', 1060),
     'ngg': ('ngg_integration', 667),
     'providers': ('providers_integration', 953),
     'shared-errors': ('shared_errors_integration', 32),
@@ -184,7 +184,7 @@ CONSOLIDATED_TESTS = {
     'workspace-runtime': ('workspace_runtime_integration', 1209),
     'gitvane-cli': ('gitvane_cli_integration', 1341),
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 330, 'git-engine': 2262, 'ngg': 666, 'shared-types': 457, 'workspace-runtime': 1215, 'gitvane-cli': 1343}
+MACOS_CONSOLIDATED_TESTS = {'agents': 331, 'git-engine': 2262, 'ngg': 666, 'shared-types': 457, 'workspace-runtime': 1215, 'gitvane-cli': 1343}
 MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1237}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_consent', 12),
@@ -201,8 +201,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-core', 'review_analysis', 15),
     ('review-analysis', 'ordering', 76),
 )
-TOOLS_CI_TEST_COUNT = 495
-TOOLS_CI_TEST_DIGEST = '97090f5a4a6e501ffcdb1bd421fcd1223b918f5f7a18773c53d79c57c3cbfda3'
+TOOLS_CI_TEST_COUNT = 499
+TOOLS_CI_TEST_DIGEST = '18bc60f85b6ce83ec5ba896d943b6e9e8ca889c2e87ef392377caeb47292c4b3'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',
@@ -224,7 +224,7 @@ FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-te
 EXPECTED_NAME_DIGESTS = {
     'agent-mcp': '2f8f52427ee17a29e1f4cfc26fc7de3d2ea6db86b0f7342e4f5b7722ef1b905d',
     'git-engine': '7567024bff60b9fb57cf636ab5dc6f90b1c765d3b28adc7d30081c5be66b1f9a',
-    'agents': '6eb2cf3f3d7e698778a91d7b5e6609d7e2ec2b85c6c0eb1fdf17ae5e53eb83df',
+    'agents': 'b30a2e63d7ceec34ff5e9d8db41280d6956646d81ba1caca4e2062933cdc4527',
     'ngg': 'd66ca5c93492505167f7985538e9b0161a45401e2e285d853b7da878b002c50c',
     'gitvane-core': 'b414d745436f127d94cdfeb4dce3ac6b50bc9941ce8b3bb726e8574e33079480',
     'gitvane-core/remote_consent': 'aeee09e0d1756c4e0403481fbf27e7d4d109d98ce360b35ce3b8fff59da09ca0',
@@ -239,7 +239,7 @@ EXPECTED_NAME_DIGESTS = {
     'daemon-binding/binding_unit': 'd66a479bb15f0bea244376adac9cc3caa1b131dccf7d2752dfcf507ebd06e6c5',
     'gitvane-daemon/daemon_unit': 'd254c3c2d9243c23e58831a6a87f00b5ae95dcc4d518314a70db788d12319227',
     'gitvane-daemon/owned_process': 'f4559a7b9205307af1380b46952a52c68912aea5085fa894a31c6304af07e983',
-    'store': '25fe32dbca1300366ee4e96897b82071dfaedb14a4e87285b2b809ecffc5e4ad',
+    'store': 'ec51a7f28edf00f714d7be647b7957228dce38b6f6b17f2cfbc86a1c6ce80cfc',
     'providers': '29fcc3e6c4ae99a29bc06486f75137b9895664dc79b96beda9e7b87a7557eb99',
     'shared-errors': '7580c42ea544c96052208d779a6c1e8eb9c32628c71eb995d0f61293e20010e2',
     'shared-types': '4804bcb43845de35f88d4e13e5cd99d2d56b39dc05e7da343a62bd4bf39c2aef',
@@ -249,7 +249,7 @@ EXPECTED_NAME_DIGESTS = {
     'review-analysis/ordering': 'c61db2883734efc8e5ee8f6a188efcc43efda3dd967524f68830b6888f5881b4',
 }
 MACOS_NAME_DIGESTS = {
-    'agents': '5097ae5bf68f94cfe21e913e0bae46e09ea1536213c47716b5ca1b778f39e61d',
+    'agents': '654a504e6cc6cebd5dbb770c6f82fbe9fe077f62a1b8b00a7ffeec62723a9f1f',
     'git-engine': 'af0454aa0b9fd808e41b63f10610cac0e2952c65789d0aaf0383a5da0c8a0431',
     'ngg': '97e8f213f13fb43c589c60cfaf1f519e1797c38b7ab739f434c3ad6e5ab7de22',
     'shared-types': '7564bad9609c7d9a4ca0f942b2745b3dea57d8885230945d236f724f83f90527',
@@ -259,7 +259,7 @@ MACOS_NAME_DIGESTS = {
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2264),
-    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1058),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1059),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (

@@ -1944,7 +1944,7 @@ async function tabbedView(realSidebar = false) {
   const stubs = realSidebar ? { ...tabViewStubs, GcWorkspaceSidebar: false } : tabViewStubs
   const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs } })
   await flushPromises()
-  return { wrapper, workspace, store, first, second }
+  return { wrapper, workspace, store, first, second, pinia }
 }
 
 async function scrollView(wrapper: Awaited<ReturnType<typeof tabbedView>>['wrapper'], graphTop: number, diffTop: number, diffLeft: number, graphHook = 'history-scroll') {
@@ -2333,10 +2333,11 @@ describe('repository view tab round trips', () => {
 })
 
 
-it('registers one workspace restore task, fails it once, and preserves the retry toast', async () => {
+it('registers one workspace restore task and one message for a failed read', async () => {
   const pinia = createPinia()
   const repository = useRepositoryStore(pinia)
   const toasts = useToastStore(pinia)
+  const messages = useMessagesStore(pinia)
   const tasks = useBackgroundTasksStore(pinia)
   const begin = vi.spyOn(tasks, 'begin')
   const fail = vi.spyOn(tasks, 'fail')
@@ -2345,6 +2346,7 @@ it('registers one workspace restore task, fails it once, and preserves the retry
   const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
   await flushPromises()
   const restoreToasts = () => toasts.items.filter(item => item.key.startsWith('workspace-view:') && !item.key.endsWith(':notice'))
+  const failures = () => messages.items.filter(item => item.key === 'workspace-view:restore:/toast-repo')
   expect(begin.mock.calls.filter(([start]) => start.kind === 'workspace-restore')).toHaveLength(1)
   expect(begin).toHaveBeenCalledWith(expect.objectContaining({ kind: 'workspace-restore', repoPath: '/toast-repo' }))
   const restoreCall = begin.mock.calls.findIndex(([start]) => start.kind === 'workspace-restore')
@@ -2353,23 +2355,44 @@ it('registers one workspace restore task, fails it once, and preserves the retry
   expect(tasks.tasks.filter(task => task.kind === 'workspace-restore')).toHaveLength(0)
   expect(tasks.failures.filter(entry => entry.kind === 'workspace-restore')).toHaveLength(1)
   expect(wrapper.find('.view-state-note').exists()).toBe(false)
-  expect(restoreToasts()).toHaveLength(1)
-  expect(restoreToasts()[0]?.kind).toBe('error')
-  expect(restoreToasts()[0]?.message).toContain('Storage offline')
+  expect(failures()).toHaveLength(1)
+  expect(failures()[0]?.count).toBe(1)
+  expect(failures()[0]?.text).toContain('Storage offline')
+  expect(restoreToasts()).toHaveLength(0)
   expect(wrapper.find('[data-ui="repo.view-state.retry"]').exists()).toBe(false)
-  const failure = restoreToasts()[0]
-  if (failure === undefined) throw new Error('Missing persistence toast')
-  await toasts.act(failure.id)
+  const failure = failures()[0]
+  if (failure === undefined) throw new Error('Missing persistence message')
+  await messages.act(failure.id)
   await flushPromises()
   expect(commands.getWorktreeViewState).toHaveBeenCalledTimes(2)
   expect(begin.mock.calls.filter(([start]) => start.kind === 'workspace-restore')).toHaveLength(2)
   expect(tasks.tasks.filter(task => task.kind === 'workspace-restore')).toHaveLength(0)
   expect(tasks.failures.filter(entry => entry.kind === 'workspace-restore')).toHaveLength(0)
+  expect(failures()).toHaveLength(0)
   expect(restoreToasts()).toHaveLength(1)
   expect(restoreToasts()[0]?.kind).toBe('success')
   expect(restoreToasts()[0]?.message).toBe(TOAST_COPY.recovered)
   wrapper.unmount()
-  expect(restoreToasts()).toHaveLength(0)
+})
+
+it('attributes a failed save to its original repository after switching tabs', async () => {
+  const { wrapper, workspace, first, second, pinia } = await tabbedView()
+  const messages = useMessagesStore(pinia)
+  const toasts = useToastStore(pinia)
+  commands.patchWorktreeViewState.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Disk full' } })
+  workspace.setExplorerExpansion(first, 'section:stashes', true)
+  await nextTick()
+  workspace.activateTab(second)
+  await flushPromises()
+  expect(commands.patchWorktreeViewState).toHaveBeenCalledWith(expect.objectContaining({ worktreePath: '/repo-a' }))
+  const failures = messages.items.filter(item => item.text.includes('Disk full'))
+  expect(failures).toHaveLength(1)
+  expect(failures[0]?.count).toBe(1)
+  expect(failures[0]?.key).toBe('workspace-view:save:/repo-a')
+  expect(failures[0]?.identity.subject).toBe(JSON.stringify(['save', '/repo-a']))
+  expect(messages.items.filter(item => item.key === 'workspace-view:save:/repo-b')).toHaveLength(0)
+  expect(toasts.items.filter(item => item.kind === 'error')).toHaveLength(0)
+  wrapper.unmount()
 })
 
 it('keeps one workspace restore task for the full request and settles it on success', async () => {

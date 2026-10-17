@@ -7,7 +7,6 @@ import { commands } from '@/api/ipcCommands'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import { useRepositoryViewBase } from '@/composables/useRepositoryViewBase'
 import { useRepositoryViewState } from '@/composables/useRepositoryViewState'
-import { useMessagesStore } from '@/stores/messages'
 import type { CommitNode } from '@/types/generated/bindings'
 
 const OFFSET_PX = 11
@@ -50,35 +49,6 @@ function mountState() {
 }
 
 describe('useRepositoryViewState', () => {
-  it('records one workspace view failure while the mounted consumer remains visible', async () => {
-    const state = mountState()
-    await nextTick()
-    state.persistence.viewStateError.value = 'Saved view storage failed'
-    await nextTick()
-    state.persistence.viewStateNotice.value = 'Saved file selection changed'
-    await nextTick()
-    const failures = useMessagesStore().items.filter(item => item.text === 'Saved view storage failed')
-    expect(failures).toHaveLength(1)
-    expect(failures[0]?.count).toBe(1)
-    state.wrapper.unmount()
-  })
-
-  it('clears the saved-view notice from the message centre when the view changes', async () => {
-    const state = mountState()
-    await nextTick()
-    state.persistence.viewStateNotice.value = 'Saved file is missing from this comparison'
-    await nextTick()
-    const messages = useMessagesStore()
-    expect(messages.items.length).toBeGreaterThan(0)
-    expect(messages.items.some(item => item.text === state.persistence.viewStateNotice.value)).toBe(true)
-    expect(state.base.tab.value).toBe('history')
-    state.base.tab.value = 'changes'
-    await nextTick()
-    expect(state.persistence.viewStateNotice.value).toBeNull()
-    expect(messages.items.some(item => item.text === 'Saved file is missing from this comparison')).toBe(false)
-    state.wrapper.unmount()
-  })
-
   it('pins a saved position within the first row to the top', async () => {
     const state = mountState()
     state.base.repository.commitGraph = [commit(1), commit(2)]

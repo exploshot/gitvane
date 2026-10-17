@@ -261,21 +261,29 @@ async function attemptConnect(requestedDraft: RemoteConnectDraft = draft.value,
       emit('return-to-clone')
       return
     }
+    const reboundEndpoint = recentPath === null ? null
+      : dashboard.rebindRemoteReopen(legacyPath ?? recentPath, binding.endpoint, recoveringEndpoint)
     try {
       const result = recentPath === null ? await navigation.openPath(binding.endpoint)
-        : await navigation.openPath(binding.endpoint, null, { publishFailure: false,
-          recentPath })
+        : await dashboard.confirmRemoteReopen(binding.endpoint,
+          await navigation.openPath(binding.endpoint, null, { publishFailure: false, recentPath }))
       if (recentPath !== null) {
         if ((claim !== null && claim.message !== null) || result.status === 'unavailable') {
+          dashboard.restoreRemoteReopen(binding.endpoint, reboundEndpoint)
           dashboard.reportRemoteReopenFailure(recentPath,
             claim?.message ?? (result.status === 'unavailable' ? result.error?.message : null) ?? copy.connectFailed,
-            task, attemptedDraft, null, recoveringEndpoint)
-        } else if (result.status === 'pending') backgroundTasks.abandon(task)
-        else dashboard.settleRemoteReopen(recentPath, binding.endpoint, task, legacyPath ?? undefined)
+            task, attemptedDraft, null, reboundEndpoint?.disconnectedEndpoint ?? recoveringEndpoint)
+        } else if (result.status === 'pending') {
+          dashboard.restoreRemoteReopen(binding.endpoint, reboundEndpoint)
+          backgroundTasks.abandon(task)
+        } else dashboard.settleRemoteReopen(recentPath, binding.endpoint, task, reboundEndpoint)
       } else backgroundTasks.settle(task)
     } catch (reason: unknown) {
-      if (recentPath !== null) dashboard.reportRemoteReopenFailure(recentPath, errorMessage(reason, copy.connectFailed),
-        task, attemptedDraft, null, recoveringEndpoint)
+      if (recentPath !== null) {
+        dashboard.restoreRemoteReopen(binding.endpoint, reboundEndpoint)
+        dashboard.reportRemoteReopenFailure(recentPath, errorMessage(reason, copy.connectFailed),
+          task, attemptedDraft, null, reboundEndpoint?.disconnectedEndpoint ?? recoveringEndpoint)
+      }
       else {
         backgroundTasks.fail(task, errorMessage(reason, copy.connectFailed), null, true)
         throw reason

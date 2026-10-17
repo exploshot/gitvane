@@ -426,6 +426,9 @@ describe('GcRecentRepositories', () => {
     await wrapper.get('.repo-open').trigger('click')
     await flushPromises()
     expect(messages.items).toHaveLength(0)
+    const workspace = useWorkspaceStore(pinia)
+    const originalTab = workspace.repositoryTabFor(REMOTE_ENDPOINT)?.id
+    if (originalTab === undefined) throw new Error('Recent reopen must retain its repository tab')
 
     const connections = useRemoteConnectionsStore(pinia)
     connections.applyEvent({ schemaVersion: 1, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
@@ -439,6 +442,8 @@ describe('GcRecentRepositories', () => {
     expect(connect).toHaveBeenCalledTimes(2)
     expect(load).toHaveBeenCalledTimes(2)
     expect(load).toHaveBeenLastCalledWith(RECONNECTED_ENDPOINT, expect.any(String), false, false)
+    expect(workspace.tabs).toHaveLength(1)
+    expect(workspace.tabFor(originalTab)?.repoPath).toBe(RECONNECTED_ENDPOINT)
     expect(messages.items).toHaveLength(0)
     expect(toasts.items).toHaveLength(0)
   })
@@ -456,6 +461,9 @@ describe('GcRecentRepositories', () => {
     await wrapper.vm.$nextTick()
     await wrapper.get('.repo-open').trigger('click')
     await flushPromises()
+    const workspace = useWorkspaceStore(pinia)
+    const originalTab = workspace.repositoryTabFor(REMOTE_ENDPOINT)?.id
+    if (originalTab === undefined) throw new Error('Recent reopen must retain its repository tab')
 
     const connections = useRemoteConnectionsStore(pinia)
     connections.applyEvent({ schemaVersion: 1, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
@@ -472,12 +480,16 @@ describe('GcRecentRepositories', () => {
     expect(messages.items[0]?.key).toBe(`remote-disconnect:${REMOTE_ENDPOINT}`)
     expect(messages.items[0]?.action).toBeDefined()
     expect(toasts.items).toHaveLength(1)
+    expect(workspace.tabs).toHaveLength(1)
+    expect(workspace.tabFor(originalTab)?.repoPath).toBe(REMOTE_ENDPOINT)
     await messages.items[0]?.action?.run()
     await flushPromises()
 
     expect(connect).toHaveBeenCalledTimes(3)
     expect(load).toHaveBeenCalledTimes(2)
     expect(load).toHaveBeenLastCalledWith(RECONNECTED_ENDPOINT, expect.any(String), false, false)
+    expect(workspace.tabs).toHaveLength(1)
+    expect(workspace.tabFor(originalTab)?.repoPath).toBe(RECONNECTED_ENDPOINT)
     expect(messages.items).toHaveLength(0)
     expect(toasts.items).toHaveLength(0)
   })
@@ -500,6 +512,9 @@ describe('GcRecentRepositories', () => {
     await wrapper.vm.$nextTick()
     await wrapper.get('.repo-open').trigger('click')
     await flushPromises()
+    const workspace = useWorkspaceStore(pinia)
+    const originalTab = workspace.repositoryTabFor(REMOTE_ENDPOINT)?.id
+    if (originalTab === undefined) throw new Error('Recent reopen must retain its repository tab')
 
     const connections = useRemoteConnectionsStore(pinia)
     connections.applyEvent({ schemaVersion: 1, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
@@ -514,12 +529,16 @@ describe('GcRecentRepositories', () => {
     expect(messages.items[0]?.key).toBe(`remote-disconnect:${REMOTE_ENDPOINT}`)
     expect(messages.items[0]?.action).toBeDefined()
     expect(toasts.items).toHaveLength(1)
+    expect(workspace.tabs).toHaveLength(1)
+    expect(workspace.tabFor(originalTab)?.repoPath).toBe(REMOTE_ENDPOINT)
     await messages.items[0]?.action?.run()
     await flushPromises()
 
     expect(connect).toHaveBeenCalledTimes(3)
     expect(load).toHaveBeenCalledTimes(3)
     expect(load).toHaveBeenLastCalledWith(THIRD_ENDPOINT, expect.any(String), false, false)
+    expect(workspace.tabs).toHaveLength(1)
+    expect(workspace.tabFor(originalTab)?.repoPath).toBe(THIRD_ENDPOINT)
     expect(messages.items).toHaveLength(0)
     expect(toasts.items).toHaveLength(0)
   })

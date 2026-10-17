@@ -116,7 +116,6 @@ describe('GcRemoteConnectDialog manual entry', () => {
     } })
     commands.connect.mockResolvedValueOnce(catalog(REMOTE_SESSION_ID, ENDPOINT))
       .mockResolvedValueOnce(catalog(nextSession, nextEndpoint))
-    navigation.openPath.mockResolvedValue({ status: 'opened' })
     const wrapper = mountDialog()
     const connections = useRemoteConnectionsStore()
     await connections.connect({ host: 'box-96core', user: '', port: SSH_CONFIG_PORT,
@@ -124,6 +123,15 @@ describe('GcRemoteConnectDialog manual entry', () => {
     const workspace = useWorkspaceStore()
     const tab = workspace.openRepositoryTab(ENDPOINT)
     workspace.setRepositoryTabRecentPath(tab, ENDPOINT)
+    const revision = workspace.setCommitDraft(tab, {
+      repoPath: ENDPOINT, summary: 'Unsent summary', description: 'Unsent details',
+      amend: false, amendHeadSha: null, amendStale: false, authorOverride: null,
+    })
+    expect(revision).not.toBeNull()
+    navigation.openPath.mockImplementation(async (endpoint: string) => {
+      expect(workspace.repositoryTabFor(endpoint)?.id).toBe(tab)
+      return { status: 'opened' }
+    })
     connections.applyEvent({ schemaVersion: 1, endpoint: ENDPOINT, sessionId: REMOTE_SESSION_ID,
       incarnation: 'incarnation_12345', event: { type: 'disconnected', reason: 'transportLost', cause: null } })
     const messages = useMessagesStore()
@@ -143,6 +151,9 @@ describe('GcRemoteConnectDialog manual entry', () => {
     expect(navigation.openPath).toHaveBeenCalledWith(nextEndpoint, null, { publishFailure: false,
       recentPath: remoteRecentRepositoryUri({ host: 'box-96core', user: '', port: SSH_CONFIG_PORT,
         path: '/home/ada/project', label: 'Old repo' }) })
+    expect(workspace.tabs).toHaveLength(1)
+    expect(workspace.tabFor(tab)?.repoPath).toBe(nextEndpoint)
+    expect(workspace.commitDraftFor(tab, nextEndpoint)?.revision).toBe(revision)
     expect(messages.items).toHaveLength(0)
     expect(toasts.items).toHaveLength(0)
   })

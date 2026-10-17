@@ -134,7 +134,8 @@ fn restored_setup_uses_the_published_image_without_a_new_scratch_copy() {
     );
     fs::remove_file(published).expect("evict published image");
     fs::write(root.path().join("scratch"), CHANGED_SCRATCH_BYTES).expect("change run scratch");
-    assert_eq!(plan.scratch_digest(), Sha256::digest(SCRATCH_BYTES).into());
+    let expected: [u8; 32] = Sha256::digest(SCRATCH_BYTES).into();
+    assert_eq!(plan.scratch_digest(), expected);
     assert_eq!(plan.scratch_source().metadata().expect("held source").nlink(), 0);
 }
 

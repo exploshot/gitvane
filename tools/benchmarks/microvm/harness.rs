@@ -759,7 +759,7 @@ impl SessionBackend for MeasuredBackend {
     }
     fn launch(
         &self,
-        spec: &SessionSpec,
+        spec: &mut SessionSpec,
         share: &WorktreeShare,
         scratch: &ScratchLayer,
     ) -> Result<BackendHandle> {

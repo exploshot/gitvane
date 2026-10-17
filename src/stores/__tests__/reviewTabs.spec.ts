@@ -834,6 +834,8 @@ describe('auto-paging the files section', () => {
       detail.files.nextCursor = null
       commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
       await reviews.load(id)
+      const initialRepositoryReads = commands.resolveReviewTabRepository.mock.calls.length
+      expect(initialRepositoryReads).toBe(1)
       const record = reviews.records[id]
       if (record?.detail === null || record?.detail === undefined) throw new Error('Review detail fixture missing')
       const busy = { status: 'error', error: { code: 'scheduler_saturated', message: 'Workers busy' } }
@@ -852,7 +854,7 @@ describe('auto-paging the files section', () => {
       expect(await recovery).toEqual({ recovered: true, published: false })
       expect(useMessagesStore().items).toHaveLength(0)
       expect(useBackgroundTasksStore().failures).toHaveLength(0)
-      expect(stage === 'repository' ? commands.resolveReviewTabRepository.mock.calls.length
+      expect(stage === 'repository' ? commands.resolveReviewTabRepository.mock.calls.length - initialRepositoryReads
         : stage === 'merge-base' ? commands.resolveMergeBase.mock.calls.length
           : commands.listDiffFiles.mock.calls.length).toBe(2)
     } finally { vi.useRealTimers() }
@@ -869,6 +871,8 @@ describe('auto-paging the files section', () => {
       detail.files.nextCursor = null
       commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
       await reviews.load(id)
+      const initialRepositoryReads = commands.resolveReviewTabRepository.mock.calls.length
+      expect(initialRepositoryReads).toBe(1)
       const record = reviews.records[id]
       if (record?.detail === null || record?.detail === undefined) throw new Error('Review detail fixture missing')
       commands.resolveReviewTabRepository.mockResolvedValue({ status: 'error', error: {
@@ -880,7 +884,7 @@ describe('auto-paging the files section', () => {
           * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1))
       }
       expect(await recovery).toEqual({ recovered: false, published: true })
-      expect(commands.resolveReviewTabRepository).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
+      expect(commands.resolveReviewTabRepository.mock.calls.length - initialRepositoryReads).toBe(TRANSIENT_READ_RETRY.attempts)
       expect(useMessagesStore().items).toHaveLength(1)
     } finally { vi.useRealTimers() }
   })
@@ -2073,6 +2077,8 @@ describe('auto-paging the files section', () => {
     detail.files.nextCursor = null
     commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
     await reviews.load(id)
+    const initialRepositoryReads = commands.resolveReviewTabRepository.mock.calls.length
+    expect(initialRepositoryReads).toBe(1)
     const record = reviews.records[id]
     if (record?.detail === null || record?.detail === undefined) throw new Error('Review detail fixture missing')
 
@@ -2106,14 +2112,17 @@ describe('auto-paging the files section', () => {
     reopened.request.baseOid = detail.request.baseOid
     reopened.request.changedFiles = 2
     commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: reopened })
+    const beforeReopenRepositoryReads = commands.resolveReviewTabRepository.mock.calls.length
     await reviews.load(reopenedId)
+    const reopenedRepositoryReads = commands.resolveReviewTabRepository.mock.calls.length - beforeReopenRepositoryReads
+    expect(reopenedRepositoryReads).toBe(1)
     expect(messages.items.find(item => item.id === failed?.id)?.action?.disabled?.()).toBe(false)
     commands.listDiffFiles.mockResolvedValueOnce({ status: 'ok', data: [
       { oldPath: 'first.ts', newPath: 'first.ts', status: 'modified' },
       { oldPath: null, newPath: 'second.ts', status: 'added' },
     ] })
     await messages.act(failed!.id)
-    expect(commands.resolveReviewTabRepository).toHaveBeenCalledTimes(7)
+    expect(commands.resolveReviewTabRepository.mock.calls.length - initialRepositoryReads - reopenedRepositoryReads).toBe(7)
     expect(messages.items.find(item => item.id === failed?.id)).toBeUndefined()
     expect(reviews.records[reopenedId]?.detail?.files.items).toHaveLength(2)
   })

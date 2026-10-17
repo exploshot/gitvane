@@ -418,7 +418,9 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         linkedRepositoryPath: null, linkedMergeBaseOid: null, linkedMergeBaseKey: null }
     },
     invalidateTasks(record: ReviewTabState, kinds?: readonly BackgroundTaskKind[]): void {
-      if (record.identityKey !== null) useBackgroundTasksStore().abandonOwner(record.identityKey, kinds)
+      const tasks = useBackgroundTasksStore()
+      if (record.identityKey !== null) tasks.abandonOwner(record.identityKey, kinds)
+      if (record.filesTaskId !== null) tasks.abandon(record.filesTaskId)
       record.filesTaskId = null
       record.loadTaskId = null
       record.filesAutoPaging = false
@@ -724,12 +726,9 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       const tab = retryableReviewPage(context, headOid)
       if (tab === null) return
       if (!this.available(tab.record)) await useProvidersStore().loadAccounts()
+      const available = retryableReviewPage(context, headOid)
+      if (available === null || !this.available(available.record) || !await this.load(available.id)) return
       let current = retryableReviewPage(context, headOid)
-      if (current === null || !this.available(current.record)) return
-      if (current.record.detail?.[section].nextCursor !== cursor) {
-        if (!await this.load(current.id)) return
-        current = retryableReviewPage(context, headOid)
-      }
       for (let page = 0; page <= PROVIDER_PAGE_LIMIT; page += 1) {
         if (current === null || current.record.detail === null) return
         const next = current.record.detail[section].nextCursor
@@ -980,6 +979,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       const detail = record.detail
       if (detail?.request.baseOid === null || detail?.request.baseOid === undefined
         || detail.request.changedFiles === null) return INCOMPLETE_LINKED_FILES
+      const baseOid = detail.request.baseOid
       try {
         const resolution = await retryTransientRead(() => commands.resolveReviewTabRepository(record.context.connectionId, record.context.remoteId))
         if (!this.current(id, record, generation)) return INCOMPLETE_LINKED_FILES
@@ -989,7 +989,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         useMessagesStore().dismissKey(linkedFilesFailureKey(record.context, detail, 'repository'))
         const mergeBase = await retryTransientRead(() => commands.resolveMergeBase(
           resolution.data.repoPath,
-          detail.request.baseOid,
+          baseOid,
           detail.request.headOid,
         ))
         if (!this.current(id, record, generation)) return INCOMPLETE_LINKED_FILES

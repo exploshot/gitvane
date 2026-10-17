@@ -80,6 +80,19 @@ describe('computeStackLaneLayout', () => {
     expect(layout.rows.at(-1)?.lane).toBe(0)
   })
 
+  it('roots independent import stacks at one trunk with separate lanes', () => {
+    const stack = tree([['first/root', 'main'], ['first/tip', 'first/root'], ['second/root', 'main']])
+    const layout = computeStackLaneLayout(stack, new Set(), [], {}, [], true)
+    expect(layout.rows).toHaveLength(stack.nodes.length + 1)
+    expect(layout.rows.at(-1)).toMatchObject({ branchName: 'main', lane: 0 })
+    const trunkEdges = layout.edges.filter((edge) => edge.parentBranch === 'main')
+    expect(trunkEdges).toHaveLength(2)
+    expect(new Set(trunkEdges.map((edge) => edge.childLane)).size).toBe(2)
+    expect(trunkEdges.every((edge) => edge.childLane > 0 && edge.childRow < edge.parentRow)).toBe(true)
+    expect(layout.rows.find((row) => row.branchName === 'first/tip')?.lane)
+      .toBe(layout.rows.find((row) => row.branchName === 'first/root')?.lane)
+  })
+
   it('continues only the backend projection choice when edge order differs from PR order', () => {
     const stack = tree([['a', 'main'], ['b', 'a'], ['c', 'a']])
     stack.nodes.forEach((node, index) => {

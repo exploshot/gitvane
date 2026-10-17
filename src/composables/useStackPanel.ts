@@ -214,6 +214,9 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
   const editingTitle = ref(false)
   const titleDraft = ref('')
   const importReview = ref(false)
+  watch(() => state.value.loadState, (loadState) => {
+    if (loadState !== 'ready') importReview.value = false
+  }, { flush: 'sync' })
   watch(() => state.value.discoveryState, (discoveryState) => {
     if (discoveryState === 'available') return
     importReview.value = false

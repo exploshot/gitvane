@@ -16,7 +16,7 @@ import {
   STACK_MEMBERSHIP_KEEP_OPTIONS,
 } from '@/constants/stacks'
 import { useStacksStore } from '@/stores/stacks'
-import type { StackMembershipChoice, StackMembershipKeep } from '@/types/generated/bindings'
+import type { Stack, StackMembershipChoice, StackMembershipKeep, StackUnimportableItem } from '@/types/generated/bindings'
 
 const props = defineProps<{ repoPath: string | null; reviewTarget?: string; reviewOpen?: boolean }>()
 const emit = defineEmits<{ review: [open: boolean] }>()
@@ -76,6 +76,21 @@ const reviewGraphs = computed(() => detection.value.kind === 'importable'
   ? detection.value.preview.stacks.map((stack) => ({
       stack, excluded: importOwnership.value.filter((entry) => entry.owner === stack.id).map((entry) => entry.item),
     })) : [])
+const miniGraphs = computed(() => {
+  const grouped = new Map<string, { stack: Stack; excluded: StackUnimportableItem[] }>()
+  for (const { stack, excluded } of reviewGraphs.value) {
+    const existing = grouped.get(stack.trunkBranch)
+    if (existing === undefined) {
+      grouped.set(stack.trunkBranch, { stack, excluded })
+      continue
+    }
+    grouped.set(stack.trunkBranch, {
+      stack: { ...existing.stack, nodes: [...existing.stack.nodes, ...stack.nodes], edges: [...existing.stack.edges, ...stack.edges] },
+      excluded: [...existing.excluded, ...excluded],
+    })
+  }
+  return [...grouped.values()]
+})
 
 const bindingHints = computed(() => detection.value.kind === 'importable'
   ? [...new Map(detection.value.preview.bindingHints.map((hint) => [JSON.stringify([hint.branchName, hint.changeRequestNumber]), hint])).values()] : [])
@@ -138,12 +153,7 @@ function dismissHandoff(): void {
 </script>
 
 <template>
-  <div v-if="detection.kind === 'busy'" role="status" data-ui="stacks.import-busy" class="flex items-center gap-gc-8 border-b border-bd bg-panel px-gc-12 py-gc-8">
-    <p class="min-w-0 flex-1 text-gc-12_5 text-tx2">{{ STACK_COPY.importBusy(FOREIGN_STACK_TOOL_LABELS[detection.tool]) }}</p>
-    <GcButton data-stack-dismiss-import @click="dismiss">{{ STACK_COPY.importOfferDismiss }}</GcButton>
-  </div>
-
-  <GcEmptyState v-else-if="detection.kind === 'nothingImportable'" role="status" data-ui="stacks.import-nothing" class="border-b border-bd bg-panel" icon="branch" :line="STACK_COPY.importNothingImportable(FOREIGN_STACK_TOOL_LABELS[detection.tool])">
+  <GcEmptyState v-if="detection.kind === 'nothingImportable'" role="status" data-ui="stacks.import-nothing" class="border-b border-bd bg-panel" icon="branch" :line="STACK_COPY.importNothingImportable(FOREIGN_STACK_TOOL_LABELS[detection.tool])">
     <GcButton data-stack-dismiss-import @click="dismiss">{{ STACK_COPY.importOfferDismiss }}</GcButton>
   </GcEmptyState>
 
@@ -153,7 +163,7 @@ function dismissHandoff(): void {
       <p class="min-w-0 flex-1 text-gc-12_5 text-tx">{{ STACK_COPY.importOfferHeading(FOREIGN_STACK_TOOL_LABELS[detection.tool]) }}</p>
       <p class="text-gc-11_5 text-tx3">{{ detection.preview.snapshot.location }}</p>
       <div class="stack-import-mini" data-stack-import-mini>
-        <GcStackLaneGraph v-for="{ stack, excluded } in reviewGraphs" :key="stack.id" :stack="stack" :unimportable-items="excluded" compact />
+        <GcStackLaneGraph v-for="{ stack, excluded } in miniGraphs" :key="stack.trunkBranch" :stack="stack" :unimportable-items="excluded" compact fork-trunk-children />
       </div>
       <div class="flex flex-wrap gap-gc-8">
         <GcButton data-stack-open-import-preview variant="primary" @click="openPreview">{{ STACK_COPY.importOfferAction }}</GcButton>
@@ -232,7 +242,7 @@ function dismissHandoff(): void {
 
         <GcConfirmationDialog
           :busy="state?.importBusy === true" :cancel-label="STACK_COPY.importOfferDismiss"
-          :confirm-label="state?.importBusy === true ? STACK_COPY.importing : STACK_COPY.importConfirm"
+          :confirm-label="STACK_COPY.importConfirm"
           :ui="STACK_CONFIRMATION_UI.import" :hooks="STACK_CONFIRMATION_HOOKS.import" @confirm="confirm" @cancel="showPreview = false"
         />
       </section>
@@ -258,7 +268,7 @@ function dismissHandoff(): void {
 }
 .stack-import-offer.reviewing { border-style: solid; }
 .stack-import-summary { display: flex; flex-direction: column; gap: var(--gc-size-8); }
-.stack-import-mini { max-height: var(--gc-size-238); overflow: auto; }
+.stack-import-mini { overflow: auto; text-align: left; }
 .stack-import-banner { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); padding: var(--gc-size-10) var(--gc-size-12); font-size: var(--gc-size-12); color: var(--gc-tx2); }
 .stack-import-tree { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); overflow: auto; }
 .stack-import-tree-heading { display: flex; justify-content: space-between; gap: var(--gc-size-12); padding: var(--gc-size-10) var(--gc-size-12); border-bottom: var(--gc-size-1) solid var(--gc-bd); font-size: var(--gc-size-11); color: var(--gc-tx3); }

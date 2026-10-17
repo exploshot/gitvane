@@ -345,9 +345,9 @@ function publishUpstreamMergeReparentFailure(repoPath: string, stackId: string, 
 }
 
 function publishStackFailure(repoPath: string, subject: string, source: string, error: IpcError,
-  action?: MessageInput['action']): void {
+  action?: MessageInput['action'], identity?: MessageInput['identity']): void {
   useMessagesStore().add({ key: `stack:${repoPath}:${subject}`,
-    identity: { kind: 'message', subject: JSON.stringify([repoPath, subject]) },
+    identity: identity ?? { kind: 'message', subject: JSON.stringify([repoPath, subject]) },
     failure: { kind: 'stack', code: error.code, repository: repoPath },
     severity: 'error', source, text: stackRefusalMessage(error), action })
 }
@@ -1705,6 +1705,9 @@ export const useStacksStore = defineStore('stacks', {
       const messages = useMessagesStore()
       const generation = (this.importDetectionGenerations[repoPath] ?? 0) + 1
       this.importDetectionGenerations[repoPath] = generation
+      const tasks = useBackgroundTasksStore()
+      const taskId = tasks.begin({ kind: 'component-progress', repoPath, subject: STACK_COPY.importDetectionProgress,
+        identityKey: String(this.importDetectionGenerations[repoPath]) })
       state.importDetectionBusy = true
       try {
         const detections = await source.detect(repoPath)
@@ -1778,7 +1781,10 @@ export const useStacksStore = defineStore('stacks', {
           detail: state.importDetectionError.code,
           action: { label: BACKGROUND_TASK_COPY.retry, run: () => this.detectImportable(repoPath, source) } })
       } finally {
-        if (this.importDetectionGenerations[repoPath] === generation) state.importDetectionBusy = false
+        if (this.importDetectionGenerations[repoPath] === generation) {
+          state.importDetectionBusy = false
+          tasks.settle(taskId)
+        } else tasks.abandon(taskId)
       }
     },
     advanceImportOffer(repoPath: string): void {
@@ -1803,16 +1809,19 @@ export const useStacksStore = defineStore('stacks', {
       choices: readonly StackMembershipChoice[],
     ): Promise<boolean> {
       const state = this.repoState(repoPath)
+      const importIdentity = { kind: 'stack-import' as const, subject: JSON.stringify([repoPath, tool]) }
       if (state.importBusy) return false
       if (!isStackImportPreview(preview)) {
-        publishStackFailure(repoPath, 'import', STACK_COPY.importPreviewHeading, malformedPayloadError())
+        publishStackFailure(repoPath, 'import', STACK_COPY.importPreviewHeading, malformedPayloadError(), undefined, importIdentity)
         return false
       }
       state.importBusy = true
+      const tasks = useBackgroundTasksStore()
+      const taskId = tasks.begin({ kind: 'component-progress', repoPath, subject: STACK_COPY.importConfirmationProgress })
       try {
         const result = await commands.confirmStackImport(repoPath, tool, preview, [...choices])
         if (result.status === 'error') {
-          publishStackFailure(repoPath, 'import', STACK_COPY.importPreviewHeading, result.error)
+          publishStackFailure(repoPath, 'import', STACK_COPY.importPreviewHeading, result.error, undefined, importIdentity)
           await this.load(repoPath)
           return false
         }
@@ -1838,10 +1847,11 @@ export const useStacksStore = defineStore('stacks', {
         await this.detectImportable(repoPath)
         return true
       } catch (reason: unknown) {
-        publishStackFailure(repoPath, 'import', STACK_COPY.importPreviewHeading, toIpcError(reason, STACK_COPY.ipcFailed))
+        publishStackFailure(repoPath, 'import', STACK_COPY.importPreviewHeading, toIpcError(reason, STACK_COPY.ipcFailed), undefined, importIdentity)
         return false
       } finally {
         state.importBusy = false
+        tasks.settle(taskId)
       }
     },
     dismissHandoffNotice(repoPath: string): void {

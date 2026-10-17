@@ -2,6 +2,7 @@ import { computed, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 
 import { useRecentRepositories } from '@/stores/recentRepositories'
+import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { repositoryActionUnavailability } from '@/composables/repositoryPaletteEvents'
 import {
@@ -45,6 +46,7 @@ export function useGlobalSearch() {
   const repository = useRepositoryStore()
   const { localBranches, remoteBranches, tags, repoPath } = storeToRefs(repository)
   const recent = useRecentRepositories()
+  const dashboard = useDashboardRepositoriesStore()
   const inbox = usePullRequestInboxStore()
   const navigation = useRepositoryNavigation()
   const historyPurge = useHistoryPurgeStore()
@@ -116,7 +118,7 @@ export function useGlobalSearch() {
       id: `repository:${entry.path}`,
       label: entry.displayName,
       detail: entry.displayPath,
-      activate: () => { void navigation.openPath(entry.path) },
+      activate: () => { void dashboard.openRecentRepository(entry.path, { regrantUnavailable: false }) },
     })))
 
   const refResults = computed<GlobalSearchResult[]>(() => {

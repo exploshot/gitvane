@@ -189,8 +189,6 @@ fn merge_cleanup_pointer_path(
 
 #[cfg(unix)]
 fn write_merge_cleanup_pointer(record: &MergeCleanupQuarantineRecord) -> std::io::Result<()> {
-    use std::io::Write;
-
     let path = merge_cleanup_pointer_path(&record.repository_identity, &record.staging)?;
     let pointer = MergeCleanupJournalPointer {
         version: record.version,
@@ -199,10 +197,7 @@ fn write_merge_cleanup_pointer(record: &MergeCleanupQuarantineRecord) -> std::io
         staging_identity: record.staging_identity,
     };
     let bytes = serde_json::to_vec(&pointer).map_err(std::io::Error::other)?;
-    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
-    file.write_all(&bytes)?;
-    file.sync_all()?;
-    std::fs::File::open(&record.repository_identity)?.sync_all()
+    crate::atomic_write::publish(&path, &bytes, true)
 }
 
 #[cfg(unix)]
@@ -243,12 +238,10 @@ fn write_merge_cleanup_journal(
         file.write_all(&bytes)?;
         file.as_file().sync_all()?;
         file.persist(&path).map_err(|error| error.error)?;
+        std::fs::File::open(root)?.sync_all()
     } else {
-        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
+        crate::atomic_write::publish(&path, &bytes, true)
     }
-    std::fs::File::open(root)?.sync_all()
 }
 
 #[cfg(unix)]
@@ -836,15 +829,6 @@ pub fn move_merge_cleanup_recovery_with(
 
 #[cfg(unix)]
 pub fn remove_merge_cleanup_snapshot_with(
-    recovery: &std::path::Path,
-    entries: &[SnapshotEntry],
-    after_phase: impl FnMut(SnapshotRemovalPhase, &std::path::Path) -> std::io::Result<()>,
-) -> std::io::Result<()> {
-    remove_merge_cleanup_snapshot_with_backup(recovery, None, entries, after_phase)
-}
-
-#[cfg(unix)]
-fn remove_merge_cleanup_snapshot_with_backup(
     recovery: &std::path::Path,
     backup: Option<&std::path::Path>,
     entries: &[SnapshotEntry],
@@ -1691,12 +1675,10 @@ pub fn cleanup_branch(
         }
         let removal = (|| -> Result<(), Error> {
             #[cfg(unix)]
-            let removed = remove_merge_cleanup_snapshot_with_backup(
-                &recovery,
-                Some(&backup),
-                &entries,
-                |_, _| Ok(()),
-            );
+            let removed =
+                remove_merge_cleanup_snapshot_with(&recovery, Some(&backup), &entries, |_, _| {
+                    Ok(())
+                });
             #[cfg(not(unix))]
             let removed = remove_snapshot_directory(&recovery, &entries);
             removed.map_err(|error| {

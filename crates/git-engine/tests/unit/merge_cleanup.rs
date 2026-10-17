@@ -24,6 +24,121 @@ const TEST_QUARANTINE_RECORD: &str = "snapshot-quarantine-record";
 const TEST_JOURNAL_POINTER_PREFIX: &str = "gitvane-merge-cleanup-journal-";
 
 #[cfg(unix)]
+fn assert_atomic_initial_record_publish(function_name: &str) {
+    use syn::visit::Visit;
+
+    struct PublisherFound(bool);
+
+    impl<'ast> Visit<'ast> for PublisherFound {
+        fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+            if let syn::Expr::Path(function) = call.func.as_ref() {
+                let atomic_publish = function
+                    .path
+                    .segments
+                    .iter()
+                    .map(|segment| segment.ident.to_string())
+                    .eq(["crate", "atomic_write", "publish"].into_iter().map(str::to_owned));
+                if atomic_publish
+                    && matches!(
+                        call.args.last(),
+                        Some(syn::Expr::Lit(syn::ExprLit {
+                            lit: syn::Lit::Bool(value),
+                            ..
+                        })) if value.value
+                    )
+                {
+                    self.0 = true;
+                }
+            }
+            syn::visit::visit_expr_call(self, call);
+        }
+    }
+
+    let source = include_str!("../../src/merge_cleanup.rs");
+    let parsed = syn::parse_file(source).expect("parse merge cleanup module");
+    let function = parsed
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Fn(function) if function.sig.ident == function_name => Some(function),
+            _ => None,
+        })
+        .expect("record writer");
+    let mut found = PublisherFound(false);
+    found.visit_block(&function.block);
+    assert!(found.0, "{function_name} must atomically publish a new record");
+}
+
+#[cfg(unix)]
+fn replay_with_truncated_temporary_record(writer: &str, pointer_temporary: bool) {
+    use git_engine::MergeCleanupMovePhase;
+
+    assert_atomic_initial_record_publish(writer);
+    let root = tempfile::tempdir().expect("fixture root");
+    let repo_path = root.path().join("repo");
+    let repo = git2::Repository::init(&repo_path).expect("repository");
+    let checkout = root.path().join("checkout");
+    std::fs::create_dir(&checkout).expect("checkout");
+    std::fs::write(checkout.join("tracked"), b"tracked").expect("tracked file");
+    let mut staging = None;
+    let result = git_engine::stage_merge_cleanup_worktree_with(
+        &repo,
+        checkout.to_str().expect("checkout path"),
+        "feature",
+        "refs/heads/feature",
+        |phase, path| {
+            if phase == MergeCleanupMovePhase::Recorded {
+                staging = Some(path.to_path_buf());
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
+            Ok(())
+        },
+    );
+    assert!(matches!(result, Err(shared_errors::Error::Git { .. })));
+    let staging = staging.expect("recorded staging path");
+    let journal = git_engine::merge_cleanup_journal_path(&staging).expect("journal path");
+    let pointer = repo.commondir().join(format!(
+        "{TEST_JOURNAL_POINTER_PREFIX}{}.json",
+        staging.file_name().expect("staging name").to_string_lossy()
+    ));
+    let temporary_parent =
+        if pointer_temporary { repo.commondir() } else { staging.parent().expect("staging root") };
+    let temporary = temporary_parent.join(".tmp-truncated-merge-cleanup-record");
+    std::fs::write(&temporary, b"{").expect("truncated temporary record");
+    std::fs::File::open(&temporary).expect("temporary file").sync_all().expect("sync temporary");
+    std::fs::File::open(temporary_parent)
+        .expect("temporary parent")
+        .sync_all()
+        .expect("sync parent");
+    if !pointer_temporary {
+        std::fs::remove_file(&journal).expect("unpublished initial journal");
+    }
+    assert!(temporary.is_file());
+    assert_eq!(journal.is_file(), pointer_temporary);
+    assert!(pointer.is_file());
+
+    git_engine::prune_worktrees(repo_path.to_str().expect("repository path"))
+        .expect("replay ignores truncated temporary record");
+
+    assert!(checkout.join("tracked").is_file());
+    assert!(!staging.exists());
+    assert!(!journal.exists());
+    assert!(!pointer.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_pointer_publish_ignores_truncated_temporary_record() {
+    replay_with_truncated_temporary_record("write_merge_cleanup_pointer", true);
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_initial_journal_publish_ignores_truncated_temporary_record() {
+    replay_with_truncated_temporary_record("write_merge_cleanup_journal", false);
+}
+
+#[cfg(unix)]
 fn record_test_quarantine(
     path: &std::path::Path,
     identity: git_engine::staged_directory_removal::StagedQuarantineIdentity,
@@ -144,8 +259,10 @@ fn linked_replay_fixture() -> LinkedReplayFixture {
         SnapshotEntry::new("tracked".into(), SnapshotKind::File),
     ];
     record_entries(&recovery, &mut entries);
-    git_engine::remove_merge_cleanup_snapshot_with(&recovery, &entries, |_, _| Ok(()))
-        .expect("remove staged snapshot");
+    git_engine::remove_merge_cleanup_snapshot_with(&recovery, Some(&backup), &entries, |_, _| {
+        Ok(())
+    })
+    .expect("remove staged snapshot");
     assert!(!checkout.exists());
     assert!(record.is_file());
     assert!(backup.join("tracked").is_file());
@@ -248,7 +365,7 @@ fn merge_cleanup_records_quarantine_before_snapshot_renames() {
     let record = git_engine::merge_cleanup_journal_path(&staging).expect("journal path");
     let mut phases = Vec::new();
 
-    git_engine::remove_merge_cleanup_snapshot_with(&recovery, &entries, |phase, path| {
+    git_engine::remove_merge_cleanup_snapshot_with(&recovery, None, &entries, |phase, path| {
         let bytes = std::fs::read(&record)?;
         let saved: serde_json::Value =
             serde_json::from_slice(&bytes).map_err(std::io::Error::other)?;
@@ -323,7 +440,7 @@ fn replay_merge_cleanup_after_phase(
     let mut quarantine = None;
 
     let result =
-        git_engine::remove_merge_cleanup_snapshot_with(&recovery, &entries, |phase, path| {
+        git_engine::remove_merge_cleanup_snapshot_with(&recovery, None, &entries, |phase, path| {
             if matches!(phase, SnapshotRemovalPhase::Recorded) {
                 quarantine = Some(path.to_path_buf());
             }
@@ -533,12 +650,13 @@ fn replay_merge_cleanup_after_staging_removal_failure(
     std::fs::rename(&staged, &recovery).expect("recovery checkout");
     let mut entries = [SnapshotEntry::new("tracked".into(), SnapshotKind::File)];
     record_entries(&recovery, &mut entries);
-    let result = git_engine::remove_merge_cleanup_snapshot_with(&recovery, &entries, |phase, _| {
-        if std::mem::discriminant(&phase) == std::mem::discriminant(&interrupted_phase) {
-            return Err(std::io::ErrorKind::Interrupted.into());
-        }
-        Ok(())
-    });
+    let result =
+        git_engine::remove_merge_cleanup_snapshot_with(&recovery, None, &entries, |phase, _| {
+            if std::mem::discriminant(&phase) == std::mem::discriminant(&interrupted_phase) {
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
+            Ok(())
+        });
     assert!(result.is_err());
     let record = git_engine::merge_cleanup_journal_path(&staging).expect("journal path");
     let late = staging.join("late-file");
@@ -599,12 +717,13 @@ fn merge_cleanup_replay_is_scoped_to_repository_staging_root() {
     std::fs::rename(&staged, &recovery).expect("recovery B");
     let mut entries = [SnapshotEntry::new("tracked".into(), SnapshotKind::File)];
     record_entries(&recovery, &mut entries);
-    let result = git_engine::remove_merge_cleanup_snapshot_with(&recovery, &entries, |phase, _| {
-        if matches!(phase, SnapshotRemovalPhase::Recorded) {
-            return Err(std::io::ErrorKind::Interrupted.into());
-        }
-        Ok(())
-    });
+    let result =
+        git_engine::remove_merge_cleanup_snapshot_with(&recovery, None, &entries, |phase, _| {
+            if matches!(phase, SnapshotRemovalPhase::Recorded) {
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
+            Ok(())
+        });
     assert!(result.is_err());
     let record = git_engine::merge_cleanup_journal_path(&staging).expect("journal path");
 

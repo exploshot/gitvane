@@ -127,14 +127,6 @@ jobs:
           mv "dist/tauri-bundles/${{ matrix.target }}" dist/bundle
           test "$(cat dist/bundle/source-revision.txt)" = "$GITHUB_SHA"
 
-      - name: Build the macOS remote daemon bundle
-        env:
-          _EXPERIMENTAL_DAGGER_RUNNER_HOST: tcp://internal-host.example:1234
-        run: |
-          set -euo pipefail
-          sdk=$(xcrun --sdk macosx --show-sdk-path)
-          make build-daemon DAEMON_TARGET=aarch64-apple-darwin MACOS_SDK="$sdk" DAGGER_RUN='dagger --mod ci call --progress plain'
-
       - name: Import signing certificate
         if: env.APPLE_CERTIFICATE != ''
         env:
@@ -159,7 +151,7 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: tools/ci/macos_package.sh dist/bundle dist/package "${{ matrix.target }}" dist/daemon-bundles/aarch64-apple-darwin
+        run: tools/ci/macos_package.sh dist/bundle dist/package "${{ matrix.target }}"
 
       - name: Remove signing keychain
         if: always() && env.APPLE_CERTIFICATE != ''

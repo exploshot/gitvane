@@ -12,13 +12,14 @@ the gate lock. Output is `dist/tauri-bundles/<target>/` with `source-revision.tx
 failed export preserves the previous output.
 
 - Linux (`Ci.tauriLinuxBundle`): builds the `.deb` and AppImage natively for the target,
-  writes `SHA256SUMS`, installs the `.deb` in clean `debian:bookworm` and launches both
-  under `xvfb-run` through `tools/ci/desktop_smoke.py`.
+  embeds both Linux musl daemon bundles, writes `SHA256SUMS`, installs the `.deb` in
+  clean `debian:bookworm`, checks its daemon resource list, and launches both under
+  `xvfb-run` through `tools/ci/desktop_smoke.py`.
 - macOS (`Ci.tauriMacosBundle`): cross-builds the executable and assembles an unsigned
-  `.app` with `tools/ci/macos_app_bundle.py`. Signing, the launch smoke and the `.dmg`
-  run on a Mac with `tools/ci/macos_package.sh <bundle-dir> <output-dir> <target>
-  <daemon-bundle>`. The arm64 daemon bundle is verified and placed under
-  `Contents/Resources/daemon-bundles/aarch64-apple-darwin` before app signing.
+  `.app` with the arm64 daemon bundle under
+  `Contents/Resources/daemon-bundles/aarch64-apple-darwin`. Signing, the launch smoke
+  and the `.dmg` run on a Mac with
+  `tools/ci/macos_package.sh <bundle-dir> <output-dir> <target>`.
 
 The smoke has no `--version` flag to call: it launches the app twice with an isolated
 `HOME` and passes when the app creates `<app_data_dir>/state.sqlite3` and stays running.

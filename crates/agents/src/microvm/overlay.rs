@@ -300,8 +300,7 @@ impl ScratchLayer {
 
     pub fn publish_environment(&self, cache: &AgentEnvironmentCache, key: &str) -> Result<()> {
         let length = self.scratch.metadata().map_err(|_| failed(MicroVmStage::Stream))?.len();
-        let mut snapshot =
-            tempfile::NamedTempFile::new().map_err(|_| failed(MicroVmStage::Stream))?;
+        let mut snapshot = cache.stage_image()?;
         let mut offset = 0;
         let mut buffer = [0_u8; HASH_BUFFER_BYTES];
         while offset < length {

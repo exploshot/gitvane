@@ -1447,8 +1447,8 @@ async fn environment_dispatch_decision(publish_matching: bool) -> Vec<(bool, boo
     let mut requested = request(&fixture.path);
     requested.required_isolation = IsolationClass::MicroVm;
     assert!(services.submit(requested).await.is_err());
-    let actual = decisions.lock().expect("decisions").clone();
-    actual
+    let guard = decisions.lock().expect("decisions");
+    guard.clone()
 }
 
 #[tokio::test]

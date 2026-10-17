@@ -120,6 +120,10 @@ impl AgentEnvironmentCache {
         Ok(Self { directory, budget_bytes })
     }
 
+    pub fn stage_image(&self) -> Result<NamedTempFile> {
+        NamedTempFile::new_in(&self.directory).map_err(|error| failure("temp_image", error))
+    }
+
     fn lock(&self) -> Result<File> {
         let lock = File::from(
             open(

@@ -215,6 +215,7 @@ fn macos_template_storage_excludes_task_material_and_publishes_once() {
     assert_eq!(scratch_paths.len(), 1);
     let attached = fs::read(scratch_paths[0]).expect("attached pristine scratch");
     assert_eq!(attached.len(), TASK_SECRET.len());
+    assert_eq!(attached.as_slice(), SCRATCH_BYTES);
     assert!(!attached.windows(TASK_SECRET.len()).any(|part| part == TASK_SECRET));
     drop(staged_scratch);
     drop(staged_artifacts);
@@ -224,6 +225,7 @@ fn macos_template_storage_excludes_task_material_and_publishes_once() {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("state mode");
         let scratch = fs::read(pending.path().join(TEMPLATE_SCRATCH)).expect("pristine scratch");
         assert_eq!(scratch.len(), TASK_SECRET.len());
+        assert_eq!(scratch.as_slice(), SCRATCH_BYTES);
         assert!(!scratch.windows(TASK_SECRET.len()).any(|part| part == TASK_SECRET));
         let state = fs::read(path).expect("pristine state");
         assert!(state.len() >= TASK_NONCE.len());
@@ -250,6 +252,7 @@ fn macos_template_storage_excludes_task_material_and_publishes_once() {
     ));
     let published = fs::read(snapshot.join(TEMPLATE_SCRATCH)).expect("published scratch");
     assert!(published.len() >= TASK_SECRET.len());
+    assert_eq!(published.as_slice(), SCRATCH_BYTES);
     assert!(!published.windows(TASK_SECRET.len()).any(|part| part == TASK_SECRET));
     let state = fs::read(snapshot.join(TEMPLATE_STATE)).expect("published state");
     assert!(state.len() >= TASK_NONCE.len());

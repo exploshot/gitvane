@@ -19,6 +19,7 @@ use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, microvm::ResidueKin
 use shared_types::agent_runtime::{AgentRunId, IsolationClass, RunAttempt};
 #[cfg(target_os = "linux")]
 use shared_types::microvm::{GuestArchitecture, MicroVmState, SessionDescription};
+use store::AgentEnvironmentCache;
 #[cfg(target_os = "linux")]
 use store::MicroVmRecord;
 
@@ -30,6 +31,8 @@ const OVER_CEILING_BYTES: u64 = 65 * 1024 * 1024 * 1024;
 const BASE_BYTES: &[u8] = b"small fake ext4 rootfs";
 const STAT_BLOCK_BYTES: u64 = 512;
 const LIVE_SCRATCH_BYTES: u64 = 512 * 1024 * 1024;
+const CACHE_KEY: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const CACHE_STAGE_CHILD: &str = "GITVANE_CACHE_STAGE_CHILD";
 
 fn session(value: &str) -> MicroVmSessionId {
     MicroVmSessionId::try_from(value.to_owned()).expect("session ID")
@@ -103,6 +106,47 @@ fn create_discard_round_trip() {
     assert!(layer.discard().expect("discard").is_empty());
     assert!(!temp.path().join("scratch").join(SESSION_A).exists());
     assert!(second.discard().expect("second discard").is_empty());
+}
+
+#[test]
+fn environment_publish_stages_inside_cache_root() {
+    if let Some(path) = std::env::var_os(CACHE_STAGE_CHILD) {
+        let path = PathBuf::from(path);
+        let system_temp = path.join("system-temp");
+        let data = path.join("data");
+        let cache = AgentEnvironmentCache::open(&data).expect("cache");
+        let cache_root = data.join("agent-environment-cache");
+        let stage = cache.stage_image().expect("stage image");
+        assert_eq!(stage.path().parent(), Some(cache_root.as_path()));
+        assert_eq!(
+            fs::metadata(stage.path()).expect("stage metadata").dev(),
+            fs::metadata(&cache_root).expect("cache metadata").dev()
+        );
+        assert_eq!(fs::read_dir(&system_temp).expect("system temp").count(), 0);
+        drop(stage);
+        let scratch_root = root(&path.join("scratch"));
+        let base_image = base(&path.join("base.img"));
+        let layer = ScratchLayer::create(&session(SESSION_A), &scratch_root, &base_image, quota())
+            .expect("scratch layer");
+        layer.publish_environment(&cache, CACHE_KEY).expect("publish environment");
+        assert!(cache.contains(CACHE_KEY).expect("published image"));
+        assert_eq!(fs::read_dir(&system_temp).expect("system temp").count(), 0);
+        assert!(layer.discard().expect("discard").is_empty());
+        return;
+    }
+    let temp = temp();
+    let system_temp = temp.path().join("system-temp");
+    fs::create_dir(&system_temp).expect("system temp");
+    fs::set_permissions(&system_temp, fs::Permissions::from_mode(0o500)).expect("deny temp writes");
+    let status = Command::new(std::env::current_exe().expect("test executable"))
+        .arg("environment_publish_stages_inside_cache_root")
+        .arg("--nocapture")
+        .env(CACHE_STAGE_CHILD, temp.path())
+        .env("TMPDIR", &system_temp)
+        .status()
+        .expect("child status");
+    assert!(status.success());
+    assert_eq!(fs::read_dir(&system_temp).expect("system temp").count(), 0);
 }
 
 #[test]

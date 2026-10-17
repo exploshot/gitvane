@@ -443,8 +443,7 @@ fn prepare_template_storage(plan: &DevicePlan, root: &Path) -> Result<(TempDir, 
     scratch
         .set_len(plan.scratch_bytes())
         .map_err(|_| failure(MicroVmStage::Boot, plan.session_id()))?;
-    let (_, _, scratch_source) = plan.artifact_files();
-    copy_sparse(scratch_source, &scratch, plan.session_id())?;
+    copy_sparse(plan.scratch_source(), &scratch, plan.session_id())?;
     Ok((pending, scratch))
 }
 

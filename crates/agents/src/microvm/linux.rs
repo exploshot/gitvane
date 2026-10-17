@@ -543,8 +543,7 @@ fn prepare_snapshot(
     pristine_scratch
         .set_len(plan.scratch_bytes())
         .map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
-    let (_, _, scratch_source) = plan.artifact_files();
-    copy_sparse(scratch_source, &pristine_scratch, plan.session_id())?;
+    copy_sparse(plan.scratch_source(), &pristine_scratch, plan.session_id())?;
     if disk_digest(&pristine_scratch, plan.session_id())? != plan.scratch_digest() {
         return Ok(SnapshotDecision::Fallback(plan.scratch_mismatch_reason()));
     }
@@ -561,7 +560,7 @@ fn prepare_snapshot(
         template.cleanup(Duration::ZERO, false)?;
         return Err(error);
     }
-    let captured = (|| -> Result<()> {
+    let captured = (|| -> Result<Option<SnapshotFallbackReason>> {
         template.await_guest_ready()?;
         send_api_request(&template.paths.api, SNAPSHOT_PAUSE_REQUEST, plan.session_id())?;
         let destination = pending.path().join(SNAPSHOT_DATA);
@@ -569,7 +568,13 @@ fn prepare_snapshot(
             "destination_url": snapshot_url(&destination, plan.session_id())?
         }))
         .map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
-        send_snapshot_request(&template.paths.api, &body, plan.session_id())?;
+        match send_snapshot_request(&template.paths.api, &body, plan.session_id()) {
+            Ok(()) => {}
+            Err(Error::MicroVmFailed { stage: MicroVmStage::Boot, .. }) => {
+                return Ok(Some(SnapshotFallbackReason::CaptureFailed));
+            }
+            Err(error) => return Err(error),
+        }
         std::fs::set_permissions(
             &destination,
             std::fs::Permissions::from_mode(SNAPSHOT_DIRECTORY_MODE),
@@ -583,7 +588,7 @@ fn prepare_snapshot(
             .map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
         }
         if !snapshot_files_valid(pending.path(), plan.session_id())? {
-            return Err(failed(MicroVmStage::Boot, plan.session_id()));
+            return Ok(Some(SnapshotFallbackReason::Invalid));
         }
         for path in [
             pending.path().join(SNAPSHOT_SCRATCH),
@@ -592,16 +597,16 @@ fn prepare_snapshot(
             pending.path().join(SNAPSHOT_DATA).join(SNAPSHOT_MEMORY),
         ] {
             if file_contains(&path, plan.session_id().as_str().as_bytes())? {
-                return Err(failed(MicroVmStage::Boot, plan.session_id()));
+                return Ok(Some(SnapshotFallbackReason::TaskMaterial));
             }
         }
-        Ok(())
+        Ok(None)
     })();
     template.cleanup(Duration::ZERO, false)?;
     match captured {
-        Ok(()) => {}
-        Err(error @ Error::MicroVmRefused { .. }) => return Err(error),
-        Err(_) => return Ok(SnapshotDecision::Fallback(SnapshotFallbackReason::CaptureFailed)),
+        Ok(None) => {}
+        Ok(Some(reason)) => return Ok(SnapshotDecision::Fallback(reason)),
+        Err(error) => return Err(error),
     }
     let pending_name =
         pending.path().file_name().ok_or_else(|| failed(MicroVmStage::Boot, plan.session_id()))?;
@@ -612,7 +617,7 @@ fn prepare_snapshot(
         Err(_) if snapshot_files_valid(&cache, plan.session_id())? => {
             Ok(SnapshotDecision::Ready { path: cache.join(SNAPSHOT_DATA), built_now: false })
         }
-        Err(_) => Ok(SnapshotDecision::Fallback(SnapshotFallbackReason::CaptureFailed)),
+        Err(_) => Err(failed(MicroVmStage::Boot, plan.session_id())),
     }
 }
 

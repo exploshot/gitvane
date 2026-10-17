@@ -255,6 +255,8 @@ pub struct DevicePlan {
     scratch_bytes: u64,
     restored_setup: bool,
     scratch_digest: [u8; SHA256_BYTES],
+    scratch_source: File,
+    scratch_path: PathBuf,
     kernel_file: File,
     base_file: File,
     scratch_file: File,
@@ -350,6 +352,8 @@ impl DevicePlan {
             Device::Vsock { guest_cid: GUEST_CID, relay_port: RELAY_PORT },
             Device::Console,
         ]);
+        let (scratch_source, scratch_digest) =
+            pin_scratch_source(&scratch_file, &spec.scratch_disk, &spec.session_id)?;
         Ok(Self {
             session_id: spec.session_id.clone(),
             architecture: spec.architecture,
@@ -358,7 +362,9 @@ impl DevicePlan {
             memory_bytes: spec.memory_bytes,
             scratch_bytes: spec.scratch_bytes,
             restored_setup: false,
-            scratch_digest: disk_digest(&scratch_file, &spec.session_id)?,
+            scratch_digest,
+            scratch_source,
+            scratch_path: spec.scratch_disk.clone(),
             kernel_file,
             base_file,
             scratch_file,
@@ -389,7 +395,10 @@ impl DevicePlan {
         self.scratch_bytes
     }
     pub fn with_restored_setup(mut self) -> Result<Self> {
-        self.scratch_digest = disk_digest(&self.scratch_file, &self.session_id)?;
+        let (scratch_source, scratch_digest) =
+            pin_scratch_source(&self.scratch_file, &self.scratch_path, &self.session_id)?;
+        self.scratch_source = scratch_source;
+        self.scratch_digest = scratch_digest;
         self.restored_setup = true;
         Ok(self)
     }
@@ -405,6 +414,9 @@ impl DevicePlan {
     }
     pub fn artifact_files(&self) -> (&File, &File, &File) {
         (&self.kernel_file, &self.base_file, &self.scratch_file)
+    }
+    pub(crate) fn scratch_source(&self) -> &File {
+        &self.scratch_source
     }
     pub fn layer_digests(&self) -> &[[u8; SHA256_BYTES]] {
         &self.layer_digests
@@ -489,6 +501,7 @@ pub enum SnapshotFallbackReason {
     Unsupported,
     Invalid,
     CaptureFailed,
+    TaskMaterial,
     RestoreFailed,
     SetupDiskMismatch,
     BlankScratchDigestMismatch,
@@ -514,6 +527,24 @@ pub(crate) fn disk_digest(
         offset += count as u64;
     }
     Ok(digest.finalize().into())
+}
+
+fn pin_scratch_source(
+    source: &File,
+    path: &Path,
+    session_id: &MicroVmSessionId,
+) -> Result<(File, [u8; SHA256_BYTES])> {
+    let failed =
+        || Error::MicroVmFailed { stage: MicroVmStage::Boot, session_id: session_id.clone() };
+    let parent = path.parent().ok_or_else(|| failed())?;
+    let original = disk_digest(source, session_id)?;
+    let pinned = tempfile::tempfile_in(parent).map_err(|_| failed())?;
+    copy_sparse(source, &pinned, session_id)?;
+    let digest = disk_digest(&pinned, session_id)?;
+    if digest != original {
+        return Err(failed());
+    }
+    Ok((pinned, digest))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -163,4 +163,16 @@ describe('GcReleaseView', () => {
     expect(failures).toHaveLength(1)
     expect(failures[0]?.count).toBe(1)
   })
+
+  it.each([[], ['v1']])('publishes a missing repository with %j tags through the load action', async tags => {
+    const wrapper = mountView(null, tags)
+    expect(wrapper.get('[data-ui="release-no-tags"]').text()).toBe(RELEASE_COPY.noTags)
+    expect(wrapper.get('[data-ui="release-load"]').attributes('disabled')).toBeUndefined()
+    await wrapper.get('[data-ui="release-load"]').trigger('click')
+    await flushPromises()
+    expect(commands.getChangelog).not.toHaveBeenCalled()
+    const failures = useMessagesStore().items.filter(item => item.text === RELEASE_COPY.unavailable)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+  })
 })

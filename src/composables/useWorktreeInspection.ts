@@ -8,7 +8,6 @@ import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
 import { WORKTREE_MISSING_ERROR_CODES } from '@/constants/repositoryRefresh'
 import type { WorkingComparison, WorkingListScope } from '@/constants/repositoryWorkbench'
 import { workingListScope } from '@/composables/useDiffTarget'
-import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -75,7 +74,8 @@ export function useWorktreeInspection() {
       clearEntries()
       files.value = []
       selectedPath.value = null
-      error.value = { code: 'worktree', message: WORKTREE_COPY.remoteMissing }
+      const available = operations.availablePath(store.repoPath, path.value, current)
+      if (available.status === 'error') error.value = available.error
     }
   }, { flush: 'sync' })
   const row = computed(() => store.worktreeRows.find(entry => entry.worktree.path === path.value))
@@ -328,7 +328,8 @@ export function useWorktreeInspection() {
         const restoredScope = operationScope.value
         if (restoredOpPath === null) {
           counts.stop()
-          error.value = { code: 'worktree', message: WORKTREE_COPY.remoteMissing }
+          const available = operations.availablePath(restoredRepository, restoredPath, restoredOpPath)
+          if (available.status === 'error') error.value = available.error
         } else {
           const restoredEpoch = store.activeTabEpoch
           const restoredGeneration = store.worktreeGeneration

@@ -2755,6 +2755,57 @@ describe('remote worktree inspection and submodule coherence', () => {
     expect(changesList.exists()).toBe(true)
     expect(changesList.props('repoPath')).toBe(CHILD_ENDPOINT)
     expect(changesList.props('repoPath')).not.toBe(REMOTE_WT_PATH)
+
+    connections.forget(CHILD_ENDPOINT)
+    await flushPromises()
+    expect(wrapper.findComponent(GcWorkingChangesLists).exists()).toBe(false)
+    const failures = useMessagesStore(pinia).items.filter(item => item.text === WORKTREE_COPY.remoteMissing)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+  })
+
+  it('publishes a lost remote catalog when returning to a parked worktree inspection', async () => {
+    const { store, wrapper, pinia } = mountView()
+    const connections = useRemoteConnectionsStore(pinia)
+    const workspace = useWorkspaceStore(pinia)
+    connections.$patch({
+      connections: {
+        [PARENT_ENDPOINT]: {
+          endpoint: PARENT_ENDPOINT, host: 'box', user: 'ada', port: 22, path: '/remote/repo',
+          label: 'repo', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
+          daemonVersion: '1', resourceBundleStatus: 'available', health: { status: 'connected' },
+        },
+        [CHILD_ENDPOINT]: {
+          endpoint: CHILD_ENDPOINT, host: 'box', user: 'ada', port: 22, path: REMOTE_WT_PATH,
+          label: 'wt', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
+          daemonVersion: '1', resourceBundleStatus: 'available', health: { status: 'connected' },
+        },
+      },
+    })
+    const remoteTab = workspace.openRepositoryTab(PARENT_ENDPOINT)
+    const remoteTree = { path: REMOTE_WT_PATH, branchName: 'feature-remote', headOid: 'sha-remote', locked: false, lockReason: null, prunable: false }
+    store.$patch({ repoPath: PARENT_ENDPOINT, loadState: 'ready', worktreeRows: [{
+      worktree: remoteTree,
+      state: { worktree: remoteTree, isCurrent: false, status: { head: 'feature-remote', headSha: 'sha-remote', detached: false, entries: [] } },
+      error: null,
+    }] })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
+    await flushPromises()
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', REMOTE_WT_PATH)
+    await flushPromises()
+    expect(wrapper.get('.inspection-summary p').text()).toBe(REMOTE_WT_PATH)
+
+    workspace.openRepositoryTab('/other')
+    await flushPromises()
+    connections.forget(CHILD_ENDPOINT)
+    workspace.activateTab(remoteTab)
+    await flushPromises()
+
+    expect(wrapper.get('.inspection-summary p').text()).toBe(REMOTE_WT_PATH)
+    expect(wrapper.findComponent(GcWorkingChangesLists).exists()).toBe(false)
+    const failures = useMessagesStore(pinia).items.filter(item => item.text === WORKTREE_COPY.remoteMissing)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
   })
 
   it('supplies null/disabled downstream props when remote worktree is ungranted', async () => {

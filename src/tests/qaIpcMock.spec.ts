@@ -17,7 +17,7 @@ import viteConfig from '../../vite.config'
 const ROOT = process.cwd()
 const REGISTRY_PATH = 'src-tauri/src/lib.rs'
 const STORE_SCHEMA_PATH = 'crates/store/src/schema.rs'
-const QA_REGISTERED_COMMAND_COUNT = 414
+const QA_REGISTERED_COMMAND_COUNT = 415
 const QA_INSIGHT_COMMAND_COUNT = 9
 const QA_PLUGIN_NAME = 'ngg-qa-ipc'
 const QA_STACK_REPO = '/qa/gitvane'
@@ -156,6 +156,7 @@ describe('qa/ipc-mock.ts fixture-table coverage', () => {
   })
 
   it('returns Rust-shaped outcomes for the newly covered IPC commands', async () => {
+    expect(await internals.invoke('get_host_platform')).toBe('linux')
     expect(await internals.invoke('list_flow_executions', { flowId: 'qa-flow' })).toEqual([])
     expect(await internals.invoke('get_flow_execution_for_run', { runId: 'qa-run' })).toBeNull()
     expect(await internals.invoke('get_agent_run_stats', { repositoryPath: QA_STACK_REPO })).toEqual({

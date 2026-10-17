@@ -7,7 +7,7 @@ import { computed, ref } from 'vue'
 
 import GcKeyCap from '@/components/atoms/GcKeyCap.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
-import { reservesMacOsChromeInset } from '@/composables/usePlatform'
+import { isMacOsPlatform } from '@/composables/usePlatform'
 import {
   KEYBOARD_SHORTCUT_GROUP_ORDER,
   KEYBOARD_SHORTCUTS,
@@ -22,7 +22,7 @@ defineProps<{ open: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 
 const query = ref('')
-const isMac = reservesMacOsChromeInset()
+const isMac = isMacOsPlatform()
 const settings = useSettingsStore()
 
 const filtered = computed<readonly KeyboardShortcut[]>(() => {

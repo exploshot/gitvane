@@ -47,10 +47,15 @@ const workspaceReceipts = computed(() => props.workspaceReceipts?.filter(row => 
 const backgroundTasks = useBackgroundTasksStore()
 const flowExecutions = useFlowExecutionsStore()
 const flowOperations = useFlowWorkspaceOperationsStore()
+let workspaceActive = true
+function isWorkspaceActive(): boolean { return workspaceActive }
+function isCurrentRepository(repository: string | null): boolean {
+  return workspaceActive && (props.repositoryPath ?? null) === repository
+}
 function runWorkspaceOperation<T>(identity: FlowWorkspaceFailureIdentity, operation: () => Promise<T>,
-  current: () => boolean = () => true, failureMessage?: string): Promise<T> {
+  current: () => boolean = isWorkspaceActive, failureMessage?: string): Promise<T> {
   const repository = props.repositoryPath ?? null
-  return flowOperations.run(repository, identity, () => current() && (props.repositoryPath ?? null) === repository,
+  return flowOperations.run(repository, identity, () => isCurrentRepository(repository) && current(),
     operation, failureMessage)
 }
 const { executionList } = storeToRefs(flowExecutions)
@@ -219,7 +224,7 @@ watch(() => [props.showRun, props.runId, props.busPrincipalId] as const, ([showR
   busReceiptsPhase.value = 'loading'
   const repository = props.repositoryPath ?? null
   void flowOperations.loadRunReceipts(repository, principalId, runId,
-    () => generation === busReceiptGeneration && (props.repositoryPath ?? null) === repository).then(receipts => {
+    () => generation === busReceiptGeneration && isCurrentRepository(repository)).then(receipts => {
     if (generation !== busReceiptGeneration) return
     busReceipts.value = receipts ?? []
     busReceiptsPhase.value = receipts === null ? 'unavailable' : 'ready'
@@ -309,7 +314,7 @@ async function openFlow(id: string): Promise<void> {
     selectedExecutionId.value = null
     try {
       const loaded = await flowOperations.loadExecutions(repository, id,
-        () => generation === selectionGeneration && (props.repositoryPath ?? null) === repository)
+        () => generation === selectionGeneration && isCurrentRepository(repository))
       if (generation !== selectionGeneration) return
       executionList.value = { phase: 'available', executions: loaded }
       const linked = loaded.find(execution => execution.nodes.some(node => node.agentRunIds.includes(props.runId ?? '')))
@@ -378,7 +383,7 @@ async function refreshExecutions(flowId: string): Promise<void> {
   const repository = props.repositoryPath ?? null
   try {
     const loaded = await flowOperations.loadExecutions(repository, flowId,
-      () => record.value?.summary.id === flowId && (props.repositoryPath ?? null) === repository)
+      () => record.value?.summary.id === flowId && isCurrentRepository(repository))
     if (record.value?.summary.id !== flowId) return
     executionList.value = { phase: 'available', executions: loaded }
     if (selectedExecutionId.value === null || !loaded.some(item => item.id === selectedExecutionId.value)) {
@@ -497,7 +502,7 @@ async function readImportFile(event: Event): Promise<void> {
   const file = (event.target as HTMLInputElement).files?.[0]
   if (file === undefined) return
   const repository = props.repositoryPath ?? null
-  const result = await flowOperations.readImportFile(repository, file, () => (props.repositoryPath ?? null) === repository)
+  const result = await flowOperations.readImportFile(repository, file, () => isCurrentRepository(repository))
   if ((props.repositoryPath ?? null) !== repository) return
   if (result.status === 'error') operationError.value = result.message
   else { importText.value = result.text; operationError.value = null }
@@ -598,7 +603,7 @@ onMounted(() => {
     const repository = props.repositoryPath ?? null
     try {
       const linked = await flowOperations.loadLinkedExecution(repository, props.executionId ?? null,
-        props.showRun ? props.runId ?? null : null, () => (props.repositoryPath ?? null) === repository)
+        props.showRun ? props.runId ?? null : null, () => isCurrentRepository(repository))
       if (linked === null) return
       if (props.showRun && props.runId) linkedRunFlow.value = { runId: props.runId, flowId: linked.flowId }
       await openFlow(linked.flowId)
@@ -623,6 +628,7 @@ onMounted(() => {
   })()
 })
 onBeforeUnmount(() => {
+  workspaceActive = false
   if (executionPoll !== null) clearInterval(executionPoll)
 })
 

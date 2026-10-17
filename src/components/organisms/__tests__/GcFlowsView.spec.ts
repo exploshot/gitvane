@@ -266,9 +266,33 @@ describe('GcFlowsView', () => {
     await wrapper.get('input[aria-label="Package title"]').setValue('Implement issue')
     await wrapper.get('[data-ui="flow.start-execution"]').trigger('click')
     await flushPromises()
-    expect(useMessagesStore().items.some(item => item.text === FLOW_COPY.isolationUnavailable)).toBe(true)
-    expect(useMessagesStore().items.length).toBeGreaterThan(0)
+    const failures = useMessagesStore().items.filter(item => item.text === FLOW_COPY.isolationUnavailable)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
     expect(useMessagesStore().items.every(item => !item.text.includes('MicroVm'))).toBe(true)
+  })
+
+  it('does not publish a start failure after the flow workspace unmounts', async () => {
+    const saved = fixture()
+    saved.versions = [{ number: 1, definition: saved.draft }]
+    mocks.getFlow.mockResolvedValue(saved)
+    const deferred: { reject?: (reason: Error) => void } = {}
+    mocks.startFlowExecution.mockImplementation(() => new Promise((_, reject) => { deferred.reject = reject }))
+    const wrapper = mount(GcFlowsView, { global: { stubs: { teleport: true } }, props: {
+      repositoryPath: '/tmp/example', targetBranch: 'main',
+    } })
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.run"]').trigger('click')
+    await wrapper.get('input[aria-label="Package title"]').setValue('Implement issue')
+    await wrapper.get('[data-ui="flow.start-execution"]').trigger('click')
+    expect(mocks.startFlowExecution).toHaveBeenCalledOnce()
+    wrapper.unmount()
+    if (deferred.reject === undefined) throw new Error('Start request was not pending')
+    deferred.reject(new Error('late failure'))
+    await flushPromises()
+    expect(useMessagesStore().items.filter(item => item.text === FLOW_COPY.operationFailed)).toHaveLength(0)
   })
 
   it('opens the package modal with the Jira issue title and brief', async () => {
@@ -570,7 +594,9 @@ describe('GcFlowsView', () => {
     await wrapper.get('[data-ui="flow.start-execution"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text.includes(expected))).toBe(true)
+    const failures = useMessagesStore().items.filter(item => item.text === expected)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
     expect(wrapper.find('[role="dialog"]').exists()).toBe(true)
     expect((wrapper.get('input[aria-label="Package title"]').element as HTMLInputElement).value).toBe('Implement issue')
   })

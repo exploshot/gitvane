@@ -379,8 +379,8 @@ const BLOCKING_MCP_READ_BYTES: usize = 1;
 const BLOCKING_MCP_REQUEST: &[u8] = b"?";
 const BLOCKING_MCP_RESPONSE: &[u8] = b"!";
 
-fn write_scratch_usage(scratch: &ScratchLayer, free_blocks: u32) {
-    let mut disk = scratch.scratch_device().file().try_clone().expect("scratch disk");
+fn write_scratch_usage(scratch_path: &Path, free_blocks: u32) {
+    let mut disk = fs::OpenOptions::new().write(true).open(scratch_path).expect("scratch disk");
     disk.seek(SeekFrom::Start(EXT4_SUPERBLOCK_OFFSET + EXT4_BLOCK_COUNT_OFFSET)).expect("blocks");
     disk.write_all(&EXT4_BLOCK_COUNT.to_le_bytes()).expect("blocks");
     disk.seek(SeekFrom::Start(EXT4_SUPERBLOCK_OFFSET + EXT4_FREE_COUNT_OFFSET))
@@ -1862,7 +1862,6 @@ impl SessionBackend for FakeBackend {
             *self.mounted_path.lock().expect("mounted path") = Some(self.worktree_path.clone());
         }
         self.refuse(Failure::Launch, MicroVmStage::Boot)?;
-        write_scratch_usage(scratch, EXT4_BLOCK_COUNT);
         Ok(BackendHandle::from_driver(Box::new(FakeDriver {
             log: Arc::clone(&self.log),
             stop_fails: Arc::clone(&self.stop_fails),
@@ -3575,6 +3574,23 @@ async fn stop_is_idempotent_and_emits_one_exit_after_revoke() {
 }
 
 #[tokio::test]
+async fn idle_ready_session_discards_blank_scratch_without_residue() {
+    let fixture = Fixture::new(None);
+    let records = Arc::clone(&fixture.records);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let scratch_path = records.lock().expect("records")[0].scratch_path.clone();
+    let scratch = fs::read(&scratch_path).expect("blank scratch");
+    assert!(!scratch.is_empty());
+    assert!(scratch.iter().all(|byte| *byte == 0));
+    let report = session.stop(STOP_GRACE).await.expect("idle stop");
+    assert_eq!(report.scratch_used_bytes, Some(0));
+    assert!(report.overlay_removed);
+    assert!(report.residue.is_empty());
+    assert!(!Path::new(&scratch_path).exists());
+}
+
+#[tokio::test]
 async fn failed_guest_stream_closes_transport_without_socket_residue() {
     let fixture = Fixture::new(None);
     let (session, _events) =
@@ -3716,6 +3732,7 @@ async fn stopped_session_reports_guest_scratch_usage() {
     let (session, _events) =
         MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
     let scratch_path = fixture.records.lock().expect("records")[0].scratch_path.clone();
+    write_scratch_usage(Path::new(&scratch_path), EXT4_BLOCK_COUNT);
     let mut disk = fs::OpenOptions::new().write(true).open(scratch_path).expect("scratch disk");
     disk.seek(SeekFrom::Start(EXT4_SUPERBLOCK_OFFSET + EXT4_FREE_COUNT_OFFSET))
         .expect("free blocks");
@@ -3732,6 +3749,7 @@ async fn unreadable_scratch_usage_blocks_clean_teardown_after_overlay_removal() 
     let (session, _events) =
         MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
     let scratch_path = records.lock().expect("records")[0].scratch_path.clone();
+    write_scratch_usage(Path::new(&scratch_path), EXT4_BLOCK_COUNT);
     let mut disk = fs::OpenOptions::new().write(true).open(&scratch_path).expect("scratch disk");
     disk.seek(SeekFrom::Start(EXT4_SUPERBLOCK_OFFSET + EXT4_MAGIC_OFFSET)).expect("magic offset");
     disk.write_all(&[0_u8; EXT4_MAGIC.len()]).expect("corrupt magic");
@@ -3964,7 +3982,7 @@ fn native_recovery_reclaims_only_proven_preparing_scratch() {
         ScratchQuota::new(SCRATCH_BYTES).expect("quota"),
     )
     .expect("scratch");
-    write_scratch_usage(&scratch, EXT4_BLOCK_COUNT);
+    write_scratch_usage(&scratch.scratch_path(), EXT4_BLOCK_COUNT);
     let scratch_path = fixture._root.path().join("scratch").join(id.as_str()).join("scratch.raw");
     let record = MicroVmRecord {
         session: fixture.spec.description().clone(),
@@ -3987,7 +4005,7 @@ fn native_recovery_reclaims_only_proven_preparing_scratch() {
 }
 
 #[test]
-fn preparing_recovery_reports_unreadable_scratch_usage_after_reclaim() {
+fn preparing_recovery_reclaims_blank_scratch_without_residue() {
     let fixture = Fixture::new(None);
     let id = fixture.spec.description().session_id.clone();
     let scratch = ScratchLayer::create(
@@ -4011,11 +4029,10 @@ fn preparing_recovery_reports_unreadable_scratch_usage_after_reclaim() {
         residue: Vec::new(),
     };
     assert!(scratch_path.is_file());
-    assert!(matches!(
-        NativeSessionBackend.recover(&record, RunAttempt::new(1)),
-        Err(Error::MicroVmTeardown { ref residue, .. })
-            if residue.len() == 1 && residue[0].kind == ResidueKind::Overlay
-    ));
+    let report = NativeSessionBackend.recover(&record, RunAttempt::new(1)).expect("recovery");
+    assert_eq!(report.scratch_used_bytes, Some(0));
+    assert!(report.overlay_removed);
+    assert!(report.residue.is_empty());
     assert!(!scratch_path.exists());
 }
 
@@ -4690,8 +4707,7 @@ async fn launch_with_published_setup_image(change: RestoreChangeKind) {
     bytes[superblock + EXT4_MAGIC_OFFSET as usize
         ..superblock + EXT4_MAGIC_OFFSET as usize + EXT4_MAGIC.len()]
         .copy_from_slice(&EXT4_MAGIC);
-    let mut blank = bytes.clone();
-    blank[SETUP_MARKER_OFFSET] = 0;
+    let blank = vec![0; SCRATCH_BYTES as usize];
     fs::write(&image, &bytes).expect("recorded setup image");
     cache.publish(&snapshot_key, &image).expect("publish setup image");
     cache.record_setup(&snapshot_key).expect("record setup key");
@@ -6493,7 +6509,7 @@ fn recovery_reaps_proven_processes_and_removes_runtime_and_scratch() {
         ScratchQuota::new(SCRATCH_BYTES).expect("quota"),
     )
     .expect("scratch");
-    write_scratch_usage(&scratch, EXT4_BLOCK_COUNT);
+    write_scratch_usage(&scratch.scratch_path(), EXT4_BLOCK_COUNT);
     let scratch_path = scratch.scratch_path();
     let mut description = fixture.spec.description().clone();
     description.state = MicroVmState::Booting;
@@ -6529,7 +6545,7 @@ fn recovery_reaps_proven_processes_and_removes_runtime_and_scratch() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn reused_pid_and_unreadable_scratch_fail_closed() {
+fn reused_pid_remains_running_while_blank_scratch_reconciles() {
     let fixture = Fixture::new(None);
     let id = fixture.spec.description().session_id.clone();
     let runtime_root = fixture._root.path().join("runtime");
@@ -6597,11 +6613,10 @@ fn reused_pid_and_unreadable_scratch_fail_closed() {
     backend["boot_id"] = serde_json::json!("different-boot-id");
     identity["backend"] = serde_json::json!(backend.to_string());
     record.process_identity = identity.to_string();
-    assert!(matches!(
-        NativeSessionBackend.recover(&record, RunAttempt::new(1)),
-        Err(Error::MicroVmTeardown { ref residue, .. })
-            if residue.len() == 1 && residue[0].kind == ResidueKind::Overlay
-    ));
+    let report =
+        NativeSessionBackend.recover(&record, RunAttempt::new(1)).expect("blank scratch recovery");
+    assert_eq!(report.scratch_used_bytes, Some(0));
+    assert!(report.residue.is_empty());
     assert!(!scratch_path.exists());
     assert!(unrelated.try_wait().expect("child status").is_none());
     assert!(other.try_wait().expect("second child status").is_none());

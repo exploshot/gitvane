@@ -440,6 +440,9 @@ fn used_bytes_file(file: &File) -> Result<u64> {
 }
 
 fn ext4_used_bytes(superblock: &[u8; EXT4_SUPERBLOCK_BYTES], capacity: u64) -> Result<u64> {
+    if superblock.iter().all(|byte| *byte == 0) {
+        return Ok(0);
+    }
     if superblock[EXT4_MAGIC_OFFSET..EXT4_MAGIC_OFFSET + EXT4_MAGIC.len()] != EXT4_MAGIC {
         return Err(failed(MicroVmStage::Stop));
     }

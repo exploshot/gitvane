@@ -875,7 +875,7 @@ describe('workspace issue integration', () => {
     expect(firstSignal?.aborted, 'repository switch must abort the first preview').toBe(true)
     resolve({ status: 'ok', data: { kind: 'found', issue: trackerPreview('Old repository preview') } }); await flushPromises()
     expect(wrapper.findComponent(GcIssueHovercard).exists()).toBe(false)
-    expect(document.querySelector('[data-issue-hovercard]')?.textContent).not.toContain('Old repository preview')
+    expect(document.querySelector('[data-issue-hovercard]')).toBeNull()
     await wrapper.get('.issue-pill').trigger('focus'); await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs); await flushPromises()
     expect(ipc.getIssueTrackerPreview).toHaveBeenLastCalledWith('/two', 'work', 'NGG-1', expect.any(AbortSignal))
     const secondSignal = ipc.getIssueTrackerPreview.mock.calls.at(-1)?.[3] as AbortSignal | undefined
@@ -883,7 +883,7 @@ describe('workspace issue integration', () => {
     useIssueTrackerStore().revision += 1; await nextTick()
     expect(secondSignal?.aborted, 'configuration change must abort the second preview').toBe(true)
     expect(wrapper.findComponent(GcIssueHovercard).exists()).toBe(false)
-    expect(document.querySelector('[data-issue-hovercard]')?.textContent).not.toContain('Old repository preview')
+    expect(document.querySelector('[data-issue-hovercard]')).toBeNull()
   })
   it('requires explicit PR repository association and clears it on another review tab', async () => {
     const workspace = useWorkspaceStore()

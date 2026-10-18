@@ -12,6 +12,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / 'tools/ci/cargo_cache_freshness.py'
+SNAPSHOT_SCRIPT = ROOT / 'tools/ci/cargo_snapshot.py'
 CI_SOURCE = ROOT / 'ci/src/index.ts'
 MIN_CACHE_BUILDERS = 4
 CACHE_BUILDER_METHODS = (
@@ -31,6 +32,18 @@ import sys
 root = Path.cwd()
 target = root / 'target'
 manifest = target / os.environ['NGG_TEST_MANIFEST']
+if sys.argv[1] == 'metadata':
+    packages = [
+        {'id': crate, 'name': crate, 'version': '1.0.0', 'source': None,
+         'manifest_path': str(root / 'crates' / crate / 'Cargo.toml')}
+        for crate in ('alpha', 'beta')
+    ]
+    print(json.dumps({'workspace_members': ['alpha', 'beta'], 'packages': packages}))
+    sys.exit(0)
+if sys.argv[1] == 'clean':
+    for crate in ('alpha', 'beta'):
+        (target / f'{crate}.artifact').unlink(missing_ok=True)
+    sys.exit(0)
 (target / 'manifest-during-build').write_text(manifest.read_text() if manifest.exists() else '')
 if sys.argv[1] != 'build':
     sys.exit(2)
@@ -64,6 +77,7 @@ class CargoCacheFreshnessTests(unittest.TestCase):
             source = self.root / 'crates' / crate / 'src/lib.rs'
             source.parent.mkdir(parents=True)
             source.write_text(f'{crate} A')
+            (source.parent.parent / 'Cargo.toml').write_text(f'[package]\nname = "{crate}"\n')
             self.sources[crate] = source
         self.cargo = self.root / 'fake-cargo'
         self.cargo.write_text(FAKE_CARGO)
@@ -155,6 +169,48 @@ class CargoCacheFreshnessTests(unittest.TestCase):
         self.assertEqual(built.returncode, 0, built.stderr)
         self.assertEqual((self.target / 'alpha.artifact').read_text(), 'alpha A')
         self.assertTrue((self.target / MANIFEST).is_file())
+
+    def test_snapshot_preserves_freshness_after_direct_cargo_build(self):
+        binary = self.root / 'bin'
+        binary.mkdir()
+        rustup = binary / 'rustup'
+        rustup.write_text(f'#!/bin/sh\nprintf "%s\\n" {shlex.quote(str(self.cargo))}\n')
+        rustup.chmod(0o755)
+        cargo = binary / 'cargo'
+        cargo.write_text('#!/bin/sh\nexit 2\n')
+        cargo.chmod(0o755)
+        environment = dict(self.environment, PATH=str(binary) + os.pathsep + os.environ['PATH'],
+                           CARGO_HOME=str(self.root / 'cargo-home'))
+        install = subprocess.run([sys.executable, str(SCRIPT), 'install'], cwd=self.root,
+                                 env=environment, capture_output=True, text=True)
+        self.assertEqual(install.returncode, 0, install.stderr)
+
+        def snapshot():
+            result = subprocess.run([sys.executable, str(SNAPSHOT_SCRIPT), 'build', '--workspace'],
+                                    cwd=self.root, env=environment, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            events = [json.loads(line.removeprefix('cargo snapshot: '))
+                      for line in result.stderr.splitlines()
+                      if line.startswith('cargo snapshot: {')]
+            stabilized = [event for event in events if event['event'] == 'mtimes_stabilized']
+            self.assertEqual(len(stabilized), 1)
+            return stabilized[0]
+
+        snapshot()
+        self.sources['alpha'].write_text('alpha B')
+        os.utime(self.sources['alpha'], (1, 1))
+        direct = subprocess.run([str(cargo), 'build', '--workspace'], cwd=self.root,
+                                env=environment, capture_output=True, text=True)
+        self.assertEqual(direct.returncode, 0, direct.stderr)
+        self.assertEqual((self.target / 'alpha.artifact').read_text(), 'alpha B')
+        self.sources['alpha'].write_text('alpha A')
+        os.utime(self.sources['alpha'], (1, 1))
+        self.assertGreaterEqual(snapshot()['restamped'], 1)
+        self.assertEqual((self.target / 'alpha.artifact').read_text(), 'alpha A')
+        self.assertEqual((self.target / 'beta.artifact').read_text(), 'beta A')
+        builds = [json.loads(line) for line in (self.target / 'builds.jsonl').read_text().splitlines()]
+        self.assertGreaterEqual(len(builds), 5)
+        self.assertEqual(builds[-2:], [['alpha'], []])
 
     def test_every_target_cache_mount_uses_shared_builder(self):
         source = CI_SOURCE.read_text()

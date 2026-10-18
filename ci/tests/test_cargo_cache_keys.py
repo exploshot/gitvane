@@ -27,7 +27,7 @@ class CargoCacheKeyTests(unittest.TestCase):
         self.assertIn('const RUST_IMAGE = `rust:${RUST_TOOLCHAIN}-bookworm`', source)
         self.assertIn("const CARGO_CACHE_PREFIX = `ngg-cargo-target-${RUST_IMAGE.split('-')[0].replace(':', '-')}`", source)
 
-    def test_package_toolchain_matches_manifest_and_subprocesses(self):
+    def test_package_toolchain_matches_manifest_and_installs_components(self):
         source = SOURCE.read_text()
         toolchain = tomllib.loads((SOURCE.parents[2] / 'rust-toolchain.toml').read_text())
         version = re.search(r"^const RUST_TOOLCHAIN = '([^']+)'$", source, re.MULTILINE)
@@ -37,8 +37,15 @@ class CargoCacheKeyTests(unittest.TestCase):
         installer = re.search(r'private withInstalledToolchain\(.*?\n  \}', source, re.DOTALL)
         self.assertIsNotNone(installer)
         pin = ".withEnvVariable('RUSTUP_TOOLCHAIN', RUST_TOOLCHAIN)"
+        components = toolchain['toolchain']['components']
+        self.assertGreater(len(components), 0)
+        install = ".withExec(['rustup', 'component', 'add', " + ', '.join(
+            f"'{component}'" for component in components
+        ) + '])'
         self.assertIn(pin, installer.group())
-        self.assertLess(installer.group().index(pin),
+        self.assertIn(install, installer.group())
+        self.assertLess(installer.group().index(pin), installer.group().index(install))
+        self.assertLess(installer.group().index(install),
                         installer.group().index(".withExec(['cargo', '--version'])"))
 
     def test_run_values_never_enter_cache_volume_keys(self):

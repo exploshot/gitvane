@@ -706,6 +706,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withFile(`${TOOLCHAIN_PATH}/${TOOLCHAIN_FILE}`, source.file(TOOLCHAIN_FILE))
       .withWorkdir(TOOLCHAIN_PATH)
       .withEnvVariable('RUSTUP_TOOLCHAIN', RUST_TOOLCHAIN)
+      .withExec(['rustup', 'component', 'add', 'rustfmt', 'clippy'])
       .withExec(['cargo', '--version'])
   }
 

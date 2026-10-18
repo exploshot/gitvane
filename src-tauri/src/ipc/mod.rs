@@ -31,7 +31,7 @@ use shared_types::{
     StashDropRequest, StashEntry, StashListing, StashPopRequest, StashSaveRequest, StoreIdentity,
     SubmoduleInspection, SubmoduleListing, SubtreeAddRequest, SubtreeEntry, SubtreeListing,
     SubtreePullRequest, TagCreateOutcome, TagCreateRequest, WorkingFileRead, WorkingFileSave,
-    WorkingFileSaveRequest, WorkspaceSession, Worktree, WorktreeLockRequest,
+    WorkingFileSaveRequest, WorkspaceSession, Worktree, WorktreeLockRequest, WorktreePruneResult,
     WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeStateRead,
 };
 use shared_types::{MessageInsights, MessageUnavailableReason};
@@ -1061,7 +1061,7 @@ pub async fn prune_worktrees(
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
-) -> Result<Vec<Worktree>, IpcError> {
+) -> Result<WorktreePruneResult, IpcError> {
     run_repository_mutation(
         route(&window, &remote, &windows),
         repo_path,
@@ -1070,7 +1070,6 @@ pub async fn prune_worktrees(
     )
     .await?
     .into_prune_worktrees()
-    .map(|result| result.pruned_registrations)
     .map_err(IpcError::from)
 }
 

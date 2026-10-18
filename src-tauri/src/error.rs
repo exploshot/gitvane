@@ -249,6 +249,7 @@ pub enum IpcErrorCode {
     WorktreeRemoveLocked,
     WorktreeRemoveSymlink,
     WorktreeStagedDeletionFailed,
+    WorktreePruneRequiresAttention,
     RevertRefused,
     RevertMainlineRequired,
     RevertConflict,

@@ -24,8 +24,8 @@ const ADD_DETACHED_COMMAND: &str = "worktree.add-detached";
 const REMOVE_COMMAND: &str = "worktree.remove";
 const REMOVE_REGISTRATION_COMMAND: &str = "worktree.remove-registration";
 const PRUNE_COMMAND: &str = "worktree.prune";
-const UNRECOVERED_STAGING_PATH: &str = "Unrecovered staging path";
-const RECOVERED_STAGED_DIRECTORY: &str = "Recovered staged directory";
+const STAGED_REMOVAL_COMPLETED: &str = "Completed staged removal";
+const STAGING_REQUIRES_ATTENTION: &str = "Staging path requires attention";
 const LOCK_COMMAND: &str = "worktree.lock";
 const UNLOCK_COMMAND: &str = "worktree.unlock";
 
@@ -308,11 +308,12 @@ async fn prune(target: &Target) -> Result<Output, Failure> {
         return Err(result_mismatch(PRUNE_COMMAND));
     };
     let mut human = views::worktrees(&pruned.pruned_registrations);
-    for path in &pruned.recovered_staged_paths {
-        human.push_str(&format!("{RECOVERED_STAGED_DIRECTORY} {}\n", views::sanitize(path)));
-    }
-    for path in &pruned.unrecovered_staged_paths {
-        human.push_str(&format!("{UNRECOVERED_STAGING_PATH} {}\n", views::sanitize(path)));
+    for outcome in &pruned.staged_path_outcomes {
+        let label = match outcome.status {
+            git_engine::StagedPathStatus::Completed => STAGED_REMOVAL_COMPLETED,
+            git_engine::StagedPathStatus::RequiresAttention => STAGING_REQUIRES_ATTENTION,
+        };
+        human.push_str(&format!("{label} {}\n", views::sanitize(&outcome.path)));
     }
     Output::new(PRUNE_COMMAND, &result, human)
 }

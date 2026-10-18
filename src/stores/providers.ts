@@ -261,7 +261,6 @@ export const useProvidersStore = defineStore('providers', {
       this.accountsLoading = true
       this.accountLoadDetails = null
       this.accountLoadCode = null
-      const toasts = useToastStore()
       try {
         const result = await commands.listProviderAccounts()
         if (request !== this.accountLoadGeneration) return
@@ -303,7 +302,7 @@ export const useProvidersStore = defineStore('providers', {
         this.accountLoadDetails = null
         this.accountLoadCode = null
         this.error = null
-        toasts.remove(PROVIDER_ACCOUNT_LOAD_TOAST_KEY)
+        useMessagesStore().dismissKey(PROVIDER_ACCOUNT_LOAD_TOAST_KEY)
       } catch (reason: unknown) {
         if (request === this.accountLoadGeneration) {
           this.accountsLoaded = false

@@ -43,10 +43,10 @@ const NEXT_DIGEST = 'b'.repeat(64)
 const SAVED_DIGEST = 'c'.repeat(64)
 const PREVIEW_PROPOSAL_SCHEMA_VERSION = 1
 const settings: PreviewSettings = { identity, proposal: { schemaVersion: PREVIEW_PROPOSAL_SCHEMA_VERSION,
-  image: 'sha256:fixture', capabilities: { browser: true },
+  image: 'sha256:fixture', capabilities: { browser: true, screenshots: false, interaction: false },
   install: { executable: 'npm', args: ['ci'] }, start: { executable: 'npm', args: ['run', 'dev'] },
   readiness: { port: 3000, route: '/' }, requirements: [], toolchain: 'node', projectRoot: '.' }, proposalSha256: DIGEST,
-  localAuthorization: { proposalSha256: DIGEST } }
+  localAuthorization: { proposalSha256: DIGEST, secretRefs: [], allowedRequirements: [] } }
 
 const loadingStatus: PreviewStatus = { kind: 'loading' }
 const configuredStatus: PreviewStatus = { kind: 'configured', session: null }

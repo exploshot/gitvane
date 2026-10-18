@@ -324,10 +324,6 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
       resetProviderPage()
       void loadPage(null, generation.value, 'state')
     }
-    if ((current === ISSUE_SOURCE_IDS.youtrack || current === ISSUE_SOURCE_IDS.jira)
-      && props.repoPath !== null && state.value.kind === 'ready' && !trackerLoading.value) {
-      void loadTrackers(props.repoPath, generation.value, false, true)
-    }
   })
   watch(displayIssues, entries => {
     if (selectedKey.value !== null && !entries.some(entry => entry.key === selectedKey.value)) selectedKey.value = null

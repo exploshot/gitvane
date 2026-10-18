@@ -107,7 +107,7 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
       && pathUnavailable === 'available' && standalone
       && result.value !== null && result.value.state !== 'repositoryUnavailable'
       && result.value.state !== 'readError'
-    const preserveTypedFailure = path === previous?.[0]
+    const preserveTypedFailure = unavailable && path === previous?.[0]
       && (result.value?.state === 'repositoryUnavailable' || result.value?.state === 'readError')
     const preserveAbsent = !unavailable && path === previous?.[0] && loadState === previous?.[1]
       && result.value?.state === 'absent'
@@ -144,8 +144,7 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
         }
       }
     }
-    if (recoveringPath && previous?.[7] === 'available' && result.value?.state === 'unavailable') await read()
-    else if (recoveredPath || recoveringPath) {
+    if (recoveredPath || recoveringPath) {
       const delay = recoveredPath && (result.value?.state === 'indexBuilding' || result.value?.state === 'snapshotReplaced')
         ? REVIEW_HOTSPOT_INDEX_POLL_MS : REPOSITORY_REFRESH.intervalMs
       timer = setTimeout(() => { timer = null; void read() }, delay)

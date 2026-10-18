@@ -234,6 +234,9 @@ pub fn helper() {
             b"started",
         )
         .unwrap();
+        let mut output = unsafe { fs::File::from_raw_fd(3) };
+        output.write_all(providers_remote::DAEMON_READY_LINE).unwrap();
+        output.flush().unwrap();
         let mut bytes = Vec::new();
         std::io::stdin().read_to_end(&mut bytes).unwrap();
         assert!(bytes.is_empty());

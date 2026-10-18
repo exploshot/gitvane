@@ -345,12 +345,10 @@ async fn actual_prepared_daemon_launcher_reads_and_joins_before_owned_runtime_cl
     assert!(runtime.is_dir(), "client join is not owner-channel EOF");
     let output = tokio::time::timeout(DEADLINE, launcher.shutdown()).await.unwrap().unwrap();
     assert_eq!(output.code, Some(0));
-    let outputs = [output.stdout, output.stderr];
-    assert_eq!(outputs.len(), 2);
-    for output in outputs {
-        assert!(!output.truncated);
-        assert_eq!(String::from_utf8_lossy(&output.bytes), "");
-    }
+    assert!(!output.stdout.truncated);
+    assert!(!output.stderr.truncated);
+    assert_eq!(output.stdout.bytes.as_slice(), providers_remote::DAEMON_READY_LINE);
+    assert!(output.stderr.bytes.is_empty());
     assert!(!runtime.exists());
     assert_eq!(fs::read(fixture.root.join("unrelated-artifact")).unwrap(), ARTIFACT);
     assert_eq!(
@@ -641,12 +639,10 @@ async fn actual_discovered_native_preparation_authenticates_and_owned_eof_cleans
     let output = tokio::time::timeout(DEADLINE, owned.shutdown()).await.unwrap().unwrap();
     drop(client);
     assert_eq!(output.code, Some(0));
-    let streams = [output.stdout, output.stderr];
-    assert_eq!(streams.len(), 2);
-    for stream in streams {
-        assert!(!stream.truncated);
-        assert_eq!(String::from_utf8_lossy(&stream.bytes), "");
-    }
+    assert!(!output.stdout.truncated);
+    assert!(!output.stderr.truncated);
+    assert_eq!(output.stdout.bytes.as_slice(), providers_remote::DAEMON_READY_LINE);
+    assert!(output.stderr.bytes.is_empty());
     assert!(!runtime.exists());
     assert!(runtime_base.is_dir());
     assert_eq!(fs::symlink_metadata(&installed).unwrap().ino(), installed_inode);

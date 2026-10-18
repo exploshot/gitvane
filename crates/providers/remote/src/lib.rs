@@ -41,7 +41,9 @@ pub use resource_bundle::VerifiedResourceBundle;
 pub use resource_bundle::{clear_resource_bundle_test_pin, register_resource_bundle_test_pin};
 
 mod ssh_launcher;
-pub use ssh_launcher::{SshDaemonLauncher, SshLauncherConfig, SshLauncherExit, SshLauncherOutput};
+pub use ssh_launcher::{
+    DAEMON_READY_LINE, SshDaemonLauncher, SshLauncherConfig, SshLauncherExit, SshLauncherOutput,
+};
 
 mod ssh_staging;
 pub use ssh_staging::{

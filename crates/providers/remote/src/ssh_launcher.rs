@@ -21,6 +21,7 @@ const PIPE_LIMIT: Duration = Duration::from_secs(5);
 const OUTPUT_LIMIT: usize = 16 * 1024;
 const READ_CHUNK: usize = 1024;
 const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
+pub const DAEMON_READY_LINE: &[u8] = b"GitVane daemon ready\n";
 type Result<T> = std::result::Result<T, Error>;
 
 pub struct SshLauncherConfig {
@@ -52,6 +53,7 @@ enum State {
 pub struct SshDaemonLauncher {
     stop: Cancellation,
     state: watch::Receiver<State>,
+    ready: watch::Receiver<bool>,
     stderr: watch::Receiver<SshStderrTail>,
     supervisor: Option<JoinHandle<Result<SshLauncherExit>>>,
     shutdown_limit: Duration,
@@ -68,18 +70,21 @@ impl SshDaemonLauncher {
             .map_err(|error| io(Phase::Launch, "spawn_launcher", error))?;
         let stop = Cancellation::default();
         let (sender, state) = watch::channel(State::Running);
+        let (ready_sender, ready) = watch::channel(false);
         let (stderr_sender, stderr) = watch::channel(SshStderrTail::default());
         let worker_stop = stop.clone();
         let supervisor = runtime.spawn(supervise(
             child,
             worker_stop,
             sender,
+            ready_sender,
             stderr_sender,
             config.graceful_timeout,
         ));
         Ok(Self {
             stop,
             state,
+            ready,
             stderr,
             supervisor: Some(supervisor),
             shutdown_limit: config.graceful_timeout + REAP_LIMIT + PIPE_LIMIT,
@@ -105,6 +110,22 @@ impl SshDaemonLauncher {
                 State::Running => {}
             }
             self.state.changed().await.map_err(|_| Error::SupervisorStopped)?;
+        }
+    }
+    pub(crate) async fn wait_ready(&mut self) -> Result<()> {
+        loop {
+            match self.state.borrow().clone() {
+                State::Exited(code) => return Err(Error::Exited { phase: Phase::Launch, code }),
+                State::Failed => return Err(Error::SupervisorStopped),
+                State::Running => {}
+            }
+            if *self.ready.borrow() {
+                return Ok(());
+            }
+            tokio::select! {
+                result = self.ready.changed() => result.map_err(|_| Error::SupervisorStopped)?,
+                result = self.state.changed() => result.map_err(|_| Error::SupervisorStopped)?,
+            }
         }
     }
     pub async fn shutdown(mut self) -> Result<SshLauncherExit> {
@@ -133,6 +154,7 @@ async fn supervise(
     mut child: tokio::process::Child,
     stop: Cancellation,
     state: watch::Sender<State>,
+    ready: watch::Sender<bool>,
     stderr_tail: watch::Sender<SshStderrTail>,
     grace: Duration,
 ) -> Result<SshLauncherExit> {
@@ -143,14 +165,16 @@ async fn supervise(
     let input = child.stdin.take();
     match child.stdout.take() {
         Some(pipe) => {
-            readers.spawn(async move { (Stream::Stdout, read_output(pipe, None).await) });
+            readers
+                .spawn(async move { (Stream::Stdout, read_output(pipe, None, Some(ready)).await) });
         }
         None => append(&mut failure, Error::SupervisorStopped),
     }
     match child.stderr.take() {
         Some(pipe) => {
-            readers
-                .spawn(async move { (Stream::Stderr, read_output(pipe, Some(stderr_tail)).await) });
+            readers.spawn(async move {
+                (Stream::Stderr, read_output(pipe, Some(stderr_tail), None).await)
+            });
         }
         None => append(&mut failure, Error::SupervisorStopped),
     }
@@ -261,9 +285,11 @@ fn collect(
 async fn read_output(
     mut pipe: impl AsyncRead + Unpin,
     live: Option<watch::Sender<SshStderrTail>>,
+    mut ready: Option<watch::Sender<bool>>,
 ) -> Result<SshLauncherOutput> {
     let mut retained = SshStderrTail::default();
     let mut chunk = [0; READ_CHUNK];
+    let mut ready_bytes = 0;
     loop {
         let count = pipe
             .read(&mut chunk)
@@ -271,6 +297,21 @@ async fn read_output(
             .map_err(|error| io(Phase::Launch, "read_launcher_output", error))?;
         if count == 0 {
             return Ok(SshLauncherOutput { bytes: retained.bytes, truncated: retained.truncated });
+        }
+        if ready.is_some() {
+            for byte in &chunk[..count] {
+                if *byte != DAEMON_READY_LINE[ready_bytes] {
+                    ready = None;
+                    break;
+                }
+                ready_bytes += 1;
+                if ready_bytes == DAEMON_READY_LINE.len() {
+                    if let Some(sender) = ready.take() {
+                        sender.send_replace(true);
+                    }
+                    break;
+                }
+            }
         }
         retained.retain(&chunk[..count], OUTPUT_LIMIT);
         if let Some(live) = &live {

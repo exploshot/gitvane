@@ -648,7 +648,7 @@ class LaneWiring(unittest.TestCase):
         targets = re.findall(r"\[(MUSL_TARGET_[A-Z0-9_]+)\]: '([^']+)'", mapping.group(1))
         self.assertGreater(len(targets), 0)
         wrappers = re.findall(
-            r'\.withNewFile\(DAEMON_ZIG_CC, \{ contents: `([^`]*)` \}\)', cross)
+            r'\.withNewFile\(DAEMON_ZIG_CC, `([^`]*)`\)', cross)
         self.assertEqual(len(wrappers), 1)
         self.assertIn("const DAEMON_ZIG_CC_MODE = '755'", self.text)
         for target_name, zig_target in targets:
@@ -675,10 +675,18 @@ class LaneWiring(unittest.TestCase):
         cross = self.text.split('  private muslCrossContainer(', 1)[1].split('\n  }', 1)[0]
         self.assertIn("'--version', CLI_ZIGBUILD_VERSION, '--target', nativeTarget, 'cargo-zigbuild']", cross)
 
-    def test_container_new_file_passes_contents_as_an_option_not_a_positional_string(self):
+    def test_container_new_file_passes_contents_as_a_positional_string(self):
         cross = self.text.split('  private muslCrossContainer(', 1)[1].split('\n  }', 1)[0]
         created = re.findall(r'\.withNewFile\(DAEMON_ZIG_CC, (.)', cross)
-        self.assertEqual(created, ['{'])
+        self.assertEqual(created, ['`'])
+
+    def test_ci_lane_runs_the_cross_serialization_spec(self):
+        lane = self.lane('ciTests')
+        self.assertIn("'ci/tests/daemon-cross.test.mjs'", lane)
+        self.assertIn("'node', '--test', 'ci/tests/daemon-cross.test.mjs'", lane)
+        self.assertIn("'ci/package.json'", lane)
+        self.assertIn("'npm', 'install', '--prefix', 'ci'", lane)
+        self.assertIn(".withExec(['node', '--test', 'ci/tests/daemon-cross.test.mjs']),\n      runId,", lane)
 
     def test_the_store_sql_lane_runs_the_schema_conformance_test(self):
         body = self.lane('storeSqlTests')

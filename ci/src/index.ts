@@ -434,9 +434,9 @@ export class Ci {
       .withExec(['cargo', 'install', '--locked', '--version', CLI_ZIGBUILD_VERSION, '--target', nativeTarget, 'cargo-zigbuild'])
       .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
       .withEnvVariable('CARGO_ZIGBUILD_PYTHON_PATH', '/opt/zig/bin/python')
-      .withNewFile(DAEMON_ZIG_CC, { contents: `#!/bin/sh
+      .withNewFile(DAEMON_ZIG_CC, `#!/bin/sh
 exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
-` })
+`)
       .withExec(['chmod', DAEMON_ZIG_CC_MODE, DAEMON_ZIG_CC])
       .withEnvVariable(`CC_${targetEnvironment}`, DAEMON_ZIG_CC)
       .withEnvVariable(`AR_${targetEnvironment}`, 'ar')
@@ -1355,6 +1355,16 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   @func()
   async ciTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
+    const crossSerialization = this.withLaneRunId(
+      dag.container()
+        .from(NODE_IMAGE)
+        .withDirectory('/src', source, { include: ['ci/package.json', 'ci/src/index.ts', 'ci/tests/daemon-cross.test.mjs'] })
+        .withWorkdir('/src')
+        .withExec(['npm', 'install', '--prefix', 'ci', '--ignore-scripts', '--no-package-lock', '--no-audit', '--no-fund'])
+        .withExec(['node', '--test', 'ci/tests/daemon-cross.test.mjs']),
+      runId,
+    )
+    await crossSerialization.sync()
     const apparmor = this.withLaneRunId(
       dag.container()
         .from('ubuntu:24.04')

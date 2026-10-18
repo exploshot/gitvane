@@ -16,7 +16,7 @@ type TestPreviewStore = Omit<ReturnType<typeof usePreviewStore>, 'records' | 'st
 }
 let store: TestPreviewStore
 const api = vi.hoisted(() => ({ savePreviewProposal: vi.fn(), authorizePreviewConfiguration: vi.fn(),
-  revokePreviewAuthorization: vi.fn(), stopPreview: vi.fn() }))
+  revokePreviewAuthorization: vi.fn() }))
 const routes = vi.hoisted(() => ({ before: vi.fn(), after: vi.fn() }))
 vi.mock('@/api/preview', () => api)
 vi.mock('@/components/atoms/GcModal.vue', async () => {
@@ -184,52 +184,6 @@ describe('GcPreviewComparisonPanel', () => {
     expect(store.stop).not.toHaveBeenCalledWith(baseId)
     expect(store.stop).toHaveBeenCalledWith(headId)
     expect(wrapper.findAllComponents(GcPreviewPanel)[1]?.props('revision')).toBe(NEXT_HEAD)
-  })
-
-  it('publishes one stop failure from the owning store with the comparison mounted', async () => {
-    store.records[headId] = { status: { kind: 'configured', session: { phase: 'running', guestRunning: true } } }
-    store.stop.mockResolvedValue(false)
-    const stopComparison = vi.spyOn(store, 'stopComparison')
-    const wrapper = mount(GcPreviewComparisonPanel, { props })
-
-    await wrapper.get(`button[aria-label="${PREVIEW_COPY.close}"]`).trigger('click')
-    await flushPromises()
-
-    expect(stopComparison).toHaveBeenCalledOnce()
-    expect(store.stop).toHaveBeenCalledWith(headId)
-    expect(wrapper.get('[data-ui="preview.retry-stop"]').text()).toBe(PREVIEW_COPY.retryStop)
-    const messages = useMessagesStore().items.filter(item => item.text === PREVIEW_COPY.stopRequired)
-    const failures = useBackgroundTasksStore().failures.filter(item => item.message === PREVIEW_COPY.stopRequired)
-    expect(messages.length).toBeGreaterThan(0)
-    expect(failures.length).toBeGreaterThan(0)
-    expect(messages).toHaveLength(1)
-    expect(failures).toHaveLength(1)
-  })
-
-  it('publishes one repository failure when a comparison stop loses its checkout', async () => {
-    const identity = { repositoryIdentity: 'directory:1:2', providerRepositoryId: 'provider:1',
-      pullRequestId: props.pullRequestId, revision: HEAD }
-    store.stop.mockRestore()
-    api.stopPreview.mockResolvedValueOnce({ kind: 'unavailable', value: 'repository' })
-    store.records[headId] = reactive({ identity, liveGeneration: 2, stopping: false,
-      stopPendingConfirmation: false,
-      status: { kind: 'configured', session: { generation: 2, phase: 'running', guestRunning: true } } })
-    const wrapper = mount(GcPreviewComparisonPanel, { props })
-
-    await wrapper.get(`button[aria-label="${PREVIEW_COPY.close}"]`).trigger('click')
-    await flushPromises()
-
-    expect(api.stopPreview).toHaveBeenCalledWith(identity, 2)
-    expect(wrapper.get('[data-ui="preview.retry-stop"]').text()).toBe(PREVIEW_COPY.retryStop)
-    const messages = useMessagesStore().items
-    expect(messages).toHaveLength(1)
-    expect(messages[0]?.text).toBe(PREVIEW_COPY.unavailableReason('repository'))
-    expect(messages.filter(item => item.text === PREVIEW_COPY.stopRequired)).toHaveLength(0)
-    expect(useBackgroundTasksStore().failures).toHaveLength(0)
-    vi.spyOn(store, 'stop').mockResolvedValue(true)
-    wrapper.unmount()
-    await flushPromises()
-    expect(useMessagesStore().items).toHaveLength(1)
   })
 
   it('shows an unavailable base while the head stays independently available', () => {

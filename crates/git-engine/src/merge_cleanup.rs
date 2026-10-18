@@ -2248,12 +2248,18 @@ fn cleanup_branch_inner(
                     Error::Git { operation: OPERATION, detail: error.to_string() }
                 }
             })?;
-            let directory = recovery.parent().ok_or_else(|| Error::Git {
-                operation: OPERATION,
-                detail: OPERATION_ACTIVE.to_owned(),
-            })?;
-            std::fs::remove_dir(directory)
-                .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })
+            #[cfg(not(unix))]
+            {
+                let directory = recovery.parent().ok_or_else(|| Error::Git {
+                    operation: OPERATION,
+                    detail: OPERATION_ACTIVE.to_owned(),
+                })?;
+                std::fs::remove_dir(directory).map_err(|error| Error::Git {
+                    operation: OPERATION,
+                    detail: error.to_string(),
+                })?;
+            }
+            Ok(())
         })();
         if let Err(error) = removal {
             restore_recovery_checkout(&linked, path, &backup, &branch_ref).map_err(

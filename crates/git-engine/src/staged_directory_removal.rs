@@ -1763,7 +1763,11 @@ pub(crate) fn reconcile_recorded_snapshot_quarantine(
         }
     }
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let parent = open(parent_path, flags, Mode::empty()).map_err(io::Error::from)?;
+    let parent = match open(parent_path, flags, Mode::empty()) {
+        Ok(parent) => parent,
+        Err(Errno::NOENT) => return Ok(QuarantineReconciliation::Removed),
+        Err(error) => return Err(error.into()),
+    };
     let staged_name = staged.file_name().ok_or(io::ErrorKind::InvalidInput)?;
     let quarantine_name = quarantine.file_name().ok_or(io::ErrorKind::InvalidInput)?;
     let staged_present = observed_bound_directory(&parent, staged_name, expected.staged)?

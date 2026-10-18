@@ -680,6 +680,32 @@ fn merge_cleanup_replay_restores_backup_before_branch_deletion() {
 
 #[cfg(unix)]
 #[test]
+fn merge_cleanup_replay_restores_backup_after_staging_removed_before_branch_deletion() {
+    let fixture = linked_replay_fixture();
+    std::fs::remove_dir(&fixture.staging).expect("remove empty staging before branch deletion");
+    std::fs::File::open(fixture.staging.parent().expect("staging root"))
+        .expect("staging root")
+        .sync_all()
+        .expect("sync staging root");
+    assert!(fixture.record.is_file());
+    assert!(fixture.pointer.is_file());
+    assert!(fixture.backup_staging.join("recovery/tracked").is_file());
+    assert!(fixture.repo.find_branch("feature", git2::BranchType::Local).is_ok());
+
+    git_engine::prune_worktrees(fixture.repo.workdir().expect("workdir").to_str().expect("path"))
+        .expect("replay after staging removal");
+
+    assert!(fixture.checkout.join("tracked").is_file());
+    assert!(fixture.checkout.join(".git").is_file());
+    assert!(!fixture.backup_staging.exists());
+    assert!(!fixture.staging.exists());
+    assert!(!fixture.record.exists());
+    assert!(!fixture.pointer.exists());
+    assert!(fixture.repo.find_branch("feature", git2::BranchType::Local).is_ok());
+}
+
+#[cfg(unix)]
+#[test]
 fn merge_cleanup_replay_preserves_late_child_after_backup_restore() {
     let fixture = linked_replay_fixture_with_interruption(true);
     let quarantine = fixture.quarantine.as_ref().expect("recorded quarantine");

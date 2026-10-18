@@ -276,8 +276,10 @@ pub use types::{
     StoredStackResolutionProvenance, StoredStackResolutionTier, StoredStackStepState,
     WorktreePresence,
 };
+#[cfg(feature = "test-support")]
+pub use worker::flow_execution_lock_waiter_count_for_test;
 pub use worker::{
-    CONNECTION_CLOSED, FlowExecutionDecisionLock, FlowExecutionDriverLock, GuiBusStore,
-    ReviewSubmissionGuard, SQL_WORKER_QUEUE_CAPACITY, SqlStore, contain_job_panic,
-    open_app_sql_store, open_cli_bus_sql_store, open_peer_sql_store,
+    CONNECTION_CLOSED, FLOW_EXECUTION_LOCK_WAITER_CAPACITY, FlowExecutionDecisionLock,
+    FlowExecutionDriverLock, GuiBusStore, ReviewSubmissionGuard, SQL_WORKER_QUEUE_CAPACITY,
+    SqlStore, contain_job_panic, open_app_sql_store, open_cli_bus_sql_store, open_peer_sql_store,
 };

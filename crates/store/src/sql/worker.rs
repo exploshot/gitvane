@@ -2,10 +2,10 @@ use std::any::Any;
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-#[cfg(feature = "test-support")]
-use std::sync::atomic::AtomicU64;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+#[cfg(feature = "test-support")]
+use std::sync::atomic::{AtomicU64, AtomicUsize};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[cfg(feature = "test-support")]
@@ -21,7 +21,7 @@ use shared_types::{
     SetReviewNodesExpandedRequest, ViewerTeams,
 };
 use shared_types::{DroppedEntityChange, NewDroppedEntityChange};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{Semaphore, mpsc, oneshot, watch};
 
 use crate::secure_fs::{
     create_private_directory, create_private_staging_file, restrict_existing_sqlite_file,
@@ -221,6 +221,28 @@ pub struct FlowExecutionDecisionLock {
 const FLOW_EXECUTION_DRIVER_LOCK_OPERATION: &str = "sql_flow_execution_driver_lock";
 const FLOW_EXECUTION_DECISION_LOCK_OPERATION: &str = "sql_flow_execution_decision_lock";
 const FLOW_EXECUTION_LOCK_THREAD_NAME: &str = "sql-flow-execution-lock";
+pub const FLOW_EXECUTION_LOCK_WAITER_CAPACITY: usize = 8;
+static FLOW_EXECUTION_LOCK_WAITERS: OnceLock<Arc<Semaphore>> = OnceLock::new();
+#[cfg(feature = "test-support")]
+static FLOW_EXECUTION_LOCK_THREAD_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(feature = "test-support")]
+struct FlowExecutionLockThreadCount;
+
+#[cfg(feature = "test-support")]
+impl FlowExecutionLockThreadCount {
+    fn new() -> Self {
+        FLOW_EXECUTION_LOCK_THREAD_COUNT.fetch_add(1, Ordering::AcqRel);
+        Self
+    }
+}
+
+#[cfg(feature = "test-support")]
+impl Drop for FlowExecutionLockThreadCount {
+    fn drop(&mut self) {
+        FLOW_EXECUTION_LOCK_THREAD_COUNT.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 #[cfg(unix)]
 const FLOW_EXECUTION_DRIVER_LOCK_PREFIX: &str = "-flow-execution-";
 #[cfg(unix)]
@@ -345,10 +367,21 @@ async fn wait_for_flow_execution_lock<T: Send + 'static>(
     operation: &'static str,
     acquire: fn(&Path, AgentRunId, bool) -> Result<Option<T>>,
 ) -> Result<T> {
+    let waiters = FLOW_EXECUTION_LOCK_WAITERS
+        .get_or_init(|| Arc::new(Semaphore::new(FLOW_EXECUTION_LOCK_WAITER_CAPACITY)));
+    let permit = Arc::clone(waiters)
+        .acquire_owned()
+        .await
+        .map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
     let (sender, receiver) = oneshot::channel();
+    #[cfg(feature = "test-support")]
+    let thread_count = FlowExecutionLockThreadCount::new();
     let _thread = std::thread::Builder::new()
         .name(FLOW_EXECUTION_LOCK_THREAD_NAME.to_owned())
         .spawn(move || {
+            let _permit = permit;
+            #[cfg(feature = "test-support")]
+            let _thread_count = thread_count;
             let result = acquire(&path, id, true).and_then(|lock| {
                 lock.ok_or(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
             });
@@ -358,6 +391,11 @@ async fn wait_for_flow_execution_lock<T: Send + 'static>(
         })
         .map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
     receiver.await.map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?
+}
+
+#[cfg(feature = "test-support")]
+pub fn flow_execution_lock_waiter_count_for_test() -> usize {
+    FLOW_EXECUTION_LOCK_THREAD_COUNT.load(Ordering::Acquire)
 }
 
 impl SqlStore {

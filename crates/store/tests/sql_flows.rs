@@ -425,6 +425,50 @@ fn cancelled_decision_wait_does_not_hold_blocking_worker() {
 
 #[cfg(unix)]
 #[test]
+fn cancelled_lock_waits_cannot_accumulate_unbounded_threads() {
+    const EXECUTION_ID: &str = "00000000000000000000000000000001";
+
+    let directory = scratch();
+    let first = store::open_peer_sql_store(directory.path()).expect("open first peer store");
+    let second = store::open_peer_sql_store(directory.path()).expect("open second peer store");
+    let driver = first
+        .try_lock_flow_execution_driver(EXECUTION_ID)
+        .expect("driver lock")
+        .expect("free driver lock");
+    let decision = first
+        .try_lock_flow_execution_decision(EXECUTION_ID)
+        .expect("decision lock")
+        .expect("free decision lock");
+    let capacity = store::FLOW_EXECUTION_LOCK_WAITER_CAPACITY;
+    assert!(capacity > 0);
+    let attempts = capacity.checked_mul(3).expect("bounded attempt count");
+    let runtime = tokio::runtime::Builder::new_current_thread().build().expect("runtime");
+    runtime.block_on(async {
+        for attempt in 0..attempts {
+            let mut wait = Box::pin(async {
+                if attempt % 2 == 0 {
+                    second.wait_for_flow_execution_driver_lock(EXECUTION_ID.to_owned()).await?;
+                } else {
+                    second.wait_for_flow_execution_decision_lock(EXECUTION_ID.to_owned()).await?;
+                }
+                Ok::<(), Error>(())
+            });
+            std::future::poll_fn(|context| match wait.as_mut().poll(context) {
+                Poll::Pending => Poll::Ready(()),
+                Poll::Ready(result) => panic!("contended wait completed: {result:?}"),
+            })
+            .await;
+            drop(wait);
+            assert!(store::flow_execution_lock_waiter_count_for_test() <= capacity);
+        }
+        assert_eq!(store::flow_execution_lock_waiter_count_for_test(), capacity);
+    });
+    drop(driver);
+    drop(decision);
+}
+
+#[cfg(unix)]
+#[test]
 fn flow_lock_waits_do_not_require_runtime_timer() {
     const EXECUTION_ID: &str = "00000000000000000000000000000001";
 

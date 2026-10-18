@@ -10,6 +10,8 @@ import sys
 import tomllib
 import time
 
+from cargo_cache_freshness import LOCK as CONTENT_LOCK, MANIFEST as CONTENT_MANIFEST, read_manifest
+
 SOURCE_ROOTS = (
     'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'rustfmt.toml',
     'crates', 'src-tauri', 'vendor', 'tools/tauri-mcp/vendor',
@@ -233,7 +235,7 @@ def validate_mtime_ledger(data, now_ns):
     return entries
 
 
-def stabilize_mtimes(root, target, paths, now_ns, recorded):
+def stabilize_mtimes(root, target, paths, now_ns, recorded, content, content_active):
     ledger = target / MTIME_LEDGER
     entries = {}
     restamped = 0
@@ -246,6 +248,16 @@ def stabilize_mtimes(root, target, paths, now_ns, recorded):
         else:
             mtime_ns = now_ns
             restamped += 1
+        if content_active and path.is_file():
+            freshness = content.get(relative)
+            if freshness is None or freshness['digest'] != fingerprint:
+                refreshed_ns = max(now_ns, freshness['stamp'] + 1 if freshness else 0)
+            else:
+                refreshed_ns = freshness['stamp']
+            if refreshed_ns > mtime_ns:
+                mtime_ns = refreshed_ns
+                if previous is not None and previous[0] == fingerprint:
+                    restamped += 1
         entries[relative] = [fingerprint, mtime_ns]
     atomic_write_json(ledger, {'version': MTIME_LEDGER_VERSION, 'entries': entries})
     for path in paths:
@@ -460,6 +472,9 @@ def compile_snapshot(arguments):
         now_ns = time.time_ns()
         raw_mtimes = validate_and_read_json(target / MTIME_LEDGER, 'Cargo mtime ledger')
         recorded_mtimes = {} if raw_mtimes is None else validate_mtime_ledger(raw_mtimes, now_ns)
+        content_path = target / CONTENT_MANIFEST
+        recorded_content = read_manifest(content_path)
+        content_active = content_path.exists() or (target / CONTENT_LOCK).exists()
         (target / LEGACY_MARKER).unlink(missing_ok=True)
         # NGG-265
         journal_file = target / RECOVERY_JOURNAL
@@ -601,7 +616,8 @@ def compile_snapshot(arguments):
 
         source_files, source_directories = source_tree(root)
         stabilized, restamped = stabilize_mtimes(
-            root, target, [*source_files, *source_directories], now_ns, recorded_mtimes)
+            root, target, [*source_files, *source_directories], now_ns,
+            recorded_mtimes, recorded_content, content_active)
         trace('mtimes_stabilized', entries=stabilized, restamped=restamped)
         cargo_started = time.monotonic()
         trace('cargo_start', command=arguments[0])

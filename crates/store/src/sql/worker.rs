@@ -364,7 +364,7 @@ impl SqlStore {
                     error.to_string(),
                 )
             })??
-            .ok_or_else(|| Error::Flow { reason: FlowRejection::ExecutionUnavailable })
+            .ok_or(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
     }
 
     pub fn try_lock_flow_execution_driver(
@@ -392,7 +392,7 @@ impl SqlStore {
                     error.to_string(),
                 )
             })??
-            .ok_or_else(|| Error::Flow { reason: FlowRejection::ExecutionUnavailable })
+            .ok_or(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
     }
 
     pub async fn lock_provider_repository(

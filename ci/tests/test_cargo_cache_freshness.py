@@ -15,14 +15,17 @@ SCRIPT = ROOT / 'tools/ci/cargo_cache_freshness.py'
 CI_SOURCE = ROOT / 'ci/src/index.ts'
 MIN_CACHE_BUILDERS = 4
 CRATES = ('alpha', 'beta')
-MANIFEST = '.gitvane-cargo-content-v2.json'
+MANIFEST = '.gitvane-cargo-content-v3.json'
 FAKE_CARGO = '''#!/usr/bin/env python3
 import json
+import os
 from pathlib import Path
 import sys
 
 root = Path.cwd()
 target = root / 'target'
+manifest = target / os.environ['NGG_TEST_MANIFEST']
+(target / 'manifest-during-build').write_text(manifest.read_text() if manifest.exists() else '')
 if sys.argv[1] != 'build':
     sys.exit(2)
 rebuilt = []
@@ -59,7 +62,8 @@ class CargoCacheFreshnessTests(unittest.TestCase):
         self.cargo = self.root / 'fake-cargo'
         self.cargo.write_text(FAKE_CARGO)
         self.cargo.chmod(0o755)
-        self.environment = dict(os.environ, NGG_CARGO_CACHE_TARGET=str(self.target))
+        self.environment = dict(os.environ, NGG_CARGO_CACHE_TARGET=str(self.target),
+                                NGG_TEST_MANIFEST=MANIFEST)
 
     def build(self, *arguments, succeeds=True):
         result = subprocess.run(
@@ -90,13 +94,13 @@ class CargoCacheFreshnessTests(unittest.TestCase):
         self.assertEqual(manifest['files']['crates/alpha/src/lib.rs']['digest'],
                          hashlib.sha256(b'alpha A').hexdigest())
 
-    def test_newer_unchanged_source_mtime_still_rebuilds(self):
+    def test_newer_unchanged_source_mtime_reuses_cache(self):
         self.build()
         source = self.sources['alpha']
         artifact = self.target / 'alpha.artifact'
         touched = artifact.stat().st_mtime_ns + 1
         os.utime(source, ns=(touched, touched))
-        self.assertEqual(self.build(), ['alpha'])
+        self.assertEqual(self.build(), [])
 
     def test_failed_build_restores_prior_content_after_partial_compile(self):
         self.build()
@@ -106,14 +110,16 @@ class CargoCacheFreshnessTests(unittest.TestCase):
         (self.target / 'fail-build').touch()
         self.build(succeeds=False)
         self.assertEqual((self.target / 'alpha.artifact').read_text(), 'alpha B')
-        recorded = json.loads(manifest.read_text())
-        self.assertEqual(recorded['files']['crates/alpha/src/lib.rs']['digest'],
-                         hashlib.sha256(b'alpha B').hexdigest())
+        self.assertEqual((self.target / 'manifest-during-build').read_text(), '')
+        self.assertFalse(manifest.exists())
         (self.target / 'fail-build').unlink()
         self.sources['alpha'].write_text('alpha A')
         os.utime(self.sources['alpha'], (1, 1))
-        self.assertEqual(self.build(), ['alpha'])
+        self.assertEqual(self.build(), list(CRATES))
         self.assertEqual((self.target / 'alpha.artifact').read_text(), 'alpha A')
+        recorded = json.loads(manifest.read_text())
+        self.assertEqual(recorded['files']['crates/alpha/src/lib.rs']['digest'],
+                         hashlib.sha256(b'alpha A').hexdigest())
 
     def test_package_build_restores_unbuilt_crate_epoch(self):
         self.build()

@@ -13,8 +13,8 @@ import time
 
 TARGET_ENV = 'NGG_CARGO_CACHE_TARGET'
 ACTIVE_ENV = 'NGG_CARGO_CACHE_FRESHNESS_ACTIVE'
-MANIFEST_VERSION = 2
-MANIFEST = '.gitvane-cargo-content-v2.json'
+MANIFEST_VERSION = 3
+MANIFEST = '.gitvane-cargo-content-v3.json'
 LOCK = '.gitvane-cargo-content.lock'
 EXCLUDED_DIRECTORIES = frozenset({
     '.git', '.direnv', '__pycache__', 'dist', 'node_modules', 'target',
@@ -84,7 +84,7 @@ def write_manifest(path, entries):
 
 
 def restore_timestamp(path, stamp):
-    if path.stat().st_mtime_ns < stamp:
+    if path.stat().st_mtime_ns != stamp:
         os.utime(path, ns=(stamp, stamp))
 
 
@@ -142,10 +142,12 @@ def run(real_cargo, arguments):
         current = source_hashes(root)
         refreshed, changed = refresh_sources(root, previous, current)
         print(f'cargo content: checked={len(current)} changed={changed}', file=sys.stderr)
-        write_manifest(manifest, refreshed)
+        manifest.unlink(missing_ok=True)
         environment = dict(os.environ, **{ACTIVE_ENV: '1'})
         status = subprocess.run([real_cargo, *arguments], env=environment,
                                 check=False).returncode
+        if status == 0:
+            write_manifest(manifest, refreshed)
         return status
 
 

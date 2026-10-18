@@ -350,27 +350,26 @@ impl FlowService {
                 Ok(lock)
             }
             None if waiting => {
-                let Some(driver) = active else {
-                    return Err(rejected(FlowRejection::Checkpoint));
-                };
                 #[cfg(feature = "test-support")]
                 if let Some(barrier) = &self.checkpoint_barrier {
                     barrier.decision_waiting.notify_one();
                 }
-                let mut finished = driver.finished.subscribe();
-                drop(driver);
-                loop {
-                    match *finished.borrow_and_update() {
-                        Some(true) => break,
-                        Some(false) => {
-                            return Err(rejected(FlowRejection::ExecutionUnavailable));
+                if let Some(driver) = active {
+                    let mut finished = driver.finished.subscribe();
+                    drop(driver);
+                    loop {
+                        match *finished.borrow_and_update() {
+                            Some(true) => break,
+                            Some(false) => {
+                                return Err(rejected(FlowRejection::ExecutionUnavailable));
+                            }
+                            None => {}
                         }
-                        None => {}
+                        finished
+                            .changed()
+                            .await
+                            .map_err(|_| rejected(FlowRejection::ExecutionUnavailable))?;
                     }
-                    finished
-                        .changed()
-                        .await
-                        .map_err(|_| rejected(FlowRejection::ExecutionUnavailable))?;
                 }
                 self.store.wait_for_flow_execution_driver_lock(id.to_owned()).await
             }

@@ -998,7 +998,7 @@ fn checkpoint_decision_cases()
 }
 
 #[tokio::test]
-async fn checkpoint_decisions_refuse_untracked_driver_after_prior_driver_returns() {
+async fn checkpoint_decisions_wait_for_untracked_driver_after_prior_driver_returns() {
     let checkpoints = checkpoint_decision_cases();
     let decisions = [true, false];
     let expected = checkpoints.len() * decisions.len();
@@ -1043,7 +1043,16 @@ async fn checkpoint_decisions_refuse_untracked_driver_after_prior_driver_returns
                 .expect("prior driver lock")
                 .expect("prior driver returned and released lock");
             drop(released);
-            let service = FlowService::new(Arc::clone(&store), runner);
+            let barrier = Arc::new(FlowCheckpointBarrier {
+                published: Notify::new(),
+                release: Notify::new(),
+                decision_waiting: Notify::new(),
+                pause_published: AtomicBool::new(false),
+            });
+            let service = Arc::new(
+                FlowService::new(Arc::clone(&store), runner)
+                    .with_checkpoint_barrier_for_test(Arc::clone(&barrier)),
+            );
             let held = store
                 .try_lock_flow_execution_driver(&waiting.id)
                 .expect("driver lock")
@@ -1054,31 +1063,37 @@ async fn checkpoint_decisions_refuse_untracked_driver_after_prior_driver_returns
                     .expect("contended driver lock")
                     .is_none()
             );
-            let refused = tokio::time::timeout(DRIVER_TEST_DEADLINE, async {
+            let deciding_service = Arc::clone(&service);
+            let deciding_id = waiting.id.clone();
+            let deciding_revision = waiting.revision;
+            let mut decision = tokio::spawn(async move {
                 if approved {
-                    service.approve(waiting.id.clone(), waiting.revision).await
+                    deciding_service.approve(deciding_id, deciding_revision).await
                 } else {
-                    service.reject(waiting.id.clone(), waiting.revision).await
+                    deciding_service.reject(deciding_id, deciding_revision).await
+                }
+            });
+            tokio::time::timeout(DRIVER_TEST_DEADLINE, async {
+                tokio::select! {
+                    () = barrier.decision_waiting.notified() => {}
+                    result = &mut decision => {
+                        panic!("decision returned before untracked driver handoff: {result:?}")
+                    }
                 }
             })
             .await
-            .expect("untracked lock refusal deadline");
-            assert_flow_rejection(refused, FlowRejection::Checkpoint);
+            .expect("untracked driver handoff deadline");
+            assert!(!decision.is_finished());
             assert_eq!(
                 store.get_flow_execution(waiting.id.clone()).await.expect("held checkpoint"),
                 waiting
             );
             drop(held);
-            let advanced = tokio::time::timeout(DRIVER_TEST_DEADLINE, async {
-                if approved {
-                    service.approve(waiting.id.clone(), waiting.revision).await
-                } else {
-                    service.reject(waiting.id.clone(), waiting.revision).await
-                }
-            })
-            .await
-            .expect("decision deadline")
-            .expect("decision result");
+            let advanced = tokio::time::timeout(DRIVER_TEST_DEADLINE, decision)
+                .await
+                .expect("decision deadline")
+                .expect("decision task")
+                .expect("decision result");
             assert_eq!(advanced.state, if approved { approved_state } else { rejected_state });
             assert_eq!(
                 store.get_flow_execution(advanced.id.clone()).await.expect("stored result"),

@@ -14,6 +14,12 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / 'tools/ci/cargo_cache_freshness.py'
 CI_SOURCE = ROOT / 'ci/src/index.ts'
 MIN_CACHE_BUILDERS = 4
+CACHE_BUILDER_METHODS = (
+    'muslContainer',
+    'rustToolchainContainer',
+    'macosClippy',
+    'tauriMacosExperimentalBuildBody',
+)
 CRATES = ('alpha', 'beta')
 MANIFEST = '.gitvane-cargo-content-v3.json'
 FAKE_CARGO = '''#!/usr/bin/env python3
@@ -155,9 +161,27 @@ class CargoCacheFreshnessTests(unittest.TestCase):
         mounts = re.findall(r'\.withMountedCache\(CARGO_TARGET_PATH,', source)
         builders = re.findall(r'this\.withCargoTargetCache\(', source)
         self.assertGreaterEqual(len(builders), MIN_CACHE_BUILDERS)
+        self.assertEqual(len(builders), len(CACHE_BUILDER_METHODS))
         self.assertEqual(len(mounts), 1)
         self.assertIn(".withExec(['python3', CARGO_CONTENT_FRESHNESS, 'install'])", source)
         self.assertIn("const CARGO_CONTENT_FRESHNESS = '/src/tools/ci/cargo_cache_freshness.py'", source)
+        methods = list(re.finditer(r'^  private (?:async )?(\w+)\(', source, re.MULTILINE))
+        for name in CACHE_BUILDER_METHODS:
+            with self.subTest(builder=name):
+                matches = [(index, match) for index, match in enumerate(methods)
+                           if match.group(1) == name]
+                self.assertEqual(len(matches), 1)
+                index, match = matches[0]
+                end = methods[index + 1].start() if index + 1 < len(methods) else len(source)
+                body = source[match.start():end]
+                container = re.search(r'const container =', body)
+                mount = re.search(r"\.with(?:Mounted)?Directory\('/src',", body)
+                builder = re.search(r'this\.withCargoTargetCache\(container,', body)
+                self.assertIsNotNone(container)
+                self.assertIsNotNone(mount)
+                self.assertIsNotNone(builder)
+                self.assertLess(container.start(), mount.start())
+                self.assertLess(mount.start(), builder.start())
 
 
 if __name__ == '__main__':

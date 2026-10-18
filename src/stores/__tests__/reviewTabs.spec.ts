@@ -2063,6 +2063,42 @@ describe('auto-paging the files section', () => {
     expect(reviews.records[id]?.filesPageError).toBe('GitLab could not list merge request changes.')
   })
 
+  it('keeps the file-list failure through another failed retry and clears it after recovery', async () => {
+    const reviews = useReviewTabsStore(), tasks = useBackgroundTasksStore()
+    const messages = useMessagesStore(), toasts = useToastStore()
+    const id = open()
+    const failed = review()
+    failed.files = { items: [], nextCursor: null }
+    failed.diagnostics = [{ kind: 'files', message: 'File list unavailable' }]
+    const repeated = review()
+    repeated.files = { items: [], nextCursor: null }
+    repeated.diagnostics = [{ kind: 'files', message: 'File list still unavailable' }]
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: failed })
+      .mockResolvedValueOnce({ status: 'ok', data: repeated })
+      .mockResolvedValueOnce({ status: 'ok', data: review() })
+
+    await reviews.load(id)
+
+    const fileMessages = () => messages.items.filter(item => item.key.startsWith('provider-review-files:'))
+    expect(fileMessages()).toHaveLength(1)
+    const firstMessage = fileMessages()[0]!
+    const firstToast = toasts.items.find(item => item.key === firstMessage.key)
+    if (firstToast === undefined) throw new Error('File-list retry missing')
+    await toasts.act(firstToast.id)
+
+    expect(fileMessages()).toMatchObject([{ id: firstMessage.id, detail: 'File list still unavailable' }])
+    expect(tasks.failures.filter(failure => failure.kind === 'pr-files')).toHaveLength(1)
+    expect(reviews.records[id]?.filesPageError).toBe('File list still unavailable')
+
+    const retryToast = toasts.items.find(item => item.key === firstMessage.key)
+    if (retryToast === undefined) throw new Error('File-list retry disappeared')
+    await toasts.act(retryToast.id)
+
+    expect(fileMessages()).toHaveLength(0)
+    expect(tasks.failures.filter(failure => failure.kind === 'pr-files')).toHaveLength(0)
+    expect(reviews.records[id]?.filesPageError).toBeNull()
+  })
+
   it('clears a cached local merge base when a PR is retargeted without changing its head', async () => {
     const reviews = useReviewTabsStore()
     const id = open()

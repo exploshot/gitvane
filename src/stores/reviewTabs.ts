@@ -687,7 +687,8 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
             tasks.fail(fileTask, message, retryAlways(() => { void this.load(id) }), false,
               undefined, `provider-review-files:${identityKey}`)
             useToastStore().show({ key: `provider-review-files:${identityKey}`, kind: 'error', message: REVIEW_TAB_COPY.refreshFailed,
-              details: message, action: { label: REVIEW_TAB_COPY.retry, run: async () => { await this.load(id) } } })
+              details: message, action: { label: REVIEW_TAB_COPY.retry,
+                run: async () => await this.load(id) && record.filesPageError === null } })
           }
         }
         for (const diagnostic of diagnostics) {

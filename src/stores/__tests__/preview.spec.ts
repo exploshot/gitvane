@@ -41,10 +41,12 @@ const identity: PreviewIdentity = {
 const DIGEST = 'a'.repeat(64)
 const NEXT_DIGEST = 'b'.repeat(64)
 const SAVED_DIGEST = 'c'.repeat(64)
-const settings = { identity, proposal: { image: 'sha256:fixture', capabilities: { browser: true },
+const PREVIEW_PROPOSAL_SCHEMA_VERSION = 1
+const settings: PreviewSettings = { identity, proposal: { schemaVersion: PREVIEW_PROPOSAL_SCHEMA_VERSION,
+  image: 'sha256:fixture', capabilities: { browser: true },
   install: { executable: 'npm', args: ['ci'] }, start: { executable: 'npm', args: ['run', 'dev'] },
   readiness: { port: 3000, route: '/' }, requirements: [], toolchain: 'node', projectRoot: '.' }, proposalSha256: DIGEST,
-  localAuthorization: { proposalSha256: DIGEST } } as PreviewSettings
+  localAuthorization: { proposalSha256: DIGEST } }
 
 const loadingStatus: PreviewStatus = { kind: 'loading' }
 const configuredStatus: PreviewStatus = { kind: 'configured', session: null }

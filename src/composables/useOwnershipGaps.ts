@@ -144,7 +144,8 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
         }
       }
     }
-    if (recoveredPath || recoveringPath) {
+    if (recoveringPath && previous?.[7] === 'available' && result.value?.state === 'unavailable') await read()
+    else if (recoveredPath || recoveringPath) {
       const delay = recoveredPath && (result.value?.state === 'indexBuilding' || result.value?.state === 'snapshotReplaced')
         ? REVIEW_HOTSPOT_INDEX_POLL_MS : REPOSITORY_REFRESH.intervalMs
       timer = setTimeout(() => { timer = null; void read() }, delay)

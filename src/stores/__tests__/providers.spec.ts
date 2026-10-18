@@ -2,7 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as providerMappingCache from '@/composables/providerRepositoryMappingCache'
-import { PROVIDER_COPY } from '@/constants/providers'
+import { PROVIDER_ACCOUNT_LOAD_TOAST_KEY, PROVIDER_COPY } from '@/constants/providers'
 import {
   CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE,
   CREDENTIAL_STORE_UNAVAILABLE_CODE, CREDENTIAL_STORE_UNKNOWN_CODE,
@@ -254,6 +254,7 @@ describe('provider accounts', () => {
 
   it.each(['error result', 'IPC rejection'] as const)('maps account restoration %s to safe copy', async failure => {
     const store = useProvidersStore()
+    const messages = useMessagesStore()
     const toasts = useToastStore()
     if (failure === 'error result') {
       commands.listProviderAccounts.mockResolvedValueOnce({
@@ -266,25 +267,29 @@ describe('provider accounts', () => {
     await store.loadAccounts()
 
     expect(store.error).toBe(PROVIDER_COPY.operationFailed)
-    expect(toasts.items).toHaveLength(1)
-    expect(toasts.items[0]?.kind).toBe('error')
-    expect(toasts.items[0]?.message).toBe(PROVIDER_COPY.operationFailed)
-    expect(toasts.items[0]?.message).not.toContain('provider_profiles')
+    expect(messages.items).toMatchObject([{
+      key: PROVIDER_ACCOUNT_LOAD_TOAST_KEY, severity: 'error', text: PROVIDER_COPY.operationFailed,
+      count: 1,
+    }])
+    expect(messages.items[0]?.text).not.toContain('provider_profiles')
+    expect(toasts.items).toHaveLength(0)
   })
 
   it('clears the prior account restoration failure after a successful retry', async () => {
     const store = useProvidersStore()
+    const messages = useMessagesStore()
     const toasts = useToastStore()
     commands.listProviderAccounts.mockRejectedValueOnce(new Error('provider_profiles table read failed: disk detail'))
 
     await store.loadAccounts()
     expect(store.error).toBe(PROVIDER_COPY.operationFailed)
-    expect(toasts.items).toHaveLength(1)
+    expect(messages.items).toHaveLength(1)
 
     await store.loadAccounts()
 
     expect(store.error).toBeNull()
     expect(store.accounts).toEqual([account])
+    expect(messages.items).toHaveLength(0)
     expect(toasts.items).toHaveLength(0)
   })
 

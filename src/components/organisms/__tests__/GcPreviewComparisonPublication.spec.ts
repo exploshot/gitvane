@@ -43,8 +43,9 @@ function runningHead(): void {
   store.records[baseId] = previewState(BASE)
   store.records[headId] = { ...previewState(HEAD), identity, liveGeneration: 2,
     status: { kind: 'configured', session: { identity, generation: 2, phase: 'running',
-      guestRunning: true, connection: 'disconnected', endpoint: null, logs: [],
-      droppedLogBytes: 0 } } } as PreviewState
+      guestRunning: true, connection: 'disconnected', failure: null, stopReason: null,
+      cleanupError: false, snapshotResidue: false, endpoint: null, logs: [],
+      droppedLogBytes: 0 } } }
 }
 
 enableAutoUnmount(afterEach)
@@ -60,8 +61,8 @@ describe('GcPreviewComparisonPanel publication with both panels mounted', () => 
     await flushPromises()
 
     expect(wrapper.findAllComponents(GcPreviewPanel)).toHaveLength(2)
-    expect(wrapper.get('[data-ui="preview.before"] [data-ui="preview.panel"]').exists()).toBe(true)
-    expect(wrapper.get('[data-ui="preview.after"] [data-ui="preview.panel"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="preview.before"] [data-ui="preview.panel"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="preview.after"] [data-ui="preview.panel"]').exists()).toBe(true)
     const messages = useMessagesStore().items
     expect(messages).toHaveLength(2)
     expect(new Set(messages.map(item => item.key))).toEqual(new Set([

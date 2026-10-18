@@ -82,7 +82,8 @@ function mappingFailure(reason: unknown): PanelState {
 useStoreStatusTask({ kind: 'component-progress', active: () => state.value.kind === 'loading' && props.repoPath !== null,
   repoPath: () => props.repoPath, subject: () => COPY.heading, identityKey: () => PROVIDER_RESOLUTION_TASK_IDENTITY, toast: false,
   failure: () => state.value.kind === 'error' || state.value.kind === 'unavailable' || state.value.kind === 'authorization' ? state.value.message : null,
-  cancelled: () => state.value.kind === 'credentialStoreUnavailable', publishMessage: false })
+  cancelled: () => state.value.kind === 'credentialStoreUnavailable'
+    || (state.value.kind === 'error' && state.value.publishedBy === 'providers'), publishMessage: false })
 useStoreStatusTask({ kind: 'component-progress', active: () => revalidating.value,
   repoPath: () => props.repoPath, subject: () => COPY.heading, identityKey: () => PROVIDER_REVALIDATION_TASK_IDENTITY, toast: false,
   failure: () => state.value.kind === 'unavailable' || state.value.kind === 'authorization' ? state.value.message : null,

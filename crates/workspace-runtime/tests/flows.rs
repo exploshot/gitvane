@@ -1038,10 +1038,19 @@ async fn checkpoint_decisions_wait_for_untracked_driver_after_prior_driver_retur
                     .expect("advance to delivery checkpoint")
             };
             assert_eq!(waiting.state, checkpoint);
-            let released = store
-                .try_lock_flow_execution_driver(&waiting.id)
-                .expect("prior driver lock")
-                .expect("prior driver returned and released lock");
+            let released = tokio::time::timeout(
+                DRIVER_TEST_DEADLINE,
+                store.wait_for_flow_execution_driver_lock(waiting.id.clone()),
+            )
+            .await
+            .expect("prior driver release deadline")
+            .expect("prior driver lock");
+            assert!(
+                store
+                    .try_lock_flow_execution_driver(&waiting.id)
+                    .expect("prior driver exclusivity")
+                    .is_none()
+            );
             drop(released);
             let barrier = Arc::new(FlowCheckpointBarrier {
                 published: Notify::new(),
@@ -1163,10 +1172,19 @@ async fn checkpoint_decisions_wait_for_local_driver_publishing_checkpoint() {
                 );
                 let review =
                     preparation.start(flow_id.clone(), 1, package()).await.expect("start review");
-                let released = store
-                    .try_lock_flow_execution_driver(&review.id)
-                    .expect("prior driver lock")
-                    .expect("prior driver returned and released lock");
+                let released = tokio::time::timeout(
+                    DRIVER_TEST_DEADLINE,
+                    store.wait_for_flow_execution_driver_lock(review.id.clone()),
+                )
+                .await
+                .expect("prior driver release deadline")
+                .expect("prior driver lock");
+                assert!(
+                    store
+                        .try_lock_flow_execution_driver(&review.id)
+                        .expect("prior driver exclusivity")
+                        .is_none()
+                );
                 drop(released);
                 let advancing_service = Arc::clone(&service);
                 tokio::spawn(

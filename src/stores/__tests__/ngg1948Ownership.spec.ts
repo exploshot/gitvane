@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import flowWorkspace from '@/composables/useFlowWorkspace.ts?raw'
+import flowDesigner from '@/composables/useFlowDesigner.ts?raw'
 import flowOperations from '@/stores/flowWorkspaceOperations.ts?raw'
 import historyPanel from '@/components/organisms/GcAgentHistoryPanel.vue?raw'
 import agentRuns from '@/stores/agentRuns.ts?raw'
@@ -20,6 +21,15 @@ import worktreeConstants from '@/constants/worktrees.ts?raw'
 import worktreeInspection from '@/stores/worktreeInspectionOperations.ts?raw'
 import repositoryCommands from '@/composables/useRepositoryCommands.ts?raw'
 import remoteWorkers from '@/stores/remoteWorkers.ts?raw'
+import backgroundTasks from '@/stores/backgroundTasks.ts?raw'
+import remoteDirectoryBrowser from '@/composables/useRemoteDirectoryBrowser.ts?raw'
+import sshConfigHosts from '@/composables/useSshConfigHosts.ts?raw'
+import remoteDiscoveryOperations from '@/stores/remoteDiscoveryOperations.ts?raw'
+import backgroundTaskHandle from '@/composables/useBackgroundTaskHandle.ts?raw'
+import repositoryInsights from '@/stores/repositoryInsights.ts?raw'
+import oidConstants from '@/constants/oid.ts?raw'
+import fetchOutcome from '@/composables/fetchOutcome.ts?raw'
+import pushWarnings from '@/composables/pushWarnings.ts?raw'
 
 describe('NGG-1948 failure ownership', () => {
   it('routes flow notices through owning actions', () => {
@@ -30,6 +40,62 @@ describe('NGG-1948 failure ownership', () => {
     expect(flowWorkspace).toContain('flowOperations.recordRunHistory(')
     expect(flowOperations).toContain('recordExecutionFailures(executions)')
     expect(flowOperations).toContain('backgroundTasks.warn({ kind: \'component-progress\'')
+  })
+
+  it('keeps flow API operations in named store actions', () => {
+    expect(flowWorkspace).not.toContain("from '@/api/flows'")
+    expect(flowWorkspace).not.toContain('runWorkspaceOperation')
+    expect(flowDesigner).not.toContain('runDesignerOperation')
+    expect(flowWorkspace).not.toContain('flowOperations.run(')
+    expect(flowDesigner).not.toContain('flowOperations.run(')
+    expect(flowDesigner).toContain("import { FlowApiError } from '@/api/flows'")
+
+    const required = [
+      'listLibrary', 'openFlowRecord', 'createFromBuiltin', 'importYaml',
+      'duplicate', 'setArchived', 'saveDraftAndList', 'saveVersion',
+      'startExecution', 'decideCheckpoint', 'validateDraft', 'renderYaml',
+      'inspectYaml', 'exportVersionYaml', 'runSimulation',
+    ]
+    const actions = new Set([...flowOperations.matchAll(/^  function (\w+)\(/gm)].map(match => match[1]))
+    expect(actions.size).toBeGreaterThanOrEqual(15)
+    expect(required.filter(action => !actions.has(action))).toEqual([])
+    expect(flowOperations).toContain('return { listLibrary')
+    expect(flowOperations).toContain('() => listFlows()')
+    expect(flowOperations).toContain('() => getFlow(id)')
+    expect(flowOperations).toContain('await saveFlowDraft(definition)')
+    expect(flowOperations).toContain('() => startFlowExecution(flowId, version, packageValue)')
+  })
+
+  it('publishes model pool failures from the agent store', () => {
+    expect(historyPanel).toContain('agentRuns.loadModelPool')
+    expect(historyPanel).not.toContain('getModelPoolObservability')
+    expect(historyPanel).not.toContain('observeNotices')
+    expect(agentRuns).toContain('async function loadModelPool')
+    expect(agentRuns).toContain('getModelPoolObservability(runId)')
+    expect(backgroundTasks).toMatch(/function createStatusRequest[\s\S]*?publishMessage: false,[\s\S]*?function observeNotices/)
+  })
+
+  it('publishes remote discovery failures from the remote store', () => {
+    expect(remoteDirectoryBrowser).toContain('operations.listDirectory')
+    expect(sshConfigHosts).toContain('operations.listHosts')
+    expect(remoteDirectoryBrowser).not.toContain('commands.listRemoteDirectory')
+    expect(sshConfigHosts).not.toContain('messages.add')
+    expect(remoteDiscoveryOperations).toContain('commands.listRemoteDirectory(request)')
+    expect(remoteDiscoveryOperations).toContain('commands.listSshConfigHosts()')
+    expect(backgroundTasks).toMatch(/function createTrackingHandle[\s\S]*?fail\(id, message, retry, false, code\)[\s\S]*?function dismiss/)
+    expect(backgroundTaskHandle).toContain('createTrackingHandle()')
+  })
+
+  it('ignores superseded insights and shares full OID validation', () => {
+    expect(repositoryInsights).toContain('isJobSuperseded(error)')
+    expect(repositoryInsights).toContain('isJobSuperseded(reason)')
+    expect(oidConstants).toContain('FULL_OID_PATTERN')
+    expect(fetchOutcome).toContain('FULL_OID_PATTERN')
+    expect(fetchOutcome).not.toContain('{40}')
+    expect(pushWarnings).toContain('FULL_OID_PATTERN')
+    expect(pushWarnings).not.toContain('{40}')
+    expect(repositoryCommands).toContain('FULL_OID_PATTERN')
+    expect(repositoryCommands).not.toContain('{40}')
   })
 
   it('publishes run history failures from the reading store', () => {

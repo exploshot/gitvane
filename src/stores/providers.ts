@@ -145,7 +145,7 @@ export const useProvidersStore = defineStore('providers', {
         }
         return
       }
-      if (isNonFailureOperation(reason) || isTransientBusy(reason)) {
+      if (isNonFailureOperation(reason)) {
         this.accountLoadDetails = null
         this.error = null
         return
@@ -155,6 +155,7 @@ export const useProvidersStore = defineStore('providers', {
       this.accountLoadDetails = errorMessage(reason, message)
       this.error = message
       useMessagesStore().add({ key: PROVIDER_ACCOUNT_LOAD_TOAST_KEY, severity: 'error',
+        failure: { kind: 'provider-account', code: this.accountLoadCode ?? undefined },
         source: PROVIDER_COPY.operationFailedTitle, text: message, detail: this.accountLoadDetails,
         action: { label: PROVIDER_COPY.retryAccounts, run: () => this.loadAccounts() } })
     },

@@ -15,6 +15,7 @@ import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { useProvidersStore } from '@/stores/providers'
 import { ISSUE_HOVER } from '@/constants/issueHover'
 import { ISSUE_HOVER_COPY } from '@/constants/issueHover'
+import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { COMMIT_HOVER } from '@/constants/commitHover'
 import { REPOSITORY_ISSUES_COPY, TRACKER_HOVER_LOOKUP_CONCURRENCY } from '@/constants/repositoryIssues'
 import { ISSUE_TRACKER_COPY } from '@/constants/issueTracker'
@@ -38,7 +39,7 @@ let visibility: { show: (elements: HTMLElement[]) => void; hide: (elements: HTML
 enableAutoUnmount(afterEach)
 beforeEach(() => {
   vi.useFakeTimers(); setActivePinia(createPinia()); vi.resetAllMocks(); resetProviderAccountsBootstrap()
-  vi.spyOn(useProvidersStore(), 'getIssue').mockImplementation((target, number) => ipc.getProviderIssue(target, number))
+  vi.spyOn(useProvidersStore(), 'getIssue')
   vi.spyOn(useIssueTrackerStore(), 'listConnections').mockImplementation(() => ipc.listIssueTrackerConnections())
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   vi.stubGlobal('IntersectionObserver', class implements IntersectionObserver {
@@ -77,7 +78,7 @@ beforeEach(() => {
   workspace.tabs = [{ id: 'one', kind: 'repository', repoPath: '/one', label: 'One', available: true }, { id: 'two', kind: 'repository', repoPath: '/two', label: 'Two', available: true }]
   workspace.activeTabId = 'one'
 })
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 function render(text = 'Fix NGG-1 then NGG-2') { return mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'repository' }, slots: { default: () => h(GcIssueText, { text }) } }) }
 describe('workspace issue integration', () => {
   it('warms the visible references once as one bounded tracker batch', async () => {
@@ -1051,11 +1052,12 @@ it.each([
   expect(ipc.getProviderIssue).toHaveBeenCalledTimes(1)
   expect(useMessagesStore().items).toHaveLength(0)
   if (code === 'scheduler_saturated') {
-    for (let attempt = 2; attempt <= ISSUE_HOVER.busyMaxAttempts; attempt += 1) {
-      await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+    for (let attempt = 2; attempt <= TRANSIENT_READ_RETRY.attempts; attempt += 1) {
+      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
+        * TRANSIENT_READ_RETRY.multiplier ** (attempt - 2))
       await flushPromises()
       expect(ipc.getProviderIssue).toHaveBeenCalledTimes(attempt)
-      expect(useMessagesStore().items).toHaveLength(attempt === ISSUE_HOVER.busyMaxAttempts ? 1 : 0)
+      expect(useMessagesStore().items).toHaveLength(attempt === TRANSIENT_READ_RETRY.attempts ? 1 : 0)
     }
     const messages = useMessagesStore()
     const failed = messages.items[0]!

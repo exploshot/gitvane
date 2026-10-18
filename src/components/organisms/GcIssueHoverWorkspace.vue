@@ -255,8 +255,7 @@ const hover = useIssueHovercard(context, async (reference, signal) => {
       reportFailure('provider', reference.connectionId, REPOSITORY_ISSUES_COPY.invalidResponse)
       return { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' }
     }
-    const result = await retryBusyRead(() => useProvidersStore().getIssue(target, number),
-      value => value.status === 'error' ? value.error : null).then(value => value,
+    const result = await useProvidersStore().getIssue(target, number).then(value => value,
       (reason: unknown) => ({ status: 'error' as const, error: reason }))
     if (result.status === 'error') {
       reportFailure('provider', reference.connectionId, REPOSITORY_ISSUES_COPY.providerUnavailable,

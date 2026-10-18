@@ -741,7 +741,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   }
 
   function publishFailure(start: Omit<BackgroundTaskStart, 'job'>, message: string, retry: BackgroundTaskRetry | null,
-    publishMessage = true, code?: string, linkedMessageKey?: string, toast = false): BackgroundFailureId {
+    publishMessage = true, code?: string, linkedMessageKey?: string, toast = true): BackgroundFailureId {
     if (isNonFailureOperation({ code })) return 0
     const repositoryIndexing = start.kind === 'indexing' && start.repoPath != null && start.subject == null
       && start.identityKey == null

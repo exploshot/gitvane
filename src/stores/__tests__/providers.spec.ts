@@ -387,7 +387,6 @@ describe('provider accounts', () => {
     const store = useProvidersStore()
     const messages = useMessagesStore()
     const toasts = useToastStore()
-    const messages = useMessagesStore()
     commands.listProviderAccounts.mockRejectedValueOnce(new Error('provider_profiles table read failed: disk detail'))
 
     await store.loadAccounts()
@@ -400,7 +399,6 @@ describe('provider accounts', () => {
     expect(store.accounts).toEqual([account])
     expect(messages.items).toHaveLength(0)
     expect(toasts.items).toHaveLength(0)
-    expect(messages.items).toHaveLength(0)
   })
 
   it('resolves a returned account-load error in the message centre after recovery', async () => {

@@ -17,7 +17,8 @@ export const useJiraIssueActionsStore = defineStore('jiraIssueActions', () => {
     if (isNonFailureOperation(reason)) return { kind: 'stale' }
     useMessagesStore().add({ key: key(action, repoPath, connectionId, issueId), severity: 'error',
       failure: { kind: 'issues', code: ipcErrorCode(reason), repository: repoPath, provider: connectionId },
-      source: copy.actions, text: message, detail: errorMessage(reason, null) ?? undefined }, { toast: false })
+      source: copy.actions, text: message,
+      detail: reason instanceof Error ? String(reason) : errorMessage(reason, null) ?? undefined }, { toast: false })
     return { kind: 'error', message }
   }
 

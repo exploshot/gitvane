@@ -142,7 +142,7 @@ export function useRepositoryProviderAccount(repoPath: () => string | null) {
   function reportFailure(path: string, message: string, code?: string): void {
     clearLease()
     failure.value = message
-    links.reportAccountLinkFailure(path, message, code, () => repoPath() === path, async () => {
+    links.setAccountLinkFailure(path, message, code, () => repoPath() === path, async () => {
         if (repoPath() !== path) return
         const owner = ++generation
         await resolve(path, owner, 0)

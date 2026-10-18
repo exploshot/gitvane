@@ -1734,7 +1734,7 @@ it.each(['youTrack', 'jira'])('records automatic %s failures under a tracker sub
     expect(useBackgroundTasksStore().failures).toEqual([expect.objectContaining({ subject: copy.trackerIssues })])
     expect(wrapper.text()).not.toContain(copy.trackerFailed)
     expect(useMessagesStore().items.some(item => item.text === copy.trackerFailed)).toBe(true)
-    expect(useToastStore().items).toHaveLength(0)
+    expect(useToastStore().items).toEqual([expect.objectContaining({ kind: 'error', message: copy.trackerFailed })])
     expect(useMessagesStore().items.find(item => item.text === copy.trackerFailed)?.action).toBeDefined()
   } finally { wrapper.unmount(); vi.useRealTimers() }
 })

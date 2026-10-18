@@ -24,7 +24,6 @@ import { useProvidersStore } from '@/stores/providers'
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
-import { MESSAGE_COPY } from '@/constants/messages'
 import { useShellStore } from '@/stores/shell'
 import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -780,7 +779,7 @@ describe('GcRepositoryPullRequestsPanel', () => {
     expect(wrapper.text()).not.toContain(message)
     const failures = useMessagesStore().items.filter(item => item.text === message)
     expect(failures).toMatchObject([
-      { source: MESSAGE_COPY.operationSource, severity: 'error' },
+      { source: COPY.heading, severity: 'error' },
     ])
     expect(failures[0]?.action).toBeDefined()
     expect(useToastStore().items).toHaveLength(0)

@@ -69,6 +69,7 @@ watch(repositoryUnavailable, unavailable => {
   confirmingOverwrite.value = false
 }, { flush: 'sync' })
 const closing = ref(false)
+const stopRetryAction = ref<'close' | 'refresh' | null>(null)
 const pendingStops = new Set<string>()
 const pendingLookupStops = new Set<string>()
 const stale = computed(() => pair.value.tabId !== props.tabId
@@ -120,7 +121,9 @@ async function stopBoth(): Promise<boolean> {
     }
   }
   const targets = sides.filter(([id, state]) => active(state) || pendingStops.has(id))
-  const results = await store.stopComparison(pair.value.tabId, pair.value.repositoryPath, targets.map(([id]) => id))
+  const results = await store.stopComparison(pair.value.tabId, pair.value.repositoryPath, targets.map(([id]) => id), {
+    label: copy.retryStop, disabled: () => disposed || closing.value, run: retryStop,
+  })
   results.forEach((stopped, index) => {
     const target = targets[index]
     if (target === undefined) return
@@ -141,11 +144,13 @@ async function stopBoth(): Promise<boolean> {
 async function closeComparison(): Promise<void> {
   if (closing.value) return
   closing.value = true
+  stopRetryAction.value = null
   if (await stopBoth()) {
     emit('close')
   }
   else {
     closing.value = false
+    stopRetryAction.value = 'close'
   }
 }
 
@@ -153,7 +158,9 @@ onUnmounted(() => { disposed = true; if (!closing.value) void stopBoth() })
 
 async function refreshPair(): Promise<void> {
   if (closing.value) return
+  stopRetryAction.value = null
   if (!(await stopBoth())) {
+    if (!closing.value) stopRetryAction.value = 'refresh'
     return
   }
   if (closing.value) return
@@ -163,6 +170,12 @@ async function refreshPair(): Promise<void> {
     changedPathsComplete: props.changedPathsComplete }
   copiedFrom.value = null
   confirmingOverwrite.value = false
+}
+
+async function retryStop(): Promise<void> {
+  if (disposed) return
+  if (stopRetryAction.value === 'refresh') await refreshPair()
+  else if (stopRetryAction.value === 'close') await closeComparison()
 }
 
 function requestCopyConfiguration(): void {
@@ -228,6 +241,7 @@ defineExpose({
       <GcButton v-if="stale" data-ui="preview.refresh-pair" @click="refreshPair">{{ copy.refreshPair }}</GcButton>
       </template>
     </GcToolbar>
+    <GcButton v-if="stopRetryAction !== null" data-ui="preview.retry-stop" @click="retryStop">{{ copy.retryStop }}</GcButton>
     <p v-if="!repositoryUnavailable && identicalRevisions" data-ui="preview.identical-revisions">{{ copy.sharedSession }}</p>
     <p v-if="!repositoryUnavailable && onDemand && !identicalRevisions" data-ui="preview.on-demand">{{ copy.onDemand }}</p>
     <p v-if="!repositoryUnavailable && !identicalRevisions && configurationMatch !== null" data-ui="preview.configuration-comparison">

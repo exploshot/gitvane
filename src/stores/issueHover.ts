@@ -190,10 +190,10 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
 
   async function lookup(reference: IssueHoverReference, target: ProviderRepository | null,
     path: string | null, signal: AbortSignal, isCurrent: () => boolean, view: string,
-    retry?: () => Promise<void>): Promise<IssueHoverOutcome> {
+    retry?: () => Promise<void>, retryAvailable?: () => boolean): Promise<IssueHoverOutcome> {
     const fail = (source: 'provider' | 'tracker', connectionId: string, detail: string, reason?: unknown): void => {
       if (!signal.aborted && isCurrent()) sourceFailure(view, path, source, connectionId, detail,
-        reason, 'hover', reference.issueId, retry, isCurrent)
+        reason, 'hover', reference.issueId, retry, retryAvailable ?? isCurrent)
     }
     if (reference.issueId.startsWith('#')) {
       if (target === null) return { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' }

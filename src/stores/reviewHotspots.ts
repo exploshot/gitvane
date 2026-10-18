@@ -86,7 +86,7 @@ function createSession() {
         const message = errorMessage(reason, REVIEW_ANALYSIS_COPY.hotspotsUnavailable)
         state.error = message
         tasks.fail(started, message, { available: () => state.path === repositoryPath && available,
-          run: () => { load(repositoryPath, true) } }, false, ipcErrorCode(reason))
+          run: () => { load(repositoryPath, true) } }, true, ipcErrorCode(reason))
       }
     } finally {
       if (current()) {

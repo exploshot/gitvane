@@ -288,14 +288,14 @@ async function linkRepository(): Promise<boolean> {
   if (current === null || shell.repositoryPickerOpen) return false
   shell.repositoryPickerOpen = true
   try {
-    const selected = await reviews.pickRepositoryForReview()
+    const selected = await reviews.pickRepositoryForReview(current.id)
     if (selected.status === 'error') return false
     if (selected.data === null) return false
     if (selected.data.kind !== 'local' || selected.data.path.length === 0) {
       return false
     }
     const linked = await reviews.linkReviewRepository(
-      selected.data.path, current.review.connectionId, current.review.remoteId
+      current.id, selected.data.path, current.review.connectionId, current.review.remoteId
     )
     if (linked.status === 'error') return false
     if (providerTab.value?.id !== current.id) return false

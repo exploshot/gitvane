@@ -343,8 +343,7 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
       } catch (reason: unknown) {
         if (generation !== this.generation) return
         this.loadState = 'error'
-        this.listError = reason instanceof IpcApiError || reason instanceof PullRequestApiError
-          ? mappedListFailure(reason) : errorMessage(reason, mappedListFailure(reason))
+        this.listError = mappedListFailure(reason)
         useToastStore().show({ key: failureKey, kind: 'error', message: this.listError,
           action: { label: BACKGROUND_TASK_COPY.retry, disabled: () => !retryAvailable(),
             run: async () => { if (retryAvailable()) await this.loadPage(page) } } })

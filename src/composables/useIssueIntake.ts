@@ -126,7 +126,8 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
     trackerDetailFailureCode.value = null
     if (path === null) { trackerDetail.value = { kind: 'unavailable', reason: copy.unavailable }; return }
     const result = await useIssueIntakeRequestsStore().trackerDetail(path, entry.issue.connectionId, entry.issue.issueId,
-      () => request === detailRequest.value && path === props.repoPath && selectedRow.value?.key === entry.key)
+      () => request === detailRequest.value && path === props.repoPath && selectedRow.value?.key === entry.key,
+      loadTrackerDetail)
     if (result.kind === 'unavailableRepository') { unavailableRepository(result.reason); return }
     if (result.kind === 'failed') {
       trackerDetailFailureCode.value = result.code

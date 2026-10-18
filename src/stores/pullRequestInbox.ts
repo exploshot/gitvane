@@ -357,13 +357,16 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       try {
         return await listen<unknown>(PR_INBOX_CHANGED_EVENT, event => {
           if (!current()) return
-          if (!isPrInboxChangedEvent(event.payload)) { publishDashboardEventError(DASHBOARD_PR_COPY.invalidEvent); return }
+          if (!isPrInboxChangedEvent(event.payload)) { this.reportDashboardEventError(DASHBOARD_PR_COPY.invalidEvent); return }
           void this.loadDashboard()
         })
       } catch {
-        if (current()) publishDashboardEventError(DASHBOARD_PR_COPY.eventsUnavailable)
+        if (current()) this.reportDashboardEventError(DASHBOARD_PR_COPY.eventsUnavailable)
         return () => {}
       }
+    },
+    reportDashboardEventError(message: string): void {
+      publishDashboardEventError(message)
     },
     async loadDashboard(): Promise<void> {
       const generation = ++this.dashboardGeneration
@@ -573,13 +576,13 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       const bucket = this.bucket
       const filter = this.filter
       const knownScopes = new Map(this.accountStatuses.map(status => [status.connectionId, accountStatusScope(status)]))
-      const discovered = await this.refreshAccountStatuses(undefined, false, knownScopes.size === 0)
+      const discovered = await this.refreshAccountStatuses(undefined, false, knownScopes.size === 0, false)
       if (generation !== this.generation || bucket !== this.bucket || filter !== this.filter) return
       const scopes = new Map(this.accountStatuses.map(status => [status.connectionId, accountStatusScope(status)]))
-      await Promise.all([...(discovered ? scopes : knownScopes).values()].map(scope => this.refreshAccountStatuses(scope)))
+      await Promise.all([...(discovered ? scopes : knownScopes).values()].map(scope => this.refreshAccountStatuses(scope, true, true, false)))
     },
     async refreshAccountStatuses(scope?: AccountStatusScope, publishAccountStates = true,
-      publishRequestFailures = true): Promise<boolean> {
+      publishRequestFailures = true, toast = true): Promise<boolean> {
       const generation = this.generation
       const bucket = this.bucket
       const filter = this.filter
@@ -639,12 +642,13 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
           severity: 'error', source: PR_INBOX_COPY.tabs, text: message,
           action: { label: PR_INBOX_COPY.refresh,
             disabled: () => this.bucket !== bucket || this.filter !== filter,
-            run: async () => { await this.refreshAccountStatuses(attemptedScope) } } }, { toast: false })
+            run: async () => { await this.refreshAccountStatuses(attemptedScope) } } }, { toast })
       }
       this.pages = nextPages
       const activeAccounts = PR_INBOX_BUCKETS.flatMap(selected => nextPages[selected]?.accounts ?? [])
-      const activeConnections = new Set(activeAccounts.map(status => status.connectionId))
       const activeSubjects = new Set(activeAccounts.map(status => prInboxAccountMessageKey(status.connectionId, status.bucket)))
+      const activeFailureSubjects = new Set(activeAccounts.filter(status => status.state.kind === 'failed')
+        .map(status => prInboxAccountFailureMessageKey(status.connectionId, status.bucket)))
       const activeStatusScopes = new Set(activeAccounts.map(status => statusRefreshMessageKey(accountStatusScope(status))))
       for (const status of PR_INBOX_BUCKETS.flatMap(selected => previousPages[selected]?.accounts ?? [])) {
         const statusKey = statusRefreshMessageKey(accountStatusScope(status))
@@ -652,15 +656,11 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
         const subject = prInboxAccountMessageKey(status.connectionId, status.bucket)
         if (!activeSubjects.has(subject)) {
           messages.dismissKey(subject)
-          useToastStore().remove(subject)
           const teamSubject = `${subject}:team-membership`
           messages.dismissKey(teamSubject)
-          useToastStore().remove(teamSubject)
         }
-        if (activeConnections.has(status.connectionId)) continue
-        const failureSubject = prInboxAccountFailureMessageKey(status.connectionId)
-        messages.dismissKey(failureSubject)
-        useToastStore().remove(failureSubject)
+        const failureSubject = prInboxAccountFailureMessageKey(status.connectionId, status.bucket)
+        if (!activeFailureSubjects.has(failureSubject)) messages.dismissKey(failureSubject)
       }
       if (publishAccountStates) publishAccountFailures(succeeded)
       const currentFailureKeys = new Set([statusRefreshMessageKey({ providerAccountId: null, connectionId: null }),

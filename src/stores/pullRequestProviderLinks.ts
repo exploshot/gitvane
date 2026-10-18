@@ -48,7 +48,7 @@ function publishCredentialUnavailable(): void {
 
 export const usePullRequestProviderLinksStore = defineStore('pullRequestProviderLinks', {
   actions: {
-    reportAccountLinkFailure(repoPath: string, message: string, code: string | undefined,
+    setAccountLinkFailure(repoPath: string, message: string, code: string | undefined,
       current: () => boolean, retry: () => Promise<void>): void {
       useMessagesStore().add({ key: linkMessageKey(repoPath),
         identity: { kind: 'repository-provider-link', subject: repoPath }, severity: 'error',

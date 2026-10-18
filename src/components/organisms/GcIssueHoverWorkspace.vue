@@ -55,7 +55,7 @@ watch(() => [workspace.activeTabId, props.view, reviewIdentity.value, repository
   const results = await Promise.all(repositoryTabs.value.map(async tab => {
     if (tab.repoPath === null) return null
     const link = await hoverStore.resolveLink(tab.repoPath, props.view,
-      () => identity === reviewIdentity.value && tabsIdentity === repositoryTabIdentities.value
+      () => !disposed && identity === reviewIdentity.value && tabsIdentity === repositoryTabIdentities.value
         && workspace.activeTabId === active.id,
       async () => { reviewRepository.value = null; mappingRetry.value += 1 })
     return link?.kind === 'connected' && link.connectionId === active.review.connectionId
@@ -96,35 +96,41 @@ watch([providerPath, providerReview, reviewIdentity, mappingRetry], async ([valu
   providerRepository.value = null
   if (review !== null) {
     const account = await hoverStore.ensureAccount(review.connectionId, path.value, props.view,
-      () => request === providerRequest)
-    if (!account || request !== providerRequest) return
+      () => !disposed && request === providerRequest)
+    if (!account || disposed || request !== providerRequest) return
     const mapped = await hoverStore.mapRepository(review.connectionId, review.fullPath, review.remoteId,
-      path.value, props.view, () => request === providerRequest,
+      path.value, props.view, () => !disposed && request === providerRequest,
       async () => { mappingRetry.value += 1 })
-    if (request !== providerRequest || mapped === null) return
+    if (disposed || request !== providerRequest || mapped === null) return
     providerRepository.value = mapped
     provider.value = { connectionId: review.connectionId, fullPath: review.fullPath }
     return
   }
   if (value === null) return
-  const link = await hoverStore.resolveLink(value, props.view, () => request === providerRequest,
+  const link = await hoverStore.resolveLink(value, props.view, () => !disposed && request === providerRequest,
     async () => { mappingRetry.value += 1 })
-  if (request !== providerRequest || link?.kind !== 'connected') return
+  if (disposed || request !== providerRequest || link?.kind !== 'connected') return
   const account = useProvidersStore().accounts.find(item => item.connectionId === link.connectionId)
   if (account === undefined) return
   const mapped = await hoverStore.mapRepository(link.connectionId, link.repository.fullPath,
-    link.linkedRemoteId ?? null, value, props.view, () => request === providerRequest,
+    link.linkedRemoteId ?? null, value, props.view, () => !disposed && request === providerRequest,
     async () => { mappingRetry.value += 1 })
-  if (request !== providerRequest || mapped === null) return
+  if (disposed || request !== providerRequest || mapped === null) return
   providerRepository.value = mapped
   provider.value = { connectionId: link.connectionId, fullPath: link.repository.fullPath }
 }, { immediate: true })
 const context = computed(() => JSON.stringify([workspace.activeTabId, reviewIdentity.value, props.view, path.value, tracker.revision, provider.value]))
 const hover = useIssueHovercard(context, async (reference, signal) => {
   const owner = context.value
+  const tabId = workspace.activeTabId
   const target = provider.value?.connectionId === reference.connectionId ? providerRepository.value : null
   return hoverStore.lookup(reference, target, path.value, signal,
-    () => owner === context.value && !disposed, props.view, () => hover.retry(reference))
+    () => owner === context.value && !disposed, props.view, async () => {
+      if (tabId === null || !workspace.tabs.some(tab => tab.id === tabId)) return
+      workspace.activateTab(tabId)
+      await nextTick()
+      await hover.retry(reference)
+    }, () => !disposed && tabId !== null && workspace.tabs.some(tab => tab.id === tabId))
 })
 const content = ref<HTMLElement | null>(null)
 const registeredReferences = new Map<symbol, readonly HTMLElement[]>()
@@ -303,7 +309,7 @@ async function open(reference: IssueHoverReference): Promise<void> {
   const owner = context.value
   const providerIssue = provider.value?.connectionId === reference.connectionId && reference.issueId.startsWith('#')
   await hoverStore.open(reference, providerIssue, providerRepository.value, repoPath, props.view,
-    () => owner === context.value)
+    () => !disposed && owner === context.value)
 }
 </script>
 <template>

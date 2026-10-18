@@ -432,38 +432,40 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       }
       return null
     },
-    async pickRepositoryForReview() {
+    async pickRepositoryForReview(tabId: string) {
+      const key = JSON.stringify([REVIEW_REPOSITORY_LINK_COPY.toastKey, tabId, 'picker'])
       try {
         const selected = await commands.openRepository()
         if (selected.status === 'error') {
-          if (!isNonFailureOperation(selected.error)) useMessagesStore().add({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey,
+          if (!isNonFailureOperation(selected.error)) useMessagesStore().add({ key,
             failure: { kind: 'review-repository-link', code: selected.error.code },
             severity: 'error', source: REVIEW_REPOSITORY_LINK_COPY.failed, text: REVIEW_REPOSITORY_LINK_COPY.pickerFailed })
         }
         else if (selected.data !== null && (selected.data.kind !== 'local' || selected.data.path.length === 0)) {
-          useMessagesStore().add({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey,
+          useMessagesStore().add({ key,
             severity: 'error', source: REVIEW_REPOSITORY_LINK_COPY.failed, text: REVIEW_REPOSITORY_LINK_COPY.invalidSelection })
-        } else if (selected.status === 'ok' && selected.data !== null) useMessagesStore().dismissKey(REVIEW_REPOSITORY_LINK_COPY.toastKey)
+        } else if (selected.status === 'ok' && selected.data !== null) useMessagesStore().dismissKey(key)
         return selected
       } catch (reason: unknown) {
-        if (!isNonFailureOperation(reason)) useMessagesStore().add({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey,
+        if (!isNonFailureOperation(reason)) useMessagesStore().add({ key,
           severity: 'error', source: REVIEW_REPOSITORY_LINK_COPY.failed, text: REVIEW_REPOSITORY_LINK_COPY.pickerFailed })
         throw reason
       }
     },
-    async linkReviewRepository(path: string, connectionId: string, remoteId: string) {
+    async linkReviewRepository(tabId: string, path: string, connectionId: string, remoteId: string) {
+      const key = JSON.stringify([REVIEW_REPOSITORY_LINK_COPY.toastKey, tabId, 'link', path])
       try {
         const linked = await commands.linkReviewTabRepository(path, connectionId, remoteId)
-        if (linked.status === 'error' && !isNonFailureOperation(linked.error)) useMessagesStore().add({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey,
+        if (linked.status === 'error' && !isNonFailureOperation(linked.error)) useMessagesStore().add({ key,
           failure: { kind: 'review-repository-link', code: linked.error.code },
           severity: linked.error.code === REVIEW_REPOSITORY_NOT_FOUND ? 'warning' : 'error',
           source: REVIEW_REPOSITORY_LINK_COPY.failed,
           text: linked.error.code === REVIEW_REPOSITORY_NOT_FOUND
             ? REVIEW_REPOSITORY_LINK_COPY.noMatch : REVIEW_REPOSITORY_LINK_COPY.failed })
-        else if (linked.status === 'ok') useMessagesStore().dismissKey(REVIEW_REPOSITORY_LINK_COPY.toastKey)
+        else if (linked.status === 'ok') useMessagesStore().dismissKey(key)
         return linked
       } catch (reason: unknown) {
-        if (!isNonFailureOperation(reason)) useMessagesStore().add({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey,
+        if (!isNonFailureOperation(reason)) useMessagesStore().add({ key,
           severity: 'error', source: REVIEW_REPOSITORY_LINK_COPY.failed, text: REVIEW_REPOSITORY_LINK_COPY.failed })
         throw reason
       }

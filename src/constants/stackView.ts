@@ -16,6 +16,19 @@ export const STACK_CONFIRMATION_UI = {
   import: 'stacks.import',
 } as const
 
+export const STACK_CREATE_FAILURE_IDENTITY = {
+  name: 'name',
+  branch: 'branch',
+} as const
+
+export const STACK_VIEW_MESSAGE_IDENTITY = {
+  trunkUnavailable: (repoPath: string, stackId: string) => `stack-trunk:${repoPath}:${stackId}`,
+  importUnavailable: (repoPath: string) => `stack-import-unavailable:${repoPath}`,
+  projection: (repoPath: string) => `stack-projection:${repoPath}`,
+  projectionKind: 'stack-projection',
+  name: (repoPath: string, stackId: string) => `stack-name:${repoPath}:${stackId}`,
+} as const
+
 export const STACK_CONFIRMATION_HOOKS = {
   undo: {
     wrapper: { 'data-ui': 'stacks.undo-confirm' },

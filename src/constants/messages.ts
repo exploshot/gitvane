@@ -1,5 +1,6 @@
 export const MESSAGE_LIMIT = 100
 export const MESSAGE_DEDUPE_WINDOW_MS = 30_000
+export const MESSAGE_CLIPBOARD_FAILURE_KEY = 'messages:clipboard'
 
 export const MESSAGE_COPY = {
   heading: 'Messages',

@@ -54,6 +54,12 @@ export const REFRESH_COPY = {
   retry: 'Retry refresh',
 } as const
 
+export const REPOSITORY_SETTINGS_TASK_IDENTITY = {
+  read: 'repository-settings-read',
+  structuralMerge: 'structural-merge-setting',
+  osSandboxAgents: 'os-sandbox-setting',
+} as const
+
 export const REPOSITORY_SESSION_ERROR_CODE = 'repository_not_in_session'
 export const REPOSITORY_PATH_UNAVAILABLE_ERROR_CODE = 'repository_path_unavailable'
 export const REMOTE_SESSION_UNAVAILABLE_ERROR_CODE = 'remote_connect'

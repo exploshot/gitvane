@@ -60,9 +60,9 @@ const dashboard = useDashboardRepositoriesStore()
 const backgroundTasks = useBackgroundTasksStore()
 const clones = useRemoteCloneStore()
 const navigation = useRepositoryNavigation()
-const sshHosts = useSshConfigHosts(() => {
-  open.value = true
-  return sshHosts.load()
+const sshHosts = useSshConfigHosts(async () => {
+  await sshHosts.load()
+  if (sshHosts.state.value === 'loaded') open.value = true
 })
 
 const hostsHeadingId = `remote-connect-hosts-heading-${useId()}`

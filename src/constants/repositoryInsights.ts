@@ -1,4 +1,5 @@
 export const INSIGHTS_DAY_MS = 86_400_000
+export const INSIGHTS_MESSAGE_IDENTITY = 'repository-insights'
 export const INSIGHTS_HISTORY_DAYS = 36_600
 export const INSIGHTS_DEFAULT_DAYS = 365
 export const INSIGHTS_SELECTION_LIMIT = 200

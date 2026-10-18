@@ -10,6 +10,7 @@ import GcCommitGraphPanel from '@/components/organisms/GcCommitGraphPanel.vue'
 import GcDestructiveConfirmation from '@/components/organisms/GcDestructiveConfirmation.vue'
 import { clearGraphPins, seedGraphPin } from '@/composables/graphPin'
 import { COMMIT_ACTION_COPY, COMMIT_ACTION_IDS } from '@/constants/commitActions'
+import { DESTRUCTIVE_CONFIRMATION_COPY } from '@/constants/destructiveConfirmation'
 import { GRAPH_COLUMN_DEFAULTS, GRAPH_COLUMN_MINIMUMS } from '@/constants/graphWorkspace'
 import { COMMIT_GRAPH_MAX_RAIL_WIDTH_PX } from '@/constants/graph'
 import { GRAPH_INSIGHTS_COPY } from '@/constants/graphInsights'
@@ -657,6 +658,27 @@ describe('graph commit actions', () => {
     confirmationOf(wrapper).vm.$emit('confirm')
     await flushPromises()
     expect(commands.revertCommit).toHaveBeenCalledWith(REPO_PATH, { commitOid: mergeCommit.sha, mainlineParentIndex: FIRST_MAINLINE_PARENT_INDEX })
+  })
+
+  it('keeps one warning while selecting another merge revert mainline', async () => {
+    commands.previewDestructiveOperation.mockResolvedValue({ status: 'ok', data: consequence() })
+    const { wrapper, act } = await ready([mergeCommit, childCommit, rootCommit])
+
+    act(COMMIT_ACTION_IDS.revert, mergeCommit.sha)
+    await flushPromises()
+    expect(mergeCommit.parents.length).toBeGreaterThan(1)
+
+    const nextMainline = FIRST_MAINLINE_PARENT_INDEX + 1
+    confirmationOf(wrapper).vm.$emit('update:selectedMainlineIndex', nextMainline)
+    await flushPromises()
+
+    expect(commands.previewDestructiveOperation).toHaveBeenCalledTimes(2)
+    expect(commands.previewDestructiveOperation).toHaveBeenNthCalledWith(2, REPO_PATH,
+      { kind: 'revertCommit', commitOid: mergeCommit.sha, mainlineParentIndex: nextMainline })
+    const warnings = useMessagesStore().items.filter(item => item.severity === 'warning'
+      && item.text === DESTRUCTIVE_CONFIRMATION_COPY.warning)
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toMatchObject({ count: 1 })
   })
 
   it('resets soft and mixed directly and moves a commit toward the older end of the rebase plan', async () => {

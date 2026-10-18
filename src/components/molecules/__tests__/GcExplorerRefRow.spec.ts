@@ -976,7 +976,9 @@ describe('Remote branch actions', () => {
     }))
     const wrapper = await chooseFromMenu(localBranch, labels.deleteRef(localBranch.name))
     expect(wrapper.find('[data-ui="branch-action.unmerged-warning"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text === LOCAL_DELETE_COPY.unmerged(localBranch.name, 'refs/remotes/origin/topic'))).toBe(true)
+    const warnings = useMessagesStore().items.filter(item => item.text === LOCAL_DELETE_COPY.unmerged(localBranch.name, 'refs/remotes/origin/topic'))
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]?.count).toBe(1)
     expect(commands.deleteBranch).not.toHaveBeenCalled()
     await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
     await flushPromises()
@@ -994,8 +996,9 @@ describe('Remote branch actions', () => {
 
     await chooseFromMenu(localBranch, labels.deleteRef(localBranch.name))
 
-    expect(useMessagesStore().items.some(item => item.text ===
-      'topic is not merged into HEAD. Deleting it may discard commits.')).toBe(true)
+    const warnings = useMessagesStore().items.filter(item => item.text === LOCAL_DELETE_COPY.unmerged(localBranch.name, 'HEAD'))
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]?.count).toBe(1)
   })
 
   it('cancels local branch deletion without IPC and refuses a changed merge state', async () => {

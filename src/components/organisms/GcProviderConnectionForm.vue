@@ -4,7 +4,6 @@ import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
-import { writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -12,13 +11,11 @@ import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { PROVIDER_COPY as copy, PROVIDER_ENDPOINTS, PROVIDER_SIGN_IN_ACTIVE, PROVIDER_SIGN_IN_COUNTDOWN_TICK_MS } from '@/constants/providers'
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { useProvidersStore } from '@/stores/providers'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderScopeProfile, ProviderSignInState, ProviderTokenKind } from '@/types/generated/bindings'
 
 const props = defineProps<{ busy: boolean }>()
 const emit = defineEmits<{ connect: [request: ProviderConnectRequest] }>()
 const providers = useProvidersStore()
-const backgroundTasks = useBackgroundTasksStore()
 const kind = ref<ProviderKind>('gitHub')
 const deployment = ref<ProviderDeployment>('cloud')
 const apiOrigin = ref<string>(PROVIDER_ENDPOINTS.gitHub.api)
@@ -73,13 +70,7 @@ function startCountdown(seconds: number): void {
 }
 
 async function copyUserCode(code: string): Promise<void> {
-  try {
-    await writeText(code)
-    if (copiedForCode === code) copyState.value = 'copied'
-  } catch {
-    if (copiedForCode === code) backgroundTasks.recordFailure({ kind: 'component-progress',
-      subject: copy.signInTitle, identityKey: 'copy-sign-in-code' }, copy.signInCopyFailed, null)
-  }
+  if (await providers.copySignInCode(code, () => copiedForCode === code)) copyState.value = 'copied'
 }
 
 function copyCodeManually(): void {
@@ -111,7 +102,7 @@ watch(() => status.value?.state ?? null, (state) => {
 })
 
 onMounted(() => { void providers.loadOAuthAvailability() })
-onUnmounted(() => { void providers.cancelSignIn(); stopCountdown() })
+onUnmounted(() => { copiedForCode = null; void providers.cancelSignIn(); stopCountdown() })
 
 watch([kind, deployment], () => {
   apiOrigin.value = deployment.value === 'cloud' ? PROVIDER_ENDPOINTS[kind.value].api : ''

@@ -4,6 +4,18 @@ import type { PullRefusalReason, PullStatus } from '@/types/generated/bindings'
 import { pluralize } from '@/utils/pluralize'
 
 export const REPOSITORY_COMMAND_LOCK = 'repository-command'
+export const REPOSITORY_COMMAND_MESSAGE_IDENTITY = {
+  pull: (path: string, status: PullStatus) => `repository-command:${path}:pull:${status}`,
+  invalid: (path: string) => `repository-command:${path}:invalid`,
+  refreshFailed: (path: string) => `repository-command:${path}:refresh-failed`,
+  completed: (path: string) => `repository-command:${path}:completed`,
+  branch: (path: string, operation: 'create' | 'delete') => `repository-command:${path}:branch:${operation}`,
+} as const
+export const REPOSITORY_FETCH_REFSPEC = (remoteName: string) => `+refs/heads/*:refs/remotes/${remoteName}/*`
+export const REPOSITORY_COMMAND_COMPLETION = {
+  completed: 'completed', refreshFailed: 'refreshFailed', abandoned: 'abandoned',
+} as const
+export type RepositoryCommandCompletion = typeof REPOSITORY_COMMAND_COMPLETION[keyof typeof REPOSITORY_COMMAND_COMPLETION]
 export const MESSAGE_INSIGHTS_DEBOUNCE_MS = 250
 export const MESSAGE_INSIGHTS_RETRY_MS = 1000
 export const REPOSITORY_COMMAND_GROUPS = [

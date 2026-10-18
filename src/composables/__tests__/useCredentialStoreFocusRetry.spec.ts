@@ -1,12 +1,14 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { defineComponent, h, ref } from 'vue'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { retryCredentialStore } from '@/api/credentialStore'
-import { useCredentialStoreFocusRetry } from '@/composables/useCredentialStoreFocusRetry'
-import { CREDENTIAL_STORE_FOCUS_DEBOUNCE_MS } from '@/constants/credentialStore'
+import GcPullRequestInbox from '@/components/organisms/GcPullRequestInbox.vue'
+import { CREDENTIAL_STORE_FOCUS_DEBOUNCE_MS, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { useMessagesStore } from '@/stores/messages'
 import { useProvidersStore } from '@/stores/providers'
+import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
+import type { ProviderAccountUnavailable } from '@/types/generated/bindings'
 
 vi.mock('@/api/credentialStore', () => ({
   retryCredentialStore: vi.fn(async (reload: () => void | Promise<void>) => { await reload() }),
@@ -17,52 +19,81 @@ afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.mocked(retryCredentialStore).mockClear()
-  vi.spyOn(useProvidersStore(), 'loadAccounts').mockResolvedValue()
+  const pending: ProviderAccountUnavailable = {
+    connectionId: 'github|waiting', detail: 'waiting for approval', errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE,
+    credentialStoreReason: 'promptPending', canDisconnect: true,
+  }
+  const providers = useProvidersStore()
+  providers.accountStates = [{ kind: 'credentialPending', account: pending }]
+  vi.spyOn(providers, 'loadAccounts').mockImplementation(async () => { providers.accountStates = [] })
+  const inbox = usePullRequestInboxStore()
+  vi.spyOn(inbox, 'initialize').mockResolvedValue()
+  vi.spyOn(inbox, 'retryLoad').mockResolvedValue()
   vi.useFakeTimers()
 })
 
-function mountSurface(waiting = true) {
-  const unavailable = ref(waiting)
-  const reload = vi.fn(async () => { unavailable.value = false })
-  const component = defineComponent({
-    setup() {
-      useCredentialStoreFocusRetry(() => unavailable.value, reload)
-      return () => h('div')
-    },
-  })
-  const wrapper = mount(component)
-  return { unavailable, reload, wrapper }
+function mountInbox() {
+  const wrapper = mount(GcPullRequestInbox)
+  expect(wrapper.find('[data-ui="pr-inbox.credential-store-unavailable"]').exists()).toBe(true)
+  return wrapper
 }
 
-it('retries the shared credential store once and reloads every waiting surface after focus', async () => {
-  const surfaces = Array.from({ length: 4 }, () => mountSurface())
-  const ready = mountSurface(false)
+it('retries the shared credential store once for two mounted inboxes after focus', async () => {
+  mountInbox()
+  mountInbox()
   window.dispatchEvent(new Event('focus'))
   document.dispatchEvent(new Event('visibilitychange'))
   window.dispatchEvent(new Event('focus'))
   await vi.advanceTimersByTimeAsync(CREDENTIAL_STORE_FOCUS_DEBOUNCE_MS)
   await flushPromises()
-  expect(retryCredentialStore).toHaveBeenCalledTimes(1)
-  expect(useProvidersStore().loadAccounts).toHaveBeenCalledTimes(1)
-  for (const surface of surfaces) expect(surface.reload).toHaveBeenCalledTimes(1)
-  expect(ready.reload).not.toHaveBeenCalled()
+  expect(retryCredentialStore).toHaveBeenCalledOnce()
+  expect(useProvidersStore().loadAccounts).toHaveBeenCalledOnce()
+  expect(usePullRequestInboxStore().retryLoad).toHaveBeenCalledTimes(2)
   window.dispatchEvent(new Event('focus'))
   await vi.advanceTimersByTimeAsync(CREDENTIAL_STORE_FOCUS_DEBOUNCE_MS)
-  expect(retryCredentialStore).toHaveBeenCalledTimes(1)
+  expect(retryCredentialStore).toHaveBeenCalledOnce()
 })
 
-it('waits for visibility and drops an unmounted waiting surface', async () => {
+it('waits for visibility and drops an unmounted inbox', async () => {
   const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
-  const removed = mountSurface()
-  const active = mountSurface()
+  const removed = mountInbox()
+  mountInbox()
   window.dispatchEvent(new Event('focus'))
   await vi.advanceTimersByTimeAsync(CREDENTIAL_STORE_FOCUS_DEBOUNCE_MS)
   expect(retryCredentialStore).not.toHaveBeenCalled()
-  removed.wrapper.unmount()
+  removed.unmount()
   hidden.mockReturnValue('visible')
   document.dispatchEvent(new Event('visibilitychange'))
   await vi.advanceTimersByTimeAsync(CREDENTIAL_STORE_FOCUS_DEBOUNCE_MS)
-  expect(retryCredentialStore).toHaveBeenCalledTimes(1)
-  expect(removed.reload).not.toHaveBeenCalled()
-  expect(active.reload).toHaveBeenCalledTimes(1)
+  expect(retryCredentialStore).toHaveBeenCalledOnce()
+  expect(usePullRequestInboxStore().retryLoad).toHaveBeenCalledOnce()
+})
+
+it('does not reload an inbox removed while account refresh is pending', async () => {
+  let finishAccounts: (() => void) | undefined
+  vi.mocked(useProvidersStore().loadAccounts).mockImplementationOnce(() => new Promise<void>(resolve => {
+    finishAccounts = resolve
+  }))
+  const removed = mountInbox()
+  mountInbox()
+  window.dispatchEvent(new Event('focus'))
+  await vi.advanceTimersByTimeAsync(CREDENTIAL_STORE_FOCUS_DEBOUNCE_MS)
+  removed.unmount()
+  finishAccounts?.()
+  await flushPromises()
+  expect(usePullRequestInboxStore().retryLoad).toHaveBeenCalledOnce()
+})
+
+it('publishes one focus retry failure from the provider action with the inbox mounted', async () => {
+  vi.mocked(retryCredentialStore).mockRejectedValueOnce(new Error('keychain unavailable'))
+  const providers = useProvidersStore()
+  const retryWaitingAccounts = vi.spyOn(providers, 'retryWaitingAccounts')
+  mountInbox()
+  window.dispatchEvent(new Event('focus'))
+  await vi.advanceTimersByTimeAsync(CREDENTIAL_STORE_FOCUS_DEBOUNCE_MS)
+  await flushPromises()
+  expect(retryWaitingAccounts).toHaveBeenCalledOnce()
+  const failures = useMessagesStore().items.filter(item => item.key === 'credential-store:focus-retry')
+  expect(failures).toHaveLength(1)
+  expect(failures[0]?.count).toBe(1)
 })

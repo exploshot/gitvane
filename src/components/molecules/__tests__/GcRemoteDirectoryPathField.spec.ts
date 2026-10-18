@@ -1,12 +1,14 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useRemoteDiscoveryOperationsStore } from '@/stores/remoteDiscoveryOperations'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, nextTick, ref } from 'vue'
 
 import GcRemoteDirectoryPathField from '@/components/organisms/GcRemoteDirectoryPathField.vue'
 import type { RemoteHostCoordinates } from '@/composables/useRemoteDirectoryBrowser'
-import { REMOTE_CONNECT_COPY, REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS } from '@/constants/remoteConnect'
+import { REMOTE_CONNECT_COPY, REMOTE_CONNECT_MESSAGE_PREFIX, REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS } from '@/constants/remoteConnect'
 import { expectNoClippingAncestor, expectSurfaceStaysMountedAfterActivation } from '@/tests/harness/invariants'
 
 const mockCommands = vi.hoisted(() => ({ listRemoteDirectory: vi.fn() }))
@@ -171,6 +173,23 @@ describe('GcRemoteDirectoryPathField browsing', () => {
     expect(second).toContain('host is unreachable')
   })
 
+  it('publishes one directory failure from the owning store with the full field mounted', async () => {
+    const listDirectory = vi.spyOn(useRemoteDiscoveryOperationsStore(), 'listDirectory')
+    mockCommands.listRemoteDirectory.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'remote_directory', message: 'directory denied',
+    } })
+    const wrapper = mountField()
+    await wrapper.get('[data-ui="remote-connect.directory-browse"]').trigger('click')
+    await flushPromises()
+    const key = JSON.stringify([REMOTE_CONNECT_MESSAGE_PREFIX, COORDS.host, COORDS.user, COORDS.port, '~'])
+    expect(listDirectory).toHaveBeenCalledOnce()
+    expect(useMessagesStore().items).toEqual([expect.objectContaining({
+      key, identity: { kind: 'remote-connect', subject: key }, severity: 'error',
+      text: 'directory denied', count: 1,
+    })])
+    expect(useBackgroundTasksStore().failures).toMatchObject([{ message: 'directory denied' }])
+  })
+
   it('supports arrow-key navigation and Enter to descend', async () => {
     mockCommands.listRemoteDirectory.mockResolvedValueOnce(ok('/home/ada', [
       { name: 'alpha', kind: 'directory', isGitRepository: false },
@@ -255,7 +274,7 @@ describe('GcRemoteDirectoryPathField browsing', () => {
     const wrapper = mountField()
     await wrapper.get('input').setValue('/srv/')
     await wrapper.get('[data-ui="remote-connect.directory-browse"]').trigger('click')
-    await Promise.resolve()
+    await vi.advanceTimersByTimeAsync(0)
     await nextTick()
 
     expect(wrapper.get('[data-ui="remote-connect.directory-current-path"]').text()).toContain('/home/ada')

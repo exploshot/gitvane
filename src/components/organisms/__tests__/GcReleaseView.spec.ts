@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcReleaseView from '@/components/organisms/GcReleaseView.vue'
 import GcIssueText from '@/components/molecules/GcIssueText.vue'
-import { RELEASE_COPY, RELEASE_EXPORT_FILENAME } from '@/constants/releases'
+import { RELEASE_COPY, RELEASE_EXPORT_FILENAME, RELEASE_MESSAGE_IDENTITY } from '@/constants/releases'
+import { useReleasesStore } from '@/stores/releases'
 import { useMessagesStore } from '@/stores/messages'
 
 const commands = vi.hoisted(() => ({ getChangelog: vi.fn() }))
@@ -99,7 +100,10 @@ describe('GcReleaseView', () => {
     await wrapper.get('[data-ui="release-load"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-ui="release-unavailable"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text === RELEASE_COPY.unavailable)).toBe(true)
+    const failures = useMessagesStore().items.filter(item => item.text === RELEASE_COPY.unavailable)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.key).toBe(JSON.stringify(['release', REPO, 'v1', 'v2', RELEASE_COPY.unavailable]))
+    expect(failures[0]?.count).toBe(1)
     expect(wrapper.find('[data-ui="release-group"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="release-copy"]').exists()).toBe(false)
   })
@@ -110,7 +114,9 @@ describe('GcReleaseView', () => {
     await wrapper.get('[data-ui="release-load"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-ui="release-unavailable"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text === RELEASE_COPY.unavailable)).toBe(true)
+    const failures = useMessagesStore().items.filter(item => item.text === RELEASE_COPY.unavailable)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
     expect(wrapper.find('[data-ui="release-group"]').exists()).toBe(false)
   })
 
@@ -126,16 +132,34 @@ describe('GcReleaseView', () => {
     expect(wrapper.find('[data-ui="release-unavailable"]').exists()).toBe(false)
   })
 
+  it('does not publish a pending read failure after the full view unmounts', async () => {
+    let finishRead: ((value: { status: 'error'; error: { code: string; message: string } }) => void) | undefined
+    commands.getChangelog.mockImplementationOnce(() => new Promise(resolve => { finishRead = resolve }))
+    const wrapper = mountView()
+    const load = vi.spyOn(useReleasesStore(), 'loadChangelog')
+    await wrapper.get('[data-ui="release-load"]').trigger('click')
+    wrapper.unmount()
+    finishRead?.({ status: 'error', error: { code: 'ipc', message: 'late failure' } })
+    await flushPromises()
+    expect(load).toHaveBeenCalledOnce()
+    expect(commands.getChangelog).toHaveBeenCalledOnce()
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
   it('keeps the release action unavailable without two tags', () => {
     const wrapper = mountView(REPO, ['v1'])
     expect(wrapper.get('[data-ui="release-load"]').attributes('disabled')).toBeDefined()
     expect(wrapper.get('[data-ui="release-no-tags"]').text()).toBe(RELEASE_COPY.noTags)
   })
 
-  it('shows unavailable when the repository path is missing', () => {
-    const wrapper = mountView(null)
-    expect(wrapper.find('[data-ui="release-unavailable"]').exists()).toBe(false)
+  it.each([{ tags: [] as string[] }, { tags: ['v1'] }, { tags: TAGS }])('reports a missing repository through the store for $tags tags', async ({ tags }) => {
+    const wrapper = mountView(null, tags)
     expect(wrapper.get('[data-ui="release-load"]').attributes('disabled')).toBeDefined()
+    await flushPromises()
     expect(commands.getChangelog).not.toHaveBeenCalled()
+    const failures = useMessagesStore().items.filter(item => item.text === RELEASE_COPY.unavailable)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+    expect(failures[0]?.key).toBe(JSON.stringify([RELEASE_MESSAGE_IDENTITY, null, tags.at(-2) ?? '', tags.at(-1) ?? '', RELEASE_COPY.unavailable]))
   })
 })

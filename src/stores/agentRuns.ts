@@ -2,14 +2,16 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 
 import {
-  AgentRunApiError, cancelAgentRun, getAgentRun, getAgentRunDetail, getAgentRunReplay, listAgentRuns,
+  AgentRunApiError, cancelAgentRun, getAgentRun, getAgentRunDetail, getAgentRunReplay, getModelPoolObservability, listAgentRuns,
   listAgentWorktreeOwners, pauseAgentRun, resumeAgentRun, subscribeAgentRuns,
 } from '@/api/agentRuns'
-import { AGENT_RUN_ALREADY_ADMITTED_CODE, AGENT_RUN_COPY, AGENT_RUN_GROUPS, AGENT_RUN_PAGE_LIMIT, agentRunGroup, agentRunUnavailableReason } from '@/constants/agentRuns'
+import { AGENT_RUN_ALREADY_ADMITTED_CODE, AGENT_RUN_COPY, AGENT_RUN_GROUPS, AGENT_RUN_MESSAGE_IDENTITY, AGENT_RUN_PAGE_LIMIT, agentRunGroup, agentRunUnavailableReason } from '@/constants/agentRuns'
+import { FLOW_COPY } from '@/constants/flows'
 import { useMessagesStore } from '@/stores/messages'
+import { errorMessage, ipcErrorCode, isJobSuperseded } from '@/utils/ipcError'
 import { isRepositoryUnavailableCode, REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
 import type { AgentRunGroup } from '@/constants/agentRuns'
-import type { AgentRun, AgentRunEvent, AgentWorktreeOwnership } from '@/types/generated/bindings'
+import type { AgentRun, AgentRunDetail, AgentRunEvent, AgentRunId, AgentWorktreeOwnership, ModelPoolObservability } from '@/types/generated/bindings'
 
 export type AgentRunsPhase = 'idle' | 'loading' | 'ready' | 'repositoryUnavailable' | 'authorization' | 'error'
 export type AgentRunAction = 'pause' | 'resume' | 'checkInbox' | 'cancel'
@@ -44,6 +46,7 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
   let ownerRequest = 0
   let unsubscribe: (() => void) | null = null
   let queue: Promise<void> = Promise.resolve()
+  const reportedMissingRuns = new Set<AgentRunId>()
 
   function currentPhase(): AgentRunsPhase {
     return phase.value
@@ -52,6 +55,73 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
   function reportArtifactDownloadFailure(runId: string, artifactId: string): void {
     useMessagesStore().add({ key: `${runId}:artifact:${artifactId}`, severity: 'error',
       source: AGENT_RUN_COPY.history, text: AGENT_RUN_COPY.downloadFailed })
+  }
+
+  async function loadModelPool(runId: AgentRunId, isCurrent: () => boolean,
+    retry: () => void, retryAvailable: () => boolean): Promise<ModelPoolObservability> {
+    try {
+      return await getModelPoolObservability(runId)
+    } catch (reason: unknown) {
+      if (isCurrent() && !isJobSuperseded(reason)) {
+        const identity = AGENT_RUN_MESSAGE_IDENTITY.pool(runId)
+        useMessagesStore().add({ key: identity,
+          identity: { kind: 'agent-run', subject: identity },
+          failure: { kind: 'agent-run', code: ipcErrorCode(reason) }, severity: 'error',
+          source: AGENT_RUN_COPY.poolLoading, text: errorMessage(reason, AGENT_RUN_COPY.poolUnavailable),
+          action: { label: AGENT_RUN_COPY.poolRetry, disabled: () => !retryAvailable(),
+            run: async () => { if (retryAvailable()) retry() } } })
+      }
+      throw reason
+    }
+  }
+
+  function publishMissingRun(path: string, runId: AgentRunId): void {
+    if (reportedMissingRuns.has(runId)) return
+    reportedMissingRuns.add(runId)
+    useMessagesStore().add({ key: AGENT_RUN_MESSAGE_IDENTITY.history(path, runId, FLOW_COPY.runUnavailable),
+      severity: 'error', source: AGENT_RUN_COPY.history, text: FLOW_COPY.runUnavailable })
+  }
+
+  function reconcileSelectedRun(path: string | null, runId: AgentRunId | null): void {
+    if (path === null || runId === null || repositoryPath.value !== path || phase.value !== 'ready') return
+    if (runs.value[runId] !== undefined) {
+      reportedMissingRuns.delete(runId)
+      return
+    }
+    publishMissingRun(path, runId)
+  }
+
+  async function loadRunHistory(runId: AgentRunId, afterStepSequence: number | null,
+    afterArtifactId: string | null, isCurrent: () => boolean): Promise<AgentRunDetail> {
+    const repository = repositoryPath.value
+    const epoch = generation
+    const currentRead = () => isCurrent() && repositoryPath.value === repository && generation === epoch
+    try {
+      const detail = await getAgentRunDetail(runId, afterStepSequence, afterArtifactId)
+      if (currentRead() && (detail.worktreeAvailability === 'removed'
+        || detail.worktreeAvailability === 'missing' || detail.worktreeAvailability === 'unavailable')) {
+        const key = AGENT_RUN_MESSAGE_IDENTITY.worktree(runId)
+        const text = detail.worktreeAvailability === 'removed' ? AGENT_RUN_COPY.worktreeRemoved : AGENT_RUN_COPY.worktreeMissing
+        const messages = useMessagesStore()
+        if (!messages.items.some(item => item.key === key && item.text === text)) {
+          messages.add({ key, identity: { kind: 'agent-run', subject: key },
+            severity: 'warning', source: AGENT_RUN_COPY.history, text })
+        }
+      }
+      return detail
+    } catch (reason: unknown) {
+      if (currentRead()) {
+        const missing = typeof reason === 'object' && reason !== null && 'ipcError' in reason
+          && typeof reason.ipcError === 'object' && reason.ipcError !== null
+          && 'code' in reason.ipcError && reason.ipcError.code === 'agent_run_not_found'
+        const failure = missing ? FLOW_COPY.runUnavailable
+          : reason instanceof Error && reason.message.length > 0 ? reason.message : AGENT_RUN_COPY.historyFailed
+        if (missing && repository !== null) publishMissingRun(repository, runId)
+        else useMessagesStore().add({ key: AGENT_RUN_MESSAGE_IDENTITY.history(repository, runId, failure),
+          severity: 'error', source: AGENT_RUN_COPY.history, text: failure })
+      }
+      throw reason
+    }
   }
 
   function current(path: string, epoch: number): boolean {
@@ -71,6 +141,7 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
     lastSequence.value = 0
     pending.value = {}
     queue = Promise.resolve()
+    reportedMissingRuns.clear()
   }
 
   function publishOperationFailure(reason: unknown, path: string, epoch: number): void {
@@ -275,5 +346,5 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
   }
 
   return { repositoryPath, phase, error: message, runs, owners, lastSequence, pending, groupedRuns,
-    open, stop, act, reportArtifactDownloadFailure }
+    open, stop, act, reportArtifactDownloadFailure, loadModelPool, loadRunHistory, reconcileSelectedRun }
 })

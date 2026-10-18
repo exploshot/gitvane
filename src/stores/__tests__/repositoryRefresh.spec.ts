@@ -10,7 +10,7 @@ import { childCommit, rootCommit, makeBranch } from '@/components/molecules/__te
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import { SHELL_COPY } from '@/constants/copy'
 import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
-import { PULL_REFUSAL_COPY, REPOSITORY_COMMAND_COMPLETION, REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
+import { PULL_REFUSAL_COPY, REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
 import { READ_LANE } from '@/constants/repositoryRefresh'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useGraphPages } from '@/composables/useGraphPages'
@@ -24,7 +24,7 @@ import type { IpcError, RepositoryStatus, Result, Worktree } from '@/types/gener
 const commands = vi.hoisted(() => ({
   getCommitGraph: vi.fn(), getCommitGraphPage: vi.fn(), getCommitGraphRefsPage: vi.fn(), cancelJob: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(),
   listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getWorktreeStates: vi.fn(), listDiffFiles: vi.fn(), getDiffFile: vi.fn(), stageFile: vi.fn(),
-  issueJobSequence: vi.fn(), getJobProgress: vi.fn(), fetchRemote: vi.fn(), pullBranch: vi.fn(),
+  issueJobSequence: vi.fn(), getJobProgress: vi.fn(), pullBranch: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -90,36 +90,6 @@ const refreshCommands = [
 describe('repository refresh reconciliation', () => {
   it('has refresh IPC coverage', () => {
     expect(new Set(refreshCommands).size).toBeGreaterThan(0)
-  })
-
-  it('publishes one command refresh failure while preserving the failed refresh job', async () => {
-    const store = ready()
-    const failure: IpcError = { code: 'git', message: 'index locked' }
-    commands.getRepositoryStatus.mockResolvedValueOnce({ status: 'error', error: failure })
-    const completion = await store.completeCommand(store.activeTabId, repoPath, store.refreshRevision,
-      vi.fn(), () => true, false)
-    await flushPromises()
-
-    expect(completion).toBe(REPOSITORY_COMMAND_COMPLETION.refreshFailed)
-    expect(commands.getRepositoryStatus).toHaveBeenCalledOnce()
-    expect(useBackgroundTasksStore().failures).toHaveLength(1)
-    expect(useBackgroundTasksStore().failures).toMatchObject([{ kind: 'refresh', message: failure.message }])
-    expect(useMessagesStore().items).toHaveLength(1)
-    expect(useMessagesStore().items).toMatchObject([{ text: REPOSITORY_COMMAND_COPY.refreshFailed, count: 1 }])
-  })
-
-  it('owns a malformed fetch outcome and its failed Background job', async () => {
-    const store = ready()
-    commands.fetchRemote.mockResolvedValue({ status: 'ok', data: { remoteName: 'origin', updates: [{ refName: 'main', oldOid: 'bad', newOid: 'bad' }] } })
-
-    const result = await store.fetchRepositoryRemote(repoPath, 'origin', false, false,
-      { queryKey: 'fetch-test', sequence: 1 }, { available: () => true, run: vi.fn() })
-
-    expect(result).toEqual({ status: 'error', error: { code: 'validation', message: REPOSITORY_COMMAND_COPY.invalid } })
-    expect(useBackgroundTasksStore().failures).toHaveLength(1)
-    expect(useBackgroundTasksStore().failures).toMatchObject([{ kind: 'fetch', message: REPOSITORY_COMMAND_COPY.invalid }])
-    expect(useMessagesStore().items).toHaveLength(1)
-    expect(useMessagesStore().items).toMatchObject([{ text: REPOSITORY_COMMAND_COPY.invalid, count: 1 }])
   })
 
   it('owns a refused pull outcome and its failed Background job', async () => {

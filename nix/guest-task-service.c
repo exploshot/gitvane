@@ -1194,8 +1194,25 @@ static char *read_overlay_link(int directory, const char *name, off_t reported_s
 
 static unsigned long long overlay_copy_sequence;
 
-static int sync_overlay_file(int source, int target, const char *name, mode_t mode)
+static int overlay_original_entry(int original, const char *name, struct stat *metadata)
 {
+    if (original < 0) { return 0; }
+    if (fstatat(original, name, metadata, AT_SYMLINK_NOFOLLOW) == 0) { return 1; }
+    return errno == ENOENT ? 0 : -1;
+}
+
+static int sync_overlay_file(int source, int target, int original,
+    const char *name, mode_t mode)
+{
+    struct stat previous;
+    uid_t owner = PREVIEW_UID;
+    gid_t group = PREVIEW_GID;
+    int existed = overlay_original_entry(original, name, &previous);
+    if (existed < 0) { return -1; }
+    if (existed) {
+        owner = previous.st_uid;
+        group = previous.st_gid;
+    }
     int from = openat(source, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     if (from < 0) { return -1; }
     if (++overlay_copy_sequence == 0) { close(from); return -1; }
@@ -1219,6 +1236,7 @@ static int sync_overlay_file(int source, int target, const char *name, mode_t mo
         if (!copied) { break; }
     }
     copied = copied && count == 0
+        && fchown(to, owner, group) == 0
         && fchmod(to, mode & SETUP_PERMISSION_BITS) == 0
         && fsync(to) == 0;
     int from_closed = close(from) == 0;
@@ -1227,7 +1245,6 @@ static int sync_overlay_file(int source, int target, const char *name, mode_t mo
         unlinkat(target, stage, 0);
         return -1;
     }
-    struct stat previous;
     if (fstatat(target, name, &previous, AT_SYMLINK_NOFOLLOW) != 0) {
         if (errno != ENOENT) { unlinkat(target, stage, 0); return -1; }
     } else if (S_ISDIR(previous.st_mode) && remove_overlay_entry(target, name) != 0) {
@@ -1241,7 +1258,7 @@ static int sync_overlay_file(int source, int target, const char *name, mode_t mo
     return 0;
 }
 
-static int sync_overlay_directory(int source, int target)
+static int sync_overlay_directory(int source, int target, int original)
 {
     int opaque = overlay_directory_opaque(source);
     if (opaque < 0) { return -1; }
@@ -1290,38 +1307,71 @@ static int sync_overlay_directory(int source, int target)
         }
         if (S_ISDIR(metadata.st_mode)) {
             struct stat previous;
-            if (fstatat(target, name, &previous, AT_SYMLINK_NOFOLLOW) == 0
-                && !S_ISDIR(previous.st_mode)
+            uid_t owner = PREVIEW_UID;
+            gid_t group = PREVIEW_GID;
+            int original_exists = overlay_original_entry(original, name, &previous);
+            if (original_exists < 0) { closedir(changes); return -1; }
+            int prior = -1;
+            if (original_exists) {
+                owner = previous.st_uid;
+                group = previous.st_gid;
+                if (S_ISDIR(previous.st_mode)) {
+                    prior = openat(original, name,
+                        O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+                    if (prior < 0) { closedir(changes); return -1; }
+                }
+            }
+            int exists = fstatat(target, name, &previous, AT_SYMLINK_NOFOLLOW) == 0;
+            if (!exists && errno != ENOENT) {
+                if (prior >= 0) { close(prior); }
+                closedir(changes);
+                return -1;
+            }
+            if (exists && !S_ISDIR(previous.st_mode)
                 && remove_overlay_entry(target, name) != 0) {
+                if (prior >= 0) { close(prior); }
                 closedir(changes);
                 return -1;
             }
             if (mkdirat(target, name, metadata.st_mode & SETUP_PERMISSION_BITS) != 0
                 && errno != EEXIST) {
+                if (prior >= 0) { close(prior); }
                 closedir(changes);
                 return -1;
             }
             int from = openat(source, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
             int to = openat(target, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
             int copied = from >= 0 && to >= 0
-                && sync_overlay_directory(from, to) == 0
+                && sync_overlay_directory(from, to, prior) == 0
+                && fchown(to, owner, group) == 0
                 && fchmod(to, metadata.st_mode & SETUP_PERMISSION_BITS) == 0;
             if (from >= 0) { close(from); }
             if (to >= 0) { close(to); }
+            if (prior >= 0 && close(prior) != 0) { copied = 0; }
             if (!copied) { closedir(changes); return -1; }
             continue;
         }
         if (S_ISLNK(metadata.st_mode)) {
+            struct stat previous;
+            uid_t owner = PREVIEW_UID;
+            gid_t group = PREVIEW_GID;
+            int existed = overlay_original_entry(original, name, &previous);
+            if (existed < 0) { closedir(changes); return -1; }
+            if (existed) {
+                owner = previous.st_uid;
+                group = previous.st_gid;
+            }
             char *link = read_overlay_link(source, name, metadata.st_size);
             if (link == NULL) { closedir(changes); return -1; }
             int copied = remove_overlay_entry(target, name) == 0
-                && symlinkat(link, target, name) == 0;
+                && symlinkat(link, target, name) == 0
+                && fchownat(target, name, owner, group, AT_SYMLINK_NOFOLLOW) == 0;
             free(link);
             if (!copied) { closedir(changes); return -1; }
             continue;
         }
         if (!S_ISREG(metadata.st_mode)) { closedir(changes); return -1; }
-        if (sync_overlay_file(source, target, name, metadata.st_mode) != 0) {
+        if (sync_overlay_file(source, target, original, name, metadata.st_mode) != 0) {
             closedir(changes);
             return -1;
         }
@@ -1767,7 +1817,7 @@ static int sync_agent_overlay(pid_t child)
             prepared = 0;
         }
     }
-    if (prepared) { prepared = sync_overlay_directory(upper, next) == 0; }
+    if (prepared) { prepared = sync_overlay_directory(upper, next, worktree) == 0; }
     if (prepared) {
         prepared = prepare_overlay_manifest(staging, next, old, worktree, changes) == 0;
     }

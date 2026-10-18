@@ -458,6 +458,37 @@ describe('pull request inbox store', () => {
     expect(useMessagesStore().items.filter(item => item.identity.kind === 'pr-inbox-status-refresh')).toHaveLength(0)
   })
 
+  it('keeps a reconnecting account when its retry returns a provider ID', async () => {
+    const reconnect = inboxAccountStatus({ connectionId: 'github|reconnect', providerAccountId: null,
+      state: { kind: 'reconnectRequired' } })
+    const connected = inboxAccountStatus({ connectionId: reconnect.connectionId,
+      providerAccountId: 'provider_account:reconnected', state: { kind: 'complete' } })
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [inboxRow(1)], [reconnect])))
+    const store = usePullRequestInboxStore()
+    await store.load()
+    const rows = store.rows
+    mockCommands.listPullRequestInbox.mockResolvedValueOnce({ status: 'error',
+      error: { code: 'provider', message: 'Reconnect status unavailable' } })
+
+    await store.refreshAccountStatuses()
+
+    const messages = useMessagesStore()
+    const failures = messages.items.filter(item => item.identity.kind === 'pr-inbox-status-refresh')
+    expect(failures).toHaveLength(1)
+    mockCommands.listPullRequestInbox.mockClear().mockResolvedValue(ok(inboxPage('authored', [], [connected])))
+    await messages.act(failures[0]!.id)
+
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledOnce()
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledWith({
+      bucket: 'authored', filter: { query: null, includeDrafts: true }, limit: PR_INBOX_COUNT_ONLY_LIMIT,
+      providerAccountId: null, connectionId: reconnect.connectionId,
+    })
+    expect(store.accountStatuses).toEqual([connected])
+    expect(store.rows).toEqual(rows)
+    expect(messages.items.filter(item => item.identity.kind === 'pr-inbox-status-refresh')).toHaveLength(0)
+    expect(store.statusRefreshError).toBeNull()
+  })
+
   it('keeps rows and an existing toast stable across repeated background list failures', async () => {
     const store = usePullRequestInboxStore()
     await store.load()

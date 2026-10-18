@@ -162,8 +162,9 @@ function accountStatusScope(status: PrInboxAccountStatus): AccountStatusScope {
 }
 
 function matchesAccountStatusScope(status: PrInboxAccountStatus, scope: AccountStatusScope): boolean {
-  return status.providerAccountId === scope.providerAccountId
-    && (scope.connectionId === null || status.connectionId === scope.connectionId)
+  return scope.connectionId === null
+    ? status.providerAccountId === scope.providerAccountId
+    : status.connectionId === scope.connectionId
 }
 
 function statusRefreshMessageKey(bucket: PrInboxBucket, scope: AccountStatusScope): string {

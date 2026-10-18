@@ -6,6 +6,10 @@ const sources = {
   ...import.meta.glob<string>('/src/components/**/*.vue', { query: '?raw', import: 'default', eager: true }),
   ...import.meta.glob<string>('/src/composables/**/*.ts', { query: '?raw', import: 'default', eager: true }),
 }
+const migratedSources = {
+  ...import.meta.glob<string>('/src/stores/issueIntakeRequests.ts', { query: '?raw', import: 'default', eager: true }),
+  ...import.meta.glob<string>('/src/stores/reviewRepositoryGrantRecoveries.ts', { query: '?raw', import: 'default', eager: true }),
+}
 const ticketFiles = new Set([
   'GcCiInsights.vue', 'GcCouplingWarnings.vue', 'GcDashboardConnections.vue',
   'GcDependencyDiffInsights.vue', 'GcIssueHoverWorkspace.vue', 'GcJiraIssueActions.vue',
@@ -17,7 +21,10 @@ const ticketFiles = new Set([
   'useIssueIntakeRequests.ts', 'useOwnershipGaps.ts', 'usePullRequestFactRefresh.ts',
   'useReviewLineComments.ts', 'useReviewPaneLayout.ts', 'useStartPullRequest.ts',
 ])
-const MIN_TICKET_CONSUMERS = 24
+const migratedConsumers = new Map([
+  ['reportReviewRepositoryGrantRecoveries.ts', '/src/stores/reviewRepositoryGrantRecoveries.ts'],
+  ['useIssueIntakeRequests.ts', '/src/stores/issueIntakeRequests.ts'],
+])
 const PUBLISHER = /\b(?:[A-Za-z_$][\w$]*|use[A-Za-z_$][\w$]*Store\(\))\.(?:publish|report)[A-Z]\w*\s*\(|\b(?:toasts?|useToastStore\(\))\.show\s*\(|\buse(?:Messages|BackgroundTasks)Store\(\)\.(?:add|recordFailure|warn)\s*\(|\b(?:messages|tasks)\.(?:add|recordFailure|warn)\s*\(|\b(?:backgroundTasks|background)\.(?:warn|recordFailure)\s*\(|\b(?:[A-Za-z_$][\w$]*|useBackgroundTasksStore\(\))\.observeNotices\s*\(/g
 const STATUS_TASK = /\buse(?:Store|Background)StatusTask\s*\(\s*\{(.*?)\}\s*\)/gs
 const STATUS_FAILURE = /\b(?:failure|status)\s*:/
@@ -100,8 +107,10 @@ describe('NGG-1947 publication ownership', () => {
     const files = Object.entries(sources).filter(([path]) =>
       !path.includes('/__tests__/') && ticketFiles.has(path.slice(path.lastIndexOf('/') + 1)))
     const names = new Set(files.map(([path]) => path.slice(path.lastIndexOf('/') + 1)))
-    expect(names.size).toBeGreaterThanOrEqual(MIN_TICKET_CONSUMERS)
-    expect(files.length).toBeGreaterThanOrEqual(MIN_TICKET_CONSUMERS)
+    const activeConsumers = new Set([...ticketFiles].filter(name => !migratedConsumers.has(name)))
+    expect(names).toEqual(activeConsumers)
+    expect(files).toHaveLength(activeConsumers.size)
+    expect(new Set(Object.keys(migratedSources))).toEqual(new Set(migratedConsumers.values()))
     const sites = files.flatMap(([path, source]) => scripts(path, source)
       .flatMap(script => publicationSites(script).map(site => `${path}:${site}`)))
     expect(sites).toEqual([])

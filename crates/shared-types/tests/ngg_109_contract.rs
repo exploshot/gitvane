@@ -1013,7 +1013,7 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             "prunedRegistrations",
             "recoveredStagedPaths",
             "stagedPathOutcomes",
-            "unrecoveredStagedPaths",
+            "unrecoveredStagedPaths"
         ]
     );
     check!(

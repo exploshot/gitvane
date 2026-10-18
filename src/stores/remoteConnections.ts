@@ -103,6 +103,7 @@ function publishDisconnect(record: RemoteConnectionRecord): void {
   const subject = record.endpoint
   useMessagesStore().add({ key: remoteDisconnectMessageKey(subject),
     identity: { kind: 'remote-disconnect', subject }, severity: 'error',
+    failure: { kind: 'remote-disconnect', code: REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, repository: subject },
     source: record.host, text: REMOTE_DISCONNECT_COPY[health.reason](record.host),
     detail: health.cause === null ? undefined : remoteLossDetails(health.cause),
     action: { label: REMOTE_DISCONNECT_COPY.connectAgain,
@@ -487,7 +488,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         tasks.fail(task, message, retryAlways(() => { void this.reconnectAndOpen(endpoint) }), false, code)
         messages.add({ key: remoteDisconnectMessageKey(endpoint),
           identity: { kind: 'remote-disconnect', subject: endpoint },
-          failure: { kind: 'remote-connect', code }, severity: 'error',
+          failure: { kind: 'remote-disconnect', code, repository: endpoint }, severity: 'error',
           source: record.host, text: message,
           action: { label: REMOTE_DISCONNECT_COPY.connectAgain,
             run: async () => { await this.reconnectAndOpen(endpoint) } } })

@@ -1753,10 +1753,12 @@ static int recover_agent_overlays(void)
                 && metadata.st_uid == geteuid()
                 && (metadata.st_mode & 0777) == SETUP_DIRECTORY_MODE;
             int building = valid ? overlay_stage_has(cleanup, SETUP_MERGE_BUILDING) : 0;
-            if ((cleanup >= 0 && close(cleanup) != 0) || building < 0) {
+            int empty = valid && building == 0 ? overlay_stage_empty(cleanup) : 0;
+            if ((cleanup >= 0 && close(cleanup) != 0) || building < 0 || empty < 0) {
                 recovered = 0; break;
             }
-            if (building == 1 && remove_overlay_stage(worktree, entry->d_name) != 0) {
+            if ((building == 1 || empty == 1)
+                && remove_overlay_stage(worktree, entry->d_name) != 0) {
                 recovered = 0; break;
             }
         }

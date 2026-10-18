@@ -102,6 +102,7 @@ static int fail_overlay_rollback;
 static int fail_overlay_cleanup;
 static int fail_stage_cleanup;
 static int crash_after_first_install;
+static int crash_after_building_unlink;
 static int commit_failed;
 static int rollback_failures;
 static int overlay_installs;
@@ -212,7 +213,10 @@ static int fake_unlinkat(int directory, const char *name, int flags)
         errno = EIO;
         return -1;
     }
-    return unlinkat(directory, name, flags);
+    int removed = unlinkat(directory, name, flags);
+    if (removed == 0 && crash_after_building_unlink
+        && strcmp(name, SETUP_MERGE_BUILDING) == 0) { _exit(77); }
+    return removed;
 }
 static int mapped_path(const char *guest, char *host, size_t size)
 {
@@ -559,6 +563,11 @@ int main(int argc, char **argv)
                 if (agent_write("tracked.txt", "replacement") != 0) { return 64; }
                 fail_stage_cleanup = 1;
                 return sync_agent_overlay(getpid()) == 1 ? 0 : 65;
+            }
+            if (strcmp(argv[3], "crash-after-building-unlink") == 0) {
+                if (agent_write("tracked.txt", "replacement") != 0) { return 64; }
+                crash_after_building_unlink = 1;
+                return sync_agent_overlay(getpid()) == 0 ? 71 : 72;
             }
             if (strcmp(argv[3], "agent-cleanup-directory") == 0) {
                 char guest[4096];
@@ -1062,6 +1071,42 @@ class GuestSetupOverlayTests(unittest.TestCase):
             self.assertEqual(resumed.returncode, 0, resumed.stderr)
             self.assertEqual((root / 'worktree/tracked.txt').read_text(), 'replacement')
             self.assertEqual(len(list((root / 'worktree').glob('.gitvane-agent-cleanup-*'))), 0)
+
+    def test_cleanup_recovers_crash_after_building_marker_removal(self):
+        compiler = shutil.which('cc')
+        self.assertIsNotNone(compiler)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'worktree').mkdir()
+            (root / 'worktree/tracked.txt').write_text('original')
+            (root / 'run/gitvane').mkdir(parents=True)
+            upper = root / 'scratch/agent-setup-output/upper'
+            upper.mkdir(parents=True, mode=0o700)
+            upper.parent.chmod(0o700)
+            (upper / 'installed.txt').write_text('setup dependency')
+            (upper.parent / 'complete').write_text('1')
+            program = root / 'overlay-harness'
+            built = subprocess.run(
+                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+                 '-x', 'c', '-', '-o', str(program)],
+                input=setup_harness_source(), text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(built.returncode, 0, built.stderr)
+            crashed = subprocess.run([str(program), str(root), 'restore',
+                                      'crash-after-building-unlink'],
+                                     capture_output=True, text=True, check=False)
+            self.assertEqual(crashed.returncode, 77, crashed.stderr)
+            self.assertEqual((root / 'worktree/tracked.txt').read_text(), 'replacement')
+            cleanup = list((root / 'worktree').glob('.gitvane-agent-cleanup-*'))
+            self.assertEqual(len(cleanup), 1)
+            self.assertEqual(list(cleanup[0].iterdir()), [])
+            recovered = subprocess.run([str(program), str(root), 'recover'],
+                                       capture_output=True, text=True, check=False)
+            self.assertEqual(recovered.returncode, 0, recovered.stderr)
+            self.assertEqual(len(list((root / 'worktree').glob('.gitvane-agent-cleanup-*'))), 0)
+            again = subprocess.run([str(program), str(root), 'recover'],
+                                   capture_output=True, text=True, check=False)
+            self.assertEqual(again.returncode, 0, again.stderr)
 
     def test_agent_cleanup_directory_cannot_be_committed_as_a_stage(self):
         compiler = shutil.which('cc')

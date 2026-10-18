@@ -524,6 +524,7 @@ describe('GcConflictResolutionPanel states', () => {
     expect(wrapper.find('[data-conflict-retry]').exists()).toBe(false)
     expect(published[0]?.action).toBeDefined()
     expect(wrapper.text()).not.toContain(failure.message)
+    expect(wrapper.text()).not.toContain(CONFLICT_COPY.idle)
   })
 
   it('stays idle without a repository', async () => {

@@ -90,6 +90,11 @@ function reviewPageFailureKey(context: WorkspaceReview, headOid: string, section
   return `provider-review-page:${JSON.stringify([reviewScope(context), headOid, section, cursor])}`
 }
 
+function reviewPageLimit(context: WorkspaceReview, section: ProviderReviewSection): number {
+  return section === 'files' && useProvidersStore().accounts.find(account => account.connectionId === context.connectionId)?.kind === 'gitHub'
+    ? GITHUB_CHANGED_FILES_PAGE_LIMIT : PROVIDER_PAGE_LIMIT
+}
+
 function reviewFailurePrefix(kind: string, context: WorkspaceReview, headOid: string): string {
   return `${kind}:${JSON.stringify([reviewScope(context), headOid]).slice(0, -1)},`
 }
@@ -764,7 +769,8 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       const available = retryableReviewPage(context, headOid)
       if (available === null || !this.available(available.record) || !await this.load(available.id)) return
       let current = retryableReviewPage(context, headOid)
-      for (let page = 0; page <= PROVIDER_PAGE_LIMIT; page += 1) {
+      const pageLimit = reviewPageLimit(context, section)
+      for (let page = 0; page <= pageLimit; page += 1) {
         if (current === null || current.record.detail === null) return
         const next = current.record.detail[section].nextCursor
         if (next === null) {
@@ -787,8 +793,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         || (section === 'files' && record.filesPaging)) return false
       const cursor = detail[section].nextCursor
       if (cursor === null) return false
-      const pageLimit = section === 'files' && useProvidersStore().accounts.find(account => account.connectionId === record.context.connectionId)?.kind === 'gitHub'
-        ? GITHUB_CHANGED_FILES_PAGE_LIMIT : PROVIDER_PAGE_LIMIT
+      const pageLimit = reviewPageLimit(record.context, section)
       if (record.pageCounts[section] >= pageLimit && cursor !== retryCursor) {
         if (section === 'files') record.filesPageError = null
         const headOid = detail.request.headOid

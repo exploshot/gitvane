@@ -191,7 +191,7 @@ function requestBreakLease(leaseId: string): void {
       </div>
       <GcEmptyState v-if="repoPath === null" icon="folder" :line="WORKTREE_COPY.idle" />
       <GcRepositoryUnavailableState v-else-if="loadState === 'error' && unavailableScope !== 'worktree' && store.error !== null && isRepositoryScopeUnavailableCode(store.error.code)" reason="repository" />
-      <GcEmptyState v-else-if="loadState === 'error'" icon="folder" :line="WORKTREE_COPY.idle" />
+      <div v-else-if="loadState === 'error'" />
       <p v-else-if="!repositoryReady" role="status" class="text-tx3">{{ WORKTREE_COPY.repositoryLoading }}</p>
       <template v-else>
         <form class="flex flex-col gap-gc-8" @submit.prevent="createWorktree">

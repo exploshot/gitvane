@@ -246,7 +246,7 @@ function onInput(event: Event): void {
       v-else-if="error || file === undefined"
       class="code-scroll"
     >
-      <div v-if="loading" />
+      <div v-if="loading || error" />
       <GcEmptyState v-else icon="folder" :line="DIFF_COPY.empty" />
     </div>
     <div

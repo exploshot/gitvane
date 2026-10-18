@@ -1166,6 +1166,36 @@ describe('auto-paging the files section', () => {
     expect(messages.items.find(item => item.text === PROVIDER_COPY.pageLimit)?.action?.label).toBe(PROVIDER_COPY.openProvider)
   })
 
+  it('reaches a failed GitHub file cursor beyond the provider page limit on Retry', async () => {
+    const reviews = useReviewTabsStore()
+    const id = open()
+    commands.getProviderReview.mockImplementation(async () => {
+      const detail = review()
+      detail.files.nextCursor = 'files-page-2'
+      return { status: 'ok', data: detail }
+    })
+    commands.loadProviderReviewPage.mockImplementation(async (_repository: ProviderRepository, _number: number,
+      _head: string, _section: ProviderReviewSection, cursor: string) => {
+      const page = Number(cursor.slice('files-page-'.length))
+      return { status: 'ok', data: { kind: 'files', page: {
+        items: [changedFile(`provider-${page}.ts`)],
+        nextCursor: page === GITHUB_CHANGED_FILES_PAGE_LIMIT ? null : `files-page-${page + 1}`,
+      } } }
+    })
+    await reviews.load(id)
+    const record = reviews.records[id]
+    if (record === undefined || record.detail === null) throw new Error('Review record fixture missing')
+    record.detail.files.nextCursor = `files-page-${GITHUB_CHANGED_FILES_PAGE_LIMIT}`
+    record.pageCounts.files = GITHUB_CHANGED_FILES_PAGE_LIMIT - 1
+    record.filesPageError = 'File page unavailable'
+    await reviews.retryPage(record.context, HEAD, 'files', `files-page-${GITHUB_CHANGED_FILES_PAGE_LIMIT}`)
+    expect(record.filesPageError).toBeNull()
+    expect(record.detail.files.nextCursor).toBeNull()
+    expect(record.pageCounts.files).toBe(GITHUB_CHANGED_FILES_PAGE_LIMIT)
+    expect(commands.loadProviderReviewPage).toHaveBeenCalledTimes(GITHUB_CHANGED_FILES_PAGE_LIMIT - 1)
+    expect(commands.loadProviderReviewPage.mock.calls.map(call => call[4])).toContain(`files-page-${GITHUB_CHANGED_FILES_PAGE_LIMIT}`)
+  })
+
   it('publishes one failure when a provider file page fails', async () => {
     const reviews = useReviewTabsStore(), tasks = useBackgroundTasksStore(), messages = useMessagesStore()
     const id = open()

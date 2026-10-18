@@ -185,7 +185,7 @@ watch(() => [props.repoPath, props.scopeRepoPath, props.sourceWorktreePath, prop
       <div class="flex min-h-0 min-w-0 flex-1 flex-col">
         <GcEmptyState v-if="loadState === 'idle'" data-conflict-idle icon="fileDiff" :line="CONFLICT_COPY.idle" />
         <GcRepositoryUnavailableState v-else-if="loadState === 'error' && error !== null && isRepositoryPathUnavailableCode(error.code)" reason="path" />
-        <GcEmptyState v-else-if="loadState === 'error'" icon="fileDiff" :line="CONFLICT_COPY.idle" />
+        <div v-else-if="loadState === 'error'" />
         <div v-else-if="loadState === 'loading'" />
         <p v-else-if="readyToContinue" role="status" data-conflict-ready class="p-gc-12 text-gc-13 text-green">
           {{ rebaseRequest !== null ? CONFLICT_COPY.readyRebase : CONFLICT_COPY.readyMerge }}

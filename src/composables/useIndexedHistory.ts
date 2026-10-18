@@ -197,7 +197,9 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     const attempts = (transientRangeAttempts.get(rangeKey) ?? 0) + 1
     transientRangeAttempts.set(rangeKey, attempts)
     if (attempts >= INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS) {
-      failRange(rangeKey, first, count, errorMessage(reason, INDEX_COPY.rangeUnavailable), reason, code, true)
+      const terminal = { code: isJobCancelled(reason) || isJobSuperseded(reason) ? INDEX_RECOVERY_ERROR_CODE : code,
+        message: errorMessage(reason, INDEX_COPY.rangeUnavailable) }
+      failRange(rangeKey, first, count, terminal.message, terminal, terminal.code, true)
       return
     }
     rangeTimer ??= setTimeout(() => { rangeTimer = null; schedule() }, INDEX_POLL_MS * INDEX_RETRY_MULTIPLIER ** (attempts - 1))
@@ -273,8 +275,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
           return
         }
         if (isJobCancelled(result.error) || isJobSuperseded(result.error)) {
-          queueProgress()
-          rangeTimer ??= setTimeout(() => { rangeTimer = null; schedule() }, INDEX_RECOVERY_MS)
+          retryRange(rangeKey, first, count, result.error)
           return
         }
         failRange(rangeKey, first, count, errorMessage(result.error, INDEX_COPY.rangeUnavailable), result.error, result.error.code)
@@ -334,8 +335,9 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
           code: INDEX_BUSY_ERROR_CODE, message: errorMessage(reason, INDEX_COPY.rangeUnavailable),
         }, code)
       } else if (isJobSuperseded(reason) || isJobCancelled(reason)) {
-        queueProgress()
-        rangeTimer ??= setTimeout(() => { rangeTimer = null; schedule() }, INDEX_RECOVERY_MS)
+        retryRange(rangeKey, first, count, reason instanceof IpcApiError ? reason.ipcError : {
+          code: code ?? INDEX_RECOVERY_ERROR_CODE, message: errorMessage(reason, INDEX_COPY.rangeUnavailable),
+        }, code)
       } else {
         failRange(rangeKey, first, count, errorMessage(reason, INDEX_COPY.rangeUnavailable), reason instanceof IpcApiError ? reason.ipcError : null, ipcErrorCode(reason))
       }

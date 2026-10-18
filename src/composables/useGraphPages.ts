@@ -93,15 +93,16 @@ export function useGraphPages() {
   let ownedScope = scope()
 
   async function requestCancellation(job: JobId, context: string, cancellation: number): Promise<void> {
-    const current = () => !disposed && cancellation === generation && context === scope()
-    const retry = () => requestCancellation(job, context, cancellation)
+    const available = () => !disposed && context === scope()
+    const current = () => available() && cancellation === generation
+    const retry = () => requestCancellation(job, context, generation)
     const messageKey = cancellationFailureKey(context, job)
     const source = { kind: 'component-progress' as const, repoPath: repository.repoPath,
       subject: GRAPH_PAGES.loading, identityKey: messageKey }
     const failed = (message: string, code?: string) => {
       reportFailure(message, context, retry, messageKey)
       useBackgroundTasksStore().recordFailure(source, message, {
-        available: current, run: () => { void retry() },
+        available, run: () => { void retry() },
       }, false, code, messageKey)
     }
     try {

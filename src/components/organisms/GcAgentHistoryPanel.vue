@@ -5,9 +5,8 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { useBackgroundStatusRequest, useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useAgentRunsStore } from '@/stores/agentRuns'
-import { getModelPoolObservability, readAgentArtifactChunk } from '@/api/agentRuns'
+import { readAgentArtifactChunk } from '@/api/agentRuns'
 import {
   AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_HISTORY_DOWNLOAD_URL_LIFETIME_MS,
   AGENT_HISTORY_MAX_ARTIFACT_BYTES, AGENT_POOL_OBSERVABILITY_REFRESH_MS, AGENT_RUN_COPY,
@@ -18,17 +17,7 @@ import type { AgentArtifact, AgentRunDetail, AgentRunId, LimitSignal, ModelPoolO
 const props = defineProps<{ runId: AgentRunId; revision: number }>()
 const emit = defineEmits<{ state: [value: { phase: 'loading' | 'ready' | 'unavailable' | 'error'; detail: AgentRunDetail | null }] }>()
 const detail = ref<AgentRunDetail | null>(null)
-const backgroundTasks = useBackgroundTasksStore()
 const agentRuns = useAgentRunsStore()
-backgroundTasks.observeNotices(() => detail.value, value => {
-  if (value === null) return []
-  if (value.worktreeAvailability === 'removed' || value.worktreeAvailability === 'missing' || value.worktreeAvailability === 'unavailable') {
-    return [{ kind: 'warning', start: { kind: 'agentRuns', subject: AGENT_RUN_COPY.history,
-      identityKey: `${value.run.runId}:worktree` },
-    message: value.worktreeAvailability === 'removed' ? AGENT_RUN_COPY.worktreeRemoved : AGENT_RUN_COPY.worktreeMissing }]
-  }
-  return []
-})
 const phase = ref<'loading' | 'ready' | 'unavailable' | 'error'>('loading')
 const loadingMore = ref(false)
 const error = ref<string | null>(null)
@@ -36,7 +25,7 @@ const downloading = ref<string | null>(null)
 const { value: pool, phase: poolPhase, reload: loadPool, retry: retryPool } = useBackgroundStatusRequest<ModelPoolObservability>({
   kind: 'component-progress', subject: () => AGENT_RUN_COPY.poolLoading,
   identityKey: () => JSON.stringify([props.runId, props.revision]),
-  request: () => getModelPoolObservability(props.runId),
+  request: current => agentRuns.loadModelPool(props.runId, current, () => retryPool()),
   unavailable: 'unavailable', failureMessage: AGENT_RUN_COPY.poolUnavailable,
 })
 const availablePool = computed(() => {

@@ -2,15 +2,16 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 
 import {
-  AgentRunApiError, cancelAgentRun, getAgentRun, getAgentRunDetail, getAgentRunReplay, listAgentRuns,
+  AgentRunApiError, cancelAgentRun, getAgentRun, getAgentRunDetail, getAgentRunReplay, getModelPoolObservability, listAgentRuns,
   listAgentWorktreeOwners, pauseAgentRun, resumeAgentRun, subscribeAgentRuns,
 } from '@/api/agentRuns'
 import { AGENT_RUN_ALREADY_ADMITTED_CODE, AGENT_RUN_COPY, AGENT_RUN_GROUPS, AGENT_RUN_MESSAGE_IDENTITY, AGENT_RUN_PAGE_LIMIT, agentRunGroup, agentRunUnavailableReason } from '@/constants/agentRuns'
 import { FLOW_COPY } from '@/constants/flows'
 import { useMessagesStore } from '@/stores/messages'
+import { errorMessage, ipcErrorCode, isJobSuperseded } from '@/utils/ipcError'
 import { isRepositoryUnavailableCode, REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
 import type { AgentRunGroup } from '@/constants/agentRuns'
-import type { AgentRun, AgentRunDetail, AgentRunEvent, AgentRunId, AgentWorktreeOwnership } from '@/types/generated/bindings'
+import type { AgentRun, AgentRunDetail, AgentRunEvent, AgentRunId, AgentWorktreeOwnership, ModelPoolObservability } from '@/types/generated/bindings'
 
 export type AgentRunsPhase = 'idle' | 'loading' | 'ready' | 'repositoryUnavailable' | 'authorization' | 'error'
 export type AgentRunAction = 'pause' | 'resume' | 'checkInbox' | 'cancel'
@@ -56,6 +57,23 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
       source: AGENT_RUN_COPY.history, text: AGENT_RUN_COPY.downloadFailed })
   }
 
+  async function loadModelPool(runId: AgentRunId, isCurrent: () => boolean, retry: () => void): Promise<ModelPoolObservability> {
+    try {
+      return await getModelPoolObservability(runId)
+    } catch (reason: unknown) {
+      if (isCurrent() && !isJobSuperseded(reason)) {
+        const identity = AGENT_RUN_MESSAGE_IDENTITY.pool(runId)
+        useMessagesStore().add({ key: identity,
+          identity: { kind: 'agent-run', subject: identity },
+          failure: { kind: 'agent-run', code: ipcErrorCode(reason) }, severity: 'error',
+          source: AGENT_RUN_COPY.poolLoading, text: errorMessage(reason, AGENT_RUN_COPY.poolUnavailable),
+          action: { label: AGENT_RUN_COPY.poolRetry, disabled: () => !isCurrent(),
+            run: async () => { if (isCurrent()) retry() } } })
+      }
+      throw reason
+    }
+  }
+
   function publishMissingRun(path: string, runId: AgentRunId): void {
     if (reportedMissingRuns.has(runId)) return
     reportedMissingRuns.add(runId)
@@ -79,6 +97,16 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
     const currentRead = () => isCurrent() && repositoryPath.value === repository && generation === epoch
     try {
       const detail = await getAgentRunDetail(runId, afterStepSequence, afterArtifactId)
+      if (currentRead() && (detail.worktreeAvailability === 'removed'
+        || detail.worktreeAvailability === 'missing' || detail.worktreeAvailability === 'unavailable')) {
+        const key = AGENT_RUN_MESSAGE_IDENTITY.worktree(runId)
+        const text = detail.worktreeAvailability === 'removed' ? AGENT_RUN_COPY.worktreeRemoved : AGENT_RUN_COPY.worktreeMissing
+        const messages = useMessagesStore()
+        if (!messages.items.some(item => item.key === key && item.text === text)) {
+          messages.add({ key, identity: { kind: 'agent-run', subject: key },
+            severity: 'warning', source: AGENT_RUN_COPY.history, text })
+        }
+      }
       return detail
     } catch (reason: unknown) {
       if (currentRead()) {
@@ -317,5 +345,5 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
   }
 
   return { repositoryPath, phase, error: message, runs, owners, lastSequence, pending, groupedRuns,
-    open, stop, act, reportArtifactDownloadFailure, loadRunHistory, reconcileSelectedRun }
+    open, stop, act, reportArtifactDownloadFailure, loadModelPool, loadRunHistory, reconcileSelectedRun }
 })

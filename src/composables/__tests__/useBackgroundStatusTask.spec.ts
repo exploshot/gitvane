@@ -111,7 +111,7 @@ it('leaves a superseded status request loading and abandons its task', async () 
   expect(store.failures).toHaveLength(0)
 })
 
-it('publishes one request failure from the background task store with the full consumer mounted', async () => {
+it('records a request failure without publishing it from generic background tracking', async () => {
   const pinia = createPinia()
   const tasks = useBackgroundTasksStore(pinia)
   const createStatusRequest = vi.spyOn(tasks, 'createStatusRequest')
@@ -127,7 +127,7 @@ it('publishes one request failure from the background task store with the full c
   await flushPromises()
   expect(createStatusRequest).toHaveBeenCalledOnce()
   const messages = useMessagesStore(pinia).items.filter(item => item.text === 'offline')
-  expect(messages).toHaveLength(1)
-  expect(messages[0]?.count).toBe(1)
+  expect(messages).toHaveLength(0)
+  expect(tasks.failures.filter(failure => failure.message === 'offline')).toHaveLength(1)
   wrapper.unmount()
 })

@@ -1,7 +1,8 @@
 import { isRecord } from '@/composables/validation'
+import { FULL_OID_PATTERN } from '@/constants/oid'
 import type { FetchOutcome } from '@/types/generated/bindings'
 
-const validOid = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{40}$/i.test(value)
+const validOid = (value: unknown): value is string => typeof value === 'string' && FULL_OID_PATTERN.test(value)
 const isRefUpdate = (value: unknown): boolean => isRecord(value)
   && typeof value.refName === 'string' && validOid(value.oldOid) && validOid(value.newOid)
 

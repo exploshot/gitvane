@@ -3,6 +3,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { useMessagesStore } from '@/stores/messages'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRepositoryInsights from '@/components/organisms/GcRepositoryInsights.vue'
@@ -297,6 +298,28 @@ describe('repository insights', () => {
       severity: 'error', text: 'validation: Invalid date range', count: 1,
     })])
     expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(false)
+  })
+
+  it('does not journal a superseded index read', async () => {
+    commands.getCommitIndexStatus.mockResolvedValueOnce({ status: 'error', error: {
+      code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'old index read',
+    } })
+    const wrapper = mountInsights()
+    await flushPromises()
+    expect(wrapper.find('[data-ui="insights.failure"]').exists()).toBe(false)
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+  })
+
+  it('does not journal a rejected superseded activity read', async () => {
+    commands.getRepositoryActivity.mockRejectedValueOnce({
+      code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'old activity read',
+    })
+    const wrapper = mountInsights()
+    await flushPromises()
+    expect(wrapper.find('[data-ui="insights.failure"]').exists()).toBe(false)
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
   })
 
   it.each([null, ''])('reports one malformed index snapshot through its store (%s)', async snapshot => {

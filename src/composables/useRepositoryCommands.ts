@@ -15,11 +15,12 @@ import { commands } from '@/api/ipcCommands'
 import type { FetchOutcome, IpcError, JobId, PullOutcome, PullPolicy, PushOutcome, RemoteEntry, Result } from '@/types/generated/bindings'
 import { ephemeralJobId, issueJobId } from '@/utils/jobId'
 import { isFetchOutcome } from '@/composables/fetchOutcome'
+import { FULL_OID_PATTERN } from '@/constants/oid'
 
 const FETCH_JOB_PREFIX = 'fetch:'
 const PUSH_JOB_PREFIX = 'push:'
 
-const validOid = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{40}$/i.test(value)
+const validOid = (value: unknown): value is string => typeof value === 'string' && FULL_OID_PATTERN.test(value)
 
 export function useRepositoryCommands() {
   const repository = useRepositoryStore()

@@ -118,7 +118,7 @@ export interface StatusRequestSource<T> {
   kind: BackgroundTaskKind
   subject: () => string
   identityKey: () => string
-  request: () => Promise<T>
+  request: (current: () => boolean) => Promise<T>
   unavailable: T
   failureMessage: string
 }
@@ -471,7 +471,8 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       }
       active.value = true
       try {
-        const result = await source.request()
+        const result = await source.request(() => !disposed && sequence === requestSequence
+          && !queued && identityKey === source.identityKey())
         if (disposed || sequence !== requestSequence || queued || identityKey !== source.identityKey()) return
         value.value = result
         phase.value = result === source.unavailable ? 'unavailable' : 'ready'
@@ -497,6 +498,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       subject: source.subject, identityKey: source.identityKey,
       failure: () => failure.value, failureCode: () => failureCode.value,
       cancelled: () => cancelled.value,
+      publishMessage: false,
       retry: () => {
         const identityKey = source.identityKey()
         return { available: () => !disposed && identityKey === source.identityKey(),
@@ -791,7 +793,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     for (const callback of callbacks) callback()
   }
 
-  function createHandle() {
+  function createTrackingHandle() {
     let activeId: BackgroundTaskId | null = null
     const abandonActive = (id: BackgroundTaskId | null = activeId): void => {
       if (id === null) return
@@ -807,9 +809,8 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       settle(id)
       if (activeId === id) activeId = null
     }
-    const failActive = (id: BackgroundTaskId, message: string, retry: BackgroundTaskRetry | null, code?: string,
-      publishMessage = true): void => {
-      fail(id, message, retry, publishMessage, code)
+    const failActive = (id: BackgroundTaskId, message: string, retry: BackgroundTaskRetry | null, code?: string): void => {
+      fail(id, message, retry, false, code)
       if (activeId === id) activeId = null
     }
     return { begin: beginActive, settle: settleActive, fail: failActive, abandon: abandonActive }
@@ -861,5 +862,5 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     if (task !== undefined && (task.subject === null || Number(task.subject) < revision)) task.subject = String(revision)
   }
 
-  return { tasks, failures: history, running, queued, completed, begin, reveal, setPhase, observeStatus, bindStatus, createStatusRequest, observeNotices, observeGaps, setJob, submitted, report, setCancelling, describe, settle, abandon, finishClone, abandonOwner, fail, warn, recordFailure: publishFailure, recordIndexingFailure, subscribeHistoryProgress, createHandle, openCompletedClone, cancel, dismiss, retry, track, trackMailboxRefresh, updateMailboxRefreshRevision }
+  return { tasks, failures: history, running, queued, completed, begin, reveal, setPhase, observeStatus, bindStatus, createStatusRequest, observeNotices, observeGaps, setJob, submitted, report, setCancelling, describe, settle, abandon, finishClone, abandonOwner, fail, warn, recordFailure: publishFailure, recordIndexingFailure, subscribeHistoryProgress, createTrackingHandle, openCompletedClone, cancel, dismiss, retry, track, trackMailboxRefresh, updateMailboxRefreshRevision }
 })

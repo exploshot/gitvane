@@ -4,6 +4,7 @@ import { commands } from '@/api/ipcCommands'
 import { INSIGHTS_COPY, INSIGHTS_MESSAGE_IDENTITY } from '@/constants/repositoryInsights'
 import { REMOTE_SESSION_ERROR_CODES, REPOSITORY_GONE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { useMessagesStore } from '@/stores/messages'
+import { isJobSuperseded } from '@/utils/ipcError'
 import type { ActivityQuery, IpcError, RepositoryActivity } from '@/types/generated/bindings'
 
 interface IndexRead {
@@ -19,7 +20,8 @@ interface ActivityRead {
 export const useRepositoryInsightsStore = defineStore('repositoryInsights', {
   actions: {
     reportReadFailure(path: string, error: IpcError, current: () => boolean): void {
-      if (!current() || REPOSITORY_GONE_ERROR_CODES.has(error.code) || REMOTE_SESSION_ERROR_CODES.has(error.code)) return
+      if (!current() || isJobSuperseded(error) || REPOSITORY_GONE_ERROR_CODES.has(error.code)
+        || REMOTE_SESSION_ERROR_CODES.has(error.code)) return
       useMessagesStore().add({ key: JSON.stringify([INSIGHTS_MESSAGE_IDENTITY, path, error.code]),
         severity: 'error', source: INSIGHTS_COPY.heading, text: `${error.code}: ${error.message}` })
     },
@@ -31,9 +33,11 @@ export const useRepositoryInsightsStore = defineStore('repositoryInsights', {
           if (typeof snapshot !== 'string' || snapshot.length === 0) throw new Error(INSIGHTS_COPY.failed)
           return { snapshot, error: null }
         }
+        if (isJobSuperseded(result.error)) return { snapshot: null, error: null }
         this.reportReadFailure(path, result.error, current)
         return { snapshot: null, error: result.error }
-      } catch {
+      } catch (reason) {
+        if (isJobSuperseded(reason)) return { snapshot: null, error: null }
         const error: IpcError = { code: 'ipc', message: INSIGHTS_COPY.failed }
         this.reportReadFailure(path, error, current)
         return { snapshot: null, error }
@@ -46,9 +50,11 @@ export const useRepositoryInsightsStore = defineStore('repositoryInsights', {
           if (result.data === null || result.data === undefined) throw new Error(INSIGHTS_COPY.failed)
           return { data: result.data, error: null }
         }
+        if (isJobSuperseded(result.error)) return { data: null, error: null }
         this.reportReadFailure(path, result.error, current)
         return { data: null, error: result.error }
-      } catch {
+      } catch (reason) {
+        if (isJobSuperseded(reason)) return { data: null, error: null }
         const error: IpcError = { code: 'ipc', message: INSIGHTS_COPY.failed }
         this.reportReadFailure(path, error, current)
         return { data: null, error }

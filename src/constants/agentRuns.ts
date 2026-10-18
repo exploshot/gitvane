@@ -5,6 +5,8 @@ export const AGENT_RUN_PAGE_LIMIT = 100
 export const AGENT_RUN_MESSAGE_IDENTITY = {
   history: (repository: string | null, runId: string, failure: string) =>
     JSON.stringify(['agent-run-history', repository, runId, failure]),
+  pool: (runId: string) => JSON.stringify(['agent-model-pool', runId]),
+  worktree: (runId: string) => JSON.stringify(['agent-run-worktree', runId]),
 } as const
 export const AGENT_RUN_ALREADY_ADMITTED_CODE = 'agent_run_already_admitted'
 export const AGENT_HISTORY_CHUNK_MAX_BYTES = 64 * 1024

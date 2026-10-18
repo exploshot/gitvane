@@ -1,8 +1,9 @@
 import { isRecord } from '@/composables/validation'
+import { FULL_OID_PATTERN } from '@/constants/oid'
 import { PUSH_WARNING_COPY } from '@/constants/pushWarnings'
 import type { PushOutcome } from '@/types/generated/bindings'
 
-const validOid = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{40}$/i.test(value)
+const validOid = (value: unknown): value is string => typeof value === 'string' && FULL_OID_PATTERN.test(value)
 
 export function isPushOutcome(value: unknown, remoteName: string, branchName: string): value is PushOutcome {
   return isRecord(value) && value.remoteName === remoteName && value.branchName === branchName

@@ -1244,6 +1244,18 @@ async fn stop_acknowledges_blocked_live_work_in_each_phase() {
         let mut driver = if phase == FlowNodeType::DeliveryIntegrate {
             let review = service.start(id.clone(), 1, package()).await.expect("review checkpoint");
             assert_eq!(review.state, FlowExecutionState::WaitingReview);
+            assert_eq!(
+                store
+                    .get_flow_execution(review.id.clone())
+                    .await
+                    .expect("stored review checkpoint"),
+                review
+            );
+            let previous_driver = store
+                .try_lock_flow_execution_driver(&review.id)
+                .expect("inspect review driver lock")
+                .expect("review driver released before approval");
+            drop(previous_driver);
             let service = Arc::clone(&service);
             tokio::spawn(async move { service.approve(review.id, review.revision).await })
         } else {
@@ -1253,7 +1265,10 @@ async fn stop_acknowledges_blocked_live_work_in_each_phase() {
         };
         tokio::time::timeout(PHASE_ENTRY_DEADLINE, async {
             tokio::select! {
-                result = &mut driver => panic!("driver exited before {phase:?} entered: {result:?}"),
+                result = &mut driver => {
+                    let stored = store.list_flow_executions(id.clone()).await;
+                    panic!("driver exited before {phase:?} entered: {result:?}; stored: {stored:#?}");
+                }
                 () = runner.entered.notified() => {}
             }
         })

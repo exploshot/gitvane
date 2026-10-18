@@ -4723,7 +4723,9 @@ async fn launch_with_published_setup_image(change: RestoreChangeKind) {
     let architecture =
         shared_types::microvm::host_guest_architecture().expect("supported host architecture");
     let fixture = Fixture::new(None);
-    *fixture.doorbell_reply.lock().expect("reply") = guest_frame(GUEST_ACK);
+    let mut reply = guest_frame(GUEST_ACK);
+    reply.extend_from_slice(&guest_frame(&[GUEST_EXIT_KIND, 0, 0, 0, 0, SETUP_SUCCESS_CODE]));
+    *fixture.doorbell_reply.lock().expect("reply") = reply;
     let requests = Arc::clone(&fixture.doorbell_requests);
     let (_lease, worktree_handle) = contained_service(&fixture);
     let cache = Arc::new(AgentEnvironmentCache::open(fixture._root.path()).expect("cache"));

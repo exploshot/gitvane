@@ -271,13 +271,17 @@ struct Fixture {
 impl Fixture {
     fn plan(&self) -> DevicePlan {
         let plan = DevicePlan::from_spec(&self.spec).expect("plan");
-        let metadata = plan.share_file().metadata().expect("held share metadata");
+        self.record_share_identity(plan.share_file());
+        plan
+    }
+
+    fn record_share_identity(&self, share: &fs::File) {
+        let metadata = share.metadata().expect("held share metadata");
         fs::write(
             self.root.path().join(SHARE_IDENTITY_FILE),
             format!("{} {}", metadata.dev(), metadata.ino()),
         )
         .expect("held share identity");
-        plan
     }
 }
 
@@ -948,6 +952,7 @@ fn restored_setup_skips_linux_snapshot_allocation_and_preserves_source() {
     let share = fs::File::open(fixture.root.path().join("share")).expect("open share");
     let restored_plan = DevicePlan::from_spec_with_restored_source(&fixture.spec, &share, &source)
         .expect("restored setup plan");
+    fixture.record_share_identity(restored_plan.share_file());
     let setup_template =
         fixture.runtime.join("snapshots").join(sidecars.snapshot_key(&restored_plan));
     assert!(source.metadata().expect("source allocation").blocks() > 0);

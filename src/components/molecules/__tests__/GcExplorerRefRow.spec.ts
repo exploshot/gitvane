@@ -200,26 +200,36 @@ function mountRow(branch: BranchRef) {
   return mount(GcExplorerRefRow, { props: { branch }, global: { stubs: { teleport: true } } })
 }
 
-it.each(['clean', 'ignored'])('deletes a %s linked branch from its context menu and offers undo', async cleanliness => {
+it.each([
+  { cleanliness: 'clean', verdictKind: 'landed' },
+  { cleanliness: 'ignored', verdictKind: 'landed' },
+  { cleanliness: 'clean', verdictKind: 'fresh' },
+  { cleanliness: 'ignored', verdictKind: 'fresh' },
+] as const)('deletes a $cleanliness linked $verdictKind branch from its context menu and offers undo', async ({ cleanliness, verdictKind }) => {
   primeStore()
   const repository = useRepositoryStore()
   vi.spyOn(repository, 'refreshRepository').mockResolvedValue(true)
   const worktreePath = '/repo-topic'
+  const removableBranch = verdictKind === 'fresh'
+    ? { ...localBranch, targetSha: headBranch.targetSha }
+    : localBranch
   const worktrees = [{ row: { worktree: { path: worktreePath, branchName: localBranch.name,
-    headOid: localBranch.targetSha, locked: false, lockReason: null, prunable: false }, state: null, error: null },
+    headOid: removableBranch.targetSha, locked: false, lockReason: null, prunable: false }, state: null, error: null },
   dirtyCount: 0, missing: false }]
-  const verdict = { kind: 'landed', evidence: { equivalence: 'reachable', baseTipOid: headBranch.targetSha, matched: [] } }
+  const verdict = verdictKind === 'fresh'
+    ? { kind: 'fresh' }
+    : { kind: 'landed', evidence: { equivalence: 'reachable', baseTipOid: headBranch.targetSha, matched: [] } }
   commands.classifyBranchHygiene.mockResolvedValue({ status: 'ok', data: { entries: [{
-    branchName: localBranch.name, tipOid: localBranch.targetSha, verdict,
+    branchName: localBranch.name, tipOid: removableBranch.targetSha, verdict,
     worktrees: [{ path: worktreePath, isCurrent: false, locked: false, cleanliness }],
   }] } })
   commands.removeBranchAndWorktree.mockResolvedValue({ status: 'ok', data: {
     branchName: localBranch.name, removedWorktreePath: worktreePath, backupRef: 'refs/ngg/branch-removal/topic',
   } })
   commands.undoBranchRemoval.mockResolvedValue({ status: 'ok', data: {
-    branchName: localBranch.name, restoredTipOid: localBranch.targetSha,
+    branchName: localBranch.name, restoredTipOid: removableBranch.targetSha,
   } })
-  const wrapper = mount(GcExplorerRefRow, { props: { branch: localBranch, worktrees }, global: { stubs: { teleport: true } } })
+  const wrapper = mount(GcExplorerRefRow, { props: { branch: removableBranch, worktrees }, global: { stubs: { teleport: true } } })
   await wrapper.get('[data-ui="explorer-ref"]').trigger('contextmenu', { clientX: 20, clientY: 20 })
   await itemFor(wrapper.findAll('[role="menuitem"]'), BRANCH_ACTION_COPY.removeLinkedBranch).trigger('click')
   await flushPromises()
@@ -227,7 +237,7 @@ it.each(['clean', 'ignored'])('deletes a %s linked branch from its context menu 
   await wrapper.get('[data-ui="branch-action.confirm-removal"]').trigger('click')
   await flushPromises()
   expect(commands.removeBranchAndWorktree).toHaveBeenCalledWith(REPO_PATH, headBranch.fullName, {
-    branchName: localBranch.name, observedTipOid: localBranch.targetSha, observedVerdict: verdict,
+    branchName: localBranch.name, observedTipOid: removableBranch.targetSha, observedVerdict: verdict,
   })
   const toast = useToastStore().items.find(item => item.action?.label === BRANCH_ACTION_COPY.restoreBranch)
   expect(toast).toBeDefined()

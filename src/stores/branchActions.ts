@@ -335,7 +335,7 @@ export const useBranchActionsStore = defineStore('branchActions', {
           if (entry === undefined || entry.tipOid === null || entry.tipOid !== branch.value.targetSha
             || !entry.worktrees.some(tree => tree.path === worktreePath && !tree.isCurrent && !tree.locked
               && ['clean', 'ignored'].includes(tree.cleanliness))
-            || !['landed', 'superseded', 'gone'].includes(entry.verdict.kind)) {
+            || !['fresh', 'landed', 'superseded', 'gone'].includes(entry.verdict.kind)) {
             error.value = copy.removeLinkedBranchUnavailable
             return
           }

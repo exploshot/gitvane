@@ -45,6 +45,7 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
   let ownerRequest = 0
   let unsubscribe: (() => void) | null = null
   let queue: Promise<void> = Promise.resolve()
+  const reportedMissingRuns = new Set<AgentRunId>()
 
   function currentPhase(): AgentRunsPhase {
     return phase.value
@@ -53,6 +54,22 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
   function reportArtifactDownloadFailure(runId: string, artifactId: string): void {
     useMessagesStore().add({ key: `${runId}:artifact:${artifactId}`, severity: 'error',
       source: AGENT_RUN_COPY.history, text: AGENT_RUN_COPY.downloadFailed })
+  }
+
+  function publishMissingRun(path: string, runId: AgentRunId): void {
+    if (reportedMissingRuns.has(runId)) return
+    reportedMissingRuns.add(runId)
+    useMessagesStore().add({ key: AGENT_RUN_MESSAGE_IDENTITY.history(path, runId, FLOW_COPY.runUnavailable),
+      severity: 'error', source: AGENT_RUN_COPY.history, text: FLOW_COPY.runUnavailable })
+  }
+
+  function reconcileSelectedRun(path: string | null, runId: AgentRunId | null): void {
+    if (path === null || runId === null || repositoryPath.value !== path || phase.value !== 'ready') return
+    if (runs.value[runId] !== undefined) {
+      reportedMissingRuns.delete(runId)
+      return
+    }
+    publishMissingRun(path, runId)
   }
 
   async function loadRunHistory(runId: AgentRunId, afterStepSequence: number | null,
@@ -70,7 +87,8 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
           && 'code' in reason.ipcError && reason.ipcError.code === 'agent_run_not_found'
         const failure = missing ? FLOW_COPY.runUnavailable
           : reason instanceof Error && reason.message.length > 0 ? reason.message : AGENT_RUN_COPY.historyFailed
-        useMessagesStore().add({ key: AGENT_RUN_MESSAGE_IDENTITY.history(repository, runId, failure),
+        if (missing && repository !== null) publishMissingRun(repository, runId)
+        else useMessagesStore().add({ key: AGENT_RUN_MESSAGE_IDENTITY.history(repository, runId, failure),
           severity: 'error', source: AGENT_RUN_COPY.history, text: failure })
       }
       throw reason
@@ -94,6 +112,7 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
     lastSequence.value = 0
     pending.value = {}
     queue = Promise.resolve()
+    reportedMissingRuns.clear()
   }
 
   function publishOperationFailure(reason: unknown, path: string, epoch: number): void {
@@ -298,5 +317,5 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
   }
 
   return { repositoryPath, phase, error: message, runs, owners, lastSequence, pending, groupedRuns,
-    open, stop, act, reportArtifactDownloadFailure, loadRunHistory }
+    open, stop, act, reportArtifactDownloadFailure, loadRunHistory, reconcileSelectedRun }
 })

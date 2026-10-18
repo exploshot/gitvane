@@ -492,6 +492,40 @@ describe('useRemoteConnectionsStore applyEvent', () => {
     expect(useToastStore().items).toHaveLength(0)
   })
 
+  it('reconnects a connected session when its repository grant is refused', async () => {
+    const store = await connected()
+    const workspace = useWorkspaceStore()
+    const repository = useRepositoryStore()
+    const tab = workspace.openRepositoryTab(ENDPOINT)
+    repository.$patch({ repoPath: ENDPOINT, loadState: 'error',
+      error: { code: 'repository_not_in_session', message: 'Repository grant refused' } })
+    const nextSession = 'session_b_1234567'
+    const nextEndpoint = `remote://${nextSession.length}-${nextSession}-incarnation_12345/grant_12345678901`
+    commands.connect.mockResolvedValueOnce({ status: 'ok', data: catalog({
+      sessionId: nextSession, repositories: [{ endpoint: nextEndpoint, grantId: 'grant_12345678901',
+        label: DRAFT.label, repositoryPath: DRAFT.path }],
+    }) })
+    navigationOpenPath.mockImplementationOnce(async (path: string) => {
+      expect(path).toBe(nextEndpoint)
+      expect(workspace.repositoryTabFor(path)?.id).toBe(tab)
+      const state = repository.resolveTab(tab)?.state
+      if (state === undefined || state === null) throw new Error('Original tab must be available')
+      state.repoPath = path
+      state.loadState = 'ready'
+      state.error = null
+      return { status: 'opened' }
+    })
+
+    await store.reconnectAndOpen(ENDPOINT)
+
+    expect(commands.connect).toHaveBeenCalledTimes(2)
+    expect(workspace.tabs).toHaveLength(1)
+    expect(workspace.tabFor(tab)?.repoPath).toBe(nextEndpoint)
+    expect(repository.resolveTab(tab)?.state).toMatchObject({ repoPath: nextEndpoint, loadState: 'ready', error: null })
+    expect(store.recordFor(ENDPOINT)).toBeNull()
+    expect(store.endpointForRecent(remoteRecentRepositoryUri(DRAFT))).toBe(nextEndpoint)
+  })
+
   it('restores repository state when a non-recent reconnect load fails', async () => {
     const store = await connected()
     const workspace = useWorkspaceStore()

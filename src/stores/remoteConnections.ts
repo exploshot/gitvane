@@ -12,6 +12,7 @@ import { isRemoteRepository, remoteInvalidationAllowed } from '@/composables/rem
 import { remoteLossDetails } from '@/composables/remoteConnectionPresentation'
 import { REMOTE_CONSENT_COPY, remoteDeploymentConsentKey } from '@/constants/remoteDeploymentConsent'
 import { REPOSITORY_TAB_KIND } from '@/constants/workspace'
+import { REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
 import { useMessagesStore } from '@/stores/messages'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
@@ -416,11 +417,17 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
     },
     async reconnectAndOpen(endpoint: string): Promise<void> {
       const record = this.connections[endpoint]
-      if (record === undefined || record.health.status !== 'disconnected' || this.connecting) return
+      if (record === undefined || this.connecting) return
       const tab = useWorkspaceStore().repositoryTabFor(endpoint)
+      const repository = useRepositoryStore()
+      const state = tab === null ? null : repository.resolveTab(tab.id)?.state
+      const refused = record.health.status === 'connected' && state?.repoPath === endpoint
+        && (state.error?.code === REPOSITORY_SESSION_ERROR_CODE
+          || state.refreshError?.code === REPOSITORY_SESSION_ERROR_CODE)
+      if (record.health.status !== 'disconnected' && !refused) return
       const recentPath = tab?.kind === REPOSITORY_TAB_KIND ? tab.recentPath ?? null : null
       const { useRecentRepositories } = await import('@/stores/recentRepositories')
-      if (recentPath !== null && useRecentRepositories().repositories.some(entry => entry.path === recentPath)) {
+      if (!refused && recentPath !== null && useRecentRepositories().repositories.some(entry => entry.path === recentPath)) {
         const { useDashboardRepositoriesStore } = await import('@/stores/dashboardRepositories')
         if (await useDashboardRepositoriesStore().retryRemoteRecent(recentPath, endpoint)) {
           useMessagesStore().dismissKey(remoteDisconnectMessageKey(endpoint))
@@ -433,7 +440,6 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       const tasks = useBackgroundTasksStore()
       const messages = useMessagesStore()
       const workspace = useWorkspaceStore()
-      const repository = useRepositoryStore()
       let reboundEndpoint: string | null = null
       let reboundState: RepositoryTabState | null = null
       const restoreTab = (): void => {
@@ -509,6 +515,19 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         }
         tasks.settle(task)
         messages.dismissKey(remoteDisconnectMessageKey(endpoint))
+        if (refused) {
+          delete this.connections[endpoint]
+          for (const item of messages.items) {
+            if (item.failure?.repository === endpoint && item.failure.code === REPOSITORY_SESSION_ERROR_CODE
+              && (item.failure.kind === 'repository-load' || item.failure.kind === 'repository-status')) {
+              messages.dismiss(item.id)
+            }
+          }
+          for (const failure of tasks.failures) {
+            if (failure.repoPath === endpoint
+              && (failure.kind === 'repository-load' || failure.kind === 'repository-status')) tasks.dismiss(failure.id)
+          }
+        }
       } catch (reason: unknown) {
         fail(errorMessage(reason, REMOTE_CONNECT_COPY.connectFailed))
       } finally {

@@ -70,6 +70,7 @@ const commands = vi.hoisted(() => ({
   resolveRepositoryProviderLink: vi.fn(),
   listBranchIntegrationSessions: vi.fn(),
   openRepository: vi.fn(),
+  registerWindow: vi.fn(), connect: vi.fn(),
   loadRecentRepositories: vi.fn(), replaceRecentRepositories: vi.fn(), listRepositoryGrants: vi.fn(),
   listDiffFiles: vi.fn(), getDiffFile: vi.fn(), listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getWorktreeStates: vi.fn(),
   getFileHistory: vi.fn(),
@@ -565,21 +566,49 @@ describe('GcRepositoryView', () => {
     expect(wrapper.find('[data-ui="remote-connection.connect-again"]').exists()).toBe(false)
   })
 
-  it('keeps a typed remote repository refusal free of inline recovery controls', async () => {
+  it('recovers a typed remote repository refusal from the message centre', async () => {
+    readyRepositoryReads()
     const { store, wrapper, pinia } = mountView()
+    const workspace = useWorkspaceStore(pinia)
     const remoteConnections = useRemoteConnectionsStore(pinia)
-    store.$patch({ repoPath: REMOTE_ENDPOINT, loadState: 'error',
-      error: { code: 'repository_not_in_session', message: REPOSITORY_COPY.unavailableDetail } })
     remoteConnections.$patch({ connections: { [REMOTE_ENDPOINT]: {
       endpoint: REMOTE_ENDPOINT, host: 'box-96core', user: 'ada', port: 22, path: '/home/ada/project', label: 'gitvane',
       sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
       health: { status: 'connected' },
     } } })
+    const tab = workspace.openRepositoryTab(REMOTE_ENDPOINT)
+    store.registerTab(tab)
+    store.activateTab(tab)
+    const refusal = { code: 'repository_not_in_session' as const, message: REPOSITORY_COPY.unavailableDetail }
+    commands.getRepositoryStatus.mockImplementation(async (path: string) => path === REMOTE_ENDPOINT
+      ? { status: 'error', error: refusal }
+      : { status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] } })
+    expect((await store.loadRepository(REMOTE_ENDPOINT, tab)).status).toBe('unavailable')
+    await flushPromises()
     await nextTick()
 
     expect(wrapper.find('[data-ui="repo.unavailable"]').exists()).toBe(true)
     expect(wrapper.find('[data-ui="remote-connection.banner"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="remote-connection.connect-again"]').exists()).toBe(false)
+    const messages = useMessagesStore(pinia)
+    const failures = messages.items.filter(item => item.failure?.code === refusal.code
+      && item.failure.repository === REMOTE_ENDPOINT)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.action).toBeDefined()
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    const nextSession = 'session_b_1234567'
+    const nextEndpoint = `remote://${nextSession.length}-${nextSession}-incarnation_12345/grant_12345678901`
+    commands.connect.mockResolvedValue({ status: 'ok', data: {
+      schemaVersion: 1, sessionId: nextSession, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+      resourceBundleStatus: 'available', repositories: [{ endpoint: nextEndpoint,
+        grantId: 'grant_12345678901', label: 'gitvane', repositoryPath: '/home/ada/project' }],
+    } })
+    await failures[0]?.action?.run()
+    await vi.waitFor(() => expect(workspace.tabFor(tab)?.repoPath).toBe(nextEndpoint))
+    expect(commands.connect).toHaveBeenCalledOnce()
+    expect(workspace.tabs).toHaveLength(1)
+    await vi.waitFor(() => expect(messages.items.filter(item => item.failure?.code === refusal.code)).toHaveLength(0))
+    expect(remoteConnections.recordFor(REMOTE_ENDPOINT)).toBeNull()
   })
 
   it('shows remote reopen loading only in Background jobs', async () => {

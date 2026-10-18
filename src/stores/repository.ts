@@ -8,6 +8,7 @@ import { GRAPH_REF_MENU_COPY } from '@/constants/graphRefMenu'
 import { isRecord } from '@/composables/validation'
 import { commitDiffTarget, workingListScope } from '@/composables/useDiffTarget'
 import { graphPinFor } from '@/composables/graphPin'
+import { isOpaqueRemoteRepositoryUri } from '@/constants/remoteConnect'
 import { localBranchNameOf, localFullNameOf } from '@/composables/useBranchTargets'
 import { SWITCHER_COPY } from '@/constants/repositorySwitchers'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
@@ -44,7 +45,7 @@ import { ephemeralJobId } from '@/utils/jobId'
 import { READ_LANE, REPOSITORY_LOSS_ERROR_CODES, REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_UNAVAILABLE_ERROR_CODES, TRANSIENT_READ_CODES, TRANSIENT_READ_RETRY, WORKTREE_MISSING_ERROR_CODES } from '@/constants/repositoryRefresh'
 import type { ReadLane } from '@/constants/repositoryRefresh'
 import { REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
-import type { BackgroundTaskId } from '@/stores/backgroundTasks'
+import type { BackgroundTaskId, BackgroundTaskRetry } from '@/stores/backgroundTasks'
 import { activateTabSlice, registerTabSlice } from '@/stores/tabScope'
 
 import { INDEX_SELECTED_CACHE_LIMIT } from '@/constants/indexedHistory'
@@ -58,6 +59,18 @@ import type { AgentWorktreeLease, BranchRef, CommitGraph, CommitNode, DiffFile, 
 const STATUS_JOB_PREFIX = 'repository-status:'
 const DIFF_JOB_PREFIX = 'repository-diff:'
 const WORKTREE_WIP_DIFF_JOB_PREFIX = 'worktree-wip-diff:'
+
+function remoteRefusalRetry(repoPath: string, error: IpcError): BackgroundTaskRetry | null {
+  if (error.code !== REPOSITORY_SESSION_ERROR_CODE || !isOpaqueRemoteRepositoryUri(repoPath)) return null
+  return retryAlways(() => {
+    void import('@/stores/remoteConnections').then(({ useRemoteConnectionsStore }) =>
+      useRemoteConnectionsStore().reconnectAndOpen(repoPath))
+  })
+}
+
+function repositoryFailureRetry(repoPath: string, error: IpcError, retry: () => void): BackgroundTaskRetry {
+  return remoteRefusalRetry(repoPath, error) ?? retryAlways(retry)
+}
 
 function publishDiffFailure(repoPath: string | null, target: DiffTarget, path: string | null, error: IpcError): void {
   const subject = JSON.stringify([repoPath, target, path, error.code])
@@ -1249,8 +1262,9 @@ export const useRepositoryStore = defineStore('repository', {
         const failure = slice !== null && generation === slice.handles.refreshGeneration
           && slice.state.refreshState === 'error' ? slice.state.refreshError : null
         if (isSchedulerSaturated(failure)) tasks.abandon(task)
-        else if (failure !== null) tasks.fail(task, failure.message, slice?.state.loadState === 'ready'
-          ? retryAlways(() => { void this.refreshRepository(scope) }) : null, true, failure.code)
+        else if (failure !== null) tasks.fail(task, remoteRefusalRetry(repoPath, failure)
+          ?? (slice?.state.loadState === 'ready' ? retryAlways(() => { void this.refreshRepository(scope) }) : null),
+        true, failure.code)
         else if (refreshed) tasks.settle(task)
         else tasks.abandon(task)
       })
@@ -2492,7 +2506,8 @@ export const useRepositoryStore = defineStore('repository', {
             loaded.handles.graphStale = true
           }
           else if (publishFailure) tasks.fail(task, loaded.state.graphLoadError.message,
-            retryAlways(() => { void this.loadRepository(repoPath, scope, true) }), true, loaded.state.graphLoadError.code)
+            repositoryFailureRetry(repoPath, loaded.state.graphLoadError,
+              () => { void this.loadRepository(repoPath, scope, true) }), true, loaded.state.graphLoadError.code)
           else tasks.abandon(task)
           if (!publishFailure && graphError !== null
             && (!TRANSIENT_READ_CODES.has(graphError.code) || isSchedulerSaturated(graphError))) {
@@ -2520,7 +2535,7 @@ export const useRepositoryStore = defineStore('repository', {
         else if (isSchedulerSaturated(error) || !publishFailure) tasks.abandon(task)
         else {
           tasks.fail(task, error.message,
-            retryAlways(() => { void this.loadRepository(repoPath, scope, true) }), true, error.code)
+            repositoryFailureRetry(repoPath, error, () => { void this.loadRepository(repoPath, scope, true) }), true, error.code)
           publication.reportedLoadFailure = error
           if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) publication.reportedPathFailure = true
         }
@@ -2551,7 +2566,7 @@ export const useRepositoryStore = defineStore('repository', {
           || REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code) && publication.reportedPathFailure) tasks.abandon(task)
         else {
           tasks.fail(task, error.message,
-            retryAlways(() => { void this.loadRepository(repoPath, scope, true) }), true, error.code)
+            repositoryFailureRetry(repoPath, error, () => { void this.loadRepository(repoPath, scope, true) }), true, error.code)
           publication.reportedLoadFailure = error
           if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) publication.reportedPathFailure = true
         }
@@ -2759,7 +2774,8 @@ export const useRepositoryStore = defineStore('repository', {
             || sameRepositoryFailure(publication.reportedStatusFailure, result.error)
             || sameRepositoryFailure(publication.reportedLoadFailure, result.error)) statusTasks.abandon(statusTask)
           else {
-            statusTasks.fail(statusTask, result.error.message, null, true, result.error.code)
+            statusTasks.fail(statusTask, result.error.message,
+              remoteRefusalRetry(repoPath, result.error), true, result.error.code)
             publication.reportedStatusFailure = result.error
             if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(result.error.code)) publication.reportedPathFailure = true
           }
@@ -2769,7 +2785,7 @@ export const useRepositoryStore = defineStore('repository', {
           if (!publishFailure || sameRepositoryFailure(publication.reportedLoadFailure, error)
             || sameRepositoryFailure(publication.reportedStatusFailure, error)) statusTasks.abandon(statusTask)
           else {
-            statusTasks.fail(statusTask, error.message, null, true, error.code)
+            statusTasks.fail(statusTask, error.message, remoteRefusalRetry(repoPath, error), true, error.code)
             publication.reportedStatusFailure = error
           }
         } else {
@@ -2789,7 +2805,7 @@ export const useRepositoryStore = defineStore('repository', {
             || sameRepositoryFailure(publication.reportedStatusFailure, error)
             || sameRepositoryFailure(publication.reportedLoadFailure, error)) statusTasks.abandon(statusTask)
           else {
-            statusTasks.fail(statusTask, error.message, null, true, error.code)
+            statusTasks.fail(statusTask, error.message, remoteRefusalRetry(repoPath, error), true, error.code)
             publication.reportedStatusFailure = error
             if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) publication.reportedPathFailure = true
           }

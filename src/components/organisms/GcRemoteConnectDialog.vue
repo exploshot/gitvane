@@ -208,7 +208,7 @@ async function attemptConnect(requestedDraft: RemoteConnectDraft = draft.value,
   if (legacyPath !== null && claim === null) return
   try {
     const catalogKey = `remote-catalog:${JSON.stringify([attemptedDraft.host, attemptedDraft.user, attemptedDraft.port])}`
-    let task = backgroundTasks.begin({ phase: 'running', kind: 'component-progress', repoPath: legacyPath,
+    const task = backgroundTasks.begin({ phase: 'running', kind: 'component-progress', repoPath: legacyPath,
       subject: copy.connecting, identityKey: legacyPath ?? JSON.stringify([attemptedDraft.host, attemptedDraft.port, attemptedDraft.path]) })
     const catalog = await connections.connect(attemptedDraft, {
       reviewApproval: code => dashboard.requestRemoteConsent(attemptedDraft, code,
@@ -246,12 +246,7 @@ async function attemptConnect(requestedDraft: RemoteConnectDraft = draft.value,
       }
       return
     }
-    const recentPath = legacyPath === null ? null : dashboard.upgradeRemoteRecent(legacyPath, binding.endpoint)
-    if (legacyPath !== null && recentPath === null) {
-      dashboard.reportRemoteReopenFailure(legacyPath, copy.connectFailed, task, attemptedDraft, null, recoveringEndpoint)
-      return
-    }
-    if (legacyPath !== null && recentPath !== null) task = dashboard.rekeyRemoteReopenTask(task, legacyPath, recentPath)
+    const recentPath = legacyPath
     if (legacyPath === null) useMessagesStore().dismissKey(catalogKey)
     const returningToClone = clones.consumeRemoteConnectReturn()
     resetForm()
@@ -276,6 +271,10 @@ async function attemptConnect(requestedDraft: RemoteConnectDraft = draft.value,
         } else if (result.status === 'pending') {
           dashboard.restoreRemoteReopen(binding.endpoint, reboundEndpoint)
           backgroundTasks.abandon(task)
+        } else if (dashboard.upgradeRemoteRecent(recentPath, binding.endpoint) === null) {
+          dashboard.restoreRemoteReopen(binding.endpoint, reboundEndpoint)
+          dashboard.reportRemoteReopenFailure(recentPath, copy.connectFailed, task, attemptedDraft, null,
+            reboundEndpoint?.disconnectedEndpoint ?? recoveringEndpoint)
         } else dashboard.settleRemoteReopen(recentPath, binding.endpoint, task, reboundEndpoint)
       } else backgroundTasks.settle(task)
     } catch (reason: unknown) {

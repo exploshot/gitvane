@@ -4,7 +4,7 @@ import { toRaw } from 'vue'
 import { errorMessage } from '@/utils/ipcError'
 import {
   isRemotePort, isRemoteProtocolText, isRemoteRepositoryPath, isRemoteSshLabel,
-  REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY, REMOTE_DISCONNECT_COPY, REMOTE_CONNECT_LIMITS, REMOTE_CONNECT_SCHEMA_VERSION,
+  REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY, REMOTE_CONNECT_MESSAGE_PREFIX, REMOTE_DISCONNECT_COPY, REMOTE_CONNECT_LIMITS, REMOTE_CONNECT_SCHEMA_VERSION,
   REMOTE_HOST_SPECS_SCHEMA_VERSION, REMOTE_REPOSITORY_LISTENER_TASK_KEY, SSH_CONFIG_PORT,
   remoteConnectFailureDetails, remoteDisconnectMessageKey, remoteRecentRepositoryKey, remoteRecentRepositoryUri,
 } from '@/constants/remoteConnect'
@@ -54,7 +54,6 @@ export interface RemoteConnectionRecord {
 }
 
 const RESOURCE_BUNDLE_STATUSES = new Set<ResourceBundleStatus>(['unknown', 'missing', 'failedVerification', 'available'])
-const REMOTE_CONNECT_MESSAGE_PREFIX = 'remote-connect:'
 const REMOTE_WINDOW_REGISTRATION_MESSAGE_KEY = 'remote-window-registration'
 const REMOTE_WINDOW_CLOSE_MESSAGE_KEY = 'remote-window-close'
 

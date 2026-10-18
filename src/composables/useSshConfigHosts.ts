@@ -1,6 +1,6 @@
 import { onScopeDispose, ref } from 'vue'
 
-import { REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
+import { REMOTE_CONNECT_COPY, REMOTE_CONNECT_MESSAGE_PREFIX } from '@/constants/remoteConnect'
 import { commands } from '@/api/ipcCommands'
 import { useBackgroundTaskHandle } from '@/composables/useBackgroundTaskHandle'
 import { retryAlways } from '@/stores/backgroundTasks'
@@ -16,7 +16,7 @@ export function useSshConfigHosts(recover?: () => Promise<void>) {
   const error = ref<string | null>(null)
   const backgroundTask = useBackgroundTaskHandle()
   const messages = useMessagesStore()
-  const messageKey = `remote-connect:${REMOTE_CONNECT_COPY.hostsIdentity}`
+  const messageKey = `${REMOTE_CONNECT_MESSAGE_PREFIX}${REMOTE_CONNECT_COPY.hostsIdentity}`
   let generation = 0
 
   function retry(): Promise<void> {

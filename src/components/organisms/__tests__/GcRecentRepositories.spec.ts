@@ -866,6 +866,66 @@ describe('GcRecentRepositories', () => {
     expect(recent.repositories).toEqual([{ path: REMOTE_ENDPOINT, openedAt: 1 }])
   })
 
+  it('keeps a legacy recent retry during branch checkout and upgrades it after reopening', async () => {
+    const { recent, repository, messages, pinia } = mountRecent()
+    const legacyPath = 'remote://remote-host/home/ada/repo'
+    const draft = { host: REMOTE_DRAFT.host, user: '', port: SSH_CONFIG_PORT,
+      path: REMOTE_DRAFT.path, label: 'repo' }
+    recent.repositories = [{ path: legacyPath, openedAt: 1 }]
+    useRemoteConnectionsStore(pinia).connections[REMOTE_ENDPOINT] = {
+      ...draft, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+      resourceBundleStatus: 'available', health: { status: 'connected' },
+    }
+    connect.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      repositories: [{ endpoint: REMOTE_ENDPOINT, grantId: 'grant_12345678901',
+        label: draft.label, repositoryPath: draft.path }] } })
+    const workspace = useWorkspaceStore(pinia)
+    const tabId = workspace.openRepositoryTab(REMOTE_ENDPOINT)
+    const tab = repository.resolveTab(tabId)
+    if (tab === null) throw new Error('Live remote must have a repository tab')
+    tab.state.repoPath = REMOTE_ENDPOINT
+    tab.state.loadState = 'error'
+    tab.state.error = { code: 'repository_not_in_session', message: 'Remote session closed' }
+    tab.state.branchCheckoutPending = true
+    workspace.setRepositoryTabRecentPath(tabId, legacyPath)
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async repoPath => {
+      repository.$patch({ repoPath, loadState: 'ready', error: null })
+      return { status: 'ready' }
+    })
+    const dashboard = useDashboardRepositoriesStore(pinia)
+    const tasks = useBackgroundTasksStore(pinia)
+    const failedTask = tasks.begin({ phase: 'running', kind: 'component-progress', repoPath: legacyPath,
+      subject: REMOTE_CONNECT_COPY.connecting, identityKey: legacyPath })
+    dashboard.reportRemoteReopenFailure(legacyPath, WORKSPACE_COPY.remoteReopenFailed, failedTask, draft)
+    const message = messages.items[0]
+    if (message === undefined) throw new Error('Legacy recent retry must be journaled')
+
+    await messages.act(message.id)
+    await flushPromises()
+
+    expect(load).not.toHaveBeenCalled()
+    expect(connect).toHaveBeenCalledTimes(1)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(1)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.id).toBe(message.id)
+    expect(messages.items[0]?.action).toBeDefined()
+    expect(recent.repositories).toEqual([{ path: legacyPath, openedAt: 1 }])
+
+    tab.state.branchCheckoutPending = false
+    await messages.act(message.id)
+    await flushPromises()
+
+    expect(recent.repositories).toEqual([{ path: remoteRecentRepositoryUri(draft), openedAt: 1 }])
+    expect(connect).toHaveBeenCalledTimes(2)
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(workspace.tabFor(tabId)?.repoPath).toBe(REMOTE_ENDPOINT)
+    expect(messages.items).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(0)
+  })
+
   it('keeps local unavailable Open on the grant picker path', async () => {
     const path = '/work/missing'
     const { wrapper, recent } = mountRecent()

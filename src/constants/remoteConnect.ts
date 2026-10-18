@@ -18,6 +18,7 @@ export const REMOTE_CONNECT_LIMITS = {
 export const REMOTE_CONNECT_PORT = { min: 1, max: 65535, default: 22 } as const
 export const SSH_CONFIG_PORT = 0
 const REMOTE_RECENT_SCHEME = 'remote:'
+export const REMOTE_CONNECT_MESSAGE_PREFIX = 'remote-connect:'
 const REMOTE_DISCONNECT_MESSAGE_PREFIX = 'remote-disconnect:'
 const REMOTE_RECENT_PARAMETERS = { user: 'user', port: 'port', label: 'label' } as const
 const REMOTE_RECENT_AUTHORITY_SEPARATOR = '//'

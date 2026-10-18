@@ -137,6 +137,40 @@ describe('workspace issue integration', () => {
     expect(report.mock.calls.map(([, completed, total]) => [completed, total])).toEqual([[0, 2], [0, 2], [1, 2], [2, 2]])
     expect(tasks.tasks).toHaveLength(0)
   })
+  it('stops retrying a busy warm batch and offers one message action', async () => {
+    ipc.warmIssueTrackerPreviews.mockRejectedValue({ code: 'scheduler_saturated', message: 'Tracker is busy' })
+    const wrapper = render('NGG-1')
+    await flushPromises()
+    const pill = wrapper.get<HTMLElement>('.issue-pill').element
+    visibility.show([pill])
+    for (let attempt = 1; attempt <= ISSUE_HOVER.busyMaxAttempts; attempt += 1) {
+      await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+      await flushPromises()
+      expect(ipc.warmIssueTrackerPreviews).toHaveBeenCalledTimes(attempt)
+      if (attempt < ISSUE_HOVER.busyMaxAttempts) expect(useMessagesStore().items).toHaveLength(0)
+    }
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs * ISSUE_HOVER.busyMaxAttempts)
+    expect(ipc.warmIssueTrackerPreviews).toHaveBeenCalledTimes(ISSUE_HOVER.busyMaxAttempts)
+    expect(ipc.getIssueTrackerPreview).not.toHaveBeenCalled()
+    expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+    const messages = useMessagesStore()
+    expect(messages.items).toHaveLength(1)
+    const [failure] = messages.items
+    expect(failure?.failure?.code).toBe('scheduler_saturated')
+    expect(failure?.action?.disabled?.()).toBe(false)
+    visibility.hide([pill])
+    visibility.show([pill])
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+    expect(ipc.warmIssueTrackerPreviews).toHaveBeenCalledTimes(ISSUE_HOVER.busyMaxAttempts)
+    await messages.act(failure!.id)
+    expect(ipc.warmIssueTrackerPreviews).toHaveBeenCalledTimes(ISSUE_HOVER.busyMaxAttempts + 1)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.id).toBe(failure?.id)
+    ipc.warmIssueTrackerPreviews.mockResolvedValue(1)
+    await messages.act(failure!.id)
+    expect(ipc.warmIssueTrackerPreviews).toHaveBeenCalledTimes(ISSUE_HOVER.busyMaxAttempts + 2)
+    expect(messages.items).toHaveLength(0)
+  })
   it('retries a busy tracker hover without another hover event', async () => {
     ipc.getIssueTrackerPreview.mockRejectedValueOnce({ code: 'scheduler_saturated', message: 'Tracker is busy' })
       .mockResolvedValueOnce({ status: 'ok', data: { kind: 'found', issue: {
@@ -152,6 +186,58 @@ describe('workspace issue integration', () => {
     expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(2)
     expect(document.querySelector('[data-issue-hovercard]')?.textContent).toContain('Recovered preview')
     expect(useMessagesStore().items).toHaveLength(0)
+  })
+  it('stops retrying a busy tracker hover and recovers from its message action', async () => {
+    ipc.getIssueTrackerPreview.mockRejectedValue({ code: 'scheduler_saturated', message: 'Tracker is busy' })
+    const wrapper = render('NGG-1')
+    await flushPromises()
+    await wrapper.get('.issue-pill').trigger('focus')
+    await flushPromises()
+    expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(1)
+    for (let attempt = 2; attempt <= ISSUE_HOVER.busyMaxAttempts; attempt += 1) {
+      await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+      await flushPromises()
+      expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(attempt)
+      if (attempt < ISSUE_HOVER.busyMaxAttempts) expect(useMessagesStore().items).toHaveLength(0)
+    }
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs * ISSUE_HOVER.busyMaxAttempts)
+    expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(ISSUE_HOVER.busyMaxAttempts)
+    const messages = useMessagesStore()
+    expect(messages.items).toHaveLength(1)
+    const [failure] = messages.items
+    expect(failure?.failure?.code).toBe('scheduler_saturated')
+    expect(failure?.action?.disabled?.()).toBe(false)
+    ipc.getIssueTrackerPreview.mockResolvedValue({ status: 'ok', data: { kind: 'found', issue: {
+      connectionId: 'work', issueId: 'NGG-1', summary: 'Recovered after exhaustion',
+    } as TrackerIssuePreview } })
+    await messages.act(failure!.id)
+    await flushPromises()
+    expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(ISSUE_HOVER.busyMaxAttempts + 1)
+    expect(document.querySelector('[data-issue-hovercard]')?.textContent).toContain('Recovered after exhaustion')
+    expect(messages.items).toHaveLength(0)
+  })
+  it('stops retrying a busy visible prefetch without another visibility event', async () => {
+    ipc.getIssueTrackerPreview.mockRejectedValue({ code: 'scheduler_saturated', message: 'Tracker is busy' })
+    const wrapper = render('NGG-1')
+    await flushPromises()
+    visibility.show([wrapper.get<HTMLElement>('.issue-pill').element])
+    for (let attempt = 1; attempt <= ISSUE_HOVER.busyMaxAttempts; attempt += 1) {
+      await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+      await flushPromises()
+      expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(attempt)
+      if (attempt < ISSUE_HOVER.busyMaxAttempts) expect(useMessagesStore().items).toHaveLength(0)
+    }
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs * ISSUE_HOVER.busyMaxAttempts)
+    expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(ISSUE_HOVER.busyMaxAttempts)
+    const messages = useMessagesStore()
+    expect(messages.items).toHaveLength(1)
+    const [failure] = messages.items
+    expect(failure?.failure?.code).toBe('scheduler_saturated')
+    expect(failure?.action?.disabled?.()).toBe(false)
+    ipc.getIssueTrackerPreview.mockResolvedValue({ status: 'ok', data: { kind: 'notFound', connectionId: 'work', issueId: 'NGG-1' } })
+    await messages.act(failure!.id)
+    expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(ISSUE_HOVER.busyMaxAttempts + 1)
+    expect(messages.items).toHaveLength(0)
   })
   it('only warms intersecting references and reports batch progress', async () => {
     const wrapper = render()

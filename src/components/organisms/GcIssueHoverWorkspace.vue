@@ -50,8 +50,8 @@ function dismissSource(source: IssueSource, connectionId: string, operation: Iss
   useMessagesStore().dismissKey(sourceKey(source, connectionId, operation, subject))
 }
 function sourceFailure(source: IssueSource, connectionId: string, detail: string, operation: IssueSourceOperation,
-  subject: string, retry: () => Promise<void>, reason?: unknown): void {
-  if (isNonFailureOperation(reason) || isTransientBusy(reason)) return
+  subject: string, retry: () => Promise<void>, reason?: unknown, exhaustedBusy = false): void {
+  if (isNonFailureOperation(reason) || (isTransientBusy(reason) && !exhaustedBusy)) return
   if (source === 'provider' && props.view === 'repository') return
   const key = sourceKey(source, connectionId, operation, subject)
   const ownerView = props.view
@@ -216,11 +216,14 @@ watch([providerPath, providerReview, reviewIdentity, mappingRetry], async ([valu
   }
 }, { immediate: true })
 const context = computed(() => JSON.stringify([workspace.activeTabId, reviewIdentity.value, props.view, path.value, tracker.revision, provider.value]))
+const hoverBusyAttempts = new Map<string, number>()
+const warmBusyAttempts = new Map<string, number>()
 const hover = useIssueHovercard(context, async (reference, signal) => {
   const owner = context.value
-  const reportFailure = (source: 'provider' | 'tracker', connectionId: string, detail: string, reason?: unknown): void => {
+  const reportFailure = (source: 'provider' | 'tracker', connectionId: string, detail: string,
+    reason?: unknown, exhaustedBusy = false): void => {
     if (!signal.aborted && owner === context.value) sourceFailure(source, connectionId, detail, 'hover', reference.issueId,
-      () => hover.retry(reference), reason)
+      () => { hoverBusyAttempts.delete(referenceKey(reference)); return hover.retry(reference) }, reason, exhaustedBusy)
   }
   if (reference.issueId.startsWith('#')) {
     const target = provider.value?.connectionId === reference.connectionId ? providerRepository.value : null
@@ -255,14 +258,14 @@ const hover = useIssueHovercard(context, async (reference, signal) => {
   }
   const hits: TrackerIssuePreview[] = []
   let failed = false
-  let busy = false
+  let busy: { connectionId: string; reason: unknown } | null = null
   for (const [index, result] of results.entries()) {
     const connectionId = connectionIds[index]
     if (connectionId === undefined) continue
     if (result.status === 'rejected') {
       failed = true
-      if (isTransientBusy(result.reason)) busy = true
-      reportFailure('tracker', connectionId, REPOSITORY_ISSUES_COPY.connectionUnavailable, result.reason)
+      if (isTransientBusy(result.reason)) busy = { connectionId, reason: result.reason }
+      else reportFailure('tracker', connectionId, REPOSITORY_ISSUES_COPY.connectionUnavailable, result.reason)
       continue
     }
     const outcome = result.value.data
@@ -280,10 +283,21 @@ const hover = useIssueHovercard(context, async (reference, signal) => {
     }
     else if (!signal.aborted && owner === context.value) dismissSource('tracker', connectionId, 'hover', reference.issueId)
   }
-  if (busy && !signal.aborted && owner === context.value) {
-    const active = hover.target.value?.reference
-    if (active?.connectionId === reference.connectionId && active.issueId === reference.issueId) scheduleHoverRetry(reference, owner)
-    else schedulePrefetch()
+  if (!signal.aborted && owner === context.value) {
+    const key = referenceKey(reference)
+    if (busy === null) {
+      if (!failed) hoverBusyAttempts.delete(key)
+    } else {
+      const attempts = (hoverBusyAttempts.get(key) ?? 0) + 1
+      hoverBusyAttempts.set(key, attempts)
+      if (attempts >= ISSUE_HOVER.busyMaxAttempts) {
+        reportFailure('tracker', busy.connectionId, REPOSITORY_ISSUES_COPY.connectionUnavailable, busy.reason, true)
+      } else {
+        const active = hover.target.value?.reference
+        if (active?.connectionId === reference.connectionId && active.issueId === reference.issueId) scheduleHoverRetry(reference, owner)
+        else schedulePrefetch()
+      }
+    }
   }
   const [hit] = hits
   if (hits.length === 1 && hit !== undefined) return { kind: 'found', issue: hit }
@@ -292,7 +306,7 @@ const hover = useIssueHovercard(context, async (reference, signal) => {
   return failed ? { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' } : { kind: 'notFound', ...reference }
 }, (reference, reason) => sourceFailure(reference.issueId.startsWith('#') ? 'provider' : 'tracker', reference.connectionId,
   reference.issueId.startsWith('#') ? REPOSITORY_ISSUES_COPY.providerUnavailable : REPOSITORY_ISSUES_COPY.connectionUnavailable,
-  'hover', reference.issueId, () => hover.retry(reference), reason))
+  'hover', reference.issueId, () => { hoverBusyAttempts.delete(referenceKey(reference)); return hover.retry(reference) }, reason))
 const content = ref<HTMLElement | null>(null)
 const registeredReferences = new Map<symbol, readonly HTMLElement[]>()
 const elementReferences = new Map<HTMLElement, IssueHoverReference>()
@@ -300,6 +314,7 @@ const visibleElements = new Set<HTMLElement>()
 const prefetchedKeys = new Set<string>()
 async function retryWarm(repoPath: string, connectionId: string, issueIds: string[]): Promise<void> {
   const subject = JSON.stringify(issueIds)
+  const key = JSON.stringify([connectionId, issueIds])
   const owner = context.value
   const task = backgroundTasks.begin({ kind: 'component-progress', repoPath,
     subject: ISSUE_HOVER_COPY.prefetch, identityKey: sourceKey('tracker', connectionId, 'warm', subject) })
@@ -307,13 +322,14 @@ async function retryWarm(repoPath: string, connectionId: string, issueIds: strin
   backgroundTasks.report(task, 0, 1)
   try {
     await warmIssueTrackerPreviews(repoPath, connectionId, issueIds, crypto.randomUUID())
+    if (owner === context.value) warmBusyAttempts.delete(key)
     if (owner === context.value) dismissSource('tracker', connectionId, 'warm', subject)
     backgroundTasks.report(task, 1, 1)
     backgroundTasks.settle(task)
   } catch (reason: unknown) {
     backgroundTasks.abandon(task)
     if (owner === context.value) sourceFailure('tracker', connectionId, REPOSITORY_ISSUES_COPY.connectionUnavailable,
-      'warm', subject, () => retryWarm(repoPath, connectionId, issueIds), reason)
+      'warm', subject, () => retryWarm(repoPath, connectionId, issueIds), reason, isTransientBusy(reason))
   }
 }
 let visibilityObserver: IntersectionObserver | null = null
@@ -390,18 +406,32 @@ function schedulePrefetch(): void {
     let completed = 0
     for (const batch of batches) {
       if (generation !== prefetchGeneration || repoPath === null) return
+      const batchKey = JSON.stringify([batch.connectionId, batch.issueIds])
+      if ((warmBusyAttempts.get(batchKey) ?? 0) >= ISSUE_HOVER.busyMaxAttempts) {
+        backgroundTasks.abandon(task)
+        prefetchTask = null
+        return
+      }
       const requestId = crypto.randomUUID()
       activeWarmRequest = requestId
       try {
         await warmIssueTrackerPreviews(repoPath, batch.connectionId, batch.issueIds, requestId)
+        if (generation === prefetchGeneration) warmBusyAttempts.delete(batchKey)
         if (generation === prefetchGeneration) dismissSource('tracker', batch.connectionId, 'warm', JSON.stringify(batch.issueIds))
       } catch (reason: unknown) {
         if (generation === prefetchGeneration && (isNonFailureOperation(reason) || isTransientBusy(reason))) {
           backgroundTasks.abandon(task)
           prefetchTask = null
           if (isTransientBusy(reason)) {
-            activeWarmRequest = null
-            schedulePrefetch()
+            const attempts = (warmBusyAttempts.get(batchKey) ?? 0) + 1
+            warmBusyAttempts.set(batchKey, attempts)
+            if (attempts >= ISSUE_HOVER.busyMaxAttempts) {
+              sourceFailure('tracker', batch.connectionId, REPOSITORY_ISSUES_COPY.connectionUnavailable,
+                'warm', JSON.stringify(batch.issueIds), () => retryWarm(repoPath, batch.connectionId, batch.issueIds), reason, true)
+            } else {
+              activeWarmRequest = null
+              schedulePrefetch()
+            }
           }
           return
         }
@@ -465,6 +495,8 @@ watch(context, () => {
   cancelPrefetch()
   if (hoverRetryTimer !== null) clearTimeout(hoverRetryTimer)
   hoverRetryTimer = null
+  hoverBusyAttempts.clear()
+  warmBusyAttempts.clear()
   prefetchedKeys.clear()
   schedulePrefetch()
 }, { flush: 'sync' })

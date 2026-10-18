@@ -340,13 +340,20 @@ describe('repository insights', () => {
     wrapper.unmount()
   })
 
-  it.each([null, undefined])('reports one malformed activity response through its store (%s)', async data => {
+  it.each([
+    null, undefined, {}, { state: 'unknown' }, { state: 'ready' },
+    { ...activity(), calendar: null },
+    { ...activity(), punchCard: [{ weekday: 0, hour: 0 }] },
+    { ...activity(), largest: [{ ...commit, additions: 'invalid' }] },
+    { ...activity(true), matches: { commits: [{}], hasMore: false } },
+    { state: 'unavailable', reason: 'unknown' },
+  ])('reports one malformed activity response through its store (%s)', async data => {
     const pinia = createPinia()
     commands.getRepositoryActivity.mockResolvedValueOnce({ status: 'ok', data })
     const wrapper = mount(GcRepositoryInsights, { props: { repoPath: '/repo' }, global: { plugins: [pinia] } })
     await flushPromises()
     expect(commands.getRepositoryActivity).toHaveBeenCalledTimes(1)
-    const published = useMessagesStore(pinia).items.filter(item => item.key === JSON.stringify(['repository-insights', '/repo', 'ipc']))
+    const published = useMessagesStore(pinia).items.filter(item => item.key === JSON.stringify([INSIGHTS_MESSAGE_IDENTITY, '/repo', 'ipc']))
     expect(published).toHaveLength(1)
     expect(published[0]).toMatchObject({ severity: 'error', text: `ipc: ${INSIGHTS_COPY.failed}`, count: 1 })
     expect(useBackgroundTasksStore(pinia).failures).toMatchObject([

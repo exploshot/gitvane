@@ -472,7 +472,9 @@ fn cancelled_lock_waits_cannot_accumulate_unbounded_threads() {
             Box::pin(second.wait_for_flow_execution_decision_lock(OTHER_EXECUTION_ID.to_owned()));
         std::future::poll_fn(|context| match unrelated_wait.as_mut().poll(context) {
             Poll::Pending => Poll::Ready(()),
-            Poll::Ready(result) => panic!("contended unrelated wait completed: {result:?}"),
+            Poll::Ready(result) => {
+                panic!("contended unrelated wait completed: {:?}", result.map(|_| ()))
+            }
         })
         .await;
         drop(unrelated_decision);

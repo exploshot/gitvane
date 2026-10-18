@@ -32,6 +32,7 @@ POLL_SECONDS = 1
 BUSY_STATUS = 17
 STOP_SECONDS = 3
 KILL_WAIT_SECONDS = 0.2
+POST_VERDICT_TERM_SECONDS = 0.2
 OUTPUT_CHUNK_BYTES = 65536
 FILE_PERMISSION_MASK = 0o777
 RED = 'GATE RED'
@@ -646,6 +647,8 @@ def stop(group, deadline=None, red_written=False):
     try:
         grace = (STOP_SECONDS if deadline is None else
                  min(STOP_SECONDS, max(0, deadline - time.monotonic())))
+        if red_written:
+            grace = max(grace, POST_VERDICT_TERM_SECONDS)
         if grace > 0:
             try:
                 os.killpg(group.pid, signal.SIGTERM)

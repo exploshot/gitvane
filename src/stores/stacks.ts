@@ -49,7 +49,7 @@ import {
   STACK_STALE_CHECKOUT_REFUSAL,
   STACK_UPSTREAM_MERGE_SCAN_LIMIT,
 } from '@/constants/stacks'
-import { STACK_VIEW_COPY, STACK_ROW_COPY, STACK_ROW_PR_STATES, STACK_ROW_REVIEW_STATES, STACK_BRANCH_UNAVAILABLE_REASONS, STACK_BRANCH_UNAVAILABLE_COPY, STACK_CREATE_FAILURE_IDENTITY } from '@/constants/stackView'
+import { STACK_VIEW_COPY, STACK_ROW_COPY, STACK_ROW_PR_STATES, STACK_ROW_REVIEW_STATES, STACK_BRANCH_UNAVAILABLE_REASONS, STACK_BRANCH_UNAVAILABLE_COPY, STACK_CREATE_FAILURE_IDENTITY, STACK_VIEW_MESSAGE_IDENTITY } from '@/constants/stackView'
 import { STACK_OVERRIDE_REJECTION_LABELS, STACK_UNPROJECTED_LABELS } from '@/constants/stackModes'
 import { useRepositoryStore } from '@/stores/repository'
 import { useProvidersStore } from '@/stores/providers'
@@ -570,7 +570,7 @@ export const useStacksStore = defineStore('stacks', {
       const state = this.repoState(repoPath)
       if (state.importDetection.kind === 'importable') return true
       if (state.importDetectionError !== null) return false
-      useMessagesStore().add({ key: `stack-import-unavailable:${repoPath}`, severity: 'warning',
+      useMessagesStore().add({ key: STACK_VIEW_MESSAGE_IDENTITY.importUnavailable(repoPath), severity: 'warning',
         source: STACK_VIEW_COPY.importUnavailable, text: STACK_VIEW_COPY.importUnavailable })
       return false
     },
@@ -681,8 +681,8 @@ export const useStacksStore = defineStore('stacks', {
         if (!isCurrent()) return null
         const error = stackIpcError(reason)
         recordRepositoryUnavailable(state, error)
-        useMessagesStore().add({ key: `stack-projection:${repoPath}`,
-          identity: { kind: 'stack-projection', subject: repoPath },
+        useMessagesStore().add({ key: STACK_VIEW_MESSAGE_IDENTITY.projection(repoPath),
+          identity: { kind: STACK_VIEW_MESSAGE_IDENTITY.projectionKind, subject: repoPath },
           severity: 'error', source: STACK_VIEW_COPY.stacks, text: error.message })
         return null
       }
@@ -746,7 +746,7 @@ export const useStacksStore = defineStore('stacks', {
         !state.stacks.some((candidate) => candidate.id === stack.id)) return false
       const name = displayName.trim()
       if (name.length === 0) {
-        useMessagesStore().add({ key: `stack-name:${repoPath}:${stack.id}`, severity: 'error',
+        useMessagesStore().add({ key: STACK_VIEW_MESSAGE_IDENTITY.name(repoPath, stack.id), severity: 'error',
           source: STACK_VIEW_COPY.renameStack, text: STACK_VIEW_COPY.nameRequired })
         return false
       }

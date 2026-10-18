@@ -4,6 +4,12 @@ import type { PullRefusalReason, PullStatus } from '@/types/generated/bindings'
 import { pluralize } from '@/utils/pluralize'
 
 export const REPOSITORY_COMMAND_LOCK = 'repository-command'
+export const REPOSITORY_COMMAND_MESSAGE_IDENTITY = {
+  pull: (path: string, status: PullStatus) => `repository-command:${path}:pull:${status}`,
+  invalid: (path: string) => `repository-command:${path}:invalid`,
+  refreshFailed: (path: string) => `repository-command:${path}:refresh-failed`,
+  completed: (path: string) => `repository-command:${path}:completed`,
+} as const
 export const REPOSITORY_FETCH_REFSPEC = (remoteName: string) => `+refs/heads/*:refs/remotes/${remoteName}/*`
 export const REPOSITORY_COMMAND_COMPLETION = {
   completed: 'completed', refreshFailed: 'refreshFailed', abandoned: 'abandoned',

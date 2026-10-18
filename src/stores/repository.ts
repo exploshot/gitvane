@@ -44,7 +44,7 @@ import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { ephemeralJobId } from '@/utils/jobId'
 import { READ_LANE, REFRESH_COPY, REPOSITORY_LOSS_ERROR_CODES, REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_SETTINGS_TASK_IDENTITY, REPOSITORY_UNAVAILABLE_ERROR_CODES, TRANSIENT_READ_CODES, TRANSIENT_READ_RETRY, WORKTREE_MISSING_ERROR_CODES, isRepositoryChangeToken } from '@/constants/repositoryRefresh'
 import type { ReadLane } from '@/constants/repositoryRefresh'
-import { PULL_REFUSAL_COPY, PULL_STATUS_COPY, REPOSITORY_COMMAND_COMPLETION, REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK, REPOSITORY_FETCH_REFSPEC } from '@/constants/repositoryCommands'
+import { PULL_REFUSAL_COPY, PULL_STATUS_COPY, REPOSITORY_COMMAND_COMPLETION, REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK, REPOSITORY_COMMAND_MESSAGE_IDENTITY, REPOSITORY_FETCH_REFSPEC } from '@/constants/repositoryCommands'
 import type { RepositoryCommandCompletion } from '@/constants/repositoryCommands'
 import type { BackgroundTaskId, BackgroundTaskRetry } from '@/stores/backgroundTasks'
 import { activateTabSlice, registerTabSlice } from '@/stores/tabScope'
@@ -847,12 +847,12 @@ export const useRepositoryStore = defineStore('repository', {
     },
     completeRepositoryPullOutcome(path: string, status: PullOutcome['status'], message: string): void {
       if (status === 'refused') return
-      useMessagesStore().add({ key: `repository-command:${path}:pull:${status}`,
+      useMessagesStore().add({ key: REPOSITORY_COMMAND_MESSAGE_IDENTITY.pull(path, status),
         severity: 'info', source: REPOSITORY_COMMAND_COPY.pull, text: message })
     },
     validateCommandData(data: unknown, valid: (data: unknown) => boolean, path: string, publish: boolean): boolean {
       if (valid(data)) return true
-      if (publish) useMessagesStore().add({ key: `repository-command:${path}:invalid`, severity: 'error',
+      if (publish) useMessagesStore().add({ key: REPOSITORY_COMMAND_MESSAGE_IDENTITY.invalid(path), severity: 'error',
         source: REPOSITORY_COMMAND_COPY.error, text: REPOSITORY_COMMAND_COPY.invalid })
       return false
     },
@@ -862,11 +862,11 @@ export const useRepositoryStore = defineStore('repository', {
         holdsCommandLock: true, onStatusApplied })
       if (!isCurrent()) return REPOSITORY_COMMAND_COMPLETION.abandoned
       if (!refreshed && this.refreshRevision === revision) {
-        useMessagesStore().add({ key: `${path}:${REPOSITORY_COMMAND_COPY.refreshFailed}`,
+        useMessagesStore().add({ key: REPOSITORY_COMMAND_MESSAGE_IDENTITY.refreshFailed(path),
           severity: 'error', source: REPOSITORY_COMMAND_COPY.error, text: REPOSITORY_COMMAND_COPY.refreshFailed })
         return REPOSITORY_COMMAND_COMPLETION.refreshFailed
       }
-      if (publishNotice) useMessagesStore().add({ key: `${path}:${REPOSITORY_COMMAND_COPY.completed}`,
+      if (publishNotice) useMessagesStore().add({ key: REPOSITORY_COMMAND_MESSAGE_IDENTITY.completed(path),
         severity: 'info', source: SHELL_COPY.repository, text: REPOSITORY_COMMAND_COPY.completed })
       return REPOSITORY_COMMAND_COMPLETION.completed
     },

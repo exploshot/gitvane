@@ -4,7 +4,9 @@ import flowWorkspace from '@/composables/useFlowWorkspace.ts?raw'
 import flowOperations from '@/stores/flowWorkspaceOperations.ts?raw'
 import historyPanel from '@/components/organisms/GcAgentHistoryPanel.vue?raw'
 import agentRuns from '@/stores/agentRuns.ts?raw'
+import agentRunConstants from '@/constants/agentRuns.ts?raw'
 import repositoryRefresh from '@/constants/repositoryRefresh.ts?raw'
+import repositoryCommandConstants from '@/constants/repositoryCommands.ts?raw'
 import repository from '@/stores/repository.ts?raw'
 import stackView from '@/constants/stackView.ts?raw'
 import stacks from '@/stores/stacks.ts?raw'
@@ -34,7 +36,30 @@ describe('NGG-1948 failure ownership', () => {
     expect(historyPanel).toContain('agentRuns.loadRunHistory(')
     expect(historyPanel).not.toContain('getAgentRunDetail(')
     expect(agentRuns).toContain('const detail = await getAgentRunDetail(')
-    expect(agentRuns).toContain("useMessagesStore().add({ key: JSON.stringify(['agent-run-history'")
+    expect(agentRunConstants).toContain('AGENT_RUN_MESSAGE_IDENTITY')
+    expect(agentRuns).toContain('AGENT_RUN_MESSAGE_IDENTITY.history(')
+    expect(agentRuns).not.toContain("JSON.stringify(['agent-run-history'")
+  })
+
+  it('keeps repository command message identities in constants', () => {
+    expect(repositoryCommandConstants).toContain('REPOSITORY_COMMAND_MESSAGE_IDENTITY')
+    expect(repository).toContain('REPOSITORY_COMMAND_MESSAGE_IDENTITY.pull(')
+    expect(repository).toContain('REPOSITORY_COMMAND_MESSAGE_IDENTITY.invalid(')
+    expect(repository).toContain('REPOSITORY_COMMAND_MESSAGE_IDENTITY.refreshFailed(')
+    expect(repository).toContain('REPOSITORY_COMMAND_MESSAGE_IDENTITY.completed(')
+    expect(repository).not.toContain('key: `repository-command:')
+    expect(repository).not.toContain('key: `${path}:${REPOSITORY_COMMAND_COPY.refreshFailed}`')
+    expect(repository).not.toContain('key: `${path}:${REPOSITORY_COMMAND_COPY.completed}`')
+  })
+
+  it('keeps stack view message identities in constants', () => {
+    expect(stackView).toContain('STACK_VIEW_MESSAGE_IDENTITY')
+    expect(stacks).toContain('STACK_VIEW_MESSAGE_IDENTITY.importUnavailable(')
+    expect(stacks).toContain('STACK_VIEW_MESSAGE_IDENTITY.projection(')
+    expect(stacks).toContain('STACK_VIEW_MESSAGE_IDENTITY.projectionKind')
+    expect(stacks).toContain('STACK_VIEW_MESSAGE_IDENTITY.name(')
+    expect(stacks).not.toMatch(/key: `(?:stack-import-unavailable|stack-projection|stack-name):/)
+    expect(stacks).not.toContain("kind: 'stack-projection'")
   })
 
   it('keeps repository settings task identities in the constants module', () => {

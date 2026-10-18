@@ -5,7 +5,7 @@ import {
   AgentRunApiError, cancelAgentRun, getAgentRun, getAgentRunDetail, getAgentRunReplay, listAgentRuns,
   listAgentWorktreeOwners, pauseAgentRun, resumeAgentRun, subscribeAgentRuns,
 } from '@/api/agentRuns'
-import { AGENT_RUN_ALREADY_ADMITTED_CODE, AGENT_RUN_COPY, AGENT_RUN_GROUPS, AGENT_RUN_PAGE_LIMIT, agentRunGroup, agentRunUnavailableReason } from '@/constants/agentRuns'
+import { AGENT_RUN_ALREADY_ADMITTED_CODE, AGENT_RUN_COPY, AGENT_RUN_GROUPS, AGENT_RUN_MESSAGE_IDENTITY, AGENT_RUN_PAGE_LIMIT, agentRunGroup, agentRunUnavailableReason } from '@/constants/agentRuns'
 import { FLOW_COPY } from '@/constants/flows'
 import { useMessagesStore } from '@/stores/messages'
 import { isRepositoryUnavailableCode, REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
@@ -70,7 +70,7 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
           && 'code' in reason.ipcError && reason.ipcError.code === 'agent_run_not_found'
         const failure = missing ? FLOW_COPY.runUnavailable
           : reason instanceof Error && reason.message.length > 0 ? reason.message : AGENT_RUN_COPY.historyFailed
-        useMessagesStore().add({ key: JSON.stringify(['agent-run-history', repository, runId, failure]),
+        useMessagesStore().add({ key: AGENT_RUN_MESSAGE_IDENTITY.history(repository, runId, failure),
           severity: 'error', source: AGENT_RUN_COPY.history, text: failure })
       }
       throw reason

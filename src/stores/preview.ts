@@ -129,8 +129,12 @@ function previewSession(status: PreviewStatus): PreviewSession | null {
   return status.kind === 'configured' ? status.session : null
 }
 
-function repositoryUnavailable(status: PreviewStatus): boolean {
-  return status.kind === 'unavailable' && status.reason === 'repository'
+function repositoryUnavailable(status: PreviewStatus | undefined): boolean {
+  return status?.kind === 'unavailable' && status.reason === 'repository'
+}
+
+function repositoryFailureKey(tabId: string): string {
+  return `preview:repository:${tabId}`
 }
 
 function previewStopped(session: PreviewSession): boolean {
@@ -292,7 +296,11 @@ export const usePreviewStore = defineStore('preview', () => {
   async function stopComparison(tabId: string, repoPath: string | null, targets: readonly string[]): Promise<boolean[]> {
     const results = await Promise.allSettled(targets.map(id => usePreviewStore().stop(id)))
     const stopped = results.map(result => result.status === 'fulfilled' && result.value)
-    if (stopped.some(result => !result)) publishComparisonNotice(tabId, 'stop', PREVIEW_COPY.stopRequired, 'error', repoPath)
+    const repositoryFailures = new Set(useMessagesStore().items.map(item => item.key))
+    if (targets.some((id, index) => !stopped[index]
+      && !(repositoryUnavailable(records.value[id]?.status) && repositoryFailures.has(repositoryFailureKey(id))))) {
+      publishComparisonNotice(tabId, 'stop', PREVIEW_COPY.stopRequired, 'error', repoPath)
+    }
     return stopped
   }
 
@@ -341,7 +349,7 @@ export const usePreviewStore = defineStore('preview', () => {
   }
 
   function publishRepositoryFailure(tabId: string): void {
-    useMessagesStore().add({ key: `preview:repository:${tabId}`,
+    useMessagesStore().add({ key: repositoryFailureKey(tabId),
       severity: 'error', source: PREVIEW_COPY.title, text: PREVIEW_COPY.unavailableReason('repository') })
   }
 

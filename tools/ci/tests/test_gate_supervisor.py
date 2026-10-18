@@ -102,6 +102,19 @@ class GateSupervisorTests(unittest.TestCase):
                          [mock.call(timeout=gate.STOP_SECONDS)] * 2)
         self.assertEqual(kill.call_count, 2)
 
+    def test_stop_allows_descendant_reaping_after_red_verdict(self):
+        group = mock.Mock(pid=12345)
+        group.wait.side_effect = [subprocess.TimeoutExpired(['fixture'],
+                                                            gate.POST_VERDICT_TERM_SECONDS), 0]
+        with mock.patch.object(gate.os, 'killpg') as kill:
+            gate.stop(group, deadline=time.monotonic() - 1, red_written=True)
+        self.assertEqual(kill.call_args_list,
+                         [mock.call(group.pid, signal.SIGTERM),
+                          mock.call(group.pid, signal.SIGKILL)])
+        self.assertEqual(group.wait.call_args_list,
+                         [mock.call(timeout=gate.POST_VERDICT_TERM_SECONDS),
+                          mock.call(timeout=gate.KILL_WAIT_SECONDS)])
+
     def test_stop_timeout_reports_stalled_lane(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

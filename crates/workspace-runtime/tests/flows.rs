@@ -1616,18 +1616,19 @@ impl FlowNodeRunner for BlockedPhaseRunner {
 #[tokio::test]
 async fn stop_acknowledges_blocked_live_work_in_each_phase() {
     let phases = [
-        FlowNodeType::AgentsPlan,
-        FlowNodeType::AgentsRun,
-        FlowNodeType::AgentsReview,
-        FlowNodeType::DeliveryIntegrate,
+        (FlowNodeType::AgentsPlan, false),
+        (FlowNodeType::AgentsRun, false),
+        (FlowNodeType::AgentsReview, false),
+        (FlowNodeType::DeliveryIntegrate, false),
+        (FlowNodeType::DeliveryIntegrate, true),
     ];
     let populated = phases
         .iter()
-        .filter(|phase| built_in_definition().nodes.iter().any(|node| node.kind == **phase))
+        .filter(|(phase, _)| built_in_definition().nodes.iter().any(|node| node.kind == *phase))
         .count();
     assert!(populated > 0);
     assert_eq!(populated, phases.len());
-    for phase in phases {
+    for (phase, contend_review_driver) in phases {
         let directory = tempfile::tempdir().expect("flow data directory");
         let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("flow store"));
         let runner = Arc::new(BlockedPhaseRunner {
@@ -1642,7 +1643,7 @@ async fn stop_acknowledges_blocked_live_work_in_each_phase() {
             published: Notify::new(),
             release: Notify::new(),
             decision_waiting: Notify::new(),
-            pause_published: AtomicBool::new(phase == FlowNodeType::DeliveryIntegrate),
+            pause_published: AtomicBool::new(false),
             decision_registered: Notify::new(),
             release_decision: Notify::new(),
             pause_registered_decision: AtomicBool::new(false),
@@ -1654,23 +1655,7 @@ async fn stop_acknowledges_blocked_live_work_in_each_phase() {
         );
         let id = built_in_definition().id;
         let mut driver = if phase == FlowNodeType::DeliveryIntegrate {
-            let starting_service = Arc::clone(&service);
-            let starting_id = id.clone();
-            let mut start =
-                tokio::spawn(
-                    async move { starting_service.start(starting_id, 1, package()).await },
-                );
-            tokio::time::timeout(PHASE_ENTRY_DEADLINE, async {
-                tokio::select! {
-                    () = barrier.published.notified() => {}
-                    result = &mut start => panic!("driver exited before review publication: {result:?}"),
-                }
-            })
-            .await
-            .expect("review publication");
-            let rows = store.list_flow_executions(id.clone()).await.expect("published review");
-            assert_eq!(rows.len(), 1);
-            let review = rows[0].clone();
+            let review = service.start(id.clone(), 1, package()).await.expect("review checkpoint");
             assert_eq!(review.state, FlowExecutionState::WaitingReview);
             assert_eq!(
                 store
@@ -1679,33 +1664,39 @@ async fn stop_acknowledges_blocked_live_work_in_each_phase() {
                     .expect("stored review checkpoint"),
                 review
             );
-            assert!(
-                store
-                    .try_lock_flow_execution_driver(&review.id)
-                    .expect("published driver lock")
-                    .is_none()
-            );
+            let previous_driver = store
+                .try_lock_flow_execution_driver(&review.id)
+                .expect("review driver lock")
+                .expect("review driver released after start");
+            let held = if contend_review_driver {
+                assert!(
+                    store
+                        .try_lock_flow_execution_driver(&review.id)
+                        .expect("held driver lock")
+                        .is_none()
+                );
+                Some(previous_driver)
+            } else {
+                drop(previous_driver);
+                None
+            };
             let approval_service = Arc::clone(&service);
             let mut approval =
                 tokio::spawn(
                     async move { approval_service.approve(review.id, review.revision).await },
                 );
-            tokio::time::timeout(PHASE_ENTRY_DEADLINE, async {
-                tokio::select! {
-                    () = barrier.decision_waiting.notified() => {}
-                    result = &mut approval => panic!("approval exited before driver handoff: {result:?}"),
-                }
-            })
+            if let Some(held) = held {
+                tokio::time::timeout(PHASE_ENTRY_DEADLINE, async {
+                    tokio::select! {
+                        () = barrier.decision_waiting.notified() => {}
+                        result = &mut approval => panic!("approval exited before driver handoff: {result:?}"),
+                    }
+                })
                 .await
                 .expect("approval waits for review driver");
-            assert!(!approval.is_finished());
-            barrier.release.notify_one();
-            let returned = tokio::time::timeout(PHASE_ENTRY_DEADLINE, start)
-                .await
-                .expect("review driver deadline")
-                .expect("review driver task")
-                .expect("review driver result");
-            assert_eq!(returned, rows[0]);
+                assert!(!approval.is_finished());
+                drop(held);
+            }
             approval
         } else {
             let service = Arc::clone(&service);

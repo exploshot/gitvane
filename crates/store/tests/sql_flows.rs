@@ -427,6 +427,8 @@ fn cancelled_decision_wait_does_not_hold_blocking_worker() {
 #[test]
 fn cancelled_lock_waits_cannot_accumulate_unbounded_threads() {
     const EXECUTION_ID: &str = "00000000000000000000000000000001";
+    const OTHER_EXECUTION_ID: &str = "00000000000000000000000000000002";
+    const CAPACITY_DEADLINE: Duration = Duration::from_secs(5);
 
     let directory = scratch();
     let first = store::open_peer_sql_store(directory.path()).expect("open first peer store");
@@ -439,10 +441,15 @@ fn cancelled_lock_waits_cannot_accumulate_unbounded_threads() {
         .try_lock_flow_execution_decision(EXECUTION_ID)
         .expect("decision lock")
         .expect("free decision lock");
+    let unrelated_decision = first
+        .try_lock_flow_execution_decision(OTHER_EXECUTION_ID)
+        .expect("unrelated decision lock")
+        .expect("free unrelated decision lock");
     let capacity = store::FLOW_EXECUTION_LOCK_WAITER_CAPACITY;
     assert!(capacity > 0);
     let attempts = capacity.checked_mul(3).expect("bounded attempt count");
-    let runtime = tokio::runtime::Builder::new_current_thread().build().expect("runtime");
+    let runtime =
+        tokio::runtime::Builder::new_current_thread().enable_time().build().expect("runtime");
     runtime.block_on(async {
         for attempt in 0..attempts {
             let mut wait = Box::pin(async {
@@ -461,7 +468,20 @@ fn cancelled_lock_waits_cannot_accumulate_unbounded_threads() {
             drop(wait);
             assert!(store::flow_execution_lock_waiter_count_for_test() <= capacity);
         }
-        assert_eq!(store::flow_execution_lock_waiter_count_for_test(), capacity);
+        let mut unrelated_wait =
+            Box::pin(second.wait_for_flow_execution_decision_lock(OTHER_EXECUTION_ID.to_owned()));
+        std::future::poll_fn(|context| match unrelated_wait.as_mut().poll(context) {
+            Poll::Pending => Poll::Ready(()),
+            Poll::Ready(result) => panic!("contended unrelated wait completed: {result:?}"),
+        })
+        .await;
+        drop(unrelated_decision);
+        drop(
+            tokio::time::timeout(CAPACITY_DEADLINE, unrelated_wait)
+                .await
+                .expect("cancelled waits exhausted decision capacity")
+                .expect("unrelated decision wait"),
+        );
     });
     drop(driver);
     drop(decision);

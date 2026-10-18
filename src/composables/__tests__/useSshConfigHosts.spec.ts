@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
 import { REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
+import { useToastStore } from '@/stores/toasts'
 import type { IpcError, Result, SshConfigHosts } from '@/types/generated/bindings'
 
 const { listSshConfigHosts } = vi.hoisted(() => ({ listSshConfigHosts: vi.fn() }))
@@ -48,6 +51,29 @@ describe('useSshConfigHosts', () => {
     expect(sshHosts.state.value).toBe('error')
     expect(sshHosts.error.value).toBe(failure.message)
     expect(sshHosts.hosts.value).toEqual([])
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({ identity: { kind: 'remote-connect', subject: REMOTE_CONNECT_COPY.hostsIdentity },
+      failure: { code: failure.code }, text: failure.message })
+    expect(messages[0]?.action).toBeDefined()
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
+  })
+
+  it('retries the host listing from its message and clears the failure after recovery', async () => {
+    listSshConfigHosts.mockResolvedValueOnce({ status: 'error', error: { code: 'ssh_config', message: 'Access denied' } })
+      .mockResolvedValueOnce(ok({ schemaVersion: 1, hosts: [{ alias: 'box', hostname: null, user: null, port: null }] }))
+    const sshHosts = useSshConfigHosts()
+    await sshHosts.load()
+    const messages = useMessagesStore()
+    expect(messages.items).toHaveLength(1)
+    expect(useToastStore().items).toHaveLength(1)
+
+    await messages.items[0]?.action?.run()
+    expect(listSshConfigHosts).toHaveBeenCalledTimes(2)
+    expect(sshHosts.state.value).toBe('loaded')
+    expect(sshHosts.hosts.value).toHaveLength(1)
+    expect(messages.items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
   })
 
   it('reports an absent config as an empty, readable list, not an error', async () => {

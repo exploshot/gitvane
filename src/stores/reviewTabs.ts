@@ -119,50 +119,39 @@ function retryableReviewPage(context: WorkspaceReview, headOid: string): { id: s
   return tab
 }
 
-function checkEnrichmentKeyPrefix(context: WorkspaceReview, headOid: string, cursor?: string | null): string {
-  const prefix = `provider-check-enrichment:${JSON.stringify([reviewScope(context), headOid, CHECK_ENRICHMENT_OPERATION])}:`
-  return cursor === undefined ? prefix : `${prefix}${JSON.stringify(cursor)}:`
+function checkEnrichmentKeyPrefix(context: WorkspaceReview, headOid: string): string {
+  return `provider-check-enrichment:${JSON.stringify([reviewScope(context), headOid, CHECK_ENRICHMENT_OPERATION])}:`
 }
 
-function retirePagedCheckEnrichmentFailures(context: WorkspaceReview, headOid: string): void {
+function checkEnrichmentFailureKey(context: WorkspaceReview, headOid: string, runId: string): string {
+  return `${checkEnrichmentKeyPrefix(context, headOid)}${JSON.stringify(runId)}`
+}
+
+function retireUnreportedCheckEnrichmentFailures(context: WorkspaceReview, headOid: string,
+  diagnostics: readonly ProviderCheckDiagnostic[]): void {
   const prefix = checkEnrichmentKeyPrefix(context, headOid)
-  const firstPagePrefix = checkEnrichmentKeyPrefix(context, headOid, null)
+  const reported = new Set(diagnostics.map(diagnostic => checkEnrichmentFailureKey(context, headOid, diagnostic.runId)))
   const messages = useMessagesStore()
   for (const item of [...messages.items]) {
-    if (item.key.startsWith(prefix) && !item.key.startsWith(firstPagePrefix)) messages.dismiss(item.id)
-  }
-}
-
-function retireCheckEnrichmentPageFailures(context: WorkspaceReview, headOid: string, cursor: string): void {
-  const prefix = checkEnrichmentKeyPrefix(context, headOid, cursor)
-  const messages = useMessagesStore()
-  for (const item of [...messages.items]) {
-    if (item.key.startsWith(prefix)) messages.dismiss(item.id)
+    if (item.key.startsWith(prefix) && !reported.has(item.key)) messages.dismiss(item.id)
   }
 }
 
 function publishCheckEnrichmentDiagnostics(context: WorkspaceReview, headOid: string,
   cursor: string | null, diagnostics: readonly ProviderCheckDiagnostic[]): void {
   const messages = useMessagesStore()
-  const prefix = checkEnrichmentKeyPrefix(context, headOid, cursor)
-  const reported = new Set<string>()
   for (const diagnostic of diagnostics) {
-    const key = `${prefix}${JSON.stringify(diagnostic.runId)}`
-    reported.add(key)
+    const key = checkEnrichmentFailureKey(context, headOid, diagnostic.runId)
     const available = () => currentReviewTab(context)?.record.detail?.request.headOid === headOid
       && useMessagesStore().items.some(item => item.key === key)
     messages.add({ key,
-      identity: { kind: 'pr-checks', subject: JSON.stringify([reviewScope(context), headOid, cursor,
-        CHECK_ENRICHMENT_OPERATION, diagnostic.runId]) },
+      identity: { kind: 'pr-checks', subject: key },
       severity: 'error', source: PROVIDER_COPY.checks, text: diagnostic.message,
       action: { label: BACKGROUND_TASK_COPY.retry, disabled: () => !available(),
         run: async () => {
           const tab = currentReviewTab(context)
-          if (available() && tab !== null) await useReviewTabsStore().retryCheckEnrichment(tab.id, headOid, cursor)
+          if (available() && tab !== null) await useReviewTabsStore().retryCheckEnrichment(tab.id, headOid, cursor, diagnostic.runId)
         } } })
-  }
-  for (const item of messages.items.filter(item => item.key.startsWith(prefix) && !reported.has(item.key))) {
-    messages.dismiss(item.id)
   }
 }
 
@@ -668,7 +657,8 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         publishProviderCheckFailures(record.context, result.data.request.headOid,
           result.data.checks.items, result.data.checks.nextCursor === null ? result.data.checks.items : null)
         publishCheckEnrichmentDiagnostics(record.context, result.data.request.headOid, null, result.data.checks.diagnostics)
-        if (result.data.checks.nextCursor === null) retirePagedCheckEnrichmentFailures(record.context, result.data.request.headOid)
+        if (result.data.checks.nextCursor === null) retireUnreportedCheckEnrichmentFailures(record.context,
+          result.data.request.headOid, result.data.checks.diagnostics)
         for (const head of Object.keys(record.drafts)) {
           if (head !== result.data.request.headOid) delete record.drafts[head]
         }
@@ -834,9 +824,12 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           case 'checks':
             detail.checks.items.push(...page.page.items)
             detail.checks.nextCursor = page.page.nextCursor
+            detail.checks.diagnostics.push(...page.page.diagnostics)
             publishProviderCheckFailures(record.context, detail.request.headOid,
               page.page.items, detail.checks.nextCursor === null ? detail.checks.items : null)
             publishCheckEnrichmentDiagnostics(record.context, detail.request.headOid, cursor, page.page.diagnostics)
+            if (detail.checks.nextCursor === null) retireUnreportedCheckEnrichmentFailures(record.context,
+              detail.request.headOid, detail.checks.diagnostics)
             break
           case 'statuses': detail.statuses.items.push(...page.page.items); detail.statuses.nextCursor = page.page.nextCursor; break
         }
@@ -865,26 +858,21 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         }
       }
     },
-    async retryCheckEnrichment(id: string, headOid: string, cursor: string | null): Promise<void> {
+    async retryCheckEnrichment(id: string, headOid: string, cursor: string | null, runId: string): Promise<void> {
       const current = () => this.records[id]?.detail?.request.headOid === headOid
       if (!current() || !await this.load(id)) return
-      if (cursor === null) return
       for (let page = 0; page < PROVIDER_PAGE_LIMIT; page += 1) {
         const record = this.records[id]
         if (!current() || record?.detail === null || record?.detail === undefined) return
         const next = record.detail.checks.nextCursor
-        if (next === null) {
-          retireCheckEnrichmentPageFailures(record.context, headOid, cursor)
-          return
-        }
+        if (next === null) return
         if (!await this.more(id, 'checks')) {
           if (next !== cursor && useMessagesStore().items.some(item =>
-            item.key === reviewPageFailureKey(record.context, headOid, 'checks', next))) {
-            retireCheckEnrichmentPageFailures(record.context, headOid, cursor)
-          }
+            item.key === reviewPageFailureKey(record.context, headOid, 'checks', next))
+            && !record.detail.checks.diagnostics.some(diagnostic => diagnostic.runId === runId))
+            useMessagesStore().dismissKey(checkEnrichmentFailureKey(record.context, headOid, runId))
           return
         }
-        if (next === cursor) return
       }
     },
     async retryProviderCheck(id: string, headOid: string, subject: string): Promise<void> {

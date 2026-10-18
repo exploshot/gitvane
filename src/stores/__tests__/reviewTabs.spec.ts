@@ -1330,6 +1330,56 @@ describe('auto-paging the files section', () => {
     expect(messages.items[0]?.text).toBe('Workflow lookup returned HTTP 500')
   })
 
+  it('keeps a workflow lookup message across check pages and retires it after recovery', async () => {
+    const reviews = useReviewTabsStore()
+    const messages = useMessagesStore()
+    const id = open()
+    const first = review()
+    first.checks.nextCursor = 'checks-second'
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: first })
+    expect(await reviews.load(id)).toBe(true)
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'checks', page: {
+      items: [], nextCursor: 'checks-third', diagnostics: [checkDiagnostic('901', 'Workflow lookup timed out')],
+    } } })
+    expect(await reviews.more(id, 'checks')).toBe(true)
+    expect(messages.items).toHaveLength(1)
+    const messageId = messages.items[0]!.id
+    const identity = messages.items[0]!.identity
+
+    const moved = review()
+    moved.checks.nextCursor = 'checks-second'
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: moved })
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'checks', page: {
+      items: [], nextCursor: 'checks-replaced', diagnostics: [],
+    } } })
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'checks', page: {
+      items: [], nextCursor: null, diagnostics: [checkDiagnostic('901', 'Workflow lookup returned HTTP 500')],
+    } } })
+    await messages.act(messageId)
+    expect(commands.loadProviderReviewPage.mock.calls.map(call => call[4])).toEqual([
+      'checks-second', 'checks-second', 'checks-replaced',
+    ])
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.id).toBe(messageId)
+    expect(messages.items[0]?.identity).toEqual(identity)
+    expect(messages.items[0]?.text).toBe('Workflow lookup returned HTTP 500')
+
+    const recovered = review()
+    recovered.checks.nextCursor = 'checks-second'
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: recovered })
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'checks', page: {
+      items: [], nextCursor: 'checks-replaced', diagnostics: [],
+    } } })
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'checks', page: {
+      items: [], nextCursor: null, diagnostics: [],
+    } } })
+    await messages.act(messageId)
+    expect(commands.loadProviderReviewPage.mock.calls.map(call => call[4])).toEqual([
+      'checks-second', 'checks-second', 'checks-replaced', 'checks-second', 'checks-replaced',
+    ])
+    expect(messages.items).toHaveLength(0)
+  })
+
   it('dismisses only the recovered first-page enrichment lookup', async () => {
     const reviews = useReviewTabsStore()
     const messages = useMessagesStore()

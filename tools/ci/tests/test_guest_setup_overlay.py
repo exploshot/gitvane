@@ -38,7 +38,13 @@ def setup_harness_source():
                                             '#define SETUP_PRESERVED_MODE_BITS ',
                                             '#define SETUP_DEPENDENCY_ROOT ',
                                             '#define SETUP_OVERLAY_OPTIONS_BYTES ',
-                                            '#define SETUP_STAGE_PATH_BYTES ')))
+                                            '#define SETUP_STAGE_PATH_BYTES ',
+                                            '#define TASK_CGROUP_PREFIX ',
+                                            '#define TASK_CGROUP_PATH_BYTES ',
+                                            '#define TASK_CGROUP_SETTLE_MS ',
+                                            '#define POLL_INTERVAL_MS ',
+                                            '#define MILLISECONDS_PER_SECOND ',
+                                            '#define NANOSECONDS_PER_MILLISECOND ')))
     return '\n'.join((defines, r'''
 #define _GNU_SOURCE
 #ifdef __APPLE__
@@ -48,12 +54,17 @@ def setup_harness_source():
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdint.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <dirent.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #define CLONE_NEWNS 1
 #define MS_REC 2
@@ -82,7 +93,19 @@ static int fail_overlay_directory;
 static int opaque_overlay;
 static int fail_overlay_commit;
 static int overlay_installs;
+static int kill_descriptor = -1;
+static pid_t background_writer = -1;
+static int kill_requested;
+static int events_reads_after_kill;
 static int mapped_path(const char *guest, char *host, size_t size);
+static int monotonic_ms(uint64_t *millis)
+{
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) { return -1; }
+    *millis = (uint64_t)now.tv_sec * MILLISECONDS_PER_SECOND
+        + (uint64_t)now.tv_nsec / NANOSECONDS_PER_MILLISECOND;
+    return 0;
+}
 static ssize_t fake_read(int descriptor, void *bytes, size_t size)
 {
     if (fail_overlay_read) {
@@ -94,6 +117,15 @@ static ssize_t fake_read(int descriptor, void *bytes, size_t size)
 }
 static ssize_t fake_write(int descriptor, const void *bytes, size_t size)
 {
+    if (descriptor == kill_descriptor) {
+        if (size != 1 || *(const char *)bytes != '1'
+            || background_writer <= 0 || kill(background_writer, SIGKILL) != 0) {
+            return -1;
+        }
+        kill_requested = 1;
+        kill_descriptor = -1;
+        return 1;
+    }
     if (fail_overlay_write == 1) {
         fail_overlay_write = 2;
         return write(descriptor, bytes, size / 2);
@@ -153,14 +185,43 @@ static int mapped_path(const char *guest, char *host, size_t size)
 static int fake_open(const char *path, int flags)
 {
     char host[4096];
-    if (mapped_path(path, host, sizeof(host)) != 0) { return -1; }
+    if (strncmp(path, TASK_CGROUP_PREFIX, sizeof(TASK_CGROUP_PREFIX) - 1) == 0) {
+        int length = snprintf(host, sizeof(host), "%s/cgroup/%s", host_root,
+            strrchr(path, '/') + 1);
+        if (length < 0 || (size_t)length >= sizeof(host)) { return -1; }
+    } else if (mapped_path(path, host, sizeof(host)) != 0) { return -1; }
     int descriptor = open(host, flags);
+    if (descriptor >= 0 && strstr(path, "/cgroup.kill") != NULL) {
+        kill_descriptor = descriptor;
+    }
     if (descriptor >= 0 && strncmp(path, TASK_ROOT "/" SETUP_STAGE_PREFIX,
             sizeof(TASK_ROOT "/" SETUP_STAGE_PREFIX) - 1) == 0) {
         stage_descriptor = descriptor;
         stage_namespace = mount_namespace;
     }
     return descriptor;
+}
+static FILE *fake_fopen(const char *path, const char *mode)
+{
+    if (strncmp(path, TASK_CGROUP_PREFIX, sizeof(TASK_CGROUP_PREFIX) - 1) != 0) {
+        return fopen(path, mode);
+    }
+    char host[4096];
+    int length = snprintf(host, sizeof(host), "%s/cgroup/%s", host_root,
+        strrchr(path, '/') + 1);
+    if (length < 0 || (size_t)length >= sizeof(host)) { return NULL; }
+    if (kill_requested && strcmp(strrchr(path, '/') + 1, "cgroup.events") == 0
+        && ++events_reads_after_kill == 2) {
+        int status;
+        if (waitpid(background_writer, &status, 0) != background_writer) { return NULL; }
+        background_writer = -1;
+        FILE *updated = fopen(host, "w");
+        if (updated == NULL) { return NULL; }
+        int recorded = fputs("populated 0\n", updated) >= 0;
+        int closed = fclose(updated) == 0;
+        if (!recorded || !closed) { return NULL; }
+    }
+    return fopen(host, mode);
 }
 static int fake_mkdir(const char *path, mode_t mode)
 {
@@ -246,6 +307,7 @@ static int fake_mount(const char *source, const char *target,
     return -1;
 }
 #define open fake_open
+#define fopen fake_fopen
 #define mkdir fake_mkdir
 #define fchown fake_fchown
 #define unshare fake_unshare
@@ -258,6 +320,7 @@ static int fake_mount(const char *source, const char *target,
 #define renameat fake_renameat
 ''', setup, r'''
 #undef open
+#undef fopen
 #undef mkdir
 #undef fchown
 #undef unshare
@@ -338,6 +401,54 @@ int main(int argc, char **argv)
         if (mount_namespace != 1 || saw_overlay != 1) { return 62; }
         if (guest_read(TASK_ROOT "/installed.txt", "setup dependency") != 0) { return 63; }
         if (argc == 4) {
+            if (strcmp(argv[3], "background-writer") == 0) {
+                if (agent_write("tracked.txt", "background edit") != 0) { return 64; }
+                char guest[4096];
+                char host[4096];
+                int length = snprintf(guest, sizeof(guest), SETUP_AGENT_PREFIX "%ld/"
+                    SETUP_AGENT_UPPER "/tracked.txt", (long)getpid());
+                int ready[2];
+                if (length < 0 || (size_t)length >= sizeof(guest)
+                    || mapped_path(guest, host, sizeof(host)) != 0
+                    || pipe(ready) != 0) { return 64; }
+                background_writer = fork();
+                if (background_writer == 0) {
+                    close(ready[0]);
+                    int first = 1;
+                    for (;;) {
+                        int file = open(host, O_WRONLY);
+                        if (file < 0 || write(file, "background edit",
+                            sizeof("background edit") - 1)
+                            != (ssize_t)(sizeof("background edit") - 1)
+                            || close(file) != 0) { _exit(66); }
+                        if (first && write(ready[1], "1", 1) != 1) { _exit(67); }
+                        first = 0;
+                        usleep(1000);
+                    }
+                }
+                close(ready[1]);
+                char marker;
+                if (background_writer < 0 || read(ready[0], &marker, 1) != 1) {
+                    if (background_writer > 0) {
+                        kill(background_writer, SIGKILL);
+                        waitpid(background_writer, NULL, 0);
+                    }
+                    return 68;
+                }
+                close(ready[0]);
+                char cgroup[TASK_CGROUP_PATH_BYTES];
+                length = snprintf(cgroup, sizeof(cgroup), TASK_CGROUP_PREFIX "%ld",
+                    (long)getpid());
+                int stopped = length > 0 && (size_t)length < sizeof(cgroup)
+                    && stop_task_cgroup(cgroup) == 0;
+                if (background_writer > 0) {
+                    kill(background_writer, SIGKILL);
+                    waitpid(background_writer, NULL, 0);
+                    return 69;
+                }
+                if (!stopped || sync_agent_overlay(getpid()) != 0) { return 69; }
+                return 0;
+            }
             if (strcmp(argv[3], "symlink-create-failure") == 0) {
                 if (agent_link("tracked.txt", "replacement") != 0) { return 64; }
                 fail_overlay_symlink = 1;
@@ -408,6 +519,44 @@ int main(int argc, char **argv)
 
 
 class GuestSetupOverlayTests(unittest.TestCase):
+    def test_background_writer_stops_before_agent_overlay_merge(self):
+        service = SERVICE.read_text()
+        execute = service.split('static int execute(', 1)[1].split(
+            'static int send_inbox_doorbell(', 1)[0]
+        self.assertEqual(execute.count('stop_task_cgroup(cgroup)'), 2)
+        self.assertLess(execute.index('stop_task_cgroup(cgroup)'),
+                        execute.index('sync_agent_overlay(child)'))
+        compiler = shutil.which('cc')
+        self.assertIsNotNone(compiler)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'worktree').mkdir()
+            (root / 'worktree/tracked.txt').write_text('original')
+            (root / 'run/gitvane').mkdir(parents=True)
+            upper = root / 'scratch/agent-setup-output/upper'
+            upper.mkdir(parents=True, mode=0o700)
+            upper.parent.chmod(0o700)
+            (upper / 'installed.txt').write_text('setup dependency')
+            (upper.parent / 'complete').write_text('1')
+            cgroup = root / 'cgroup'
+            cgroup.mkdir()
+            (cgroup / 'cgroup.kill').write_text('')
+            (cgroup / 'cgroup.events').write_text('populated 1\n')
+            program = root / 'overlay-harness'
+            built = subprocess.run(
+                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+                 '-x', 'c', '-', '-o', str(program)],
+                input=setup_harness_source(), text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(built.returncode, 0, built.stderr)
+            result = subprocess.run([str(program), str(root), 'restore',
+                                     'background-writer'],
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((root / 'worktree/tracked.txt').read_text(),
+                             'background edit')
+            self.assertEqual((cgroup / 'cgroup.events').read_text(), 'populated 0\n')
+
     def test_template_boot_defers_scratch_mount_until_guest_task(self):
         image = IMAGE.read_text()
         runtime = image.split('  runtimeMount = pkgs.writeScript', 1)[1].split(

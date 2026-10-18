@@ -116,6 +116,7 @@
 #define PREVIEW_CHOWN_PROGRAM "/bin/chown"
 #define TASK_CGROUP_PREFIX "/sys/fs/cgroup/gitvane-task-"
 #define TASK_CGROUP_PATH_BYTES 128
+#define TASK_CGROUP_SETTLE_MS 1000
 #define PROCESS_CAP_EXIT_CODE 125
 #define PROFILE_IDENTITY_BYTES (PROFILE_SESSION_BYTES + PROFILE_NONCE_BYTES)
 #define PROFILE_REPLY_BYTES (PROFILE_FRAME_METADATA_BYTES + sizeof(PROFILE_INSTALLED) \
@@ -1525,6 +1526,47 @@ static int sync_agent_overlay(pid_t child)
     return prepared ? 0 : -1;
 }
 
+static int stop_task_cgroup(const char *cgroup)
+{
+    char kill_path[TASK_CGROUP_PATH_BYTES];
+    char events_path[TASK_CGROUP_PATH_BYTES];
+    int kill_length = snprintf(kill_path, sizeof(kill_path), "%s/cgroup.kill", cgroup);
+    int events_length = snprintf(events_path, sizeof(events_path), "%s/cgroup.events", cgroup);
+    if (kill_length < 0 || (size_t)kill_length >= sizeof(kill_path)
+        || events_length < 0 || (size_t)events_length >= sizeof(events_path)) { return -1; }
+    uint64_t started_ms;
+    if (monotonic_ms(&started_ms) != 0) { return -1; }
+    int kill_fd = open(kill_path, O_WRONLY | O_CLOEXEC);
+    if (kill_fd < 0) { return -1; }
+    int killed = write(kill_fd, "1", 1) == 1;
+    int closed = close(kill_fd) == 0;
+    if (!killed || !closed) { return -1; }
+    uint64_t deadline_ms = started_ms + TASK_CGROUP_SETTLE_MS;
+    for (;;) {
+        FILE *events = fopen(events_path, "r");
+        if (events == NULL) { return -1; }
+        char key[32];
+        unsigned int value;
+        int populated = -1;
+        while (fscanf(events, "%31s %u", key, &value) == 2) {
+            if (strcmp(key, "populated") == 0) {
+                if (value > 1) { populated = -1; break; }
+                populated = (int)value;
+            }
+        }
+        int read_failed = ferror(events);
+        int events_closed = fclose(events) == 0;
+        if (read_failed || !events_closed || populated < 0) { return -1; }
+        if (populated == 0) { return 0; }
+        uint64_t now_ms;
+        if (monotonic_ms(&now_ms) != 0 || now_ms >= deadline_ms) { return -1; }
+        int wait_ms = (int)(deadline_ms - now_ms < POLL_INTERVAL_MS
+            ? deadline_ms - now_ms : POLL_INTERVAL_MS);
+        int waited = poll(NULL, 0, wait_ms);
+        if (waited < 0 && errno != EINTR) { return -1; }
+    }
+}
+
 static int task_memory_ceiling(uint64_t totalram, uint64_t unit, uint64_t *ceiling)
 {
     if (unit == 0 || totalram > UINT64_MAX / unit) { return -1; }
@@ -1839,7 +1881,10 @@ static int execute(int channel, const struct task *task, int input_channel)
         if (kill(-child, SIGKILL) != 0 && errno != ESRCH) { return -1; }
         if (!exited && kill(child, SIGKILL) != 0 && errno != ESRCH) { return -1; }
         if (!exited && waitpid(child, NULL, 0) < 0) { return -1; }
-        if (task->agent_overlay && sync_agent_overlay(child) != 0) { return -1; }
+        if (task->agent_overlay
+            && (stop_task_cgroup(cgroup) != 0 || sync_agent_overlay(child) != 0)) {
+            return -1;
+        }
         if (cancelled) {
             if (monotonic_ms(&terminal_deadline_ms) != 0) { return -1; }
             terminal_deadline_ms += TERMINAL_EXPIRY_SIGNAL_MS;
@@ -1864,7 +1909,10 @@ static int execute(int channel, const struct task *task, int input_channel)
     int code = WIFEXITED(status) ? WEXITSTATUS(status)
         : WIFSIGNALED(status) ? -WTERMSIG(status) : -1;
     if (process_cap_exceeded(cgroup) != 0) { code = PROCESS_CAP_EXIT_CODE; }
-    if (task->agent_overlay && sync_agent_overlay(child) != 0) { code = 126; }
+    if (task->agent_overlay
+        && (stop_task_cgroup(cgroup) != 0 || sync_agent_overlay(child) != 0)) {
+        code = 126;
+    }
     if (task->setup && code == 0) {
         int marker = open(SETUP_COMPLETE_MARKER,
             O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);

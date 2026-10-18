@@ -4,6 +4,8 @@ use std::fmt;
 use std::fs::File;
 use std::future::Future;
 use std::os::unix::fs::FileTypeExt;
+#[cfg(target_os = "macos")]
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Command;
@@ -76,6 +78,20 @@ const LINUX_RUSAGE_KIB: u64 = 1024;
 const FIRST_CYCLE_LABEL: &str = "first in-process cycle";
 const RUNTIME_DIRECTORY: &str = "runtime";
 const SCRATCH_DIRECTORY: &str = "scratch";
+#[cfg(target_os = "macos")]
+const SNAPSHOT_KEY_LENGTH: usize = 64;
+#[cfg(target_os = "macos")]
+const SNAPSHOT_SHARE: &str = "empty-share";
+#[cfg(target_os = "macos")]
+const SNAPSHOT_SCRATCH: &str = "scratch.raw";
+#[cfg(target_os = "macos")]
+const SNAPSHOT_STATE: &str = "state.vzvmsave";
+#[cfg(target_os = "macos")]
+const SNAPSHOT_DIRECTORY_MODE: u32 = 0o700;
+#[cfg(target_os = "macos")]
+const SNAPSHOT_FILE_MODE: u32 = 0o600;
+#[cfg(target_os = "macos")]
+const SNAPSHOT_FILE_LINKS: u64 = 1;
 #[cfg(target_os = "linux")]
 const PS_WIDE_OPTION: &str = "-ww";
 #[cfg(target_os = "linux")]
@@ -545,6 +561,12 @@ fn scan_resources(
         let kind = entry.file_type().map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
         let relative =
             path.strip_prefix(root).map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
+        #[cfg(target_os = "macos")]
+        if relative == Path::new(SCRATCH_DIRECTORY).join(agents::microvm::MACOS_SNAPSHOT_DIRECTORY)
+            && snapshot_cache_complete(&path)?
+        {
+            continue;
+        }
         let identifier = format!("{index}/{}", relative.display());
         if kind.is_socket() {
             snapshot.sockets.push(identifier);
@@ -553,11 +575,90 @@ fn scan_resources(
                 snapshot.scratch_dirs.push(identifier);
             }
             scan_resources(&path, root, index, snapshot)?;
-        } else if kind.is_file() && relative.starts_with(SCRATCH_DIRECTORY) {
+        } else if relative.starts_with(SCRATCH_DIRECTORY) {
             snapshot.scratch_files.push(identifier);
         }
     }
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn snapshot_cache_complete(path: &Path) -> MeasurementResult<bool> {
+    let metadata = std::fs::symlink_metadata(path)
+        .map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
+    if !metadata.is_dir()
+        || metadata.mode() & 0o777 != SNAPSHOT_DIRECTORY_MODE
+        || metadata.uid() != unsafe { libc::geteuid() }
+    {
+        return Ok(false);
+    }
+    let entries =
+        std::fs::read_dir(path).map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
+    for entry in entries {
+        let entry = entry.map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { return Ok(false) };
+        if name.len() != SNAPSHOT_KEY_LENGTH
+            || !name.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            || !entry
+                .file_type()
+                .map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?
+                .is_dir()
+            || !snapshot_template_complete(&entry.path())?
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+#[cfg(target_os = "macos")]
+fn snapshot_template_complete(path: &Path) -> MeasurementResult<bool> {
+    let metadata = std::fs::symlink_metadata(path)
+        .map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
+    if metadata.mode() & 0o777 != SNAPSHOT_DIRECTORY_MODE {
+        return Ok(false);
+    }
+    if metadata.uid() != unsafe { libc::geteuid() } {
+        return Ok(false);
+    }
+    let entries =
+        std::fs::read_dir(path).map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { return Ok(false) };
+        let kind = entry.file_type().map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
+        let metadata =
+            entry.metadata().map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
+        let valid = if name == SNAPSHOT_SHARE {
+            kind.is_dir()
+                && metadata.mode() & 0o777 == SNAPSHOT_DIRECTORY_MODE
+                && metadata.uid() == unsafe { libc::geteuid() }
+                && std::fs::read_dir(entry.path())
+                    .map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?
+                    .next()
+                    .is_none()
+        } else if name == SNAPSHOT_SCRATCH || name == SNAPSHOT_STATE {
+            kind.is_file()
+                && metadata.mode() & 0o777 == SNAPSHOT_FILE_MODE
+                && metadata.uid() == unsafe { libc::geteuid() }
+                && metadata.nlink() == SNAPSHOT_FILE_LINKS
+                && metadata.len() > 0
+        } else {
+            false
+        };
+        if !valid {
+            return Ok(false);
+        }
+        names.push(name.to_owned());
+    }
+    names.sort_unstable();
+    Ok(names.len() == 3
+        && names[0] == SNAPSHOT_SHARE
+        && names[1] == SNAPSHOT_SCRATCH
+        && names[2] == SNAPSHOT_STATE)
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -658,7 +759,7 @@ impl SessionBackend for MeasuredBackend {
     }
     fn launch(
         &self,
-        spec: &SessionSpec,
+        spec: &mut SessionSpec,
         share: &WorktreeShare,
         scratch: &ScratchLayer,
     ) -> Result<BackendHandle> {
@@ -774,6 +875,9 @@ impl GuestTransport for MeasuredTransport {
     }
     fn close_stdin(&self, sequence: u64) -> Result<()> {
         self.inner.close_stdin(sequence)
+    }
+    fn close(&self, id: &MicroVmSessionId) -> Result<()> {
+        self.inner.close(id)
     }
     fn open_mcp(&self, backend: &BackendHandle) -> Result<Box<dyn VmStream>> {
         self.inner.open_mcp(backend)

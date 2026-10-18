@@ -6,6 +6,7 @@ pub mod guest_layer_cache;
 #[cfg(unix)]
 pub use agent_environment_cache::{
     AGENT_ENVIRONMENT_CACHE_BUDGET_BYTES, AgentEnvironmentCache, AgentEnvironmentCacheStatus,
+    SelectedAgentEnvironmentSnapshot,
 };
 pub use agent_stats_cache::{get_agent_run_stats_cache, put_agent_run_stats_cache};
 mod commit_index;

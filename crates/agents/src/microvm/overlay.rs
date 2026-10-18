@@ -15,9 +15,10 @@ use rustix::fs::{
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{
-    Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result, TeardownResidue,
+    AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result, TeardownResidue,
     microvm::ResidueKind,
 };
+use store::{AgentEnvironmentCache, SelectedAgentEnvironmentSnapshot};
 
 const MAX_BASE_IMAGE_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 const MAX_SCRATCH_BYTES: u64 = 64 * 1024 * 1024 * 1024;
@@ -279,6 +280,60 @@ impl ScratchLayer {
         BlockDevice { file: self.scratch.clone(), read_only: false }
     }
 
+    pub fn restore_environment(
+        &self,
+        cache: &AgentEnvironmentCache,
+        selected: &SelectedAgentEnvironmentSnapshot,
+    ) -> Result<Option<File>> {
+        let unavailable =
+            || Error::AgentRun { reason: AgentRunError::EnvironmentRestoreUnavailable };
+        let mut destination = self.scratch.try_clone().map_err(|_| unavailable())?;
+        let Some(source) = cache
+            .restore_selected_into_with_source(selected, &mut destination)
+            .map_err(|_| unavailable())?
+        else {
+            return Ok(None);
+        };
+        let mut magic = [0_u8; EXT4_MAGIC.len()];
+        let count = self
+            .scratch
+            .read_at(&mut magic, EXT4_SUPERBLOCK_OFFSET + EXT4_MAGIC_OFFSET as u64)
+            .map_err(|_| unavailable())?;
+        if count != magic.len() || magic != EXT4_MAGIC {
+            return Err(unavailable());
+        }
+        Ok(Some(source))
+    }
+
+    pub fn reset_environment(&self) -> Result<()> {
+        let bytes = self.scratch.metadata().map_err(|_| failed(MicroVmStage::Boot))?.len();
+        self.scratch.set_len(0).map_err(|_| failed(MicroVmStage::Boot))?;
+        fallocate(&self.scratch, FallocateFlags::empty(), 0, bytes)
+            .map_err(|_| failed(MicroVmStage::Boot))?;
+        self.scratch.sync_all().map_err(|_| failed(MicroVmStage::Boot))
+    }
+
+    pub fn publish_environment(&self, cache: &AgentEnvironmentCache, key: &str) -> Result<()> {
+        let length = self.scratch.metadata().map_err(|_| failed(MicroVmStage::Stream))?.len();
+        let mut snapshot = cache.stage_image()?;
+        let mut offset = 0;
+        let mut buffer = [0_u8; HASH_BUFFER_BYTES];
+        while offset < length {
+            let remaining = (length - offset).min(buffer.len() as u64) as usize;
+            let count = self
+                .scratch
+                .read_at(&mut buffer[..remaining], offset)
+                .map_err(|_| failed(MicroVmStage::Stream))?;
+            if count == 0 {
+                return Err(failed(MicroVmStage::Stream));
+            }
+            snapshot.write_all(&buffer[..count]).map_err(|_| failed(MicroVmStage::Stream))?;
+            offset += count as u64;
+        }
+        snapshot.as_file().sync_all().map_err(|_| failed(MicroVmStage::Stream))?;
+        cache.publish(key, snapshot.path())
+    }
+
     pub fn used_bytes(&self) -> Result<u64> {
         used_bytes_file(&self.scratch)
     }
@@ -382,6 +437,21 @@ fn used_bytes_file(file: &File) -> Result<u64> {
     file.read_exact_at(&mut superblock, EXT4_SUPERBLOCK_OFFSET)
         .map_err(|_| failed(MicroVmStage::Stop))?;
     let capacity = file.metadata().map_err(|_| failed(MicroVmStage::Stop))?.len();
+    if superblock.iter().all(|byte| *byte == 0) {
+        let mut buffer = [0_u8; HASH_BUFFER_BYTES];
+        let mut offset = 0;
+        while offset < capacity {
+            let remaining = (capacity - offset).min(buffer.len() as u64) as usize;
+            let count = file
+                .read_at(&mut buffer[..remaining], offset)
+                .map_err(|_| failed(MicroVmStage::Stop))?;
+            if count == 0 || buffer[..count].iter().any(|byte| *byte != 0) {
+                return Err(failed(MicroVmStage::Stop));
+            }
+            offset += count as u64;
+        }
+        return Ok(0);
+    }
     ext4_used_bytes(&superblock, capacity)
 }
 

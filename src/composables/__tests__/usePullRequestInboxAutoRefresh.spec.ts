@@ -480,6 +480,7 @@ describe('pull request inbox auto refresh', () => {
     const failed = inboxAccountStatus({ state: { kind: 'failed', reason: 'authentication' } })
     mockCommands.listPullRequestInbox.mockResolvedValueOnce(ok(inboxPage('authored', [row], [complete])))
       .mockResolvedValueOnce(ok(inboxPage('authored', [row], [failed])))
+      .mockResolvedValueOnce(ok(inboxPage('authored', [], [failed])))
     mockCommands.rankPullRequestInbox.mockResolvedValue(ok({
       policyVersion: 1, evaluatedAt: 1, rows: [], accounts: [], truncated: false,
     }))
@@ -491,9 +492,62 @@ describe('pull request inbox auto refresh', () => {
     await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs)
 
     expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(2)
-    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(2)
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(3)
+    expect(mockCommands.listPullRequestInbox).toHaveBeenLastCalledWith(expect.objectContaining({
+      providerAccountId: complete.providerAccountId, connectionId: null,
+    }))
     expect(store.failedAccounts).toEqual([failed])
     expect(store.rows).toEqual([row])
+    const accountFailures = useMessagesStore().items.filter(item => item.identity.kind === 'pr-inbox-account'
+      && item.severity === 'error')
+    expect(accountFailures).toHaveLength(1)
+    expect(accountFailures[0]?.count).toBe(1)
+  })
+
+  it('retries only the account whose live poll status request failed', async () => {
+    const { store, load } = await setup()
+    load.mockRestore()
+    const first = inboxAccountStatus({ state: { kind: 'complete' } })
+    const second = inboxAccountStatus({ connectionId: OTHER_CONNECTION_ID,
+      providerAccountId: 'provider_account:2', state: { kind: 'complete' } })
+    const row = inboxRow(1)
+    mockCommands.listPullRequestInbox.mockResolvedValueOnce(ok(inboxPage('authored', [row], [first, second])))
+    mockCommands.rankPullRequestInbox.mockResolvedValue(ok({
+      policyVersion: 1, evaluatedAt: 1, rows: [], accounts: [], truncated: false,
+    }))
+    await store.load()
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { providerAccountId: string | null }) => {
+      if (request.providerAccountId === null) return ok(inboxPage('authored', [], [first, second]))
+      if (request.providerAccountId === first.providerAccountId) {
+        return { status: 'error', error: { code: 'provider', message: 'Account one unavailable' } }
+      }
+      return ok(inboxPage('authored', [], [second]))
+    })
+
+    await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs)
+
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(4)
+    expect(mockCommands.listPullRequestInbox.mock.calls.slice(1).map(([request]) => request.providerAccountId))
+      .toEqual([null, first.providerAccountId, second.providerAccountId])
+    const failures = useMessagesStore().items.filter(item => item.identity.kind === 'pr-inbox-status-refresh')
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.failure?.provider).toBe(first.providerAccountId)
+    expect(store.rows).toEqual([row])
+    await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs)
+    const repeated = useMessagesStore().items.filter(item => item.identity.kind === 'pr-inbox-status-refresh')
+    expect(repeated).toHaveLength(1)
+    expect(repeated[0]?.id).toBe(failures[0]?.id)
+    expect(repeated[0]?.count).toBe(2)
+    mockCommands.listPullRequestInbox.mockClear().mockResolvedValue(ok(inboxPage('authored', [], [first])))
+    await useMessagesStore().act(failures[0]!.id)
+
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledOnce()
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledWith(expect.objectContaining({
+      providerAccountId: first.providerAccountId, connectionId: null,
+    }))
+    expect(store.accountStatuses).toHaveLength(2)
+    expect(store.rows).toEqual([row])
+    expect(useMessagesStore().items.filter(item => item.identity.kind === 'pr-inbox-status-refresh')).toHaveLength(0)
   })
 
   it('drops a disconnected account on quiet polls without repeating a scoped failure', async () => {

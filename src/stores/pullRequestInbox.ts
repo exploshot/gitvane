@@ -541,12 +541,17 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
         if (generation === this.generation) this.loading = false
       }
     },
-    async refreshAccountStatuses(scope?: AccountStatusScope): Promise<void> {
+    async refreshPolledAccountStatuses(): Promise<void> {
+      if (!await this.refreshAccountStatuses(undefined, false)) return
+      const scopes = new Map(this.accountStatuses.map(status => [status.connectionId, accountStatusScope(status)]))
+      await Promise.all([...scopes.values()].map(scope => this.refreshAccountStatuses(scope)))
+    },
+    async refreshAccountStatuses(scope?: AccountStatusScope, publishFailures = true): Promise<boolean> {
       const generation = this.generation
       const bucket = this.bucket
       const filter = this.filter
       const buckets = bucket === null ? PR_INBOX_BUCKETS : [bucket]
-      if (buckets.some(selected => this.pages[selected] === null)) return
+      if (buckets.some(selected => this.pages[selected] === null)) return false
       const scopes = scope === undefined
         ? [{ providerAccountId: null, connectionId: null }] : [scope]
       const requests = buckets.flatMap(selected => scopes.map(accountScope => ({ bucket: selected, scope: accountScope })))
@@ -559,7 +564,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
           return { ...request, page: null, reason }
         }
       }))
-      if (generation !== this.generation || bucket !== this.bucket || filter !== this.filter) return
+      if (generation !== this.generation || bucket !== this.bucket || filter !== this.filter) return false
       const previousPages = this.pages
       const nextPages = { ...previousPages }
       const succeeded: PrInboxPage[] = []
@@ -567,7 +572,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       for (const outcome of outcomes) {
         if (outcome.page !== null) {
           const current = nextPages[outcome.bucket]
-          if (current === null) return
+          if (current === null) return false
           const key = statusRefreshMessageKey(outcome.bucket, outcome.scope)
           messages.dismissKey(key)
           useToastStore().remove(key)
@@ -576,10 +581,14 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
             ? outcome.page.accounts
             : outcome.page.accounts.filter(status => matchesAccountStatusScope(status, outcome.scope))
           if (unscoped) {
+            const refreshedScopes = new Set(refreshedAccounts.map(status =>
+              statusRefreshMessageKey(outcome.bucket, accountStatusScope(status))))
             for (const status of current.accounts) {
               const oldKey = statusRefreshMessageKey(outcome.bucket, accountStatusScope(status))
-              messages.dismissKey(oldKey)
-              useToastStore().remove(oldKey)
+              if (!refreshedScopes.has(oldKey)) {
+                messages.dismissKey(oldKey)
+                useToastStore().remove(oldKey)
+              }
             }
           }
           nextPages[outcome.bucket] = { ...current, accounts: unscoped
@@ -621,7 +630,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
         messages.dismissKey(failureSubject)
         useToastStore().remove(failureSubject)
       }
-      publishAccountFailures(succeeded)
+      if (publishFailures) publishAccountFailures(succeeded)
       const currentFailureKeys = new Set(buckets.flatMap(selected => {
         const accounts = nextPages[selected]?.accounts ?? []
         const scopes = [{ providerAccountId: null, connectionId: null }, ...accounts.map(accountStatusScope)]
@@ -629,6 +638,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       }))
       this.statusRefreshError = messages.items.find(item => item.identity.kind === 'pr-inbox-status-refresh'
         && currentFailureKeys.has(item.key))?.text ?? null
+      return outcomes.every(outcome => outcome.page !== null)
     },
     async sweep(): Promise<void> {
       if (this.syncing) return

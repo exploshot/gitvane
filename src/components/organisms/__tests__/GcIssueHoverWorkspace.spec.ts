@@ -91,6 +91,9 @@ beforeEach(() => {
 })
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 function render(text = 'Fix NGG-1 then NGG-2') { return mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'repository' }, slots: { default: () => h(GcIssueText, { text }) } }) }
+function messageDiagnostics(): string {
+  return JSON.stringify(useMessagesStore().items.map(({ key, identity, failure, text }) => ({ key, identity, failure, text })))
+}
 describe('workspace issue integration', () => {
   it('warms the visible references once as one bounded tracker batch', async () => {
     const wrapper = render()
@@ -861,7 +864,7 @@ describe('workspace issue integration', () => {
     const firstSignal = ipc.getIssueTrackerPreview.mock.calls.at(-1)?.[3] as AbortSignal | undefined
     expect(firstSignal).toBeDefined()
     useWorkspaceStore().activeTabId = 'two'; await flushPromises()
-    expect(firstSignal?.aborted).toBe(true)
+    expect(firstSignal?.aborted, 'repository switch must abort the first preview').toBe(true)
     resolve({ status: 'ok', data: { kind: 'found', issue: trackerPreview('Old repository preview') } }); await flushPromises()
     expect(wrapper.findComponent(GcIssueHovercard).exists()).toBe(false)
     expect(document.querySelector('[data-issue-hovercard]')?.textContent).not.toContain('Old repository preview')
@@ -870,7 +873,7 @@ describe('workspace issue integration', () => {
     const secondSignal = ipc.getIssueTrackerPreview.mock.calls.at(-1)?.[3] as AbortSignal | undefined
     expect(secondSignal).toBeDefined()
     useIssueTrackerStore().revision += 1; await nextTick()
-    expect(secondSignal?.aborted).toBe(true)
+    expect(secondSignal?.aborted, 'configuration change must abort the second preview').toBe(true)
     expect(wrapper.findComponent(GcIssueHovercard).exists()).toBe(false)
     expect(document.querySelector('[data-issue-hovercard]')?.textContent).not.toContain('Old repository preview')
   })
@@ -1055,6 +1058,42 @@ it('shows GitHub issue chips in a PR title and opens their provider hovercard', 
   })])
 })
 
+it('discards account and repository lookups after the issue workspace unmounts', async () => {
+  const account = { connectionId: 'github', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
+    apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com', serverVersion: null, providerAccountId: 'account-1' }
+  let finishAccounts!: (value: { status: 'ok'; data: { accounts: Array<typeof account>; unavailable: [] } }) => void
+  ipc.listProviderAccounts.mockImplementation(() => new Promise(done => { finishAccounts = done }))
+  ipc.mapProviderRepository.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'Old mapping failed' } })
+  const workspace = useWorkspaceStore()
+  workspace.tabs = [{ id: 'review', kind: 'review', reviewSource: 'provider', repoPath: null, localReview: null,
+    label: 'PR', available: true, review: { connectionId: 'github', remoteId: '1', fullPath: 'owner/repo', number: 1 } }]
+  workspace.activeTabId = 'review'
+  const wrapper = mount(GcIssueHoverWorkspace, { props: { view: 'review' } })
+  expect(ipc.listProviderAccounts).toHaveBeenCalledTimes(1)
+  wrapper.unmount()
+  finishAccounts({ status: 'ok', data: { accounts: [account], unavailable: [] } })
+  await flushPromises()
+  expect(ipc.mapProviderRepository).not.toHaveBeenCalled()
+  expect(useMessagesStore().items, messageDiagnostics()).toHaveLength(0)
+})
+
+it('discards a linked repository lookup after the issue workspace unmounts', async () => {
+  let finishLink!: (value: { status: 'error'; error: { code: string; message: string } }) => void
+  ipc.resolveRepositoryProviderLink.mockImplementation(() => new Promise(done => { finishLink = done }))
+  ipc.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [], unavailable: [] } })
+  const workspace = useWorkspaceStore()
+  workspace.tabs = [workspace.tabs[0]!, { id: 'review', kind: 'review', reviewSource: 'provider', repoPath: null,
+    localReview: null, label: 'PR', available: true,
+    review: { connectionId: 'github', remoteId: '1', fullPath: 'owner/repo', number: 1 } }]
+  workspace.activeTabId = 'review'
+  const wrapper = mount(GcIssueHoverWorkspace, { props: { view: 'review' } })
+  expect(ipc.resolveRepositoryProviderLink).toHaveBeenCalled()
+  wrapper.unmount()
+  finishLink({ status: 'error', error: { code: 'provider', message: 'Old link failed' } })
+  await flushPromises()
+  expect(useMessagesStore().items, messageDiagnostics()).toHaveLength(0)
+})
+
 it.each([
   { code: 'credential_store_pending', rejected: false },
   { code: 'job_cancelled', rejected: true },
@@ -1083,7 +1122,7 @@ it.each([
   await wrapper.get('.issue-pill').trigger('focus')
   await flushPromises()
   expect(ipc.getProviderIssue).toHaveBeenCalledTimes(1)
-  expect(useMessagesStore().items).toHaveLength(0)
+  expect(useMessagesStore().items, messageDiagnostics()).toHaveLength(0)
   if (code === 'scheduler_saturated') {
     for (let attempt = 2; attempt <= TRANSIENT_READ_RETRY.attempts; attempt += 1) {
       await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
@@ -1168,7 +1207,7 @@ it('shows an unavailable PR issue hover without a toast when its provider reposi
   await flushPromises()
   expect(document.querySelector('[data-issue-hovercard]')?.textContent).not.toContain(ISSUE_HOVER_COPY.unavailable)
   expect(ipc.getProviderIssue).not.toHaveBeenCalled()
-  expect(useToastStore().items).toHaveLength(0)
+  expect(useToastStore().items, JSON.stringify(useToastStore().items)).toHaveLength(0)
 })
 
 it('shows an unavailable PR issue hover when the old project path now belongs to another project', async () => {
@@ -1196,7 +1235,7 @@ it('shows an unavailable PR issue hover when the old project path now belongs to
   await flushPromises()
   expect(document.querySelector('[data-issue-hovercard]')?.textContent).not.toContain(ISSUE_HOVER_COPY.unavailable)
   expect(ipc.getProviderIssue).not.toHaveBeenCalled()
-  expect(useToastStore().items).toHaveLength(0)
+  expect(useToastStore().items, JSON.stringify(useToastStore().items)).toHaveLength(0)
 })
 
 it('keeps a linked repository issue unavailable when its numeric project id was reassigned', async () => {
@@ -1225,5 +1264,5 @@ it('keeps a linked repository issue unavailable when its numeric project id was 
   expect(document.querySelector('[data-issue-hovercard]')?.textContent).not.toContain(ISSUE_HOVER_COPY.unavailable)
   expect(ipc.getProviderIssue).not.toHaveBeenCalled()
   expect(ipc.getIssueTrackerPreview).not.toHaveBeenCalled()
-  expect(useToastStore().items).toHaveLength(0)
+  expect(useToastStore().items, JSON.stringify(useToastStore().items)).toHaveLength(0)
 })

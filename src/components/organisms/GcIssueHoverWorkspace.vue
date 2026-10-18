@@ -35,6 +35,7 @@ const provider = ref<IssueProviderContext | null>(null)
 const providerRepository = ref<ProviderRepository | null>(null)
 const reviewRepository = ref<string | null>(null)
 const mappingRetry = ref(0)
+let disposed = false
 type IssueSource = 'provider' | 'tracker'
 type IssueSourceOperation = 'link' | 'mapping' | 'hover' | 'warm' | 'open'
 async function retryMapping(): Promise<void> { mappingRetry.value += 1 }
@@ -61,10 +62,12 @@ function sourceKey(source: IssueSource, connectionId: string, operation: IssueSo
     connectionId, operation, subject])}`
 }
 function dismissSource(source: IssueSource, connectionId: string, operation: IssueSourceOperation, subject: string): void {
+  if (disposed) return
   useMessagesStore().dismissKey(sourceKey(source, connectionId, operation, subject))
 }
 function sourceFailure(source: IssueSource, connectionId: string, detail: string, operation: IssueSourceOperation,
   subject: string, retry: () => Promise<void>, reason?: unknown, exhaustedBusy = false): void {
+  if (disposed) return
   if (isNonFailureOperation(reason) || (isTransientBusy(reason) && !exhaustedBusy)) return
   if (source === 'provider' && props.view === 'repository') return
   const key = sourceKey(source, connectionId, operation, subject)
@@ -132,7 +135,7 @@ watch(() => [workspace.activeTabId, props.view, reviewIdentity.value, repository
       }
     } catch (reason: unknown) { return { path: null, failed: true, reason } }
   }))
-  if (identity !== reviewIdentity.value || tabsIdentity !== repositoryTabIdentities.value
+  if (disposed || identity !== reviewIdentity.value || tabsIdentity !== repositoryTabIdentities.value
     || workspace.activeTabId !== active.id || reviewRepository.value !== null) return
   const failure = results.find(result => result.failed && !isNonFailureOperation(result.reason))
   if (failure !== undefined) sourceFailure('provider', active.review.connectionId, REPOSITORY_ISSUES_COPY.providerUnavailable,
@@ -541,6 +544,8 @@ watch(context, () => {
   schedulePrefetch()
 }, { flush: 'sync' })
 onScopeDispose(() => {
+  disposed = true
+  providerRequest += 1
   cancelPrefetch()
   if (hoverRetryTimer !== null) clearTimeout(hoverRetryTimer)
   visibilityObserver?.disconnect()

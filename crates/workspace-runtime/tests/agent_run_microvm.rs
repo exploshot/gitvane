@@ -1018,15 +1018,20 @@ fn bundle_refuses_missing_or_invalid_artifacts() {
             }
             _ => unreachable!(),
         }
+        let actual = locate_fixture(&resource, &app_data);
+        let observed = match &actual {
+            Ok(_) => String::from("accepted"),
+            Err(error) => format!("{error:?}"),
+        };
         assert!(
             matches!(
-                locate_fixture(&resource, &app_data),
+                actual,
                 Err(Error::MicroVmRefused {
                     stage: MicroVmStage::Artifact,
                     reason,
                 }) if reason == expected_reason
             ),
-            "{case}"
+            "{case}: expected {expected_reason:?}, got {observed}"
         );
     }
 }

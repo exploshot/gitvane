@@ -203,6 +203,7 @@ const DAEMON_TEST_CACHE = 'rust-1.98-test'
 const CARGO_REAL_ACCEPTANCE = 'tools/ci/acceptance/run_parallel.py'
 const CARGO_REAL_ACCEPTANCE_JOBS = '1'
 const REMOTE_LIVE_PACKAGE = 'providers-remote'
+const REMOTE_BOOTSTRAP_TEST = 'ssh_bootstrap'
 const MICROVM_MEASUREMENT_PACKAGE = 'agents'
 const MICROVM_MEASUREMENT_TEST = 'agents_integration'
 const REMOTE_LIVE_COMPILER_ARTIFACT = 'compiler-artifact'
@@ -961,8 +962,10 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     filter: string = '',
   ): Promise<string> {
     const rootOwnershipTest = packageName === STORE_PACKAGE && testTarget === STORE_INTEGRATION_TEST
+    const resourceBootstrapTest = packageName === REMOTE_LIVE_PACKAGE && testTarget === REMOTE_BOOTSTRAP_TEST
     const filterArgs = rootOwnershipTest
       ? ['--', ...(filter.length === 0 ? [] : [filter]), '--skip', `${STORE_PERMISSION_TEST_PREFIX}${ROOT_OWNERSHIP_TEST}`]
+      : resourceBootstrapTest ? ['--', ...(filter.length === 0 ? [] : [filter]), '--test-threads=1']
       : filter.length === 0 ? [] : ['--', filter]
     let container = this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source)))
     if (rootOwnershipTest) {
@@ -1212,7 +1215,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     return this.withLaneRunId(this.rustToolchainContainer(source, await this.probedCargoJobs(source)), runId)
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'shared-errors', '--test', 'shared_errors_integration', '--', 'worker::'])
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'providers-remote', '--test', 'ssh_launcher', '--test', 'ssh_staging', '--test', 'ssh_bootstrap', '--test', 'ssh_connect', '--test', 'transport', '--no-fail-fast'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'providers-remote', '--test', 'ssh_launcher', '--test', 'ssh_staging', '--test', 'ssh_connect', '--test', 'transport', '--no-fail-fast'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', REMOTE_LIVE_PACKAGE, '--test', REMOTE_BOOTSTRAP_TEST, '--no-fail-fast', '--', '--test-threads=1'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'ngg', '--lib', 'remote_connections::'])
       .stdout()
   }

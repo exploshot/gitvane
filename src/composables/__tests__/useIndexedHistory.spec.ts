@@ -6,7 +6,7 @@ import { effectScope, nextTick, ref } from 'vue'
 
 import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { INDEX_CACHE_LIMIT, INDEX_LAYOUT_POLL_MS, INDEX_POLL_MS, INDEX_RECOVERY_MS, INDEX_ROW_HEIGHT, INDEX_TRACK_LIMIT, logicalScroll, physicalScroll, pruneIndexCache, useIndexedHistory } from '@/composables/useIndexedHistory'
-import { INDEX_BUSY_ERROR_CODE, INDEX_COPY, INDEX_FAILURE_MAX_ATTEMPTS, INDEX_RECOVERY_ERROR_CODE, INDEX_RETRY_MULTIPLIER, INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS, INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS } from '@/constants/indexedHistory'
+import { INDEX_BUSY_ERROR_CODE, INDEX_COPY, INDEX_FAILURE_MAX_ATTEMPTS, INDEX_RETRY_MULTIPLIER, INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS, INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS } from '@/constants/indexedHistory'
 import { IPC_BUSY_ERROR_CODES } from '@/constants/ipcContract'
 import { isTransientBusy } from '@/utils/ipcError'
 import type { CommitNode, GraphSeedFilter } from '@/types/generated/bindings'
@@ -358,10 +358,15 @@ it('publishes one retryable index failure after the busy limit and stops request
   scope.stop()
 })
 
-it.each(['result', 'rejection'])('bounds cancelled status %s reads and offers recovery', async source => {
+it.each(['result', 'rejection'])('keeps cancelled status %s reads in Background until recovery', async source => {
   const cancelled = { code: 'job_cancelled', message: 'Status request was cancelled' }
-  if (source === 'result') commands.getCommitIndexStatus.mockResolvedValue({ status: 'error', error: cancelled })
-  else commands.getCommitIndexStatus.mockRejectedValue(cancelled)
+  for (let attempt = 0; attempt < INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS; attempt += 1) {
+    if (source === 'result') commands.getCommitIndexStatus.mockResolvedValueOnce({ status: 'error', error: cancelled })
+    else commands.getCommitIndexStatus.mockRejectedValueOnce(cancelled)
+  }
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: {
+    refs: [], snapshot: 'ready', indexedCount: 0, totalCount: 0, isComplete: true,
+  } })
   const scope = effectScope()
   const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
   await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS * (INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS - 2))
@@ -369,19 +374,37 @@ it.each(['result', 'rejection'])('bounds cancelled status %s reads and offers re
   expect(useMessagesStore().items).toHaveLength(0)
   await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS)
   expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS)
-  expect(history.error.value).toBe(INDEX_COPY.indexUnavailable)
-  expect(useMessagesStore().items).toMatchObject([{ failure: { code: INDEX_RECOVERY_ERROR_CODE },
-    action: { label: INDEX_COPY.retry } }])
-  expect(useMessagesStore().items).toHaveLength(1)
-  await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS * INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS)
-  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS)
+  expect(history.error.value).toBeNull()
+  expect(useMessagesStore().items).toHaveLength(0)
+  expect(useBackgroundTasksStore().failures).toHaveLength(0)
+  expect(useBackgroundTasksStore().tasks).toMatchObject([{ kind: 'indexing', phase: 'queued' }])
+  await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS)
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS + 1)
+  expect(history.error.value).toBeNull()
+  expect(useMessagesStore().items).toHaveLength(0)
+  expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+  scope.stop()
+})
+
+it('restarts a new view after repeated cancelled status reads', async () => {
+  const cancelled = { status: 'error', error: { code: 'job_cancelled', message: 'Status request was cancelled' } }
+  for (let attempt = 0; attempt < INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS; attempt += 1) {
+    commands.getCommitIndexStatus.mockResolvedValueOnce(cancelled)
+  }
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: {
     refs: [], snapshot: 'ready', indexedCount: 0, totalCount: 0, isComplete: true,
   } })
-  await useMessagesStore().items[0]!.action!.run()
+  const context = ref('first-tab')
+  const scope = effectScope()
+  const history = scope.run(() => useIndexedHistory(ref('/repo'), context, ref<GraphSeedFilter | null>(null)))!
+  await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS * (INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS - 1))
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS)
+  expect(useMessagesStore().items).toHaveLength(0)
+  context.value = 'next-tab'
+  await nextTick()
   await vi.advanceTimersByTimeAsync(0)
   expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS + 1)
-  expect(history.error.value).toBeNull()
+  expect(history.snapshot.value).toBe('ready')
   expect(useMessagesStore().items).toHaveLength(0)
   scope.stop()
 })
@@ -411,7 +434,7 @@ it('publishes one range failure after the busy limit and stops requesting', asyn
   scope.stop()
 })
 
-it.each(['returned', 'thrown'])('stops a %s cancelled range at the retry limit and recovers on Retry', async delivery => {
+it.each(['returned', 'thrown'])('keeps a %s cancelled range in Background until recovery', async delivery => {
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'ready',
     indexedCount: 1, totalCount: 1, isComplete: true } })
   for (let attempt = 0; attempt < INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS; attempt += 1) {
@@ -427,20 +450,17 @@ it.each(['returned', 'thrown'])('stops a %s cancelled range at the retry limit a
   await vi.advanceTimersByTimeAsync(INDEX_POLL_MS
     * (INDEX_RETRY_MULTIPLIER ** (INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS - 1) - 1) + INDEX_POLL_MS)
   expect(commands.getCommitRange).toHaveBeenCalledTimes(INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS)
-  expect(history.error.value).toBe('index worker stopped')
-  expect(useBackgroundTasksStore().failures).toHaveLength(1)
+  expect(history.error.value).toBeNull()
+  expect(useBackgroundTasksStore().failures).toHaveLength(0)
+  expect(useBackgroundTasksStore().tasks).toMatchObject([{ kind: 'indexing', phase: 'queued' }])
   const messages = useMessagesStore()
-  expect(messages.items).toMatchObject([{ text: 'index worker stopped', failure: { code: INDEX_RECOVERY_ERROR_CODE },
-    action: { label: INDEX_COPY.retry } }])
-  expect(messages.items).toHaveLength(1)
-  await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS * INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS)
-  expect(commands.getCommitRange).toHaveBeenCalledTimes(INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS)
-  await messages.act(messages.items[0]!.id)
-  await vi.advanceTimersByTimeAsync(INDEX_POLL_MS)
+  expect(messages.items).toHaveLength(0)
+  await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS)
   expect(commands.getCommitRange).toHaveBeenCalledTimes(INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS + 1)
   expect(history.error.value).toBeNull()
   expect(history.nodes.value.get(0)?.sha).toBe(childCommit.sha)
   expect(useBackgroundTasksStore().failures).toHaveLength(0)
+  expect(useBackgroundTasksStore().tasks).toHaveLength(0)
   expect(messages.items).toHaveLength(0)
   scope.stop()
 })

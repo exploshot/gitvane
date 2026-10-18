@@ -2,7 +2,7 @@ import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
 
 import { errorMessage, ipcErrorCode, isJobCancelled, isJobSuperseded, isTransientBusy } from '@/utils/ipcError'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
-import { INDEX_BACKGROUND_MIN_NEW_COMMITS, INDEX_BUSY_ERROR_CODE, INDEX_COPY, INDEX_FAILURE_MAX_ATTEMPTS, INDEX_RECOVERY_ERROR_CODE, INDEX_RETRY_MULTIPLIER, INDEX_STATUS_RETRIES, INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS, INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS } from '@/constants/indexedHistory'
+import { INDEX_BACKGROUND_MIN_NEW_COMMITS, INDEX_BUSY_ERROR_CODE, INDEX_COPY, INDEX_FAILURE_MAX_ATTEMPTS, INDEX_RETRY_MULTIPLIER, INDEX_STATUS_RETRIES, INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS, INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS } from '@/constants/indexedHistory'
 import { isCommitNodeArray } from '@/stores/repository'
 import { isGraphPageRef } from '@/composables/graphPageRefs'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -82,6 +82,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   let statusFailures = 0
   let transientStatusAttempts = 0
   const transientRangeAttempts = new Map<string, number>()
+  const interruptedRangeAttempts = new Map<string, number>()
   let rangeFailures = 0
   let transientRangeKey: string | null = null
   let forcedRangeKey: string | null = null
@@ -197,12 +198,19 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     const attempts = (transientRangeAttempts.get(rangeKey) ?? 0) + 1
     transientRangeAttempts.set(rangeKey, attempts)
     if (attempts >= INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS) {
-      const terminal = { code: isJobCancelled(reason) || isJobSuperseded(reason) ? INDEX_RECOVERY_ERROR_CODE : code,
-        message: errorMessage(reason, INDEX_COPY.rangeUnavailable) }
+      const terminal = { code, message: errorMessage(reason, INDEX_COPY.rangeUnavailable) }
       failRange(rangeKey, first, count, terminal.message, terminal, terminal.code, true)
       return
     }
     rangeTimer ??= setTimeout(() => { rangeTimer = null; schedule() }, INDEX_POLL_MS * INDEX_RETRY_MULTIPLIER ** (attempts - 1))
+  }
+  function retryInterruptedRange(rangeKey: string): void {
+    queueProgress()
+    const attempts = Math.min((interruptedRangeAttempts.get(rangeKey) ?? 0) + 1, INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS)
+    interruptedRangeAttempts.set(rangeKey, attempts)
+    const delay = attempts >= INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS
+      ? INDEX_RECOVERY_MS : INDEX_POLL_MS * INDEX_RETRY_MULTIPLIER ** (attempts - 1)
+    rangeTimer ??= setTimeout(() => { rangeTimer = null; schedule() }, delay)
   }
   function retryFailedRange(rangeKey: string): void {
     const failed = progressPath === null ? undefined : messages.indexedRangeFailure(progressPath, rangeKey)
@@ -213,6 +221,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     transientRangeKey = rangeKey
     rangeFailures = 0
     transientRangeAttempts.delete(rangeKey)
+    interruptedRangeAttempts.delete(rangeKey)
     transientRangeExhausted = false
     schedule()
   }
@@ -256,6 +265,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       retained.snapshot = token
       retained.attempts = 0
       transientRangeAttempts.delete(retained.key)
+      interruptedRangeAttempts.delete(retained.key)
     }
     const rangeKey = retained?.key ?? JSON.stringify([token, first, count, pinnedSha.value])
     if (transientRangeKey !== rangeKey) {
@@ -275,7 +285,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
           return
         }
         if (isJobCancelled(result.error) || isJobSuperseded(result.error)) {
-          retryRange(rangeKey, first, count, result.error)
+          retryInterruptedRange(rangeKey)
           return
         }
         failRange(rangeKey, first, count, errorMessage(result.error, INDEX_COPY.rangeUnavailable), result.error, result.error.code)
@@ -316,6 +326,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
           .every(position => nodes.value.has(position) && layout.value.has(position))
       if (completeRange) {
         transientRangeAttempts.delete(rangeKey)
+        interruptedRangeAttempts.delete(rangeKey)
         rangeFailures = 0
       }
       for (const failed of messages.indexedRangeFailures(repo)) {
@@ -335,9 +346,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
           code: INDEX_BUSY_ERROR_CODE, message: errorMessage(reason, INDEX_COPY.rangeUnavailable),
         }, code)
       } else if (isJobSuperseded(reason) || isJobCancelled(reason)) {
-        retryRange(rangeKey, first, count, reason instanceof IpcApiError ? reason.ipcError : {
-          code: code ?? INDEX_RECOVERY_ERROR_CODE, message: errorMessage(reason, INDEX_COPY.rangeUnavailable),
-        }, code)
+        retryInterruptedRange(rangeKey)
       } else {
         failRange(rangeKey, first, count, errorMessage(reason, INDEX_COPY.rangeUnavailable), reason instanceof IpcApiError ? reason.ipcError : null, ipcErrorCode(reason))
       }
@@ -384,13 +393,6 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   function retryCancelledStatus(owned: number): void {
     if (statusFailures >= INDEX_FAILURE_MAX_ATTEMPTS) return
     queueProgress()
-    transientStatusAttempts += 1
-    if (transientStatusAttempts >= INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS) {
-      statusError.value = INDEX_COPY.indexUnavailable
-      statusIpcError.value = { code: INDEX_RECOVERY_ERROR_CODE, message: INDEX_COPY.indexUnavailable }
-      failProgress(INDEX_COPY.indexUnavailable, INDEX_RECOVERY_ERROR_CODE)
-      return
-    }
     timer = setTimeout(() => { timer = null; void status(owned) }, INDEX_RECOVERY_MS)
   }
   async function status(owned: number, retryFailed = false): Promise<void> {
@@ -501,7 +503,10 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     forcedRangeKey = null
     nodesBySha.clear(); nodes.value = new Map(); layout.value = new Map(); snapshot.value = null; refs.value = []; indexedCount.value = 0; totalCount.value = null; isComplete.value = false; statusError.value = null; rangeError.value = null; statusIpcError.value = null; layoutPending.value = false; statusFailures = 0; rangeFailures = 0; transientRangeKey = null; transientRangeExhausted = false
     if (retryFailed || !sameUnit) transientStatusAttempts = 0
-    if (!sameUnit) transientRangeAttempts.clear()
+    if (!sameUnit) {
+      transientRangeAttempts.clear()
+      interruptedRangeAttempts.clear()
+    }
     syncRangeError()
     desired = { first: 0, count: 60 }
     if (path.value !== null && previousCompleteCount === null) {

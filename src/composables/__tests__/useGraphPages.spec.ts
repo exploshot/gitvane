@@ -8,6 +8,7 @@ import { isGraphPage, isGraphRefsPage, useGraphPages } from '@/composables/useGr
 import { graphDisplayRows, graphFilterDisplayRows } from '@/composables/useGraphDisplayRows'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { GRAPH_PAGES } from '@/constants/graphPages'
+import { CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
 import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { DEFAULT_PERFORMANCE_SETTINGS } from '@/constants/performance'
@@ -53,15 +54,63 @@ describe('history snapshot paging', () => {
     expect(useMessagesStore().items).toHaveLength(0)
   })
 
-  it('reports one genuine history cancellation', async () => {
+  it.each([
+    ['cancelled', IPC_JOB_CANCELLED_ERROR_CODE],
+    ['credential pending', CREDENTIAL_STORE_PENDING_CODE],
+  ] as const)('drops a %s history page without a message', async (_state, code) => {
     const { pages } = setup()
     getCommitGraphPage.mockResolvedValueOnce({ status: 'error', error: {
-      code: IPC_JOB_CANCELLED_ERROR_CODE, message: 'requested by user',
+      code, message: 'History read interrupted',
     } })
     expect(await pages.loadMore()).toBe(false)
     expect(getCommitGraphPage).toHaveBeenCalledOnce()
-    expect(useMessagesStore().items).toHaveLength(1)
-    expect(useMessagesStore().items[0]?.text).toBe('requested by user')
+    expect(pages.error.value).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+  })
+
+  it.each([
+    ['graph', 'rejection', IPC_JOB_CANCELLED_ERROR_CODE],
+    ['graph', 'rejection', CREDENTIAL_STORE_PENDING_CODE],
+    ['refs', 'result', IPC_JOB_CANCELLED_ERROR_CODE],
+    ['refs', 'result', CREDENTIAL_STORE_PENDING_CODE],
+    ['refs', 'rejection', IPC_JOB_CANCELLED_ERROR_CODE],
+    ['refs', 'rejection', CREDENTIAL_STORE_PENDING_CODE],
+  ] as const)('drops an interrupted %s %s with code %s', async (source, delivery, code) => {
+    const { pages } = setup()
+    const failure = { code, message: 'History read interrupted' }
+    if (source === 'graph') getCommitGraphPage.mockRejectedValueOnce(failure)
+    else {
+      getCommitGraphPage.mockResolvedValueOnce(respond(page([node(1)], null)))
+      if (delivery === 'result') getCommitGraphRefsPage.mockResolvedValueOnce({ status: 'error', error: failure })
+      else getCommitGraphRefsPage.mockRejectedValueOnce(failure)
+    }
+    expect(await pages.loadMore()).toBe(false)
+    expect(pages.error.value).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+  })
+
+  it.each([
+    ['result', IPC_JOB_CANCELLED_ERROR_CODE],
+    ['result', CREDENTIAL_STORE_PENDING_CODE],
+    ['rejection', IPC_JOB_CANCELLED_ERROR_CODE],
+    ['rejection', CREDENTIAL_STORE_PENDING_CODE],
+  ] as const)('drops an interrupted cancellation %s with code %s', async (delivery, code) => {
+    const { pages } = setup()
+    let finish!: (value: unknown) => void
+    getCommitGraphPage.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const failure = { code, message: 'Cancellation interrupted' }
+    if (delivery === 'result') cancelJob.mockResolvedValueOnce({ status: 'error', error: failure })
+    else cancelJob.mockRejectedValueOnce(failure)
+    const loading = pages.loadMore()
+    await flushPromises()
+    await pages.cancel()
+    expect(pages.error.value).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    finish(respond(page([node(1)], null)))
+    expect(await loading).toBe(false)
   })
 
   it('records a graph-page IPC failure in Messages before showing Retry', async () => {
@@ -149,7 +198,7 @@ describe('history snapshot paging', () => {
     let finish!: (value: unknown) => void
     getCommitGraphPage.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
     cancelJob.mockResolvedValueOnce({ status: 'error', error: { code: 'ipc', message: 'Cancellation failed' } })
-      .mockResolvedValueOnce({ status: 'ok', data: {} })
+      .mockRejectedValueOnce({ code: IPC_JOB_CANCELLED_ERROR_CODE, message: 'Cancellation completed' })
     const loading = pages.loadMore()
     await flushPromises()
     const job = getCommitGraphPage.mock.calls[0]?.[2]

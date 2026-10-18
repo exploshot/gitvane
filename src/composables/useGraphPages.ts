@@ -1,6 +1,6 @@
 import { computed, markRaw, onScopeDispose, ref, shallowRef, watch } from 'vue'
 
-import { errorMessage, isJobSuperseded, isTransientBusy } from '@/utils/ipcError'
+import { errorMessage, isNonFailureOperation, isTransientBusy } from '@/utils/ipcError'
 import { appendPendingEdge } from '@/composables/graphPendingEdges'
 import { graphSeedFilterFor } from '@/composables/graphSeedFilter'
 import { graphPinFor } from '@/composables/graphPin'
@@ -105,18 +105,21 @@ export function useGraphPages() {
         available, run: () => { void retry() },
       }, false, code, messageKey)
     }
+    const resolved = () => {
+      error.value = null
+      useBackgroundTasksStore().resolveFailure(source)
+      useMessagesStore().dismissKey(messageKey)
+    }
     try {
       const result = await commands.cancelJob({ job, reason: 'requestedByUser' })
       if (!current()) return
       if (result.status === 'error' && result.error.code !== 'job_not_found'
-        && !isJobSuperseded(result.error)) failed(result.error.message, result.error.code)
-      else {
-        error.value = null
-        useBackgroundTasksStore().resolveFailure(source)
-        useMessagesStore().dismissKey(messageKey)
-      }
+        && !isNonFailureOperation(result.error)) failed(result.error.message, result.error.code)
+      else resolved()
     } catch (reason: unknown) {
-      if (current() && !isJobSuperseded(reason)) failed(errorMessage(reason, GRAPH_PAGES.cancelFailed))
+      if (!current()) return
+      if (isNonFailureOperation(reason)) resolved()
+      else failed(errorMessage(reason, GRAPH_PAGES.cancelFailed))
     }
   }
   async function stop(report: boolean): Promise<void> {
@@ -200,7 +203,7 @@ export function useGraphPages() {
         if (!current() || result === null) return false
         if (isSuperseded(result)) return false
         if (result.status === 'error') {
-          if (!isJobSuperseded(result.error)) reportFailure(result.error.message, context)
+          if (!isNonFailureOperation(result.error)) reportFailure(result.error.message, context)
           return false
         }
         const page = result.data
@@ -225,7 +228,7 @@ export function useGraphPages() {
             if (!current() || refsResult === null) return false
             if (isSuperseded(refsResult)) return false
             if (refsResult.status === 'error') {
-              if (!isJobSuperseded(refsResult.error)) reportFailure(refsResult.error.message, context)
+              if (!isNonFailureOperation(refsResult.error)) reportFailure(refsResult.error.message, context)
               return false
             }
             const refsPage = refsResult.data
@@ -296,7 +299,7 @@ export function useGraphPages() {
       }
       return false
     } catch (reason: unknown) {
-      if (current() && !isJobSuperseded(reason)) {
+      if (current() && !isNonFailureOperation(reason)) {
         const message = errorMessage(reason, GRAPH_PAGES.invalid)
         reportFailure(message, context)
       }

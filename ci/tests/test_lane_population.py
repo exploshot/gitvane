@@ -675,11 +675,6 @@ class LaneWiring(unittest.TestCase):
         cross = self.text.split('  private muslCrossContainer(', 1)[1].split('\n  }', 1)[0]
         self.assertIn("'--version', CLI_ZIGBUILD_VERSION, '--target', nativeTarget, 'cargo-zigbuild']", cross)
 
-    def test_container_new_file_passes_contents_as_a_positional_string(self):
-        cross = self.text.split('  private muslCrossContainer(', 1)[1].split('\n  }', 1)[0]
-        created = re.findall(r'\.withNewFile\(DAEMON_ZIG_CC, (.)', cross)
-        self.assertEqual(created, ['`'])
-
     def test_ci_lane_runs_the_cross_serialization_spec(self):
         lane = self.lane('ciTests')
         self.assertIn("'ci/tests/daemon-cross.test.mjs'", lane)

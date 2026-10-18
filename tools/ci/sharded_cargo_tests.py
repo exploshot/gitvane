@@ -13,6 +13,7 @@ import tempfile
 import lane_population
 
 
+SNAPSHOT = Path(__file__).with_name('cargo_snapshot.py')
 WORKSPACE_ARGS = ('--locked', '--workspace', '--no-fail-fast')
 LEASE_ARGS = ('--locked', '-p', 'workspace-runtime', '--features',
               'lease-test-support', '--test', 'workspace_runtime_integration',
@@ -30,7 +31,6 @@ TARGET_ROOT = Path('/src/target').resolve()
 SOURCE_ROOT = Path('/src').resolve()
 COPY_CONFIG = Path(__file__).resolve().parents[2] / 'ci/src/sharded_cargo_paths.json'
 COPY_ROOT = Path(json.loads(COPY_CONFIG.read_text())['copyRoot']).resolve()
-CARGO_SNAPSHOT = Path(__file__).with_name('cargo_snapshot.py')
 MIN_SELECTED_TESTS = {'workspace': 10000, 'lease': 40}
 MIN_TEST_BINARIES = {'workspace': 150, 'lease': 1}
 OUTPUT_TAIL_LINES = 8
@@ -198,7 +198,7 @@ def prepare(path, mode, root_tests=()):
     skips = [test['name'].rsplit('::', 1)[-1] for test in root_tests]
     packages = package_metadata()
     args = WORKSPACE_ARGS if mode == 'workspace' else LEASE_ARGS
-    command = [sys.executable, str(CARGO_SNAPSHOT), 'test', *args,
+    command = [sys.executable, str(SNAPSHOT), 'test', *args,
                '--no-run', '--message-format=json']
     process = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
     built = {}

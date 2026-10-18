@@ -39,14 +39,15 @@ class ShardedCargoTests(unittest.TestCase):
         process.wait.return_value = 101
         stderr = io.StringIO()
         with mock.patch.object(shards, 'package_metadata', return_value={}), \
-                mock.patch.object(shards.subprocess, 'Popen', return_value=process) as popen, \
+                mock.patch.object(shards.subprocess, 'Popen', return_value=process) as launch, \
                 redirect_stderr(stderr):
             with self.assertRaisesRegex(ValueError, 'cargo test --no-run exited 101'):
                 shards.prepare('unused.json', 'workspace')
         self.assertEqual(stderr.getvalue(), rendered)
-        popen.assert_called_once_with(
-            [sys.executable, str(shards.CARGO_SNAPSHOT), 'test',
-             *shards.WORKSPACE_ARGS, '--no-run', '--message-format=json'],
+        launch.assert_called_once_with(
+            [sys.executable, str(shards.SNAPSHOT), 'test', '--locked',
+             '--workspace', '--no-fail-fast', '--no-run',
+             '--message-format=json'],
             stdout=shards.subprocess.PIPE, text=True)
 
     def test_copy_root_is_shared_with_ci_and_cache_is_unmounted(self):

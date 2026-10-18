@@ -2636,8 +2636,14 @@ fn prune_worktrees_inner(
     let names = repo.worktrees().map_err(|err| git_err(LIST_OPERATION, err))?;
     let mut checkout_parents = HashSet::new();
     let opened_checkout = repo.workdir().map(Path::to_path_buf);
+    let mut unproved_listing_parents = HashSet::new();
     if let Some(workdir) = &opened_checkout {
         checkout_parents.insert(workdir.clone());
+        unproved_listing_parents.insert(workdir.clone());
+        if let Some(parent) = workdir.parent() {
+            checkout_parents.insert(parent.to_path_buf());
+            unproved_listing_parents.insert(parent.to_path_buf());
+        }
     }
     for name in names.iter() {
         let name = name
@@ -2646,11 +2652,18 @@ fn prune_worktrees_inner(
         let worktree = repo.find_worktree(name).map_err(|err| git_err(FIND_OPERATION, err))?;
         if let Some(parent) = worktree.path().parent() {
             checkout_parents.insert(parent.to_path_buf());
+            if opened_checkout.as_deref().and_then(Path::parent) == Some(parent) {
+                unproved_listing_parents.remove(parent);
+            }
         }
     }
 
-    let (mut recovered_staged_paths, mut unrecovered_staged_paths) =
-        recover_staged_removals(&common, &mut checkout_parents, &mut before_recovery)?;
+    let (mut recovered_staged_paths, mut unrecovered_staged_paths) = recover_staged_removals(
+        &common,
+        &mut checkout_parents,
+        &mut unproved_listing_parents,
+        &mut before_recovery,
+    )?;
     let mut completed_legacy_roots = Vec::new();
     for parent in &checkout_parents {
         if opened_checkout.as_deref() != Some(parent.as_path()) {
@@ -2738,7 +2751,7 @@ fn prune_worktrees_inner(
     unrecovered_staged_paths.extend(list_unrecovered_staged_removals(
         &common,
         &checkout_parents,
-        opened_checkout.as_deref(),
+        &unproved_listing_parents,
     )?);
     unrecovered_staged_paths.sort();
     unrecovered_staged_paths.dedup();
@@ -2767,6 +2780,7 @@ fn prune_worktrees_inner(
 fn recover_staged_removals(
     common: &Path,
     checkout_parents: &mut HashSet<PathBuf>,
+    unproved_listing_parents: &mut HashSet<PathBuf>,
     before_recovery: &mut impl FnMut(&Path) -> std::io::Result<()>,
 ) -> Result<(Vec<String>, Vec<String>), Error> {
     let recovery = common.join(REMOVAL_RECOVERY_DIRECTORY);
@@ -2805,6 +2819,7 @@ fn recover_staged_removals(
                     invalid_worktree(PRUNE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT)
                 })?;
                 checkout_parents.insert(parent.to_path_buf());
+                unproved_listing_parents.insert(parent.to_path_buf());
                 before_recovery(&record.staging)
                     .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
                 let result = recover_staged_removal(&record, &marker, before_recovery)?;
@@ -2823,6 +2838,7 @@ fn recover_staged_removals(
                     invalid_worktree(PRUNE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT)
                 })?;
                 checkout_parents.insert(parent.to_path_buf());
+                unproved_listing_parents.insert(parent.to_path_buf());
                 recover_staged_admin(&record, &marker)?
             }
             RemovalRecordRead::Provenance(provenance) => {
@@ -2831,6 +2847,7 @@ fn recover_staged_removals(
                     &marker,
                     &provenance,
                     checkout_parents,
+                    unproved_listing_parents,
                     before_recovery,
                 )?;
                 #[cfg(unix)]
@@ -3409,6 +3426,7 @@ fn recover_provenance_removal(
     marker: &Path,
     provenance: &RemovalProvenance,
     checkout_parents: &mut HashSet<PathBuf>,
+    unproved_listing_parents: &mut HashSet<PathBuf>,
     before_recovery: &mut impl FnMut(&Path) -> std::io::Result<()>,
 ) -> Result<Option<String>, Error> {
     if !provenance_paths_match(common, marker, provenance)? {
@@ -3422,6 +3440,7 @@ fn recover_provenance_removal(
         .parent()
         .ok_or_else(|| invalid_worktree(PRUNE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT))?;
     checkout_parents.insert(parent.to_path_buf());
+    unproved_listing_parents.insert(parent.to_path_buf());
     #[cfg(unix)]
     if let Some(quarantine) = &provenance.quarantine {
         let quarantine_present = match std::fs::symlink_metadata(&quarantine.path) {
@@ -4014,7 +4033,7 @@ fn absolute_normal_path(path: &Path) -> bool {
 fn list_unrecovered_staged_removals(
     common: &Path,
     checkout_parents: &HashSet<PathBuf>,
-    opened_checkout: Option<&Path>,
+    unproved_listing_parents: &HashSet<PathBuf>,
 ) -> Result<Vec<String>, Error> {
     let mut paths = HashSet::new();
     for entry in std::fs::read_dir(common)
@@ -4075,7 +4094,7 @@ fn list_unrecovered_staged_removals(
                     common,
                     &entry.path(),
                     &name,
-                    root == staging_root.as_path() || opened_checkout != Some(parent.as_path()),
+                    root == staging_root.as_path() || !unproved_listing_parents.contains(parent),
                 )? {
                     continue;
                 }

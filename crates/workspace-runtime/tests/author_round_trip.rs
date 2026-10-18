@@ -90,7 +90,6 @@ const FLOW_DEADLINE: Duration = Duration::from_secs(30);
 const FLOW_CHECK_NAME: &str = "fixture-check";
 const FLOW_CHECK_PROGRAM: &str = "sh";
 const FLOW_CHECK_TIMEOUT_SECS: u64 = 30;
-const FLOW_AWAIT_SETTLE: Duration = Duration::from_millis(100);
 const FLOW_TEST_TARGET_BRANCH: &str = "HEAD";
 const FLOW_AGENT_WORKERS: usize = 3;
 const FLOW_EXPECTED_OVERLAP: usize = 2;
@@ -576,6 +575,7 @@ impl AgentRunner for FlowAuthorRunner {
 struct SuspendedGuest {
     inner: CompletedGuest,
     _sender: mpsc::Sender<SessionEvent>,
+    entered: Arc<Notify>,
     stops: Arc<AtomicUsize>,
 }
 
@@ -597,7 +597,9 @@ impl MicroVmBackendHandle for SuspendedGuest {
     }
 
     fn take_events(&self) -> Result<mpsc::Receiver<SessionEvent>> {
-        self.inner.take_events()
+        let events = self.inner.take_events()?;
+        self.entered.notify_one();
+        Ok(events)
     }
 
     fn cancel(&self) {
@@ -630,9 +632,9 @@ impl AgentRunner for SuspendedAgentRunner {
             let guest = SuspendedGuest {
                 inner: CompletedGuest { session_id, status, events: Mutex::new(Some(receiver)) },
                 _sender: sender,
+                entered,
                 stops,
             };
-            entered.notify_one();
             RunHandle::micro_vm(context.run_id, context.attempt, Box::new(guest))
         })
     }
@@ -1186,8 +1188,40 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
         let mut driver = if phase == FlowNodeType::DeliveryIntegrate {
             let review = service.start(id.clone(), 1, package).await.expect("review checkpoint");
             assert_waiting_review(&review, store.as_ref()).await;
+            assert_eq!(
+                store
+                    .get_flow_execution(review.id.clone())
+                    .await
+                    .expect("stored review checkpoint"),
+                review
+            );
+            let driver_lock = store
+                .try_lock_flow_execution_driver(&review.id)
+                .expect("inspect review driver lock")
+                .expect("review driver released before approval");
+            assert!(
+                store
+                    .try_lock_flow_execution_driver(&review.id)
+                    .expect("probe retained driver lock")
+                    .is_none()
+            );
+            assert!(matches!(
+                service.approve(review.id.clone(), review.revision).await,
+                Err(Error::Flow { reason: shared_errors::FlowRejection::Checkpoint })
+            ));
+            assert_eq!(
+                store
+                    .get_flow_execution(review.id.clone())
+                    .await
+                    .expect("review after refused approval"),
+                review
+            );
             let service = Arc::clone(&service);
-            tokio::spawn(async move { service.approve(review.id, review.revision).await })
+            tokio::spawn(async move {
+                service
+                    .approve_with_driver_lock_for_test(review.id, review.revision, driver_lock)
+                    .await
+            })
         } else {
             let service = Arc::clone(&service);
             let flow_id = id.clone();
@@ -1198,7 +1232,10 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
                 tokio::select! {
                     biased;
                     _ = check_guest.attempted_signal.notified() => {}
-                    result = &mut driver => panic!("flow finished before live check: {result:?}"),
+                    result = &mut driver => {
+                        let stored = store.list_flow_executions(id.clone()).await;
+                        panic!("flow finished before live check: {result:?}; stored: {stored:#?}");
+                    }
                 }
             })
             .await;
@@ -1214,7 +1251,6 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
             tokio::time::timeout(FLOW_DEADLINE, suspended.entered.notified())
                 .await
                 .expect("live agent entered");
-            tokio::time::sleep(FLOW_AWAIT_SETTLE).await;
         }
         assert!(!driver.is_finished());
         let rows = store.list_flow_executions(id).await.expect("running flow");

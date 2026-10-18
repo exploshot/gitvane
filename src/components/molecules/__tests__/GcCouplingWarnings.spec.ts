@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcCouplingWarnings from '@/components/organisms/GcCouplingWarnings.vue'
 import { COUPLING_COPY } from '@/constants/repositoryCoupling'
+import { MESSAGE_DEDUPE_WINDOW_MS } from '@/constants/messages'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 
@@ -22,8 +23,8 @@ function ready(missing = [relation], observedPaths = [PATH], unobservedPaths: st
     eligibleCommits: 4, observedPaths, unobservedPaths, relations: [relation], missing } }
 }
 
-function mountWarnings(paths = [PATH], context: 'review' | 'commit' = 'review', repoPath: string | null = REPO) {
-  const pinia = createPinia()
+function mountWarnings(paths = [PATH], context: 'review' | 'commit' = 'review', repoPath: string | null = REPO,
+  pinia = createPinia()) {
   setActivePinia(pinia)
   return mount(GcCouplingWarnings, { props: { repoPath, paths, context }, global: { plugins: [pinia] } })
 }
@@ -103,7 +104,33 @@ describe('GcCouplingWarnings', () => {
     const wrapper = mountWarnings()
     await flushPromises()
     expect(wrapper.text()).toBe('')
-    expect(useMessagesStore().items.some(item => item.text.includes('not open in this session'))).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text.includes('not open in this session'))).toHaveLength(1)
+  })
+
+  it.each([
+    { name: 'failure', response: { status: 'error', error: {
+      code: 'repository_not_in_session', message: 'Repository is not open in this session',
+    } }, text: 'Repository is not open in this session' },
+    { name: 'missing companion', response: ready(), text: COUPLING_COPY.reviewWarning(PATH, COMPANION) },
+  ])('keeps one $name message when the same coupling consumer remounts', async scenario => {
+    commands.getRepositoryCoupling.mockResolvedValue(scenario.response)
+    const pinia = createPinia()
+    const first = mountWarnings([PATH], 'review', REPO, pinia)
+    await flushPromises()
+    const messages = useMessagesStore()
+    expect(messages.items).toHaveLength(1)
+    const timestamp = messages.items[0]?.timestamp
+    if (timestamp === undefined) throw new Error('Missing coupling message')
+    first.unmount()
+    const now = vi.spyOn(Date, 'now').mockReturnValue(timestamp + MESSAGE_DEDUPE_WINDOW_MS + 1)
+    const second = mountWarnings([PATH], 'review', REPO, pinia)
+    await flushPromises()
+    now.mockRestore()
+    expect(commands.getRepositoryCoupling).toHaveBeenCalledTimes(2)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.text).toBe(scenario.text)
+    expect(messages.items[0]?.count).toBe(2)
+    second.unmount()
   })
 
   it('settles a superseded coupling job when the reviewed file set becomes empty', async () => {

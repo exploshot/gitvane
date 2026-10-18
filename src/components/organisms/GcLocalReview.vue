@@ -6,7 +6,6 @@ import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
-import { getLocalAgentReviewCapability, listLocalAgentReviews, settleLocalAgentSuggestion, startLocalAgentReview } from '@/api/localAgentReview'
 import type { AgentReviewUnavailable, LocalAgentReviewReport, LocalAgentSuggestion } from '@/api/localAgentReview'
 import { LOCAL_AGENT_REVIEW_COPY as agentCopy, LOCAL_AGENT_SUGGESTION_STATE_COPY as agentStateCopy } from '@/constants/localAgentReview'
 import { pendingAgentSuggestionsForLine } from '@/constants/localAgentReview'
@@ -29,14 +28,11 @@ import {
   localCheckVerdictCopy,
 } from '@/constants/localPullRequests'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import type { BackgroundTaskNotice } from '@/stores/backgroundTasks'
 import type { LocalReviewState } from '@/stores/localPullRequests'
 import type { DiffLine, LocalMergeStrategy } from '@/types/generated/bindings'
 
 const props = defineProps<{ review: LocalReviewState; tabId: string }>()
 const localPullRequests = useLocalPullRequestsStore()
-const backgroundTasks = useBackgroundTasksStore()
 const shell = useShellStore()
 const revisionPending = ref<string | null>(null)
 const revisionNotice = ref<string | null>(null)
@@ -57,29 +53,15 @@ const sectionTabs = computed(() => [
 const checkStatus = computed(() => props.review.checkVerdict?.kind === 'Red'
   ? '' : localCheckVerdictCopy(props.review.checkVerdict))
 const agentReports = ref<LocalAgentReviewReport[]>([])
-backgroundTasks.observeNotices(() => [agentReports.value, props.review.record?.revision_oid] as const, ([reports, revision]) => {
-  const notices: BackgroundTaskNotice[] = []
-  for (const report of reports) {
-    for (const suggestion of report.suggestions) {
-      if (suggestion.state === 'pending' && suggestion.sourceRevisionOid !== revision) {
-        notices.push({ kind: 'warning', start: { kind: 'component-progress', repoPath: props.review.identity.repoPath,
-          subject: agentCopy.tab, identityKey: suggestion.id }, message: agentCopy.stale })
-      }
-    }
-  }
-  return notices
-})
 const agentUnavailable = ref<AgentReviewUnavailable | null>(null)
 const agentLoading = ref(false)
 const agentRunning = ref(false)
 useStoreStatusTask({ kind: 'component-progress', active: () => agentRunning.value,
   repoPath: () => props.review.identity.repoPath, subject: () => agentCopy.running,
-  identityKey: () => props.review.identity.localPullRequestId,
-  failure: () => agentUnavailable.value === null ? null : agentCopy.unavailable[agentUnavailable.value] })
+  identityKey: () => props.review.identity.localPullRequestId })
 useStoreStatusTask({ kind: 'component-progress', active: () => agentLoading.value,
   repoPath: () => props.review.identity.repoPath, subject: () => agentCopy.running,
-  identityKey: () => `${props.review.identity.localPullRequestId}:list`,
-  failure: () => agentUnavailable.value === null ? null : agentCopy.unavailable[agentUnavailable.value] })
+  identityKey: () => `${props.review.identity.localPullRequestId}:list` })
 const agentSettling = ref<string | null>(null)
 const agentCapable = ref(false)
 const agentStartUnavailable = computed(() => agentUnavailable.value === 'repositoryUnavailable'
@@ -104,13 +86,14 @@ async function loadAgentReviews(): Promise<void> {
   agentLoading.value = true
   agentUnavailable.value = null
   try {
-    const [capable, result] = await Promise.all([getLocalAgentReviewCapability(), listLocalAgentReviews(agentIdentity.value)])
-    if (generation !== agentGeneration) return
+    const response = await localPullRequests.loadAgentReports(props.tabId, agentIdentity.value,
+      props.review.record?.revision_oid,
+      () => generation === agentGeneration, () => { void loadAgentReviews() })
+    if (response === null) return
+    const { capable, result } = response
     agentCapable.value = capable
     if (result.kind === 'available') agentReports.value = result.data.reports
     else setAgentUnavailable(result.data)
-  } catch {
-    if (generation === agentGeneration) { agentCapable.value = false; setAgentUnavailable('storageUnavailable') }
   } finally {
     if (generation === agentGeneration) agentLoading.value = false
   }
@@ -123,14 +106,11 @@ async function startAgentReview(): Promise<void> {
   agentRunning.value = true
   agentUnavailable.value = null
   try {
-    await localPullRequests.runChecks(props.tabId)
-    if (generation !== agentGeneration) return
-    const result = await startLocalAgentReview(agentIdentity.value, revision)
-    if (generation !== agentGeneration) return
+    const result = await localPullRequests.runAgentReview(props.tabId, agentIdentity.value, revision,
+      () => generation === agentGeneration, () => { void startAgentReview() })
+    if (result === null) return
     if (result.kind === 'available') agentReports.value = [result.data, ...agentReports.value]
     else setAgentUnavailable(result.data)
-  } catch {
-    if (generation === agentGeneration) setAgentUnavailable('runtimeUnavailable')
   } finally {
     if (generation === agentGeneration) agentRunning.value = false
   }
@@ -143,8 +123,10 @@ async function settleAgentSuggestion(suggestion: LocalAgentSuggestion, accept: b
   agentSettling.value = suggestion.id
   agentUnavailable.value = null
   try {
-    const result = await settleLocalAgentSuggestion(agentIdentity.value, revision, suggestion.id, accept)
-    if (generation !== agentGeneration) return
+    const result = await localPullRequests.settleAgentReviewSuggestion(props.tabId, agentIdentity.value, revision,
+      suggestion.id, accept, () => generation === agentGeneration,
+      () => { void settleAgentSuggestion(suggestion, accept) })
+    if (result === null) return
     if (result.kind === 'unavailable') { setAgentUnavailable(result.data); return }
     suggestion.state = result.kind === 'accepted' ? 'accepted' : 'rejected'
     if (result.kind === 'accepted') {
@@ -154,8 +136,6 @@ async function settleAgentSuggestion(suggestion: LocalAgentSuggestion, accept: b
         await loadAgentReviews()
       }
     }
-  } catch {
-    if (generation === agentGeneration) setAgentUnavailable('storageUnavailable')
   } finally {
     if (generation === agentGeneration) agentSettling.value = null
   }
@@ -217,6 +197,13 @@ watch(() => props.review.section, (section) => {
   if (section === 'checks') void localPullRequests.loadChecks(props.tabId)
   if (section === 'agent') void loadAgentReviews()
 }, { immediate: true })
+watch(() => props.review.record?.revision_oid, (revision, previous) => {
+  if (revision !== previous) {
+    agentSettling.value = null
+    if (props.review.section === 'agent') void loadAgentReviews()
+    else ++agentGeneration
+  }
+})
 watch(() => [props.tabId, props.review.identity.repoPath, props.review.identity.localPullRequestId] as const, () => {
   ++agentGeneration
   agentReports.value = []

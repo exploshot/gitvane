@@ -16,8 +16,6 @@ import {
   DEPENDENCY_SETTINGS_SECTION, DEPENDENCY_STATUS_CLASSES, DEPENDENCY_STATUS_COPY, DEPENDENCY_SUMMARY_COPY,
 } from '@/constants/dependencyInsights'
 import { useShellStore } from '@/stores/shell'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import type { BackgroundTaskNotice } from '@/stores/backgroundTasks'
 import type { DependencyIdentity } from '@/types/generated/bindings'
 
 const props = defineProps<{
@@ -30,24 +28,9 @@ const insights = useDependencyDiffInsights(computed(() => props.context), () => 
 useStoreStatusTask({ kind: 'component-progress', active: () => insights.status.value === 'loading',
   repoPath: () => props.context.repoPath, subject: () => DEPENDENCY_STATUS_COPY.loading,
   identityKey: () => JSON.stringify([props.context.headRevision, props.context.path]),
-  failure: () => insights.message.value })
+  failure: () => insights.message.value, publishMessage: false })
 const shell = useShellStore()
-const backgroundTasks = useBackgroundTasksStore()
 const { popover } = insights
-backgroundTasks.observeNotices(() => [insights.status.value, insights.message.value, insights.mapped.value.incomplete] as const,
-  ([status, message, incomplete]) => {
-    const notices: BackgroundTaskNotice[] = []
-    const identityKey = JSON.stringify([props.context.headRevision, props.context.path])
-    if (insights.eligible.value && status !== 'clear' && status !== 'loading' && status !== 'absent' && message === null) {
-      notices.push({ kind: 'warning', start: { kind: 'component-progress', repoPath: props.context.repoPath,
-        subject: DEPENDENCY_STATUS_COPY.loading, identityKey }, message: DEPENDENCY_STATUS_COPY[status] })
-    }
-    if (incomplete) {
-      notices.push({ kind: 'warning', start: { kind: 'component-progress', repoPath: props.context.repoPath,
-        subject: COPY.history, identityKey }, message: COPY.spanUnavailable })
-    }
-    return notices
-  }, { immediate: true })
 const summaryText = computed<string | null>(() => {
   if (insights.report.value === null) return null
   const { dependencies, advisories } = insights.summary.value
@@ -63,7 +46,8 @@ useStoreStatusTask({ kind: 'component-progress', active: () => popover.loading.v
   failure: () => {
     const failure = popover.failure.value
     return failure === null ? null : DEPENDENCY_STATUS_COPY[failure]
-  } })
+  }, publishMessage: false,
+})
 async function details(identity: DependencyIdentity): Promise<void> {
   if (await insights.openDetails(identity)) emit('details', insights.returnFocusTo.value)
 }

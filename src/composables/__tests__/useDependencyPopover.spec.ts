@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { effectScope, ref } from 'vue'
+import { flushPromises } from '@vue/test-utils'
 import { useDependencyPopover } from '@/composables/useDependencyPopover'
 import { DEPENDENCY_POPOVER } from '@/constants/dependencyPopover'
 import type { DecorationSpan } from '@/constants/dependencyInsights'
@@ -118,7 +119,7 @@ it('pinned_card_keeps_its_package_identity_when_the_row_recycles', async () => {
   popover.enter({ ...identity, name: 'recycled-package' }, anchor, '1.0.0')
   await Promise.resolve()
   resolve(insight)
-  await Promise.resolve()
+  await flushPromises()
   expect(popover.target.value?.identity).toEqual(identity)
   expect(popover.insight.value?.identity).toEqual(identity)
   expect(fetchInsight).toHaveBeenCalledTimes(1)
@@ -132,12 +133,12 @@ it('pinned_card_keeps_its_package_identity_when_the_row_recycles', async () => {
   popover.pin(identity, anchor, '1.0.0')
   context.value = 'superseding-revision'
   resolve(insight)
-  await Promise.resolve()
+  await flushPromises()
   expect(popover.insight.value).toBeNull()
   expect(popover.target.value).toBeNull()
   popover.pin(identity, anchor, '1.0.0')
   resolve({ ...insight, identity: { ...identity, name: 'wrong-response' } })
-  await Promise.resolve()
+  await flushPromises()
   expect(popover.failure.value).toBe('invalid')
   expect(popover.insight.value).toBeNull()
 })

@@ -220,6 +220,10 @@ describe('GcSavedPrViewPanel', () => {
 
     const rejected = wrapper.get('[data-ui="saved-pr-views.row"][data-kind="rejected"]')
     await rejected.get('[data-ui="saved-pr-views.row.edit"]').trigger('click')
+    expect(useMessagesStore().items.filter(item => item.source === SAVED_PR_VIEW_COPY.editTitle
+      && item.severity === 'error')).toHaveLength(1)
+    expect(useMessagesStore().items.find(item => item.source === SAVED_PR_VIEW_COPY.editTitle
+      && item.severity === 'error')?.identity.kind).toBe('saved-pr-view')
     expect(wrapper.get('[data-ui="saved-pr-views.editor.name"]').element).toHaveProperty('value', 'Preset 0')
     expect(wrapper.findAll('[data-ui="saved-pr-views.editor.clause"]')).toHaveLength(1)
     expect(wrapper.get('[data-ui="saved-pr-views.editor.clause.state"]').element).toHaveProperty('value', 'open')

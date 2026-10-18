@@ -7,6 +7,7 @@ export type NotLinkedReason =
 
 export const PROVIDER_RESOLUTION_TASK_IDENTITY = 'provider-resolution'
 export const PROVIDER_REVALIDATION_TASK_IDENTITY = 'provider-revalidation'
+export const PROVIDER_STALE_REMOTE_TASK_IDENTITY = 'stale-remote-url'
 
 export const REPOSITORY_PULL_REQUESTS_PANEL_COPY = {
   heading: 'Pull requests',

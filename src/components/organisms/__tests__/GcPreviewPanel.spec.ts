@@ -6,7 +6,7 @@ import GcPreviewPanel from '@/components/organisms/GcPreviewPanel.vue'
 import { PREVIEW_COPY, PREVIEW_LOG_CHAR_LIMIT, PREVIEW_PANEL_DEFAULT_WIDTH_PX, PREVIEW_POLL_MS, PREVIEW_RESIZE_STEP_PX, PREVIEW_VIEWPORT_THROTTLE_MS } from '@/constants/preview'
 import { useMessagesStore } from '@/stores/messages'
 
-const preview = vi.hoisted(() => ({ records: {} as Record<string, unknown>, open: vi.fn(), refresh: vi.fn(), start: vi.fn(), stop: vi.fn(), editDraft: vi.fn(), saveDetectedDraft: vi.fn(), approve: vi.fn(), exportDraft: vi.fn() }))
+const preview = vi.hoisted(() => ({ records: {} as Record<string, unknown>, open: vi.fn(), refresh: vi.fn(), start: vi.fn(), stop: vi.fn(), editDraft: vi.fn(), saveDetectedDraft: vi.fn(), approve: vi.fn(), exportDraft: vi.fn(), navigatePanelRoute: vi.fn(), readPanelAdapter: vi.fn() }))
 const browser = vi.hoisted(() => ({
   owner: 0,
   nextPreviewWebviewOwner: vi.fn(),
@@ -18,7 +18,22 @@ const browser = vi.hoisted(() => ({
     buildMode: null, capabilities: [], instances: [], routeCandidates: [] }),
   focusPreviewInstance: vi.fn().mockResolvedValue(undefined),
 }))
-vi.mock('@/stores/preview', () => ({ usePreviewStore: () => preview }))
+vi.mock('@/stores/preview', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/stores/preview')>()
+  return { ...actual, usePreviewStore: () => {
+    const owner = actual.usePreviewStore()
+    return { ...owner, ...preview,
+      navigatePanelRoute: (...args: Parameters<typeof owner.navigatePanelRoute>) => {
+        preview.navigatePanelRoute(...args)
+        return owner.navigatePanelRoute(...args)
+      },
+      readPanelAdapter: (...args: Parameters<typeof owner.readPanelAdapter>) => {
+        preview.readPanelAdapter(...args)
+        return owner.readPanelAdapter(...args)
+      },
+    }
+  } }
+})
 vi.mock('@/api/preview', () => browser)
 
 const OID_LENGTH = 40
@@ -64,7 +79,9 @@ describe('GcPreviewPanel', () => {
     const wrapper = mount(GcPreviewPanel, { props: { ...props,
       selectedPath: 'src/New.vue', selectedSourceAbsent: true } })
     expect(wrapper.find('[data-ui="preview.source-absent"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text === PREVIEW_COPY.sourceAbsentAtRevision('src/New.vue'))).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === PREVIEW_COPY.sourceAbsentAtRevision('src/New.vue'))).toMatchObject([
+      { identity: { kind: 'preview', subject: JSON.stringify([props.tabId, 'source:src/New.vue']) } },
+    ])
     await wrapper.setProps({ selectedSourceAbsent: false })
     expect(wrapper.find('[data-ui="preview.source-absent"]').exists()).toBe(false)
     await wrapper.setProps({ selectedSourceAbsent: true, selectedPath: null })
@@ -357,6 +374,24 @@ describe('GcPreviewPanel', () => {
     expect(reopened.get('[data-ui="preview.surface"]').text()).not.toContain(PREVIEW_COPY.browserUnavailable)
   })
 
+  it.each(['unmount', 'close'] as const)('discards a late browser-open failure after panel %s', async action => {
+    runningSession()
+    measuredSurface()
+    let rejectOpen: ((reason: Error) => void) | undefined
+    browser.openPreviewWebview.mockImplementationOnce(() => new Promise<void>((_resolve, reject) => {
+      rejectOpen = reject
+    }))
+    const wrapper = mount(GcPreviewPanel, { props })
+    await flushPromises()
+    expect(browser.openPreviewWebview).toHaveBeenCalledTimes(1)
+    expect(rejectOpen).toBeDefined()
+    if (action === 'unmount') wrapper.unmount()
+    else await wrapper.get(`button[aria-label="${PREVIEW_COPY.close}"]`).trigger('click')
+    rejectOpen?.(new Error('browser open failed'))
+    await flushPromises()
+    expect(useMessagesStore().items.filter(item => item.text === PREVIEW_COPY.browserUnavailable)).toHaveLength(0)
+  })
+
   it('closes the child when the review revision changes', async () => {
     runningSession()
     measuredSurface()
@@ -484,9 +519,12 @@ describe('GcPreviewPanel', () => {
     await wrapper.get(`input[aria-label="${PREVIEW_COPY.route}"]`).setValue('/removed')
     await wrapper.get(`button[aria-label="${PREVIEW_COPY.openRoute}"]`).trigger('click')
     await flushPromises()
-    expect(useMessagesStore().items.some(item => item.text === PREVIEW_COPY.routeNotFoundByProbe('/removed'))).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === PREVIEW_COPY.routeNotFoundByProbe('/removed'))).toMatchObject([
+      { identity: { kind: 'preview', subject: JSON.stringify([props.tabId, 'route:/removed']) } },
+    ])
     expect(browser.navigatePreview).toHaveBeenCalledWith(expect.stringContaining(REVISION),
       { route: { path: '/removed' } })
+    expect(preview.navigatePanelRoute).toHaveBeenCalledOnce()
     expect(wrapper.get(`button[aria-label="${PREVIEW_COPY.reload}"]`).attributes('disabled')).toBeUndefined()
     await wrapper.get(`button[aria-label="${PREVIEW_COPY.reload}"]`).trigger('click')
     expect(browser.navigatePreview).toHaveBeenLastCalledWith(expect.stringContaining(REVISION), 'reload')
@@ -535,8 +573,39 @@ describe('GcPreviewPanel', () => {
     await flushPromises()
     expect(browser.navigatePreview).toHaveBeenCalledWith(expect.stringContaining(REVISION),
       { route: { path: '/private' } })
-    expect(useMessagesStore().items.some(item => item.text === PREVIEW_COPY.routeUnknown)).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === PREVIEW_COPY.routeUnknown)).toMatchObject([
+      { identity: { kind: 'preview', subject: JSON.stringify([props.tabId, 'route:/private']) } },
+    ])
     expect(wrapper.find('[data-ui="preview.route-not-found-by-probe"]').exists()).toBe(false)
+  })
+
+  it('publishes a new route failure after a successful probe while the earlier message remains', async () => {
+    runningSession()
+    measuredSurface()
+    browser.navigatePreview.mockResolvedValueOnce('notFoundByProbe')
+      .mockResolvedValueOnce('notFoundByProbe').mockResolvedValueOnce('available')
+      .mockResolvedValueOnce('notFoundByProbe')
+    const wrapper = mount(GcPreviewPanel, { props })
+    await flushPromises()
+    await wrapper.get(`input[aria-label="${PREVIEW_COPY.route}"]`).setValue('/removed')
+    const open = () => wrapper.get(`button[aria-label="${PREVIEW_COPY.openRoute}"]`).trigger('click')
+    const notices = () => useMessagesStore().items.filter(item => item.text === PREVIEW_COPY.routeNotFoundByProbe('/removed'))
+    await open()
+    await flushPromises()
+    expect(notices()).toHaveLength(1)
+    expect(notices()[0]?.count).toBe(1)
+    await open()
+    await flushPromises()
+    expect(notices()).toHaveLength(1)
+    expect(notices()[0]?.count).toBe(1)
+    await open()
+    await flushPromises()
+    expect(notices()).toHaveLength(1)
+    expect(notices()[0]?.count).toBe(1)
+    await open()
+    await flushPromises()
+    expect(notices()).toHaveLength(1)
+    expect(notices()[0]?.count).toBe(2)
   })
 
   it('discards a late route result after the preview revision changes', async () => {
@@ -547,10 +616,31 @@ describe('GcPreviewPanel', () => {
     const wrapper = mount(GcPreviewPanel, { props })
     await flushPromises()
     await wrapper.get(`button[aria-label="${PREVIEW_COPY.openRoute}"]`).trigger('click')
+    expect(preview.navigatePanelRoute).toHaveBeenCalledOnce()
+    expect(finish).toBeDefined()
     await wrapper.setProps({ revision: 'b'.repeat(OID_LENGTH) })
     finish?.('notFoundByProbe')
     await flushPromises()
-    expect(wrapper.find('[data-ui="preview.route-not-found-by-probe"]').exists()).toBe(false)
+    expect(useMessagesStore().items.filter(item => item.text === PREVIEW_COPY.routeNotFoundByProbe('/'))).toHaveLength(0)
+    expect(preview.refresh).not.toHaveBeenCalled()
+  })
+
+  it.each(['unmount', 'close'] as const)('discards a late route result after panel %s', async action => {
+    runningSession()
+    measuredSurface()
+    let finish: ((result: string) => void) | undefined
+    browser.navigatePreview.mockReturnValueOnce(new Promise<string>(resolve => { finish = resolve }))
+    const wrapper = mount(GcPreviewPanel, { props })
+    await flushPromises()
+    await wrapper.get(`button[aria-label="${PREVIEW_COPY.openRoute}"]`).trigger('click')
+    expect(preview.navigatePanelRoute).toHaveBeenCalledOnce()
+    expect(finish).toBeDefined()
+    if (action === 'unmount') wrapper.unmount()
+    else await wrapper.get(`button[aria-label="${PREVIEW_COPY.close}"]`).trigger('click')
+    finish?.('notFoundByProbe')
+    await flushPromises()
+    expect(useMessagesStore().items.filter(item => item.text === PREVIEW_COPY.routeNotFoundByProbe('/'))).toHaveLength(0)
+    expect(preview.refresh).not.toHaveBeenCalled()
   })
 
   it('keeps manual navigation available when the adapter is absent', async () => {
@@ -571,7 +661,10 @@ describe('GcPreviewPanel', () => {
     const wrapper = mount(GcPreviewPanel, { props })
     await flushPromises()
     expect(wrapper.get('[data-ui="preview.adapter"]').text()).not.toContain(PREVIEW_COPY.adapterError)
-    expect(useMessagesStore().items.some(item => item.text === PREVIEW_COPY.adapterError)).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === PREVIEW_COPY.adapterError)).toMatchObject([
+      { identity: { kind: 'preview', subject: JSON.stringify([props.tabId, 'adapter']) } },
+    ])
+    expect(preview.readPanelAdapter).toHaveBeenCalledOnce()
     await wrapper.get(`button[aria-label="${PREVIEW_COPY.back}"]`).trigger('click')
     expect(browser.navigatePreview).toHaveBeenCalledWith(expect.any(String), 'back')
   })

@@ -4,9 +4,9 @@ import * as api from '@/api/dependencyInsights'
 import { bindCorpusHotLifecycle, useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
-import { advisoryCorpusStatus, dependencyInsight, dependencySelection, dependencyComparison, deferred,
+import { advisoryCorpusStatus, dependencyInsight, dependencyScope, dependencySelection, dependencyComparison, deferred,
   FIRST_SCHEDULER_GENERATION, NEXT_SCHEDULER_GENERATION, scheduledCorpusSnapshot, corpusSyncOutcome, partialCorpusSyncOutcome } from '@/api/__tests__/dependencyInsightsFixtures'
-import { ADVISORY_CORPUS_ERROR_EVENT, ADVISORY_CORPUS_STATUS_EVENT, DEPENDENCY_GENERATION_STEP } from '@/constants/dependencyInsights'
+import { ADVISORY_CORPUS_ERROR_EVENT, ADVISORY_CORPUS_STATUS_EVENT, DEPENDENCY_GENERATION_STEP, DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DEPENDENCY_STATUS_COPY, dependencyEvidenceStatus } from '@/constants/dependencyInsights'
 import type { AdvisoryCorpusStatus, AdvisoryCorpusSyncOutcome, DependencyComparison, DependencyInsight, DependencyInsightReport, IpcDependencyInsightsRefusal, ScheduledCorpusSnapshot } from '@/types/generated/bindings'
 
 const STATUS_TIMESTAMP_STEP_MILLIS = 1
@@ -17,6 +17,10 @@ function validatedSnapshot(snapshot: ScheduledCorpusSnapshot): ScheduledCorpusSn
 const tauri = vi.hoisted(() => ({ isTauri: vi.fn(), listen: vi.fn() }))
 vi.mock('@tauri-apps/api/core', async importOriginal => ({ ...await importOriginal<typeof import('@tauri-apps/api/core')>(), isTauri: tauri.isTauri }))
 vi.mock('@tauri-apps/api/event', async importOriginal => ({ ...await importOriginal<typeof import('@tauri-apps/api/event')>(), listen: tauri.listen }))
+vi.mock('@/constants/dependencyInsights', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/constants/dependencyInsights')>()
+  return { ...actual, dependencyEvidenceStatus: vi.fn(actual.dependencyEvidenceStatus) }
+})
 vi.mock('@/api/dependencyInsights', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/api/dependencyInsights')>(),
   getDependencyInsight: vi.fn(), compareDependencies: vi.fn(), getAdvisoryCorpusStatus: vi.fn(), syncAdvisoryCorpus: vi.fn(),
@@ -31,6 +35,31 @@ beforeEach(() => {
 })
 
 describe('dependencyInsights store', () => {
+  it('does not publish a warning for a clear dependency diff analysis', async () => {
+    const scope = { ...dependencyScope, selectionId: 'clear-diff' }
+    const insight = dependencyInsight()
+    vi.mocked(api.analyzeDependencies).mockResolvedValue({ schemaVersion: DEPENDENCY_INSIGHTS_SCHEMA_VERSION, scope, insights: [insight],
+      provenance: [{ ecosystem: insight.identity.ecosystem, provenance: insight.provenance }], truncated: false })
+    vi.mocked(dependencyEvidenceStatus).mockReturnValueOnce('clear' as never)
+    const result = await useDependencyInsightsStore().analyzeDiff({ repoPath: '/repo', reviewTabId: null,
+      headRevision: scope.headRevision, path: 'package.json', hunks: [], scope,
+      online: false, onlineEnabled: false, visible: [], current: () => true })
+    expect(api.analyzeDependencies).toHaveBeenCalledTimes(1)
+    expect(result?.status).toBe('clear')
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+  it('publishes a non-clear dependency diff warning from the owning store', async () => {
+    const scope = { ...dependencyScope, selectionId: 'stale-diff' }
+    const insight = dependencyInsight()
+    vi.mocked(api.analyzeDependencies).mockResolvedValue({ schemaVersion: DEPENDENCY_INSIGHTS_SCHEMA_VERSION, scope, insights: [insight],
+      provenance: [{ ecosystem: insight.identity.ecosystem, provenance: insight.provenance }], truncated: false })
+    vi.mocked(dependencyEvidenceStatus).mockReturnValueOnce('stale' as never)
+    const result = await useDependencyInsightsStore().analyzeDiff({ repoPath: '/repo', reviewTabId: null,
+      headRevision: scope.headRevision, path: 'package.json', hunks: [], scope,
+      online: false, onlineEnabled: false, visible: [], current: () => true })
+    expect(result?.status).toBe('stale')
+    expect(useMessagesStore().items.map(item => [item.severity, item.text])).toEqual([['warning', DEPENDENCY_STATUS_COPY.stale]])
+  })
   it('registers each module HMR disposal before listeners start', () => {
     const stores = new Set<{ stopCorpusEvents(): void; startCorpusEvents(): void }>()
     const callbacks: Array<{ dispose?: () => void; accept?: () => void }> = []

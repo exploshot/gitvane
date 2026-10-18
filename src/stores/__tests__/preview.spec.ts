@@ -41,8 +41,12 @@ const identity: PreviewIdentity = {
 const DIGEST = 'a'.repeat(64)
 const NEXT_DIGEST = 'b'.repeat(64)
 const SAVED_DIGEST = 'c'.repeat(64)
-const settings = { identity, proposal: { image: 'sha256:fixture' }, proposalSha256: DIGEST,
-  localAuthorization: { proposalSha256: DIGEST } } as PreviewSettings
+const PREVIEW_PROPOSAL_SCHEMA_VERSION = 1
+const settings: PreviewSettings = { identity, proposal: { schemaVersion: PREVIEW_PROPOSAL_SCHEMA_VERSION,
+  image: 'sha256:fixture', capabilities: { browser: true, screenshots: false, interaction: false },
+  install: { executable: 'npm', args: ['ci'] }, start: { executable: 'npm', args: ['run', 'dev'] },
+  readiness: { port: 3000, route: '/' }, requirements: [], toolchain: 'node', projectRoot: '.' }, proposalSha256: DIGEST,
+  localAuthorization: { proposalSha256: DIGEST, secretRefs: [], allowedRequirements: [] } }
 
 const loadingStatus: PreviewStatus = { kind: 'loading' }
 const configuredStatus: PreviewStatus = { kind: 'configured', session: null }
@@ -143,6 +147,19 @@ beforeEach(() => {
 })
 
 describe('preview store', () => {
+  it('publishes one source absence notice from the mounted preview panel', async () => {
+    const path = 'src/Missing.vue'
+    const wrapper = mount(GcPreviewPanel, { props: { tabId: TAB, repositoryPath: REPOSITORY,
+      pullRequestId: PULL_REQUEST, revision: REVISION, width: PREVIEW_PANEL_DEFAULT_WIDTH_PX,
+      selectedPath: path, selectedSourceAbsent: true } })
+    await flushPromises()
+    expect(useMessagesStore().items.filter(item => item.text === PREVIEW_COPY.sourceAbsentAtRevision(path))).toHaveLength(1)
+    await wrapper.setProps({ selectedSourceAbsent: false })
+    await wrapper.setProps({ selectedSourceAbsent: true })
+    expect(useMessagesStore().items.filter(item => item.text === PREVIEW_COPY.sourceAbsentAtRevision(path))).toHaveLength(1)
+    wrapper.unmount()
+  })
+
   it('publishes one repository loss message with the full preview consumer mounted', async () => {
     api.resolvePreviewIdentity.mockResolvedValueOnce({ kind: 'unavailable', value: 'repository' })
     const wrapper = mount(GcPreviewPanel, { props: { tabId: TAB, repositoryPath: REPOSITORY,

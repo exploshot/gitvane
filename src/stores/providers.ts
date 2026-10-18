@@ -23,7 +23,6 @@ import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
 import { REPOSITORY_ISSUES_COPY, trackerIssueToastKey } from '@/constants/repositoryIssues'
-import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullRequestsPanel'
 import { commands } from '@/api/ipcCommands'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
 import { BRANCH_ACTION_COPY } from '@/constants/branchActions'
@@ -92,6 +91,11 @@ function pollDelay(status: ProviderSignInStatus): number {
 
 function pause(milliseconds: number): Promise<void> {
   return new Promise((resolve) => { setTimeout(resolve, milliseconds) })
+}
+
+function publishStartPullRequestFailure(repoPath: string | null, failure: string): void {
+  useMessagesStore().add({ key: `${repoPath}:${failure}`, severity: 'error',
+    source: CONTEXT_MENU_COPY.labels.startPullRequest, text: failure })
 }
 
 export const useProvidersStore = defineStore('providers', {
@@ -176,38 +180,18 @@ export const useProvidersStore = defineStore('providers', {
         source: REPOSITORY_ISSUES_COPY.title, text: REPOSITORY_ISSUES_COPY.loadFailed,
         detail: REPOSITORY_ISSUES_COPY.mentionLimit })
     },
-    reportIssueLink(path: string, message: string): void {
-      useMessagesStore().add({ key: `repository-issues:link:${path}`,
-        identity: { kind: 'repository-provider-link', subject: path }, severity: 'warning',
-        source: REPOSITORY_ISSUES_COPY.title, text: message })
-    },
-    reportIssueBranch(path: string, outcome: 'invalid' | 'failed' | 'created'): void {
-      const copy = REPOSITORY_ISSUES_COPY
-      useMessagesStore().add({ key: `issue-branch:${path}`, severity: outcome === 'created' ? 'info' : 'error',
-        source: copy.title, text: outcome === 'created' ? copy.branchCreated : copy.branchFailed,
-        detail: outcome === 'invalid' ? copy.invalidIssueId : undefined })
-    },
-    reportIssueOpenFailure(): void {
-      useMessagesStore().add({ key: 'repository-issue-open', severity: 'error',
-        source: REPOSITORY_ISSUES_COPY.title, text: REPOSITORY_ISSUES_COPY.openFailed })
-    },
-    reportTrackerUnconfigured(path: string): void {
-      useMessagesStore().add({ key: `repository-issues:tracker:${path}`,
-        identity: { kind: 'repository-provider-link', subject: `${path}:tracker` },
-        severity: 'warning', source: REPOSITORY_ISSUES_COPY.title,
-        text: REPOSITORY_ISSUES_COPY.trackerUnconfigured })
-    },
-    reportStartPullRequestFailure(repoPath: string | null, failure: string): void {
-      useMessagesStore().add({ key: `${repoPath}:${failure}`, severity: 'error',
-        source: CONTEXT_MENU_COPY.labels.startPullRequest, text: failure })
-    },
-    async startPullRequestInBrowser(candidate: ResolveRemoteBranchReviewRequest, isCurrent: () => boolean) {
+    async startPullRequestInBrowser(candidate: ResolveRemoteBranchReviewRequest | null, isCurrent: () => boolean,
+      repoPath: string | null = null) {
+      if (candidate === null) {
+        publishStartPullRequestFailure(repoPath, CONTEXT_MENU_COPY.unavailable.staleRemoteBranch)
+        return null
+      }
       try {
         const result = await commands.startPullRequestInBrowser(candidate)
-        if (isCurrent() && result.status === 'error') this.reportStartPullRequestFailure(candidate.repoPath, result.error.message)
+        if (isCurrent() && result.status === 'error') publishStartPullRequestFailure(candidate.repoPath, result.error.message)
         return result
       } catch (reason: unknown) {
-        if (isCurrent()) this.reportStartPullRequestFailure(candidate.repoPath,
+        if (isCurrent()) publishStartPullRequestFailure(candidate.repoPath,
           reason instanceof Error && reason.message.length > 0 ? reason.message : CONTEXT_MENU_COPY.unavailable.startPrCheckFailed)
         throw reason
       }
@@ -225,17 +209,6 @@ export const useProvidersStore = defineStore('providers', {
           source: BRANCH_ACTION_COPY.outcomeTitle, text: errorMessage(reason, BRANCH_ACTION_COPY.failed),
         })
       }
-    },
-    reportProviderCredentialUnavailable(): void {
-      useMessagesStore().add({ key: 'credential-store:provider',
-        failure: { kind: 'repository-provider-link', code: CREDENTIAL_STORE_UNAVAILABLE_CODE, provider: 'provider' },
-        severity: 'error', source: REPOSITORY_PULL_REQUESTS_PANEL_COPY.heading, text: CREDENTIAL_STORE_COPY.unavailable })
-    },
-    reportIssueIntakeUnavailable(repoPath: string | null, message: string): void {
-      const messages = useMessagesStore()
-      if (messages.items.some(item => item.text === message)) return
-      messages.add({ key: `repository-issues:state:${repoPath ?? ''}`,
-        severity: repoPath === null ? 'warning' : 'error', source: REPOSITORY_ISSUES_COPY.title, text: message })
     },
     transitionAccount(connectionId: string, next: AccountState | null): void {
       const previous = this.accountStates.find(state => state.account.connectionId === connectionId)
@@ -288,7 +261,6 @@ export const useProvidersStore = defineStore('providers', {
       this.accountsLoading = true
       this.accountLoadDetails = null
       this.accountLoadCode = null
-      const toasts = useToastStore()
       try {
         const result = await commands.listProviderAccounts()
         if (request !== this.accountLoadGeneration) return
@@ -299,7 +271,7 @@ export const useProvidersStore = defineStore('providers', {
           this.accountLoadCode = ipcErrorCode(result.error) ?? null
           this.error = message
           useMessagesStore().add({ key: PROVIDER_ACCOUNT_LOAD_TOAST_KEY, severity: 'error',
-            source: PROVIDER_COPY.operationFailedTitle, text: message, detail: result.error.message })
+            source: PROVIDER_COPY.operationFailedTitle, text: message, detail: result.error.message }, { toast: false })
           return
         }
         const previousAccounts = JSON.stringify(this.accounts)
@@ -330,7 +302,7 @@ export const useProvidersStore = defineStore('providers', {
         this.accountLoadDetails = null
         this.accountLoadCode = null
         this.error = null
-        toasts.remove(PROVIDER_ACCOUNT_LOAD_TOAST_KEY)
+        useMessagesStore().dismissKey(PROVIDER_ACCOUNT_LOAD_TOAST_KEY)
       } catch (reason: unknown) {
         if (request === this.accountLoadGeneration) {
           this.accountsLoaded = false
@@ -339,7 +311,7 @@ export const useProvidersStore = defineStore('providers', {
           this.accountLoadCode = ipcErrorCode(reason) ?? null
           this.error = message
           useMessagesStore().add({ key: PROVIDER_ACCOUNT_LOAD_TOAST_KEY, severity: 'error',
-            source: PROVIDER_COPY.operationFailedTitle, text: message, detail: this.accountLoadDetails })
+            source: PROVIDER_COPY.operationFailedTitle, text: message, detail: this.accountLoadDetails }, { toast: false })
         }
       } finally {
         if (request === this.accountLoadGeneration) this.accountsLoading = false

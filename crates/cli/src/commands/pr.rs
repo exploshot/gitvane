@@ -649,6 +649,8 @@ async fn run_inbox(command: InboxCommand, sql: &Arc<store::SqlStore>) -> Result<
                 bucket: bucket.into(),
                 filter: PrInboxFilter { query, include_drafts },
                 limit,
+                provider_account_id: None,
+                connection_id: None,
             };
             let page = inbox::list_pull_request_inbox_service_scoped(
                 &service,

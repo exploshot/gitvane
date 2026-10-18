@@ -174,9 +174,13 @@ class ResourceSizingWiringTests(unittest.TestCase):
 
     def test_cargo_containers_install_the_pinned_toolchain_before_the_source_mount(self):
         source = SOURCE.read_text()
-        helper = self.method(source, 'withInstalledToolchain')
+        helper = self.method(source, 'withInstalledToolchain').split('\n  }\n', 1)[0]
         self.assertIn('source.file(TOOLCHAIN_FILE)', helper)
+        pin = ".withEnvVariable('RUSTUP_TOOLCHAIN', RUST_TOOLCHAIN)"
+        self.assertIn(pin, helper)
+        self.assertLess(helper.index(pin), helper.index(".withExec(['cargo', '--version'])"))
         self.assertIn(".withExec(['cargo', '--version'])", helper)
+        self.assertNotIn('rustup default', helper)
         constructors = ['rustToolchainContainer', 'muslContainer']
         for constructor in constructors:
             body = self.method(source, constructor)

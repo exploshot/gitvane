@@ -1251,13 +1251,33 @@ async fn stop_acknowledges_blocked_live_work_in_each_phase() {
                     .expect("stored review checkpoint"),
                 review
             );
-            let previous_driver = store
+            let driver_lock = store
                 .try_lock_flow_execution_driver(&review.id)
                 .expect("inspect review driver lock")
                 .expect("review driver released before approval");
-            drop(previous_driver);
+            assert!(
+                store
+                    .try_lock_flow_execution_driver(&review.id)
+                    .expect("probe retained driver lock")
+                    .is_none()
+            );
+            assert!(matches!(
+                service.approve(review.id.clone(), review.revision).await,
+                Err(Error::Flow { reason: FlowRejection::Checkpoint })
+            ));
+            assert_eq!(
+                store
+                    .get_flow_execution(review.id.clone())
+                    .await
+                    .expect("review after refused approval"),
+                review
+            );
             let service = Arc::clone(&service);
-            tokio::spawn(async move { service.approve(review.id, review.revision).await })
+            tokio::spawn(async move {
+                service
+                    .approve_with_driver_lock_for_test(review.id, review.revision, driver_lock)
+                    .await
+            })
         } else {
             let service = Arc::clone(&service);
             let flow_id = id.clone();

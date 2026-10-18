@@ -299,6 +299,25 @@ impl FlowService {
             .store
             .try_lock_flow_execution_driver(&id)?
             .ok_or_else(|| rejected(FlowRejection::Checkpoint))?;
+        self.approve_with_driver_lock(id, expected_revision, lock).await
+    }
+
+    #[cfg(feature = "test-support")]
+    pub async fn approve_with_driver_lock_for_test(
+        &self,
+        id: String,
+        expected_revision: u64,
+        lock: store::FlowExecutionDriverLock,
+    ) -> Result<FlowExecution> {
+        self.approve_with_driver_lock(id, expected_revision, lock).await
+    }
+
+    async fn approve_with_driver_lock(
+        &self,
+        id: String,
+        expected_revision: u64,
+        lock: store::FlowExecutionDriverLock,
+    ) -> Result<FlowExecution> {
         let mut driver = register_driver(&id, lock)?;
         let pending = self.store.get_flow_execution(id.clone()).await?;
         if pending.revision != expected_revision {

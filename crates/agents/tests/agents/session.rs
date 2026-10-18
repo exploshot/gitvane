@@ -4682,6 +4682,8 @@ enum RestoreChangeKind {
 async fn launch_with_published_setup_image(change: RestoreChangeKind) {
     const SETUP_MARKER_OFFSET: usize = 0;
     const SETUP_MARKER_BYTE: u8 = b'!';
+    let architecture =
+        shared_types::microvm::host_guest_architecture().expect("supported host architecture");
     let fixture = Fixture::new(None);
     *fixture.doorbell_reply.lock().expect("reply") = guest_frame(GUEST_ACK);
     let requests = Arc::clone(&fixture.doorbell_requests);
@@ -4810,7 +4812,7 @@ async fn launch_with_published_setup_image(change: RestoreChangeKind) {
             toolchain_layers: Vec::new(),
             cli_layers: Vec::new(),
             prepared_key: Some(agents::PreparedEnvironmentKey {
-                architecture: GuestArchitecture::X86_64,
+                architecture,
                 base_image_digest: sha2::Sha256::digest(BASE_BYTES).into(),
                 mounted_layers: Vec::new(),
             }),
@@ -4840,7 +4842,7 @@ async fn launch_with_published_setup_image(change: RestoreChangeKind) {
         fixture.artifacts.clone()
     };
     let runner = MicroVmRunner::new(
-        GuestArchitecture::X86_64,
+        architecture,
         MANIFEST_DIGEST.to_owned(),
         artifacts,
         fixture.scratch_root,
@@ -4890,7 +4892,6 @@ async fn changed_setup_image_before_scratch_copy_runs_setup_cold() {
     launch_with_published_setup_image(RestoreChangeKind::Corrupt).await;
 }
 
-#[cfg(target_arch = "x86_64")]
 #[tokio::test]
 async fn changed_setup_image_after_scratch_copy_runs_setup_cold() {
     launch_with_published_setup_image(RestoreChangeKind::LateCorrupt).await;

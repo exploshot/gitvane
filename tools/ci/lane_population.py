@@ -2,7 +2,6 @@
 import hashlib
 import importlib.util
 import json
-import platform
 import re
 import subprocess
 import sys
@@ -185,8 +184,7 @@ CONSOLIDATED_TESTS = {
     'workspace-runtime': ('workspace_runtime_integration', 1214),
     'gitvane-cli': ('gitvane_cli_integration', 1339),
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 356, 'git-engine': 2261, 'ngg': 666, 'shared-types': 457, 'workspace-runtime': 1220, 'gitvane-cli': 1341}
-LINUX_ARM_CONSOLIDATED_TESTS = {'agents': 383}
+MACOS_CONSOLIDATED_TESTS = {'agents': 357, 'git-engine': 2261, 'ngg': 666, 'shared-types': 457, 'workspace-runtime': 1220, 'gitvane-cli': 1341}
 MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1242}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_consent', 12),
@@ -251,7 +249,7 @@ EXPECTED_NAME_DIGESTS = {
     'review-analysis/ordering': 'c61db2883734efc8e5ee8f6a188efcc43efda3dd967524f68830b6888f5881b4',
 }
 MACOS_NAME_DIGESTS = {
-    'agents': '20de796881fc054c7da48a318380aea1255818e2fc6abd7cd7f1ad43f64fbd28',
+    'agents': 'c5eade7ced0141ce8ffb92319ba189cea215b5a90ba6d15a8adb4ffbe0123257',
     'git-engine': 'bcd96c65f41927b5859599180412babd3d3e4103ec4575a447bc725b753de178',
     'ngg': '97e8f213f13fb43c589c60cfaf1f519e1797c38b7ab739f434c3ad6e5ab7de22',
     'shared-types': '7564bad9609c7d9a4ca0f942b2745b3dea57d8885230945d236f724f83f90527',
@@ -259,8 +257,6 @@ MACOS_NAME_DIGESTS = {
     'workspace-runtime+lease-test-support': 'e528528e773752d8f94250373c3767a8b8493a75ebf502a9c60b03b9ac1a8876',
     'gitvane-cli': '98bd86dc5d0b39bace79053e5439407edaa4d46670d4e855efe8af6aba7ce468',
 }
-LINUX_ARM_NAME_DIGESTS = {'agents': '04d1f72da4baf03f2e1689775f6c36e1d47ab713cb72c6c2189f7ab20d481de8'}
-IS_LINUX_ARM = sys.platform == 'linux' and platform.machine() == 'aarch64'
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2263),
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1062),
@@ -498,12 +494,6 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
     arguments.extend(['--test', target, '--', '--list'])
     if skip is not None:
         arguments.extend(['--skip', skip])
-    if IS_LINUX_ARM and package in LINUX_ARM_CONSOLIDATED_TESTS:
-        expected = LINUX_ARM_CONSOLIDATED_TESTS[package]
-        if skip is not None:
-            unfiltered = CONSOLIDATED_TESTS[package][1]
-            filtered = FILTERED_TESTS[package][1]
-            expected -= unfiltered - filtered
     if sys.platform == 'darwin':
         if features is not None:
             expected = MACOS_FEATURE_TESTS.get((package, features), expected)
@@ -541,8 +531,6 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
         if features is not None:
             identity = f'{identity}+{features}'
         expected_digest = EXPECTED_NAME_DIGESTS.get(identity)
-        if IS_LINUX_ARM:
-            expected_digest = LINUX_ARM_NAME_DIGESTS.get(identity, expected_digest)
         if sys.platform == 'darwin':
             expected_digest = MACOS_NAME_DIGESTS.get(identity, expected_digest)
         if expected_digest is None:

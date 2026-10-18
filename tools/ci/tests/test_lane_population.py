@@ -234,11 +234,7 @@ mod mac { #[test] fn disabled() { let start = Instant::now(); assert!(start.elap
         self.assertIsNotNone(spec.loader)
         repin = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(repin)
-        pins = dict(zip(repin.PIN_NAMES, repin.populate(module)))
-        consolidated = pins['CONSOLIDATED_TESTS']
-        feature = pins['FEATURE_TESTS']
-        macos_feature = pins['MACOS_FEATURE_TESTS']
-        digests = pins['EXPECTED_NAME_DIGESTS']
+        consolidated, _, _, feature, macos_feature, digests, _, _, _, _, _ = repin.populate(module)
         self.assertGreater(consolidated['workspace-runtime'][1], 0)
         self.assertGreater(feature[3], 0)
         self.assertGreater(macos_feature[('workspace-runtime', 'lease-test-support')], 0)
@@ -337,19 +333,11 @@ pub(crate) fn conditional() {}
                          module.MACOS_NAME_DIGESTS['agents'])
         arm_names = module.source_parser().target_tests(
             tests / 'main.rs', 'aarch64-unknown-linux-gnu')
-        self.assertEqual(len(arm_names), module.LINUX_ARM_CONSOLIDATED_TESTS['agents'])
-        self.assertEqual(module.source_parser().digest(arm_names, 'agents'),
-                         module.LINUX_ARM_NAME_DIGESTS['agents'])
-        self.assertNotIn('session::changed_setup_image_after_scratch_copy_runs_setup_cold', arm_names)
-        listing = '\n'.join(f'{name}: test' for name in arm_names)
-        listing += f'\n\n{len(arm_names)} tests, 0 benchmarks\n'
-        with mock.patch.object(module.sys, 'platform', 'linux'):
-            with mock.patch.object(module, 'IS_LINUX_ARM', True):
-                with mock.patch.object(module, 'cargo', return_value=listing):
-                    with redirect_stdout(io.StringIO()) as output:
-                        module.assert_discovered('agents', 'agents_integration',
-                                                 module.CONSOLIDATED_TESTS['agents'][1])
-        self.assertIn(f'agents discovered {len(arm_names)} tests', output.getvalue())
+        x86_names = module.source_parser().target_tests(
+            tests / 'main.rs', 'x86_64-unknown-linux-gnu')
+        self.assertGreater(len(arm_names), 0)
+        self.assertEqual(len(arm_names), module.CONSOLIDATED_TESTS['agents'][1])
+        self.assertEqual(sorted(arm_names), sorted(x86_names))
 
     def test_ngg_inventory_matches_default_feature_source(self):
         root = Path(__file__).resolve().parents[3]

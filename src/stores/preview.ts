@@ -340,10 +340,16 @@ export const usePreviewStore = defineStore('preview', () => {
     const context: ResolutionContext = { branchName: null, worktreeIdentity: null }
     try {
       if (comparisonSessionActive(before ?? null)) {
+        const repositoryMessageCount = useMessagesStore().items.find(item =>
+          item.key === repositoryFailureKey(baseId))?.count ?? 0
         const stopped = await usePreviewStore().stop(baseId)
         if (!current()) return 'cancelled'
         if (!stopped || comparisonSessionActive(records.value[baseId] ?? null)
-          || comparisonCopyBlocked(records.value[baseId] ?? null)) return failed()
+          || comparisonCopyBlocked(records.value[baseId] ?? null)) {
+          const repositoryFailurePublished = useMessagesStore().items.some(item =>
+            item.key === repositoryFailureKey(baseId) && item.count > repositoryMessageCount)
+          return repositoryFailurePublished ? 'failed' : failed()
+        }
       }
       if (comparisonCopyBlocked(records.value[baseId] ?? null)) return failed()
       await savePreviewProposal(identity, layers, context, before?.settings?.proposalSha256 ?? null)

@@ -16,9 +16,10 @@ type TestPreviewStore = Omit<ReturnType<typeof usePreviewStore>, 'records' | 'st
 }
 let store: TestPreviewStore
 let actualOpen: ReturnType<typeof usePreviewStore>['open']
+let actualStop: ReturnType<typeof usePreviewStore>['stop']
 const api = vi.hoisted(() => ({ PreviewApiError: class extends Error {
   constructor(readonly ipcError: { code: string; message: string }) { super(ipcError.message) }
-}, savePreviewProposal: vi.fn(), authorizePreviewConfiguration: vi.fn(),
+}, savePreviewProposal: vi.fn(), stopPreview: vi.fn(), authorizePreviewConfiguration: vi.fn(),
   revokePreviewAuthorization: vi.fn(), resolvePreviewIdentity: vi.fn(), readPreviewConfigurationSource: vi.fn() }))
 const routes = vi.hoisted(() => ({ before: vi.fn(), after: vi.fn() }))
 vi.mock('@/api/preview', () => api)
@@ -59,6 +60,7 @@ beforeEach(() => {
   vi.resetAllMocks()
   const preview = usePreviewStore()
   actualOpen = preview.open.bind(preview)
+  actualStop = preview.stop.bind(preview)
   store = preview as unknown as TestPreviewStore
   vi.spyOn(store, 'stop')
   vi.spyOn(store, 'open')
@@ -546,6 +548,27 @@ describe('GcPreviewComparisonPanel', () => {
     expect(store.open).not.toHaveBeenCalled()
     expect(wrapper.find('[data-ui="preview.configuration-source"]').exists()).toBe(false)
     expect(useMessagesStore().items.at(-1)?.text).toBe(PREVIEW_COPY.copyConfigurationFailed)
+  })
+
+  it('publishes only the repository failure when stopping Before loses the repository', async () => {
+    const identity = { repositoryIdentity: 'directory:1:2', providerRepositoryId: 'provider:1',
+      pullRequestId: props.pullRequestId, revision: BASE }
+    const proposal = { image: 'sha256:same', toolchain: 'same', requirements: [] }
+    store.records[baseId] = { identity, settings: { proposal, localAuthorization: null },
+      status: { kind: 'configured', session: { identity, generation: 1, phase: 'running', guestRunning: true } },
+      liveGeneration: 1, stopping: false, sessionLookups: 0 }
+    store.records[headId] = { settings: { proposal: { ...proposal, image: 'sha256:new' }, localAuthorization: null } }
+    store.stop.mockImplementationOnce(actualStop)
+    api.stopPreview.mockResolvedValueOnce({ kind: 'unavailable', value: 'repository' })
+    mount(GcPreviewComparisonPanel, { props })
+    const result = await store.copyComparisonConfiguration({ ...props, baseId, headId,
+      baseRevision: BASE, current: () => true })
+    expect(result).toBe('failed')
+    expect(api.stopPreview).toHaveBeenCalledWith(identity, 1)
+    expect(api.savePreviewProposal).not.toHaveBeenCalled()
+    expect(useMessagesStore().items).toEqual([expect.objectContaining({
+      text: PREVIEW_COPY.unavailableReason('repository'), severity: 'error', count: 1,
+    })])
   })
 
   it.each([

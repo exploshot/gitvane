@@ -7,7 +7,7 @@ import { resolveRepositoryIssueProviderLink } from '@/composables/repositoryProv
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink'
 import { bootstrapProviderAccounts } from '@/composables/useProviderAccountsBootstrap'
 import type { IssueHoverOutcome, IssueHoverReference } from '@/composables/useIssueHovercard'
-import { ISSUE_HOVER_COPY, TRACKER_COLOR_CHANNEL_MAX } from '@/constants/issueHover'
+import { ISSUE_HOVER_COPY, TRACKER_COLOR_CHANNEL_MAX, TRACKER_SUBTASK_COUNT_MAX } from '@/constants/issueHover'
 import { ISSUE_RELATION_SOURCE_IDS, ISSUE_STATE_IDS, REPOSITORY_ISSUES_COPY, TRACKER_HOVER_LOOKUP_CONCURRENCY, trackerIssueToastKey } from '@/constants/repositoryIssues'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
@@ -17,8 +17,11 @@ import type { ProviderRepository, TrackerIssueOutcome, TrackerIssuePreview } fro
 
 const isText = (value: unknown): value is string => typeof value === 'string'
 const isInteger = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value)
+const isUnsignedInteger = (value: unknown): value is number => isInteger(value) && value >= 0
+const isSubtaskCount = (value: unknown): boolean => isUnsignedInteger(value) && value <= TRACKER_SUBTASK_COUNT_MAX
 const isNullableText = (value: unknown): boolean => value === null || isText(value)
 const isNullableInteger = (value: unknown): boolean => value === null || isInteger(value)
+const isNullableUnsignedInteger = (value: unknown): boolean => value === null || isUnsignedInteger(value)
 const isList = (value: unknown, valid: (item: unknown) => boolean): boolean => Array.isArray(value) && value.every(valid)
 const isAsset = (value: unknown): boolean => isRecord(value) && isText(value.assetId)
 const isNullableAsset = (value: unknown): boolean => value === null || isAsset(value)
@@ -49,23 +52,23 @@ const isPreview = (value: unknown): boolean => isRecord(value)
   && isRecord(value.project) && isText(value.project.key) && isText(value.project.name)
   && isNullableAsset(value.project.icon) && isNullableField(value.issueType)
   && isNullableField(value.state) && isNullableField(value.priority)
-  && (value.stateCategory === undefined || Object.values(ISSUE_STATE_IDS).some(state => state === value.stateCategory))
+  && Object.values(ISSUE_STATE_IDS).some(state => state === value.stateCategory)
   && isList(value.assignees, isAssignee) && isList(value.labels, isText)
   && isNullableInteger(value.dueDateMillis) && isNullableInteger(value.resolvedAtMillis)
   && isNullableText(value.descriptionExcerpt) && isNullableAssignee(value.reporter)
   && isNullableInteger(value.createdAtMillis) && isNullableInteger(value.updatedAtMillis)
   && isList(value.linkedIssues, isLinkedIssue)
   && (value.subtaskProgress === null || isRecord(value.subtaskProgress)
-    && isInteger(value.subtaskProgress.resolved) && isInteger(value.subtaskProgress.total))
-  && isNullableInteger(value.estimateMinutes) && isNullableInteger(value.spentMinutes)
-  && isNullableInteger(value.commentCount)
+    && isSubtaskCount(value.subtaskProgress.resolved) && isSubtaskCount(value.subtaskProgress.total))
+  && isNullableUnsignedInteger(value.estimateMinutes) && isNullableUnsignedInteger(value.spentMinutes)
+  && isNullableUnsignedInteger(value.commentCount)
   && (value.latestComment === null || isRecord(value.latestComment)
     && isNullableAssignee(value.latestComment.author) && isInteger(value.latestComment.createdAtMillis))
   && isDetails(value.details)
 const isUnavailableReason = (value: unknown): boolean => isText(value)
   && ['connectionUnavailable', 'permissionDenied', 'network', 'invalidResponse'].includes(value)
   || isRecord(value) && (isRecord(value.rateLimited)
-    && isInteger(value.rateLimited.retryAfterSeconds) && value.rateLimited.retryAfterSeconds >= 0
+    && isUnsignedInteger(value.rateLimited.retryAfterSeconds)
     || isRecord(value.invalidResponseField) && isText(value.invalidResponseField.fieldPath))
 
 function isTrackerIssueOutcome(value: unknown): value is TrackerIssueOutcome {

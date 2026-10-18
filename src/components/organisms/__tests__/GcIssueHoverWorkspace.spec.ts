@@ -13,8 +13,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { useRepositoryStore } from '@/stores/repository'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { useProvidersStore } from '@/stores/providers'
-import { ISSUE_HOVER } from '@/constants/issueHover'
-import { ISSUE_HOVER_COPY } from '@/constants/issueHover'
+import { ISSUE_HOVER, ISSUE_HOVER_COPY, TRACKER_SUBTASK_COUNT_MAX } from '@/constants/issueHover'
 import { COMMIT_HOVER } from '@/constants/commitHover'
 import { REPOSITORY_ISSUES_COPY, TRACKER_HOVER_LOOKUP_CONCURRENCY } from '@/constants/repositoryIssues'
 import { ISSUE_TRACKER_COPY } from '@/constants/issueTracker'
@@ -81,6 +80,14 @@ beforeEach(() => {
 })
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 function render(text = 'Fix NGG-1 then NGG-2') { return mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'repository' }, slots: { default: () => h(GcIssueText, { text }) } }) }
+const validTrackerPreview: TrackerIssuePreview = {
+  connectionId: 'work', issueId: 'NGG-1', summary: 'Issue',
+  project: { key: 'NGG', name: 'GitVane', icon: null }, issueType: null, state: null, stateCategory: 'open',
+  priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null,
+  descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null,
+  linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null,
+  commentCount: null, latestComment: null,
+}
 describe('workspace issue integration', () => {
   it('warms the visible references once as one bounded tracker batch', async () => {
     const wrapper = render()
@@ -395,6 +402,32 @@ describe('workspace issue integration', () => {
     })])
     expect(useToastStore().items).toEqual([])
   })
+  it.each([
+    { field: 'stateCategory', value: undefined },
+    { field: 'estimateMinutes', value: -1 },
+    { field: 'spentMinutes', value: -1 },
+    { field: 'commentCount', value: -1 },
+    { field: 'subtaskProgress', value: { resolved: -1, total: 1 } },
+    { field: 'subtaskProgress', value: { resolved: 0, total: -1 } },
+    { field: 'subtaskProgress', value: { resolved: TRACKER_SUBTASK_COUNT_MAX + 1, total: TRACKER_SUBTASK_COUNT_MAX } },
+  ])('rejects a malformed $field preview with one message', async ({ field, value }) => {
+    const issue: Record<string, unknown> = { ...validTrackerPreview }
+    if (value === undefined) delete issue[field]
+    else issue[field] = value
+    ipc.getIssueTrackerPreview.mockResolvedValueOnce({ status: 'ok', data: { kind: 'found', issue } })
+    const lookup = vi.spyOn(useIssueHoverStore(), 'lookup')
+    const wrapper = render('NGG-1')
+    await flushPromises()
+    expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
+    await wrapper.get('.issue-pill').trigger('focus')
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+    await flushPromises()
+    await expect(lookup.mock.results[0]?.value).resolves.toMatchObject({ kind: 'unavailable', reason: 'invalidResponse' })
+    expect(useMessagesStore().items).toEqual([expect.objectContaining({
+      severity: 'error', text: REPOSITORY_ISSUES_COPY.trackerFailed,
+      detail: REPOSITORY_ISSUES_COPY.invalidResponse, count: 1,
+    })])
+  })
   it('maps preview and open failures into the message centre without toasts', async () => {
     ipc.getIssueTrackerPreview.mockRejectedValueOnce({ code: 'provider', message: 'Preview denied by tracker' })
     const lookup = vi.spyOn(useIssueHoverStore(), 'lookup')
@@ -412,7 +445,7 @@ describe('workspace issue integration', () => {
     expect(useToastStore().items).toEqual([])
     ipc.getIssueTrackerPreview.mockResolvedValueOnce({ status: 'ok', data: { kind: 'found', issue: {
       connectionId: 'work', issueId: 'NGG-2', summary: 'Issue', project: { key: 'NGG', name: 'GitVane', icon: null },
-      issueType: null, state: null, priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null,
+      issueType: null, state: null, stateCategory: 'open', priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null,
     } } })
     ipc.openIssueTrackerIssue.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'Issue URL was rejected' } })
     await wrapper.findAll('.issue-pill')[1]!.trigger('focus')
@@ -472,7 +505,7 @@ describe('workspace issue integration', () => {
       { repositoryPath: repoPath, connectionId, prefixes: ['NGG'] })), lookupFailures: [] } }))
     ipc.getIssueTrackerPreview.mockImplementation((_path: string, connectionId: string, issueId: string) => Promise.resolve({ status: 'ok', data: { kind: 'found', issue: {
       connectionId, issueId, summary: `${connectionId} issue`, project: { key: 'NGG', name: 'GitVane', icon: null },
-      issueType: null, state: null, priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null,
+      issueType: null, state: null, stateCategory: 'open', priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null,
     } } }))
     const wrapper = render(); await flushPromises()
     expect(wrapper.findAll('.issue-pill')).toHaveLength(2)
@@ -539,7 +572,7 @@ describe('workspace issue integration', () => {
     ipc.getIssueTrackerPreview.mockImplementation((_path: string, connectionId: string, issueId: string) => Promise.resolve({ status: 'ok', data:
       connectionId === 'work' ? { kind: 'notFound', connectionId, issueId } : { kind: 'found', issue: {
         connectionId, issueId, summary: 'Personal issue', project: { key: 'NGG', name: 'GitVane', icon: null },
-        issueType: null, state: null, priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null,
+        issueType: null, state: null, stateCategory: 'open', priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null,
       } },
     }))
     const wrapper = render(); await flushPromises()

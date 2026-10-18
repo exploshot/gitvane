@@ -139,7 +139,7 @@ async function load(repoPath: string | null): Promise<void> {
   let link: RepositoryProviderLink
   try {
     link = await links.resolve(repoPath, () => resolveRepositoryProviderLink(repoPath),
-      () => owner === generation && repositoryIdentity(repoPath) === identity, 'panel')
+      () => owner === generation && repositoryIdentity(repoPath) === identity, 'panel', () => load(repoPath))
   } catch (reason: unknown) {
     if (owner === generation) showState(repoPath, mappingFailure(reason))
     return

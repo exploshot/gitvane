@@ -576,13 +576,13 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       const bucket = this.bucket
       const filter = this.filter
       const knownScopes = new Map(this.accountStatuses.map(status => [status.connectionId, accountStatusScope(status)]))
-      const discovered = await this.refreshAccountStatuses(undefined, false, knownScopes.size === 0, false)
+      const discovered = await this.refreshAccountStatuses(undefined, false, knownScopes.size === 0)
       if (generation !== this.generation || bucket !== this.bucket || filter !== this.filter) return
       const scopes = new Map(this.accountStatuses.map(status => [status.connectionId, accountStatusScope(status)]))
-      await Promise.all([...(discovered ? scopes : knownScopes).values()].map(scope => this.refreshAccountStatuses(scope, true, true, false)))
+      await Promise.all([...(discovered ? scopes : knownScopes).values()].map(scope => this.refreshAccountStatuses(scope)))
     },
     async refreshAccountStatuses(scope?: AccountStatusScope, publishAccountStates = true,
-      publishRequestFailures = true, toast = true): Promise<boolean> {
+      publishRequestFailures = true): Promise<boolean> {
       const generation = this.generation
       const bucket = this.bucket
       const filter = this.filter
@@ -642,7 +642,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
           severity: 'error', source: PR_INBOX_COPY.tabs, text: message,
           action: { label: PR_INBOX_COPY.refresh,
             disabled: () => this.bucket !== bucket || this.filter !== filter,
-            run: async () => { await this.refreshAccountStatuses(attemptedScope) } } }, { toast })
+            run: async () => { await this.refreshAccountStatuses(attemptedScope) } } }, { toast: false })
       }
       this.pages = nextPages
       const activeAccounts = PR_INBOX_BUCKETS.flatMap(selected => nextPages[selected]?.accounts ?? [])

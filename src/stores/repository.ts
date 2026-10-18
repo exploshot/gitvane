@@ -2906,7 +2906,7 @@ export const useRepositoryStore = defineStore('repository', {
         tab.state.error = { code: REPOSITORY_SESSION_ERROR_CODE, message: REPOSITORY_COPY.unavailableDetail }
         if (publishFailure) useBackgroundTasksStore().recordFailure({ kind: 'repository-load', repoPath },
           tab.state.error.message, retryAlways(() => { void this.loadRepository(repoPath, scope, true) }),
-          true, tab.state.error.code)
+          true, tab.state.error.code, false)
       }
       return true
     },

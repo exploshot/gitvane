@@ -316,8 +316,10 @@ describe('pull request dashboard store', () => {
     const store = usePullRequestDashboardStore()
     store.setRepository(repository)
     await vi.waitFor(() => expect(store.loadState).toBe('error'))
-    const failed = useMessagesStore().items.find(item => item.text === 'First repository unavailable')
+    const failed = useMessagesStore().items.find(item => item.text === PR_DASHBOARD_COPY.listError
+      && item.failure?.repository === repository.fullPath)
     expect(failed?.action).toBeDefined()
+    expect(useMessagesStore().items.some(item => item.text === 'First repository unavailable')).toBe(false)
     store.setRepository(otherRepository)
     await vi.waitFor(() => expect(store.loadState).toBe('ready'))
     const calls = api.listCachedPullRequests.mock.calls.length

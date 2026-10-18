@@ -731,7 +731,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
             const fileTask = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'pr-files', subject: taskSubject(record.context), identityKey })
             tasks.report(fileTask, 0, result.data.request.changedFiles)
             tasks.fail(fileTask, message, { available: retry.available, run: () => { void retry.run() } }, false,
-              undefined, `provider-review-files:${identityKey}`)
+              undefined, false, `provider-review-files:${identityKey}`)
             useToastStore().show({ key: `provider-review-files:${identityKey}`, kind: 'error', message: REVIEW_TAB_COPY.refreshFailed,
               details: message, action: { label: REVIEW_TAB_COPY.retry,
                 disabled: () => !retry.available(),
@@ -767,8 +767,8 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           const message = errorMessage(error, PROVIDER_COPY.operationFailed)
           reportCachedLoadFailure(record, message, 'load', suppressFailureMessage)
           tasks.fail(taskId, message, { available: retry.available, run: () => { void retry.run() } },
-            record.detail === null && !suppressFailureMessage, ipcErrorCode(error), record.detail === null
-              ? undefined : `provider-review-refresh:${identityKey}`)
+            record.detail === null && !suppressFailureMessage, ipcErrorCode(error), false,
+            record.detail === null ? undefined : `provider-review-refresh:${identityKey}`)
         }
         return false
       }
@@ -852,7 +852,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         if (pageTaskId !== null) tasks.fail(pageTaskId, message,
           { available: () => retryableReviewPage(record.context, detail.request.headOid) !== null,
             run: () => { void this.retryPage(record.context, detail.request.headOid, section, cursor) } },
-          false, code, failureKey)
+          false, code, false, failureKey)
       }
       if (pageTaskId !== null) tasks.report(pageTaskId, detail[section].items.length, null)
       if (!this.available(record)) { failPage(REVIEW_TAB_COPY.unavailable); return false }

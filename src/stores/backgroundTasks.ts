@@ -89,6 +89,7 @@ export interface BackgroundTaskTracking<T> {
   outcome?: (value: T) => BackgroundTaskOutcome
   retry?: BackgroundTaskRetry | null
   publishMessage?: boolean
+  toast?: boolean
   pollDuringRun?: boolean
   retainCompleted?: boolean
 }
@@ -462,8 +463,8 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
         if (status.cancelled === true) store.abandon(active.id)
         else if (status.error === null) store.settle(active.id)
         else store.fail(active.id, status.error, source.retry?.() ?? null,
-          source.publishMessage !== false, status.code ?? undefined, source.linkedMessageKey?.() ?? undefined,
-          source.toast ?? false)
+          source.publishMessage !== false, status.code ?? undefined, source.toast ?? false,
+          source.linkedMessageKey?.() ?? undefined)
         active = null
       }
     }, { immediate: true, flush: 'sync' })
@@ -741,7 +742,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   }
 
   function publishFailure(start: Omit<BackgroundTaskStart, 'job'>, message: string, retry: BackgroundTaskRetry | null,
-    publishMessage = true, code?: string, linkedMessageKey?: string, toast = true): BackgroundFailureId {
+    publishMessage = true, code?: string, toast = true, linkedMessageKey?: string): BackgroundFailureId {
     if (isNonFailureOperation({ code })) return 0
     const repositoryIndexing = start.kind === 'indexing' && start.repoPath != null && start.subject == null
       && start.identityKey == null
@@ -851,13 +852,13 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   }
 
   function fail(id: BackgroundTaskId, message: string, retry: BackgroundTaskRetry | null,
-    publishMessage = true, code?: string, linkedMessageKey?: string, toast = false): BackgroundFailureId | null {
+    publishMessage = true, code?: string, toast = false, linkedMessageKey?: string): BackgroundFailureId | null {
     if (isNonFailureOperation({ code })) { abandon(id); return null }
     const task = find(id)
     if (task === undefined) return null
     failedRows.add(task.id)
     if (release(id) !== undefined) failedRows.delete(task.id)
-    const failureId = publishFailure(task, message, retry, publishMessage, code, linkedMessageKey, toast)
+    const failureId = publishFailure(task, message, retry, publishMessage, code, toast, linkedMessageKey)
     return failureId
   }
 
@@ -917,12 +918,14 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       if (outcome.kind === 'settled' && start.job !== undefined && !tracking.pollDuringRun) submitted(id, start.job)
       if (outcome.kind === 'settled' && tracking.retainCompleted === true) store.finishClone(id, 'finished')
       else if (outcome.kind === 'settled') settle(id)
-      else if (outcome.kind === 'failed') fail(id, outcome.message, tracking.retry ?? null, tracking.publishMessage !== false, outcome.code)
+      else if (outcome.kind === 'failed') fail(id, outcome.message, tracking.retry ?? null,
+        tracking.publishMessage !== false, outcome.code, tracking.toast ?? false)
       else abandon(id)
       return value
     } catch (reason: unknown) {
       const code = ipcErrorCode(reason)
-      store.fail(id, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), tracking.retry ?? null, tracking.publishMessage !== false, code)
+      store.fail(id, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), tracking.retry ?? null,
+        tracking.publishMessage !== false, code, tracking.toast ?? false)
       throw reason
     } finally {
       trackedOwners.delete(id)

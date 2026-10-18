@@ -9,6 +9,7 @@ import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { REPOSITORY_PROVIDER_LEASE_BUSY_CODE, REPOSITORY_PROVIDER_LEASE_MAX_ATTEMPTS, REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT, REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER, SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { BACKGROUND_TASK_COPY } from '@/constants/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { useRepositoryStore } from '@/stores/repository'
 import type { StaleRemoteUrl } from '@/types/generated/bindings'
@@ -92,7 +93,7 @@ export const usePullRequestProviderLinksStore = defineStore('pullRequestProvider
       return state
     },
     async resolve(repoPath: string, request: () => Promise<RepositoryProviderLink>, current: () => boolean,
-      context: 'panel' | 'account'): Promise<RepositoryProviderLink> {
+      context: 'panel' | 'account', retry?: () => Promise<void>): Promise<RepositoryProviderLink> {
       const messages = useMessagesStore()
       const source = context === 'panel' ? REPOSITORY_PULL_REQUESTS_PANEL_COPY.heading : SAVED_PR_VIEW_COPY.accountFailed
       try {
@@ -124,7 +125,10 @@ export const usePullRequestProviderLinksStore = defineStore('pullRequestProvider
           messages.add({ key: linkMessageKey(repoPath),
             identity: { kind: 'repository-provider-link', subject: repoPath },
             failure: { kind: 'repository-provider-link', code: link.code },
-            severity: 'error', source, text: link.message }, { toast: false })
+            severity: 'error', source, text: link.message,
+            action: retry === undefined ? undefined : {
+              label: BACKGROUND_TASK_COPY.retry, disabled: () => !current(), run: retry,
+            } }, { toast: false })
         } else messages.dismissKey(linkMessageKey(repoPath))
         return link
       } catch (reason: unknown) {
@@ -140,7 +144,10 @@ export const usePullRequestProviderLinksStore = defineStore('pullRequestProvider
           failure: { kind: 'repository-provider-link', code: ipcErrorCode(reason) },
           severity: 'error', source,
           text: errorMessage(reason, context === 'panel' ? REPOSITORY_PULL_REQUESTS_PANEL_COPY.errorHeading
-            : SAVED_PR_VIEW_COPY.accountFailed) }, { toast: false })
+            : SAVED_PR_VIEW_COPY.accountFailed),
+          action: retry === undefined ? undefined : {
+            label: BACKGROUND_TASK_COPY.retry, disabled: () => !current(), run: retry,
+          } }, { toast: false })
         throw reason
       }
     },

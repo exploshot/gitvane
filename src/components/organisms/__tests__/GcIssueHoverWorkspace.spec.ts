@@ -332,9 +332,7 @@ describe('workspace issue integration', () => {
       webUrl: 'https://github.com/owner/repo', canWrite: true,
     } })
     ipc.resolveRepositoryProviderLink.mockImplementation((path: string) => path === '/one'
-      ? Promise.resolve({ status: 'ok', data: { resolution: { kind: 'resolved', repository: {
-        providerAccountId: 'account-1', host: 'github.com', fullPath: 'owner/repo',
-      } }, unrecognizedRemotes: [], unconnectedHosts: [] } })
+      ? Promise.reject(new Error('Provider link IPC failed'))
       : Promise.resolve({ status: 'error', error: { code: 'provider', message: 'Provider link unavailable' } }))
     const workspace = useWorkspaceStore()
     workspace.tabs.push({ id: 'review1', kind: 'review', reviewSource: 'provider', repoPath: null, localReview: null, label: 'PR', available: true,
@@ -473,6 +471,9 @@ describe('workspace issue integration', () => {
     const previewFailure = messages.items.find(item => item.detail === REPOSITORY_ISSUES_COPY.connectionUnavailable)
     expect(previewFailure?.action?.disabled?.()).toBe(false)
     expect(previewFailure?.failure?.code).toBe('provider')
+    ipc.getIssueTrackerPreview.mockResolvedValueOnce({ status: 'ok', data: {
+      kind: 'found', issue: trackerPreview('Recovered preview'),
+    } })
     await messages.act(previewFailure!.id)
     expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(2)
     expect(messages.items.some(item => item.id === previewFailure?.id)).toBe(false)
@@ -485,12 +486,13 @@ describe('workspace issue integration', () => {
     await wrapper.findAll('.issue-pill')[1]!.trigger('focus')
     await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
     await flushPromises()
-    const toastIdsBeforeOpen = useToastStore().items.map(item => item.id)
+    const beforeOpenMessageSequence = messages.sequence
     document.querySelector<HTMLButtonElement>('[data-ui="issue-hover.open"]')!.click()
     await flushPromises()
+    expect(messages.sequence).toBe(beforeOpenMessageSequence + 1)
     expect(useToastStore().items).toEqual([])
     expect(useMessagesStore().items.filter(item => item.text === REPOSITORY_ISSUES_COPY.trackerFailed)).toEqual([
-      expect.objectContaining({ severity: 'error', count: 2 }),
+      expect.objectContaining({ severity: 'error', count: 1, action: expect.any(Object) }),
     ])
   })
   it('retries a retained tracker failure after navigating to another tab', async () => {

@@ -741,7 +741,7 @@ describe('background tasks store', () => {
       messages.add({ key, identity: { kind: 'review-analysis', subject: key },
         failure: { kind: 'review-analysis', code }, severity: 'error', source: 'Review', text })
       const task = tasks.begin({ kind: 'review-analysis-page', repoPath: REPO, subject: 'page:0' })
-      return tasks.fail(task, text, retryAlways(() => {}), false, code, key)
+      return tasks.fail(task, text, retryAlways(() => {}), false, code, false, key)
     }
     const first = report('store', 'First page failure')
     expect(first).not.toBeNull()

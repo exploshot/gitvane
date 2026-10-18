@@ -211,12 +211,12 @@ function create(context: IssueIntakeRequestsContext) {
       && mentionsReady.value && providerListReady.value && trackerListReady.value
   }
   function failure(path: string, automatic = false, reason?: unknown,
-    operation: 'provider' | 'branches' | 'lookup' = 'provider', subject = ''): void {
+    operation: 'provider' | 'branches' | 'lookup' = 'provider', subject = '', tracked = false): void {
     const code = ipcErrorCode(reason)
     const message = code === CREDENTIAL_STORE_DENIED_CODE || code === CREDENTIAL_STORE_LOCKED_CODE
       ? errorMessage(reason, copy.loadFailed) : copy.loadFailed
     if (automatic) loadError.value = message
-    background.recordFailure({ kind: 'issues', repoPath: path,
+    if (!tracked) background.recordFailure({ kind: 'issues', repoPath: path,
       subject: operation === 'provider' ? copy.title : operation === 'branches' ? copy.branches : copy.linkedIssues,
       identityKey: operation === 'lookup' ? JSON.stringify([path, subject]) : path }, message,
       { available: () => operation === 'lookup' ? canRetryMention(path) : path === props.repoPath,
@@ -389,7 +389,7 @@ function create(context: IssueIntakeRequestsContext) {
   }
 
   function trackerFailure(path: string, connectionId: string, reason?: TrackerIssueListFailure, automatic = false,
-    operation: 'list' | 'lookup' = 'list', issueId = ''): void {
+    operation: 'list' | 'lookup' = 'list', issueId = '', toast = true): void {
     trackerError.value = reason === undefined ? copy.connectionUnavailable : trackerFailureDetail(reason)
     if (typeof reason === 'object' && 'rateLimited' in reason) {
       nextSyncAt.value = Math.max(nextSyncAt.value, Date.now() + reason.rateLimited.retryAfterSeconds * MILLISECONDS_PER_SECOND)
@@ -399,7 +399,7 @@ function create(context: IssueIntakeRequestsContext) {
       identityKey: operation === 'lookup' ? JSON.stringify([path, connectionId, issueId]) : JSON.stringify([path, connectionId]) },
     copy.trackerFailed, { available: () => operation === 'lookup' ? canRetryMention(path) : path === props.repoPath,
       run: () => { if (operation === 'lookup') void loadMentionedIssues(path, generation.value, true, `${connectionId}:${issueId}`)
-        else void loadTrackers(path, generation.value, false, true) } })
+        else void loadTrackers(path, generation.value, false, true) } }, true, undefined, toast)
     if (!automatic) messages.add({ key: operation === 'list' ? trackerIssueToastKey(path, connectionId)
       : `${trackerIssueToastKey(path, connectionId)}:mention:${issueId}`,
       identity: { kind: 'issues', subject: JSON.stringify([path, operation === 'list' ? 'tracker-list' : 'tracker-lookup', connectionId, issueId]) },
@@ -579,13 +579,12 @@ function create(context: IssueIntakeRequestsContext) {
         connection.source === 'jira' ? ISSUE_SOURCE_IDS.jira : ISSUE_SOURCE_IDS.youtrack]))
       const connected = new Set(connections.data.map(connection => connection.connectionId))
       trackerBindings.value = bindings.data.bindings.filter(binding => connected.has(binding.connectionId))
-      const reportedFailures = new Set<string>()
+      const reportedFailures = new Map<string, TrackerIssueListFailure | undefined>()
       const failedProjects = new Set<string>()
       const reportFailure = (connectionId: string, reason?: TrackerIssueListFailure): void => {
         if (reportedFailures.has(connectionId)) return
-        reportedFailures.add(connectionId)
+        reportedFailures.set(connectionId, reason)
         failed = true
-        trackerFailure(path, connectionId, reason, automatic)
       }
       for (const lookup of bindings.data.lookupFailures) {
         if (connected.has(lookup.connectionId)) {
@@ -611,6 +610,7 @@ function create(context: IssueIntakeRequestsContext) {
       const found = new Map<string, TrackerIssuePreview>((more ? trackerIssues.value : []).map(issue => [`${issue.connectionId}:${issue.issueId}`, issue] as const))
       const offsets = new Map(trackerOffsets.value)
       const pages = new Map(trackerPages.value)
+      let hasFreshResult = false
       for (const [index, settled] of results.entries()) {
         const request = requests[index]
         if (request === undefined) continue
@@ -628,6 +628,7 @@ function create(context: IssueIntakeRequestsContext) {
         if (outcome.data.kind === 'fresh' || outcome.data.kind === 'stale') {
           for (const issue of outcome.data.issues) found.set(`${issue.connectionId}:${issue.issueId}`, issue)
           if (outcome.data.kind === 'fresh') {
+            hasFreshResult = true
             offsets.set(request.key, outcome.data.nextOffset)
             const loaded = request.offset === ISSUE_TRACKER_FIRST_OFFSET ? [ISSUE_TRACKER_FIRST_OFFSET] : pages.get(request.key) ?? [ISSUE_TRACKER_FIRST_OFFSET]
             pages.set(request.key, loaded.includes(request.offset) ? loaded : [...loaded, request.offset])
@@ -648,6 +649,9 @@ function create(context: IssueIntakeRequestsContext) {
       trackerIssues.value = [...found.values()]
       trackerOffsets.value = offsets
       trackerPages.value = pages
+      for (const [connectionId, reason] of reportedFailures) {
+        trackerFailure(path, connectionId, reason, automatic, 'list', '', !hasFreshResult)
+      }
       for (const connectionId of new Set(requests.map(request => request.connectionId))) {
         if (!reportedFailures.has(connectionId)) {
           messages.dismissIdentity({ kind: 'issues', subject: JSON.stringify([path, 'tracker-list', connectionId, '']) })
@@ -739,6 +743,7 @@ function create(context: IssueIntakeRequestsContext) {
         () => retryBusy(() => commands.listProviderIssues(target, pageCursor, requestedState)),
         {
           publishMessage: automatic,
+          toast: automatic,
           outcome: response => owner !== generation.value || requestId !== providerRequest.value || path !== props.repoPath
             || response.status === 'error' && classifyProviderRepositoryError(response.error) === 'unavailable' ? TASK_ABANDONED
             : response.status === 'error' ? taskFailed(`${copy.loadFailed} ${providerFailureDetail(response.error)}`) : TASK_SETTLED,
@@ -752,7 +757,7 @@ function create(context: IssueIntakeRequestsContext) {
         loadError.value = copy.loadFailed
         nextSyncAt.value = Math.max(nextSyncAt.value, Date.now() + ISSUE_SYNC_FAILURE_BACKOFF_MS)
         scheduleSync()
-        if (!automatic) failure(path, false, result.error)
+        if (!automatic) failure(path, false, result.error, 'provider', '', true)
         return
       }
       issues.value = result.data.items
@@ -772,7 +777,7 @@ function create(context: IssueIntakeRequestsContext) {
         loadError.value = copy.loadFailed
         nextSyncAt.value = Math.max(nextSyncAt.value, Date.now() + ISSUE_SYNC_FAILURE_BACKOFF_MS)
         scheduleSync()
-        if (!automatic) failure(path, false, error)
+        if (!automatic) failure(path, false, error, 'provider', '', true)
       }
     } finally {
       if (owner === generation.value && requestId === providerRequest.value) {

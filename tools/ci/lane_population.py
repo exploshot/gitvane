@@ -2,6 +2,7 @@
 import hashlib
 import importlib.util
 import json
+import platform
 import re
 import subprocess
 import sys
@@ -185,6 +186,7 @@ CONSOLIDATED_TESTS = {
     'gitvane-cli': ('gitvane_cli_integration', 1339),
 }
 MACOS_CONSOLIDATED_TESTS = {'agents': 356, 'git-engine': 2261, 'ngg': 666, 'shared-types': 457, 'workspace-runtime': 1220, 'gitvane-cli': 1341}
+LINUX_ARM_CONSOLIDATED_TESTS = {'agents': 383}
 MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1242}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_consent', 12),
@@ -257,6 +259,8 @@ MACOS_NAME_DIGESTS = {
     'workspace-runtime+lease-test-support': 'e528528e773752d8f94250373c3767a8b8493a75ebf502a9c60b03b9ac1a8876',
     'gitvane-cli': '98bd86dc5d0b39bace79053e5439407edaa4d46670d4e855efe8af6aba7ce468',
 }
+LINUX_ARM_NAME_DIGESTS = {'agents': '04d1f72da4baf03f2e1689775f6c36e1d47ab713cb72c6c2189f7ab20d481de8'}
+IS_LINUX_ARM = sys.platform == 'linux' and platform.machine() == 'aarch64'
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2263),
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1062),
@@ -494,6 +498,12 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
     arguments.extend(['--test', target, '--', '--list'])
     if skip is not None:
         arguments.extend(['--skip', skip])
+    if IS_LINUX_ARM and package in LINUX_ARM_CONSOLIDATED_TESTS:
+        expected = LINUX_ARM_CONSOLIDATED_TESTS[package]
+        if skip is not None:
+            unfiltered = CONSOLIDATED_TESTS[package][1]
+            filtered = FILTERED_TESTS[package][1]
+            expected -= unfiltered - filtered
     if sys.platform == 'darwin':
         if features is not None:
             expected = MACOS_FEATURE_TESTS.get((package, features), expected)
@@ -531,6 +541,8 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
         if features is not None:
             identity = f'{identity}+{features}'
         expected_digest = EXPECTED_NAME_DIGESTS.get(identity)
+        if IS_LINUX_ARM:
+            expected_digest = LINUX_ARM_NAME_DIGESTS.get(identity, expected_digest)
         if sys.platform == 'darwin':
             expected_digest = MACOS_NAME_DIGESTS.get(identity, expected_digest)
         if expected_digest is None:

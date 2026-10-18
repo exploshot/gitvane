@@ -23,7 +23,7 @@ TRIPLE_OS = 2
 TRIPLE_ENV = 3
 APPLE_OS = 'darwin'
 platform = dict(DEFAULT_PLATFORM)
-PIN_NAMES = ('CONSOLIDATED_TESTS', 'MACOS_CONSOLIDATED_TESTS', 'ADDITIONAL_TESTS', 'FEATURE_TESTS', 'MACOS_FEATURE_TESTS', 'EXPECTED_NAME_DIGESTS', 'MACOS_NAME_DIGESTS', 'FILTERED_TESTS', 'TOOLS_CI_TEST_COUNT', 'TOOLS_CI_TEST_DIGEST', 'RESTORED_COMMIT_ROW_TESTS')
+PIN_NAMES = ('CONSOLIDATED_TESTS', 'MACOS_CONSOLIDATED_TESTS', 'LINUX_ARM_CONSOLIDATED_TESTS', 'ADDITIONAL_TESTS', 'FEATURE_TESTS', 'MACOS_FEATURE_TESTS', 'EXPECTED_NAME_DIGESTS', 'MACOS_NAME_DIGESTS', 'LINUX_ARM_NAME_DIGESTS', 'FILTERED_TESTS', 'TOOLS_CI_TEST_COUNT', 'TOOLS_CI_TEST_DIGEST', 'RESTORED_COMMIT_ROW_TESTS')
 REQUIRED_ADDITIONAL_TARGETS = (('gitvane-core', 'review_analysis'), ('review-analysis', 'ordering'))
 DOC_COUNT_PATTERNS = {
     'typed IPC commands': r'(?m)^\| `src-tauri/` \|[^|\n]*?\b(\d+) registered typed IPC commands\b',
@@ -301,9 +301,11 @@ def dev_features(crate):
 def populate(lane):
     consolidated = {}
     macos_consolidated = {}
+    linux_arm_consolidated = {}
     additional = []
     digests = {}
     macos_digests = {}
+    linux_arm_digests = {}
     all_names = {}
     for package, (target, _) in lane.CONSOLIDATED_TESTS.items():
         if package == 'ngg':
@@ -333,6 +335,13 @@ def populate(lane):
             macos_consolidated[package] = len(macos_names)
             macos_digests[package] = digest(
                 macos_names, package, lane.ADDED_TEST_NAMES.get(package, ()))
+        if package in lane.LINUX_ARM_CONSOLIDATED_TESTS:
+            linux_arm_names = target_tests(source, 'aarch64-unknown-linux-gnu', features)
+            if not linux_arm_names or len(set(linux_arm_names)) != len(linux_arm_names):
+                raise ValueError(f'{package}/linux-arm: empty or duplicate test names')
+            linux_arm_consolidated[package] = len(linux_arm_names)
+            linux_arm_digests[package] = digest(
+                linux_arm_names, package, lane.ADDED_TEST_NAMES.get(package, ()))
     for package, target, _ in lane.ADDITIONAL_TESTS:
         crate = {'gitvane-daemon': 'daemon'}.get(package, package)
         names = source_tests(ROOT / 'crates' / crate / 'tests' / f'{target}.rs')
@@ -373,7 +382,7 @@ def populate(lane):
     python_names = sorted(node.name for path in paths for node in ast.walk(ast.parse(path.read_text())) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith('test_'))
     if not python_names:
         raise ValueError('tools/ci/tests: empty population')
-    return consolidated, macos_consolidated, tuple(additional), feature_tests, macos_feature_tests, digests, macos_digests, filtered, len(python_names), hashlib.sha256('\n'.join(python_names).encode()).hexdigest(), restored
+    return consolidated, macos_consolidated, linux_arm_consolidated, tuple(additional), feature_tests, macos_feature_tests, digests, macos_digests, linux_arm_digests, filtered, len(python_names), hashlib.sha256('\n'.join(python_names).encode()).hexdigest(), restored
 
 
 def replace_assignment(source, name, value):

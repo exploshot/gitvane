@@ -37,7 +37,7 @@ onBeforeUnmount(() => { emit('element', null) })
 
 <template>
   <GcPopover :label="copy.label" :aria-label="copy.label" :anchor="target.anchor" @element="panel = $event" @close="emit('close', $event)"
-      :id="id" :aria-busy="loading" data-issue-hovercard
+      :id="id" data-issue-hovercard
       class="text-gc-12 text-tx focus-visible:outline focus-visible:outline-ac"
       :style="{ position: 'fixed', zIndex: ISSUE_HOVER.layer, left: `${left}px`, top: `${top}px`, width: `${width}px`, maxHeight: `${maximumHeight}px`, overflow: 'auto', overflowWrap: 'anywhere', visibility: ready ? 'visible' : 'hidden' }"
       @mouseenter="emit('enter')" @focusin="emit('enter')" @mouseleave="emit('leave', $event)" @focusout="emit('leave', $event)">
@@ -74,12 +74,5 @@ onBeforeUnmount(() => { emit('element', null) })
           class="block"
           @click="emit('open', { connectionId: source.issue.connectionId, issueId: source.issue.issueId })">{{ source.label }} · {{ source.issue.summary }}</GcButton>
       </div>
-      <div v-else class="p-gc-14 text-tx2"><div v-if="loading" class="issue-skeleton" aria-hidden="true"><span /><span /><span /></div></div>
   </GcPopover>
 </template>
-
-<style scoped>
-.issue-skeleton { display: grid; gap: 10px; margin-top: 12px; }
-.issue-skeleton span { height: 12px; border-radius: 4px; background: var(--gc-elev); }
-.issue-skeleton span:last-child { width: 60%; }
-</style>

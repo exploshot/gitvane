@@ -404,13 +404,15 @@ function schedulePrefetch(): void {
     backgroundTasks.setPhase(task, 'running')
     backgroundTasks.report(task, 0, batches.length + 1)
     let completed = 0
+    const blockedIssues = new Set<string>()
     for (const batch of batches) {
       if (generation !== prefetchGeneration || repoPath === null) return
       const batchKey = JSON.stringify([batch.connectionId, batch.issueIds])
       if ((warmBusyAttempts.get(batchKey) ?? 0) >= ISSUE_HOVER.busyMaxAttempts) {
-        backgroundTasks.abandon(task)
-        prefetchTask = null
-        return
+        for (const issueId of batch.issueIds) blockedIssues.add(JSON.stringify([batch.connectionId, issueId]))
+        completed += 1
+        backgroundTasks.report(task, completed, batches.length + 1)
+        continue
       }
       const requestId = crypto.randomUUID()
       activeWarmRequest = requestId
@@ -420,22 +422,26 @@ function schedulePrefetch(): void {
         if (generation === prefetchGeneration) dismissSource('tracker', batch.connectionId, 'warm', JSON.stringify(batch.issueIds))
       } catch (reason: unknown) {
         if (generation === prefetchGeneration && (isNonFailureOperation(reason) || isTransientBusy(reason))) {
-          backgroundTasks.abandon(task)
-          prefetchTask = null
           if (isTransientBusy(reason)) {
             const attempts = (warmBusyAttempts.get(batchKey) ?? 0) + 1
             warmBusyAttempts.set(batchKey, attempts)
             if (attempts >= ISSUE_HOVER.busyMaxAttempts) {
+              for (const issueId of batch.issueIds) blockedIssues.add(JSON.stringify([batch.connectionId, issueId]))
               sourceFailure('tracker', batch.connectionId, REPOSITORY_ISSUES_COPY.connectionUnavailable,
                 'warm', JSON.stringify(batch.issueIds), () => retryWarm(repoPath, batch.connectionId, batch.issueIds), reason, true)
             } else {
+              backgroundTasks.abandon(task)
+              prefetchTask = null
               activeWarmRequest = null
               schedulePrefetch()
+              return
             }
+          } else {
+            backgroundTasks.abandon(task)
+            prefetchTask = null
+            return
           }
-          return
-        }
-        if (generation === prefetchGeneration) sourceFailure('tracker', batch.connectionId, REPOSITORY_ISSUES_COPY.connectionUnavailable,
+        } else if (generation === prefetchGeneration) sourceFailure('tracker', batch.connectionId, REPOSITORY_ISSUES_COPY.connectionUnavailable,
           'warm', JSON.stringify(batch.issueIds), () => retryWarm(repoPath, batch.connectionId, batch.issueIds), reason)
       } finally {
         if (activeWarmRequest === requestId) activeWarmRequest = null
@@ -445,14 +451,25 @@ function schedulePrefetch(): void {
       backgroundTasks.report(task, completed, batches.length + 1)
     }
     if (generation !== prefetchGeneration) return
+    const readyReferences = references.filter(reference =>
+      (reference.connectionIds ?? [reference.connectionId]).every(connectionId =>
+        !blockedIssues.has(JSON.stringify([connectionId, reference.issueId]))))
+    if (readyReferences.length === 0) {
+      backgroundTasks.abandon(task)
+      prefetchTask = null
+      return
+    }
     const controller = new AbortController()
     prefetchAbort = controller
-    await hover.prefetch(references, controller.signal)
+    await hover.prefetch(readyReferences, controller.signal)
     if (prefetchAbort === controller) prefetchAbort = null
     if (generation !== prefetchGeneration) return
-    for (const reference of references) prefetchedKeys.add(referenceKey(reference))
-    backgroundTasks.report(task, batches.length + 1, batches.length + 1)
-    backgroundTasks.settle(task)
+    for (const reference of readyReferences) prefetchedKeys.add(referenceKey(reference))
+    if (blockedIssues.size > 0) backgroundTasks.abandon(task)
+    else {
+      backgroundTasks.report(task, batches.length + 1, batches.length + 1)
+      backgroundTasks.settle(task)
+    }
     prefetchTask = null
   }, ISSUE_HOVER.delayMs)
 }

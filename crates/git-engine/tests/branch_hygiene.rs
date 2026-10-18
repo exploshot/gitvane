@@ -514,7 +514,7 @@ fn cleanup_recovery_move_failure_removes_recorded_backup_before_journal() {
     let linked_path = std::path::Path::new(linked.worktree.path.as_str());
     assert!(linked_path.join(FEATURE_FILE).is_file());
     let restored = Repository::open(linked_path).expect("restored linked worktree");
-    assert_eq!(restored.head().expect("branch HEAD").name(), Ok("refs/heads/wip/linked"));
+    assert_eq!(restored.head().expect("branch HEAD").name(), Some("refs/heads/wip/linked"));
     assert!(!staging.parent().expect("staging root").exists());
     assert!(!journal.exists());
     assert!(scratch.repo.find_branch(LINKED_BRANCH, git2::BranchType::Local).is_ok());
@@ -565,7 +565,7 @@ fn cleanup_recovery_validation_failure_removes_backup_before_journal() {
     let linked_path = std::path::Path::new(linked.worktree.path.as_str());
     assert_eq!(std::fs::read(linked_path.join("late-file")).expect("late file"), b"late");
     let restored = Repository::open(linked_path).expect("restored linked worktree");
-    assert_eq!(restored.head().expect("branch HEAD").name(), Ok("refs/heads/wip/linked"));
+    assert_eq!(restored.head().expect("branch HEAD").name(), Some("refs/heads/wip/linked"));
     assert!(!staging.parent().expect("staging root").exists());
     assert!(!journal.exists());
     assert!(scratch.repo.find_branch(LINKED_BRANCH, git2::BranchType::Local).is_ok());

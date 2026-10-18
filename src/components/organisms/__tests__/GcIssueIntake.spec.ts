@@ -469,7 +469,7 @@ it('toasts thrown repository resolution failures', async () => {
   })])
 })
 
-it('pages provider issues and records a failed refresh in the existing task and toast stores', async () => {
+it('pages provider issues and records a failed refresh in Background jobs and the message centre', async () => {
   ipc.listProviderIssues.mockResolvedValueOnce({ status: 'ok', data: { items: [issue], nextCursor: 'https://api.github.com/page=2' } })
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
   await flushPromises()
@@ -484,6 +484,9 @@ it('pages provider issues and records a failed refresh in the existing task and 
   expect(ipc.getIssueTrackerBindings).toHaveBeenNthCalledWith(2, '/repos/next-git-gui', true)
   expect(useBackgroundTasksStore().failures).toHaveLength(1)
   expect(useToastStore().items).toHaveLength(1)
+  expect(useMessagesStore().items).toEqual([expect.objectContaining({
+    severity: 'error', text: copy.loadFailed, count: 1,
+  })])
   expect(wrapper.text()).not.toContain('Denied')
   expect(wrapper.findAll('li')).toHaveLength(1)
 })
@@ -1600,7 +1603,9 @@ it('records repeated automatic provider failures in Background jobs and the mess
     await flushPromises()
     expect(useBackgroundTasksStore().failures).toHaveLength(1)
     expect(wrapper.text()).not.toContain(copy.loadFailed)
-    expect(useMessagesStore().items.some(item => item.text === `${copy.loadFailed} ${copy.providerUnavailable}`)).toBe(true)
+    expect(useMessagesStore().items).toEqual([expect.objectContaining({
+      severity: 'error', text: `${copy.loadFailed} ${copy.providerUnavailable}`, count: 1,
+    })])
     expect(useToastStore().items).toEqual([expect.objectContaining({ kind: 'error', message: `${copy.loadFailed} ${copy.providerUnavailable}` })])
 
     await vi.advanceTimersByTimeAsync(ISSUE_SYNC_FAILURE_BACKOFF_MS)
@@ -1608,6 +1613,9 @@ it('records repeated automatic provider failures in Background jobs and the mess
     expect(ipc.listProviderIssues).toHaveBeenCalledTimes(3)
     expect(useBackgroundTasksStore().failures).toHaveLength(1)
     expect(useToastStore().items).toHaveLength(1)
+    expect(useMessagesStore().items).toEqual([expect.objectContaining({
+      severity: 'error', text: `${copy.loadFailed} ${copy.providerUnavailable}`, count: 2,
+    })])
   } finally { wrapper.unmount(); vi.useRealTimers() }
 })
 

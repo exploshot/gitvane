@@ -21,7 +21,6 @@ import GcMenuButton from '@/components/molecules/GcMenuButton.vue'
 import GcRebaseModeBar from '@/components/organisms/GcRebaseModeBar.vue'
 import GcRebasePanel from '@/components/organisms/GcRebasePanel.vue'
 import GcRebasePreview from '@/components/organisms/GcRebasePreview.vue'
-import GcRemoteConnectionBanner from '@/components/organisms/GcRemoteConnectionBanner.vue'
 import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vue'
 import GcRecoveredIntegrationSessions from '@/components/organisms/GcRecoveredIntegrationSessions.vue'
 import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.vue'
@@ -115,14 +114,14 @@ const stashTabs = computed(() => [
   </div>
   <div v-else-if="repositoryUnavailable" data-ui="repo.unavailable" class="flex flex-1 flex-col items-center justify-center gap-gc-8 p-gc-22">
     <GcFilePath v-if="repoPath !== null && !recentReopenFailure" :path="repoPath" class="break-all" data-ui="repo.unavailable-path" />
-    <GcEmptyState v-if="!recentReopenFailure" icon="warning" :line="recentUnavailableReason ?? REPOSITORY_UNAVAILABLE_COPY[repositoryFailure?.code ?? ''] ?? REPOSITORY_COPY.unavailableDetail" />
-    <GcRemoteConnectionBanner :repo-path="repoPath" :unavailable-reason="repositoryFailure?.code ?? null" />
+    <GcEmptyState v-if="!recentReopenFailure && !remoteRepository" icon="warning" :line="recentUnavailableReason ?? REPOSITORY_UNAVAILABLE_COPY[repositoryFailure?.code ?? ''] ?? REPOSITORY_COPY.unavailableDetail" />
     <div v-if="!recentReopenFailure" class="flex gap-gc-8">
       <GcButton v-if="!remoteRepository" data-ui="repo.reopen" :disabled="picker.opening.value" @click="reopenRepository">{{ REPOSITORY_COPY.reopenRepository }}</GcButton>
       <GcButton v-if="!remoteRepository" data-ui="repo.locate" :disabled="picker.opening.value" @click="picker.openRepository()">{{ REPOSITORY_COPY.locateRepository }}</GcButton>
       <GcButton data-ui="repo.remove-unavailable" @click="removeUnavailableRepository">{{ REPOSITORY_COPY.removeUnavailable }}</GcButton>
     </div>
   </div>
+  <template v-else-if="remoteRepository && (repository.loadState === 'loading' || repository.loadState === 'idle')"></template>
   <GcEmptyState v-else-if="repository.loadState === 'loading' || repository.loadState === 'idle'" icon="repository" :line="REPOSITORY_COPY.loading" />
   <div v-else ref="workspaceElement" class="repo-workspace" data-ui="repo.workspace" :data-load-generation="repository.loadGeneration" :data-refresh-state="repository.refreshState" :data-refresh-revision="repository.refreshRevision" :data-staging-state="Object.values(stagingPending).some(Boolean) ? 'pending' : 'idle'" @scroll.capture="captureScroll" @pointerdown.capture="viewPersistence.interact" @click.capture="viewPersistence.interact" @keydown.capture="onWorkspaceKeydown">
     <GcToolbar class="repo-toolbar" :label="REPOSITORY_HEADER_COPY.views" surface data-ui="workspace.toolbar">
@@ -154,7 +153,6 @@ const stashTabs = computed(() => [
     <GcRepositoryOperationBanner v-if="operation !== null" :operation="operation"
       :resolving="surface === 'conflicts' || operation.kind === 'interactiveRebase' && rebaseMode"
       @resolve="resolveOperation" @continue="continueOperation" @abort="abortOperation" />
-    <GcRemoteConnectionBanner :repo-path="repoPath" />
     <GcBranchIntegrationDialog @inspect-conflicts="inspectIntegrationConflicts" />
     <GcRecoveredIntegrationSessions :sessions="branchIntegration.sessions" @inspect="inspectRecoveredIntegration" />
     <GcRepositorySettings

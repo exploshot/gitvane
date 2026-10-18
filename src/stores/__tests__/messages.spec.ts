@@ -179,6 +179,24 @@ it('dismisses only messages from the requested workspace key', () => {
   expect(messages.items.map(item => item.key)).toEqual(['review:failure'])
 })
 
+it.each(['id', 'key', 'clear'] as const)('retires an actionable toast when its message is dismissed by %s', mode => {
+  const messages = useMessagesStore()
+  const toasts = useToastStore()
+  const run = vi.fn(async () => {})
+  const id = messages.add({ key: 'remote-disconnect:repo', severity: 'error', source: 'Remote', text: 'Disconnected',
+    action: { label: 'Connect again', run } })
+  expect(messages.items).toHaveLength(1)
+  expect(toasts.items).toHaveLength(1)
+
+  if (mode === 'id') messages.dismiss(id)
+  else if (mode === 'key') messages.dismissKey('remote-disconnect:repo')
+  else messages.clear()
+
+  expect(messages.items).toHaveLength(0)
+  expect(toasts.items).toHaveLength(0)
+  expect(run).not.toHaveBeenCalled()
+})
+
 it('keeps distinct failure kinds separate despite identical text', () => {
   vi.useFakeTimers()
   const messages = useMessagesStore()

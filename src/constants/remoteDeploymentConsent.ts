@@ -45,7 +45,6 @@ export const REMOTE_CONSENT_COPY = {
   sshDiscoveryFailed: 'SSH could not verify or reach this host, or authentication failed. Check the host and port, run ssh once to accept its host key, and check that your key is loaded in the SSH agent.',
   stagingPolicyRefused: 'SSH connected, but this host did not pass GitVane’s deployment safety checks. Check that its OS and architecture are supported, a SHA-256 tool is available, and your home and temporary directories have safe permissions.',
   unexpectedCapabilityOutput: 'The host returned unexpected capability output. Check shell startup (rc) files for extra stdout, and verify the reported OS, architecture, user ID, and runtime path.',
-  retry: 'Retry',
   destinationHeading: 'Destination',
   host: 'Host',
   user: 'User',

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
-import { computed, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -27,16 +27,6 @@ const cleanupText = computed(() => request.value === null
     : remoteConsentCleanupCopy(request.value.stagingRemovedAfterLaunch, request.value.stagingMayRemainAfterInterruptedUpload))
 const proxyCommand = computed(() => (request.value as (typeof request.value & { proxyCommand?: string | null }))?.proxyCommand ?? null)
 const proxyJump = computed(() => (request.value as (typeof request.value & { proxyJump?: string | null }))?.proxyJump ?? null)
-const missingResourceBundleStatus = computed(() => request.value !== null && request.value.resourceBundleStatus === undefined)
-watch(missingResourceBundleStatus, missing => {
-  if (props.target === null) return
-  const source = { kind: 'component-progress' as const, repoPath: null, subject: copy.title,
-    identityKey: remoteDeploymentConsentKey(props.target) }
-  if (missing) useBackgroundTasksStore().recordFailure(source, copy.missingResourceBundleStatus,
-    { available: () => props.open && props.target !== null && !preparing.value,
-      run: () => { void retryPrepare() } })
-  else if (request.value !== null) useBackgroundTasksStore().resolveFailure(source)
-})
 watch(() => props.open && props.target !== null
   ? JSON.stringify([props.target.schemaVersion, remoteDeploymentConsentKey(props.target)])
   : null, (key) => {
@@ -45,10 +35,7 @@ watch(() => props.open && props.target !== null
   invalidatePrepare()
   if (key !== null && props.target !== null) void prepare(props.target, props.contained)
 }, { immediate: true, flush: 'sync' })
-
-async function retryPrepare(): Promise<void> {
-  if (props.target !== null) await prepare(props.target, props.contained)
-}
+onUnmounted(invalidatePrepare)
 
 async function copyDigest(sha256: string): Promise<void> {
   try {
@@ -68,7 +55,7 @@ function onDecline(): void {
 }
 
 async function onApprove(): Promise<void> {
-  if (granting.value || !props.open || !matchesRequest(props.target) || request.value === null || missingResourceBundleStatus.value
+  if (granting.value || !props.open || !matchesRequest(props.target) || request.value === null || request.value.resourceBundleStatus === undefined
     || props.contained && (request.value.resourceBundleStatus !== 'available' || request.value.resources.length === 0)) return
   const approvedRequest = request.value
   const generation = approvalGeneration
@@ -152,7 +139,7 @@ async function onApprove(): Promise<void> {
     <template #actions>
       <GcButton autofocus data-ui="remote-consent.decline" variant="secondary" :disabled="granting" :aria-label="copy.declineLabel" @click="onDecline">{{ copy.decline }}</GcButton>
       <GcButton
-        data-ui="remote-consent.approve" variant="primary" :disabled="request === null || missingResourceBundleStatus || preparing || granting || !matchesRequest(target) || contained && (request.resourceBundleStatus !== 'available' || request.resources.length === 0)"
+        data-ui="remote-consent.approve" variant="primary" :disabled="request === null || request.resourceBundleStatus === undefined || preparing || granting || !matchesRequest(target) || contained && (request.resourceBundleStatus !== 'available' || request.resources.length === 0)"
         :aria-label="copy.approve" @click="onApprove"
       >
         {{ copy.approve }}

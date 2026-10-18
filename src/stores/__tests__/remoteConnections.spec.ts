@@ -1,19 +1,32 @@
-import { createPinia, setActivePinia } from 'pinia'
+import { createPinia, setActivePinia, type Pinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { RemoteConnectionCatalog, RemoteHostSpecs, RemoteRepositoryEvent, ResourceBundleStatus } from '@/types/generated/bindings'
 import { parseRemoteRecentRepositoryUri, remoteRecentRepositoryUri, REMOTE_CONNECT_FAILURE_COPY, SSH_CONFIG_PORT } from '@/constants/remoteConnect'
 import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
+import { rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 
 const commands = vi.hoisted(() => ({
   registerWindow: vi.fn(), connect: vi.fn(), closeWindow: vi.fn(), remoteHostSpecs: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
+const { navigationOpenPath } = vi.hoisted(() => ({ navigationOpenPath: vi.fn() }))
+vi.mock('@/composables/useRepositoryNavigation', () => ({ useRepositoryNavigation: () => ({ openPath: navigationOpenPath }) }))
 
-const { useRemoteConnectionsStore } = await import('@/stores/remoteConnections')
-const { useMessagesStore } = await import('@/stores/messages')
-const { useWorkspaceStore } = await import('@/stores/workspace')
-const { useRepositoryStore } = await import('@/stores/repository')
+const { useRemoteConnectionsStore: createRemoteConnectionsStore } = await import('@/stores/remoteConnections')
+const { useMessagesStore: createMessagesStore } = await import('@/stores/messages')
+const { useWorkspaceStore: createWorkspaceStore } = await import('@/stores/workspace')
+const { useRepositoryStore: createRepositoryStore } = await import('@/stores/repository')
+const { useBackgroundTasksStore: createBackgroundTasksStore } = await import('@/stores/backgroundTasks')
+const { useToastStore: createToastStore } = await import('@/stores/toasts')
+
+let testPinia: Pinia
+const useRemoteConnectionsStore = () => createRemoteConnectionsStore(testPinia)
+const useMessagesStore = () => createMessagesStore(testPinia)
+const useWorkspaceStore = () => createWorkspaceStore(testPinia)
+const useRepositoryStore = () => createRepositoryStore(testPinia)
+const useBackgroundTasksStore = () => createBackgroundTasksStore(testPinia)
+const useToastStore = () => createToastStore(testPinia)
 
 const DRAFT = { host: 'box-96core', user: 'ada', port: 22, path: '/home/ada/project', label: 'gitvane' }
 const SESSION = 'session_a_1234567'
@@ -30,7 +43,9 @@ function catalog(overrides: Partial<RemoteConnectionCatalog> = {}): RemoteConnec
 
 beforeEach(() => {
   vi.resetAllMocks()
-  setActivePinia(createPinia())
+  testPinia = createPinia()
+  setActivePinia(testPinia)
+  navigationOpenPath.mockResolvedValue({ status: 'opened' })
 })
 
 describe('useRemoteConnectionsStore connect', () => {
@@ -353,6 +368,209 @@ describe('useRemoteConnectionsStore applyEvent', () => {
     await store.connect(DRAFT)
     return store
   }
+
+  it('runs disconnect recovery from one message with Background progress and a retry', async () => {
+    const store = await connected()
+    store.applyEvent({ schemaVersion: 1, endpoint: ENDPOINT, sessionId: SESSION,
+      incarnation: 'incarnation_12345', event: { type: 'disconnected', reason: 'transportLost', cause: null } })
+    const messages = useMessagesStore()
+    const tasks = useBackgroundTasksStore()
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.action).toBeDefined()
+
+    let finishConnect!: (value: { status: 'error'; error: { code: string; message: string } }) => void
+    commands.connect.mockReturnValueOnce(new Promise(resolve => { finishConnect = resolve }))
+    const first = messages.items[0]?.action?.run()
+    await vi.waitFor(() => expect(commands.connect).toHaveBeenCalledTimes(2))
+    expect(tasks.tasks.some(task => task.identityKey === ENDPOINT)).toBe(true)
+    finishConnect({ status: 'error', error: { code: 'remote_connect', message: 'Connection refused' } })
+    await first
+
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.action).toBeDefined()
+    expect(tasks.failures).toHaveLength(1)
+    const pendingSession = 'session_b_1234567'
+    const pendingEndpoint = `remote://${pendingSession.length}-${pendingSession}-incarnation_12345/grant_12345678901`
+    const recoveredSession = 'session_c_1234567'
+    const recoveredEndpoint = `remote://${recoveredSession.length}-${recoveredSession}-incarnation_12345/grant_12345678901`
+    commands.connect.mockResolvedValueOnce({ status: 'ok', data: catalog({
+      sessionId: pendingSession, repositories: [{ endpoint: pendingEndpoint, grantId: 'grant_12345678901',
+        label: DRAFT.label, repositoryPath: DRAFT.path }],
+    }) }).mockResolvedValueOnce({ status: 'ok', data: catalog({
+      sessionId: recoveredSession, repositories: [{ endpoint: recoveredEndpoint, grantId: 'grant_12345678901',
+        label: DRAFT.label, repositoryPath: DRAFT.path }],
+    }) })
+    navigationOpenPath.mockResolvedValueOnce({ status: 'pending' }).mockResolvedValueOnce({ status: 'opened' })
+    await messages.items[0]?.action?.run()
+    expect(navigationOpenPath).toHaveBeenCalledWith(pendingEndpoint, null, { publishFailure: false })
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.key).toBe(`remote-disconnect:${ENDPOINT}`)
+    expect(messages.items[0]?.action).toBeDefined()
+    await messages.items[0]?.action?.run()
+    expect(navigationOpenPath).toHaveBeenLastCalledWith(recoveredEndpoint, null, { publishFailure: false })
+    expect(messages.items).toHaveLength(0)
+  })
+
+  it('retires a non-recent disconnect after the pending load succeeds without starting another session', async () => {
+    const store = await connected()
+    store.applyEvent({ schemaVersion: 1, endpoint: ENDPOINT, sessionId: SESSION,
+      incarnation: 'incarnation_12345', event: { type: 'disconnected', reason: 'transportLost', cause: null } })
+    const nextSession = 'session_b_1234567'
+    const nextEndpoint = `remote://${nextSession.length}-${nextSession}-incarnation_12345/grant_12345678901`
+    commands.connect.mockResolvedValueOnce({ status: 'ok', data: catalog({
+      sessionId: nextSession, repositories: [{ endpoint: nextEndpoint, grantId: 'grant_12345678901',
+        label: DRAFT.label, repositoryPath: DRAFT.path }],
+    }) })
+    const workspace = useWorkspaceStore()
+    const repository = useRepositoryStore()
+    const tab = workspace.openRepositoryTab(nextEndpoint)
+    const state = repository.resolveTab(tab)?.state
+    if (state === undefined || state === null) throw new Error('The pending remote tab must exist')
+    state.repoPath = nextEndpoint
+    state.loadState = 'loading'
+    let finishLoad!: (result: { status: 'ready' }) => void
+    const pendingLoad = new Promise<{ status: 'ready' }>(resolve => { finishLoad = resolve })
+    vi.spyOn(repository, 'pendingRepositoryLoad').mockReturnValue(pendingLoad)
+    navigationOpenPath.mockResolvedValue({ status: 'pending' })
+    const messages = useMessagesStore()
+    const toasts = useToastStore()
+    const tasks = useBackgroundTasksStore()
+    const action = messages.items[0]?.action
+    expect(action).toBeDefined()
+    const reopening = action?.run()
+    await vi.waitFor(() => expect(navigationOpenPath).toHaveBeenCalledWith(nextEndpoint, null,
+      { publishFailure: false }))
+    expect(messages.items).toHaveLength(1)
+    expect(toasts.items).toHaveLength(1)
+    expect(tasks.tasks.some(task => task.identityKey === ENDPOINT && task.phase === 'running')).toBe(true)
+    await action?.run()
+    expect(commands.connect).toHaveBeenCalledTimes(2)
+    state.loadState = 'ready'
+    finishLoad({ status: 'ready' })
+    await reopening
+    expect(messages.items).toHaveLength(0)
+    expect(toasts.items).toHaveLength(0)
+  })
+
+  it('reopens a non-recent disconnect in its original tab and preserves its draft', async () => {
+    const store = await connected()
+    const workspace = useWorkspaceStore()
+    const repository = useRepositoryStore()
+    const tab = workspace.openRepositoryTab(ENDPOINT)
+    const revision = workspace.setCommitDraft(tab, {
+      repoPath: ENDPOINT, summary: 'Unsent summary', description: 'Unsent details',
+      amend: false, amendHeadSha: null, amendStale: false, authorOverride: null,
+    })
+    expect(revision).not.toBeNull()
+    store.applyEvent({ schemaVersion: 1, endpoint: ENDPOINT, sessionId: SESSION,
+      incarnation: 'incarnation_12345', event: { type: 'disconnected', reason: 'transportLost', cause: null } })
+    const nextSession = 'session_b_1234567'
+    const nextEndpoint = `remote://${nextSession.length}-${nextSession}-incarnation_12345/grant_12345678901`
+    commands.connect.mockResolvedValueOnce({ status: 'ok', data: catalog({
+      sessionId: nextSession, repositories: [{ endpoint: nextEndpoint, grantId: 'grant_12345678901',
+        label: DRAFT.label, repositoryPath: DRAFT.path }],
+    }) })
+    navigationOpenPath.mockImplementation(async (path: string) => {
+      expect(path).toBe(nextEndpoint)
+      expect(workspace.repositoryTabFor(path)?.id).toBe(tab)
+      const state = repository.resolveTab(tab)?.state
+      if (state === undefined || state === null) throw new Error('Original tab must be available')
+      state.repoPath = path
+      state.loadState = 'ready'
+      return { status: 'opened' }
+    })
+
+    await useMessagesStore().items[0]?.action?.run()
+
+    expect(workspace.tabs).toHaveLength(1)
+    expect(workspace.tabFor(tab)?.repoPath).toBe(nextEndpoint)
+    expect(workspace.activeTabId).toBe(tab)
+    expect(repository.resolveTab(tab)?.state.repoPath).toBe(nextEndpoint)
+    expect(workspace.commitDraftFor(tab, nextEndpoint)?.summary).toBe('Unsent summary')
+    expect(workspace.commitDraftFor(tab, nextEndpoint)?.revision).toBe(revision)
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
+  })
+
+  it('reconnects a connected session when its repository grant is refused', async () => {
+    const store = await connected()
+    const workspace = useWorkspaceStore()
+    const repository = useRepositoryStore()
+    const tab = workspace.openRepositoryTab(ENDPOINT)
+    repository.$patch({ repoPath: ENDPOINT, loadState: 'error',
+      error: { code: 'repository_not_in_session', message: 'Repository grant refused' } })
+    const nextSession = 'session_b_1234567'
+    const nextEndpoint = `remote://${nextSession.length}-${nextSession}-incarnation_12345/grant_12345678901`
+    commands.connect.mockResolvedValueOnce({ status: 'ok', data: catalog({
+      sessionId: nextSession, repositories: [{ endpoint: nextEndpoint, grantId: 'grant_12345678901',
+        label: DRAFT.label, repositoryPath: DRAFT.path }],
+    }) })
+    navigationOpenPath.mockImplementationOnce(async (path: string) => {
+      expect(path).toBe(nextEndpoint)
+      expect(workspace.repositoryTabFor(path)?.id).toBe(tab)
+      const state = repository.resolveTab(tab)?.state
+      if (state === undefined || state === null) throw new Error('Original tab must be available')
+      state.repoPath = path
+      state.loadState = 'ready'
+      state.error = null
+      return { status: 'opened' }
+    })
+
+    await store.reconnectAndOpen(ENDPOINT)
+
+    expect(commands.connect).toHaveBeenCalledTimes(2)
+    expect(workspace.tabs).toHaveLength(1)
+    expect(workspace.tabFor(tab)?.repoPath).toBe(nextEndpoint)
+    expect(repository.resolveTab(tab)?.state).toMatchObject({ repoPath: nextEndpoint, loadState: 'ready', error: null })
+    expect(store.recordFor(ENDPOINT)).toBeNull()
+    expect(store.endpointForRecent(remoteRecentRepositoryUri(DRAFT))).toBe(nextEndpoint)
+  })
+
+  it('restores repository state when a non-recent reconnect load fails', async () => {
+    const store = await connected()
+    const workspace = useWorkspaceStore()
+    const repository = useRepositoryStore()
+    const tab = workspace.openRepositoryTab(ENDPOINT)
+    repository.$patch({ repoPath: ENDPOINT, loadState: 'ready', commitGraph: [rootCommit],
+      selectedSha: rootCommit.sha, historySelection: {
+        repoPath: ENDPOINT, loadGeneration: repository.loadGeneration, sha: rootCommit.sha,
+        path: null, node: rootCommit, graphScrollAnchor: null, diffScrollTop: 0, diffScrollLeft: 0,
+      } })
+    store.applyEvent({ schemaVersion: 1, endpoint: ENDPOINT, sessionId: SESSION,
+      incarnation: 'incarnation_12345', event: { type: 'disconnected', reason: 'transportLost', cause: null } })
+    const nextSession = 'session_b_1234567'
+    const nextEndpoint = `remote://${nextSession.length}-${nextSession}-incarnation_12345/grant_12345678901`
+    commands.connect.mockResolvedValueOnce({ status: 'ok', data: catalog({
+      sessionId: nextSession, repositories: [{ endpoint: nextEndpoint, grantId: 'grant_12345678901',
+        label: DRAFT.label, repositoryPath: DRAFT.path }],
+    }) })
+    const refused = { code: 'repository_not_in_session' as const, message: 'Remote repository unavailable' }
+    navigationOpenPath.mockImplementationOnce(async () => {
+      const slice = repository.resolveTab(tab)
+      if (slice === null) throw new Error('Original tab must be available')
+      const state = slice.state
+      slice.handles.loadGeneration += 1
+      state.repoPath = nextEndpoint
+      state.loadState = 'error'
+      state.error = refused
+      state.commitGraph = []
+      state.selectedSha = null
+      state.historySelection = null
+      return { status: 'unavailable', error: refused }
+    })
+
+    await useMessagesStore().items[0]?.action?.run()
+
+    expect(workspace.tabs).toHaveLength(1)
+    expect(workspace.tabFor(tab)?.repoPath).toBe(ENDPOINT)
+    expect(repository.resolveTab(tab)?.state).toMatchObject({
+      repoPath: ENDPOINT, loadState: 'ready', error: null,
+      commitGraph: [rootCommit], selectedSha: rootCommit.sha,
+    })
+    expect(repository.resolveTab(tab)?.state.historySelection?.loadGeneration)
+      .toBe(repository.resolveTab(tab)?.handles.loadGeneration)
+    expect(useMessagesStore().items[0]?.action).toBeDefined()
+  })
 
   it('preserves the tab and unsent commit draft while changing to the fresh session route', async () => {
     const store = await connected()

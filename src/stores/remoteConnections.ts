@@ -1,20 +1,22 @@
 import { defineStore } from 'pinia'
 import { toRaw } from 'vue'
 
-import { errorMessage, ipcErrorCode, retryTransientRead } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isNonFailureOperation, isTransientBusy, retryTransientRead } from '@/utils/ipcError'
 import {
   isRemotePort, isRemoteProtocolText, isRemoteRepositoryPath, isRemoteSshLabel,
-  REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY, REMOTE_CONNECTION_BANNER_COPY, REMOTE_CONNECT_LIMITS, REMOTE_CONNECT_SCHEMA_VERSION,
+  REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY, REMOTE_CONNECT_MESSAGE_PREFIX, REMOTE_DISCONNECT_COPY, REMOTE_CONNECT_LIMITS, REMOTE_CONNECT_SCHEMA_VERSION,
   REMOTE_HOST_SPECS_SCHEMA_VERSION, REMOTE_REPOSITORY_LISTENER_TASK_KEY, SSH_CONFIG_PORT,
-  remoteConnectFailureDetails, remoteRecentRepositoryKey, remoteRecentRepositoryUri,
+  remoteConnectFailureDetails, remoteDisconnectMessageKey, remoteRecentRepositoryKey, remoteRecentRepositoryUri,
 } from '@/constants/remoteConnect'
 import { isRemoteRepository, remoteInvalidationAllowed } from '@/composables/remoteRepositoryEvents'
 import { remoteLossDetails } from '@/composables/remoteConnectionPresentation'
 import { REMOTE_CONSENT_COPY, remoteDeploymentConsentKey } from '@/constants/remoteDeploymentConsent'
-import { REMOTE_SESSION_UNAVAILABLE_ERROR_CODE } from '@/constants/repositoryRefresh'
+import { REPOSITORY_TAB_KIND } from '@/constants/workspace'
+import { REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
 import { useMessagesStore } from '@/stores/messages'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
+import type { RepositoryTabState } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { commands } from '@/api/ipcCommands'
 import type {
@@ -64,10 +66,11 @@ export function hasFailedBundleVerification(catalog: RemoteConnectionCatalog): b
   return catalogResourceBundleStatus(catalog) === 'failedVerification'
 }
 
-function publishConnectFailure(draft: RemoteConnectDraft, message: string,
+function publishConnectFailure(messages: ReturnType<typeof useMessagesStore>, draft: RemoteConnectDraft, message: string,
   reviewApproval: (() => void) | null = null, code = REMOTE_SESSION_UNAVAILABLE_ERROR_CODE): void {
+  if (isNonFailureOperation({ code }) || isTransientBusy({ code })) return
   const subject = connectSubject(draft)
-  useMessagesStore().add({ key: `remote-connect:${subject}`,
+  messages.add({ key: remoteConnectMessageKey(draft),
     identity: { kind: 'remote-connect', subject }, severity: 'error',
     failure: { kind: 'remote-connect', code, repository: draft.path },
     source: REMOTE_CONNECT_COPY.connectFailed, text: message,
@@ -79,12 +82,17 @@ function connectSubject(draft: RemoteConnectDraft): string {
   return JSON.stringify([draft.host, draft.user, draft.port, draft.path])
 }
 
+function remoteConnectMessageKey(draft: RemoteConnectDraft): string {
+  return `${REMOTE_CONNECT_MESSAGE_PREFIX}${connectSubject(draft)}`
+}
+
 function bundleFailureKey(host: string, user: string | null, port: number): string {
   return `remote-consent:bundle:${remoteDeploymentConsentKey({ host, user, port })}`
 }
 
-function publishBundleVerificationFailure(host: string, user: string | null, port: number): void {
-  useMessagesStore().add({ key: bundleFailureKey(host, user, port),
+function publishBundleVerificationFailure(messages: ReturnType<typeof useMessagesStore>,
+  host: string, user: string | null, port: number): void {
+  messages.add({ key: bundleFailureKey(host, user, port),
     severity: 'error', source: REMOTE_CONSENT_COPY.title,
     text: REMOTE_CONSENT_COPY.containedFailedVerification })
 }
@@ -93,12 +101,12 @@ function publishDisconnect(record: RemoteConnectionRecord): void {
   const health = record.health
   if (health.status !== 'disconnected') return
   const subject = record.endpoint
-  useMessagesStore().add({ key: `remote-disconnect:${subject}`,
+  useMessagesStore().add({ key: remoteDisconnectMessageKey(subject),
     identity: { kind: 'remote-disconnect', subject }, severity: 'error',
-    source: record.host, text: REMOTE_CONNECTION_BANNER_COPY[health.reason](record.host),
+    source: record.host, text: REMOTE_DISCONNECT_COPY[health.reason](record.host),
     detail: health.cause === null ? undefined : remoteLossDetails(health.cause),
-    action: { label: REMOTE_CONNECTION_BANNER_COPY.connectAgain,
-      run: async () => { await useRemoteConnectionsStore().connectAgain(subject) } } })
+    action: { label: REMOTE_DISCONNECT_COPY.connectAgain,
+      run: async () => { await useRemoteConnectionsStore().reconnectAndOpen(subject) } } })
 }
 
 // see NGG-244: host specs are keyed by connection identity (host/user/port),
@@ -297,6 +305,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       tasks.finishClone(taskId, 'failed', REMOTE_CONNECT_COPY.notificationsUnavailable)
     },
     async ensureWindowRegistered(): Promise<boolean> {
+      const messages = useMessagesStore()
       if (this.windowRegistered) return true
       const pending = windowRegistrations.get(toRaw(this))
       if (pending !== undefined) return pending
@@ -310,7 +319,10 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           if (generation !== this.windowRegistrationGeneration) return false
           if (result.status === 'error') {
             this.failureMessage = result.error.message
-            if (!captureRegistrationFailure(this, result.error.message, result.error.code)) useMessagesStore().add({ key: REMOTE_WINDOW_REGISTRATION_MESSAGE_KEY, severity: 'error',
+            if (!captureRegistrationFailure(this, result.error.message, result.error.code)
+              && !isTransientBusy(result.error)) messages.add({
+              key: REMOTE_WINDOW_REGISTRATION_MESSAGE_KEY, severity: 'error',
+              failure: { kind: 'remote-connect', code: result.error.code },
               source: REMOTE_CONNECT_COPY.registrationFailed, text: result.error.message })
             return false
           }
@@ -320,9 +332,10 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         } catch (reason: unknown) {
           this.failureMessage = errorMessage(reason, REMOTE_CONNECT_COPY.registrationFailed)
           if (generation === this.windowRegistrationGeneration
-            && !captureRegistrationFailure(this, this.failureMessage, ipcErrorCode(reason))) useMessagesStore().add({
+            && !captureRegistrationFailure(this, this.failureMessage, ipcErrorCode(reason))
+            && !isTransientBusy(reason)) messages.add({
             key: REMOTE_WINDOW_REGISTRATION_MESSAGE_KEY, severity: 'error', source: REMOTE_CONNECT_COPY.registrationFailed,
-            text: this.failureMessage })
+            text: this.failureMessage, failure: { kind: 'remote-connect', code: ipcErrorCode(reason) } })
           return false
         }
       })()
@@ -335,6 +348,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
     async connect(draft: RemoteConnectDraft, options: {
       reviewApproval?: (code: 'consentMissing' | 'consentArtifactUnapproved') => void } = {}): Promise<RemoteConnectionCatalog | null> {
       if (this.connecting) return null
+      const messages = useMessagesStore()
       this.validationFailure = null
       this.connectFailure = null
       this.failureMessage = null
@@ -342,7 +356,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       if (failure !== null) {
         this.validationFailure = failure
         this.failureMessage = failure.message
-        if (!captureDraftFailure(this, draft, failure.message)) publishConnectFailure(draft, failure.message)
+        if (!captureDraftFailure(this, draft, failure.message)) publishConnectFailure(messages, draft, failure.message)
         return null
       }
       const intent = buildIntent(draft)
@@ -350,7 +364,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         this.validationFailure = { field: 'payload', message: REMOTE_CONNECT_COPY.payloadTooLarge }
         this.failureMessage = REMOTE_CONNECT_COPY.payloadTooLarge
         if (!captureDraftFailure(this, draft, REMOTE_CONNECT_COPY.payloadTooLarge)) {
-          publishConnectFailure(draft, REMOTE_CONNECT_COPY.payloadTooLarge)
+          publishConnectFailure(messages, draft, REMOTE_CONNECT_COPY.payloadTooLarge)
         }
         return null
       }
@@ -372,7 +386,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
             const review = reviewApproval !== undefined
               && (code === 'consentMissing' || code === 'consentArtifactUnapproved')
               ? () => reviewApproval(code) : null
-            publishConnectFailure(draft, message, review, result.error.code)
+            publishConnectFailure(messages, draft, message, review, result.error.code)
           }
           return null
         }
@@ -380,8 +394,8 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         if (connectedResourceBundleStatus === null) throw new Error(REMOTE_CONNECT_FAILURE_COPY.invalidCatalog)
         if (connectedResourceBundleStatus === 'failedVerification'
           && !captureDraftFailure(this, draft, REMOTE_CONSENT_COPY.containedFailedVerification)) {
-          publishBundleVerificationFailure(draft.host, intent.user, draft.port)
-        } else useMessagesStore().dismissKey(bundleFailureKey(draft.host, intent.user, draft.port))
+          publishBundleVerificationFailure(messages, draft.host, intent.user, draft.port)
+        } else messages.dismissKey(bundleFailureKey(draft.host, intent.user, draft.port))
         for (const repository of result.data.repositories) {
           claimForDraft(this, draft)?.boundEndpoints.add(repository.endpoint)
           this.connections[repository.endpoint] = {
@@ -410,13 +424,13 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
             }
           }
         }
-        useMessagesStore().dismissIdentity({ kind: 'remote-connect', subject: connectSubject(draft) },
-          { kind: 'remote-connect', repository: draft.path })
+        messages.dismissKey(remoteConnectMessageKey(draft))
         return catalog
       } catch (reason: unknown) {
         this.failureMessage = errorMessage(reason, REMOTE_CONNECT_COPY.connectFailed)
-        if (!captureDraftFailure(this, draft, this.failureMessage, ipcErrorCode(reason))) publishConnectFailure(draft, this.failureMessage,
-          null, ipcErrorCode(reason))
+        if (!captureDraftFailure(this, draft, this.failureMessage, ipcErrorCode(reason))) {
+          publishConnectFailure(messages, draft, this.failureMessage, null, ipcErrorCode(reason))
+        }
         return null
       } finally {
         this.connecting = false
@@ -431,6 +445,125 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       const catalog = await this.connect({ host: record.host, user: record.user ?? '', port: record.port, path: record.path, label: record.label })
       if (catalog !== null) useMessagesStore().dismissIdentity({ kind: 'remote-disconnect', subject: endpoint })
       return catalog
+    },
+    async reconnectAndOpen(endpoint: string): Promise<void> {
+      const record = this.connections[endpoint]
+      if (record === undefined || this.connecting) return
+      const tab = useWorkspaceStore().repositoryTabFor(endpoint)
+      const repository = useRepositoryStore()
+      const state = tab === null ? null : repository.resolveTab(tab.id)?.state
+      const refused = record.health.status === 'connected' && state?.repoPath === endpoint
+        && (state.error?.code === REPOSITORY_SESSION_ERROR_CODE
+          || state.refreshError?.code === REPOSITORY_SESSION_ERROR_CODE)
+      if (record.health.status !== 'disconnected' && !refused) return
+      const recentPath = tab?.kind === REPOSITORY_TAB_KIND ? tab.recentPath ?? null : null
+      const { useRecentRepositories } = await import('@/stores/recentRepositories')
+      if (!refused && recentPath !== null && useRecentRepositories().repositories.some(entry => entry.path === recentPath)) {
+        const { useDashboardRepositoriesStore } = await import('@/stores/dashboardRepositories')
+        if (await useDashboardRepositoriesStore().retryRemoteRecent(recentPath, endpoint)) {
+          useMessagesStore().dismissKey(remoteDisconnectMessageKey(endpoint))
+        }
+        return
+      }
+      const draft = { host: record.host, user: record.user ?? '', port: record.port, path: record.path, label: record.label }
+      const claim = this.claimReopenFailure(endpoint, draft)
+      if (claim === null) return
+      const tasks = useBackgroundTasksStore()
+      const messages = useMessagesStore()
+      const workspace = useWorkspaceStore()
+      let reboundEndpoint: string | null = null
+      let reboundState: RepositoryTabState | null = null
+      const restoreTab = (): void => {
+        if (reboundEndpoint === null || reboundState === null || tab === null) return
+        if (workspace.rebindRemoteEndpoint(reboundEndpoint, endpoint).includes(tab.id)) {
+          repository.restoreRemoteReopenState(tab.id, reboundState)
+        }
+        reboundEndpoint = null
+        reboundState = null
+      }
+      const task = tasks.begin({ phase: 'running', kind: 'component-progress', repoPath: endpoint,
+        subject: REMOTE_CONNECT_COPY.connecting, identityKey: endpoint })
+      const fail = (message: string, code?: string): void => {
+        restoreTab()
+        tasks.fail(task, message, retryAlways(() => { void this.reconnectAndOpen(endpoint) }), false, code)
+        messages.add({ key: remoteDisconnectMessageKey(endpoint),
+          identity: { kind: 'remote-disconnect', subject: endpoint },
+          failure: { kind: 'remote-connect', code }, severity: 'error',
+          source: record.host, text: message,
+          action: { label: REMOTE_DISCONNECT_COPY.connectAgain,
+            run: async () => { await this.reconnectAndOpen(endpoint) } } })
+      }
+      try {
+        const catalog = await this.connectAgain(endpoint)
+        const binding = catalog?.repositories[0]
+        if (binding === undefined || claim.message !== null) {
+          fail(claim.message ?? this.failureMessage ?? REMOTE_CONNECT_COPY.connectFailed, this.connectFailure?.code)
+          return
+        }
+        const connected = this.recordFor(binding.endpoint)
+        if (connected === null || connected.health.status !== 'connected'
+          || (connected.sessionId === record.sessionId && connected.incarnation === record.incarnation)) {
+          fail(REMOTE_CONNECT_COPY.connectFailed)
+          return
+        }
+        if (tab !== null) {
+          const state = repository.captureRemoteReopenState(tab.id, endpoint)
+          if (workspace.repositoryTabFor(binding.endpoint) !== null
+            || state === null || !workspace.rebindRemoteEndpoint(endpoint, binding.endpoint).includes(tab.id)) {
+            fail(REMOTE_CONNECT_COPY.connectFailed)
+            return
+          }
+          reboundEndpoint = binding.endpoint
+          reboundState = state
+        }
+        const { useRepositoryNavigation } = await import('@/composables/useRepositoryNavigation')
+        const opened = await useRepositoryNavigation().openPath(binding.endpoint, null, { publishFailure: false })
+        if (opened.status === 'unavailable' || claim.message !== null || connected.health.status !== 'connected') {
+          fail(claim.message ?? (opened.status === 'unavailable' ? opened.error?.message : null)
+            ?? REMOTE_CONNECT_COPY.connectFailed, opened.status === 'unavailable' ? opened.error?.code : undefined)
+          return
+        }
+        if (opened.status === 'pending') {
+          const tab = useWorkspaceStore().repositoryTabFor(binding.endpoint)
+          const pendingLoad = tab === null ? null : repository.pendingRepositoryLoad(tab.id)
+          const loaded = pendingLoad === null ? null : await pendingLoad
+          const state = tab === null ? null : repository.resolveTab(tab.id)?.state
+          if (pendingLoad === null && state?.loadState !== 'ready') {
+            restoreTab()
+            tasks.abandon(task)
+            return
+          }
+          const current = this.recordFor(binding.endpoint)
+          if (loaded?.status === 'unavailable' || claim.message !== null
+            || current?.health.status !== 'connected'
+            || current.sessionId !== connected.sessionId || current.incarnation !== connected.incarnation
+            || state?.repoPath !== binding.endpoint || state.loadState !== 'ready' || state.error !== null) {
+            fail(claim.message ?? (loaded?.status === 'unavailable' ? loaded.error?.message : null)
+              ?? REMOTE_CONNECT_COPY.connectFailed,
+            loaded?.status === 'unavailable' ? loaded.error?.code : undefined)
+            return
+          }
+        }
+        tasks.settle(task)
+        messages.dismissKey(remoteDisconnectMessageKey(endpoint))
+        if (refused) {
+          delete this.connections[endpoint]
+          for (const item of messages.items) {
+            if (item.failure?.repository === endpoint && item.failure.code === REPOSITORY_SESSION_ERROR_CODE
+              && (item.failure.kind === 'repository-load' || item.failure.kind === 'repository-status')) {
+              messages.dismiss(item.id)
+            }
+          }
+          for (const failure of tasks.failures) {
+            if (failure.repoPath === endpoint
+              && (failure.kind === 'repository-load' || failure.kind === 'repository-status')) tasks.dismiss(failure.id)
+          }
+        }
+      } catch (reason: unknown) {
+        fail(errorMessage(reason, REMOTE_CONNECT_COPY.connectFailed))
+      } finally {
+        this.releaseReopenFailure(claim)
+      }
     },
     applyEvent(event: RemoteRepositoryEvent): void {
       const record = this.connections[event.endpoint]
@@ -454,7 +587,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           || binding.label !== record.label || this.connections[binding.endpoint] !== undefined
           || resourceBundleStatus === null) {
           record.health = { status: 'disconnected', reason: 'transportLost', cause: null }
-          const message = REMOTE_CONNECTION_BANNER_COPY[record.health.reason](record.host)
+          const message = REMOTE_DISCONNECT_COPY[record.health.reason](record.host)
           if (!captureRecordFailure(this, record, message)) publishDisconnect(record)
           return
         }
@@ -462,7 +595,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         if (workspace.repositoryTabFor(event.endpoint) !== null
           && workspace.repositoryTabFor(binding.endpoint) !== null) {
           record.health = { status: 'disconnected', reason: 'transportLost', cause: null }
-          const message = REMOTE_CONNECTION_BANNER_COPY[record.health.reason](record.host)
+          const message = REMOTE_DISCONNECT_COPY[record.health.reason](record.host)
           if (!captureRecordFailure(this, record, message)) publishDisconnect(record)
           return
         }
@@ -479,7 +612,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         }
         if (resourceBundleStatus === 'failedVerification'
           && !captureRecordFailure(this, record, REMOTE_CONSENT_COPY.containedFailedVerification)) {
-          publishBundleVerificationFailure(record.host, record.user, record.port)
+          publishBundleVerificationFailure(useMessagesStore(), record.host, record.user, record.port)
         } else useMessagesStore().dismissKey(bundleFailureKey(record.host, record.user, record.port))
         const repository = useRepositoryStore()
         for (const tab of tabs) {
@@ -489,7 +622,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       }
       if (event.event.type === 'disconnected') {
         record.health = { status: 'disconnected', reason: event.event.reason, cause: event.event.cause }
-        const message = REMOTE_CONNECTION_BANNER_COPY[record.health.reason](record.host)
+          const message = REMOTE_DISCONNECT_COPY[record.health.reason](record.host)
         if (!captureRecordFailure(this, record, message)) publishDisconnect(record)
       } else if (remoteInvalidationAllowed(record.health.status)) {
         record.health = { status: 'invalidated', kind: event.event.kind }
@@ -571,6 +704,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       return matching.length === 1 && matching[0] !== undefined ? matching[0].endpoint : null
     },
     async closeWindow(): Promise<void> {
+      const messages = useMessagesStore()
       this.windowRegistrationGeneration += 1
       this.windowRegistered = false
       const pending = windowRegistrations.get(toRaw(this))
@@ -581,11 +715,11 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           if (previousClose !== undefined) await previousClose
           if (pending !== undefined) await pending
           const result = await commands.closeWindow()
-          if (result.status === 'error') useMessagesStore().add({ key: REMOTE_WINDOW_CLOSE_MESSAGE_KEY,
+          if (result.status === 'error') messages.add({ key: REMOTE_WINDOW_CLOSE_MESSAGE_KEY,
             severity: 'error', source: REMOTE_CONNECT_COPY.connectFailed, text: result.error.message })
           else useMessagesStore().dismissKey(REMOTE_WINDOW_CLOSE_MESSAGE_KEY)
         } catch (reason: unknown) {
-          useMessagesStore().add({ key: REMOTE_WINDOW_CLOSE_MESSAGE_KEY, severity: 'error',
+          messages.add({ key: REMOTE_WINDOW_CLOSE_MESSAGE_KEY, severity: 'error',
             source: REMOTE_CONNECT_COPY.connectFailed, text: errorMessage(reason, REMOTE_CONNECT_COPY.connectFailed) })
         } finally {
           this.connections = {}

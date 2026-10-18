@@ -8,8 +8,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Weak;
 #[cfg(any(unix, feature = "test-support"))]
 use std::sync::atomic::AtomicU64;
-#[cfg(feature = "test-support")]
-use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -17,6 +15,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 #[cfg(feature = "test-support")]
 use diesel::connection::InstrumentationEvent;
 use diesel::prelude::*;
+#[cfg(unix)]
+use notify::{EventKind, RecursiveMode, Watcher, event::ModifyKind};
 use shared_errors::{AgentBusRejection, Error, FlowRejection, Result};
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::{
@@ -27,8 +27,6 @@ use shared_types::{
     SetReviewNodesExpandedRequest, ViewerTeams,
 };
 use shared_types::{DroppedEntityChange, NewDroppedEntityChange};
-#[cfg(unix)]
-use tokio::sync::Semaphore;
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::secure_fs::{
@@ -220,6 +218,8 @@ pub struct FlowExecutionDriverLock {
     #[cfg(unix)]
     lock: Option<std::os::fd::OwnedFd>,
     #[cfg(unix)]
+    notification: Option<std::os::fd::OwnedFd>,
+    #[cfg(unix)]
     signal: Arc<FlowExecutionLockSignal>,
     #[cfg(unix)]
     owner: u64,
@@ -229,6 +229,8 @@ pub struct FlowExecutionDecisionLock {
     #[cfg(unix)]
     lock: Option<std::os::fd::OwnedFd>,
     #[cfg(unix)]
+    notification: Option<std::os::fd::OwnedFd>,
+    #[cfg(unix)]
     signal: Arc<FlowExecutionLockSignal>,
     #[cfg(unix)]
     owner: u64,
@@ -237,16 +239,11 @@ pub struct FlowExecutionDecisionLock {
 const FLOW_EXECUTION_DRIVER_LOCK_OPERATION: &str = "sql_flow_execution_driver_lock";
 const FLOW_EXECUTION_DECISION_LOCK_OPERATION: &str = "sql_flow_execution_decision_lock";
 #[cfg(unix)]
-const FLOW_EXECUTION_LOCK_THREAD_NAME: &str = "sql-flow-execution-lock";
-#[cfg(unix)]
-const FLOW_EXECUTION_LOCK_PEER_RETRY_INTERVAL: Duration = Duration::from_millis(25);
-pub const FLOW_EXECUTION_LOCK_WAITER_CAPACITY: usize = 8;
+const FLOW_EXECUTION_LOCK_RELEASE_MARKER: u8 = 1;
 #[cfg(unix)]
 const FLOW_EXECUTION_NO_LOCK_OWNER: u64 = 0;
 #[cfg(unix)]
 const FLOW_EXECUTION_LOCK_OWNER_STEP: u64 = 1;
-#[cfg(unix)]
-static FLOW_EXECUTION_LOCK_WAITERS: OnceLock<Arc<Semaphore>> = OnceLock::new();
 #[cfg(unix)]
 static FLOW_EXECUTION_LOCK_SIGNALS: OnceLock<
     Mutex<HashMap<PathBuf, Weak<FlowExecutionLockSignal>>>,
@@ -259,22 +256,12 @@ struct FlowExecutionLockSignal {
     released: watch::Sender<()>,
 }
 #[cfg(unix)]
-struct FlowExecutionLockWait<T> {
-    receiver: oneshot::Receiver<Result<T>>,
-    thread: std::thread::Thread,
-}
-
-#[cfg(unix)]
-impl<T> Drop for FlowExecutionLockWait<T> {
-    fn drop(&mut self) {
-        self.receiver.close();
-        self.thread.unpark();
-    }
-}
-#[cfg(unix)]
 impl Drop for FlowExecutionDriverLock {
     fn drop(&mut self) {
         drop(self.lock.take());
+        if let Some(notification) = self.notification.take() {
+            let _notified = rustix::io::write(&notification, &[FLOW_EXECUTION_LOCK_RELEASE_MARKER]);
+        }
         let _released_owner = self.signal.current_owner.compare_exchange(
             self.owner,
             FLOW_EXECUTION_NO_LOCK_OWNER,
@@ -289,6 +276,9 @@ impl Drop for FlowExecutionDriverLock {
 impl Drop for FlowExecutionDecisionLock {
     fn drop(&mut self) {
         drop(self.lock.take());
+        if let Some(notification) = self.notification.take() {
+            let _notified = rustix::io::write(&notification, &[FLOW_EXECUTION_LOCK_RELEASE_MARKER]);
+        }
         let _released_owner = self.signal.current_owner.compare_exchange(
             self.owner,
             FLOW_EXECUTION_NO_LOCK_OWNER,
@@ -296,26 +286,6 @@ impl Drop for FlowExecutionDecisionLock {
             Ordering::Acquire,
         );
         self.signal.released.send_replace(());
-    }
-}
-#[cfg(feature = "test-support")]
-static FLOW_EXECUTION_LOCK_THREAD_COUNT: AtomicUsize = AtomicUsize::new(0);
-
-#[cfg(all(unix, feature = "test-support"))]
-struct FlowExecutionLockThreadCount;
-
-#[cfg(all(unix, feature = "test-support"))]
-impl FlowExecutionLockThreadCount {
-    fn new() -> Self {
-        FLOW_EXECUTION_LOCK_THREAD_COUNT.fetch_add(1, Ordering::AcqRel);
-        Self
-    }
-}
-
-#[cfg(all(unix, feature = "test-support"))]
-impl Drop for FlowExecutionLockThreadCount {
-    fn drop(&mut self) {
-        FLOW_EXECUTION_LOCK_THREAD_COUNT.fetch_sub(1, Ordering::AcqRel);
     }
 }
 #[cfg(unix)]
@@ -358,7 +328,8 @@ fn acquire_flow_execution_file_lock(
     id: AgentRunId,
     suffix: &str,
     operation: &'static str,
-) -> Result<Option<(std::os::fd::OwnedFd, Arc<FlowExecutionLockSignal>, u64)>> {
+) -> Result<Option<(std::os::fd::OwnedFd, std::os::fd::OwnedFd, Arc<FlowExecutionLockSignal>, u64)>>
+{
     use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 
     let lock_path = flow_execution_lock_path(path, id, suffix);
@@ -370,6 +341,12 @@ fn acquire_flow_execution_file_lock(
         .map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
     let acquired = match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
         Ok(()) => {
+            let notification = open(
+                &lock_path,
+                OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+            )
+            .map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
             let previous = signal
                 .next_owner
                 .fetch_update(Ordering::AcqRel, Ordering::Acquire, |owner| {
@@ -378,7 +355,7 @@ fn acquire_flow_execution_file_lock(
                 .map_err(|_| Error::Flow { reason: FlowRejection::ExecutionUnavailable })?;
             let owner = previous + FLOW_EXECUTION_LOCK_OWNER_STEP;
             signal.current_owner.store(owner, Ordering::Release);
-            Ok(Some((lock, Arc::clone(&signal), owner)))
+            Ok(Some((lock, notification, Arc::clone(&signal), owner)))
         }
         Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
         Err(error) => Err(sql_err(operation, SQL_DATABASE_SUBJECT)(error)),
@@ -399,8 +376,9 @@ fn acquire_flow_execution_driver_lock(
         FLOW_EXECUTION_DRIVER_LOCK_OPERATION,
     )
     .map(|lock| {
-        lock.map(|(lock, signal, owner)| FlowExecutionDriverLock {
+        lock.map(|(lock, notification, signal, owner)| FlowExecutionDriverLock {
             lock: Some(lock),
+            notification: Some(notification),
             signal,
             owner,
         })
@@ -419,8 +397,9 @@ fn acquire_flow_execution_decision_lock(
         FLOW_EXECUTION_DECISION_LOCK_OPERATION,
     )
     .map(|lock| {
-        lock.map(|(lock, signal, owner)| FlowExecutionDecisionLock {
+        lock.map(|(lock, notification, signal, owner)| FlowExecutionDecisionLock {
             lock: Some(lock),
+            notification: Some(notification),
             signal,
             owner,
         })
@@ -507,45 +486,48 @@ async fn wait_for_flow_execution_lock<T: Send + 'static>(
         }
         released.changed().await.map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
     }
-    let waiters = FLOW_EXECUTION_LOCK_WAITERS
-        .get_or_init(|| Arc::new(Semaphore::new(FLOW_EXECUTION_LOCK_WAITER_CAPACITY)));
-    let permit = Arc::clone(waiters)
-        .acquire_owned()
-        .await
-        .map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
-    let (sender, receiver) = oneshot::channel();
-    #[cfg(feature = "test-support")]
-    let thread_count = FlowExecutionLockThreadCount::new();
-    let thread = std::thread::Builder::new()
-        .name(FLOW_EXECUTION_LOCK_THREAD_NAME.to_owned())
-        .spawn(move || {
-            let _permit = permit;
-            #[cfg(feature = "test-support")]
-            let _thread_count = thread_count;
-            loop {
-                if sender.is_closed() {
-                    return;
+    crate::secure_fs::create_private_file(&lock_path)?;
+    let (notifications, mut events) = mpsc::unbounded_channel();
+    let watched_name = lock_path
+        .file_name()
+        .ok_or(Error::Flow { reason: FlowRejection::ExecutionUnavailable })?
+        .to_os_string();
+    let mut watcher =
+        notify::recommended_watcher(move |result: notify::Result<notify::Event>| match result {
+            Ok(event) => {
+                if event.paths.iter().any(|path| path.file_name() == Some(watched_name.as_os_str()))
+                    && matches!(event.kind, EventKind::Modify(ModifyKind::Data(_)))
+                {
+                    let _sent = notifications.send(Ok(()));
                 }
-                match acquire(&path, id) {
-                    Ok(Some(lock)) => {
-                        if let Err(result) = sender.send(Ok(lock)) {
-                            drop(result);
-                        }
-                        return;
-                    }
-                    Ok(None) => std::thread::park_timeout(FLOW_EXECUTION_LOCK_PEER_RETRY_INTERVAL),
-                    Err(error) => {
-                        let _sent = sender.send(Err(error));
-                        return;
-                    }
-                }
+            }
+            Err(error) => {
+                let _sent = notifications.send(Err(error));
             }
         })
         .map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
-    let thread_handle = thread.thread().clone();
-    drop(thread);
-    let mut wait = FlowExecutionLockWait { receiver, thread: thread_handle };
-    (&mut wait.receiver).await.map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?
+    let directory =
+        lock_path.parent().ok_or(Error::Flow { reason: FlowRejection::ExecutionUnavailable })?;
+    watcher
+        .watch(directory, RecursiveMode::NonRecursive)
+        .map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
+    loop {
+        if let Some(lock) = acquire(&path, id)? {
+            return Ok(lock);
+        }
+        tokio::select! {
+            changed = released.changed() => {
+                changed.map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
+            }
+            event = events.recv() => {
+                match event {
+                    Some(Ok(())) => (),
+                    Some(Err(error)) => return Err(sql_err(operation, SQL_DATABASE_SUBJECT)(error)),
+                    None => return Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable }),
+                }
+            }
+        }
+    }
 }
 
 #[cfg(not(unix))]
@@ -557,11 +539,6 @@ async fn wait_for_flow_execution_lock<T: Send + 'static>(
     acquire: fn(&Path, AgentRunId) -> Result<Option<T>>,
 ) -> Result<T> {
     acquire(&path, id)?.ok_or(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
-}
-
-#[cfg(feature = "test-support")]
-pub fn flow_execution_lock_waiter_count_for_test() -> usize {
-    FLOW_EXECUTION_LOCK_THREAD_COUNT.load(Ordering::Acquire)
 }
 
 impl SqlStore {

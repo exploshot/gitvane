@@ -431,10 +431,11 @@ fn cancelled_decision_wait_does_not_hold_blocking_worker() {
 
 #[cfg(unix)]
 #[test]
-fn cancelled_lock_waits_cannot_accumulate_unbounded_threads() {
+fn cancelled_lock_waits_allow_unrelated_flow() {
     const EXECUTION_ID: &str = "00000000000000000000000000000001";
     const OTHER_EXECUTION_ID: &str = "00000000000000000000000000000002";
     const CAPACITY_DEADLINE: Duration = Duration::from_secs(5);
+    const CANCELLATION_ATTEMPTS: usize = 24;
 
     let directory = scratch();
     let first = store::open_peer_sql_store(directory.path()).expect("open first peer store");
@@ -451,13 +452,10 @@ fn cancelled_lock_waits_cannot_accumulate_unbounded_threads() {
         .try_lock_flow_execution_decision(OTHER_EXECUTION_ID)
         .expect("unrelated decision lock")
         .expect("free unrelated decision lock");
-    let capacity = store::FLOW_EXECUTION_LOCK_WAITER_CAPACITY;
-    assert!(capacity > 0);
-    let attempts = capacity.checked_mul(3).expect("bounded attempt count");
     let runtime =
         tokio::runtime::Builder::new_current_thread().enable_time().build().expect("runtime");
     runtime.block_on(async {
-        for attempt in 0..attempts {
+        for attempt in 0..CANCELLATION_ATTEMPTS {
             let mut wait = Box::pin(async {
                 if attempt % 2 == 0 {
                     second.wait_for_flow_execution_driver_lock(EXECUTION_ID.to_owned()).await?;
@@ -472,7 +470,6 @@ fn cancelled_lock_waits_cannot_accumulate_unbounded_threads() {
             })
             .await;
             drop(wait);
-            assert!(store::flow_execution_lock_waiter_count_for_test() <= capacity);
         }
         let mut unrelated_wait =
             Box::pin(second.wait_for_flow_execution_decision_lock(OTHER_EXECUTION_ID.to_owned()));
@@ -604,6 +601,7 @@ fn cancelled_peer_lock_waits_release_capacity() {
     const EXECUTION_ID: &str = "00000000000000000000000000000001";
     const OTHER_EXECUTION_ID: &str = "00000000000000000000000000000002";
     const CAPACITY_DEADLINE: Duration = Duration::from_secs(5);
+    const CANCELLATION_ATTEMPTS: usize = 24;
 
     if hold_peer_flow_locks() {
         return;
@@ -626,13 +624,10 @@ fn cancelled_peer_lock_waits_release_capacity() {
             .expect("probe unrelated peer decision")
             .is_none()
     );
-    let capacity = store::FLOW_EXECUTION_LOCK_WAITER_CAPACITY;
-    assert!(capacity > 0);
-    let attempts = capacity.checked_mul(3).expect("bounded attempt count");
     let runtime =
         tokio::runtime::Builder::new_current_thread().enable_time().build().expect("runtime");
     runtime.block_on(async {
-        for attempt in 0..attempts {
+        for attempt in 0..CANCELLATION_ATTEMPTS {
             let mut wait = Box::pin(async {
                 if attempt % 2 == 0 {
                     store.wait_for_flow_execution_driver_lock(EXECUTION_ID.to_owned()).await?;
@@ -647,7 +642,6 @@ fn cancelled_peer_lock_waits_release_capacity() {
             })
             .await;
             drop(wait);
-            assert!(store::flow_execution_lock_waiter_count_for_test() <= capacity);
         }
         let mut unrelated_wait =
             Box::pin(store.wait_for_flow_execution_decision_lock(OTHER_EXECUTION_ID.to_owned()));
@@ -671,6 +665,67 @@ fn cancelled_peer_lock_waits_release_capacity() {
 
 #[cfg(unix)]
 #[test]
+fn live_peer_waits_do_not_block_unrelated_flow() {
+    const EXECUTION_ID: &str = "00000000000000000000000000000001";
+    const OTHER_EXECUTION_ID: &str = "00000000000000000000000000000002";
+    const STALLED_PEER_WAITS: usize = 8;
+    const UNRELATED_DEADLINE: Duration = Duration::from_secs(5);
+
+    let directory = scratch();
+    let store = store::open_peer_sql_store(directory.path()).expect("open waiting peer store");
+    let mut peer = PeerLockHolder::start(directory.path());
+    let runtime =
+        tokio::runtime::Builder::new_current_thread().enable_time().build().expect("runtime");
+    runtime.block_on(async {
+        let mut stalled: Vec<std::pin::Pin<Box<dyn Future<Output = Result<(), Error>> + '_>>> =
+            Vec::new();
+        for attempt in 0..STALLED_PEER_WAITS {
+            let mut wait: std::pin::Pin<Box<dyn Future<Output = Result<(), Error>> + '_>> =
+                if attempt % 2 == 0 {
+                    Box::pin(async {
+                        store.wait_for_flow_execution_driver_lock(EXECUTION_ID.to_owned()).await?;
+                        Ok(())
+                    })
+                } else {
+                    Box::pin(async {
+                        store
+                            .wait_for_flow_execution_decision_lock(EXECUTION_ID.to_owned())
+                            .await?;
+                        Ok(())
+                    })
+                };
+            std::future::poll_fn(|context| match wait.as_mut().poll(context) {
+                Poll::Pending => Poll::Ready(()),
+                Poll::Ready(result) => panic!("stalled peer wait completed: {result:?}"),
+            })
+            .await;
+            stalled.push(wait);
+        }
+        assert_eq!(stalled.len(), STALLED_PEER_WAITS);
+        let mut unrelated =
+            Box::pin(store.wait_for_flow_execution_decision_lock(OTHER_EXECUTION_ID.to_owned()));
+        std::future::poll_fn(|context| match unrelated.as_mut().poll(context) {
+            Poll::Pending => Poll::Ready(()),
+            Poll::Ready(result) => {
+                panic!("unrelated peer wait completed early: {:?}", result.map(|_| ()))
+            }
+        })
+        .await;
+        peer.release_unrelated();
+        drop(
+            tokio::time::timeout(UNRELATED_DEADLINE, unrelated)
+                .await
+                .expect("stalled peer waits blocked unrelated flow")
+                .expect("unrelated peer decision wait"),
+        );
+        assert_eq!(stalled.len(), STALLED_PEER_WAITS);
+        drop(stalled);
+    });
+    peer.finish();
+}
+
+#[cfg(unix)]
+#[test]
 fn flow_lock_waits_do_not_require_runtime_timer() {
     const EXECUTION_ID: &str = "00000000000000000000000000000001";
 
@@ -686,7 +741,6 @@ fn flow_lock_waits_do_not_require_runtime_timer() {
         .expect("decision lock")
         .expect("free decision lock");
     let runtime = tokio::runtime::Builder::new_current_thread().build().expect("runtime");
-    let worker_threads = store::flow_execution_lock_waiter_count_for_test();
     runtime.block_on(async {
         let mut driver_wait =
             Box::pin(second.wait_for_flow_execution_driver_lock(EXECUTION_ID.to_owned()));
@@ -698,7 +752,6 @@ fn flow_lock_waits_do_not_require_runtime_timer() {
             Poll::Ready(())
         })
         .await;
-        assert_eq!(store::flow_execution_lock_waiter_count_for_test(), worker_threads);
         drop(driver);
         drop(decision);
         let (driver_lock, decision_lock) = tokio::join!(driver_wait, decision_wait);

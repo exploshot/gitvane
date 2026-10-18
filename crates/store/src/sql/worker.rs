@@ -220,6 +220,7 @@ pub struct FlowExecutionDecisionLock {
 
 const FLOW_EXECUTION_DRIVER_LOCK_OPERATION: &str = "sql_flow_execution_driver_lock";
 const FLOW_EXECUTION_DECISION_LOCK_OPERATION: &str = "sql_flow_execution_decision_lock";
+const FLOW_EXECUTION_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
 #[cfg(unix)]
 const FLOW_EXECUTION_DRIVER_LOCK_PREFIX: &str = "-flow-execution-";
 #[cfg(unix)]
@@ -231,7 +232,6 @@ const FLOW_EXECUTION_DECISION_LOCK_SUFFIX: &str = "-decision.lock";
 fn acquire_flow_execution_driver_lock(
     path: &Path,
     id: AgentRunId,
-    wait: bool,
 ) -> Result<Option<FlowExecutionDriverLock>> {
     use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 
@@ -243,9 +243,7 @@ fn acquire_flow_execution_driver_lock(
     crate::secure_fs::create_private_file(&lock_path)?;
     let lock = open(&lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
         .map_err(sql_err(FLOW_EXECUTION_DRIVER_LOCK_OPERATION, SQL_DATABASE_SUBJECT))?;
-    let operation =
-        if wait { FlockOperation::LockExclusive } else { FlockOperation::NonBlockingLockExclusive };
-    match flock(&lock, operation) {
+    match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
         Ok(()) => Ok(Some(FlowExecutionDriverLock { _lock: lock })),
         Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
         Err(error) => {
@@ -258,7 +256,6 @@ fn acquire_flow_execution_driver_lock(
 fn acquire_flow_execution_decision_lock(
     path: &Path,
     id: AgentRunId,
-    wait: bool,
 ) -> Result<Option<FlowExecutionDecisionLock>> {
     use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 
@@ -270,9 +267,7 @@ fn acquire_flow_execution_decision_lock(
     crate::secure_fs::create_private_file(&lock_path)?;
     let lock = open(&lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
         .map_err(sql_err(FLOW_EXECUTION_DECISION_LOCK_OPERATION, SQL_DATABASE_SUBJECT))?;
-    let operation =
-        if wait { FlockOperation::LockExclusive } else { FlockOperation::NonBlockingLockExclusive };
-    match flock(&lock, operation) {
+    match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
         Ok(()) => Ok(Some(FlowExecutionDecisionLock { _lock: lock })),
         Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
         Err(error) => {
@@ -285,7 +280,6 @@ fn acquire_flow_execution_decision_lock(
 fn acquire_flow_execution_driver_lock(
     _path: &Path,
     _id: AgentRunId,
-    _wait: bool,
 ) -> Result<Option<FlowExecutionDriverLock>> {
     Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
 }
@@ -294,7 +288,6 @@ fn acquire_flow_execution_driver_lock(
 fn acquire_flow_execution_decision_lock(
     _path: &Path,
     _id: AgentRunId,
-    _wait: bool,
 ) -> Result<Option<FlowExecutionDecisionLock>> {
     Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
 }
@@ -345,7 +338,7 @@ impl SqlStore {
     ) -> Result<Option<FlowExecutionDecisionLock>> {
         let id = AgentRunId::try_from(id.to_owned())
             .map_err(|_| Error::Flow { reason: FlowRejection::Identity })?;
-        acquire_flow_execution_decision_lock(&self.path, id, false)
+        acquire_flow_execution_decision_lock(&self.path, id)
     }
 
     pub async fn wait_for_flow_execution_decision_lock(
@@ -354,17 +347,14 @@ impl SqlStore {
     ) -> Result<FlowExecutionDecisionLock> {
         let id = AgentRunId::try_from(id)
             .map_err(|_| Error::Flow { reason: FlowRejection::Identity })?;
-        let path = self.path.clone();
-        tokio::task::spawn_blocking(move || acquire_flow_execution_decision_lock(&path, id, true))
-            .await
-            .map_err(|error| {
-                sql_failure(
-                    FLOW_EXECUTION_DECISION_LOCK_OPERATION,
-                    SQL_DATABASE_SUBJECT,
-                    error.to_string(),
-                )
-            })??
-            .ok_or(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
+        let mut retry = tokio::time::interval(FLOW_EXECUTION_LOCK_RETRY_INTERVAL);
+        retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            retry.tick().await;
+            if let Some(lock) = acquire_flow_execution_decision_lock(&self.path, id)? {
+                return Ok(lock);
+            }
+        }
     }
 
     pub fn try_lock_flow_execution_driver(
@@ -373,7 +363,7 @@ impl SqlStore {
     ) -> Result<Option<FlowExecutionDriverLock>> {
         let id = AgentRunId::try_from(id.to_owned())
             .map_err(|_| Error::Flow { reason: FlowRejection::Identity })?;
-        acquire_flow_execution_driver_lock(&self.path, id, false)
+        acquire_flow_execution_driver_lock(&self.path, id)
     }
 
     pub async fn wait_for_flow_execution_driver_lock(
@@ -382,17 +372,14 @@ impl SqlStore {
     ) -> Result<FlowExecutionDriverLock> {
         let id = AgentRunId::try_from(id)
             .map_err(|_| Error::Flow { reason: FlowRejection::Identity })?;
-        let path = self.path.clone();
-        tokio::task::spawn_blocking(move || acquire_flow_execution_driver_lock(&path, id, true))
-            .await
-            .map_err(|error| {
-                sql_failure(
-                    FLOW_EXECUTION_DRIVER_LOCK_OPERATION,
-                    SQL_DATABASE_SUBJECT,
-                    error.to_string(),
-                )
-            })??
-            .ok_or(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
+        let mut retry = tokio::time::interval(FLOW_EXECUTION_LOCK_RETRY_INTERVAL);
+        retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            retry.tick().await;
+            if let Some(lock) = acquire_flow_execution_driver_lock(&self.path, id)? {
+                return Ok(lock);
+            }
+        }
     }
 
     pub async fn lock_provider_repository(

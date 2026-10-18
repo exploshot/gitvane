@@ -1,5 +1,8 @@
 use std::cell::RefCell;
+use std::future::Future;
 use std::path::PathBuf;
+use std::task::Poll;
+use std::time::Duration;
 
 use diesel::connection::SimpleConnection;
 use diesel::sql_types::{BigInt, Text};
@@ -348,6 +351,76 @@ fn execution_driver_lock_is_exclusive_and_released_on_drop() {
         .expect("released driver was free");
     drop(other_guard);
     drop(resumed);
+}
+
+#[cfg(unix)]
+fn assert_cancelled_lock_wait_releases_blocking_capacity<F, R>(wait: F, release: R)
+where
+    F: Future<Output = shared_errors::Result<()>>,
+    R: FnOnce(),
+{
+    const CANCELLATION_DEADLINE: Duration = Duration::from_secs(5);
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .max_blocking_threads(1)
+        .enable_time()
+        .build()
+        .expect("single blocking worker runtime");
+    runtime.block_on(async {
+        let mut wait = Box::pin(wait);
+        std::future::poll_fn(|context| match wait.as_mut().poll(context) {
+            Poll::Pending => Poll::Ready(()),
+            Poll::Ready(result) => panic!("contended lock wait completed: {result:?}"),
+        })
+        .await;
+        drop(wait);
+        let available =
+            tokio::time::timeout(CANCELLATION_DEADLINE, tokio::task::spawn_blocking(|| ())).await;
+        release();
+        available
+            .expect("cancelled wait retained the only blocking worker")
+            .expect("blocking worker task");
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn cancelled_driver_wait_does_not_hold_blocking_worker() {
+    const EXECUTION_ID: &str = "00000000000000000000000000000001";
+
+    let directory = scratch();
+    let first = store::open_peer_sql_store(directory.path()).expect("open first peer store");
+    let second = store::open_peer_sql_store(directory.path()).expect("open second peer store");
+    let held = first
+        .try_lock_flow_execution_driver(EXECUTION_ID)
+        .expect("driver lock")
+        .expect("free driver lock");
+    assert_cancelled_lock_wait_releases_blocking_capacity(
+        async {
+            second.wait_for_flow_execution_driver_lock(EXECUTION_ID.to_owned()).await.map(|_| ())
+        },
+        move || drop(held),
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn cancelled_decision_wait_does_not_hold_blocking_worker() {
+    const EXECUTION_ID: &str = "00000000000000000000000000000001";
+
+    let directory = scratch();
+    let first = store::open_peer_sql_store(directory.path()).expect("open first peer store");
+    let second = store::open_peer_sql_store(directory.path()).expect("open second peer store");
+    let held = first
+        .try_lock_flow_execution_decision(EXECUTION_ID)
+        .expect("decision lock")
+        .expect("free decision lock");
+    assert_cancelled_lock_wait_releases_blocking_capacity(
+        async {
+            second.wait_for_flow_execution_decision_lock(EXECUTION_ID.to_owned()).await.map(|_| ())
+        },
+        move || drop(held),
+    );
 }
 
 #[test]

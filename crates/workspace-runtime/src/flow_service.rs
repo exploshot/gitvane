@@ -420,17 +420,6 @@ impl FlowService {
         self.approve_with_driver_lock(id, expected_revision, lock, decision).await
     }
 
-    #[cfg(feature = "test-support")]
-    pub async fn approve_with_driver_lock_for_test(
-        &self,
-        id: String,
-        expected_revision: u64,
-        lock: store::FlowExecutionDriverLock,
-    ) -> Result<FlowExecution> {
-        let decision = self.lock_checkpoint_decision(&id).await?;
-        self.approve_with_driver_lock(id, expected_revision, lock, decision).await
-    }
-
     async fn approve_with_driver_lock(
         &self,
         id: String,

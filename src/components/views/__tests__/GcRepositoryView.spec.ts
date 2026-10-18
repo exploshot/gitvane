@@ -667,8 +667,8 @@ describe('GcRepositoryView', () => {
   })
 
   it('keeps the blocked tab visible when the grant picker selects another repository', async () => {
-    const { store, wrapper } = mountView()
-    const workspace = useWorkspaceStore()
+    const { store, wrapper, pinia } = mountView()
+    const workspace = useWorkspaceStore(pinia)
     const tabId = workspace.openRepositoryTab('/ungranted')
     store.$patch({ repoPath: '/ungranted', loadState: 'error', error: { code: 'repository_not_in_session', message: 'Repository is not open in this session.' } })
     const load = vi.spyOn(store, 'loadRepository').mockResolvedValue({ status: 'ready' })
@@ -682,13 +682,13 @@ describe('GcRepositoryView', () => {
     expect(workspace.repositoryTabFor('/different')).toBeNull()
     expect(load).not.toHaveBeenCalled()
     expect(wrapper.get('[data-ui="repo.session-grant"]').text()).not.toContain(REPOSITORY_COPY.grantPathMismatch)
-    expect(useMessagesStore().items.some(item => item.text === REPOSITORY_COPY.grantPathMismatch)).toBe(true)
+    expect(useMessagesStore(pinia).items.some(item => item.text === REPOSITORY_COPY.grantPathMismatch)).toBe(true)
   })
 
   it('reloads the blocked tab after its path is granted', async () => {
     readyRepositoryReads()
-    const { store, wrapper } = mountView()
-    const workspace = useWorkspaceStore()
+    const { store, wrapper, pinia } = mountView()
+    const workspace = useWorkspaceStore(pinia)
     const tabId = workspace.openRepositoryTab('/ungranted')
     store.$patch({ repoPath: '/ungranted', loadState: 'error', error: { code: 'repository_not_in_session', message: 'Repository is not open in this session.' } })
     await flushPromises()

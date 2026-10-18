@@ -1262,9 +1262,11 @@ export const useRepositoryStore = defineStore('repository', {
         const failure = slice !== null && generation === slice.handles.refreshGeneration
           && slice.state.refreshState === 'error' ? slice.state.refreshError : null
         if (isSchedulerSaturated(failure)) tasks.abandon(task)
-        else if (failure !== null) tasks.fail(task, remoteRefusalRetry(repoPath, failure)
-          ?? (slice?.state.loadState === 'ready' ? retryAlways(() => { void this.refreshRepository(scope) }) : null),
-        true, failure.code)
+        else if (failure !== null) {
+          const retry = remoteRefusalRetry(repoPath, failure) ?? (slice?.state.loadState === 'ready'
+            ? retryAlways(() => { void this.refreshRepository(scope) }) : null)
+          tasks.fail(task, failure.message, retry, true, failure.code)
+        }
         else if (refreshed) tasks.settle(task)
         else tasks.abandon(task)
       })

@@ -2635,8 +2635,9 @@ fn prune_worktrees_inner(
     crate::merge_cleanup::replay_merge_cleanup_quarantines(&repo)?;
     let names = repo.worktrees().map_err(|err| git_err(LIST_OPERATION, err))?;
     let mut checkout_parents = HashSet::new();
-    if let Some(workdir) = repo.workdir() {
-        checkout_parents.insert(workdir.to_path_buf());
+    let opened_checkout = repo.workdir().map(Path::to_path_buf);
+    if let Some(workdir) = &opened_checkout {
+        checkout_parents.insert(workdir.clone());
     }
     for name in names.iter() {
         let name = name
@@ -2652,6 +2653,9 @@ fn prune_worktrees_inner(
         recover_staged_removals(&common, &mut checkout_parents, &mut before_recovery)?;
     let mut completed_legacy_roots = Vec::new();
     for parent in &checkout_parents {
+        if opened_checkout.as_deref() != Some(parent.as_path()) {
+            continue;
+        }
         let root = parent.join(REMOVAL_STAGING_DIRECTORY);
         let identity = match observe_removal_directory(&root)? {
             RemovalObservation::Missing => continue,
@@ -2731,7 +2735,11 @@ fn prune_worktrees_inner(
         }
     }
 
-    unrecovered_staged_paths.extend(list_unrecovered_staged_removals(&common, &checkout_parents)?);
+    unrecovered_staged_paths.extend(list_unrecovered_staged_removals(
+        &common,
+        &checkout_parents,
+        opened_checkout.as_deref(),
+    )?);
     unrecovered_staged_paths.sort();
     unrecovered_staged_paths.dedup();
     let mut staged_path_outcomes = recovered_staged_paths
@@ -4006,6 +4014,7 @@ fn absolute_normal_path(path: &Path) -> bool {
 fn list_unrecovered_staged_removals(
     common: &Path,
     checkout_parents: &HashSet<PathBuf>,
+    opened_checkout: Option<&Path>,
 ) -> Result<Vec<String>, Error> {
     let mut paths = HashSet::new();
     for entry in std::fs::read_dir(common)
@@ -4066,7 +4075,7 @@ fn list_unrecovered_staged_removals(
                     common,
                     &entry.path(),
                     &name,
-                    root == staging_root.as_path(),
+                    root == staging_root.as_path() || opened_checkout != Some(parent.as_path()),
                 )? {
                     continue;
                 }

@@ -113,6 +113,32 @@ describe('workspace issue integration', () => {
     expect(messages.items.some(item => item.id === failed?.id)).toBe(false)
     expect(useBackgroundTasksStore().tasks).toHaveLength(0)
   })
+  it('retries a busy warm batch when its references become visible again', async () => {
+    ipc.warmIssueTrackerPreviews.mockRejectedValueOnce({ code: 'scheduler_saturated', message: 'Tracker is busy' })
+    const wrapper = render('NGG-1')
+    await flushPromises()
+    const pill = wrapper.get<HTMLElement>('.issue-pill').element
+    const tasks = useBackgroundTasksStore()
+    const report = vi.spyOn(tasks, 'report')
+    visibility.show([pill])
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+    await flushPromises()
+
+    expect(ipc.warmIssueTrackerPreviews).toHaveBeenCalledTimes(1)
+    expect(ipc.getIssueTrackerPreview).not.toHaveBeenCalled()
+    expect(report.mock.calls.map(([, completed, total]) => [completed, total])).toEqual([[0, 2]])
+    expect(tasks.tasks).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+    visibility.hide([pill])
+    visibility.show([pill])
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+    await flushPromises()
+
+    expect(ipc.warmIssueTrackerPreviews).toHaveBeenCalledTimes(2)
+    expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(1)
+    expect(report.mock.calls.map(([, completed, total]) => [completed, total])).toEqual([[0, 2], [0, 2], [1, 2], [2, 2]])
+    expect(tasks.tasks).toHaveLength(0)
+  })
   it('only warms intersecting references and reports batch progress', async () => {
     const wrapper = render()
     await flushPromises()

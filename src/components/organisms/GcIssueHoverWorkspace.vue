@@ -367,6 +367,11 @@ function schedulePrefetch(): void {
         await warmIssueTrackerPreviews(repoPath, batch.connectionId, batch.issueIds, requestId)
         if (generation === prefetchGeneration) dismissSource('tracker', batch.connectionId, 'warm', JSON.stringify(batch.issueIds))
       } catch (reason: unknown) {
+        if (generation === prefetchGeneration && (isNonFailureOperation(reason) || isTransientBusy(reason))) {
+          backgroundTasks.abandon(task)
+          prefetchTask = null
+          return
+        }
         if (generation === prefetchGeneration) sourceFailure('tracker', batch.connectionId, REPOSITORY_ISSUES_COPY.connectionUnavailable,
           'warm', JSON.stringify(batch.issueIds), () => retryWarm(repoPath, batch.connectionId, batch.issueIds), reason)
       } finally {

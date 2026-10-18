@@ -41,8 +41,7 @@ const pendingAction = ref<typeof active.value>(null)
 useBackgroundStatusTask({ kind: 'component-progress', active: () => remotesLoading.value,
   repoPath: () => repository.repoPath, subject: () => copy.loadingRemotes })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => pending.value && pendingAction.value === 'branch',
-  repoPath: () => repository.repoPath, subject: () => copy.working,
-  failure: () => error.value, failureCode: () => actions.errorCode.value })
+  repoPath: () => repository.repoPath, subject: () => copy.working })
 const root = ref<HTMLElement | null>(null)
 const panel = ref<HTMLElement | null>(null)
 const trigger = ref<HTMLButtonElement | null>(null)

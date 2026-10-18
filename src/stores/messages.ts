@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import { MESSAGE_COPY, MESSAGE_DEDUPE_WINDOW_MS, MESSAGE_LIMIT } from '@/constants/messages'
+import { MESSAGE_CLIPBOARD_FAILURE_KEY, MESSAGE_COPY, MESSAGE_DEDUPE_WINDOW_MS, MESSAGE_LIMIT } from '@/constants/messages'
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import { TOAST_COPY, useToastStore, type ToastInput } from '@/stores/toasts'
 import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
@@ -125,6 +125,13 @@ export const useMessagesStore = defineStore('messages', () => {
       item.onDismiss?.()
     }
   }
+  async function copyDetail(item: Message): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(item.detail ?? item.text)
+    } catch {
+      add({ key: MESSAGE_CLIPBOARD_FAILURE_KEY, severity: 'error', source: MESSAGE_COPY.heading, text: MESSAGE_COPY.copyFailed })
+    }
+  }
   async function act(id: number): Promise<void> {
     const item = items.value.find(message => message.id === id)
     if (item === undefined || item.busy || item.action === undefined || item.action.disabled?.()) return
@@ -136,5 +143,5 @@ export const useMessagesStore = defineStore('messages', () => {
     finally { item.busy = false }
   }
   return { items, sequence, credentialStoreReported, credentialStoreReportedAccounts, unread,
-    add, markRead, dismiss, dismissKey, resetCredentialStoreReportedAccount, clear, act }
+    add, markRead, dismiss, dismissKey, resetCredentialStoreReportedAccount, clear, copyDetail, act }
 })

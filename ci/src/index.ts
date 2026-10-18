@@ -90,6 +90,7 @@ const CARGO_DENY_HOME_VOLUME = 'ngg-cargo-deny-home'
 const CARGO_GIT_PATH = '/usr/local/cargo/git'
 const CARGO_GIT_VOLUME = 'ngg-cargo-git'
 const CARGO_TARGET_PATH = '/src/target'
+const CARGO_CONTENT_FRESHNESS = '/src/tools/ci/cargo_cache_freshness.py'
 const CARGO_CACHE_PREFIX = `ngg-cargo-target-${RUST_IMAGE.split('-')[0].replace(':', '-')}`
 const CARGO_TARGET_VOLUME = `${CARGO_CACHE_PREFIX}-default`
 const CARGO_SHARDED_TEST_VOLUME = `${CARGO_CACHE_PREFIX}-sharded-tests`
@@ -202,6 +203,7 @@ const DAEMON_TEST_CACHE = 'rust-1.98-test'
 const CARGO_REAL_ACCEPTANCE = 'tools/ci/acceptance/run_parallel.py'
 const CARGO_REAL_ACCEPTANCE_JOBS = '1'
 const REMOTE_LIVE_PACKAGE = 'providers-remote'
+const REMOTE_BOOTSTRAP_TEST = 'ssh_bootstrap'
 const MICROVM_MEASUREMENT_PACKAGE = 'agents'
 const MICROVM_MEASUREMENT_TEST = 'agents_integration'
 const REMOTE_LIVE_COMPILER_ARTIFACT = 'compiler-artifact'
@@ -385,13 +387,19 @@ export class Ci {
     return container.withEnvVariable(`CFLAGS_${target.replaceAll('-', '_')}`, cflags)
   }
 
+  private withCargoTargetCache(container: Container, cacheVolume: string): Container {
+    return container
+      .withEnvVariable('NGG_CARGO_CACHE_TARGET', CARGO_TARGET_PATH)
+      .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(cacheVolume))
+      .withExec(['python3', CARGO_CONTENT_FRESHNESS, 'install'])
+  }
+
   private muslContainer(source: Directory, target: string, cacheVolume: string, cargoJobs: number): Container {
     const targetEnvironment = target.toUpperCase().replaceAll('-', '_')
     const packaged = dag.container({ platform: this.muslPlatform(target) })
       .from(MUSL_IMAGE)
       .withExec(['apk', 'add', '--no-cache', ...MUSL_PACKAGES])
     const container = this.withMuslCFlags(this.withInstalledToolchain(packaged, source), target)
-      .withEnvVariable('NGG_CARGO_CACHE_TARGET', CARGO_TARGET_PATH)
       .withEnvVariable('OPENSSL_STATIC', '1')
       .withEnvVariable('OPENSSL_NO_VENDOR', '1')
       .withEnvVariable('LIBZ_SYS_STATIC', '1')
@@ -403,10 +411,10 @@ export class Ci {
       .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withDirectory('/src', source, { include: RUST_SOURCE })
-      .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(cacheVolume))
       .withWorkdir('/src')
+    const cached = this.withCargoTargetCache(container, cacheVolume)
       .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${target}'`])
-    return container.withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
+    return cached.withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
   }
 
   private muslCrossContainer(container: Container, target: string): Container {
@@ -701,7 +709,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   private rustToolchainContainer(source: Directory, cargoJobs: number, cacheVolume: string = CARGO_TARGET_VOLUME, platform?: Platform): Container {
     const packaged = (platform === undefined ? dag.container() : dag.container({ platform }))
       .from(RUST_IMAGE)
-      .withEnvVariable('NGG_CARGO_CACHE_TARGET', CARGO_TARGET_PATH)
       .withExec(['apt-get', 'update'])
       .withExec([
         'apt-get',
@@ -725,8 +732,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
-      .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(cacheVolume))
-    return container.withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
+    return this.withCargoTargetCache(container, cacheVolume)
+      .withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
   }
 
   private withGnuGateLinker(container: Container): Container {
@@ -955,8 +962,10 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     filter: string = '',
   ): Promise<string> {
     const rootOwnershipTest = packageName === STORE_PACKAGE && testTarget === STORE_INTEGRATION_TEST
+    const resourceBootstrapTest = packageName === REMOTE_LIVE_PACKAGE && testTarget === REMOTE_BOOTSTRAP_TEST
     const filterArgs = rootOwnershipTest
       ? ['--', ...(filter.length === 0 ? [] : [filter]), '--skip', `${STORE_PERMISSION_TEST_PREFIX}${ROOT_OWNERSHIP_TEST}`]
+      : resourceBootstrapTest ? ['--', ...(filter.length === 0 ? [] : [filter]), '--test-threads=1']
       : filter.length === 0 ? [] : ['--', filter]
     let container = this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source)))
     if (rootOwnershipTest) {
@@ -1206,7 +1215,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     return this.withLaneRunId(this.rustToolchainContainer(source, await this.probedCargoJobs(source)), runId)
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'shared-errors', '--test', 'shared_errors_integration', '--', 'worker::'])
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'providers-remote', '--test', 'ssh_launcher', '--test', 'ssh_staging', '--test', 'ssh_bootstrap', '--test', 'ssh_connect', '--test', 'transport', '--no-fail-fast'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'providers-remote', '--test', 'ssh_launcher', '--test', 'ssh_staging', '--test', 'ssh_connect', '--test', 'transport', '--no-fail-fast'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', REMOTE_LIVE_PACKAGE, '--test', REMOTE_BOOTSTRAP_TEST, '--no-fail-fast', '--', '--test-threads=1'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'ngg', '--lib', 'remote_connections::'])
       .stdout()
   }
@@ -1375,36 +1385,32 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   private async macosClippy(source: Directory, macosSdk: Directory, runId: string, cargoJobs: number): Promise<string> {
-    return this.withLaneRunId(
-      dag.container().from(RUST_IMAGE)
-        .withExec(['apt-get', 'update'])
-        .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'python3-venv', 'perl', 'make', 'pkg-config', 'cmake', 'file'])
-        .withExec(['python3', '-m', 'venv', '/opt/zig'])
-        .withExec(['/opt/zig/bin/pip', 'install', `ziglang==${CLI_ZIG_VERSION}`])
-        .withFile(`${TOOLCHAIN_PATH}/${TOOLCHAIN_FILE}`, source.file(TOOLCHAIN_FILE))
-        .withWorkdir(TOOLCHAIN_PATH)
-        .withExec(['python3', '-c', `import subprocess, tomllib; config = tomllib.load(open('rust-toolchain.toml', 'rb'))['toolchain']; subprocess.run(['rustup', 'toolchain', 'install', config['channel'], '--profile', config['profile'], '--component', 'clippy', '--target', '${CLI_MACOS_TARGET}'], check=True)`])
-        .withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
-        .withExec(['cargo', 'install', '--locked', '--version', CLI_ZIGBUILD_VERSION, 'cargo-zigbuild'])
-        .withEnvVariable('CARGO_ZIGBUILD_PYTHON_PATH', '/opt/zig/bin/python')
-        .withExec(['sh', '-ec', `printf '%s\n' '#!/bin/sh' 'exec cargo-zigbuild zig cc -- -g -fno-sanitize=all -target ${CLI_MACOS_ZIG_TARGET} "$@"' > ${CLI_MACOS_ZIG_CC} && chmod +x ${CLI_MACOS_ZIG_CC}`])
-        .withEnvVariable(`CC_${CLI_MACOS_TARGET.replaceAll('-', '_')}`, CLI_MACOS_ZIG_CC)
-        .withEnvVariable(`CARGO_TARGET_${CLI_MACOS_TARGET.replaceAll('-', '_').toUpperCase()}_LINKER`, CLI_MACOS_ZIG_CC)
-        .withEnvVariable('SDKROOT', '/opt/macos-sdk')
-        .withEnvVariable('MACOSX_DEPLOYMENT_TARGET', MACOS_DEPLOYMENT_TARGET)
-        .withEnvVariable('OPENSSL_STATIC', '1')
-        .withEnvVariable('LIBZ_SYS_STATIC', '1')
-        .withMountedDirectory('/opt/macos-sdk', macosSdk)
-        .withExec(['sh', '-ec', 'test -f "$SDKROOT/usr/include/stdio.h" && test -f "$SDKROOT/usr/lib/libSystem.tbd"'])
-        .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
-        .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
-        .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
-        .withWorkdir('/src')
-        .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
-        .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(CARGO_MACOS_BUILD_VOLUME_PREFIX))
-        .withEnvVariable('NGG_CARGO_CACHE_TARGET', CARGO_TARGET_PATH),
-      runId,
-    )
+    const container = dag.container().from(RUST_IMAGE)
+      .withExec(['apt-get', 'update'])
+      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'python3-venv', 'perl', 'make', 'pkg-config', 'cmake', 'file'])
+      .withExec(['python3', '-m', 'venv', '/opt/zig'])
+      .withExec(['/opt/zig/bin/pip', 'install', `ziglang==${CLI_ZIG_VERSION}`])
+      .withFile(`${TOOLCHAIN_PATH}/${TOOLCHAIN_FILE}`, source.file(TOOLCHAIN_FILE))
+      .withWorkdir(TOOLCHAIN_PATH)
+      .withExec(['python3', '-c', `import subprocess, tomllib; config = tomllib.load(open('rust-toolchain.toml', 'rb'))['toolchain']; subprocess.run(['rustup', 'toolchain', 'install', config['channel'], '--profile', config['profile'], '--component', 'clippy', '--target', '${CLI_MACOS_TARGET}'], check=True)`])
+      .withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
+      .withExec(['cargo', 'install', '--locked', '--version', CLI_ZIGBUILD_VERSION, 'cargo-zigbuild'])
+      .withEnvVariable('CARGO_ZIGBUILD_PYTHON_PATH', '/opt/zig/bin/python')
+      .withExec(['sh', '-ec', `printf '%s\n' '#!/bin/sh' 'exec cargo-zigbuild zig cc -- -g -fno-sanitize=all -target ${CLI_MACOS_ZIG_TARGET} "$@"' > ${CLI_MACOS_ZIG_CC} && chmod +x ${CLI_MACOS_ZIG_CC}`])
+      .withEnvVariable(`CC_${CLI_MACOS_TARGET.replaceAll('-', '_')}`, CLI_MACOS_ZIG_CC)
+      .withEnvVariable(`CARGO_TARGET_${CLI_MACOS_TARGET.replaceAll('-', '_').toUpperCase()}_LINKER`, CLI_MACOS_ZIG_CC)
+      .withEnvVariable('SDKROOT', '/opt/macos-sdk')
+      .withEnvVariable('MACOSX_DEPLOYMENT_TARGET', MACOS_DEPLOYMENT_TARGET)
+      .withEnvVariable('OPENSSL_STATIC', '1')
+      .withEnvVariable('LIBZ_SYS_STATIC', '1')
+      .withMountedDirectory('/opt/macos-sdk', macosSdk)
+      .withExec(['sh', '-ec', 'test -f "$SDKROOT/usr/include/stdio.h" && test -f "$SDKROOT/usr/lib/libSystem.tbd"'])
+      .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+      .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
+      .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
+      .withWorkdir('/src')
+      .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
+    return this.withLaneRunId(this.withCargoTargetCache(container, CARGO_MACOS_BUILD_VOLUME_PREFIX), runId)
       .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--all-targets', '--target', CLI_MACOS_TARGET, '--', '-D', 'warnings'])
       .stdout()
   }
@@ -1965,7 +1971,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     if (qaMcp) args.push('--debug', '--features', 'mcp-bridge', '--config', 'src-tauri/tauri.mcp.conf.json')
     args.push('--config', overlay, '--', '--locked', '--manifest-path', '/src/src-tauri/Cargo.toml')
     const profile = qaMcp ? 'debug' : 'release'
-    const builder = dag.container().from(RUST_IMAGE)
+    const container = dag.container().from(RUST_IMAGE)
       .withExec(['apt-get', 'update'])
       .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'python3-venv', 'perl', 'make', 'pkg-config', 'cmake', 'file'])
       .withExec(['python3', '-m', 'venv', '/opt/zig'])
@@ -1987,7 +1993,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
-      .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(`${CARGO_MACOS_BUILD_VOLUME_PREFIX}-${qaMcp ? CARGO_DEBUG_MCP_PROFILE : CARGO_RELEASE_DEFAULT_PROFILE}`))
+    const builder = this.withCargoTargetCache(container, `${CARGO_MACOS_BUILD_VOLUME_PREFIX}-${qaMcp ? CARGO_DEBUG_MCP_PROFILE : CARGO_RELEASE_DEFAULT_PROFILE}`)
       .withFile('/usr/local/bin/node', dag.container().from(NODE_IMAGE).file('/usr/local/bin/node'))
       .withMountedDirectory('/src/node_modules', frontend.directory('/src/node_modules'))
       .withMountedDirectory('/src/dist', frontend.directory('/src/dist'))

@@ -10,7 +10,7 @@ import { childCommit, rootCommit, makeBranch } from '@/components/molecules/__te
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import { SHELL_COPY } from '@/constants/copy'
 import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
-import { REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
+import { PULL_REFUSAL_COPY, REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
 import { READ_LANE } from '@/constants/repositoryRefresh'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useGraphPages } from '@/composables/useGraphPages'
@@ -24,7 +24,7 @@ import type { IpcError, RepositoryStatus, Result, Worktree } from '@/types/gener
 const commands = vi.hoisted(() => ({
   getCommitGraph: vi.fn(), getCommitGraphPage: vi.fn(), getCommitGraphRefsPage: vi.fn(), cancelJob: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(),
   listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getWorktreeStates: vi.fn(), listDiffFiles: vi.fn(), getDiffFile: vi.fn(), stageFile: vi.fn(),
-  issueJobSequence: vi.fn(), getJobProgress: vi.fn(),
+  issueJobSequence: vi.fn(), getJobProgress: vi.fn(), pullBranch: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -90,6 +90,24 @@ const refreshCommands = [
 describe('repository refresh reconciliation', () => {
   it('has refresh IPC coverage', () => {
     expect(new Set(refreshCommands).size).toBeGreaterThan(0)
+  })
+
+  it('owns a refused pull outcome and its failed Background job', async () => {
+    const store = ready()
+    commands.pullBranch.mockResolvedValue({ status: 'ok', data: {
+      branchName: 'main', remoteName: 'origin', upstreamRef: 'refs/remotes/origin/main',
+      previousOid: childCommit.sha, targetOid: rootCommit.sha, headOid: childCommit.sha,
+      status: 'refused', refusalReason: 'diverged', rebase: null,
+    } })
+
+    const result = await store.pullRepositoryBranch(repoPath, 'fastForwardOnly',
+      { queryKey: 'pull-test', sequence: 1 }, vi.fn(), { available: () => true, run: vi.fn() })
+
+    expect(result.status).toBe('ok')
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
+    expect(useBackgroundTasksStore().failures).toMatchObject([{ kind: 'pull', message: PULL_REFUSAL_COPY.diverged }])
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items).toMatchObject([{ text: PULL_REFUSAL_COPY.diverged, count: 1 }])
   })
 
   it('waits for repository status submission before polling its refresh job', async () => {

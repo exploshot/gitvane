@@ -112,14 +112,18 @@ describe('repository pane read actions', () => {
       && task.job?.sequence === job.sequence)).toHaveLength(0)
   })
 
-  it('forwards stack provider projection reads through the stacks store', async () => {
-    const response: Result<StackProviderProjection, IpcError> = { status: 'ok', data: {} as StackProviderProjection }
+  it('validates stack provider projection reads in the stacks store', async () => {
+    const projection: StackProviderProjection = {
+      stackId: 'stack', nativeChildByBranch: {}, nativeChains: [], baseChains: [],
+      changeRequestBases: [], unprojectedEdges: [], rejectedOverrides: [],
+    }
     const stack = { id: 'stack' } as Stack
-    commands.getStackProviderProjection.mockResolvedValue(response)
+    commands.getStackProviderProjection.mockResolvedValue({ status: 'ok', data: projection })
 
-    const result = await useStacksStore().getStackProviderProjection('/repo', stack)
+    const result = await useStacksStore().getStackProviderProjection('/repo', stack, () => true)
 
-    expect(result).toBe(response)
+    expect(result).toBe(projection)
     expect(commands.getStackProviderProjection).toHaveBeenCalledWith('/repo', stack)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 })

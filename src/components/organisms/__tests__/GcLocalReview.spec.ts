@@ -10,6 +10,7 @@ import GcLocalReview from '@/components/organisms/GcLocalReview.vue'
 import GcContextMenu from '@/components/molecules/GcContextMenu.vue'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { LOCAL_PULL_REQUEST_COPY } from '@/constants/localPullRequests'
+import { DESTRUCTIVE_CONFIRMATION_COPY } from '@/constants/destructiveConfirmation'
 import { LOCAL_AGENT_REVIEW_COPY } from '@/constants/localAgentReview'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useMessagesStore } from '@/stores/messages'
@@ -510,6 +511,9 @@ describe('GcLocalReview', () => {
     await wrapper.get('[data-ui="local-review.target-branch"]').setValue('main')
     await wrapper.get('[data-ui="local-review.merge"]').trigger('click')
     expect(wrapper.findComponent(GcDestructiveConfirmation).exists()).toBe(true)
+    const warnings = useMessagesStore().items.filter(item => item.text === DESTRUCTIVE_CONFIRMATION_COPY.warning)
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]?.severity).toBe('warning')
 
     await wrapper.setProps({ review: review('checks'), tabId: 'tab-local-review-next' })
 

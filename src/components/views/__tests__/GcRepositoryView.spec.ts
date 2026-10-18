@@ -33,8 +33,8 @@ import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccount
 import GcResizeHandle from '@/components/atoms/GcResizeHandle.vue'
 import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
-import { available as submoduleCheckout, listing as submoduleListing, inspection as submoduleInspection, subtreeListing } from '@/composables/__tests__/submoduleFixtures'
-import { SUBMODULE_COPY } from '@/constants/submodules'
+import { available as submoduleCheckout, entry as submoduleEntry, listing as submoduleListing, inspection as submoduleInspection, subtreeListing } from '@/composables/__tests__/submoduleFixtures'
+import { SUBMODULE_COPY, SUBMODULE_DIRTY_UNKNOWN_LABELS, SUBMODULE_ISSUE_LABELS, SUBMODULE_MESSAGE_IDENTITY, SUBMODULE_REFUSAL_LABELS } from '@/constants/submodules'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -75,7 +75,7 @@ const commands = vi.hoisted(() => ({
   listDiffFiles: vi.fn(), getDiffFile: vi.fn(), listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getWorktreeStates: vi.fn(),
   getFileHistory: vi.fn(),
   getWorktreeViewState: vi.fn(), patchWorktreeViewState: vi.fn(),
-  listSubmodules: vi.fn(), inspectSubmodule: vi.fn(), cancelJob: vi.fn(), listSubtrees: vi.fn(),
+  listSubmodules: vi.fn(), inspectSubmodule: vi.fn(), cancelJob: vi.fn(), listSubtrees: vi.fn(), syncSubmoduleUrl: vi.fn(),
   getAppSettings: vi.fn(), saveAppSettings: vi.fn(), getWorkspaceSession: vi.fn(), saveWorkspaceSession: vi.fn(),
   getStoreIdentity: vi.fn(), getApplicationIdentity: vi.fn(), listProviderAccounts: vi.fn(),
   getMessageInsights: vi.fn(), getRepositoryCoupling: vi.fn(),
@@ -1077,6 +1077,107 @@ describe('GcRepositoryView', () => {
     expect(wrapper.findComponent(GcSubmoduleInspector).exists()).toBe(false)
   })
 
+  it.each([
+    { label: 'truncated dirty scan', listing: submoduleListing(),
+      details: submoduleInspection({ checkout: submoduleCheckout({ dirty: { kind: 'dirty', modified: 1, staged: 0, untracked: 0, truncated: true } }) }),
+      warning: SUBMODULE_COPY.dirtyTruncated, key: SUBMODULE_MESSAGE_IDENTITY.dirtyTruncatedKey('/repo', 'vendor/child') },
+    { label: 'unknown dirty scan', listing: submoduleListing(),
+      details: submoduleInspection({ checkout: submoduleCheckout({ dirty: { kind: 'unknown', reason: 'contentFiltersUnsupported' } }) }),
+      warning: SUBMODULE_DIRTY_UNKNOWN_LABELS.contentFiltersUnsupported,
+      key: SUBMODULE_MESSAGE_IDENTITY.checkoutKey('/repo', 'vendor/child', SUBMODULE_DIRTY_UNKNOWN_LABELS.contentFiltersUnsupported) },
+    { label: 'refused checkout', listing: submoduleListing({ entries: [submoduleEntry({ presence: { kind: 'refused', reason: 'gitdirEscapesRepository' } })] }),
+      details: submoduleInspection({ entry: submoduleEntry({ presence: { kind: 'refused', reason: 'gitdirEscapesRepository' } }),
+        checkout: { kind: 'refused', reason: 'gitdirEscapesRepository' } }),
+      warning: SUBMODULE_REFUSAL_LABELS.gitdirEscapesRepository,
+      key: SUBMODULE_MESSAGE_IDENTITY.presenceKey('/repo', 'vendor/child') },
+    { label: 'listing issue', listing: submoduleListing({ issues: [{ path: 'vendor/child', reason: 'urlUnsupportedForm' }] }),
+      details: submoduleInspection(), warning: SUBMODULE_ISSUE_LABELS.urlUnsupportedForm,
+      key: SUBMODULE_MESSAGE_IDENTITY.issueKey('/repo', 'vendor/child', 'urlUnsupportedForm') },
+  ])('publishes exactly one warning for a $label through the mounted repository view', async ({ listing, details, warning, key }) => {
+    commands.listSubmodules.mockResolvedValue({ status: 'ok', data: listing })
+    commands.inspectSubmodule.mockResolvedValue({ status: 'ok', data: details })
+    const { wrapper, pinia } = mountView()
+    await flushPromises()
+    useMessagesStore(pinia).clear()
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('reloadSubmodules')
+    await flushPromises()
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectSubmodule', 'vendor/child')
+    await flushPromises()
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('reloadSubmodules')
+    await flushPromises()
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectSubmodule', 'vendor/child')
+    await flushPromises()
+    expect(useMessagesStore(pinia).items).toEqual([expect.objectContaining({ key, severity: 'warning', text: warning, count: 1 })])
+    expect(wrapper.findComponent(GcSubmoduleInspector).exists()).toBe(true)
+    expect(wrapper.getComponent(GcSubmoduleInspector).text()).not.toContain(warning)
+  })
+
+  it('publishes one submodule action failure through the mounted repository view', async () => {
+    commands.syncSubmoduleUrl.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Sync refused' } })
+    const { wrapper, pinia } = mountView()
+    await flushPromises()
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectSubmodule', 'vendor/child')
+    await flushPromises()
+    await wrapper.get('[data-ui="submodule-inspector.action-sync-url"]').trigger('click')
+    await flushPromises()
+    const failures = useMessagesStore(pinia).items.filter(item => item.text === 'Sync refused')
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+  })
+
+  it.each([
+    { code: 'git', message: 'Submodule list refused' },
+    { code: 'repository_not_found', message: 'Submodule repository missing' },
+  ])('publishes one $code submodule listing failure through the mounted repository view', async ({ code, message }) => {
+    const { wrapper, pinia } = mountView()
+    await flushPromises()
+    useMessagesStore(pinia).clear()
+    commands.listSubmodules.mockResolvedValue({ status: 'error', error: { code, message } })
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('reloadSubmodules')
+    await flushPromises()
+    const failures = useMessagesStore(pinia).items.filter(item => item.text === message)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+    expect(failures[0]?.failure?.code).toBe(code)
+  })
+
+  it.each(['result', 'rejection'] as const)('keeps a %s scheduler refusal out of the message centre during a mounted submodule read', async kind => {
+    const { wrapper, pinia } = mountView()
+    await flushPromises()
+    useMessagesStore(pinia).clear()
+    const failure = { code: 'scheduler_saturated', message: 'Submodule scheduler saturated' }
+    if (kind === 'result') commands.listSubmodules.mockResolvedValue({ status: 'error', error: failure })
+    else commands.listSubmodules.mockRejectedValue(failure)
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('reloadSubmodules')
+    await flushPromises()
+    expect(useMessagesStore(pinia).items.filter(item => item.text === 'Submodule scheduler saturated')).toHaveLength(0)
+    expect(useBackgroundTasksStore(pinia).failures.filter(item => item.message === 'Submodule scheduler saturated')).toHaveLength(0)
+  })
+
+  it('publishes one submodule inspection failure through the mounted repository view', async () => {
+    const { wrapper, pinia } = mountView()
+    await flushPromises()
+    useMessagesStore(pinia).clear()
+    commands.inspectSubmodule.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Submodule inspection refused' } })
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectSubmodule', 'vendor/child')
+    await flushPromises()
+    const failures = useMessagesStore(pinia).items.filter(item => item.text === 'Submodule inspection refused')
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+  })
+
+  it('publishes one subtree listing failure through the mounted repository view', async () => {
+    const { wrapper, pinia } = mountView()
+    await flushPromises()
+    useMessagesStore(pinia).clear()
+    commands.listSubtrees.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Subtree list refused' } })
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('reloadSubmodules')
+    await flushPromises()
+    const failures = useMessagesStore(pinia).items.filter(item => item.text === 'Subtree list refused')
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+  })
+
   it('closes submodule inspection when the current working tree is explicitly selected', async () => {
     const { store, wrapper } = mountView()
     store.$patch({ repoPath: '/repo', selectedSha: childCommit.sha, commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })
@@ -1244,6 +1345,50 @@ describe('GcRepositoryView', () => {
     expect(useToastStore(pinia).items.filter(item => item.message === 'Inspection failed')).toHaveLength(1)
   })
 
+  it('publishes one message for a malformed deferred worktree state', async () => {
+    const { store, wrapper, pinia } = mountView()
+    await flushPromises()
+    const tree = { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
+    store.$patch({ repoPath: '/repo', worktreeLoadState: 'ready', worktreeRows: [{ worktree: tree, state: null, error: null }],
+      commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })
+    commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [] })
+    await flushPromises()
+    useMessagesStore(pinia).clear()
+    commands.getWorktreeState.mockResolvedValue({ status: 'ok', data: { worktree: tree, isCurrent: false,
+      status: { head: 'feature', headSha: childCommit.sha, detached: false, entries: [] } } })
+      .mockResolvedValueOnce({ status: 'ok', data: { invalid: true } })
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', '/linked')
+    await flushPromises()
+    expect(commands.getWorktreeState).toHaveBeenCalledWith('/repo', '/linked')
+    const failures = useMessagesStore(pinia).items.filter(item => item.identity.kind === 'worktree-inspection'
+      && item.identity.subject === JSON.stringify(['/repo', '/linked', 'worktree_not_a_working_tree']))
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.text).toBe(WORKBENCH_COPY.worktreeMissing)
+    expect(failures[0]?.count).toBe(1)
+    expect(useBackgroundTasksStore(pinia).failures.filter(item => item.message === WORKBENCH_COPY.worktreeMissing)).toHaveLength(1)
+  })
+
+  it('publishes one message for a worktree diff listing failure', async () => {
+    const { store, wrapper, pinia } = mountView()
+    await flushPromises()
+    const tree = { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
+    const state = { worktree: tree, isCurrent: false,
+      status: { head: 'feature', headSha: childCommit.sha, detached: false, entries: [] } }
+    store.$patch({ repoPath: '/repo', worktreeLoadState: 'ready', worktreeRows: [{ worktree: tree, state, error: null }],
+      commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })
+    commands.listDiffFiles.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Diff unavailable' } })
+    await flushPromises()
+    useMessagesStore(pinia).clear()
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', '/linked')
+    await flushPromises()
+    const failures = useMessagesStore(pinia).items.filter(item => item.identity.kind === 'worktree-inspection'
+      && item.identity.subject === JSON.stringify(['/repo', '/linked', 'git']))
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.text).toBe('Diff unavailable')
+    expect(failures[0]?.count).toBe(1)
+    expect(failures[0]?.failure?.repository).toBe('/repo')
+  })
+
   it('falls back, refreshes and reports when the selected worktree vanishes', async () => {
     const { store, wrapper, pinia } = mountView()
     await flushPromises()
@@ -1262,9 +1407,32 @@ describe('GcRepositoryView', () => {
     expect(commands.listWorktrees).toHaveBeenCalledWith('/repo')
     await vi.waitFor(() => expect(store.selectedSha).toBeNull())
     expect(wrapper.getComponent(GcCommitGraphPanel).props('selectedWorktree')).toBe('/repo')
-    expect(useMessagesStore(pinia).items.filter(item => item.failure?.code === 'worktree_not_a_working_tree')).toHaveLength(1)
+    expect(useMessagesStore(pinia).items).toHaveLength(1)
+    expect(useMessagesStore(pinia).items).toMatchObject([{ text: 'Path vanished', count: 1,
+      failure: { code: 'worktree_not_a_working_tree', repository: '/repo' } }])
     expect(useBackgroundTasksStore(pinia).failures.filter(failure =>
       failure.message === 'Path vanished' && failure.subject === '/linked')).toHaveLength(1)
+  })
+
+  it('publishes a rejected deferred worktree read once while refreshing the worktree list', async () => {
+    const { store, wrapper, pinia } = mountView()
+    await flushPromises()
+    const tree = { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
+    store.$patch({ repoPath: '/repo', loadState: 'ready', worktreeLoadState: 'ready',
+      commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout,
+      worktreeRows: [{ worktree: tree, state: null, error: null }] })
+    commands.getWorktreeState.mockRejectedValueOnce({ code: 'worktree_not_a_working_tree', message: 'Path vanished' })
+    commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [] })
+    await flushPromises()
+    useMessagesStore(pinia).clear()
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', '/linked')
+    await flushPromises()
+    const failures = useMessagesStore(pinia).items.filter(item => item.failure?.code === 'worktree_not_a_working_tree')
+    expect(failures).toMatchObject([{ text: 'Path vanished', count: 1,
+      failure: { repository: '/repo' } }])
+    expect(useBackgroundTasksStore(pinia).failures.filter(failure =>
+      failure.message === 'Path vanished' && failure.subject === '/linked')).toHaveLength(1)
+    expect(commands.listWorktrees).toHaveBeenCalledWith('/repo')
   })
 
   it('grants session admission through getWorktreeState before opening an inspected worktree', async () => {
@@ -1829,7 +1997,7 @@ async function tabbedView(realSidebar = false) {
   const stubs = realSidebar ? { ...tabViewStubs, GcWorkspaceSidebar: false } : tabViewStubs
   const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs } })
   await flushPromises()
-  return { wrapper, workspace, store, first, second }
+  return { wrapper, workspace, store, first, second, pinia }
 }
 
 async function scrollView(wrapper: Awaited<ReturnType<typeof tabbedView>>['wrapper'], graphTop: number, diffTop: number, diffLeft: number, graphHook = 'history-scroll') {
@@ -1996,6 +2164,10 @@ describe('repository view tab round trips', () => {
     await flushPromises()
     expect(wrapper.getComponent(GcCommitGraphPanel).props('revealTarget')).toEqual(saved.graphReveal)
     expect(viewNotices(toasts).map(toast => toast.message)).toEqual([VIEW_STATE_COPY.worktreeUnavailable('/linked')])
+    await wrapper.get('[data-ui="repo.changes"]').trigger('click')
+    await flushPromises()
+    expect(viewNotices(toasts)).toHaveLength(0)
+    expect(useMessagesStore(pinia).items.filter(item => item.text === VIEW_STATE_COPY.worktreeUnavailable('/linked'))).toHaveLength(0)
   })
 
   it('warns when inspection fails for a listed worktree', async () => {
@@ -2218,10 +2390,11 @@ describe('repository view tab round trips', () => {
 })
 
 
-it('registers one workspace restore task, fails it once, and preserves the retry toast', async () => {
+it('registers one workspace restore task and one message for a failed read', async () => {
   const pinia = createPinia()
   const repository = useRepositoryStore(pinia)
   const toasts = useToastStore(pinia)
+  const messages = useMessagesStore(pinia)
   const tasks = useBackgroundTasksStore(pinia)
   const begin = vi.spyOn(tasks, 'begin')
   const fail = vi.spyOn(tasks, 'fail')
@@ -2230,31 +2403,78 @@ it('registers one workspace restore task, fails it once, and preserves the retry
   const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
   await flushPromises()
   const restoreToasts = () => toasts.items.filter(item => item.key.startsWith('workspace-view:') && !item.key.endsWith(':notice'))
+  const failures = () => messages.items.filter(item => item.key === 'workspace-view:restore:/toast-repo')
   expect(begin.mock.calls.filter(([start]) => start.kind === 'workspace-restore')).toHaveLength(1)
   expect(begin).toHaveBeenCalledWith(expect.objectContaining({ kind: 'workspace-restore', repoPath: '/toast-repo' }))
   const restoreCall = begin.mock.calls.findIndex(([start]) => start.kind === 'workspace-restore')
-  expect(fail).toHaveBeenCalledWith(begin.mock.results[restoreCall]?.value, expect.stringContaining('Storage offline'), null, true, undefined)
+  expect(fail).toHaveBeenCalledWith(begin.mock.results[restoreCall]?.value, expect.stringContaining('Storage offline'), null, false, undefined)
   expect(fail.mock.calls.filter(([id]) => id === begin.mock.results[restoreCall]?.value)).toHaveLength(1)
   expect(tasks.tasks.filter(task => task.kind === 'workspace-restore')).toHaveLength(0)
   expect(tasks.failures.filter(entry => entry.kind === 'workspace-restore')).toHaveLength(1)
   expect(wrapper.find('.view-state-note').exists()).toBe(false)
-  expect(restoreToasts()).toHaveLength(1)
-  expect(restoreToasts()[0]?.kind).toBe('error')
-  expect(restoreToasts()[0]?.message).toContain('Storage offline')
+  expect(failures()).toHaveLength(1)
+  expect(failures()[0]?.count).toBe(1)
+  expect(failures()[0]?.text).toContain('Storage offline')
+  expect(messages.items.filter(item => item.text.includes('Storage offline'))).toHaveLength(1)
+  expect(restoreToasts()).toHaveLength(0)
   expect(wrapper.find('[data-ui="repo.view-state.retry"]').exists()).toBe(false)
-  const failure = restoreToasts()[0]
-  if (failure === undefined) throw new Error('Missing persistence toast')
-  await toasts.act(failure.id)
+  const failure = failures()[0]
+  if (failure === undefined) throw new Error('Missing persistence message')
+  await messages.act(failure.id)
   await flushPromises()
   expect(commands.getWorktreeViewState).toHaveBeenCalledTimes(2)
   expect(begin.mock.calls.filter(([start]) => start.kind === 'workspace-restore')).toHaveLength(2)
   expect(tasks.tasks.filter(task => task.kind === 'workspace-restore')).toHaveLength(0)
   expect(tasks.failures.filter(entry => entry.kind === 'workspace-restore')).toHaveLength(0)
+  expect(failures()).toHaveLength(0)
   expect(restoreToasts()).toHaveLength(1)
   expect(restoreToasts()[0]?.kind).toBe('success')
   expect(restoreToasts()[0]?.message).toBe(TOAST_COPY.recovered)
   wrapper.unmount()
-  expect(restoreToasts()).toHaveLength(0)
+})
+
+it('publishes one restore failure when a repaired view is invalid', async () => {
+  const pinia = createPinia()
+  const repository = useRepositoryStore(pinia)
+  const messages = useMessagesStore(pinia)
+  const tasks = useBackgroundTasksStore(pinia)
+  repository.$patch({ repoPath: '/toast-repo', loadState: 'ready', worktreeLoadState: 'ready' })
+  commands.getWorktreeViewState.mockResolvedValueOnce({ status: 'ok', data: {
+    state: { worktreePath: '/toast-repo', layout: null },
+    recovery: { message: 'Corrupt row removed at /private/recovery-path' },
+  } })
+  const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
+  await flushPromises()
+
+  expect(commands.getWorktreeViewState).toHaveBeenCalledTimes(1)
+  const failures = messages.items.filter(item => item.key === 'workspace-view:restore:/toast-repo')
+  expect(failures).toHaveLength(1)
+  expect(failures[0]?.count).toBe(1)
+  expect(failures[0]?.text).toBe(VIEW_STATE_COPY.invalid)
+  expect(messages.items.map(item => item.text).join(' ')).not.toContain('/private/recovery-path')
+  expect(tasks.failures.filter(entry => entry.kind === 'workspace-restore')).toHaveLength(1)
+  expect(wrapper.find('.view-state-note').exists()).toBe(false)
+  wrapper.unmount()
+})
+
+it('attributes a failed save to its original repository after switching tabs', async () => {
+  const { wrapper, workspace, first, second, pinia } = await tabbedView()
+  const messages = useMessagesStore(pinia)
+  const toasts = useToastStore(pinia)
+  commands.patchWorktreeViewState.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Disk full' } })
+  workspace.setExplorerExpansion(first, 'section:stashes', true)
+  await nextTick()
+  workspace.activateTab(second)
+  await flushPromises()
+  expect(commands.patchWorktreeViewState).toHaveBeenCalledWith(expect.objectContaining({ worktreePath: '/repo-a' }))
+  const failures = messages.items.filter(item => item.text.includes('Disk full'))
+  expect(failures).toHaveLength(1)
+  expect(failures[0]?.count).toBe(1)
+  expect(failures[0]?.key).toBe('workspace-view:save:/repo-a')
+  expect(failures[0]?.identity.subject).toBe(JSON.stringify(['save', '/repo-a']))
+  expect(messages.items.filter(item => item.key === 'workspace-view:save:/repo-b')).toHaveLength(0)
+  expect(toasts.items.filter(item => item.kind === 'error')).toHaveLength(0)
+  wrapper.unmount()
 })
 
 it('keeps one workspace restore task for the full request and settles it on success', async () => {
@@ -2612,6 +2832,57 @@ describe('remote worktree inspection and submodule coherence', () => {
     expect(changesList.exists()).toBe(true)
     expect(changesList.props('repoPath')).toBe(CHILD_ENDPOINT)
     expect(changesList.props('repoPath')).not.toBe(REMOTE_WT_PATH)
+
+    connections.forget(CHILD_ENDPOINT)
+    await flushPromises()
+    expect(wrapper.findComponent(GcWorkingChangesLists).exists()).toBe(false)
+    const failures = useMessagesStore(pinia).items.filter(item => item.text === WORKTREE_COPY.remoteMissing)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+  })
+
+  it('publishes a lost remote catalog when returning to a parked worktree inspection', async () => {
+    const { store, wrapper, pinia } = mountView()
+    const connections = useRemoteConnectionsStore(pinia)
+    const workspace = useWorkspaceStore(pinia)
+    connections.$patch({
+      connections: {
+        [PARENT_ENDPOINT]: {
+          endpoint: PARENT_ENDPOINT, host: 'box', user: 'ada', port: 22, path: '/remote/repo',
+          label: 'repo', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
+          daemonVersion: '1', resourceBundleStatus: 'available', health: { status: 'connected' },
+        },
+        [CHILD_ENDPOINT]: {
+          endpoint: CHILD_ENDPOINT, host: 'box', user: 'ada', port: 22, path: REMOTE_WT_PATH,
+          label: 'wt', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
+          daemonVersion: '1', resourceBundleStatus: 'available', health: { status: 'connected' },
+        },
+      },
+    })
+    const remoteTab = workspace.openRepositoryTab(PARENT_ENDPOINT)
+    const remoteTree = { path: REMOTE_WT_PATH, branchName: 'feature-remote', headOid: 'sha-remote', locked: false, lockReason: null, prunable: false }
+    store.$patch({ repoPath: PARENT_ENDPOINT, loadState: 'ready', worktreeRows: [{
+      worktree: remoteTree,
+      state: { worktree: remoteTree, isCurrent: false, status: { head: 'feature-remote', headSha: 'sha-remote', detached: false, entries: [] } },
+      error: null,
+    }] })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
+    await flushPromises()
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', REMOTE_WT_PATH)
+    await flushPromises()
+    expect(wrapper.get('.inspection-summary p').text()).toBe(REMOTE_WT_PATH)
+
+    workspace.openRepositoryTab('/other')
+    await flushPromises()
+    connections.forget(CHILD_ENDPOINT)
+    workspace.activateTab(remoteTab)
+    await flushPromises()
+
+    expect(wrapper.get('.inspection-summary p').text()).toBe(REMOTE_WT_PATH)
+    expect(wrapper.findComponent(GcWorkingChangesLists).exists()).toBe(false)
+    const failures = useMessagesStore(pinia).items.filter(item => item.text === WORKTREE_COPY.remoteMissing)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
   })
 
   it('supplies null/disabled downstream props when remote worktree is ungranted', async () => {

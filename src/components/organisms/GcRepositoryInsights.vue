@@ -24,15 +24,16 @@ import {
   INSIGHTS_CALENDAR_SIDE_BY_SIDE_MAX_WEEKS, INSIGHTS_CALENDAR_GAP, INSIGHTS_CALENDAR_LABEL_WIDTH,
 } from '@/constants/repositoryInsights'
 import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useRepositoryInsightsStore } from '@/stores/repositoryInsights'
 import { UI_LOCALE } from '@/constants/locale'
 import { relativeShort } from '@/composables/useRelativeTime'
-import { commands } from '@/types/generated/bindings'
 import type {
   ActivityCommit, ActivityGrouping, ActivityQuery, ActivitySelection, IpcError, RepositoryActivity,
 } from '@/types/generated/bindings'
 
 const props = defineProps<{ repoPath: string | null }>()
 const emit = defineEmits<{ openCommit: [sha: string] }>()
+const insights = useRepositoryInsightsStore()
 type InsightFailure = { code: string; message: string }
 
 const number = new Intl.NumberFormat(UI_LOCALE)
@@ -196,7 +197,7 @@ useStoreStatusTask({ kind: 'refresh', repoPath: () => props.repoPath,
   active: () => loading.value || refreshing.value
     || activity.value?.state === 'building' || activity.value?.state === 'ready' && !activity.value.isComplete,
   failure: () => taskFailure.value === null ? null : `${taskFailure.value.code}: ${taskFailure.value.message}`,
-  failureCode: () => taskFailure.value?.code ?? null })
+  failureCode: () => taskFailure.value?.code ?? null, publishMessage: false })
 function clearTimer(): void {
   if (timer !== null) clearTimeout(timer)
   timer = null
@@ -218,9 +219,10 @@ async function load(owner: number, append = false): Promise<void> {
     && current === identity(generation, props.repoPath, snapshot.value, query())
   loading.value = true
   try {
-    const result = await commands.getRepositoryActivity(repo, token, request)
+    const result = await insights.readActivity(repo, token, request, isCurrent)
     if (!isCurrent()) return
-    if (result.status === 'error') { handleError(result.error); return }
+    if (result.error !== null) { handleError(result.error); return }
+    if (result.data === null) return
     taskFailure.value = null
     hasError.value = false
     if (result.data.state === 'ready') {
@@ -244,8 +246,6 @@ async function load(owner: number, append = false): Promise<void> {
       matching.value = append ? [...matching.value, ...result.data.matches.commits] : result.data.matches.commits
       hasMore.value = result.data.matches.hasMore
     }
-  } catch {
-    if (isCurrent()) failed({ code: 'ipc', message: copy.failed })
   } finally {
     if (isCurrent()) loading.value = false
   }
@@ -281,19 +281,16 @@ async function start(repo: string | null): Promise<void> {
   hasMore.value = false
   if (repo === null) { unavailable(); return }
   loading.value = true
-  try {
-    const result = await commands.getCommitIndexStatus(repo, null, false)
-    if (owner !== generation) return
-    if (result.status === 'error') { handleError(result.error); return }
-    snapshot.value = result.data.snapshot
-    const activityLoad = load(owner)
-    const loadSerial = requestSerial
-    await activityLoad
-    if (owner === generation && snapshot.value !== null && loadSerial === requestSerial
-      && shouldPoll()) schedule(owner, snapshot.value)
-  } catch {
-    if (owner === generation) failed({ code: 'ipc', message: copy.failed })
-  }
+  const result = await insights.readIndex(repo, () => owner === generation && props.repoPath === repo)
+  if (owner !== generation) return
+  if (result.error !== null) { handleError(result.error); return }
+  if (result.snapshot === null) { loading.value = false; return }
+  snapshot.value = result.snapshot
+  const activityLoad = load(owner)
+  const loadSerial = requestSerial
+  await activityLoad
+  if (owner === generation && snapshot.value !== null && loadSerial === requestSerial
+    && shouldPoll()) schedule(owner, snapshot.value)
 }
 function choose(from: number, through: number, weekday: number | null = null, hour: number | null = null): void {
   selected.value = {

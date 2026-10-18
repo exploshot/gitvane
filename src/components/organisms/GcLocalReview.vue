@@ -177,7 +177,7 @@ async function revise(threadId: string): Promise<void> {
 function openMerge(strategy: LocalMergeStrategy): void {
   const target = targetBranch.value.trim()
   if (target.length === 0) return
-  mergeConfirmation.value = { kind: 'mergeLocalPullRequest', strategy, targetBranch: target }
+  mergeConfirmation.value = localPullRequests.prepareMerge(props.review.identity.repoPath, strategy, target)
 }
 
 async function confirmMerge(): Promise<void> {

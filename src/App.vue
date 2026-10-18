@@ -27,7 +27,7 @@ import { useRemoteConnectionsWindow } from '@/composables/useRemoteConnectionsWi
 import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh'
 import { useRecentRepositories } from '@/stores/recentRepositories'
 import { restoreSession, useSessionPersistence } from '@/composables/useSessionPersistence'
-import { flushWorktreeViewPatchesOnClose } from '@/composables/useWorktreeViewPersistence'
+import { useWorktreeViewPersistenceStore } from '@/stores/worktreeViewPersistence'
 import { matchesKeyboardShortcut, OPEN_SETTINGS_SHORTCUT, OPEN_SHORTCUTS_MODAL_SHORTCUT, VIEW_SHORTCUTS, ZOOM_IN_SHORTCUT, ZOOM_OUT_SHORTCUT, ZOOM_RESET_SHORTCUT } from '@/constants/keyboardShortcuts'
 import { DEFAULT_INTERFACE_SCALE_PERCENT, INTERFACE_SCALE_STEP_PERCENT, MAX_INTERFACE_SCALE_PERCENT, MIN_INTERFACE_SCALE_PERCENT } from '@/constants/settings'
 import { useAgentBusStore } from '@/stores/agentBus'
@@ -52,6 +52,7 @@ dependencyInsights.startCorpusEvents()
 const factRefreshReady = usePullRequestFactRefresh()
 const shell = useShellStore()
 const messages = useMessagesStore()
+const viewPersistence = useWorktreeViewPersistenceStore()
 function reportWindowFailure(failure: string): void {
   messages.add({ key: `window:${failure}`, severity: 'error', source: WINDOW_CHROME_COPY.controls, text: failure })
 }
@@ -138,7 +139,7 @@ onMounted(async () => {
   if (!isTauri()) return
   const stop = await getCurrentWindow().onCloseRequested(() => {
     agentBus.stop()
-    void flushWorktreeViewPatchesOnClose()
+    void viewPersistence.flushOnClose()
   })
   if (mounted) stopCloseRequest = stop
   else stop()

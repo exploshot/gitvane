@@ -89,6 +89,22 @@ it('copies the detail and clears history', async () => {
   expect(messages.items).toHaveLength(0)
 })
 
+it('publishes one clipboard failure through the messages store with the full consumer mounted', async () => {
+  const writeText = vi.fn().mockRejectedValue(new Error('clipboard denied'))
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+  const pinia = createPinia()
+  const messages = useMessagesStore(pinia)
+  messages.add({ key: 'failure', severity: 'error', source: 'Repository', text: 'Could not refresh' })
+  const copyDetail = vi.spyOn(messages, 'copyDetail')
+  const wrapper = mount(GcMessages, { global: { plugins: [pinia] }, attachTo: document.body })
+  await wrapper.get('[data-ui="messages.trigger"]').trigger('click')
+  document.body.querySelector<HTMLButtonElement>('[data-ui="messages.copy"]')?.click()
+  await flushPromises()
+  expect(copyDetail).toHaveBeenCalledOnce()
+  expect(messages.items.filter(item => item.key === 'messages:clipboard')).toHaveLength(1)
+  expect(messages.items.filter(item => item.key === 'messages:clipboard')[0]?.count).toBe(1)
+})
+
 it('focuses the panel after Clear all so Escape closes it', async () => {
   const pinia = createPinia()
   useMessagesStore(pinia).add({ key: 'failure', severity: 'error', source: 'Repository', text: 'Could not refresh' })

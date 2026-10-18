@@ -76,8 +76,33 @@ describe('GcRemoteDeploymentConsentPanel', () => {
     const wrapper = mountPanel()
     await flushPromises()
     expect(wrapper.find('[data-ui="remote-consent-grants.error"]').exists()).toBe(false)
-    expect(useMessagesStore().items.at(-1)?.text).toBe(IPC_ERROR.message)
+    const failures = useMessagesStore().items.filter(item => item.text === IPC_ERROR.message)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
     expect(wrapper.find('[data-ui="remote-consent-grants.empty"]').exists()).toBe(false)
+  })
+
+  it('publishes one listing failure when the consent read rejects', async () => {
+    listRemoteDeploymentConsent.mockRejectedValue(IPC_ERROR)
+    const wrapper = mountPanel()
+    await flushPromises()
+    const failures = useMessagesStore().items.filter(item => item.text === IPC_ERROR.message)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+    expect(wrapper.find('[data-ui="remote-consent-grants.empty"]').exists()).toBe(false)
+  })
+
+  it.each(['returned', 'rejected'] as const)('ignores a consent read failure %s after the panel unmounts', async outcome => {
+    let finish!: (value: unknown) => void
+    listRemoteDeploymentConsent.mockReturnValueOnce(new Promise((resolve, reject) => {
+      finish = outcome === 'returned' ? resolve : reject
+    }))
+    const wrapper = mountPanel()
+    expect(listRemoteDeploymentConsent).toHaveBeenCalledOnce()
+    wrapper.unmount()
+    finish(outcome === 'returned' ? { status: 'error', error: IPC_ERROR } : IPC_ERROR)
+    await flushPromises()
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('revokes only after confirming, with the exact host target, then refreshes the list', async () => {
@@ -135,6 +160,10 @@ describe('GcRemoteDeploymentConsentPanel', () => {
     expect(wrapper.find('[data-ui="remote-consent-grants.confirm.confirm"]').exists()).toBe(true)
     expect(wrapper.find('[data-ui="remote-consent-grants.confirm.body"]').exists()).toBe(true)
     expect(wrapper.find('[role="alertdialog"]').text()).toContain(REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.confirmTitle(GRANT_A.host))
+    const staleNotices = useMessagesStore().items.filter(item => item.text === REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.staleNotice)
+    expect(staleNotices).toHaveLength(1)
+    expect(staleNotices[0]?.severity).toBe('warning')
+    expect(staleNotices[0]?.count).toBe(1)
   })
 
   it('cancelling the confirmation revokes nothing', async () => {

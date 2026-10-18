@@ -1,11 +1,10 @@
 import { onScopeDispose, ref } from 'vue'
 
-import { REMOTE_CONNECT_COPY, REMOTE_CONNECT_MESSAGE_PREFIX } from '@/constants/remoteConnect'
-import { commands } from '@/api/ipcCommands'
+import { REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
 import { useBackgroundTaskHandle } from '@/composables/useBackgroundTaskHandle'
 import { retryAlways } from '@/stores/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
-import { useMessagesStore } from '@/stores/messages'
+import { useRemoteDiscoveryOperationsStore } from '@/stores/remoteDiscoveryOperations'
 import type { SshConfigHost } from '@/types/generated/bindings'
 
 export type SshConfigHostsState = 'idle' | 'loading' | 'loaded' | 'error'
@@ -15,21 +14,16 @@ export function useSshConfigHosts(recover?: () => Promise<void>) {
   const hosts = ref<SshConfigHost[]>([])
   const error = ref<string | null>(null)
   const backgroundTask = useBackgroundTaskHandle()
-  const messages = useMessagesStore()
-  const messageKey = `${REMOTE_CONNECT_MESSAGE_PREFIX}${REMOTE_CONNECT_COPY.hostsIdentity}`
+  const operations = useRemoteDiscoveryOperationsStore()
   let generation = 0
+  let disposed = false
 
   function retry(): Promise<void> {
     return recover === undefined ? load() : recover()
   }
 
   function failLoad(taskId: BackgroundTaskId, message: string, code?: string): void {
-    backgroundTask.fail(taskId, message, retryAlways(() => { void retry() }), code, false)
-    messages.add({ key: messageKey,
-      identity: { kind: 'remote-connect', subject: REMOTE_CONNECT_COPY.hostsIdentity },
-      failure: { kind: 'remote-connect', code }, severity: 'error',
-      source: REMOTE_CONNECT_COPY.hostsTask, text: message,
-      action: { label: REMOTE_CONNECT_COPY.retry, run: retry } })
+    backgroundTask.fail(taskId, message, retryAlways(() => { void retry() }), code)
   }
 
   function reset(): void {
@@ -46,32 +40,21 @@ export function useSshConfigHosts(recover?: () => Promise<void>) {
       subject: REMOTE_CONNECT_COPY.hostsTask, identityKey: REMOTE_CONNECT_COPY.hostsIdentity })
     state.value = 'loading'
     error.value = null
-    try {
-      const result = await commands.listSshConfigHosts()
-      if (request !== generation) return
-      if (result.status === 'error') {
-        hosts.value = []
-        error.value = result.error.message
-        state.value = 'error'
-        failLoad(currentTaskId, result.error.message, result.error.code)
-        return
-      }
-      hosts.value = result.data.hosts
-      state.value = 'loaded'
-      backgroundTask.settle(currentTaskId)
-      messages.dismissKey(messageKey)
-    } catch (reason) {
-      if (request !== generation) return
+    const result = await operations.listHosts(() => request === generation, retry, () => !disposed)
+    if (request !== generation) return
+    if (result.status === 'error') {
       hosts.value = []
-      error.value = reason instanceof Error && reason.message.length > 0
-        ? reason.message
-        : REMOTE_CONNECT_COPY.hostsReadFailed
+      error.value = result.error.message
       state.value = 'error'
-      failLoad(currentTaskId, error.value)
+      failLoad(currentTaskId, result.error.message, result.error.code)
+      return
     }
+    hosts.value = result.data.hosts
+    state.value = 'loaded'
+    backgroundTask.settle(currentTaskId)
   }
 
-  onScopeDispose(backgroundTask.abandon)
+  onScopeDispose(() => { disposed = true; generation += 1; backgroundTask.abandon() })
 
   return { state, hosts, error, load, reset }
 }

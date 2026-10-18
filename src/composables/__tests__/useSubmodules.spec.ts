@@ -1,20 +1,23 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { defineComponent, nextTick } from 'vue'
+import { defineComponent, h, nextTick } from 'vue'
 
+import GcRepositorySubmoduleSettings from '@/components/organisms/GcRepositorySubmoduleSettings.vue'
 import { isValidSubtreePrefix, useSubmodules, validateAddSubtreeInput } from '@/composables/useSubmodules'
 import {
   SUBMODULE_CANCELLATION_REASON,
   SUBMODULE_COPY,
-  SUBMODULE_ISSUE_LABELS,
   SUBMODULE_INSPECT_JOB_PREFIX,
   SUBMODULE_LIST_JOB_PREFIX,
+  SUBMODULE_ISSUE_LABELS,
+  SUBMODULE_REFUSAL_LABELS,
   SUBTREE_ADD_ACTION_KEY,
   SUBTREE_LIST_JOB_PREFIX,
   SUBTREE_PULL_ACTION_KEY_PREFIX,
 } from '@/constants/submodules'
 import { useRepositoryStore } from '@/stores/repository'
+import { useSubmoduleOperationsStore } from '@/stores/submoduleOperations'
 import { useMessagesStore } from '@/stores/messages'
 import { available, entry, inspection, listing, subtreeEntry, subtreeListing } from '@/composables/__tests__/submoduleFixtures'
 import type { IpcError, Result, SubmoduleInspection, SubmoduleListing, SubtreeEntry, SubtreeListing } from '@/types/generated/bindings'
@@ -64,7 +67,7 @@ function setup() {
   store.$patch({ repoPath: REPO })
   let submodules!: ReturnType<typeof useSubmodules>
   mount(defineComponent({ setup() { submodules = useSubmodules(); return () => null } }), { global: { plugins: [pinia] } })
-  return { store, submodules }
+  return { store, submodules, pinia }
 }
 
 function deferred<T>() {
@@ -86,6 +89,54 @@ function subtreesPromise() {
 }
 
 describe('submodule listing', () => {
+  it('publishes one HEAD warning and one subtree scan failure with settings mounted', async () => {
+    const { store, submodules, pinia } = setup()
+    const operations = useSubmoduleOperationsStore()
+    const loadListing = vi.spyOn(operations, 'loadListing')
+    const loadSubtrees = vi.spyOn(operations, 'loadSubtrees')
+    listSubmodules.mockResolvedValue({ status: 'ok', data: listing({ issues: [{ path: null, reason: 'headUnreadable' }] }) })
+    listSubtrees.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Subtree scan failed' } })
+    const wrapper = mount(defineComponent({ setup() { return () => h(GcRepositorySubmoduleSettings, {
+      submodules: submodules.entries.value,
+      submoduleState: submodules.listState.value,
+      submoduleError: submodules.listError.value,
+      submoduleIssues: submodules.issues.value,
+      submoduleTruncation: submodules.truncation.value,
+      selectedSubmodule: submodules.selectedPath.value,
+      submoduleEntry: submodules.selectedEntry.value,
+      submoduleInspection: submodules.inspection.value,
+      submoduleInspectState: submodules.inspectState.value,
+      submoduleInspectError: submodules.inspectError.value,
+      submoduleIssuesFor: (path: string) => submodules.issuesFor(path),
+      submoduleOpenable: submodules.openable.value,
+      submoduleActionPending: false,
+      submoduleActionError: submodules.actionError.value,
+      repoPath: store.repoPath,
+      subtrees: submodules.subtrees.value,
+      subtreeComplete: submodules.subtreeComplete.value,
+      subtreeState: submodules.subtreeState.value,
+      subtreeError: submodules.subtreeError.value,
+      isSubtreePullPending: (path: string) => submodules.isActionPending(path),
+      isAddSubtreePending: false,
+      onReloadSubmodules: () => { void submodules.reload() },
+    }) } }), { global: { plugins: [pinia] } })
+    await submodules.reload()
+    await flushPromises()
+    expect(wrapper.exists()).toBe(true)
+    expect(listSubmodules).toHaveBeenCalledOnce()
+    expect(listSubtrees).toHaveBeenCalledOnce()
+    expect(loadListing).toHaveBeenCalledOnce()
+    expect(loadSubtrees).toHaveBeenCalledOnce()
+    const messages = useMessagesStore().items
+    const warnings = messages.filter(item => item.text === SUBMODULE_ISSUE_LABELS.headUnreadable)
+    const failures = messages.filter(item => item.text === 'Subtree scan failed')
+    expect(messages).toHaveLength(2)
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]?.count).toBe(1)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+  })
+
   it('lists the current worktree with a typed job and no mutating call', async () => {
     const { submodules } = setup()
     listSubmodules.mockResolvedValue({ status: 'ok', data: listing({ truncation: 'entryBudgetExhausted', issues: [{ path: null, reason: 'headUnreadable' }] }) })
@@ -96,8 +147,6 @@ describe('submodule listing', () => {
     expect(submodules.entries.value[0].path).toBe(PATH)
     expect(submodules.truncation.value).toBe('entryBudgetExhausted')
     expect(submodules.issuesFor(null)).toHaveLength(1)
-    expect(useMessagesStore().items.some(item => item.identity.kind === 'submodule-inspection'
-      && item.text === SUBMODULE_ISSUE_LABELS.headUnreadable)).toBe(true)
     expect(submodules.listState.value).toBe('ready')
     expect(submodules.listError.value).toBeNull()
     expect(inspectSubmodule).not.toHaveBeenCalled()
@@ -137,6 +186,58 @@ describe('submodule listing', () => {
     pending.resolve({ status: 'ok', data: listing() })
     await first
     expect(submodules.uncancelledJobs.value).toHaveLength(0)
+  })
+
+  it('keeps the full settings consumer idle after stale cleanup cancellation fails', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const repository = useRepositoryStore()
+    repository.$patch({ repoPath: REPO })
+    let submodules!: ReturnType<typeof useSubmodules>
+    const Consumer = defineComponent({
+      setup() {
+        submodules = useSubmodules()
+        return () => h(GcRepositorySubmoduleSettings, {
+          submodules: submodules.entries.value,
+          submoduleState: submodules.listState.value,
+          submoduleError: submodules.listError.value,
+          submoduleIssues: submodules.issues.value,
+          submoduleTruncation: submodules.truncation.value,
+          selectedSubmodule: submodules.selectedPath.value,
+          submoduleEntry: submodules.selectedEntry.value,
+          submoduleInspection: submodules.inspection.value,
+          submoduleInspectState: submodules.inspectState.value,
+          submoduleInspectError: submodules.inspectError.value,
+          submoduleIssuesFor: (path: string) => submodules.issuesFor(path),
+          submoduleOpenable: submodules.openable.value,
+          submoduleActionPending: false,
+          submoduleActionError: submodules.actionError.value,
+          repoPath: repository.repoPath,
+          subtrees: submodules.subtrees.value,
+          subtreeComplete: submodules.subtreeComplete.value,
+          subtreeState: submodules.subtreeState.value,
+          subtreeError: submodules.subtreeError.value,
+          isSubtreePullPending: (path: string) => submodules.isActionPending(path),
+          isAddSubtreePending: false,
+          onReloadSubmodules: () => { void submodules.reload() },
+        })
+      },
+    })
+    const wrapper = mount(Consumer, { attachTo: document.body, global: { plugins: [pinia] } })
+    const pending = listingPromise()
+    listSubmodules.mockReturnValueOnce(pending.promise)
+    cancelJob.mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'Cleanup cancellation failed' } })
+    await wrapper.get('[data-ui="repo.settings.submodules.refresh"]').trigger('click')
+    await flushPromises()
+    expect(listSubmodules).toHaveBeenCalledOnce()
+    repository.$patch({ repoPath: '/other-repo' })
+    await flushPromises()
+    expect(cancelJob).toHaveBeenCalledOnce()
+    expect(submodules.listState.value).toBe('idle')
+    expect(submodules.listError.value).toBeNull()
+    pending.resolve({ status: 'ok', data: listing() })
+    await flushPromises()
+    expect(submodules.listState.value).toBe('idle')
   })
 
   it('reports a failed listing without leaving the pane loading', async () => {
@@ -221,6 +322,21 @@ describe('submodule listing', () => {
 })
 
 describe('submodule inspection', () => {
+  it('publishes one warning for a refusal seen in both listing and inspection', async () => {
+    const { submodules, pinia } = setup()
+    const refused = entry({ presence: { kind: 'refused', reason: 'gitdirEscapesRepository' } })
+    listSubmodules.mockResolvedValue({ status: 'ok', data: listing({ entries: [refused] }) })
+    inspectSubmodule.mockResolvedValue({ status: 'ok', data: inspection({ entry: refused,
+      checkout: { kind: 'refused', reason: 'gitdirEscapesRepository' } }) })
+    await submodules.load()
+    expect(submodules.entries.value.length).toBeGreaterThan(0)
+    await submodules.select(PATH)
+    const warnings = useMessagesStore(pinia).items.filter(item => item.severity === 'warning')
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toMatchObject({ text: SUBMODULE_REFUSAL_LABELS.gitdirEscapesRepository,
+      detail: PATH, count: 1 })
+  })
+
   it('inspects only the selected path and never switches the active repository', async () => {
     const { store, submodules } = setup()
     listSubmodules.mockResolvedValue({ status: 'ok', data: listing() })

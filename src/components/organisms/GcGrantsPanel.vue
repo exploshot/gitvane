@@ -5,11 +5,9 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcGrantRevocationConfirmation from '@/components/molecules/GcGrantRevocationConfirmation.vue'
 import GcGrantRow from '@/components/molecules/GcGrantRow.vue'
-import GcRepositoryUnavailableState from '@/components/molecules/GcRepositoryUnavailableState.vue'
 import type { IpcError } from '@/types/generated/bindings'
 import { isNonFailureOperation, isTransientBusy } from '@/utils/ipcError'
 import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
 const props = defineProps<{
   grants: T[]
@@ -18,7 +16,6 @@ const props = defineProps<{
   revoke: (grant: T) => Promise<boolean>
   loading: boolean
   loadError: IpcError | null
-  staleIdentity: string | null
   ui: string
   loadingText: string
   emptyText: string
@@ -28,7 +25,6 @@ const props = defineProps<{
   confirmCancel: string
   confirmConfirm: string
   confirmTitle: (grant: T) => string
-  staleNotice: string
 }>()
 
 const pendingRevoke = shallowRef<T | null>(null)
@@ -39,10 +35,6 @@ useStoreStatusTask({ kind: 'component-progress', active: () => listingStarted.va
   failure: () => isNonFailureOperation(props.loadError) || isTransientBusy(props.loadError)
     ? null : props.loadError?.message ?? null,
   publishMessage: false })
-useBackgroundTasksStore().observeNotices(() => props.staleIdentity, identity => identity === null ? [] : [{
-  kind: 'warning', start: { kind: 'component-progress', subject: props.loadingText,
-    identityKey: identity }, message: props.staleNotice,
-}])
 
 async function loadGrants(): Promise<void> {
   listingStarted.value = true
@@ -82,9 +74,6 @@ async function confirmRevoke(): Promise<void> {
 <template>
   <section :data-ui="ui" class="flex flex-col gap-gc-16">
     <slot name="header" />
-    <div v-if="loadError !== null">
-      <GcRepositoryUnavailableState reason="loadFailure" />
-    </div>
     <GcEmptyState v-if="!loading && loadError === null && grants.length === 0"
       :data-ui="`${ui}.empty`" icon="folder" :line="emptyText" />
     <ul v-if="grants.length > 0" :data-ui="`${ui}.list`" class="flex flex-col gap-gc-8">

@@ -8,10 +8,11 @@ import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
 import { REMOTE_CONSENT_COPY, REMOTE_CONSENT_GRANTS_MESSAGE_IDENTITY, REMOTE_CONSENT_MESSAGE_IDENTITY, REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY } from '@/constants/remoteDeploymentConsent'
+import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { commands } from '@/api/ipcCommands'
 import { worktreeError } from '@/composables/useWorktrees'
-import { isNonFailureOperation, isTransientBusy, retryTransientRead } from '@/utils/ipcError'
-import type { RemoteDeploymentTarget, RemoteWorkerOrigin, RemoteWorkerOutcome, RemoteWorkerOutputEvent, RemoteWorkerProfile } from '@/types/generated/bindings'
+import { isNonFailureOperation, isSchedulerSaturated, isTransientBusy, retryTransientRead } from '@/utils/ipcError'
+import type { IpcError, RemoteDeploymentTarget, RemoteWorkerOrigin, RemoteWorkerOutcome, RemoteWorkerOutputEvent, RemoteWorkerProfile } from '@/types/generated/bindings'
 
 interface WorkerLog { sequence: number; stream: 'stdout' | 'stderr'; text: string; bytes: number }
 export interface WorkerRun {
@@ -70,16 +71,25 @@ export const useRemoteWorkersStore = defineStore('remoteWorkers', {
       useMessagesStore().add({ key: REMOTE_CONSENT_GRANTS_MESSAGE_IDENTITY.revoke(identity), severity: 'error',
         source: REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.revoke, text: message })
     },
-    async readRemoteConsentGrants(current: () => boolean) {
+    reportRemoteConsentGrantReadFailure(error: IpcError, retry: () => Promise<void>): void {
+      useMessagesStore().add({ key: REMOTE_CONSENT_GRANTS_MESSAGE_IDENTITY.read, severity: 'error',
+        failure: { kind: 'remote-consent-grants', code: error.code },
+        source: REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.loading, text: error.message,
+        action: isSchedulerSaturated(error)
+          ? { label: REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.retry, run: retry } : undefined })
+    },
+    async readRemoteConsentGrants(current: () => boolean, retry: () => Promise<void>) {
       try {
-        const result = await retryTransientRead(() => commands.listRemoteDeploymentConsent())
-        if (current() && result.status === 'error' && !isNonFailureOperation(result.error) && !isTransientBusy(result.error)) {
-          useMessagesStore().add({ key: REMOTE_CONSENT_GRANTS_MESSAGE_IDENTITY.read, severity: 'error',
-            source: REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.loading, text: result.error.message })
+        const result = await retryTransientRead(() => current() ? commands.listRemoteDeploymentConsent()
+          : Promise.resolve({ status: 'error' as const,
+            error: { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.loading } }))
+        if (current() && result.status === 'error' && !isNonFailureOperation(result.error)
+          && (!isTransientBusy(result.error) || isSchedulerSaturated(result.error))) {
+          this.reportRemoteConsentGrantReadFailure(result.error, retry)
         } else if (current() && result.status === 'ok') {
           const messages = useMessagesStore()
           for (const message of messages.items) {
-            if (message.key.startsWith('remote-consent-grants:unreadable:')) messages.dismiss(message.id)
+            if (message.key.startsWith(REMOTE_CONSENT_GRANTS_MESSAGE_IDENTITY.unreadablePrefix)) messages.dismiss(message.id)
           }
           if (result.data.unreadableCount > 0) this.reportUnreadableRemoteConsentGrants(result.data.unreadableCount)
           messages.dismissKey(REMOTE_CONSENT_GRANTS_MESSAGE_IDENTITY.read)
@@ -87,8 +97,8 @@ export const useRemoteWorkersStore = defineStore('remoteWorkers', {
         return result
       } catch (reason: unknown) {
         const error = worktreeError(reason)
-        if (current() && !isNonFailureOperation(error) && !isTransientBusy(error)) useMessagesStore().add({ key: REMOTE_CONSENT_GRANTS_MESSAGE_IDENTITY.read, severity: 'error',
-          source: REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.loading, text: error.message })
+        if (current() && !isNonFailureOperation(error)
+          && (!isTransientBusy(error) || isSchedulerSaturated(error))) this.reportRemoteConsentGrantReadFailure(error, retry)
         return { status: 'error', error } as const
       }
     },

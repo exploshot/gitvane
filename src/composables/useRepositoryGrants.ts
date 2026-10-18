@@ -22,7 +22,7 @@ export function useRepositoryGrants() {
     loading.value = true
     error.value = null
     try {
-      const result = await repository.readRepositoryGrants(() => !disposed && request === generation)
+      const result = await repository.readRepositoryGrants(() => !disposed && request === generation, load)
       if (request !== generation) return
       if (result.status === 'error') {
         error.value = result.error

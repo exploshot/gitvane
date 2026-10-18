@@ -3,7 +3,7 @@ import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import type { UnlistenFn } from '@tauri-apps/api/event'
 
-import { isJobSuperseded, isNonFailureOperation, isTransientBusy, retryTransientRead, toIpcError } from '@/utils/ipcError'
+import { isJobSuperseded, isNonFailureOperation, isSchedulerSaturated, isTransientBusy, retryTransientRead, toIpcError } from '@/utils/ipcError'
 import { isRecord } from '@/composables/validation'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import {
@@ -349,7 +349,8 @@ function publishUpstreamMergeReparentFailure(repoPath: string, stackId: string, 
 
 function publishStackFailure(repoPath: string, subject: string, source: string, error: IpcError,
   action?: MessageInput['action'], identity?: MessageInput['identity']): void {
-  if (isNonFailureOperation(error) || isTransientBusy(error)) return
+  if (isNonFailureOperation(error) || isTransientBusy(error)
+    && !isSchedulerSaturated(error) && error.code !== 'worktree_occupied_by_agent') return
   useMessagesStore().add({ key: `stack:${repoPath}:${subject}`,
     identity: identity ?? { kind: 'message', subject: JSON.stringify([repoPath, subject]) },
     failure: { kind: 'stack', code: error.code, repository: repoPath },

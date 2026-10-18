@@ -23,6 +23,7 @@ import { WORKTREE_COPY } from '@/constants/worktrees'
 import { AGENT_LEASE_COPY } from '@/constants/agentWorktreeLease'
 import { BRANCH_HEALTH_COPY } from '@/constants/branchHealth'
 import { REPOSITORY_GRANTS_COPY, REPOSITORY_GRANTS_MESSAGE_IDENTITY } from '@/constants/repositoryGrants'
+import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { SUBMODULE_COPY } from '@/constants/submodules'
 import { useMessagesStore } from '@/stores/messages'
 import { isAgentWorktreeLeaseList, isWorktreeList, isWorktreeState, worktreeError } from '@/composables/useWorktrees'
@@ -81,7 +82,7 @@ function repositoryFailureRetry(repoPath: string, error: IpcError, retry: () => 
 
 function publishDiffFailure(repoPath: string | null, target: DiffTarget, path: string | null, error: IpcError,
   retry: () => Promise<void>): void {
-  if (isTransientBusy(error)) return
+  if (isTransientBusy(error) && !isSchedulerSaturated(error)) return
   const subject = JSON.stringify([repoPath, target, path])
   useMessagesStore().add({ key: `diff-file:${subject}`, identity: { kind: 'diff', subject },
     severity: 'error', source: DIFF_COPY.heading, text: error.message,
@@ -1011,23 +1012,29 @@ export const useRepositoryStore = defineStore('repository', {
       useMessagesStore().add({ key: REPOSITORY_GRANTS_MESSAGE_IDENTITY.revoke(identity), severity: 'error',
         source: REPOSITORY_GRANTS_COPY.revoke, text: message })
     },
-    reportRepositoryGrantReadFailure(message: string): void {
+    reportRepositoryGrantReadFailure(error: IpcError, retry: () => Promise<void>): void {
       useMessagesStore().add({ key: REPOSITORY_GRANTS_MESSAGE_IDENTITY.read, severity: 'error',
-        source: REPOSITORY_GRANTS_COPY.loading, text: message })
+        failure: { kind: 'repository-grants', code: error.code },
+        source: REPOSITORY_GRANTS_COPY.loading, text: error.message,
+        action: isSchedulerSaturated(error) ? { label: REPOSITORY_GRANTS_COPY.retry, run: retry } : undefined })
     },
     reportRepositoryGrantAuthorizationFailure(message: string): void {
       useMessagesStore().add({ key: REPOSITORY_GRANTS_MESSAGE_IDENTITY.authorize, severity: 'error',
         source: REPOSITORY_GRANTS_COPY.authorize, text: message })
     },
-    async readRepositoryGrants(current: () => boolean) {
+    async readRepositoryGrants(current: () => boolean, retry: () => Promise<void>) {
       try {
-        const result = await retryTransientRead(() => commands.listRepositoryGrants())
+        const result = await retryTransientRead(() => current() ? commands.listRepositoryGrants()
+          : Promise.resolve({ status: 'error' as const,
+            error: { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: REPOSITORY_GRANTS_COPY.loading } }))
         if (current() && result.status === 'error' && !isNonFailureOperation(result.error)
-          && !isTransientBusy(result.error)) this.reportRepositoryGrantReadFailure(result.error.message)
+          && (!isTransientBusy(result.error) || isSchedulerSaturated(result.error))) {
+          this.reportRepositoryGrantReadFailure(result.error, retry)
+        }
         else if (current() && result.status === 'ok') {
           const messages = useMessagesStore()
           for (const message of messages.items) {
-            if (message.key.startsWith('repository-grants:unreadable:')) messages.dismiss(message.id)
+            if (message.key.startsWith(REPOSITORY_GRANTS_MESSAGE_IDENTITY.unreadablePrefix)) messages.dismiss(message.id)
           }
           if (result.data.unreadableCount > 0) this.reportUnreadableRepositoryGrants(result.data.unreadableCount)
           messages.dismissKey(REPOSITORY_GRANTS_MESSAGE_IDENTITY.read)
@@ -1035,7 +1042,8 @@ export const useRepositoryStore = defineStore('repository', {
         return result
       } catch (reason: unknown) {
         const error = worktreeError(reason)
-        if (current() && !isNonFailureOperation(error) && !isTransientBusy(error)) this.reportRepositoryGrantReadFailure(error.message)
+        if (current() && !isNonFailureOperation(error)
+          && (!isTransientBusy(error) || isSchedulerSaturated(error))) this.reportRepositoryGrantReadFailure(error, retry)
         return { status: 'error', error } as const
       }
     },

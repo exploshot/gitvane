@@ -443,7 +443,6 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       const record = this.connections[endpoint]
       if (record === undefined) return null
       const catalog = await this.connect({ host: record.host, user: record.user ?? '', port: record.port, path: record.path, label: record.label })
-      if (catalog !== null) useMessagesStore().dismissIdentity({ kind: 'remote-disconnect', subject: endpoint })
       return catalog
     },
     async reconnectAndOpen(endpoint: string): Promise<void> {

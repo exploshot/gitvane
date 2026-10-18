@@ -1,9 +1,11 @@
 from pathlib import Path
 import re
+import tomllib
 import unittest
 
 
 SOURCE = Path(__file__).resolve().parents[1] / 'src/index.ts'
+TOOLCHAIN = Path(__file__).resolve().parents[2] / 'rust-toolchain.toml'
 
 
 class CargoCacheKeyTests(unittest.TestCase):
@@ -23,8 +25,25 @@ class CargoCacheKeyTests(unittest.TestCase):
         self.assertGreater(len(actual), 0)
         self.assertEqual(actual, expected)
         self.assertEqual(len(set(actual.values())), len(actual))
-        self.assertIn("const RUST_IMAGE = 'rust:1.98-bookworm'", source)
-        self.assertIn("const CARGO_CACHE_PREFIX = `ngg-cargo-target-${RUST_IMAGE.split('-')[0].replace(':', '-')}`", source)
+        channel = tomllib.loads(TOOLCHAIN.read_text())['toolchain']['channel']
+        self.assertIn(f"const RUST_TOOLCHAIN = '{channel}'", source)
+        self.assertIn('const RUST_IMAGE = `rust:${RUST_TOOLCHAIN}-bookworm`', source)
+        self.assertIn("const CARGO_CACHE_PREFIX = `ngg-cargo-target-rust-${RUST_TOOLCHAIN.replaceAll('.', '-')}`", source)
+
+    def test_installed_toolchain_matches_manifest_before_cargo(self):
+        source = SOURCE.read_text()
+        toolchain = tomllib.loads(TOOLCHAIN.read_text())['toolchain']
+        bodies = re.findall(r'private withInstalledToolchain\(.*?\n  \}', source, re.DOTALL)
+        self.assertEqual(len(bodies), 1)
+        body = bodies[0]
+        self.assertIn(".withEnvVariable('RUSTUP_TOOLCHAIN', RUST_TOOLCHAIN)", body)
+        components = re.search(r"\.withExec\(\['rustup', 'component', 'add', '--toolchain', RUST_TOOLCHAIN, ([^\]]+)\]\)", body)
+        self.assertIsNotNone(components)
+        actual = re.findall(r"'([^']+)'", components.group(1))
+        self.assertGreater(len(actual), 0)
+        self.assertEqual(actual, toolchain['components'])
+        self.assertLess(body.index(".withEnvVariable('RUSTUP_TOOLCHAIN'"), body.index(".withExec(['rustup', 'component'"))
+        self.assertLess(body.index(".withExec(['rustup', 'component'"), body.index(".withExec(['cargo', '--version'])"))
 
     def test_run_values_never_enter_cache_volume_keys(self):
         source = SOURCE.read_text()

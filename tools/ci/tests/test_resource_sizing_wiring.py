@@ -242,7 +242,7 @@ class ResourceSizingWiringTests(unittest.TestCase):
         volumes = re.findall(r'const (CARGO_\w*VOLUME) = `\$\{CARGO_CACHE_PREFIX\}-([^`]+)`', source)
         self.assertEqual(len(volumes), 4)
         self.assertEqual(len({key for _, key in volumes}), 4)
-        self.assertIn("RUST_IMAGE.split('-')[0].replace(':', '-')", source)
+        self.assertIn("CARGO_CACHE_PREFIX = `ngg-cargo-target-rust-${RUST_TOOLCHAIN.replaceAll('.', '-')}`", source)
         self.assertEqual(source.count("'debug-mcp'"), 1)
         self.assertEqual(source.count("'release-default'"), 1)
         self.assertIn('CARGO_GENERATED_TYPES_VOLUME', self.method(source, 'rawGeneratedTypes'))

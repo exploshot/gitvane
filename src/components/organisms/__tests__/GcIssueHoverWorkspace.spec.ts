@@ -5,6 +5,7 @@ import { h, nextTick } from 'vue'
 import GcIssueHoverWorkspace from '@/components/organisms/GcIssueHoverWorkspace.vue'
 import GcReviewHeader from '@/components/organisms/GcReviewHeader.vue'
 import GcIssueText from '@/components/molecules/GcIssueText.vue'
+import GcIssueHovercard from '@/components/molecules/GcIssueHovercard.vue'
 import GcCommitGraphRow from '@/components/organisms/GcCommitGraphRow.vue'
 import GcCommitGraphList from '@/components/organisms/GcCommitGraphList.vue'
 import GcCommitDetailPanel from '@/components/organisms/GcCommitDetailPanel.vue'
@@ -32,6 +33,17 @@ const reviewDetailFixture: ProviderReviewDetail = {
   request: { id: '1', number: 7, title: 'Fixture review', body: '', state: 'open', draft: false, author: 'author-user', sourceBranch: 'topic', targetBranch: 'main', headOid: 'b'.repeat(40), baseOid: 'a'.repeat(40), fromFork: false, webUrl: 'https://github.com/octo/repo/pull/7', updatedAt: '', changedFiles: null },
   files: { items: [], nextCursor: null }, comments: { items: [], nextCursor: null }, checks: { items: [], nextCursor: null, diagnostics: [] }, statuses: { items: [], nextCursor: null, diagnostics: [] }, actions: [], diagnostics: [],
 }
+function trackerPreview(summary: string): TrackerIssuePreview {
+  return {
+    connectionId: 'work', issueId: 'NGG-1', summary,
+    project: { key: 'NGG', name: 'GitVane', icon: null },
+    issueType: null, state: null, stateCategory: 'open', priority: null, assignees: [], labels: [],
+    dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null,
+    reporter: null, createdAtMillis: null, updatedAtMillis: null,
+    linkedIssues: [], subtaskProgress: null, estimateMinutes: null,
+    spentMinutes: null, commentCount: null, latestComment: null,
+  }
+}
 const ipc = vi.hoisted(() => ({ listIssueTrackerConnections: vi.fn(), getIssueTrackerBindings: vi.fn(), getIssueTrackerPreview: vi.fn(), warmIssueTrackerPreviews: vi.fn(), cancelIssueTrackerPreview: vi.fn(), openIssueTrackerIssue: vi.fn(), resolveRepositoryProviderLink: vi.fn(), listProviderAccounts: vi.fn(), mapProviderRepository: vi.fn(), getProviderIssue: vi.fn(), listProviderIssues: vi.fn(), openProviderIssueInBrowser: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands: ipc, ISSUE_TRACKER_CONSTANTS: { maxPrefixes: 16 } }))
 vi.mock('@/api/issuePreview', () => ({ getIssueTrackerPreview: ipc.getIssueTrackerPreview, warmIssueTrackerPreviews: ipc.warmIssueTrackerPreviews, cancelIssueTrackerPreview: ipc.cancelIssueTrackerPreview }))
@@ -39,7 +51,6 @@ let visibility: { show: (elements: HTMLElement[]) => void; hide: (elements: HTML
 enableAutoUnmount(afterEach)
 beforeEach(() => {
   vi.useFakeTimers(); setActivePinia(createPinia()); vi.resetAllMocks(); resetProviderAccountsBootstrap()
-  vi.spyOn(useProvidersStore(), 'getIssue')
   vi.spyOn(useIssueTrackerStore(), 'listConnections').mockImplementation(() => ipc.listIssueTrackerConnections())
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   vi.stubGlobal('IntersectionObserver', class implements IntersectionObserver {
@@ -218,9 +229,7 @@ describe('workspace issue integration', () => {
   })
   it('retries a busy tracker hover without another hover event', async () => {
     ipc.getIssueTrackerPreview.mockRejectedValueOnce({ code: 'scheduler_saturated', message: 'Tracker is busy' })
-      .mockResolvedValueOnce({ status: 'ok', data: { kind: 'found', issue: {
-        connectionId: 'work', issueId: 'NGG-1', summary: 'Recovered preview',
-      } as TrackerIssuePreview } })
+      .mockResolvedValueOnce({ status: 'ok', data: { kind: 'found', issue: trackerPreview('Recovered preview') } })
     const wrapper = render('NGG-1')
     await flushPromises()
     await wrapper.get('.issue-pill').trigger('focus')
@@ -252,9 +261,8 @@ describe('workspace issue integration', () => {
     const [failure] = messages.items
     expect(failure?.failure?.code).toBe('scheduler_saturated')
     expect(failure?.action?.disabled?.()).toBe(false)
-    ipc.getIssueTrackerPreview.mockResolvedValue({ status: 'ok', data: { kind: 'found', issue: {
-      connectionId: 'work', issueId: 'NGG-1', summary: 'Recovered after exhaustion',
-    } as TrackerIssuePreview } })
+    ipc.getIssueTrackerPreview.mockResolvedValue({ status: 'ok', data: { kind: 'found',
+      issue: trackerPreview('Recovered after exhaustion') } })
     await messages.act(failure!.id)
     await flushPromises()
     expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(ISSUE_HOVER.busyMaxAttempts + 1)
@@ -704,9 +712,10 @@ describe('workspace issue integration', () => {
       await flushPromises()
       expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
       await wrapper.get('.issue-pill').trigger('focus')
+      expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(1)
       await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
       await flushPromises()
-      expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(1)
+      expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(code === 'scheduler_saturated' ? 2 : 1)
       expect(useMessagesStore().items).toHaveLength(0)
     })
   it('keeps an unavailable repository issue chip scoped to its active tab without preview IPC', async () => {
@@ -843,13 +852,21 @@ describe('workspace issue integration', () => {
     ipc.getIssueTrackerPreview.mockImplementationOnce(() => new Promise(done => { resolve = done }))
     const wrapper = render(); await flushPromises()
     await wrapper.get('.issue-pill').trigger('focus'); await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+    const firstSignal = ipc.getIssueTrackerPreview.mock.calls[0]?.[3] as AbortSignal | undefined
+    expect(firstSignal).toBeDefined()
     useWorkspaceStore().activeTabId = 'two'; await flushPromises()
-    resolve({ status: 'ok', data: { kind: 'notFound', connectionId: 'work', issueId: 'NGG-1' } }); await flushPromises()
-    expect(document.querySelector('[data-issue-hovercard]')).toBeNull()
+    expect(firstSignal?.aborted).toBe(true)
+    resolve({ status: 'ok', data: { kind: 'found', issue: trackerPreview('Old repository preview') } }); await flushPromises()
+    expect(wrapper.findComponent(GcIssueHovercard).exists()).toBe(false)
+    expect(document.querySelector('[data-issue-hovercard]')?.textContent).not.toContain('Old repository preview')
     await wrapper.get('.issue-pill').trigger('focus'); await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs); await flushPromises()
     expect(ipc.getIssueTrackerPreview).toHaveBeenLastCalledWith('/two', 'work', 'NGG-1', expect.any(AbortSignal))
+    const secondSignal = ipc.getIssueTrackerPreview.mock.calls.at(-1)?.[3] as AbortSignal | undefined
+    expect(secondSignal).toBeDefined()
     useIssueTrackerStore().revision += 1; await nextTick()
-    expect(document.querySelector('[data-issue-hovercard]')).toBeNull()
+    expect(secondSignal?.aborted).toBe(true)
+    expect(wrapper.findComponent(GcIssueHovercard).exists()).toBe(false)
+    expect(document.querySelector('[data-issue-hovercard]')?.textContent).not.toContain('Old repository preview')
   })
   it('requires explicit PR repository association and clears it on another review tab', async () => {
     const workspace = useWorkspaceStore()
@@ -1001,12 +1018,13 @@ it('shows GitHub issue chips in a PR title and opens their provider hovercard', 
     default: () => h(GcIssueText, { text: 'Fix #973' }),
   } })
   await flushPromises()
-  expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
+  await vi.waitFor(() => expect(wrapper.findAll('.issue-pill')).toHaveLength(1))
+  expect(ipc.mapProviderRepository).toHaveBeenCalledWith('github', 'owner/repo')
   await wrapper.get('.issue-pill').trigger('focus')
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
   await flushPromises()
   expect(document.querySelector('[data-issue-hovercard]')?.textContent).toContain('Fix issue')
-  expect(useProvidersStore().getIssue).toHaveBeenCalledWith(repository, 973)
+  expect(ipc.getProviderIssue).toHaveBeenCalledWith(repository, 973)
   expect(ipc.listProviderIssues).not.toHaveBeenCalled()
   expect(document.querySelector('[data-issue-hovercard]')?.textContent).toContain('reviewer')
   expect(ipc.getIssueTrackerPreview).not.toHaveBeenCalled()
@@ -1046,7 +1064,8 @@ it.each([
     default: () => h(GcIssueText, { text: 'Fix #973' }),
   } })
   await flushPromises()
-  expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
+  await vi.waitFor(() => expect(wrapper.findAll('.issue-pill')).toHaveLength(1))
+  expect(ipc.mapProviderRepository).toHaveBeenCalledWith('github', 'owner/repo')
   await wrapper.get('.issue-pill').trigger('focus')
   await flushPromises()
   expect(ipc.getProviderIssue).toHaveBeenCalledTimes(1)
@@ -1102,7 +1121,7 @@ it('resolves a PR issue through its connected account with no repository tab', a
   await wrapper.get('.issue-pill').trigger('focus')
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
   await flushPromises()
-  expect(useProvidersStore().getIssue).toHaveBeenCalledWith(repository, 973)
+  expect(ipc.getProviderIssue).toHaveBeenCalledWith(repository, 973)
   expect(document.querySelector('[data-issue-hovercard]')?.textContent).toContain('PR repository issue')
   document.querySelector<HTMLButtonElement>('[data-ui="issue-hover.open"]')?.click()
   await flushPromises()
@@ -1124,7 +1143,7 @@ it('shows an unavailable PR issue hover without a toast when its provider reposi
     default: () => h(GcIssueText, { text: '#973', reference: unavailableProviderReference }),
   } })
   await flushPromises()
-  expect(ipc.mapProviderRepository).toHaveBeenCalledWith('github', 'owner/repo')
+  await vi.waitFor(() => expect(ipc.mapProviderRepository).toHaveBeenCalledWith('github', 'owner/repo'))
   expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
   await wrapper.get('.issue-pill').trigger('focus')
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
@@ -1150,7 +1169,7 @@ it('shows an unavailable PR issue hover when the old project path now belongs to
     default: () => h(GcIssueText, { text: '#973', reference: unavailableProviderReference }),
   } })
   await flushPromises()
-  expect(ipc.mapProviderRepository).toHaveBeenCalledWith('github', 'owner/repo')
+  await vi.waitFor(() => expect(ipc.mapProviderRepository).toHaveBeenCalledWith('github', 'owner/repo'))
   expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
   await wrapper.get('.issue-pill').trigger('focus')
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
@@ -1176,7 +1195,7 @@ it('keeps a linked repository issue unavailable when its numeric project id was 
     default: () => h(GcIssueText, { text: '#973', reference: unavailableProviderReference }),
   } })
   await flushPromises()
-  expect(ipc.mapProviderRepository).toHaveBeenCalledWith('github', 'owner/repo')
+  await vi.waitFor(() => expect(ipc.mapProviderRepository).toHaveBeenCalledWith('github', 'owner/repo'))
   expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
   await wrapper.get('.issue-pill').trigger('focus')
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)

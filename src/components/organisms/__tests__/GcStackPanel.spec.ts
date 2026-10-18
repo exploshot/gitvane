@@ -12,7 +12,6 @@ import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
 import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
-import GcSkeleton from '@/components/molecules/GcSkeleton.vue'
 import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
@@ -626,7 +625,7 @@ describe('GcStackPanel', () => {
 
     expect(wrapper.find('.sp-rail').exists()).toBe(true)
     expect(wrapper.find('.sp-main').exists()).toBe(true)
-    expect(wrapper.findAllComponents(GcSkeleton)).toHaveLength(0)
+    expect(wrapper.findAll('[data-ui="skeleton"]')).toHaveLength(0)
     expect(wrapper.find('[data-stack-list-loading]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-loading]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-empty]').exists()).toBe(false)

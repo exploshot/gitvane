@@ -6,8 +6,10 @@ import { pluralize, pluralNoun } from '@/utils/pluralize'
 // REMOTE_CONSENT_SCHEMA_VERSION, a distinct wire schema from remote connect.
 export const REMOTE_CONSENT_SCHEMA_VERSION = 1
 
+const REMOTE_CONSENT_GRANTS_UNREADABLE_PREFIX = 'remote-consent-grants:unreadable:'
 export const REMOTE_CONSENT_GRANTS_MESSAGE_IDENTITY = {
-  unreadable: (count: number) => `remote-consent-grants:unreadable:${count}`,
+  unreadablePrefix: REMOTE_CONSENT_GRANTS_UNREADABLE_PREFIX,
+  unreadable: (count: number) => `${REMOTE_CONSENT_GRANTS_UNREADABLE_PREFIX}${count}`,
   revoke: (identity: string) => `remote-consent-grants:revoke:${identity}`,
   read: 'remote-consent-grants:read',
   stale: (identity: string) => `remote-consent-grants:stale:${identity}`,

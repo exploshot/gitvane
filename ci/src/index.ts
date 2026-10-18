@@ -15,7 +15,8 @@ const E2E_KEY_PATH = '/run/secrets/incus-client.key'
 const E2E_PUBLIC_KEY_PATH = '/run/gitvane/e2e.pub'
 const E2E_INCUS_PROJECT = 'default'
 const YOUTRACK_TESTS = 'tools/youtrack/tests'
-const RUST_IMAGE = 'rust:1.98-bookworm'
+const RUST_TOOLCHAIN = '1.98.0'
+const RUST_IMAGE = `rust:${RUST_TOOLCHAIN}-bookworm`
 const MOLD_PACKAGE = 'mold=1.10.1+dfsg-1'
 const GIT_CREDENTIAL_VERSION = '2.41.0'
 const GIT_CREDENTIAL_SOURCE = `https://www.kernel.org/pub/software/scm/git/git-${GIT_CREDENTIAL_VERSION}.tar.gz`
@@ -91,7 +92,7 @@ const CARGO_GIT_PATH = '/usr/local/cargo/git'
 const CARGO_GIT_VOLUME = 'ngg-cargo-git'
 const CARGO_TARGET_PATH = '/src/target'
 const CARGO_CONTENT_FRESHNESS = '/src/tools/ci/cargo_cache_freshness.py'
-const CARGO_CACHE_PREFIX = `ngg-cargo-target-${RUST_IMAGE.split('-')[0].replace(':', '-')}`
+const CARGO_CACHE_PREFIX = `ngg-cargo-target-rust-${RUST_TOOLCHAIN.replaceAll('.', '-')}`
 const CARGO_TARGET_VOLUME = `${CARGO_CACHE_PREFIX}-default`
 const CARGO_SHARDED_TEST_VOLUME = `${CARGO_CACHE_PREFIX}-sharded-tests-snapshot-v1`
 const CARGO_GENERATED_TYPES_VOLUME = `${CARGO_CACHE_PREFIX}-generated-types`
@@ -702,8 +703,10 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private withInstalledToolchain(container: Container, source: Directory): Container {
     return container
+      .withEnvVariable('RUSTUP_TOOLCHAIN', RUST_TOOLCHAIN)
       .withFile(`${TOOLCHAIN_PATH}/${TOOLCHAIN_FILE}`, source.file(TOOLCHAIN_FILE))
       .withWorkdir(TOOLCHAIN_PATH)
+      .withExec(['rustup', 'component', 'add', '--toolchain', RUST_TOOLCHAIN, 'rustfmt', 'clippy'])
       .withExec(['cargo', '--version'])
   }
 

@@ -5,18 +5,17 @@ import GcGrantsPanel from '@/components/organisms/GcGrantsPanel.vue'
 import { formatGrantedAt, REPOSITORY_GRANTS_COPY as copy } from '@/constants/repositoryGrants'
 import { useRepositoryGrants } from '@/composables/useRepositoryGrants'
 
-const { grants, authorizing, loading, error, revokingIdentity, staleIdentity, load, revoke, authorize } = useRepositoryGrants()
+const { grants, authorizing, loading, error, revokingIdentity, load, revoke, authorize } = useRepositoryGrants()
 </script>
 
 <template>
   <GcGrantsPanel :grants="grants" :identity="grant => grant.identity"
     :load="load" :revoke="grant => revoke(grant.identity)" :loading="loading"
-    :load-error="error" :stale-identity="staleIdentity"
+    :load-error="error"
     ui="repo.grants" :loading-text="copy.loading" :empty-text="copy.empty"
     :revoke-text="copy.revoke" :revoking-text="copy.revoking"
     :confirm-body="copy.confirmBody" :confirm-cancel="copy.confirmCancel"
-    :confirm-confirm="copy.confirmConfirm" :confirm-title="grant => copy.confirmTitle(grant.canonicalPath)"
-    :stale-notice="copy.staleNotice">
+    :confirm-confirm="copy.confirmConfirm" :confirm-title="grant => copy.confirmTitle(grant.canonicalPath)">
     <template #header>
       <p data-ui="repo.grants.description" class="text-tx2">{{ copy.description }}</p>
       <p class="text-tx2">{{ copy.authorizationHelp }}</p>

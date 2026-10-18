@@ -1,7 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { AGENT_SETTINGS_DEFAULT_CONCURRENCY, AGENT_SETTINGS_MAX_CONCURRENCY, DEFAULT_INTERFACE_SCALE_PERCENT, DEFAULT_UI_FONT_SIZE_PX, INTERFACE_SCALE_STEP_PERCENT, MAX_INTERFACE_SCALE_PERCENT, MIN_INTERFACE_SCALE_PERCENT, SANDBOX_DEFAULT_CPU, SANDBOX_DEFAULT_MEMORY_BYTES, SANDBOX_DEFAULT_OUTPUT_BYTES, SANDBOX_DEFAULT_RUNTIME_SECONDS, SANDBOX_MAX_CPU, SETTINGS_COPY, SETTINGS_TOAST_KEYS } from '@/constants/settings'
+import { AGENT_SETTINGS_DEFAULT_CONCURRENCY, AGENT_SETTINGS_MAX_CONCURRENCY, DEFAULT_INTERFACE_SCALE_PERCENT, DEFAULT_UI_FONT_SIZE_PX, INTERFACE_SCALE_STEP_PERCENT, MAX_INTERFACE_SCALE_PERCENT, MIN_INTERFACE_SCALE_PERCENT, SANDBOX_DEFAULT_CPU, SANDBOX_DEFAULT_MEMORY_BYTES, SANDBOX_DEFAULT_OUTPUT_BYTES, SANDBOX_DEFAULT_RUNTIME_SECONDS, SANDBOX_MAX_CPU, SETTINGS_COPY, SETTINGS_TOAST_KEYS, SETTINGS_VALIDATION_MESSAGE_IDENTITY } from '@/constants/settings'
 import { MESSAGE_COPY } from '@/constants/messages'
 import { useSettingsStore } from '@/stores/settings'
 import { useToastStore } from '@/stores/toasts'
@@ -101,7 +101,7 @@ describe('settings store', () => {
     expect(useMessagesStore().items).toHaveLength(2)
     expect(await settings.setPerformanceValue('graphPageSize', 1000)).toBe(true)
     expect(useMessagesStore().items.map(item => item.key)).toEqual([
-      JSON.stringify([SETTINGS_TOAST_KEYS.save, 'sandboxLimit', 'cpuCount']),
+      SETTINGS_VALIDATION_MESSAGE_IDENTITY.numeric('sandboxing', 'cpuCount'),
     ])
   })
 

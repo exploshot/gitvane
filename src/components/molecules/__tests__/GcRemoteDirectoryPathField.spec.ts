@@ -366,8 +366,7 @@ describe('GcRemoteDirectoryPathField browsing', () => {
     await wrapper.get('input').setValue('/home/')
     wrapper.vm.coordinates = { ...COORDS, host: 'new-host' }
     await nextTick()
-    await Promise.resolve()
-    await nextTick()
+    await flushPromises()
 
     expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toContain('new host unavailable')
     await vi.advanceTimersByTimeAsync(REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS)

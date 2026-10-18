@@ -45,7 +45,7 @@ describe('worktree view patches', () => {
     getWorktreeViewState.mockResolvedValue({ status: 'ok', data: { state: fixture(), recovery: { message: 'Corrupt row removed at /repo/.git/worktrees/topic' } } })
     const { restore, persistence } = setup()
     restore.mockResolvedValue('Saved commit is unavailable')
-    await settle()
+    await vi.waitFor(() => expect(persistence.notice.value).toBe('Saved commit is unavailable'))
     expect(persistence.notice.value).toBe('Saved commit is unavailable')
     expect(persistence.error.value).toBe('The saved workspace view needed repair and was restored where possible.')
     persistence.clearNotice()

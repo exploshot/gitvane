@@ -167,12 +167,13 @@ export function useRemoteDeploymentConsent() {
   }
 
   async function list(): Promise<void> {
+    if (disposed) return
     const generation = ++listGeneration
     const current = () => !disposed && generation === listGeneration
     listing.value = true
     listError.value = null
     try {
-      const result = await useRemoteWorkersStore().readRemoteConsentGrants(current)
+      const result = await useRemoteWorkersStore().readRemoteConsentGrants(current, list)
       if (!current()) return
       if (result.status === 'error') { listError.value = result.error; return }
       grants.value = result.data.grants
@@ -182,6 +183,7 @@ export function useRemoteDeploymentConsent() {
   }
 
   async function revoke(target: RemoteDeploymentTarget, key: string): Promise<boolean> {
+    if (disposed || revokingKey.value !== null) return false
     revokingKey.value = key
     staleKey.value = null
     listError.value = null

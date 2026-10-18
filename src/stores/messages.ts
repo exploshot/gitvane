@@ -51,6 +51,13 @@ function failureIdentity(input: MessageInput): MessageIdentity {
   return { kind: 'message', subject: JSON.stringify([input.severity, text]) }
 }
 
+function sameFailureScope(previous: Message, input: MessageInput): boolean {
+  if (previous.failure === undefined || input.failure === undefined) return true
+  return previous.failure.kind === input.failure.kind
+    && previous.failure.provider === input.failure.provider
+    && previous.failure.repository === input.failure.repository
+}
+
 export const useMessagesStore = defineStore('messages', () => {
   const items = ref<Message[]>([])
   const sequence = ref(0)
@@ -108,9 +115,7 @@ export const useMessagesStore = defineStore('messages', () => {
     const scoped = input.identity !== undefined || input.failure !== undefined || input.severity === 'error'
     const previous = items.value.find(item => scoped
       ? item.identity.kind === identity.kind && item.identity.subject === identity.subject
-        && (input.failure === undefined || item.failure !== undefined
-          && item.failure.kind === input.failure.kind && item.failure.provider === input.failure.provider
-          && item.failure.repository === input.failure.repository)
+        && sameFailureScope(item, input)
         || input.identity === undefined && input.failure === undefined && item.key === input.key
       : item.key === input.key && timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
     if (previous !== undefined) {
@@ -130,8 +135,7 @@ export const useMessagesStore = defineStore('messages', () => {
         const toast = { key: previous.key, kind: input.severity === 'info' ? 'success' as const : input.severity,
           message: `${input.text} (${MESSAGE_COPY.repeated(previous.count)})`, details: input.detail, action: previous.action,
           journaled: true }
-        if (toasts.items.some(item => item.key === previous.key)) toasts.update(toast)
-        else toasts.show(toast)
+        toasts.show(toast)
       } else toasts.remove(previous.key)
       return previous.id
     }

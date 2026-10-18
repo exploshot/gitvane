@@ -1,12 +1,13 @@
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useRemoteDeploymentConsent } from '@/composables/useRemoteDeploymentConsent'
 import { REMOTE_CONSENT_COPY as copy, remoteDeploymentConsentKey } from '@/constants/remoteDeploymentConsent'
 import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
-import type { RemoteDeploymentConsentRequest, RemoteDeploymentTarget } from '@/types/generated/bindings'
+import { useRemoteWorkersStore } from '@/stores/remoteWorkers'
+import type { IpcError, RemoteDeploymentConsentRequest, RemoteDeploymentTarget, Result } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   prepareRemoteDeploymentConsent: vi.fn(),
@@ -38,6 +39,7 @@ beforeEach(() => {
   setActivePinia(createPinia())
   vi.resetAllMocks()
 })
+afterEach(() => vi.restoreAllMocks())
 
 describe('useRemoteDeploymentConsent', () => {
   it('tracks preparation and grant as distinct remote-keyed jobs', async () => {
@@ -108,5 +110,24 @@ describe('useRemoteDeploymentConsent', () => {
     expect(commands.grantRemoteDeploymentConsent).toHaveBeenCalledTimes(1)
     finishGrant({ status: 'ok', data: REQUEST })
     await firstGrant
+  })
+
+  it('prevents another revocation until the active revocation and reload settle', async () => {
+    let finishRevoke!: (value: Result<boolean, IpcError>) => void
+    const workers = useRemoteWorkersStore()
+    const revoke = vi.spyOn(workers, 'revokeRemoteConsentGrant')
+      .mockImplementationOnce(() => new Promise<Result<boolean, IpcError>>(resolve => { finishRevoke = resolve }))
+    vi.spyOn(workers, 'readRemoteConsentGrants').mockResolvedValue({ status: 'ok', data: {
+      schemaVersion: 1, grants: [], unreadableCount: 0,
+    } })
+    const consent = useRemoteDeploymentConsent()
+    const key = remoteDeploymentConsentKey(TARGET)
+    const first = consent.revoke(TARGET, key)
+    expect(consent.revokingKey.value).toBe(key)
+    expect(await consent.revoke(TARGET, key)).toBe(false)
+    expect(revoke).toHaveBeenCalledTimes(1)
+    finishRevoke({ status: 'ok', data: true })
+    expect(await first).toBe(true)
+    expect(consent.revokingKey.value).toBeNull()
   })
 })

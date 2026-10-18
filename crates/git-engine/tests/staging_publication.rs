@@ -21,4 +21,8 @@ fn editor_change_after_preparation_preserves_newer_bytes() {
     assert_eq!(std::fs::read(&target).unwrap(), EDITOR);
     assert!(atomic_write::publish_if_matches(&target, SELECTED, EDITOR).unwrap());
     assert_eq!(std::fs::read(&target).unwrap(), SELECTED);
+
+    let prefixed = directory.path().join("prefixed.txt");
+    atomic_write::publish_prefixed(&prefixed, ORIGINAL, true, "gitvane-test-").unwrap();
+    assert_eq!(std::fs::read(prefixed).unwrap(), ORIGINAL);
 }

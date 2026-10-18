@@ -836,6 +836,26 @@ fn prune_finishes_a_legacy_staging_root_with_only_finder_metadata() {
     );
 }
 
+#[test]
+fn prune_preserves_unowned_staging_beside_the_main_checkout() {
+    let parent = tempfile::tempdir().expect("isolated checkout parent");
+    let fixture = build_fixture_at(parent.path().join("repository"));
+    let unrelated_root = parent.path().join(REMOVAL_STAGING_DIRECTORY);
+    std::fs::create_dir(&unrelated_root).expect("unrelated root");
+    let finder_file = unrelated_root.join(MACOS_FINDER_FILE);
+    std::fs::write(&finder_file, b"finder").expect("unrelated metadata");
+    let sibling = parent.path().join(format!("{CHECKOUT_STAGING_PREFIX}unowned"));
+    std::fs::create_dir(&sibling).expect("unowned sibling");
+    let ambient_entries = std::fs::read_dir(parent.path()).expect("checkout parent").count();
+    assert!(ambient_entries > 1);
+
+    let result = git_engine::prune_worktrees(repo_path(&fixture)).expect("prune must report");
+
+    assert_eq!(std::fs::read(&finder_file).expect("unrelated metadata preserved"), b"finder");
+    assert!(sibling.is_dir());
+    assert!(result.staged_path_outcomes.is_empty());
+}
+
 #[cfg(unix)]
 #[test]
 fn prune_reports_exhausted_legacy_root_removal() {

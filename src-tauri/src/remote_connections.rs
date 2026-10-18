@@ -1875,7 +1875,6 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "worktree_remove_locked" => Ok(IpcErrorCode::WorktreeRemoveLocked),
         "worktree_remove_symlink" => Ok(IpcErrorCode::WorktreeRemoveSymlink),
         "worktree_staged_deletion_failed" => Ok(IpcErrorCode::WorktreeStagedDeletionFailed),
-        "worktree_prune_requires_attention" => Ok(IpcErrorCode::WorktreePruneRequiresAttention),
         "worktree_branch_checked_out" => Ok(IpcErrorCode::Worktree),
         "revert_refused" => Ok(IpcErrorCode::RevertRefused),
         "revert_mainline_required" => Ok(IpcErrorCode::RevertMainlineRequired),

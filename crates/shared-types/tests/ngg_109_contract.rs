@@ -999,6 +999,33 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
     );
     check!(WorktreeUnavailableReason, WorktreeUnavailableReason::PermissionDenied, []);
     check!(
+        WorktreePruneResult,
+        WorktreePruneResult {
+            pruned_registrations: vec![],
+            recovered_staged_paths: vec!["/tmp/recovered".into()],
+            unrecovered_staged_paths: vec!["/tmp/attention".into()],
+            staged_path_outcomes: vec![StagedPathOutcome {
+                path: "/tmp/recovered".into(),
+                status: StagedPathStatus::Completed,
+            }],
+        },
+        [
+            "prunedRegistrations",
+            "recoveredStagedPaths",
+            "stagedPathOutcomes",
+            "unrecoveredStagedPaths",
+        ]
+    );
+    check!(
+        StagedPathOutcome,
+        StagedPathOutcome {
+            path: "/tmp/attention".into(),
+            status: StagedPathStatus::RequiresAttention
+        },
+        ["path", "status"]
+    );
+    check!(StagedPathStatus, StagedPathStatus::Completed, []);
+    check!(
         ConflictEditorHunk,
         ConflictEditorHunk { start_line: 0, end_line: 1 },
         ["endLine", "startLine"]

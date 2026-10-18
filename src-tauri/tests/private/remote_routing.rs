@@ -2262,7 +2262,6 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("worktree_remove_locked", IpcErrorCode::WorktreeRemoveLocked),
         ("worktree_remove_symlink", IpcErrorCode::WorktreeRemoveSymlink),
         ("worktree_staged_deletion_failed", IpcErrorCode::WorktreeStagedDeletionFailed),
-        ("worktree_prune_requires_attention", IpcErrorCode::WorktreePruneRequiresAttention),
         ("worktree_branch_checked_out", IpcErrorCode::Worktree),
         ("revert_refused", IpcErrorCode::RevertRefused),
         ("revert_mainline_required", IpcErrorCode::RevertMainlineRequired),

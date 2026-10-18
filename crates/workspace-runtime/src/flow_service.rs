@@ -227,6 +227,7 @@ impl FlowService {
         .await;
         let settled = self.settle_drive(execution, driven).await;
         driver.acknowledge(&settled);
+        drop(driver);
         settled
     }
 

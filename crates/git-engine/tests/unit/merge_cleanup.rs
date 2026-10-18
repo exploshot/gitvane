@@ -324,9 +324,11 @@ fn snapshot_removal_has_no_redundant_bound_all_entry_point() {
         })
         .collect::<Vec<_>>();
     assert!(public_removers.len() >= 5);
-    assert!(public_removers
-        .iter()
-        .all(|function| function.sig.ident.to_string() != "remove_snapshot_directory_bound_all"));
+    assert!(
+        public_removers
+            .iter()
+            .all(|function| function.sig.ident != "remove_snapshot_directory_bound_all")
+    );
 }
 
 #[cfg(unix)]

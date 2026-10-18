@@ -5,11 +5,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcSubmoduleInspector from '@/components/organisms/GcSubmoduleInspector.vue'
-import { useMessagesStore } from '@/stores/messages'
 import {
   SUBMODULE_CHECKOUT_LABELS,
   SUBMODULE_COPY,
-  SUBMODULE_DIRTY_UNKNOWN_LABELS,
   SUBMODULE_HEAD_LABELS,
   SUBMODULE_PRESENCE_LABELS,
   SUBMODULE_REFUSAL_LABELS,
@@ -18,6 +16,7 @@ import {
   available, entry, inspection, subtreeEntry,
   CHILD_OID, HEAD_OID, INDEX_OID, OURS_OID, THEIRS_OID, SPLIT_OID, SYNC_OID,
 } from '@/composables/__tests__/submoduleFixtures'
+import { useMessagesStore } from '@/stores/messages'
 import type { IpcError, SubmoduleEntry, SubmoduleInspection, SubmoduleIssue, SubtreeEntry } from '@/types/generated/bindings'
 import type { SubmoduleLoadState } from '@/composables/useSubmodules'
 
@@ -70,7 +69,6 @@ function shownTooltip(): HTMLElement {
   return tooltip
 }
 
-// GcModal teleports to <body>, outside the mounted wrapper's element tree.
 function teleportedNode(name: string): HTMLElement {
   const node = document.querySelector<HTMLElement>(`[data-ui="submodule-inspector.${name}"]`)
   if (node === null) throw new Error(`Expected a visible ${name}`)
@@ -124,7 +122,7 @@ describe('submodule inspector', () => {
     expect(hook(wrapper, 'dirty-counts').text()).toContain(SUBMODULE_COPY.staged(1))
     expect(hook(wrapper, 'dirty-counts').text()).toContain(SUBMODULE_COPY.untracked(3))
     expect(wrapper.find('[data-ui="submodule-inspector.dirty-truncated"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text === SUBMODULE_COPY.dirtyTruncated)).toBe(true)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('states an unknown pin comparison instead of guessing a match', () => {
@@ -138,8 +136,8 @@ describe('submodule inspector', () => {
     const checkout = available({ dirty: { kind: 'unknown', reason: 'contentFiltersUnsupported' } })
     const wrapper = render({ inspection: inspection({ checkout }) })
     expect(hook(wrapper, 'dirty-unknown').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text === SUBMODULE_DIRTY_UNKNOWN_LABELS.contentFiltersUnsupported)).toBe(true)
     expect(hook(wrapper, 'dirty-counts').exists()).toBe(false)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it.each([
@@ -151,7 +149,6 @@ describe('submodule inspector', () => {
     const wrapper = render({ entry: entry({ presence }), inspection: inspection({ entry: entry({ presence }), checkout }) })
     if (presence.kind === 'refused') {
       expect(hook(wrapper, 'presence').text()).toBe('')
-      expect(useMessagesStore().items.some(item => item.text === SUBMODULE_REFUSAL_LABELS[presence.reason])).toBe(true)
     } else expect(hook(wrapper, 'presence').text()).toContain(SUBMODULE_PRESENCE_LABELS[presence.kind])
     expect(hook(wrapper, 'checkout').text()).toContain(SUBMODULE_CHECKOUT_LABELS[checkout.kind])
     expect(hook(wrapper, 'open').exists()).toBe(false)

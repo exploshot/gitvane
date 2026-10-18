@@ -13,7 +13,7 @@ import { SUBMODULE_COPY as copy, SUBTREE_DEFAULT_REF } from '@/constants/submodu
 import { validateSubtreeRemoteUrl } from '@/composables/useSubmodules'
 import type { SubmoduleLoadState } from '@/composables/useSubmodules'
 import type { IpcError, SubtreeEntry } from '@/types/generated/bindings'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useSubmoduleOperationsStore } from '@/stores/submoduleOperations'
 
 const props = defineProps<{
   namespace: string
@@ -25,7 +25,7 @@ const props = defineProps<{
   repoPath?: string | null
 }>()
 const emit = defineEmits<{ pull: [prefix: string, remoteUrl: string, gitRef: string, squash: boolean] }>()
-const tasks = useBackgroundTasksStore()
+const operations = useSubmoduleOperationsStore()
 
 interface SubtreeFormState {
   remoteUrl: string
@@ -67,12 +67,7 @@ watch([() => props.repoPath, () => props.subtrees], ([repoPath, list]) => {
 function pull(subtree: SubtreeEntry): void {
   if (props.isPullPending(subtree.prefix)) return
   const state = stateByPrefix[subtree.prefix]
-  const validation = validateSubtreeRemoteUrl(state.remoteUrl)
-  if (validation !== null) {
-    tasks.recordFailure({ kind: 'component-progress', repoPath: props.repoPath,
-      subject: copy.subtreesHeading, identityKey: subtree.prefix }, validation, null, true)
-    return
-  }
+  if (!operations.validatePull(state.remoteUrl, props.repoPath, subtree.prefix)) return
   emit('pull', subtree.prefix, state.remoteUrl, state.ref, state.squash)
 }
 </script>

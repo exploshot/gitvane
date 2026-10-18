@@ -3,6 +3,8 @@ import { createPinia } from 'pinia'
 import { describe, expect, it } from 'vitest'
 import GcSettingsPerformance from '@/components/organisms/GcSettingsPerformance.vue'
 import { PERFORMANCE_FIELDS } from '@/constants/performance'
+import { NUMERIC_SETTING_COPY, SETTINGS_VALIDATION_MESSAGE_IDENTITY } from '@/constants/settings'
+import { useMessagesStore } from '@/stores/messages'
 import { useSettingsStore } from '@/stores/settings'
 
 describe('GcSettingsPerformance', () => {
@@ -27,5 +29,20 @@ describe('GcSettingsPerformance', () => {
     expect(wrapper.get('#refreshIntervalMs').element.nextElementSibling?.textContent).toBe('s')
     expect(wrapper.text()).toContain('5–120 s · default 15 s')
     expect(wrapper.find('button').exists()).toBe(false)
+  })
+
+  it('publishes invalid numeric input once through settings', async () => {
+    const pinia = createPinia()
+    useSettingsStore(pinia).loaded = true
+    const wrapper = mount(GcSettingsPerformance, { global: { plugins: [pinia] } })
+    const input = wrapper.get('#graphPageSize')
+    await input.setValue('bad')
+    await input.trigger('blur')
+    expect(useMessagesStore(pinia).items).toHaveLength(1)
+    expect(useMessagesStore(pinia).items[0]).toMatchObject({
+      key: SETTINGS_VALIDATION_MESSAGE_IDENTITY.numeric('performance', 'graphPageSize'),
+      severity: 'error', text: NUMERIC_SETTING_COPY.invalid, count: 1,
+    })
+    wrapper.unmount()
   })
 })

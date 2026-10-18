@@ -1,10 +1,13 @@
 import { defineStore } from 'pinia'
+import { isTauri } from '@tauri-apps/api/core'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 
 import { errorMessage, toIpcError } from '@/utils/ipcError'
 import { applyCloneUpdate, buildCloneRequest, cancelCloneJob, cloneBackgroundTasksFor, registerCloneBackgroundTask, TERMINAL_STATUSES, updateCloneBackgroundTask } from '@/stores/cloneShared'
 import { LOCAL_CLONE_COPY, LOCAL_CLONE_FAILURE_COPY, LOCAL_CLONE_LISTENER_TASK_KEY, LOCAL_CLONE_TASK_SCOPE } from '@/constants/localClone'
 import { CLONE_MODAL_COPY } from '@/constants/clone'
-import { remoteCloneErrorMessage } from '@/constants/remoteClone'
+import { LOCAL_CLONE_PROGRESS_EVENT, remoteCloneErrorMessage } from '@/constants/remoteClone'
+import { isLocalCloneProgressEvent } from '@/composables/remoteCloneEvents'
 import { useMessagesStore } from '@/stores/messages'
 import { commands } from '@/api/ipcCommands'
 import { useRecentRepositories } from '@/stores/recentRepositories'
@@ -42,6 +45,17 @@ export const useLocalCloneStore = defineStore('localClone', {
     },
   },
   actions: {
+    async subscribeProgress(isActive: () => boolean): Promise<() => void> {
+      if (!isTauri()) return () => {}
+      try {
+        return await getCurrentWindow().listen<unknown>(LOCAL_CLONE_PROGRESS_EVENT, event => {
+          if (isActive() && isLocalCloneProgressEvent(event.payload)) this.applyProgressEvent(event.payload)
+        })
+      } catch {
+        if (isActive()) this.reportListenerFailure()
+        return () => {}
+      }
+    },
     async pickDestination(isCurrent: () => boolean): Promise<string | null> {
       try {
         const result = await commands.pickCloneDestination()

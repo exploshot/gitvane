@@ -104,8 +104,8 @@ describe('GcDestructiveConfirmation', () => {
     const checkedRef = 'refs/remotes/origin/main'
     const wrapper = mountConfirmation({ kind: 'deleteLocalBranch', branchName: BRANCH_NAME, merged: false, checkedRef })
     expect(wrapper.get('[data-ui="destructive-confirmation.description"]').text()).toBe(LOCAL_DELETE_COPY.description(BRANCH_NAME))
-    expect(wrapper.find('[data-ui="branch-action.unmerged-warning"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text === LOCAL_DELETE_COPY.unmerged(BRANCH_NAME, checkedRef))).toBe(true)
+    expect(wrapper.get('[data-ui="destructive-confirmation.unmerged"]').text()).toBe(LOCAL_DELETE_COPY.unmerged(BRANCH_NAME, checkedRef))
+    expect(useMessagesStore().items).toHaveLength(0)
     await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
     expect(wrapper.emitted('confirm')).toHaveLength(1)
   })
@@ -133,8 +133,8 @@ describe('GcDestructiveConfirmation', () => {
       const wrapper = mountConfirmation(OPERATIONS[kind], { consequence })
       const text = wrapper.text()
       expect(text).toContain(DESTRUCTIVE_CONFIRMATION_COPY.titles[kind])
-      expect(text).not.toContain(DESTRUCTIVE_CONFIRMATION_COPY.warning)
-      expect(useMessagesStore().items.some(item => item.text === DESTRUCTIVE_CONFIRMATION_COPY.warning)).toBe(true)
+      expect(wrapper.get('[data-ui="destructive-confirmation.warning"]').text()).toBe(DESTRUCTIVE_CONFIRMATION_COPY.warning)
+      expect(useMessagesStore().items).toHaveLength(0)
       const populated = [
         ['discardedCommits', consequence.discardedCommits.length],
         ['deletedRefs', consequence.deletedRefs.length],
@@ -168,22 +168,24 @@ describe('GcDestructiveConfirmation', () => {
       consequence: makeConsequence(OPERATIONS.removeWorktreeWithBranch, { removedWorktreePaths: [WORKTREE_PATH], blockers: [...blockers] }),
     })
     expect(blockers.length).toBeGreaterThanOrEqual(MINIMUM_VARIANTS)
-    expect(wrapper.findAll('[data-ui="destructive-confirmation.blocker"]')).toHaveLength(0)
-    expect(useMessagesStore().items.some(item => item.text === DESTRUCTIVE_CONFIRMATION_COPY.blockers.branchUnmerged(BRANCH_NAME, 'refs/remotes/origin/main'))).toBe(true)
-    expect(useMessagesStore().items.some(item => item.text === DESTRUCTIVE_CONFIRMATION_COPY.blockers.branchCheckedOutElsewhere(WORKTREE_PATH))).toBe(true)
+    expect(wrapper.findAll('[data-ui="destructive-confirmation.blocker"]')).toHaveLength(blockers.length)
+    expect(wrapper.text()).toContain(DESTRUCTIVE_CONFIRMATION_COPY.blockers.branchUnmerged(BRANCH_NAME, 'refs/remotes/origin/main'))
+    expect(wrapper.text()).toContain(DESTRUCTIVE_CONFIRMATION_COPY.blockers.branchCheckedOutElsewhere(WORKTREE_PATH))
+    expect(useMessagesStore().items).toHaveLength(0)
     expect(wrapper.get('[data-ui="destructive-confirmation.confirm"]').attributes('disabled')).toBeDefined()
   })
 
   it('names the checked upstream in a worktree branch blocker', () => {
-    mountConfirmation(OPERATIONS.removeWorktreeWithBranch, {
+    const wrapper = mountConfirmation(OPERATIONS.removeWorktreeWithBranch, {
       consequence: makeConsequence(OPERATIONS.removeWorktreeWithBranch, {
         blockers: [{ kind: 'branchUnmerged', branchName: BRANCH_NAME,
           checkedRef: 'refs/remotes/origin/main' }],
       }),
     })
 
-    expect(useMessagesStore().items.some(item => item.text ===
-      'feature is not merged into refs/remotes/origin/main.')).toBe(true)
+    expect(wrapper.get('[data-ui="destructive-confirmation.blocker"]').text()).toBe(
+      DESTRUCTIVE_CONFIRMATION_COPY.blockers.branchUnmerged(BRANCH_NAME, 'refs/remotes/origin/main'))
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('lists ignored output as discarded in a worktree removal confirmation', () => {
@@ -225,8 +227,8 @@ describe('GcDestructiveConfirmation', () => {
       consequence: makeConsequence(OPERATIONS.resetHard, { discardedCommits: [childCommit], truncated: true }),
       error: { code: 'reset_refused', message: 'the branch moved' },
     })
-    expect(wrapper.find('[data-ui="destructive-confirmation.truncated"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text === DESTRUCTIVE_CONFIRMATION_COPY.truncated)).toBe(true)
+    expect(wrapper.get('[data-ui="destructive-confirmation.truncated"]').text()).toBe(DESTRUCTIVE_CONFIRMATION_COPY.truncated)
+    expect(useMessagesStore().items).toHaveLength(0)
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
     expect(useMessagesStore().items.some(item => item.text === 'the branch moved')).toBe(false)
 
@@ -306,6 +308,10 @@ describe('useDestructiveConfirmation', () => {
     expect(previewDestructiveOperation).toHaveBeenCalledWith(REPO_PATH, OPERATIONS.dropCommit)
     expect(confirmation.state.value?.consequence).toEqual(CONSEQUENCES.dropCommit)
     expect(confirmation.state.value?.pending).toBe(false)
+    const warnings = useMessagesStore().items.filter(item => item.text === DESTRUCTIVE_CONFIRMATION_COPY.warning)
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]?.severity).toBe('warning')
+    expect(warnings[0]?.identity.subject).toBe(JSON.stringify([REPO_PATH, OPERATIONS.dropCommit]))
 
     await confirmation.confirm()
     expect(handler).toHaveBeenCalledWith(OPERATIONS.dropCommit)

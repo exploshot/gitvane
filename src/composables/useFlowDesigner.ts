@@ -1,10 +1,11 @@
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { computed, nextTick, onBeforeUnmount, toRaw, watch, type Ref } from 'vue';
-import { FlowApiError, exportFlowYaml, getFlow, parseFlowYaml, renderFlowYaml, simulateFlow, validateFlow } from '@/api/flows';
+import { FlowApiError } from '@/api/flows';
 import { layoutFlow } from '@/composables/flowLayout';
-import { FLOW_CANVAS, FLOW_COPY, FLOW_DEFAULT_CONCURRENCY, FLOW_DEFAULT_ROLE, FLOW_DEFAULT_RETRIES, FLOW_MAX_POSITION, FLOW_MAX_RETRIES, FLOW_NODE_TYPES, FLOW_PROVIDERS, FLOW_VALIDATION_COPY, FLOW_WORKSPACE, FLOW_YAML_VALIDATION_DELAY_MS } from '@/constants/flows';
+import { FLOW_CANVAS, FLOW_COPY, FLOW_DEFAULT_CONCURRENCY, FLOW_DEFAULT_ROLE, FLOW_DEFAULT_RETRIES, FLOW_MAX_POSITION, FLOW_MAX_RETRIES, FLOW_NODE_TYPES, FLOW_PROVIDERS, FLOW_VALIDATION_COPY, FLOW_WORKSPACE, FLOW_YAML_VALIDATION_DELAY_MS, flowValidationErrorText } from '@/constants/flows';
 import type { FlowDefinition, FlowExecution, FlowNodeType, FlowRecord, FlowSimulation } from '@/types/generated/bindings';
 import type { NodeCanvasGraph, NodeCanvasNode } from '@/types/nodeCanvas';
+import { useFlowWorkspaceOperationsStore } from '@/stores/flowWorkspaceOperations';
 
 
 type FlowNode = FlowDefinition['nodes'][number]
@@ -12,6 +13,7 @@ type FlowEdge = FlowDefinition['edges'][number]
 type FlowTab = 'overview' | 'designer' | 'runs' | 'simulations' | 'versions'
 
 interface FlowDesignerContext {
+  repositoryPath: () => string | null
   draft: Ref<FlowDefinition | null>
   editor: Ref<'visual' | 'yaml'>
   selectedNodeId: Ref<string | null>
@@ -35,15 +37,19 @@ interface FlowDesignerContext {
   operationError: Ref<string | null>
   availableExecutions: () => FlowExecution[]
   selectedExecution: () => FlowExecution | null
-  persistDraft: () => Promise<FlowRecord | null>
 }
 
 export function useFlowDesigner(context: FlowDesignerContext) {
 const { draft, editor, selectedNodeId, labelInput, yamlText, yamlError, yamlErrorLine, validationError,
   validating, pending, versionYaml, choices, simulation, simulationStep, clipboard, past, future,
-  dirty, tab, record, operationError, persistDraft } = context
+  dirty, tab, record, operationError } = context
 const availableExecutions = computed(context.availableExecutions)
 const selectedExecution = computed(context.selectedExecution)
+const flowOperations = useFlowWorkspaceOperationsStore()
+let disposed = false
+function designerCurrent(repository: string | null, current: () => boolean): () => boolean {
+  return () => !disposed && current() && context.repositoryPath() === repository
+}
 let yamlValidationTimer: ReturnType<typeof setTimeout> | null = null
 let yamlValidationGeneration = 0
 function yamlLine(error: unknown): number {
@@ -59,7 +65,7 @@ watch(yamlText, value => {
   }
   const generation = yamlValidationGeneration
   yamlValidationTimer = setTimeout(() => {
-    void parseFlowYaml(value).then(parsed => {
+    void flowOperations.inspectYaml(value).then(parsed => {
       if (generation === yamlValidationGeneration) yamlErrorLine.value = parsed.id === draft.value?.id ? null : 1
     }).catch(error => {
       if (generation === yamlValidationGeneration) yamlErrorLine.value = yamlLine(error)
@@ -124,7 +130,7 @@ const canvasGraph = computed<NodeCanvasGraph>(() => {
 
 function errorText(error: unknown): string {
   if (error instanceof FlowApiError) {
-    return FLOW_VALIDATION_COPY[error.ipcError.code] ?? FLOW_COPY.operationFailed
+    return flowValidationErrorText(error.ipcError.code)
   }
   return FLOW_COPY.operationFailed
 }
@@ -321,9 +327,12 @@ function setNodeSetting(key: 'role' | 'provider' | 'concurrency' | 'workspace' |
 }
 
 async function switchEditor(next: 'visual' | 'yaml'): Promise<void> {
-  if (next === 'yaml' && draft.value !== null) {
+  const definition = draft.value
+  if (next === 'yaml' && definition !== null) {
     try {
-      yamlText.value = await renderFlowYaml(draft.value)
+      const repository = context.repositoryPath()
+      yamlText.value = await flowOperations.renderYaml(repository, definition,
+        designerCurrent(repository, () => draft.value === definition))
       yamlError.value = null
     } catch (error) {
       yamlError.value = errorText(error)
@@ -337,13 +346,12 @@ async function applyYaml(): Promise<void> {
   if (current === null) return
   yamlError.value = null
   yamlErrorLine.value = null
+  const repository = context.repositoryPath()
+  const isCurrent = designerCurrent(repository, () => draft.value === current)
   try {
-    const parsed = await parseFlowYaml(yamlText.value)
-    if (parsed.id !== current.id) {
-      yamlError.value = FLOW_VALIDATION_COPY.flow_identity
-      yamlErrorLine.value = 1
-      return
-    }
+    const parsed = await flowOperations.parseYamlForFlow(repository, yamlText.value,
+      current.id, isCurrent)
+    if (!isCurrent()) return
     edit(definition => {
       definition.name = parsed.name
       definition.limits = parsed.limits
@@ -352,15 +360,19 @@ async function applyYaml(): Promise<void> {
     })
     editor.value = 'visual'
   } catch (error) {
+    if (!isCurrent()) return
     yamlError.value = errorText(error)
     yamlErrorLine.value = yamlLine(error)
   }
 }
 
 async function showVersionYaml(number: number): Promise<void> {
-  if (record.value === null) return
+  const current = record.value
+  if (current === null) return
   try {
-    versionYaml.value = { ...versionYaml.value, [number]: await exportFlowYaml(record.value.summary.id, number) }
+    const repository = context.repositoryPath()
+    versionYaml.value = { ...versionYaml.value, [number]: await flowOperations.exportVersionYaml(repository,
+      current.summary.id, number, designerCurrent(repository, () => record.value === current)) }
   } catch (error) {
     operationError.value = errorText(error)
   }
@@ -379,16 +391,18 @@ function copyVersion(number: number): void {
 }
 
 async function runSimulation(): Promise<void> {
-  if (draft.value === null || !canSaveVersion.value || pending.value) return
+  const definition = draft.value
+  if (definition === null || !canSaveVersion.value || pending.value) return
   pending.value = true
   operationError.value = null
   try {
-    await validateFlow(draft.value)
-    const saved = await persistDraft()
-    if (saved === null) return
-    simulation.value = await simulateFlow(saved.summary.id, choices.value)
+    const repository = context.repositoryPath()
+    const result = await flowOperations.runSimulation(repository, clone(definition), choices.value,
+      designerCurrent(repository, () => draft.value !== null))
+    simulation.value = result.simulation
     simulationStep.value = 0
-    record.value = await getFlow(saved.summary.id)
+    record.value = result.record
+    if (draft.value !== null && JSON.stringify(draft.value) === JSON.stringify(definition)) dirty.value = false
   } catch (error) {
     operationError.value = errorText(error)
   } finally {
@@ -404,7 +418,9 @@ watch(draft, value => {
     return
   }
   validating.value = true
-  void validateFlow(value).then(() => {
+  const repository = context.repositoryPath()
+  void flowOperations.validateDraft(repository, value,
+    designerCurrent(repository, () => generation === validationGeneration)).then(() => {
     if (generation === validationGeneration) validationError.value = null
   }).catch(error => {
     if (generation === validationGeneration) validationError.value = errorText(error)
@@ -413,7 +429,8 @@ watch(draft, value => {
   })
   if (editor.value === 'visual') {
     const renderGeneration = ++yamlGeneration
-    void renderFlowYaml(value).then(yaml => {
+    void flowOperations.renderYaml(repository, value,
+      designerCurrent(repository, () => renderGeneration === yamlGeneration)).then(yaml => {
       if (renderGeneration === yamlGeneration) yamlText.value = yaml
     }).catch(error => {
       if (renderGeneration === yamlGeneration) yamlError.value = errorText(error)
@@ -422,6 +439,10 @@ watch(draft, value => {
 }, { deep: false })
 
 onBeforeUnmount(() => {
+  disposed = true
+  yamlValidationGeneration += 1
+  validationGeneration += 1
+  yamlGeneration += 1
   if (yamlValidationTimer !== null) clearTimeout(yamlValidationTimer)
 })
 return {

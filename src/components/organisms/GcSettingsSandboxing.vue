@@ -6,9 +6,8 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcSettingsRow from '@/components/molecules/GcSettingsRow.vue'
 import GcSegmentedControl from '@/components/atoms/GcSegmentedControl.vue'
 import GcNumericSetting from '@/components/molecules/GcNumericSetting.vue'
-import { AGENT_NETWORK_OPTIONS, GUEST_LAYER_COPY as layerCopy, GUEST_LAYER_ROWS, NUMERIC_SETTING_COPY, SANDBOX_FALLBACK_REASONS, SANDBOX_DEFAULT_CPU, SANDBOX_DEFAULT_MEMORY_BYTES, SANDBOX_DEFAULT_OUTPUT_BYTES, SANDBOX_DEFAULT_RUNTIME_SECONDS, SANDBOX_MAX_CPU, SANDBOX_MAX_MEMORY_BYTES, SANDBOX_MAX_OUTPUT_BYTES, SANDBOX_MAX_RUNTIME_SECONDS, SANDBOX_MIN_CPU, SANDBOX_MIN_MEMORY_BYTES, SANDBOX_MIN_OUTPUT_BYTES, SANDBOX_MIN_RUNTIME_SECONDS, SANDBOX_SETTINGS_COPY as copy, SETTINGS_TOAST_KEYS } from '@/constants/settings'
+import { AGENT_NETWORK_OPTIONS, GUEST_LAYER_COPY as layerCopy, GUEST_LAYER_ROWS, SANDBOX_FALLBACK_REASONS, SANDBOX_DEFAULT_CPU, SANDBOX_DEFAULT_MEMORY_BYTES, SANDBOX_DEFAULT_OUTPUT_BYTES, SANDBOX_DEFAULT_RUNTIME_SECONDS, SANDBOX_MAX_CPU, SANDBOX_MAX_MEMORY_BYTES, SANDBOX_MAX_OUTPUT_BYTES, SANDBOX_MAX_RUNTIME_SECONDS, SANDBOX_MIN_CPU, SANDBOX_MIN_MEMORY_BYTES, SANDBOX_MIN_OUTPUT_BYTES, SANDBOX_MIN_RUNTIME_SECONDS, SANDBOX_SETTINGS_COPY as copy } from '@/constants/settings'
 import { useSettingsStore } from '@/stores/settings'
-import { useToastStore } from '@/stores/toasts'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import GcSettingsUserLayers from '@/components/organisms/GcSettingsUserLayers.vue'
 import { useGuestLayers } from '@/composables/useGuestLayers'
@@ -16,7 +15,6 @@ import type { GuestLayerViewState } from '@/stores/guestLayers'
 import type { StatusTone } from '@/constants/shell'
 
 const settings = useSettingsStore()
-const toasts = useToastStore()
 const layers = useGuestLayers()
 function layerTone(state: GuestLayerViewState): StatusTone {
   if (state === 'installed') return 'success'
@@ -52,9 +50,6 @@ const effectiveDescription = computed(() => {
     ? copy.fallbackSummary(fallback.value) : fallback.value
   return settings.agentStatus?.effectiveBackend === 'osSandbox' ? copy.osSandboxHint : undefined
 })
-function invalid(): void {
-  toasts.show({ key: SETTINGS_TOAST_KEYS.save, kind: 'error', message: NUMERIC_SETTING_COPY.invalid })
-}
 </script>
 
 <template>
@@ -92,7 +87,7 @@ function invalid(): void {
       :description="field.key === 'runtimeSeconds' ? copy.processRuntime : undefined"
       :value="settings.settings.sandboxing[field.key]" :default-value="field.defaultValue" :min="field.min" :max="field.max"
       :unit="field.unit" :disabled="!ready || (settings.agentStatus?.effectiveBackend !== 'microVm' && field.key !== 'runtimeSeconds')"
-      @change="settings.setSandboxLimit(field.key, $event)" @invalid="invalid" />
+      @change="settings.setSandboxLimit(field.key, $event)" @invalid="settings.rejectNumericSetting('sandboxing', field.key)" />
   </GcSettingsGroup>
   <GcSettingsUserLayers />
 </template>

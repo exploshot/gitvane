@@ -91,7 +91,6 @@ export function useWorktreeActions() {
       actionError.value = result.error
     } else {
       notice.value = locked ? WORKTREE_COPY.lockedNotice(worktreePath) : WORKTREE_COPY.unlockedNotice(worktreePath)
-      if (path !== null) repository.publishWorktreeActionNotice(path, notice.value)
       await repository.loadWorktrees()
     }
     if (attempt === epoch) pending.value = false
@@ -118,7 +117,6 @@ export function useWorktreeActions() {
     if (result.status === 'ok') {
       if (current) {
         notice.value = WORKTREE_COPY.removedWithBranch(worktreePath, branchName)
-        repository.publishWorktreeActionNotice(owner.path, notice.value)
       }
       if (removalOwnerTabIsLive(owner)) await repository.loadWorktrees(owner.tabId)
       return

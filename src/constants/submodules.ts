@@ -14,6 +14,25 @@ import type {
   SubmoduleUrlScheme,
 } from '@/types/generated/bindings'
 
+export const SUBMODULE_MESSAGE_IDENTITY = {
+  kind: 'submodule-inspection',
+  failureKey: (repository: string | null, operation: string, code: string) => `submodule:${repository}:${operation}:${code}`,
+  failureSubject: (repository: string | null, operation: string, code: string) => JSON.stringify([repository, operation, code]),
+  issueKey: (repository: string, path: string | null, reason: string) => `submodule-issue:${repository}:${path ?? ''}:${reason}`,
+  issueSubject: (repository: string, path: string | null, reason: string) => `${repository}:issue:${path ?? ''}:${reason}`,
+  presenceKey: (repository: string, path: string) => `submodule-presence:${repository}:${path}`,
+  presenceSubject: (repository: string, path: string) => `${repository}:presence:${path}`,
+  truncationKey: (repository: string) => `submodule-truncation:${repository}`,
+  truncationSubject: (repository: string) => `${repository}:truncation`,
+  checkoutKey: (repository: string, path: string, reason: string) => `submodule-checkout:${repository}:${path}:${reason}`,
+  checkoutSubject: (repository: string, path: string, reason: string) => `${repository}:checkout:${path}:${reason}`,
+  dirtyTruncatedKey: (repository: string, path: string) => `submodule-dirty-truncated:${repository}:${path}`,
+  dirtyTruncatedSubject: (repository: string, path: string) => `${repository}:dirty-truncated:${path}`,
+  addValidationKey: (namespace: string) => `subtree-add-validation:${namespace}`,
+  pullValidationKey: (repository: string | null | undefined, prefix: string) => `subtree-pull-validation:${repository ?? ''}:${prefix}`,
+  removalKey: (repository: string | null | undefined, path: string) => `submodule-remove-warning:${repository ?? ''}:${path}`,
+} as const
+
 export const SUBMODULE_COPY = {
   heading: 'Submodules',
   inspector: 'Submodule',

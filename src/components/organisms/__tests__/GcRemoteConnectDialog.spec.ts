@@ -783,7 +783,7 @@ describe('GcRemoteConnectDialog host list states', () => {
     const wrapper = mountDialog()
     await openDialog(wrapper)
     const messages = useMessagesStore()
-    expect(messages.items).toHaveLength(1)
+    await vi.waitFor(() => { expect(messages.items).toHaveLength(1) })
     const retry = messages.items[0]?.action
     expect(retry).toBeDefined()
 
@@ -791,10 +791,46 @@ describe('GcRemoteConnectDialog host list states', () => {
     expect(wrapper.find('[data-ui="remote-connect.body"]').exists()).toBe(false)
     expect(messages.items).toHaveLength(1)
     expect(useToastStore().items).toHaveLength(1)
+    expect(retry?.disabled?.()).toBe(false)
 
     await retry?.run()
     await flushPromises()
     expect(commands.listSshConfigHosts).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('[data-ui="remote-connect.host-option"]').text()).toContain('recovered-box')
+    expect(messages.items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
+  })
+
+  it('keeps the dialog closed through a failed host retry and opens after recovery', async () => {
+    commands.listSshConfigHosts.mockResolvedValueOnce({ status: 'error', error: { code: 'ssh_config', message: 'Access denied' } })
+    const wrapper = mountDialog()
+    await openDialog(wrapper)
+    const messages = useMessagesStore()
+    expect(commands.listSshConfigHosts).toHaveBeenCalledOnce()
+    expect(messages.items).toHaveLength(1)
+    await wrapper.get('[data-modal-close]').trigger('click')
+
+    let finishFailedRetry: (value: unknown) => void = () => {}
+    commands.listSshConfigHosts.mockReturnValueOnce(new Promise(resolve => { finishFailedRetry = resolve }))
+    const failedRetry = messages.items[0]?.action?.run()
+    await flushPromises()
+    expect(wrapper.find('[data-ui="remote-connect.body"]').exists()).toBe(false)
+    finishFailedRetry({ status: 'error', error: { code: 'ssh_config', message: 'Still denied' } })
+    await failedRetry
+    expect(wrapper.find('[data-ui="remote-connect.body"]').exists()).toBe(false)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.text).toBe('Still denied')
+
+    let finishRecovery: (value: unknown) => void = () => {}
+    commands.listSshConfigHosts.mockReturnValueOnce(new Promise(resolve => { finishRecovery = resolve }))
+    const recovery = messages.items[0]?.action?.run()
+    await flushPromises()
+    expect(wrapper.find('[data-ui="remote-connect.body"]').exists()).toBe(false)
+    finishRecovery({ status: 'ok', data: { schemaVersion: 1,
+      hosts: [{ alias: 'recovered-box', hostname: null, user: null, port: null }] } })
+    await recovery
+    await flushPromises()
+    expect(commands.listSshConfigHosts).toHaveBeenCalledTimes(3)
     expect(wrapper.get('[data-ui="remote-connect.host-option"]').text()).toContain('recovered-box')
     expect(messages.items).toHaveLength(0)
     expect(useToastStore().items).toHaveLength(0)

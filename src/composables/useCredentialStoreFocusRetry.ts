@@ -1,10 +1,7 @@
 import { onBeforeUnmount, onMounted } from 'vue'
 
-import { retryCredentialStore } from '@/api/credentialStore'
-import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_FOCUS_DEBOUNCE_MS, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
-import { useMessagesStore } from '@/stores/messages'
+import { CREDENTIAL_STORE_FOCUS_DEBOUNCE_MS } from '@/constants/credentialStore'
 import { useProvidersStore } from '@/stores/providers'
-import { errorMessage } from '@/utils/ipcError'
 
 type WaitingSurface = { waiting: () => boolean; reload: () => void | Promise<void> }
 
@@ -22,15 +19,8 @@ async function retryWaitingSurfaces(): Promise<void> {
   if (inFlight !== null || document.visibilityState === 'hidden') return
   const waiting = [...surfaces].filter(surface => surface.waiting())
   if (waiting.length === 0) return
-  const request = retryCredentialStore(async () => {
-    await useProvidersStore().loadAccounts()
-    await Promise.all(waiting.filter(surface => surfaces.has(surface)).map(surface => surface.reload()))
-  }).catch((reason: unknown) => {
-    useMessagesStore().add({ key: 'credential-store:focus-retry',
-      failure: { kind: 'provider-account', code: CREDENTIAL_STORE_UNAVAILABLE_CODE },
-      severity: 'error', source: CREDENTIAL_STORE_COPY.retryAccounts,
-      text: errorMessage(reason, CREDENTIAL_STORE_COPY.unavailable) })
-  })
+  const request = useProvidersStore().retryWaitingAccounts(() => waiting.filter(surface => surfaces.has(surface))
+    .map(surface => surface.reload))
   inFlight = request
   await request
   if (inFlight === request) inFlight = null

@@ -1,20 +1,20 @@
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { createPinia, setActivePinia } from 'pinia'
-import { useMessagesStore } from '@/stores/messages'
+import { createPinia, setActivePinia, type Pinia } from 'pinia'
+import { useMessagesStore as createMessagesStore } from '@/stores/messages'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRemoteConnectDialog from '@/components/organisms/GcRemoteConnectDialog.vue'
 import { REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY, REMOTE_DISCONNECT_COPY, SSH_CONFIG_PORT, remoteRecentRepositoryUri } from '@/constants/remoteConnect'
 import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 import { REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
-import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
-import { useRecentRepositories } from '@/stores/recentRepositories'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
-import { useToastStore } from '@/stores/toasts'
-import { useWorkspaceStore } from '@/stores/workspace'
+import { useRemoteConnectionsStore as createRemoteConnectionsStore } from '@/stores/remoteConnections'
+import { useRecentRepositories as createRecentRepositories } from '@/stores/recentRepositories'
+import { useBackgroundTasksStore as createBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useDashboardRepositoriesStore as createDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
+import { useToastStore as createToastStore } from '@/stores/toasts'
+import { useWorkspaceStore as createWorkspaceStore } from '@/stores/workspace'
 import { expectNoClippingAncestor } from '@/tests/harness/invariants'
 
 const commands = vi.hoisted(() => ({
@@ -30,6 +30,15 @@ const REMOTE_SESSION_ID = 'session_a_1234567'
 const ENDPOINT = `remote://${REMOTE_SESSION_ID.length}-${REMOTE_SESSION_ID}-incarnation_12345/grant_12345678901`
 
 enableAutoUnmount(afterEach)
+let testPinia: Pinia
+const useMessagesStore = () => createMessagesStore(testPinia)
+const useRemoteConnectionsStore = () => createRemoteConnectionsStore(testPinia)
+const useRecentRepositories = () => createRecentRepositories(testPinia)
+const useBackgroundTasksStore = () => createBackgroundTasksStore(testPinia)
+const useDashboardRepositoriesStore = () => createDashboardRepositoriesStore(testPinia)
+const useToastStore = () => createToastStore(testPinia)
+const useWorkspaceStore = () => createWorkspaceStore(testPinia)
+
 beforeEach(() => {
   vi.resetAllMocks()
   navigation.openPath.mockResolvedValue(undefined)
@@ -46,6 +55,7 @@ afterEach(() => { document.body.innerHTML = '' })
 
 function mountDialog() {
   const pinia = createPinia()
+  testPinia = pinia
   setActivePinia(pinia)
   return mount(GcRemoteConnectDialog, { attachTo: document.body, global: { plugins: [pinia], stubs: { teleport: true } } })
 }

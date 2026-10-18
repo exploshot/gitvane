@@ -1,4 +1,4 @@
-import { createPinia, setActivePinia } from 'pinia'
+import { createPinia, setActivePinia, type Pinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { RemoteConnectionCatalog, RemoteHostSpecs, RemoteRepositoryEvent, ResourceBundleStatus } from '@/types/generated/bindings'
@@ -13,12 +13,20 @@ vi.mock('@/types/generated/bindings', () => ({ commands }))
 const { navigationOpenPath } = vi.hoisted(() => ({ navigationOpenPath: vi.fn() }))
 vi.mock('@/composables/useRepositoryNavigation', () => ({ useRepositoryNavigation: () => ({ openPath: navigationOpenPath }) }))
 
-const { useRemoteConnectionsStore } = await import('@/stores/remoteConnections')
-const { useMessagesStore } = await import('@/stores/messages')
-const { useWorkspaceStore } = await import('@/stores/workspace')
-const { useRepositoryStore } = await import('@/stores/repository')
-const { useBackgroundTasksStore } = await import('@/stores/backgroundTasks')
-const { useToastStore } = await import('@/stores/toasts')
+const { useRemoteConnectionsStore: createRemoteConnectionsStore } = await import('@/stores/remoteConnections')
+const { useMessagesStore: createMessagesStore } = await import('@/stores/messages')
+const { useWorkspaceStore: createWorkspaceStore } = await import('@/stores/workspace')
+const { useRepositoryStore: createRepositoryStore } = await import('@/stores/repository')
+const { useBackgroundTasksStore: createBackgroundTasksStore } = await import('@/stores/backgroundTasks')
+const { useToastStore: createToastStore } = await import('@/stores/toasts')
+
+let testPinia: Pinia
+const useRemoteConnectionsStore = () => createRemoteConnectionsStore(testPinia)
+const useMessagesStore = () => createMessagesStore(testPinia)
+const useWorkspaceStore = () => createWorkspaceStore(testPinia)
+const useRepositoryStore = () => createRepositoryStore(testPinia)
+const useBackgroundTasksStore = () => createBackgroundTasksStore(testPinia)
+const useToastStore = () => createToastStore(testPinia)
 
 const DRAFT = { host: 'box-96core', user: 'ada', port: 22, path: '/home/ada/project', label: 'gitvane' }
 const SESSION = 'session_a_1234567'
@@ -35,7 +43,8 @@ function catalog(overrides: Partial<RemoteConnectionCatalog> = {}): RemoteConnec
 
 beforeEach(() => {
   vi.resetAllMocks()
-  setActivePinia(createPinia())
+  testPinia = createPinia()
+  setActivePinia(testPinia)
   navigationOpenPath.mockResolvedValue({ status: 'opened' })
 })
 

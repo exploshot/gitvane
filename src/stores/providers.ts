@@ -224,7 +224,7 @@ export const useProvidersStore = defineStore('providers', {
           this.accountLoadCode = ipcErrorCode(result.error) ?? null
           this.error = message
           useMessagesStore().add({ key: PROVIDER_ACCOUNT_LOAD_TOAST_KEY, severity: 'error',
-            source: PROVIDER_COPY.operationFailedTitle, text: message, detail: result.error.message })
+            source: PROVIDER_COPY.operationFailedTitle, text: message, detail: result.error.message }, { toast: false })
           return
         }
         const previousAccounts = JSON.stringify(this.accounts)
@@ -264,7 +264,7 @@ export const useProvidersStore = defineStore('providers', {
           this.accountLoadCode = ipcErrorCode(reason) ?? null
           this.error = message
           useMessagesStore().add({ key: PROVIDER_ACCOUNT_LOAD_TOAST_KEY, severity: 'error',
-            source: PROVIDER_COPY.operationFailedTitle, text: message, detail: this.accountLoadDetails })
+            source: PROVIDER_COPY.operationFailedTitle, text: message, detail: this.accountLoadDetails }, { toast: false })
         }
       } finally {
         if (request === this.accountLoadGeneration) this.accountsLoading = false

@@ -18,6 +18,7 @@ import { ISSUE_HOVER_COPY } from '@/constants/issueHover'
 import { COMMIT_HOVER } from '@/constants/commitHover'
 import { REPOSITORY_ISSUES_COPY, TRACKER_HOVER_LOOKUP_CONCURRENCY } from '@/constants/repositoryIssues'
 import { ISSUE_TRACKER_COPY } from '@/constants/issueTracker'
+import { PROVIDER_ACCOUNT_LOAD_TOAST_KEY, PROVIDER_COPY } from '@/constants/providers'
 import { useToastStore } from '@/stores/toasts'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
@@ -319,6 +320,31 @@ describe('workspace issue integration', () => {
     ])
     expect(useToastStore().items).toEqual([])
     expect(useIssueTrackerStore().repoPath).toBeNull()
+  })
+  it('keeps one account-list failure while resolving review repository tabs', async () => {
+    const detail = 'account listing unavailable'
+    ipc.listProviderAccounts.mockResolvedValue({ status: 'error', error: { code: 'provider', message: detail } })
+    ipc.resolveRepositoryProviderLink.mockResolvedValue({ status: 'ok', data: {
+      resolution: { kind: 'resolved', repository: {
+        providerAccountId: 'account-1', host: 'github.com', fullPath: 'owner/repo',
+      } }, unrecognizedRemotes: [], unconnectedHosts: [],
+    } })
+    const workspace = useWorkspaceStore()
+    workspace.tabs.push({ id: 'review1', kind: 'review', reviewSource: 'provider', repoPath: null, localReview: null,
+      label: 'PR', available: true, review: { connectionId: 'github', remoteId: 'r', fullPath: 'owner/repo', number: 1 } })
+    workspace.activeTabId = 'review1'
+
+    mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'review' },
+      slots: { default: () => h(GcIssueText, { text: 'NGG-1' }) } })
+    await flushPromises()
+
+    expect(ipc.resolveRepositoryProviderLink).toHaveBeenCalledTimes(2)
+    expect(ipc.listProviderAccounts).toHaveBeenCalledTimes(1)
+    expect(useMessagesStore().items).toMatchObject([{
+      key: PROVIDER_ACCOUNT_LOAD_TOAST_KEY, severity: 'error', text: PROVIDER_COPY.operationFailed,
+      detail, count: 1,
+    }])
+    expect(useToastStore().items).toHaveLength(0)
   })
   it('keeps PR issue chips after rebinding a repository tab without changing the tab count', async () => {
     ipc.resolveRepositoryProviderLink.mockResolvedValue({ status: 'ok', data: {

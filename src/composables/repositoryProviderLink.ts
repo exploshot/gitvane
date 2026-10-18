@@ -19,19 +19,23 @@ export type RepositoryProviderLink =
   | { kind: 'noProvider' }
   | { kind: 'notLinked'; reason: NotLinkedReason }
   | { kind: 'authorization'; message: string; code?: string }
-  | { kind: 'credentialStoreUnavailable'; message: string; code: string }
+  | { kind: 'credentialStoreUnavailable'; message: string; code: string; publishedBy?: 'providers' }
   | { kind: 'unavailable'; scope: 'repository' | 'remoteSession'; message: string; code?: string }
   | { kind: 'ambiguousRepositories'; candidates: LinkedProviderRepository[] }
   | { kind: 'connected'; repository: LinkedProviderRepository; connectionId: string; linkedRemoteId?: string }
-  | { kind: 'error'; message: string; code?: string }
+  | { kind: 'error'; message: string; code?: string; publishedBy?: 'providers' }
 
 async function connectedLink(linked: LinkedProviderRepository, providers: ReturnType<typeof useProvidersStore>, linkedRemoteId?: string): Promise<RepositoryProviderLink> {
   await bootstrapProviderAccounts(providers)
   if (providers.accountLoadCode === CREDENTIAL_STORE_UNAVAILABLE_CODE
     || providers.unavailable.some(account => 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE)) {
-    return { kind: 'credentialStoreUnavailable', message: CREDENTIAL_STORE_COPY.unavailable, code: CREDENTIAL_STORE_UNAVAILABLE_CODE }
+    return { kind: 'credentialStoreUnavailable', message: CREDENTIAL_STORE_COPY.unavailable,
+      code: CREDENTIAL_STORE_UNAVAILABLE_CODE, publishedBy: 'providers' }
   }
-  if (!providers.accountsLoaded && providers.error !== null) return { kind: 'error', message: providers.accountLoadDetails ?? providers.error }
+  if (!providers.accountsLoaded && providers.accountLoadDetails !== null) {
+    return { kind: 'error', message: providers.accountLoadDetails, publishedBy: 'providers' }
+  }
+  if (!providers.accountsLoaded && providers.error !== null) return { kind: 'error', message: providers.error }
   const match = providers.accounts.find(account => account.providerAccountId === linked.providerAccountId)
   if (match === undefined) return { kind: 'notLinked', reason: 'unconnectedAccount' }
   return linkedRemoteId === undefined

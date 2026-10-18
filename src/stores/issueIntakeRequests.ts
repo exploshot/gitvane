@@ -294,7 +294,11 @@ function create(context: IssueIntakeRequestsContext) {
       const link = await resolveRepositoryIssueProviderLink(path)
       if (owner !== generation.value) return
       if (link.kind !== 'connected') {
-        if (link.kind === 'credentialStoreUnavailable') { credentialStoreUnavailable('provider'); return }
+        if (link.kind === 'credentialStoreUnavailable') {
+          if (link.publishedBy === 'providers') state.value = link
+          else credentialStoreUnavailable('provider')
+          return
+        }
         if (link.kind === 'unavailable') {
           unavailableRepository(undefined, { ...link, message: link.scope === 'remoteSession' ? copy.remoteSessionUnavailable : copy.unavailable })
           return
@@ -304,7 +308,7 @@ function create(context: IssueIntakeRequestsContext) {
         if (link.kind === 'noProvider') publishIssueLink(path, copy.noRemote)
         if (link.kind === 'notLinked') publishIssueLink(path, copy[link.reason])
         if (link.kind === 'ambiguousRepositories') publishIssueLink(path, copy.ambiguous)
-        if (link.kind === 'error') failure(path, false, link)
+        if (link.kind === 'error' && link.publishedBy !== 'providers') failure(path, false, link)
         providerListReady.value = true
         void loadMentionedIssues(path, owner)
         return

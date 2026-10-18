@@ -2,6 +2,7 @@ import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { useMessagesStore } from '@/stores/messages'
 import { useIssueIntakeRequestsStore } from '@/stores/issueIntakeRequests'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { PROVIDER_ACCOUNT_LOAD_TOAST_KEY, PROVIDER_COPY } from '@/constants/providers'
 import { createPinia, setActivePinia } from 'pinia'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -340,6 +341,25 @@ it('shows keychain unavailability with a retry action', async () => {
   expect(waiting.element.closest('.issue-card')).not.toBeNull()
   expect(waiting.findAll('button')).toHaveLength(2)
   expect(waiting.get('button').text()).toBe(CREDENTIAL_STORE_COPY.retryAccounts)
+})
+
+it.each([
+  { code: 'provider', kind: 'error' },
+  { code: CREDENTIAL_STORE_UNAVAILABLE_CODE, kind: 'credentialStoreUnavailable' },
+] as const)('keeps one $code account-list failure in the full issue intake', async ({ code, kind }) => {
+  const detail = 'account listing unavailable'
+  ipc.listProviderAccounts.mockResolvedValue({ status: 'error', error: { code, message: detail } })
+
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+
+  expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe(kind)
+  expect(useMessagesStore().items).toMatchObject([{
+    key: PROVIDER_ACCOUNT_LOAD_TOAST_KEY, severity: 'error', text: PROVIDER_COPY.operationFailed,
+    detail, count: 1,
+  }])
+  expect(useToastStore().items).toHaveLength(0)
+  expect(ipc.mapLinkedProviderRepository).not.toHaveBeenCalled()
 })
 
 it('shows a typed unavailable remote session without a provider error toast', async () => {

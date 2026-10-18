@@ -30,7 +30,9 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
   async function resolveLink(path: string, view: string, isCurrent: () => boolean): Promise<RepositoryProviderLink | null> {
     try {
       const link = await resolveRepositoryIssueProviderLink(path)
-      if (isCurrent() && link.kind === 'error') sourceFailure(view, path, 'provider', 'provider', REPOSITORY_ISSUES_COPY.providerUnavailable)
+      if (isCurrent() && link.kind === 'error' && link.publishedBy !== 'providers') {
+        sourceFailure(view, path, 'provider', 'provider', REPOSITORY_ISSUES_COPY.providerUnavailable)
+      }
       return link
     } catch {
       if (isCurrent()) sourceFailure(view, path, 'provider', 'provider', REPOSITORY_ISSUES_COPY.providerUnavailable)

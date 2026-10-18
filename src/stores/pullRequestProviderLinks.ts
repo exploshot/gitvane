@@ -69,6 +69,10 @@ export const usePullRequestProviderLinksStore = defineStore('pullRequestProvider
           ? { kind: 'unavailable', scope: 'remoteSession', message: REPOSITORY_PULL_REQUESTS_PANEL_COPY.remoteSessionUnavailable }
           : { kind: 'unavailable', scope: 'repository', message: REPOSITORY_PULL_REQUESTS_PANEL_COPY.repositoryUnavailable }
       const messages = useMessagesStore()
+      if (repository.repoPath === repoPath && error !== null) {
+        messages.dismissKey(key)
+        return state
+      }
       if (!messages.items.some(item => item.key === key && item.text === state.message
         && item.failure?.code === error?.code)) messages.add({ key,
         identity: { kind: 'repository-provider-link', subject: JSON.stringify([repoPath, 'repository-readiness']) },
@@ -83,9 +87,10 @@ export const usePullRequestProviderLinksStore = defineStore('pullRequestProvider
       try {
         const link = await request()
         if (!current()) return link
-        if (link.kind === 'credentialStoreUnavailable') publishCredentialUnavailable()
+        if (link.kind === 'credentialStoreUnavailable' && link.publishedBy !== 'providers') publishCredentialUnavailable()
         if (context === 'panel' && link.kind === 'notLinked') recordNotLinked(repoPath, link.reason)
-        if (link.kind === 'error' || link.kind === 'unavailable' || link.kind === 'authorization') {
+        if (link.kind === 'error' && link.publishedBy === 'providers') messages.dismissKey(linkMessageKey(repoPath))
+        else if (link.kind === 'error' || link.kind === 'unavailable' || link.kind === 'authorization') {
           messages.add({ key: linkMessageKey(repoPath),
             identity: { kind: 'repository-provider-link', subject: repoPath },
             failure: { kind: 'repository-provider-link', code: link.code },

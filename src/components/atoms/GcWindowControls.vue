@@ -5,11 +5,11 @@ import { WINDOW_CHROME_COPY as copy } from '@/constants/windowChrome'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 
 const { enabled, maximized, outcome, minimize, close, toggleMaximize } = useWindowChrome()
-const emit = defineEmits<{ failure: [detail: { operation: WindowControlOperation; message: string }]; success: [operation: WindowControlOperation] }>()
+const emit = defineEmits<{ failure: [detail: { operation: WindowControlOperation; message: string; retry: () => Promise<void> }]; success: [operation: WindowControlOperation] }>()
 watch(outcome, result => {
   if (result === null) return
   if (result.success) emit('success', result.operation)
-  else emit('failure', { operation: result.operation, message: result.message })
+  else emit('failure', { operation: result.operation, message: result.message, retry: result.retry })
 }, { flush: 'sync' })
 </script>
 

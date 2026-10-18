@@ -54,7 +54,12 @@ describe('Linux window chrome', () => {
     native.minimize.mockRejectedValue(new Error('<blocked>'))
     await wrapper.get(button(copy.minimize)).trigger('click')
     await flushPromises()
-    expect(wrapper.emitted('failure')?.at(-1)?.[0]).toEqual({ operation: 'minimize', message: '<blocked>' })
+    const failure = wrapper.emitted('failure')?.at(-1)?.[0] as { operation: string; message: string; retry: () => Promise<void> }
+    expect(failure).toMatchObject({ operation: 'minimize', message: '<blocked>', retry: expect.any(Function) })
+    native.minimize.mockResolvedValue(undefined)
+    await failure.retry()
+    expect(native.minimize).toHaveBeenCalledTimes(2)
+    expect(wrapper.emitted('success')?.at(-1)?.[0]).toBe('minimize')
     expect(wrapper.find('blocked').exists()).toBe(false)
     wrapper.unmount()
     const stop = vi.fn()
@@ -70,8 +75,9 @@ describe('Linux window chrome', () => {
     )
     await wrapper.get(button(copy.minimize)).trigger('click')
     await flushPromises()
-    expect(wrapper.emitted('failure')?.at(-1)?.[0]).toEqual({ operation: 'minimize',
-      message: 'window.toggle_maximize not allowed. Permissions associated with this command: core:window:allow-toggle-maximize' })
+    expect(wrapper.emitted('failure')?.at(-1)?.[0]).toMatchObject({ operation: 'minimize',
+      message: 'window.toggle_maximize not allowed. Permissions associated with this command: core:window:allow-toggle-maximize',
+      retry: expect.any(Function) })
   })
   it('extracts the message from an object rejection instead of stringifying the whole object', async () => {
     native.onResized.mockReturnValue(new Promise(() => {}))
@@ -79,7 +85,8 @@ describe('Linux window chrome', () => {
     native.minimize.mockRejectedValue({ code: 'ipc', message: 'window.minimize not allowed' })
     await wrapper.get(button(copy.minimize)).trigger('click')
     await flushPromises()
-    expect(wrapper.emitted('failure')?.at(-1)?.[0]).toEqual({ operation: 'minimize', message: 'window.minimize not allowed' })
+    expect(wrapper.emitted('failure')?.at(-1)?.[0]).toMatchObject({ operation: 'minimize',
+      message: 'window.minimize not allowed', retry: expect.any(Function) })
   })
   it('falls back to the generic copy only for a genuinely empty rejection', async () => {
     native.onResized.mockReturnValue(new Promise(() => {}))
@@ -87,7 +94,8 @@ describe('Linux window chrome', () => {
     native.minimize.mockRejectedValue('   ')
     await wrapper.get(button(copy.minimize)).trigger('click')
     await flushPromises()
-    expect(wrapper.emitted('failure')?.at(-1)?.[0]).toEqual({ operation: 'minimize', message: copy.failed })
+    expect(wrapper.emitted('failure')?.at(-1)?.[0]).toMatchObject({ operation: 'minimize',
+      message: copy.failed, retry: expect.any(Function) })
   })
   it('bounds an over-long rejection instead of rendering it unbounded', async () => {
     native.onResized.mockReturnValue(new Promise(() => {}))
@@ -131,5 +139,17 @@ describe('Linux window chrome', () => {
     expect(native.startResizeDragging).toHaveBeenCalledTimes(handles.length)
     handles[0]!.element.dispatchEvent(new MouseEvent('pointerdown', { button: 2, bubbles: true }))
     expect(native.startResizeDragging).toHaveBeenCalledTimes(handles.length)
+  })
+  it('retries a refused resize edge and emits success', async () => {
+    native.startResizeDragging.mockRejectedValueOnce(new Error('Resize blocked'))
+      .mockResolvedValue(undefined)
+    const wrapper = mount(GcWindowResizeHandles)
+    wrapper.get('.North').element.dispatchEvent(new MouseEvent('pointerdown', { button: 0, bubbles: true }))
+    await flushPromises()
+    const failure = wrapper.emitted('failure')?.at(-1)?.[0] as { edge: string; message: string; retry: () => Promise<void> }
+    expect(failure).toMatchObject({ edge: 'North', message: 'Resize blocked', retry: expect.any(Function) })
+    await failure.retry()
+    expect(native.startResizeDragging).toHaveBeenCalledTimes(2)
+    expect(wrapper.emitted('success')?.at(-1)?.[0]).toBe('North')
   })
 })

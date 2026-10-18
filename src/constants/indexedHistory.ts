@@ -4,6 +4,7 @@ export const INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS = 8
 export const INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS = 8
 export const INDEX_FAILURE_MAX_ATTEMPTS = 8
 export const INDEX_BUSY_ERROR_CODE = 'busy'
+export const INDEX_RECOVERY_ERROR_CODE = 'index'
 export const INDEX_ACTIVITY_OPERATION = 'history-index-activity'
 export const INDEX_RETRY_MULTIPLIER = 2
 export const WIP_POSITION_CONCURRENCY = 2

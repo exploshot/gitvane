@@ -4,16 +4,19 @@ import { describeWindowChromeFailure, usesLinuxWindowChrome } from '@/composable
 import { PRIMARY_POINTER_BUTTON, WINDOW_RESIZE_EDGES } from '@/constants/windowChrome'
 
 const enabled = usesLinuxWindowChrome()
-const emit = defineEmits<{ failure: [detail: { edge: typeof WINDOW_RESIZE_EDGES[number]; message: string }]; success: [edge: typeof WINDOW_RESIZE_EDGES[number]] }>()
-async function resize(event: PointerEvent, edge: typeof WINDOW_RESIZE_EDGES[number]): Promise<void> {
-  if (event.button !== PRIMARY_POINTER_BUTTON) return
-  event.preventDefault()
+const emit = defineEmits<{ failure: [detail: { edge: typeof WINDOW_RESIZE_EDGES[number]; message: string; retry: () => Promise<void> }]; success: [edge: typeof WINDOW_RESIZE_EDGES[number]] }>()
+async function startResize(edge: typeof WINDOW_RESIZE_EDGES[number]): Promise<void> {
   try {
     await getCurrentWindow().startResizeDragging(edge)
     emit('success', edge)
   } catch (cause) {
-    emit('failure', { edge, message: describeWindowChromeFailure(cause) })
+    emit('failure', { edge, message: describeWindowChromeFailure(cause), retry: () => startResize(edge) })
   }
+}
+async function resize(event: PointerEvent, edge: typeof WINDOW_RESIZE_EDGES[number]): Promise<void> {
+  if (event.button !== PRIMARY_POINTER_BUTTON) return
+  event.preventDefault()
+  await startResize(edge)
 }
 </script>
 

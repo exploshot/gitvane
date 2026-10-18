@@ -12,6 +12,7 @@ import { isSuperseded } from '@/utils/superseded'
 import type { GraphDateMap, GraphDateSelection, GraphHeatMetric } from '@/composables/graphInsights'
 import type { IpcError } from '@/types/generated/bindings'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import type { BackgroundTaskRetry } from '@/stores/backgroundTasks'
 import { ephemeralJobId } from '@/utils/jobId'
 import { errorMessage, ipcErrorCode, isNonFailureOperation } from '@/utils/ipcError'
 
@@ -33,15 +34,15 @@ function insightStart(repository: string, snapshot: string, operation: InsightOp
     identityKey: JSON.stringify([snapshot, ...unit]) }
 }
 
-function failInsight(start: ReturnType<typeof insightStart>, reason: unknown): void {
+function failInsight(start: ReturnType<typeof insightStart>, reason: unknown, retry: BackgroundTaskRetry): void {
   if (isNonFailureOperation(reason)) return
   backgroundTasks.recordFailure({ ...start, detail: errorMessage(reason, GRAPH_INSIGHTS_COPY.failed) },
-    GRAPH_INSIGHTS_COPY.failed, null, true, ipcErrorCode(reason))
+    GRAPH_INSIGHTS_COPY.failed, retry, true, ipcErrorCode(reason))
 }
 
-function invalidInsight(start: ReturnType<typeof insightStart>): void {
+function invalidInsight(start: ReturnType<typeof insightStart>, retry: BackgroundTaskRetry): void {
   backgroundTasks.recordFailure({ ...start, detail: GRAPH_INSIGHTS_COPY.invalid },
-    GRAPH_INSIGHTS_COPY.failed, null, true, 'validation')
+    GRAPH_INSIGHTS_COPY.failed, retry, true, 'validation')
 }
 const insightsState = ref<'off' | 'loading' | 'ready' | 'unavailable' | 'error'>('off')
 const insightsError = ref<string | null>(null)
@@ -52,6 +53,7 @@ const dateFromBin = ref(0)
 const dateToBin = ref(0)
 const heatMetric = ref<GraphHeatMetric | 'off'>('off')
 const heatValues = shallowRef(new Map<number, number>())
+const dateMapAttempt = ref(0)
 let insightsGeneration = 0
 let brushTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -73,7 +75,7 @@ function setInsightsUnavailable(): void {
     subject: GRAPH_INSIGHTS_COPY.loading, identityKey: 'insights-unavailable' }, GRAPH_INSIGHTS_COPY.unavailable)
 }
 
-watch([insightsEnabled, () => props.snapshot, () => props.indexComplete, () => props.historyError, () => props.historyIpcError, () => props.repositoryKey], async ([enabled, snapshot, complete, historyError, historyIpcError, repository], _, onCleanup) => {
+watch([insightsEnabled, () => props.snapshot, () => props.indexComplete, () => props.historyError, () => props.historyIpcError, () => props.repositoryKey, dateMapAttempt], async ([enabled, snapshot, complete, historyError, historyIpcError, repository], _, onCleanup) => {
   insightsGeneration += 1
   const generation = insightsGeneration
   let cancelled = false
@@ -102,6 +104,10 @@ watch([insightsEnabled, () => props.snapshot, () => props.indexComplete, () => p
   insightsState.value = 'loading'
   const job = await ephemeralJobId(GRAPH_DATE_MAP_JOB_PREFIX, [repository, snapshot])
   const start = insightStart(repository, snapshot, 'date-map', [])
+  const retry: BackgroundTaskRetry = {
+    available: () => insightsEnabled.value && props.repositoryKey === repository && props.snapshot === snapshot,
+    run: () => { dateMapAttempt.value += 1 },
+  }
   const task = backgroundTasks.begin({ ...start, job })
   try {
     const outcome = await graphInsightsIpc.dateMap(repository, snapshot, job, graphReadOwner)
@@ -122,7 +128,7 @@ watch([insightsEnabled, () => props.snapshot, () => props.indexComplete, () => p
       || map.earliestTimestamp > map.latestTimestamp) {
       insightsState.value = 'error'
       insightsError.value = GRAPH_INSIGHTS_COPY.invalid
-      invalidInsight(start)
+      invalidInsight(start, retry)
       return
     }
     dateMap.value = map
@@ -136,7 +142,7 @@ watch([insightsEnabled, () => props.snapshot, () => props.indexComplete, () => p
       else {
         insightsState.value = 'error'
         insightsError.value = errorMessage(reason, GRAPH_INSIGHTS_COPY.failed)
-        failInsight(start, reason)
+        failInsight(start, reason, retry)
       }
     }
   } finally {
@@ -154,6 +160,11 @@ async function applyDateBrush(): Promise<void> {
   const generation = ++insightsGeneration
   const job = await ephemeralJobId(GRAPH_DATE_SELECTION_JOB_PREFIX, [repository, snapshot, bounds[0], bounds[1]])
   const start = insightStart(repository, snapshot, 'date-selection', bounds)
+  const retry: BackgroundTaskRetry = {
+    available: () => insightsEnabled.value && props.repositoryKey === repository && props.snapshot === snapshot
+      && dateMap.value === map,
+    run: () => { insightsState.value = 'ready'; void applyDateBrush() },
+  }
   const task = backgroundTasks.begin({ ...start, job })
   try {
     const outcome = await graphInsightsIpc.dateSelection(repository, snapshot, bounds[0], bounds[1], job, graphReadOwner)
@@ -171,7 +182,7 @@ async function applyDateBrush(): Promise<void> {
       insightsState.value = 'error'
       insightsError.value = GRAPH_INSIGHTS_COPY.invalid
       dateSelection.value = null
-      invalidInsight(start)
+      invalidInsight(start, retry)
       return
     }
     dateSelection.value = selection
@@ -182,7 +193,7 @@ async function applyDateBrush(): Promise<void> {
       insightsState.value = 'error'
       insightsError.value = errorMessage(reason, GRAPH_INSIGHTS_COPY.failed)
       dateSelection.value = null
-      failInsight(start, reason)
+      failInsight(start, reason, retry)
     }
   } finally {
     backgroundTasks.abandon(task)
@@ -242,6 +253,11 @@ watch([() => props.visibleStart, () => props.visibleCount, heatMetric, heatValue
   const timer = setTimeout(async () => {
     const job = await ephemeralJobId(GRAPH_HEAT_RANGE_JOB_PREFIX, [repository, snapshot, start, count, metric])
     const startIdentity = insightStart(repository, snapshot, 'heat-range', [start, count, metric])
+    const retry: BackgroundTaskRetry = {
+      available: () => insightsEnabled.value && props.repositoryKey === repository && props.snapshot === snapshot
+        && heatMetric.value === metric && dateMap.value !== null,
+      run: () => { insightsState.value = 'ready'; heatValues.value = new Map() },
+    }
     const task = backgroundTasks.begin({ ...startIdentity, job })
     try {
       const outcome = await graphInsightsIpc.heatRange(repository, snapshot, start, count, metric, job, graphReadOwner)
@@ -259,7 +275,7 @@ watch([() => props.visibleStart, () => props.visibleCount, heatMetric, heatValue
         || range.points.some((point, offset) => point.position !== start + offset || !Number.isSafeInteger(point.value) || point.value < 0)) {
         insightsState.value = 'error'
         insightsError.value = GRAPH_INSIGHTS_COPY.invalid
-        invalidInsight(startIdentity)
+        invalidInsight(startIdentity, retry)
         return
       }
       const currentStart = props.visibleStart
@@ -276,7 +292,7 @@ watch([() => props.visibleStart, () => props.visibleCount, heatMetric, heatValue
         && !isNonFailureOperation(reason)) {
         insightsState.value = 'error'
         insightsError.value = errorMessage(reason, GRAPH_INSIGHTS_COPY.failed)
-        failInsight(startIdentity, reason)
+        failInsight(startIdentity, reason, retry)
       }
     } finally {
       backgroundTasks.abandon(task)

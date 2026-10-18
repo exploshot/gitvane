@@ -31,7 +31,7 @@ export type WindowControlOperation = 'minimize' | 'close' | 'maximize' | 'refres
 export function useWindowChrome() {
   const enabled = usesLinuxWindowChrome()
   const maximized = ref(false)
-  const outcome = ref<{ operation: WindowControlOperation; success: true } | { operation: WindowControlOperation; success: false; message: string } | null>(null)
+  const outcome = ref<{ operation: WindowControlOperation; success: true } | { operation: WindowControlOperation; success: false; message: string; retry: () => Promise<void> } | null>(null)
   let disposed = false
   let unlisten: (() => void) | null = null
   let refreshSequence = 0
@@ -46,7 +46,8 @@ export function useWindowChrome() {
       await action()
       if (!disposed) outcome.value = { operation, success: true }
     } catch (cause) {
-      if (!disposed) outcome.value = { operation, success: false, message: describeWindowChromeFailure(cause) }
+      if (!disposed) outcome.value = { operation, success: false, message: describeWindowChromeFailure(cause),
+        retry: () => run(operation, action) }
     }
   }
   function minimize(): Promise<void> { return run('minimize', () => getCurrentWindow().minimize()) }
@@ -59,6 +60,7 @@ export function useWindowChrome() {
     void run('register', async () => {
       const stop = await getCurrentWindow().onResized(() => { void run('refresh', refresh) })
       if (disposed) { stop(); return }
+      unlisten?.()
       unlisten = stop
       await refresh()
     })

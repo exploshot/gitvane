@@ -18,7 +18,7 @@ import { IpcApiError } from '@/api/ipcResult'
 import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
+import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
 
 const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitIndexProgress: vi.fn(), getCommitRange: vi.fn(), getCommitPosition: vi.fn(), getJobProgress: vi.fn() }))
 const insights = vi.hoisted(() => ({ dateMap: vi.fn(), dateSelection: vi.fn(), heatRange: vi.fn() }))
@@ -439,7 +439,18 @@ it.each(insightReadStages)('shows %s protocol rejection as an error', async insi
     await wrapper.get('[data-ui="graph-insights.metric"]').setValue('churn')
     await vi.advanceTimersByTimeAsync(100)
   }
-  expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.detail ?? '')).toContain('protocol mismatch')
+  const message = useMessagesStore().items.filter(item => item.severity === 'error').at(-1)
+  expect(message?.detail).toContain('protocol mismatch')
+  expect(message?.action?.label).toBe(BACKGROUND_TASK_COPY.retry)
+  expect(message?.action?.disabled?.()).toBe(false)
+  if (insight === 'dateSelection') insights.dateSelection.mockResolvedValueOnce({ status: 'ready', data: {
+    refs: [], snapshot: 'snapshot', indexedCount: commits.length,
+    fromTimestamp: START_TO_MIDDLE[0], toTimestamp: START_TO_MIDDLE[1], firstPosition: 0, lastPosition: 1,
+  } })
+  await message?.action?.run()
+  await vi.advanceTimersByTimeAsync(GRAPH_HEAT_REQUEST_DELAY_MS)
+  expect(insights[insight]).toHaveBeenCalledTimes(2)
+  expect(useMessagesStore().items.some(item => item.id === message?.id)).toBe(false)
   expect(wrapper.find('[data-ui="graph-insights.error"]').exists()).toBe(false)
   expect(wrapper.find('[data-ui="graph-insights.unavailable"]').exists()).toBe(false)
 })
@@ -575,9 +586,17 @@ it('rejects an inconsistent minimap response before showing repository data', as
   await vi.advanceTimersByTimeAsync(50)
   await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
   await vi.advanceTimersByTimeAsync(0)
-  expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.detail ?? '')).toBe(GRAPH_INSIGHTS_COPY.invalid)
+  const message = useMessagesStore().items.filter(item => item.severity === 'error').at(-1)
+  expect(message?.detail).toBe(GRAPH_INSIGHTS_COPY.invalid)
   expect(wrapper.find('[data-ui="graph-insights.error"]').exists()).toBe(false)
   expect(wrapper.find('[data-ui="graph-insights.minimap"]').exists()).toBe(false)
+  insights.dateMap.mockResolvedValue({ status: 'ready', data: COMMIT_DATE_MAP })
+  expect(message?.action?.label).toBe(BACKGROUND_TASK_COPY.retry)
+  await message?.action?.run()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(insights.dateMap).toHaveBeenCalledTimes(2)
+  expect(useMessagesStore().items.some(item => item.id === message?.id)).toBe(false)
+  expect(wrapper.find('[data-ui="graph-insights.minimap"]').exists()).toBe(true)
 })
 
 it('rejects an unordered minimap before applying date bounds', async () => {

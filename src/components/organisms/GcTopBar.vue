@@ -78,6 +78,6 @@ watch(() => dashboard.remoteConnectRequest, (request) => {
     </GcSurface>
     <GcRemoteConnectDialog ref="remoteConnectDialog" :show-trigger="false" @return-to-clone="reopenCloneOnRemoteTab" />
     <GcCloneModal ref="cloneModal" @connect-remote="openRemoteConnect" />
-    <GcWindowControls @failure="shell.reportWindowFailure($event.operation, $event.message)" @success="useMessagesStore().dismissKey(windowControlFailureKey($event))" />
+    <GcWindowControls @failure="shell.reportWindowFailure($event.operation, $event.message, $event.retry)" @success="useMessagesStore().dismissKey(windowControlFailureKey($event))" />
   </header>
 </template>

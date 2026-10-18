@@ -4,7 +4,7 @@ import { reservesMacOsChromeInset } from '@/composables/usePlatform'
 import type { WINDOW_RESIZE_EDGES } from '@/constants/windowChrome'
 
 withDefaults(defineProps<{ edgeToEdge?: boolean }>(), { edgeToEdge: false })
-const emit = defineEmits<{ windowFailure: [detail: { edge: typeof WINDOW_RESIZE_EDGES[number]; message: string }]; windowSuccess: [edge: typeof WINDOW_RESIZE_EDGES[number]] }>()
+const emit = defineEmits<{ windowFailure: [detail: { edge: typeof WINDOW_RESIZE_EDGES[number]; message: string; retry: () => Promise<void> }]; windowSuccess: [edge: typeof WINDOW_RESIZE_EDGES[number]] }>()
 </script>
 
 <template>

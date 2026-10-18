@@ -98,9 +98,10 @@ export const useShellStore = defineStore('shell', {
     },
   },
   actions: {
-    reportWindowFailure(operation: string, failure: string): void {
+    reportWindowFailure(operation: string, failure: string, retry: () => Promise<void>): void {
       useMessagesStore().add({ key: windowControlFailureKey(operation), severity: 'error',
-        source: WINDOW_CHROME_COPY.controls, text: failure })
+        source: WINDOW_CHROME_COPY.controls, text: failure,
+        action: { label: WINDOW_CHROME_COPY.retry, run: retry } })
     },
     async openStashSave(): Promise<boolean> {
       if (repositoryActionUnavailability(this, 'stash') !== null) return false

@@ -52,8 +52,9 @@ dependencyInsights.startCorpusEvents()
 const factRefreshReady = usePullRequestFactRefresh()
 const shell = useShellStore()
 const messages = useMessagesStore()
-function reportWindowFailure(failure: { edge: string; message: string }): void {
-  messages.add({ key: `window:resize:${failure.edge}`, severity: 'error', source: WINDOW_CHROME_COPY.controls, text: failure.message })
+function reportWindowFailure(failure: { edge: string; message: string; retry: () => Promise<void> }): void {
+  messages.add({ key: `window:resize:${failure.edge}`, severity: 'error', source: WINDOW_CHROME_COPY.controls,
+    text: failure.message, action: { label: WINDOW_CHROME_COPY.retry, run: failure.retry } })
 }
 const settings = useSettingsStore()
 const providers = useProvidersStore()

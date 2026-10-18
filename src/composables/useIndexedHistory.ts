@@ -2,7 +2,7 @@ import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
 
 import { errorMessage, ipcErrorCode, isJobCancelled, isJobSuperseded, isTransientBusy } from '@/utils/ipcError'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
-import { INDEX_BACKGROUND_MIN_NEW_COMMITS, INDEX_BUSY_ERROR_CODE, INDEX_COPY, INDEX_FAILURE_MAX_ATTEMPTS, INDEX_RETRY_MULTIPLIER, INDEX_STATUS_RETRIES, INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS, INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS } from '@/constants/indexedHistory'
+import { INDEX_BACKGROUND_MIN_NEW_COMMITS, INDEX_BUSY_ERROR_CODE, INDEX_COPY, INDEX_FAILURE_MAX_ATTEMPTS, INDEX_RECOVERY_ERROR_CODE, INDEX_RETRY_MULTIPLIER, INDEX_STATUS_RETRIES, INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS, INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS } from '@/constants/indexedHistory'
 import { isCommitNodeArray } from '@/stores/repository'
 import { isGraphPageRef } from '@/composables/graphPageRefs'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -379,6 +379,18 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       INDEX_POLL_MS * INDEX_RETRY_MULTIPLIER ** (transientStatusAttempts - 1))
     timer = setTimeout(() => { timer = null; void status(owned, recover) }, delay)
   }
+  function retryCancelledStatus(owned: number): void {
+    if (statusFailures >= INDEX_FAILURE_MAX_ATTEMPTS) return
+    queueProgress()
+    transientStatusAttempts += 1
+    if (transientStatusAttempts >= INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS) {
+      statusError.value = INDEX_COPY.indexUnavailable
+      statusIpcError.value = { code: INDEX_RECOVERY_ERROR_CODE, message: INDEX_COPY.indexUnavailable }
+      failProgress(INDEX_COPY.indexUnavailable, INDEX_RECOVERY_ERROR_CODE)
+      return
+    }
+    timer = setTimeout(() => { timer = null; void status(owned) }, INDEX_RECOVERY_MS)
+  }
   async function status(owned: number, retryFailed = false): Promise<void> {
     const repo = path.value
     if (repo === null || disposed) return
@@ -394,7 +406,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
           return
         }
         if (isJobSuperseded(result.error) || isJobCancelled(result.error)) {
-          timer = setTimeout(() => { timer = null; void status(owned) }, INDEX_RECOVERY_MS)
+          retryCancelledStatus(owned)
           return
         }
         statusIpcError.value = result.error
@@ -454,7 +466,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
           code: INDEX_BUSY_ERROR_CODE, message: errorMessage(reason, INDEX_COPY.indexUnavailable),
         }, code)
       } else if (owned === generation && (isJobSuperseded(reason) || isJobCancelled(reason))) {
-        timer = setTimeout(() => { timer = null; void status(owned) }, INDEX_RECOVERY_MS)
+        retryCancelledStatus(owned)
       } else if (owned === generation) {
         statusIpcError.value = reason instanceof IpcApiError ? reason.ipcError : null
         const message = errorMessage(reason, INDEX_COPY.indexUnavailable)

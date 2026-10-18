@@ -860,7 +860,11 @@ fn a_post_removal_branch_refusal_reports_the_removed_worktree() {
         scratch.path(),
         BASE_BRANCH,
         &removal_request(FRESH_BRANCH, root, BranchHygieneVerdict::Fresh),
-        || scratch.repo.set_head(&branch_ref).unwrap(),
+        || {
+            let linked_repo = Repository::open(&state.worktree.path).unwrap();
+            linked_repo.set_head_detached(root).unwrap();
+            scratch.repo.set_head(&branch_ref).unwrap();
+        },
     )
     .unwrap_err();
 

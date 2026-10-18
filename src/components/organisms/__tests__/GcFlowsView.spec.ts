@@ -1331,6 +1331,22 @@ describe('GcFlowsView', () => {
     expect(wrapper.getComponent(GcNodeCanvas).props('graph').nodes.find(node => node.id === 'worker')?.label).toBe('YAML worker')
   })
 
+  it('discards a pending YAML parse failure after unmount', async () => {
+    const wrapper = await openDesigner()
+    await wrapper.get('[data-ui="flow.editor.yaml"]').trigger('click')
+    await flushPromises()
+    let rejectParse!: (reason: Error) => void
+    mocks.parseFlowYaml.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectParse = reject }))
+    await wrapper.get('[data-ui="flow.yaml-editor"]').setValue('pending YAML')
+    await wrapper.get('[data-ui="flow.yaml-apply"]').trigger('click')
+    expect(mocks.parseFlowYaml).toHaveBeenCalledOnce()
+    expect(useMessagesStore().items).toHaveLength(0)
+    wrapper.unmount()
+    rejectParse(new Error('late failure'))
+    await flushPromises()
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
   it('marks invalid nodes and disables version save', async () => {
     const broken = fixture()
     broken.draft.edges = broken.draft.edges.filter(edge => edge.from !== 'worker')

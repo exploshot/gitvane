@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcReleaseView from '@/components/organisms/GcReleaseView.vue'
 import GcIssueText from '@/components/molecules/GcIssueText.vue'
-import { RELEASE_COPY, RELEASE_EXPORT_FILENAME } from '@/constants/releases'
+import { RELEASE_COPY, RELEASE_EXPORT_FILENAME, RELEASE_MESSAGE_IDENTITY } from '@/constants/releases'
 import { useReleasesStore } from '@/stores/releases'
 import { useMessagesStore } from '@/stores/messages'
 
@@ -152,11 +152,14 @@ describe('GcReleaseView', () => {
     expect(wrapper.get('[data-ui="release-no-tags"]').text()).toBe(RELEASE_COPY.noTags)
   })
 
-  it.each([{ tags: [] as string[] }, { tags: ['v1'] }, { tags: TAGS }])('disables load without a repository for $tags tags', async ({ tags }) => {
+  it.each([{ tags: [] as string[] }, { tags: ['v1'] }, { tags: TAGS }])('reports a missing repository through the store for $tags tags', async ({ tags }) => {
     const wrapper = mountView(null, tags)
     expect(wrapper.get('[data-ui="release-load"]').attributes('disabled')).toBeDefined()
     await flushPromises()
     expect(commands.getChangelog).not.toHaveBeenCalled()
-    expect(useMessagesStore().items).toHaveLength(0)
+    const failures = useMessagesStore().items.filter(item => item.text === RELEASE_COPY.unavailable)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+    expect(failures[0]?.key).toBe(JSON.stringify([RELEASE_MESSAGE_IDENTITY, null, tags.at(-2) ?? '', tags.at(-1) ?? '', RELEASE_COPY.unavailable]))
   })
 })

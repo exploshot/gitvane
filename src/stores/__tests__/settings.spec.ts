@@ -480,6 +480,8 @@ describe('settings store', () => {
     const repeated = useMessagesStore().items.filter(item => item.key === SETTINGS_TOAST_KEYS.sessionRestore)
     expect(repeated).toHaveLength(1)
     expect(repeated[0]?.count).toBe(2)
+    expect(repeated[0]?.identity.kind).toBe('message')
+    expect(toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRestore)?.journaled).toBe(true)
   })
 
   it('surfaces a rejected save promise and restores the previous value', async () => {

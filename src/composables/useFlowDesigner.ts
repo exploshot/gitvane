@@ -346,10 +346,12 @@ async function applyYaml(): Promise<void> {
   if (current === null) return
   yamlError.value = null
   yamlErrorLine.value = null
+  const repository = context.repositoryPath()
+  const isCurrent = designerCurrent(repository, () => draft.value === current)
   try {
-    const repository = context.repositoryPath()
     const parsed = await flowOperations.parseYamlForFlow(repository, yamlText.value,
-      current.id, () => draft.value === current && context.repositoryPath() === repository)
+      current.id, isCurrent)
+    if (!isCurrent()) return
     edit(definition => {
       definition.name = parsed.name
       definition.limits = parsed.limits
@@ -358,6 +360,7 @@ async function applyYaml(): Promise<void> {
     })
     editor.value = 'visual'
   } catch (error) {
+    if (!isCurrent()) return
     yamlError.value = errorText(error)
     yamlErrorLine.value = yamlLine(error)
   }

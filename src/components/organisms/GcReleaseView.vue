@@ -70,6 +70,11 @@ watch(() => [props.open, props.repoPath, ...tagNames.value], () => {
   toRef.value = tagNames.value.at(-1) ?? ''
 }, { immediate: true })
 
+watch(() => props.open && props.repoPath === null, unavailable => {
+  if (unavailable) void releases.loadChangelog(null, tagNames.value, fromRef.value, toRef.value,
+    () => props.open && props.repoPath === null)
+}, { immediate: true })
+
 watch([fromRef, toRef], () => {
   generation += 1
   state.value = props.repoPath === null ? 'unavailable' : 'idle'

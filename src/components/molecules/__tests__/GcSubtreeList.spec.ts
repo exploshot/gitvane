@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcSubtreeList from '@/components/organisms/GcSubtreeList.vue'
-import { SUBMODULE_COPY, SUBTREE_DEFAULT_REF } from '@/constants/submodules'
+import { SUBMODULE_COPY, SUBMODULE_MESSAGE_IDENTITY, SUBTREE_DEFAULT_REF } from '@/constants/submodules'
 import { subtreeEntry } from '@/composables/__tests__/submoduleFixtures'
 import { useMessagesStore } from '@/stores/messages'
 
@@ -65,8 +65,10 @@ describe('GcSubtreeList', () => {
     await wrapper.get(`[data-ui="${NAMESPACE}.subtree-pull-action"]`).trigger('click')
     expect(wrapper.emitted('pull')).toBeUndefined()
     expect(wrapper.find(`[data-ui="${NAMESPACE}.subtree-pull-validation-error"]`).exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text === SUBMODULE_COPY.addSubtreeUrlRequired)).toBe(true)
-    expect(useMessagesStore().items).toHaveLength(1)
+    const failures = useMessagesStore().items.filter(item => item.text === SUBMODULE_COPY.addSubtreeUrlRequired)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.key).toBe(SUBMODULE_MESSAGE_IDENTITY.pullValidationKey(undefined, 'vendor/lib'))
+    expect(failures[0]?.identity.kind).toBe(SUBMODULE_MESSAGE_IDENTITY.kind)
   })
 
   it('emits pull with a typed remote URL when the hint is null', async () => {

@@ -857,7 +857,8 @@ describe('workspace issue integration', () => {
       .mockImplementation(() => new Promise(() => undefined))
     const wrapper = render(); await flushPromises()
     await wrapper.get('.issue-pill').trigger('focus'); await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
-    const firstSignal = ipc.getIssueTrackerPreview.mock.calls[0]?.[3] as AbortSignal | undefined
+    expect(ipc.getIssueTrackerPreview).toHaveBeenLastCalledWith('/one', 'work', 'NGG-1', expect.any(AbortSignal))
+    const firstSignal = ipc.getIssueTrackerPreview.mock.calls.at(-1)?.[3] as AbortSignal | undefined
     expect(firstSignal).toBeDefined()
     useWorkspaceStore().activeTabId = 'two'; await flushPromises()
     expect(firstSignal?.aborted).toBe(true)
@@ -1037,6 +1038,7 @@ it('shows GitHub issue chips in a PR title and opens their provider hovercard', 
   expect(ipc.getIssueTrackerPreview).not.toHaveBeenCalled()
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
   await nextTick()
+  wrapper.get<HTMLElement>('.issue-pill').element.blur()
   useIssueTrackerStore().revision += 1
   await nextTick()
   ipc.getProviderIssue.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'private provider error' } })

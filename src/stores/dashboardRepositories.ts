@@ -216,7 +216,9 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     messages.add({ key: recoveringEndpoint === undefined ? `remote-reopen:${path}` : remoteDisconnectMessageKey(recoveringEndpoint),
       identity: recoveringEndpoint === undefined
         ? { kind: 'remote-connect', subject: path } : { kind: 'remote-disconnect', subject: recoveringEndpoint },
-      failure: recoveringEndpoint === undefined ? { kind: 'remote-connect', code, repository: path } : undefined,
+      failure: recoveringEndpoint === undefined
+        ? { kind: 'remote-connect', code, repository: path }
+        : { kind: 'remote-disconnect', code, repository: recoveringEndpoint },
       severity: 'error',
       source: REMOTE_CONNECT_COPY.connectFailed, text: message,
       action: { label: reviewApproval !== null ? REMOTE_CONNECT_COPY.reviewApproval

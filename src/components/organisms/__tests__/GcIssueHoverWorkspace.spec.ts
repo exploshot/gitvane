@@ -373,6 +373,28 @@ describe('workspace issue integration', () => {
     await flushPromises()
     expect(ipc.getIssueTrackerPreview).toHaveBeenCalledWith('/rebound', 'work', 'NGG-978', expect.any(AbortSignal))
   })
+  it.each([
+    null,
+    { kind: 'found', issue: null },
+    { kind: 'found', issue: { connectionId: 'work', issueId: 'NGG-1', summary: 'Incomplete preview' } },
+  ])('publishes one store failure for a malformed hover response: %j', async data => {
+    ipc.getIssueTrackerPreview.mockResolvedValueOnce({ status: 'ok', data })
+    const lookup = vi.spyOn(useIssueHoverStore(), 'lookup')
+    const wrapper = render('NGG-1')
+    await flushPromises()
+    expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
+    await wrapper.get('.issue-pill').trigger('focus')
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+    await flushPromises()
+    expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(1)
+    expect(lookup).toHaveBeenCalledTimes(1)
+    await expect(lookup.mock.results[0]?.value).resolves.toMatchObject({ kind: 'unavailable', reason: 'invalidResponse' })
+    expect(useMessagesStore().items).toEqual([expect.objectContaining({
+      severity: 'error', text: REPOSITORY_ISSUES_COPY.trackerFailed,
+      detail: REPOSITORY_ISSUES_COPY.invalidResponse, count: 1,
+    })])
+    expect(useToastStore().items).toEqual([])
+  })
   it('maps preview and open failures into the message centre without toasts', async () => {
     ipc.getIssueTrackerPreview.mockRejectedValueOnce({ code: 'provider', message: 'Preview denied by tracker' })
     const lookup = vi.spyOn(useIssueHoverStore(), 'lookup')

@@ -16,7 +16,9 @@ type TestPreviewStore = Omit<ReturnType<typeof usePreviewStore>, 'records' | 'st
 }
 let store: TestPreviewStore
 let actualOpen: ReturnType<typeof usePreviewStore>['open']
-const api = vi.hoisted(() => ({ savePreviewProposal: vi.fn(), authorizePreviewConfiguration: vi.fn(),
+const api = vi.hoisted(() => ({ PreviewApiError: class extends Error {
+  constructor(readonly ipcError: { code: string; message: string }) { super(ipcError.message) }
+}, savePreviewProposal: vi.fn(), authorizePreviewConfiguration: vi.fn(),
   revokePreviewAuthorization: vi.fn(), resolvePreviewIdentity: vi.fn(), readPreviewConfigurationSource: vi.fn() }))
 const routes = vi.hoisted(() => ({ before: vi.fn(), after: vi.fn() }))
 vi.mock('@/api/preview', () => api)
@@ -651,9 +653,14 @@ describe('GcPreviewComparisonPanel', () => {
     await wrapper.get('[data-ui="preview.confirm-overwrite"]').trigger('click')
     await flushPromises()
     expect(store.open).toHaveBeenCalledWith(baseId, props.repositoryPath, props.pullRequestId, BASE, true)
+    expect(api.resolvePreviewIdentity).toHaveBeenCalledWith(props.repositoryPath, props.pullRequestId, BASE)
+    expect(api.readPreviewConfigurationSource).toHaveBeenCalledWith(props.repositoryPath, identity)
+    expect(store.records[baseId]).toMatchObject({ error: PREVIEW_COPY.error,
+      status: { kind: 'unavailable', reason: 'configuration' } })
     expect(useMessagesStore().items).toHaveLength(1)
     expect(useMessagesStore().items[0]?.text).toBe(PREVIEW_COPY.error)
-    expect(useBackgroundTasksStore().failures.filter(item => item.message === PREVIEW_COPY.error)).toHaveLength(1)
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
+    expect(useBackgroundTasksStore().failures[0]?.message).toBe(PREVIEW_COPY.error)
     expect(wrapper.find('[data-ui="preview.configuration-source"]').exists()).toBe(false)
   })
 

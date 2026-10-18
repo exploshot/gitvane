@@ -21,6 +21,8 @@ use shared_types::{
     WorktreeState, WorktreeStateRead, WorktreeUnavailableReason,
 };
 
+pub use shared_types::{StagedPathOutcome, StagedPathStatus, WorktreePruneResult};
+
 use crate::{
     agent_worktrees::agent_checkout_path,
     checkout::{branch_merge_status, create_branch_at_revision, delete_branch},
@@ -229,6 +231,8 @@ struct RemovalProvenance {
     admin: PathBuf,
     staging_directory: PathBuf,
     token: String,
+    #[serde(default)]
+    setup_pending: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     quarantine: Option<RemovalQuarantine>,
 }
@@ -247,6 +251,23 @@ struct RemovalQuarantine {
     sidecar_identity: Option<(u64, u64)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     holder: Option<crate::staged_directory_removal::StagedQuarantineHolder>,
+    #[serde(default)]
+    snapshot_tree: bool,
+    #[serde(default)]
+    snapshot_checkout: bool,
+}
+
+fn quarantine_is_pending(quarantine: &RemovalQuarantine) -> bool {
+    (quarantine.quarantine_device, quarantine.quarantine_inode)
+        == crate::staged_directory_removal::PENDING_QUARANTINE_IDENTITY
+        && quarantine.stage_token_identity.is_none()
+        && quarantine.sidecar_identity.is_none()
+        && quarantine.holder.is_none()
+}
+
+fn quarantine_identity_is_valid(quarantine: &RemovalQuarantine) -> bool {
+    quarantine_is_pending(quarantine)
+        || (quarantine.quarantine_device != 0 && quarantine.quarantine_inode != 0)
 }
 
 struct ValidatedRemovalProvenance {
@@ -1501,6 +1522,8 @@ fn remove_worktree_internal(
 ) -> Result<WorktreeState, Error> {
     let repo = open_repository(repo_path)?;
     let _lease = crate::checkout_reservations::lock(repo_path)?;
+    #[cfg(unix)]
+    crate::merge_cleanup::replay_merge_cleanup_quarantines(&repo)?;
     let target_path = resolve_worktree_path(&repo, worktree_path, REMOVE_OPERATION)
         .map_err(|err| not_a_working_tree_if_unmatched(err, worktree_path))?;
     let worktree =
@@ -1597,15 +1620,9 @@ fn remove_worktree_internal(
         }
     }
 
-    let admin_staging = tempfile::Builder::new()
-        .prefix(REMOVAL_ADMIN_STAGING_PREFIX)
-        .tempdir_in(repo.commondir())
-        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
-    let staged_admin = admin_staging.path().to_path_buf();
     if !checkout_exists {
-        admin_staging
-            .close()
-            .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
+        let staged_admin =
+            repo.commondir().join(removal_random_name(REMOVAL_ADMIN_STAGING_PREFIX)?);
         let record = AdminRemovalRecord {
             version: REMOVAL_RECORD_VERSION,
             checkout: checkout.to_path_buf(),
@@ -1617,7 +1634,7 @@ fn remove_worktree_internal(
         let name = staged_admin
             .file_name()
             .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, INVALID_REMOVAL_STAGING_DIRECTORY))?;
-        let record_path = write_removal_record(&repo, name, &record)?;
+        let record_path = write_removal_record(&repo, name, &record, MAX_REMOVAL_RECORD_BYTES)?;
         if let Err(error) = std::fs::rename(&admin, &staged_admin) {
             remove_removal_record(&record_path, REMOVE_OPERATION)?;
             return Err(worktree_err(REMOVE_OPERATION, &error.to_string()));
@@ -1639,43 +1656,64 @@ fn remove_worktree_internal(
         remove_removal_record(&record_path, REMOVE_OPERATION)?;
         return Ok(state);
     }
-    let staging_root = checkout
+    let checkout_parent = checkout
         .parent()
-        .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT))?
-        .join(REMOVAL_STAGING_DIRECTORY);
-    std::fs::create_dir_all(&staging_root)
-        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
-    if !std::fs::symlink_metadata(&staging_root)
-        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?
-        .is_dir()
-    {
-        return Err(invalid_worktree(REMOVE_OPERATION, INVALID_REMOVAL_STAGING_DIRECTORY));
+        .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT))?;
+    let common = repo
+        .commondir()
+        .canonicalize()
+        .map_err(|error| repository_directory_error(repo.commondir(), error))?;
+    let agent_root = common.join(crate::agent_worktrees::AGENT_WORKTREE_DIRECTORY);
+    let name = removal_random_name(REMOVAL_STAGING_PREFIX)?;
+    let staging = if checkout_parent.parent() == Some(agent_root.as_path()) {
+        common.join(&name)
+    } else {
+        checkout_parent.join(&name)
+    };
+    let staged = staging.join(STAGED_CHECKOUT_DIRECTORY);
+    let staged_admin = common.join(removal_random_name(REMOVAL_ADMIN_STAGING_PREFIX)?);
+    let setup = RemovalProvenance {
+        repository_identity: common,
+        original_checkout: checkout.to_path_buf(),
+        admin: admin.clone(),
+        staging_directory: staging.clone(),
+        token: name.clone(),
+        setup_pending: true,
+        quarantine: None,
+    };
+    let record_path = write_removal_record(
+        &repo,
+        std::ffi::OsStr::new(&name),
+        &setup,
+        MAX_REMOVAL_PROVENANCE_BYTES,
+    )?;
+    if let Err(error) = std::fs::create_dir(&staging) {
+        remove_removal_record(&record_path, REMOVE_OPERATION)?;
+        return Err(worktree_err(REMOVE_OPERATION, &error.to_string()));
     }
-    let staging = tempfile::Builder::new()
-        .prefix(REMOVAL_STAGING_PREFIX)
-        .tempdir_in(&staging_root)
-        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
-    let staged = staging.path().join(STAGED_CHECKOUT_DIRECTORY);
-    admin_staging.close().map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
-    write_staging_provenance_token(staging.path(), repo.commondir())?;
+    #[cfg(unix)]
+    std::fs::File::open(
+        staging
+            .parent()
+            .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT))?,
+    )
+    .and_then(|directory| directory.sync_all())
+    .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
+    write_staging_provenance_token(&staging, repo.commondir())?;
     let record = RemovalRecord {
         version: REMOVAL_RECORD_VERSION,
         checkout: checkout.to_path_buf(),
-        staging: staging.path().to_path_buf(),
+        staging: staging.clone(),
         admin: admin.clone(),
         staged_admin: staged_admin.clone(),
         checkout_identity: removal_identity(checkout, REMOVE_OPERATION)?,
-        staging_identity: removal_identity(staging.path(), REMOVE_OPERATION)?,
+        staging_identity: removal_identity(&staging, REMOVE_OPERATION)?,
         admin_identity: removal_identity(&admin, REMOVE_OPERATION)?,
         provenance_file: true,
         quarantine: None,
     };
-    let name = staging
-        .path()
-        .file_name()
-        .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, INVALID_REMOVAL_STAGING_DIRECTORY))?;
-    let record_path = write_removal_record(&repo, name, &record)?;
-    let staging_dir = staging.keep();
+    replace_removal_record(&record_path, &record)?;
+    let staging_dir = staging;
     if let Err(error) = std::fs::rename(checkout, &staged) {
         remove_staged_directory(&staging_dir)
             .map_err(|cleanup_error| worktree_err(REMOVE_OPERATION, &cleanup_error.to_string()))?;
@@ -1737,9 +1775,11 @@ fn remove_worktree_internal(
             detail: format!("{}: {error}", staged_admin.display()),
         }
     })?;
-    remove_recorded_checkout(&record).map_err(|error| Error::WorktreeStagedDeletionFailed {
-        staging_path: staged.clone(),
-        detail: format!("{}: {error}", staged.display()),
+    remove_recorded_checkout(&record, &record_path).map_err(|error| {
+        Error::WorktreeStagedDeletionFailed {
+            staging_path: staged.clone(),
+            detail: format!("{}: {error}", staged.display()),
+        }
     })?;
     if !remove_recorded_staging_directory(&record, &record_path)? {
         return Err(Error::WorktreeStagedDeletionFailed {
@@ -1756,25 +1796,136 @@ fn remove_staged_directory(path: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(unix)]
-fn remove_recorded_checkout(record: &RemovalRecord) -> std::io::Result<()> {
-    let staged = record.staging.join(STAGED_CHECKOUT_DIRECTORY);
-    let entries = crate::staged_directory_removal::record_staged_checkout_snapshot(
+fn remove_recorded_checkout(record: &RemovalRecord, marker: &Path) -> std::io::Result<()> {
+    remove_recorded_checkout_with(record, marker, &mut |_| Ok(()))
+}
+
+#[cfg(unix)]
+fn remove_recorded_checkout_with(
+    record: &RemovalRecord,
+    marker: &Path,
+    before_attempt: &mut impl FnMut(&Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    remove_checkout_with_retry(
         &record.staging,
-        STAGED_CHECKOUT_DIRECTORY,
         (record.staging_identity.device, record.staging_identity.inode),
         (record.checkout_identity.device, record.checkout_identity.inode),
-    )?;
-    crate::staged_directory_removal::remove_snapshot_directory_bound(
-        &staged,
-        &entries,
-        (record.staging_identity.device, record.staging_identity.inode),
-        (record.checkout_identity.device, record.checkout_identity.inode),
-        GITLINK_FILE,
+        None,
+        marker,
+        before_attempt,
     )
 }
 
+#[cfg(unix)]
+fn remove_checkout_with_retry(
+    staging: &Path,
+    staging_identity: (u64, u64),
+    checkout_identity: (u64, u64),
+    initial_entries: Option<&[crate::staged_directory_removal::SnapshotEntry]>,
+    marker: &Path,
+    before_attempt: &mut impl FnMut(&Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let staged = staging.join(STAGED_CHECKOUT_DIRECTORY);
+    let removed = crate::staged_directory_removal::remove_staged_directory_until_done(|| {
+        let mut attempt = || -> std::io::Result<()> {
+            let recorded = match read_removal_record(marker) {
+                RemovalRecordRead::Checkout(record) => record.quarantine,
+                RemovalRecordRead::Provenance(provenance) => provenance.quarantine,
+                _ => return Err(std::io::ErrorKind::InvalidData.into()),
+            };
+            if let Some(quarantine) = recorded
+                && quarantine.snapshot_tree
+                && quarantine.snapshot_checkout
+            {
+                if (quarantine.staging_device, quarantine.staging_inode) != checkout_identity {
+                    return Err(std::io::ErrorKind::InvalidData.into());
+                }
+                let reconciliation = if quarantine_is_pending(&quarantine) {
+                    crate::staged_directory_removal::reconcile_pending_quarantine(
+                        &staged,
+                        &quarantine.path,
+                        checkout_identity,
+                        false,
+                    )?
+                } else {
+                    crate::staged_directory_removal::reconcile_snapshot_quarantine(
+                        &staged,
+                        &quarantine.path,
+                        &recorded_quarantine_identity(&quarantine),
+                        None,
+                        initial_entries.is_some(),
+                    )?
+                };
+                match reconciliation {
+                    crate::staged_directory_removal::QuarantineReconciliation::Removed => {
+                        return Ok(());
+                    }
+                    crate::staged_directory_removal::QuarantineReconciliation::Staged => {}
+                    crate::staged_directory_removal::QuarantineReconciliation::Unrecovered => {
+                        return Err(std::io::ErrorKind::InvalidData.into());
+                    }
+                }
+            }
+            before_attempt(&staged)?;
+            if let Some(entries) = initial_entries {
+                crate::staged_directory_removal::remove_snapshot_directory_bound_all_recorded(
+                    &staged,
+                    entries,
+                    staging_identity,
+                    checkout_identity,
+                    Some(GITLINK_FILE),
+                    |path, identity| record_snapshot_quarantine(marker, path, identity, true),
+                )
+            } else {
+                let entries = crate::staged_directory_removal::record_staged_checkout_snapshot(
+                    staging,
+                    STAGED_CHECKOUT_DIRECTORY,
+                    staging_identity,
+                    checkout_identity,
+                )?;
+                let protected = entries
+                    .iter()
+                    .any(|entry| entry.relative == Path::new(GITLINK_FILE))
+                    .then_some(GITLINK_FILE);
+                crate::staged_directory_removal::remove_snapshot_directory_bound_all_recorded(
+                    &staged,
+                    &entries,
+                    staging_identity,
+                    checkout_identity,
+                    protected,
+                    |path, identity| record_snapshot_quarantine(marker, path, identity, true),
+                )
+            }
+        };
+        match attempt() {
+            Ok(()) => Ok(true),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::DirectoryNotEmpty
+                        | std::io::ErrorKind::InvalidData
+                        | std::io::ErrorKind::NotFound
+                ) =>
+            {
+                Ok(false)
+            }
+            Err(error) => Err(error),
+        }
+    })?;
+    if removed {
+        clear_snapshot_checkout_quarantine(
+            marker,
+            &staged,
+            checkout_identity,
+            initial_entries.is_some(),
+        )
+    } else {
+        Err(std::io::ErrorKind::DirectoryNotEmpty.into())
+    }
+}
+
 #[cfg(not(unix))]
-fn remove_recorded_checkout(record: &RemovalRecord) -> std::io::Result<()> {
+fn remove_recorded_checkout(record: &RemovalRecord, _marker: &Path) -> std::io::Result<()> {
     remove_staged_directory(&record.staging.join(STAGED_CHECKOUT_DIRECTORY))
 }
 
@@ -1897,6 +2048,7 @@ fn write_removal_record(
     repo: &Repository,
     name: &std::ffi::OsStr,
     record: &impl serde::Serialize,
+    limit: u64,
 ) -> Result<PathBuf, Error> {
     let recovery = repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
     std::fs::create_dir_all(&recovery)
@@ -1905,20 +2057,29 @@ fn write_removal_record(
     let path = recovery.join(name);
     let bytes = serde_json::to_vec(record)
         .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
+    if bytes.len() as u64 > limit {
+        return Err(invalid_worktree(REMOVE_OPERATION, REMOVAL_PROVENANCE_TOO_LARGE));
+    }
+    crate::atomic_write::publish(&path, &bytes, true)
+        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
+    Ok(path)
+}
+
+fn removal_random_name(prefix: &str) -> Result<String, Error> {
+    let mut nonce = [0_u8; 16];
+    getrandom::fill(&mut nonce)
+        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
+    Ok(format!("{prefix}{:032x}", u128::from_be_bytes(nonce)))
+}
+
+fn replace_removal_record(path: &Path, record: &impl serde::Serialize) -> Result<(), Error> {
+    let bytes = serde_json::to_vec(record)
+        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
     if bytes.len() as u64 > MAX_REMOVAL_RECORD_BYTES {
         return Err(invalid_worktree(REMOVE_OPERATION, REMOVAL_PROVENANCE_TOO_LARGE));
     }
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
-    file.write_all(&bytes).map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
-    file.sync_all().map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
-    std::fs::File::open(&recovery)
-        .and_then(|directory| directory.sync_all())
-        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
-    Ok(path)
+    crate::atomic_write::publish(path, &bytes, false)
+        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))
 }
 
 fn write_staging_provenance_token(staging: &Path, common: &Path) -> Result<(), Error> {
@@ -1984,7 +2145,7 @@ fn record_removal_quarantine(
     identity: crate::staged_directory_removal::StagedQuarantineIdentity,
 ) -> std::io::Result<()> {
     let mut record = provenance.clone();
-    record.quarantine = Some(removal_quarantine(path, identity));
+    record.quarantine = Some(removal_quarantine(path, identity, false, false));
     let bytes = serde_json::to_vec(&record).map_err(std::io::Error::other)?;
     persist_removal_marker(marker, &bytes, MAX_REMOVAL_PROVENANCE_BYTES)
 }
@@ -1997,7 +2158,7 @@ fn record_removal_record_quarantine(
     identity: crate::staged_directory_removal::StagedQuarantineIdentity,
 ) -> std::io::Result<()> {
     let mut updated = record.clone();
-    updated.quarantine = Some(removal_quarantine(path, identity));
+    updated.quarantine = Some(removal_quarantine(path, identity, false, false));
     let bytes = serde_json::to_vec(&updated).map_err(std::io::Error::other)?;
     persist_removal_marker(marker, &bytes, MAX_REMOVAL_RECORD_BYTES)
 }
@@ -2006,6 +2167,8 @@ fn record_removal_record_quarantine(
 fn removal_quarantine(
     path: &Path,
     identity: crate::staged_directory_removal::StagedQuarantineIdentity,
+    snapshot_tree: bool,
+    snapshot_checkout: bool,
 ) -> RemovalQuarantine {
     RemovalQuarantine {
         path: path.to_path_buf(),
@@ -2016,7 +2179,93 @@ fn removal_quarantine(
         stage_token_identity: identity.stage_token,
         sidecar_identity: identity.sidecar,
         holder: identity.holder,
+        snapshot_tree,
+        snapshot_checkout,
     }
+}
+
+#[cfg(unix)]
+fn record_snapshot_quarantine(
+    marker: &Path,
+    path: &Path,
+    identity: crate::staged_directory_removal::StagedQuarantineIdentity,
+    snapshot_checkout: bool,
+) -> std::io::Result<()> {
+    match read_removal_record(marker) {
+        RemovalRecordRead::Checkout(mut record) => {
+            record.quarantine = Some(removal_quarantine(path, identity, true, snapshot_checkout));
+            let bytes = serde_json::to_vec(&record).map_err(std::io::Error::other)?;
+            persist_removal_marker(marker, &bytes, MAX_REMOVAL_RECORD_BYTES)
+        }
+        RemovalRecordRead::Provenance(mut provenance) => {
+            provenance.quarantine =
+                Some(removal_quarantine(path, identity, true, snapshot_checkout));
+            let bytes = serde_json::to_vec(&provenance).map_err(std::io::Error::other)?;
+            persist_removal_marker(marker, &bytes, MAX_REMOVAL_PROVENANCE_BYTES)
+        }
+        _ => Err(std::io::ErrorKind::InvalidData.into()),
+    }
+}
+
+#[cfg(unix)]
+fn clear_snapshot_checkout_quarantine(
+    marker: &Path,
+    staged: &Path,
+    checkout_identity: (u64, u64),
+    preserve_present: bool,
+) -> std::io::Result<()> {
+    match read_removal_record(marker) {
+        RemovalRecordRead::Checkout(mut record) => {
+            if let Some(quarantine) = &record.quarantine
+                && quarantine.snapshot_tree
+                && quarantine.snapshot_checkout
+            {
+                if (quarantine.staging_device, quarantine.staging_inode) != checkout_identity
+                    || !matches!(
+                        crate::staged_directory_removal::reconcile_snapshot_quarantine(
+                            staged,
+                            &quarantine.path,
+                            &recorded_quarantine_identity(quarantine),
+                            None,
+                            preserve_present,
+                        )?,
+                        crate::staged_directory_removal::QuarantineReconciliation::Removed
+                    )
+                {
+                    return Err(std::io::ErrorKind::InvalidData.into());
+                }
+                record.quarantine = None;
+                let bytes = serde_json::to_vec(&record).map_err(std::io::Error::other)?;
+                persist_removal_marker(marker, &bytes, MAX_REMOVAL_RECORD_BYTES)?;
+            }
+        }
+        RemovalRecordRead::Provenance(mut provenance) => {
+            if let Some(quarantine) = &provenance.quarantine
+                && quarantine.snapshot_tree
+                && quarantine.snapshot_checkout
+            {
+                if (quarantine.staging_device, quarantine.staging_inode) != checkout_identity
+                    || !matches!(
+                        crate::staged_directory_removal::reconcile_snapshot_quarantine(
+                            staged,
+                            &quarantine.path,
+                            &recorded_quarantine_identity(quarantine),
+                            None,
+                            preserve_present,
+                        )?,
+                        crate::staged_directory_removal::QuarantineReconciliation::Removed
+                    )
+                {
+                    return Err(std::io::ErrorKind::InvalidData.into());
+                }
+                provenance.quarantine = None;
+                let bytes = serde_json::to_vec(&provenance).map_err(std::io::Error::other)?;
+                persist_removal_marker(marker, &bytes, MAX_REMOVAL_PROVENANCE_BYTES)?;
+            }
+        }
+        _ => return Err(std::io::ErrorKind::InvalidData.into()),
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -2042,6 +2291,33 @@ fn reconcile_recorded_removal_quarantine(
     quarantine: &RemovalQuarantine,
 ) -> std::io::Result<crate::staged_directory_removal::QuarantineReconciliation> {
     let identity = recorded_quarantine_identity(quarantine);
+    if quarantine_is_pending(quarantine) {
+        let root = if quarantine.snapshot_checkout {
+            provenance.staging_directory.join(STAGED_CHECKOUT_DIRECTORY)
+        } else {
+            provenance.staging_directory.clone()
+        };
+        return crate::staged_directory_removal::reconcile_pending_quarantine(
+            &root,
+            &quarantine.path,
+            identity.staged,
+            !quarantine.snapshot_tree,
+        );
+    }
+    if quarantine.snapshot_tree {
+        let root = if quarantine.snapshot_checkout {
+            provenance.staging_directory.join(STAGED_CHECKOUT_DIRECTORY)
+        } else {
+            provenance.staging_directory.clone()
+        };
+        return crate::staged_directory_removal::reconcile_snapshot_quarantine(
+            &root,
+            &quarantine.path,
+            &identity,
+            (!quarantine.snapshot_checkout).then_some(STAGED_CHECKOUT_DIRECTORY),
+            quarantine.snapshot_checkout,
+        );
+    }
     crate::staged_directory_removal::reconcile_staged_directory_quarantine(
         &provenance.staging_directory,
         &quarantine.path,
@@ -2062,18 +2338,27 @@ fn reconcile_recorded_checkout_quarantine(
     record: &RemovalRecord,
     quarantine: &RemovalQuarantine,
 ) -> Result<crate::staged_directory_removal::QuarantineReconciliation, Error> {
-    if !record.provenance_file
-        || (quarantine.staging_device, quarantine.staging_inode)
-            != (record.staging_identity.device, record.staging_identity.inode)
-        || quarantine.path.parent() != record.staging.parent()
+    let root = if quarantine.snapshot_checkout {
+        record.staging.join(STAGED_CHECKOUT_DIRECTORY)
+    } else {
+        record.staging.clone()
+    };
+    let expected_identity = if quarantine.snapshot_checkout {
+        (record.checkout_identity.device, record.checkout_identity.inode)
+    } else {
+        (record.staging_identity.device, record.staging_identity.inode)
+    };
+    if (!record.provenance_file && !quarantine.snapshot_tree)
+        || (quarantine.snapshot_checkout && !quarantine.snapshot_tree)
+        || (quarantine.staging_device, quarantine.staging_inode) != expected_identity
+        || quarantine.path.parent() != root.parent()
         || !absolute_normal_path(&quarantine.path)
         || !quarantine.path.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
             name.starts_with(crate::staged_directory_removal::STAGED_DELETE_QUARANTINE_PREFIX)
         })
-        || quarantine.quarantine_device == 0
-        || quarantine.quarantine_inode == 0
+        || !quarantine_identity_is_valid(quarantine)
         || quarantine.holder.as_ref().is_some_and(|holder| {
-            holder.path.parent() != record.staging.parent()
+            holder.path.parent() != root.parent()
                 || !absolute_normal_path(&holder.path)
                 || !holder.path.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
                     name.starts_with(crate::staged_directory_removal::QUARANTINE_CLEANUP_PREFIX)
@@ -2085,6 +2370,25 @@ fn reconcile_recorded_checkout_quarantine(
         return Ok(crate::staged_directory_removal::QuarantineReconciliation::Unrecovered);
     }
     let identity = recorded_quarantine_identity(quarantine);
+    if quarantine_is_pending(quarantine) {
+        return crate::staged_directory_removal::reconcile_pending_quarantine(
+            &root,
+            &quarantine.path,
+            identity.staged,
+            !quarantine.snapshot_tree,
+        )
+        .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()));
+    }
+    if quarantine.snapshot_tree {
+        return crate::staged_directory_removal::reconcile_snapshot_quarantine(
+            &root,
+            &quarantine.path,
+            &identity,
+            (!quarantine.snapshot_checkout).then_some(STAGED_CHECKOUT_DIRECTORY),
+            quarantine.snapshot_checkout,
+        )
+        .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()));
+    }
     crate::staged_directory_removal::reconcile_staged_directory_quarantine(
         &record.staging,
         &quarantine.path,
@@ -2283,21 +2587,43 @@ pub fn current_worktree_path(repo_path: &str) -> Result<Option<String>, Error> {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorktreePruneResult {
-    pub pruned_registrations: Vec<Worktree>,
-    pub recovered_staged_paths: Vec<String>,
-    pub unrecovered_staged_paths: Vec<String>,
-}
-
 pub fn prune_worktrees(repo_path: &str) -> Result<WorktreePruneResult, Error> {
     prune_worktrees_with(repo_path, |_| Ok(()))
 }
 
 pub fn prune_worktrees_with(
     repo_path: &str,
+    before_recovery: impl FnMut(&Path) -> std::io::Result<()>,
+) -> Result<WorktreePruneResult, Error> {
+    #[cfg(unix)]
+    {
+        prune_worktrees_with_root_remove(repo_path, before_recovery, |parent, name| {
+            rustix::fs::unlinkat(parent, name, rustix::fs::AtFlags::REMOVEDIR)
+                .map_err(std::io::Error::from)
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        prune_worktrees_inner(repo_path, before_recovery)
+    }
+}
+
+#[cfg(unix)]
+pub fn prune_worktrees_with_root_remove(
+    repo_path: &str,
+    before_recovery: impl FnMut(&Path) -> std::io::Result<()>,
+    remove_legacy_root: impl FnMut(&std::os::fd::OwnedFd, &std::ffi::OsStr) -> std::io::Result<()>,
+) -> Result<WorktreePruneResult, Error> {
+    prune_worktrees_inner(repo_path, before_recovery, remove_legacy_root)
+}
+
+fn prune_worktrees_inner(
+    repo_path: &str,
     mut before_recovery: impl FnMut(&Path) -> std::io::Result<()>,
+    #[cfg(unix)] mut remove_legacy_root: impl FnMut(
+        &std::os::fd::OwnedFd,
+        &std::ffi::OsStr,
+    ) -> std::io::Result<()>,
 ) -> Result<WorktreePruneResult, Error> {
     let repo = open_repository(repo_path)?;
     let common = repo
@@ -2305,12 +2631,18 @@ pub fn prune_worktrees_with(
         .canonicalize()
         .map_err(|error| repository_directory_error(repo.commondir(), error))?;
     let _lease = crate::checkout_reservations::lock(repo_path)?;
+    #[cfg(unix)]
+    crate::merge_cleanup::replay_merge_cleanup_quarantines(&repo)?;
     let names = repo.worktrees().map_err(|err| git_err(LIST_OPERATION, err))?;
     let mut checkout_parents = HashSet::new();
-    if let Some(workdir) = repo.workdir() {
-        checkout_parents.insert(workdir.to_path_buf());
+    let opened_checkout = repo.workdir().map(Path::to_path_buf);
+    let mut unproved_listing_parents = HashSet::new();
+    if let Some(workdir) = &opened_checkout {
+        checkout_parents.insert(workdir.clone());
+        unproved_listing_parents.insert(workdir.clone());
         if let Some(parent) = workdir.parent() {
             checkout_parents.insert(parent.to_path_buf());
+            unproved_listing_parents.insert(parent.to_path_buf());
         }
     }
     for name in names.iter() {
@@ -2320,11 +2652,88 @@ pub fn prune_worktrees_with(
         let worktree = repo.find_worktree(name).map_err(|err| git_err(FIND_OPERATION, err))?;
         if let Some(parent) = worktree.path().parent() {
             checkout_parents.insert(parent.to_path_buf());
+            if opened_checkout.as_deref().and_then(Path::parent) == Some(parent) {
+                unproved_listing_parents.remove(parent);
+            }
         }
     }
 
-    let (recovered_staged_paths, mut unrecovered_staged_paths) =
-        recover_staged_removals(&common, &mut checkout_parents, &mut before_recovery)?;
+    let (mut recovered_staged_paths, mut unrecovered_staged_paths) = recover_staged_removals(
+        &common,
+        &mut checkout_parents,
+        &mut unproved_listing_parents,
+        &mut before_recovery,
+    )?;
+    let mut completed_legacy_roots = Vec::new();
+    for parent in &checkout_parents {
+        if opened_checkout.as_deref() != Some(parent.as_path()) {
+            continue;
+        }
+        let root = parent.join(REMOVAL_STAGING_DIRECTORY);
+        let identity = match observe_removal_directory(&root)? {
+            RemovalObservation::Missing => continue,
+            RemovalObservation::Invalid => {
+                unrecovered_staged_paths.push(path_as_string(&root, PRUNE_OPERATION)?);
+                continue;
+            }
+            RemovalObservation::Directory(identity) => identity,
+        };
+        #[cfg(not(unix))]
+        let _ = identity;
+        let mut removable = true;
+        for entry in std::fs::read_dir(&root)
+            .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?
+        {
+            let entry = entry.map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+            if entry.file_name() != std::ffi::OsStr::new(MACOS_FINDER_FILE)
+                || !entry
+                    .file_type()
+                    .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?
+                    .is_file()
+            {
+                removable = false;
+                break;
+            }
+        }
+        if removable {
+            let removed =
+                crate::staged_directory_removal::remove_staged_directory_until_done(|| {
+                    match before_recovery(&root) {
+                        Ok(()) => {}
+                        Err(error) if error.kind() == std::io::ErrorKind::DirectoryNotEmpty => {
+                            return Ok(false);
+                        }
+                        Err(error) => return Err(error),
+                    }
+                    #[cfg(unix)]
+                    {
+                        crate::staged_directory_removal::remove_staged_directory_without_checkout_with_root_remove(
+                            &root,
+                            None,
+                            MACOS_FINDER_FILE,
+                            (identity.device, identity.inode),
+                            &mut remove_legacy_root,
+                        )
+                    }
+                    #[cfg(not(unix))]
+                    {
+                        crate::staged_directory_removal::remove_staged_directory_without_checkout(
+                            &root,
+                            None,
+                            MACOS_FINDER_FILE,
+                        )
+                    }
+                })
+                .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+            if removed {
+                completed_legacy_roots.push(path_as_string(&root, PRUNE_OPERATION)?);
+            } else {
+                unrecovered_staged_paths.push(path_as_string(&root, PRUNE_OPERATION)?);
+            }
+        }
+    }
+    recovered_staged_paths.sort();
+    recovered_staged_paths.dedup();
     let names = repo.worktrees().map_err(|err| git_err(LIST_OPERATION, err))?;
     let mut pruned = Vec::new();
     for name in names.iter() {
@@ -2339,19 +2748,39 @@ pub fn prune_worktrees_with(
         }
     }
 
-    unrecovered_staged_paths.extend(list_unrecovered_staged_removals(&common, &checkout_parents)?);
+    unrecovered_staged_paths.extend(list_unrecovered_staged_removals(
+        &common,
+        &checkout_parents,
+        &unproved_listing_parents,
+    )?);
     unrecovered_staged_paths.sort();
     unrecovered_staged_paths.dedup();
+    let mut staged_path_outcomes = recovered_staged_paths
+        .iter()
+        .map(|path| StagedPathOutcome { path: path.clone(), status: StagedPathStatus::Completed })
+        .chain(
+            completed_legacy_roots
+                .into_iter()
+                .map(|path| StagedPathOutcome { path, status: StagedPathStatus::Completed }),
+        )
+        .chain(unrecovered_staged_paths.iter().map(|path| StagedPathOutcome {
+            path: path.clone(),
+            status: StagedPathStatus::RequiresAttention,
+        }))
+        .collect::<Vec<_>>();
+    staged_path_outcomes.sort_by(|left, right| left.path.cmp(&right.path));
     Ok(WorktreePruneResult {
         pruned_registrations: pruned,
         recovered_staged_paths,
         unrecovered_staged_paths,
+        staged_path_outcomes,
     })
 }
 
 fn recover_staged_removals(
     common: &Path,
     checkout_parents: &mut HashSet<PathBuf>,
+    unproved_listing_parents: &mut HashSet<PathBuf>,
     before_recovery: &mut impl FnMut(&Path) -> std::io::Result<()>,
 ) -> Result<(Vec<String>, Vec<String>), Error> {
     let recovery = common.join(REMOVAL_RECOVERY_DIRECTORY);
@@ -2390,9 +2819,10 @@ fn recover_staged_removals(
                     invalid_worktree(PRUNE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT)
                 })?;
                 checkout_parents.insert(parent.to_path_buf());
+                unproved_listing_parents.insert(parent.to_path_buf());
                 before_recovery(&record.staging)
                     .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
-                let result = recover_staged_removal(&record, &marker)?;
+                let result = recover_staged_removal(&record, &marker, before_recovery)?;
                 #[cfg(unix)]
                 if result.is_none()
                     && let Some(quarantine) = &record.quarantine
@@ -2408,6 +2838,7 @@ fn recover_staged_removals(
                     invalid_worktree(PRUNE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT)
                 })?;
                 checkout_parents.insert(parent.to_path_buf());
+                unproved_listing_parents.insert(parent.to_path_buf());
                 recover_staged_admin(&record, &marker)?
             }
             RemovalRecordRead::Provenance(provenance) => {
@@ -2416,6 +2847,7 @@ fn recover_staged_removals(
                     &marker,
                     &provenance,
                     checkout_parents,
+                    unproved_listing_parents,
                     before_recovery,
                 )?;
                 #[cfg(unix)]
@@ -2502,9 +2934,14 @@ fn removal_record_matches(common: &Path, marker: &Path, record: &RemovalRecord) 
     let Some(admin_name) = record.admin.file_name() else {
         return false;
     };
-    let staging_root = checkout_parent.join(REMOVAL_STAGING_DIRECTORY);
+    let legacy_staging_root = checkout_parent.join(REMOVAL_STAGING_DIRECTORY);
     record.version == REMOVAL_RECORD_VERSION
-        && std::fs::symlink_metadata(&staging_root).is_ok_and(|metadata| metadata.is_dir())
+        && record.staging.file_name() != Some(std::ffi::OsStr::new(REMOVAL_STAGING_DIRECTORY))
+        && (record.staging.parent() == Some(checkout_parent)
+            || (record.provenance_file && record.staging.parent() == Some(common))
+            || (record.staging.parent() == Some(legacy_staging_root.as_path())
+                && std::fs::symlink_metadata(&legacy_staging_root)
+                    .is_ok_and(|metadata| metadata.is_dir())))
         && record.checkout.is_absolute()
         && record.staging.is_absolute()
         && record.admin.is_absolute()
@@ -2512,7 +2949,6 @@ fn removal_record_matches(common: &Path, marker: &Path, record: &RemovalRecord) 
         && ![&record.checkout, &record.staging, &record.admin, &record.staged_admin]
             .iter()
             .any(|path| has_parent_component(path))
-        && record.staging.parent() == Some(staging_root.as_path())
         && record.staging.file_name() == marker.file_name()
         && removal_path_matches(&record.admin, &common.join(WORKTREE_ADMIN_DIR).join(admin_name))
         && record.staged_admin.parent().is_some_and(|parent| removal_path_matches(parent, common))
@@ -2648,15 +3084,32 @@ fn recover_staged_admin(
     Ok(Some(path_as_string(&record.staged_admin, PRUNE_OPERATION)?))
 }
 
-fn recover_staged_removal(record: &RemovalRecord, marker: &Path) -> Result<Option<String>, Error> {
+fn recover_staged_removal(
+    record: &RemovalRecord,
+    marker: &Path,
+    before_attempt: &mut impl FnMut(&Path) -> std::io::Result<()>,
+) -> Result<Option<String>, Error> {
+    #[cfg(not(unix))]
+    let _ = before_attempt;
     #[cfg(unix)]
-    if let Some(quarantine) = &record.quarantine
-        && matches!(
-            reconcile_recorded_checkout_quarantine(marker, record, quarantine)?,
-            crate::staged_directory_removal::QuarantineReconciliation::Unrecovered
-        )
-    {
-        return Ok(None);
+    if let Some(quarantine) = &record.quarantine {
+        match reconcile_recorded_checkout_quarantine(marker, record, quarantine)? {
+            crate::staged_directory_removal::QuarantineReconciliation::Unrecovered => {
+                return Ok(None);
+            }
+            crate::staged_directory_removal::QuarantineReconciliation::Removed
+                if quarantine.snapshot_checkout =>
+            {
+                clear_snapshot_checkout_quarantine(
+                    marker,
+                    &record.staging.join(STAGED_CHECKOUT_DIRECTORY),
+                    (record.checkout_identity.device, record.checkout_identity.inode),
+                    true,
+                )
+                .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+            }
+            _ => {}
+        }
     }
     let staged = record.staging.join(STAGED_CHECKOUT_DIRECTORY);
     let checkout = match_removal_directory(&record.checkout, &record.checkout_identity)?;
@@ -2671,10 +3124,8 @@ fn recover_staged_removal(record: &RemovalRecord, marker: &Path) -> Result<Optio
         || (admin == RemovalMatch::Present && staged_admin == RemovalMatch::Present)
         || (staged_checkout == RemovalMatch::Present && staging == RemovalMatch::Missing)
         || (staging == RemovalMatch::Present
-            && !staging_contents_match(
-                &record.staging,
-                record.provenance_file.then_some(REMOVAL_PROVENANCE_FILE),
-            )?)
+            && record.provenance_file
+            && !staging_provenance_matches(&record.staging, marker)?)
     {
         return Ok(None);
     }
@@ -2706,7 +3157,7 @@ fn recover_staged_removal(record: &RemovalRecord, marker: &Path) -> Result<Optio
             return Ok(None);
         }
         remove_removal_record(marker, PRUNE_OPERATION)?;
-        return Ok(None);
+        return Ok(Some(path_as_string(&record.staging, PRUNE_OPERATION)?));
     }
     if admin == RemovalMatch::Present && admin_modules_present(&record.admin)?
         || staged_admin == RemovalMatch::Present && admin_modules_present(&record.staged_admin)?
@@ -2718,20 +3169,21 @@ fn recover_staged_removal(record: &RemovalRecord, marker: &Path) -> Result<Optio
             .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
     }
     if staged_checkout == RemovalMatch::Present {
-        let removal = if record.provenance_file {
-            remove_recorded_checkout(record)
-        } else {
-            remove_staged_directory(&staged)
-        };
+        #[cfg(unix)]
+        let removal = remove_recorded_checkout_with(record, marker, before_attempt);
+        #[cfg(not(unix))]
+        let removal = remove_recorded_checkout(record, marker);
         match removal {
             Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::DirectoryNotEmpty => {
+                return Ok(None);
+            }
             Err(error)
                 if matches!(
                     error.kind(),
                     std::io::ErrorKind::InvalidData
                         | std::io::ErrorKind::NotFound
                         | std::io::ErrorKind::NotADirectory
-                        | std::io::ErrorKind::DirectoryNotEmpty
                 ) =>
             {
                 return Ok(None);
@@ -2786,26 +3238,63 @@ fn staging_contents_match(path: &Path, provenance_name: Option<&str>) -> Result<
     Ok(true)
 }
 
+fn staging_provenance_matches(staging: &Path, marker: &Path) -> Result<bool, Error> {
+    let token = staging.join(REMOVAL_PROVENANCE_FILE);
+    let Some(name) = staging.file_name() else {
+        return Ok(false);
+    };
+    let metadata = match std::fs::symlink_metadata(&token) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+    };
+    if !metadata.is_file() || metadata.len() != name.as_encoded_bytes().len() as u64 {
+        return Ok(false);
+    }
+    let bytes =
+        std::fs::read(&token).map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+    if bytes.as_slice() != name.as_encoded_bytes() {
+        return Ok(false);
+    }
+    let identity = staging.join(REMOVAL_REPOSITORY_IDENTITY_FILE);
+    match std::fs::symlink_metadata(&identity) {
+        Ok(_) => {
+            let common = marker
+                .parent()
+                .and_then(Path::parent)
+                .ok_or_else(|| invalid_worktree(PRUNE_OPERATION, INVALID_REMOVAL_PROVENANCE))?;
+            staging_repository_identity_matches(&identity, common)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+    }
+}
+
 fn remove_recorded_staging_directory(record: &RemovalRecord, marker: &Path) -> Result<bool, Error> {
     remove_staging_repository_identity(&record.staging, marker)?;
     #[cfg(not(unix))]
     let _ = marker;
     #[cfg(unix)]
-    let removed = if record.provenance_file {
-        crate::staged_directory_removal::remove_staged_directory_without_checkout_recorded(
+    let snapshot_removed = !record.provenance_file
+        || !staging_contents_match(&record.staging, Some(REMOVAL_PROVENANCE_FILE))?;
+    #[cfg(unix)]
+    let removed = if snapshot_removed {
+        remove_identity_bound_staging_tree(
             &record.staging,
-            REMOVAL_PROVENANCE_FILE,
-            MACOS_FINDER_FILE,
             (record.staging_identity.device, record.staging_identity.inode),
-            |path, identity| record_removal_record_quarantine(marker, record, path, identity),
+            record.provenance_file.then_some(REMOVAL_PROVENANCE_FILE),
+            marker,
         )
     } else {
-        crate::staged_directory_removal::remove_staged_directory_without_checkout(
-            &record.staging,
-            None,
-            MACOS_FINDER_FILE,
-            (record.staging_identity.device, record.staging_identity.inode),
-        )
+        crate::staged_directory_removal::remove_staged_directory_until_done(|| {
+            crate::staged_directory_removal::remove_staged_directory_without_checkout_recorded(
+                &record.staging,
+                REMOVAL_PROVENANCE_FILE,
+                MACOS_FINDER_FILE,
+                (record.staging_identity.device, record.staging_identity.inode),
+                |path, identity| record_removal_record_quarantine(marker, record, path, identity),
+            )
+        })
     };
     #[cfg(not(unix))]
     let removed = crate::staged_directory_removal::remove_staged_directory_without_checkout(
@@ -2815,21 +3304,109 @@ fn remove_recorded_staging_directory(record: &RemovalRecord, marker: &Path) -> R
     );
     let removed = removed.map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
     #[cfg(unix)]
-    if removed && record.provenance_file {
+    if removed {
         let RemovalRecordRead::Checkout(updated) = read_removal_record(marker) else {
             return Ok(false);
         };
-        let Some(quarantine) = &updated.quarantine else {
-            return Ok(false);
-        };
-        if !matches!(
-            reconcile_recorded_checkout_quarantine(marker, &updated, quarantine)?,
-            crate::staged_directory_removal::QuarantineReconciliation::Removed
-        ) {
+        if let Some(quarantine) = &updated.quarantine
+            && !matches!(
+                reconcile_recorded_checkout_quarantine(marker, &updated, quarantine)?,
+                crate::staged_directory_removal::QuarantineReconciliation::Removed
+            )
+        {
             return Ok(false);
         }
     }
     Ok(removed)
+}
+
+#[cfg(unix)]
+fn remove_identity_bound_staging_tree(
+    staging: &Path,
+    stage_identity: (u64, u64),
+    protected: Option<&str>,
+    marker: &Path,
+) -> std::io::Result<bool> {
+    let parent = staging.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    let name = staging
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or(std::io::ErrorKind::InvalidInput)?;
+    crate::staged_directory_removal::remove_staged_directory_until_done(|| {
+        let attempt = || -> std::io::Result<()> {
+            let recorded = match read_removal_record(marker) {
+                RemovalRecordRead::Checkout(record) => record.quarantine,
+                RemovalRecordRead::Provenance(provenance) => provenance.quarantine,
+                _ => return Err(std::io::ErrorKind::InvalidData.into()),
+            };
+            if let Some(quarantine) = recorded
+                && quarantine.snapshot_tree
+                && !quarantine.snapshot_checkout
+            {
+                if (quarantine.staging_device, quarantine.staging_inode) != stage_identity {
+                    return Err(std::io::ErrorKind::InvalidData.into());
+                }
+                let reconciliation = if quarantine_is_pending(&quarantine) {
+                    crate::staged_directory_removal::reconcile_pending_quarantine(
+                        staging,
+                        &quarantine.path,
+                        stage_identity,
+                        false,
+                    )?
+                } else {
+                    crate::staged_directory_removal::reconcile_snapshot_quarantine(
+                        staging,
+                        &quarantine.path,
+                        &recorded_quarantine_identity(&quarantine),
+                        Some(STAGED_CHECKOUT_DIRECTORY),
+                        false,
+                    )?
+                };
+                match reconciliation {
+                    crate::staged_directory_removal::QuarantineReconciliation::Removed => {
+                        return Ok(());
+                    }
+                    crate::staged_directory_removal::QuarantineReconciliation::Staged => {}
+                    crate::staged_directory_removal::QuarantineReconciliation::Unrecovered => {
+                        return Err(std::io::ErrorKind::InvalidData.into());
+                    }
+                }
+            }
+            let parent_metadata = std::fs::symlink_metadata(parent)?;
+            if !parent_metadata.is_dir() {
+                return Err(std::io::ErrorKind::InvalidData.into());
+            }
+            let parent_identity = (parent_metadata.dev(), parent_metadata.ino());
+            let entries = crate::staged_directory_removal::record_staged_checkout_snapshot(
+                parent,
+                name,
+                parent_identity,
+                stage_identity,
+            )?;
+            crate::staged_directory_removal::remove_snapshot_directory_bound_all_recorded(
+                staging,
+                &entries,
+                parent_identity,
+                stage_identity,
+                protected,
+                |path, identity| record_snapshot_quarantine(marker, path, identity, false),
+            )
+        };
+        match attempt() {
+            Ok(()) => Ok(true),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::DirectoryNotEmpty
+                        | std::io::ErrorKind::InvalidData
+                        | std::io::ErrorKind::NotFound
+                ) =>
+            {
+                Ok(false)
+            }
+            Err(error) => Err(error),
+        }
+    })
 }
 
 fn remove_staging_repository_identity(staging: &Path, marker: &Path) -> Result<(), Error> {
@@ -2849,16 +3426,21 @@ fn recover_provenance_removal(
     marker: &Path,
     provenance: &RemovalProvenance,
     checkout_parents: &mut HashSet<PathBuf>,
+    unproved_listing_parents: &mut HashSet<PathBuf>,
     before_recovery: &mut impl FnMut(&Path) -> std::io::Result<()>,
 ) -> Result<Option<String>, Error> {
     if !provenance_paths_match(common, marker, provenance)? {
         return Ok(None);
+    }
+    if provenance.setup_pending {
+        return recover_pending_removal_setup(marker, provenance, before_recovery);
     }
     let parent = provenance
         .original_checkout
         .parent()
         .ok_or_else(|| invalid_worktree(PRUNE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT))?;
     checkout_parents.insert(parent.to_path_buf());
+    unproved_listing_parents.insert(parent.to_path_buf());
     #[cfg(unix)]
     if let Some(quarantine) = &provenance.quarantine {
         let quarantine_present = match std::fs::symlink_metadata(&quarantine.path) {
@@ -2881,8 +3463,21 @@ fn recover_provenance_removal(
         {
             crate::staged_directory_removal::QuarantineReconciliation::Staged => {}
             crate::staged_directory_removal::QuarantineReconciliation::Removed => {
-                remove_removal_record(marker, PRUNE_OPERATION)?;
-                return Ok(Some(path_as_string(&provenance.staging_directory, PRUNE_OPERATION)?));
+                if quarantine.snapshot_checkout {
+                    clear_snapshot_checkout_quarantine(
+                        marker,
+                        &provenance.staging_directory.join(STAGED_CHECKOUT_DIRECTORY),
+                        (quarantine.staging_device, quarantine.staging_inode),
+                        true,
+                    )
+                    .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+                } else {
+                    remove_removal_record(marker, PRUNE_OPERATION)?;
+                    return Ok(Some(path_as_string(
+                        &provenance.staging_directory,
+                        PRUNE_OPERATION,
+                    )?));
+                }
             }
             crate::staged_directory_removal::QuarantineReconciliation::Unrecovered => {
                 return Ok(None);
@@ -2896,21 +3491,50 @@ fn recover_provenance_removal(
         .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
     if validated.staged_checkout_present {
         #[cfg(unix)]
-        if !recover_staged_checkout(&provenance.staging_directory, &validated)? {
+        if !recover_staged_checkout(
+            &provenance.staging_directory,
+            &validated,
+            marker,
+            before_recovery,
+        )? {
             return Ok(None);
         }
         #[cfg(not(unix))]
         return Ok(None);
     }
+    let identity = provenance.staging_directory.join(REMOVAL_REPOSITORY_IDENTITY_FILE);
+    match std::fs::symlink_metadata(&identity) {
+        Ok(_) => {
+            if !staging_repository_identity_matches(&identity, common)? {
+                return Ok(None);
+            }
+            remove_staging_repository_identity(&provenance.staging_directory, marker)?;
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+    }
     #[cfg(unix)]
-    let removed =
-        crate::staged_directory_removal::remove_staged_directory_without_checkout_recorded(
+    let snapshot_removed =
+        !staging_contents_match(&provenance.staging_directory, Some(REMOVAL_PROVENANCE_FILE))?;
+    #[cfg(unix)]
+    let removed = if snapshot_removed {
+        remove_identity_bound_staging_tree(
             &provenance.staging_directory,
-            REMOVAL_PROVENANCE_FILE,
-            MACOS_FINDER_FILE,
             validated.staging_identity,
-            |path, identity| record_removal_quarantine(marker, provenance, path, identity),
-        );
+            Some(REMOVAL_PROVENANCE_FILE),
+            marker,
+        )
+    } else {
+        crate::staged_directory_removal::remove_staged_directory_until_done(|| {
+            crate::staged_directory_removal::remove_staged_directory_without_checkout_recorded(
+                &provenance.staging_directory,
+                REMOVAL_PROVENANCE_FILE,
+                MACOS_FINDER_FILE,
+                validated.staging_identity,
+                |path, identity| record_removal_quarantine(marker, provenance, path, identity),
+            )
+        })
+    };
     #[cfg(not(unix))]
     let removed = crate::staged_directory_removal::remove_staged_directory_without_checkout(
         &provenance.staging_directory,
@@ -2938,21 +3562,115 @@ fn recover_provenance_removal(
     Ok(Some(path_as_string(&provenance.staging_directory, PRUNE_OPERATION)?))
 }
 
+fn recover_pending_removal_setup(
+    marker: &Path,
+    provenance: &RemovalProvenance,
+    before_recovery: &mut impl FnMut(&Path) -> std::io::Result<()>,
+) -> Result<Option<String>, Error> {
+    if provenance.quarantine.is_some()
+        || !matches!(
+            observe_removal_directory(&provenance.admin)?,
+            RemovalObservation::Directory(_)
+        )
+        || !matches!(
+            observe_removal_directory(&provenance.original_checkout)?,
+            RemovalObservation::Directory(_)
+        )
+        || !worktree_links_match(&provenance.admin, &provenance.original_checkout)?
+    {
+        return Ok(None);
+    }
+    before_recovery(&provenance.staging_directory)
+        .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+    #[cfg(unix)]
+    let mut stage_identity = None;
+    let removed = crate::staged_directory_removal::remove_staged_directory_until_done(|| {
+        match std::fs::symlink_metadata(&provenance.staging_directory) {
+            Ok(metadata) if metadata.is_dir() => {
+                #[cfg(unix)]
+                {
+                    let identity = (metadata.dev(), metadata.ino());
+                    if stage_identity.is_some_and(|recorded| recorded != identity) {
+                        return Err(std::io::ErrorKind::InvalidData.into());
+                    }
+                    stage_identity = Some(identity);
+                }
+            }
+            Ok(_) => return Err(std::io::ErrorKind::InvalidData.into()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(true),
+            Err(error) => return Err(error),
+        }
+        let mut paths = Vec::new();
+        for entry in std::fs::read_dir(&provenance.staging_directory)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if ![REMOVAL_PROVENANCE_FILE, REMOVAL_REPOSITORY_IDENTITY_FILE, MACOS_FINDER_FILE]
+                .iter()
+                .any(|allowed| name == std::ffi::OsStr::new(*allowed))
+                || !entry.file_type()?.is_file()
+            {
+                return Err(std::io::ErrorKind::InvalidData.into());
+            }
+            paths.push(entry.path());
+        }
+        for path in paths {
+            match std::fs::remove_file(path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+                Err(error) => return Err(error),
+            }
+        }
+        before_recovery(&provenance.staging_directory)?;
+        #[cfg(unix)]
+        {
+            let metadata = std::fs::symlink_metadata(&provenance.staging_directory)?;
+            if !metadata.is_dir() || stage_identity != Some((metadata.dev(), metadata.ino())) {
+                return Err(std::io::ErrorKind::InvalidData.into());
+            }
+        }
+        match std::fs::remove_dir(&provenance.staging_directory) {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::DirectoryNotEmpty => Ok(false),
+            Err(error) => Err(error),
+        }
+    });
+    match removed {
+        Ok(true) => {}
+        Ok(false) => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => return Ok(None),
+        Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+    }
+    #[cfg(unix)]
+    {
+        let parent = provenance
+            .staging_directory
+            .parent()
+            .ok_or_else(|| invalid_worktree(PRUNE_OPERATION, INVALID_REMOVAL_STAGING_DIRECTORY))?;
+        std::fs::File::open(parent)
+            .and_then(|directory| directory.sync_all())
+            .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+    }
+    remove_removal_record(marker, PRUNE_OPERATION)?;
+    Ok(Some(path_as_string(&provenance.staging_directory, PRUNE_OPERATION)?))
+}
+
 #[cfg(unix)]
 fn recover_staged_checkout(
     staging: &Path,
     validated: &ValidatedRemovalProvenance,
+    marker: &Path,
+    before_attempt: &mut impl FnMut(&Path) -> std::io::Result<()>,
 ) -> Result<bool, Error> {
     let Some(checkout_identity) = validated.checkout_identity else {
         return Ok(false);
     };
-    let checkout = staging.join(STAGED_CHECKOUT_DIRECTORY);
-    match crate::staged_directory_removal::remove_snapshot_directory_bound(
-        &checkout,
-        &validated.checkout_entries,
+    match remove_checkout_with_retry(
+        staging,
         validated.staging_identity,
         checkout_identity,
-        GITLINK_FILE,
+        Some(&validated.checkout_entries),
+        marker,
+        before_attempt,
     ) {
         Ok(()) => Ok(true),
         Err(error)
@@ -2979,21 +3697,30 @@ fn provenance_paths_match(
     let Some(name) = marker_name.filter(|name| name.starts_with(REMOVAL_STAGING_PREFIX)) else {
         return Ok(false);
     };
+    if name == REMOVAL_STAGING_DIRECTORY {
+        return Ok(false);
+    }
     if provenance.repository_identity.as_path() != common
         || provenance.token != name
         || provenance.staging_directory.file_name().and_then(|name| name.to_str()) != Some(name)
-        || provenance.staging_directory.parent()
-            != provenance
-                .original_checkout
-                .parent()
-                .map(|parent| parent.join(REMOVAL_STAGING_DIRECTORY))
-                .as_deref()
+        || !provenance.original_checkout.parent().is_some_and(|parent| {
+            provenance.staging_directory.parent() == Some(parent)
+                || provenance.staging_directory.parent()
+                    == Some(parent.join(REMOVAL_STAGING_DIRECTORY).as_path())
+                || provenance.staging_directory.parent() == Some(common)
+        })
         || provenance.admin.parent() != Some(common.join(WORKTREE_ADMIN_DIR).as_path())
         || !absolute_normal_path(&provenance.original_checkout)
         || !absolute_normal_path(&provenance.admin)
         || !absolute_normal_path(&provenance.staging_directory)
         || provenance.quarantine.as_ref().is_some_and(|quarantine| {
-            quarantine.path.parent() != provenance.staging_directory.parent()
+            quarantine.path.parent()
+                != if quarantine.snapshot_checkout {
+                    Some(provenance.staging_directory.as_path())
+                } else {
+                    provenance.staging_directory.parent()
+                }
+                || (quarantine.snapshot_checkout && !quarantine.snapshot_tree)
                 || !quarantine.path.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
                     name.starts_with(
                         crate::staged_directory_removal::STAGED_DELETE_QUARANTINE_PREFIX,
@@ -3001,10 +3728,10 @@ fn provenance_paths_match(
                 })
                 || !absolute_normal_path(&quarantine.path)
                 || quarantine.path == provenance.staging_directory
+                || quarantine.path == provenance.staging_directory.join(STAGED_CHECKOUT_DIRECTORY)
                 || quarantine.staging_device == 0
                 || quarantine.staging_inode == 0
-                || quarantine.quarantine_device == 0
-                || quarantine.quarantine_inode == 0
+                || !quarantine_identity_is_valid(quarantine)
                 || quarantine
                     .stage_token_identity
                     .is_some_and(|(device, inode)| device == 0 || inode == 0)
@@ -3012,7 +3739,7 @@ fn provenance_paths_match(
                     .sidecar_identity
                     .is_some_and(|(device, inode)| device == 0 || inode == 0)
                 || quarantine.holder.as_ref().is_some_and(|holder| {
-                    holder.path.parent() != provenance.staging_directory.parent()
+                    holder.path.parent() != quarantine.path.parent()
                         || !holder.path.file_name().and_then(|name| name.to_str()).is_some_and(
                             |name| {
                                 name.starts_with(
@@ -3075,7 +3802,10 @@ fn provenance_paths_match(
         }
         Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
     };
-    if canonical_staging_root != canonical_parent.join(REMOVAL_STAGING_DIRECTORY) {
+    if canonical_staging_root != canonical_parent
+        && canonical_staging_root != canonical_parent.join(REMOVAL_STAGING_DIRECTORY)
+        && canonical_staging_root != common
+    {
         return Ok(false);
     }
     Ok(true)
@@ -3096,8 +3826,15 @@ fn quarantine_provenance_is_verifiable(
     provenance: &RemovalProvenance,
     quarantine: &RemovalQuarantine,
 ) -> Result<bool, Error> {
+    if quarantine.snapshot_tree {
+        return Ok(true);
+    }
     let expected = (quarantine.staging_device, quarantine.staging_inode);
     let staged = &provenance.staging_directory;
+    if quarantine_is_pending(quarantine) {
+        return Ok(validated_removal_provenance_at(provenance, staged, staged)?
+            .is_some_and(|validated| validated.staging_identity == expected));
+    }
     if validated_removal_provenance_at(provenance, staged, staged)?
         .is_some_and(|validated| validated.staging_identity == expected)
     {
@@ -3182,9 +3919,7 @@ fn validated_removal_provenance_at(
         }
         Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
     };
-    if token != provenance.token
-        || !staging_contents_match(staging_directory, Some(REMOVAL_PROVENANCE_FILE))?
-    {
+    if token != provenance.token {
         return Ok(None);
     }
     let staged_checkout = staging_directory.join(STAGED_CHECKOUT_DIRECTORY);
@@ -3230,31 +3965,7 @@ fn validated_removal_provenance_at(
             true
         }
         Ok(_) => return Ok(None),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let entries = match std::fs::read_dir(staging_directory) {
-                Ok(entries) => entries,
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-                    ) =>
-                {
-                    return Ok(None);
-                }
-                Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
-            };
-            for entry in entries {
-                let entry =
-                    entry.map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
-                let name = entry.file_name();
-                if name.as_os_str() != std::ffi::OsStr::new(REMOVAL_PROVENANCE_FILE)
-                    && name.as_os_str() != std::ffi::OsStr::new(MACOS_FINDER_FILE)
-                {
-                    return Ok(None);
-                }
-            }
-            false
-        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
         Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
     };
     Ok(Some(ValidatedRemovalProvenance {
@@ -3322,13 +4033,21 @@ fn absolute_normal_path(path: &Path) -> bool {
 fn list_unrecovered_staged_removals(
     common: &Path,
     checkout_parents: &HashSet<PathBuf>,
+    unproved_listing_parents: &HashSet<PathBuf>,
 ) -> Result<Vec<String>, Error> {
     let mut paths = HashSet::new();
     for entry in std::fs::read_dir(common)
         .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?
     {
         let entry = entry.map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
-        if entry.file_name().to_string_lossy().starts_with(REMOVAL_ADMIN_STAGING_PREFIX) {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(REMOVAL_ADMIN_STAGING_PREFIX)
+            || (name != REMOVAL_RECOVERY_DIRECTORY
+                && name != REMOVAL_STAGING_DIRECTORY
+                && name.starts_with(REMOVAL_STAGING_PREFIX)
+                && listed_staging_belongs_to_repository(common, &entry.path(), &name, false)?)
+        {
             paths.insert(path_as_string(&entry.path(), PRUNE_OPERATION)?);
         }
     }
@@ -3337,10 +4056,8 @@ fn list_unrecovered_staged_removals(
         let staging_root_is_directory = match std::fs::symlink_metadata(&staging_root) {
             Ok(metadata) if metadata.is_dir() => true,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-            Ok(_) | Err(_) => {
-                paths.insert(path_as_string(&staging_root, PRUNE_OPERATION)?);
-                false
-            }
+            Ok(_) => false,
+            Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
         };
         for root in [parent.as_path(), staging_root.as_path()] {
             if root == staging_root.as_path() && !staging_root_is_directory {
@@ -3373,7 +4090,12 @@ fn list_unrecovered_staged_removals(
                 {
                     continue;
                 }
-                if !listed_staging_belongs_to_repository(common, &entry.path(), &name)? {
+                if !listed_staging_belongs_to_repository(
+                    common,
+                    &entry.path(),
+                    &name,
+                    root == staging_root.as_path() || !unproved_listing_parents.contains(parent),
+                )? {
                     continue;
                 }
                 paths.insert(path_as_string(&entry.path(), PRUNE_OPERATION)?);
@@ -3389,21 +4111,21 @@ fn listed_staging_belongs_to_repository(
     common: &Path,
     path: &Path,
     name: &str,
+    require_proof: bool,
 ) -> Result<bool, Error> {
     let entry_metadata = std::fs::symlink_metadata(path)
         .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
-    if !entry_metadata.is_dir() {
-        return Ok(name.starts_with(REMOVAL_STAGING_PREFIX));
-    }
-    let identity = path.join(REMOVAL_REPOSITORY_IDENTITY_FILE);
-    match std::fs::symlink_metadata(&identity) {
-        Ok(_) => return staging_repository_identity_matches(&identity, common),
-        Err(error)
-            if matches!(
-                error.kind(),
-                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-            ) => {}
-        Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+    if entry_metadata.is_dir() {
+        let identity = path.join(REMOVAL_REPOSITORY_IDENTITY_FILE);
+        match std::fs::symlink_metadata(&identity) {
+            Ok(_) => return staging_repository_identity_matches(&identity, common),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) => {}
+            Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+        }
     }
     let recovery = common.join(REMOVAL_RECOVERY_DIRECTORY);
     let entries = match std::fs::read_dir(recovery) {
@@ -3448,7 +4170,7 @@ fn listed_staging_belongs_to_repository(
             }
         }
     }
-    if !name.starts_with(REMOVAL_STAGING_PREFIX) {
+    if require_proof || !name.starts_with(REMOVAL_STAGING_PREFIX) {
         return Ok(false);
     }
     match std::fs::symlink_metadata(path.join(REMOVAL_PROVENANCE_FILE)) {

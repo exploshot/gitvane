@@ -470,12 +470,14 @@ pub fn remove_clean_agent_worktree(
     #[cfg(unix)]
     {
         root.check_run_pin(run_id, &run_handle)?;
-        rustix::fs::unlinkat(
+        match rustix::fs::unlinkat(
             &run_handle,
             REMOVAL_STAGING_DIRECTORY,
             rustix::fs::AtFlags::REMOVEDIR,
-        )
-        .map_err(|_| root_refused(&root.run_path(run_id), ROOT_CHANGED))?;
+        ) {
+            Ok(()) | Err(rustix::io::Errno::NOENT) => {}
+            Err(_) => return Err(root_refused(&root.run_path(run_id), ROOT_CHANGED)),
+        }
         root.remove_run(run_id)?;
         root.check_removed_run_pin(run_id, &run_handle)?;
     }

@@ -26,7 +26,7 @@ import { REPOSITORY_GRANTS_COPY, REPOSITORY_GRANTS_MESSAGE_IDENTITY } from '@/co
 import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { SUBMODULE_COPY } from '@/constants/submodules'
 import { useMessagesStore } from '@/stores/messages'
-import { isAgentWorktreeLeaseList, isWorktreeList, isWorktreeState, worktreeError } from '@/composables/useWorktrees'
+import { isAgentWorktreeLeaseList, isWorktreeList, isWorktreePruneResult, isWorktreeState, worktreeError, worktreePruneAttention } from '@/composables/useWorktrees'
 import type { WorktreeConfirmation, WorktreeRow } from '@/composables/useWorktrees'
 
 import { useRecentRepositories } from '@/stores/recentRepositories'
@@ -2339,7 +2339,8 @@ export const useRepositoryStore = defineStore('repository', {
         await this.loadAgentWorktreeLeases(scope)
         return ok
       }
-      return this.mutateWorktree(() => commands.pruneWorktrees(confirmation.repoPath), isWorktreeList, scope)
+      return this.mutateWorktree(() => commands.pruneWorktrees(confirmation.repoPath), isWorktreePruneResult, scope,
+        true, data => worktreePruneAttention(data))
     },
     requestBreakAgentWorktreeLease(leaseId: string, tabId: TabId | null = null): void {
       const tab = this.resolveTab(tabId ?? this.activeTabId)
@@ -2417,10 +2418,12 @@ export const useRepositoryStore = defineStore('repository', {
         subject: WORKTREE_COPY.heading, identityKey: path })
       return completed
     },
-    async mutateWorktree(
-      operation: () => Promise<Result<unknown, IpcError>>,
+    async mutateWorktree<T>(
+      operation: () => Promise<Result<T, IpcError>>,
       valid: (data: unknown) => boolean,
       tabId: TabId | null = null,
+      messageCentreOnly = false,
+      inspect: ((data: T) => IpcError | null) | null = null,
     ): Promise<boolean> {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
@@ -2443,15 +2446,22 @@ export const useRepositoryStore = defineStore('repository', {
           || mutationGeneration !== live.handles.worktreeMutationGeneration
           || !live.state.worktreeMutationPending) { tasks.abandon(task); return false }
         if (result.status === 'error') {
-          live.state.worktreeError = result.error
+          if (!messageCentreOnly) live.state.worktreeError = result.error
           retirePendingWorktreeReload(live)
           tasks.fail(task, result.error.message, null, true, result.error.code)
           return false
         }
         if (!valid(result.data)) {
-          live.state.worktreeError = { code: 'validation', message: WORKTREE_COPY.invalid }
+          if (!messageCentreOnly) live.state.worktreeError = { code: 'validation', message: WORKTREE_COPY.invalid }
           retirePendingWorktreeReload(live)
           tasks.fail(task, WORKTREE_COPY.invalid, null, true, 'validation')
+          return false
+        }
+        const attention = inspect?.(result.data)
+        if (attention !== null && attention !== undefined) {
+          tasks.fail(task, attention.message, null, true, attention.code)
+          live.state.worktreeMutationPending = false
+          await this.loadWorktrees(scope)
           return false
         }
         live.state.worktreeMutationPending = false
@@ -2469,9 +2479,10 @@ export const useRepositoryStore = defineStore('repository', {
         if (live === null || loadGeneration !== live.handles.loadGeneration || repoPath !== live.state.repoPath
           || mutationGeneration !== live.handles.worktreeMutationGeneration
           || !live.state.worktreeMutationPending) { tasks.abandon(task); return false }
-        live.state.worktreeError = worktreeError(reason)
+        const error = worktreeError(reason)
+        if (!messageCentreOnly) live.state.worktreeError = error
         retirePendingWorktreeReload(live)
-        tasks.fail(task, live.state.worktreeError.message, null, true, live.state.worktreeError.code)
+        tasks.fail(task, error.message, null, true, error.code)
         return false
       } finally {
         const live = this.resolveTab(scope)
@@ -3027,7 +3038,14 @@ export const useRepositoryStore = defineStore('repository', {
         const result = await retryTransientRead(() => commands.pruneWorktrees(repoPath))
         if (result.status === 'error') tasks.fail(task, result.error.message,
           retryAlways(() => { void this.pruneStaleWorktreesOnOpen(repoPath) }), true, result.error.code)
-        else tasks.settle(task)
+        else if (!isWorktreePruneResult(result.data)) tasks.fail(task, WORKTREE_COPY.invalid,
+          retryAlways(() => { void this.pruneStaleWorktreesOnOpen(repoPath) }), true, 'validation')
+        else {
+          const attention = worktreePruneAttention(result.data)
+          if (attention === null) tasks.settle(task)
+          else tasks.fail(task, attention.message,
+            retryAlways(() => { void this.pruneStaleWorktreesOnOpen(repoPath) }), true, attention.code)
+        }
       } catch (reason) {
         const error = repositoryIpcError(reason, WORKTREE_COPY.failed)
         tasks.fail(task, error.message,

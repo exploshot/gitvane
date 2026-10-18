@@ -16,6 +16,7 @@ const commands = vi.hoisted(() => ({
 vi.mock('@/api/ipcCommands', () => ({ commands }))
 
 const TARGET: RemoteDeploymentTarget = { schemaVersion: 1, host: 'box-96core', user: 'ada', port: 22 }
+const PREPARE_KEY = JSON.stringify([JSON.stringify([TARGET.schemaVersion, remoteDeploymentConsentKey(TARGET)]), false])
 const REQUEST: RemoteDeploymentConsentRequest = {
   schemaVersion: 1,
   host: TARGET.host,
@@ -47,7 +48,7 @@ describe('useRemoteDeploymentConsent', () => {
     const tasks = useBackgroundTasksStore()
     expect(tasks.tasks).toHaveLength(1)
     expect(tasks.tasks[0]).toMatchObject({ subject: copy.title, detail: copy.preparingJob,
-      identityKey: remoteDeploymentConsentKey(TARGET) })
+      identityKey: PREPARE_KEY })
     finishPrepare({ status: 'ok', data: REQUEST })
     await preparation
     expect(tasks.tasks).toHaveLength(0)
@@ -84,6 +85,8 @@ describe('useRemoteDeploymentConsent', () => {
     await consent.prepare(TARGET)
     expect(useMessagesStore().items).toHaveLength(1)
     expect(useMessagesStore().items[0]?.text).toBe(`${copy.prepareFailedPrefix}refused`)
+    expect(useMessagesStore().items[0]?.action).toBeDefined()
+    expect(useMessagesStore().items[0]?.identity.kind).toBe('component-progress')
     expect(useBackgroundTasksStore().failures).toHaveLength(1)
 
     commands.grantRemoteDeploymentConsent.mockResolvedValueOnce({

@@ -642,6 +642,37 @@ class ShardedCargoTests(unittest.TestCase):
             self.assertEqual(shards.run_binary(item, ['one', 'two'], False),
                              (True, 2, 0, 2))
 
+    def test_ssh_bootstrap_serializes_shared_resource_uploads(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / 'harness'
+            executable.write_text(
+                '#!/usr/bin/env python3\n'
+                'import sys\n'
+                'from pathlib import Path\n'
+                'assert sys.argv.count("--test-threads=1") == 1\n'
+                'names = sys.argv[1:sys.argv.index("--exact")]\n'
+                'for name in names: print(f"test {name} ... ok")\n'
+                'Path(sys.argv[sys.argv.index("--logfile") + 1]).write_text('
+                '"".join(f"ok {name}\\n" for name in names))\n'
+                'print(f"test result: ok. {len(names)} passed; 0 failed; '
+                '0 ignored; 0 measured; 0 filtered out; finished in 0.00s")\n'
+            )
+            executable.chmod(0o755)
+            item = binary('providers-remote', 'ssh_bootstrap', ['one', 'two'],
+                          str(executable))
+            item['cwd'] = directory
+            self.assertEqual(shards.run_binary(item, item['names'], False),
+                             (True, 2, 0, 2))
+            source = (SCRIPT.parents[2] / 'ci/src/index.ts').read_text()
+            self.assertIn("const REMOTE_BOOTSTRAP_TEST = 'ssh_bootstrap'", source)
+            calls = [line for line in source.splitlines()
+                     if '.withExec([...LANE_POPULATION' in line and "'--test', REMOTE_BOOTSTRAP_TEST" in line]
+            self.assertEqual(len(calls), 1)
+            self.assertIn("'--test', REMOTE_BOOTSTRAP_TEST, '--no-fail-fast', '--', '--test-threads=1'", calls[0])
+            self.assertNotIn("'ssh_launcher'", calls[0])
+            self.assertIn("const resourceBootstrapTest = packageName === REMOTE_LIVE_PACKAGE && testTarget === REMOTE_BOOTSTRAP_TEST", source)
+            self.assertIn("resourceBootstrapTest ? ['--', ...(filter.length === 0 ? [] : [filter]), '--test-threads=1']", source)
+
     def test_required_test_must_be_selected(self):
         item = binary('git-engine', 'integration', ['required::one', 'other::two'])
         with mock.patch.dict(shards.lane_population.REQUIRED_TEST_NAMES,

@@ -91,7 +91,7 @@ export const useMessagesStore = defineStore('messages', () => {
           journaled: true }
         if (toasts.items.some(item => item.key === previous.key)) toasts.update(toast)
         else toasts.show(toast)
-      }
+      } else toasts.remove(previous.key)
       return previous.id
     }
     const id = ++sequence.value
@@ -101,12 +101,23 @@ export const useMessagesStore = defineStore('messages', () => {
     return id
   }
   function markRead(): void { for (const item of items.value) item.read = true }
-  function dismiss(id: number): void { items.value = items.value.filter(item => item.id !== id) }
-  function dismissKey(key: string): void { items.value = items.value.filter(item => item.key !== key) }
+  function dismiss(id: number): void {
+    const item = items.value.find(message => message.id === id)
+    if (item === undefined) return
+    items.value = items.value.filter(message => message.id !== id)
+    toasts.remove(item.key)
+  }
+  function dismissKey(key: string): void {
+    items.value = items.value.filter(item => item.key !== key)
+    toasts.remove(key)
+  }
   function resetCredentialStoreReportedAccount(connectionId: string): void {
     credentialStoreReportedAccounts.value = credentialStoreReportedAccounts.value.filter(account => account !== connectionId)
   }
-  function clear(): void { items.value = [] }
+  function clear(): void {
+    for (const item of items.value) toasts.remove(item.key)
+    items.value = []
+  }
   async function act(id: number): Promise<void> {
     const item = items.value.find(message => message.id === id)
     if (item === undefined || item.busy || item.action === undefined || item.action.disabled?.()) return

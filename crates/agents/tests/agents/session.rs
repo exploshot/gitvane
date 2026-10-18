@@ -4041,6 +4041,41 @@ fn preparing_recovery_reclaims_blank_scratch_without_residue() {
     assert!(!scratch_path.exists());
 }
 
+#[test]
+fn preparing_recovery_reports_zero_superblock_with_data_as_residue() {
+    let fixture = Fixture::new(None);
+    let id = fixture.spec.description().session_id.clone();
+    let scratch = ScratchLayer::create(
+        &id,
+        &fixture.scratch_root,
+        &BaseImage::new(fixture.base_path.clone(), sha2::Sha256::digest(BASE_BYTES).into()),
+        ScratchQuota::new(SCRATCH_BYTES).expect("quota"),
+    )
+    .expect("scratch");
+    let scratch_path = scratch.scratch_path();
+    let mut disk = scratch.scratch_device().file().try_clone().expect("scratch disk");
+    disk.seek(SeekFrom::Start(SCRATCH_BYTES - 1)).expect("end of scratch");
+    disk.write_all(&[1]).expect("write outside superblock");
+    let record = MicroVmRecord {
+        session: fixture.spec.description().clone(),
+        run_fence: FENCE,
+        sidecar_digest: None,
+        process_identity: format!("session:{id}"),
+        scratch_path: scratch_path.to_str().expect("scratch path").to_owned(),
+        worktree_identity: fixture.worktree.admin_identity,
+        created_at_ms: 0,
+        updated_at_ms: 0,
+        oauth_revoked_at_ms: None,
+        residue: Vec::new(),
+    };
+    assert!(matches!(
+        NativeSessionBackend.recover(&record, RunAttempt::new(1)),
+        Err(Error::MicroVmTeardown { ref residue, .. })
+            if residue.len() == 1 && residue[0].kind == ResidueKind::Overlay
+    ));
+    assert!(!scratch_path.exists());
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn booting_without_persisted_identity_fails_closed() {

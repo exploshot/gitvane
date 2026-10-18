@@ -580,6 +580,21 @@ fn blank_scratch_has_zero_usage_before_first_guest_task() {
 }
 
 #[test]
+fn zero_superblock_with_data_at_end_has_no_valid_usage() {
+    let temp = temp();
+    let root = root(&temp.path().join("scratch"));
+    let base = base(&temp.path().join("base.img"));
+    let layer = ScratchLayer::create(&session(SESSION_A), &root, &base, quota()).expect("create");
+    let mut disk = layer.scratch_device().file().try_clone().expect("disk");
+    use std::io::{Seek, SeekFrom};
+    disk.seek(SeekFrom::Start(SCRATCH_BYTES - 1)).expect("end of scratch");
+    disk.write_all(&[1]).expect("write outside superblock");
+    assert!(layer.used_bytes().is_err());
+    assert!(ScratchLayer::recorded_used_bytes(&session(SESSION_A), &layer.scratch_path()).is_err());
+    assert!(layer.discard().expect("discard").is_empty());
+}
+
+#[test]
 fn scratch_usage_reads_ext4_blocks_and_rejects_invalid_counts() {
     let temp = temp();
     let root = root(&temp.path().join("scratch"));

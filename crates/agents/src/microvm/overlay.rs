@@ -437,13 +437,25 @@ fn used_bytes_file(file: &File) -> Result<u64> {
     file.read_exact_at(&mut superblock, EXT4_SUPERBLOCK_OFFSET)
         .map_err(|_| failed(MicroVmStage::Stop))?;
     let capacity = file.metadata().map_err(|_| failed(MicroVmStage::Stop))?.len();
+    if superblock.iter().all(|byte| *byte == 0) {
+        let mut buffer = [0_u8; HASH_BUFFER_BYTES];
+        let mut offset = 0;
+        while offset < capacity {
+            let remaining = (capacity - offset).min(buffer.len() as u64) as usize;
+            let count = file
+                .read_at(&mut buffer[..remaining], offset)
+                .map_err(|_| failed(MicroVmStage::Stop))?;
+            if count == 0 || buffer[..count].iter().any(|byte| *byte != 0) {
+                return Err(failed(MicroVmStage::Stop));
+            }
+            offset += count as u64;
+        }
+        return Ok(0);
+    }
     ext4_used_bytes(&superblock, capacity)
 }
 
 fn ext4_used_bytes(superblock: &[u8; EXT4_SUPERBLOCK_BYTES], capacity: u64) -> Result<u64> {
-    if superblock.iter().all(|byte| *byte == 0) {
-        return Ok(0);
-    }
     if superblock[EXT4_MAGIC_OFFSET..EXT4_MAGIC_OFFSET + EXT4_MAGIC.len()] != EXT4_MAGIC {
         return Err(failed(MicroVmStage::Stop));
     }

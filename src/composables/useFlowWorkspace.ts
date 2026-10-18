@@ -1,25 +1,19 @@
-import { useComponentErrorRouting } from '@/composables/componentFailureRouting';
 import { useFlowDesigner } from '@/composables/useFlowDesigner';
 
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch, type InjectionKey } from 'vue';
-import { archiveFlow, createFlow, duplicateFlow, getFlow, getFlowExecution, getFlowExecutionForRun, importFlowYaml, listFlowExecutions, listFlows, restoreFlow, startFlowExecution, saveFlowDraft, saveFlowVersion, validateFlow } from '@/api/flows';
-import { listRecentBusInbox } from '@/api/agentBus';
 import { layoutFlow } from '@/composables/flowLayout';
-import { FLOW_BUILTIN_ID, FLOW_COPY, FLOW_DELIVERY_APPROVED_OUTCOME, FLOW_DUPLICATE_SUFFIX, FLOW_EXECUTION_POLL_MS, FLOW_ID_PREFIX, FLOW_DELIVERY_INTEGRATE, FLOW_GATE_OUTCOMES, FLOW_MAX_YAML_BYTES, FLOW_VALIDATION_COPY, FLOW_FAILURE_STATES, FLOW_POLLING_STATES } from '@/constants/flows';
-import { AGENT_BUS_PAGE_LIMIT } from '@/constants/agentBus';
+import { FLOW_COPY, FLOW_DELIVERY_APPROVED_OUTCOME, FLOW_EXECUTION_POLL_MS, FLOW_DELIVERY_INTEGRATE, FLOW_GATE_OUTCOMES, FLOW_FAILURE_STATES, FLOW_POLLING_STATES } from '@/constants/flows';
 import type { AgentRunDetail, AgentRunId, BusConversationEntry, BusConversationReceipt, BusPrincipalId, FlowDefinition, FlowExecution, FlowRecord, FlowSimulation, FlowSummary } from '@/types/generated/bindings';
 import type { NodeCanvasGraph } from '@/types/nodeCanvas';
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks';
-import type { BackgroundTaskNotice } from '@/stores/backgroundTasks';
 import { useIssueFlowDraftStore } from '@/stores/issueFlowDraft';
-import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks';
 import { SANDBOX_FALLBACK_REASONS, SANDBOX_GUEST_IMAGE_PROBE_FAILURES } from '@/constants/settings';
 import { useSettingsStore } from '@/stores/settings';
 import { useShellStore } from '@/stores/shell';
 import { commands } from '@/api/ipcCommands';
 import { storeToRefs } from 'pinia';
 import { useFlowExecutionsStore } from '@/stores/flowExecutions';
+import { useFlowWorkspaceOperationsStore } from '@/stores/flowWorkspaceOperations';
 
 
 type FlowTab = 'overview' | 'designer' | 'runs' | 'simulations' | 'versions'
@@ -46,8 +40,16 @@ export type FlowViewEmit = {
 export function useFlowWorkspace(props: FlowViewProps, emit: FlowViewEmit) {
 const workspaceReceipts = computed(() => props.workspaceReceipts?.filter(row => row.delivery !== null || row.receipts.length > 0) ?? [])
 
-const backgroundTasks = useBackgroundTasksStore()
 const flowExecutions = useFlowExecutionsStore()
+const flowOperations = useFlowWorkspaceOperationsStore()
+let workspaceActive = true
+function isWorkspaceActive(): boolean { return workspaceActive }
+function isCurrentRepository(repository: string | null): boolean {
+  return workspaceActive && (props.repositoryPath ?? null) === repository
+}
+function workspaceCurrent(repository: string | null, current: () => boolean = isWorkspaceActive): () => boolean {
+  return () => isCurrentRepository(repository) && current()
+}
 const { executionList } = storeToRefs(flowExecutions)
 const settings = useSettingsStore()
 const shell = useShellStore()
@@ -142,25 +144,12 @@ const yamlText = ref('')
 const yamlError = ref<string | null>(null)
 const yamlErrorLine = ref<number | null>(null)
 const operationError = ref<string | null>(null)
-useComponentErrorRouting(operationError, backgroundTasks, () => ({
-  repoPath: props.repositoryPath, subject: FLOW_COPY.title, identityKey: 'operation',
-}))
 const validationError = ref<string | null>(null)
-useComponentErrorRouting(validationError, backgroundTasks, () => ({
-  repoPath: props.repositoryPath, subject: FLOW_COPY.title, identityKey: 'validation',
-}))
-useComponentErrorRouting(yamlError, backgroundTasks, () => ({
-  repoPath: props.repositoryPath, subject: FLOW_COPY.title, identityKey: 'yaml',
-}))
 const validating = ref(false)
 const pending = ref(false)
 const versionYaml = ref<Record<number, string>>({})
 const choices = ref<Record<string, string>>({})
 const simulation = ref<FlowSimulation | null>(null)
-backgroundTasks.observeNotices(() => executionList.value, list => list.phase === 'unavailable' ? [{
-  kind: 'failure', start: { kind: 'component-progress', repoPath: props.repositoryPath,
-    subject: FLOW_COPY.title, identityKey: 'execution-list' }, message: list.reason,
-}] : [])
 const openedExecution = ref<FlowExecution | null>(null)
 const selectedExecutionId = ref<string | null>(null)
 const runFilter = ref<'all' | 'running' | 'completed' | 'failed'>('all')
@@ -200,17 +189,13 @@ const future = ref<FlowDefinition[]>([])
 const dirty = ref(false)
 const busReceipts = ref<BusConversationReceipt[]>([])
 const busReceiptsPhase = ref<'idle' | 'loading' | 'ready' | 'unavailable'>('idle')
-const receiptNotices = ref<BackgroundTaskNotice[]>([])
-backgroundTasks.observeNotices(() => receiptNotices.value, notices => notices, { flush: 'sync' })
 let busReceiptGeneration = 0
 const recordedRun = computed(() => props.showRun && props.runHistoryPhase === 'ready'
   && props.runId !== null && props.runId !== undefined && props.runDetail !== null
   && props.runDetail !== undefined && props.runDetail.run.runId === props.runId ? props.runDetail : null)
-backgroundTasks.observeNotices(() => recordedRun.value, run =>
-  run !== null && (run.nextStepSequence !== null || run.nextArtifactId !== null) ? [{
-    kind: 'warning', start: { kind: 'component-progress', repoPath: props.repositoryPath,
-      subject: FLOW_COPY.runState, identityKey: run.run.runId }, message: FLOW_COPY.partialRun,
-  }] : [])
+watch(recordedRun, run => {
+  if (run !== null) flowOperations.recordRunHistory(props.repositoryPath ?? null, run)
+}, { immediate: true })
 const runInCurrentFlow = computed(() => {
   const runId = props.runId
   if (!props.showRun || !runId) return false
@@ -222,35 +207,20 @@ const runInCurrentFlow = computed(() => {
 })
 const runUnavailable = computed(() => runInCurrentFlow.value
   && (props.runHistoryPhase === 'unavailable' || props.runHistoryPhase === 'error'))
-backgroundTasks.observeNotices(() => runUnavailable.value, value => value ? [{
-  kind: 'failure', start: { kind: 'component-progress', repoPath: props.repositoryPath,
-    subject: FLOW_COPY.title, identityKey: 'run-history' }, message: FLOW_COPY.runUnavailable,
-}] : [])
 watch(() => [props.showRun, props.runId, props.busPrincipalId] as const, ([showRun, runId, principalId]) => {
   const generation = ++busReceiptGeneration
   busReceipts.value = []
-  receiptNotices.value = []
   if (!showRun || !runId || !principalId) {
     busReceiptsPhase.value = 'idle'
     return
   }
   busReceiptsPhase.value = 'loading'
-  void listRecentBusInbox(principalId, AGENT_BUS_PAGE_LIMIT).then(page => {
+  const repository = props.repositoryPath ?? null
+  void flowOperations.loadRunReceipts(repository, principalId, runId,
+    () => generation === busReceiptGeneration && isCurrentRepository(repository)).then(receipts => {
     if (generation !== busReceiptGeneration) return
-    busReceipts.value = page.rows.flatMap(row => row.message.sender === runId
-      ? row.delivery === null ? [] : [row.delivery]
-      : row.receipts.filter(receipt => receipt.recipient === runId))
-    receiptNotices.value = busReceipts.value.flatMap(receipt => receipt.refusalReason ? [{
-      kind: 'failure' as const, start: { kind: 'component-progress' as const, repoPath: props.repositoryPath,
-        subject: FLOW_COPY.receipts, identityKey: receipt.id }, message: receipt.refusalReason,
-    }] : [])
-    busReceiptsPhase.value = 'ready'
-  }).catch(() => {
-    if (generation === busReceiptGeneration) {
-      busReceiptsPhase.value = 'unavailable'
-      receiptNotices.value = [{ kind: 'failure', start: { kind: 'component-progress', repoPath: props.repositoryPath,
-        subject: FLOW_COPY.receipts, identityKey: runId }, message: FLOW_COPY.receiptsUnavailable }]
-    }
+    busReceipts.value = receipts ?? []
+    busReceiptsPhase.value = receipts === null ? 'unavailable' : 'ready'
   })
 }, { immediate: true })
 let selectionGeneration = 0
@@ -263,27 +233,13 @@ const { selectedNode, nodeType, branchingNodes, canSaveVersion, simulationEvents
   insertNode, copyNodes, pasteNodes, duplicateNodes, autoLayout, setNodeLabel, focusInspector,
   setNodeSetting, switchEditor, applyYaml, showVersionYaml, copyVersion, runSimulation } = useFlowDesigner({
   draft, editor, selectedNodeId, labelInput, yamlText, yamlError, yamlErrorLine, validationError,
+  repositoryPath: () => props.repositoryPath ?? null,
   validating, pending, versionYaml, choices, simulation, simulationStep, clipboard, past, future,
   dirty, tab, record, operationError, availableExecutions: () => availableExecutions.value,
-  selectedExecution: () => selectedExecution.value, persistDraft,
+  selectedExecution: () => selectedExecution.value,
 })
 const availableExecutions = computed(() => executionList.value.phase === 'available' && !runUnavailable.value
   ? executionList.value.executions : [])
-backgroundTasks.observeNotices(() => availableExecutions.value, executions => {
-  const notices: BackgroundTaskNotice[] = []
-  for (const execution of executions) {
-    if (execution.state === 'unavailable' || execution.state === 'needs_attention') {
-      const failed = [...execution.events].reverse().find(event => event.state === 'failed')
-      const outcome = failed?.outcome
-      const reason = outcome?.startsWith(FLOW_COPY.isolationRefusalPrefix)
-        ? FLOW_COPY.isolationUnavailable : outcome ?? FLOW_COPY.executionStates[execution.state]
-      const subject = failed === undefined ? FLOW_COPY.execution : `${FLOW_COPY.execution} · ${failed.nodeId}`
-      notices.push({ kind: 'failure', start: { kind: 'component-progress', repoPath: execution.package.repositoryPath,
-        subject, identityKey: execution.id }, message: reason })
-    }
-  }
-  return notices
-})
 const filteredExecutions = computed(() => availableExecutions.value.filter(execution => {
   if (runFilter.value === 'all') return true
   if (runFilter.value === 'completed') return execution.state === 'completed'
@@ -325,24 +281,25 @@ async function refresh(): Promise<void> {
   phase.value = 'loading'
   operationError.value = null
   try {
-    summaries.value = await listFlows()
+    const repository = props.repositoryPath ?? null
+    summaries.value = await flowOperations.listLibrary(repository, workspaceCurrent(repository))
     phase.value = 'ready'
-  } catch (reason: unknown) {
+  } catch {
     summaries.value = []
     record.value = null
     draft.value = null
     phase.value = 'unavailable'
-    backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: props.repositoryPath,
-      subject: FLOW_COPY.title, identityKey: 'list' }, errorText(reason), null)
   }
 }
 
 async function openFlow(id: string): Promise<void> {
   const generation = ++selectionGeneration
+  const repository = props.repositoryPath ?? null
   pending.value = true
   operationError.value = null
   try {
-    const loaded = await getFlow(id)
+    const loaded = await flowOperations.openFlowRecord(repository, id,
+      workspaceCurrent(repository, () => generation === selectionGeneration))
     if (generation !== selectionGeneration) return
     record.value = loaded
     selectedVersionNumber.value = loaded.versions.at(-1)?.number ?? null
@@ -350,7 +307,8 @@ async function openFlow(id: string): Promise<void> {
     openedExecution.value = null
     selectedExecutionId.value = null
     try {
-      const loaded = await listFlowExecutions(id)
+      const loaded = await flowOperations.loadExecutions(repository, id,
+        () => generation === selectionGeneration && isCurrentRepository(repository))
       if (generation !== selectionGeneration) return
       executionList.value = { phase: 'available', executions: loaded }
       const linked = loaded.find(execution => execution.nodes.some(node => node.agentRunIds.includes(props.runId ?? '')))
@@ -415,8 +373,10 @@ function openExecution(id: string): void {
 }
 
 async function refreshExecutions(flowId: string): Promise<void> {
+  const repository = props.repositoryPath ?? null
   try {
-    const loaded = await listFlowExecutions(flowId)
+    const loaded = await flowOperations.loadExecutions(repository, flowId,
+      () => record.value?.summary.id === flowId && isCurrentRepository(repository))
     if (record.value?.summary.id !== flowId) return
     executionList.value = { phase: 'available', executions: loaded }
     if (selectedExecutionId.value === null || !loaded.some(item => item.id === selectedExecutionId.value)) {
@@ -444,10 +404,9 @@ function startExecution(): void {
   checkpointPending.value = true
   operationError.value = null
   executionPoll = setInterval(() => { void refreshExecutions(flow.summary.id) }, FLOW_EXECUTION_POLL_MS)
-  void backgroundTasks.track({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'flows', repoPath: repositoryPath, subject: flow.summary.name },
-    () => startFlowExecution(flow.summary.id, version, {
-      repositoryPath, targetBranch, title, brief, plan: plan.length > 0 ? plan : null,
-    }), { publishMessage: false }).then(execution => {
+  void flowOperations.startExecution(repositoryPath, flow.summary.name, flow.summary.id, version, {
+    repositoryPath, targetBranch, title, brief, plan: plan.length > 0 ? plan : null,
+  }, workspaceCurrent(repositoryPath)).then(execution => {
       selectedExecutionId.value = execution.id
       runModalOpen.value = false
       tab.value = 'runs'
@@ -465,8 +424,9 @@ function actOnCheckpoint(action: 'approve' | 'reject' | 'stop', nodeId: string, 
   checkpointPending.value = true
   operationError.value = null
   executionPoll = setInterval(() => { void refreshExecutions(execution.flowId) }, FLOW_EXECUTION_POLL_MS)
-  void backgroundTasks.track({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'flows', repoPath: execution.package.repositoryPath, subject: execution.definition.name },
-    () => flowExecutions.decide(action, execution.id, revision)).then(() => {
+  const repository = props.repositoryPath ?? null
+  void flowOperations.decideCheckpoint(repository, execution, action, revision,
+    workspaceCurrent(repository)).then(() => {
       return refreshExecutions(execution.flowId)
     }).catch(error => { operationError.value = errorText(error) }).finally(() => {
       checkpointPending.value = false
@@ -481,18 +441,14 @@ async function create(): Promise<void> {
   pending.value = true
   operationError.value = null
   try {
-    const source = summaries.value.find(item => item.id === FLOW_BUILTIN_ID)
-    if (source === undefined) throw new Error(FLOW_COPY.unavailable)
-    const builtIn = await getFlow(source.id)
-    const definition = clone(builtIn.draft)
-    definition.id = `${FLOW_ID_PREFIX}${crypto.randomUUID()}`
-    definition.name = name
-    const created = await createFlow(definition)
-    summaries.value = await listFlows()
+    const repository = props.repositoryPath ?? null
+    const result = await flowOperations.createFromBuiltin(repository, summaries.value, name,
+      workspaceCurrent(repository))
+    summaries.value = result.summaries
     nameDialog.value = false
     newName.value = ''
-    record.value = created
-    draft.value = clone(created.draft)
+    record.value = result.created
+    draft.value = clone(result.created.draft)
     tab.value = 'designer'
     editor.value = 'visual'
     selectedNodeId.value = null
@@ -511,10 +467,11 @@ async function importYaml(): Promise<void> {
   pending.value = true
   operationError.value = null
   try {
-    const created = await importFlowYaml(importText.value)
-    summaries.value = await listFlows()
-    record.value = created
-    draft.value = clone(created.draft)
+    const repository = props.repositoryPath ?? null
+    const result = await flowOperations.importYaml(repository, importText.value, workspaceCurrent(repository))
+    summaries.value = result.summaries
+    record.value = result.created
+    draft.value = clone(result.created.draft)
     importOpen.value = false
     importText.value = ''
     tab.value = 'designer'
@@ -530,16 +487,11 @@ async function importYaml(): Promise<void> {
 async function readImportFile(event: Event): Promise<void> {
   const file = (event.target as HTMLInputElement).files?.[0]
   if (file === undefined) return
-  if (file.size > FLOW_MAX_YAML_BYTES) {
-    operationError.value = FLOW_VALIDATION_COPY.flow_yaml
-    return
-  }
-  try {
-    importText.value = await file.text()
-    operationError.value = null
-  } catch {
-    operationError.value = FLOW_COPY.fileReadFailed
-  }
+  const repository = props.repositoryPath ?? null
+  const result = await flowOperations.readImportFile(repository, file, () => isCurrentRepository(repository))
+  if ((props.repositoryPath ?? null) !== repository) return
+  if (result.status === 'error') operationError.value = result.message
+  else { importText.value = result.text; operationError.value = null }
 }
 
 async function duplicate(id: string): Promise<void> {
@@ -549,9 +501,10 @@ async function duplicate(id: string): Promise<void> {
   pending.value = true
   operationError.value = null
   try {
-    const created = await duplicateFlow(id, `${FLOW_ID_PREFIX}${crypto.randomUUID()}`, `${source.name}${FLOW_DUPLICATE_SUFFIX}`)
-    summaries.value = await listFlows()
-    await openFlow(created.summary.id)
+    const repository = props.repositoryPath ?? null
+    const result = await flowOperations.duplicate(repository, id, source.name, workspaceCurrent(repository))
+    summaries.value = result.summaries
+    await openFlow(result.created.summary.id)
   } catch (error) {
     operationError.value = errorText(error)
   } finally {
@@ -564,7 +517,8 @@ async function setArchived(id: string, archived: boolean): Promise<void> {
   pending.value = true
   operationError.value = null
   try {
-    const summary = archived ? await archiveFlow(id) : await restoreFlow(id)
+    const repository = props.repositoryPath ?? null
+    const summary = await flowOperations.setArchived(repository, id, archived, workspaceCurrent(repository))
     summaries.value = summaries.value.map(item => item.id === id ? summary : item)
     if (record.value?.summary.id === id) record.value = { ...record.value, summary }
   } catch (error) {
@@ -574,24 +528,19 @@ async function setArchived(id: string, archived: boolean): Promise<void> {
   }
 }
 
-async function persistDraft(): Promise<FlowRecord | null> {
-  if (draft.value === null) return null
-  const snapshot = clone(draft.value)
-  const saved = await saveFlowDraft(snapshot)
-  if (draft.value !== null && JSON.stringify(draft.value) === JSON.stringify(snapshot)) {
-    dirty.value = false
-    record.value = saved
-  }
-  return saved
-}
-
 async function saveDraft(): Promise<void> {
-  if (pending.value) return
+  if (pending.value || draft.value === null) return
+  const snapshot = clone(draft.value)
   pending.value = true
   operationError.value = null
   try {
-    await persistDraft()
-    summaries.value = await listFlows()
+    const repository = props.repositoryPath ?? null
+    const result = await flowOperations.saveDraftAndList(repository, snapshot, workspaceCurrent(repository))
+    summaries.value = result.summaries
+    if (draft.value !== null && JSON.stringify(draft.value) === JSON.stringify(snapshot)) {
+      dirty.value = false
+      record.value = result.saved
+    }
   } catch (error) {
     operationError.value = errorText(error)
   } finally {
@@ -600,17 +549,16 @@ async function saveDraft(): Promise<void> {
 }
 
 async function saveVersion(): Promise<void> {
-  if (!canSaveVersion.value || draft.value === null) return
-  const snapshot = clone(draft.value)
+  const definition = draft.value
+  if (!canSaveVersion.value || definition === null) return
+  const snapshot = clone(definition)
   pending.value = true
   operationError.value = null
   try {
-    await validateFlow(draft.value)
-    const saved = await persistDraft()
-    if (saved === null) return
-    await saveFlowVersion(saved.summary.id)
-    record.value = await getFlow(saved.summary.id)
-    summaries.value = await listFlows()
+    const repository = props.repositoryPath ?? null
+    const result = await flowOperations.saveVersion(repository, snapshot, workspaceCurrent(repository))
+    record.value = result.record
+    summaries.value = result.summaries
     dirty.value = draft.value !== null && JSON.stringify(draft.value) !== JSON.stringify(snapshot)
   } catch (error) {
     operationError.value = errorText(error)
@@ -625,9 +573,10 @@ onMounted(() => {
   void (async () => {
     await refresh()
     if (!props.executionId && (!props.showRun || !props.runId)) return
+    const repository = props.repositoryPath ?? null
     try {
-      const linked = props.executionId
-        ? await getFlowExecution(props.executionId) : await getFlowExecutionForRun(props.runId as AgentRunId)
+      const linked = await flowOperations.loadLinkedExecution(repository, props.executionId ?? null,
+        props.showRun ? props.runId ?? null : null, () => isCurrentRepository(repository))
       if (linked === null) return
       if (props.showRun && props.runId) linkedRunFlow.value = { runId: props.runId, flowId: linked.flowId }
       await openFlow(linked.flowId)
@@ -652,6 +601,7 @@ onMounted(() => {
   })()
 })
 onBeforeUnmount(() => {
+  workspaceActive = false
   if (executionPoll !== null) clearInterval(executionPoll)
 })
 

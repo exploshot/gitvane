@@ -8,10 +8,10 @@ import { WORKTREE_COPY } from '@/constants/worktrees'
 import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import { useWorktreeInspection } from '@/composables/useWorktreeInspection'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
-import { useMessagesStore } from '@/stores/messages'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { WorktreeRow } from '@/composables/useWorktrees'
@@ -99,6 +99,17 @@ describe('worktree inspection', () => {
     expect(store.repoPath).toBe('/repo')
     expect(store.diffFiles).toEqual([])
     expect(store.stagingPending).toEqual({})
+  })
+  it('publishes one message when a diff listing fails', async () => {
+    const { store, inspection } = setup()
+    listDiffFiles.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Diff unavailable' } })
+    await inspection.inspect('/worktree')
+    expect(inspection.error.value?.message).toBe('Diff unavailable')
+    expect(useMessagesStore().items).toMatchObject([{ text: 'Diff unavailable', count: 1,
+      failure: { code: 'git', repository: '/repo' } }])
+    store.$patch({ repoPath: '/other', loadGeneration: store.loadGeneration + 1 })
+    await nextTick()
+    expect(useMessagesStore().items).toHaveLength(1)
   })
   it.each(['returned', 'rejected'] as const)('leaves a %s superseded list unloaded until the next result', async outcome => {
     const { inspection } = setup()

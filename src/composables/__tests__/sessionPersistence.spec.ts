@@ -12,7 +12,6 @@ import {
   useSessionPersistence,
 } from '@/composables/useSessionPersistence'
 import { SETTINGS_COPY, SETTINGS_TOAST_KEYS } from '@/constants/settings'
-import { MESSAGE_COPY } from '@/constants/messages'
 import { localPullRequestSessionSurface } from '@/constants/localPullRequests'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
@@ -95,11 +94,14 @@ describe('session restore', () => {
     watchSession()
     expect(await restoreSession()).toBe(false)
     expect(commands.getWorkspaceSession).toHaveBeenCalledTimes(SESSION_READ_MAX_ATTEMPTS)
+    const failures = useMessagesStore().items.filter(item => item.key === SETTINGS_TOAST_KEYS.sessionRestore)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
     useWorkspaceStore().openRepositoryTab('/Volumes/repos/new-work')
     await nextTick()
     expect(commands.saveWorkspaceSession).not.toHaveBeenCalled()
     expect(useToastStore().items.find(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRestore)?.message)
-      .toBe(`${SETTINGS_COPY.sessionRestoreFailed} (${MESSAGE_COPY.repeated(SESSION_READ_MAX_ATTEMPTS)})`)
+      .toBe(SETTINGS_COPY.sessionRestoreFailed)
     commands.getWorkspaceSession.mockResolvedValue({ status: 'ok', data: session })
     expect(await retrySessionPersistence()).toBe(true)
     const paths = useWorkspaceStore().tabs.map(tab => tab.repoPath)
@@ -227,7 +229,7 @@ describe('session restore', () => {
     expect(await restoreSession()).toBe(false)
     expect(useWorkspaceStore().tabCount).toBe(0)
     expect(useToastStore().items.find(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRestore)?.message)
-      .toBe(`${SETTINGS_COPY.sessionRestoreFailed} (${MESSAGE_COPY.repeated(SESSION_READ_MAX_ATTEMPTS)})`)
+      .toBe(SETTINGS_COPY.sessionRestoreFailed)
   })
 
   it('keeps the cause of a rejected string while restoring the session', async () => {
@@ -248,7 +250,7 @@ describe('session restore', () => {
 
     const sessionToasts = useToastStore().items.filter(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRestore)
     expect(sessionToasts).toHaveLength(1)
-    expect(sessionToasts[0]?.message).toBe(`${SETTINGS_COPY.sessionRestoreFailed} (${MESSAGE_COPY.repeated(2)})`)
+    expect(sessionToasts[0]?.message).toBe(SETTINGS_COPY.sessionRestoreFailed)
     expect(sessionToasts[0]?.action?.label).toBe(SETTINGS_COPY.retrySession)
     const readToasts = useToastStore().items.filter(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRead)
     expect(readToasts).toHaveLength(1)

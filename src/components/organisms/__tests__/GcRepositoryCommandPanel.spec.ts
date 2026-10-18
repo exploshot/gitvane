@@ -10,9 +10,11 @@ import { REPOSITORY_COMMAND_COPY as copy } from '@/constants/repositoryCommands'
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useShellStore } from '@/stores/shell'
+import { PUSH_WARNING_COPY } from '@/constants/pushWarnings'
 import type { IpcError, Result } from '@/types/generated/bindings'
 
-const commands = vi.hoisted(() => ({ createBranch: vi.fn(), listRemotes: vi.fn() }))
+const commands = vi.hoisted(() => ({ createBranch: vi.fn(), listRemotes: vi.fn(), pushBranch: vi.fn(), fetchRemote: vi.fn(),
+  listBranches: vi.fn(), getRepositoryStatus: vi.fn(), listWorktrees: vi.fn(), issueJobSequence: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 enableAutoUnmount(afterEach)
 
@@ -24,10 +26,83 @@ function setup(pinia = createPinia()) {
   return mount(GcRepositoryCommands, { attachTo: document.body, global: { plugins: [pinia] } })
 }
 
-beforeEach(() => { vi.resetAllMocks() })
+beforeEach(() => { vi.resetAllMocks(); commands.issueJobSequence.mockResolvedValue({ status: 'ok', data: 1 }) })
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('repository command panels', () => {
+  it('publishes one malformed fetch failure and preserves its failed Background job', async () => {
+    commands.listRemotes.mockResolvedValue({ status: 'ok', data: [{ name: 'origin', sanitizedUrl: '/remote.git' }] })
+    commands.fetchRemote.mockResolvedValue({ status: 'ok', data: { remoteName: 'origin', updates: [
+      { refName: 'main', oldOid: 'bad', newOid: 'bad' },
+    ] } })
+    const wrapper = setup()
+    const ownedFetch = vi.spyOn(useRepositoryStore(), 'fetchRepositoryRemote')
+    await wrapper.get('[data-ui="repo.command.fetch"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(ownedFetch).toHaveBeenCalledOnce()
+    expect(commands.fetchRemote).toHaveBeenCalledOnce()
+    expect(useBackgroundTasksStore().failures).toMatchObject([{ kind: 'fetch', message: copy.invalid }])
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
+    expect(useMessagesStore().items).toMatchObject([{ text: copy.invalid, count: 1, severity: 'error' }])
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  })
+
+  it('publishes one command refresh failure while preserving the failed refresh job', async () => {
+    const failure: IpcError = { code: 'git', message: 'index locked' }
+    commands.createBranch.mockResolvedValue({ status: 'ok', data: null })
+    commands.listBranches.mockResolvedValue({ status: 'ok', data: [] })
+    commands.getRepositoryStatus.mockResolvedValue({ status: 'error', error: failure })
+    commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [] })
+    const wrapper = setup()
+    const ownedCompletion = vi.spyOn(useRepositoryStore(), 'completeCommand')
+    await wrapper.get('[data-ui="repo.command.branch"]').trigger('click')
+    await flushPromises()
+    const inputs = wrapper.findAll('form:not(.delete-branch) input')
+    expect(inputs).toHaveLength(2)
+    await inputs[0]!.setValue('topic')
+    await inputs[1]!.setValue('a'.repeat(40))
+    await wrapper.get('form:not(.delete-branch)').trigger('submit')
+    await flushPromises()
+
+    expect(commands.createBranch).toHaveBeenCalledOnce()
+    expect(ownedCompletion).toHaveBeenCalledOnce()
+    expect(commands.getRepositoryStatus).toHaveBeenCalledOnce()
+    expect(useBackgroundTasksStore().failures).toMatchObject([{ kind: 'refresh', message: failure.message }])
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
+    expect(useMessagesStore().items).toMatchObject([{ text: copy.refreshFailed, count: 1, severity: 'error' }])
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  })
+
+  it('runs push and publishes its hook warning once through the owning repository action', async () => {
+    const pinia = createPinia()
+    const repository = useRepositoryStore(pinia)
+    const oid = 'a'.repeat(40)
+    repository.$patch({ repoPath: '/repo', loadState: 'ready', status: { head: 'main', headSha: oid, detached: false, entries: [] },
+      branches: [{ name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', remoteName: null, targetSha: oid,
+        isHead: true, upstream: null, ahead: 0, behind: 0 }] })
+    const ownedPush = vi.spyOn(repository, 'pushRepositoryBranch')
+    vi.spyOn(repository, 'refreshRepository').mockResolvedValue(true)
+    commands.listRemotes.mockResolvedValue({ status: 'ok', data: [{ name: 'origin', sanitizedUrl: '/remote.git' }] })
+    commands.pushBranch.mockResolvedValue({ status: 'ok', data: { remoteName: 'origin', branchName: 'main', localOid: oid,
+      advertisedRemoteOid: null, remoteOid: oid, warnings: ['trackingRefStale'] } })
+    const wrapper = mount(GcRepositoryCommands, { attachTo: document.body, global: { plugins: [pinia] } })
+    await wrapper.get('[data-ui="repo.command.push"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(ownedPush).toHaveBeenCalledTimes(1)
+    expect(commands.pushBranch).toHaveBeenCalledTimes(1)
+    const warnings = useMessagesStore(pinia).items.filter(item => item.text === PUSH_WARNING_COPY.trackingRefStale)
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]?.count).toBe(1)
+    expect(wrapper.text()).not.toContain(PUSH_WARNING_COPY.trackingRefStale)
+  })
+
   it('publishes one completed branch command while mounted', async () => {
     commands.createBranch.mockResolvedValue({ status: 'ok', data: null })
     const wrapper = setup()

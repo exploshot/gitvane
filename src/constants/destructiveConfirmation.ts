@@ -48,6 +48,7 @@ export interface DestructiveConfirmationState {
 
 export const MAINLINE_PICKER_MINIMUM = 2
 export const DESTRUCTIVE_CONFIRMATION_FAILURE_KEY = 'destructive-confirmation'
+export const DESTRUCTIVE_CONFIRMATION_WARNING_KEY = 'destructive-confirmation-warning'
 
 
 export const DESTRUCTIVE_CONFIRMATION_COPY = {

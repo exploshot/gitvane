@@ -1,10 +1,8 @@
 import { onScopeDispose, ref } from 'vue'
 
 import { REMOTE_CONNECT_COPY, REMOTE_CONNECT_SCHEMA_VERSION } from '@/constants/remoteConnect'
-import { commands } from '@/api/ipcCommands'
 import type { IpcErrorCode, RemoteDirectoryListing, RemoteDirectoryRequest } from '@/types/generated/bindings'
-import { toIpcError } from '@/utils/ipcError'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useRemoteDiscoveryOperationsStore } from '@/stores/remoteDiscoveryOperations'
 import { useBackgroundTaskHandle } from '@/composables/useBackgroundTaskHandle'
 
 export interface RemoteHostCoordinates {
@@ -26,8 +24,8 @@ export function useRemoteDirectoryBrowser() {
   const listing = ref<RemoteDirectoryListing | null>(null)
   const errorMessage = ref<string | null>(null)
   const errorCode = ref<IpcErrorCode | null>(null)
-  const backgroundTasks = useBackgroundTasksStore()
   const backgroundTask = useBackgroundTaskHandle()
+  const operations = useRemoteDiscoveryOperationsStore()
 
   const cache = new Map<string, RemoteDirectoryListing>()
   let requestSequence = 0
@@ -80,18 +78,7 @@ export function useRemoteDirectoryBrowser() {
     }
     const currentTaskId = backgroundTask.begin({ phase: 'running', kind: 'component-progress',
       subject: REMOTE_CONNECT_COPY.pickerTask, identityKey: key })
-    let result: Awaited<ReturnType<typeof commands.listRemoteDirectory>>
-    try {
-      result = await commands.listRemoteDirectory(request)
-    } catch (reason) {
-      if (sequence !== requestSequence) return
-      const failure = toIpcError(reason, REMOTE_CONNECT_COPY.pickerFailureFallback)
-      state.value = 'error'
-      errorMessage.value = failure.message
-      errorCode.value = failure.code
-      backgroundTask.fail(currentTaskId, failure.message, null)
-      return
-    }
+    const result = await operations.listDirectory(request, () => sequence === requestSequence)
     if (sequence !== requestSequence) return
     if (result.status === 'error') {
       state.value = 'error'
@@ -105,11 +92,9 @@ export function useRemoteDirectoryBrowser() {
     listing.value = result.data
     state.value = 'loaded'
     backgroundTask.settle(currentTaskId)
-    if (result.data.truncated) backgroundTasks.warn({ kind: 'component-progress',
-      subject: REMOTE_CONNECT_COPY.pickerFailureFallback, identityKey: key }, REMOTE_CONNECT_COPY.pickerTruncated)
   }
 
-  onScopeDispose(backgroundTask.abandon)
+  onScopeDispose(() => { requestSequence += 1; backgroundTask.abandon() })
 
   return { state, listing, errorMessage, errorCode, list, reset }
 }

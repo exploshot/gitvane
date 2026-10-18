@@ -3,19 +3,19 @@ import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import GcIssueText from '@/components/molecules/GcIssueText.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useReleasesStore } from '@/stores/releases'
 import { RELEASE_COPY, RELEASE_EXPORT_FILENAME, RELEASE_EXPORT_MIME } from '@/constants/releases'
-import { commands } from '@/types/generated/bindings'
 import type { ChangelogReport } from '@/types/generated/bindings'
 
 const props = defineProps<{ open: boolean; repoPath: string | null; tags: string[] }>()
 const emit = defineEmits<{ close: [] }>()
+const releases = useReleasesStore()
 
 type ReleaseState = 'idle' | 'loading' | 'ready' | 'unavailable'
 
@@ -48,6 +48,7 @@ function compareTagNames(left: string, right: string): number {
 
 const tagNames = computed(() => [...new Set(props.tags)].sort(compareTagNames))
 let generation = 0
+onBeforeUnmount(() => { generation += 1 })
 
 useBackgroundStatusTask({
   kind: 'component-progress',
@@ -55,12 +56,9 @@ useBackgroundStatusTask({
   repoPath: () => props.repoPath,
   subject: () => RELEASE_COPY.progress,
   identityKey: () => `${fromRef.value}..${toRef.value}`,
+  failure: () => error.value,
+  publishMessage: false,
 })
-const backgroundTasks = useBackgroundTasksStore()
-backgroundTasks.observeNotices(() => error.value, message => message === null ? [] : [{
-  kind: 'failure', start: { kind: 'component-progress', repoPath: props.repoPath,
-    subject: RELEASE_COPY.progress, identityKey: `${fromRef.value}..${toRef.value}` }, message,
-}])
 
 watch(() => [props.open, props.repoPath, ...tagNames.value], () => {
   generation += 1
@@ -70,6 +68,11 @@ watch(() => [props.open, props.repoPath, ...tagNames.value], () => {
   actionError.value = null
   fromRef.value = tagNames.value.at(-2) ?? ''
   toRef.value = tagNames.value.at(-1) ?? ''
+}, { immediate: true })
+
+watch(() => props.open && props.repoPath === null, unavailable => {
+  if (unavailable) void releases.loadChangelog(null, tagNames.value, fromRef.value, toRef.value,
+    () => props.open && props.repoPath === null)
 }, { immediate: true })
 
 watch([fromRef, toRef], () => {
@@ -82,16 +85,6 @@ watch([fromRef, toRef], () => {
 
 async function load(): Promise<void> {
   const path = props.repoPath
-  if (path === null || tagNames.value.length < 2) {
-    state.value = 'unavailable'
-    error.value = path === null ? RELEASE_COPY.unavailable : RELEASE_COPY.noTags
-    return
-  }
-  if (fromRef.value === toRef.value || !tagNames.value.includes(fromRef.value) || !tagNames.value.includes(toRef.value)) {
-    state.value = 'unavailable'
-    error.value = RELEASE_COPY.selectDifferent
-    return
-  }
   const request = ++generation
   const from = fromRef.value
   const to = toRef.value
@@ -99,21 +92,12 @@ async function load(): Promise<void> {
   report.value = null
   error.value = null
   actionError.value = null
-  try {
-    const result = await commands.getChangelog(path, from, to)
-    if (request !== generation || !props.open) return
-    if (result.status === 'error' || result.data.fromRef !== from || result.data.toRef !== to) {
-      state.value = 'unavailable'
-      error.value = RELEASE_COPY.unavailable
-      return
-    }
-    report.value = result.data
-    state.value = 'ready'
-  } catch {
-    if (request !== generation || !props.open) return
-    state.value = 'unavailable'
-    error.value = RELEASE_COPY.unavailable
-  }
+  const result = await releases.loadChangelog(path, tagNames.value, from, to,
+    () => request === generation && props.open)
+  if (request !== generation || !props.open) return
+  report.value = result.report
+  error.value = result.error
+  state.value = result.report === null ? 'unavailable' : 'ready'
 }
 
 async function copyMarkdown(): Promise<void> {

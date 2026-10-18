@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
+import { useRemoteDiscoveryOperationsStore } from '@/stores/remoteDiscoveryOperations'
 import { useToastStore } from '@/stores/toasts'
 import type { IpcError, Result, SshConfigHosts } from '@/types/generated/bindings'
 
@@ -44,6 +45,7 @@ describe('useSshConfigHosts', () => {
   it('surfaces a typed ssh_config read failure distinctly from an empty result', async () => {
     const failure: IpcError = { code: 'ssh_config', message: 'permission denied reading ~/.ssh/config' }
     listSshConfigHosts.mockResolvedValue({ status: 'error', error: failure })
+    const listHosts = vi.spyOn(useRemoteDiscoveryOperationsStore(), 'listHosts')
     const sshHosts = useSshConfigHosts()
 
     await sshHosts.load()
@@ -51,12 +53,32 @@ describe('useSshConfigHosts', () => {
     expect(sshHosts.state.value).toBe('error')
     expect(sshHosts.error.value).toBe(failure.message)
     expect(sshHosts.hosts.value).toEqual([])
+    expect(listHosts).toHaveBeenCalledOnce()
     const messages = useMessagesStore().items
     expect(messages).toHaveLength(1)
     expect(messages[0]).toMatchObject({ identity: { kind: 'remote-connect', subject: REMOTE_CONNECT_COPY.hostsIdentity },
       failure: { code: failure.code }, text: failure.message })
     expect(messages[0]?.action).toBeDefined()
     expect(useBackgroundTasksStore().failures).toHaveLength(1)
+  })
+
+  it('publishes a delayed host failure to the owning Pinia after the active Pinia changes', async () => {
+    const owner = createPinia()
+    setActivePinia(owner)
+    let finishHosts: (value: Result<SshConfigHosts, IpcError>) => void = () => {}
+    listSshConfigHosts.mockReturnValue(new Promise(resolve => { finishHosts = resolve }))
+    const sshHosts = useSshConfigHosts()
+
+    const pending = sshHosts.load()
+    const other = createPinia()
+    setActivePinia(other)
+    finishHosts({ status: 'error', error: { code: 'ssh_config', message: 'Access denied' } })
+    await pending
+
+    const ownerMessages = useMessagesStore(owner).items
+    expect(ownerMessages).toHaveLength(1)
+    expect(ownerMessages[0]?.text).toBe('Access denied')
+    expect(useMessagesStore(other).items).toHaveLength(0)
   })
 
   it('retries the host listing from its message and clears the failure after recovery', async () => {

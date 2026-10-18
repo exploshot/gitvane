@@ -130,3 +130,4 @@ export const PROVIDER_SIGN_IN_POLL = {
 export const PROVIDER_SIGN_IN_ACTIVE = ['idle', 'opening', 'waiting', 'exchanging'] as const
 
 export const PROVIDER_SIGN_IN_COUNTDOWN_TICK_MS = 1000
+export const PROVIDER_SIGN_IN_CODE_COPY_TASK_KEY = 'copy-sign-in-code'

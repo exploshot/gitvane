@@ -3,7 +3,6 @@ import { watch } from 'vue'
 import { DEFAULT_REPOSITORY_SURFACE, REPOSITORY_SURFACES } from '@/constants/repositoryView'
 import type { RepositorySurface } from '@/constants/repositoryView'
 import {
-  LOCAL_PULL_REQUEST_SESSION_PREFIX,
   localPullRequestIdFromSurface,
   localPullRequestSessionSurface,
 } from '@/constants/localPullRequests'
@@ -13,20 +12,13 @@ import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { TabId } from '@/stores/workspace'
 import type { WorkspaceSession, WorkspaceTab } from '@/types/generated/bindings'
-import { commands } from '@/api/ipcCommands'
 import { SETTINGS_COPY } from '@/constants/settings'
-import { errorMessage } from '@/utils/ipcError'
 
 export const SESSION_READ_MAX_ATTEMPTS = 2
 
 let restoreSettled = false
 let saveInFlight: Promise<boolean> | null = null
 let savePending = false
-
-function sessionFailureDetail(reason: unknown): string | undefined {
-  if (typeof reason === 'string' && reason.trim().length > 0) return reason
-  return errorMessage(reason, null) ?? undefined
-}
 
 function knownSurface(value: string): RepositorySurface {
   const match = REPOSITORY_SURFACES.find((surface) => surface.id === value)
@@ -58,18 +50,7 @@ export function sessionSnapshot(): WorkspaceSession {
 async function writeSession(): Promise<boolean> {
   const settings = useSettingsStore()
   const snapshot = sessionSnapshot()
-  try {
-    const result = await commands.saveWorkspaceSession(snapshot)
-    if (result.status === 'error') {
-      settings.reportSessionError('save', result.error.message)
-      return false
-    }
-  } catch (reason: unknown) {
-    settings.reportSessionError('save', sessionFailureDetail(reason))
-    return false
-  }
-  settings.setSavedWorkspaceTabCount(snapshot.tabs.length)
-  return true
+  return settings.saveWorkspaceSession(snapshot)
 }
 
 async function drainSessionWrites(): Promise<boolean> {
@@ -87,31 +68,6 @@ export function persistSession(): Promise<boolean> {
   if (saveInFlight !== null) return saveInFlight
   saveInFlight = drainSessionWrites()
   return saveInFlight
-}
-
-async function readSession(settings: ReturnType<typeof useSettingsStore>): Promise<WorkspaceSession | null | undefined> {
-  try {
-    const result = await commands.getWorkspaceSession()
-    if (result.status === 'error') {
-      settings.reportSessionError('restore', result.error.message)
-      return undefined
-    }
-    return result.data
-  } catch (reason: unknown) {
-    settings.reportSessionError('restore', sessionFailureDetail(reason))
-    return undefined
-  }
-}
-
-async function readSessionWithRetry(settings: ReturnType<typeof useSettingsStore>): Promise<WorkspaceSession | null | undefined> {
-  let attempt = 0
-  let outcome: WorkspaceSession | null | undefined
-  while (attempt < SESSION_READ_MAX_ATTEMPTS) {
-    outcome = await readSession(settings)
-    if (outcome !== undefined) return outcome
-    attempt += 1
-  }
-  return outcome
 }
 
 async function activateRestoredTab(
@@ -135,24 +91,14 @@ export async function restoreSession(): Promise<boolean> {
     restoreSettled = true
     return false
   }
-  const session = await readSessionWithRetry(settings)
+  const session = await settings.readWorkspaceSession(SESSION_READ_MAX_ATTEMPTS)
   if (session === undefined) return false
   if (session === null || session.tabs.length === 0) {
     restoreSettled = true
     settings.clearSessionError()
     return false
   }
-  if (session.tabs.some((tab) => {
-    const localReviewId = localPullRequestIdFromSurface(tab.surface)
-    const hasRepository = tab.repositoryPath !== null && tab.repositoryPath !== undefined
-    if (tab.surface.startsWith(LOCAL_PULL_REQUEST_SESSION_PREFIX)) {
-      return localReviewId === null || !hasRepository || tab.review != null
-    }
-    return hasRepository === (tab.review != null)
-  })) {
-    settings.reportSessionError('restore', SETTINGS_COPY.sessionInvalid)
-    return false
-  }
+  if (!settings.validateWorkspaceSession(session)) return false
   const restored = new Map<string, TabId>()
   for (const tab of session.tabs) {
     let id: TabId
@@ -162,7 +108,7 @@ export async function restoreSession(): Promise<boolean> {
     } else if (tab.review != null) id = workspace.openReviewTab(tab.review, tab.title)
     else if (tab.repositoryPath != null) id = workspace.openRepositoryTab(tab.repositoryPath)
     else {
-      settings.reportSessionError('restore', SETTINGS_COPY.sessionInvalid)
+      settings.completeSessionRestoration(false, SETTINGS_COPY.sessionInvalid)
       return false
     }
     restored.set(tab.id, id)
@@ -181,8 +127,7 @@ export async function restoreSession(): Promise<boolean> {
     } else restoredAvailable = false
   }
   restoreSettled = true
-  if (restoredAvailable) settings.clearSessionError()
-  else settings.reportSessionError('restore', SETTINGS_COPY.sessionRestoredTabUnavailable)
+  settings.completeSessionRestoration(restoredAvailable, SETTINGS_COPY.sessionRestoredTabUnavailable)
   return true
 }
 

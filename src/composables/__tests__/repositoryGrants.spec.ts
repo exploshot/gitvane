@@ -1,4 +1,5 @@
 import { flushPromises } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useRepositoryGrants } from '@/composables/useRepositoryGrants'
@@ -9,7 +10,12 @@ const { listRepositoryGrants, revokeRepositoryGrant, openRepository } = vi.hoist
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands: { listRepositoryGrants, revokeRepositoryGrant, openRepository } }))
 
-beforeEach(() => { listRepositoryGrants.mockReset(); revokeRepositoryGrant.mockReset(); openRepository.mockReset() })
+beforeEach(() => {
+  setActivePinia(createPinia())
+  listRepositoryGrants.mockReset()
+  revokeRepositoryGrant.mockReset()
+  openRepository.mockReset()
+})
 afterEach(() => vi.restoreAllMocks())
 
 const GRANT_A = { identity: 'a', canonicalPath: '/repos/a', grantedAtUnixSeconds: 1_700_000_000, active: true, identityChanged: false } as RepositoryGrantView

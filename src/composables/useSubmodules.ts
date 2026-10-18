@@ -1,21 +1,17 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue';
-import { cancelSubmoduleJob, fetchSubmoduleInspection, fetchSubmodules, fetchSubtrees } from '@/composables/useRepository';
-import { SUBMODULE_COPY, SUBMODULE_DIRTY_UNKNOWN_LABELS, SUBMODULE_INSPECT_JOB_PREFIX, SUBMODULE_ISSUE_LABELS, SUBMODULE_LIST_JOB_PREFIX, SUBMODULE_OPEN_FAILURE_LABELS, SUBMODULE_REFUSAL_LABELS, SUBMODULE_TRUNCATION_LABELS, SUBTREE_ADD_ACTION_KEY, SUBTREE_LIST_JOB_PREFIX, SUBTREE_PULL_ACTION_KEY_PREFIX } from '@/constants/submodules';
+import { SUBMODULE_INSPECT_JOB_PREFIX, SUBMODULE_LIST_JOB_PREFIX, SUBTREE_ADD_ACTION_KEY, SUBTREE_LIST_JOB_PREFIX, SUBTREE_PULL_ACTION_KEY_PREFIX } from '@/constants/submodules';
 import { useRepositoryStore } from '@/stores/repository';
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks';
-import { useMessagesStore } from '@/stores/messages';
-import { commands } from '@/api/ipcCommands';
+import { SUBMODULE_OPERATION, useSubmoduleOperationsStore } from '@/stores/submoduleOperations';
 import { isSuperseded } from '@/utils/superseded';
 import { isJobSuperseded } from '@/utils/ipcError';
-import { issueJobId } from '@/utils/jobId';
-import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh';
 import type { IpcError, JobId, Result, SubmoduleEntry, SubmoduleInspection, SubmoduleIssue, SubmoduleTruncation, SubtreeEntry } from '@/types/generated/bindings';
-import { type SubmoduleLoadState, isSubmoduleListing, isSubmoduleInspection, isSubtreeListing, submoduleCheckoutDetail, submoduleError } from '@/composables/submoduleValidation';
+import { type SubmoduleLoadState, submoduleCheckoutDetail, submoduleError } from '@/composables/submoduleValidation';
 
 export * from '@/composables/submoduleValidation'
 
 export function useSubmodules() {
   const repository = useRepositoryStore()
+  const operations = useSubmoduleOperationsStore()
   const readOwner = {}
   const entries = shallowRef<SubmoduleEntry[]>([])
   const issues = shallowRef<SubmoduleIssue[]>([])
@@ -34,14 +30,6 @@ export function useSubmodules() {
   const pendingActionPaths = shallowRef<ReadonlySet<string>>(new Set())
   const actionError = ref<IpcError | null>(null)
   const uncancelledJobs = shallowRef<JobId[]>([])
-  useBackgroundTasksStore().observeNotices(() => subtreeError.value, error => {
-    const path = repository.repoPath
-    if (error === null || path === null || REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) return []
-    return [{ kind: 'message', input: { key: `subtree-list:${path}`,
-      identity: { kind: 'submodule-inspection', subject: `${path}:subtree-list` },
-      failure: { kind: 'submodule-inspection', code: error.code, repository: path },
-      severity: 'error', source: SUBMODULE_COPY.subtreesHeading, text: error.message } }]
-  })
   const listQueryKey = `${SUBMODULE_LIST_JOB_PREFIX}${crypto.randomUUID()}`
   const inspectQueryKey = `${SUBMODULE_INSPECT_JOB_PREFIX}${crypto.randomUUID()}`
   const subtreeQueryKey = `${SUBTREE_LIST_JOB_PREFIX}${crypto.randomUUID()}`
@@ -72,10 +60,12 @@ export function useSubmodules() {
       candidate.queryKey !== job.queryKey || candidate.sequence !== job.sequence)
   }
 
-  async function releaseJob(job: JobId | null, report: (error: IpcError) => void): Promise<void> {
+  async function releaseJob(job: JobId | null, report: (error: IpcError) => void,
+    operation: string, current: () => boolean): Promise<void> {
     if (job === null) return
     try {
-      const result = await cancelSubmoduleJob(job)
+      const path = repository.repoPath
+      const result = await operations.cancelJob(job, path, operation, current)
       if (result.status === 'error' && result.error.code !== 'job_not_found' && !isJobSuperseded(result.error)) {
         trackJob(job)
         report(result.error)
@@ -103,7 +93,7 @@ export function useSubmodules() {
     inspection.value = null
     inspectError.value = null
     inspectState.value = 'idle'
-    void releaseJob(job, error => { inspectError.value = error; inspectState.value = 'error' })
+    void releaseJob(job, () => undefined, SUBMODULE_OPERATION.inspection, () => false)
   }
 
   function resetSubtrees(): void {
@@ -114,7 +104,7 @@ export function useSubmodules() {
     subtreeComplete.value = true
     subtreeError.value = null
     subtreeState.value = 'idle'
-    void releaseJob(job, error => { subtreeError.value = error; subtreeState.value = 'error' })
+    void releaseJob(job, () => undefined, SUBMODULE_OPERATION.subtreeList, () => false)
   }
 
   function resetActions(): void {
@@ -132,7 +122,7 @@ export function useSubmodules() {
     listError.value = null
     listState.value = 'idle'
     listRefreshing.value = false
-    void releaseJob(job, error => { listError.value = error; listState.value = 'error' })
+    void releaseJob(job, () => undefined, SUBMODULE_OPERATION.list, () => false)
     resetSubtrees()
     resetActions()
     clearInspection()
@@ -150,7 +140,7 @@ export function useSubmodules() {
       if (!current()) return
       listError.value = error
       listState.value = 'error'
-    })
+    }, SUBMODULE_OPERATION.list, current)
     if (path === null) {
       entries.value = []
       issues.value = []
@@ -162,7 +152,7 @@ export function useSubmodules() {
     }
     let job: JobId
     try {
-      job = await issueJobId(`${listQueryKey}:${request}`)
+      job = await operations.allocateJob(`${listQueryKey}:${request}`, path, SUBMODULE_OPERATION.list, current)
     } catch (reason: unknown) {
       if (current()) {
         if (isJobSuperseded(reason)) { listRefreshing.value = false; return }
@@ -179,7 +169,7 @@ export function useSubmodules() {
       listState.value = 'loading'
     }
     try {
-      const result = await fetchSubmodules(path, job, readOwner)
+      const result = await operations.loadListing(path, job, readOwner, current)
       if (!current()) return
       if (isSuperseded(result)) { if (listState.value === 'loading') listState.value = 'idle'; return }
       if (result.status === 'error') {
@@ -188,32 +178,9 @@ export function useSubmodules() {
         listState.value = 'error'
         return
       }
-      if (!isSubmoduleListing(result.data)) {
-        listError.value = { code: 'ipc', message: SUBMODULE_COPY.invalid }
-        listState.value = 'error'
-        return
-      }
       entries.value = result.data.entries
       issues.value = result.data.issues
-      for (const issue of result.data.issues) useMessagesStore().add({
-        key: `submodule-issue:${path}:${issue.path ?? ''}:${issue.reason}`,
-        identity: { kind: 'submodule-inspection', subject: `${path}:issue:${issue.path ?? ''}:${issue.reason}` },
-        severity: 'warning', source: SUBMODULE_COPY.heading, text: SUBMODULE_ISSUE_LABELS[issue.reason],
-        detail: issue.path ?? undefined,
-      })
-      for (const entry of result.data.entries) if (entry.presence.kind === 'refused') useMessagesStore().add({
-        key: `submodule-presence:${path}:${entry.path}`,
-        identity: { kind: 'submodule-inspection', subject: `${path}:presence:${entry.path}` },
-        severity: 'warning', source: SUBMODULE_COPY.heading, text: SUBMODULE_REFUSAL_LABELS[entry.presence.reason],
-        detail: entry.path,
-      })
       truncation.value = result.data.truncation
-      if (result.data.truncation !== null) useMessagesStore().add({
-        key: `submodule-truncation:${path}`,
-        identity: { kind: 'submodule-inspection', subject: `${path}:truncation` },
-        severity: 'warning', source: SUBMODULE_COPY.heading,
-        text: SUBMODULE_TRUNCATION_LABELS[result.data.truncation],
-      })
       if (listError.value === null) listState.value = 'ready'
       if (selectedPath.value !== null && !result.data.entries.some(entry => entry.path === selectedPath.value)) clearInspection()
     } catch (reason: unknown) {
@@ -236,7 +203,7 @@ export function useSubmodules() {
     const request = ++inspectGeneration
     const superseded = inspectJob
     inspectJob = null
-    void releaseJob(superseded, () => undefined)
+    void releaseJob(superseded, () => undefined, SUBMODULE_OPERATION.inspection, () => false)
     selectedPath.value = path
     if (!preserve || inspection.value?.entry.path !== path) inspection.value = null
     inspectError.value = null
@@ -247,7 +214,7 @@ export function useSubmodules() {
     const current = () => !disposed && request === inspectGeneration && context === scope() && selectedPath.value === path
     let job: JobId
     try {
-      job = await issueJobId(inspectQueryKey)
+      job = await operations.allocateJob(inspectQueryKey, repoPath, SUBMODULE_OPERATION.inspection, current)
     } catch (reason: unknown) {
       if (current()) {
         if (isJobSuperseded(reason)) { inspectState.value = 'idle'; return }
@@ -260,7 +227,7 @@ export function useSubmodules() {
     inspectJob = job
     inspectState.value = 'loading'
     try {
-      const result = await fetchSubmoduleInspection(repoPath, path, job, readOwner)
+      const result = await operations.loadInspection(repoPath, path, job, readOwner, current)
       if (!current()) return
       if (isSuperseded(result)) { inspectState.value = 'idle'; return }
       if (result.status === 'error') {
@@ -269,22 +236,7 @@ export function useSubmodules() {
         inspectState.value = 'error'
         return
       }
-      if (!isSubmoduleInspection(result.data) || result.data.entry.path !== path) {
-        inspectError.value = { code: 'ipc', message: SUBMODULE_COPY.invalid }
-        inspectState.value = 'error'
-        return
-      }
       inspection.value = result.data
-      const checkout = result.data.checkout
-      const reason = checkout.kind === 'refused' ? SUBMODULE_REFUSAL_LABELS[checkout.reason]
-        : checkout.kind === 'unreadable' ? SUBMODULE_OPEN_FAILURE_LABELS[checkout.reason]
-          : checkout.kind === 'available' && checkout.dirty.kind === 'unknown'
-            ? SUBMODULE_DIRTY_UNKNOWN_LABELS[checkout.dirty.reason] : null
-      if (reason !== null) useMessagesStore().add({
-        key: `submodule-checkout:${repoPath}:${path}`,
-        identity: { kind: 'submodule-inspection', subject: `${repoPath}:checkout:${path}` },
-        severity: 'warning', source: SUBMODULE_COPY.heading, text: reason, detail: path,
-      })
       inspectState.value = 'ready'
     } catch (reason: unknown) {
       if (!current()) return
@@ -303,7 +255,7 @@ export function useSubmodules() {
     const request = ++subtreeGeneration
     const superseded = subtreeJob
     subtreeJob = null
-    void releaseJob(superseded, () => undefined)
+    void releaseJob(superseded, () => undefined, SUBMODULE_OPERATION.subtreeList, () => false)
     if (path === null) {
       subtrees.value = []
       subtreeError.value = null
@@ -313,7 +265,7 @@ export function useSubmodules() {
     const current = () => !disposed && request === subtreeGeneration && context === scope()
     let job: JobId
     try {
-      job = await issueJobId(subtreeQueryKey)
+      job = await operations.allocateJob(subtreeQueryKey, path, SUBMODULE_OPERATION.subtreeList, current)
     } catch (reason: unknown) {
       if (current()) {
         if (isJobSuperseded(reason)) { if (subtreeState.value === 'loading') subtreeState.value = 'idle'; return }
@@ -329,17 +281,12 @@ export function useSubmodules() {
       subtreeError.value = null
     }
     try {
-      const result = await fetchSubtrees(path, job, readOwner)
+      const result = await operations.loadSubtrees(path, job, readOwner, current)
       if (!current()) return
       if (isSuperseded(result)) { if (subtreeState.value === 'loading') subtreeState.value = 'idle'; return }
       if (result.status === 'error') {
         if (isJobSuperseded(result.error)) { if (subtreeState.value === 'loading') subtreeState.value = 'idle'; return }
         subtreeError.value = result.error
-        subtreeState.value = 'error'
-        return
-      }
-      if (!isSubtreeListing(result.data)) {
-        subtreeError.value = { code: 'ipc', message: SUBMODULE_COPY.invalid }
         subtreeState.value = 'error'
         return
       }
@@ -375,12 +322,12 @@ export function useSubmodules() {
 
   async function mutate<T>(
     path: string,
-    action: (repoPath: string, submodulePath: string) => Promise<Result<T, IpcError>>,
+    action: (repoPath: string, submodulePath: string, current: () => boolean) => Promise<Result<T, IpcError>>,
     onSuccess?: (data: T) => void,
   ): Promise<boolean> {
     const repoPath = repository.repoPath
     if (repoPath === null) {
-      actionError.value = { code: 'validation', message: SUBMODULE_COPY.actionNoRepository }
+      actionError.value = operations.rejectActionWithoutRepository(path)
       return false
     }
     if (isActionPending(path)) return false
@@ -389,7 +336,7 @@ export function useSubmodules() {
     setActionPending(path, true)
     actionError.value = null
     try {
-      const result = await action(repoPath, path)
+      const result = await action(repoPath, path, current)
       if (!current()) return false
       if (result.status === 'error') {
         actionError.value = result.error
@@ -408,19 +355,19 @@ export function useSubmodules() {
   }
 
   function initSubmodule(path: string): Promise<boolean> {
-    return mutate(path, commands.initSubmodule)
+    return mutate(path, operations.initSubmodule)
   }
 
   function syncSubmoduleUrl(path: string): Promise<boolean> {
-    return mutate(path, commands.syncSubmoduleUrl)
+    return mutate(path, operations.syncSubmoduleUrl)
   }
 
   function updateSubmoduleToRecordedCommit(path: string): Promise<boolean> {
-    return mutate(path, commands.updateSubmoduleToRecordedCommit)
+    return mutate(path, operations.updateSubmoduleToRecordedCommit)
   }
 
   function removeSubmodule(path: string): Promise<boolean> {
-    return mutate(path, commands.removeSubmodule)
+    return mutate(path, operations.removeSubmodule)
   }
 
   function mergeSubtreeEntry(next: SubtreeEntry): void {
@@ -428,11 +375,13 @@ export function useSubmodules() {
   }
 
   function addSubtree(prefix: string, remoteUrl: string, gitRef: string, squash: boolean): Promise<boolean> {
-    return mutate(SUBTREE_ADD_ACTION_KEY, repoPath => commands.addSubtree(repoPath, { prefix, remoteUrl, gitRef, squash }), mergeSubtreeEntry)
+    return mutate(SUBTREE_ADD_ACTION_KEY,
+      (repoPath, _path, current) => operations.addSubtree(repoPath, prefix, remoteUrl, gitRef, squash, current), mergeSubtreeEntry)
   }
 
   function pullSubtree(prefix: string, remoteUrl: string, gitRef: string, squash: boolean): Promise<boolean> {
-    return mutate(`${SUBTREE_PULL_ACTION_KEY_PREFIX}${prefix}`, repoPath => commands.pullSubtree(repoPath, { prefix, remoteUrl, gitRef, squash }), mergeSubtreeEntry)
+    return mutate(`${SUBTREE_PULL_ACTION_KEY_PREFIX}${prefix}`,
+      (repoPath, _path, current) => operations.pullSubtree(repoPath, prefix, remoteUrl, gitRef, squash, current), mergeSubtreeEntry)
   }
 
   watch(() => scope(), (current, previous) => {

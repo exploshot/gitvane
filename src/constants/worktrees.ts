@@ -54,6 +54,12 @@ export const WORKTREE_COPY = {
   compareClose: 'Close comparison',
 } as const
 
+export const WORKTREE_INSPECTION_MESSAGE_IDENTITY = {
+  kind: 'worktree-inspection',
+  subject: (repository: string | null, path: string, code: string) => JSON.stringify([repository, path, code]),
+  key: (subject: string) => `worktree-inspection:${subject}`,
+} as const
+
 export const WORKTREE_UNAVAILABLE_REASON_COPY = {
   permissionDenied: WORKTREE_COPY.permissionDenied,
   missing: 'Worktree unavailable: its directory is missing.',

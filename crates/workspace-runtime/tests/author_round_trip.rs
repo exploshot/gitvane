@@ -256,7 +256,7 @@ impl AgentRunner for FailingConcurrentAuthorRunner {
                             events: Mutex::new(Some(receiver)),
                         },
                         _sender: sender,
-                        entered: None,
+                        entered: Arc::new(Notify::new()),
                         stops,
                     }),
                 )
@@ -576,7 +576,7 @@ impl AgentRunner for FlowAuthorRunner {
 struct SuspendedGuest {
     inner: CompletedGuest,
     _sender: mpsc::Sender<SessionEvent>,
-    entered: Option<Arc<Notify>>,
+    entered: Arc<Notify>,
     stops: Arc<AtomicUsize>,
 }
 
@@ -599,9 +599,7 @@ impl MicroVmBackendHandle for SuspendedGuest {
 
     fn take_events(&self) -> Result<mpsc::Receiver<SessionEvent>> {
         let events = self.inner.take_events()?;
-        if let Some(entered) = &self.entered {
-            entered.notify_one();
-        }
+        self.entered.notify_one();
         Ok(events)
     }
 
@@ -635,7 +633,7 @@ impl AgentRunner for SuspendedAgentRunner {
             let guest = SuspendedGuest {
                 inner: CompletedGuest { session_id, status, events: Mutex::new(Some(receiver)) },
                 _sender: sender,
-                entered: Some(entered),
+                entered,
                 stops,
             };
             RunHandle::micro_vm(context.run_id, context.attempt, Box::new(guest))
@@ -1191,17 +1189,29 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
         let mut driver = if phase == FlowNodeType::DeliveryIntegrate {
             let review = service.start(id.clone(), 1, package).await.expect("review checkpoint");
             assert_waiting_review(&review, store.as_ref()).await;
-            let released = store
+            assert_eq!(
+                store
+                    .get_flow_execution(review.id.clone())
+                    .await
+                    .expect("stored review checkpoint"),
+                review
+            );
+            let driver_lock = store
                 .try_lock_flow_execution_driver(&review.id)
-                .expect("review driver lock")
-                .expect("review driver returned and released lock");
-            drop(released);
+                .expect("inspect review driver lock")
+                .expect("review driver released before approval");
+            assert!(
+                store
+                    .try_lock_flow_execution_driver(&review.id)
+                    .expect("probe retained driver lock")
+                    .is_none()
+            );
             let approval_service = Arc::clone(&service);
-            let approval_id = review.id.clone();
-            let approval_revision = review.revision;
-            tokio::spawn(
-                async move { approval_service.approve(approval_id, approval_revision).await },
-            )
+            tokio::spawn(async move {
+                approval_service
+                    .approve_with_driver_lock_for_test(review.id, review.revision, driver_lock)
+                    .await
+            })
         } else {
             let service = Arc::clone(&service);
             let flow_id = id.clone();
@@ -1236,6 +1246,19 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
         let rows = store.list_flow_executions(id).await.expect("running flow");
         assert_eq!(rows.len(), 1);
         let active = &rows[0];
+        if phase == FlowNodeType::DeliveryIntegrate {
+            assert!(matches!(
+                service.approve(active.id.clone(), active.revision).await,
+                Err(Error::Flow { reason: shared_errors::FlowRejection::Checkpoint })
+            ));
+            assert_eq!(
+                store
+                    .get_flow_execution(active.id.clone())
+                    .await
+                    .expect("execution after refused approval"),
+                *active
+            );
+        }
         let stop_service = Arc::clone(&service);
         let execution_id = active.id.clone();
         let revision = active.revision;

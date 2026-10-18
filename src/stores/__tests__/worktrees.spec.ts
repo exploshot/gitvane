@@ -46,7 +46,9 @@ beforeEach(() => {
   commands.addWorktree.mockResolvedValue({ status: 'ok', data: state(linked) })
   commands.removeWorktree.mockResolvedValue({ status: 'ok', data: state(linked) })
   commands.removeWorktreeRegistration.mockResolvedValue({ status: 'ok', data: state(linked) })
-  commands.pruneWorktrees.mockResolvedValue({ status: 'ok', data: [stale] })
+  commands.pruneWorktrees.mockResolvedValue({ status: 'ok', data: {
+    prunedRegistrations: [stale], recoveredStagedPaths: [], unrecoveredStagedPaths: [], stagedPathOutcomes: [],
+  } })
   commands.listAgentWorktreeLeases.mockResolvedValue({ status: 'ok', data: [] })
   commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([]) })
   commands.listBranches.mockResolvedValue({ status: 'ok', data: [] })
@@ -84,6 +86,37 @@ describe('repository worktree slice', () => {
     await store.pruneStaleWorktreesOnOpen('/repo')
     const { useMessagesStore } = await import('@/stores/messages')
     expect(useMessagesStore().items.some(item => item.text === failure.message)).toBe(true)
+  })
+
+  it('reports unattended prune path outcomes in the message centre', async () => {
+    const stage = '/repo/gitvane-worktree-removal-pending'
+    commands.pruneWorktrees.mockResolvedValueOnce({ status: 'ok', data: {
+      prunedRegistrations: [stale], recoveredStagedPaths: [], unrecoveredStagedPaths: [stage],
+      stagedPathOutcomes: [{ path: stage, status: 'requiresAttention' }],
+    } })
+
+    await useRepositoryStore().pruneStaleWorktreesOnOpen('/repo')
+
+    expect(useMessagesStore().items.some(item => item.text.includes(stage)
+      && item.failure?.code === 'worktree_prune_requires_attention')).toBe(true)
+  })
+
+  it('reports confirmed prune path outcomes and reloads registrations', async () => {
+    const store = await readyStore()
+    const stage = '/repo/gitvane-worktree-removal-pending'
+    const before = commands.listWorktrees.mock.calls.length
+    commands.pruneWorktrees.mockResolvedValueOnce({ status: 'ok', data: {
+      prunedRegistrations: [stale], recoveredStagedPaths: [], unrecoveredStagedPaths: [stage],
+      stagedPathOutcomes: [{ path: stage, status: 'requiresAttention' }],
+    } })
+
+    store.requestWorktreePrune()
+    expect(await store.confirmWorktreeMutation()).toBe(false)
+
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(before + 1)
+    expect(store.worktreeError).toBeNull()
+    expect(useMessagesStore().items.some(item => item.text.includes(stage)
+      && item.failure?.code === 'worktree_prune_requires_attention')).toBe(true)
   })
 
   it.each([
@@ -508,7 +541,10 @@ describe('repository worktree slice', () => {
       else store.requestWorktreePrune()
       await store.confirmWorktreeMutation()
     }
-    expect(store.worktreeError).toEqual(failure)
+    if (kind === 'prune') {
+      expect(store.worktreeError).toBeNull()
+      expect(useMessagesStore().items.some(item => item.text === failure.message)).toBe(true)
+    } else expect(store.worktreeError).toEqual(failure)
     expect(store.worktreeRows.length).toBeGreaterThan(0)
     expect(store.worktreeRows.map((row) => row.worktree)).toEqual(before)
     expect(commands.listWorktrees).toHaveBeenCalledTimes(1)

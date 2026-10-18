@@ -285,6 +285,7 @@ impl FlowService {
         self.pause_published_checkpoint(&execution, &driven).await;
         let settled = self.settle_drive(execution, driven).await;
         driver.acknowledge(&settled);
+        drop(driver);
         settled
     }
 
@@ -416,6 +417,17 @@ impl FlowService {
             return self.resume(id, expected_revision).await;
         }
         let lock = self.lock_checkpoint_driver(&id, &current).await?;
+        self.approve_with_driver_lock(id, expected_revision, lock, decision).await
+    }
+
+    #[cfg(feature = "test-support")]
+    pub async fn approve_with_driver_lock_for_test(
+        &self,
+        id: String,
+        expected_revision: u64,
+        lock: store::FlowExecutionDriverLock,
+    ) -> Result<FlowExecution> {
+        let decision = self.lock_checkpoint_decision(&id).await?;
         self.approve_with_driver_lock(id, expected_revision, lock, decision).await
     }
 

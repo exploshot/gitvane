@@ -1628,17 +1628,29 @@ async fn stop_acknowledges_blocked_live_work_in_each_phase() {
         let mut driver = if phase == FlowNodeType::DeliveryIntegrate {
             let review = service.start(id.clone(), 1, package()).await.expect("review checkpoint");
             assert_eq!(review.state, FlowExecutionState::WaitingReview);
-            let released = store
+            assert_eq!(
+                store
+                    .get_flow_execution(review.id.clone())
+                    .await
+                    .expect("stored review checkpoint"),
+                review
+            );
+            let driver_lock = store
                 .try_lock_flow_execution_driver(&review.id)
-                .expect("review driver lock")
-                .expect("review driver returned and released lock");
-            drop(released);
+                .expect("inspect review driver lock")
+                .expect("review driver released before approval");
+            assert!(
+                store
+                    .try_lock_flow_execution_driver(&review.id)
+                    .expect("probe retained driver lock")
+                    .is_none()
+            );
             let approval_service = Arc::clone(&service);
-            let approval_id = review.id.clone();
-            let approval_revision = review.revision;
-            tokio::spawn(
-                async move { approval_service.approve(approval_id, approval_revision).await },
-            )
+            tokio::spawn(async move {
+                approval_service
+                    .approve_with_driver_lock_for_test(review.id, review.revision, driver_lock)
+                    .await
+            })
         } else {
             let service = Arc::clone(&service);
             let flow_id = id.clone();
@@ -1658,6 +1670,19 @@ async fn stop_acknowledges_blocked_live_work_in_each_phase() {
         let rows = store.list_flow_executions(id).await.expect("running execution");
         assert_eq!(rows.len(), 1);
         let active = &rows[0];
+        if phase == FlowNodeType::DeliveryIntegrate {
+            assert!(matches!(
+                service.approve(active.id.clone(), active.revision).await,
+                Err(Error::Flow { reason: FlowRejection::Checkpoint })
+            ));
+            assert_eq!(
+                store
+                    .get_flow_execution(active.id.clone())
+                    .await
+                    .expect("execution after refused approval"),
+                *active
+            );
+        }
         let stopped = tokio::time::timeout(
             DRIVER_TEST_DEADLINE,
             service.stop(active.id.clone(), active.revision),

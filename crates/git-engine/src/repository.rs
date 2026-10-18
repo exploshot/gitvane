@@ -2337,7 +2337,7 @@ fn core_symlinks_enabled_from_config(
     }
 }
 
-fn open_repository_path(path: &Path) -> Result<Repository, Error> {
+pub(crate) fn open_repository_path(path: &Path) -> Result<Repository, Error> {
     Repository::open(path)
         .map_err(|_| Error::RepositoryPathUnavailable { path: path.to_path_buf() })
 }

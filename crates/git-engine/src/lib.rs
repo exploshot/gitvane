@@ -214,6 +214,12 @@ pub use merge_cleanup::{
     clear_merge_cleanup_record, merge_cleanup_candidate, read_merge_cleanup_record,
     record_merge_cleanup, validate_merge_cleanup_branch,
 };
+#[cfg(unix)]
+pub use merge_cleanup::{
+    MergeCleanupMovePhase, cleanup_branch_with_recovery_move, merge_cleanup_journal_path,
+    move_merge_cleanup_recovery_with, recovery_checkout_with, remove_merge_cleanup_snapshot_with,
+    stage_merge_cleanup_worktree_with,
+};
 pub use native_rebase::{
     abort_native_rebase, continue_native_rebase, native_rebase_in_progress, run_native_rebase,
     run_native_rebase_onto, skip_native_rebase,
@@ -322,10 +328,12 @@ pub use working_file::{
     MAX_EDIT_BYTES, WorkingFileInspection, inspect_working_file, read_working_file,
     save_working_file,
 };
+#[cfg(unix)]
+pub use worktrees::prune_worktrees_with_root_remove;
 pub use worktrees::{
-    MAX_WORKTREE_STATE_PATHS, WorktreeBranch, WorktreePlacement, WorktreePruneResult,
-    add_detached_worktree, add_worktree, add_worktree_at_revision,
-    add_worktree_at_revision_with_placement, add_worktree_from_start,
+    MAX_WORKTREE_STATE_PATHS, StagedPathOutcome, StagedPathStatus, WorktreeBranch,
+    WorktreePlacement, WorktreePruneResult, add_detached_worktree, add_worktree,
+    add_worktree_at_revision, add_worktree_at_revision_with_placement, add_worktree_from_start,
     add_worktree_from_start_with_placement, add_worktree_with_placement, current_worktree_branch,
     current_worktree_path, get_worktree_state, get_worktree_states, list_worktrees,
     preview_worktree_removal_with_branch, prune_worktrees, prune_worktrees_with, remove_worktree,

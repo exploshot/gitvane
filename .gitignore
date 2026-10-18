@@ -13,6 +13,7 @@ src/types/generated
 .gate.fast.log
 .gate.fast.sha
 .gate.yt-poll/
+.yt-poll/
 dist
 .direnv
 ci/node_modules

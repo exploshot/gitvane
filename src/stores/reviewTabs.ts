@@ -66,7 +66,7 @@ function publishProviderCheckFailures(context: WorkspaceReview, headOid: string,
         disabled: () => currentReviewTab(context)?.record.detail?.request.headOid !== headOid,
         run: async () => {
           const tab = currentReviewTab(context)
-          if (tab?.record.detail?.request.headOid === headOid) await useReviewTabsStore().load(tab.id)
+          if (tab?.record.detail?.request.headOid === headOid) await useReviewTabsStore().retryProviderCheck(tab.id, headOid, subject)
         } } })
   }
   if (completeChecks !== null) {
@@ -619,7 +619,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       const taskId = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'pr-load', subject: taskSubject(record.context), identityKey })
       record.loadTaskId = taskId
       try {
-        const result = await commands.getProviderReview(repository(record.context), record.context.number)
+        const result = await retryTransientRead(() => commands.getProviderReview(repository(record.context), record.context.number))
         if (!this.current(id, record, generation)) return false
         if (!this.available(record)) {
           const message = REVIEW_TAB_COPY.unavailable
@@ -885,6 +885,18 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           return
         }
         if (next === cursor) return
+      }
+    },
+    async retryProviderCheck(id: string, headOid: string, subject: string): Promise<void> {
+      const current = () => this.records[id]?.detail?.request.headOid === headOid
+      if (!current() || !await this.load(id)) return
+      for (let page = 0; page < PROVIDER_PAGE_LIMIT; page += 1) {
+        const record = this.records[id]
+        if (!current() || record?.detail === null || record?.detail === undefined) return
+        const checks = record.detail.checks
+        if (checks.items.some(check => providerCheckSubject(record.context, headOid, check) === subject)
+          || checks.nextCursor === null) return
+        if (!await this.more(id, 'checks')) return
       }
     },
     async moreFilesWindow(id: string, generation: number, total: number | null): Promise<boolean> {

@@ -791,6 +791,10 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           || !canRecover(failure.recovery),
         run: async () => {
           if (!canRetry()) return
+          if (failure.recovery !== null) {
+            await this.recoverFailure()
+            return
+          }
           const ordinal = Number(subject)
           if (this.active.manifest === null) await this.load(review, headOid, true)
           if (!canRetry() || this.active.manifest === null) return

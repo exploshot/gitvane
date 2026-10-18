@@ -2366,11 +2366,15 @@ describe('review analysis store', () => {
       return ok(paged(plan))
     })
     store.setRecoveryHandlers({ linkLocalRepository, syncAndRetry })
-    const messages = useMessagesStore().items
-    expect(messages).toHaveLength(recoveries.length)
-    expect(messages.some(message => message.action?.label === (action === 'linkLocalRepository'
-      ? REVIEW_ANALYSIS_COPY.linkLocalRepository : REVIEW_RECOVERY_COPY.syncAndRetry))).toBe(true)
-    await store.recoverFailure()
+    const recoverFailure = vi.spyOn(store, 'recoverFailure')
+    const messages = useMessagesStore()
+    expect(messages.items).toHaveLength(recoveries.length)
+    const recoveryMessage = messages.items.find(message => message.action?.label === (action === 'linkLocalRepository'
+      ? REVIEW_ANALYSIS_COPY.linkLocalRepository : REVIEW_RECOVERY_COPY.syncAndRetry))
+    expect(recoveryMessage).toBeDefined()
+    expect(recoveryMessage?.action?.disabled?.()).toBe(false)
+    await messages.act(recoveryMessage!.id)
+    expect(recoverFailure).toHaveBeenCalledOnce()
     expect(steps).toEqual([
       ...(recoveries.includes('linkLocalRepository') ? ['link'] : []),
       ...(recoveries.includes('syncAndRetry') ? ['sync'] : []),

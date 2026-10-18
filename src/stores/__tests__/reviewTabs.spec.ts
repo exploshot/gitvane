@@ -164,6 +164,48 @@ describe('independent provider review tabs', () => {
     expect(useMessagesStore().items.filter(item => item.text === rateLimitMessage)).toHaveLength(1)
     wrapper.unmount()
   })
+  it.each(['returned', 'rejected'] as const)('retries a %s busy review load before publishing a failure', async outcome => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      const reviews = useReviewTabsStore()
+      const id = open()
+      const busy = { code: 'scheduler_saturated', message: 'Workers busy' }
+      if (outcome === 'returned') commands.getProviderReview.mockResolvedValueOnce({ status: 'error', error: busy })
+      else commands.getProviderReview.mockRejectedValueOnce(busy)
+      commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: review() })
+
+      const loading = reviews.load(id)
+      await Promise.resolve()
+      expect(useMessagesStore().items).toHaveLength(0)
+      expect(useBackgroundTasksStore().failures).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs)
+      expect(await loading).toBe(true)
+      expect(commands.getProviderReview).toHaveBeenCalledTimes(2)
+      expect(useMessagesStore().items).toHaveLength(0)
+      expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('publishes one review load failure after the busy retry bound', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      const reviews = useReviewTabsStore()
+      const id = open()
+      commands.getProviderReview.mockResolvedValue({ status: 'error', error: {
+        code: 'scheduler_saturated', message: 'Workers busy',
+      } })
+      const loading = reviews.load(id)
+      for (let attempt = 1; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
+        await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
+          * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1))
+      }
+      expect(await loading).toBe(false)
+      expect(commands.getProviderReview).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
+      expect(useMessagesStore().items).toHaveLength(1)
+      expect(useBackgroundTasksStore().failures).toHaveLength(1)
+    } finally { vi.useRealTimers() }
+  })
+
   it('keeps a direct pending review load in Background jobs without an inline error', async () => {
     commands.getProviderReview.mockResolvedValue({ status: 'error', error: {
       code: CREDENTIAL_STORE_PENDING_CODE, message: 'Waiting for keychain approval',
@@ -1568,6 +1610,44 @@ describe('auto-paging the files section', () => {
     commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: reviewWithCheck('success') })
     await messages.act(failure!.id)
     expect(commands.getProviderReview).toHaveBeenCalledTimes(2)
+    expect(messages.items.filter(item => item.identity.kind === 'provider-check')).toHaveLength(0)
+  })
+
+  it('rereads a failed check on a later page from its Message action', async () => {
+    const reviews = useReviewTabsStore(), messages = useMessagesStore()
+    const id = open()
+    const first = review()
+    first.checks.nextCursor = 'checks-second'
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: first })
+    expect(await reviews.load(id)).toBe(true)
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'checks', page: {
+      items: [], nextCursor: 'checks-third', diagnostics: [],
+    } } })
+    const failedCheck = reviewWithCheck('failure').checks.items[0]!
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'checks', page: {
+      items: [failedCheck], nextCursor: null, diagnostics: [],
+    } } })
+    expect(await reviews.more(id, 'checks')).toBe(true)
+    expect(await reviews.more(id, 'checks')).toBe(true)
+    const failure = messages.items.find(item => item.identity.kind === 'provider-check')
+    expect(failure).toBeDefined()
+    expect(failure?.action?.disabled?.()).toBe(false)
+
+    const refreshed = review()
+    refreshed.checks.nextCursor = 'checks-second'
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: refreshed })
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'checks', page: {
+      items: [], nextCursor: 'checks-third', diagnostics: [],
+    } } })
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'checks', page: {
+      items: [{ ...failedCheck, conclusion: 'success' }], nextCursor: null, diagnostics: [],
+    } } })
+    await messages.act(failure!.id)
+
+    expect(commands.getProviderReview).toHaveBeenCalledTimes(2)
+    expect(commands.loadProviderReviewPage.mock.calls.map(call => call[4])).toEqual([
+      'checks-second', 'checks-third', 'checks-second', 'checks-third',
+    ])
     expect(messages.items.filter(item => item.identity.kind === 'provider-check')).toHaveLength(0)
   })
 

@@ -17,7 +17,7 @@ const ticketFiles = new Set([
   'useReviewLineComments.ts', 'useReviewPaneLayout.ts', 'useStartPullRequest.ts',
 ])
 const MIN_TICKET_CONSUMERS = 24
-const PUBLISHER = /\b(?:[A-Za-z_$][\w$]*|use[A-Za-z_$][\w$]*Store\(\))\.(?:publish|report)[A-Z]\w*\s*\(|\b(?:toasts?|useToastStore\(\))\.show\s*\(|\buse(?:Messages|BackgroundTasks)Store\(\)\.(?:add|fail|recordFailure|warn)\s*\(|\b(?:messages|tasks)\.(?:add|fail|recordFailure|warn)\s*\(|\b(?:[A-Za-z_$][\w$]*|useBackgroundTasksStore\(\))\.observeNotices\s*\(/g
+const PUBLISHER = /\b(?:[A-Za-z_$][\w$]*|use[A-Za-z_$][\w$]*Store\(\))\.(?:publish|report)[A-Z]\w*\s*\(|\b(?:toasts?|useToastStore\(\))\.show\s*\(|\buse(?:Messages|BackgroundTasks)Store\(\)\.(?:add|fail|recordFailure|warn)\s*\(|\b(?:messages|tasks)\.(?:add|fail|recordFailure|warn)\s*\(|\b(?:backgroundTasks|background)\.(?:warn|recordFailure)\s*\(|\b(?:[A-Za-z_$][\w$]*|useBackgroundTasksStore\(\))\.observeNotices\s*\(/g
 const STATUS_TASK = /\buse(?:Store|Background)StatusTask\s*\(\s*\{(.*?)\}\s*\)/gs
 const STATUS_FAILURE = /\b(?:failure|status)\s*:/
 const PUBLICATION_DISABLED = /\bpublishMessage\s*:\s*false\b/
@@ -48,6 +48,8 @@ describe('NGG-1947 publication ownership', () => {
       'useStoreStatusTask({ active: () => loading, failure: () => error })',
       'useBackgroundStatusTask({ active: () => loading, status: () => state })',
       'useMessagesStore().add({ text: message })',
+      'backgroundTasks.warn({ text: message })',
+      'background.recordFailure(error)',
       'toasts.show({ text: message })',
       'store.publishFailure(error)',
     ]

@@ -40,6 +40,24 @@ class CargoCacheKeyTests(unittest.TestCase):
         self.assertIn(pin, installer.group())
         self.assertLess(installer.group().index(pin),
                         installer.group().index(".withExec(['cargo', '--version'])"))
+        install = re.search(
+            r"\.withExec\(\['rustup', 'toolchain', 'install', RUST_TOOLCHAIN, '--profile', '([^']+)'\]\)",
+            installer.group(),
+        )
+        self.assertIsNotNone(install)
+        self.assertEqual(install.group(1), toolchain['toolchain']['profile'])
+        components = re.search(
+            r"\.withExec\(\['rustup', 'component', 'add', (.*?)'--toolchain', RUST_TOOLCHAIN\]\)",
+            installer.group(),
+        )
+        self.assertIsNotNone(components)
+        self.assertGreater(len(toolchain['toolchain']['components']), 0)
+        self.assertEqual(re.findall(r"'([^']+)'", components.group(1)),
+                         toolchain['toolchain']['components'])
+        self.assertLess(installer.group().index(pin), install.start())
+        self.assertLess(install.end(), components.start())
+        self.assertLess(components.end(),
+                        installer.group().index(".withExec(['cargo', '--version'])"))
 
     def test_run_values_never_enter_cache_volume_keys(self):
         source = SOURCE.read_text()

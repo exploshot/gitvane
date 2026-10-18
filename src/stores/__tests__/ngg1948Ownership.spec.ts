@@ -17,6 +17,7 @@ import viewStateConstants from '@/constants/worktreeViewPersistence.ts?raw'
 import worktreeConstants from '@/constants/worktrees.ts?raw'
 import worktreeInspection from '@/stores/worktreeInspectionOperations.ts?raw'
 import repositoryCommands from '@/composables/useRepositoryCommands.ts?raw'
+import remoteWorkers from '@/stores/remoteWorkers.ts?raw'
 
 describe('NGG-1948 failure ownership', () => {
   it('routes flow notices through owning actions', () => {
@@ -94,5 +95,22 @@ describe('NGG-1948 failure ownership', () => {
     expect(worktreeViewPersistence).toContain('VIEW_STATE_FAILURE_IDENTITY.kind')
     expect(worktreeViewPersistence).not.toContain('`workspace-view:${kind}:${path}`')
     expect(worktreeViewPersistence).not.toContain("kind: 'workspace-restore'")
+  })
+
+  it('keeps repository grant identities in the constants module', () => {
+    expect(repository.match(/useMessagesStore\(\)\.add/g)?.length).toBeGreaterThan(0)
+    expect(repository).toContain('REPOSITORY_GRANTS_MESSAGE_IDENTITY')
+    expect(repository).not.toContain("'repository-grants:")
+    expect(repository).not.toContain('`repository-grants:')
+  })
+
+  it('keeps remote consent identities in the constants module', () => {
+    expect(remoteWorkers.match(/useMessagesStore\(\)\.add/g)?.length).toBeGreaterThan(0)
+    expect(remoteWorkers).toContain('REMOTE_CONSENT_GRANTS_MESSAGE_IDENTITY')
+    expect(remoteWorkers).toContain('REMOTE_CONSENT_MESSAGE_IDENTITY')
+    expect(remoteWorkers).not.toContain("'remote-consent-grants:")
+    expect(remoteWorkers).not.toContain('`remote-consent-grants:')
+    expect(remoteWorkers).not.toContain("'remote-consent:")
+    expect(remoteWorkers).not.toContain('`remote-consent:')
   })
 })

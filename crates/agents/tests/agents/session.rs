@@ -4434,7 +4434,10 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
             prepared_key: None,
             cache: Arc::clone(&cache),
             staged_inputs: Some(
-                tempfile::Builder::new().prefix(".gitvane-setup-").tempdir().expect("stage"),
+                tempfile::Builder::new()
+                    .prefix(".gitvane-setup-")
+                    .tempdir_in(&fixture.worktree.canonical_path)
+                    .expect("stage"),
             ),
         }),
         restored_environment_key: None,
@@ -4817,7 +4820,9 @@ async fn launch_with_published_setup_image(change: RestoreChangeKind) {
                 mounted_layers: Vec::new(),
             }),
             cache: Arc::clone(&cache),
-            staged_inputs: None,
+            staged_inputs: Some(
+                tempfile::Builder::new().prefix(".gitvane-setup-").tempdir().expect("stage"),
+            ),
         }),
         restored_environment_key: cache.select_setup_snapshot(&snapshot_key).expect("selection"),
     };

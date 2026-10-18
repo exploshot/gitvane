@@ -489,7 +489,7 @@ fn every_vm_launch_path_attaches_installed_layer() {
     let production_paths = source_paths
         .iter()
         .map(|(source, expected)| {
-            let actual = source.matches(".device_plan(").count();
+            let actual = source.matches(".device_plan(DevicePlanRequest {").count();
             assert_eq!(actual, *expected);
             actual
         })

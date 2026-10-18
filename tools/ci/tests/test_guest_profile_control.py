@@ -252,6 +252,7 @@ def listener_harness_source(directory, guest_worktree, launch_failure=None, conc
         *task_service,
         section(source, 'static int send_dispatch_failure(', 'static int serve_task('),
         section(source, 'static int send_input_packet(', 'static int serve_listener(int listener)'),
+        'static int recover_agent_overlays(void) { return 0; }',
         'static pid_t failed_task_fork(void) { errno = EAGAIN; return -1; }'
         if launch_failure == 'fork' else '',
         '#define fork() failed_task_fork()' if launch_failure == 'fork' else '',

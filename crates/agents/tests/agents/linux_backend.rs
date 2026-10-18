@@ -889,7 +889,7 @@ fn late_template_scratch_change_restores_source_before_cold_boot() {
     let fixture = fixture();
     fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
     let plan = fixture.plan();
-    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
     let host = FakeHost::new();
     let first = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
         .expect("publish template");
@@ -922,7 +922,7 @@ fn snapshot_capture_exposes_task_material_rejection() {
     scratch[..SESSION_ID.len()].copy_from_slice(SESSION_ID.as_bytes());
     fs::write(fixture.root.path().join("scratch"), scratch).expect("scratch before plan");
     let plan = fixture.plan();
-    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
     let handle =
         LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
             .expect("cold launch after rejected capture");
@@ -939,7 +939,7 @@ fn restored_setup_skips_linux_snapshot_allocation_and_preserves_source() {
     let restored: Vec<u8> = (0..DENSE_SETUP_BYTES).map(|index| index as u8).collect();
     let fixture = fixture_with_scratch(&restored);
     fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
-    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
     let host = FakeHost::new();
     let scratch_path = fixture.root.path().join("scratch");
     let source_path = fixture.root.path().join("published.img");
@@ -996,7 +996,7 @@ fn blank_scratch_source_is_preserved_across_linux_snapshot_restore() {
     let scratch_path = fixture.root.path().join("scratch");
     fs::write(&scratch_path, &blank).expect("blank scratch source");
     let plan = fixture.plan();
-    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
     let host = FakeHost::new();
     let first = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
         .expect("capture blank template");

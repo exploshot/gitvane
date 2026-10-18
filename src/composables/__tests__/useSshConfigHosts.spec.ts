@@ -62,6 +62,25 @@ describe('useSshConfigHosts', () => {
     expect(useBackgroundTasksStore().failures).toHaveLength(1)
   })
 
+  it('publishes a delayed host failure to the owning Pinia after the active Pinia changes', async () => {
+    const owner = createPinia()
+    setActivePinia(owner)
+    let finishHosts: (value: Result<SshConfigHosts, IpcError>) => void = () => {}
+    listSshConfigHosts.mockReturnValue(new Promise(resolve => { finishHosts = resolve }))
+    const sshHosts = useSshConfigHosts()
+
+    const pending = sshHosts.load()
+    const other = createPinia()
+    setActivePinia(other)
+    finishHosts({ status: 'error', error: { code: 'ssh_config', message: 'Access denied' } })
+    await pending
+
+    const ownerMessages = useMessagesStore(owner).items
+    expect(ownerMessages).toHaveLength(1)
+    expect(ownerMessages[0]?.text).toBe('Access denied')
+    expect(useMessagesStore(other).items).toHaveLength(0)
+  })
+
   it('retries the host listing from its message and clears the failure after recovery', async () => {
     listSshConfigHosts.mockResolvedValueOnce({ status: 'error', error: { code: 'ssh_config', message: 'Access denied' } })
       .mockResolvedValueOnce(ok({ schemaVersion: 1, hosts: [{ alias: 'box', hostname: null, user: null, port: null }] }))

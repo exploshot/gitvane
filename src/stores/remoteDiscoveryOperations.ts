@@ -6,49 +6,52 @@ import { useMessagesStore } from '@/stores/messages'
 import type { RemoteDirectoryRequest } from '@/types/generated/bindings'
 import { isJobSuperseded, toIpcError } from '@/utils/ipcError'
 
-export const useRemoteDiscoveryOperationsStore = defineStore('remoteDiscoveryOperations', {
-  actions: {
-    async listHosts(current: () => boolean, retry: () => Promise<void>, retryAvailable: () => boolean) {
-      let result: Awaited<ReturnType<typeof commands.listSshConfigHosts>>
-      try {
-        result = await commands.listSshConfigHosts()
-      } catch (reason) {
-        const error = toIpcError(reason, REMOTE_CONNECT_COPY.hostsReadFailed)
-        result = { status: 'error', error: error.message.length > 0 ? error
-          : { ...error, message: REMOTE_CONNECT_COPY.hostsReadFailed } }
-      }
-      if (!current()) return result
-      const key = `${REMOTE_CONNECT_MESSAGE_PREFIX}${REMOTE_CONNECT_COPY.hostsIdentity}`
-      if (result.status === 'error') {
-        if (!isJobSuperseded(result.error)) useMessagesStore().add({ key,
-          identity: { kind: 'remote-connect', subject: REMOTE_CONNECT_COPY.hostsIdentity },
-          failure: { kind: 'remote-connect', code: result.error.code }, severity: 'error',
-          source: REMOTE_CONNECT_COPY.hostsTask, text: result.error.message,
-          action: { label: REMOTE_CONNECT_COPY.retry, disabled: () => !retryAvailable(),
-            run: async () => { if (retryAvailable()) await retry() } } })
-      } else useMessagesStore().dismissKey(key)
-      return result
-    },
-    async listDirectory(request: RemoteDirectoryRequest, current: () => boolean) {
-      let result: Awaited<ReturnType<typeof commands.listRemoteDirectory>>
-      try {
-        result = await commands.listRemoteDirectory(request)
-      } catch (reason) {
-        result = { status: 'error', error: toIpcError(reason, REMOTE_CONNECT_COPY.pickerFailureFallback) }
-      }
-      if (!current()) return result
-      const identity = JSON.stringify([REMOTE_CONNECT_MESSAGE_PREFIX, request.host, request.user, request.port, request.path])
-      if (result.status === 'error') {
-        if (!isJobSuperseded(result.error)) useMessagesStore().add({ key: identity,
-          identity: { kind: 'remote-connect', subject: identity },
-          failure: { kind: 'remote-connect', code: result.error.code },
-          severity: 'error', source: REMOTE_CONNECT_COPY.pickerTask, text: result.error.message })
-      } else if (result.data.truncated) {
-        useMessagesStore().add({ key: identity,
-          identity: { kind: 'remote-connect', subject: identity },
-          severity: 'warning', source: REMOTE_CONNECT_COPY.pickerTask, text: REMOTE_CONNECT_COPY.pickerTruncated })
-      }
-      return result
-    },
-  },
+export const useRemoteDiscoveryOperationsStore = defineStore('remoteDiscoveryOperations', () => {
+  const messages = useMessagesStore()
+
+  async function listHosts(current: () => boolean, retry: () => Promise<void>, retryAvailable: () => boolean) {
+    let result: Awaited<ReturnType<typeof commands.listSshConfigHosts>>
+    try {
+      result = await commands.listSshConfigHosts()
+    } catch (reason) {
+      const error = toIpcError(reason, REMOTE_CONNECT_COPY.hostsReadFailed)
+      result = { status: 'error', error: error.message.length > 0 ? error
+        : { ...error, message: REMOTE_CONNECT_COPY.hostsReadFailed } }
+    }
+    if (!current()) return result
+    const key = `${REMOTE_CONNECT_MESSAGE_PREFIX}${REMOTE_CONNECT_COPY.hostsIdentity}`
+    if (result.status === 'error') {
+      if (!isJobSuperseded(result.error)) messages.add({ key,
+        identity: { kind: 'remote-connect', subject: REMOTE_CONNECT_COPY.hostsIdentity },
+        failure: { kind: 'remote-connect', code: result.error.code }, severity: 'error',
+        source: REMOTE_CONNECT_COPY.hostsTask, text: result.error.message,
+        action: { label: REMOTE_CONNECT_COPY.retry, disabled: () => !retryAvailable(),
+          run: async () => { if (retryAvailable()) await retry() } } })
+    } else messages.dismissKey(key)
+    return result
+  }
+
+  async function listDirectory(request: RemoteDirectoryRequest, current: () => boolean) {
+    let result: Awaited<ReturnType<typeof commands.listRemoteDirectory>>
+    try {
+      result = await commands.listRemoteDirectory(request)
+    } catch (reason) {
+      result = { status: 'error', error: toIpcError(reason, REMOTE_CONNECT_COPY.pickerFailureFallback) }
+    }
+    if (!current()) return result
+    const identity = JSON.stringify([REMOTE_CONNECT_MESSAGE_PREFIX, request.host, request.user, request.port, request.path])
+    if (result.status === 'error') {
+      if (!isJobSuperseded(result.error)) messages.add({ key: identity,
+        identity: { kind: 'remote-connect', subject: identity },
+        failure: { kind: 'remote-connect', code: result.error.code },
+        severity: 'error', source: REMOTE_CONNECT_COPY.pickerTask, text: result.error.message })
+    } else if (result.data.truncated) {
+      messages.add({ key: identity,
+        identity: { kind: 'remote-connect', subject: identity },
+        severity: 'warning', source: REMOTE_CONNECT_COPY.pickerTask, text: REMOTE_CONNECT_COPY.pickerTruncated })
+    }
+    return result
+  }
+
+  return { listHosts, listDirectory }
 })

@@ -42,7 +42,9 @@ export const useDestructiveConfirmationStore = defineStore('destructiveConfirmat
         ...(consequence?.blockers.map(consequenceBlockerSentence) ?? []),
       ]
       for (const warning of warnings) {
-        const warningSubject = JSON.stringify([repoPath, subjectOperation, warning])
+        const warningSubject = warning === DESTRUCTIVE_CONFIRMATION_COPY.warning
+          ? JSON.stringify([repoPath, subjectOperation])
+          : JSON.stringify([repoPath, subjectOperation, warning])
         const key = `${DESTRUCTIVE_CONFIRMATION_WARNING_KEY}:${warningSubject}`
         if (messages.items.some(item => item.key === key && item.text === warning)) continue
         messages.add({ key, identity: { kind: 'message', subject: warningSubject }, severity: 'warning',

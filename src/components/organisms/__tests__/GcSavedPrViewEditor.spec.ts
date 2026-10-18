@@ -72,7 +72,8 @@ describe('GcSavedPrViewEditor', () => {
     await flushPromises()
     expect(wrapper.find('[data-ui="editor.preview-error"]').exists()).toBe(false)
     expect(wrapper.get('[data-ui="editor.preview"]').text()).toBe(SAVED_PR_VIEW_COPY.previewEmpty)
-    expect(useMessagesStore().items.some(item => item.text === SAVED_PR_VIEW_COPY.previewFailed)).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === SAVED_PR_VIEW_COPY.previewFailed)).toHaveLength(1)
+    expect(useMessagesStore().items.find(item => item.text === SAVED_PR_VIEW_COPY.previewFailed)?.identity.kind).toBe('saved-pr-view')
   })
 
   it('shows the authentication message when the preview session expires', async () => {
@@ -85,7 +86,8 @@ describe('GcSavedPrViewEditor', () => {
 
     expect(wrapper.find('[data-ui="editor.preview-error"]').exists()).toBe(false)
     expect(wrapper.get('[data-ui="editor.preview"]').text()).toBe(SAVED_PR_VIEW_COPY.previewEmpty)
-    expect(useMessagesStore().items.some(item => item.text === SAVED_PR_VIEW_COPY.authenticationFailed)).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === SAVED_PR_VIEW_COPY.authenticationFailed)).toHaveLength(1)
+    expect(useMessagesStore().items.find(item => item.text === SAVED_PR_VIEW_COPY.authenticationFailed)?.identity.kind).toBe('saved-pr-view')
   })
 
   it('previews the match count for the opened draft and again after the draft changes', async () => {
@@ -136,6 +138,21 @@ describe('GcSavedPrViewEditor', () => {
     newPreview.resolve({ status: 'ok', data: matchPreview({ matched: 1 }) })
     await flushPromises()
     expect(wrapper.get('[data-ui="editor.preview"]').text()).toBe(SAVED_PR_VIEW_COPY.matches(1))
+  })
+
+  it('does not publish an obsolete preview failure after an account change', async () => {
+    const oldPreview = deferred<unknown>()
+    mockCommands.previewSavedPrViewMatches.mockReturnValueOnce(oldPreview.promise)
+    mockCommands.previewSavedPrViewMatches.mockResolvedValueOnce({ status: 'ok', data: matchPreview({ matched: 1 }) })
+    const { store } = mountEditor(null)
+
+    await vi.advanceTimersByTimeAsync(SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS)
+    store.setAccount('account-2')
+    await vi.advanceTimersByTimeAsync(SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS)
+    oldPreview.resolve({ status: 'error', error: { code: 'provider', message: 'old preview failed' } })
+    await flushPromises()
+
+    expect(useMessagesStore().items.filter(item => item.text === SAVED_PR_VIEW_COPY.previewFailed)).toHaveLength(0)
   })
 
   it('debounces the preview so one keystroke burst issues a single count', async () => {

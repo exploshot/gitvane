@@ -18,9 +18,6 @@ import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { REVIEW_ANALYSIS_SOURCE, useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { providerReviewTaskKey, useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { useToastStore } from '@/stores/toasts'
-import { useMessagesStore } from '@/stores/messages'
-import { REVIEW_REPOSITORY_LINK_COPY, REVIEW_REPOSITORY_NOT_FOUND } from '@/constants/reviewRepository'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { COUPLING_COPY, COUPLING_RENAMED_FILE_KIND } from '@/constants/repositoryCoupling'
 import { couplingFilePaths } from '@/utils/repositoryCoupling'
@@ -38,7 +35,6 @@ const shell = useShellStore()
 const analysis = useReviewAnalysisStore()
 const localPullRequests = useLocalPullRequestsStore()
 const backgroundTasks = useBackgroundTasksStore()
-const toasts = useToastStore()
 const marks = useReviewMarksStore()
 const lastCredentialRetryGeneration = ref<number | null>(null)
 const selectedAnchor = ref<ReviewAnchor | null>(null)
@@ -290,31 +286,20 @@ function analyze(): void {
 async function linkRepository(): Promise<boolean> {
   const current = providerTab.value
   if (current === null || shell.repositoryPickerOpen) return false
-  const pickerKey = JSON.stringify([REVIEW_REPOSITORY_LINK_COPY.toastKey, current.id, 'picker'])
-  let linkKey: string | null = null
   shell.repositoryPickerOpen = true
   try {
     const selected = await reviews.pickRepositoryForReview()
-    if (selected.status === 'error') { toasts.show({ key: pickerKey, kind: 'error', message: REVIEW_REPOSITORY_LINK_COPY.pickerFailed }); return false }
+    if (selected.status === 'error') return false
     if (selected.data === null) return false
     if (selected.data.kind !== 'local' || selected.data.path.length === 0) {
-      toasts.show({ key: pickerKey, kind: 'error', message: REVIEW_REPOSITORY_LINK_COPY.invalidSelection })
       return false
     }
-    useMessagesStore().dismissKey(pickerKey)
-    const key = JSON.stringify([REVIEW_REPOSITORY_LINK_COPY.toastKey, current.id, 'link', selected.data.path])
-    linkKey = key
     const linked = await reviews.linkReviewRepository(
       selected.data.path, current.review.connectionId, current.review.remoteId
     )
-    if (linked.status === 'error') {
-      toasts.show({ key, kind: linked.error.code === REVIEW_REPOSITORY_NOT_FOUND ? 'warning' : 'error',
-        message: linked.error.code === REVIEW_REPOSITORY_NOT_FOUND ? REVIEW_REPOSITORY_LINK_COPY.noMatch : REVIEW_REPOSITORY_LINK_COPY.failed })
-      return false
-    }
+    if (linked.status === 'error') return false
     if (providerTab.value?.id !== current.id) return false
     const hasManifest = analysis.active.manifest !== null
-    useMessagesStore().dismissKey(key)
     void drafts.refreshRepository(current.id)
     const headOid = record.value?.detail?.request.headOid ?? null
     shell.repositoryPickerOpen = false
@@ -322,10 +307,7 @@ async function linkRepository(): Promise<boolean> {
       () => hasManifest ? analysis.load(current.review, headOid, true) : analysis.analyze(current.review, headOid),
       true)
     return true
-  } catch {
-    toasts.show({ key: linkKey ?? pickerKey, kind: 'error', message: REVIEW_REPOSITORY_LINK_COPY.failed })
-    return false
-  } finally { shell.repositoryPickerOpen = false }
+  } catch { return false } finally { shell.repositoryPickerOpen = false }
 }
 async function recover(deferAnalysis = false): Promise<boolean> {
   const current = providerTab.value
@@ -481,7 +463,6 @@ useReviewKeyboard({
 })
 onMounted(() => {
   analysis.setRecoveryHandlers({ linkLocalRepository: linkRepository, syncAndRetry: recover })
-  analysis.publishToastFailure({ kind: 'mount' })
   if (providerTab.value && !providers.accounts.length && !providers.accountsLoading
     && !providers.unavailable.some(account => account.connectionId === providerTab.value?.review.connectionId
       && 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE && account.credentialStoreReason === 'promptPending')) void providers.loadAccounts()
@@ -489,7 +470,6 @@ onMounted(() => {
 })
 onUnmounted(() => {
   analysis.setRecoveryHandlers(null)
-  analysis.publishToastFailure({ kind: 'unmount' })
 })
 watch(() => [tab.value?.id, account.value?.connectionId, providers.accountsLoading], () => {
   if (providers.accountsLoading || !record.value || !providerTab.value) return

@@ -50,7 +50,7 @@ const localSelected = ref(false)
 const filtersOpen = ref(false)
 const filterTrigger = ref<InstanceType<typeof GcButton> | null>(null)
 const {
-  bucket, rows, counts, loading, error, statusRefreshError, accountStatuses, neverSyncedAccounts, failedAccounts,
+  bucket, rows, counts, loading, error, accountStatuses, neverSyncedAccounts, failedAccounts,
   accountTruncated, filter, filterFields, savedFilterId, savedFilters, pendingSaveCount,
   hiddenCount,
 } = storeToRefs(store)
@@ -134,7 +134,6 @@ const activeFilterChips = computed(() => {
 const activeFilterCount = computed(() => activeFilterChips.value.length)
 const hasUnavailableResults = computed(() =>
   failedAccounts.value.length > 0 || neverSyncedAccounts.value.length > 0 || accountTruncated.value)
-const displayedError = computed(() => error.value ?? statusRefreshError.value)
 const teamStatuses = computed(() => accountStatuses.value.filter((status) =>
   (bucket.value === null || status.bucket === bucket.value) && status.teamMembership !== null && status.teamMembership !== undefined))
 
@@ -275,7 +274,7 @@ async function saveFilter(): Promise<void> {
     </div>
 
     <div v-if="rows.length === 0 && loading" />
-    <div v-else-if="rows.length === 0 && displayedError !== null" />
+    <div v-else-if="rows.length === 0 && error !== null" />
     <div v-else-if="rows.length === 0 && hasUnavailableResults" data-ui="pr-inbox.unavailable" />
     <GcEmptyState v-else-if="rows.length === 0" icon="pullRequests" :line="copy.empty" :detail="copy.emptyDetail" />
     <div v-else ref="containerRef" data-ui="pr-inbox.scroll" class="relative flex-1 overflow-y-auto" @scroll="onScroll">

@@ -15,7 +15,8 @@ import GcPullRequestDashboard from '@/components/organisms/GcPullRequestDashboar
 import { PROVIDER_REVALIDATION_TASK_IDENTITY, REPOSITORY_PULL_REQUESTS_PANEL_COPY as COPY } from '@/constants/repositoryPullRequestsPanel'
 import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_LOAD_MESSAGE_KEY } from '@/constants/localPullRequests'
 import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
-import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { PROVIDER_ACCOUNT_LOAD_TOAST_KEY, PROVIDER_COPY } from '@/constants/providers'
 import { PROVIDER_REPOSITORY_IDENTITY_CHANGED_CODE } from '@/constants/providerRepositoryErrors'
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
@@ -142,7 +143,69 @@ beforeEach(() => {
 })
 
 describe('GcRepositoryPullRequestsPanel', () => {
-  it('queues keychain approval without an inline state', async () => {
+  it.each([
+    { name: 'repository loss', path: '/repos/missing', mode: 'load',
+      error: { code: 'repository_path_unavailable', message: 'path vanished' },
+      kind: 'unavailable' },
+    { name: 'remote session loss', path: 'remote://session/grant', mode: 'refresh',
+      error: { code: 'remote_session_unavailable', message: 'session closed' },
+      kind: 'unavailable' },
+    { name: 'repository grant refusal', path: 'remote://session/grant', mode: 'load',
+      error: { code: 'repository_not_in_session', message: 'grant denied' },
+      kind: 'authorization' },
+  ] as const)('keeps one owning repository message for early $name', async ({ path, mode, error, kind }) => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    readyRepository(pinia, path)
+    const repository = useRepositoryStore(pinia)
+    if (mode === 'load') repository.$patch({ loadState: 'error', error })
+    else repository.$patch({ refreshState: 'error', refreshError: error })
+    useBackgroundTasksStore(pinia).recordFailure({ kind: mode === 'load' ? 'repository-load' : 'refresh', repoPath: path },
+      error.message, null, true, error.code, false)
+
+    const first = mount(GcRepositoryPullRequestsPanel, { props: { repoPath: path }, global: { plugins: [pinia] } })
+    await vi.waitFor(() => expect(first.attributes('data-pr-panel-state')).toBe(kind))
+    const messages = useMessagesStore(pinia)
+    expect(messages.items).toMatchObject([{ failure: { code: error.code, repository: path }, count: 1 }])
+    expect(bindings.resolveRepositoryProviderLink).not.toHaveBeenCalled()
+    expect(useToastStore(pinia).items).toHaveLength(0)
+
+    first.unmount()
+    const second = mount(GcRepositoryPullRequestsPanel, { props: { repoPath: path }, global: { plugins: [pinia] } })
+    await vi.waitFor(() => expect(second.attributes('data-pr-panel-state')).toBe(kind))
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.count).toBe(1)
+  })
+
+  it.each([
+    { code: 'provider', kind: 'error' },
+    { code: CREDENTIAL_STORE_UNAVAILABLE_CODE, kind: 'error' },
+  ] as const)('keeps one $code account failure when the full panel resolves a linked repository', async ({ code, kind }) => {
+    const detail = 'account listing unavailable'
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
+    bindings.listProviderAccounts.mockResolvedValue({ status: 'error', error: { code, message: detail } })
+
+    const { wrapper, pinia } = mountPanel('/repos/account-unavailable')
+    await vi.waitFor(() => expect(wrapper.attributes('data-pr-panel-state')).toBe(kind))
+
+    expect(bindings.listProviderAccounts).toHaveBeenCalledTimes(1)
+    expect(useMessagesStore(pinia).items).toMatchObject([{
+      key: PROVIDER_ACCOUNT_LOAD_TOAST_KEY, severity: 'error', text: PROVIDER_COPY.operationFailed,
+      detail, count: 1,
+    }])
+    expect(useToastStore(pinia).items).toHaveLength(0)
+    expect(useBackgroundTasksStore(pinia).failures).toHaveLength(0)
+
+    wrapper.unmount()
+    const repeated = mount(GcRepositoryPullRequestsPanel, {
+      props: { repoPath: '/repos/account-unavailable' }, global: { plugins: [pinia] },
+    })
+    await vi.waitFor(() => expect(repeated.attributes('data-pr-panel-state')).toBe(kind))
+    expect(useMessagesStore(pinia).items).toMatchObject([{ key: PROVIDER_ACCOUNT_LOAD_TOAST_KEY, count: 1 }])
+    expect(bindings.listProviderAccounts).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows keychain unavailability with a retry action', async () => {
     bindings.resolveRepositoryProviderLink.mockResolvedValue({ status: 'error', error: {
       code: CREDENTIAL_STORE_PENDING_CODE, message: CREDENTIAL_STORE_COPY.unavailable,
     } })
@@ -628,7 +691,8 @@ describe('GcRepositoryPullRequestsPanel', () => {
 
     await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('unavailable'))
     expect(wrapper.text()).not.toContain(COPY.unavailableHeading)
-    expect(useMessagesStore(pinia).items.some(item => item.text === message)).toBe(true)
+    expect(useMessagesStore(pinia).items.filter(item => item.text === message)).toHaveLength(1)
+    expect(useMessagesStore(pinia).items.find(item => item.text === message)?.identity.kind).toBe('repository-provider-link')
   })
 
   it('shows unavailable without a failed job or toast when a linked GitLab project was deleted', async () => {
@@ -688,7 +752,7 @@ describe('GcRepositoryPullRequestsPanel', () => {
     expect(wrapper.text()).not.toContain(COPY.repositoryUnavailableHeading)
     expect(wrapper.text()).not.toContain(COPY.repositoryUnavailable)
     expect(bindings.mapLinkedProviderRepository).not.toHaveBeenCalled()
-    expect(useMessagesStore(pinia).items.some(item => item.text === COPY.repositoryUnavailable)).toBe(true)
+    expect(useMessagesStore(pinia).items.filter(item => item.text === COPY.repositoryUnavailable)).toHaveLength(1)
     expect(useToastStore(pinia).items.some(item => item.message === COPY.repositoryUnavailable)).toBe(false)
   })
 
@@ -701,7 +765,8 @@ describe('GcRepositoryPullRequestsPanel', () => {
     await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('unavailable'))
     expect(wrapper.text()).not.toContain(COPY.unavailableHeading)
     expect(wrapper.text()).not.toContain('repository unavailable')
-    expect(useMessagesStore().items.some(item => item.text === 'repository unavailable')).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === 'repository unavailable')).toHaveLength(1)
+    expect(useMessagesStore().items.find(item => item.text === 'repository unavailable')?.identity.kind).toBe('repository-provider-link')
   })
 
   it('renders an error state when repository link resolution rejects', async () => {

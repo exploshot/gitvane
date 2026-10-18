@@ -41,7 +41,7 @@ const previewId = ref<string | null>(null)
 watch(() => [repository.value?.connectionId, repository.value?.remoteId], () => { previewId.value = null })
 useStoreStatusTask({ kind: 'component-progress', active: () => store.loadState === 'loading',
   subject: () => PR_DASHBOARD_COPY.loading, identityKey: () => repository.value?.remoteId ?? null,
-  failure: () => store.listError })
+  failure: () => store.listError, publishMessage: false })
 
 const items = computed(() => displayItems.value)
 const rowHeightPx = computed(() => PR_DASHBOARD_ROW_HEIGHT_PX[settings.density])

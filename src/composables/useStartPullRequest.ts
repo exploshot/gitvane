@@ -105,7 +105,7 @@ export function useStartPullRequest(branch: Ref<BranchRef | null>) {
   async function open(): Promise<void> {
     const candidate = prepared
     if (candidate === null || !sameRequest(request(), candidate)) {
-      providers.reportStartPullRequestFailure(repository.repoPath, unavailable.staleRemoteBranch)
+      await providers.startPullRequestInBrowser(null, () => true, repository.repoPath)
       return
     }
     const owned = token
@@ -114,7 +114,7 @@ export function useStartPullRequest(branch: Ref<BranchRef | null>) {
       const result = await providers.startPullRequestInBrowser(candidate,
         () => owned === token && sameRequest(request(), candidate))
       if (owned !== token || !sameRequest(request(), candidate)) return
-      if (result.status === 'error') {
+      if (result !== null && result.status === 'error') {
         reason.value = refusalReason(result.error.refusal, candidate) ?? (result.error.message || unavailable.startPrCheckFailed)
       }
     } catch (cause: unknown) {

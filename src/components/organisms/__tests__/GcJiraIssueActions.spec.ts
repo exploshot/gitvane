@@ -2,6 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import GcJiraIssueActions from '@/components/organisms/GcJiraIssueActions.vue'
+import { useJiraIssueActionsStore } from '@/stores/jiraIssueActions'
 import { useMessagesStore } from '@/stores/messages'
 
 const ipc = vi.hoisted(() => ({
@@ -93,6 +94,7 @@ it('links a pull request only after the link button is clicked', async () => {
 
 it('reports a Jira write failure through the message centre', async () => {
   ipc.commentOnJiraIssue.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'Denied' } })
+  const write = vi.spyOn(useJiraIssueActionsStore(), 'write')
   const wrapper = mount(GcJiraIssueActions, { props: {
     repoPath: '/repo', connectionId: 'jira-cloud', issueId: 'PROJ-123',
   } })
@@ -100,6 +102,7 @@ it('reports a Jira write failure through the message centre', async () => {
   await wrapper.findAll('button').find(button => button.text() === 'Add comment')!.trigger('click')
   await flushPromises()
   const messages = useMessagesStore().items
+  expect(write).toHaveBeenCalledOnce()
   expect(messages).toHaveLength(1)
   expect(messages[0]).toMatchObject({ severity: 'error', detail: 'Denied', count: 1 })
   expect(wrapper.text()).not.toContain('Denied')

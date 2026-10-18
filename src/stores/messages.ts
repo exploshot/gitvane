@@ -20,6 +20,7 @@ export interface MessageInput {
   text: string
   detail?: string
   action?: ToastInput['action']
+  onDismiss?: () => void
 }
 export interface Message extends MessageInput {
   identity: MessageIdentity
@@ -131,6 +132,7 @@ export const useMessagesStore = defineStore('messages', () => {
       previous.severity = input.severity
       if (input.failure === undefined || previous.source === MESSAGE_COPY.operationSource) previous.source = input.source
       previous.action = input.action ?? (sameFailureCode ? previous.action : undefined)
+      previous.onDismiss = input.onDismiss
       previous.identity = identity
       items.value = [...items.value.filter(item => item.id !== previous.id), previous]
       if (options.toast !== false) {
@@ -159,6 +161,7 @@ export const useMessagesStore = defineStore('messages', () => {
   function dismiss(id: number): void {
     const item = items.value.find(message => message.id === id)
     if (item === undefined) return
+    item.onDismiss?.()
     items.value = items.value.filter(message => message.id !== id)
     toasts.remove(item.key)
   }
@@ -183,9 +186,13 @@ export const useMessagesStore = defineStore('messages', () => {
     for (const item of matching) toasts.remove(item.key)
   }
   function clear(): void {
-    for (const item of items.value) toasts.remove(item.key)
+    const removed = items.value
     items.value = []
     indexedRanges.clear()
+    for (const item of removed) {
+      toasts.remove(item.key)
+      item.onDismiss?.()
+    }
   }
   async function copyDetail(item: Message): Promise<void> {
     try {

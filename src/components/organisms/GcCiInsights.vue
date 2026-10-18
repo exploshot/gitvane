@@ -1,20 +1,23 @@
 <script setup lang="ts">
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, useId, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
-import { CiInsightsApiError, getCiInsights } from '@/api/ciInsights'
 import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
 import { CI_INSIGHTS_COPY as copy } from '@/constants/ciInsights'
-import { REMOTE_SESSION_ERROR_CODES, REPOSITORY_GONE_ERROR_CODES } from '@/constants/repositoryRefresh'
-import type { CiInsights, ProviderRepository } from '@/types/generated/bindings'
+import { useCiInsightsStore } from '@/stores/ciInsights'
+import type { ProviderRepository } from '@/types/generated/bindings'
 
 const props = defineProps<{ repository: ProviderRepository | null; number: number; repoPath: string | null }>()
-const result = ref<CiInsights>({ kind: 'unavailable', data: { reason: 'repositoryUnavailable' } })
-const loading = ref(false)
-const failure = ref<{ code: string; message: string } | null>(null)
-let generation = 0
+const store = useCiInsightsStore()
+const instanceId = useId()
+const key = computed(() => props.repository === null ? null
+  : JSON.stringify([instanceId, props.repository.connectionId, props.repository.remoteId, props.repository.fullPath, props.number]))
+const state = computed(() => key.value === null ? null : store.records[key.value] ?? null)
+const result = computed(() => state.value?.result ?? { kind: 'unavailable' as const, data: { reason: 'repositoryUnavailable' as const } })
+const loading = computed(() => state.value?.loading ?? false)
+const failure = computed(() => state.value?.failure ?? null)
 
 useStoreStatusTask({
   kind: 'component-progress',
@@ -24,40 +27,19 @@ useStoreStatusTask({
   identityKey: () => props.repository === null ? null : `${props.repository.connectionId}:${props.repository.remoteId}:${props.number}`,
   failure: () => failure.value?.message ?? (props.repository !== null && result.value.kind === 'unavailable'
     ? copy.unavailable[result.value.data.reason] : null),
+  publishMessage: false,
 })
 
 async function refresh(): Promise<void> {
-  const current = ++generation
   const repository = props.repository
-  result.value = { kind: 'unavailable', data: { reason: 'repositoryUnavailable' } }
-  failure.value = null
-  if (repository === null) {
-    loading.value = false
-    return
-  }
-  loading.value = true
-  try {
-    const report = await getCiInsights(repository, props.number)
-    if (current === generation) result.value = report
-  } catch (error) {
-    if (current === generation) {
-      if (error instanceof CiInsightsApiError && REPOSITORY_GONE_ERROR_CODES.has(error.ipcError.code)) {
-        result.value = { kind: 'unavailable', data: { reason: 'repositoryUnavailable' } }
-      } else if (error instanceof CiInsightsApiError && REMOTE_SESSION_ERROR_CODES.has(error.ipcError.code)) {
-        result.value = { kind: 'unavailable', data: { reason: 'remoteSession' } }
-      } else if (error instanceof CiInsightsApiError) {
-        failure.value = error.ipcError
-      } else {
-        failure.value = { code: 'ipc', message: copy.failed }
-      }
-    }
-  } finally {
-    if (current === generation) loading.value = false
-  }
+  if (repository !== null && key.value !== null) await store.refresh(key.value, repository, props.number)
 }
 
-watch(() => [props.repository?.connectionId, props.repository?.remoteId, props.repository?.fullPath, props.number], () => { void refresh() }, { immediate: true })
-onBeforeUnmount(() => { generation += 1 })
+watch(key, (current, previous) => {
+  if (previous !== null && previous !== undefined) store.cancel(previous)
+  if (current !== null) void refresh()
+}, { immediate: true })
+onBeforeUnmount(() => { if (key.value !== null) store.cancel(key.value) })
 </script>
 
 <template>

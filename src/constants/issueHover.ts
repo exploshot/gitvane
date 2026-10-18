@@ -2,6 +2,7 @@ import { ISSUE_TRACKER_CONSTANTS } from '@/types/generated/bindings'
 
 export const ISSUE_HOVER = { delayMs: 300, closeDelayMs: 120, busyMaxAttempts: 3, cacheTtlMs: 300_000, cacheCapacity: 500, prefetchCapacity: 32, batchCapacity: 16, width: 380, margin: 12, gap: 8, layer: 100, get maxPrefixes() { return ISSUE_TRACKER_CONSTANTS.maxPrefixes }, maxPrefixBytes: 16, maxIssueNumberDigits: 10, maxScanLength: 16_384 } as const
 export const TRACKER_COLOR_CHANNEL_MAX = 255
+export const TRACKER_SUBTASK_COUNT_MAX = 0xffff_ffff
 export const ISSUE_HOVER_COPY = {
   label: 'Issue details', loading: 'Loading issue…', prefetch: 'Warming issue previews…', notFound: 'This issue was not found or you do not have access.',
   pinned: 'Pinned issue details',

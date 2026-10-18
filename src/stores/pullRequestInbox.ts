@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { toRaw } from 'vue'
+import { listen } from '@tauri-apps/api/event'
 
 import {
   getPrInboxLastUsedFilter,
@@ -12,6 +13,10 @@ import {
   upsertSavedPrInboxFilter,
   PR_INBOX_LIST_LIMIT,
   PullRequestInboxApiError,
+  isPrFactRefreshEvent,
+  isPrInboxChangedEvent,
+  PR_FACT_REFRESH_EVENT,
+  PR_INBOX_CHANGED_EVENT,
 } from '@/api/pullRequestInbox'
 import { retryCredentialStore } from '@/api/credentialStore'
 import { prInboxAccountFailureMessageKey, prInboxAccountMessageKey } from '@/constants/pullRequestInboxMessages'
@@ -39,7 +44,6 @@ import {
   PR_INBOX_POLL,
   PR_INBOX_SERVER_STAMPED_AT,
   PR_INBOX_SORT_ORDER_STEP,
-  PR_INBOX_STATUS_REFRESH_ERROR_KEY,
   PR_INBOX_STALE_REASON_COPY,
   PR_INBOX_SYNC_ERROR_TOAST_KEY,
   PR_INBOX_SAVE_FILTER_ERROR_TOAST_KEY,
@@ -52,8 +56,9 @@ import { useMessagesStore } from '@/stores/messages'
 import { useProvidersStore } from '@/stores/providers'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
-import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isNonFailureOperation } from '@/utils/ipcError'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { PR_DASHBOARD_COPY } from '@/constants/pullRequestDashboard'
 import type {
   PrInboxAccountStatus,
   PrInboxBucket,
@@ -148,6 +153,39 @@ interface PullRequestInboxState {
 }
 
 export const EMPTY_PR_INBOX_FILTER: PrInboxFilter = { query: null, includeDrafts: true }
+const PR_FACT_REFRESH_ERROR_KEY = 'pr-fact-refresh-error'
+const PR_FACT_REFRESH_LISTENER_SUBJECT = 'listener'
+
+type AccountStatusScope = { providerAccountId: string | null; connectionId: string | null }
+
+function accountStatusScope(status: PrInboxAccountStatus): AccountStatusScope {
+  return { providerAccountId: status.providerAccountId,
+    connectionId: status.providerAccountId === null ? status.connectionId : null }
+}
+
+function matchesAccountStatusScope(status: PrInboxAccountStatus, scope: AccountStatusScope): boolean {
+  return scope.connectionId === null
+    ? status.providerAccountId === scope.providerAccountId
+    : status.connectionId === scope.connectionId
+}
+
+function statusRefreshMessageKey(scope: AccountStatusScope): string {
+  return `pr-inbox-status-refresh:${JSON.stringify([scope.providerAccountId, scope.connectionId])}`
+}
+
+function publishFactRefreshFailure(subject: string, outcome: 'syncFailed' | 'targetListingFailed' | 'listener', errorCode?: string): void {
+  const failureSubject = JSON.stringify([subject, outcome, errorCode ?? null])
+  useMessagesStore().add({ key: `${PR_FACT_REFRESH_ERROR_KEY}:${failureSubject}`,
+    identity: { kind: 'pr-fact-refresh', subject: failureSubject },
+    failure: { kind: 'pr-fact-refresh', code: errorCode, provider: outcome === 'listener' ? undefined : subject },
+    severity: 'error', source: PR_DASHBOARD_COPY.heading, text: PR_DASHBOARD_COPY.syncError }, { toast: false })
+}
+
+function publishDashboardEventError(message: string): void {
+  useMessagesStore().add({ key: DASHBOARD_PR_EVENT_ERROR_KEY,
+    identity: { kind: 'pr-inbox-load', subject: DASHBOARD_PR_EVENT_ERROR_KEY },
+    severity: 'error', source: DASHBOARD_PR_COPY.title, text: message })
+}
 
 export function prInboxFilterFromFields(fields: PrInboxFilterFields, includeDrafts: boolean): PrInboxFilter {
   const clauses = [
@@ -284,10 +322,48 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
     },
   },
   actions: {
-    reportDashboardEventError(message: string): void {
-      useMessagesStore().add({ key: DASHBOARD_PR_EVENT_ERROR_KEY,
-        identity: { kind: 'pr-inbox-load', subject: DASHBOARD_PR_EVENT_ERROR_KEY },
-        severity: 'error', source: DASHBOARD_PR_COPY.title, text: message })
+    async listenForFactRefresh(current: () => boolean): Promise<() => void> {
+      try {
+        const stop = await listen<unknown>(PR_FACT_REFRESH_EVENT, event => {
+          if (!current() || !isPrFactRefreshEvent(event.payload)) return
+          if (event.payload.outcome !== 'succeeded') {
+            const errorCode = typeof event.payload.outcome === 'object'
+              ? event.payload.outcome.syncFailed.errorCode ?? undefined : undefined
+            publishFactRefreshFailure(event.payload.providerAccountId,
+              typeof event.payload.outcome === 'object' ? 'syncFailed' : 'targetListingFailed', errorCode)
+          } else {
+            const messages = useMessagesStore()
+            for (const item of messages.items) {
+              if (item.identity.kind === 'pr-fact-refresh'
+                && item.failure?.provider === event.payload.providerAccountId) messages.dismiss(item.id)
+            }
+            void this.load()
+          }
+          const views = useSavedPrViewsStore()
+          const dashboard = usePullRequestDashboardStore()
+          if (views.providerAccountId === event.payload.providerAccountId) void views.refreshMatchCounts()
+          if (dashboard.activeView?.accountId === event.payload.providerAccountId || dashboard.repository !== null) {
+            void dashboard.reload()
+          }
+        })
+        useMessagesStore().dismissKey(`${PR_FACT_REFRESH_ERROR_KEY}:${JSON.stringify([PR_FACT_REFRESH_LISTENER_SUBJECT, 'listener', null])}`)
+        return stop
+      } catch {
+        if (current()) publishFactRefreshFailure(PR_FACT_REFRESH_LISTENER_SUBJECT, 'listener')
+        return () => {}
+      }
+    },
+    async listenForDashboardChanges(current: () => boolean): Promise<() => void> {
+      try {
+        return await listen<unknown>(PR_INBOX_CHANGED_EVENT, event => {
+          if (!current()) return
+          if (!isPrInboxChangedEvent(event.payload)) { publishDashboardEventError(DASHBOARD_PR_COPY.invalidEvent); return }
+          void this.loadDashboard()
+        })
+      } catch {
+        if (current()) publishDashboardEventError(DASHBOARD_PR_COPY.eventsUnavailable)
+        return () => {}
+      }
     },
     async loadDashboard(): Promise<void> {
       const generation = ++this.dashboardGeneration
@@ -492,34 +568,106 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
         if (generation === this.generation) this.loading = false
       }
     },
-    async refreshAccountStatuses(): Promise<void> {
+    async refreshPolledAccountStatuses(): Promise<void> {
+      const generation = this.generation
+      const bucket = this.bucket
+      const filter = this.filter
+      const knownScopes = new Map(this.accountStatuses.map(status => [status.connectionId, accountStatusScope(status)]))
+      const discovered = await this.refreshAccountStatuses(undefined, false, knownScopes.size === 0)
+      if (generation !== this.generation || bucket !== this.bucket || filter !== this.filter) return
+      const scopes = new Map(this.accountStatuses.map(status => [status.connectionId, accountStatusScope(status)]))
+      await Promise.all([...(discovered ? scopes : knownScopes).values()].map(scope => this.refreshAccountStatuses(scope)))
+    },
+    async refreshAccountStatuses(scope?: AccountStatusScope, publishAccountStates = true,
+      publishRequestFailures = true): Promise<boolean> {
       const generation = this.generation
       const bucket = this.bucket
       const filter = this.filter
       const buckets = bucket === null ? PR_INBOX_BUCKETS : [bucket]
-      if (buckets.some(selected => this.pages[selected] === null)) return
-      try {
-        const pages = await Promise.all(buckets.map(selected =>
-          listPullRequestInbox({ bucket: selected, filter, limit: PR_INBOX_COUNT_ONLY_LIMIT })))
-        if (generation !== this.generation || bucket !== this.bucket || filter !== this.filter) return
-        const nextPages = { ...this.pages }
-        for (const page of pages) {
-          const current = nextPages[page.bucket]
-          if (current === null) return
-          nextPages[page.bucket] = { ...current, accounts: page.accounts }
+      if (buckets.some(selected => this.pages[selected] === null)) return false
+      const scopes = scope === undefined
+        ? [{ providerAccountId: null, connectionId: null }] : [scope]
+      const requests = buckets.flatMap(selected => scopes.map(accountScope => ({ bucket: selected, scope: accountScope })))
+      const outcomes = await Promise.all(requests.map(async request => {
+        try {
+          const parameters = { bucket: request.bucket, filter, limit: PR_INBOX_COUNT_ONLY_LIMIT,
+            providerAccountId: request.scope.providerAccountId, connectionId: request.scope.connectionId }
+          return { ...request, page: await listPullRequestInbox(parameters), reason: null }
+        } catch (reason: unknown) {
+          return { ...request, page: null, reason }
         }
-        this.pages = nextPages
-        publishAccountFailures(pages)
-        this.statusRefreshError = null
-        useMessagesStore().dismissIdentity({ kind: 'pr-inbox-status-refresh', subject: bucket ?? 'all' })
-      } catch (reason: unknown) {
-        if (generation !== this.generation || bucket !== this.bucket || filter !== this.filter) return
-        this.statusRefreshError = reason instanceof PullRequestInboxApiError && reason.ipcError.code === 'validation'
-          ? PR_INBOX_COPY.invalidPayload : PR_INBOX_COPY.operationFailed
-        useMessagesStore().add({ key: PR_INBOX_STATUS_REFRESH_ERROR_KEY,
-          identity: { kind: 'pr-inbox-status-refresh', subject: bucket ?? 'all' },
-          severity: 'error', source: PR_INBOX_COPY.tabs, text: this.statusRefreshError })
+      }))
+      if (generation !== this.generation || bucket !== this.bucket || filter !== this.filter) return false
+      const previousPages = this.pages
+      const nextPages = { ...previousPages }
+      const succeeded: PrInboxPage[] = []
+      const messages = useMessagesStore()
+      const failedScopes = new Map<string, { reason: unknown }>()
+      for (const outcome of outcomes) {
+        if (outcome.page !== null) {
+          const current = nextPages[outcome.bucket]
+          if (current === null) return false
+          const unscoped = outcome.scope.providerAccountId === null && outcome.scope.connectionId === null
+          const refreshedAccounts = unscoped
+            ? outcome.page.accounts
+            : outcome.page.accounts.filter(status => matchesAccountStatusScope(status, outcome.scope))
+          nextPages[outcome.bucket] = { ...current, accounts: unscoped
+            ? refreshedAccounts : [
+              ...current.accounts.filter(status => !matchesAccountStatusScope(status, outcome.scope)),
+              ...refreshedAccounts,
+            ] }
+          succeeded.push({ ...outcome.page, accounts: refreshedAccounts })
+          continue
+        }
+        if (isNonFailureOperation(outcome.reason)) continue
+        const key = statusRefreshMessageKey(outcome.scope)
+        if (!failedScopes.has(key)) failedScopes.set(key, { reason: outcome.reason })
       }
+      const attemptedScopes = new Map(requests.map(request => [statusRefreshMessageKey(request.scope), request.scope]))
+      for (const [key, attemptedScope] of attemptedScopes) {
+        const failure = failedScopes.get(key)
+        if (failure === undefined) {
+          messages.dismissKey(key)
+          continue
+        }
+        if (!publishRequestFailures) continue
+        const message = failure.reason instanceof PullRequestInboxApiError && failure.reason.ipcError.code === 'validation'
+          ? PR_INBOX_COPY.invalidPayload : PR_INBOX_COPY.operationFailed
+        messages.add({ key,
+          identity: { kind: 'pr-inbox-status-refresh', subject: key },
+          failure: { kind: 'pr-inbox-status-refresh', provider: attemptedScope.providerAccountId },
+          severity: 'error', source: PR_INBOX_COPY.tabs, text: message,
+          action: { label: PR_INBOX_COPY.refresh,
+            disabled: () => this.bucket !== bucket || this.filter !== filter,
+            run: async () => { await this.refreshAccountStatuses(attemptedScope) } } }, { toast: false })
+      }
+      this.pages = nextPages
+      const activeAccounts = PR_INBOX_BUCKETS.flatMap(selected => nextPages[selected]?.accounts ?? [])
+      const activeConnections = new Set(activeAccounts.map(status => status.connectionId))
+      const activeSubjects = new Set(activeAccounts.map(status => prInboxAccountMessageKey(status.connectionId, status.bucket)))
+      const activeStatusScopes = new Set(activeAccounts.map(status => statusRefreshMessageKey(accountStatusScope(status))))
+      for (const status of PR_INBOX_BUCKETS.flatMap(selected => previousPages[selected]?.accounts ?? [])) {
+        const statusKey = statusRefreshMessageKey(accountStatusScope(status))
+        if (!activeStatusScopes.has(statusKey) && !failedScopes.has(statusKey)) messages.dismissKey(statusKey)
+        const subject = prInboxAccountMessageKey(status.connectionId, status.bucket)
+        if (!activeSubjects.has(subject)) {
+          messages.dismissKey(subject)
+          useToastStore().remove(subject)
+          const teamSubject = `${subject}:team-membership`
+          messages.dismissKey(teamSubject)
+          useToastStore().remove(teamSubject)
+        }
+        if (activeConnections.has(status.connectionId)) continue
+        const failureSubject = prInboxAccountFailureMessageKey(status.connectionId)
+        messages.dismissKey(failureSubject)
+        useToastStore().remove(failureSubject)
+      }
+      if (publishAccountStates) publishAccountFailures(succeeded)
+      const currentFailureKeys = new Set([statusRefreshMessageKey({ providerAccountId: null, connectionId: null }),
+        ...activeStatusScopes, ...failedScopes.keys()])
+      this.statusRefreshError = messages.items.find(item => item.identity.kind === 'pr-inbox-status-refresh'
+        && currentFailureKeys.has(item.key))?.text ?? null
+      return outcomes.every(outcome => outcome.page !== null)
     },
     async sweep(): Promise<void> {
       if (this.syncing) return

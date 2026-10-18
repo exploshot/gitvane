@@ -1,12 +1,9 @@
 <script setup lang="ts">
-import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { computed, ref, watch } from 'vue'
-import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
-import { unwrapIpc } from '@/api/ipcResult'
 import { useOwnershipGaps } from '@/composables/useOwnershipGaps'
 import GcOwnershipGaps from '@/components/molecules/GcOwnershipGaps.vue'
-import { errorMessage, ipcErrorCode, isJobSuperseded, isTransientBusy } from '@/utils/ipcError'
+import { useReviewHotspotsStore } from '@/stores/reviewHotspots'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcReviewAnalysisFileTree from '@/components/organisms/GcReviewAnalysisFileTree.vue'
@@ -16,11 +13,9 @@ import GcReviewStackRail from '@/components/organisms/GcReviewStackRail.vue'
 import GcTabs from '@/components/molecules/GcTabs.vue'
 import type { ReviewPageRecovery } from '@/stores/reviewAnalysis'
 import { expansionNodeKey, useReviewDensity, type ReviewFoldGroup } from '@/composables/useReviewDensity'
-import { REVIEW_ANALYSIS_COPY as copy, REVIEW_ANALYSIS_ICONS, REVIEW_DENSITY_OPTIONS, REVIEW_NODE_EXPANSION_BATCH_LIMIT, REVIEW_TREE_INDENT_PX, REVIEW_ROUTE_FILE_ROW_HEIGHT_PX, REVIEW_ROUTE_FILE_WINDOW_OVERSCAN, REVIEW_ROUTE_FILE_WINDOW_THRESHOLD, REVIEW_ROUTE_FILE_LIST_MAX_HEIGHT_PX, REVIEW_VIRTUAL_LIST_MAX_VIEWPORT_HEIGHT, REVIEW_HOTSPOT_WINDOW_SECONDS, REVIEW_HOTSPOT_INDEX_POLL_MS, REVIEW_READ_BUSY_MAX_ATTEMPTS, REVIEW_READ_BUSY_BACKOFF_MS, REVIEW_READ_BUSY_RETRY_MULTIPLIER } from '@/constants/reviewAnalysis'
+import { REVIEW_ANALYSIS_COPY as copy, REVIEW_ANALYSIS_ICONS, REVIEW_DENSITY_OPTIONS, REVIEW_NODE_EXPANSION_BATCH_LIMIT, REVIEW_TREE_INDENT_PX, REVIEW_ROUTE_FILE_ROW_HEIGHT_PX, REVIEW_ROUTE_FILE_WINDOW_OVERSCAN, REVIEW_ROUTE_FILE_WINDOW_THRESHOLD, REVIEW_ROUTE_FILE_LIST_MAX_HEIGHT_PX, REVIEW_VIRTUAL_LIST_MAX_VIEWPORT_HEIGHT } from '@/constants/reviewAnalysis'
 import {
-  commands,
   type FileHotspot,
-  type FileHotspots,
   type ReviewAnalysis,
   type ReviewAnalysisManifest,
   type ReviewAnchor,
@@ -97,95 +92,17 @@ const view = useReviewDensity(
   () => props.density,
   () => props.expandedNodeKeysByStackId,
 )
-const hotspotResult = ref<FileHotspots | null>(null)
+const hotspots = useReviewHotspotsStore().createSession()
 const ownership = useOwnershipGaps(() => props.repositoryPath)
-const hotspotError = ref<string | null>(null)
-const hotspotErrorCode = ref<string | null>(null)
-const hotspotLoading = ref(false)
-const hotspotCancelled = ref(false)
-const hotspotIdentity = (): string => JSON.stringify([props.repositoryPath, props.analysis?.scope.headOid,
-  ownership.repositoryAvailable.value, ownership.repositoryRevision.value])
-let retryHotspots: (() => void) | null = null
-useStoreStatusTask({ kind: 'component-progress', active: () => hotspotLoading.value,
-  repoPath: () => props.repositoryPath ?? null, subject: () => copy.hotspotsUnavailable,
-  identityKey: hotspotIdentity, failureCode: () => hotspotErrorCode.value,
-  cancelled: () => hotspotCancelled.value,
-  failure: () => hotspotError.value ?? (hotspotResult.value?.state === 'unavailable'
-    && ownership.repositoryAvailable.value ? copy.hotspotsUnavailable : null),
-  retry: () => {
-    const identity = hotspotIdentity()
-    return { available: () => retryHotspots !== null && hotspotIdentity() === identity,
-      run: () => { if (hotspotIdentity() === identity) retryHotspots?.() } }
-  } })
-let hotspotRequest = 0
 watch(() => [props.repositoryPath, props.analysis?.scope.headOid,
   ownership.repositoryAvailable.value, ownership.repositoryRevision.value] as const,
-async ([path, , repositoryAvailable], previous, onCleanup) => {
-  const request = ++hotspotRequest
-  let timer: ReturnType<typeof setTimeout> | null = null
-  let cancelDelay: (() => void) | null = null
-  onCleanup(() => {
-    hotspotRequest += 1
-    if (timer !== null) clearTimeout(timer)
-    cancelDelay?.()
-    retryHotspots = null
-  })
-  hotspotResult.value = path === null || path === undefined || !repositoryAvailable
-    ? { state: 'unavailable', reason: copy.hotspotsRepositoryUnavailable }
-    : previous?.[0] === path && previous[2] && hotspotResult.value?.state === 'unavailable' ? hotspotResult.value : null
-  if (previous?.[0] !== path || !repositoryAvailable) {
-    hotspotError.value = null
-    hotspotErrorCode.value = null
-  }
-  if (path === null || path === undefined || !repositoryAvailable) return
-  const repositoryPath = path
-  const current = (): boolean => request === hotspotRequest
-  const since = Math.floor(Date.now() / MILLISECONDS_PER_SECOND) - REVIEW_HOTSPOT_WINDOW_SECONDS
-  async function readHotspots(): Promise<void> {
-    hotspotCancelled.value = false
-    hotspotError.value = null
-    hotspotErrorCode.value = null
-    hotspotLoading.value = true
-    try {
-      for (let attempt = 1; ; attempt += 1) {
-        try {
-          const result = unwrapIpc(await commands.getFileHotspots(repositoryPath, since))
-          if (!current()) return
-          hotspotResult.value = result
-          if (result.state === 'indexBuilding' || result.state === 'snapshotReplaced') {
-            timer = setTimeout(() => { timer = null; void readHotspots() }, REVIEW_HOTSPOT_INDEX_POLL_MS)
-          }
-          return
-        } catch (reason: unknown) {
-          if (!current()) return
-          if (isTransientBusy(reason) && attempt < REVIEW_READ_BUSY_MAX_ATTEMPTS) {
-            await new Promise<void>(resolve => {
-              cancelDelay = resolve
-              timer = setTimeout(() => { timer = null; cancelDelay = null; resolve() },
-                REVIEW_READ_BUSY_BACKOFF_MS * REVIEW_READ_BUSY_RETRY_MULTIPLIER ** (attempt - 1))
-            })
-            if (!current()) return
-            continue
-          }
-          if (isJobSuperseded(reason)) hotspotCancelled.value = true
-          else {
-            hotspotResult.value = null
-            hotspotError.value = errorMessage(reason, copy.hotspotsUnavailable)
-            hotspotErrorCode.value = ipcErrorCode(reason) ?? null
-          }
-          return
-        }
-      }
-    } finally {
-      if (current()) hotspotLoading.value = false
-    }
-  }
-  retryHotspots = () => { void readHotspots() }
-  await readHotspots()
-}, { immediate: true })
+  ([path, , repositoryAvailable], _previous, onCleanup) => {
+    hotspots.load(path, repositoryAvailable)
+    onCleanup(hotspots.cancel)
+  }, { immediate: true })
 const hotspotsByPath = computed(() => new Map<string, FileHotspot>(
-  hotspotResult.value?.state === 'available'
-    ? hotspotResult.value.files.filter(file => file.hotspot).map(file => [file.path, file])
+  hotspots.state.result?.state === 'available'
+    ? hotspots.state.result.files.filter(file => file.hotspot).map(file => [file.path, file])
     : [],
 ))
 const expandedNodeKeysByStackId = computed(() => props.expandedNodeKeysByStackId)

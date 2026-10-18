@@ -12,6 +12,7 @@ import { REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 import { BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
 import { CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { INDEX_BUSY_ERROR_CODE } from '@/constants/indexedHistory'
+import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS,
@@ -46,6 +47,7 @@ import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import GcMessages from '@/components/organisms/GcMessages.vue'
 import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.vue'
 import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.vue'
+import GcReviewDetailPane from '@/components/organisms/GcReviewDetailPane.vue'
 import { providerReviewTaskKey, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { reviewAnalysis, reviewFile, reviewSection, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
 import type { DiffFile, DiffTarget, IpcError, ProviderAccountUnavailable, ProviderAccountView, ProviderReviewDetail, ReviewAnalysis, ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnalysisScope, ReviewAnchor, ReviewRepositoryProgress, WorkspaceReview } from '@/types/generated/bindings'
@@ -158,9 +160,11 @@ function diffFile(target: DiffTarget): DiffFile {
   }
 }
 
-async function mountedFailure(routeControlled = false) {
-  mockCommands.fixtureAnalysis.mockResolvedValue(ok(null))
+async function mountedFailure(routeControlled = false, persisted = false) {
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(persisted ? analysisWithFile() : null))
   mockCommands.analyzePullRequest.mockRejectedValue(new ReviewAnalysisApiError({ code: 'transport', message: 'Connection lost' }))
+  if (persisted) mockCommands.getReviewAnalysisPage.mockResolvedValueOnce({ status: 'error',
+    error: { code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload } })
   const pinia = createPinia()
   setActivePinia(pinia)
   const workspace = useWorkspaceStore()
@@ -180,7 +184,8 @@ async function mountedFailure(routeControlled = false) {
     : shallowMount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
   await flushPromises()
   const store = useReviewAnalysisStore()
-  await store.analyze(review, headOid)
+  if (persisted) await store.load(review, headOid)
+  else await store.analyze(review, headOid)
   const toast = useToastStore().items[0]
   expect(toast).toBeDefined()
   return { wrapper, store, toast }
@@ -557,7 +562,37 @@ describe('review analysis store', () => {
     expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(2)
   })
 
-  it('retains a failed review when navigation leaves the review route', async () => {
+  it.each(['dismiss', 'clear'] as const)('clears review failure state through the message %s action', async operation => {
+    const { wrapper, store } = await mountedFailure(true, true)
+    const messages = useMessagesStore()
+    expect(Object.keys(store.active.pageErrors).length).toBeGreaterThanOrEqual(1)
+    expect(messages.items.filter(item => item.identity.kind === 'review-analysis')).toHaveLength(1)
+    const failedScopeKey = store.activeScopeKey
+    expect(failedScopeKey).not.toBeNull()
+    if (failedScopeKey === null) throw new Error('Failed review scope is missing')
+    const panel = mount(GcMessages, { attachTo: document.body })
+    await panel.get('[data-ui="messages.trigger"]').trigger('click')
+    await flushPromises()
+    const button = document.body.querySelector<HTMLButtonElement>(`[data-ui="messages.${operation}"]`)
+    expect(button).not.toBeNull()
+    button?.click()
+    await flushPromises()
+    expect(Object.keys(store.active.failures)).toHaveLength(0)
+    expect(Object.keys(store.active.pageErrors)).toHaveLength(0)
+    expect(store.active.error).toBeNull()
+    store.publishToastFailure({ kind: 'mount' })
+    expect(messages.items.filter(item => item.identity.kind === 'review-analysis')).toHaveLength(0)
+    for (let index = 0; index <= REVIEW_RECORD_LIMIT; index += 1) {
+      store.activate({ ...analysis().scope, pullRequestId: `dismissed-${index}` })
+    }
+    expect(Object.keys(store.records).length).toBeGreaterThan(0)
+    expect(Object.keys(store.records)).toHaveLength(REVIEW_RECORD_LIMIT)
+    expect(store.records[failedScopeKey]).toBeUndefined()
+    panel.unmount()
+    wrapper.unmount()
+  })
+
+  it('dismisses a failed review when navigation leaves the review route', async () => {
     const { wrapper, store, toast } = await mountedFailure(true)
     const update = vi.spyOn(store, 'publishToastFailure')
     const shell = useShellStore()
@@ -1748,6 +1783,7 @@ describe('review analysis store', () => {
   })
 
   it('accepts a diff with no context when the provider gave a reason', async () => {
+    const warning = vi.spyOn(useBackgroundTasksStore(), 'warn')
     mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
     mockCommands.getReviewFileDiff.mockResolvedValue(ok({
       context: null,
@@ -1763,6 +1799,15 @@ describe('review analysis store', () => {
     await store.selectAnchor(anchor(), 'added')
     expect(store.diffError).toBeNull()
     expect(store.selectedDiff?.context).toBeNull()
+    const pane = mount(GcReviewDetailPane, { props: {
+      diff: store.selectedDiff, anchor: anchor(), failed: false, viewerKey: 'added-file',
+    } })
+    expect(warning).toHaveBeenCalledOnce()
+    const notices = useMessagesStore().items.filter(item =>
+      item.text === REVIEW_DETAIL_PANE_COPY.contextUnavailable('Added file: no surrounding context.'))
+    expect(notices).toHaveLength(1)
+    expect(notices[0]?.count).toBe(1)
+    pane.unmount()
   })
 
   it('reports an error only after the head restart limit is exhausted', async () => {

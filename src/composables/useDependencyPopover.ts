@@ -1,11 +1,9 @@
 import { onScopeDispose, ref, shallowRef, useId, watch } from 'vue'
 import type { Ref } from 'vue'
 import type { DependencyIdentity, DependencyInsight } from '@/types/generated/bindings'
-import { DEPENDENCY_DETAIL_COPY, DEPENDENCY_RELEASE_COPY, DEPENDENCY_STATUS_COPY, dependencyFailureReason } from '@/constants/dependencyInsights'
 import type { DependencyTokenInteraction } from '@/constants/dependencyInsights'
 import { DEPENDENCY_POPOVER } from '@/constants/dependencyPopover'
-import { useMessagesStore } from '@/stores/messages'
-import { errorMessage } from '@/utils/ipcError'
+import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
 
 import { isAnchorAvailable } from '@/composables/anchorVisibility'
 
@@ -24,7 +22,7 @@ function sameIdentity(left: DependencyIdentity, right: DependencyIdentity): bool
 }
 
 export function useDependencyPopover(context: Readonly<Ref<string>>, fetchInsight: (identity: DependencyIdentity, version: string | null) => Promise<DependencyInsight>) {
-  const messages = useMessagesStore()
+  const store = useDependencyInsightsStore()
   const id = `dependency-popover-${useId()}`
   const target = shallowRef<DependencyPopoverTarget | null>(null)
   const insight = shallowRef<DependencyInsight | null>(null)
@@ -105,40 +103,12 @@ export function useDependencyPopover(context: Readonly<Ref<string>>, fetchInsigh
       if (!current()) { if (token === generation) dismiss(); return }
       visible.value = true
       loading.value = true
-      try {
-        const result = await fetchInsight({ ...request.identity }, request.version)
-        if (!current()) return
-        const subject = JSON.stringify([owner, request.identity, request.version])
-        if (sameIdentity(result.identity, request.identity) && (result.resolved?.version ?? null) === request.version) {
-          insight.value = result
-          const detail = [result.unsupportedReason, dependencyFailureReason(result)].filter((value): value is string => value !== null).join('\n')
-          const status = result.status === 'clear' && result.provenance.freshness !== 'fresh'
-            ? result.provenance.freshness : result.status
-          if (status !== 'clear' || detail !== '') messages.add({ key: `dependency-popover:${subject}`,
-            identity: { kind: 'dependency-popover', subject }, severity: 'warning',
-            source: DEPENDENCY_DETAIL_COPY.security, text: DEPENDENCY_STATUS_COPY[status], detail: detail || undefined })
-          else messages.dismissKey(`dependency-popover:${subject}`)
-          if (result.releases.state === 'offline' || result.releases.state === 'unsupported') messages.add({
-            key: `dependency-popover:${subject}:releases`,
-            identity: { kind: 'dependency-popover', subject: `${subject}:releases` }, severity: 'warning',
-            source: DEPENDENCY_DETAIL_COPY.releases, text: DEPENDENCY_RELEASE_COPY[result.releases.state] })
-          else messages.dismissKey(`dependency-popover:${subject}:releases`)
-        } else {
-          failure.value = 'invalid'
-          messages.add({ key: `dependency-popover:${subject}`, identity: { kind: 'dependency-popover', subject },
-            severity: 'error', source: DEPENDENCY_DETAIL_COPY.security, text: DEPENDENCY_DETAIL_COPY.identityMismatch })
-        }
-      } catch (reason) {
-        if (current()) {
-          failure.value = 'failed'
-          const subject = JSON.stringify([owner, request.identity, request.version])
-          messages.add({ key: `dependency-popover:${subject}`, identity: { kind: 'dependency-popover', subject },
-            severity: 'error', source: DEPENDENCY_DETAIL_COPY.security,
-            text: errorMessage(reason, DEPENDENCY_DETAIL_COPY.failed) })
-        }
-      } finally {
-        if (current()) loading.value = false
-      }
+      const subject = JSON.stringify([owner, request.identity, request.version])
+      const result = await store.loadPopover(subject, { ...request.identity }, request.version, fetchInsight, current)
+      if (!current()) return
+      if (result.kind === 'ready') insight.value = result.insight
+      else if (result.kind !== 'stale') failure.value = result.kind
+      loading.value = false
     }
     openPending = () => { void load() }
     openTimer = setTimeout(openPending, DEPENDENCY_POPOVER.delayMs)

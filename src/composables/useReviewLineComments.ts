@@ -3,8 +3,7 @@ import type { ComputedRef, Ref } from 'vue'
 
 import { resolveDiffSide, resolveLineNumber } from '@/composables/useAnchorContext'
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
-import { reviewDraftCommentFailureKey, useReviewDraftsStore } from '@/stores/reviewDrafts'
-import { useMessagesStore } from '@/stores/messages'
+import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import type { ReviewDraftTabState } from '@/stores/reviewDrafts'
 import type { ReviewSessionComment } from '@/stores/reviewDrafts'
 import type { DiffLine, DraftCommentDto, ProviderReviewComment } from '@/types/generated/bindings'
@@ -72,22 +71,11 @@ export function useReviewLineComments(input: ReviewLineCommentsInput): ReviewLin
   const commentingTrigger = ref<Element | null>(null)
   const replyingKey = ref<string | null>(null)
   const editingCommentId = ref<string | null>(null)
-  let active = true
-  if (getCurrentScope() !== undefined) onScopeDispose(() => { active = false })
-  function fail(failure: string, path: string | null): void {
-    const id = input.reviewTabId()
-    if (active && id !== null) drafts.publishCommentFailure(id, path, failure)
-  }
-
   const draftRecord = computed(() => {
     const reviewTabId = input.reviewTabId()
     return reviewTabId ? drafts.records[reviewTabId] : undefined
   })
   const draftsUnavailable = computed(() => draftRecord.value?.syncState === 'unavailable')
-  const sessionOnly = computed(() => {
-    const reviewTabId = input.reviewTabId()
-    return reviewTabId !== null && draftRecord.value !== undefined && !drafts.isDurable(reviewTabId)
-  })
   const draftsResolving = computed(() => draftRecord.value?.syncState === 'resolving')
   const draftsSaving = computed(() => draftRecord.value?.syncState === 'saving')
   // see NGG-232 M3: backend rejects content mutation outside Drafting
@@ -221,58 +209,10 @@ export function useReviewLineComments(input: ReviewLineCommentsInput): ReviewLin
     const headOid = input.headOid()
     const record = draftRecord.value
     if (!reviewTabId || !baseOid || !headOid) return
-    if (commentActionsDisabled.value) { fail(draftCopy.unavailable, path); return }
-    const lineNumber = resolveLineNumber(line)
-    if (lineNumber === null) {
-      fail(draftCopy.anchorUnavailable, path)
-      return
-    }
-    const side = resolveDiffSide(line)
-    if (sessionOnly.value) {
-      const saved = drafts.upsertSessionComment(reviewTabId, baseOid, headOid, {
-        path,
-        side,
-        lineStart: lineNumber,
-        lineEnd: lineNumber,
-        anchorHeadOid: headOid,
-        body,
-      })
-      if (saved === null) {
-        fail(draftRecord.value?.error ?? draftCopy.saveFailed, path)
-        return
-      }
-      useMessagesStore().dismissKey(reviewDraftCommentFailureKey(reviewTabId, path))
-      clearSubmittedComposer(path, line, body)
-      closeReply()
-      return
-    }
-    let contextHash: string | null
-    try {
-      contextHash = await drafts.resolveAnchorContextHash(reviewTabId, path, side, lineNumber, baseOid, headOid)
-    } catch {
-      // see NGG-232 round3: a thrown error is a real backend failure, distinct
-      // from the structural "cannot anchor yet" null case below.
-      return
-    }
-    if (drafts.records[reviewTabId] !== record || input.reviewTabId() !== reviewTabId
-      || input.baseOid() !== baseOid || input.headOid() !== headOid) return
-    if (contextHash === null) {
-      fail(draftCopy.anchorUnavailable, path)
-      return
-    }
-    const saved = drafts.upsertComment(reviewTabId, baseOid, headOid, contextHash, {
-      path,
-      side,
-      lineStart: lineNumber,
-      lineEnd: lineNumber,
-      anchorHeadOid: headOid,
-      body,
-    })
-    if (saved === null) {
-      fail(draftsUnavailable.value ? (draftRecord.value?.error ?? draftCopy.unavailable) : draftCopy.saveFailed, path)
-      return
-    }
-    useMessagesStore().dismissKey(reviewDraftCommentFailureKey(reviewTabId, path))
+    const saved = await drafts.saveLineComment(reviewTabId, baseOid, headOid, path, line, body,
+      commentActionsDisabled.value, () => drafts.records[reviewTabId] === record && input.reviewTabId() === reviewTabId
+        && input.baseOid() === baseOid && input.headOid() === headOid)
+    if (!saved) return
     clearSubmittedComposer(path, line, body)
     closeReply()
   }

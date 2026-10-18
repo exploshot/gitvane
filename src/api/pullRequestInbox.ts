@@ -37,7 +37,28 @@ import {
 } from '@/constants/pullRequestInbox'
 
 export const PR_INBOX_CHANGED_EVENT = PR_INBOX_CONSTANTS.changedEvent
+export const PR_FACT_REFRESH_EVENT = 'pr-facts-refreshed'
 export const PR_INBOX_LIST_LIMIT = PR_INBOX_CONSTANTS.listLimit
+
+export interface PrFactRefreshEvent {
+  providerAccountId: string
+  outcome: 'succeeded' | { syncFailed: { errorCode: string | null } } | 'targetListingFailed'
+}
+
+export function isPrFactRefreshEvent(value: unknown): value is PrFactRefreshEvent {
+  if (typeof value !== 'object' || value === null) return false
+  const event = value as Record<string, unknown>
+  const outcome = event.outcome
+  const syncFailed = typeof outcome === 'object' && outcome !== null
+    ? (outcome as Record<string, unknown>).syncFailed
+    : null
+  const hasSyncErrorCode = typeof syncFailed === 'object' && syncFailed !== null
+    && (syncFailed as Record<string, unknown>).errorCode !== undefined
+    && ((syncFailed as Record<string, unknown>).errorCode === null
+      || typeof (syncFailed as Record<string, unknown>).errorCode === 'string')
+  return typeof event.providerAccountId === 'string' && event.providerAccountId.length > 0
+    && (outcome === 'succeeded' || outcome === 'targetListingFailed' || hasSyncErrorCode)
+}
 
 // see NGG-329: single seam for inbox IPC; provider-sourced rows are
 // validated here before any store or component reads them.
@@ -227,8 +248,21 @@ export async function pollPullRequestInbox(): Promise<PrInboxPollOutcome> {
   return validated(unwrapIpc(await commands.pollPullRequestInbox(), PullRequestInboxApiError), isPollOutcome)
 }
 
-export async function listPullRequestInbox(request: PrInboxListRequest): Promise<PrInboxPage> {
-  const page = validated(unwrapIpc(await commands.listPullRequestInbox(request), PullRequestInboxApiError), isPrInboxPage)
+export async function listPullRequestInbox(request: Omit<PrInboxListRequest, 'providerAccountId' | 'connectionId'>
+  & { providerAccountId?: string | null; connectionId?: string | null }): Promise<PrInboxPage> {
+  const commandRequest = { ...request, providerAccountId: request.providerAccountId ?? null,
+    connectionId: request.connectionId ?? null }
+  const page = validated(unwrapIpc(await commands.listPullRequestInbox(commandRequest), PullRequestInboxApiError), isPrInboxPage)
+  if (request.providerAccountId !== undefined && request.providerAccountId !== null
+    && (page.accounts.some(account => account.providerAccountId !== request.providerAccountId)
+      || page.items.some(row => row.providerAccountId !== request.providerAccountId))) {
+    throw new PullRequestInboxApiError({ code: 'validation', message: PR_INBOX_COPY.invalidPayload })
+  }
+  if (request.connectionId !== undefined && request.connectionId !== null
+    && (page.accounts.some(account => account.connectionId !== request.connectionId)
+      || page.items.some(row => row.connectionId !== request.connectionId))) {
+    throw new PullRequestInboxApiError({ code: 'validation', message: PR_INBOX_COPY.invalidPayload })
+  }
   const seen = new Set<string>()
   const items = page.items.filter((row) => {
     const key = inboxRowIdentity(row)

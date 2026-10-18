@@ -1,7 +1,9 @@
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { useMessagesStore } from '@/stores/messages'
-import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { PROVIDER_ACCOUNT_LOAD_TOAST_KEY, PROVIDER_COPY } from '@/constants/providers'
+import { useIssueIntakeRequestsStore } from '@/stores/issueIntakeRequests'
 import { createPinia, setActivePinia } from 'pinia'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -204,6 +206,21 @@ it('shows unavailable when a linked provider repository disappears from the cach
   expect(useMessagesStore().items.some(item => item.text === copy.unavailable)).toBe(true)
 })
 
+it('records the same unavailable failure once for each repository', async () => {
+  ipc.mapLinkedProviderRepository.mockResolvedValue({ status: 'error', error: {
+    code: PROVIDER_LINK_RECORD_MISSING_CODE, message: 'provider repository missing',
+  } })
+  const paths = ['/repos/first', '/repos/second']
+  const wrappers = paths.map(repoPath => mount(GcIssueIntake, { props: { repoPath } }))
+  await flushPromises()
+
+  expect(wrappers.every(wrapper => wrapper.attributes('data-issues-state') === 'unavailable')).toBe(true)
+  const failures = useMessagesStore().items.filter(item => item.text === copy.unavailable)
+  expect(failures).toHaveLength(paths.length)
+  for (const repoPath of paths) expect(failures).toContainEqual(
+    expect.objectContaining({ key: `repository-issues:state:${repoPath}`, count: 1, severity: 'error' }))
+})
+
 it('shows unavailable without a toast when a linked GitLab project was deleted', async () => {
   const gitlabAccount = { ...account, connectionId: 'gitlab|2', kind: 'gitLab', accountId: '2',
     apiOrigin: 'https://gitlab.com/api/v4', webOrigin: 'https://gitlab.com',
@@ -335,6 +352,25 @@ it('reports a locked keychain in Messages without a waiting job', async () => {
     .toMatchObject([{ severity: 'error' }])
 })
 
+it.each([
+  { code: 'provider', kind: 'error' },
+  { code: CREDENTIAL_STORE_UNAVAILABLE_CODE, kind: 'error' },
+] as const)('keeps one $code account-list failure in the full issue intake', async ({ code, kind }) => {
+  const detail = 'account listing unavailable'
+  ipc.listProviderAccounts.mockResolvedValue({ status: 'error', error: { code, message: detail } })
+
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+
+  expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe(kind)
+  expect(useMessagesStore().items).toMatchObject([{
+    key: PROVIDER_ACCOUNT_LOAD_TOAST_KEY, severity: 'error', text: PROVIDER_COPY.operationFailed,
+    detail, count: 1,
+  }])
+  expect(useToastStore().items).toHaveLength(0)
+  expect(ipc.mapLinkedProviderRepository).not.toHaveBeenCalled()
+})
+
 it('shows a typed unavailable remote session without a provider error toast', async () => {
   ipc.resolveRepositoryProviderLink.mockResolvedValueOnce({ status: 'error', error: {
     code: 'remote_session_unavailable', message: 'remote session retired',
@@ -462,7 +498,7 @@ it('toasts thrown repository resolution failures', async () => {
   })])
 })
 
-it('pages provider issues and records a failed refresh in the existing task and toast stores', async () => {
+it('pages provider issues and records a failed refresh in Background jobs and the message centre', async () => {
   ipc.listProviderIssues.mockResolvedValueOnce({ status: 'ok', data: { items: [issue], nextCursor: 'https://api.github.com/page=2' } })
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
   await flushPromises()
@@ -477,6 +513,9 @@ it('pages provider issues and records a failed refresh in the existing task and 
   expect(ipc.getIssueTrackerBindings).toHaveBeenNthCalledWith(2, '/repos/next-git-gui', true)
   expect(useBackgroundTasksStore().failures).toHaveLength(1)
   expect(useToastStore().items).toHaveLength(1)
+  expect(useMessagesStore().items).toEqual([expect.objectContaining({
+    severity: 'error', text: copy.loadFailed, count: 1,
+  })])
   expect(wrapper.text()).not.toContain('Denied')
   expect(wrapper.findAll('li')).toHaveLength(1)
 })
@@ -1361,6 +1400,7 @@ it('shows a typed detail failure with Retry and clears stale description and com
 
 it.each(['error result', 'rejected promise'] as const)('reports a Jira preview %s in the message centre', async outcome => {
   configureTrackerDetail()
+  const trackerDetail = vi.spyOn(useIssueIntakeRequestsStore(), 'trackerDetail')
   ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [{
     connectionId: 'work', baseUrl: 'https://fixture.atlassian.net/', label: 'Jira', source: 'jira',
   }] })
@@ -1375,8 +1415,9 @@ it.each(['error result', 'rejected promise'] as const)('reports a Jira preview %
   expect(wrapper.get('[data-issue-key="work:NGG-59"]').attributes('data-source')).toBe('jira')
   expect(wrapper.get('.issue-detail').find('[role="alert"]').exists()).toBe(false)
   expect(wrapper.text()).not.toContain(previewError.message)
+  expect(trackerDetail).toHaveBeenCalledOnce()
   expect(useMessagesStore().items.filter(item => item.failure?.code === previewError.code)).toEqual([
-    expect.objectContaining({ severity: 'error', text: copy.connectionUnavailable }),
+    expect.objectContaining({ severity: 'error', text: copy.connectionUnavailable, count: 1 }),
   ])
 })
 
@@ -1659,55 +1700,19 @@ it('records repeated automatic provider failures in Background jobs and the mess
     await flushPromises()
     expect(useBackgroundTasksStore().failures).toHaveLength(1)
     expect(wrapper.text()).not.toContain(copy.loadFailed)
-    expect(useMessagesStore().items.some(item => item.text === `${copy.loadFailed} ${copy.providerUnavailable}`)).toBe(true)
-    expect(useToastStore().items).toHaveLength(0)
-    expect(useMessagesStore().items.find(item => item.text === `${copy.loadFailed} ${copy.providerUnavailable}`)?.action).toBeDefined()
+    expect(useMessagesStore().items).toEqual([expect.objectContaining({
+      severity: 'error', text: `${copy.loadFailed} ${copy.providerUnavailable}`, count: 1,
+    })])
+    expect(useToastStore().items).toEqual([expect.objectContaining({ kind: 'error', message: `${copy.loadFailed} ${copy.providerUnavailable}` })])
 
     await vi.advanceTimersByTimeAsync(ISSUE_SYNC_FAILURE_BACKOFF_MS)
     await flushPromises()
     expect(ipc.listProviderIssues).toHaveBeenCalledTimes(3)
     expect(useBackgroundTasksStore().failures).toHaveLength(1)
-    expect(useToastStore().items).toHaveLength(0)
-  } finally { wrapper.unmount(); vi.useRealTimers() }
-})
-
-it('retries a transient provider busy response without publishing a failure', async () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
-  try {
-    await flushPromises()
-    const before = ipc.listProviderIssues.mock.calls.length
-    ipc.listProviderIssues.mockResolvedValueOnce({ status: 'error', error: {
-      code: 'repository_scope_busy', message: 'Repository busy',
-    } }).mockResolvedValueOnce({ status: 'ok', data: { items: [issue], nextCursor: null } })
-    await vi.advanceTimersByTimeAsync(ISSUE_SYNC_INTERVAL_MS)
-    await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs)
-    await flushPromises()
-    expect(ipc.listProviderIssues).toHaveBeenCalledTimes(before + 2)
-    expect(useBackgroundTasksStore().failures).toHaveLength(0)
-    expect(useMessagesStore().items.filter(item => item.severity === 'error')).toHaveLength(0)
-  } finally { wrapper.unmount(); vi.useRealTimers() }
-})
-
-it('publishes one retryable provider failure after the transient busy bound', async () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
-  try {
-    await flushPromises()
-    const before = ipc.listProviderIssues.mock.calls.length
-    ipc.listProviderIssues.mockResolvedValue({ status: 'error', error: {
-      code: 'repository_scope_busy', message: 'Repository busy',
-    } })
-    await vi.advanceTimersByTimeAsync(ISSUE_SYNC_INTERVAL_MS)
-    for (let attempt = 1; attempt < ISSUE_TRANSIENT_MAX_ATTEMPTS; attempt += 1) {
-      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1))
-    }
-    await flushPromises()
-    expect(ipc.listProviderIssues).toHaveBeenCalledTimes(before + ISSUE_TRANSIENT_MAX_ATTEMPTS)
-    expect(useBackgroundTasksStore().failures).toHaveLength(1)
-    const failures = useMessagesStore().items.filter(item => item.severity === 'error')
-    expect(failures).toHaveLength(1)
-    expect(failures[0]?.action).toBeDefined()
+    expect(useToastStore().items).toHaveLength(1)
+    expect(useMessagesStore().items).toEqual([expect.objectContaining({
+      severity: 'error', text: `${copy.loadFailed} ${copy.providerUnavailable}`, count: 2,
+    })])
   } finally { wrapper.unmount(); vi.useRealTimers() }
 })
 

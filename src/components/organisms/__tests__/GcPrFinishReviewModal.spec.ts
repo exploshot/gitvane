@@ -5,12 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcPrFinishReviewModal from '@/components/organisms/GcPrFinishReviewModal.vue'
 import { MAX_REVIEW_SUMMARY_BYTES, REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { useMessagesStore } from '@/stores/messages'
+import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 
 beforeEach(() => setActivePinia(createPinia()))
 enableAutoUnmount(afterEach)
 
 describe('GcPrFinishReviewModal', () => {
   it('rejects summaries over the UTF-8 byte limit and permits the boundary', async () => {
+    const validate = vi.spyOn(useReviewDraftsStore(), 'validateSummary')
     const wrapper = mount(GcPrFinishReviewModal, {
       props: { open: true, comments: [] },
       global: { stubs: { teleport: true } },
@@ -20,7 +22,10 @@ describe('GcPrFinishReviewModal', () => {
 
     await summary.setValue('é'.repeat(MAX_REVIEW_SUMMARY_BYTES / 2 + 1))
     expect(wrapper.find('[data-ui="pr-finish-review-modal.summary-error"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text === REVIEW_DRAFT_COPY.summaryTooLong)).toBe(true)
+    expect(validate).toHaveBeenCalledWith('é'.repeat(MAX_REVIEW_SUMMARY_BYTES / 2 + 1))
+    const failures = useMessagesStore().items.filter(item => item.text === REVIEW_DRAFT_COPY.summaryTooLong)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
     expect(submit().attributes('disabled')).toBeDefined()
     await submit().trigger('click')
     expect(wrapper.emitted('submit')).toBeUndefined()
@@ -31,6 +36,28 @@ describe('GcPrFinishReviewModal', () => {
     await submit().trigger('click')
     expect(wrapper.emitted('submit')).toHaveLength(1)
     expect(wrapper.emitted('submit')?.[0]?.[1]).toHaveLength(MAX_REVIEW_SUMMARY_BYTES / 2)
+  })
+
+  it('publishes an invalid summary again after an open modal is remounted', async () => {
+    const props = { open: true, comments: [] }
+    const global = { stubs: { teleport: true } }
+    const first = mount(GcPrFinishReviewModal, { props, global })
+    const invalid = 'é'.repeat(MAX_REVIEW_SUMMARY_BYTES / 2 + 1)
+    await first.get('textarea').setValue(invalid)
+    const messages = useMessagesStore()
+    const failure = messages.items.find(item => item.text === REVIEW_DRAFT_COPY.summaryTooLong)
+    expect(failure).toBeDefined()
+    if (failure === undefined) throw new Error('Expected summary failure')
+    messages.dismiss(failure.id)
+    first.unmount()
+
+    const second = mount(GcPrFinishReviewModal, { props, global })
+    await second.get('textarea').setValue(invalid)
+
+    const failures = messages.items.filter(item => item.text === REVIEW_DRAFT_COPY.summaryTooLong)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+    expect(second.find('[data-ui="pr-finish-review-modal.summary-error"]').exists()).toBe(false)
   })
 
   it('bounds a large pasted summary before encoding it', async () => {

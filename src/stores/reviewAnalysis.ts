@@ -1,13 +1,17 @@
 import { isSuperseded } from '@/utils/superseded'
 import { defineStore } from 'pinia'
 import { markRaw, toRaw, watch } from 'vue'
-import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_NOT_IN_SESSION, REVIEW_REPOSITORY_PATH_UNAVAILABLE, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
+import type { Ref } from 'vue'
+import { getOwnershipGaps } from '@/api/ownershipGaps'
+import type { OwnershipGaps } from '@/api/ownershipGaps'
+import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_NOT_IN_SESSION, REVIEW_REPOSITORY_PATH_UNAVAILABLE, REVIEW_REPOSITORY_UNAVAILABLE, reviewRepositoryUnavailableMessageKey } from '@/constants/reviewRepository'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { clearCredentialStoreCooldown } from '@/api/credentialStore'
 
 import { errorMessage, ipcErrorCode, isJobCancelled, isJobSuperseded, isNonFailureOperation, isPendingOperation, isTransientBusy } from '@/utils/ipcError'
 import { ephemeralJobId } from '@/utils/jobId'
 import { useMessagesStore } from '@/stores/messages'
+import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
 import {
   analyzePullRequest,
   getReviewAnalysisManifest,
@@ -669,8 +673,32 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     },
   },
   actions: {
+    async readOwnershipGaps(path: string, since: number, current: () => boolean,
+      pathUnavailable: () => boolean): Promise<OwnershipGaps> {
+      try {
+        const response = await getOwnershipGaps(path, since)
+        if (current()) {
+          if (response.state === 'available' || response.state === 'absent') {
+            useMessagesStore().dismissKey(`review-ownership:${path}`)
+          } else if (response.state === 'readError' || response.state === 'repositoryUnavailable'
+            || response.state === 'unavailable' && pathUnavailable()) this.reportOwnershipUnavailable(path, response.reason)
+        }
+        return response
+      } catch (reason: unknown) {
+        if (current() && !isJobSuperseded(reason)) this.reportOwnershipUnavailable(path, REVIEW_ANALYSIS_COPY.ownersUnavailable)
+        throw reason
+      }
+    },
+    bindOwnershipResult(path: () => string | null | undefined, result: Ref<OwnershipGaps | null>, available: () => boolean): () => void {
+      return watch(result, response => {
+        const repoPath = path()
+        if (repoPath === null || repoPath === undefined || response === null) return
+        if (response.state === 'unavailable' && !available()) this.reportOwnershipUnavailable(repoPath, response.reason)
+      }, { flush: 'sync' })
+    },
     setRecoveryHandlers(handlers: ReviewAnalysisRecoveryHandlers | null): void {
       this.recoveryHandlers = handlers === null ? null : markRaw(handlers)
+      this.publishToastFailure({ kind: handlers === null ? 'unmount' : 'mount' })
     },
     async recoverFailure(): Promise<void> {
       const owner = toRaw(this)
@@ -841,7 +869,15 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         failure: { kind: 'review-analysis', code: failure.code,
           provider: review.connectionId, repository: review.fullPath },
         severity: 'error', source: REVIEW_ANALYSIS_COPY.title, text: failure.message,
-        detail: failure.details, action })
+        detail: failure.details, action,
+        onDismiss: () => {
+          record.failures = {}
+          record.pageErrors = {}
+          record.pageErrorCodes = {}
+          record.pageErrorDetails = {}
+          record.pageRecoveries = {}
+          syncFailure(record)
+        } }, { toast: false })
       if (kind === REVIEW_FAILURE_SOURCE.analysis) useBackgroundTasksStore().recordFailure({
         kind: 'review-analysis', subject: `${review.fullPath}#${review.number}`, identityKey: key,
       }, failure.message, { available: canRetry, run: () => { void update.retry() } }, false, failure.code, key)
@@ -1868,6 +1904,11 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       })
       if (!current()) return
       this.selectedDiff = state.diff
+      if (state.diff !== null && state.diff.context === null && state.diff.contextUnavailableReason !== null) {
+        tasks.warn({ kind: 'component-progress', subject: REVIEW_ANALYSIS_COPY.title,
+          identityKey: JSON.stringify([scopeKey, fileId]) },
+          REVIEW_DETAIL_PANE_COPY.contextUnavailable(state.diff.contextUnavailableReason))
+      }
       this.diffError = state.error
       this.selectedDiffTaskId = null
       if (state.error !== null) {

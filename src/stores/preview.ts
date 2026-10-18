@@ -1,13 +1,25 @@
 import { defineStore } from 'pinia'
 import { reactive, ref } from 'vue'
-import { PreviewApiError, approvePreviewConfiguration, exportPreviewConfiguration, getPreviewConfiguration, getPreviewSession, readPreviewConfigurationSource, resolvePreviewIdentity, savePreviewProposal, startPreview, stopPreview, writePreviewConfiguration } from '@/api/preview'
+import { PreviewApiError, approvePreviewConfiguration, authorizePreviewConfiguration, closePreviewWebview, exportPreviewConfiguration, focusPreviewInstance, getPreviewAdapter, getPreviewConfiguration, getPreviewSession, navigatePreview, openPreviewWebview, readPreviewConfigurationSource, resolvePreviewIdentity, revokePreviewAuthorization, savePreviewProposal, setPreviewViewport, startPreview, stopPreview, writePreviewConfiguration } from '@/api/preview'
 import { IpcApiError } from '@/api/ipcResult'
 import { PREVIEW_COPY } from '@/constants/preview'
 import { REPOSITORY_LOSS_ERROR_CODES, REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
-import type { IpcError, PreviewConfigurationSource, PreviewIdentity, PreviewProposal, PreviewProposalLayer, PreviewRejection, PreviewSession, PreviewSessionOutcome, PreviewSettings, PreviewUnavailable, ResolutionContext } from '@/types/generated/bindings'
+import type { IpcError, PreviewAdapterSnapshot, PreviewBounds, PreviewConfigurationSource, PreviewIdentity, PreviewNavigation, PreviewProposal, PreviewProposalLayer, PreviewRejection, PreviewSession, PreviewSessionOutcome, PreviewSettings, PreviewUnavailable, ResolutionContext } from '@/types/generated/bindings'
+
+export type PreviewRouteAvailability = 'available' | 'notFoundByProbe' | 'unknown' | 'unavailable'
+
+export interface PreviewComparisonCopyRequest {
+  tabId: string
+  baseId: string
+  headId: string
+  repositoryPath: string | null
+  pullRequestId: string | null
+  baseRevision: string
+  current: () => boolean
+}
 
 export interface PreviewState {
   key: string
@@ -117,8 +129,16 @@ function previewSession(status: PreviewStatus): PreviewSession | null {
   return status.kind === 'configured' ? status.session : null
 }
 
-function repositoryUnavailable(status: PreviewStatus): boolean {
-  return status.kind === 'unavailable' && status.reason === 'repository'
+function repositoryUnavailable(status: PreviewStatus | undefined): boolean {
+  return status?.kind === 'unavailable' && status.reason === 'repository'
+}
+
+function repositoryFailureKey(tabId: string): string {
+  return `preview:repository:${tabId}`
+}
+
+function previewFailureKey(tabId: string, operation: 'save-draft' | 'approve' | 'export' | 'refresh'): string {
+  return JSON.stringify(['preview', tabId, operation])
 }
 
 function previewStopped(session: PreviewSession): boolean {
@@ -140,27 +160,244 @@ function unsavedDraft(state: PreviewState): boolean {
       || state.draftText !== JSON.stringify(state.settings.proposal, null, 2))
 }
 
+export function comparisonSessionActive(state: PreviewState | null): boolean {
+  const session = state?.status?.kind === 'configured' ? state.status.session : null
+  return state?.status?.kind === 'loading' || (state?.sessionLookups ?? 0) > 0
+    || state?.starting === true || state?.stopping === true
+    || state?.startPendingConfirmation === true || state?.stopPendingConfirmation === true
+    || state?.unavailableFromSessionLookup === true || state?.liveGeneration != null || session?.guestRunning === true
+    || session?.phase === 'running' || session?.phase === 'ready' || session?.phase === 'stopping'
+}
+
+export function comparisonCopyBlocked(state: PreviewState | null): boolean {
+  return state === null || state.status?.kind === 'loading' || (state.sessionLookups ?? 0) > 0
+    || state?.status?.kind === 'unavailable' || state?.status?.kind === 'rejected'
+    || state?.status?.kind === 'conflict' || state?.error != null
+}
+
 export const usePreviewStore = defineStore('preview', () => {
   const records = ref<Record<string, PreviewState>>({})
+  const activeNotices = new Map<string, Set<string>>()
 
-  function previewMessageKey(tabId: string, operation: 'repository' | 'save-draft' | 'approve' | 'export' | 'refresh'): string {
-    const state = records.value[tabId]
-    if (state === undefined) throw new Error(PREVIEW_COPY.error)
-    return JSON.stringify(['preview', tabId, state.key, operation])
+  function clearNotice(tabId: string, subject: string): void {
+    activeNotices.delete(JSON.stringify([tabId, subject]))
+  }
+
+  function publishPanelNotice(tabId: string, subject: string, message: string, detail?: string): void {
+    const messages = useMessagesStore()
+    const identity = { kind: 'preview' as const, subject: JSON.stringify([tabId, subject]) }
+    const signature = JSON.stringify([message, detail])
+    const active = activeNotices.get(identity.subject)
+    if (active?.has(signature) && messages.items.some(item => item.identity.kind === identity.kind
+      && item.identity.subject === identity.subject && item.text === message && item.detail === detail)) return
+    messages.add({ key: JSON.stringify(['preview-panel', tabId, subject]), identity,
+      severity: 'warning', source: PREVIEW_COPY.title, text: message, detail })
+    activeNotices.set(identity.subject, new Set([...(active ?? []), signature]))
+  }
+
+  function publishComparisonNotice(tabId: string, subject: string, message: string,
+    severity: 'warning' | 'error', repoPath: string | null): void {
+    const messages = useMessagesStore()
+    const identity = { kind: 'preview' as const, subject: JSON.stringify([tabId, subject]) }
+    const signature = JSON.stringify([message, severity])
+    const active = activeNotices.get(identity.subject)
+    if (active?.has(signature) && messages.items.some(item => item.identity.kind === identity.kind
+      && item.identity.subject === identity.subject && item.text === message && item.severity === severity)) return
+    if (severity === 'error') useBackgroundTasksStore().recordFailure({ kind: 'component-progress',
+      repoPath, subject: PREVIEW_COPY.compare, identityKey: `${tabId}:${subject}` }, message, null, false)
+    messages.add({ key: JSON.stringify(['preview-comparison', tabId, subject]), identity,
+      severity, source: PREVIEW_COPY.compare, text: message })
+    activeNotices.set(identity.subject, new Set([...(active ?? []), signature]))
+  }
+
+  function inspectSelectedSource(tabId: string, selectedPath: string | null | undefined,
+    selectedSourceAbsent: boolean | undefined): void {
+    if (selectedSourceAbsent === true && selectedPath != null) publishPanelNotice(tabId,
+      `source:${selectedPath}`, PREVIEW_COPY.sourceAbsentAtRevision(selectedPath), selectedPath)
+    else if (selectedPath != null) clearNotice(tabId, `source:${selectedPath}`)
+  }
+
+  function inspectStaleRevision(tabId: string, stale: boolean): void {
+    if (stale) publishPanelNotice(tabId, 'stale', PREVIEW_COPY.stale)
+    else clearNotice(tabId, 'stale')
+  }
+
+  function inspectPanelBounds(tabId: string, bounds: PreviewBounds | null): boolean {
+    if (bounds !== null) { clearNotice(tabId, 'browser'); return true }
+    publishPanelNotice(tabId, 'browser', PREVIEW_COPY.browserUnavailable)
+    return false
+  }
+
+  async function setPanelViewport(tabId: string, sessionId: string, bounds: PreviewBounds | null, owner: number): Promise<void> {
+    try { await setPreviewViewport(sessionId, bounds, owner); clearNotice(tabId, 'browser') }
+    catch (reason: unknown) {
+      publishPanelNotice(tabId, 'browser', PREVIEW_COPY.browserUnavailable)
+      throw reason
+    }
+  }
+
+  async function openPanelBrowser(tabId: string, sessionId: string, owner: number, changedPaths: string[],
+    current: () => boolean): Promise<void> {
+    try { await openPreviewWebview(sessionId, owner, changedPaths); if (current()) clearNotice(tabId, 'browser') }
+    catch (reason: unknown) {
+      if (current()) publishPanelNotice(tabId, 'browser', PREVIEW_COPY.browserUnavailable)
+      throw reason
+    }
+  }
+
+  async function closePanelBrowser(tabId: string, sessionId: string, owner: number): Promise<void> {
+    try { await closePreviewWebview(sessionId, owner); clearNotice(tabId, 'browser') }
+    catch (reason: unknown) {
+      publishPanelNotice(tabId, 'browser', PREVIEW_COPY.browserUnavailable)
+      throw reason
+    }
+  }
+
+  async function navigatePanelRoute(tabId: string, sessionId: string | null, path: string,
+    current: () => boolean): Promise<PreviewRouteAvailability> {
+    let availability: PreviewRouteAvailability
+    try { availability = sessionId === null ? 'unavailable' : await navigatePreview(sessionId, { route: { path } }) }
+    catch { availability = 'unavailable' }
+    if (current()) {
+      if (availability === 'available') clearNotice(tabId, `route:${path}`)
+      else publishPanelNotice(tabId, `route:${path}`,
+        availability === 'notFoundByProbe' ? PREVIEW_COPY.routeNotFoundByProbe(path)
+          : availability === 'unknown' ? PREVIEW_COPY.routeUnknown : PREVIEW_COPY.routeUnavailable, path)
+    }
+    return availability
+  }
+
+  async function navigatePanel(tabId: string, sessionId: string, direction: PreviewNavigation): Promise<void> {
+    try { await navigatePreview(sessionId, direction); clearNotice(tabId, 'browser') }
+    catch (reason: unknown) {
+      publishPanelNotice(tabId, 'browser', PREVIEW_COPY.browserUnavailable)
+      throw reason
+    }
+  }
+
+  async function readPanelAdapter(tabId: string, sessionId: string, changedPaths: string[] | null | undefined,
+    changedPathsComplete: boolean | undefined, projectRoot: string | null | undefined,
+    current: () => boolean): Promise<PreviewAdapterSnapshot | null> {
+    let adapter: PreviewAdapterSnapshot
+    try { adapter = await getPreviewAdapter(sessionId, changedPaths ?? null) }
+    catch {
+      if (current()) publishPanelNotice(tabId, 'adapter', PREVIEW_COPY.adapterUnavailable)
+      return null
+    }
+    if (!current()) return adapter
+    if (adapter.status === 'error' || adapter.status === 'unavailable' || adapter.status === 'unsupported') {
+      publishPanelNotice(tabId, 'adapter', adapter.status === 'error' ? PREVIEW_COPY.adapterError
+        : adapter.status === 'unsupported' ? PREVIEW_COPY.adapterUnsupported : PREVIEW_COPY.adapterUnavailable)
+    } else clearNotice(tabId, 'adapter')
+    if (adapter.status === 'available' && (adapter.adapterName === 'vue'
+      && (changedPaths == null || changedPathsComplete === false)
+      || adapter.adapterName === 'svelte' && (changedPathsComplete !== true || changedPaths == null)
+      || adapter.adapterName !== 'svelte' && changedPaths === null)) {
+      publishPanelNotice(tabId, 'changed-files', PREVIEW_COPY.adapterChangedFilesUnavailable)
+    } else clearNotice(tabId, 'changed-files')
+    if (adapter.adapterName === 'svelte' && projectRoot == null) {
+      publishPanelNotice(tabId, 'project-root', PREVIEW_COPY.adapterUnavailable)
+    } else clearNotice(tabId, 'project-root')
+    return adapter
+  }
+
+  async function focusPanelInstance(tabId: string, sessionId: string, instanceId: string): Promise<void> {
+    try { await focusPreviewInstance(sessionId, instanceId); clearNotice(tabId, 'adapter') }
+    catch (reason: unknown) {
+      publishPanelNotice(tabId, 'adapter', PREVIEW_COPY.adapterUnavailable)
+      throw reason
+    }
+  }
+
+  function inspectComparison(tabId: string, repoPath: string | null, stale: boolean): void {
+    if (stale) publishComparisonNotice(tabId, 'stale-pair', PREVIEW_COPY.stalePair, 'warning', repoPath)
+    else clearNotice(tabId, 'stale-pair')
+  }
+
+  async function stopComparison(tabId: string, repoPath: string | null, targets: readonly string[]): Promise<boolean[]> {
+    const results = await Promise.allSettled(targets.map(id => usePreviewStore().stop(id)))
+    const stopped = results.map(result => result.status === 'fulfilled' && result.value)
+    const repositoryFailures = new Set(useMessagesStore().items.map(item => item.key))
+    if (targets.some((id, index) => !stopped[index]
+      && !(repositoryUnavailable(records.value[id]?.status) && repositoryFailures.has(repositoryFailureKey(id))))) {
+      publishComparisonNotice(tabId, 'stop', PREVIEW_COPY.stopRequired, 'error', repoPath)
+    } else if (stopped.length > 0 && stopped.every(Boolean)) clearNotice(tabId, 'stop')
+    return stopped
+  }
+
+  async function copyComparisonConfiguration(request: PreviewComparisonCopyRequest): Promise<'copied' | 'failed' | 'cancelled'> {
+    const { tabId, baseId, headId, repositoryPath, pullRequestId, baseRevision, current } = request
+    const before = records.value[baseId]
+    const identity = before?.identity
+    const source = records.value[headId]?.settings
+    if (identity == null || identity.revision !== baseRevision || source == null || !current()
+      || comparisonCopyBlocked(before ?? null)) return 'cancelled'
+    const failed = (): 'failed' => {
+      publishComparisonNotice(tabId, 'copy-configuration', PREVIEW_COPY.copyConfigurationFailed, 'error', repositoryPath)
+      return 'failed'
+    }
+    const layers: PreviewProposalLayer[] = [{ scope: { kind: 'repository' }, proposal: source.proposal }]
+    const context: ResolutionContext = { branchName: null, worktreeIdentity: null }
+    try {
+      if (comparisonSessionActive(before ?? null)) {
+        const repositoryMessageCount = useMessagesStore().items.find(item =>
+          item.key === repositoryFailureKey(baseId))?.count ?? 0
+        const stopped = await usePreviewStore().stop(baseId)
+        if (!current()) return 'cancelled'
+        if (!stopped || comparisonSessionActive(records.value[baseId] ?? null)
+          || comparisonCopyBlocked(records.value[baseId] ?? null)) {
+          const repositoryFailurePublished = useMessagesStore().items.some(item =>
+            item.key === repositoryFailureKey(baseId) && item.count > repositoryMessageCount)
+          return repositoryFailurePublished ? 'failed' : failed()
+        }
+      }
+      if (comparisonCopyBlocked(records.value[baseId] ?? null)) return failed()
+      await savePreviewProposal(identity, layers, context, before?.settings?.proposalSha256 ?? null)
+      if (!current()) return 'cancelled'
+      if (comparisonCopyBlocked(records.value[baseId] ?? null)
+        || comparisonSessionActive(records.value[baseId] ?? null)) return failed()
+      if (source.localAuthorization === null) await revokePreviewAuthorization(identity)
+      else await authorizePreviewConfiguration(identity, source.localAuthorization)
+      if (!current()) return 'cancelled'
+      const reloadMessageCounts = new Map(useMessagesStore().items.map(item => [item.id, item.count]))
+      await usePreviewStore().open(baseId, repositoryPath, pullRequestId, baseRevision, true)
+      if (!current()) return 'cancelled'
+      const reloadKey = JSON.stringify([repositoryPath, pullRequestId, baseRevision])
+      const reloadTaskSubject = JSON.stringify([repositoryPath, null, reloadKey, null])
+      const reloadFailurePublished = useMessagesStore().items.some(item =>
+        item.count > (reloadMessageCounts.get(item.id) ?? 0)
+        && (item.key === repositoryFailureKey(baseId)
+          || item.key === previewFailureKey(baseId, 'refresh')
+          || item.identity.kind === 'preview' && item.identity.subject === reloadTaskSubject))
+      const refreshed = records.value[baseId]
+      if (refreshed === undefined || refreshed.identity === null || refreshed.settings === null
+        || refreshed.error !== null
+        || refreshed.status.kind === 'unavailable' || refreshed.status.kind === 'rejected'
+        || refreshed.status.kind === 'authorization' || refreshed.status.kind === 'conflict'
+        || !identityMatches(refreshed.identity, identity)
+        || JSON.stringify(refreshed.settings.proposal) !== JSON.stringify(source.proposal)
+        || JSON.stringify(refreshed.settings.localAuthorization) !== JSON.stringify(source.localAuthorization)) {
+        return reloadFailurePublished ? 'failed' : failed()
+      }
+      clearNotice(tabId, 'copy-configuration')
+      return 'copied'
+    } catch {
+      return current() ? failed() : 'cancelled'
+    }
   }
 
   function publishRepositoryFailure(tabId: string): void {
-    useMessagesStore().add({ key: previewMessageKey(tabId, 'repository'),
+    useMessagesStore().add({ key: repositoryFailureKey(tabId),
       severity: 'error', source: PREVIEW_COPY.title, text: PREVIEW_COPY.unavailableReason('repository') })
   }
 
   function publishPreviewFailure(tabId: string, operation: 'save-draft' | 'approve' | 'export' | 'refresh', message: string): void {
-    useMessagesStore().add({ key: previewMessageKey(tabId, operation),
+    useMessagesStore().add({ key: previewFailureKey(tabId, operation),
       severity: 'error', source: PREVIEW_COPY.title, text: message })
   }
 
   function dismissPreviewFailure(tabId: string, operation: 'save-draft' | 'approve' | 'export' | 'refresh'): void {
-    useMessagesStore().dismissKey(previewMessageKey(tabId, operation))
+    useMessagesStore().dismissKey(previewFailureKey(tabId, operation))
   }
 
   function readUnavailable(tabId: string, state: PreviewState, reason: PreviewUnavailable): void {
@@ -247,7 +484,7 @@ export const usePreviewStore = defineStore('preview', () => {
         state.settings = configuration.value
       }
       if (state.settings === null) { state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'unavailable', reason: 'configuration' } }); return }
-      useMessagesStore().dismissKey(previewMessageKey(tabId, 'repository'))
+      useMessagesStore().dismissKey(repositoryFailureKey(tabId))
       if (state.source === 'detected') state.draftText = JSON.stringify(state.settings.proposal, null, 2)
       state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'configured', session: null } })
       await refresh(tabId)
@@ -455,7 +692,7 @@ export const usePreviewStore = defineStore('preview', () => {
       }
       if (outcome.kind === 'session' || outcome.kind === 'absent') {
         dismissPreviewFailure(tabId, 'refresh')
-        useMessagesStore().dismissKey(previewMessageKey(tabId, 'repository'))
+        useMessagesStore().dismissKey(repositoryFailureKey(tabId))
       }
     } catch (error) {
       if (current(tabId, state) && previewSession(state.status) === observed
@@ -638,5 +875,8 @@ export const usePreviewStore = defineStore('preview', () => {
     }
   }
 
-  return { records, open, refresh, start, stop, editDraft, saveDetectedDraft, approve, exportDraft }
+  return { records, open, refresh, start, stop, editDraft, saveDetectedDraft, approve, exportDraft,
+    inspectSelectedSource, inspectStaleRevision, inspectPanelBounds, setPanelViewport, openPanelBrowser,
+    closePanelBrowser, navigatePanelRoute, navigatePanel, readPanelAdapter, focusPanelInstance, inspectComparison,
+    stopComparison, copyComparisonConfiguration }
 })

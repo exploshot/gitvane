@@ -10,7 +10,7 @@ import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_
 import { REPOSITORY_PROVIDER_LEASE_BUSY_CODE, REPOSITORY_PROVIDER_LEASE_MAX_ATTEMPTS, REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT, REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER, SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { useProvidersStore } from '@/stores/providers'
 import { useRepositoryStore } from '@/stores/repository'
-import { useMessagesStore } from '@/stores/messages'
+import { usePullRequestProviderLinksStore } from '@/stores/pullRequestProviderLinks'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import { commands } from '@/api/ipcCommands'
@@ -21,19 +21,24 @@ export type RepositoryProviderLink =
   | { kind: 'noProvider' }
   | { kind: 'notLinked'; reason: NotLinkedReason }
   | { kind: 'authorization'; message: string; code?: string }
-  | { kind: 'credentialStoreUnavailable'; message: string; code: string }
+  | { kind: 'credentialStoreUnavailable'; message: string; code: string; publishedBy?: 'providers' }
   | { kind: 'unavailable'; scope: 'repository' | 'remoteSession'; message: string; code?: string }
   | { kind: 'ambiguousRepositories'; candidates: LinkedProviderRepository[] }
   | { kind: 'connected'; repository: LinkedProviderRepository; connectionId: string; linkedRemoteId?: string }
-  | { kind: 'error'; message: string; code?: string }
+  | { kind: 'error'; message: string; code?: string; publishedBy?: 'providers' }
 
 async function connectedLink(linked: LinkedProviderRepository, providers: ReturnType<typeof useProvidersStore>, linkedRemoteId?: string): Promise<RepositoryProviderLink> {
   await bootstrapProviderAccounts(providers)
   if (providers.accountLoadCode === CREDENTIAL_STORE_PENDING_CODE
-    || providers.unavailable.some(account => 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE && account.credentialStoreReason === 'promptPending')) {
-    return { kind: 'credentialStoreUnavailable', message: CREDENTIAL_STORE_COPY.unavailable, code: CREDENTIAL_STORE_PENDING_CODE }
+    || providers.unavailable.some(account => 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE
+      && account.credentialStoreReason === 'promptPending')) {
+    return { kind: 'credentialStoreUnavailable', message: CREDENTIAL_STORE_COPY.unavailable,
+      code: CREDENTIAL_STORE_PENDING_CODE, publishedBy: 'providers' }
   }
-  if (!providers.accountsLoaded && providers.error !== null) return { kind: 'error', message: providers.accountLoadDetails ?? providers.error }
+  if (!providers.accountsLoaded && providers.accountLoadDetails !== null) {
+    return { kind: 'error', message: providers.accountLoadDetails, publishedBy: 'providers' }
+  }
+  if (!providers.accountsLoaded && providers.error !== null) return { kind: 'error', message: providers.error }
   const match = providers.accounts.find(account => account.providerAccountId === linked.providerAccountId)
   if (match === undefined) return { kind: 'notLinked', reason: 'unconnectedAccount' }
   return linkedRemoteId === undefined
@@ -112,10 +117,10 @@ export function resolveRepositoryIssueProviderLink(repoPath: string): Promise<Re
 
 export function useRepositoryProviderAccount(repoPath: () => string | null) {
   const repository = useRepositoryStore()
+  const links = usePullRequestProviderLinksStore()
   const accountId = ref<string | null>(null)
   const failure = ref<string | null>(null)
   const tasks = useBackgroundTasksStore()
-  const messages = useMessagesStore()
   let generation = 0
   let leaseTimer: ReturnType<typeof setTimeout> | null = null
   let leaseTask: BackgroundTaskId | null = null
@@ -137,15 +142,11 @@ export function useRepositoryProviderAccount(repoPath: () => string | null) {
   function reportFailure(path: string, message: string, code?: string): void {
     clearLease()
     failure.value = message
-    messages.add({ key: `repository-provider-link:${path}`,
-      identity: { kind: 'repository-provider-link', subject: path }, severity: 'error',
-      source: SAVED_PR_VIEW_COPY.accountFailed, text: message,
-      failure: { kind: 'repository-provider-link', code },
-      action: { label: SAVED_PR_VIEW_COPY.retryAccount, disabled: () => repoPath() !== path, run: async () => {
+    links.reportAccountLinkFailure(path, message, code, () => repoPath() === path, async () => {
         if (repoPath() !== path) return
         const owner = ++generation
         await resolve(path, owner, 0)
-      } } }, { toast: false })
+      })
   }
   function retryLease(path: string, owner: number, attempt: number, message: string): void {
     if (attempt + 1 < REPOSITORY_PROVIDER_LEASE_MAX_ATTEMPTS) waitForLease(path, owner, attempt)
@@ -154,7 +155,7 @@ export function useRepositoryProviderAccount(repoPath: () => string | null) {
   async function resolve(path: string | null, owner: number, attempt: number): Promise<void> {
     if (path === null) return
     try {
-      const link = await resolveRepositoryProviderLink(path)
+      const link = await links.resolve(path, () => resolveRepositoryProviderLink(path), () => owner === generation, 'account')
       if (owner !== generation) return
       if (link.kind === 'error' && link.code === REPOSITORY_PROVIDER_LEASE_BUSY_CODE) {
         retryLease(path, owner, attempt, link.message)
@@ -163,13 +164,13 @@ export function useRepositoryProviderAccount(repoPath: () => string | null) {
       clearLease()
       if ((link.kind === 'error' || link.kind === 'unavailable' || link.kind === 'authorization')
         && isNonFailureOperation({ code: link.code })) return
-      if (link.kind === 'error' || link.kind === 'unavailable' || link.kind === 'authorization') {
-        reportFailure(path, link.message, link.code)
-      } else if (link.kind !== 'credentialStoreUnavailable'
-        && (link.kind !== 'notLinked' || link.reason !== 'unavailable')) {
-        if (link.kind === 'connected') accountId.value = link.repository.providerAccountId
+      if (link.kind === 'connected') {
+        accountId.value = link.repository.providerAccountId
         failure.value = null
-        messages.dismissKey(`repository-provider-link:${path}`)
+        links.clearAccountLinkFailure(path)
+      } else if (link.kind === 'error' || link.kind === 'unavailable' || link.kind === 'authorization') {
+        if (link.kind === 'error' && link.publishedBy === 'providers') failure.value = link.message
+        else reportFailure(path, link.message, link.code)
       }
     } catch (reason: unknown) {
       if (owner === generation) {
@@ -178,6 +179,7 @@ export function useRepositoryProviderAccount(repoPath: () => string | null) {
           retryLease(path, owner, attempt, errorMessage(reason, SAVED_PR_VIEW_COPY.accountFailed))
           return
         }
+        clearLease()
         reportFailure(path, errorMessage(reason, SAVED_PR_VIEW_COPY.accountFailed), ipcErrorCode(reason))
       }
     }

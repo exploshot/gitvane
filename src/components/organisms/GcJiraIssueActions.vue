@@ -7,13 +7,12 @@ import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import GcFormField from '@/components/molecules/GcFormField.vue'
 import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
 import { JIRA_COPY as copy } from '@/constants/jira'
-import { useMessagesStore } from '@/stores/messages'
-import { commands } from '@/api/ipcCommands'
+import { useJiraIssueActionsStore } from '@/stores/jiraIssueActions'
 import type { JiraTransition } from '@/types/generated/bindings'
 
 const props = defineProps<{ repoPath: string; connectionId: string; issueId: string }>()
 const emit = defineEmits<{ updated: [] }>()
-const messages = useMessagesStore()
+const actions = useJiraIssueActionsStore()
 const transitions = ref<JiraTransition[]>([])
 const transitionId = ref('')
 const commentBody = ref('')
@@ -31,15 +30,6 @@ watch(() => [props.repoPath, props.connectionId, props.issueId], () => {
   transitions.value = []; transitionId.value = ''; commentBody.value = ''
   pullRequestUrl.value = ''; pullRequestTitle.value = ''
 })
-type IssueAction = 'load' | 'transition' | 'comment' | 'link'
-function failureKey(action: IssueAction): string {
-  return `jira:${props.repoPath}:${props.connectionId}:${props.issueId}:${action}`
-}
-function report(action: IssueAction, text: string, detail?: string): void {
-  failure.value = text
-  messages.add({ key: failureKey(action), severity: 'error',
-    source: copy.actions, text, detail })
-}
 async function loadTransitions(): Promise<void> {
   if (busy.value) return
   const version = selectionVersion
@@ -47,23 +37,17 @@ async function loadTransitions(): Promise<void> {
   const connectionId = props.connectionId
   const issueId = props.issueId
   failure.value = null; busy.value = true
-  try {
-    const result = await commands.getJiraTransitions(repoPath, connectionId, issueId)
-    if (version !== selectionVersion) return
-    if (result.status === 'error') { report('load', copy.transitionFailed, result.error.message); return }
+  const result = await actions.loadTransitions(repoPath, connectionId, issueId, () => version === selectionVersion)
+  if (version !== selectionVersion) return
+  if (result.kind === 'error') failure.value = result.message
+  if (result.kind === 'ok') {
     transitions.value = result.data
     transitionId.value = result.data[0]?.id ?? ''
-    messages.dismissKey(failureKey('load'))
-  } catch (error) { if (version === selectionVersion) report('load', copy.transitionFailed, String(error)) }
-  finally { if (version === selectionVersion) busy.value = false }
+  }
+  busy.value = false
 }
 async function write(action: 'transition' | 'comment' | 'link'): Promise<void> {
   if (busy.value) return
-  if (action === 'transition' && !transitionId.value
-    || action === 'comment' && !commentBody.value.trim()
-    || action === 'link' && (!pullRequestUrl.value.trim() || !pullRequestTitle.value.trim())) {
-    report(action, copy.required); return
-  }
   const version = selectionVersion
   const repoPath = props.repoPath
   const connectionId = props.connectionId
@@ -73,21 +57,15 @@ async function write(action: 'transition' | 'comment' | 'link'): Promise<void> {
   const submittedUrl = pullRequestUrl.value.trim()
   const submittedTitle = pullRequestTitle.value.trim()
   failure.value = null; busy.value = true
-  try {
-    const result = action === 'transition'
-      ? await commands.transitionJiraIssue(repoPath, connectionId, issueId, selectedTransitionId)
-      : action === 'comment'
-        ? await commands.commentOnJiraIssue(repoPath, connectionId, issueId, submittedComment)
-        : await commands.linkJiraPullRequest(repoPath, connectionId, issueId, submittedUrl, submittedTitle)
-    if (version !== selectionVersion) return
-    if (result.status === 'error') { report(action, copy.writeFailed, result.error.message); return }
-    messages.dismissKey(failureKey(action))
+  const result = await actions.write(action, repoPath, connectionId, issueId,
+    selectedTransitionId, submittedComment, submittedUrl, submittedTitle, () => version === selectionVersion)
+  if (version !== selectionVersion) return
+  if (result.kind === 'error') failure.value = result.message
+  if (result.kind === 'ok') {
     commentBody.value = ''; pullRequestUrl.value = ''; pullRequestTitle.value = ''
-    messages.add({ key: `jira:${props.connectionId}:${props.issueId}:updated`, severity: 'info',
-      source: copy.actions, text: copy.updated })
     emit('updated')
-  } catch (error) { if (version === selectionVersion) report(action, copy.writeFailed, String(error)) }
-  finally { if (version === selectionVersion) busy.value = false }
+  }
+  busy.value = false
 }
 </script>
 

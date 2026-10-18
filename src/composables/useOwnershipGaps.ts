@@ -1,6 +1,5 @@
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
-import { computed, ref, watch } from 'vue'
-import { getOwnershipGaps } from '@/api/ownershipGaps'
+import { computed, onScopeDispose, ref, watch } from 'vue'
 import type { OwnershipGaps } from '@/api/ownershipGaps'
 import { REVIEW_ANALYSIS_COPY, REVIEW_HOTSPOT_INDEX_POLL_MS, REVIEW_HOTSPOT_WINDOW_SECONDS } from '@/constants/reviewAnalysis'
 import type { OwnershipWatchReason } from '@/constants/reviewAnalysis'
@@ -9,7 +8,6 @@ import { isWatchBudgetError, watchRepositoryPath } from '@/composables/repositor
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { useRepositoryStore } from '@/stores/repository'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
-import { useMessagesStore } from '@/stores/messages'
 import { isJobSuperseded } from '@/utils/ipcError'
 import type { RepositoryTabSlice } from '@/stores/repository'
 
@@ -24,17 +22,8 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
   const listenerUnavailable = ref(false)
   let request = 0
 
-  watch(result, response => {
-    const path = repositoryPath()
-    if (path === null || path === undefined || response === null) return
-    if (response.state === 'available' || response.state === 'absent') {
-      useMessagesStore().dismissKey(`review-ownership:${path}`)
-      return
-    }
-    if (response.state !== 'readError' && response.state !== 'repositoryUnavailable'
-      && (response.state !== 'unavailable' || pathAvailability.value === 'available')) return
-    useReviewAnalysisStore().reportOwnershipUnavailable(path, response.reason)
-  }, { flush: 'sync' })
+  const analysis = useReviewAnalysisStore()
+  onScopeDispose(analysis.bindOwnershipResult(repositoryPath, result, () => pathAvailability.value === 'available'))
 
   const repositoryAvailable = computed(() => {
     const path = repositoryPath()
@@ -132,8 +121,14 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
     const since = Math.floor(Date.now() / MILLISECONDS_PER_SECOND) - REVIEW_HOTSPOT_WINDOW_SECONDS
     async function read(): Promise<void> {
       try {
-        const response = await getOwnershipGaps(readPath, since)
-        if (currentRequest !== request) return
+        const response = await analysis.readOwnershipGaps(readPath, since, () => currentRequest === request,
+          () => pathAvailability.value !== 'available')
+        if (currentRequest !== request) {
+          if (repositoryPath() === readPath && pathAvailability.value === 'unavailable'
+            && result.value?.state === 'unavailable'
+            && (response.state === 'repositoryUnavailable' || response.state === 'readError')) result.value = response
+          return
+        }
         if (recoveringPath && response.state !== 'repositoryUnavailable' && response.state !== 'readError') {
           pathAvailability.value = 'available'
         }

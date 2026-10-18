@@ -8,7 +8,6 @@ import GcPaneSplitter from '@/components/atoms/GcPaneSplitter.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcDiffFileHeader from '@/components/molecules/GcDiffFileHeader.vue'
 import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import GcDependencyDetailPane from '@/components/organisms/GcDependencyDetailPane.vue'
 import GcReviewSectionContext from '@/components/molecules/GcReviewSectionContext.vue'
 import GcReviewCommentableDiff from '@/components/organisms/GcReviewCommentableDiff.vue'
@@ -117,18 +116,6 @@ const statusNote = computed(() => {
   if (diff.status === 'renamed' && !hasHunks.value) return REVIEW_DETAIL_PANE_COPY.renameOnly
   return null
 })
-const contextNote = computed(() => {
-  const diff = props.diff
-  if (diff === null || diff.context !== null) return null
-  const reason = diff.contextUnavailableReason
-  return reason === null ? null : REVIEW_DETAIL_PANE_COPY.contextUnavailable(reason)
-})
-const backgroundTasks = useBackgroundTasksStore()
-backgroundTasks.observeNotices(() => contextNote.value, message => message === null ? [] : [{
-  kind: 'warning', start: { kind: 'component-progress', subject: REVIEW_ANALYSIS_COPY.title,
-    identityKey: JSON.stringify([props.viewerKey, props.diff?.newPath ?? props.diff?.oldPath]) }, message,
-}], { immediate: true })
-
 function onSplitterWidth(px: number): void {
   layout.setWidth(px, containerRef.value?.offsetParent?.clientWidth ?? REVIEW_DETAIL_PANE_MAX_WIDTH_PX)
 }

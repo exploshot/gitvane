@@ -17,6 +17,7 @@ TARGET = re.compile(r'^([A-Za-z0-9_.-]+):(?!=)')
 MIN_DAGGER_TARGETS = 61
 OVERRIDE_VALUE = 'printf unwatched'
 STANDALONE_SILENCE_SECONDS = '1'
+CHILD_EXIT_WAIT_SECONDS = 3
 
 
 def recipes(source):
@@ -107,10 +108,10 @@ class GateSilenceLaneTests(unittest.TestCase):
                       '\n'.join(recipes(source)['test-history-index']))
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            group = root / 'child-group'
+            child_pid = root / 'child-pid'
             child = (
                 'import os,pathlib,sys,time\n'
-                'pathlib.Path(sys.argv[1]).write_text(str(os.getpgrp()))\n'
+                'pathlib.Path(sys.argv[1]).write_text(str(os.getpid()))\n'
                 'print("running for over 60 seconds",flush=True)\n'
                 'time.sleep(30)\n'
             )
@@ -126,16 +127,33 @@ class GateSilenceLaneTests(unittest.TestCase):
             result = subprocess.run(
                 [sys.executable, str(GATE), 'lane', '--silence-seconds',
                  STANDALONE_SILENCE_SECONDS, '--',
-                 sys.executable, '-c', parent, str(group), child,
+                 sys.executable, '-c', parent, str(child_pid), child,
                  '-m', 'ci', 'history-index-tests', '--source=.'],
                 cwd=ROOT, capture_output=True, text=True, timeout=10, check=False,
             )
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('running for over 60 seconds', result.stdout)
             self.assertIn('gate-silence:', result.stderr)
-            self.assertTrue(group.exists(), result.stderr)
-            with self.assertRaises(ProcessLookupError):
-                os.killpg(int(group.read_text()), 0)
+            self.assertTrue(child_pid.exists(), result.stderr)
+            pid = int(child_pid.read_text())
+            deadline = time.monotonic() + CHILD_EXIT_WAIT_SECONDS
+            while time.monotonic() < deadline:
+                if sys.platform == 'linux':
+                    status = Path('/proc') / str(pid) / 'stat'
+                    try:
+                        state = status.read_text().rsplit(') ', 1)[1]
+                    except FileNotFoundError:
+                        break
+                    if state.startswith('Z'):
+                        break
+                else:
+                    try:
+                        os.kill(pid, 0)
+                    except ProcessLookupError:
+                        break
+                time.sleep(0.01)
+            else:
+                self.fail(f'Silent child {pid} remained live after gate timeout')
 
     def test_wrapper_keepalives_do_not_hide_silent_dagger(self):
         with tempfile.TemporaryDirectory() as temporary:

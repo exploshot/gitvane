@@ -162,6 +162,10 @@ pub struct PrInboxListRequest {
     pub bucket: PrInboxBucket,
     pub filter: PrInboxFilter,
     pub limit: u32,
+    #[serde(default)]
+    pub provider_account_id: Option<String>,
+    #[serde(default)]
+    pub connection_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]

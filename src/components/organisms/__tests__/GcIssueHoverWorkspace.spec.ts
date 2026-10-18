@@ -336,6 +336,29 @@ describe('workspace issue integration', () => {
     expect(useIssueTrackerStore().repoPath).toBe('/one')
     expect(messages.items.some(item => item.id === failed?.id)).toBe(false)
   })
+  it('keeps a cancelled review repository lookup out of messages', async () => {
+    ipc.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [{
+      connectionId: 'github', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
+      apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com', serverVersion: null, providerAccountId: 'account-1',
+    }], unavailable: [] } })
+    ipc.mapProviderRepository.mockResolvedValue({ status: 'ok', data: {
+      connectionId: 'github', remoteId: 'r', fullPath: 'owner/repo',
+      webUrl: 'https://github.com/owner/repo', canWrite: true,
+    } })
+    ipc.resolveRepositoryProviderLink.mockResolvedValue({ status: 'error', error: {
+      code: 'job_cancelled', message: 'Lookup was cancelled',
+    } })
+    const workspace = useWorkspaceStore()
+    workspace.tabs.push({ id: 'review1', kind: 'review', reviewSource: 'provider', repoPath: null, localReview: null, label: 'PR', available: true,
+      review: { connectionId: 'github', remoteId: 'r', fullPath: 'owner/repo', number: 1 } })
+    workspace.activeTabId = 'review1'
+    mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'review' }, slots: {
+      default: () => h(GcIssueText, { text: 'NGG-1' }),
+    } })
+    await flushPromises()
+    expect(ipc.resolveRepositoryProviderLink).toHaveBeenCalledTimes(2)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
   it('keeps PR issue chips after rebinding a repository tab without changing the tab count', async () => {
     ipc.resolveRepositoryProviderLink.mockResolvedValue({ status: 'ok', data: {
       resolution: { kind: 'noRemote' }, unrecognizedRemotes: [], unconnectedHosts: [],
@@ -376,6 +399,7 @@ describe('workspace issue integration', () => {
     const messages = useMessagesStore()
     const previewFailure = messages.items.find(item => item.detail === REPOSITORY_ISSUES_COPY.connectionUnavailable)
     expect(previewFailure?.action?.disabled?.()).toBe(false)
+    expect(previewFailure?.failure?.code).toBe('provider')
     await messages.act(previewFailure!.id)
     expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(2)
     expect(messages.items.some(item => item.id === previewFailure?.id)).toBe(false)
@@ -401,6 +425,18 @@ describe('workspace issue integration', () => {
     expect(ipc.openIssueTrackerIssue).toHaveBeenCalledTimes(2)
     expect(messages.items.some(item => item.id === openFailure?.id)).toBe(false)
   })
+  it.each(['credential_store_pending', 'job_cancelled', 'scheduler_saturated'])(
+    'keeps a rejected %s tracker preview out of messages', async code => {
+      ipc.getIssueTrackerPreview.mockRejectedValueOnce({ code, message: 'Preview is waiting' })
+      const wrapper = render('NGG-1')
+      await flushPromises()
+      expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
+      await wrapper.get('.issue-pill').trigger('focus')
+      await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+      await flushPromises()
+      expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(1)
+      expect(useMessagesStore().items).toHaveLength(0)
+    })
   it('keeps an unavailable repository issue chip scoped to its active tab without preview IPC', async () => {
     const workspace = useWorkspaceStore()
     const tracker = useIssueTrackerStore()
@@ -712,6 +748,39 @@ it('shows GitHub issue chips in a PR title and opens their provider hovercard', 
   expect(document.querySelector('[data-issue-hovercard]')?.textContent).not.toContain('private provider error')
   expect(useToastStore().items).toEqual([])
   expect(JSON.stringify(useToastStore().items)).not.toContain('private provider error')
+  expect(useMessagesStore().items).toEqual([expect.objectContaining({
+    failure: expect.objectContaining({ code: 'provider' }),
+  })])
+})
+
+it.each([
+  { code: 'credential_store_pending', rejected: false },
+  { code: 'job_cancelled', rejected: true },
+  { code: 'scheduler_saturated', rejected: false },
+])('keeps a %s provider issue read out of messages', async ({ code, rejected }) => {
+  const account = { connectionId: 'github', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
+    apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com', serverVersion: null, providerAccountId: 'account-1' }
+  const repository = { connectionId: 'github', remoteId: '1', fullPath: 'owner/repo', webUrl: 'https://github.com/owner/repo', canWrite: true }
+  ipc.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [account], unavailable: [] } })
+  ipc.mapProviderRepository.mockResolvedValue({ status: 'ok', data: repository })
+  const error = { code, message: 'Issue read is waiting' }
+  if (rejected) ipc.getProviderIssue.mockRejectedValue(error)
+  else ipc.getProviderIssue.mockResolvedValue({ status: 'error', error })
+  const workspace = useWorkspaceStore()
+  workspace.tabs = [{ id: 'review', kind: 'review', reviewSource: 'provider', repoPath: null, localReview: null, label: 'PR', available: true,
+    review: { connectionId: 'github', remoteId: '1', fullPath: 'owner/repo', number: 1 } }]
+  workspace.activeTabId = 'review'
+  const wrapper = mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'review' }, slots: {
+    default: () => h(GcIssueText, { text: 'Fix #973' }),
+  } })
+  await flushPromises()
+  expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
+  await wrapper.get('.issue-pill').trigger('focus')
+  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+  await flushPromises()
+  expect(ipc.getProviderIssue).toHaveBeenCalledTimes(1)
+  expect(useMessagesStore().items).toHaveLength(0)
+  expect(useToastStore().items).toHaveLength(0)
 })
 
 it('resolves a PR issue through its connected account with no repository tab', async () => {

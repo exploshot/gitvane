@@ -14,7 +14,7 @@ export type IssueHoverOutcome = TrackerIssueOutcome | { kind: 'provider'; connec
   | { kind: 'providerLink'; connectionId: string; issueId: string }
   | { kind: 'sourcePicker'; connectionId: string; issueId: string; sources: { issue: TrackerIssuePreview; label: string }[] }
 
-export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (reference: IssueHoverReference, signal: AbortSignal) => Promise<IssueHoverOutcome>, onFailure?: (reference: IssueHoverReference) => void) {
+export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (reference: IssueHoverReference, signal: AbortSignal) => Promise<IssueHoverOutcome>, onFailure?: (reference: IssueHoverReference, reason: unknown) => void) {
   const id = `issue-hover-${useId()}`
   const target = shallowRef<IssueHoverTarget | null>(null)
   const outcome = shallowRef<IssueHoverOutcome | null>(null)
@@ -58,8 +58,8 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
         cache.set(identity, { outcome: result, expires: Date.now() + ISSUE_HOVER.cacheTtlMs })
       }
       return result
-    }).catch(() => {
-      if (!controller.signal.aborted && revision === cacheRevision) onFailure?.(reference)
+    }).catch((reason: unknown) => {
+      if (!controller.signal.aborted && revision === cacheRevision) onFailure?.(reference, reason)
       return { kind: 'unavailable' as const, ...reference, reason: 'network' as const }
     }).finally(() => {
       if (controller.signal.aborted) signal?.removeEventListener('abort', onAbort)

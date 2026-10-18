@@ -1,5 +1,6 @@
 from pathlib import Path
 import re
+import tomllib
 import unittest
 
 
@@ -23,8 +24,22 @@ class CargoCacheKeyTests(unittest.TestCase):
         self.assertGreater(len(actual), 0)
         self.assertEqual(actual, expected)
         self.assertEqual(len(set(actual.values())), len(actual))
-        self.assertIn("const RUST_IMAGE = 'rust:1.98-bookworm'", source)
+        self.assertIn('const RUST_IMAGE = `rust:${RUST_TOOLCHAIN}-bookworm`', source)
         self.assertIn("const CARGO_CACHE_PREFIX = `ngg-cargo-target-${RUST_IMAGE.split('-')[0].replace(':', '-')}`", source)
+
+    def test_package_toolchain_matches_manifest_and_subprocesses(self):
+        source = SOURCE.read_text()
+        toolchain = tomllib.loads((SOURCE.parents[2] / 'rust-toolchain.toml').read_text())
+        version = re.search(r"^const RUST_TOOLCHAIN = '([^']+)'$", source, re.MULTILINE)
+        self.assertIsNotNone(version)
+        self.assertEqual(version.group(1), toolchain['toolchain']['channel'])
+        self.assertIn('const RUST_IMAGE = `rust:${RUST_TOOLCHAIN}-bookworm`', source)
+        installer = re.search(r'private withInstalledToolchain\(.*?\n  \}', source, re.DOTALL)
+        self.assertIsNotNone(installer)
+        pin = ".withEnvVariable('RUSTUP_TOOLCHAIN', RUST_TOOLCHAIN)"
+        self.assertIn(pin, installer.group())
+        self.assertLess(installer.group().index(pin),
+                        installer.group().index(".withExec(['cargo', '--version'])"))
 
     def test_run_values_never_enter_cache_volume_keys(self):
         source = SOURCE.read_text()

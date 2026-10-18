@@ -30,19 +30,19 @@ type DestructiveConfirmationResult = { kind: 'success' } | { kind: 'failure'; fa
 export const useDestructiveConfirmationStore = defineStore('destructiveConfirmation', {
   actions: {
     warn(repoPath: string | null, operation: ConfirmationOperation, consequence: OperationConsequence | null = null): void {
-      const subject = JSON.stringify([repoPath, operation])
+      const subjectOperation = operation.kind === 'revertCommit'
+        ? { kind: operation.kind, commitOid: operation.commitOid }
+        : operation
       const messages = useMessagesStore()
-      messages.add({ key: `${DESTRUCTIVE_CONFIRMATION_WARNING_KEY}:${subject}`,
-        identity: { kind: 'message', subject }, severity: 'warning',
-        source: destructiveConfirmationTitle(operation), text: DESTRUCTIVE_CONFIRMATION_COPY.warning }, { toast: false })
-      const specific = [
+      const warnings = [
+        DESTRUCTIVE_CONFIRMATION_COPY.warning,
         ...(operation.kind === 'deleteLocalBranch' && !operation.merged
           ? [LOCAL_DELETE_COPY.unmerged(operation.branchName, operation.checkedRef)] : []),
         ...(consequence?.truncated ? [DESTRUCTIVE_CONFIRMATION_COPY.truncated] : []),
         ...(consequence?.blockers.map(consequenceBlockerSentence) ?? []),
       ]
-      for (const warning of specific) {
-        const warningSubject = JSON.stringify([repoPath, operation, warning])
+      for (const warning of warnings) {
+        const warningSubject = JSON.stringify([repoPath, subjectOperation, warning])
         const key = `${DESTRUCTIVE_CONFIRMATION_WARNING_KEY}:${warningSubject}`
         if (messages.items.some(item => item.key === key && item.text === warning)) continue
         messages.add({ key, identity: { kind: 'message', subject: warningSubject }, severity: 'warning',

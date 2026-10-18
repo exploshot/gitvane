@@ -256,6 +256,7 @@ impl AgentRunner for FailingConcurrentAuthorRunner {
                             events: Mutex::new(Some(receiver)),
                         },
                         _sender: sender,
+                        entered: None,
                         stops,
                     }),
                 )
@@ -575,7 +576,7 @@ impl AgentRunner for FlowAuthorRunner {
 struct SuspendedGuest {
     inner: CompletedGuest,
     _sender: mpsc::Sender<SessionEvent>,
-    entered: Arc<Notify>,
+    entered: Option<Arc<Notify>>,
     stops: Arc<AtomicUsize>,
 }
 
@@ -598,7 +599,9 @@ impl MicroVmBackendHandle for SuspendedGuest {
 
     fn take_events(&self) -> Result<mpsc::Receiver<SessionEvent>> {
         let events = self.inner.take_events()?;
-        self.entered.notify_one();
+        if let Some(entered) = &self.entered {
+            entered.notify_one();
+        }
         Ok(events)
     }
 
@@ -632,7 +635,7 @@ impl AgentRunner for SuspendedAgentRunner {
             let guest = SuspendedGuest {
                 inner: CompletedGuest { session_id, status, events: Mutex::new(Some(receiver)) },
                 _sender: sender,
-                entered,
+                entered: Some(entered),
                 stops,
             };
             RunHandle::micro_vm(context.run_id, context.attempt, Box::new(guest))

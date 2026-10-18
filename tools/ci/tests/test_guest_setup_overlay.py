@@ -93,6 +93,7 @@ static int fail_overlay_directory;
 static int opaque_overlay;
 static int fail_overlay_commit;
 static int fail_overlay_rollback;
+static int fail_overlay_cleanup;
 static int commit_failed;
 static int rollback_failures;
 static int overlay_installs;
@@ -176,14 +177,22 @@ static int fake_renameat(int from, const char *source, int to, const char *name)
         errno = EIO;
         return -1;
     }
-    if (fail_overlay_commit) {
-        if (targets_worktree && ++overlay_installs == 2) {
-            commit_failed = 1;
-            errno = EIO;
-            return -1;
-        }
+    if (targets_worktree && ++overlay_installs == 2 && fail_overlay_commit) {
+        commit_failed = 1;
+        errno = EIO;
+        return -1;
     }
     return renameat(from, source, to, name);
+}
+static int fake_unlinkat(int directory, const char *name, int flags)
+{
+    if (fail_overlay_cleanup && overlay_installs > 0
+        && strcmp(name, "tracked.txt") == 0) {
+        fail_overlay_cleanup = 0;
+        errno = EIO;
+        return -1;
+    }
+    return unlinkat(directory, name, flags);
 }
 static int mapped_path(const char *guest, char *host, size_t size)
 {
@@ -326,6 +335,7 @@ static int fake_mount(const char *source, const char *target,
 #define symlinkat fake_symlinkat
 #define openat fake_openat
 #define renameat fake_renameat
+#define unlinkat fake_unlinkat
 ''', setup, r'''
 #undef open
 #undef fopen
@@ -339,6 +349,7 @@ static int fake_mount(const char *source, const char *target,
 #undef symlinkat
 #undef openat
 #undef renameat
+#undef unlinkat
 static int guest_path(const char *name, char *host, size_t size)
 {
     if (overlay_namespace != mount_namespace) { return -1; }
@@ -494,6 +505,12 @@ int main(int argc, char **argv)
                 if (!commit_failed) { return 65; }
                 if (rollback_failures == 0) { return 66; }
                 return merged == -2 ? 0 : 67;
+            }
+            if (strcmp(argv[3], "cleanup-failure") == 0) {
+                if (agent_write("tracked.txt", "replacement") != 0) { return 64; }
+                fail_overlay_cleanup = 1;
+                int merged = sync_agent_overlay(getpid());
+                return merged == 1 && overlay_installs == 1 ? 0 : 65;
             }
             if (strcmp(argv[3], "copy-read-failure") == 0
                 || strcmp(argv[3], "copy-write-failure") == 0) {
@@ -836,7 +853,39 @@ class GuestSetupOverlayTests(unittest.TestCase):
                 'static int send_inbox_doorbell(', 1)[0].split('if (dropped > 0)', 1)[1]
             self.assertLess(service.index('sync_agent_overlay(child)'),
                             service.index('uint8_t terminal['))
-            self.assertIn('residue(cgroup) || merge_failed', service)
+            self.assertIn('residue(cgroup) || merge_result != 0', service)
+
+    def test_post_commit_cleanup_failure_reports_residue_without_failing_edits(self):
+        compiler = shutil.which('cc')
+        self.assertIsNotNone(compiler)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'worktree').mkdir()
+            (root / 'worktree/tracked.txt').write_text('original')
+            (root / 'run/gitvane').mkdir(parents=True)
+            upper = root / 'scratch/agent-setup-output/upper'
+            upper.mkdir(parents=True, mode=0o700)
+            upper.parent.chmod(0o700)
+            (upper / 'installed.txt').write_text('setup dependency')
+            (upper.parent / 'complete').write_text('1')
+            program = root / 'overlay-harness'
+            built = subprocess.run(
+                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+                 '-x', 'c', '-', '-o', str(program)],
+                input=setup_harness_source(), text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(built.returncode, 0, built.stderr)
+            result = subprocess.run([str(program), str(root), 'restore',
+                                     'cleanup-failure'],
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((root / 'worktree/tracked.txt').read_text(), 'replacement')
+            agents = list(upper.parent.glob('agent-*'))
+            self.assertEqual(len(agents), 1)
+            service = SERVICE.read_text().split('static int execute(', 1)[1].split(
+                'static int send_inbox_doorbell(', 1)[0]
+            self.assertIn('if (merge_result < 0) { code = 126; }', service)
+            self.assertIn('residue(cgroup) || merge_result != 0', service)
 
     def test_restored_setup_without_recorded_output_refuses_agent(self):
         compiler = shutil.which('cc')

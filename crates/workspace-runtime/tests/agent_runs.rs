@@ -801,13 +801,13 @@ impl AgentRunner for EnvironmentDecisionRunner {
             let environment = context.environment.expect("environment plan");
             let restored = context.restored_environment_key.is_some();
             if evict_after_lookup {
-                environment
-                    .cache
-                    .rebuild(context.restored_environment_key.as_deref().expect("selected key"))?;
+                environment.cache.rebuild(
+                    context.restored_environment_key.as_ref().expect("selected key").key(),
+                )?;
             }
             let setup = environment
                 .with_scratch_capacity(configured_resource_limits()?.scratch_bytes())
-                .setup_required(context.restored_environment_key.as_deref())?;
+                .setup_required(context.restored_environment_key.as_ref())?;
             decisions.lock().expect("decisions").push((restored, setup));
             Err(Error::AgentRun {
                 reason: AgentRunError::RunnerLost { run_id: context.run_id.to_hex() },

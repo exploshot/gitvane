@@ -1514,18 +1514,20 @@ static int sync_agent_overlay(pid_t child)
     if (upper >= 0) { close(upper); }
     if (run >= 0) { close(run); }
     int committed = prepared ? commit_overlay_changes(worktree, next, old, changes) : -1;
-    prepared = prepared && committed == 0;
-    if (prepared) { prepared = remove_overlay_entry(output, name) == 0; }
+    int cleanup_residue = 0;
+    if (committed == 0 && remove_overlay_entry(output, name) != 0) {
+        cleanup_residue = 1;
+    }
     if (next >= 0) { close(next); }
     if (old >= 0) { close(old); }
     if (staging >= 0) { close(staging); }
-    if (stage_created && committed != -2 && (committed != 0 || prepared)) {
-        if (remove_overlay_entry(worktree, stage) != 0) { prepared = 0; }
+    if (stage_created && committed != -2) {
+        if (remove_overlay_entry(worktree, stage) != 0) { cleanup_residue = 1; }
     }
     if (worktree >= 0) { close(worktree); }
     if (output >= 0) { close(output); }
     free_overlay_changes(changes);
-    return prepared ? 0 : committed == -2 ? -2 : -1;
+    return committed == 0 ? cleanup_residue : committed == -2 ? -2 : -1;
 }
 
 static int stop_task_cgroup(const char *cgroup)
@@ -1884,7 +1886,7 @@ static int execute(int channel, const struct task *task, int input_channel)
         if (!exited && kill(child, SIGKILL) != 0 && errno != ESRCH) { return -1; }
         if (!exited && waitpid(child, NULL, 0) < 0) { return -1; }
         if (task->agent_overlay
-            && (stop_task_cgroup(cgroup) != 0 || sync_agent_overlay(child) != 0)) {
+            && (stop_task_cgroup(cgroup) != 0 || sync_agent_overlay(child) < 0)) {
             return -1;
         }
         if (cancelled) {
@@ -1909,14 +1911,13 @@ static int execute(int channel, const struct task *task, int input_channel)
     int code = WIFEXITED(status) ? WEXITSTATUS(status)
         : WIFSIGNALED(status) ? -WTERMSIG(status) : -1;
     if (process_cap_exceeded(cgroup) != 0) { code = PROCESS_CAP_EXIT_CODE; }
-    int merge_failed = 0;
-    if (task->agent_overlay
-        && (stop_task_cgroup(cgroup) != 0 || sync_agent_overlay(child) != 0)) {
-        code = 126;
-        merge_failed = 1;
+    int merge_result = 0;
+    if (task->agent_overlay) {
+        merge_result = stop_task_cgroup(cgroup) == 0 ? sync_agent_overlay(child) : -1;
+        if (merge_result < 0) { code = 126; }
     }
     uint8_t terminal[EXIT_FRAME_BYTES] = { EXIT_FRAME_KIND, 0, 0, 0, 0,
-        (uint8_t)(residue(cgroup) || merge_failed) };
+        (uint8_t)(residue(cgroup) || merge_result != 0) };
     if (task->setup && code == 0) {
         int marker = open(SETUP_COMPLETE_MARKER,
             O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);

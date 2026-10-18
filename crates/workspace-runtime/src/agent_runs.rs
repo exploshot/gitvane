@@ -3089,11 +3089,7 @@ impl RunServices {
                     crate::agent_run_microvm::configured_resource_limits()?.scratch_bytes();
                 let key =
                     AgentEnvironmentRun::scratch_snapshot_key(&environment.snapshot_key, capacity);
-                if environment.cache.contains(&key)? && environment.cache.setup_recorded(&key)? {
-                    Some(key)
-                } else {
-                    None
-                }
+                environment.cache.select_setup_snapshot(&key)?
             }
             _ => None,
         };

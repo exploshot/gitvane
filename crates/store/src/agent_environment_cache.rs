@@ -46,6 +46,18 @@ struct SnapshotRecord {
     sha256: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelectedAgentEnvironmentSnapshot {
+    key: String,
+    sha256: String,
+}
+
+impl SelectedAgentEnvironmentSnapshot {
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+}
+
 pub struct AgentEnvironmentCache {
     directory: PathBuf,
     budget_bytes: u64,
@@ -219,6 +231,10 @@ impl AgentEnvironmentCache {
         let Some(record) = self.read_record(key)? else {
             return Ok(false);
         };
+        self.image_matches_record(key, &record)
+    }
+
+    fn image_matches_record(&self, key: &str, record: &SnapshotRecord) -> Result<bool> {
         let image = self.directory.join(image_name(key));
         match fs::symlink_metadata(&image) {
             Ok(_) => {}
@@ -242,11 +258,45 @@ impl AgentEnvironmentCache {
         Ok(format!("{:x}", hasher.finalize()) == record.sha256)
     }
 
+    pub fn select_setup_snapshot(
+        &self,
+        key: &str,
+    ) -> Result<Option<SelectedAgentEnvironmentSnapshot>> {
+        if !valid_key(key) {
+            return Err(failure("key", "invalid snapshot key"));
+        }
+        let _lock = self.lock()?;
+        let Some(record) = self.read_record(key)? else {
+            return Ok(None);
+        };
+        if !self.image_matches_record(key, &record)? || !self.setup_recorded_unlocked(key)? {
+            return Ok(None);
+        }
+        Ok(Some(SelectedAgentEnvironmentSnapshot { key: key.to_owned(), sha256: record.sha256 }))
+    }
+
+    pub fn selected_snapshot_available(
+        &self,
+        selected: &SelectedAgentEnvironmentSnapshot,
+    ) -> Result<bool> {
+        let _lock = self.lock()?;
+        let Some(record) = self.read_record(selected.key())? else {
+            return Ok(false);
+        };
+        Ok(record.sha256 == selected.sha256
+            && self.image_matches_record(selected.key(), &record)?
+            && self.setup_recorded_unlocked(selected.key())?)
+    }
+
     pub fn setup_recorded(&self, key: &str) -> Result<bool> {
         if !valid_key(key) {
             return Err(failure("key", "invalid snapshot key"));
         }
         let _lock = self.lock()?;
+        self.setup_recorded_unlocked(key)
+    }
+
+    fn setup_recorded_unlocked(&self, key: &str) -> Result<bool> {
         let path = self.directory.join(setup_name(key));
         match fs::symlink_metadata(&path) {
             Ok(_) => {
@@ -371,6 +421,27 @@ impl AgentEnvironmentCache {
         key: &str,
         destination: &mut File,
     ) -> Result<Option<File>> {
+        self.restore_into_with_source_checked(key, None, destination)
+    }
+
+    pub fn restore_selected_into_with_source(
+        &self,
+        selected: &SelectedAgentEnvironmentSnapshot,
+        destination: &mut File,
+    ) -> Result<Option<File>> {
+        self.restore_into_with_source_checked(
+            selected.key(),
+            Some(selected.sha256.as_str()),
+            destination,
+        )
+    }
+
+    fn restore_into_with_source_checked(
+        &self,
+        key: &str,
+        expected_sha256: Option<&str>,
+        destination: &mut File,
+    ) -> Result<Option<File>> {
         if !valid_key(key) {
             return Err(failure("key", "invalid snapshot key"));
         }
@@ -378,6 +449,9 @@ impl AgentEnvironmentCache {
         let Some(record) = self.read_record(key)? else {
             return Ok(None);
         };
+        if expected_sha256.is_some_and(|expected| expected != record.sha256.as_str()) {
+            return Ok(None);
+        }
         let path = self.directory.join(image_name(key));
         match fs::symlink_metadata(&path) {
             Ok(_) => {}

@@ -93,6 +93,27 @@ fn restored_source_stays_open_after_cache_eviction() {
 }
 
 #[test]
+fn selected_setup_image_rejects_republished_record_and_image() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = AgentEnvironmentCache::with_budget(root.path(), 10).unwrap();
+    let image = root.path().join("source.img");
+    fs::write(&image, b"123456").unwrap();
+    cache.publish(FIRST_KEY, &image).unwrap();
+    cache.record_setup(FIRST_KEY).unwrap();
+    let selected = cache.select_setup_snapshot(FIRST_KEY).unwrap().unwrap();
+    fs::write(&image, b"abcdef").unwrap();
+    cache.publish(FIRST_KEY, &image).unwrap();
+    assert!(cache.contains(FIRST_KEY).unwrap());
+    assert!(cache.setup_recorded(FIRST_KEY).unwrap());
+    assert!(!cache.selected_snapshot_available(&selected).unwrap());
+    let destination = root.path().join("destination.img");
+    let mut restored = File::create(&destination).unwrap();
+    restored.set_len(6).unwrap();
+    assert!(cache.restore_selected_into_with_source(&selected, &mut restored).unwrap().is_none());
+    assert_eq!(fs::read(destination).unwrap(), vec![0; 6]);
+}
+
+#[test]
 fn setup_record_tracks_key_and_is_removed_by_rebuild_and_prune() {
     let root = tempfile::tempdir().unwrap();
     let cache = AgentEnvironmentCache::with_budget(root.path(), 10).unwrap();

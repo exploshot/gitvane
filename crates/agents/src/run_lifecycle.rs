@@ -674,7 +674,7 @@ pub struct RunContext {
     pub lane_launch: Option<LaneLaunch>,
     pub guest_mcp: Option<GuestMcpAdmission>,
     pub environment: Option<AgentEnvironmentRun>,
-    pub restored_environment_key: Option<String>,
+    pub restored_environment_key: Option<store::SelectedAgentEnvironmentSnapshot>,
 }
 
 pub struct AgentEnvironmentRun {
@@ -818,17 +818,17 @@ impl AgentEnvironmentRun {
         Ok(self)
     }
 
-    pub fn setup_required(&self, restored_key: Option<&str>) -> Result<bool> {
-        let Some(restored_key) = restored_key else {
+    pub fn setup_required(
+        &self,
+        restored: Option<&store::SelectedAgentEnvironmentSnapshot>,
+    ) -> Result<bool> {
+        let Some(restored) = restored else {
             return Ok(true);
         };
-        if restored_key != self.snapshot_key.as_str() {
+        if restored.key() != self.snapshot_key.as_str() {
             return Ok(true);
         }
-        if !self.cache.contains(&self.snapshot_key)? {
-            return Ok(true);
-        }
-        Ok(!self.cache.setup_recorded(&self.snapshot_key)?)
+        Ok(!self.cache.selected_snapshot_available(restored)?)
     }
 }
 

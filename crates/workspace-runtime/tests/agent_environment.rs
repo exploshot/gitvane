@@ -722,12 +722,12 @@ fn setup_skip_requires_matching_verified_restored_snapshot() {
     assert!(plan.setup_required(None).unwrap());
     cache.record_setup(&plan.snapshot_key).unwrap();
     assert!(plan.setup_required(None).unwrap());
-    assert!(plan.setup_required(Some(&plan.snapshot_key)).unwrap());
+    assert!(cache.select_setup_snapshot(&plan.snapshot_key).unwrap().is_none());
     let image = directory.path().join("setup.img");
     std::fs::write(&image, b"snapshot").unwrap();
     cache.publish(&plan.snapshot_key, &image).unwrap();
-    assert!(!plan.setup_required(Some(&plan.snapshot_key)).unwrap());
-    assert!(plan.setup_required(Some(&"b".repeat(64))).unwrap());
+    let selected = cache.select_setup_snapshot(&plan.snapshot_key).unwrap().unwrap();
+    assert!(!plan.setup_required(Some(&selected)).unwrap());
     let changed = AgentEnvironmentRun {
         snapshot_key: "b".repeat(64),
         setup: Vec::new(),
@@ -739,7 +739,7 @@ fn setup_skip_requires_matching_verified_restored_snapshot() {
         cache,
         staged_inputs: None,
     };
-    assert!(changed.setup_required(None).unwrap());
+    assert!(changed.setup_required(Some(&selected)).unwrap());
 }
 
 #[test]
@@ -769,8 +769,9 @@ fn changed_scratch_capacity_misses_recorded_setup_snapshot() {
     std::fs::write(&image, b"snapshot").unwrap();
     cache.publish(&original.snapshot_key, &image).unwrap();
     cache.record_setup(&original.snapshot_key).unwrap();
-    assert!(!original.setup_required(Some(&original.snapshot_key)).unwrap());
-    assert!(changed.setup_required(Some(&original.snapshot_key)).unwrap());
+    let selected = cache.select_setup_snapshot(&original.snapshot_key).unwrap().unwrap();
+    assert!(!original.setup_required(Some(&selected)).unwrap());
+    assert!(changed.setup_required(Some(&selected)).unwrap());
     assert!(!cache.contains(&changed.snapshot_key).unwrap());
 }
 

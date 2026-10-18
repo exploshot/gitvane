@@ -18,7 +18,7 @@ use shared_errors::{
     AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result, TeardownResidue,
     microvm::ResidueKind,
 };
-use store::AgentEnvironmentCache;
+use store::{AgentEnvironmentCache, SelectedAgentEnvironmentSnapshot};
 
 const MAX_BASE_IMAGE_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 const MAX_SCRATCH_BYTES: u64 = 64 * 1024 * 1024 * 1024;
@@ -283,13 +283,14 @@ impl ScratchLayer {
     pub fn restore_environment(
         &self,
         cache: &AgentEnvironmentCache,
-        key: &str,
+        selected: &SelectedAgentEnvironmentSnapshot,
     ) -> Result<Option<File>> {
         let unavailable =
             || Error::AgentRun { reason: AgentRunError::EnvironmentRestoreUnavailable };
         let mut destination = self.scratch.try_clone().map_err(|_| unavailable())?;
-        let Some(source) =
-            cache.restore_into_with_source(key, &mut destination).map_err(|_| unavailable())?
+        let Some(source) = cache
+            .restore_selected_into_with_source(selected, &mut destination)
+            .map_err(|_| unavailable())?
         else {
             return Ok(None);
         };

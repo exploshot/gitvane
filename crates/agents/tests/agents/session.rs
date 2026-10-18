@@ -1749,6 +1749,7 @@ enum Failure {
 enum RestoreCacheChange {
     Evict(Arc<AgentEnvironmentCache>, String),
     Corrupt(PathBuf, Vec<u8>),
+    Republish(Arc<AgentEnvironmentCache>, String, PathBuf, Vec<u8>),
 }
 
 type LateRestoreChange = Arc<Mutex<Option<(PathBuf, Vec<u8>)>>>;
@@ -1793,6 +1794,10 @@ impl SessionBackend for FakeBackend {
                 RestoreCacheChange::Evict(cache, key) => cache.rebuild(&key)?,
                 RestoreCacheChange::Corrupt(path, bytes) => {
                     fs::write(path, bytes).expect("change published image");
+                }
+                RestoreCacheChange::Republish(cache, key, path, bytes) => {
+                    fs::write(&path, bytes).expect("write replacement image");
+                    cache.publish(&key, &path)?;
                 }
             }
         }
@@ -4671,6 +4676,7 @@ enum RestoreChangeKind {
     Evict,
     Corrupt,
     LateCorrupt,
+    Republish,
 }
 
 async fn launch_with_published_setup_image(change: RestoreChangeKind) {
@@ -4742,6 +4748,17 @@ async fn launch_with_published_setup_image(change: RestoreChangeKind) {
                 corrupt,
             ));
         }
+        RestoreChangeKind::Republish => {
+            let mut replacement = bytes.clone();
+            replacement[SETUP_MARKER_OFFSET] ^= SETUP_MARKER_BYTE;
+            *fixture.change_before_restore.lock().expect("cache change") =
+                Some(RestoreCacheChange::Republish(
+                    Arc::clone(&cache),
+                    snapshot_key.clone(),
+                    image.clone(),
+                    replacement,
+                ));
+        }
     }
     let context = RunContext {
         run_id: fixture.spec.description().run_id,
@@ -4800,7 +4817,7 @@ async fn launch_with_published_setup_image(change: RestoreChangeKind) {
             cache: Arc::clone(&cache),
             staged_inputs: None,
         }),
-        restored_environment_key: Some(snapshot_key.clone()),
+        restored_environment_key: cache.select_setup_snapshot(&snapshot_key).expect("selection"),
     };
     let artifacts = if change == RestoreChangeKind::LateCorrupt {
         fs::write(fixture._root.path().join("kernel"), WORKER_KERNEL_BYTES).expect("plan kernel");
@@ -4877,6 +4894,12 @@ async fn changed_setup_image_before_scratch_copy_runs_setup_cold() {
 #[tokio::test]
 async fn changed_setup_image_after_scratch_copy_runs_setup_cold() {
     launch_with_published_setup_image(RestoreChangeKind::LateCorrupt).await;
+}
+
+#[cfg(target_arch = "x86_64")]
+#[tokio::test]
+async fn republished_setup_image_before_scratch_copy_runs_setup_cold() {
+    launch_with_published_setup_image(RestoreChangeKind::Republish).await;
 }
 
 async fn setup_start_refusal(reply: Vec<u8>, stop_fails: bool) -> Error {

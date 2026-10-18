@@ -26,7 +26,10 @@ use shared_types::microvm::{
     SessionEvent, TeardownReport, TeardownResidue, read_bounded_sha256,
 };
 use shared_types::user_guest_layer::UserLayerAttachment;
-use store::{AgentEnvironmentCache, MicroVmRecord, NewMicroVmRecord, SqlStore};
+use store::{
+    AgentEnvironmentCache, MicroVmRecord, NewMicroVmRecord, SelectedAgentEnvironmentSnapshot,
+    SqlStore,
+};
 use tokio::sync::{Semaphore, mpsc, watch};
 
 use crate::guest_mcp::{GuestMcpLaunch, GuestMcpRun, GuestMcpVm, prepare_guest_servers};
@@ -1074,7 +1077,7 @@ pub struct SessionSpec {
     egress_account_id: Option<shared_types::account_registry::AccountId>,
     network_policy: Option<Vec<String>>,
     selected_cli_profile: Option<SelectedCliProfile>,
-    restored_environment: Option<(Arc<AgentEnvironmentCache>, String)>,
+    restored_environment: Option<(Arc<AgentEnvironmentCache>, SelectedAgentEnvironmentSnapshot)>,
     restored_source: Option<std::fs::File>,
 }
 
@@ -1130,8 +1133,12 @@ impl SessionSpec {
         self
     }
 
-    fn with_restored_environment(mut self, cache: Arc<AgentEnvironmentCache>, key: String) -> Self {
-        self.restored_environment = Some((cache, key));
+    fn with_restored_environment(
+        mut self,
+        cache: Arc<AgentEnvironmentCache>,
+        selected: SelectedAgentEnvironmentSnapshot,
+    ) -> Self {
+        self.restored_environment = Some((cache, selected));
         self
     }
 
@@ -1774,12 +1781,12 @@ impl MicroVmSession {
             share,
             scratch,
         );
-        let restored_source = if let Some((cache, key)) = spec.restored_environment.as_ref() {
+        let restored_source = if let Some((cache, selected)) = spec.restored_environment.as_ref() {
             let restored = guard
                 .scratch
                 .as_ref()
                 .ok_or_else(|| failed(MicroVmStage::Preflight, &preflight_id))?
-                .restore_environment(cache, key);
+                .restore_environment(cache, selected);
             match restored {
                 Ok(restored) => restored,
                 Err(error) => return guard.abort(error).await,
@@ -4534,7 +4541,7 @@ impl AgentRunner for MicroVmRunner {
             }
             let setup_required = match environment.as_ref() {
                 Some(environment) => {
-                    environment.setup_required(restored_environment_key.as_deref())?
+                    environment.setup_required(restored_environment_key.as_ref())?
                 }
                 None => false,
             };
@@ -4561,10 +4568,10 @@ impl AgentRunner for MicroVmRunner {
                 && let Some(environment) = environment.as_ref()
                 && !environment.setup.is_empty()
             {
-                spec = spec.with_restored_environment(
-                    Arc::clone(&environment.cache),
-                    environment.snapshot_key.clone(),
-                );
+                let selected = restored_environment_key.ok_or(Error::AgentRun {
+                    reason: AgentRunError::EnvironmentRestoreUnavailable,
+                })?;
+                spec = spec.with_restored_environment(Arc::clone(&environment.cache), selected);
             }
             let attempt = context.attempt;
             let (session, events) = MicroVmSession::start(spec, services).await?;

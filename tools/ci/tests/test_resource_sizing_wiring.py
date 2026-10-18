@@ -298,7 +298,9 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertIn('reportAll: true', shards)
         self.assertIn('Number(population[3]) !== Number(population[2])', shards)
         runner = (ROOT / 'tools/ci/sharded_cargo_tests.py').read_text()
-        self.assertNotIn('--test-threads=1', runner)
+        self.assertIn("SERIAL_TEST_BINARIES = frozenset({('providers-remote', 'ssh_bootstrap')})", runner)
+        self.assertIn("if (binary['package'], binary['target']) in SERIAL_TEST_BINARIES:", runner)
+        self.assertEqual(runner.count("command.append('--test-threads=1')"), 1)
 
     def test_tauri_mcp_rust_uses_its_isolated_volume(self):
         source = SOURCE.read_text()

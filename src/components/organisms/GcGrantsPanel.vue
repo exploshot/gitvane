@@ -7,8 +7,9 @@ import GcGrantRevocationConfirmation from '@/components/molecules/GcGrantRevocat
 import GcGrantRow from '@/components/molecules/GcGrantRow.vue'
 import GcRepositoryUnavailableState from '@/components/molecules/GcRepositoryUnavailableState.vue'
 import type { IpcError } from '@/types/generated/bindings'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { isNonFailureOperation, isTransientBusy } from '@/utils/ipcError'
 import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
 const props = defineProps<{
   grants: T[]
@@ -33,14 +34,12 @@ const props = defineProps<{
 const pendingRevoke = shallowRef<T | null>(null)
 const revocationPending = ref(false)
 const listingStarted = ref(false)
-const backgroundTasks = useBackgroundTasksStore()
-
 useStoreStatusTask({ kind: 'component-progress', active: () => listingStarted.value || props.loading,
   subject: () => props.loadingText,
-  failure: () => props.loadError?.message ?? null, failureCode: () => props.loadError?.code ?? null,
-  retry: () => ({ available: () => !props.loading, run: () => { void loadGrants() } }) })
-
-backgroundTasks.observeNotices(() => props.staleIdentity, identity => identity === null ? [] : [{
+  failure: () => isNonFailureOperation(props.loadError) || isTransientBusy(props.loadError)
+    ? null : props.loadError?.message ?? null,
+  publishMessage: false })
+useBackgroundTasksStore().observeNotices(() => props.staleIdentity, identity => identity === null ? [] : [{
   kind: 'warning', start: { kind: 'component-progress', subject: props.loadingText,
     identityKey: identity }, message: props.staleNotice,
 }])

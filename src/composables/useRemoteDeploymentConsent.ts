@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { getCurrentScope, onScopeDispose, ref } from 'vue'
 
 import { worktreeError } from '@/composables/useWorktrees'
 import { REMOTE_CONSENT_COPY as copy, remoteConsentPrepareErrorMessage, remoteDeploymentConsentKey } from '@/constants/remoteDeploymentConsent'
@@ -14,6 +14,8 @@ import type {
 } from '@/types/generated/bindings'
 
 export function useRemoteDeploymentConsent() {
+  let disposed = false
+  let listGeneration = 0
   let prepareGeneration = 0
   let activeTargetKey: string | null = null
   let activePrepareTask: BackgroundTaskId | null = null
@@ -165,20 +167,17 @@ export function useRemoteDeploymentConsent() {
   }
 
   async function list(): Promise<void> {
+    const generation = ++listGeneration
+    const current = () => !disposed && generation === listGeneration
     listing.value = true
     listError.value = null
     try {
-      const result = await retryTransientRead(() => commands.listRemoteDeploymentConsent())
+      const result = await useRemoteWorkersStore().readRemoteConsentGrants(current)
+      if (!current()) return
       if (result.status === 'error') { listError.value = result.error; return }
       grants.value = result.data.grants
-      for (const message of useMessagesStore().items) {
-        if (message.key.startsWith('remote-consent-grants:unreadable:')) useMessagesStore().dismiss(message.id)
-      }
-      if (result.data.unreadableCount > 0) useRemoteWorkersStore().reportUnreadableRemoteConsentGrants(result.data.unreadableCount)
-    } catch (reason: unknown) {
-      listError.value = worktreeError(reason)
     } finally {
-      listing.value = false
+      if (current()) listing.value = false
     }
   }
 
@@ -187,28 +186,20 @@ export function useRemoteDeploymentConsent() {
     staleKey.value = null
     listError.value = null
     try {
-      const result = await commands.revokeRemoteDeploymentConsent(target)
+      const result = await useRemoteWorkersStore().revokeRemoteConsentGrant(target, key)
       if (result.status === 'error') {
         listError.value = result.error
-        if (!isNonFailureOperation(result.error) && !isTransientBusy(result.error)) {
-          useRemoteWorkersStore().reportRemoteConsentGrantRevocationFailure(key, result.error.message)
-        }
         return false
       }
       if (!result.data) staleKey.value = key
       await list()
-      if (result.data) useMessagesStore().dismissKey(`remote-consent-grants:revoke:${key}`)
       return result.data
-    } catch (reason: unknown) {
-      listError.value = worktreeError(reason)
-      if (!isNonFailureOperation(listError.value) && !isTransientBusy(listError.value)) {
-        useRemoteWorkersStore().reportRemoteConsentGrantRevocationFailure(key, listError.value.message)
-      }
-      return false
     } finally {
       revokingKey.value = null
     }
   }
+
+  if (getCurrentScope() !== undefined) onScopeDispose(() => { disposed = true; listGeneration += 1 })
 
   return {
     preparing, request, prepare, invalidatePrepare, matchesRequest,

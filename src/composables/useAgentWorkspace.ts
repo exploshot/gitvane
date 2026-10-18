@@ -120,6 +120,9 @@ const selectedRun = computed(() => agentRuns.phase !== 'ready' || selectedRunId.
   || agentRuns.repositoryPath !== repository.repoPath ? null : agentRuns.runs[selectedRunId.value] ?? null)
 const selectedRunUnavailable = computed(() => selectedRunId.value !== null
   && agentRuns.phase !== 'loading' && selectedRun.value === null)
+watch([selectedRunId, selectedRunUnavailable, () => repository.repoPath], ([runId, , path]) => {
+  agentRuns.reconcileSelectedRun(path, runId)
+}, { immediate: true })
 const detail = computed(() => history.value.phase === 'ready' && selectedRun.value !== null ? history.value.detail : null)
 let egressGeneration = 0
 const partialHistory = computed(() => detail.value !== null

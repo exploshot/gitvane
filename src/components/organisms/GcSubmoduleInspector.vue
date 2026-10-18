@@ -11,18 +11,16 @@ import { dismissOidCopyFailure, reportOidCopyFailure } from '@/composables/repor
 import GcSubtreeList from '@/components/organisms/GcSubtreeList.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { submoduleCheckoutDetail } from '@/composables/useSubmodules'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useSubmoduleOperationsStore } from '@/stores/submoduleOperations'
 import type { SubmoduleLoadState } from '@/composables/useSubmodules'
 import {
   SUBMODULE_CHECKOUT_LABELS,
   SUBMODULE_COPY as copy,
   SUBMODULE_DIRTY_LABELS,
-  SUBMODULE_DIRTY_UNKNOWN_LABELS,
   SUBMODULE_HEAD_LABELS,
   SUBMODULE_HEAD_PIN_LABELS,
   SUBMODULE_INDEX_PIN_LABELS,
   SUBMODULE_PRESENCE_LABELS,
-  SUBMODULE_REFUSAL_LABELS,
   SUBMODULE_UNINITIALIZED_PRESENCE_KINDS,
   SUBMODULE_URL_SCHEME_LABELS,
 } from '@/constants/submodules'
@@ -53,39 +51,15 @@ const entry = computed(() => props.inspection?.entry ?? props.entry)
 const checkout = computed(() => props.inspection === null ? null : props.inspection.checkout)
 const available = computed(() => props.inspection === null ? null : submoduleCheckoutDetail(props.inspection.checkout))
 const dirty = computed(() => available.value?.dirty ?? null)
-const backgroundTasks = useBackgroundTasksStore()
-const dirtyUnknown = computed(() => dirty.value?.kind === 'unknown' ? SUBMODULE_DIRTY_UNKNOWN_LABELS[dirty.value.reason] : null)
-const refusal = computed(() => {
-  const presence = entry.value?.presence
-  if (presence?.kind === 'refused') return SUBMODULE_REFUSAL_LABELS[presence.reason]
-  const state = checkout.value
-  return state?.kind === 'refused' ? SUBMODULE_REFUSAL_LABELS[state.reason] : null
-})
-backgroundTasks.observeNotices(() => dirtyUnknown.value, reason => reason ? [{
-  kind: 'warning', start: { kind: 'component-progress', repoPath: props.repoPath ?? null,
-    subject: copy.inspector, identityKey: `${props.path}:dirty` }, message: reason,
-}] : [], { immediate: true })
-backgroundTasks.observeNotices(() => refusal.value, reason => reason ? [{
-  kind: 'warning', start: { kind: 'component-progress', repoPath: props.repoPath ?? null,
-    subject: copy.inspector, identityKey: `${props.path}:refusal` }, message: reason,
-}] : [], { immediate: true })
+const operations = useSubmoduleOperationsStore()
 const matchLabel = (value: boolean | null): string => value === null ? copy.unknownMatch : value ? copy.matches : copy.differs
 const isUninitialized = computed(() => entry.value !== null && SUBMODULE_UNINITIALIZED_PRESENCE_KINDS.has(entry.value.presence.kind))
 const removeConfirmation = ref<{ path: string; repoPath: string | null | undefined } | null>(null)
 
 watch([() => props.path, () => props.repoPath], cancelRemove)
-backgroundTasks.observeNotices(() => {
-  const value = dirty.value
-  return value?.kind === 'dirty' && value.truncated
-}, truncated => truncated ? [{
-  kind: 'warning', start: { kind: 'component-progress', repoPath: props.repoPath ?? null,
-    subject: copy.dirtyTruncated, identityKey: props.path }, message: copy.dirtyTruncated,
-}] : [], { immediate: true })
-
 function requestRemove(): void {
   removeConfirmation.value = { path: props.path, repoPath: props.repoPath }
-  backgroundTasks.warn({ kind: 'component-progress', repoPath: props.repoPath ?? null,
-    subject: copy.removeConfirmWarning, identityKey: props.path }, copy.removeConfirmWarning)
+  operations.requestRemoval(props.repoPath, props.path)
 }
 
 function cancelRemove(): void {

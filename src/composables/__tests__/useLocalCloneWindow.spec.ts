@@ -32,8 +32,9 @@ function deferred<T>() {
 
 function setup(pinia = createPinia()) {
   const clones = useLocalCloneStore(pinia)
+  const subscribeProgress = vi.spyOn(clones, 'subscribeProgress')
   wrapper = mount(defineComponent({ setup() { useLocalCloneWindow(); return () => null } }), { global: { plugins: [pinia] } })
-  return { clones, pinia }
+  return { clones, pinia, subscribeProgress }
 }
 
 function seedCloneJob(clones: ReturnType<typeof useLocalCloneStore>): void {
@@ -91,8 +92,9 @@ describe('useLocalCloneWindow', () => {
 
   it('publishes one listener setup failure and records a failed Background job', async () => {
     mocks.listen.mockReset().mockRejectedValue(new Error('listen failed'))
-    const { pinia } = setup()
+    const { pinia, subscribeProgress } = setup()
     await flushPromises()
+    expect(subscribeProgress).toHaveBeenCalledOnce()
     const messages = useMessagesStore(pinia).items.filter(item => item.text === LOCAL_CLONE_COPY.notificationsUnavailable)
     expect(messages).toHaveLength(1)
     expect(messages[0]?.count).toBe(1)

@@ -1,13 +1,16 @@
 import { effectScope, nextTick, ref } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 
-import { flushWorktreeViewPatchesOnClose, isWorktreeViewState, normalizeWorktreeViewState, useWorktreeViewPersistence } from '@/composables/useWorktreeViewPersistence'
+import { isWorktreeViewState, normalizeWorktreeViewState, useWorktreeViewPersistence } from '@/composables/useWorktreeViewPersistence'
 import { clearGraphSeedFilters } from '@/composables/graphSeedFilter'
 import { clearGraphPins } from '@/composables/graphPin'
 import { EXPLORER_EXPANSION_MAX_KEY_BYTES, EXPLORER_EXPANSION_MAX_KEYS } from '@/constants/explorer'
 import { VIEW_STATE_REMOTE_CACHE_MAX_ENTRIES, VIEW_STATE_SAVE_DELAY_MS } from '@/constants/worktreeViewPersistence'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import type { WorktreeViewState } from '@/types/generated/bindings'
+import { useMessagesStore } from '@/stores/messages'
+import { useWorktreeViewPersistenceStore } from '@/stores/worktreeViewPersistence'
 
 const { getWorktreeViewState, patchWorktreeViewState } = vi.hoisted(() => ({ getWorktreeViewState: vi.fn(), patchWorktreeViewState: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands: { getWorktreeViewState, patchWorktreeViewState } }))
@@ -30,6 +33,7 @@ function setup(initiallyReady = true) {
 }
 async function settle() { await Promise.resolve(); await Promise.resolve(); await nextTick(); await Promise.resolve() }
 beforeEach(() => {
+  setActivePinia(createPinia())
   clearGraphSeedFilters(); clearGraphPins(); vi.useFakeTimers(); vi.resetAllMocks()
   getWorktreeViewState.mockResolvedValue({ status: 'ok', data: { state: null, recovery: null } })
   patchWorktreeViewState.mockResolvedValue({ status: 'ok', data: null })
@@ -62,6 +66,23 @@ describe('worktree view patches', () => {
     await persistence.retry()
     expect(patchWorktreeViewState).toHaveBeenLastCalledWith({ worktreePath: '/repo', changes: { search: 'retained view' } })
     expect(persistence.error.value).toBeNull()
+  })
+
+  it('counts a repeated save failure when the retained patch retry also fails', async () => {
+    const { state, persistence } = setup(); await settle()
+    patchWorktreeViewState.mockRejectedValueOnce(new Error('disk unavailable'))
+      .mockRejectedValueOnce(new Error('disk unavailable'))
+    state.value.search = 'retained view'
+    await vi.advanceTimersByTimeAsync(VIEW_STATE_SAVE_DELAY_MS)
+    const messages = useMessagesStore()
+    const first = messages.items.filter(item => item.key === 'workspace-view:save:/repo')
+    expect(first).toHaveLength(1)
+    expect(first[0]?.count).toBe(1)
+    await persistence.retry()
+    const repeated = messages.items.filter(item => item.key === 'workspace-view:save:/repo')
+    expect(repeated).toHaveLength(1)
+    expect(repeated[0]?.count).toBe(2)
+    expect(persistence.error.value).toContain('disk unavailable')
   })
 
   it('saves only the edited section before the initial read finishes and preserves other stored sections on hydration', async () => {
@@ -98,7 +119,8 @@ describe('worktree view patches', () => {
     key.value = 'repo-2'; path.value = '/other'; state.value = fixture('/other')
     await settle()
     await persistence.flush()
-    expect(persistence.error.value).toContain('exceeds its storage budget')
+    expect(persistence.error.value).toBeNull()
+    expect(useMessagesStore().items.filter(item => item.text.includes('exceeds its storage budget'))).toHaveLength(1)
     await persistence.retry()
     expect(patchWorktreeViewState).toHaveBeenLastCalledWith({ worktreePath: '/repo', changes: { search: 'edited A' } })
     expect(persistence.error.value).toBeNull()
@@ -111,7 +133,7 @@ describe('worktree view patches', () => {
     const { state, persistence } = setup(); await settle()
     persistence.interact()
     state.value.explorerSections = { 'section:tags': false }
-    const close = flushWorktreeViewPatchesOnClose()
+    const close = useWorktreeViewPersistenceStore().flushOnClose()
     await settle()
     state.value.explorerSections = { 'section:tags': false, 'section:stashes': false }
     finish({ status: 'ok', data: null })
@@ -120,17 +142,18 @@ describe('worktree view patches', () => {
   })
 
   it('reports a close flush failure without cancelling close, including after the view unmounts', async () => {
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     const { state, scope } = setup(); await settle()
     patchWorktreeViewState.mockResolvedValue({ status: 'error', error: { code: 'store', message: 'Disk full' } })
     state.value.search = 'unsaved'
     scope.stop()
     await settle()
-    await expect(flushWorktreeViewPatchesOnClose()).resolves.toBeUndefined()
-    expect(log).toHaveBeenCalledWith(expect.stringContaining('Disk full'))
+    await expect(useWorktreeViewPersistenceStore().flushOnClose()).resolves.toBeUndefined()
+    expect(patchWorktreeViewState).toHaveBeenCalledTimes(2)
+    const failures = useMessagesStore().items.filter(item => item.text.includes('Disk full'))
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(2)
     patchWorktreeViewState.mockResolvedValue({ status: 'ok', data: null })
-    await flushWorktreeViewPatchesOnClose()
-    log.mockRestore()
+    await useWorktreeViewPersistenceStore().flushOnClose()
   })
 
   it('switches tabs without a second read to merge the old tab edit', async () => {

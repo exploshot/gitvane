@@ -10,6 +10,7 @@ import { pushWarningMessages } from '@/composables/pushWarnings'
 import { REMOTE_DELETE_COPY } from '@/constants/destructiveConfirmation'
 import type { RemoteDeleteOperation } from '@/constants/destructiveConfirmation'
 import { useDestructiveConfirmation } from '@/composables/useDestructiveConfirmation'
+import { useDestructiveConfirmationStore } from '@/stores/destructiveConfirmation'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import { BRANCH_ACTION_COPY as copy } from '@/constants/branchActions'
 import { DEFAULT_STALE_AFTER_DAYS } from '@/constants/branchHealth'
@@ -284,6 +285,7 @@ export const useBranchActionsStore = defineStore('branchActions', {
         notice.value = null
         dismissOutcome(repoPath.value, branch.value.fullName, 'prepare-delete-remote')
         remoteDelete.value = { kind: 'deleteRemoteBranch', remoteName, branchName, expectedRemoteOid: branch.value.targetSha }
+        useDestructiveConfirmationStore().warn(repoPath.value, remoteDelete.value)
       }
 
       function cancelRemoteDelete(): void {
@@ -317,6 +319,8 @@ export const useBranchActionsStore = defineStore('branchActions', {
           checkedRef: target.branchMergeTarget,
           path, tabId: repository.activeTabId, tabEpoch: repository.activeTabEpoch, loadGeneration: loadGeneration.value,
         }
+        useDestructiveConfirmationStore().warn(path, { kind: 'deleteLocalBranch', branchName: localDelete.value.branchName,
+          merged: localDelete.value.merged, checkedRef: localDelete.value.checkedRef })
       }
 
       function cancelLocalDelete(): void { if (!pending.value) localDelete.value = null }

@@ -7,7 +7,8 @@ import { computed } from 'vue'
 import GcAgentsView from '@/components/views/GcAgentsView.vue'
 import { AgentBusApiError } from '@/api/agentBus'
 import { AGENT_BUS_COPY, AGENT_BUS_MAILBOX_POLL_MS } from '@/constants/agentBus'
-import { AGENT_EGRESS_DENIAL_COPY, AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_MAP_COPY, AGENT_RUN_COPY, AGENT_RUN_PAGE_LIMIT, AGENT_RUN_SHORT_ID_LENGTH, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY } from '@/constants/agentRuns'
+import { AGENT_EGRESS_DENIAL_COPY, AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_MAP_COPY, AGENT_RUN_COPY, AGENT_RUN_MESSAGE_IDENTITY, AGENT_RUN_PAGE_LIMIT, AGENT_RUN_SHORT_ID_LENGTH, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY } from '@/constants/agentRuns'
+import { FLOW_COPY } from '@/constants/flows'
 import { REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -674,7 +675,9 @@ describe('GcAgentsView', () => {
     await flushPromises()
     await wrapper.get(`[data-ui="agent-workspace.run.${runId}"]`).trigger('click')
     await flushPromises()
-    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(AGENT_BUS_COPY.modeChangeUnavailable)
+    const mailboxFailures = useMessagesStore().items.filter(item => item.text === AGENT_BUS_COPY.modeChangeUnavailable)
+    expect(mailboxFailures).toHaveLength(1)
+    expect(mailboxFailures[0]?.count).toBe(1)
     expect(wrapper.find('[data-ui="agent-mailboxes.mode.agentRun"]').exists()).toBe(false)
   })
 
@@ -811,6 +814,38 @@ describe('GcAgentsView', () => {
     expect(wrapper.get('[data-ui="agent-workspace.run-unavailable"]').text()).not.toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
     expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe('')
     expect(mocks.getAgentRunDetail).not.toHaveBeenCalledWith(unlistedId, null, null)
+  })
+
+  it('publishes one history failure when a selected run disappears from the repository list', async () => {
+    const run = agentRun()
+    const emptyPage = { rows: [], nextCursor: null }
+    mocks.listAgentRuns.mockResolvedValueOnce({ rows: [run], nextCursor: null })
+      .mockResolvedValueOnce(emptyPage).mockResolvedValueOnce(emptyPage)
+    const { wrapper, pinia } = mountView(AGENT_TEST_REPOSITORY, run.runId)
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-workspace.tab.flows"]').trigger('click')
+    expect(wrapper.get('[data-ui="agent-workspace.flows.state"]').text()).toBe('ready')
+
+    const gap = mocks.subscribeAgentRuns.mock.calls[0][3] as (afterSequence: number, nextSequence: number) => void
+    gap(0, 2)
+    await flushPromises()
+
+    expect(mocks.listAgentRuns).toHaveBeenCalledTimes(2)
+    expect(useAgentRunsStore(pinia).phase).toBe('ready')
+    expect(wrapper.get('[data-ui="agent-workspace.flows.state"]').text()).toBe('unavailable')
+    const key = AGENT_RUN_MESSAGE_IDENTITY.history(AGENT_TEST_REPOSITORY, run.runId, FLOW_COPY.runUnavailable)
+    const messages = useMessagesStore(pinia).items
+    expect(messages.length).toBeGreaterThan(0)
+    expect(messages.filter(item => item.key === key)).toHaveLength(1)
+    expect(messages.find(item => item.key === key)?.count).toBe(1)
+
+    gap(2, 3)
+    await flushPromises()
+    expect(mocks.listAgentRuns).toHaveBeenCalledTimes(3)
+    const refreshedMessages = useMessagesStore(pinia).items
+    expect(refreshedMessages.length).toBeGreaterThan(0)
+    expect(refreshedMessages.filter(item => item.key === key)).toHaveLength(1)
+    expect(refreshedMessages.find(item => item.key === key)?.count).toBe(1)
   })
 
   it('hides cached run detail, publication and flow rows after a subscription failure', async () => {

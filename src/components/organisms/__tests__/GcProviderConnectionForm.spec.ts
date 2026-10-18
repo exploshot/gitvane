@@ -134,12 +134,14 @@ describe('provider browser connection form', () => {
   it('surfaces a failed clipboard copy without touching the sign-in status', async () => {
     const writeText = mockClipboard(vi.fn().mockRejectedValueOnce(new Error('denied')))
     const { wrapper, store, pinia } = setup()
+    const copySignInCode = vi.spyOn(store, 'copySignInCode')
     await flushPromises()
     store.signIn = deviceStatus()
     await flushPromises()
     expect(writeText).toHaveBeenCalledOnce()
+    expect(copySignInCode).toHaveBeenCalledOnce()
     expect(wrapper.get('.provider-code-status').text()).not.toBe(copy.signInCopyFailed)
-    expect(useMessagesStore(pinia).items.some(item => item.text === copy.signInCopyFailed)).toBe(true)
+    expect(useMessagesStore(pinia).items.filter(item => item.text === copy.signInCopyFailed)).toHaveLength(1)
     expect(store.signIn?.state).toBe('waiting')
   })
 

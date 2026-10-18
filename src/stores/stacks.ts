@@ -3,7 +3,7 @@ import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import type { UnlistenFn } from '@tauri-apps/api/event'
 
-import { isJobSuperseded, retryTransientRead, toIpcError } from '@/utils/ipcError'
+import { isJobSuperseded, isNonFailureOperation, isTransientBusy, retryTransientRead, toIpcError } from '@/utils/ipcError'
 import { isRecord } from '@/composables/validation'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import {
@@ -49,9 +49,11 @@ import {
   STACK_STALE_CHECKOUT_REFUSAL,
   STACK_UPSTREAM_MERGE_SCAN_LIMIT,
 } from '@/constants/stacks'
-import { STACK_VIEW_COPY, STACK_ROW_COPY, STACK_ROW_PR_STATES, STACK_ROW_REVIEW_STATES, STACK_BRANCH_UNAVAILABLE_REASONS, STACK_BRANCH_UNAVAILABLE_COPY } from '@/constants/stackView'
+import { STACK_VIEW_COPY, STACK_ROW_COPY, STACK_ROW_PR_STATES, STACK_ROW_REVIEW_STATES, STACK_BRANCH_UNAVAILABLE_REASONS, STACK_BRANCH_UNAVAILABLE_COPY, STACK_CREATE_FAILURE_IDENTITY, STACK_VIEW_MESSAGE_IDENTITY } from '@/constants/stackView'
 import { STACK_OVERRIDE_REJECTION_LABELS, STACK_UNPROJECTED_LABELS } from '@/constants/stackModes'
 import { useRepositoryStore } from '@/stores/repository'
+import { useProvidersStore } from '@/stores/providers'
+import { openChangeRequestInBrowser } from '@/api/remoteBranchReview'
 import { REPOSITORY_GONE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { useMessagesStore, type MessageInput } from '@/stores/messages'
 import { BACKGROUND_TASK_COPY } from '@/constants/backgroundTasks'
@@ -75,6 +77,7 @@ import type {
   StackOperation,
   StackPause,
   StackPreview,
+  StackProviderProjection,
   StackRestorePoint,
   StackReconciliation,
   StackBranchSummary,
@@ -346,10 +349,15 @@ function publishUpstreamMergeReparentFailure(repoPath: string, stackId: string, 
 
 function publishStackFailure(repoPath: string, subject: string, source: string, error: IpcError,
   action?: MessageInput['action'], identity?: MessageInput['identity']): void {
+  if (isNonFailureOperation(error) || isTransientBusy(error)) return
   useMessagesStore().add({ key: `stack:${repoPath}:${subject}`,
     identity: identity ?? { kind: 'message', subject: JSON.stringify([repoPath, subject]) },
     failure: { kind: 'stack', code: error.code, repository: repoPath },
     severity: 'error', source, text: stackRefusalMessage(error), action })
+}
+
+function recordStackUiFailure(repoPath: string | null, subject: string, identityKey: string, message: string): void {
+  useBackgroundTasksStore().recordFailure({ kind: 'component-progress', repoPath, subject, identityKey }, message, null)
 }
 
 function resolveStackFailure(repoPath: string, subject: string): void {
@@ -531,9 +539,98 @@ export const useStacksStore = defineStore('stacks', {
     },
   },
   actions: {
-    reportStackNameRequired(repoPath: string, stackId: string): void {
-      useMessagesStore().add({ key: `stack-name:${repoPath}:${stackId}`, severity: 'error',
-        source: STACK_VIEW_COPY.renameStack, text: STACK_VIEW_COPY.nameRequired })
+    openBranchHistory(repoPath: string | null, branchName: string): string | null {
+      if (repoPath === null) {
+        recordStackUiFailure(null, STACK_ROW_COPY.openHistory, branchName, STACK_ROW_COPY.historyUnavailable)
+        return null
+      }
+      const tipOid = this.repoState(repoPath).branchSummaries.find((row) => row.branchName === branchName)?.tipOid
+      if (tipOid !== null && tipOid !== undefined) return tipOid
+      recordStackUiFailure(repoPath, STACK_ROW_COPY.openHistory, branchName, STACK_ROW_COPY.historyUnavailable)
+      return null
+    },
+    openBranchDiff(repoPath: string | null, branchName: string): { baseOid: string; tipOid: string } | null {
+      if (repoPath === null) {
+        recordStackUiFailure(null, STACK_ROW_COPY.openDiff, branchName, STACK_ROW_COPY.diffUnavailable)
+        return null
+      }
+      const row = this.repoState(repoPath).branchSummaries.find((candidate) => candidate.branchName === branchName)
+      if (row !== undefined && row.baseOid !== null && row.tipOid !== null) {
+        return { baseOid: row.baseOid, tipOid: row.tipOid }
+      }
+      recordStackUiFailure(repoPath, STACK_ROW_COPY.openDiff, branchName, STACK_ROW_COPY.diffUnavailable)
+      return null
+    },
+    checkTrunkAvailability(repoPath: string | null): void {
+      if (repoPath === null) return
+      const state = this.repoState(repoPath)
+      const candidate = this.selectedStack(repoPath)
+      const repository = useRepositoryStore()
+      if (candidate === null || candidate.nodes.length > 0 || state.loadState !== 'ready' ||
+        repository.repoPath !== repoPath || repository.loadState !== 'ready' ||
+        repository.branchesLoaded && repository.branchLoadError === null &&
+          repository.localBranches.some((branch) => branch.name === candidate.trunkBranch)) return
+      const messages = useMessagesStore()
+      const key = STACK_VIEW_MESSAGE_IDENTITY.trunkUnavailable(repoPath, candidate.id)
+      if (messages.items.some(item => item.key === key && item.text === STACK_VIEW_COPY.trunkUnavailable)) return
+      messages.add({ key, severity: 'warning',
+        source: STACK_VIEW_COPY.stackOverview, text: STACK_VIEW_COPY.trunkUnavailable })
+    },
+    async openImportReview(repoPath: string): Promise<boolean> {
+      await this.detectImportable(repoPath)
+      const state = this.repoState(repoPath)
+      if (state.importDetection.kind === 'importable') return true
+      if (state.importDetectionError !== null) return false
+      useMessagesStore().add({ key: STACK_VIEW_MESSAGE_IDENTITY.importUnavailable(repoPath), severity: 'warning',
+        source: STACK_VIEW_COPY.importUnavailable, text: STACK_VIEW_COPY.importUnavailable })
+      return false
+    },
+    async submitCreateStack(repoPath: string, displayName: string, trunkBranch: string, initialBranch: string): Promise<boolean> {
+      const name = displayName.trim()
+      if (name.length === 0) {
+        recordStackUiFailure(repoPath, STACK_VIEW_COPY.createStackProgress, STACK_CREATE_FAILURE_IDENTITY.name, STACK_VIEW_COPY.createStackNameRequired)
+        return false
+      }
+      const repository = useRepositoryStore()
+      const branches = repository.repoPath === repoPath && repository.loadState === 'ready' &&
+        repository.branchesLoaded && repository.branchLoadError === null
+        ? repository.localBranches.map((branch) => branch.name) : []
+      if (!branches.includes(trunkBranch) || !branches.includes(initialBranch) || initialBranch === trunkBranch ||
+        this.repoState(repoPath).stacks.some((candidate) => candidate.nodes.some((node) => node.branchName === initialBranch))) {
+        recordStackUiFailure(repoPath, STACK_VIEW_COPY.createStackProgress, STACK_CREATE_FAILURE_IDENTITY.branch, STACK_VIEW_COPY.createStackBranchRequired)
+        return false
+      }
+      useBackgroundTasksStore().resolveFailure({ kind: 'component-progress', repoPath,
+        subject: STACK_VIEW_COPY.createStackProgress, identityKey: STACK_CREATE_FAILURE_IDENTITY.name })
+      useBackgroundTasksStore().resolveFailure({ kind: 'component-progress', repoPath,
+        subject: STACK_VIEW_COPY.createStackProgress, identityKey: STACK_CREATE_FAILURE_IDENTITY.branch })
+      return this.createStack(repoPath, name, trunkBranch, initialBranch)
+    },
+    async openPullRequest(repoPath: string, branchName: string): Promise<void> {
+      const binding = this.selectedStack(repoPath)?.nodes.find((node) => node.branchName === branchName)?.providerBinding
+      if (binding === null || binding === undefined) return
+      const account = useProvidersStore().accounts.find((candidate) =>
+        candidate.kind === binding.provider && candidate.providerAccountId === binding.accountId)
+      if (account === undefined) {
+        recordStackUiFailure(repoPath, STACK_ROW_COPY.openPullRequest, branchName, STACK_ROW_COPY.prOpenFailed)
+        return
+      }
+      try {
+        await openChangeRequestInBrowser(account.connectionId, binding.remoteRepositoryId, binding.changeRequestNumber)
+        useBackgroundTasksStore().resolveFailure({ kind: 'component-progress', repoPath,
+          subject: STACK_ROW_COPY.openPullRequest, identityKey: branchName })
+      } catch {
+        recordStackUiFailure(repoPath, STACK_ROW_COPY.openPullRequest, branchName, STACK_ROW_COPY.prOpenFailed)
+      }
+    },
+    async copyBranchName(repoPath: string, branchName: string): Promise<void> {
+      try {
+        await navigator.clipboard.writeText(branchName)
+        useBackgroundTasksStore().resolveFailure({ kind: 'component-progress', repoPath,
+          subject: STACK_ROW_COPY.copyName, identityKey: branchName })
+      } catch {
+        recordStackUiFailure(repoPath, STACK_ROW_COPY.copyName, branchName, STACK_ROW_COPY.copyFailed)
+      }
     },
     ensureOverlapListener(): void {
       if (!isTauri() || overlapListeners.has(this)) return
@@ -590,17 +687,30 @@ export const useStacksStore = defineStore('stacks', {
         publishStackFailure(repoPath, 'overlap', STACK_VIEW_COPY.stacks, stackIpcError(reason))
       }
     },
-    async getStackProviderProjection(repoPath: string, stack: Stack) {
-      return commands.getStackProviderProjection(repoPath, stack)
-    },
-    recordRepositoryFailure(repoPath: string, reason: unknown, repositoryLoadGeneration: number): IpcError {
+    async getStackProviderProjection(repoPath: string, stack: Stack, current: () => boolean): Promise<StackProviderProjection | null> {
       const state = this.repoState(repoPath)
-      const error = stackIpcError(reason)
-      if (state.repositoryLoadGeneration === repositoryLoadGeneration) recordRepositoryUnavailable(state, error)
-      useMessagesStore().add({ key: `stack-projection:${repoPath}`,
-        identity: { kind: 'stack-projection', subject: repoPath },
-        severity: 'error', source: STACK_VIEW_COPY.stacks, text: error.message })
-      return error
+      const repositoryLoadGeneration = state.repositoryLoadGeneration
+      const isCurrent = () => current() && state.repositoryLoadGeneration === repositoryLoadGeneration
+      try {
+        const result = await commands.getStackProviderProjection(repoPath, stack)
+        if (!isCurrent()) return null
+        if (result.status === 'error') throw result.error
+        if (result.data.stackId !== stack.id || !isRecord(result.data.nativeChildByBranch) ||
+          !Object.values(result.data.nativeChildByBranch).every(child => typeof child === 'string')) {
+          throw malformedPayloadError()
+        }
+        useMessagesStore().dismissKey(STACK_VIEW_MESSAGE_IDENTITY.projection(repoPath))
+        return result.data
+      } catch (reason: unknown) {
+        if (!isCurrent()) return null
+        const error = stackIpcError(reason)
+        if (isNonFailureOperation(error) || isTransientBusy(error)) return null
+        recordRepositoryUnavailable(state, error)
+        useMessagesStore().add({ key: STACK_VIEW_MESSAGE_IDENTITY.projection(repoPath),
+          identity: { kind: STACK_VIEW_MESSAGE_IDENTITY.projectionKind, subject: repoPath },
+          severity: 'error', source: STACK_VIEW_COPY.stacks, text: error.message })
+        return null
+      }
     },
     async createStack(repoPath: string, displayName: string, trunkBranch: string, initialBranch: string): Promise<boolean> {
       const state = this.repoState(repoPath)
@@ -662,19 +772,25 @@ export const useStacksStore = defineStore('stacks', {
       const state = this.repoState(repoPath)
       if (state.renameBusy || state.loadState !== 'ready' ||
         !state.stacks.some((candidate) => candidate.id === stack.id)) return false
+      const name = displayName.trim()
+      if (name.length === 0) {
+        useMessagesStore().add({ key: STACK_VIEW_MESSAGE_IDENTITY.name(repoPath, stack.id), severity: 'error',
+          source: STACK_VIEW_COPY.renameStack, text: STACK_VIEW_COPY.nameRequired })
+        return false
+      }
       state.renameBusy = true
       const repositoryLoadGeneration = state.repositoryLoadGeneration
       try {
-        const result = await commands.updateStack(repoPath, stack, displayName)
+        const result = await commands.updateStack(repoPath, stack, name)
         if (state.repositoryLoadGeneration !== repositoryLoadGeneration) return false
         if (result.status === 'error') throw result.error
-        if (!isStack(result.data) || result.data.id !== stack.id || result.data.displayName !== displayName) throw malformedPayloadError()
+        if (!isStack(result.data) || result.data.id !== stack.id || result.data.displayName !== name) throw malformedPayloadError()
         await this.afterMutation(repoPath)
         await this.reload(repoPath)
         if (state.loadState !== 'ready') return false
-        const renamed = state.stacks.some((candidate) => candidate.id === stack.id && candidate.displayName === displayName)
+        const renamed = state.stacks.some((candidate) => candidate.id === stack.id && candidate.displayName === name)
         if (renamed) {
-          useMessagesStore().dismissKey(`stack-name:${repoPath}:${stack.id}`)
+          useMessagesStore().dismissKey(STACK_VIEW_MESSAGE_IDENTITY.name(repoPath, stack.id))
           useMessagesStore().dismissKey(`stack-rename:${repoPath}:${stack.id}`)
         }
         return renamed

@@ -1,8 +1,10 @@
 import { defineStore } from 'pinia'
-import { computed, onScopeDispose, ref, watch } from 'vue'
+import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
+import { isTauri } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 
-import { errorMessage, ipcErrorCode, isNonFailureOperation, isTransientBusy } from '@/utils/ipcError'
-import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS, BACKGROUND_TASK_JOB_FAILED_CODE, BACKGROUND_TASK_TERMINAL_LIMIT, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
+import { errorMessage, ipcErrorCode, isJobSuperseded, isNonFailureOperation, isTransientBusy } from '@/utils/ipcError'
+import { BACKGROUND_HISTORY_PROGRESS_EVENT, BACKGROUND_INDEXING_PHASE_COUNT, BACKGROUND_TASK_COPY, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS, BACKGROUND_TASK_TERMINAL_LIMIT, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import type { MessageInput } from '@/stores/messages'
 import { MESSAGE_COPY } from '@/constants/messages'
@@ -13,6 +15,7 @@ import { supersededJob } from '@/utils/jobSupersession'
 import { LOCAL_CLONE_COPY, LOCAL_CLONE_TASK_SCOPE } from '@/constants/localClone'
 import { DIFF_CONTEXT_COPY } from '@/constants/diffContext'
 import { STAGING_COPY } from '@/constants/staging'
+import { INDEX_ACTIVITY_OPERATION } from '@/constants/indexedHistory'
 
 export type BackgroundTaskId = number
 export type BackgroundFailureId = number
@@ -116,6 +119,15 @@ export type BackgroundStatusSource = BackgroundStatusDetails & ({
   cancelled?: () => boolean
 })
 
+export interface StatusRequestSource<T> {
+  kind: BackgroundTaskKind
+  subject: () => string
+  identityKey: () => string
+  request: (current: () => boolean) => Promise<T>
+  unavailable: T
+  failureMessage: string
+}
+
 export type BackgroundTaskNotice =
   | { kind: 'warning'; start: BackgroundTaskStart; message: string }
   | { kind: 'failure'; start: Omit<BackgroundTaskStart, 'job'>; message: string;
@@ -128,6 +140,33 @@ export interface BackgroundGapTask {
   error: string | null
   job: JobId | null
   submitted: boolean
+}
+
+interface HistoryProgress {
+  repoPath: string
+  snapshot: string
+  totalCount: number | null
+  activityIndexedCount: number
+  lineIndexedCount: number
+  activityComplete: boolean
+  activityCancelled: boolean
+  activityFailure: string | null
+}
+
+function historyProgress(value: unknown): value is HistoryProgress {
+  if (typeof value !== 'object' || value === null) return false
+  const event = value as Partial<HistoryProgress>
+  const count = (number: unknown): number is number => typeof number === 'number' && Number.isSafeInteger(number) && number >= 0
+  return typeof event.repoPath === 'string' && event.repoPath.length > 0
+    && typeof event.snapshot === 'string' && event.snapshot.length > 0
+    && (event.totalCount === null || count(event.totalCount))
+    && count(event.activityIndexedCount) && count(event.lineIndexedCount)
+    && typeof event.activityComplete === 'boolean'
+    && typeof event.activityCancelled === 'boolean'
+    && (event.activityFailure === null || typeof event.activityFailure === 'string')
+    && (event.totalCount === null || count(event.totalCount)
+      && count(event.activityIndexedCount) && count(event.lineIndexedCount)
+      && event.activityIndexedCount <= event.totalCount && event.lineIndexedCount <= event.totalCount)
 }
 
 export function retryAlways(run: () => void): BackgroundTaskRetry {
@@ -434,6 +473,96 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     }
   }
 
+  function bindStatus(source: BackgroundStatusSource): () => void {
+    return observeStatus(source)
+  }
+
+  function createStatusRequest<T>(source: StatusRequestSource<T>) {
+    const value = shallowRef<T | null>(null)
+    const phase = shallowRef<'loading' | 'ready' | 'unavailable'>('loading')
+    const failure = shallowRef<string | null>(null)
+    const failureCode = shallowRef<string | null>(null)
+    const active = shallowRef(false)
+    const cancelled = shallowRef(false)
+    let pending = false
+    let queued = false
+    let disposed = false
+    let requestSequence = 0
+
+    function reload(reset = true): void {
+      if (disposed) return
+      if (pending) {
+        if (reset) {
+          queued = true
+          value.value = null
+          phase.value = 'loading'
+        }
+        return
+      }
+      void execute(reset)
+    }
+
+    function retry(): void {
+      if (disposed) return
+      if (pending) {
+        queued = false
+        cancelled.value = true
+        active.value = false
+        cancelled.value = false
+      }
+      void execute(true)
+    }
+
+    async function execute(reset: boolean): Promise<void> {
+      const sequence = ++requestSequence
+      const identityKey = source.identityKey()
+      pending = true
+      failure.value = null
+      failureCode.value = null
+      cancelled.value = false
+      if (reset) {
+        value.value = null
+        phase.value = 'loading'
+      }
+      active.value = true
+      try {
+        const result = await source.request(() => !disposed && sequence === requestSequence
+          && !queued && identityKey === source.identityKey())
+        if (disposed || sequence !== requestSequence || queued || identityKey !== source.identityKey()) return
+        value.value = result
+        phase.value = result === source.unavailable ? 'unavailable' : 'ready'
+      } catch (reason) {
+        if (disposed || sequence !== requestSequence || queued || identityKey !== source.identityKey()) return
+        if (isJobSuperseded(reason)) { cancelled.value = true; return }
+        value.value = null
+        failure.value = errorMessage(reason, source.failureMessage)
+        failureCode.value = ipcErrorCode(reason) ?? null
+        phase.value = 'unavailable'
+      } finally {
+        if (sequence === requestSequence) {
+          pending = false
+          if (queued && !disposed) {
+            queued = false
+            reload()
+          } else if (!disposed && identityKey === source.identityKey()) active.value = false
+        }
+      }
+    }
+
+    onScopeDispose(observeStatus({ kind: source.kind, active: () => active.value,
+      subject: source.subject, identityKey: source.identityKey,
+      failure: () => failure.value, failureCode: () => failureCode.value,
+      cancelled: () => cancelled.value,
+      publishMessage: false,
+      retry: () => {
+        const identityKey = source.identityKey()
+        return { available: () => !disposed && identityKey === source.identityKey(),
+          run: () => { if (!disposed && identityKey === source.identityKey()) retry() } }
+      } }))
+    onScopeDispose(() => { disposed = true })
+    return { value, phase, reload, retry }
+  }
+
   function observeNotices<T>(source: () => T, select: (value: T) => readonly BackgroundTaskNotice[],
     options?: { immediate?: boolean; flush?: 'pre' | 'post' | 'sync' }): void {
     const store = useBackgroundTasksStore()
@@ -647,6 +776,58 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     return failure.id
   }
 
+  function recordIndexingFailure(repoPath: string | null, message: string): BackgroundFailureId {
+    return publishFailure({ kind: 'indexing', repoPath, identityKey: INDEX_ACTIVITY_OPERATION }, message, null)
+  }
+
+  async function subscribeHistoryProgress(isActive: () => boolean): Promise<() => void> {
+    if (!isTauri()) return () => {}
+    const historyTasks = new Map<string, { id: BackgroundTaskId; repoPath: string }>()
+    let active = true
+    const handle = (value: unknown): void => {
+      if (!historyProgress(value)) return
+      const key = JSON.stringify([value.repoPath, value.snapshot])
+      for (const [other, task] of historyTasks) {
+        if (task.repoPath !== value.repoPath || other === key) continue
+        abandon(task.id)
+        historyTasks.delete(other)
+      }
+      const existing = historyTasks.get(key)
+      if (value.activityComplete || value.activityCancelled || value.activityFailure !== null) {
+        if (existing !== undefined) {
+          if (value.activityComplete) settle(existing.id)
+          else if (value.activityCancelled) abandon(existing.id)
+          else if (value.activityFailure !== null) fail(existing.id, value.activityFailure, null)
+          historyTasks.delete(key)
+        } else if (value.activityFailure !== null) recordIndexingFailure(value.repoPath, value.activityFailure)
+        else if (value.activityComplete) clearFailures({ kind: 'indexing', repoPath: value.repoPath,
+          subject: null, identityKey: INDEX_ACTIVITY_OPERATION })
+        return
+      }
+      const id = existing?.id ?? begin({ kind: 'indexing', phase: 'running',
+        repoPath: value.repoPath, identityKey: INDEX_ACTIVITY_OPERATION })
+      if (existing === undefined) historyTasks.set(key, { id, repoPath: value.repoPath })
+      const total = value.totalCount === null ? null : value.totalCount * BACKGROUND_INDEXING_PHASE_COUNT
+      const completed = value.totalCount !== null && value.activityIndexedCount === value.totalCount
+        ? value.totalCount + value.lineIndexedCount : value.activityIndexedCount
+      report(id, completed, total)
+    }
+    try {
+      const stop = await listen<unknown>(BACKGROUND_HISTORY_PROGRESS_EVENT, event => {
+        if (active && isActive()) handle(event.payload)
+      })
+      return () => {
+        active = false
+        stop()
+        for (const task of historyTasks.values()) abandon(task.id)
+        historyTasks.clear()
+      }
+    } catch (reason: unknown) {
+      if (isActive()) recordIndexingFailure(null, String(reason))
+      return () => {}
+    }
+  }
+
   async function openCompletedClone(id: BackgroundTaskId, openPath: (destination: string) => Promise<unknown>): Promise<void> {
     const task = find(id)
     if (task === undefined || !canOpenCompletedClone(task)) return
@@ -687,6 +868,29 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     const callbacks = [...owners.values()].filter(owner => owner.rowId === task.id)
       .flatMap(owner => owner.cancel === null ? [] : [owner.cancel])
     for (const callback of callbacks) callback()
+  }
+
+  function createTrackingHandle() {
+    let activeId: BackgroundTaskId | null = null
+    const abandonActive = (id: BackgroundTaskId | null = activeId): void => {
+      if (id === null) return
+      abandon(id)
+      if (activeId === id) activeId = null
+    }
+    const beginActive = (start: BackgroundTaskStart): BackgroundTaskId => {
+      abandonActive()
+      activeId = begin(start)
+      return activeId
+    }
+    const settleActive = (id: BackgroundTaskId): void => {
+      settle(id)
+      if (activeId === id) activeId = null
+    }
+    const failActive = (id: BackgroundTaskId, message: string, retry: BackgroundTaskRetry | null, code?: string): void => {
+      fail(id, message, retry, false, code)
+      if (activeId === id) activeId = null
+    }
+    return { begin: beginActive, settle: settleActive, fail: failActive, abandon: abandonActive }
   }
 
   function dismiss(id: BackgroundFailureId): void {
@@ -739,5 +943,5 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     if (task !== undefined && (task.subject === null || Number(task.subject) < revision)) task.subject = String(revision)
   }
 
-  return { tasks, failures: history, running, queued, completed, begin, reveal, setPhase, observeStatus, observeNotices, observeGaps, setJob, submitted, report, setCancelling, describe, settle, settleCancelled, abandon, finishClone, abandonOwner, resolveFailure: clearFailures, fail, warn, recordFailure: publishFailure, openCompletedClone, cancel, dismiss, retry, track, trackMailboxRefresh, updateMailboxRefreshRevision }
+  return { tasks, failures: history, running, queued, completed, begin, reveal, setPhase, observeStatus, bindStatus, createStatusRequest, observeNotices, observeGaps, setJob, submitted, report, setCancelling, describe, settle, settleCancelled, abandon, finishClone, abandonOwner, resolveFailure: clearFailures, fail, warn, recordFailure: publishFailure, recordIndexingFailure, subscribeHistoryProgress, createTrackingHandle, openCompletedClone, cancel, dismiss, retry, track, trackMailboxRefresh, updateMailboxRefreshRevision }
 })

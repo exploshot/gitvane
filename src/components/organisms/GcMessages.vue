@@ -10,7 +10,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcPopover from '@/components/molecules/GcPopover.vue'
 import { useStatusPanelPopover } from '@/composables/useStatusPanelPopover'
 import { MESSAGE_COPY as copy } from '@/constants/messages'
-import { useMessagesStore, type Message } from '@/stores/messages'
+import { useMessagesStore } from '@/stores/messages'
 
 const store = useMessagesStore()
 const { items, unread } = storeToRefs(store)
@@ -25,15 +25,6 @@ async function clearAll(): Promise<void> {
   store.clear()
   await nextTick()
   panel.value?.focus()
-}
-
-async function copyDetail(item: Message): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(item.detail ?? item.text)
-    store.dismissKey('messages:clipboard')
-  } catch {
-    store.add({ key: 'messages:clipboard', severity: 'error', source: copy.heading, text: copy.copyFailed })
-  }
 }
 
 </script>
@@ -78,7 +69,7 @@ async function copyDetail(item: Message): Promise<void> {
               <time :datetime="new Date(item.timestamp).toISOString()">{{ copy.timestamp(item.timestamp) }}</time>
               <div class="flex items-center gap-gc-6">
                 <GcButton size="compact" v-if="item.action" type="button" data-ui="messages.action" :disabled="item.busy || item.action.disabled?.()" @click="store.act(item.id)">{{ item.action.label }}</GcButton>
-                <GcButton size="compact" type="button" data-ui="messages.copy" @click="copyDetail(item)">{{ copy.copy }}</GcButton>
+                <GcButton size="compact" type="button" data-ui="messages.copy" @click="store.copyDetail(item)">{{ copy.copy }}</GcButton>
               </div>
             </div>
           </li>

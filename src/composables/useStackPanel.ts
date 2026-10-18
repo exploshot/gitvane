@@ -1,22 +1,17 @@
-import { reportComponentFailure } from '@/composables/componentFailureRouting';
 import { useStackPanelPresentation } from '@/composables/useStackPanelPresentation';
 import { useStackPanelOperations } from '@/composables/useStackPanelOperations';
 import { computed, nextTick, ref, watch } from 'vue';
-import { isRecord } from '@/composables/validation';
 import { computeStackLaneLayout } from '@/composables/stackLaneLayout';
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask';
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks';
 import { STACK_VIEW_COPY, STACK_ROW_COPY, STACK_STEP_LABELS, STACK_ACTION_LABELS, STACK_OUTCOME_COLORS, STACK_VERDICT_COLORS } from '@/constants/stackView';
 import { STACK_OUTCOME_LABELS } from '@/constants/stackView';
 import { isStackScopeExclusion, computeStackNextSteps, orderStackTreeNodes, stackNodeDepth, skippedStackBranches } from '@/composables/useStackPlan';
 import { STACK_ABORTABLE_OPERATION_STATES, STACK_COPY, STACK_JOIN_GATE_LABELS, STACK_JOIN_GATE_TONES, STACK_OPERATION_STATE_TONES, STACK_OPERATION_HISTORY_LIMIT, STACK_RESTORE_POINT_CHECKOUT_STALE, STACK_RESTORE_POINT_REFUSAL_COPY, STACK_UNDOABLE_OPERATION_STATES } from '@/constants/stacks';
 import { useRepositoryStore } from '@/stores/repository';
-import { useMessagesStore } from '@/stores/messages';
-import { useProvidersStore } from '@/stores/providers';
-import { openChangeRequestInBrowser } from '@/api/remoteBranchReview';
 import { isStaleCheckoutRefusal, useStacksStore } from '@/stores/stacks';
 import type { IpcError, StackProviderProjection, StackBranchSummary, StackNodeOutcome, StackOperation } from '@/types/generated/bindings';
 import { isRepositoryScopeUnavailableCode } from '@/constants/repositoryUnavailable'
+import { LOCAL_BRANCH_REF_PREFIX } from '@/constants/gitRefs'
 
 
 type StackPanelEmit = {
@@ -31,9 +26,7 @@ export function operationBranchNames(entry: StackOperation): string[] {
 export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit: StackPanelEmit) {
 
   const stacks = useStacksStore()
-  const backgroundTasks = useBackgroundTasksStore()
   const repository = useRepositoryStore()
-  const providers = useProvidersStore()
   const state = computed(() => stacks.stateFor(props.repoPath))
   const repositoryReady = computed(() => props.repoPath !== null && repository.repoPath === props.repoPath && repository.loadState === 'ready'
     && state.value.repositoryUnavailableError === null)
@@ -108,12 +101,7 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
 
   async function checkoutStackBranch(branchName: string): Promise<void> {
     if (mutationBusy.value) return
-    if (!await repository.checkoutBranch(branchName)) {
-      reportComponentFailure(backgroundTasks, { repoPath: props.repoPath, subject: STACK_ROW_COPY.checkout, identityKey: branchName }, STACK_ROW_COPY.checkoutFailed)
-      return
-    }
-    backgroundTasks.resolveFailure({ kind: 'component-progress', repoPath: props.repoPath,
-      subject: STACK_ROW_COPY.checkout, identityKey: branchName })
+    if (!await repository.checkoutBranch(`${LOCAL_BRANCH_REF_PREFIX}${branchName}`)) return
     if (props.repoPath !== null && stack.value !== null) await stacks.readBranchSummaries(props.repoPath, stack.value)
   }
 
@@ -136,46 +124,23 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
   }
 
   function openHistory(branchName: string): void {
-    const tip = rowSummary(branchName)?.tipOid
-    if (tip === null || tip === undefined) {
-      reportComponentFailure(backgroundTasks, { repoPath: props.repoPath, subject: STACK_ROW_COPY.openHistory, identityKey: branchName }, STACK_ROW_COPY.historyUnavailable)
-      return
-    }
+    const tip = stacks.openBranchHistory(props.repoPath, branchName)
+    if (tip === null) return
     emit('openHistory', tip)
   }
 
   function openDiff(branchName: string): void {
-    const row = rowSummary(branchName)
-    if (row === null || row.tipOid === null || row.baseOid === null) {
-      reportComponentFailure(backgroundTasks, { repoPath: props.repoPath, subject: STACK_ROW_COPY.openDiff, identityKey: branchName }, STACK_ROW_COPY.diffUnavailable)
-      return
-    }
-    emit('openDiff', row.baseOid, row.tipOid)
+    const target = stacks.openBranchDiff(props.repoPath, branchName)
+    if (target === null) return
+    emit('openDiff', target.baseOid, target.tipOid)
   }
 
   async function openPullRequest(branchName: string): Promise<void> {
-    const binding = stack.value?.nodes.find((node) => node.branchName === branchName)?.providerBinding
-    if (binding === null || binding === undefined) return
-    const account = providers.accounts.find((candidate) => candidate.kind === binding.provider && candidate.providerAccountId === binding.accountId)
-    if (account === undefined) {
-      reportComponentFailure(backgroundTasks, { repoPath: props.repoPath, subject: STACK_ROW_COPY.openPullRequest, identityKey: branchName }, STACK_ROW_COPY.prOpenFailed)
-      return
-    }
-    try {
-      await openChangeRequestInBrowser(account.connectionId, binding.remoteRepositoryId, binding.changeRequestNumber)
-    } catch {
-      reportComponentFailure(backgroundTasks, { repoPath: props.repoPath, subject: STACK_ROW_COPY.openPullRequest, identityKey: branchName }, STACK_ROW_COPY.prOpenFailed)
-    }
+    if (props.repoPath !== null) await stacks.openPullRequest(props.repoPath, branchName)
   }
 
   async function copyBranchName(branchName: string): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(branchName)
-      backgroundTasks.resolveFailure({ kind: 'component-progress', repoPath: props.repoPath,
-        subject: STACK_ROW_COPY.copyName, identityKey: branchName })
-    } catch {
-      reportComponentFailure(backgroundTasks, { repoPath: props.repoPath, subject: STACK_ROW_COPY.copyName, identityKey: branchName }, STACK_ROW_COPY.copyFailed)
-    }
+    if (props.repoPath !== null) await stacks.copyBranchName(props.repoPath, branchName)
   }
   const nativeChildByBranch = ref<StackProviderProjection['nativeChildByBranch']>({})
   watch([() => props.repoPath, stack, () => state.value.repositoryLoadGeneration], async ([repoPath, candidate], _, onCleanup) => {
@@ -183,24 +148,8 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
     onCleanup(() => { current = false })
     nativeChildByBranch.value = {}
     if (repoPath === null || candidate === null || state.value.loadState !== 'ready') return
-    const repositoryLoadGeneration = stacks.stateFor(repoPath).repositoryLoadGeneration
-    try {
-      const result = await stacks.getStackProviderProjection(repoPath, candidate)
-      if (!current || stacks.stateFor(repoPath).repositoryLoadGeneration !== repositoryLoadGeneration) return
-      if (result.status === 'error') throw result.error
-      if (result.data.stackId !== candidate.id || !isRecord(result.data.nativeChildByBranch) ||
-        !Object.values(result.data.nativeChildByBranch).every((child) => typeof child === 'string')) {
-        stacks.recordRepositoryFailure(repoPath,
-          { code: 'validation', message: STACK_COPY.ipcFailed }, repositoryLoadGeneration)
-        return
-      }
-      nativeChildByBranch.value = result.data.nativeChildByBranch
-      useMessagesStore().dismissKey(`stack-projection:${repoPath}`)
-    } catch (reason: unknown) {
-      if (current && stacks.stateFor(repoPath).repositoryLoadGeneration === repositoryLoadGeneration) {
-        stacks.recordRepositoryFailure(repoPath, reason, repositoryLoadGeneration)
-      }
-    }
+    const projection = await stacks.getStackProviderProjection(repoPath, candidate, () => current)
+    if (current && projection !== null) nativeChildByBranch.value = projection.nativeChildByBranch
   }, { immediate: true, deep: true })
   const showRecoveries = ref(false)
   const expandedOperations = ref<Set<string>>(new Set())
@@ -247,21 +196,8 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
 
   async function submitCreateStack(): Promise<void> {
     if (props.repoPath === null || !repositoryReady.value) return
-    const name = createStackName.value.trim()
-    if (name.length === 0) {
-      reportComponentFailure(backgroundTasks, { repoPath: props.repoPath, subject: STACK_VIEW_COPY.createStackProgress, identityKey: 'name' }, STACK_VIEW_COPY.createStackNameRequired)
-      return
-    }
-    if (!createStackBranches.value.includes(createStackTrunk.value) ||
-      !createStackInitialBranches.value.includes(createStackBranch.value)) {
-      reportComponentFailure(backgroundTasks, { repoPath: props.repoPath, subject: STACK_VIEW_COPY.createStackProgress, identityKey: 'branch' }, STACK_VIEW_COPY.createStackBranchRequired)
-      return
-    }
-    backgroundTasks.resolveFailure({ kind: 'component-progress', repoPath: props.repoPath,
-      subject: STACK_VIEW_COPY.createStackProgress, identityKey: 'name' })
-    backgroundTasks.resolveFailure({ kind: 'component-progress', repoPath: props.repoPath,
-      subject: STACK_VIEW_COPY.createStackProgress, identityKey: 'branch' })
-    if (await stacks.createStack(props.repoPath, name, createStackTrunk.value, createStackBranch.value)) {
+    if (await stacks.submitCreateStack(props.repoPath, createStackName.value,
+      createStackTrunk.value, createStackBranch.value)) {
       createStackOpen.value = false
     }
   }
@@ -308,10 +244,8 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
   const trunkAvailable = computed(() => stack.value !== null && repository.repoPath === props.repoPath
     && repository.loadState === 'ready' && repository.branchesLoaded && repository.branchLoadError === null
     && branchTips.value.has(stack.value.trunkBranch))
-  watch([trunkAvailable, stack, () => state.value.loadState], ([available, candidate, loadState]) => {
-    if (props.repoPath === null || candidate === null || candidate.nodes.length > 0 || available || loadState !== 'ready') return
-    useBackgroundTasksStore().warn({ kind: 'component-progress', repoPath: props.repoPath,
-      subject: STACK_VIEW_COPY.stackOverview, identityKey: candidate.id }, STACK_VIEW_COPY.trunkUnavailable)
+  watch([trunkAvailable, stack, () => state.value.loadState], () => {
+    stacks.checkTrunkAvailability(props.repoPath)
   })
 
   watch(branchTips, () => {

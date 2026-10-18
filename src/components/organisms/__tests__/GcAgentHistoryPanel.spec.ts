@@ -2,8 +2,10 @@ import { enableAutoUnmount, mount, flushPromises } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import GcAgentHistoryPanel from '@/components/organisms/GcAgentHistoryPanel.vue'
-import { AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_POOL_OBSERVABILITY_REFRESH_MS, AGENT_RUN_COPY } from '@/constants/agentRuns'
+import { AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_POOL_OBSERVABILITY_REFRESH_MS, AGENT_RUN_COPY, AGENT_RUN_MESSAGE_IDENTITY } from '@/constants/agentRuns'
+import { FLOW_COPY } from '@/constants/flows'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useAgentRunsStore } from '@/stores/agentRuns'
 import { useMessagesStore } from '@/stores/messages'
 import { AGENT_TEST_RUN_ID, agentRun } from '@/tests/support/agentRunFixtures'
 import type { ModelPoolObservability } from '@/types/generated/bindings'
@@ -65,6 +67,7 @@ describe('GcAgentHistoryPanel', () => {
     }).mockRejectedValueOnce(new Error('History page failed'))
     const wrapper = mount(GcAgentHistoryPanel, { props: { runId: AGENT_TEST_RUN_ID, revision: 0 } })
     await flushPromises()
+    expect(useMessagesStore().items.filter(item => item.severity === 'warning')).toHaveLength(0)
     await wrapper.get('[data-ui="agent-history.ready"] button').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-ui="agent-history.ready"]').text()).toContain('admission')
@@ -180,6 +183,7 @@ describe('GcAgentHistoryPanel', () => {
     mocks.getModelPoolObservability.mockRejectedValueOnce(new Error('private backend detail'))
       .mockResolvedValueOnce(persistedPool)
     const tasks = useBackgroundTasksStore()
+    const loadModelPool = vi.spyOn(useAgentRunsStore(), 'loadModelPool')
     const begin = vi.spyOn(tasks, 'begin')
     const settle = vi.spyOn(tasks, 'settle')
     const wrapper = mount(GcAgentHistoryPanel, { props: { runId: AGENT_TEST_RUN_ID, revision: 0 } })
@@ -190,7 +194,12 @@ describe('GcAgentHistoryPanel', () => {
     expect(wrapper.text()).not.toContain('private backend detail')
     expect(tasks.failures.filter(failure => failure.subject === AGENT_RUN_COPY.poolLoading)).toHaveLength(1)
     expect(tasks.failures.find(failure => failure.subject === AGENT_RUN_COPY.poolLoading)?.message).toBe('private backend detail')
-    expect(messages.items.filter(item => item.text === 'private backend detail')).toHaveLength(1)
+    expect(loadModelPool).toHaveBeenCalledOnce()
+    expect(messages.items.filter(item => item.severity === 'error')).toEqual([expect.objectContaining({
+      key: AGENT_RUN_MESSAGE_IDENTITY.pool(AGENT_TEST_RUN_ID),
+      identity: { kind: 'agent-run', subject: AGENT_RUN_MESSAGE_IDENTITY.pool(AGENT_TEST_RUN_ID) },
+      text: 'private backend detail', count: 1,
+    })])
     expect(messages.items.find(item => item.text === 'private backend detail')?.action).toBeDefined()
     expect(wrapper.find('[data-ui="agent-history.pool-unavailable"] button').exists()).toBe(false)
     await messages.items.find(item => item.text === 'private backend detail')?.action?.run()
@@ -237,6 +246,7 @@ describe('GcAgentHistoryPanel', () => {
     await vi.advanceTimersByTimeAsync(AGENT_POOL_OBSERVABILITY_REFRESH_MS)
     const refreshTask = tasks.tasks.find(task => task.subject === AGENT_RUN_COPY.poolLoading)
     expect(refreshTask).toBeDefined()
+    expect(message?.action?.disabled?.()).toBe(false)
     void message?.action?.run()
     expect(tasks.tasks.filter(task => task.subject === AGENT_RUN_COPY.poolLoading)).toHaveLength(1)
     await flushPromises()
@@ -359,14 +369,18 @@ describe('GcAgentHistoryPanel', () => {
   it('records a failed history load in Background tasks', async () => {
     mocks.getAgentRunDetail.mockRejectedValueOnce(new Error('History load failed'))
     const tasks = useBackgroundTasksStore()
+    const load = vi.spyOn(useAgentRunsStore(), 'loadRunHistory')
     const wrapper = mount(GcAgentHistoryPanel, { props: { runId: AGENT_TEST_RUN_ID, revision: 0 } })
     await flushPromises()
+    expect(load).toHaveBeenCalledOnce()
     expect(wrapper.get('[data-ui="agent-history.error"]').text()).not.toContain(AGENT_RUN_COPY.historyFailed)
     expect(tasks.failures.filter(failure => failure.subject === AGENT_RUN_COPY.historyLoading)).toHaveLength(1)
     expect(tasks.failures.find(failure => failure.subject === AGENT_RUN_COPY.historyLoading)?.message).toBe('History load failed')
-    expect(useMessagesStore().items.filter(item => item.text === 'History load failed')).toHaveLength(1)
+    const failures = useMessagesStore().items.filter(item => item.text === 'History load failed')
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
     expect(wrapper.find('[data-ui="agent-history.error"] button').exists()).toBe(false)
-    expect(useMessagesStore().items.find(item => item.text === 'History load failed')?.action).toBeDefined()
+    expect(failures[0]?.action).toBeDefined()
   })
 
   it('renders durable steps for a removed worktree', async () => {
@@ -374,7 +388,9 @@ describe('GcAgentHistoryPanel', () => {
     await flushPromises()
     expect(wrapper.get('[data-ui="agent-history.steps"]').text()).toContain('admission')
     expect(wrapper.find('[data-ui="agent-history.worktree-removed"]').exists()).toBe(false)
-    expect(useMessagesStore().items.filter(item => item.text === AGENT_RUN_COPY.worktreeRemoved)).toHaveLength(1)
+    expect(useMessagesStore().items.filter(item => item.text === AGENT_RUN_COPY.worktreeRemoved)).toEqual([
+      expect.objectContaining({ key: AGENT_RUN_MESSAGE_IDENTITY.worktree(AGENT_TEST_RUN_ID), count: 1 }),
+    ])
     expect(mocks.getAgentRunDetail).toHaveBeenCalledWith(AGENT_TEST_RUN_ID, null, null)
   })
 
@@ -385,6 +401,9 @@ describe('GcAgentHistoryPanel', () => {
     expect(wrapper.get('[data-ui="agent-history.panel"]').text()).not.toContain(AGENT_RUN_COPY.historyUnavailable)
     expect(wrapper.get('[data-ui="agent-history.pool-unavailable"]').text()).not.toContain(AGENT_RUN_COPY.poolUnavailable)
     expect(wrapper.find('[data-ui="agent-history.steps"]').exists()).toBe(false)
+    const failures = useMessagesStore().items.filter(item => item.text === FLOW_COPY.runUnavailable)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
   })
 
   it('renders a typed missing worktree state with retained history', async () => {

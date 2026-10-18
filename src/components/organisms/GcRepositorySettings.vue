@@ -3,9 +3,8 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcTabs from '@/components/molecules/GcTabs.vue'
 import { storeToRefs } from 'pinia'
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
-import { unwrapIpc } from '@/api/ipcResult'
 import GcIssueTrackerSettings from '@/components/organisms/GcIssueTrackerSettings.vue'
 import GcRepositoryGrantsPanel from '@/components/organisms/GcRepositoryGrantsPanel.vue'
 import GcRepositorySubmoduleSettings from '@/components/organisms/GcRepositorySubmoduleSettings.vue'
@@ -16,10 +15,7 @@ import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { REPO_SETTINGS_TABS, WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
 import type { RepoSettingsTab } from '@/constants/repositoryWorkbench'
 import { useRepositoryStore } from '@/stores/repository'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { ipcErrorCode, retryTransientRead } from '@/utils/ipcError'
 import { useProvidersStore } from '@/stores/providers'
-import { commands } from '@/api/ipcCommands'
 import type {
   IpcError, SubmoduleEntry, SubmoduleInspection, SubmoduleIssue, SubmoduleTruncation, SubtreeEntry,
 } from '@/types/generated/bindings'
@@ -61,9 +57,9 @@ const emit = defineEmits<{
   addSubtree: [prefix: string, remoteUrl: string, gitRef: string, squash: boolean]
   reloadSubmodules: []
 }>()
-const { repoPath, displayRepositoryPath, repositoryName, currentBranch, branchesLoaded, branchLoadError, loadState, remoteEntries, remoteEntriesLoaded, remoteEntriesError } = storeToRefs(useRepositoryStore())
+const repository = useRepositoryStore()
+const { repoPath, displayRepositoryPath, repositoryName, currentBranch, branchesLoaded, branchLoadError, loadState, remoteEntries, remoteEntriesLoaded, remoteEntriesError } = storeToRefs(repository)
 const { accounts, accountsLoading, accountLoadDetails } = storeToRefs(useProvidersStore())
-const backgroundTasks = useBackgroundTasksStore()
 const tab = ref<RepoSettingsTab>('general')
 const structuralMergeEnabled = ref<boolean | null>(null)
 const structuralMergePending = ref(false)
@@ -71,66 +67,39 @@ const structuralMergeError = ref(false)
 const osSandboxAgentsEnabled = ref<boolean | null>(null)
 const osSandboxPending = ref(false)
 const osSandboxError = ref(false)
-const settingsReadPath = ref<string | null>(null)
-const settingsReadFailure = ref<string | null>(null)
-const settingsReadCode = ref<string | null>(null)
-let settingsReadSequence = 0
-useBackgroundStatusTask({ kind: 'component-progress', active: () => settingsReadPath.value !== null && settingsReadPath.value === repoPath.value,
-  repoPath: () => repoPath.value, subject: () => copy.settings, identityKey: () => 'repository-settings-read',
-  failure: () => settingsReadFailure.value, failureCode: () => settingsReadCode.value,
-  retry: () => {
-    const path = repoPath.value
-    return { available: () => path !== null && repoPath.value === path,
-      run: () => { if (path !== null) void loadStructuralMergeSetting(path) } }
-  } })
+let settingsOwnerGeneration = 0
+let settingsReadGeneration = 0
+onBeforeUnmount(() => { settingsOwnerGeneration += 1; settingsReadGeneration += 1 })
 async function loadStructuralMergeSetting(path: string | null): Promise<void> {
-  const sequence = ++settingsReadSequence
+  const request = ++settingsReadGeneration
   structuralMergeEnabled.value = null
   structuralMergeError.value = false
   osSandboxAgentsEnabled.value = null
   osSandboxError.value = false
-  settingsReadFailure.value = null
-  settingsReadCode.value = null
-  settingsReadPath.value = path
   if (path === null) return
-  try {
-    const setting = unwrapIpc(await retryTransientRead(() => commands.getRepositorySettings(path)))
-    if (repoPath.value === path && sequence === settingsReadSequence) {
-      structuralMergeEnabled.value = setting.structuralMergeEnabled
-      osSandboxAgentsEnabled.value = setting.osSandboxAgentsEnabled
-    }
-  } catch (reason: unknown) {
-    if (repoPath.value === path && sequence === settingsReadSequence) {
-      structuralMergeEnabled.value = null
-      structuralMergeError.value = true
-      osSandboxError.value = true
-      settingsReadFailure.value = copy.structuralMergeFailed
-      settingsReadCode.value = ipcErrorCode(reason) ?? null
-    }
-  } finally {
-    if (sequence === settingsReadSequence) settingsReadPath.value = null
+  const current = () => repoPath.value === path && request === settingsReadGeneration
+  const setting = await repository.readRepositorySettings(path, current,
+    () => { if (current()) void loadStructuralMergeSetting(path) })
+  if (current()) {
+    structuralMergeEnabled.value = setting?.structuralMergeEnabled ?? null
+    osSandboxAgentsEnabled.value = setting?.osSandboxAgentsEnabled ?? null
+    structuralMergeError.value = setting === null
+    osSandboxError.value = setting === null
   }
 }
 async function toggleOsSandboxAgents(): Promise<void> {
   const path = repoPath.value
   if (path === null || osSandboxPending.value) return
   if (osSandboxAgentsEnabled.value === null) return
+  const owner = settingsOwnerGeneration
+  const current = () => repoPath.value === path && owner === settingsOwnerGeneration
   osSandboxPending.value = true
   try {
-    const setting = unwrapIpc(await retryTransientRead(() => commands.setOsSandboxAgentsEnabled(path, !osSandboxAgentsEnabled.value)))
-    if (repoPath.value === path) {
-      osSandboxAgentsEnabled.value = setting.osSandboxAgentsEnabled
-      osSandboxError.value = false
-      backgroundTasks.resolveFailure({ kind: 'component-progress', repoPath: path,
-        subject: copy.agents, identityKey: 'os-sandbox-setting' })
-    }
-  } catch (reason: unknown) {
-    if (repoPath.value === path) {
-      osSandboxError.value = true
-      backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: path,
-        subject: copy.agents, identityKey: 'os-sandbox-setting' }, copy.osSandboxAgentsFailed,
-      { available: () => repoPath.value === path && osSandboxAgentsEnabled.value !== null,
-        run: () => { void toggleOsSandboxAgents() } }, true, ipcErrorCode(reason))
+    const enabled = await repository.setRepositoryOsSandboxAgents(path, !osSandboxAgentsEnabled.value, current,
+      () => { if (current()) void toggleOsSandboxAgents() })
+    if (current()) {
+      osSandboxAgentsEnabled.value = enabled ?? osSandboxAgentsEnabled.value
+      osSandboxError.value = enabled === null
     }
   } finally {
     osSandboxPending.value = false
@@ -140,28 +109,21 @@ async function toggleStructuralMergeSetting(): Promise<void> {
   const path = repoPath.value
   if (path === null || structuralMergePending.value) return
   if (structuralMergeEnabled.value === null) return
+  const owner = settingsOwnerGeneration
+  const current = () => repoPath.value === path && owner === settingsOwnerGeneration
   structuralMergePending.value = true
   try {
-    const setting = unwrapIpc(await retryTransientRead(() => commands.setRepositorySettings(path, !structuralMergeEnabled.value)))
-    if (repoPath.value === path) {
-      structuralMergeEnabled.value = setting.structuralMergeEnabled
-      structuralMergeError.value = false
-      backgroundTasks.resolveFailure({ kind: 'component-progress', repoPath: path,
-        subject: copy.structuralMerge, identityKey: 'structural-merge-setting' })
-    }
-  } catch (reason: unknown) {
-    if (repoPath.value === path) {
-      structuralMergeError.value = true
-      backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: path,
-        subject: copy.structuralMerge, identityKey: 'structural-merge-setting' }, copy.structuralMergeFailed,
-      { available: () => repoPath.value === path && structuralMergeEnabled.value !== null,
-        run: () => { void toggleStructuralMergeSetting() } }, true, ipcErrorCode(reason))
+    const enabled = await repository.setRepositoryStructuralMerge(path, !structuralMergeEnabled.value, current,
+      () => { if (current()) void toggleStructuralMergeSetting() })
+    if (current()) {
+      structuralMergeEnabled.value = enabled ?? structuralMergeEnabled.value
+      structuralMergeError.value = enabled === null
     }
   } finally {
     structuralMergePending.value = false
   }
 }
-watch(repoPath, path => { void loadStructuralMergeSetting(path) }, { immediate: true })
+watch(repoPath, path => { settingsOwnerGeneration += 1; void loadStructuralMergeSetting(path) }, { immediate: true })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => accountsLoading.value,
   repoPath: () => repoPath.value, subject: () => copy.providerLoading })
 const remoteIntegrations = computed(() => remoteEntries.value.map(remote => {

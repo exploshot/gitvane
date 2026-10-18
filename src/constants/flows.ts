@@ -1,5 +1,18 @@
 import type { FlowNodeType } from '@/types/generated/bindings'
 
+export const FLOW_WORKSPACE_FAILURE_IDENTITY = {
+  operation: 'operation',
+  validation: 'validation',
+  yaml: 'yaml',
+  list: 'list',
+} as const
+
+export type FlowWorkspaceFailureIdentity = typeof FLOW_WORKSPACE_FAILURE_IDENTITY[keyof typeof FLOW_WORKSPACE_FAILURE_IDENTITY]
+export const FLOW_WORKSPACE_FAILURE_KEY = 'flow-workspace'
+export const FLOW_NOTICE_IDENTITY = {
+  executionList: 'execution-list',
+} as const
+
 export const FLOW_FAILURE_STATES = new Set(['failed', 'failure', 'unavailable', 'error', 'rejected', 'interrupted', 'exhausted', 'needs_attention'])
 export const FLOW_TERMINAL_STATES = new Set(['completed', 'rejected', 'stopped'])
 export const FLOW_CHECKPOINT_STATES = new Set(['waiting_review', 'waiting_delivery', 'waiting_gate_retry'])
@@ -320,4 +333,8 @@ export const FLOW_VALIDATION_COPY: Record<string, string> = {
   agent_run_isolation_unavailable: FLOW_COPY.isolationUnavailable,
   repository_path_unavailable: 'The repository is unavailable. Reopen it before starting this flow.',
   repository_not_found: 'The repository is unavailable. Reopen it before starting this flow.',
+}
+
+export function flowValidationErrorText(code: string): string {
+  return Object.hasOwn(FLOW_VALIDATION_COPY, code) ? FLOW_VALIDATION_COPY[code] : FLOW_COPY.operationFailed
 }

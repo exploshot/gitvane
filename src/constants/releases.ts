@@ -19,3 +19,4 @@ export const RELEASE_COPY = {
 
 export const RELEASE_EXPORT_FILENAME = 'gitvane-changelog.md'
 export const RELEASE_EXPORT_MIME = 'text/markdown'
+export const RELEASE_MESSAGE_IDENTITY = 'release'

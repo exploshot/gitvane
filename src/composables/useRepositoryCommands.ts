@@ -3,40 +3,28 @@ import { computed, onScopeDispose, ref, unref, watch } from 'vue'
 
 import { errorMessage, ipcErrorCode, isJobSuperseded, retryTransientRead } from '@/utils/ipcError'
 import { isRecord as record } from '@/composables/validation'
-import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_LOCK, PULL_REFUSAL_COPY, PULL_STATUS_COPY } from '@/constants/repositoryCommands'
+import { REPOSITORY_COMMAND_COMPLETION, REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_LOCK, PULL_REFUSAL_COPY, PULL_STATUS_COPY } from '@/constants/repositoryCommands'
 import { isPullOutcome } from '@/composables/usePullOutcome'
-import { pushWarningMessages } from '@/composables/pushWarnings'
+import { isPushOutcome, pushWarningMessages } from '@/composables/pushWarnings'
 import { TOAST_SUCCESS_MS } from '@/constants/toasts'
-import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import type { BackgroundTaskOutcome, BackgroundTaskStart } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
 import { useCommitOperationsStore } from '@/stores/commitOperations'
-import { useMessagesStore } from '@/stores/messages'
 import type { TabId } from '@/stores/workspace'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { commands } from '@/api/ipcCommands'
 import type { FetchOutcome, IpcError, JobId, PullOutcome, PullPolicy, PushOutcome, RemoteEntry, Result } from '@/types/generated/bindings'
 import { ephemeralJobId, issueJobId } from '@/utils/jobId'
+import { isFetchOutcome } from '@/composables/fetchOutcome'
+import { FULL_OID_PATTERN } from '@/constants/oid'
 
 const FETCH_JOB_PREFIX = 'fetch:'
 const PUSH_JOB_PREFIX = 'push:'
 
-const validOid = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{40}$/i.test(value)
-const isRefUpdate = (value: unknown): boolean => record(value)
-  && typeof value.refName === 'string' && validOid(value.oldOid) && validOid(value.newOid)
-const isFetchOutcome = (value: unknown, remoteName: string): value is FetchOutcome => record(value)
-  && value.remoteName === remoteName && Array.isArray(value.updates) && value.updates.every(isRefUpdate)
-const isPushOutcome = (value: unknown, remoteName: string, branchName: string): value is PushOutcome => record(value)
-  && value.remoteName === remoteName && value.branchName === branchName && validOid(value.localOid)
-  && (value.advertisedRemoteOid === null || validOid(value.advertisedRemoteOid))
-  && Array.isArray(value.warnings)
-  && validOid(value.remoteOid)
+const validOid = (value: unknown): value is string => typeof value === 'string' && FULL_OID_PATTERN.test(value)
 
 export function useRepositoryCommands() {
-  const messages = useMessagesStore()
   const repository = useRepositoryStore()
   const commitOperations = useCommitOperationsStore()
-  const tasks = useBackgroundTasksStore()
   const pending = ref(false)
   const error = ref<string | null>(null)
   const errorCode = ref<string | null>(null)
@@ -75,27 +63,6 @@ export function useRepositoryCommands() {
   onScopeDispose(() => { epoch += 1; remoteRequest += 1 })
 
   function clearFeedback(): void { error.value = null; errorCode.value = null; notice.value = null; pullOutcome.value = null }
-
-  function resultOutcome(result: Result<unknown, IpcError>): BackgroundTaskOutcome {
-    return result.status === 'error' ? taskFailed(result.error.message, result.error.code) : TASK_SETTLED
-  }
-  function pullOutcomeOf(result: Result<PullOutcome, IpcError>): BackgroundTaskOutcome {
-    if (result.status === 'error') return taskFailed(result.error.message, result.error.code)
-    if (!isPullOutcome(result.data)) return taskFailed(copy.invalid)
-    const { status, refusalReason } = result.data
-    if (status === 'cancelled') return TASK_ABANDONED
-    if (status === 'refused') return taskFailed(refusalReason === null ? PULL_STATUS_COPY.refused : PULL_REFUSAL_COPY[refusalReason])
-    return TASK_SETTLED
-  }
-  function tracked<T>(
-    start: Omit<BackgroundTaskStart, 'repoPath'>, action: (path: string) => Promise<Result<T, IpcError>>, again: () => void,
-    outcome: (result: Result<T, IpcError>) => BackgroundTaskOutcome = resultOutcome,
-  ) {
-    return (path: string): Promise<Result<T, IpcError>> => tasks.track({ ...start, repoPath: path }, () => action(path), {
-      outcome,
-      retry: { available: () => repository.repoPath === path && !busy.value, run: again },
-    })
-  }
 
   async function execute(action: (path: string, current: () => boolean) => Promise<Result<unknown, IpcError>>, validate: (data: unknown) => boolean, onValid?: (data: unknown) => void): Promise<boolean> {
     if (busy.value) return false
@@ -153,14 +120,12 @@ export function useRepositoryCommands() {
         }
       })
       const revision = repository.refreshRevision
-      const refreshed = await repository.completeCommand(scope, revision, releaseLock,
+      const completion = await repository.completeCommand(scope, path, revision, releaseLock,
         () => epoch === requestEpoch && current() !== null, pullOutcome.value === null)
       releaseLock()
-      if (epoch !== requestEpoch || current() === null) return false
-      if (!refreshed) {
+      if (epoch !== requestEpoch || current() === null || completion === REPOSITORY_COMMAND_COMPLETION.abandoned) return false
+      if (completion === REPOSITORY_COMMAND_COMPLETION.refreshFailed) {
         error.value = copy.refreshFailed
-        messages.add({ key: `${repository.repoPath}:${copy.refreshFailed}`,
-          severity: 'error', source: copy.error, text: copy.refreshFailed })
         return true
       }
       messages.dismissKey(`${path}:${copy.refreshFailed}`)
@@ -217,12 +182,10 @@ export function useRepositoryCommands() {
       data => record(data) && validOid(data.commitOid))
   }
   function createBranch(branchName: string, startPoint: string): Promise<boolean> {
-    if (!branchName.trim() || !startPoint.trim()) return invalid()
-    return execute(path => commands.createBranch(path, { branchName: branchName.trim(), startPoint: startPoint.trim() }), data => data === null)
+    return execute((path, current) => repository.createCommandBranch(path, branchName, startPoint, current), data => data === null)
   }
   function deleteBranch(branchName: string): Promise<boolean> {
-    if (!deletableBranches.value.some(branch => branch.name === branchName)) return invalid()
-    return execute(path => commands.deleteBranch(path, { branchName, expectedTipOid: null }), data => data === null)
+    return execute((path, current) => repository.deleteCommandBranch(path, branchName, current), data => data === null)
   }
   async function fetch(remoteName: string, prune: boolean, downloadTags: boolean): Promise<boolean> {
     const remote = remotes.value.find(item => item.name === remoteName)
@@ -231,9 +194,9 @@ export function useRepositoryCommands() {
     const repoPath = repository.repoPath
     fetchOutcome.value = null
     const job = await ephemeralJobId(FETCH_JOB_PREFIX, [repoPath, remoteName, prune, downloadTags])
-    return execute(tracked({ kind: 'fetch', subject: remoteName, job },
-      path => commands.fetchRemote(path, { remoteName, refspecs: [`+refs/heads/*:refs/remotes/${remoteName}/*`], prune, downloadTags }, job),
-      () => { void fetch(remoteName, prune, downloadTags) }), data => {
+    return execute(path => repository.fetchRepositoryRemote(path, remoteName, prune, downloadTags, job,
+      { available: () => repository.repoPath === path && !busy.value,
+        run: () => { void fetch(remoteName, prune, downloadTags) } }), data => {
       if (!isFetchOutcome(data, remoteName)) return false
       if (requestEpoch === epoch) fetchOutcome.value = data
       return true
@@ -251,16 +214,13 @@ export function useRepositoryCommands() {
     pushOutcome.value = null
     pushWarnings.value = []
     const job = await ephemeralJobId(PUSH_JOB_PREFIX, [repoPath, remoteName, branchName])
-    return execute(tracked({ kind: 'push', subject: remoteName, job },
-      path => commands.pushBranch(path, { remoteName, branchName, force: false }, job),
-      () => { void push(remoteName) }), data => {
+    return execute((path, current) => repository.pushRepositoryBranch(path, remoteName, branchName, job, current,
+      { available: () => repository.repoPath === path && !busy.value, run: () => { void push(remoteName) } }), data => {
       const warnings = pushWarningMessages(data)
       if (!isPushOutcome(data, remoteName, branchName) || warnings === null) return false
       if (requestEpoch === epoch) {
         pushOutcome.value = data
         pushWarnings.value = warnings
-        warnings.forEach((warning, index) => tasks.warn({ kind: 'push', repoPath,
-          subject: remoteName, identityKey: JSON.stringify([branchName, index]) }, warning))
       }
       return true
     }).then(success => {
@@ -276,11 +236,9 @@ export function useRepositoryCommands() {
     try {
       const job = await issueJobId(pullQueryKey)
       pullJob.value = job
-      const completed = await execute(tracked({ kind: 'pull', subject: repository.currentBranch?.name ?? null, job, cancel: () => { void cancelPull() } },
-        async path => {
-          return commands.pullBranch(path, { policy }, job)
-        },
-        () => { void pull(policy) }, pullOutcomeOf), data => {
+      const completed = await execute(path => repository.pullRepositoryBranch(path, policy, job,
+        () => { void cancelPull() }, { available: () => repository.repoPath === path && !busy.value,
+          run: () => { void pull(policy) } }), data => {
         if (!isPullOutcome(data)) return false
         if (requestEpoch === epoch) pullOutcome.value = data
         return true
@@ -290,10 +248,7 @@ export function useRepositoryCommands() {
       if (completed) {
         const message = outcome.refusalReason === null ? PULL_STATUS_COPY[outcome.status] : PULL_REFUSAL_COPY[outcome.refusalReason]
         notice.value = message
-        if (repository.repoPath !== null) messages.add({
-          key: `repository-command:${repository.repoPath}:pull:${outcome.status}`,
-          severity: 'info', source: copy.pull, text: message,
-        })
+        if (repository.repoPath !== null) repository.completeRepositoryPullOutcome(repository.repoPath, outcome.status, message)
       }
       return completed && outcome.status !== 'refused' && outcome.status !== 'cancelled'
     } finally { if (requestEpoch === epoch) pullJob.value = null }

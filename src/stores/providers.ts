@@ -1,19 +1,26 @@
 import { defineStore } from 'pinia'
+import { writeText } from '@tauri-apps/plugin-clipboard-manager'
+import { isTauri } from '@tauri-apps/api/core'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
+import { retryCredentialStore } from '@/api/credentialStore'
 
 import { invalidateProviderMapping } from '@/composables/providerRepositoryMappingCache'
-import { errorMessage, ipcErrorCode, retryTransientRead } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isNonFailureOperation, isTransientBusy, retryTransientRead } from '@/utils/ipcError'
 import {
   CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_PENDING_CODE,
   CREDENTIAL_STORE_UNAVAILABLE_CODE, CREDENTIAL_STORE_UNKNOWN_CODE,
+  CREDENTIAL_WARNING_EVENT, CREDENTIAL_WARNING_KEY, CREDENTIAL_WARNING_LISTENER_KEY, CREDENTIAL_WARNING_MAX_LENGTH,
+  CREDENTIAL_FOCUS_RETRY_FAILURE_KEY,
 } from '@/constants/credentialStore'
 import { PULL_REQUEST_ERROR_TOAST_KEYS } from '@/constants/pullRequestErrors'
 import {
   PROVIDER_ACCOUNT_LOAD_TOAST_KEY, PROVIDER_CAPABILITY_LABELS, PROVIDER_COPY, PROVIDER_SIGN_IN_ACTIVE, PROVIDER_SIGN_IN_POLL,
+  PROVIDER_SIGN_IN_CODE_COPY_TASK_KEY,
 } from '@/constants/providers'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { BACKGROUND_TASK_COPY } from '@/constants/backgroundTasks'
 import { useShellStore } from '@/stores/shell'
 import { REPOSITORY_ISSUES_COPY } from '@/constants/repositoryIssues'
@@ -138,6 +145,11 @@ export const useProvidersStore = defineStore('providers', {
         }
         return
       }
+      if (isNonFailureOperation(reason) || isTransientBusy(reason)) {
+        this.accountLoadDetails = null
+        this.error = null
+        return
+      }
       this.clearAccountLoadApproval()
       const message = PROVIDER_COPY.operationFailed
       this.accountLoadDetails = errorMessage(reason, message)
@@ -145,6 +157,51 @@ export const useProvidersStore = defineStore('providers', {
       useMessagesStore().add({ key: PROVIDER_ACCOUNT_LOAD_TOAST_KEY, severity: 'error',
         source: PROVIDER_COPY.operationFailedTitle, text: message, detail: this.accountLoadDetails,
         action: { label: PROVIDER_COPY.retryAccounts, run: () => this.loadAccounts() } })
+    },
+    async copySignInCode(code: string, isCurrent: () => boolean): Promise<boolean> {
+      try {
+        await writeText(code)
+        if (isCurrent()) useBackgroundTasksStore().resolveFailure({ kind: 'component-progress', repoPath: null,
+          subject: PROVIDER_COPY.signInTitle, identityKey: PROVIDER_SIGN_IN_CODE_COPY_TASK_KEY })
+        return isCurrent()
+      } catch {
+        if (isCurrent()) useBackgroundTasksStore().recordFailure({ kind: 'component-progress',
+          subject: PROVIDER_COPY.signInTitle, identityKey: PROVIDER_SIGN_IN_CODE_COPY_TASK_KEY },
+          PROVIDER_COPY.signInCopyFailed, null)
+        return false
+      }
+    },
+    async retryWaitingAccounts(activeReloads: () => readonly (() => void | Promise<void>)[]): Promise<void> {
+      try {
+        await retryCredentialStore(async () => {
+          await this.loadAccounts()
+          await Promise.all(activeReloads().map(reload => reload()))
+          useMessagesStore().dismissKey(CREDENTIAL_FOCUS_RETRY_FAILURE_KEY)
+        })
+      } catch (reason: unknown) {
+        if (isNonFailureOperation(reason) || isTransientBusy(reason)) return
+        useMessagesStore().add({ key: CREDENTIAL_FOCUS_RETRY_FAILURE_KEY,
+          failure: { kind: 'provider-account', code: CREDENTIAL_STORE_UNAVAILABLE_CODE },
+          severity: 'error', source: CREDENTIAL_STORE_COPY.retryAccounts,
+          text: errorMessage(reason, CREDENTIAL_STORE_COPY.unavailable) })
+      }
+    },
+    async subscribeCredentialWarnings(isActive: () => boolean): Promise<() => void> {
+      if (!isTauri()) return () => {}
+      try {
+        const stop = await getCurrentWindow().listen<unknown>(CREDENTIAL_WARNING_EVENT, event => {
+          if (!isActive() || typeof event.payload !== 'string' || event.payload.length === 0) return
+          useMessagesStore().add({ key: CREDENTIAL_WARNING_KEY, severity: 'warning',
+            source: CREDENTIAL_STORE_COPY.warningSource,
+            text: event.payload.slice(0, CREDENTIAL_WARNING_MAX_LENGTH) })
+        })
+        if (isActive()) useMessagesStore().dismissKey(CREDENTIAL_WARNING_LISTENER_KEY)
+        return stop
+      } catch {
+        if (isActive()) useMessagesStore().add({ key: CREDENTIAL_WARNING_LISTENER_KEY, severity: 'warning',
+          source: CREDENTIAL_STORE_COPY.warningSource, text: CREDENTIAL_STORE_COPY.warningUnavailable })
+        return () => {}
+      }
     },
     publishAccountFailure(operation: ProviderFailureOperation, subject: string, message: string,
       retry?: () => Promise<void>, label: string = BACKGROUND_TASK_COPY.retry): void {

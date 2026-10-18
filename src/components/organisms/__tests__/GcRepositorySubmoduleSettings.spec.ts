@@ -8,6 +8,7 @@ import GcAddSubtreeForm from '@/components/organisms/GcAddSubtreeForm.vue'
 import GcSubmoduleInspector from '@/components/organisms/GcSubmoduleInspector.vue'
 import { entry, subtreeEntry } from '@/composables/__tests__/submoduleFixtures'
 import { SUBMODULE_COPY } from '@/constants/submodules'
+import { useMessagesStore } from '@/stores/messages'
 import type { SubmoduleEntry, SubmoduleIssue, SubtreeEntry } from '@/types/generated/bindings'
 import type { SubmoduleLoadState } from '@/composables/useSubmodules'
 
@@ -93,6 +94,18 @@ describe('GcRepositorySubmoduleSettings', () => {
     const form = document.querySelector(`[data-ui="${NAMESPACE}.subtrees.add-form"]`)
     if (form === null) throw new Error('Expected the add-subtree form to open')
     expect(form.getAttribute('data-ui')).toBe(`${NAMESPACE}.subtrees.add-form`)
+  })
+
+  it('publishes one message for an invalid add through the mounted settings consumer', async () => {
+    const wrapper = mountSettings()
+    await wrapper.get(`[data-ui="${NAMESPACE}.subtrees.add"]`).trigger('click')
+    const form = document.querySelector<HTMLFormElement>(`[data-ui="${NAMESPACE}.subtrees.add-form"]`)
+    if (form === null) throw new Error('Expected the add-subtree form to open')
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    await nextTick()
+    expect(wrapper.emitted('addSubtree')).toBeUndefined()
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.text).toBe(SUBMODULE_COPY.addSubtreePrefixRequired)
   })
 
   it('keeps the add-subtree form values open after a failed add', async () => {

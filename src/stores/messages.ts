@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import { MESSAGE_COPY, MESSAGE_DEDUPE_WINDOW_MS, MESSAGE_LIMIT } from '@/constants/messages'
+import { MESSAGE_CLIPBOARD_FAILURE_KEY, MESSAGE_COPY, MESSAGE_DEDUPE_WINDOW_MS, MESSAGE_LIMIT } from '@/constants/messages'
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import { TOAST_COPY, useToastStore, type ToastInput } from '@/stores/toasts'
 import { isNonFailureOperation } from '@/utils/ipcError'
@@ -181,6 +181,14 @@ export const useMessagesStore = defineStore('messages', () => {
     items.value = []
     indexedRanges.clear()
   }
+  async function copyDetail(item: Message): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(item.detail ?? item.text)
+      dismissKey(MESSAGE_CLIPBOARD_FAILURE_KEY)
+    } catch {
+      add({ key: MESSAGE_CLIPBOARD_FAILURE_KEY, severity: 'error', source: MESSAGE_COPY.heading, text: MESSAGE_COPY.copyFailed })
+    }
+  }
   async function act(id: number): Promise<void> {
     const item = items.value.find(message => message.id === id)
     if (item === undefined || item.busy || item.action === undefined || item.action.disabled?.()) return
@@ -196,5 +204,5 @@ export const useMessagesStore = defineStore('messages', () => {
   }
   return { items, sequence, unread, add, markRead, dismiss, dismissKey, dismissIdentity, dismissOperation,
     indexedRangeFailures, indexedRangeFailure, rememberIndexedRangeFailure, resolveIndexedRangeFailure,
-    registerIndexedRangeRetry, unregisterIndexedRangeRetry, canRetryIndexedRange, retryIndexedRange, clear, act }
+    registerIndexedRangeRetry, unregisterIndexedRangeRetry, canRetryIndexedRange, retryIndexedRange, clear, copyDetail, act }
 })

@@ -1,4 +1,6 @@
 import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useFlowWorkspaceOperationsStore } from '@/stores/flowWorkspaceOperations'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { reactive } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
@@ -264,9 +266,33 @@ describe('GcFlowsView', () => {
     await wrapper.get('input[aria-label="Package title"]').setValue('Implement issue')
     await wrapper.get('[data-ui="flow.start-execution"]').trigger('click')
     await flushPromises()
-    expect(useMessagesStore().items.some(item => item.text === FLOW_COPY.isolationUnavailable)).toBe(true)
-    expect(useMessagesStore().items.length).toBeGreaterThan(0)
+    const failures = useMessagesStore().items.filter(item => item.text === FLOW_COPY.isolationUnavailable)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
     expect(useMessagesStore().items.every(item => !item.text.includes('MicroVm'))).toBe(true)
+  })
+
+  it('does not publish a start failure after the flow workspace unmounts', async () => {
+    const saved = fixture()
+    saved.versions = [{ number: 1, definition: saved.draft }]
+    mocks.getFlow.mockResolvedValue(saved)
+    const deferred: { reject?: (reason: Error) => void } = {}
+    mocks.startFlowExecution.mockImplementation(() => new Promise((_, reject) => { deferred.reject = reject }))
+    const wrapper = mount(GcFlowsView, { global: { stubs: { teleport: true } }, props: {
+      repositoryPath: '/tmp/example', targetBranch: 'main',
+    } })
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.run"]').trigger('click')
+    await wrapper.get('input[aria-label="Package title"]').setValue('Implement issue')
+    await wrapper.get('[data-ui="flow.start-execution"]').trigger('click')
+    expect(mocks.startFlowExecution).toHaveBeenCalledOnce()
+    wrapper.unmount()
+    if (deferred.reject === undefined) throw new Error('Start request was not pending')
+    deferred.reject(new Error('late failure'))
+    await flushPromises()
+    expect(useMessagesStore().items.filter(item => item.text === FLOW_COPY.operationFailed)).toHaveLength(0)
   })
 
   it('opens the package modal with the Jira issue title and brief', async () => {
@@ -568,7 +594,9 @@ describe('GcFlowsView', () => {
     await wrapper.get('[data-ui="flow.start-execution"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text.includes(expected))).toBe(true)
+    const failures = useMessagesStore().items.filter(item => item.text === expected)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
     expect(wrapper.find('[role="dialog"]').exists()).toBe(true)
     expect((wrapper.get('input[aria-label="Package title"]').element as HTMLInputElement).value).toBe('Implement issue')
   })
@@ -634,6 +662,74 @@ describe('GcFlowsView', () => {
     expect(useMessagesStore().items.some(item => item.text === 'agent isolation unavailable')).toBe(true)
     await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
     expect(wrapper.get('[data-ui="flow.execution-panel"]').text()).not.toContain('agent isolation unavailable')
+  })
+
+  it('loads failed executions through the owning store and publishes once', async () => {
+    const operations = useFlowWorkspaceOperationsStore()
+    const load = vi.spyOn(operations, 'loadExecutions')
+    const failed = executionFixture()
+    failed.state = 'unavailable'
+    failed.events.push({ sequence: 4, nodeId: 'worker', state: 'failed', outcome: 'Execution refused', attempt: 2, atMs: 4_000 })
+    mocks.listFlowExecutions.mockResolvedValue([failed])
+    const wrapper = mount(GcFlowsView, { props: { repositoryPath: '/tmp/example' } })
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    expect(load).toHaveBeenCalledOnce()
+    await wrapper.get('.flows-breadcrumb button').trigger('click')
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    expect(load).toHaveBeenCalledTimes(2)
+    const failures = useMessagesStore().items.filter(item => item.text === 'Execution refused')
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+  })
+
+  it('publishes a linked execution failure absent from the execution list once', async () => {
+    const failed = executionFixture()
+    failed.state = 'unavailable'
+    failed.events.push({ sequence: 4, nodeId: 'worker', state: 'failed', outcome: 'Linked execution refused', attempt: 2, atMs: 4_000 })
+    mocks.getFlowExecution.mockResolvedValue(failed)
+    const wrapper = mount(GcFlowsView, { props: { repositoryPath: '/tmp/example', executionId: failed.id } })
+    await flushPromises()
+    expect(mocks.listFlowExecutions).toHaveBeenCalledWith(failed.flowId)
+    expect(mocks.getFlowExecution).toHaveBeenCalledWith(failed.id)
+    expect(wrapper.get('[data-ui="flow.execution-panel"]').text()).toContain(failed.package.title)
+    const failures = useMessagesStore().items.filter(item => item.text === 'Linked execution refused')
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+    expect(useBackgroundTasksStore().failures.filter(item => item.message === 'Linked execution refused')).toHaveLength(1)
+  })
+
+  it('loads refused receipts through the owning store and publishes once', async () => {
+    const operations = useFlowWorkspaceOperationsStore()
+    const load = vi.spyOn(operations, 'loadRunReceipts')
+    const run = agentRun()
+    mocks.listRecentBusInbox.mockResolvedValue({ rows: [{
+      message: { sender: 'gui', id: 'message', seq: 1, threadId: 'thread', kind: 'note', body: 'hello', sentAtMs: 1, provenance: 'human' },
+      delivery: null,
+      receipts: [{ id: 'receipt', recipient: run.runId, state: 'refused', ackedAtMs: null, refusalReason: 'Delivery refused' }],
+    }], nextSeq: 1, hasMore: false })
+    const wrapper = mount(GcFlowsView, { props: { showRun: true, runId: run.runId, busPrincipalId: 'gui' } })
+    await flushPromises()
+    expect(load).toHaveBeenCalledOnce()
+    await wrapper.setProps({ showRun: false })
+    await wrapper.setProps({ showRun: true })
+    await flushPromises()
+    expect(load).toHaveBeenCalledTimes(2)
+    const failures = useMessagesStore().items.filter(item => item.text === 'Delivery refused')
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+    expect(useBackgroundTasksStore().failures.filter(item => item.message === 'Delivery refused')).toHaveLength(1)
+  })
+
+  it('does not publish a run-history failure from a phase-only consumer update', async () => {
+    const wrapper = mount(GcFlowsView, { props: { showRun: true, runId: 'run-1', runHistoryPhase: 'ready' } })
+    await flushPromises()
+    await wrapper.setProps({ runHistoryPhase: 'unavailable' })
+    await flushPromises()
+    const failures = useMessagesStore().items.filter(item => item.text === FLOW_COPY.runUnavailable)
+    expect(failures).toHaveLength(0)
   })
 
   it('converts a recorded MicroVm isolation refusal before publishing it', async () => {
@@ -716,7 +812,7 @@ describe('GcFlowsView', () => {
     expect(wrapper.find('[data-execution]').exists()).toBe(false)
     await wrapper.get('[data-ui="flow.tab.overview"]').trigger('click')
     expect(wrapper.find('[data-execution="execution-1"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text.includes('The selected run history is unavailable.'))).toBe(true)
+    expect(useMessagesStore().items.some(item => item.text === FLOW_COPY.runUnavailable)).toBe(false)
   })
 
   it('shows another flow executions after leaving an unavailable linked run', async () => {
@@ -737,7 +833,7 @@ describe('GcFlowsView', () => {
     } })
     await flushPromises()
     await wrapper.setProps({ runHistoryPhase: 'unavailable' })
-    expect(useMessagesStore().items.some(item => item.text.includes('The selected run history is unavailable.'))).toBe(true)
+    expect(useMessagesStore().items.some(item => item.text === FLOW_COPY.runUnavailable)).toBe(false)
     await wrapper.get('.flows-breadcrumb button').trigger('click')
     await wrapper.get('[data-flow="other"] button').trigger('click')
     await flushPromises()
@@ -1045,7 +1141,7 @@ describe('GcFlowsView', () => {
         runState: 'running', kind: 'execution', state: 'succeeded', startedAtMs: 100, finishedAtMs: 150, failure: null }],
       artifacts: [{ id: 'a'.repeat(32), runId: run.runId, stepSequence: 1, kind: 'snapshot',
         sha256Hex: 'b'.repeat(64), sizeBytes: 12, createdAtMs: 150, expiresAtMs: null }],
-      nextStepSequence: null, nextArtifactId: null, egressDenials: [], egressDenialOverflow: 0,
+      nextStepSequence: 1, nextArtifactId: null, egressDenials: [], egressDenialOverflow: 0,
     }
     const wrapper = mount(GcFlowsView, { props: {
       runId: run.runId, runDetail: detail, runHistoryPhase: 'ready', showRun: true,
@@ -1059,6 +1155,9 @@ describe('GcFlowsView', () => {
     expect(wrapper.get('[data-ui="flow.run-steps"]').text()).toContain('execution · succeeded')
     expect(wrapper.get('[data-ui="flow.run-artifacts"]').text()).toContain('snapshot')
     expect(wrapper.get('[data-ui="flow.run-artifacts"]').text()).toContain('12 bytes')
+    const partialWarnings = useMessagesStore().items.filter(item => item.text === FLOW_COPY.partialRun)
+    expect(partialWarnings).toHaveLength(1)
+    expect(partialWarnings[0]).toMatchObject({ severity: 'warning', count: 1 })
     await wrapper.get('[data-ui="flow.tab.designer"]').trigger('click')
     expect(wrapper.find('[data-ui="flow.run-steps"]').exists()).toBe(false)
     expect(wrapper.findComponent(GcNodeCanvas).exists()).toBe(true)
@@ -1232,6 +1331,22 @@ describe('GcFlowsView', () => {
     expect(wrapper.getComponent(GcNodeCanvas).props('graph').nodes.find(node => node.id === 'worker')?.label).toBe('YAML worker')
   })
 
+  it('discards a pending YAML parse failure after unmount', async () => {
+    const wrapper = await openDesigner()
+    await wrapper.get('[data-ui="flow.editor.yaml"]').trigger('click')
+    await flushPromises()
+    let rejectParse!: (reason: Error) => void
+    mocks.parseFlowYaml.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectParse = reject }))
+    await wrapper.get('[data-ui="flow.yaml-editor"]').setValue('pending YAML')
+    await wrapper.get('[data-ui="flow.yaml-apply"]').trigger('click')
+    expect(mocks.parseFlowYaml).toHaveBeenCalledOnce()
+    expect(useMessagesStore().items).toHaveLength(0)
+    wrapper.unmount()
+    rejectParse(new Error('late failure'))
+    await flushPromises()
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
   it('marks invalid nodes and disables version save', async () => {
     const broken = fixture()
     broken.draft.edges = broken.draft.edges.filter(edge => edge.from !== 'worker')
@@ -1261,9 +1376,13 @@ describe('GcFlowsView', () => {
 
   it('shows unavailable library state when the store cannot open', async () => {
     mocks.listFlows.mockRejectedValue(new Error('unavailable'))
+    const operation = vi.spyOn(useFlowWorkspaceOperationsStore(), 'listLibrary')
     const wrapper = mount(GcFlowsView)
     await flushPromises()
-    expect(useMessagesStore().items.some(item => item.text.includes(FLOW_COPY.operationFailed))).toBe(true)
+    expect(operation).toHaveBeenCalledOnce()
+    const failures = useMessagesStore().items.filter(item => item.text === FLOW_COPY.operationFailed)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
     expect(wrapper.find('[data-flow="example"]').exists()).toBe(false)
   })
 

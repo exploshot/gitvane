@@ -42,7 +42,8 @@ async function refusedPull() {
   expect(mocks.pullBranch).toHaveBeenCalledWith('/repo', { policy: 'fastForwardOnly' }, expect.objectContaining({ sequence: 1 }))
   expect(refresh).toHaveBeenCalledOnce()
   expect(wrapper.find('.command-panel [role="status"]').exists()).toBe(false)
-  expect(useMessagesStore().items.some(item => item.text === PULL_REFUSAL_COPY.diverged)).toBe(true)
+  expect(useMessagesStore().items).toHaveLength(1)
+  expect(useMessagesStore().items).toMatchObject([{ text: PULL_REFUSAL_COPY.diverged, count: 1, severity: 'error' }])
   return { wrapper, repository }
 }
 

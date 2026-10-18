@@ -1,15 +1,9 @@
-import { ref } from 'vue'
-import { getActivePinia } from 'pinia'
-
-import { worktreeError } from '@/composables/useWorktrees'
-import { commands } from '@/api/ipcCommands'
+import { getCurrentScope, onScopeDispose, ref } from 'vue'
 import { useRepositoryStore } from '@/stores/repository'
-import { useMessagesStore } from '@/stores/messages'
-import { retryTransientRead } from '@/utils/ipcError'
 import type { IpcError, RepositoryGrantView } from '@/types/generated/bindings'
 
 export function useRepositoryGrants() {
-  const pinia = getActivePinia()
+  const repository = useRepositoryStore()
   const grants = ref<RepositoryGrantView[]>([])
   const unreadableCount = ref(0)
   const authorizing = ref(false)
@@ -19,13 +13,16 @@ export function useRepositoryGrants() {
   const staleIdentity = ref<string | null>(null)
   let generation = 0
   let revocationSequence = 0
+  let disposed = false
+  if (getCurrentScope() !== undefined) onScopeDispose(() => { disposed = true; generation += 1; revocationSequence += 1 })
 
   async function load(): Promise<void> {
+    if (disposed) return
     const request = ++generation
     loading.value = true
     error.value = null
     try {
-      const result = await retryTransientRead(() => commands.listRepositoryGrants())
+      const result = await repository.readRepositoryGrants(() => !disposed && request === generation)
       if (request !== generation) return
       if (result.status === 'error') {
         error.value = result.error
@@ -33,16 +30,6 @@ export function useRepositoryGrants() {
       }
       grants.value = result.data.grants
       unreadableCount.value = result.data.unreadableCount
-      if (pinia !== undefined) {
-        const messages = useMessagesStore(pinia)
-        for (const message of messages.items) {
-          if (message.key.startsWith('repository-grants:unreadable:')) messages.dismiss(message.id)
-        }
-      }
-      if (pinia !== undefined && result.data.unreadableCount > 0) useRepositoryStore(pinia).reportUnreadableRepositoryGrants(result.data.unreadableCount)
-    } catch (reason: unknown) {
-      if (request !== generation) return
-      error.value = worktreeError(reason)
     } finally {
       if (request === generation) loading.value = false
     }
@@ -53,11 +40,10 @@ export function useRepositoryGrants() {
     authorizing.value = true
     error.value = null
     try {
-      const result = await commands.openRepository()
+      const result = await repository.authorizeRepositoryGrant(() => !disposed)
+      if (disposed) return
       if (result.status === 'error') { error.value = result.error; return }
       if (result.data !== null) await load()
-    } catch (reason: unknown) {
-      error.value = worktreeError(reason)
     } finally {
       authorizing.value = false
     }
@@ -70,20 +56,15 @@ export function useRepositoryGrants() {
     staleIdentity.value = null
     error.value = null
     try {
-      const result = await commands.revokeRepositoryGrant(identity)
+      const result = await repository.revokeRepositoryGrant(identity, () => !disposed && request === revocationSequence)
+      if (disposed) return false
       if (result.status === 'error') {
         error.value = result.error
-        if (pinia !== undefined) useRepositoryStore(pinia).reportRepositoryGrantRevocationFailure(identity, result.error.message)
         return false
       }
       if (!result.data) staleIdentity.value = identity
       await load()
-      if (result.data && pinia !== undefined) useMessagesStore(pinia).dismissKey(`repository-grants:revoke:${identity}`)
       return result.data
-    } catch (reason: unknown) {
-      error.value = worktreeError(reason)
-      if (pinia !== undefined) useRepositoryStore(pinia).reportRepositoryGrantRevocationFailure(identity, error.value.message)
-      return false
     } finally {
       if (request === revocationSequence) revokingIdentity.value = null
     }

@@ -6,6 +6,8 @@ import { ephemeralJobId } from '@/utils/jobId'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
+import { useDestructiveConfirmationStore } from '@/stores/destructiveConfirmation'
+import type { LocalMergeConfirmationOperation } from '@/constants/destructiveConfirmation'
 import { PULL_REQUEST_ERROR_COPY, PULL_REQUEST_ERROR_TOAST_KEYS } from '@/constants/pullRequestErrors'
 import { startAgentRun } from '@/api/agentRuns'
 import { AGENT_AUTHOR_INSTRUCTIONS_MAX_BYTES, AGENT_AUTHOR_REVISION_PREFIX, AGENT_AUTHOR_RUN_ID_PATTERN, AGENT_RUN_COPY } from '@/constants/agentRuns'
@@ -700,6 +702,11 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
       } finally {
         review.advancePending = false
       }
+    },
+    prepareMerge(repoPath: string, strategy: LocalMergeStrategy, targetBranch: string): LocalMergeConfirmationOperation {
+      const operation: LocalMergeConfirmationOperation = { kind: 'mergeLocalPullRequest', strategy, targetBranch }
+      useDestructiveConfirmationStore().warn(repoPath, operation)
+      return operation
     },
     async merge(
       tabId: string,

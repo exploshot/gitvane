@@ -53,6 +53,7 @@ import {
 } from '@/constants/stacks'
 import type { StackReparentRefusal, StackRestoreRefusal } from '@/constants/stacks'
 import { STACK_COLUMN_HEADER_CLASSES, STACK_OUTCOME_LABELS, STACK_RESTORE_POINT_PREVIEW_LIMIT, STACK_ROW_COPY, STACK_VIEW_COPY } from '@/constants/stackView'
+import { LOCAL_BRANCH_REF_PREFIX } from '@/constants/gitRefs'
 import { relativeShort } from '@/composables/useRelativeTime'
 
 import { useRepositoryStore } from '@/stores/repository'
@@ -92,6 +93,7 @@ import type { IpcError, ProviderAccountView, RepositoryStatus, Stack, StackBranc
 
 const mockCommands = vi.hoisted(() => ({
   issueJobSequence: vi.fn(),
+  checkoutBranch: vi.fn(),
   listBranches: vi.fn(),
   getRepositoryStatus: vi.fn(),
   listWorktrees: vi.fn(),
@@ -119,6 +121,7 @@ const mockCommands = vi.hoisted(() => ({
   previewStackImport: vi.fn(),
   confirmStackImport: vi.fn(),
   getStackNavigationView: vi.fn(),
+  getStackProviderProjection: vi.fn(),
   detectStackMerge: vi.fn(),
   reparentStackOntoMergedUpstream: vi.fn(),
   resetBranch: vi.fn(),
@@ -557,10 +560,11 @@ function panel(tips: ReadonlyMap<string, string> = liveTips()) {
   const pinia = createPinia()
   seedBranches(pinia, tips)
   const stacks = useStacksStore(pinia)
-  vi.spyOn(stacks, 'getStackProviderProjection').mockImplementation(async (_repoPath, stack) => ok({
+  mockCommands.getStackProviderProjection.mockImplementation(async (_repoPath: string, stack: Stack) => ok({
     stackId: stack.id, nativeChildByBranch: {}, nativeChains: [], baseChains: [],
     changeRequestBases: [], unprojectedEdges: [], rejectedOverrides: [],
   }))
+  vi.spyOn(stacks, 'getStackProviderProjection')
   const wrapper = mount(GcStackPanel, {
     props: { repoPath },
     global: { plugins: [pinia], stubs: { GcConflictResolutionPanel: true, Teleport: true } },
@@ -1047,7 +1051,7 @@ describe('GcStackPanel', () => {
     await wrapper.get('[data-stack-import]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-stack-import-unavailable]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text === STACK_VIEW_COPY.importUnavailable)).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === STACK_VIEW_COPY.importUnavailable)).toHaveLength(1)
     await wrapper.setProps({ repoPath: null })
     await wrapper.setProps({ repoPath })
     await flushPromises()
@@ -1111,7 +1115,7 @@ describe('GcStackPanel', () => {
     await wrapper.get('[data-stack-create]').trigger('click')
     await wrapper.get('[data-stack-create-save]').trigger('click')
     expect(wrapper.find('[data-stack-create-error]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text === STACK_VIEW_COPY.createStackNameRequired)).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === STACK_VIEW_COPY.createStackNameRequired)).toHaveLength(1)
     expect(mockCommands.createStack).not.toHaveBeenCalled()
 
     await wrapper.get('[data-stack-create-name]').setValue('Delivery')
@@ -1204,11 +1208,16 @@ describe('GcStackPanel', () => {
     const stack = linearStackFixture({ nodes: [], edges: [] })
     mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     const tips = new Map([...liveTips([stack])].filter(([branch]) => branch !== stack.trunkBranch))
-    const { wrapper, repository } = panel(tips)
+    const { wrapper, repository, store } = panel(tips)
     await flushPromises()
 
     expect(wrapper.get('[data-stack-trunk-unavailable]').text()).toBe('')
-    expect(useMessagesStore().items.some(item => item.text === STACK_VIEW_COPY.trunkUnavailable)).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === STACK_VIEW_COPY.trunkUnavailable)).toHaveLength(1)
+    await store.reload(repoPath)
+    await flushPromises()
+    const warnings = useMessagesStore().items.filter(item => item.text === STACK_VIEW_COPY.trunkUnavailable)
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]?.count).toBe(1)
     expect(wrapper.find('[data-stack-trunk-empty]').exists()).toBe(false)
     expect(wrapper.find('.sp-empty-bottom').exists()).toBe(false)
 
@@ -1578,7 +1587,7 @@ describe('GcStackPanel', () => {
     const { wrapper, store } = panel(liveTips([stack]))
     await flushPromises()
 
-    vi.spyOn(store, 'getStackProviderProjection').mockResolvedValueOnce({
+    mockCommands.getStackProviderProjection.mockResolvedValueOnce({
       status: 'error', error: { code: 'repository_path_unavailable', message: 'path vanished' },
     })
     await store.reload(repoPath)
@@ -1602,7 +1611,7 @@ describe('GcStackPanel', () => {
     const { wrapper, store } = panel(liveTips([stack]))
     await flushPromises()
 
-    vi.spyOn(store, 'getStackProviderProjection').mockResolvedValueOnce({
+    mockCommands.getStackProviderProjection.mockResolvedValueOnce({
       status: 'error', error: { code: 'provider', message: 'provider unavailable' },
     })
     await store.reload(repoPath)
@@ -1620,18 +1629,38 @@ describe('GcStackPanel', () => {
     const { wrapper, store } = panel(liveTips([stack]))
     await flushPromises()
 
-    const recordFailure = vi.spyOn(store, 'recordRepositoryFailure')
-    vi.spyOn(store, 'getStackProviderProjection').mockResolvedValueOnce(ok({
+    mockCommands.getStackProviderProjection.mockResolvedValueOnce(ok({
       stackId: 'wrong-stack', nativeChildByBranch: {}, nativeChains: [], baseChains: [],
       changeRequestBases: [], unprojectedEdges: [], rejectedOverrides: [],
     }))
     await store.reload(repoPath)
     await flushPromises()
 
-    expect(recordFailure).toHaveBeenCalledWith(repoPath,
-      { code: 'validation', message: STACK_COPY.ipcFailed }, expect.any(Number))
+    const projectionFailures = useMessagesStore().items.filter(item => item.key === `stack-projection:${repoPath}`)
+    expect(projectionFailures).toHaveLength(1)
+    expect(projectionFailures[0]?.text).toBe(STACK_COPY.ipcFailed)
+    expect(projectionFailures[0]?.count).toBe(1)
     expect(store.stateFor(repoPath).repositoryUnavailableError).toBeNull()
     expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
+  })
+
+  it('validates and publishes malformed provider projection in the owning store action', async () => {
+    const stack = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
+    const { store, messages } = panel(liveTips([stack]))
+    await flushPromises()
+
+    mockCommands.getStackProviderProjection.mockResolvedValueOnce(ok({
+      stackId: 'wrong-stack', nativeChildByBranch: {}, nativeChains: [], baseChains: [],
+      changeRequestBases: [], unprojectedEdges: [], rejectedOverrides: [],
+    }))
+    const projection = await store.getStackProviderProjection(repoPath, stack, () => true)
+
+    expect(projection).toBeNull()
+    const failures = messages.items.filter(item => item.key === `stack-projection:${repoPath}`)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.text).toBe(STACK_COPY.ipcFailed)
+    expect(failures[0]?.count).toBe(1)
   })
 
   it('NGG-1721 drops branch summary failure completed after a successful repository reload', async () => {
@@ -1664,10 +1693,10 @@ describe('GcStackPanel', () => {
     const { wrapper, store } = panel(liveTips([stack]))
     await flushPromises()
 
-    let finishProjection: (result: Awaited<ReturnType<typeof store.getStackProviderProjection>>) => void = () => {
+    let finishProjection: (result: { status: 'error'; error: IpcError }) => void = () => {
       throw new Error('Provider projection did not start')
     }
-    vi.spyOn(store, 'getStackProviderProjection').mockImplementationOnce(() => new Promise<Awaited<ReturnType<typeof store.getStackProviderProjection>>>((resolve) => {
+    mockCommands.getStackProviderProjection.mockImplementationOnce(() => new Promise((resolve) => {
       finishProjection = resolve
     }))
     await store.reload(repoPath)
@@ -2001,7 +2030,7 @@ describe('GcStackPanel', () => {
 
     await flushPromises()
 
-    expect(store.getStackProviderProjection).toHaveBeenCalledWith(repoPath, expect.objectContaining({ id: stack.id }))
+    expect(store.getStackProviderProjection).toHaveBeenCalledWith(repoPath, expect.objectContaining({ id: stack.id }), expect.any(Function))
     wrapper.unmount()
   })
 
@@ -4279,28 +4308,78 @@ describe('stack QA regressions', () => {
     await wrapper.get('[data-stack-checkout="feature/a"]').trigger('click')
     await wrapper.get('[data-stack-copy="feature/a"]').trigger('click')
     await flushPromises()
-    expect(checkout).toHaveBeenCalledWith('feature/a')
+    expect(checkout).toHaveBeenCalledWith(`${LOCAL_BRANCH_REF_PREFIX}feature/a`)
     expect(mockCommands.readStackBranchSummaries.mock.calls.length).toBeGreaterThan(readsBeforeCheckout)
     expect(writeText).toHaveBeenCalledWith('feature/a')
     expect(useMessagesStore().items.some(item => item.text === STACK_ROW_COPY.copyFailed)).toBe(false)
   })
 
-  it('keeps checkout failure beside its branch controls', async () => {
+  it('leaves checkout failure publication to the repository action', async () => {
     const stack = linearStackFixture()
     mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
-    const { wrapper, repository } = panel(liveTips([stack]))
+    const { wrapper, messages, repository } = panel(liveTips([stack]))
+    repository.branches = repository.branches.map(branch => ({ ...branch, fullName: `${LOCAL_BRANCH_REF_PREFIX}${branch.name}` }))
     await flushPromises()
-    vi.spyOn(repository, 'checkoutBranch').mockResolvedValue(false)
-    const messageCount = useMessagesStore().items.length
+    mockCommands.checkoutBranch.mockResolvedValueOnce(ipcFailure())
+    const messageCount = messages.items.length
     await wrapper.get('[data-stack-checkout="feature/a"]').trigger('click')
     await flushPromises()
-    const failureEntry = useMessagesStore().items.at(-1)
-    expect(useMessagesStore().items).toHaveLength(messageCount + 1)
-    expect(failureEntry?.severity).toBe('error')
-    expect(failureEntry?.text).toBe(STACK_ROW_COPY.checkoutFailed)
+    expect(mockCommands.checkoutBranch).toHaveBeenCalledOnce()
+    expect(messages.items).toHaveLength(messageCount + 1)
+    const failures = messages.items.filter(item => item.text === RAW_IPC_MESSAGE)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain(RAW_IPC_MESSAGE)
-    expect(wrapper.text()).not.toContain(failureEntry?.text)
+    expect(wrapper.text()).not.toContain(STACK_ROW_COPY.checkoutFailed)
+  })
+
+  it('publishes one copy failure through the stack store', async () => {
+    const stack = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
+    const { wrapper, messages, tasks } = panel(liveTips([stack]))
+    await flushPromises()
+    const writeText = vi.fn().mockRejectedValue(new Error(STACK_ROW_COPY.copyFailed))
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    const messageCount = messages.items.length
+    await wrapper.get('[data-stack-copy="feature/a"]').trigger('click')
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledWith('feature/a')
+    expect(messages.items).toHaveLength(messageCount + 1)
+    expect(messages.items.filter(item => item.text === STACK_ROW_COPY.copyFailed)).toHaveLength(1)
+    expect(tasks.failures).toHaveLength(1)
+  })
+
+  it('publishes one missing account failure through the stack store', async () => {
+    const stack = linearStackFixture({ nodes: [stackNode('feature/a', NODE_A_SHA, { providerBinding: providerBinding(17, 'main') })] })
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
+    const { wrapper, messages } = panel(liveTips([stack]))
+    await flushPromises()
+    const messageCount = messages.items.length
+    await wrapper.get('[data-stack-open-pr="feature/a"]').trigger('click')
+    await flushPromises()
+    expect(mockCommands.openChangeRequestInBrowser).not.toHaveBeenCalled()
+    expect(messages.items).toHaveLength(messageCount + 1)
+    expect(messages.items.filter(item => item.text === STACK_ROW_COPY.prOpenFailed)).toHaveLength(1)
+  })
+
+  it('publishes one browser failure through the stack store', async () => {
+    const stack = linearStackFixture({ nodes: [stackNode('feature/a', NODE_A_SHA, { providerBinding: providerBinding(17, 'main') })] })
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
+    mockCommands.openChangeRequestInBrowser.mockResolvedValue(ipcFailure())
+    const { wrapper, messages, providers } = panel(liveTips([stack]))
+    providers.accounts = [{
+      connectionId: 'connected-account', kind: 'gitHub', deployment: 'cloud', accountId: 'remote-account',
+      login: 'reviewer', apiOrigin: 'https://api.example.test', webOrigin: 'https://example.test',
+      serverVersion: null, providerAccountId: 'account-1',
+    } satisfies ProviderAccountView]
+    await flushPromises()
+    const messageCount = messages.items.length
+    await wrapper.get('[data-stack-open-pr="feature/a"]').trigger('click')
+    await flushPromises()
+    expect(mockCommands.openChangeRequestInBrowser).toHaveBeenCalledTimes(1)
+    expect(messages.items).toHaveLength(messageCount + 1)
+    expect(messages.items.filter(item => item.text === STACK_ROW_COPY.prOpenFailed)).toHaveLength(1)
   })
 
   it('opens the conflict resolver from the conflicted branch row', async () => {

@@ -31,9 +31,10 @@ afterEach(() => { vi.useRealTimers() })
 function setup() {
   const pinia = createPinia()
   const tasks = useBackgroundTasksStore(pinia)
+  const subscribeHistoryProgress = vi.spyOn(tasks, 'subscribeHistoryProgress')
   const messages = useMessagesStore(pinia)
   const wrapper = mount(GcBackgroundTasks, { global: { plugins: [pinia] }, attachTo: document.body })
-  return { tasks, messages, wrapper }
+  return { tasks, messages, wrapper, subscribeHistoryProgress }
 }
 
 function panel(): HTMLElement | null {
@@ -75,7 +76,7 @@ describe('GcBackgroundTasks', () => {
       return stop
     })
     const { tasks, messages, wrapper } = setup()
-    await Promise.resolve()
+    await flushPromises()
     const progress = { repoPath: '/repo', snapshot: 'one', totalCount: 100,
       activityIndexedCount: 100, lineIndexedCount: 20, activityComplete: false,
       activityCancelled: false, activityFailure: null }
@@ -103,8 +104,9 @@ describe('GcBackgroundTasks', () => {
       publish = handler as (event: { payload: unknown }) => void
       return vi.fn()
     })
-    const { tasks, messages, wrapper } = setup()
+    const { tasks, messages, wrapper, subscribeHistoryProgress } = setup()
     await flushPromises()
+    expect(subscribeHistoryProgress).toHaveBeenCalledOnce()
     publish?.({ payload: { repoPath: '/repo', snapshot: 'one', totalCount: 1,
       activityIndexedCount: 0, lineIndexedCount: 0, activityComplete: false,
       activityCancelled: false, activityFailure: 'Index failed' } })

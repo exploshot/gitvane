@@ -131,6 +131,12 @@ export const SETTINGS_TOAST_KEYS = {
   agentStatus: 'settings-agent-status',
 } as const
 
+export const SETTINGS_VALIDATION_MESSAGE_IDENTITY = {
+  numeric: (section: 'performance' | 'sandboxing', key: string) => `settings-validation:${section}:${key}`,
+  agents: 'settings-validation:agents',
+  keyboard: (id: string) => `settings-validation:keyboard:${id}`,
+} as const
+
 export const NUMERIC_SETTING_COPY = {
   reset: 'Reset to default',
   invalid: 'Enter a valid number.',

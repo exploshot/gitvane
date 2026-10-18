@@ -8,6 +8,7 @@ import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh
 import { clearGraphSeedFilters, seedGraphFilter } from '@/composables/graphSeedFilter'
 import { REPOSITORY_REFRESH, REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import type { RepositoryLoadResult } from '@/stores/repository'
 import { useStacksStore } from '@/stores/stacks'
 import { linearStackFixture } from '@/tests/support/stackFixtures'
@@ -53,13 +54,14 @@ beforeEach(() => {
 })
 afterEach(() => { wrapper?.unmount(); wrapper = undefined; vi.restoreAllMocks(); vi.useRealTimers() })
 
-function setup(tabId = 'tab-a') {
+function setup(tabId = 'tab-a', beforeMount?: (store: ReturnType<typeof useRepositoryStore>) => void) {
   const pinia = createPinia()
   const store = useRepositoryStore(pinia)
   const stacks = useStacksStore(pinia)
   store.registerTab(tabId)
   store.$patch({ repoPath: '/repo', loadState: 'ready' })
   const refresh = vi.spyOn(store, 'refreshRepository').mockResolvedValue(true)
+  beforeMount?.(store)
   wrapper = mount(defineComponent({ setup() { useRepositoryAutoRefresh(); return () => null } }), { global: { plugins: [pinia] } })
   return { store, stacks, refresh, tabId }
 }
@@ -405,11 +407,37 @@ describe('automatic repository refresh', () => {
   it('preserves the message of a rejected token check with an unfamiliar code', async () => {
     const failure = { code: 'future_error_code', message: 'Authentication expired' }
     getToken.mockRejectedValueOnce(failure)
-    const { store, refresh } = setup()
+    let operationCalls = 0
+    const { store, refresh } = setup('tab-a', subject => {
+      subject.$onAction(({ name }) => {
+        if (name === 'performAutomaticRefresh') operationCalls += 1
+      })
+    })
+    const settle = vi.spyOn(store, 'settleRepositoryRefreshFailure')
     await flushPromises()
+    expect(operationCalls).toBe(1)
+    expect(settle).toHaveBeenCalledOnce()
     expect(store.refreshState).toBe('error')
     expect(store.refreshError).toEqual({ code: 'ipc', message: failure.message })
     expect(refresh).not.toHaveBeenCalled()
+    const messages = useMessagesStore().items.filter(item => item.text === failure.message)
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.count).toBe(1)
+  })
+  it('discards a token rejection settled while the window is hidden', async () => {
+    let rejectToken!: (reason: unknown) => void
+    getToken.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectToken = reject }))
+    const { store, refresh } = setup()
+    await flushPromises()
+    expect(getToken).toHaveBeenCalledOnce()
+    visibility = 'hidden'
+    document.dispatchEvent(new Event('visibilitychange'))
+    rejectToken({ code: 'ipc', message: 'Hidden token failure' })
+    await flushPromises()
+    expect(refresh).not.toHaveBeenCalled()
+    expect(store.refreshError).toBeNull()
+    expect(store.refreshState).not.toBe('error')
+    expect(useMessagesStore().items.filter(item => item.text === 'Hidden token failure')).toHaveLength(0)
   })
   it('uses the refresh fallback for a rejected token check with an empty message', async () => {
     getToken.mockRejectedValueOnce({ code: 'future_error_code', message: '' })

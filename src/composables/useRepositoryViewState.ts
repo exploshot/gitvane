@@ -1,6 +1,4 @@
-import { TOAST_COPY } from '@/stores/toasts'
-import { useMessagesStore } from '@/stores/messages'
-import { computed, nextTick, onBeforeUnmount, useId, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, watch } from 'vue'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { useWorktreeViewPersistence } from '@/composables/useWorktreeViewPersistence'
 import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
@@ -21,7 +19,7 @@ export function useRepositoryViewState(
   bind: (controls: Parameters<typeof useRepositoryViewBase>[0]) => void,
 ) {
 const {
-  repository, workspace, inspection, toasts, leftWidth, rightWidth, diffHeight, leftCollapsed,
+  repository, workspace, inspection, surface, leftWidth, rightWidth, diffHeight, leftCollapsed,
   rightCollapsed, settingsOpen, tab, search, explorerQuery, workspaceElement, graphScrollAnchor, diffScrollTop,
   diffScrollLeft, graphReveal, focused, diffClosed, workingPath, workingRowKey, filePath, diffContextKey,
   selectRef, repoPath, selectedSha, selectedPath, diffFileSummaries,
@@ -253,7 +251,9 @@ const viewPersistence = useWorktreeViewPersistence({
   restore: restoreView,
 })
 bind({ clearNotice: viewPersistence.clearNotice, interact: viewPersistence.interact, restoreScroll })
-const { restoring: restoringView, error: viewStateError, notice: viewStateNotice } = viewPersistence
+const restoringView = viewPersistence.restoring
+let persistenceDisposed = false
+onBeforeUnmount(() => { persistenceDisposed = true })
 let failedInspectionOwner: string | null = null
 watch(() => [inspectionError.value, inspection.loading.value, repoPath.value,
   repository.activeTabId, repository.loadGeneration] as const, ([error, loading, path, tabId, generation]) => {
@@ -263,22 +263,19 @@ watch(() => [inspectionError.value, inspection.loading.value, repoPath.value,
     failedInspectionOwner = null
     const recoveredNotice = inspectionPath.value === null ? null
       : `${VIEW_STATE_COPY.comparisonUnavailable} ${VIEW_STATE_COPY.worktreeUnavailable(inspectionPath.value)}`
-    if (recoveredNotice !== null && viewStateNotice.value === recoveredNotice) {
-      viewPersistence.clearNotice()
-    }
+    if (recoveredNotice !== null && viewPersistence.notice.value === recoveredNotice) viewPersistence.clearNotice()
   }
 }, { flush: 'post' })
-let persistenceDisposed = false
 useStoreStatusTask({
   kind: 'workspace-restore',
   status: () => ({ state: restoringView.value, error: viewPersistence.restoreFailure.value,
     cancelled: viewPersistence.restoreOutcome.value === 'cancelled' }),
-  publishMessage: false,
   repoPath: () => viewPersistence.restoreTask.value?.path ?? null,
   identityKey: () => viewPersistence.restoreTask.value === null ? null
     : JSON.stringify([repository.activeTabId, viewPersistence.restoreTask.value.path]),
+  publishMessage: false,
   linkedMessageKey: () => viewPersistence.restoreTask.value === null ? null
-    : `workspace-view:${JSON.stringify([repository.activeTabId, viewPersistence.restoreTask.value.path])}`,
+    : `workspace-view:restore:${viewPersistence.restoreTask.value.path}`,
   retry: () => {
     const task = viewPersistence.restoreTask.value
     if (task === null) return null
@@ -300,54 +297,11 @@ watch(() => [workspace.commitRevealRequest, repository.activeTabId, repoPath.val
   selectRef(request.sha)
   if (workspace.commitRevealRequest === request) workspace.commitRevealRequest = null
 }, { immediate: true, flush: 'post' })
-const persistenceNoticeKey = `workspace-view:${useId()}:notice`
-const messages = useMessagesStore()
-let persistenceToastOwner = 0
-watch([tab, diffContextKey], ([surface, comparison], previous) => {
-  if (previous !== undefined && (surface !== previous[0] || comparison !== previous[1]) && !restoringView.value) {
+watch([tab, diffContextKey, surface], ([view, comparison, repositorySurface], previous) => {
+  if (previous !== undefined && (view !== previous[0] || comparison !== previous[1]
+    || repositorySurface !== previous[2]) && !restoringView.value) {
     viewPersistence.clearNotice()
   }
-})
-watch([viewStateError, viewStateNotice, repoPath, () => repository.activeTabId, () => repository.loadGeneration,
-  () => viewPersistence.restoreOutcome.value], ([error, notice, path, tabId, generation], previous) => {
-  const persistenceToastKey = `workspace-view:${JSON.stringify([repository.activeTabId, repoPath.value])}`
-  if (error) {
-    if (previous === undefined || previous[0] !== error || previous[2] !== path
-      || previous[3] !== tabId || previous[4] !== generation) {
-      const owner = ++persistenceToastOwner
-      const available = () => !persistenceDisposed && owner === persistenceToastOwner
-        && repoPath.value === path && repository.activeTabId === tabId && repository.loadGeneration === generation
-      toasts.show({ key: persistenceToastKey, kind: 'error', message: error, action: {
-        label: VIEW_STATE_COPY.retry,
-        disabled: () => !available(),
-        run: async () => {
-          if (!available()) return
-          await viewPersistence.retry()
-          await nextTick()
-          if (!available()) return
-          if (viewStateError.value === null) {
-            messages.dismissKey(persistenceToastKey)
-            toasts.show({ key: persistenceToastKey, kind: 'success', message: TOAST_COPY.recovered })
-          }
-        },
-      } })
-    }
-  } else if (viewPersistence.restoreOutcome.value === 'completed') {
-    messages.dismissKey(persistenceToastKey)
-  }
-  if (notice) toasts.show({ key: persistenceNoticeKey, kind: 'warning', message: notice })
-  else {
-    toasts.remove(persistenceNoticeKey)
-    messages.dismissKey(persistenceNoticeKey)
-  }
-}, { immediate: true })
-onBeforeUnmount(() => {
-  persistenceDisposed = true
-  persistenceToastOwner += 1
-  toasts.remove(persistenceNoticeKey)
-  messages.dismissKey(persistenceNoticeKey)
-  const key = `workspace-view:${JSON.stringify([repository.activeTabId, repoPath.value])}`
-  if (!messages.items.some(item => item.key === key)) toasts.remove(key)
 })
 watch(() => [repository.activeTabId, filePath.value, diffContextKey.value] as const, ([owner, path, context], [previousOwner, previousPath, previousContext]) => {
   if (owner === previousOwner && (path !== previousPath || context !== previousContext) && !restoringView.value) { diffScrollTop.value = 0; diffScrollLeft.value = 0 }
@@ -360,6 +314,6 @@ watch(tab, async value => {
     ?? historyScrollTop(repository.commitGraph, graphScrollAnchor.value); graph.dispatchEvent(new Event('scroll')) }
 })
 return {
-  viewPersistence, restoreScroll, captureScroll, restoringView, viewStateError, viewStateNotice,
+  viewPersistence, restoreScroll, captureScroll,
 }
 }

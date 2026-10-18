@@ -616,6 +616,7 @@ describe('pull request inbox auto refresh', () => {
     const failures = useMessagesStore().items.filter(item => item.identity.kind === 'pr-inbox-status-refresh')
     expect(failures).toHaveLength(1)
     expect(failures[0]?.failure?.provider).toBe(first.providerAccountId)
+    expect(failures[0]?.count).toBe(1)
     mockCommands.listPullRequestInbox.mockClear().mockResolvedValue(ok(inboxPage('authored', [], [first])))
     await useMessagesStore().act(failures[0]!.id)
 
@@ -624,6 +625,8 @@ describe('pull request inbox auto refresh', () => {
       providerAccountId: first.providerAccountId, connectionId: null,
     }))
     expect(store.accountStatuses).toHaveLength(2)
+    expect(useMessagesStore().items.filter(item => item.identity.kind === 'pr-inbox-status-refresh')).toHaveLength(0)
+    expect(store.statusRefreshError).toBeNull()
   })
 
   it('drops a disconnected account on quiet polls without repeating a scoped failure', async () => {

@@ -545,12 +545,13 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       const bucket = this.bucket
       const filter = this.filter
       const knownScopes = new Map(this.accountStatuses.map(status => [status.connectionId, accountStatusScope(status)]))
-      const discovered = await this.refreshAccountStatuses(undefined, false)
+      const discovered = await this.refreshAccountStatuses(undefined, false, knownScopes.size === 0)
       if (generation !== this.generation || bucket !== this.bucket || filter !== this.filter) return
       const scopes = new Map(this.accountStatuses.map(status => [status.connectionId, accountStatusScope(status)]))
       await Promise.all([...(discovered ? scopes : knownScopes).values()].map(scope => this.refreshAccountStatuses(scope)))
     },
-    async refreshAccountStatuses(scope?: AccountStatusScope, publishAccountStates = true): Promise<boolean> {
+    async refreshAccountStatuses(scope?: AccountStatusScope, publishAccountStates = true,
+      publishRequestFailures = true): Promise<boolean> {
       const generation = this.generation
       const bucket = this.bucket
       const filter = this.filter
@@ -600,6 +601,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
           messages.dismissKey(key)
           continue
         }
+        if (!publishRequestFailures) continue
         const message = failure.reason instanceof PullRequestInboxApiError && failure.reason.ipcError.code === 'validation'
           ? PR_INBOX_COPY.invalidPayload : PR_INBOX_COPY.operationFailed
         messages.add({ key,

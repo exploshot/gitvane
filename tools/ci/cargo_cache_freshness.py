@@ -13,7 +13,8 @@ import time
 
 TARGET_ENV = 'NGG_CARGO_CACHE_TARGET'
 ACTIVE_ENV = 'NGG_CARGO_CACHE_FRESHNESS_ACTIVE'
-MANIFEST = '.gitvane-cargo-content-v1.json'
+MANIFEST_VERSION = 2
+MANIFEST = '.gitvane-cargo-content-v2.json'
 LOCK = '.gitvane-cargo-content.lock'
 EXCLUDED_DIRECTORIES = frozenset({
     '.git', '.direnv', '__pycache__', 'dist', 'node_modules', 'target',
@@ -22,6 +23,7 @@ GENERATED_DIRECTORY = Path('src-tauri/gen')
 COMPILE_COMMANDS = frozenset({'bench', 'build', 'check', 'clippy', 'run', 'test', 'zigbuild'})
 SHA256_LENGTH = hashlib.sha256().digest_size * 2
 SHA256_DIGITS = frozenset('0123456789abcdef')
+MAX_TIMESTAMP_NS = (1 << 63) - 1
 
 
 def source_hashes(root):
@@ -51,21 +53,29 @@ def read_manifest(path):
     if path.is_symlink() or not path.is_file():
         raise ValueError(f'Cargo content manifest is not a regular file: {path}')
     data = json.loads(path.read_text())
-    if not isinstance(data, dict) or data.get('version') != 1 or not isinstance(data.get('files'), dict):
+    if (not isinstance(data, dict) or data.get('version') != MANIFEST_VERSION
+            or not isinstance(data.get('files'), dict)):
         raise ValueError('Cargo content manifest has an invalid layout')
-    for name, digest in data['files'].items():
-        if (not isinstance(name, str) or Path(name).is_absolute() or '..' in Path(name).parts
-                or not isinstance(digest, str) or len(digest) != SHA256_LENGTH
-                or any(digit not in SHA256_DIGITS for digit in digest)):
+    for name, entry in data['files'].items():
+        if (not isinstance(name, str) or name != Path(name).as_posix()
+                or not Path(name).parts or Path(name).is_absolute()
+                or '..' in Path(name).parts
+                or not isinstance(entry, dict) or set(entry) != {'digest', 'stamp'}
+                or (entry['digest'] is not None
+                    and (not isinstance(entry['digest'], str)
+                         or len(entry['digest']) != SHA256_LENGTH
+                         or any(digit not in SHA256_DIGITS for digit in entry['digest'])))
+                or type(entry['stamp']) is not int
+                or not 0 < entry['stamp'] <= MAX_TIMESTAMP_NS):
             raise ValueError('Cargo content manifest has an invalid entry')
     return data['files']
 
 
-def write_manifest(path, hashes):
+def write_manifest(path, entries):
     temporary = path.with_name(f'{path.name}.{os.getpid()}.tmp')
     try:
         with temporary.open('x') as output:
-            json.dump({'version': 1, 'files': hashes}, output, sort_keys=True)
+            json.dump({'version': MANIFEST_VERSION, 'files': entries}, output, sort_keys=True)
             output.flush()
             os.fsync(output.fileno())
         os.replace(temporary, path)
@@ -73,24 +83,43 @@ def write_manifest(path, hashes):
         temporary.unlink(missing_ok=True)
 
 
+def restore_timestamp(path, stamp):
+    if path.stat().st_mtime_ns < stamp:
+        os.utime(path, ns=(stamp, stamp))
+
+
 def refresh_sources(root, previous, current):
-    changed = {name for name, digest in current.items()
-               if previous.get(name) != digest}
+    latest = max((entry['stamp'] for entry in previous.values()), default=0)
+    stamp = max(time.time_ns(), latest + 1)
+    if stamp > MAX_TIMESTAMP_NS:
+        raise ValueError('Cargo source timestamp exceeds supported range')
+    refreshed = {}
+    changed = set()
+    for name, digest in current.items():
+        entry = previous.get(name)
+        if entry is None or entry['digest'] != digest:
+            entry = {'digest': digest, 'stamp': stamp}
+            changed.add(name)
+        refreshed[name] = entry
+        restore_timestamp(root / name, entry['stamp'])
     removed = set(previous) - set(current)
-    stamp = time.time_ns()
-    for name in sorted(changed):
-        os.utime(root / name, ns=(stamp, stamp))
     for name in sorted(removed):
+        entry = previous[name]
+        if entry['digest'] is not None:
+            entry = {'digest': None, 'stamp': stamp}
+        refreshed[name] = entry
+        if previous[name]['digest'] is not None:
+            changed.add(name)
         parent = (root / name).parent
         while not parent.exists() and parent != root:
             parent = parent.parent
-        os.utime(parent, ns=(stamp, stamp))
+        restore_timestamp(parent, entry['stamp'])
         manifest = parent / 'Cargo.toml'
         while not manifest.is_file() and parent != root:
             parent = parent.parent
             manifest = parent / 'Cargo.toml'
-        os.utime(manifest, ns=(stamp, stamp))
-    return len(changed)
+        restore_timestamp(manifest, entry['stamp'])
+    return refreshed, len(changed)
 
 
 def run(real_cargo, arguments):
@@ -111,13 +140,12 @@ def run(real_cargo, arguments):
         manifest = target / MANIFEST
         previous = read_manifest(manifest)
         current = source_hashes(root)
-        changed = refresh_sources(root, previous, current)
+        refreshed, changed = refresh_sources(root, previous, current)
         print(f'cargo content: checked={len(current)} changed={changed}', file=sys.stderr)
+        write_manifest(manifest, refreshed)
         environment = dict(os.environ, **{ACTIVE_ENV: '1'})
         status = subprocess.run([real_cargo, *arguments], env=environment,
                                 check=False).returncode
-        if status == 0:
-            write_manifest(manifest, current)
         return status
 
 

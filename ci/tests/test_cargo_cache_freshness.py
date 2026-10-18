@@ -15,6 +15,7 @@ SCRIPT = ROOT / 'tools/ci/cargo_cache_freshness.py'
 CI_SOURCE = ROOT / 'ci/src/index.ts'
 MIN_CACHE_BUILDERS = 4
 CRATES = ('alpha', 'beta')
+MANIFEST = '.gitvane-cargo-content-v2.json'
 FAKE_CARGO = '''#!/usr/bin/env python3
 import json
 from pathlib import Path
@@ -24,10 +25,11 @@ root = Path.cwd()
 target = root / 'target'
 if sys.argv[1] != 'build':
     sys.exit(2)
-if (target / 'fail-build').exists():
-    sys.exit(3)
 rebuilt = []
-for crate in ('alpha', 'beta'):
+selected = ('alpha', 'beta')
+if '-p' in sys.argv:
+    selected = (sys.argv[sys.argv.index('-p') + 1],)
+for crate in selected:
     source = root / 'crates' / crate / 'src/lib.rs'
     artifact = target / f'{crate}.artifact'
     if not artifact.exists() or source.stat().st_mtime_ns > artifact.stat().st_mtime_ns:
@@ -35,6 +37,8 @@ for crate in ('alpha', 'beta'):
         rebuilt.append(crate)
 with (target / 'builds.jsonl').open('a') as output:
     output.write(json.dumps(rebuilt) + '\\n')
+if (target / 'fail-build').exists():
+    sys.exit(3)
 '''
 
 
@@ -57,9 +61,10 @@ class CargoCacheFreshnessTests(unittest.TestCase):
         self.cargo.chmod(0o755)
         self.environment = dict(os.environ, NGG_CARGO_CACHE_TARGET=str(self.target))
 
-    def build(self, succeeds=True):
+    def build(self, *arguments, succeeds=True):
         result = subprocess.run(
-            [sys.executable, str(SCRIPT), 'run', str(self.cargo), 'build', '--workspace'],
+            [sys.executable, str(SCRIPT), 'run', str(self.cargo), 'build',
+             *(arguments or ('--workspace',))],
             cwd=self.root, env=self.environment, capture_output=True, text=True,
         )
         self.assertEqual(result.returncode == 0, succeeds, result.stderr)
@@ -81,20 +86,44 @@ class CargoCacheFreshnessTests(unittest.TestCase):
         os.utime(changed, (1, 1))
         self.assertEqual(self.build(), ['alpha'])
         self.assertEqual((self.target / 'alpha.artifact').read_text(), 'alpha A')
-        manifest = json.loads((self.target / '.gitvane-cargo-content-v1.json').read_text())
-        self.assertEqual(manifest['files']['crates/alpha/src/lib.rs'],
+        manifest = json.loads((self.target / MANIFEST).read_text())
+        self.assertEqual(manifest['files']['crates/alpha/src/lib.rs']['digest'],
                          hashlib.sha256(b'alpha A').hexdigest())
 
-    def test_failed_build_does_not_record_source_content(self):
+    def test_newer_unchanged_source_mtime_still_rebuilds(self):
         self.build()
-        manifest = self.target / '.gitvane-cargo-content-v1.json'
-        before = manifest.read_bytes()
+        source = self.sources['alpha']
+        artifact = self.target / 'alpha.artifact'
+        touched = artifact.stat().st_mtime_ns + 1
+        os.utime(source, ns=(touched, touched))
+        self.assertEqual(self.build(), ['alpha'])
+
+    def test_failed_build_restores_prior_content_after_partial_compile(self):
+        self.build()
+        manifest = self.target / MANIFEST
         self.sources['alpha'].write_text('alpha B')
+        os.utime(self.sources['alpha'], (1, 1))
         (self.target / 'fail-build').touch()
         self.build(succeeds=False)
-        self.assertEqual(manifest.read_bytes(), before)
+        self.assertEqual((self.target / 'alpha.artifact').read_text(), 'alpha B')
+        recorded = json.loads(manifest.read_text())
+        self.assertEqual(recorded['files']['crates/alpha/src/lib.rs']['digest'],
+                         hashlib.sha256(b'alpha B').hexdigest())
         (self.target / 'fail-build').unlink()
+        self.sources['alpha'].write_text('alpha A')
+        os.utime(self.sources['alpha'], (1, 1))
         self.assertEqual(self.build(), ['alpha'])
+        self.assertEqual((self.target / 'alpha.artifact').read_text(), 'alpha A')
+
+    def test_package_build_restores_unbuilt_crate_epoch(self):
+        self.build()
+        self.sources['beta'].write_text('beta B')
+        os.utime(self.sources['beta'], (1, 1))
+        self.assertEqual(self.build('-p', 'alpha'), [])
+        self.assertEqual((self.target / 'beta.artifact').read_text(), 'beta A')
+        os.utime(self.sources['beta'], (1, 1))
+        self.assertEqual(self.build(), ['beta'])
+        self.assertEqual((self.target / 'beta.artifact').read_text(), 'beta B')
 
     def test_installed_cargo_command_runs_content_check(self):
         binary = self.root / 'bin'
@@ -113,7 +142,7 @@ class CargoCacheFreshnessTests(unittest.TestCase):
                                env=environment, capture_output=True, text=True)
         self.assertEqual(built.returncode, 0, built.stderr)
         self.assertEqual((self.target / 'alpha.artifact').read_text(), 'alpha A')
-        self.assertTrue((self.target / '.gitvane-cargo-content-v1.json').is_file())
+        self.assertTrue((self.target / MANIFEST).is_file())
 
     def test_every_target_cache_mount_uses_shared_builder(self):
         source = CI_SOURCE.read_text()

@@ -587,10 +587,13 @@ describe('GcPreviewPanel', () => {
     const wrapper = mount(GcPreviewPanel, { props })
     await flushPromises()
     await wrapper.get(`button[aria-label="${PREVIEW_COPY.openRoute}"]`).trigger('click')
+    expect(preview.navigatePanelRoute).toHaveBeenCalledOnce()
+    expect(finish).toBeDefined()
     await wrapper.setProps({ revision: 'b'.repeat(OID_LENGTH) })
     finish?.('notFoundByProbe')
     await flushPromises()
-    expect(wrapper.find('[data-ui="preview.route-not-found-by-probe"]').exists()).toBe(false)
+    expect(useMessagesStore().items.filter(item => item.text === PREVIEW_COPY.routeNotFoundByProbe('/'))).toHaveLength(0)
+    expect(preview.refresh).not.toHaveBeenCalled()
   })
 
   it.each(['unmount', 'close'] as const)('discards a late route result after panel %s', async action => {

@@ -292,7 +292,10 @@ describe('repository insights', () => {
     } })
     const wrapper = mountInsights()
     await flushPromises()
-    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toContain('validation: Invalid date range')
+    expect(useMessagesStore().items).toEqual([expect.objectContaining({
+      key: JSON.stringify([INSIGHTS_MESSAGE_IDENTITY, '/repo', 'validation']),
+      severity: 'error', text: 'validation: Invalid date range', count: 1,
+    })])
     expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(false)
   })
 

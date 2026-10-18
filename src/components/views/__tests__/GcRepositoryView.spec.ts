@@ -34,7 +34,7 @@ import GcResizeHandle from '@/components/atoms/GcResizeHandle.vue'
 import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import { available as submoduleCheckout, entry as submoduleEntry, listing as submoduleListing, inspection as submoduleInspection, subtreeListing } from '@/composables/__tests__/submoduleFixtures'
-import { SUBMODULE_COPY, SUBMODULE_DIRTY_UNKNOWN_LABELS, SUBMODULE_ISSUE_LABELS, SUBMODULE_REFUSAL_LABELS } from '@/constants/submodules'
+import { SUBMODULE_COPY, SUBMODULE_DIRTY_UNKNOWN_LABELS, SUBMODULE_ISSUE_LABELS, SUBMODULE_MESSAGE_IDENTITY, SUBMODULE_REFUSAL_LABELS } from '@/constants/submodules'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -1037,17 +1037,20 @@ describe('GcRepositoryView', () => {
   it.each([
     { label: 'truncated dirty scan', listing: submoduleListing(),
       details: submoduleInspection({ checkout: submoduleCheckout({ dirty: { kind: 'dirty', modified: 1, staged: 0, untracked: 0, truncated: true } }) }),
-      warning: SUBMODULE_COPY.dirtyTruncated },
+      warning: SUBMODULE_COPY.dirtyTruncated, key: SUBMODULE_MESSAGE_IDENTITY.dirtyTruncatedKey('/repo', 'vendor/child') },
     { label: 'unknown dirty scan', listing: submoduleListing(),
       details: submoduleInspection({ checkout: submoduleCheckout({ dirty: { kind: 'unknown', reason: 'contentFiltersUnsupported' } }) }),
-      warning: SUBMODULE_DIRTY_UNKNOWN_LABELS.contentFiltersUnsupported },
+      warning: SUBMODULE_DIRTY_UNKNOWN_LABELS.contentFiltersUnsupported,
+      key: SUBMODULE_MESSAGE_IDENTITY.checkoutKey('/repo', 'vendor/child', SUBMODULE_DIRTY_UNKNOWN_LABELS.contentFiltersUnsupported) },
     { label: 'refused checkout', listing: submoduleListing({ entries: [submoduleEntry({ presence: { kind: 'refused', reason: 'gitdirEscapesRepository' } })] }),
       details: submoduleInspection({ entry: submoduleEntry({ presence: { kind: 'refused', reason: 'gitdirEscapesRepository' } }),
         checkout: { kind: 'refused', reason: 'gitdirEscapesRepository' } }),
-      warning: SUBMODULE_REFUSAL_LABELS.gitdirEscapesRepository },
+      warning: SUBMODULE_REFUSAL_LABELS.gitdirEscapesRepository,
+      key: SUBMODULE_MESSAGE_IDENTITY.presenceKey('/repo', 'vendor/child') },
     { label: 'listing issue', listing: submoduleListing({ issues: [{ path: 'vendor/child', reason: 'urlUnsupportedForm' }] }),
-      details: submoduleInspection(), warning: SUBMODULE_ISSUE_LABELS.urlUnsupportedForm },
-  ])('publishes one warning for a $label through the mounted repository view', async ({ listing, details, warning }) => {
+      details: submoduleInspection(), warning: SUBMODULE_ISSUE_LABELS.urlUnsupportedForm,
+      key: SUBMODULE_MESSAGE_IDENTITY.issueKey('/repo', 'vendor/child', 'urlUnsupportedForm') },
+  ])('publishes exactly one warning for a $label through the mounted repository view', async ({ listing, details, warning, key }) => {
     commands.listSubmodules.mockResolvedValue({ status: 'ok', data: listing })
     commands.inspectSubmodule.mockResolvedValue({ status: 'ok', data: details })
     const { wrapper, pinia } = mountView()
@@ -1061,9 +1064,7 @@ describe('GcRepositoryView', () => {
     await flushPromises()
     wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectSubmodule', 'vendor/child')
     await flushPromises()
-    const warnings = useMessagesStore(pinia).items.filter(item => item.text === warning)
-    expect(warnings).toHaveLength(1)
-    expect(warnings[0]?.count).toBe(1)
+    expect(useMessagesStore(pinia).items).toEqual([expect.objectContaining({ key, severity: 'warning', text: warning, count: 1 })])
     expect(wrapper.findComponent(GcSubmoduleInspector).exists()).toBe(true)
     expect(wrapper.getComponent(GcSubmoduleInspector).text()).not.toContain(warning)
   })

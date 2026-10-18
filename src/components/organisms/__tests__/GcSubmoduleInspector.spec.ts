@@ -16,6 +16,7 @@ import {
   available, entry, inspection, subtreeEntry,
   CHILD_OID, HEAD_OID, INDEX_OID, OURS_OID, THEIRS_OID, SPLIT_OID, SYNC_OID,
 } from '@/composables/__tests__/submoduleFixtures'
+import { useMessagesStore } from '@/stores/messages'
 import type { IpcError, SubmoduleEntry, SubmoduleInspection, SubmoduleIssue, SubtreeEntry } from '@/types/generated/bindings'
 import type { SubmoduleLoadState } from '@/composables/useSubmodules'
 
@@ -121,6 +122,7 @@ describe('submodule inspector', () => {
     expect(hook(wrapper, 'dirty-counts').text()).toContain(SUBMODULE_COPY.staged(1))
     expect(hook(wrapper, 'dirty-counts').text()).toContain(SUBMODULE_COPY.untracked(3))
     expect(wrapper.find('[data-ui="submodule-inspector.dirty-truncated"]').exists()).toBe(false)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('states an unknown pin comparison instead of guessing a match', () => {
@@ -135,6 +137,7 @@ describe('submodule inspector', () => {
     const wrapper = render({ inspection: inspection({ checkout }) })
     expect(hook(wrapper, 'dirty-unknown').exists()).toBe(false)
     expect(hook(wrapper, 'dirty-counts').exists()).toBe(false)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it.each([

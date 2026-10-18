@@ -705,6 +705,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withFile(`${TOOLCHAIN_PATH}/${TOOLCHAIN_FILE}`, source.file(TOOLCHAIN_FILE))
       .withWorkdir(TOOLCHAIN_PATH)
       .withExec(['cargo', '--version'])
+      .withExec(['sh', '-ec', 'rustup default "$(rustup show active-toolchain | cut -d" " -f1)"'])
   }
 
   private rustToolchainContainer(source: Directory, cargoJobs: number, cacheVolume: string = CARGO_TARGET_VOLUME, platform?: Platform): Container {

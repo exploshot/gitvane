@@ -455,6 +455,47 @@ describe('GcRecentRepositories', () => {
     expect(toasts.items).toHaveLength(0)
   })
 
+  it('keeps disconnect recovery when the new session starts reconnecting during its repository load', async () => {
+    const { wrapper, recent, repository, messages, toasts, pinia } = mountRecent()
+    recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
+    connect.mockResolvedValueOnce(remoteCatalog(REMOTE_SESSION_ID, REMOTE_ENDPOINT))
+      .mockResolvedValueOnce(remoteCatalog(RECONNECTED_SESSION_ID, RECONNECTED_ENDPOINT))
+    let finishLoad!: () => void
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async repoPath => {
+      if (repoPath === RECONNECTED_ENDPOINT) await new Promise<void>(resolve => { finishLoad = resolve })
+      repository.$patch({ repoPath, loadState: 'ready', error: null })
+      return { status: 'ready' }
+    })
+    await wrapper.vm.$nextTick()
+    await wrapper.get('.repo-open').trigger('click')
+    await flushPromises()
+    const workspace = useWorkspaceStore(pinia)
+    const originalTab = workspace.repositoryTabFor(REMOTE_ENDPOINT)?.id
+    if (originalTab === undefined) throw new Error('Recent reopen must retain its repository tab')
+
+    const connections = useRemoteConnectionsStore(pinia)
+    connections.applyEvent({ schemaVersion: 1, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', event: { type: 'disconnected', reason: 'transportLost', cause: null } })
+    const retry = messages.items[0]?.action?.run()
+    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2))
+    connections.applyEvent({ schemaVersion: 1, endpoint: RECONNECTED_ENDPOINT, sessionId: RECONNECTED_SESSION_ID,
+      incarnation: 'incarnation_12345', event: { type: 'reconnecting' } })
+    expect(connections.recordFor(RECONNECTED_ENDPOINT)?.health.status).toBe('reconnecting')
+    finishLoad()
+    await retry
+    await flushPromises()
+
+    expect(workspace.tabFor(originalTab)?.repoPath).toBe(REMOTE_ENDPOINT)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.key).toBe(`remote-disconnect:${REMOTE_ENDPOINT}`)
+    expect(messages.items[0]?.action).toBeDefined()
+    expect(toasts.items).toHaveLength(1)
+    expect(toasts.items[0]?.key).toBe(`remote-disconnect:${REMOTE_ENDPOINT}`)
+    const tasks = useBackgroundTasksStore(pinia)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(1)
+  })
+
   it('keeps one disconnect retry when a recent-tab reconnect fails', async () => {
     const { wrapper, recent, repository, messages, toasts, pinia } = mountRecent()
     recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]

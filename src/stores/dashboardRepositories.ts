@@ -282,7 +282,9 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
   }
 
   async function confirmRemoteReopen(endpoint: string, opened: OpenRepositoryPathResult): Promise<OpenRepositoryPathResult> {
-    if (opened.status !== 'pending') return opened
+    if (opened.status === 'unavailable') return opened
+    if (opened.status === 'opened') return connections.recordFor(endpoint)?.health.status === 'connected'
+      ? opened : { status: 'unavailable', error: null }
     const tab = workspace.repositoryTabFor(endpoint)
     const pendingLoad = tab === null ? null : repository.pendingRepositoryLoad(tab.id)
     if (pendingLoad === null) return opened

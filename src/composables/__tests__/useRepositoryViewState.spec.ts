@@ -1,12 +1,14 @@
-import { defineComponent, h } from 'vue'
+import { defineComponent, h, nextTick } from 'vue'
 import { mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { describe, expect, it, vi } from 'vitest'
 
 import { commands } from '@/api/ipcCommands'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
+import { VIEW_STATE_COPY } from '@/constants/worktreeViewPersistence'
 import { useRepositoryViewBase } from '@/composables/useRepositoryViewBase'
 import { useRepositoryViewState } from '@/composables/useRepositoryViewState'
+import { useToastStore } from '@/stores/toasts'
 import type { CommitNode } from '@/types/generated/bindings'
 
 const OFFSET_PX = 11
@@ -22,6 +24,7 @@ function commit(index: number): CommitNode {
 }
 
 function mountState() {
+  const pinia = createPinia()
   let state!: {
     base: ReturnType<typeof useRepositoryViewBase>
     persistence: ReturnType<typeof useRepositoryViewState>
@@ -38,17 +41,42 @@ function mountState() {
       state = { base, persistence }
       return () => h('div')
     },
-  }), { global: { plugins: [createPinia()] } })
+  }), { global: { plugins: [pinia] } })
   const graph = document.createElement('div')
   graph.dataset.ui = 'history-scroll'
   Object.defineProperty(graph, 'clientHeight', { value: VISIBLE_HEIGHT_PX })
   const workspace = document.createElement('div')
   workspace.append(graph)
   state.base.workspaceElement.value = workspace
-  return { ...state, wrapper, graph }
+  return { ...state, wrapper, graph, pinia }
 }
 
 describe('useRepositoryViewState', () => {
+  it('dismisses a saved-view notice after switching tabs or repository surfaces', async () => {
+    const state = mountState()
+    const notice = VIEW_STATE_COPY.commitNotLoaded(commit(2).sha)
+    const toasts = useToastStore(state.pinia)
+    state.persistence.viewPersistence.notice.value = notice
+    await nextTick()
+    const notices = () => toasts.items.filter(item => item.key.startsWith('workspace-view:') && item.key.endsWith(':notice'))
+    expect(notices()).toHaveLength(1)
+    expect(notices()[0]?.message).toBe(notice)
+
+    state.base.tab.value = 'changes'
+    await nextTick()
+    expect(state.persistence.viewPersistence.notice.value).toBeNull()
+    expect(notices()).toHaveLength(0)
+
+    state.persistence.viewPersistence.notice.value = notice
+    await nextTick()
+    expect(notices()).toHaveLength(1)
+    state.base.surface.value = 'stacks'
+    await nextTick()
+    expect(state.persistence.viewPersistence.notice.value).toBeNull()
+    expect(notices()).toHaveLength(0)
+    state.wrapper.unmount()
+  })
+
   it('pins a saved position within the first row to the top', async () => {
     const state = mountState()
     state.base.repository.commitGraph = [commit(1), commit(2)]

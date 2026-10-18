@@ -253,6 +253,7 @@ function createSession(adapter: WorktreeViewAdapter) {
       await pendingWrites
       if (!current()) return
       let state: WorktreeViewState | null
+      let recovered = false
       if (isRemoteRepository(path)) {
         const remembered = remoteMemory.get(path)
         if (remembered === undefined) state = null
@@ -265,7 +266,7 @@ function createSession(adapter: WorktreeViewAdapter) {
         const result = await commands.getWorktreeViewState(path)
         if (!current()) return
         if (result.status === 'error') { failRestore(path, `${copy.restoreFailed} ${result.error.message}`); return }
-        if (result.data.recovery !== null) failRestore(path, copy.recovered)
+        recovered = result.data.recovery !== null
         state = result.data.state
       }
       if (state !== null) {
@@ -290,6 +291,7 @@ function createSession(adapter: WorktreeViewAdapter) {
         seedGraphFilter(path, null)
       }
       if (!current()) return
+      if (recovered) failRestore(path, copy.recovered)
       loaded = true
       previous = clone(snapshot.value)
       editsSinceRead = {}

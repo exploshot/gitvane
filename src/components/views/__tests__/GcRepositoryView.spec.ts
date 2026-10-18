@@ -2433,6 +2433,30 @@ it('registers one workspace restore task and one message for a failed read', asy
   wrapper.unmount()
 })
 
+it('publishes one restore failure when a repaired view is invalid', async () => {
+  const pinia = createPinia()
+  const repository = useRepositoryStore(pinia)
+  const messages = useMessagesStore(pinia)
+  const tasks = useBackgroundTasksStore(pinia)
+  repository.$patch({ repoPath: '/toast-repo', loadState: 'ready', worktreeLoadState: 'ready' })
+  commands.getWorktreeViewState.mockResolvedValueOnce({ status: 'ok', data: {
+    state: { worktreePath: '/toast-repo', layout: null },
+    recovery: { message: 'Corrupt row removed at /private/recovery-path' },
+  } })
+  const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
+  await flushPromises()
+
+  expect(commands.getWorktreeViewState).toHaveBeenCalledTimes(1)
+  const failures = messages.items.filter(item => item.key === 'workspace-view:restore:/toast-repo')
+  expect(failures).toHaveLength(1)
+  expect(failures[0]?.count).toBe(1)
+  expect(failures[0]?.text).toBe(VIEW_STATE_COPY.invalid)
+  expect(messages.items.map(item => item.text).join(' ')).not.toContain('/private/recovery-path')
+  expect(tasks.failures.filter(entry => entry.kind === 'workspace-restore')).toHaveLength(1)
+  expect(wrapper.find('.view-state-note').exists()).toBe(false)
+  wrapper.unmount()
+})
+
 it('attributes a failed save to its original repository after switching tabs', async () => {
   const { wrapper, workspace, first, second, pinia } = await tabbedView()
   const messages = useMessagesStore(pinia)

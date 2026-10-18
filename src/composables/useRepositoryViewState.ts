@@ -19,7 +19,7 @@ export function useRepositoryViewState(
   bind: (controls: Parameters<typeof useRepositoryViewBase>[0]) => void,
 ) {
 const {
-  repository, workspace, inspection, leftWidth, rightWidth, diffHeight, leftCollapsed,
+  repository, workspace, inspection, surface, leftWidth, rightWidth, diffHeight, leftCollapsed,
   rightCollapsed, settingsOpen, tab, search, explorerQuery, workspaceElement, graphScrollAnchor, diffScrollTop,
   diffScrollLeft, graphReveal, focused, diffClosed, workingPath, workingRowKey, filePath, diffContextKey,
   selectRef, repoPath, selectedSha, selectedPath, diffFileSummaries,
@@ -272,8 +272,9 @@ watch(() => [workspace.commitRevealRequest, repository.activeTabId, repoPath.val
   selectRef(request.sha)
   if (workspace.commitRevealRequest === request) workspace.commitRevealRequest = null
 }, { immediate: true, flush: 'post' })
-watch([tab, diffContextKey], ([surface, comparison], previous) => {
-  if (previous !== undefined && (surface !== previous[0] || comparison !== previous[1]) && !restoringView.value) {
+watch([tab, diffContextKey, surface], ([view, comparison, repositorySurface], previous) => {
+  if (previous !== undefined && (view !== previous[0] || comparison !== previous[1]
+    || repositorySurface !== previous[2]) && !restoringView.value) {
     viewPersistence.clearNotice()
   }
 })

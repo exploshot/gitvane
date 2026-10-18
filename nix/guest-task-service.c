@@ -1513,17 +1513,19 @@ static int sync_agent_overlay(pid_t child)
     if (prepared) { prepared = sync_overlay_directory(upper, next) == 0; }
     if (upper >= 0) { close(upper); }
     if (run >= 0) { close(run); }
-    if (prepared) { prepared = remove_overlay_entry(output, name) == 0; }
     int committed = prepared ? commit_overlay_changes(worktree, next, old, changes) : -1;
     prepared = prepared && committed == 0;
+    if (prepared) { prepared = remove_overlay_entry(output, name) == 0; }
     if (next >= 0) { close(next); }
     if (old >= 0) { close(old); }
     if (staging >= 0) { close(staging); }
-    if (stage_created && committed != -2) { remove_overlay_entry(worktree, stage); }
+    if (stage_created && committed != -2 && (committed != 0 || prepared)) {
+        if (remove_overlay_entry(worktree, stage) != 0) { prepared = 0; }
+    }
     if (worktree >= 0) { close(worktree); }
     if (output >= 0) { close(output); }
     free_overlay_changes(changes);
-    return prepared ? 0 : -1;
+    return prepared ? 0 : committed == -2 ? -2 : -1;
 }
 
 static int stop_task_cgroup(const char *cgroup)
@@ -1904,15 +1906,17 @@ static int execute(int channel, const struct task *task, int input_channel)
             return -1;
         }
     }
-    uint8_t terminal[EXIT_FRAME_BYTES] = { EXIT_FRAME_KIND, 0, 0, 0, 0,
-        (uint8_t)residue(cgroup) };
     int code = WIFEXITED(status) ? WEXITSTATUS(status)
         : WIFSIGNALED(status) ? -WTERMSIG(status) : -1;
     if (process_cap_exceeded(cgroup) != 0) { code = PROCESS_CAP_EXIT_CODE; }
+    int merge_failed = 0;
     if (task->agent_overlay
         && (stop_task_cgroup(cgroup) != 0 || sync_agent_overlay(child) != 0)) {
         code = 126;
+        merge_failed = 1;
     }
+    uint8_t terminal[EXIT_FRAME_BYTES] = { EXIT_FRAME_KIND, 0, 0, 0, 0,
+        (uint8_t)(residue(cgroup) || merge_failed) };
     if (task->setup && code == 0) {
         int marker = open(SETUP_COMPLETE_MARKER,
             O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);

@@ -92,6 +92,9 @@ static int fail_overlay_symlink;
 static int fail_overlay_directory;
 static int opaque_overlay;
 static int fail_overlay_commit;
+static int fail_overlay_rollback;
+static int commit_failed;
+static int rollback_failures;
 static int overlay_installs;
 static int kill_descriptor = -1;
 static pid_t background_writer = -1;
@@ -162,15 +165,20 @@ static int fake_openat(int directory, const char *name, int flags, ...)
 }
 static int fake_renameat(int from, const char *source, int to, const char *name)
 {
+    char path[4096];
+    struct stat target;
+    struct stat directory;
+    int targets_worktree = mapped_path(TASK_ROOT, path, sizeof(path)) == 0
+        && stat(path, &target) == 0 && fstat(to, &directory) == 0
+        && target.st_dev == directory.st_dev && target.st_ino == directory.st_ino;
+    if (fail_overlay_rollback && commit_failed && targets_worktree) {
+        rollback_failures++;
+        errno = EIO;
+        return -1;
+    }
     if (fail_overlay_commit) {
-        char path[4096];
-        struct stat target;
-        struct stat directory;
-        if (mapped_path(TASK_ROOT, path, sizeof(path)) == 0
-            && stat(path, &target) == 0 && fstat(to, &directory) == 0
-            && target.st_dev == directory.st_dev
-            && target.st_ino == directory.st_ino
-            && ++overlay_installs == 2) {
+        if (targets_worktree && ++overlay_installs == 2) {
+            commit_failed = 1;
             errno = EIO;
             return -1;
         }
@@ -477,6 +485,16 @@ int main(int argc, char **argv)
                 fail_overlay_commit = 1;
                 return sync_agent_overlay(getpid()) == -1 ? 0 : 65;
             }
+            if (strcmp(argv[3], "commit-rollback-failure") == 0) {
+                if (agent_write("tracked.txt", "replacement") != 0
+                    || agent_write("other.txt", "replacement") != 0) { return 64; }
+                fail_overlay_commit = 1;
+                fail_overlay_rollback = 1;
+                int merged = sync_agent_overlay(getpid());
+                if (!commit_failed) { return 65; }
+                if (rollback_failures == 0) { return 66; }
+                return merged == -2 ? 0 : 67;
+            }
             if (strcmp(argv[3], "copy-read-failure") == 0
                 || strcmp(argv[3], "copy-write-failure") == 0) {
                 if (agent_write("tracked.txt", "restored agent edit") != 0) { return 64; }
@@ -778,6 +796,47 @@ class GuestSetupOverlayTests(unittest.TestCase):
             self.assertEqual((root / 'worktree/other.txt').read_text(), 'second original')
             self.assertEqual({path.name for path in (root / 'worktree').iterdir()},
                              {'tracked.txt', 'other.txt'})
+            self.assertEqual(len(list((upper.parent).glob('agent-*'))), 1)
+
+    def test_failed_commit_and_rollback_retains_recovery_sources(self):
+        compiler = shutil.which('cc')
+        self.assertIsNotNone(compiler)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'worktree').mkdir()
+            (root / 'worktree/tracked.txt').write_text('first original')
+            (root / 'worktree/other.txt').write_text('second original')
+            (root / 'run/gitvane').mkdir(parents=True)
+            upper = root / 'scratch/agent-setup-output/upper'
+            upper.mkdir(parents=True, mode=0o700)
+            upper.parent.chmod(0o700)
+            (upper / 'installed.txt').write_text('setup dependency')
+            (upper.parent / 'complete').write_text('1')
+            program = root / 'overlay-harness'
+            built = subprocess.run(
+                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+                 '-x', 'c', '-', '-o', str(program)],
+                input=setup_harness_source(), text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(built.returncode, 0, built.stderr)
+            result = subprocess.run([str(program), str(root), 'restore',
+                                     'commit-rollback-failure'],
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            agents = list(upper.parent.glob('agent-*'))
+            self.assertEqual(len(agents), 1)
+            self.assertEqual((agents[0] / 'upper/tracked.txt').read_text(), 'replacement')
+            stages = list((root / 'worktree').glob('.gitvane-agent-merge-*'))
+            self.assertEqual(len(stages), 1)
+            self.assertEqual((stages[0] / 'old/tracked.txt').read_text(),
+                             'first original')
+            self.assertEqual((stages[0] / 'old/other.txt').read_text(),
+                             'second original')
+            service = SERVICE.read_text().split('static int execute(', 1)[1].split(
+                'static int send_inbox_doorbell(', 1)[0].split('if (dropped > 0)', 1)[1]
+            self.assertLess(service.index('sync_agent_overlay(child)'),
+                            service.index('uint8_t terminal['))
+            self.assertIn('residue(cgroup) || merge_failed', service)
 
     def test_restored_setup_without_recorded_output_refuses_agent(self):
         compiler = shutil.which('cc')

@@ -92,7 +92,7 @@ const CARGO_GIT_VOLUME = 'ngg-cargo-git'
 const CARGO_TARGET_PATH = '/src/target'
 const CARGO_CACHE_PREFIX = `ngg-cargo-target-${RUST_IMAGE.split('-')[0].replace(':', '-')}`
 const CARGO_TARGET_VOLUME = `${CARGO_CACHE_PREFIX}-default`
-const CARGO_SHARDED_TEST_VOLUME = `${CARGO_CACHE_PREFIX}-sharded-tests`
+const CARGO_SHARDED_TEST_VOLUME = `${CARGO_CACHE_PREFIX}-sharded-tests-snapshot-v1`
 const CARGO_GENERATED_TYPES_VOLUME = `${CARGO_CACHE_PREFIX}-generated-types`
 const CARGO_TAURI_MCP_VOLUME = `${CARGO_CACHE_PREFIX}-tauri-mcp`
 const CARGO_NATIVE_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-native-build`
@@ -725,8 +725,10 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
-      .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(cacheVolume))
-    return container.withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
+    const cached = cacheVolume === CARGO_SHARDED_TEST_VOLUME
+      ? container.withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(cacheVolume), { sharing: CacheSharingMode.Locked })
+      : container.withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(cacheVolume))
+    return cached.withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
   }
 
   private withGnuGateLinker(container: Container): Container {

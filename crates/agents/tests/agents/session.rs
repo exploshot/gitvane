@@ -4896,7 +4896,6 @@ async fn changed_setup_image_after_scratch_copy_runs_setup_cold() {
     launch_with_published_setup_image(RestoreChangeKind::LateCorrupt).await;
 }
 
-#[cfg(target_arch = "x86_64")]
 #[tokio::test]
 async fn republished_setup_image_before_scratch_copy_runs_setup_cold() {
     launch_with_published_setup_image(RestoreChangeKind::Republish).await;

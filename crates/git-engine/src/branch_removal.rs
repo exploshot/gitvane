@@ -51,6 +51,7 @@ pub fn remove_branch_and_worktree_with(
         }
         Err(err) => return Err(git_err(REMOVE_OPERATION, err)),
     };
+    let base_reference = base_reference.resolve().map_err(|err| git_err(REMOVE_OPERATION, err))?;
     let base_ref_name = resolved_ref_name(&base_reference)?;
 
     let branch_name = request.branch_name.as_str();
@@ -131,13 +132,25 @@ pub fn remove_branch_and_worktree_with(
         }
     }
 
+    let mut transaction = repository.transaction().map_err(|err| git_err(REMOVE_OPERATION, err))?;
+    transaction.lock_ref(&base_ref_name).map_err(|err| git_err(REMOVE_OPERATION, err))?;
+    let transaction = lock_branch_if_tip(&repository, branch_name, current_tip, transaction)?;
+
     // see NGG-444
-    let recomputed_verdict =
-        classify_local_branch(repo_path, base_ref, branch_name, BranchHygieneLimits::standard())?;
+    let recomputed_verdict = classify_local_branch(
+        repo_path,
+        &base_ref_name,
+        branch_name,
+        BranchHygieneLimits::standard(),
+    )?;
     let recomputed_kind = verdict_kind(&recomputed_verdict);
     let fresh_tip_matches_base = if observed_kind == BranchVerdictKind::Fresh {
-        let base_tip =
-            base_reference.peel_to_commit().map_err(|err| git_err(REMOVE_OPERATION, err))?.id();
+        let base_tip = repository
+            .find_reference(&base_ref_name)
+            .map_err(|err| git_err(REMOVE_OPERATION, err))?
+            .peel_to_commit()
+            .map_err(|err| git_err(REMOVE_OPERATION, err))?
+            .id();
         current_tip == base_tip
     } else {
         true
@@ -160,7 +173,7 @@ pub fn remove_branch_and_worktree_with(
         }));
     }
 
-    let transaction = lock_branch_if_tip(&repository, branch_name, current_tip)?;
+    require_clean_operation(&repository)?;
     let backup_ref = write_removal_backup(&repository, branch_name, current_tip)?;
     prune_removal_backups(&repository, branch_name)?;
 
@@ -202,7 +215,8 @@ pub fn delete_branch_if_tip(
         }));
     }
     let repository = open_repository(repo_path)?;
-    let transaction = lock_branch_if_tip(&repository, branch_name, backed_up_tip)?;
+    let transaction = repository.transaction().map_err(|err| git_err(REMOVE_OPERATION, err))?;
+    let transaction = lock_branch_if_tip(&repository, branch_name, backed_up_tip, transaction)?;
     delete_locked_branch(&repository, repo_path, branch_name, transaction)
 }
 
@@ -210,9 +224,9 @@ fn lock_branch_if_tip<'repo>(
     repository: &'repo Repository,
     branch_name: &str,
     backed_up_tip: Oid,
+    mut transaction: Transaction<'repo>,
 ) -> Result<Transaction<'repo>, Error> {
     let full_branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
-    let mut transaction = repository.transaction().map_err(|err| git_err(REMOVE_OPERATION, err))?;
     transaction.lock_ref(&full_branch_ref).map_err(|err| git_err(REMOVE_OPERATION, err))?;
     let current = repository.find_reference(&full_branch_ref).map_err(|err| {
         if err.code() == ErrorCode::NotFound {

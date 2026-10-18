@@ -18,6 +18,8 @@ use shared_types::{
 
 const FILE_MODE: i32 = 0o100_644;
 const BASE_BRANCH: &str = "main";
+const HEAD_BASE_REF: &str = "HEAD";
+const MERGE_HEAD_FILE: &str = "MERGE_HEAD";
 const BASE_FILE: &str = "base.txt";
 const BASE_CONTENT: &str = "base\n";
 const LANDED_BRANCH: &str = "wip/landed";
@@ -763,6 +765,80 @@ fn a_fresh_branch_cannot_advance_during_its_worktree_removal() {
     assert!(!Path::new(&state.worktree.path).exists());
     assert!(scratch.repo.find_branch(FRESH_BRANCH, git2::BranchType::Local).is_err());
     assert_eq!(scratch.repo.find_reference(&outcome.backup_ref).unwrap().target(), Some(root));
+}
+
+#[test]
+fn a_fresh_branch_cannot_lose_base_tip_equality_during_worktree_removal() {
+    let scratch = init_repo("removal-fresh-concurrent-base-tip");
+    let root = root_commit(&scratch.repo);
+    checkout_main(&scratch, root);
+    let state = git_engine::add_worktree(
+        scratch.path(),
+        WORKTREE_NAME,
+        WORKTREE_PATH,
+        FRESH_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let advanced_base =
+        commit_with_files(&scratch.repo, root, OTHER_MESSAGE, &[(OTHER_FILE, OTHER_CONTENT)]);
+    let base_ref = format!("refs/heads/{BASE_BRANCH}");
+    let mut advance_result = None;
+
+    let outcome = remove_branch_and_worktree_with(
+        scratch.path(),
+        HEAD_BASE_REF,
+        &removal_request(FRESH_BRANCH, root, BranchHygieneVerdict::Fresh),
+        || {
+            let mut reference = scratch.repo.find_reference(&base_ref).unwrap();
+            advance_result = Some(
+                reference
+                    .set_target(advanced_base, BASE_BRANCH_MESSAGE)
+                    .map(|_| ())
+                    .map_err(|error| error.code()),
+            );
+        },
+    )
+    .unwrap();
+
+    assert_eq!(advance_result, Some(Err(git2::ErrorCode::Locked)));
+    assert_eq!(scratch.repo.find_reference(&base_ref).unwrap().target(), Some(root));
+    assert_eq!(outcome.removed_worktree_path, Some(state.worktree.path.clone()));
+    assert!(!Path::new(&state.worktree.path).exists());
+    assert!(scratch.repo.find_branch(FRESH_BRANCH, git2::BranchType::Local).is_err());
+    assert_eq!(scratch.repo.find_reference(&outcome.backup_ref).unwrap().target(), Some(root));
+}
+
+#[test]
+fn a_repository_operation_refuses_fresh_removal_before_worktree_or_backup_changes() {
+    let scratch = init_repo("removal-fresh-repository-operation");
+    let root = root_commit(&scratch.repo);
+    checkout_main(&scratch, root);
+    let state = git_engine::add_worktree(
+        scratch.path(),
+        WORKTREE_NAME,
+        WORKTREE_PATH,
+        FRESH_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    std::fs::write(scratch.repo.path().join(MERGE_HEAD_FILE), root.to_string()).unwrap();
+    assert_eq!(scratch.repo.state(), git2::RepositoryState::Merge);
+
+    let error = remove_branch_and_worktree(
+        scratch.path(),
+        BASE_BRANCH,
+        &removal_request(FRESH_BRANCH, root, BranchHygieneVerdict::Fresh),
+    )
+    .unwrap_err();
+
+    assert!(matches!(error, Error::Validation { .. }));
+    assert!(Path::new(&state.worktree.path).exists());
+    assert_eq!(
+        scratch.repo.find_branch(FRESH_BRANCH, git2::BranchType::Local).unwrap().get().target(),
+        Some(root)
+    );
+    assert_eq!(backup_ref_count(&scratch.repo, FRESH_BRANCH), NO_BACKUP_REFS);
 }
 
 #[test]

@@ -1,13 +1,21 @@
 import { defineStore } from 'pinia'
 
 import { listRecentBusInbox } from '@/api/agentBus'
-import { FlowApiError, getFlowExecution, getFlowExecutionForRun, listFlowExecutions, parseFlowYaml } from '@/api/flows'
+import { FlowApiError, archiveFlow, createFlow, duplicateFlow, exportFlowYaml, getFlow,
+  getFlowExecution, getFlowExecutionForRun, importFlowYaml, listFlowExecutions, listFlows,
+  parseFlowYaml, renderFlowYaml, restoreFlow, saveFlowDraft, saveFlowVersion,
+  simulateFlow, startFlowExecution, validateFlow } from '@/api/flows'
 import { AGENT_BUS_PAGE_LIMIT } from '@/constants/agentBus'
-import { FLOW_COPY, FLOW_MAX_YAML_BYTES, FLOW_NOTICE_IDENTITY, FLOW_VALIDATION_COPY, FLOW_WORKSPACE_FAILURE_IDENTITY, FLOW_WORKSPACE_FAILURE_KEY, flowValidationErrorText } from '@/constants/flows'
+import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
+import { FLOW_BUILTIN_ID, FLOW_COPY, FLOW_DUPLICATE_SUFFIX, FLOW_ID_PREFIX, FLOW_MAX_YAML_BYTES,
+  FLOW_NOTICE_IDENTITY, FLOW_VALIDATION_COPY, FLOW_WORKSPACE_FAILURE_IDENTITY,
+  FLOW_WORKSPACE_FAILURE_KEY, flowValidationErrorText } from '@/constants/flows'
 import type { FlowWorkspaceFailureIdentity } from '@/constants/flows'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useFlowExecutionsStore } from '@/stores/flowExecutions'
 import { useMessagesStore } from '@/stores/messages'
-import type { AgentRunDetail, AgentRunId, BusConversationReceipt, BusPrincipalId, FlowExecution } from '@/types/generated/bindings'
+import type { AgentRunDetail, AgentRunId, BusConversationReceipt, BusPrincipalId, FlowDefinition,
+  FlowExecution, FlowPackage, FlowRecord, FlowSimulation, FlowSummary } from '@/types/generated/bindings'
 
 function flowFailureText(reason: unknown): string {
   if (reason instanceof FlowApiError) return flowValidationErrorText(reason.ipcError.code)
@@ -112,7 +120,7 @@ export const useFlowWorkspaceOperationsStore = defineStore('flowWorkspaceOperati
       source: FLOW_COPY.title, text: message })
   }
 
-  async function run<T>(repository: string | null, identityKey: FlowWorkspaceFailureIdentity,
+  async function withFailure<T>(repository: string | null, identityKey: FlowWorkspaceFailureIdentity,
     current: () => boolean, operation: () => Promise<T>, failureMessage?: string): Promise<T> {
     try {
       return await operation()
@@ -120,6 +128,119 @@ export const useFlowWorkspaceOperationsStore = defineStore('flowWorkspaceOperati
       if (current()) reject(repository, identityKey, failureMessage ?? flowFailureText(reason))
       throw reason
     }
+  }
+
+  function listLibrary(repository: string | null, current: () => boolean): Promise<FlowSummary[]> {
+    return withFailure(repository, FLOW_WORKSPACE_FAILURE_IDENTITY.list, current, () => listFlows())
+  }
+
+  function openFlowRecord(repository: string | null, id: string, current: () => boolean): Promise<FlowRecord> {
+    return withFailure(repository, FLOW_WORKSPACE_FAILURE_IDENTITY.operation, current,
+      () => getFlow(id), FLOW_COPY.unavailableDetail)
+  }
+
+  function createFromBuiltin(repository: string | null, summaries: FlowSummary[], name: string,
+    current: () => boolean): Promise<{ created: FlowRecord; summaries: FlowSummary[] }> {
+    return withFailure(repository, FLOW_WORKSPACE_FAILURE_IDENTITY.operation, current, async () => {
+      const source = summaries.find(item => item.id === FLOW_BUILTIN_ID)
+      if (source === undefined) throw new FlowApiError({ code: 'flow_not_found', message: FLOW_COPY.unavailable })
+      const builtIn = await getFlow(source.id)
+      const definition = structuredClone(builtIn.draft)
+      definition.id = `${FLOW_ID_PREFIX}${crypto.randomUUID()}`
+      definition.name = name
+      const created = await createFlow(definition)
+      return { created, summaries: await listFlows() }
+    })
+  }
+
+  function importYaml(repository: string | null, text: string,
+    current: () => boolean): Promise<{ created: FlowRecord; summaries: FlowSummary[] }> {
+    return withFailure(repository, FLOW_WORKSPACE_FAILURE_IDENTITY.operation, current, async () => {
+      const created = await importFlowYaml(text)
+      return { created, summaries: await listFlows() }
+    })
+  }
+
+  function duplicate(repository: string | null, id: string, name: string,
+    current: () => boolean): Promise<{ created: FlowRecord; summaries: FlowSummary[] }> {
+    return withFailure(repository, FLOW_WORKSPACE_FAILURE_IDENTITY.operation, current, async () => {
+      const created = await duplicateFlow(id, `${FLOW_ID_PREFIX}${crypto.randomUUID()}`,
+        `${name}${FLOW_DUPLICATE_SUFFIX}`)
+      return { created, summaries: await listFlows() }
+    })
+  }
+
+  function setArchived(repository: string | null, id: string, archived: boolean,
+    current: () => boolean): Promise<FlowSummary> {
+    return withFailure(repository, FLOW_WORKSPACE_FAILURE_IDENTITY.operation, current,
+      () => archived ? archiveFlow(id) : restoreFlow(id))
+  }
+
+  function saveDraftAndList(repository: string | null, definition: FlowDefinition,
+    current: () => boolean): Promise<{ saved: FlowRecord; summaries: FlowSummary[] }> {
+    return withFailure(repository, FLOW_WORKSPACE_FAILURE_IDENTITY.operation, current, async () => {
+      const saved = await saveFlowDraft(definition)
+      return { saved, summaries: await listFlows() }
+    })
+  }
+
+  function saveVersion(repository: string | null, definition: FlowDefinition,
+    current: () => boolean): Promise<{ record: FlowRecord; summaries: FlowSummary[] }> {
+    return withFailure(repository, FLOW_WORKSPACE_FAILURE_IDENTITY.operation, current, async () => {
+      await validateFlow(definition)
+      const saved = await saveFlowDraft(definition)
+      await saveFlowVersion(saved.summary.id)
+      return { record: await getFlow(saved.summary.id), summaries: await listFlows() }
+    })
+  }
+
+  function startExecution(repository: string, subject: string, flowId: string, version: number,
+    packageValue: FlowPackage, current: () => boolean): Promise<FlowExecution> {
+    return withFailure(repository, FLOW_WORKSPACE_FAILURE_IDENTITY.operation, current,
+      () => backgroundTasks.track({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'flows',
+        repoPath: repository, subject }, () => startFlowExecution(flowId, version, packageValue),
+      { publishMessage: false }))
+  }
+
+  function decideCheckpoint(repository: string | null, execution: FlowExecution,
+    action: 'approve' | 'reject' | 'stop', revision: number, current: () => boolean): Promise<FlowExecution> {
+    return withFailure(repository, FLOW_WORKSPACE_FAILURE_IDENTITY.operation, current,
+      () => backgroundTasks.track({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'flows',
+        repoPath: execution.package.repositoryPath, subject: execution.definition.name },
+      () => useFlowExecutionsStore().decide(action, execution.id, revision),
+      { publishMessage: false }))
+  }
+
+  function validateDraft(repository: string | null, definition: FlowDefinition,
+    current: () => boolean): Promise<void> {
+    return withFailure(repository, FLOW_WORKSPACE_FAILURE_IDENTITY.validation, current,
+      () => validateFlow(definition))
+  }
+
+  function renderYaml(repository: string | null, definition: FlowDefinition,
+    current: () => boolean): Promise<string> {
+    return withFailure(repository, FLOW_WORKSPACE_FAILURE_IDENTITY.yaml, current,
+      () => renderFlowYaml(definition))
+  }
+
+  function inspectYaml(text: string): Promise<FlowDefinition> {
+    return parseFlowYaml(text)
+  }
+
+  function exportVersionYaml(repository: string | null, id: string, number: number,
+    current: () => boolean): Promise<string> {
+    return withFailure(repository, FLOW_WORKSPACE_FAILURE_IDENTITY.operation, current,
+      () => exportFlowYaml(id, number))
+  }
+
+  function runSimulation(repository: string | null, definition: FlowDefinition, choices: Record<string, string>,
+    current: () => boolean): Promise<{ simulation: FlowSimulation; record: FlowRecord }> {
+    return withFailure(repository, FLOW_WORKSPACE_FAILURE_IDENTITY.operation, current, async () => {
+      await validateFlow(definition)
+      const saved = await saveFlowDraft(definition)
+      const simulation = await simulateFlow(saved.summary.id, choices)
+      return { simulation, record: await getFlow(saved.summary.id) }
+    })
   }
 
   async function readImportFile(repository: string | null, file: File, current: () => boolean): Promise<
@@ -138,13 +259,15 @@ export const useFlowWorkspaceOperationsStore = defineStore('flowWorkspaceOperati
 
   function parseYamlForFlow(repository: string | null, text: string, expectedId: string,
     current: () => boolean) {
-    return run(repository, FLOW_WORKSPACE_FAILURE_IDENTITY.yaml, current, async () => {
+    return withFailure(repository, FLOW_WORKSPACE_FAILURE_IDENTITY.yaml, current, async () => {
       const parsed = await parseFlowYaml(text)
       if (parsed.id !== expectedId) throw new FlowApiError({ code: 'flow_identity', message: FLOW_VALIDATION_COPY.flow_identity })
       return parsed
     })
   }
 
-  return { run, readImportFile, parseYamlForFlow, recordRunHistory, loadExecutions, loadLinkedExecution,
-    loadRunReceipts }
+  return { listLibrary, openFlowRecord, createFromBuiltin, importYaml, duplicate, setArchived,
+    saveDraftAndList, saveVersion, startExecution, decideCheckpoint, validateDraft,
+    renderYaml, inspectYaml, exportVersionYaml, runSimulation, readImportFile, parseYamlForFlow,
+    recordRunHistory, loadExecutions, loadLinkedExecution, loadRunReceipts }
 })

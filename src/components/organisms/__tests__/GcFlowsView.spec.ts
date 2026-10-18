@@ -1360,7 +1360,7 @@ describe('GcFlowsView', () => {
 
   it('shows unavailable library state when the store cannot open', async () => {
     mocks.listFlows.mockRejectedValue(new Error('unavailable'))
-    const operation = vi.spyOn(useFlowWorkspaceOperationsStore(), 'run')
+    const operation = vi.spyOn(useFlowWorkspaceOperationsStore(), 'listLibrary')
     const wrapper = mount(GcFlowsView)
     await flushPromises()
     expect(operation).toHaveBeenCalledOnce()

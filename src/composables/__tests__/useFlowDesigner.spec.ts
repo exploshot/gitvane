@@ -38,7 +38,7 @@ describe('useFlowDesigner', () => {
         validating: ref(false), pending: ref(false), versionYaml: ref({}), choices: ref({}),
         simulation: ref(null), simulationStep: ref(0), clipboard: ref([]), tab: ref('designer'),
         record: ref(null), operationError: ref(null), availableExecutions: () => [],
-        selectedExecution: () => null, persistDraft: vi.fn(),
+        selectedExecution: () => null,
       } as unknown as Parameters<typeof useFlowDesigner>[0])
       return () => null
     } }))
@@ -52,7 +52,7 @@ describe('useFlowDesigner', () => {
     expect(dirty.value).toBe(true)
     await nextTick()
     await flushPromises()
-    const operation = vi.spyOn(useFlowWorkspaceOperationsStore(), 'run')
+    const operation = vi.spyOn(useFlowWorkspaceOperationsStore(), 'renderYaml')
     renderFlowYaml.mockClear()
     await designer.switchEditor('yaml')
     expect(operation).toHaveBeenCalledOnce()
@@ -73,7 +73,7 @@ describe('useFlowDesigner', () => {
         yamlError, yamlErrorLine: ref(null), validationError: ref(null), validating: ref(false), pending: ref(false),
         versionYaml: ref({}), choices: ref({}), simulation: ref(null), simulationStep: ref(0),
         clipboard: ref([]), tab: ref('designer'), record: ref(null), operationError: ref(null),
-        availableExecutions: () => [], selectedExecution: () => null, persistDraft: vi.fn(),
+        availableExecutions: () => [], selectedExecution: () => null,
       } as unknown as Parameters<typeof useFlowDesigner>[0])
       return () => null
     } }))
@@ -102,7 +102,7 @@ describe('useFlowDesigner', () => {
         yamlError, yamlErrorLine: ref(null), validationError, validating: ref(false), pending: ref(false),
         versionYaml: ref({}), choices: ref({}), simulation: ref(null), simulationStep: ref(0),
         clipboard: ref([]), tab: ref('designer'), record: ref(null), operationError: ref(null),
-        availableExecutions: () => [], selectedExecution: () => null, persistDraft: vi.fn(),
+        availableExecutions: () => [], selectedExecution: () => null,
       } as unknown as Parameters<typeof useFlowDesigner>[0])
       return () => null
     } }))

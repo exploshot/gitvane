@@ -22,8 +22,9 @@ export function useBackgroundTaskHandle() {
     if (activeId === id) activeId = null
   }
 
-  function fail(id: BackgroundTaskId, message: string, retry: BackgroundTaskRetry | null, code?: string): void {
-    tasks.fail(id, message, retry, true, code)
+  function fail(id: BackgroundTaskId, message: string, retry: BackgroundTaskRetry | null, code?: string,
+    publishMessage = true): void {
+    tasks.fail(id, message, retry, publishMessage, code)
     if (activeId === id) activeId = null
   }
 

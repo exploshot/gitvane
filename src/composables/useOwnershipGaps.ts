@@ -123,7 +123,12 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
       try {
         const response = await analysis.readOwnershipGaps(readPath, since, () => currentRequest === request,
           () => pathAvailability.value !== 'available')
-        if (currentRequest !== request) return
+        if (currentRequest !== request) {
+          if (repositoryPath() === readPath && pathAvailability.value === 'unavailable'
+            && result.value?.state === 'unavailable'
+            && (response.state === 'repositoryUnavailable' || response.state === 'readError')) result.value = response
+          return
+        }
         if (recoveringPath && response.state !== 'repositoryUnavailable' && response.state !== 'readError') {
           pathAvailability.value = 'available'
         }

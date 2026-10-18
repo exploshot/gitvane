@@ -1,0 +1,129 @@
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / 'tools/ci/cargo_cache_freshness.py'
+CI_SOURCE = ROOT / 'ci/src/index.ts'
+MIN_CACHE_BUILDERS = 4
+CRATES = ('alpha', 'beta')
+FAKE_CARGO = '''#!/usr/bin/env python3
+import json
+from pathlib import Path
+import sys
+
+root = Path.cwd()
+target = root / 'target'
+if sys.argv[1] != 'build':
+    sys.exit(2)
+if (target / 'fail-build').exists():
+    sys.exit(3)
+rebuilt = []
+for crate in ('alpha', 'beta'):
+    source = root / 'crates' / crate / 'src/lib.rs'
+    artifact = target / f'{crate}.artifact'
+    if not artifact.exists() or source.stat().st_mtime_ns > artifact.stat().st_mtime_ns:
+        artifact.write_text(source.read_text())
+        rebuilt.append(crate)
+with (target / 'builds.jsonl').open('a') as output:
+    output.write(json.dumps(rebuilt) + '\\n')
+'''
+
+
+class CargoCacheFreshnessTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        (self.root / 'Cargo.toml').write_text('[workspace]\nmembers = []\n')
+        self.target = self.root / 'target'
+        self.target.mkdir()
+        self.sources = {}
+        for crate in CRATES:
+            source = self.root / 'crates' / crate / 'src/lib.rs'
+            source.parent.mkdir(parents=True)
+            source.write_text(f'{crate} A')
+            self.sources[crate] = source
+        self.cargo = self.root / 'fake-cargo'
+        self.cargo.write_text(FAKE_CARGO)
+        self.cargo.chmod(0o755)
+        self.environment = dict(os.environ, NGG_CARGO_CACHE_TARGET=str(self.target))
+
+    def build(self, succeeds=True):
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), 'run', str(self.cargo), 'build', '--workspace'],
+            cwd=self.root, env=self.environment, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode == 0, succeeds, result.stderr)
+        return json.loads((self.target / 'builds.jsonl').read_text().splitlines()[-1]) if succeeds else None
+
+    def test_older_source_content_rebuilds_only_its_crate(self):
+        self.assertEqual(self.build(), list(CRATES))
+        self.assertEqual(self.build(), [])
+        changed = self.sources['alpha']
+        changed.write_text('alpha B')
+        os.utime(changed, (1, 1))
+        self.assertLess(changed.stat().st_mtime_ns,
+                        (self.target / 'alpha.artifact').stat().st_mtime_ns)
+        self.assertEqual(self.build(), ['alpha'])
+        self.assertEqual((self.target / 'alpha.artifact').read_text(), 'alpha B')
+        self.assertEqual((self.target / 'beta.artifact').read_text(), 'beta A')
+        self.assertEqual(self.build(), [])
+        changed.write_text('alpha A')
+        os.utime(changed, (1, 1))
+        self.assertEqual(self.build(), ['alpha'])
+        self.assertEqual((self.target / 'alpha.artifact').read_text(), 'alpha A')
+        manifest = json.loads((self.target / '.gitvane-cargo-content-v1.json').read_text())
+        self.assertEqual(manifest['files']['crates/alpha/src/lib.rs'],
+                         hashlib.sha256(b'alpha A').hexdigest())
+
+    def test_failed_build_does_not_record_source_content(self):
+        self.build()
+        manifest = self.target / '.gitvane-cargo-content-v1.json'
+        before = manifest.read_bytes()
+        self.sources['alpha'].write_text('alpha B')
+        (self.target / 'fail-build').touch()
+        self.build(succeeds=False)
+        self.assertEqual(manifest.read_bytes(), before)
+        (self.target / 'fail-build').unlink()
+        self.assertEqual(self.build(), ['alpha'])
+
+    def test_installed_cargo_command_runs_content_check(self):
+        binary = self.root / 'bin'
+        binary.mkdir()
+        rustup = binary / 'rustup'
+        rustup.write_text(f'#!/bin/sh\nprintf "%s\\n" {shlex.quote(str(self.cargo))}\n')
+        rustup.chmod(0o755)
+        cargo = binary / 'cargo'
+        cargo.write_text('#!/bin/sh\nexit 2\n')
+        cargo.chmod(0o755)
+        environment = dict(self.environment, PATH=str(binary) + os.pathsep + os.environ['PATH'])
+        install = subprocess.run([sys.executable, str(SCRIPT), 'install'], cwd=self.root,
+                                 env=environment, capture_output=True, text=True)
+        self.assertEqual(install.returncode, 0, install.stderr)
+        built = subprocess.run([str(cargo), 'build', '--workspace'], cwd=self.root,
+                               env=environment, capture_output=True, text=True)
+        self.assertEqual(built.returncode, 0, built.stderr)
+        self.assertEqual((self.target / 'alpha.artifact').read_text(), 'alpha A')
+        self.assertTrue((self.target / '.gitvane-cargo-content-v1.json').is_file())
+
+    def test_every_target_cache_mount_uses_shared_builder(self):
+        source = CI_SOURCE.read_text()
+        mounts = re.findall(r'\.withMountedCache\(CARGO_TARGET_PATH,', source)
+        builders = re.findall(r'this\.withCargoTargetCache\(', source)
+        self.assertGreaterEqual(len(builders), MIN_CACHE_BUILDERS)
+        self.assertEqual(len(mounts), 1)
+        self.assertIn(".withExec(['python3', CARGO_CONTENT_FRESHNESS, 'install'])", source)
+        self.assertIn("const CARGO_CONTENT_FRESHNESS = '/src/tools/ci/cargo_cache_freshness.py'", source)
+
+
+if __name__ == '__main__':
+    unittest.main()

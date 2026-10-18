@@ -1903,7 +1903,9 @@ describe('GcWorkspaceSidebar worktree actions', () => {
       seedWorktrees([worktrees[0], prunable])
       return { status: 'ok', data: { worktree: prunable, isCurrent: false, status: linkedStatus } }
     })
-    commands.pruneWorktrees.mockResolvedValue({ status: 'ok', data: [prunable] })
+    commands.pruneWorktrees.mockResolvedValue({ status: 'ok', data: {
+      prunedRegistrations: [prunable], recoveredStagedPaths: [], unrecoveredStagedPaths: [], stagedPathOutcomes: [],
+    } })
     const pinia = createPinia()
     const store = useRepositoryStore(pinia)
     store.$patch({ repoPath: REPO_PATH, loadState: 'ready' })

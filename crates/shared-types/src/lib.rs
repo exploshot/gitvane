@@ -815,6 +815,29 @@ pub struct Worktree {
     pub unavailable_reason: Option<WorktreeUnavailableReason>,
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreePruneResult {
+    pub pruned_registrations: Vec<Worktree>,
+    pub recovered_staged_paths: Vec<String>,
+    pub unrecovered_staged_paths: Vec<String>,
+    pub staged_path_outcomes: Vec<StagedPathOutcome>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StagedPathOutcome {
+    pub path: String,
+    pub status: StagedPathStatus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum StagedPathStatus {
+    Completed,
+    RequiresAttention,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum WorktreeUnavailableReason {

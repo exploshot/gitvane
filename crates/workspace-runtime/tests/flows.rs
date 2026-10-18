@@ -1244,8 +1244,40 @@ async fn stop_acknowledges_blocked_live_work_in_each_phase() {
         let mut driver = if phase == FlowNodeType::DeliveryIntegrate {
             let review = service.start(id.clone(), 1, package()).await.expect("review checkpoint");
             assert_eq!(review.state, FlowExecutionState::WaitingReview);
+            assert_eq!(
+                store
+                    .get_flow_execution(review.id.clone())
+                    .await
+                    .expect("stored review checkpoint"),
+                review
+            );
+            let driver_lock = store
+                .try_lock_flow_execution_driver(&review.id)
+                .expect("inspect review driver lock")
+                .expect("review driver released before approval");
+            assert!(
+                store
+                    .try_lock_flow_execution_driver(&review.id)
+                    .expect("probe retained driver lock")
+                    .is_none()
+            );
+            assert!(matches!(
+                service.approve(review.id.clone(), review.revision).await,
+                Err(Error::Flow { reason: FlowRejection::Checkpoint })
+            ));
+            assert_eq!(
+                store
+                    .get_flow_execution(review.id.clone())
+                    .await
+                    .expect("review after refused approval"),
+                review
+            );
             let service = Arc::clone(&service);
-            tokio::spawn(async move { service.approve(review.id, review.revision).await })
+            tokio::spawn(async move {
+                service
+                    .approve_with_driver_lock_for_test(review.id, review.revision, driver_lock)
+                    .await
+            })
         } else {
             let service = Arc::clone(&service);
             let flow_id = id.clone();
@@ -1253,7 +1285,10 @@ async fn stop_acknowledges_blocked_live_work_in_each_phase() {
         };
         tokio::time::timeout(PHASE_ENTRY_DEADLINE, async {
             tokio::select! {
-                result = &mut driver => panic!("driver exited before {phase:?} entered: {result:?}"),
+                result = &mut driver => {
+                    let stored = store.list_flow_executions(id.clone()).await;
+                    panic!("driver exited before {phase:?} entered: {result:?}; stored: {stored:#?}");
+                }
                 () = runner.entered.notified() => {}
             }
         })

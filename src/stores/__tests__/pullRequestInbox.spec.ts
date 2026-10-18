@@ -376,7 +376,7 @@ describe('pull request inbox store', () => {
     expect(store.pages.reviewRequested?.items).toBe(reviewItems)
     expect(mockCommands.listPullRequestInbox).toHaveBeenLastCalledWith({
       bucket: 'reviewRequested', filter: { query: null, includeDrafts: true }, limit: PR_INBOX_COUNT_ONLY_LIMIT,
-      providerAccountId: complete.providerAccountId,
+      providerAccountId: null,
       connectionId: null,
     })
   })
@@ -394,9 +394,9 @@ describe('pull request inbox store', () => {
         ? { status: 'error', error: { code: 'provider', message: 'Account one failed' } }
         : ok(inboxPage('authored', [], [second])))
 
-    await store.refreshAccountStatuses()
+    await store.refreshAccountStatuses({ providerAccountId: first.providerAccountId, connectionId: null })
 
-    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(3)
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(2)
     const failures = useMessagesStore().items.filter(item => item.identity.kind === 'pr-inbox-status-refresh')
     expect(failures).toHaveLength(1)
     expect(failures[0]?.failure?.provider).toBe(first.providerAccountId)
@@ -433,7 +433,8 @@ describe('pull request inbox store', () => {
         : ok(inboxPage('authored', [], [reconnectUpdated]))
     })
 
-    await store.refreshAccountStatuses()
+    await store.refreshAccountStatuses({ providerAccountId: known.providerAccountId, connectionId: null })
+    await store.refreshAccountStatuses({ providerAccountId: null, connectionId: reconnect.connectionId })
 
     expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(2)
     expect(mockCommands.listPullRequestInbox).toHaveBeenCalledWith({
@@ -470,7 +471,7 @@ describe('pull request inbox store', () => {
     mockCommands.listPullRequestInbox.mockResolvedValueOnce({ status: 'error',
       error: { code: 'provider', message: 'Reconnect status unavailable' } })
 
-    await store.refreshAccountStatuses()
+    await store.refreshAccountStatuses({ providerAccountId: null, connectionId: reconnect.connectionId })
 
     const messages = useMessagesStore()
     const failures = messages.items.filter(item => item.identity.kind === 'pr-inbox-status-refresh')

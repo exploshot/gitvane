@@ -38,6 +38,28 @@ describe('GcPrFinishReviewModal', () => {
     expect(wrapper.emitted('submit')?.[0]?.[1]).toHaveLength(MAX_REVIEW_SUMMARY_BYTES / 2)
   })
 
+  it('publishes an invalid summary again after an open modal is remounted', async () => {
+    const props = { open: true, comments: [] }
+    const global = { stubs: { teleport: true } }
+    const first = mount(GcPrFinishReviewModal, { props, global })
+    const invalid = 'é'.repeat(MAX_REVIEW_SUMMARY_BYTES / 2 + 1)
+    await first.get('textarea').setValue(invalid)
+    const messages = useMessagesStore()
+    const failure = messages.items.find(item => item.text === REVIEW_DRAFT_COPY.summaryTooLong)
+    expect(failure).toBeDefined()
+    if (failure === undefined) throw new Error('Expected summary failure')
+    messages.dismiss(failure.id)
+    first.unmount()
+
+    const second = mount(GcPrFinishReviewModal, { props, global })
+    await second.get('textarea').setValue(invalid)
+
+    const failures = messages.items.filter(item => item.text === REVIEW_DRAFT_COPY.summaryTooLong)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+    expect(second.find('[data-ui="pr-finish-review-modal.summary-error"]').exists()).toBe(false)
+  })
+
   it('bounds a large pasted summary before encoding it', async () => {
     const wrapper = mount(GcPrFinishReviewModal, {
       props: { open: true, comments: [] },

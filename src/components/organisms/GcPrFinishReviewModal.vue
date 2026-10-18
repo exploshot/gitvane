@@ -27,7 +27,7 @@ watch(() => props.open, (open) => {
   verdict.value = 'commented'
   summary.value = ''
   drafts.validateSummary('')
-})
+}, { immediate: true })
 
 const pendingSummaryLabel = computed(() => (
   props.comments.length > 0 ? copy.pendingComments(props.comments.length) : copy.noPendingComments

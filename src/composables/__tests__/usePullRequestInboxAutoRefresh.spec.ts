@@ -12,6 +12,7 @@ import { PR_INBOX_CHANGED_EVENT, PR_INBOX_COPY, PR_INBOX_POLL } from '@/constant
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
+import { useMessagesStore } from '@/stores/messages'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import { inboxAccountStatus, inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
 
@@ -493,6 +494,35 @@ describe('pull request inbox auto refresh', () => {
     expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(2)
     expect(store.failedAccounts).toEqual([failed])
     expect(store.rows).toEqual([row])
+  })
+
+  it('drops a disconnected account on quiet polls without repeating a scoped failure', async () => {
+    const { store, load } = await setup()
+    load.mockRestore()
+    const row = inboxRow(1)
+    const account = inboxAccountStatus({ state: { kind: 'failed', reason: 'authentication' } })
+    mockCommands.listPullRequestInbox.mockResolvedValueOnce(ok(inboxPage('authored', [row], [account])))
+    mockCommands.rankPullRequestInbox.mockResolvedValue(ok({
+      policyVersion: 1, evaluatedAt: 1, rows: [], accounts: [], truncated: false,
+    }))
+    await store.load()
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { providerAccountId: string | null }) =>
+      request.providerAccountId === null
+        ? ok(inboxPage('authored', [], []))
+        : { status: 'error', error: { code: 'validation', message: 'Account disconnected' } })
+    mockCommands.pollPullRequestInbox.mockResolvedValue(pollOutcome(false, SECONDS_BELOW_FLOOR))
+
+    await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs)
+    await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs)
+
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(3)
+    expect(mockCommands.listPullRequestInbox.mock.calls.slice(1).map(([request]) => request.providerAccountId))
+      .toEqual([null, null])
+    expect(store.accountStatuses).toHaveLength(0)
+    expect(store.rows).toEqual([row])
+    expect(store.statusRefreshError).toBeNull()
+    expect(useMessagesStore().items.filter(item => item.identity.kind === 'pr-inbox-status-refresh')).toHaveLength(0)
+    expect(useMessagesStore().items.filter(item => item.identity.kind === 'pr-inbox-account')).toHaveLength(0)
   })
 
   it('refreshes account status without reloading the inbox or dashboard for a quiet sweep', async () => {

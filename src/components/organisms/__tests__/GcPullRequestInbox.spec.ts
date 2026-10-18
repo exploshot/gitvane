@@ -637,8 +637,10 @@ describe('GcPullRequestInbox', () => {
     const store = usePullRequestInboxStore()
     mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested';
       providerAccountId: string | null; connectionId: string | null }) =>
-      ok(inboxPage(request.bucket, [], statuses.filter(status => status.providerAccountId === request.providerAccountId
-        && (request.connectionId === null || status.connectionId === request.connectionId)))))
+      ok(inboxPage(request.bucket, [], statuses.filter(status =>
+        (request.providerAccountId === null && request.connectionId === null)
+        || (status.providerAccountId === request.providerAccountId
+          && (request.connectionId === null || status.connectionId === request.connectionId))))))
     mockCommands.listPullRequestInbox.mockResolvedValueOnce({
       status: 'error', error: { code: 'provider', message: 'Status unavailable' },
     })
@@ -647,6 +649,9 @@ describe('GcPullRequestInbox', () => {
     await flushPromises()
     expect(store.statusRefreshError).toBe(PR_INBOX_COPY.operationFailed)
     expect(useMessagesStore().items.filter(item => item.text === PR_INBOX_COPY.operationFailed)).toHaveLength(1)
+    expect(mockCommands.listPullRequestInbox.mock.lastCall?.[0]).toEqual(expect.objectContaining({
+      providerAccountId: null, connectionId: null,
+    }))
 
     mockCommands.setPrInboxLastUsedFilter.mockRejectedValueOnce(new Error('Persistence unavailable'))
     await store.rememberFilter()
@@ -671,7 +676,8 @@ describe('GcPullRequestInbox', () => {
       status: 'error', error: { code: 'provider', message: 'Status unavailable' },
     }))
 
-    await store.refreshAccountStatuses()
+    await store.refreshAccountStatuses({ providerAccountId: first.providerAccountId, connectionId: null })
+    await store.refreshAccountStatuses({ providerAccountId: second.providerAccountId, connectionId: null })
     await flushPromises()
     const failures = useMessagesStore().items.filter(item => item.identity.kind === 'pr-inbox-status-refresh')
     expect(failures).toHaveLength(2)
@@ -706,7 +712,9 @@ describe('GcPullRequestInbox', () => {
       status: 'error', error: { code: 'provider', message: 'Status unavailable' },
     })
 
-    await store.refreshAccountStatuses()
+    for (const status of restored) {
+      await store.refreshAccountStatuses({ providerAccountId: null, connectionId: status.connectionId })
+    }
     await flushPromises()
     const failures = useMessagesStore().items.filter(item => item.identity.kind === 'pr-inbox-status-refresh')
     expect(failures).toHaveLength(restored.length)

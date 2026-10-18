@@ -547,14 +547,8 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       const filter = this.filter
       const buckets = bucket === null ? PR_INBOX_BUCKETS : [bucket]
       if (buckets.some(selected => this.pages[selected] === null)) return
-      const accountScopes = scope === undefined
-        ? [...new Map(this.accountStatuses.map(status => {
-          const accountScope = accountStatusScope(status)
-          return [JSON.stringify(accountScope), accountScope] as const
-        })).values()]
-        : [scope]
-      const scopes = accountScopes.length === 0
-        ? [{ providerAccountId: null, connectionId: null }] : accountScopes
+      const scopes = scope === undefined
+        ? [{ providerAccountId: null, connectionId: null }] : [scope]
       const requests = buckets.flatMap(selected => scopes.map(accountScope => ({ bucket: selected, scope: accountScope })))
       const outcomes = await Promise.all(requests.map(async request => {
         try {
@@ -566,7 +560,8 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
         }
       }))
       if (generation !== this.generation || bucket !== this.bucket || filter !== this.filter) return
-      const nextPages = { ...this.pages }
+      const previousPages = this.pages
+      const nextPages = { ...previousPages }
       const succeeded: PrInboxPage[] = []
       const messages = useMessagesStore()
       for (const outcome of outcomes) {
@@ -580,6 +575,13 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
           const refreshedAccounts = unscoped
             ? outcome.page.accounts
             : outcome.page.accounts.filter(status => matchesAccountStatusScope(status, outcome.scope))
+          if (unscoped) {
+            for (const status of current.accounts) {
+              const oldKey = statusRefreshMessageKey(outcome.bucket, accountStatusScope(status))
+              messages.dismissKey(oldKey)
+              useToastStore().remove(oldKey)
+            }
+          }
           nextPages[outcome.bucket] = { ...current, accounts: unscoped
             ? refreshedAccounts : [
               ...current.accounts.filter(status => !matchesAccountStatusScope(status, outcome.scope)),
@@ -602,11 +604,27 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
             run: async () => { await this.refreshAccountStatuses(outcome.scope) } } })
       }
       this.pages = nextPages
+      const activeAccounts = PR_INBOX_BUCKETS.flatMap(selected => nextPages[selected]?.accounts ?? [])
+      const activeConnections = new Set(activeAccounts.map(status => status.connectionId))
+      const activeSubjects = new Set(activeAccounts.map(status => prInboxAccountMessageKey(status.connectionId, status.bucket)))
+      for (const status of PR_INBOX_BUCKETS.flatMap(selected => previousPages[selected]?.accounts ?? [])) {
+        const subject = prInboxAccountMessageKey(status.connectionId, status.bucket)
+        if (!activeSubjects.has(subject)) {
+          messages.dismissKey(subject)
+          useToastStore().remove(subject)
+          const teamSubject = `${subject}:team-membership`
+          messages.dismissKey(teamSubject)
+          useToastStore().remove(teamSubject)
+        }
+        if (activeConnections.has(status.connectionId)) continue
+        const failureSubject = prInboxAccountFailureMessageKey(status.connectionId)
+        messages.dismissKey(failureSubject)
+        useToastStore().remove(failureSubject)
+      }
       publishAccountFailures(succeeded)
       const currentFailureKeys = new Set(buckets.flatMap(selected => {
         const accounts = nextPages[selected]?.accounts ?? []
-        const scopes = accounts.length === 0
-          ? [{ providerAccountId: null, connectionId: null }] : accounts.map(accountStatusScope)
+        const scopes = [{ providerAccountId: null, connectionId: null }, ...accounts.map(accountStatusScope)]
         return scopes.map(accountScope => statusRefreshMessageKey(selected, accountScope))
       }))
       this.statusRefreshError = messages.items.find(item => item.identity.kind === 'pr-inbox-status-refresh'

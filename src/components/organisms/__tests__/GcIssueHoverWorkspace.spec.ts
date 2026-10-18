@@ -1,5 +1,5 @@
 import { createPinia, setActivePinia } from 'pinia'
-import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { config, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { h, nextTick } from 'vue'
 import GcIssueHoverWorkspace from '@/components/organisms/GcIssueHoverWorkspace.vue'
@@ -48,9 +48,15 @@ const ipc = vi.hoisted(() => ({ listIssueTrackerConnections: vi.fn(), getIssueTr
 vi.mock('@/types/generated/bindings', () => ({ commands: ipc, ISSUE_TRACKER_CONSTANTS: { maxPrefixes: 16 } }))
 vi.mock('@/api/issuePreview', () => ({ getIssueTrackerPreview: ipc.getIssueTrackerPreview, warmIssueTrackerPreviews: ipc.warmIssueTrackerPreviews, cancelIssueTrackerPreview: ipc.cancelIssueTrackerPreview }))
 let visibility: { show: (elements: HTMLElement[]) => void; hide: (elements: HTMLElement[]) => void }
+let testPinia: ReturnType<typeof createPinia>
+let previousPlugins: typeof config.global.plugins
 enableAutoUnmount(afterEach)
 beforeEach(() => {
-  vi.useFakeTimers(); setActivePinia(createPinia()); vi.resetAllMocks(); resetProviderAccountsBootstrap()
+  vi.useFakeTimers(); vi.resetAllMocks(); resetProviderAccountsBootstrap()
+  testPinia = createPinia()
+  setActivePinia(testPinia)
+  previousPlugins = config.global.plugins
+  config.global.plugins = [testPinia]
   vi.spyOn(useIssueTrackerStore(), 'listConnections').mockImplementation(() => ipc.listIssueTrackerConnections())
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   vi.stubGlobal('IntersectionObserver', class implements IntersectionObserver {
@@ -84,12 +90,14 @@ beforeEach(() => {
   ipc.getIssueTrackerPreview.mockImplementation((_repo: string, connectionId: string, issueId: string) => Promise.resolve({ status: 'ok', data: { kind: 'notFound', connectionId, issueId } }))
   ipc.warmIssueTrackerPreviews.mockResolvedValue(2)
   ipc.cancelIssueTrackerPreview.mockResolvedValue(undefined)
+  ipc.openIssueTrackerIssue.mockResolvedValue({ status: 'ok', data: null })
+  ipc.openProviderIssueInBrowser.mockResolvedValue({ status: 'ok', data: null })
   ipc.resolveRepositoryProviderLink.mockResolvedValue({ status: 'ok', data: { resolution: { kind: 'noRemote' }, unrecognizedRemotes: [], unconnectedHosts: [] } })
   const workspace = useWorkspaceStore()
   workspace.tabs = [{ id: 'one', kind: 'repository', repoPath: '/one', label: 'One', available: true }, { id: 'two', kind: 'repository', repoPath: '/two', label: 'Two', available: true }]
   workspace.activeTabId = 'one'
 })
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
+afterEach(() => { config.global.plugins = previousPlugins; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 function render(text = 'Fix NGG-1 then NGG-2') { return mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'repository' }, slots: { default: () => h(GcIssueText, { text }) } }) }
 function messageDiagnostics(): string {
   return JSON.stringify(useMessagesStore().items.map(({ key, identity, failure, text }) => ({ key, identity, failure, text })))
@@ -1075,6 +1083,24 @@ it('discards account and repository lookups after the issue workspace unmounts',
   await flushPromises()
   expect(ipc.mapProviderRepository).not.toHaveBeenCalled()
   expect(useMessagesStore().items, messageDiagnostics()).toHaveLength(0)
+})
+
+it('keeps a mounted issue workspace failure in its owning message store', async () => {
+  ipc.getIssueTrackerPreview.mockRejectedValueOnce({ code: 'provider', message: 'Preview denied' })
+  const wrapper = render('NGG-1')
+  await flushPromises()
+  const ownerMessages = useMessagesStore()
+  setActivePinia(createPinia())
+  const otherMessages = useMessagesStore()
+  try {
+    await wrapper.get('.issue-pill').trigger('focus')
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+    await flushPromises()
+    expect(ownerMessages.items).toEqual([expect.objectContaining({
+      failure: expect.objectContaining({ kind: 'tracker-issues', code: 'provider' }),
+    })])
+    expect(otherMessages.items).toHaveLength(0)
+  } finally { setActivePinia(testPinia) }
 })
 
 it('discards a linked repository lookup after the issue workspace unmounts', async () => {

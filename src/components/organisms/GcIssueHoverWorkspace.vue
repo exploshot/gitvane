@@ -28,6 +28,7 @@ import type { ProviderRepository, RepositoryTrackerBinding, TrackerIssuePreview 
 const props = defineProps<{ view: string }>()
 const workspace = useWorkspaceStore()
 const tracker = useIssueTrackerStore()
+const messages = useMessagesStore()
 const backgroundTasks = useBackgroundTasksStore()
 const { bindings } = storeToRefs(tracker)
 const retainedBindings = ref<{ tabId: string; repoPath: string; bindings: RepositoryTrackerBinding[] } | null>(null)
@@ -63,7 +64,7 @@ function sourceKey(source: IssueSource, connectionId: string, operation: IssueSo
 }
 function dismissSource(source: IssueSource, connectionId: string, operation: IssueSourceOperation, subject: string): void {
   if (disposed) return
-  useMessagesStore().dismissKey(sourceKey(source, connectionId, operation, subject))
+  messages.dismissKey(sourceKey(source, connectionId, operation, subject))
 }
 function sourceFailure(source: IssueSource, connectionId: string, detail: string, operation: IssueSourceOperation,
   subject: string, retry: () => Promise<void>, reason?: unknown, exhaustedBusy = false): void {
@@ -77,7 +78,7 @@ function sourceFailure(source: IssueSource, connectionId: string, detail: string
   const ownerTab = () => workspace.tabs.find(tab => ownerView === 'review'
     ? tab.kind === 'review' && JSON.stringify([tab.review, tab.localReview]) === ownerReview
     : tab.kind === 'repository' && tab.available && tab.repoPath === ownerPath)
-  useMessagesStore().add({ key, severity: 'error', source: REPOSITORY_ISSUES_COPY.title,
+  messages.add({ key, severity: 'error', source: REPOSITORY_ISSUES_COPY.title,
     failure: { kind: source === 'provider' ? 'issues' : 'tracker-issues',
     code: ipcErrorCode(reason), provider: source === 'tracker' ? connectionId : null, repository: path.value },
     text: source === 'provider' ? REPOSITORY_ISSUES_COPY.loadFailed : REPOSITORY_ISSUES_COPY.trackerFailed, detail,
@@ -392,10 +393,12 @@ function cancelPrefetch(): void {
   prefetchTask = null
 }
 function schedulePrefetch(): void {
+  if (disposed) return
   cancelPrefetch()
   const generation = prefetchGeneration
   prefetchTimer = setTimeout(async () => {
     prefetchTimer = null
+    if (disposed) return
     const unique = new Map<string, IssueHoverReference>()
     for (const element of visibleElements) {
       const reference = elementReferences.get(element)
@@ -506,7 +509,7 @@ function register(owner: symbol, references: readonly IssueHoverReference[] | nu
     elementReferences.delete(element)
   }
   registeredReferences.delete(owner)
-  if (references !== null) {
+  if (!disposed && references !== null) {
     if (references.length !== elements.length) throw new Error('Issue preview elements do not match references')
     registeredReferences.set(owner, elements)
     for (const [index, element] of elements.entries()) {
@@ -516,7 +519,7 @@ function register(owner: symbol, references: readonly IssueHoverReference[] | nu
       visibilityObserver?.observe(element)
     }
   }
-  schedulePrefetch()
+  if (!disposed) schedulePrefetch()
 }
 onMounted(() => {
   if (content.value === null || typeof IntersectionObserver !== 'function') return

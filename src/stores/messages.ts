@@ -52,7 +52,9 @@ function failureIdentity(input: MessageInput): MessageIdentity {
 }
 
 function sameFailureScope(previous: Message, input: MessageInput): boolean {
-  if (previous.failure === undefined || input.failure === undefined) return true
+  if (previous.failure === undefined || input.failure === undefined) {
+    return previous.failure === undefined && input.failure === undefined
+  }
   return previous.failure.kind === input.failure.kind
     && previous.failure.provider === input.failure.provider
     && previous.failure.repository === input.failure.repository

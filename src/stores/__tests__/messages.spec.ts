@@ -36,6 +36,18 @@ it('keeps a reported busy failure under its unit identity', () => {
   expect(messages.items[0]?.action).toBeDefined()
 })
 
+it('keeps a warning and a failure for one operation as separate messages', () => {
+  const messages = useMessagesStore()
+  const identity = { kind: 'pr-sync' as const, subject: 'repository-sync' }
+  messages.add({ key: 'repository-sync', identity, severity: 'warning',
+    source: 'Pull requests', text: 'Offline cache' })
+  messages.add({ key: 'repository-sync', identity, failure: { kind: 'pr-sync', code: 'transport' },
+    severity: 'error', source: 'Pull requests', text: 'Sync failed' })
+  expect(messages.items).toHaveLength(2)
+  expect(messages.items.map(item => item.severity)).toEqual(['warning', 'error'])
+  expect(messages.items.map(item => item.count)).toEqual([1, 1])
+})
+
 it('silently releases a rejected superseded message action', async () => {
   const messages = useMessagesStore()
   const action = vi.fn().mockRejectedValue({ code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'Older request was superseded' })

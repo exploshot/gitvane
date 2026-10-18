@@ -19,7 +19,8 @@ export const useWorktreeInspectionOperationsStore = defineStore('worktreeInspect
   const messages = useMessagesStore()
   const backgroundTasks = useBackgroundTasksStore()
 
-  function reportFailure(repository: string | null, path: string, error: IpcError, includeMissing = false, once = false): void {
+  function reportFailure(repository: string | null, path: string, error: IpcError, includeMissing = false, once = false,
+    retry?: { available: () => boolean; run: () => Promise<void> }): void {
     if ((!includeMissing && WORKTREE_MISSING_ERROR_CODES.has(error.code))
       || isNonFailureOperation(error) || isTransientBusy(error)) return
     const subject = WORKTREE_INSPECTION_MESSAGE_IDENTITY.subject(repository, path, error.code)
@@ -31,7 +32,9 @@ export const useWorktreeInspectionOperationsStore = defineStore('worktreeInspect
     messages.add({ key,
       identity: { kind: WORKTREE_INSPECTION_MESSAGE_IDENTITY.kind, subject },
       failure: { kind: WORKTREE_INSPECTION_MESSAGE_IDENTITY.kind, code: error.code, repository },
-      severity: 'error', source: WORKTREE_COPY.heading, text: error.message })
+      severity: 'error', source: WORKTREE_COPY.heading, text: error.message,
+      action: retry === undefined ? undefined : { label: WORKTREE_COPY.refresh,
+        disabled: () => !retry.available(), run: async () => { if (retry.available()) await retry.run() } } })
   }
 
   function resolveFailure(repository: string | null, path: string): void {
@@ -107,24 +110,25 @@ export const useWorktreeInspectionOperationsStore = defineStore('worktreeInspect
   }
 
   async function getWorktreeState(repository: string, operationPath: string, path: string,
-    current: () => boolean) {
+    current: () => boolean, retry: () => Promise<void>) {
+    const recovery = { available: current, run: retry }
     try {
       const result = await retryTransientRead(() => commands.getWorktreeState(operationPath, path))
       if (!current()) return result
       if (result.status === 'error') {
-        if (WORKTREE_MISSING_ERROR_CODES.has(result.error.code)) reportFailure(repository, path, result.error, true)
-        else reportFailure(repository, path, result.error)
+        if (WORKTREE_MISSING_ERROR_CODES.has(result.error.code)) reportFailure(repository, path, result.error, true, false, recovery)
+        else reportFailure(repository, path, result.error, false, false, recovery)
       } else if (!isWorktreeState(result.data) || result.data.worktree.path !== path) {
         const error: IpcError = { code: 'worktree_not_a_working_tree', message: WORKBENCH_COPY.worktreeMissing }
-        reportFailure(repository, path, error, true)
+        reportFailure(repository, path, error, true, false, recovery)
         return { status: 'error', error }
       } else resolveFailure(repository, path)
       return result
     } catch (reason: unknown) {
       if (current()) {
         const error = worktreeError(reason)
-        if (WORKTREE_MISSING_ERROR_CODES.has(error.code)) reportFailure(repository, path, error, true)
-        else reportFailure(repository, path, error)
+        if (WORKTREE_MISSING_ERROR_CODES.has(error.code)) reportFailure(repository, path, error, true, false, recovery)
+        else reportFailure(repository, path, error, false, false, recovery)
       }
       throw reason
     }

@@ -2211,7 +2211,7 @@ describe('repository view tab round trips', () => {
       `${VIEW_STATE_COPY.comparisonUnavailable} ${VIEW_STATE_COPY.worktreeUnavailable('/linked')}`,
     ])
     expect(wrapper.find('button.inspection-note').exists()).toBe(false)
-    const message = useMessagesStore().items.find(item => item.text.includes('Inspection failed'))
+    const message = useMessagesStore(pinia).items.find(item => item.text.includes('Inspection failed'))
     expect(message?.action).toBeDefined()
     await message?.action?.run()
     await flushPromises()

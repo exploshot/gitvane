@@ -290,6 +290,7 @@ async fn read_output(
     let mut retained = SshStderrTail::default();
     let mut chunk = [0; READ_CHUNK];
     let mut ready_bytes = 0;
+    let mut skip_line = false;
     loop {
         let count = pipe
             .read(&mut chunk)
@@ -300,11 +301,18 @@ async fn read_output(
         }
         if ready.is_some() {
             for byte in &chunk[..count] {
-                if *byte != DAEMON_READY_LINE[ready_bytes] {
-                    ready = None;
-                    break;
+                if skip_line {
+                    if *byte == b'\n' {
+                        skip_line = false;
+                    }
+                    continue;
                 }
-                ready_bytes += 1;
+                if *byte == DAEMON_READY_LINE[ready_bytes] {
+                    ready_bytes += 1;
+                } else {
+                    ready_bytes = 0;
+                    skip_line = *byte != b'\n';
+                }
                 if ready_bytes == DAEMON_READY_LINE.len() {
                     if let Some(sender) = ready.take() {
                         sender.send_replace(true);

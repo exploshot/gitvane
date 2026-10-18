@@ -38,6 +38,8 @@ const AUTH_FAIL_OWNER_BEFORE_TUNNEL_MODE: &str = "authfail-ownerbeforetunnel";
 const DELAYED_READY_MODE: &str = "delayedready";
 const INVALID_READY_MODE: &str = "invalidready";
 const INVALID_READY_LINE: &[u8] = b"invalid-ready\n";
+const STARTUP_OUTPUT: &[u8] = b"GitVane daemon starting\n";
+const PRE_READY_OBSERVATION: Duration = Duration::from_secs(5);
 const REPEATED_OWNED_ATTEMPTS: usize = 4;
 const REPEATED_READ_VALUE: u32 = 284;
 const GRANTED_AT: i64 = 1;
@@ -232,6 +234,7 @@ fn tunnel() {
         let listener = tokio::net::UnixListener::bind(local).unwrap();
         fs::set_permissions(local, fs::Permissions::from_mode(0o600)).unwrap();
         let (mut incoming, _) = listener.accept().await.unwrap();
+        fs::write(root.join("forward-attempt"), b"attempted").unwrap();
         let mut outgoing = tokio::time::timeout(WAIT, async {
             loop {
                 match tokio::net::UnixStream::connect(remote).await {
@@ -273,7 +276,10 @@ fn serve() {
         owner_stop.request();
     });
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async{
+        let mut output = unsafe { fs::File::from_raw_fd(3) };
         if mode == DELAYED_READY_MODE {
+            output.write_all(STARTUP_OUTPUT).unwrap();
+            output.flush().unwrap();
             fs::write(root.join("listener-pending"), b"pending").unwrap();
             tokio::time::timeout(WAIT, async {
                 while !root.join("allow-listen").exists() {
@@ -287,7 +293,6 @@ fn serve() {
             mode == OWNER_BEFORE_TUNNEL_MODE || mode == AUTH_FAIL_OWNER_BEFORE_TUNNEL_MODE;
         let invalid_ready = mode == INVALID_READY_MODE;
         let server=RemoteServer::new(Handler{root:root.clone(),mode},AuthSecret::from_bytes(token),RemoteIncarnationId::try_from("fixture-incarnation".to_owned()).unwrap(),ProtocolText::try_from(version.to_owned()).unwrap(),TransportLimits::default()).unwrap();
-        let mut output = unsafe { fs::File::from_raw_fd(3) };
         let ready_line = if invalid_ready { INVALID_READY_LINE } else { DAEMON_READY_LINE };
         output.write_all(ready_line).unwrap();
         output.flush().unwrap();
@@ -334,8 +339,19 @@ async fn repeated_owned_launch_requires_ready_line_before_forwarding_and_authent
         let settings = config(&fixture);
         let connection = tokio::spawn(connect_owned_remote::<Operation, u32>(settings, intent));
         fixture.marker("listener-pending").await;
+        fixture.no_stage().await;
+        let forwarded_before_ready =
+            tokio::time::timeout(PRE_READY_OBSERVATION, fixture.marker("forward-attempt"))
+                .await
+                .is_ok();
+        let connection_finished_before_ready = connection.is_finished();
+        let listener_bound_before_ready = fixture.runtime().join("gitvane.sock").exists();
         fs::write(fixture.root.path().join("allow-listen"), b"allowed").unwrap();
+        assert!(!forwarded_before_ready);
+        assert!(!connection_finished_before_ready);
+        assert!(!listener_bound_before_ready);
         let owned = connection.await.unwrap().unwrap();
+        assert!(fixture.root.path().join("forward-attempt").exists());
         assert_eq!(owned.catalog().repositories().len(), 1);
         let grant = owned.catalog().repositories()[0].grant_id().clone();
         let response = owned

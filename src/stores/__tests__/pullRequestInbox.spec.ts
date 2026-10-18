@@ -14,7 +14,6 @@ import { useShellStore } from '@/stores/shell'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
 import { useProvidersStore } from '@/stores/providers'
-import { MESSAGE_COPY } from '@/constants/messages'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { inboxAccountStatus, inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
 import type { IpcError, PrInboxLastUsedFilter, PrInboxPage, PullRequestDisplay, Result, SavedPrInboxFilterDto } from '@/types/generated/bindings'
@@ -509,12 +508,11 @@ describe('pull request inbox store', () => {
     expect(store.statusRefreshError).toBe(PR_INBOX_COPY.operationFailed)
     expect(store.error).toBeNull()
     expect(toastStore.items.find(toast => toast.key === PR_INBOX_LOAD_ERROR_TOAST_KEY)?.id).toBe(toastId)
-    const statusKey = `pr-inbox-status-refresh:${JSON.stringify(['authored', null])}`
+    const statusKey = `pr-inbox-status-refresh:${JSON.stringify([null, null])}`
     expect(useMessagesStore().items.filter(message => message.key === statusKey)).toHaveLength(1)
     expect(useMessagesStore().items.find(message => message.key === statusKey)?.count).toBe(2)
     expect(useMessagesStore().items.find(message => message.key === statusKey)?.action?.label).toBe(PR_INBOX_COPY.refresh)
-    expect(toastStore.items.find(toast => toast.key === statusKey)?.message)
-      .toBe(`${PR_INBOX_COPY.operationFailed} (${MESSAGE_COPY.repeated(2)})`)
+    expect(toastStore.items.find(toast => toast.key === statusKey)).toBeUndefined()
 
     mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [])))
     const failure = useMessagesStore().items.find(message => message.key === statusKey)

@@ -14,6 +14,7 @@ import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { useMessagesStore } from '@/stores/messages'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
+import { useToastStore } from '@/stores/toasts'
 import { inboxAccountStatus, inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
 
 type ChangedHandler = (event: { payload: unknown }) => void
@@ -502,6 +503,45 @@ describe('pull request inbox auto refresh', () => {
       && item.severity === 'error')
     expect(accountFailures).toHaveLength(1)
     expect(accountFailures[0]?.count).toBe(1)
+  })
+
+  it('publishes one retryable discovery failure on a quiet poll with no known account statuses', async () => {
+    const { store, load } = await setup()
+    load.mockRestore()
+    store.bucket = null
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
+      ok(inboxPage(request.bucket, [], [])))
+    mockCommands.rankPullRequestInbox.mockResolvedValue(ok({
+      policyVersion: 1, evaluatedAt: 1, rows: [], accounts: [], truncated: false,
+    }))
+    await store.load()
+    expect(store.pages.authored).not.toBeNull()
+    expect(store.pages.reviewRequested).not.toBeNull()
+    expect(store.accountStatuses).toHaveLength(0)
+    mockCommands.listPullRequestInbox.mockClear().mockResolvedValue({
+      status: 'error', error: { code: 'provider', message: 'Discovery unavailable' },
+    })
+    mockCommands.pollPullRequestInbox.mockResolvedValue(pollOutcome(false, SECONDS_BELOW_FLOOR))
+
+    await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs)
+
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(2)
+    const messages = useMessagesStore()
+    const failures = messages.items.filter(item => item.identity.kind === 'pr-inbox-status-refresh')
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+    expect(failures[0]?.action?.label).toBe(PR_INBOX_COPY.refresh)
+    expect(store.statusRefreshError).toBe(PR_INBOX_COPY.operationFailed)
+    expect(useToastStore().items.filter(item => item.key === failures[0]?.key)).toHaveLength(0)
+
+    mockCommands.listPullRequestInbox.mockClear().mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
+      ok(inboxPage(request.bucket, [], [])))
+    if (failures[0] === undefined) throw new Error('Expected discovery failure')
+    await messages.act(failures[0].id)
+
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(2)
+    expect(messages.items.filter(item => item.identity.kind === 'pr-inbox-status-refresh')).toHaveLength(0)
+    expect(store.statusRefreshError).toBeNull()
   })
 
   it('retries only the account whose live poll status request failed', async () => {

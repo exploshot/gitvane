@@ -326,36 +326,39 @@ impl FlowService {
         ) {
             return self.resume(id, expected_revision).await;
         }
-        let active = if current.state == FlowExecutionState::WaitingReview {
-            active_driver(&id)?
-        } else {
-            None
-        };
+        let waiting = matches!(
+            current.state,
+            FlowExecutionState::WaitingReview
+                | FlowExecutionState::WaitingDelivery
+                | FlowExecutionState::WaitingGateRetry
+        );
+        let active = if waiting { active_driver(&id)? } else { None };
         let lock = match self.store.try_lock_flow_execution_driver(&id)? {
             Some(lock) => {
                 drop(active);
                 lock
             }
-            None if current.state == FlowExecutionState::WaitingReview => {
-                let driver = active.ok_or_else(|| rejected(FlowRejection::Checkpoint))?;
-                let mut finished = driver.finished.subscribe();
-                drop(driver);
+            None if waiting => {
                 #[cfg(feature = "test-support")]
                 if let Some(barrier) = &self.checkpoint_barrier {
                     barrier.approval_waiting.notify_one();
                 }
-                loop {
-                    match *finished.borrow_and_update() {
-                        Some(true) => break,
-                        Some(false) => {
-                            return Err(rejected(FlowRejection::ExecutionUnavailable));
+                if let Some(driver) = active {
+                    let mut finished = driver.finished.subscribe();
+                    drop(driver);
+                    loop {
+                        match *finished.borrow_and_update() {
+                            Some(true) => break,
+                            Some(false) => {
+                                return Err(rejected(FlowRejection::ExecutionUnavailable));
+                            }
+                            None => {}
                         }
-                        None => {}
+                        finished
+                            .changed()
+                            .await
+                            .map_err(|_| rejected(FlowRejection::ExecutionUnavailable))?;
                     }
-                    finished
-                        .changed()
-                        .await
-                        .map_err(|_| rejected(FlowRejection::ExecutionUnavailable))?;
                 }
                 self.store.wait_for_flow_execution_driver_lock(id.clone()).await?
             }

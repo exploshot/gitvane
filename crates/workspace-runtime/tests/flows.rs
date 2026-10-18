@@ -946,6 +946,92 @@ async fn gate_retry_rejection_survives_crash_after_claim() {
 }
 
 #[tokio::test]
+async fn approval_waits_for_untracked_driver_at_each_published_checkpoint() {
+    let checkpoints: [(FlowExecutionState, &[&str], FlowExecutionState); 3] = [
+        (
+            FlowExecutionState::WaitingReview,
+            &["completed", "completed", "accepted", "completed", "passed"],
+            FlowExecutionState::WaitingDelivery,
+        ),
+        (
+            FlowExecutionState::WaitingDelivery,
+            &["completed", "completed", "accepted", "completed", "passed", "cleanup"],
+            FlowExecutionState::Completed,
+        ),
+        (
+            FlowExecutionState::WaitingGateRetry,
+            &["completed", "completed", "accepted", "completed", "failed", "passed"],
+            FlowExecutionState::WaitingDelivery,
+        ),
+    ];
+    let mut exercised = 0;
+    for (checkpoint, outcomes, expected_state) in checkpoints {
+        let directory = tempfile::tempdir().expect("flow data directory");
+        let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("flow store"));
+        let runner = Arc::new(StubFlowRunner::new(outcomes));
+        let preparation =
+            FlowService::new(Arc::clone(&store), Arc::clone(&runner) as Arc<dyn FlowNodeRunner>);
+        let review =
+            preparation.start(built_in_definition().id, 1, package()).await.expect("start flow");
+        let waiting = if checkpoint == FlowExecutionState::WaitingReview {
+            review
+        } else {
+            preparation
+                .approve(review.id, review.revision)
+                .await
+                .expect("advance to delivery checkpoint")
+        };
+        assert_eq!(waiting.state, checkpoint);
+        let barrier = Arc::new(FlowCheckpointBarrier {
+            entered: Notify::new(),
+            release: Notify::new(),
+            approval_waiting: Notify::new(),
+        });
+        let service = Arc::new(
+            FlowService::new(Arc::clone(&store), runner)
+                .with_checkpoint_barrier_for_test(Arc::clone(&barrier)),
+        );
+        let held = store
+            .try_lock_flow_execution_driver(&waiting.id)
+            .expect("driver lock")
+            .expect("free driver lock");
+        let approving_service = Arc::clone(&service);
+        let approving_id = waiting.id.clone();
+        let approving_revision = waiting.revision;
+        let mut approval = tokio::spawn(async move {
+            approving_service.approve(approving_id, approving_revision).await
+        });
+        tokio::time::timeout(DRIVER_TEST_DEADLINE, async {
+            tokio::select! {
+                biased;
+                () = barrier.approval_waiting.notified() => {}
+                result = &mut approval => panic!("approval refused held checkpoint: {result:?}"),
+            }
+        })
+        .await
+        .expect("approval reached driver lock wait");
+        assert!(!approval.is_finished());
+        assert_eq!(
+            store.get_flow_execution(waiting.id.clone()).await.expect("held checkpoint"),
+            waiting
+        );
+        drop(held);
+        let advanced = tokio::time::timeout(DRIVER_TEST_DEADLINE, approval)
+            .await
+            .expect("approval deadline")
+            .expect("approval task")
+            .expect("approval result");
+        assert_eq!(advanced.state, expected_state);
+        assert_eq!(
+            store.get_flow_execution(advanced.id.clone()).await.expect("stored result"),
+            advanced
+        );
+        exercised += 1;
+    }
+    assert_eq!(exercised, 3);
+}
+
+#[tokio::test]
 async fn orphaned_running_execution_interrupts_resumes_and_stops() {
     let directory = tempfile::tempdir().expect("flow data directory");
     let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("open flow store"));

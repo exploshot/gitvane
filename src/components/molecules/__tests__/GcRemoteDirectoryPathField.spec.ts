@@ -274,7 +274,7 @@ describe('GcRemoteDirectoryPathField browsing', () => {
     const wrapper = mountField()
     await wrapper.get('input').setValue('/srv/')
     await wrapper.get('[data-ui="remote-connect.directory-browse"]').trigger('click')
-    await Promise.resolve()
+    await vi.advanceTimersByTimeAsync(0)
     await nextTick()
 
     expect(wrapper.get('[data-ui="remote-connect.directory-current-path"]').text()).toContain('/home/ada')

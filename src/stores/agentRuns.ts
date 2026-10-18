@@ -57,7 +57,8 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
       source: AGENT_RUN_COPY.history, text: AGENT_RUN_COPY.downloadFailed })
   }
 
-  async function loadModelPool(runId: AgentRunId, isCurrent: () => boolean, retry: () => void): Promise<ModelPoolObservability> {
+  async function loadModelPool(runId: AgentRunId, isCurrent: () => boolean,
+    retry: () => void, retryAvailable: () => boolean): Promise<ModelPoolObservability> {
     try {
       return await getModelPoolObservability(runId)
     } catch (reason: unknown) {
@@ -67,8 +68,8 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
           identity: { kind: 'agent-run', subject: identity },
           failure: { kind: 'agent-run', code: ipcErrorCode(reason) }, severity: 'error',
           source: AGENT_RUN_COPY.poolLoading, text: errorMessage(reason, AGENT_RUN_COPY.poolUnavailable),
-          action: { label: AGENT_RUN_COPY.poolRetry, disabled: () => !isCurrent(),
-            run: async () => { if (isCurrent()) retry() } } })
+          action: { label: AGENT_RUN_COPY.poolRetry, disabled: () => !retryAvailable(),
+            run: async () => { if (retryAvailable()) retry() } } })
       }
       throw reason
     }

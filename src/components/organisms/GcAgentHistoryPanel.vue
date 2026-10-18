@@ -22,10 +22,16 @@ const phase = ref<'loading' | 'ready' | 'unavailable' | 'error'>('loading')
 const loadingMore = ref(false)
 const error = ref<string | null>(null)
 const downloading = ref<string | null>(null)
+let disposed = false
 const { value: pool, phase: poolPhase, reload: loadPool, retry: retryPool } = useBackgroundStatusRequest<ModelPoolObservability>({
   kind: 'component-progress', subject: () => AGENT_RUN_COPY.poolLoading,
   identityKey: () => JSON.stringify([props.runId, props.revision]),
-  request: current => agentRuns.loadModelPool(props.runId, current, () => retryPool()),
+  request: current => {
+    const runId = props.runId
+    const revision = props.revision
+    return agentRuns.loadModelPool(runId, current, () => retryPool(),
+      () => !disposed && props.runId === runId && props.revision === revision)
+  },
   unavailable: 'unavailable', failureMessage: AGENT_RUN_COPY.poolUnavailable,
 })
 const availablePool = computed(() => {
@@ -36,7 +42,6 @@ const capacitySeries = computed(() => [...(availablePool.value?.capacity ?? [])]
 let generation = 0
 let historyReloadInFlight = false
 let historyReloadQueued = false
-let disposed = false
 let poolRefreshTimer: ReturnType<typeof setInterval> | null = null
 
 function formatTime(value: number | null): string {

@@ -783,7 +783,7 @@ describe('GcRemoteConnectDialog host list states', () => {
     const wrapper = mountDialog()
     await openDialog(wrapper)
     const messages = useMessagesStore()
-    expect(messages.items).toHaveLength(1)
+    await vi.waitFor(() => { expect(messages.items).toHaveLength(1) })
     const retry = messages.items[0]?.action
     expect(retry).toBeDefined()
 
@@ -791,6 +791,7 @@ describe('GcRemoteConnectDialog host list states', () => {
     expect(wrapper.find('[data-ui="remote-connect.body"]').exists()).toBe(false)
     expect(messages.items).toHaveLength(1)
     expect(useToastStore().items).toHaveLength(1)
+    expect(retry?.disabled?.()).toBe(false)
 
     await retry?.run()
     await flushPromises()

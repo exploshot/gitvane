@@ -16,6 +16,7 @@ export function useSshConfigHosts(recover?: () => Promise<void>) {
   const backgroundTask = useBackgroundTaskHandle()
   const operations = useRemoteDiscoveryOperationsStore()
   let generation = 0
+  let disposed = false
 
   function retry(): Promise<void> {
     return recover === undefined ? load() : recover()
@@ -39,7 +40,7 @@ export function useSshConfigHosts(recover?: () => Promise<void>) {
       subject: REMOTE_CONNECT_COPY.hostsTask, identityKey: REMOTE_CONNECT_COPY.hostsIdentity })
     state.value = 'loading'
     error.value = null
-    const result = await operations.listHosts(() => request === generation, retry)
+    const result = await operations.listHosts(() => request === generation, retry, () => !disposed)
     if (request !== generation) return
     if (result.status === 'error') {
       hosts.value = []
@@ -53,7 +54,7 @@ export function useSshConfigHosts(recover?: () => Promise<void>) {
     backgroundTask.settle(currentTaskId)
   }
 
-  onScopeDispose(() => { generation += 1; backgroundTask.abandon() })
+  onScopeDispose(() => { disposed = true; generation += 1; backgroundTask.abandon() })
 
   return { state, hosts, error, load, reset }
 }

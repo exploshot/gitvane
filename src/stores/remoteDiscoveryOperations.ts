@@ -8,7 +8,7 @@ import { isJobSuperseded, toIpcError } from '@/utils/ipcError'
 
 export const useRemoteDiscoveryOperationsStore = defineStore('remoteDiscoveryOperations', {
   actions: {
-    async listHosts(current: () => boolean, retry: () => Promise<void>) {
+    async listHosts(current: () => boolean, retry: () => Promise<void>, retryAvailable: () => boolean) {
       let result: Awaited<ReturnType<typeof commands.listSshConfigHosts>>
       try {
         result = await commands.listSshConfigHosts()
@@ -24,8 +24,8 @@ export const useRemoteDiscoveryOperationsStore = defineStore('remoteDiscoveryOpe
           identity: { kind: 'remote-connect', subject: REMOTE_CONNECT_COPY.hostsIdentity },
           failure: { kind: 'remote-connect', code: result.error.code }, severity: 'error',
           source: REMOTE_CONNECT_COPY.hostsTask, text: result.error.message,
-          action: { label: REMOTE_CONNECT_COPY.retry, disabled: () => !current(),
-            run: async () => { if (current()) await retry() } } })
+          action: { label: REMOTE_CONNECT_COPY.retry, disabled: () => !retryAvailable(),
+            run: async () => { if (retryAvailable()) await retry() } } })
       } else useMessagesStore().dismissKey(key)
       return result
     },

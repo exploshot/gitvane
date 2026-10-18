@@ -245,6 +245,7 @@ describe('GcAgentHistoryPanel', () => {
     await vi.advanceTimersByTimeAsync(AGENT_POOL_OBSERVABILITY_REFRESH_MS)
     const refreshTask = tasks.tasks.find(task => task.subject === AGENT_RUN_COPY.poolLoading)
     expect(refreshTask).toBeDefined()
+    expect(message?.action?.disabled?.()).toBe(false)
     void message?.action?.run()
     expect(tasks.tasks.filter(task => task.subject === AGENT_RUN_COPY.poolLoading)).toHaveLength(1)
     await flushPromises()

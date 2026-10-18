@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 
 import { commands } from '@/api/ipcCommands'
+import { isRecord } from '@/composables/validation'
 import { FULL_OID_PATTERN } from '@/constants/oid'
 import { INSIGHTS_COPY, INSIGHTS_HOURS, INSIGHTS_MESSAGE_IDENTITY, INSIGHTS_WEEKDAYS } from '@/constants/repositoryInsights'
 import { REMOTE_SESSION_ERROR_CODES, REPOSITORY_GONE_ERROR_CODES } from '@/constants/repositoryRefresh'
@@ -16,10 +17,6 @@ interface IndexRead {
 interface ActivityRead {
   data: RepositoryActivity | null
   error: IpcError | null
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function isInteger(value: unknown): value is number {

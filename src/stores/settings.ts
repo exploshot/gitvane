@@ -5,9 +5,9 @@ import { DEFAULT_DIFF_LAYOUT, LEGACY_REVIEW_DIFF_PREFERENCES_KEY } from '@/const
 import type { DiffMode } from '@/constants/repositoryWorkbench'
 import { defaultReviewOrderRules } from '@/constants/reviewOrder'
 import { KEYBOARD_BINDING_COPY, KEYBOARD_SHORTCUTS, keyboardBindingConflict, setActiveKeyboardBindings, validKeyboardChord } from '@/constants/keyboardShortcuts'
-import { DEFAULT_PERFORMANCE_SETTINGS, PERFORMANCE_COPY, PERFORMANCE_FIELDS } from '@/constants/performance'
+import { DEFAULT_PERFORMANCE_SETTINGS, PERFORMANCE_FIELDS } from '@/constants/performance'
 import type { PerformanceKey } from '@/constants/performance'
-import { ACCENT_DOCUMENT_ATTRIBUTE, AGENT_SETTINGS_DEFAULT_CONCURRENCY, AGENT_SETTINGS_MAX_CONCURRENCY, AGENT_SETTINGS_MIN_CONCURRENCY, AGENT_SETTINGS_COPY, CONTENT_WIDTH_DOCUMENT_ATTRIBUTE, DEFAULT_INTERFACE_SCALE_PERCENT, DEFAULT_UI_FONT_SIZE_PX, DENSITY_DOCUMENT_ATTRIBUTE, FIRST_PERSIST_GENERATION, FIRST_SESSION_COUNT_SEQUENCE, INTERFACE_SCALE_STEP_PERCENT, MAX_INTERFACE_SCALE_PERCENT, MAX_UI_FONT_SIZE_PX, MIN_INTERFACE_SCALE_PERCENT, MIN_UI_FONT_SIZE_PX, SANDBOX_DEFAULT_CPU, SANDBOX_DEFAULT_MEMORY_BYTES, SANDBOX_DEFAULT_OUTPUT_BYTES, SANDBOX_DEFAULT_RUNTIME_SECONDS, SANDBOX_MAX_CPU, SANDBOX_MAX_MEMORY_BYTES, SANDBOX_MAX_OUTPUT_BYTES, SANDBOX_MAX_RUNTIME_SECONDS, SANDBOX_MIN_CPU, SANDBOX_MIN_MEMORY_BYTES, SANDBOX_MIN_OUTPUT_BYTES, SANDBOX_MIN_RUNTIME_SECONDS, SETTINGS_COPY, SETTINGS_TOAST_KEYS, THEME_DOCUMENT_ATTRIBUTE, THEME_PREFERENCE_DOCUMENT_ATTRIBUTE, UI_FONT_OFFSET_TOKEN, UI_FONT_SIZE_TOKEN } from '@/constants/settings'
+import { ACCENT_DOCUMENT_ATTRIBUTE, AGENT_SETTINGS_DEFAULT_CONCURRENCY, AGENT_SETTINGS_MAX_CONCURRENCY, AGENT_SETTINGS_MIN_CONCURRENCY, AGENT_SETTINGS_COPY, CONTENT_WIDTH_DOCUMENT_ATTRIBUTE, DEFAULT_INTERFACE_SCALE_PERCENT, DEFAULT_UI_FONT_SIZE_PX, DENSITY_DOCUMENT_ATTRIBUTE, FIRST_PERSIST_GENERATION, FIRST_SESSION_COUNT_SEQUENCE, INTERFACE_SCALE_STEP_PERCENT, MAX_INTERFACE_SCALE_PERCENT, MAX_UI_FONT_SIZE_PX, MIN_INTERFACE_SCALE_PERCENT, MIN_UI_FONT_SIZE_PX, NUMERIC_SETTING_COPY, SANDBOX_DEFAULT_CPU, SANDBOX_DEFAULT_MEMORY_BYTES, SANDBOX_DEFAULT_OUTPUT_BYTES, SANDBOX_DEFAULT_RUNTIME_SECONDS, SANDBOX_MAX_CPU, SANDBOX_MAX_MEMORY_BYTES, SANDBOX_MAX_OUTPUT_BYTES, SANDBOX_MAX_RUNTIME_SECONDS, SANDBOX_MIN_CPU, SANDBOX_MIN_MEMORY_BYTES, SANDBOX_MIN_OUTPUT_BYTES, SANDBOX_MIN_RUNTIME_SECONDS, SETTINGS_COPY, SETTINGS_TOAST_KEYS, SETTINGS_VALIDATION_MESSAGE_IDENTITY, THEME_DOCUMENT_ATTRIBUTE, THEME_PREFERENCE_DOCUMENT_ATTRIBUTE, UI_FONT_OFFSET_TOKEN, UI_FONT_SIZE_TOKEN } from '@/constants/settings'
 import type { AgentSettingsStatus, AppSettings, ApplicationIdentity, AppearanceTheme, BranchIntegrationDefault, StoreIdentity, SurfaceDensity, WorkspaceSession } from '@/types/generated/bindings'
 import { commands } from '@/api/ipcCommands'
 import { useToastStore } from '@/stores/toasts'
@@ -200,10 +200,16 @@ export const useSettingsStore = defineStore('settings', {
       else this.reportSessionError('restore', reason)
     },
     publishAgentStatusFailure(): void {
-      useToastStore().show({ key: SETTINGS_TOAST_KEYS.agentStatus, kind: 'error', message: AGENT_SETTINGS_COPY.statusFailed })
+      useMessagesStore().add({ key: SETTINGS_TOAST_KEYS.agentStatus, severity: 'error',
+        source: SETTINGS_COPY.title, text: AGENT_SETTINGS_COPY.statusFailed })
     },
     publishIdentityFailure(message: string): void {
-      useToastStore().show({ key: SETTINGS_TOAST_KEYS.identityRead, kind: 'error', message })
+      useMessagesStore().add({ key: SETTINGS_TOAST_KEYS.identityRead, severity: 'error',
+        source: SETTINGS_COPY.title, text: message })
+    },
+    rejectNumericSetting(section: 'performance' | 'sandboxing', key: string): void {
+      useMessagesStore().add({ key: SETTINGS_VALIDATION_MESSAGE_IDENTITY.numeric(section, key),
+        severity: 'error', source: SETTINGS_COPY.title, text: NUMERIC_SETTING_COPY.invalid })
     },
     async loadAgentStatus(): Promise<void> {
       const toasts = useToastStore()
@@ -225,7 +231,8 @@ export const useSettingsStore = defineStore('settings', {
     },
     setMaxConcurrentAgents(value: number): Promise<boolean> {
       if (!Number.isInteger(value) || value < AGENT_SETTINGS_MIN_CONCURRENCY || value > AGENT_SETTINGS_MAX_CONCURRENCY) {
-        useToastStore().show({ key: SETTINGS_TOAST_KEYS.save, kind: 'error', message: AGENT_SETTINGS_COPY.invalidValue })
+        useMessagesStore().add({ key: SETTINGS_VALIDATION_MESSAGE_IDENTITY.agents, severity: 'error',
+          source: SETTINGS_COPY.title, text: AGENT_SETTINGS_COPY.invalidValue })
         return Promise.resolve(false)
       }
       return this.persist(current => ({ ...current, agents: { ...current.agents, maxConcurrentAgents: value } }))
@@ -242,7 +249,7 @@ export const useSettingsStore = defineStore('settings', {
       } as const
       const [minimum, maximum] = bounds[key]
       if (!Number.isSafeInteger(value) || value < minimum || value > maximum) {
-        useToastStore().show({ key: SETTINGS_TOAST_KEYS.save, kind: 'error', message: AGENT_SETTINGS_COPY.invalidValue })
+        this.rejectNumericSetting('sandboxing', key)
         return Promise.resolve(false)
       }
       return this.persist(current => ({ ...current, sandboxing: { ...current.sandboxing, [key]: value } }))
@@ -386,7 +393,8 @@ export const useSettingsStore = defineStore('settings', {
       try {
         globalThis.localStorage.removeItem(LEGACY_REVIEW_DIFF_PREFERENCES_KEY)
       } catch {
-        useToastStore().show({ key: SETTINGS_TOAST_KEYS.save, kind: 'error', message: SETTINGS_COPY.saveFailed })
+        useMessagesStore().add({ key: SETTINGS_TOAST_KEYS.save, severity: 'error',
+          source: SETTINGS_COPY.title, text: SETTINGS_COPY.saveFailed })
       }
     },
     setDiffLayout(diffLayout: DiffMode): Promise<boolean> {
@@ -435,7 +443,7 @@ export const useSettingsStore = defineStore('settings', {
     setPerformanceValue(key: PerformanceKey, value: number): Promise<boolean> {
       const field = PERFORMANCE_FIELDS.find(candidate => candidate.key === key)
       if (field === undefined || !Number.isSafeInteger(value) || value < field.min || value > field.max) {
-        useToastStore().show({ key: SETTINGS_TOAST_KEYS.save, kind: 'error', message: PERFORMANCE_COPY.invalid })
+        this.rejectNumericSetting('performance', key)
         return Promise.resolve(false)
       }
       return this.persist(current => ({ ...current, performance: { ...current.performance, [key]: value } }))
@@ -447,12 +455,14 @@ export const useSettingsStore = defineStore('settings', {
     },
     setKeyboardBinding(id: string, chord: string): Promise<boolean> {
       if (!KEYBOARD_SHORTCUTS.some(shortcut => shortcut.id === id) || !validKeyboardChord(chord)) {
-        useToastStore().show({ key: SETTINGS_TOAST_KEYS.save, kind: 'error', message: KEYBOARD_BINDING_COPY.unknown })
+        useMessagesStore().add({ key: SETTINGS_VALIDATION_MESSAGE_IDENTITY.keyboard(id), severity: 'error',
+          source: SETTINGS_COPY.title, text: KEYBOARD_BINDING_COPY.unknown })
         return Promise.resolve(false)
       }
       const conflict = keyboardBindingConflict(id, chord, this.settings.keyboard.bindings)
       if (conflict !== null) {
-        useToastStore().show({ key: SETTINGS_TOAST_KEYS.save, kind: 'error', message: conflict })
+        useMessagesStore().add({ key: SETTINGS_VALIDATION_MESSAGE_IDENTITY.keyboard(id), severity: 'error',
+          source: SETTINGS_COPY.title, text: conflict })
         return Promise.resolve(false)
       }
       return this.persist(current => ({ ...current, keyboard: { bindings: { ...current.keyboard.bindings, [id]: chord } } }))
@@ -514,10 +524,9 @@ export const useSettingsStore = defineStore('settings', {
       useToastStore().remove(SETTINGS_TOAST_KEYS.sessionRestore)
     },
     publishSessionReadFailure(): void {
-      useToastStore().show({
-        key: SETTINGS_TOAST_KEYS.sessionRead,
-        kind: 'error',
-        message: SETTINGS_COPY.sessionReadFailed,
+      useMessagesStore().add({
+        key: SETTINGS_TOAST_KEYS.sessionRead, severity: 'error',
+        source: SETTINGS_COPY.title, text: SETTINGS_COPY.sessionReadFailed,
         action: {
           label: SETTINGS_COPY.retrySessionRead,
           run: async () => { await this.loadSavedSession() },

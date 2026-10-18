@@ -856,6 +856,42 @@ export const useRepositoryStore = defineStore('repository', {
         source: REPOSITORY_COMMAND_COPY.error, text: REPOSITORY_COMMAND_COPY.invalid })
       return false
     },
+    async runCommandBranch(path: string, operation: 'create' | 'delete', action: () => Promise<Result<null, IpcError>>,
+      current: () => boolean): Promise<Result<null, IpcError>> {
+      let result: Result<null, IpcError>
+      try {
+        result = await action()
+      } catch (reason: unknown) {
+        result = { status: 'error', error: repositoryIpcError(reason, REPOSITORY_COMMAND_COPY.error) }
+      }
+      if (result.status === 'ok' && result.data !== null) {
+        result = { status: 'error', error: { code: 'validation', message: REPOSITORY_COMMAND_COPY.invalid } }
+      }
+      if (result.status === 'error' && current() && !isJobSuperseded(result.error)) {
+        useMessagesStore().add({ key: REPOSITORY_COMMAND_MESSAGE_IDENTITY.branch(path, operation),
+          severity: 'error', source: REPOSITORY_COMMAND_COPY.branch, text: result.error.message,
+          failure: { kind: 'branch', code: result.error.code, repository: path } })
+      }
+      return result
+    },
+    createCommandBranch(path: string, branchName: string, startPoint: string,
+      current: () => boolean): Promise<Result<null, IpcError>> {
+      const name = branchName.trim()
+      const start = startPoint.trim()
+      return this.runCommandBranch(path, 'create', () => name && start
+        ? commands.createBranch(path, { branchName: name, startPoint: start })
+        : Promise.resolve<Result<null, IpcError>>({ status: 'error',
+          error: { code: 'validation', message: REPOSITORY_COMMAND_COPY.invalidInput } }), current)
+    },
+    deleteCommandBranch(path: string, branchName: string,
+      current: () => boolean): Promise<Result<null, IpcError>> {
+      const available = this.localBranches.some(branch => branch.name === branchName && !branch.isHead
+        && !this.worktreeRows.some(row => row.worktree.branchName === branch.name))
+      return this.runCommandBranch(path, 'delete', () => available
+        ? commands.deleteBranch(path, { branchName, expectedTipOid: null })
+        : Promise.resolve<Result<null, IpcError>>({ status: 'error',
+          error: { code: 'validation', message: REPOSITORY_COMMAND_COPY.invalidInput } }), current)
+    },
     async completeCommand(scope: TabId | null, path: string, revision: number, onStatusApplied: () => void,
       isCurrent: () => boolean, publishNotice: boolean): Promise<RepositoryCommandCompletion> {
       const refreshed = await this.refreshRepository(scope, false, { lane: READ_LANE.interactive,

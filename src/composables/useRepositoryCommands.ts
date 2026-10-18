@@ -180,12 +180,10 @@ export function useRepositoryCommands() {
       data => record(data) && validOid(data.commitOid))
   }
   function createBranch(branchName: string, startPoint: string): Promise<boolean> {
-    if (!branchName.trim() || !startPoint.trim()) return invalid()
-    return execute(path => commands.createBranch(path, { branchName: branchName.trim(), startPoint: startPoint.trim() }), data => data === null)
+    return execute((path, current) => repository.createCommandBranch(path, branchName, startPoint, current), data => data === null)
   }
   function deleteBranch(branchName: string): Promise<boolean> {
-    if (!deletableBranches.value.some(branch => branch.name === branchName)) return invalid()
-    return execute(path => commands.deleteBranch(path, { branchName, expectedTipOid: null }), data => data === null)
+    return execute((path, current) => repository.deleteCommandBranch(path, branchName, current), data => data === null)
   }
   async function fetch(remoteName: string, prune: boolean, downloadTags: boolean): Promise<boolean> {
     const remote = remotes.value.find(item => item.name === remoteName)

@@ -9,6 +9,7 @@ export const REPOSITORY_COMMAND_MESSAGE_IDENTITY = {
   invalid: (path: string) => `repository-command:${path}:invalid`,
   refreshFailed: (path: string) => `repository-command:${path}:refresh-failed`,
   completed: (path: string) => `repository-command:${path}:completed`,
+  branch: (path: string, operation: 'create' | 'delete') => `repository-command:${path}:branch:${operation}`,
 } as const
 export const REPOSITORY_FETCH_REFSPEC = (remoteName: string) => `+refs/heads/*:refs/remotes/${remoteName}/*`
 export const REPOSITORY_COMMAND_COMPLETION = {

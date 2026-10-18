@@ -93,7 +93,7 @@ const CARGO_TARGET_PATH = '/src/target'
 const CARGO_CONTENT_FRESHNESS = '/src/tools/ci/cargo_cache_freshness.py'
 const CARGO_CACHE_PREFIX = `ngg-cargo-target-${RUST_IMAGE.split('-')[0].replace(':', '-')}`
 const CARGO_TARGET_VOLUME = `${CARGO_CACHE_PREFIX}-default`
-const CARGO_SHARDED_TEST_VOLUME = `${CARGO_CACHE_PREFIX}-sharded-tests`
+const CARGO_SHARDED_TEST_VOLUME = `${CARGO_CACHE_PREFIX}-sharded-tests-snapshot-v1`
 const CARGO_GENERATED_TYPES_VOLUME = `${CARGO_CACHE_PREFIX}-generated-types`
 const CARGO_TAURI_MCP_VOLUME = `${CARGO_CACHE_PREFIX}-tauri-mcp`
 const CARGO_NATIVE_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-native-build`
@@ -128,7 +128,7 @@ const ROOT_ONLY_TESTS = [
   { package: 'git-engine', target: 'git_engine_integration', name: `ssh_transport::${ROOT_SSH_OWNERSHIP_TEST}` },
 ]
 const ROOT_ONLY_SKIP_ARGS = ROOT_ONLY_TESTS.flatMap(test => ['--skip', test.name])
-const RUST_SOURCE = ['CLAUDE.md', 'src/stores/**', 'ci/tests/test_consolidated_integration_targets.py', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'deny.toml', 'ci/tests/fixtures/gpl3/**', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'nix/guest-layer-build.py', 'nix/guest-commands.json', 'nix/guest-egress.py', 'nix/egress-timeouts.json', 'nix/guest-inbox.h', 'nix/guest-input.h', 'nix/guest-profile-control.h', 'nix/guest-sha256.h', 'nix/guest-mcp-relay.c', 'nix/guest-preview-proxy.c', 'nix/guest-task-service.c', 'nix/agent-guest-image.nix', 'src-tauri/**', 'tools/benchmarks/microvm/**', 'tools/e2e/**', 'tools/tauri-mcp/vendor/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'tools/ci/**', 'tools/agent-queue/agentq_gate.py', 'tools/macos-dev-codesign-runner.sh', 'ci/src/index.ts', 'ci/src/sharded_cargo_paths.json', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', 'Makefile']
+const RUST_SOURCE = ['CLAUDE.md', 'src/stores/**', 'ci/tests/test_consolidated_integration_targets.py', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'deny.toml', 'ci/tests/fixtures/gpl3/**', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'nix/guest-layer-build.py', 'nix/guest-commands.json', 'nix/guest-egress.py', 'nix/egress-timeouts.json', 'nix/guest-inbox.h', 'nix/guest-input.h', 'nix/guest-profile-control.h', 'nix/guest-sha256.h', 'nix/guest-mcp-relay.c', 'nix/guest-preview-proxy.c', 'nix/guest-task-service.c', 'nix/agent-guest-image.nix', 'nix/verify-guest-kernel.py', 'src-tauri/**', 'tools/benchmarks/microvm/**', 'tools/e2e/**', 'tools/tauri-mcp/vendor/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'tools/ci/**', 'tools/agent-queue/agentq_gate.py', 'tools/macos-dev-codesign-runner.sh', 'ci/src/index.ts', 'ci/src/sharded_cargo_paths.json', 'ci/src/guest_image.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', 'Makefile']
 const FRONTEND_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'vite.config.ts', 'tsconfig*', 'eslint*', 'postcss.config.cjs', 'tailwind.config.ts', 'src/**', 'qa/**/*.ts', 'index.html']
 const FRONTEND_TEST_SOURCE = ['crates/store/src/schema.rs', 'crates/workspace-runtime/src/preview_react_adapter.js', 'crates/workspace-runtime/src/vue_preview_adapter.js', 'crates/agents/src/microvm/preview_svelte_adapter.js', 'crates/agents/src/microvm/preview_svelte_plugin.mjs', 'crates/shared-types/src/**', 'src-tauri/src/**', 'src-tauri/capabilities/**', 'src-tauri/tauri*.conf.json', 'crates/shared-types/src/remote_connect.rs', 'crates/shared-types/src/remote_protocol.rs', 'crates/shared-types/src/remote_path.rs', 'crates/shared-types/src/review_order.rs', 'crates/shared-types/src/ipc_refusal.rs', 'crates/shared-types/src/dependency_insights.rs', 'crates/git-engine/src/stack_restack/replay.rs', 'crates/gitvane-core/src/stack_commands.rs', 'crates/shared-errors/src/stack.rs', 'crates/shared-errors/src/code.rs']
 const VITEST_FAILURE_SUMMARY = 'tools/ci/vitest_failure_summary.mjs'
@@ -388,9 +388,10 @@ export class Ci {
   }
 
   private withCargoTargetCache(container: Container, cacheVolume: string): Container {
+    const options = cacheVolume === CARGO_SHARDED_TEST_VOLUME ? { sharing: CacheSharingMode.Locked } : {}
     return container
       .withEnvVariable('NGG_CARGO_CACHE_TARGET', CARGO_TARGET_PATH)
-      .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(cacheVolume))
+      .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(cacheVolume), options)
       .withExec(['python3', CARGO_CONTENT_FRESHNESS, 'install'])
   }
 

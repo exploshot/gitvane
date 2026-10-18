@@ -15,7 +15,7 @@ use std::{
 
 use rustix::fs::{Mode, OFlags, open};
 use sha2::{Digest, Sha256};
-use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
+use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::microvm::{GuestArchitecture, GuestExit, read_bounded_sha256};
 
 pub const MIN_VCPUS: u8 = 1;
@@ -29,7 +29,7 @@ pub const PREVIEW_PORT: u32 = 1027;
 pub use super::protocol::SHARE_TAG;
 pub const MAX_SCRATCH_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 pub(crate) const SHA256_BYTES: usize = 32;
-const SNAPSHOT_KEY_DOMAIN: &[u8] = b"gitvane-microvm-configuration-v3\0";
+const SNAPSHOT_KEY_DOMAIN: &[u8] = b"gitvane-microvm-configuration-v5\0";
 pub const KERNEL_COMMAND_LINE: &str = "console=hvc0 root=/dev/vda rootfstype=squashfs ro";
 const AARCH64_ARCHITECTURE_TAG: u8 = 1;
 const X86_64_ARCHITECTURE_TAG: u8 = 2;
@@ -253,6 +253,9 @@ pub struct DevicePlan {
     vcpus: u8,
     memory_bytes: u64,
     scratch_bytes: u64,
+    restored_setup: bool,
+    scratch_digest: [u8; SHA256_BYTES],
+    scratch_source: File,
     kernel_file: File,
     base_file: File,
     scratch_file: File,
@@ -277,6 +280,22 @@ impl DevicePlan {
     }
 
     pub fn from_spec_with_share(spec: &BackendSpec, held_share: &File) -> Result<Self> {
+        Self::from_spec_with_share_source(spec, held_share, None)
+    }
+
+    pub fn from_spec_with_restored_source(
+        spec: &BackendSpec,
+        held_share: &File,
+        source: &File,
+    ) -> Result<Self> {
+        Self::from_spec_with_share_source(spec, held_share, Some(source))
+    }
+
+    fn from_spec_with_share_source(
+        spec: &BackendSpec,
+        held_share: &File,
+        restored_source: Option<&File>,
+    ) -> Result<Self> {
         if spec.architecture != host_architecture()? {
             return Err(refusal(MicroVmStage::Preflight, MicroVmRefusal::WrongArchitecture));
         }
@@ -348,6 +367,26 @@ impl DevicePlan {
             Device::Vsock { guest_cid: GUEST_CID, relay_port: RELAY_PORT },
             Device::Console,
         ]);
+        let (scratch_source, scratch_digest) = if let Some(source) = restored_source {
+            let restore_unavailable =
+                || Error::AgentRun { reason: AgentRunError::EnvironmentRestoreUnavailable };
+            let source_length = source.metadata().map_err(|_| restore_unavailable())?.len();
+            if source_length != spec.scratch_bytes {
+                return Err(restore_unavailable());
+            }
+            let source_digest =
+                disk_digest(source, &spec.session_id).map_err(|_| restore_unavailable())?;
+            if disk_digest(&scratch_file, &spec.session_id)? != source_digest {
+                return Err(restore_unavailable());
+            }
+            let source = source.try_clone().map_err(|_| Error::MicroVmFailed {
+                stage: MicroVmStage::Boot,
+                session_id: spec.session_id.clone(),
+            })?;
+            (source, source_digest)
+        } else {
+            pin_scratch_source(&scratch_file, &spec.scratch_disk, &spec.session_id)?
+        };
         Ok(Self {
             session_id: spec.session_id.clone(),
             architecture: spec.architecture,
@@ -355,6 +394,9 @@ impl DevicePlan {
             vcpus: spec.vcpus,
             memory_bytes: spec.memory_bytes,
             scratch_bytes: spec.scratch_bytes,
+            restored_setup: restored_source.is_some(),
+            scratch_digest,
+            scratch_source,
             kernel_file,
             base_file,
             scratch_file,
@@ -384,8 +426,24 @@ impl DevicePlan {
     pub fn scratch_bytes(&self) -> u64 {
         self.scratch_bytes
     }
+    pub fn scratch_digest(&self) -> [u8; SHA256_BYTES] {
+        self.scratch_digest
+    }
+    pub fn scratch_mismatch_reason(&self) -> SnapshotFallbackReason {
+        if self.restored_setup {
+            SnapshotFallbackReason::SetupDiskMismatch
+        } else {
+            SnapshotFallbackReason::BlankScratchDigestMismatch
+        }
+    }
     pub fn artifact_files(&self) -> (&File, &File, &File) {
         (&self.kernel_file, &self.base_file, &self.scratch_file)
+    }
+    pub fn scratch_source(&self) -> &File {
+        &self.scratch_source
+    }
+    pub(crate) fn restored_setup(&self) -> bool {
+        self.restored_setup
     }
     pub fn layer_digests(&self) -> &[[u8; SHA256_BYTES]] {
         &self.layer_digests
@@ -418,6 +476,8 @@ impl DevicePlan {
         digest.update([self.vcpus]);
         digest.update(self.memory_bytes.to_be_bytes());
         digest.update(self.scratch_bytes.to_be_bytes());
+        digest.update(self.scratch_digest);
+        digest.update([u8::from(self.restored_setup)]);
         digest.update(self.kernel_sha256);
         digest.update(self.kernel_bytes.to_be_bytes());
         digest.update(self.base_disk_sha256);
@@ -466,9 +526,68 @@ pub enum VmStartKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SnapshotFallbackReason {
     Unsupported,
+    RestoredSetup,
     Invalid,
     CaptureFailed,
+    TaskMaterial,
     RestoreFailed,
+    SetupDiskMismatch,
+    BlankScratchDigestMismatch,
+}
+
+pub(crate) fn disk_digest(
+    file: &File,
+    session_id: &MicroVmSessionId,
+) -> Result<[u8; SHA256_BYTES]> {
+    let failed =
+        || Error::MicroVmFailed { stage: MicroVmStage::Boot, session_id: session_id.clone() };
+    let length = file.metadata().map_err(|_| failed())?.len();
+    let mut digest = Sha256::new();
+    let mut offset = 0;
+    let mut buffer = [0_u8; HASH_BUFFER_BYTES];
+    while offset < length {
+        let limit = (length - offset).min(buffer.len() as u64) as usize;
+        let count = file.read_at(&mut buffer[..limit], offset).map_err(|_| failed())?;
+        if count == 0 {
+            return Err(failed());
+        }
+        digest.update(&buffer[..count]);
+        offset += count as u64;
+    }
+    Ok(digest.finalize().into())
+}
+
+pub(crate) fn restore_scratch_source(plan: &DevicePlan) -> Result<()> {
+    let (_, _, scratch) = plan.artifact_files();
+    if disk_digest(scratch, plan.session_id())? == plan.scratch_digest() {
+        return Ok(());
+    }
+    copy_sparse(plan.scratch_source(), scratch, plan.session_id())?;
+    if disk_digest(scratch, plan.session_id())? != plan.scratch_digest() {
+        return Err(Error::MicroVmFailed {
+            stage: MicroVmStage::Boot,
+            session_id: plan.session_id().clone(),
+        });
+    }
+    Ok(())
+}
+
+fn pin_scratch_source(
+    source: &File,
+    path: &Path,
+    session_id: &MicroVmSessionId,
+) -> Result<(File, [u8; SHA256_BYTES])> {
+    let failed =
+        || Error::MicroVmFailed { stage: MicroVmStage::Boot, session_id: session_id.clone() };
+    let parent = path.parent().ok_or_else(failed)?;
+    let original = disk_digest(source, session_id)?;
+    let pinned = tempfile::tempfile_in(parent).map_err(|_| failed())?;
+    copy_sparse(source, &pinned, session_id)?;
+    let digest = disk_digest(&pinned, session_id)?;
+    if digest != original {
+        return Err(failed());
+    }
+    Ok((pinned, digest))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -551,15 +670,17 @@ pub(crate) fn copy_sparse(
             if count == 0 {
                 return Err(failed());
             }
-            let mut written = 0;
-            while written < count {
-                let count_written = destination
-                    .write_at(&buffer[written..count], position + written as u64)
-                    .map_err(|_| failed())?;
-                if count_written == 0 {
-                    return Err(failed());
+            if buffer[..count].iter().any(|byte| *byte != 0) {
+                let mut written = 0;
+                while written < count {
+                    let count_written = destination
+                        .write_at(&buffer[written..count], position + written as u64)
+                        .map_err(|_| failed())?;
+                    if count_written == 0 {
+                        return Err(failed());
+                    }
+                    written += count_written;
                 }
-                written += count_written;
             }
             position += count as u64;
         }
@@ -729,6 +850,11 @@ pub fn prepare_macos_template_storage_for_test(
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_snapshot_for_plan_for_test(plan: &DevicePlan) -> Result<Option<PathBuf>> {
+    super::macos::snapshot_for_plan_for_test(plan)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
 pub fn stage_macos_template_artifacts_for_test(
     plan: &DevicePlan,
     pending: &Path,
@@ -744,6 +870,22 @@ pub fn publish_macos_template_for_test(
     session_id: &MicroVmSessionId,
 ) -> Result<VmStartKind> {
     super::macos::publish_template_for_test(pending, snapshot, session_id)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn prepare_macos_launch_scratch_for_test(
+    plan: &DevicePlan,
+    snapshot: &Path,
+) -> Result<VmStartKind> {
+    super::macos::prepare_launch_scratch_for_test(plan, snapshot)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_template_setup_kind_for_test(
+    plan: &DevicePlan,
+    snapshot: &Path,
+) -> Result<VmStartKind> {
+    super::macos::template_setup_kind_for_test(plan, snapshot)
 }
 
 #[cfg(target_os = "linux")]

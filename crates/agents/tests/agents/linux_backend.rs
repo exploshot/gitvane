@@ -37,6 +37,8 @@ const KERNEL: &[u8] = b"linux kernel fixture";
 const BASE: &[u8] = b"base image fixture";
 const SCRATCH: &[u8] =
     b"scratch image fixture scratch image fixture scratch image fixture scratch image fixture";
+const DENSE_SETUP_BYTES: usize = 4 * 1024 * 1024;
+const MODIFIED_SCRATCH_BYTE: u8 = 1;
 const SHARE_IDENTITY_FILE: &str = "share.identity";
 const VIRTIO_SHARE_IDENTITY_FILE: &str = "virtiofsd.share-identity";
 const VIRTIO_DIRECT_IO_FLAG: &str = "--allow-direct-io";
@@ -47,13 +49,16 @@ const CLOSE_RANGE_FAILURE: &str = "close_range";
 const HELD_SHARE_DIR: &str = "held-share";
 const SHARE_ARG: &str = ".";
 const CLOUD_CHILD_PROFILE: &[u8] = b"changeprofile gitvane-cloud-hypervisor";
+
 const VIRTIO_CHILD_PROFILE: &[u8] = b"changeprofile gitvane-virtiofsd";
+
 const MISSING_CHILD_PROFILE: &[u8] = b"changeprofile gitvane-missing-child-profile-test";
 const ENFORCED_PARENT_PROFILE: &str = "gitvane (enforce)";
 const UNCONFINED_PARENT_PROFILE: &str = "unconfined";
 const COMPLAIN_PARENT_PROFILE: &str = "gitvane (complain)";
 const DIFFERENT_PARENT_PROFILE: &str = "another-profile (enforce)";
 const SNAPSHOT_MARKER: &str = "snapshot-enabled";
+const LATE_TEMPLATE_CHANGE: &str = "late-template-change";
 const SNAPSHOT_REQUEST_LOG: &str = "snapshot-request";
 const SNAPSHOT_SECRET: &[u8] = b"snapshot-profile-secret";
 const SNAPSHOT_NONCE: &[u8] = b"snapshot-challenge-nonce";
@@ -74,6 +79,13 @@ def option(name):
     return sys.argv[index + 1]
 
 Path('@ARGS@').write_text('\n'.join(sys.argv[1:]))
+late_change = Path('@LATE_TEMPLATE_CHANGE@')
+if late_change.exists():
+    target = Path(late_change.read_text())
+    image = bytearray(target.read_bytes())
+    image[0] ^= 1
+    target.write_bytes(image)
+    late_change.unlink()
 if '--shared-dir' in sys.argv:
     shared = option('--shared-dir')
     assert shared == '.'
@@ -259,13 +271,17 @@ struct Fixture {
 impl Fixture {
     fn plan(&self) -> DevicePlan {
         let plan = DevicePlan::from_spec(&self.spec).expect("plan");
-        let metadata = plan.share_file().metadata().expect("held share metadata");
+        self.record_share_identity(plan.share_file());
+        plan
+    }
+
+    fn record_share_identity(&self, share: &fs::File) {
+        let metadata = share.metadata().expect("held share metadata");
         fs::write(
             self.root.path().join(SHARE_IDENTITY_FILE),
             format!("{} {}", metadata.dev(), metadata.ino()),
         )
         .expect("held share identity");
-        plan
     }
 }
 
@@ -300,6 +316,10 @@ fn fixture_sidecars(directory: &Path, architecture: GuestArchitecture) -> Result
 }
 
 fn fixture() -> Fixture {
+    fixture_with_scratch(SCRATCH)
+}
+
+fn fixture_with_scratch(scratch: &[u8]) -> Fixture {
     let root = tempfile::tempdir().expect("root");
     let sidecars = root.path().join("sidecars");
     let runtime = root.path().join("runtime");
@@ -310,7 +330,7 @@ fn fixture() -> Fixture {
     fs::create_dir(&share).expect("share");
     fs::write(root.path().join("kernel"), KERNEL).expect("kernel");
     fs::write(root.path().join("base"), BASE).expect("base");
-    fs::write(root.path().join("scratch"), SCRATCH).expect("scratch");
+    fs::write(root.path().join("scratch"), scratch).expect("scratch");
     for name in ["cloud-hypervisor", "virtiofsd"] {
         let script = FAKE_PROCESS
             .replace("@ARGS@", &root.path().join(format!("{name}.args")).display().to_string())
@@ -318,6 +338,10 @@ fn fixture() -> Fixture {
             .replace("@PID@", &root.path().join(format!("{name}.pid")).display().to_string())
             .replace("@HANDSHAKE@", &root.path().join("handshake").display().to_string())
             .replace("@SNAPSHOT_MARKER@", &root.path().join(SNAPSHOT_MARKER).display().to_string())
+            .replace(
+                "@LATE_TEMPLATE_CHANGE@",
+                &root.path().join(LATE_TEMPLATE_CHANGE).display().to_string(),
+            )
             .replace(
                 "@SNAPSHOT_REQUEST_LOG@",
                 &root.path().join(SNAPSHOT_REQUEST_LOG).display().to_string(),
@@ -351,7 +375,7 @@ fn fixture() -> Fixture {
         GuestResources {
             vcpus: MIN_VCPUS,
             memory_bytes: MIN_MEMORY_BYTES,
-            scratch_bytes: SCRATCH.len() as u64,
+            scratch_bytes: scratch.len() as u64,
         },
     )
     .expect("spec");
@@ -518,6 +542,7 @@ fn child_profile_switch_precedes_namespace_setup() {
 }
 
 #[test]
+
 fn child_pre_exec_isolation_failures_have_typed_refusals() {
     let session_id = MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session");
     let cases = [
@@ -678,6 +703,7 @@ fn absent_or_disabled_apparmor_refuses_before_spawning_sidecars() {
 }
 
 #[test]
+
 fn user_namespace_refusal_requires_enforced_parent_profile() {
     let fixture = fixture();
     let plan = fixture.plan();
@@ -764,6 +790,10 @@ fn launch_has_one_vsock_no_network_and_two_disk_modes() {
     let host = FakeHost::new();
     let handle =
         LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host).expect("start");
+    assert_eq!(
+        handle.start_timing().expect("timing").kind,
+        VmStartKind::ColdBootFallback(SnapshotFallbackReason::CaptureFailed)
+    );
     assert_eq!(host.calls.lock().expect("calls").as_slice(), &["arch", "kvm", "userns"]);
     let args = fs::read_to_string(fixture.root.path().join("cloud-hypervisor.args")).expect("args");
     let lines: Vec<_> = args.lines().collect();
@@ -798,6 +828,7 @@ fn launch_has_one_vsock_no_network_and_two_disk_modes() {
 fn snapshot_request_and_published_files_exclude_task_material() {
     let fixture = fixture();
     fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
+    let plan = fixture.plan();
     let task_material = [SNAPSHOT_SECRET, SNAPSHOT_NONCE, SESSION_ID.as_bytes()].concat();
     assert!(SCRATCH.len() >= task_material.len());
     let mut task_scratch = vec![0_u8; SCRATCH.len()];
@@ -817,13 +848,13 @@ fn snapshot_request_and_published_files_exclude_task_material() {
             .windows(SNAPSHOT_NONCE.len())
             .any(|window| window == SNAPSHOT_NONCE)
     );
-    let plan = fixture.plan();
     let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
     let host = FakeHost::new();
     let first = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
         .expect("template snapshot and first restore");
     assert_eq!(first.start_timing().expect("timing").kind, VmStartKind::ColdBoot);
     let snapshot = fixture.runtime.join("snapshots").join(sidecars.snapshot_key(&plan));
+    assert_eq!(fs::read(snapshot.join("scratch.raw")).expect("pinned scratch").as_slice(), SCRATCH);
     let cache_entries = fs::read_dir(&snapshot).expect("snapshot cache").count();
     let state_entries = fs::read_dir(snapshot.join("snapshot")).expect("state directory").count();
     assert_eq!(cache_entries, EXPECTED_CACHE_ENTRIES);
@@ -853,6 +884,146 @@ fn snapshot_request_and_published_files_exclude_task_material() {
     assert_eq!(
         fallback.start_timing().expect("timing").kind,
         VmStartKind::ColdBootFallback(SnapshotFallbackReason::Invalid)
+    );
+    fallback.stop(Duration::from_secs(1)).expect("fallback stop");
+}
+
+#[test]
+fn late_template_scratch_change_restores_source_before_cold_boot() {
+    let fixture = fixture();
+    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
+    let plan = fixture.plan();
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
+    let host = FakeHost::new();
+    let first = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .expect("publish template");
+    first.stop(Duration::from_secs(1)).expect("stop first launch");
+    let template = fixture.runtime.join("snapshots").join(sidecars.snapshot_key(&plan));
+    let image = template.join("scratch.raw");
+    assert_eq!(fs::read(&image).expect("original template"), SCRATCH);
+    fs::write(
+        fixture.root.path().join(LATE_TEMPLATE_CHANGE),
+        image.to_str().expect("template path"),
+    )
+    .expect("schedule change after digest check");
+    let fallback = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .expect("cold launch after late template change");
+    assert_eq!(
+        fallback.start_timing().expect("timing").kind,
+        VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed)
+    );
+    assert_eq!(fs::read(fixture.root.path().join("scratch")).expect("attached scratch"), SCRATCH);
+    assert_ne!(fs::read(image).expect("changed template"), SCRATCH);
+    fallback.stop(Duration::from_secs(1)).expect("stop fallback");
+}
+
+#[test]
+fn snapshot_capture_exposes_task_material_rejection() {
+    let fixture = fixture();
+    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
+    assert!(SCRATCH.len() >= SESSION_ID.len());
+    let mut scratch = vec![0_u8; SCRATCH.len()];
+    scratch[..SESSION_ID.len()].copy_from_slice(SESSION_ID.as_bytes());
+    fs::write(fixture.root.path().join("scratch"), scratch).expect("scratch before plan");
+    let plan = fixture.plan();
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
+    let handle =
+        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
+            .expect("cold launch after rejected capture");
+    assert_eq!(
+        handle.start_timing().expect("timing").kind,
+        VmStartKind::ColdBootFallback(SnapshotFallbackReason::TaskMaterial)
+    );
+    assert!(!fixture.runtime.join("snapshots").join(sidecars.snapshot_key(&plan)).exists());
+    handle.stop(Duration::from_secs(1)).expect("stop");
+}
+
+#[test]
+fn restored_setup_skips_linux_snapshot_allocation_and_preserves_source() {
+    let restored: Vec<u8> = (0..DENSE_SETUP_BYTES).map(|index| index as u8).collect();
+    let fixture = fixture_with_scratch(&restored);
+    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
+    let host = FakeHost::new();
+    let scratch_path = fixture.root.path().join("scratch");
+    let source_path = fixture.root.path().join("published.img");
+    fs::write(&source_path, &restored).expect("published setup image");
+    let source = fs::File::open(&source_path).expect("open published setup image");
+    let share = fs::File::open(fixture.root.path().join("share")).expect("open share");
+    let restored_plan = DevicePlan::from_spec_with_restored_source(&fixture.spec, &share, &source)
+        .expect("restored setup plan");
+    fixture.record_share_identity(restored_plan.share_file());
+    let setup_template =
+        fixture.runtime.join("snapshots").join(sidecars.snapshot_key(&restored_plan));
+    assert!(source.metadata().expect("source allocation").blocks() > 0);
+    assert!(fs::metadata(&scratch_path).expect("scratch allocation").blocks() > 0);
+    let first = LinuxBackend::start_with_host(&restored_plan, &sidecars, &fixture.runtime, &host)
+        .expect("restored setup startup");
+    assert_eq!(
+        first.start_timing().expect("startup timing").kind,
+        VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoredSetup)
+    );
+    let setup_blocks = match fs::metadata(setup_template.join("scratch.raw")) {
+        Ok(metadata) => metadata.blocks(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
+        Err(error) => panic!("snapshot allocation: {error}"),
+    };
+    assert_eq!(setup_blocks, 0);
+    assert!(!setup_template.exists());
+    assert_eq!(fs::read(&scratch_path).expect("launch disk"), restored);
+    first.stop(Duration::from_secs(1)).expect("restored setup stop");
+    fs::write(&scratch_path, vec![0_u8; restored.len()]).expect("mutate run disk");
+    let second = LinuxBackend::start_with_host(&restored_plan, &sidecars, &fixture.runtime, &host)
+        .expect("restored setup relaunch");
+    assert_eq!(
+        second.start_timing().expect("timing").kind,
+        VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoredSetup)
+    );
+    assert_eq!(fs::read(&scratch_path).expect("launch disk"), restored);
+    second.stop(Duration::from_secs(1)).expect("restored setup stop");
+    fs::write(&source_path, vec![0_u8; restored.len()]).expect("change published image");
+    let late_change =
+        LinuxBackend::start_with_host(&restored_plan, &sidecars, &fixture.runtime, &host)
+            .expect("changed published source cold boots");
+    assert_eq!(
+        late_change.start_timing().expect("late change timing").kind,
+        VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoredSetup)
+    );
+    assert_eq!(fs::read(&scratch_path).expect("cold launch disk"), restored);
+    late_change.stop(Duration::from_secs(1)).expect("late change stop");
+}
+
+#[test]
+fn blank_scratch_source_is_preserved_across_linux_snapshot_restore() {
+    let fixture = fixture();
+    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
+    let blank = vec![0_u8; SCRATCH.len()];
+    let scratch_path = fixture.root.path().join("scratch");
+    fs::write(&scratch_path, &blank).expect("blank scratch source");
+    let plan = fixture.plan();
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
+    let host = FakeHost::new();
+    let first = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .expect("capture blank template");
+    assert_eq!(first.start_timing().expect("capture timing").kind, VmStartKind::ColdBoot);
+    first.stop(Duration::from_secs(1)).expect("capture stop");
+    let template = fixture.runtime.join("snapshots").join(sidecars.snapshot_key(&plan));
+    assert_eq!(fs::read(template.join("scratch.raw")).expect("template image"), blank);
+    fs::write(&scratch_path, &blank).expect("fresh blank scratch");
+    let restored = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .expect("restore blank template");
+    assert_eq!(restored.start_timing().expect("restore timing").kind, VmStartKind::Restore);
+    assert_eq!(fs::read(&scratch_path).expect("attached scratch"), blank);
+    restored.stop(Duration::from_secs(1)).expect("restore stop");
+    let mut different = blank.clone();
+    different[0] = MODIFIED_SCRATCH_BYTE;
+    fs::write(template.join("scratch.raw"), &different).expect("change template image");
+    fs::write(&scratch_path, &blank).expect("fresh blank scratch");
+    let fallback = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .expect("different digest cold start");
+    assert_eq!(
+        fallback.start_timing().expect("fallback timing").kind,
+        VmStartKind::ColdBootFallback(SnapshotFallbackReason::BlankScratchDigestMismatch)
     );
     fallback.stop(Duration::from_secs(1)).expect("fallback stop");
 }
@@ -903,6 +1074,7 @@ fn snapshot_capture_io_failure_falls_back_to_cold_launch() {
 }
 
 #[test]
+
 fn snapshot_restore_profile_switch_refusal_does_not_retry_cold_launch() {
     let fixture = fixture();
     fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot");

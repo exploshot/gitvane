@@ -3,11 +3,12 @@
 use agents::guest_mcp::effective_configuration_digest;
 use agents::microvm::session::McpHostChannel;
 use agents::{
-    AccountPool, AccountPoolClock, AgentRunFuture, AgentRunner, ApiKeyLane, DirectProcessRunner,
-    LaneDispatcher, LaneLaunch, LeaseService, MAX_LIMIT_ATTEMPTS, MAX_POOL_BACKOFF_MS,
-    MicroVmBackendHandle, ModelAccount, PoolAdmission, PoolPackage, RepositoryLeaseFence,
-    RepositoryLeasePermit, RunContext, RunHandle, RunTransition, RunnerExitEvidence,
-    RunnerLiveness, RunnerStopReport, SubscriptionLane, SystemLeaseClock, apply_run_transition,
+    AccountPool, AccountPoolClock, AgentEnvironmentRun, AgentRunFuture, AgentRunner, ApiKeyLane,
+    DirectProcessRunner, LaneDispatcher, LaneLaunch, LeaseService, MAX_LIMIT_ATTEMPTS,
+    MAX_POOL_BACKOFF_MS, MicroVmBackendHandle, ModelAccount, PoolAdmission, PoolPackage,
+    RepositoryLeaseFence, RepositoryLeasePermit, RunContext, RunHandle, RunTransition,
+    RunnerExitEvidence, RunnerLiveness, RunnerStopReport, SubscriptionLane, SystemLeaseClock,
+    apply_run_transition,
 };
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Binary, Text};
@@ -19,6 +20,7 @@ use git_engine::{
     create_agent_worktree, create_local_pull_request, open_local_pull_request,
     remove_clean_agent_worktree,
 };
+use git2::{Repository, Signature};
 use shared_errors::{AgentRunError, AgentToolingRejection, Error, MicroVmSessionId};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
@@ -62,8 +64,10 @@ use store::{AccountRegistryMutation, NewMicroVmRecord, open_app_sql_store};
 use tokio::sync::{Notify, mpsc, watch};
 use workspace_runtime::agent_author::{AuthorArtifact, NEW_AUTHOR_PREFIX, REVISION_AUTHOR_PREFIX};
 use workspace_runtime::agent_bus::BusService;
+use workspace_runtime::agent_environment::{AGENT_CONFIG_PATH, agent_environment_at_revision};
 use workspace_runtime::agent_history::AgentHistoryService;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
+use workspace_runtime::agent_run_microvm::configured_resource_limits;
 use workspace_runtime::agent_runs::{
     AGENT_RUN_REPLAY_CAPACITY, DEFAULT_RUN_CAPACITY, MAX_RETAINED_RUN_OUTPUTS, RunGate, RunMcpHost,
     RunProvenance, RunServices, classify_run_replay, require_isolation,
@@ -107,6 +111,9 @@ const SECRET_REFERENCE: &str = "keychain:mcp_token";
 const FIRST_EVENT_SEQUENCE: u64 = 0;
 const PAGE_LIMIT: u32 = 10;
 const TASK_REF: &str = "fixture-task";
+const SETUP_CONFIG: &str = "schema_version: 2\nsetup:\n  commands:\n    - executable: 'true'\n";
+const UNMATCHED_SETUP_KEY: &str =
+    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const FLOW_TARGET_BRANCH: &str = "HEAD";
 const DIFFERENT_TASK_REF: &str = "fixture-task-different";
 const OWNER: &str = "fixture-owner";
@@ -777,6 +784,55 @@ struct SetupFailureRunner {
     cleanup_fails: bool,
 }
 
+struct EnvironmentDecisionRunner {
+    decisions: Arc<Mutex<Vec<(bool, bool)>>>,
+    evict_after_lookup: bool,
+}
+
+impl AgentRunner for EnvironmentDecisionRunner {
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::MicroVm
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        let decisions = Arc::clone(&self.decisions);
+        let evict_after_lookup = self.evict_after_lookup;
+        Box::pin(async move {
+            let environment = context.environment.expect("environment plan");
+            let restored = context.restored_environment_key.is_some();
+            if evict_after_lookup {
+                environment.cache.rebuild(
+                    context.restored_environment_key.as_ref().expect("selected key").key(),
+                )?;
+            }
+            let setup = environment
+                .with_scratch_capacity(configured_resource_limits()?.scratch_bytes())
+                .setup_required(context.restored_environment_key.as_ref())?;
+            decisions.lock().expect("decisions").push((restored, setup));
+            Err(Error::AgentRun {
+                reason: AgentRunError::RunnerLost { run_id: context.run_id.to_hex() },
+            })
+        })
+    }
+
+    fn inspect(&self, _handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        Box::pin(async { Ok(RunnerLiveness::Unknown) })
+    }
+
+    fn stop(&self, _handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        Box::pin(async { Err(Error::AgentRun { reason: AgentRunError::Persistence }) })
+    }
+
+    fn recover_lost(
+        &self,
+        _run_id: AgentRunId,
+        _attempt: RunAttempt,
+        _fence: RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
 impl AgentRunner for SetupFailureRunner {
     fn isolation(&self) -> IsolationClass {
         IsolationClass::MicroVm
@@ -1357,6 +1413,81 @@ fn microvm_config() -> RunLaunchConfig {
 
 async fn microvm_fixture() -> Fixture {
     fixture_with_launch(microvm_config()).await
+}
+
+async fn environment_dispatch_decision(
+    publish_matching: bool,
+    evict_after_lookup: bool,
+) -> Vec<(bool, bool)> {
+    let fixture = microvm_fixture().await;
+    let repository = Repository::open(&fixture.path).expect("repository");
+    std::fs::create_dir(fixture.path.join(".gitvane")).expect("configuration directory");
+    std::fs::write(fixture.path.join(AGENT_CONFIG_PATH), SETUP_CONFIG).expect("configuration");
+    let mut index = repository.index().expect("index");
+    index.add_path(Path::new(AGENT_CONFIG_PATH)).expect("stage configuration");
+    let tree_id = index.write_tree().expect("configuration tree");
+    let tree = repository.find_tree(tree_id).expect("tree");
+    let parent = repository.head().expect("head").peel_to_commit().expect("parent");
+    let signature = Signature::now("Fixture", "fixture@example.invalid").expect("signature");
+    let revision = repository
+        .commit(Some("HEAD"), &signature, &signature, "setup", &tree, &[&parent])
+        .expect("configuration commit");
+    let plan = agent_environment_at_revision(
+        fixture.path.to_str().expect("repository path"),
+        &revision.to_string(),
+        "environment-dispatch-fixture",
+    )
+    .expect("environment plan")
+    .expect("configured environment");
+    let data_dir = tempfile::tempdir().expect("environment data");
+    let cache = store::AgentEnvironmentCache::open(data_dir.path()).expect("cache");
+    let image = data_dir.path().join("setup.img");
+    std::fs::write(&image, b"published setup image").expect("setup image");
+    let matching_key = AgentEnvironmentRun::scratch_snapshot_key(
+        &plan.snapshot_key,
+        configured_resource_limits().expect("limits").scratch_bytes(),
+    );
+    let published_key =
+        if publish_matching { matching_key } else { UNMATCHED_SETUP_KEY.to_owned() };
+    cache.publish(&published_key, &image).expect("publish setup image");
+    cache.record_setup(&published_key).expect("record setup");
+    let decisions = Arc::new(Mutex::new(Vec::new()));
+    let services = fixture
+        .services
+        .with_runner_for_test(Arc::new(EnvironmentDecisionRunner {
+            decisions: Arc::clone(&decisions),
+            evict_after_lookup,
+        }))
+        .with_environment_plan_for_test(plan, data_dir.path().to_path_buf());
+    let mut requested = request(&fixture.path);
+    requested.required_isolation = IsolationClass::MicroVm;
+    assert!(matches!(
+        services.submit(requested).await,
+        Err(Error::AgentRun { reason: AgentRunError::RunnerLost { .. } })
+    ));
+    let guard = decisions.lock().expect("decisions");
+    guard.clone()
+}
+
+#[tokio::test]
+async fn published_setup_image_is_restored_by_agent_runs_without_setup() {
+    let decisions = environment_dispatch_decision(true, false).await;
+    assert_eq!(decisions.len(), 1);
+    assert_eq!(decisions, vec![(true, false)]);
+}
+
+#[tokio::test]
+async fn unmatched_setup_image_runs_setup_in_agent_runs() {
+    let decisions = environment_dispatch_decision(false, false).await;
+    assert_eq!(decisions.len(), 1);
+    assert_eq!(decisions, vec![(false, true)]);
+}
+
+#[tokio::test]
+async fn evicted_setup_image_after_dispatch_lookup_runs_setup() {
+    let decisions = environment_dispatch_decision(true, true).await;
+    assert_eq!(decisions.len(), 1);
+    assert_eq!(decisions, vec![(true, true)]);
 }
 
 #[tokio::test]

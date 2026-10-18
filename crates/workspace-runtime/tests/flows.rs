@@ -35,6 +35,12 @@ fn rejects(definition: &shared_types::flow::FlowDefinition, reason: FlowRejectio
     assert_flow_rejection(validate(definition), reason);
 }
 
+const STUB_OUTCOME_COMPLETED: &str = "completed";
+const STUB_OUTCOME_ACCEPTED: &str = "accepted";
+const STUB_OUTCOME_PASSED: &str = "passed";
+const STUB_OUTCOME_FAILED: &str = "failed";
+const STUB_OUTCOME_CLEANUP: &str = "cleanup";
+
 struct StubFlowRunner {
     outcomes: Mutex<VecDeque<&'static str>>,
     integrations: Mutex<u32>,
@@ -950,19 +956,41 @@ async fn checkpoint_decisions_wait_for_untracked_driver_after_prior_driver_retur
     let checkpoints: [(FlowExecutionState, &[&str], FlowExecutionState, FlowExecutionState); 3] = [
         (
             FlowExecutionState::WaitingReview,
-            &["completed", "completed", "accepted", "completed", "passed", "completed", "accepted"],
+            &[
+                STUB_OUTCOME_COMPLETED,
+                STUB_OUTCOME_COMPLETED,
+                STUB_OUTCOME_ACCEPTED,
+                STUB_OUTCOME_COMPLETED,
+                STUB_OUTCOME_PASSED,
+                STUB_OUTCOME_COMPLETED,
+                STUB_OUTCOME_ACCEPTED,
+            ],
             FlowExecutionState::WaitingDelivery,
             FlowExecutionState::WaitingReview,
         ),
         (
             FlowExecutionState::WaitingDelivery,
-            &["completed", "completed", "accepted", "completed", "passed", "cleanup"],
+            &[
+                STUB_OUTCOME_COMPLETED,
+                STUB_OUTCOME_COMPLETED,
+                STUB_OUTCOME_ACCEPTED,
+                STUB_OUTCOME_COMPLETED,
+                STUB_OUTCOME_PASSED,
+                STUB_OUTCOME_CLEANUP,
+            ],
             FlowExecutionState::Completed,
             FlowExecutionState::Rejected,
         ),
         (
             FlowExecutionState::WaitingGateRetry,
-            &["completed", "completed", "accepted", "completed", "failed", "passed"],
+            &[
+                STUB_OUTCOME_COMPLETED,
+                STUB_OUTCOME_COMPLETED,
+                STUB_OUTCOME_ACCEPTED,
+                STUB_OUTCOME_COMPLETED,
+                STUB_OUTCOME_FAILED,
+                STUB_OUTCOME_PASSED,
+            ],
             FlowExecutionState::WaitingDelivery,
             FlowExecutionState::Rejected,
         ),
@@ -974,8 +1002,13 @@ async fn checkpoint_decisions_wait_for_untracked_driver_after_prior_driver_retur
         for approved in decisions {
             let directory = tempfile::tempdir().expect("flow data directory");
             let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("flow store"));
-            let review_rejection_outcomes: &[&str] =
-                &["completed", "completed", "accepted", "completed", "accepted"];
+            let review_rejection_outcomes: &[&str] = &[
+                STUB_OUTCOME_COMPLETED,
+                STUB_OUTCOME_COMPLETED,
+                STUB_OUTCOME_ACCEPTED,
+                STUB_OUTCOME_COMPLETED,
+                STUB_OUTCOME_ACCEPTED,
+            ];
             let selected_outcomes = if checkpoint == FlowExecutionState::WaitingReview && !approved
             {
                 review_rejection_outcomes

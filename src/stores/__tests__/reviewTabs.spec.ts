@@ -2164,12 +2164,12 @@ describe('auto-paging the files section', () => {
     expect(failed?.action?.label).toBe(BACKGROUND_TASK_COPY.retry)
 
     workspace.closeTab(id)
+    const beforeReopenRepositoryReads = commands.resolveReviewTabRepository.mock.calls.length
     const reopenedId = open()
     const reopened = review()
     reopened.request.baseOid = detail.request.baseOid
     reopened.request.changedFiles = 2
     commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: reopened })
-    const beforeReopenRepositoryReads = commands.resolveReviewTabRepository.mock.calls.length
     await reviews.load(reopenedId)
     const reopenedRepositoryReads = commands.resolveReviewTabRepository.mock.calls.length - beforeReopenRepositoryReads
     expect(reopenedRepositoryReads).toBe(1)

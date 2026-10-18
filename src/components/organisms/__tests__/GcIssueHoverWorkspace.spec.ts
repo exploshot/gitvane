@@ -379,6 +379,7 @@ describe('workspace issue integration', () => {
     await messages.act(previewFailure!.id)
     expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(2)
     expect(messages.items.some(item => item.id === previewFailure?.id)).toBe(false)
+    expect(useToastStore().items.filter(item => item.key.includes('issue-source:'))).toHaveLength(0)
     ipc.getIssueTrackerPreview.mockResolvedValueOnce({ status: 'ok', data: { kind: 'found', issue: {
       connectionId: 'work', issueId: 'NGG-2', summary: 'Issue', project: { key: 'NGG', name: 'GitVane', icon: null },
       issueType: null, state: null, priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null,
@@ -387,12 +388,14 @@ describe('workspace issue integration', () => {
     await wrapper.findAll('.issue-pill')[1]!.trigger('focus')
     await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
     await flushPromises()
+    const toastIdsBeforeOpen = useToastStore().items.map(item => item.id)
     document.querySelector<HTMLButtonElement>('[data-ui="issue-hover.open"]')!.click()
     await flushPromises()
     const openFailure = messages.items.find(item => item.text === REPOSITORY_ISSUES_COPY.trackerFailed)
     expect(openFailure?.action?.disabled?.()).toBe(false)
     expect(JSON.stringify(messages.items)).not.toContain('Issue URL was rejected')
-    expect(useToastStore().items).toHaveLength(0)
+    expect(useToastStore().items.map(item => item.id)).toEqual(toastIdsBeforeOpen)
+    expect(useToastStore().items.filter(item => item.key.includes('issue-source:'))).toHaveLength(0)
     ipc.openIssueTrackerIssue.mockResolvedValueOnce({ status: 'ok', data: null })
     await messages.act(openFailure!.id)
     expect(ipc.openIssueTrackerIssue).toHaveBeenCalledTimes(2)

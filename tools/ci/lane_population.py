@@ -48,6 +48,7 @@ EXPECTED_IGNORED_TESTS = {
         'session::live_guest_allocation_past_memory_ceiling_is_refused_and_vm_survives',
         'session::live_guest_large_stdout_survives_delayed_reader_in_order',
         'session::live_guest_egress_selected_model_package_and_denials_reach_run_stream',
+        'session::live_guest_delivers_inbox_doorbell_during_running_task',
         'share::live_guest_share_preserves_bytes_mode_and_mtime_and_refuses_escape_after_removal',
         'share::live_guest_share_transfer_times_real_repository_fixture',
     ),

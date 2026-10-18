@@ -213,7 +213,6 @@ pub struct FlowExecutionDriverLock {
     _lock: std::os::fd::OwnedFd,
 }
 
-#[cfg(unix)]
 const FLOW_EXECUTION_DRIVER_LOCK_OPERATION: &str = "sql_flow_execution_driver_lock";
 #[cfg(unix)]
 const FLOW_EXECUTION_DRIVER_LOCK_PREFIX: &str = "-flow-execution-";
@@ -224,6 +223,7 @@ const FLOW_EXECUTION_DRIVER_LOCK_SUFFIX: &str = ".lock";
 fn acquire_flow_execution_driver_lock(
     path: &Path,
     id: AgentRunId,
+    wait: bool,
 ) -> Result<Option<FlowExecutionDriverLock>> {
     use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 
@@ -235,7 +235,9 @@ fn acquire_flow_execution_driver_lock(
     crate::secure_fs::create_private_file(&lock_path)?;
     let lock = open(&lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
         .map_err(sql_err(FLOW_EXECUTION_DRIVER_LOCK_OPERATION, SQL_DATABASE_SUBJECT))?;
-    match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+    let operation =
+        if wait { FlockOperation::LockExclusive } else { FlockOperation::NonBlockingLockExclusive };
+    match flock(&lock, operation) {
         Ok(()) => Ok(Some(FlowExecutionDriverLock { _lock: lock })),
         Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
         Err(error) => {
@@ -248,6 +250,7 @@ fn acquire_flow_execution_driver_lock(
 fn acquire_flow_execution_driver_lock(
     _path: &Path,
     _id: AgentRunId,
+    _wait: bool,
 ) -> Result<Option<FlowExecutionDriverLock>> {
     Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
 }
@@ -298,7 +301,26 @@ impl SqlStore {
     ) -> Result<Option<FlowExecutionDriverLock>> {
         let id = AgentRunId::try_from(id.to_owned())
             .map_err(|_| Error::Flow { reason: FlowRejection::Identity })?;
-        acquire_flow_execution_driver_lock(&self.path, id)
+        acquire_flow_execution_driver_lock(&self.path, id, false)
+    }
+
+    pub async fn wait_for_flow_execution_driver_lock(
+        &self,
+        id: String,
+    ) -> Result<FlowExecutionDriverLock> {
+        let id = AgentRunId::try_from(id)
+            .map_err(|_| Error::Flow { reason: FlowRejection::Identity })?;
+        let path = self.path.clone();
+        tokio::task::spawn_blocking(move || acquire_flow_execution_driver_lock(&path, id, true))
+            .await
+            .map_err(|error| {
+                sql_failure(
+                    FLOW_EXECUTION_DRIVER_LOCK_OPERATION,
+                    SQL_DATABASE_SUBJECT,
+                    error.to_string(),
+                )
+            })??
+            .ok_or_else(|| Error::Flow { reason: FlowRejection::ExecutionUnavailable })
     }
 
     pub async fn lock_provider_repository(

@@ -14,7 +14,7 @@ use shared_types::flow::{FlowEdge, FlowNode, FlowNodeType};
 use shared_types::flow::{FlowExecution, FlowExecutionState, FlowNodeState, FlowPackage};
 use workspace_runtime::flow_execution::{self, FlowNodeResult, FlowNodeRunner, FlowProgress};
 use workspace_runtime::flow_live::{LiveWaitMode, await_live_work};
-use workspace_runtime::flow_service::FlowService;
+use workspace_runtime::flow_service::{FlowCheckpointBarrier, FlowService};
 use workspace_runtime::flows::{
     MAX_FLOW_AGENTS, MAX_FLOW_EDGES, MAX_FLOW_NODES, MAX_FLOW_RETRIES, MAX_FLOW_STEPS,
     MAX_FLOW_YAML_BYTES, built_in_definition, ensure_builtin, export_yaml, import_yaml,
@@ -1236,45 +1236,61 @@ async fn stop_acknowledges_blocked_live_work_in_each_phase() {
             effects: AtomicUsize::new(0),
             cleanups: AtomicUsize::new(0),
         });
-        let service = Arc::new(FlowService::new(
-            Arc::clone(&store),
-            Arc::clone(&runner) as Arc<dyn FlowNodeRunner>,
-        ));
+        let checkpoint_barrier = Arc::new(FlowCheckpointBarrier {
+            entered: Notify::new(),
+            release: Notify::new(),
+            approval_waiting: Notify::new(),
+        });
+        let service = Arc::new(
+            FlowService::new(Arc::clone(&store), Arc::clone(&runner) as Arc<dyn FlowNodeRunner>)
+                .with_checkpoint_barrier_for_test(Arc::clone(&checkpoint_barrier)),
+        );
         let id = built_in_definition().id;
         let mut driver = if phase == FlowNodeType::DeliveryIntegrate {
-            let review = service.start(id.clone(), 1, package()).await.expect("review checkpoint");
+            let starting_service = Arc::clone(&service);
+            let starting_id = id.clone();
+            let started =
+                tokio::spawn(
+                    async move { starting_service.start(starting_id, 1, package()).await },
+                );
+            tokio::time::timeout(PHASE_ENTRY_DEADLINE, checkpoint_barrier.entered.notified())
+                .await
+                .expect("review checkpoint published");
+            let reviews = store.list_flow_executions(id.clone()).await.expect("stored review");
+            assert_eq!(reviews.len(), 1);
+            let review = reviews[0].clone();
             assert_eq!(review.state, FlowExecutionState::WaitingReview);
-            assert_eq!(
-                store
-                    .get_flow_execution(review.id.clone())
-                    .await
-                    .expect("stored review checkpoint"),
-                review
-            );
-            let driver_lock = store
-                .try_lock_flow_execution_driver(&review.id)
-                .expect("inspect review driver lock")
-                .expect("review driver released before approval");
             assert!(
                 store
                     .try_lock_flow_execution_driver(&review.id)
-                    .expect("probe retained driver lock")
+                    .expect("review driver holds lock")
                     .is_none()
             );
-            assert!(matches!(
-                service.approve(review.id.clone(), review.revision).await,
-                Err(Error::Flow { reason: FlowRejection::Checkpoint })
-            ));
+            let approval_service = Arc::clone(&service);
+            let approval_id = review.id.clone();
+            let approval_revision = review.revision;
+            let approval = tokio::spawn(async move {
+                approval_service.approve(approval_id, approval_revision).await
+            });
+            tokio::time::timeout(
+                PHASE_ENTRY_DEADLINE,
+                checkpoint_barrier.approval_waiting.notified(),
+            )
+            .await
+            .expect("approval waits for prior driver");
+            assert!(!approval.is_finished());
             assert_eq!(
-                store
-                    .get_flow_execution(review.id.clone())
-                    .await
-                    .expect("review after refused approval"),
+                store.get_flow_execution(review.id.clone()).await.expect("review during wait"),
                 review
             );
-            drop(driver_lock);
-            let service = Arc::clone(&service);
-            tokio::spawn(async move { service.approve(review.id, review.revision).await })
+            checkpoint_barrier.release.notify_one();
+            let started_review = tokio::time::timeout(DRIVER_TEST_DEADLINE, started)
+                .await
+                .expect("review driver deadline")
+                .expect("review driver join")
+                .expect("review driver result");
+            assert_eq!(started_review, review);
+            approval
         } else {
             let service = Arc::clone(&service);
             let flow_id = id.clone();

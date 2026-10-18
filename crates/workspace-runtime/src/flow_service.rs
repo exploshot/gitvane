@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
+#[cfg(feature = "test-support")]
+use tokio::sync::Notify;
 use tokio::sync::watch;
 
 use crate::flow_execution::{self, FlowNodeRunner, FlowProgress};
@@ -21,6 +23,15 @@ fn now_ms() -> Result<i64> {
 pub struct FlowService {
     store: Arc<store::SqlStore>,
     runner: Arc<dyn FlowNodeRunner>,
+    #[cfg(feature = "test-support")]
+    checkpoint_barrier: Option<Arc<FlowCheckpointBarrier>>,
+}
+
+#[cfg(feature = "test-support")]
+pub struct FlowCheckpointBarrier {
+    pub entered: Notify,
+    pub release: Notify,
+    pub approval_waiting: Notify,
 }
 
 struct Driver {
@@ -149,7 +160,18 @@ impl FlowProgress for StoreProgress {
 
 impl FlowService {
     pub fn new(store: Arc<store::SqlStore>, runner: Arc<dyn FlowNodeRunner>) -> Self {
-        Self { store, runner }
+        Self {
+            store,
+            runner,
+            #[cfg(feature = "test-support")]
+            checkpoint_barrier: None,
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_checkpoint_barrier_for_test(mut self, barrier: Arc<FlowCheckpointBarrier>) -> Self {
+        self.checkpoint_barrier = Some(barrier);
+        self
     }
 
     async fn unavailable_execution(&self, id: String) -> Result<FlowExecution> {
@@ -225,6 +247,14 @@ impl FlowService {
             now_ms()?,
         )
         .await;
+        #[cfg(feature = "test-support")]
+        if driven.is_ok()
+            && execution.state == FlowExecutionState::WaitingReview
+            && let Some(barrier) = &self.checkpoint_barrier
+        {
+            barrier.entered.notify_one();
+            barrier.release.notified().await;
+        }
         let settled = self.settle_drive(execution, driven).await;
         driver.acknowledge(&settled);
         settled
@@ -289,16 +319,48 @@ impl FlowService {
     }
 
     pub async fn approve(&self, id: String, expected_revision: u64) -> Result<FlowExecution> {
+        let current = self.get(id.clone()).await?;
         if matches!(
-            self.get(id.clone()).await?.state,
+            current.state,
             FlowExecutionState::Interrupted | FlowExecutionState::Unavailable
         ) {
             return self.resume(id, expected_revision).await;
         }
-        let lock = self
-            .store
-            .try_lock_flow_execution_driver(&id)?
-            .ok_or_else(|| rejected(FlowRejection::Checkpoint))?;
+        let active = if current.state == FlowExecutionState::WaitingReview {
+            active_driver(&id)?
+        } else {
+            None
+        };
+        let lock = match self.store.try_lock_flow_execution_driver(&id)? {
+            Some(lock) => {
+                drop(active);
+                lock
+            }
+            None if current.state == FlowExecutionState::WaitingReview => {
+                let driver = active.ok_or_else(|| rejected(FlowRejection::Checkpoint))?;
+                let mut finished = driver.finished.subscribe();
+                drop(driver);
+                #[cfg(feature = "test-support")]
+                if let Some(barrier) = &self.checkpoint_barrier {
+                    barrier.approval_waiting.notify_one();
+                }
+                loop {
+                    match *finished.borrow_and_update() {
+                        Some(true) => break,
+                        Some(false) => {
+                            return Err(rejected(FlowRejection::ExecutionUnavailable));
+                        }
+                        None => {}
+                    }
+                    finished
+                        .changed()
+                        .await
+                        .map_err(|_| rejected(FlowRejection::ExecutionUnavailable))?;
+                }
+                self.store.wait_for_flow_execution_driver_lock(id.clone()).await?
+            }
+            None => return Err(rejected(FlowRejection::Checkpoint)),
+        };
         self.approve_with_driver_lock(id, expected_revision, lock).await
     }
 

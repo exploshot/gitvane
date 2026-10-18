@@ -213,7 +213,7 @@ describe('GcPrDiffViewer', () => {
     finish({ status: 'error', error: { code: 'store', message: 'Draft storage is full' } })
     await saving
     await flushPromises()
-    expect(fail).toHaveBeenCalledWith(taskId, 'Draft storage is full', null, false, undefined, undefined, false)
+    expect(fail).toHaveBeenCalledWith(taskId, 'Draft storage is full', null, false, undefined, false, undefined)
     expect(settle).not.toHaveBeenCalledWith(taskId)
     expect(tasks.failures.some(failure => failure.message === 'Draft storage is full')).toBe(true)
     const failures = useMessagesStore().items.filter(item => item.text === 'Draft storage is full')

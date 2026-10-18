@@ -881,7 +881,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         } })
       if (kind === REVIEW_FAILURE_SOURCE.analysis) useBackgroundTasksStore().recordFailure({
         kind: 'review-analysis', subject: `${review.fullPath}#${review.number}`, identityKey: key,
-      }, failure.message, { available: canRetry, run: () => { void update.retry() } }, false, failure.code, key)
+      }, failure.message, { available: canRetry, run: () => { void update.retry() } }, false, failure.code, false, key)
       this.failureScopes[key] = { scopeKey }
     },
     async requestFailedPages(ordinals: readonly number[], retry: boolean, refreshed = false): Promise<void> {
@@ -975,7 +975,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
                 identityKey: failureKey }, failure.message, {
                 available: () => this.activeReview !== null && sameReview(this.activeReview, review),
                 run: () => { void this.retryTrackedAnalysis(review, headOid) },
-              }, false, failure.code, failureKey)
+              }, false, failure.code, false, failureKey)
             } else tasks.settle(taskId)
           }
         } finally {
@@ -1361,7 +1361,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
               if (this.active.manifest !== null && this.active.manifest.scope.headOid === manifest.scope.headOid
                 && useMessagesStore().items.some(item => item.key === pageOwnerKey)) await this.requestPage(ordinal, true, true)
             })() },
-          } : null, false, record.pageErrorCodes[ordinal], pageOwnerKey)
+          } : null, false, record.pageErrorCodes[ordinal], false, pageOwnerKey)
         }
       } finally {
         if (record.pageTaskIds[ordinal] === taskId) {
@@ -1885,7 +1885,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         tasks.fail(taskId, message, {
           available: () => this.activeScopeKey === scopeKey && this.diffGeneration === generation,
           run: () => { void this.selectAnchor(anchor, fileId) },
-        }, record.review === null, code, record.review === null
+        }, record.review === null, code, false, record.review === null
           ? undefined : failureMessageKey(record.review, failureSource(REVIEW_FAILURE_SOURCE.fileDiff, fileId),
             scopeKey, scope.headOid))
       }

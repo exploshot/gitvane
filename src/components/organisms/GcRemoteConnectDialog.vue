@@ -243,7 +243,7 @@ async function attemptConnect(requestedDraft: RemoteConnectDraft = draft.value,
       else {
         const retry = () => attemptConnect(attemptedDraft, legacyPath)
         backgroundTasks.fail(task, copy.catalogEmpty, retryAlways(() => { void retry() }), false,
-          REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, catalogKey)
+          REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, false, catalogKey)
         useMessagesStore().add({ key: catalogKey, identity: { kind: 'remote-connect', subject: catalogKey },
           failure: { kind: 'remote-connect', code: REMOTE_SESSION_UNAVAILABLE_ERROR_CODE,
             repository: attemptedDraft.path }, severity: 'error', source: copy.connectFailed, text: copy.catalogEmpty,

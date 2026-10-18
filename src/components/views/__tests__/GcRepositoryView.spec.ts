@@ -2425,7 +2425,7 @@ it('registers one workspace restore task and one message for a failed read', asy
   const restoreCall = begin.mock.calls.findIndex(([start]) => start.kind === 'workspace-restore')
   expect(fail).toHaveBeenCalledWith(begin.mock.results[restoreCall]?.value, expect.stringContaining('Storage offline'),
     expect.objectContaining({ available: expect.any(Function), run: expect.any(Function) }),
-    false, undefined, expect.stringContaining('/toast-repo'), false)
+    false, undefined, false, expect.stringContaining('/toast-repo'))
   expect(fail.mock.calls.filter(([id]) => id === begin.mock.results[restoreCall]?.value)).toHaveLength(1)
   expect(tasks.tasks.filter(task => task.kind === 'workspace-restore')).toHaveLength(0)
   const restoreFailures = tasks.failures.filter(entry => entry.kind === 'workspace-restore')

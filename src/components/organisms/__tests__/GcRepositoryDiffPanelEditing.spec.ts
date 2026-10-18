@@ -125,7 +125,7 @@ describe('working file editing in the diff panel', () => {
     await flushPromises()
     expect(read).toHaveBeenCalledTimes(1)
     expect(readWorkingFile).toHaveBeenCalledWith(base.repoPath, base.path)
-    expect(fail).toHaveBeenCalledWith(taskId, 'File unavailable', null, false, undefined, undefined, false)
+    expect(fail).toHaveBeenCalledWith(taskId, 'File unavailable', null, false, undefined, false, undefined)
     expect(settle).not.toHaveBeenCalledWith(taskId)
     expect(tasks.failures.some(failure => failure.message === 'File unavailable')).toBe(true)
     expect(wrapper.find(ERROR).exists()).toBe(false)

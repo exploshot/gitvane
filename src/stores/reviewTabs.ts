@@ -531,7 +531,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
             if (tab !== null) void this.openJobLog(tab.id, checkId, jobId, true)
           },
         },
-          false, code, failureKey)
+          false, code, false, failureKey)
       }
       try {
         const result = await readJobLog({ repository: repository(record.context), checkId: jobId, searchQuery: null },

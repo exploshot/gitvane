@@ -607,7 +607,8 @@ describe('pull request inbox store', () => {
       identity: { kind: 'pr-inbox-status-refresh', subject: 'reviewRequested' },
       severity: 'error', source: PR_INBOX_COPY.tabs, text: PR_INBOX_COPY.operationFailed })
     expect(messages.items).toHaveLength(2)
-    expect(toasts.items).toHaveLength(2)
+    expect(toasts.items).toHaveLength(1)
+    expect(toasts.items[0]?.key).toBe('unrelated-status-refresh')
 
     await store.refreshAccountStatuses()
 

@@ -315,7 +315,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         tasks.fail(taskId, message, {
           available: () => this.repoPath === repoPath,
           run: () => { void this.load(repoPath) },
-        }, false, code, messageKey)
+        }, false, code, false, messageKey)
         messages.add({ key: messageKey, identity: { kind: 'localPullRequests',
           subject: JSON.stringify([repoPath, LOCAL_PULL_REQUEST_LOAD_MESSAGE_KEY]) },
           failure: { kind: 'localPullRequests', code, repository: repoPath },

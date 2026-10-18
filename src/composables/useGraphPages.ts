@@ -103,7 +103,7 @@ export function useGraphPages() {
       reportFailure(message, context, retry, messageKey)
       useBackgroundTasksStore().recordFailure(source, message, {
         available, run: () => { void retry() },
-      }, false, code, messageKey)
+      }, false, code, false, messageKey)
     }
     const resolved = () => {
       error.value = null

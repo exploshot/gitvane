@@ -19,6 +19,7 @@ use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, microvm::ResidueKin
 use shared_types::agent_runtime::{AgentRunId, IsolationClass, RunAttempt};
 #[cfg(target_os = "linux")]
 use shared_types::microvm::{GuestArchitecture, MicroVmState, SessionDescription};
+use store::AgentEnvironmentCache;
 #[cfg(target_os = "linux")]
 use store::MicroVmRecord;
 
@@ -26,10 +27,13 @@ const SESSION_A: &str = "0123456789abcdef0123456789abcdef";
 const SESSION_B: &str = "fedcba9876543210fedcba9876543210";
 const SESSION_C: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SCRATCH_BYTES: u64 = 4096;
+const EXT4_SUPERBLOCK_OFFSET: u64 = 1024;
 const OVER_CEILING_BYTES: u64 = 65 * 1024 * 1024 * 1024;
 const BASE_BYTES: &[u8] = b"small fake ext4 rootfs";
 const STAT_BLOCK_BYTES: u64 = 512;
 const LIVE_SCRATCH_BYTES: u64 = 512 * 1024 * 1024;
+const CACHE_KEY: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const CACHE_STAGE_CHILD: &str = "GITVANE_CACHE_STAGE_CHILD";
 
 fn session(value: &str) -> MicroVmSessionId {
     MicroVmSessionId::try_from(value.to_owned()).expect("session ID")
@@ -103,6 +107,47 @@ fn create_discard_round_trip() {
     assert!(layer.discard().expect("discard").is_empty());
     assert!(!temp.path().join("scratch").join(SESSION_A).exists());
     assert!(second.discard().expect("second discard").is_empty());
+}
+
+#[test]
+fn environment_publish_stages_inside_cache_root() {
+    if let Some(path) = std::env::var_os(CACHE_STAGE_CHILD) {
+        let path = PathBuf::from(path);
+        let system_temp = path.join("system-temp");
+        let data = path.join("data");
+        let cache = AgentEnvironmentCache::open(&data).expect("cache");
+        let cache_root = data.join("agent-environment-cache");
+        let stage = cache.stage_image().expect("stage image");
+        assert_eq!(stage.path().parent(), Some(cache_root.as_path()));
+        assert_eq!(
+            fs::metadata(stage.path()).expect("stage metadata").dev(),
+            fs::metadata(&cache_root).expect("cache metadata").dev()
+        );
+        assert_eq!(fs::read_dir(&system_temp).expect("system temp").count(), 0);
+        drop(stage);
+        let scratch_root = root(&path.join("scratch"));
+        let base_image = base(&path.join("base.img"));
+        let layer = ScratchLayer::create(&session(SESSION_A), &scratch_root, &base_image, quota())
+            .expect("scratch layer");
+        layer.publish_environment(&cache, CACHE_KEY).expect("publish environment");
+        assert!(cache.contains(CACHE_KEY).expect("published image"));
+        assert_eq!(fs::read_dir(&system_temp).expect("system temp").count(), 0);
+        assert!(layer.discard().expect("discard").is_empty());
+        return;
+    }
+    let temp = temp();
+    let system_temp = temp.path().join("system-temp");
+    fs::create_dir(&system_temp).expect("system temp");
+    fs::set_permissions(&system_temp, fs::Permissions::from_mode(0o500)).expect("deny temp writes");
+    let status = Command::new(std::env::current_exe().expect("test executable"))
+        .arg("environment_publish_stages_inside_cache_root")
+        .arg("--nocapture")
+        .env(CACHE_STAGE_CHILD, temp.path())
+        .env("TMPDIR", &system_temp)
+        .status()
+        .expect("child status");
+    assert!(status.success());
+    assert_eq!(fs::read_dir(&system_temp).expect("system temp").count(), 0);
 }
 
 #[test]
@@ -514,6 +559,42 @@ fn killed_native_guest_reconciles_layer_and_inventories_files() {
 }
 
 #[test]
+fn blank_scratch_has_zero_usage_before_first_guest_task() {
+    let temp = temp();
+    let root = root(&temp.path().join("scratch"));
+    let base = base(&temp.path().join("base.img"));
+    let layer = ScratchLayer::create(&session(SESSION_A), &root, &base, quota()).expect("create");
+    assert_eq!(layer.used_bytes().expect("blank usage"), 0);
+    assert_eq!(
+        ScratchLayer::recorded_used_bytes(&session(SESSION_A), &layer.scratch_path())
+            .expect("recorded blank usage"),
+        0
+    );
+    let mut disk =
+        fs::OpenOptions::new().write(true).open(layer.scratch_path()).expect("scratch disk");
+    use std::io::{Seek, SeekFrom};
+    disk.seek(SeekFrom::Start(EXT4_SUPERBLOCK_OFFSET)).expect("superblock");
+    disk.write_all(&[1]).expect("partial superblock");
+    assert!(layer.used_bytes().is_err());
+    assert!(layer.discard().expect("discard").is_empty());
+}
+
+#[test]
+fn zero_superblock_with_data_at_end_has_no_valid_usage() {
+    let temp = temp();
+    let root = root(&temp.path().join("scratch"));
+    let base = base(&temp.path().join("base.img"));
+    let layer = ScratchLayer::create(&session(SESSION_A), &root, &base, quota()).expect("create");
+    let mut disk = layer.scratch_device().file().try_clone().expect("disk");
+    use std::io::{Seek, SeekFrom};
+    disk.seek(SeekFrom::Start(SCRATCH_BYTES - 1)).expect("end of scratch");
+    disk.write_all(&[1]).expect("write outside superblock");
+    assert!(layer.used_bytes().is_err());
+    assert!(ScratchLayer::recorded_used_bytes(&session(SESSION_A), &layer.scratch_path()).is_err());
+    assert!(layer.discard().expect("discard").is_empty());
+}
+
+#[test]
 fn scratch_usage_reads_ext4_blocks_and_rejects_invalid_counts() {
     let temp = temp();
     let root = root(&temp.path().join("scratch"));
@@ -521,21 +602,20 @@ fn scratch_usage_reads_ext4_blocks_and_rejects_invalid_counts() {
     let layer = ScratchLayer::create(&session(SESSION_A), &root, &base, quota()).expect("create");
     let mut disk = layer.scratch_device().file().try_clone().expect("disk");
     use std::io::{Seek, SeekFrom};
-    const SUPERBLOCK_OFFSET: u64 = 1024;
     const BLOCK_COUNT_OFFSET: u64 = 4;
     const FREE_COUNT_OFFSET: u64 = 12;
     const BLOCK_SIZE_OFFSET: u64 = 24;
     const MAGIC_OFFSET: u64 = 56;
-    disk.seek(SeekFrom::Start(SUPERBLOCK_OFFSET + BLOCK_COUNT_OFFSET)).expect("blocks");
+    disk.seek(SeekFrom::Start(EXT4_SUPERBLOCK_OFFSET + BLOCK_COUNT_OFFSET)).expect("blocks");
     disk.write_all(&4_u32.to_le_bytes()).expect("blocks");
-    disk.seek(SeekFrom::Start(SUPERBLOCK_OFFSET + FREE_COUNT_OFFSET)).expect("free");
+    disk.seek(SeekFrom::Start(EXT4_SUPERBLOCK_OFFSET + FREE_COUNT_OFFSET)).expect("free");
     disk.write_all(&3_u32.to_le_bytes()).expect("free");
-    disk.seek(SeekFrom::Start(SUPERBLOCK_OFFSET + BLOCK_SIZE_OFFSET)).expect("block size");
+    disk.seek(SeekFrom::Start(EXT4_SUPERBLOCK_OFFSET + BLOCK_SIZE_OFFSET)).expect("block size");
     disk.write_all(&0_u32.to_le_bytes()).expect("block size");
-    disk.seek(SeekFrom::Start(SUPERBLOCK_OFFSET + MAGIC_OFFSET)).expect("magic");
+    disk.seek(SeekFrom::Start(EXT4_SUPERBLOCK_OFFSET + MAGIC_OFFSET)).expect("magic");
     disk.write_all(&[0x53, 0xef]).expect("magic");
     assert_eq!(layer.used_bytes().expect("initial usage"), 1024);
-    disk.seek(SeekFrom::Start(SUPERBLOCK_OFFSET + FREE_COUNT_OFFSET)).expect("free");
+    disk.seek(SeekFrom::Start(EXT4_SUPERBLOCK_OFFSET + FREE_COUNT_OFFSET)).expect("free");
     disk.write_all(&2_u32.to_le_bytes()).expect("free");
     assert_eq!(layer.used_bytes().expect("grown usage"), 2048);
     assert_eq!(
@@ -543,7 +623,7 @@ fn scratch_usage_reads_ext4_blocks_and_rejects_invalid_counts() {
             .expect("recorded usage"),
         2048
     );
-    disk.seek(SeekFrom::Start(SUPERBLOCK_OFFSET + FREE_COUNT_OFFSET)).expect("free");
+    disk.seek(SeekFrom::Start(EXT4_SUPERBLOCK_OFFSET + FREE_COUNT_OFFSET)).expect("free");
     disk.write_all(&5_u32.to_le_bytes()).expect("invalid free");
     assert!(layer.used_bytes().is_err());
     assert!(layer.discard().expect("discard").is_empty());

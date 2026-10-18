@@ -3,6 +3,8 @@ use crate::agent_author::{
     prepare_author_worktree,
 };
 use crate::agent_bus::BusService;
+#[cfg(feature = "test-support")]
+use crate::agent_environment::AgentEnvironmentPlan;
 use crate::agent_environment::{runtime_environment_plan, stage_agent_environment};
 use crate::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
 use crate::jobs::{GitScheduler, MutationInterruption};
@@ -341,6 +343,8 @@ pub struct RunServices {
     retained_outputs: Arc<AsyncMutex<HashMap<AgentRunId, VecDeque<Arc<OutputSlot>>>>>,
     idle_wakes: Arc<AsyncMutex<HashSet<AgentRunId>>>,
     history_root: Option<PathBuf>,
+    #[cfg(feature = "test-support")]
+    environment_plan_override: Option<(AgentEnvironmentPlan, PathBuf)>,
     granted_only: bool,
     paused_proofs: Arc<AsyncMutex<HashMap<AgentRunId, RunnerStopReport>>>,
     #[cfg(feature = "test-support")]
@@ -522,6 +526,8 @@ impl RunServices {
             retained_outputs: Arc::new(AsyncMutex::new(HashMap::new())),
             idle_wakes: Arc::new(AsyncMutex::new(HashSet::new())),
             history_root: None,
+            #[cfg(feature = "test-support")]
+            environment_plan_override: None,
             granted_only: false,
             paused_proofs: Arc::new(AsyncMutex::new(HashMap::new())),
             #[cfg(feature = "test-support")]
@@ -1033,6 +1039,16 @@ impl RunServices {
         self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&self.store), Arc::clone(&runner)));
         self.runner = runner;
         self.runner_configured = true;
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_environment_plan_for_test(
+        mut self,
+        plan: AgentEnvironmentPlan,
+        data_dir: PathBuf,
+    ) -> Self {
+        self.environment_plan_override = Some((plan, data_dir));
         self
     }
 
@@ -3010,18 +3026,30 @@ impl RunServices {
             .to_str()
             .ok_or_else(|| run_error(AgentRunError::EnvironmentRepositoryUnavailable))?;
         let head = git_engine::get_repository_status(worktree_path)?.head_sha;
-        let plan = match head.as_deref() {
-            Some(head) => runtime_environment_plan(
+        #[cfg(feature = "test-support")]
+        let override_plan = self.environment_plan_override.as_ref();
+        #[cfg(not(feature = "test-support"))]
+        let override_plan: Option<&(
+            crate::agent_environment::AgentEnvironmentPlan,
+            PathBuf,
+        )> = None;
+        let data_dir = match override_plan {
+            Some((_, path)) => path.clone(),
+            None => crate::app_data::app_data_dir()?,
+        };
+        let plan = match (head.as_deref(), override_plan) {
+            (Some(_), Some((plan, _))) => Some(plan.clone()),
+            (Some(head), None) => runtime_environment_plan(
                 worktree_path,
                 head,
                 &prepared.run.repository_id,
-                &crate::app_data::app_data_dir()?,
+                &data_dir,
             )?,
-            None => None,
+            (None, _) => None,
         };
         let environment = plan
             .map(|plan| -> Result<AgentEnvironmentRun> {
-                let cache = store::AgentEnvironmentCache::open(&crate::app_data::app_data_dir()?)?;
+                let cache = store::AgentEnvironmentCache::open(&data_dir)?;
                 let staged_inputs = if plan.config.setup.commands.is_empty() {
                     None
                 } else {
@@ -3055,6 +3083,16 @@ impl RunServices {
                 })
             })
             .transpose()?;
+        let restored_environment_key = match environment.as_ref() {
+            Some(environment) if prepared.run.required_isolation == IsolationClass::MicroVm => {
+                let capacity =
+                    crate::agent_run_microvm::configured_resource_limits()?.scratch_bytes();
+                let key =
+                    AgentEnvironmentRun::scratch_snapshot_key(&environment.snapshot_key, capacity);
+                environment.cache.select_setup_snapshot(&key)?
+            }
+            _ => None,
+        };
         launch.profile =
             Arc::new(launch.profile.as_ref().clone().with_working_directory(directory.directory()));
         let common_directory = File::from(
@@ -3122,7 +3160,7 @@ impl RunServices {
             lane_launch,
             guest_mcp,
             environment,
-            restored_environment_key: None,
+            restored_environment_key,
         };
         let (record, handle) = Box::pin(self.lifecycle.start(
             run_id,

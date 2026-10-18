@@ -57,6 +57,7 @@ const PREFIXED_GHES_API_ORIGIN: &str = "https://ghes.internal/prefix/api/v3";
 const PREFIXED_GHES_WEB_ORIGIN: &str = "https://ghes.internal/prefix";
 const SEARCH_ENDPOINT: &str = "/search/{value}";
 const REPOSITORY_ENDPOINT: &str = "/repos/{value}/{value}";
+static OBSERVATION_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 struct ScriptedTransport {
     replies: Mutex<VecDeque<TransportResult>>,
@@ -560,6 +561,7 @@ async fn queued_github_page_is_refused_after_account_cooloff_begins() {
 
 #[tokio::test]
 async fn rate_limit_observation_records_the_resource_and_endpoint_template() {
+    let _observation_lock = OBSERVATION_TEST_LOCK.lock().await;
     let scope = github_scope("observation");
     let transport = ScriptedTransport::new(vec![reply(
         StatusCode::OK,
@@ -590,6 +592,7 @@ async fn rate_limit_observation_records_the_resource_and_endpoint_template() {
 
 #[tokio::test]
 async fn prefixed_enterprise_search_cool_off_refuses_repeat_search_and_permits_core() {
+    let _observation_lock = OBSERVATION_TEST_LOCK.lock().await;
     let scope = AccountScope::new(
         ProviderInstance::new(
             ProviderKind::GitHub,
@@ -630,6 +633,7 @@ async fn prefixed_enterprise_search_cool_off_refuses_repeat_search_and_permits_c
 
 #[tokio::test]
 async fn graphql_cool_off_refuses_repeat_graphql_and_permits_core() {
+    let _observation_lock = OBSERVATION_TEST_LOCK.lock().await;
     let scope = github_scope("graphql-cooloff");
     let transport = ScriptedTransport::new(vec![
         reply(StatusCode::FORBIDDEN, "rate limit exceeded", &[("x-ratelimit-remaining", "0")]),
@@ -655,6 +659,7 @@ async fn graphql_cool_off_refuses_repeat_graphql_and_permits_core() {
 
 #[tokio::test]
 async fn code_search_cool_off_refuses_repeat_code_search_and_permits_core() {
+    let _observation_lock = OBSERVATION_TEST_LOCK.lock().await;
     let scope = github_scope("code-search-cooloff");
     let transport = ScriptedTransport::new(vec![
         reply(StatusCode::FORBIDDEN, "rate limit exceeded", &[("x-ratelimit-remaining", "0")]),
@@ -677,6 +682,7 @@ async fn code_search_cool_off_refuses_repeat_code_search_and_permits_core() {
 
 #[tokio::test]
 async fn route_word_owner_and_repository_names_are_redacted_in_observation_endpoint() {
+    let _observation_lock = OBSERVATION_TEST_LOCK.lock().await;
     let scope = github_scope("route-word-observation");
     let replies =
         ROUTE_WORD_REPOSITORIES.iter().map(|_| reply(StatusCode::OK, "{}", &[])).collect();
@@ -699,6 +705,7 @@ async fn route_word_owner_and_repository_names_are_redacted_in_observation_endpo
 
 #[tokio::test]
 async fn canonical_repository_route_is_preserved_in_observation_endpoint() {
+    let _observation_lock = OBSERVATION_TEST_LOCK.lock().await;
     let scope = github_scope("canonical-observation");
     let transport = ScriptedTransport::new(vec![reply(StatusCode::OK, "{}", &[])]);
     let api = client(&scope, transport);

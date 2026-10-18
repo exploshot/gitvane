@@ -202,10 +202,11 @@ fn resource_setting_error() -> Error {
 }
 
 pub fn configured_resource_limits() -> Result<ResourceLimits> {
+    let scratch_bytes = resource_setting(SCRATCH_BYTES_ENV, DEFAULT_SCRATCH_BYTES)?;
     ResourceLimits::new(
         resource_setting(VCPUS_ENV, DEFAULT_VCPUS)?,
         resource_setting(MEMORY_BYTES_ENV, DEFAULT_MEMORY_BYTES)?,
-        resource_setting(SCRATCH_BYTES_ENV, DEFAULT_SCRATCH_BYTES)?,
+        scratch_bytes,
         resource_setting(OUTPUT_BYTES_ENV, DEFAULT_OUTPUT_BYTES)?,
         Duration::from_secs(resource_setting(RUNTIME_SECONDS_ENV, DEFAULT_RUNTIME.as_secs())?),
     )
@@ -473,6 +474,7 @@ impl MicroVmBundle {
                 scratch_bytes: PROBE_SCRATCH_BYTES,
             },
             held_share: None,
+            restored_source: None,
             read_only_share: false,
         })?;
         let handle = LinuxBackend::start(&plan, &sidecars, self.artifacts.runtime_directory())?;

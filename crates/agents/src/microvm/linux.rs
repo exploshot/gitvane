@@ -34,7 +34,7 @@ use url::Url;
 use super::backend::{
     BackendDriver, BackendHandle, ConsoleTail, Device, DevicePlan, GuestExitFuture,
     KERNEL_COMMAND_LINE, ShareBinding, SnapshotFallbackReason, VmStartKind, VmStartTiming,
-    VmStream, copy_sparse,
+    VmStream, copy_sparse, disk_digest, restore_scratch_source,
 };
 
 const MANIFEST: &str = "manifest.json";
@@ -559,14 +559,25 @@ impl LinuxBackend {
         let virtio_profile_required = host.require_apparmor_profile(APPARMOR_VIRTIO)?;
         let vm_profile_required = host.require_apparmor_profile(APPARMOR_CLOUD)?;
         let session_id = plan.session_id().clone();
-        let snapshot = prepare_snapshot(
-            plan,
-            sidecars,
-            runtime_dir,
-            host,
-            virtio_profile_required,
-            vm_profile_required,
-        )?;
+        let snapshot = if plan.restored_setup() {
+            restore_scratch_source(plan)?;
+            SnapshotDecision::Fallback(SnapshotFallbackReason::RestoredSetup)
+        } else {
+            prepare_snapshot(
+                plan,
+                sidecars,
+                runtime_dir,
+                host,
+                virtio_profile_required,
+                vm_profile_required,
+            )?
+        };
+        let snapshot = match snapshot {
+            SnapshotDecision::Ready { path, .. } if !snapshot_setup_matches(plan, &path)? => {
+                SnapshotDecision::Fallback(plan.scratch_mismatch_reason())
+            }
+            decision => decision,
+        };
         let directory = private_runtime_dir(runtime_dir, session_id.as_str(), &session_id)?;
         let mut driver = LinuxDriver {
             session_id: session_id.clone(),
@@ -585,6 +596,7 @@ impl LinuxBackend {
                 if snapshot.path().is_none() || matches!(error, Error::MicroVmRefused { .. }) {
                     return Err(error);
                 }
+                super::backend::restore_scratch_source(plan)?;
                 let directory = private_runtime_dir(runtime_dir, session_id.as_str(), &session_id)?;
                 driver = LinuxDriver {
                     session_id: session_id.clone(),
@@ -769,6 +781,10 @@ fn prepare_snapshot(
     pristine_scratch
         .set_len(plan.scratch_bytes())
         .map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
+    copy_sparse(plan.scratch_source(), &pristine_scratch, plan.session_id())?;
+    if disk_digest(&pristine_scratch, plan.session_id())? != plan.scratch_digest() {
+        return Ok(SnapshotDecision::Fallback(plan.scratch_mismatch_reason()));
+    }
     let mut template = LinuxDriver {
         session_id: plan.session_id().clone(),
         console_tail: Arc::new(ConsoleTail::new(plan.session_id().clone())),
@@ -782,15 +798,27 @@ fn prepare_snapshot(
         template.cleanup(Duration::ZERO, false)?;
         return Err(error);
     }
-    let captured = (|| -> Result<()> {
+    let captured = (|| -> Result<Option<SnapshotFallbackReason>> {
         template.await_guest_ready()?;
-        send_api_request(&template.paths.api, SNAPSHOT_PAUSE_REQUEST, plan.session_id())?;
+        match send_api_request(&template.paths.api, SNAPSHOT_PAUSE_REQUEST, plan.session_id()) {
+            Ok(()) => {}
+            Err(Error::MicroVmFailed { stage: MicroVmStage::Boot, .. }) => {
+                return Ok(Some(SnapshotFallbackReason::CaptureFailed));
+            }
+            Err(error) => return Err(error),
+        }
         let destination = pending.path().join(SNAPSHOT_DATA);
         let body = serde_json::to_vec(&serde_json::json!({
             "destination_url": snapshot_url(&destination, plan.session_id())?
         }))
         .map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
-        send_snapshot_request(&template.paths.api, &body, plan.session_id())?;
+        match send_snapshot_request(&template.paths.api, &body, plan.session_id()) {
+            Ok(()) => {}
+            Err(Error::MicroVmFailed { stage: MicroVmStage::Boot, .. }) => {
+                return Ok(Some(SnapshotFallbackReason::CaptureFailed));
+            }
+            Err(error) => return Err(error),
+        }
         std::fs::set_permissions(
             &destination,
             std::fs::Permissions::from_mode(SNAPSHOT_DIRECTORY_MODE),
@@ -804,7 +832,7 @@ fn prepare_snapshot(
             .map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
         }
         if !snapshot_files_valid(pending.path(), plan.session_id())? {
-            return Err(failed(MicroVmStage::Boot, plan.session_id()));
+            return Ok(Some(SnapshotFallbackReason::Invalid));
         }
         for path in [
             pending.path().join(SNAPSHOT_SCRATCH),
@@ -813,16 +841,16 @@ fn prepare_snapshot(
             pending.path().join(SNAPSHOT_DATA).join(SNAPSHOT_MEMORY),
         ] {
             if file_contains(&path, plan.session_id().as_str().as_bytes())? {
-                return Err(failed(MicroVmStage::Boot, plan.session_id()));
+                return Ok(Some(SnapshotFallbackReason::TaskMaterial));
             }
         }
-        Ok(())
+        Ok(None)
     })();
     template.cleanup(Duration::ZERO, false)?;
     match captured {
-        Ok(()) => {}
-        Err(error @ Error::MicroVmRefused { .. }) => return Err(error),
-        Err(_) => return Ok(SnapshotDecision::Fallback(SnapshotFallbackReason::CaptureFailed)),
+        Ok(None) => {}
+        Ok(Some(reason)) => return Ok(SnapshotDecision::Fallback(reason)),
+        Err(error) => return Err(error),
     }
     let pending_name =
         pending.path().file_name().ok_or_else(|| failed(MicroVmStage::Boot, plan.session_id()))?;
@@ -833,7 +861,7 @@ fn prepare_snapshot(
         Err(_) if snapshot_files_valid(&cache, plan.session_id())? => {
             Ok(SnapshotDecision::Ready { path: cache.join(SNAPSHOT_DATA), built_now: false })
         }
-        Err(_) => Ok(SnapshotDecision::Fallback(SnapshotFallbackReason::CaptureFailed)),
+        Err(_) => Err(failed(MicroVmStage::Boot, plan.session_id())),
     }
 }
 
@@ -877,6 +905,13 @@ fn snapshot_files_valid(root: &Path, session: &MicroVmSessionId) -> Result<bool>
         checked += 1;
     }
     Ok(checked == expected)
+}
+
+fn snapshot_setup_matches(plan: &DevicePlan, snapshot: &Path) -> Result<bool> {
+    let cache = snapshot.parent().ok_or_else(|| failed(MicroVmStage::Boot, plan.session_id()))?;
+    let image = File::open(cache.join(SNAPSHOT_SCRATCH))
+        .map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
+    Ok(disk_digest(&image, plan.session_id())? == plan.scratch_digest())
 }
 
 fn send_api_request(path: &Path, request: &[u8], session: &MicroVmSessionId) -> Result<()> {
@@ -1097,6 +1132,9 @@ impl LinuxDriver {
             return Err(failed(MicroVmStage::Boot, &self.session_id));
         }
         copy_sparse(&source, scratch, &self.session_id)?;
+        if disk_digest(scratch, &self.session_id)? != plan.scratch_digest() {
+            return Err(failed(MicroVmStage::Boot, &self.session_id));
+        }
         Ok(target)
     }
 

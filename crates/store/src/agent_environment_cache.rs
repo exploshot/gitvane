@@ -46,6 +46,18 @@ struct SnapshotRecord {
     sha256: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelectedAgentEnvironmentSnapshot {
+    key: String,
+    sha256: String,
+}
+
+impl SelectedAgentEnvironmentSnapshot {
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+}
+
 pub struct AgentEnvironmentCache {
     directory: PathBuf,
     budget_bytes: u64,
@@ -92,6 +104,10 @@ fn private_file(path: &Path) -> Result<File> {
 }
 
 impl AgentEnvironmentCache {
+    pub fn budget_bytes(&self) -> u64 {
+        self.budget_bytes
+    }
+
     pub fn open(app_data_dir: &Path) -> Result<Self> {
         Self::with_budget(app_data_dir, AGENT_ENVIRONMENT_CACHE_BUDGET_BYTES)
     }
@@ -118,6 +134,10 @@ impl AgentEnvironmentCache {
             return Err(failure("directory", "snapshot directory is not private"));
         }
         Ok(Self { directory, budget_bytes })
+    }
+
+    pub fn stage_image(&self) -> Result<NamedTempFile> {
+        NamedTempFile::new_in(&self.directory).map_err(|error| failure("temp_image", error))
     }
 
     fn lock(&self) -> Result<File> {
@@ -211,7 +231,16 @@ impl AgentEnvironmentCache {
         let Some(record) = self.read_record(key)? else {
             return Ok(false);
         };
+        self.image_matches_record(key, &record)
+    }
+
+    fn image_matches_record(&self, key: &str, record: &SnapshotRecord) -> Result<bool> {
         let image = self.directory.join(image_name(key));
+        match fs::symlink_metadata(&image) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(failure("image_metadata", error)),
+        }
         let mut file = private_file(&image)?;
         let metadata = file.metadata().map_err(|error| failure("metadata", error))?;
         if metadata.len() != record.bytes {
@@ -229,11 +258,45 @@ impl AgentEnvironmentCache {
         Ok(format!("{:x}", hasher.finalize()) == record.sha256)
     }
 
+    pub fn select_setup_snapshot(
+        &self,
+        key: &str,
+    ) -> Result<Option<SelectedAgentEnvironmentSnapshot>> {
+        if !valid_key(key) {
+            return Err(failure("key", "invalid snapshot key"));
+        }
+        let _lock = self.lock()?;
+        let Some(record) = self.read_record(key)? else {
+            return Ok(None);
+        };
+        if !self.image_matches_record(key, &record)? || !self.setup_recorded_unlocked(key)? {
+            return Ok(None);
+        }
+        Ok(Some(SelectedAgentEnvironmentSnapshot { key: key.to_owned(), sha256: record.sha256 }))
+    }
+
+    pub fn selected_snapshot_available(
+        &self,
+        selected: &SelectedAgentEnvironmentSnapshot,
+    ) -> Result<bool> {
+        let _lock = self.lock()?;
+        let Some(record) = self.read_record(selected.key())? else {
+            return Ok(false);
+        };
+        Ok(record.sha256 == selected.sha256
+            && self.image_matches_record(selected.key(), &record)?
+            && self.setup_recorded_unlocked(selected.key())?)
+    }
+
     pub fn setup_recorded(&self, key: &str) -> Result<bool> {
         if !valid_key(key) {
             return Err(failure("key", "invalid snapshot key"));
         }
         let _lock = self.lock()?;
+        self.setup_recorded_unlocked(key)
+    }
+
+    fn setup_recorded_unlocked(&self, key: &str) -> Result<bool> {
         let path = self.directory.join(setup_name(key));
         match fs::symlink_metadata(&path) {
             Ok(_) => {
@@ -350,17 +413,54 @@ impl AgentEnvironmentCache {
     }
 
     pub fn restore_into(&self, key: &str, destination: &mut File) -> Result<bool> {
+        Ok(self.restore_into_with_source(key, destination)?.is_some())
+    }
+
+    pub fn restore_into_with_source(
+        &self,
+        key: &str,
+        destination: &mut File,
+    ) -> Result<Option<File>> {
+        self.restore_into_with_source_checked(key, None, destination)
+    }
+
+    pub fn restore_selected_into_with_source(
+        &self,
+        selected: &SelectedAgentEnvironmentSnapshot,
+        destination: &mut File,
+    ) -> Result<Option<File>> {
+        self.restore_into_with_source_checked(
+            selected.key(),
+            Some(selected.sha256.as_str()),
+            destination,
+        )
+    }
+
+    fn restore_into_with_source_checked(
+        &self,
+        key: &str,
+        expected_sha256: Option<&str>,
+        destination: &mut File,
+    ) -> Result<Option<File>> {
         if !valid_key(key) {
             return Err(failure("key", "invalid snapshot key"));
         }
         let _lock = self.lock()?;
         let Some(record) = self.read_record(key)? else {
-            return Ok(false);
+            return Ok(None);
         };
+        if expected_sha256.is_some_and(|expected| expected != record.sha256.as_str()) {
+            return Ok(None);
+        }
         let path = self.directory.join(image_name(key));
+        match fs::symlink_metadata(&path) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(failure("image_metadata", error)),
+        }
         let mut image = private_file(&path)?;
         if image.metadata().map_err(|error| failure("metadata", error))?.len() != record.bytes {
-            return Err(failure("restore", "snapshot length changed"));
+            return Ok(None);
         }
         if destination.metadata().map_err(|error| failure("destination", error))?.len()
             != record.bytes
@@ -369,21 +469,39 @@ impl AgentEnvironmentCache {
         }
         let mut hasher = Sha256::new();
         let mut buffer = [0_u8; COPY_BUFFER_BYTES];
-        destination.seek(SeekFrom::Start(0)).map_err(|error| failure("seek", error))?;
         loop {
             let count = image.read(&mut buffer).map_err(|error| failure("read", error))?;
             if count == 0 {
                 break;
             }
             hasher.update(&buffer[..count]);
-            destination.write_all(&buffer[..count]).map_err(|error| failure("write", error))?;
         }
         if format!("{:x}", hasher.finalize()) != record.sha256 {
-            return Err(failure("restore", "snapshot digest changed"));
+            return Ok(None);
+        }
+        image.seek(SeekFrom::Start(0)).map_err(|error| failure("seek", error))?;
+        destination.seek(SeekFrom::Start(0)).map_err(|error| failure("seek", error))?;
+        let mut copied = 0_u64;
+        let mut copied_hasher = Sha256::new();
+        while copied < record.bytes {
+            let remaining = (record.bytes - copied).min(buffer.len() as u64) as usize;
+            let count =
+                image.read(&mut buffer[..remaining]).map_err(|error| failure("read", error))?;
+            if count == 0 {
+                reset_destination(destination, record.bytes)?;
+                return Ok(None);
+            }
+            copied_hasher.update(&buffer[..count]);
+            destination.write_all(&buffer[..count]).map_err(|error| failure("write", error))?;
+            copied += count as u64;
+        }
+        if format!("{:x}", copied_hasher.finalize()) != record.sha256 {
+            reset_destination(destination, record.bytes)?;
+            return Ok(None);
         }
         destination.sync_all().map_err(|error| failure("sync", error))?;
         image.set_modified(SystemTime::now()).map_err(|error| failure("touch", error))?;
-        Ok(true)
+        Ok(Some(image))
     }
 
     pub fn publish(&self, key: &str, source: &Path) -> Result<()> {
@@ -499,4 +617,16 @@ impl AgentEnvironmentCache {
         }
         Ok(count)
     }
+}
+
+fn reset_destination(destination: &mut File, bytes: u64) -> Result<()> {
+    destination.seek(SeekFrom::Start(0)).map_err(|error| failure("seek", error))?;
+    let zeros = [0_u8; COPY_BUFFER_BYTES];
+    let mut cleared = 0_u64;
+    while cleared < bytes {
+        let remaining = (bytes - cleared).min(zeros.len() as u64) as usize;
+        destination.write_all(&zeros[..remaining]).map_err(|error| failure("write", error))?;
+        cleared += remaining as u64;
+    }
+    destination.sync_all().map_err(|error| failure("sync", error))
 }

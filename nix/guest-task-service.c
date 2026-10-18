@@ -15,7 +15,9 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <sys/mount.h>
+#include <sys/xattr.h>
 #include <sched.h>
+#include <dirent.h>
 #include <grp.h>
 #include <sys/un.h>
 #include <time.h>
@@ -47,6 +49,7 @@
 #define POLL_INTERVAL_MS 100
 #define ACK_TIMEOUT_MS 10000
 #define REQUEST_READ_DEADLINE_MS 2000
+#define LAUNCH_RETRY_WINDOW_MS 2000
 #define OUTPUT_FRAME_DRAIN_MS 1000
 #define TRUNCATION_FRAME_DRAIN_MS 1000
 #define TERMINAL_FRAME_DRAIN_MS 1000
@@ -60,6 +63,10 @@
 #define UNAVAILABLE_FRAME_BYTES (sizeof(UNAVAILABLE_FRAME) - 1)
 #define OVERLAY_FAILED_FRAME "MNT1"
 #define OVERLAY_FAILED_FRAME_BYTES (sizeof(OVERLAY_FAILED_FRAME) - 1)
+#define DISPATCH_FAILED_FRAME "LCH1"
+#define DISPATCH_FAILED_FRAME_BYTES (sizeof(DISPATCH_FAILED_FRAME) - 1)
+#define BUSY_FRAME "BUS1"
+#define BUSY_FRAME_BYTES (sizeof(BUSY_FRAME) - 1)
 #define CANCEL_FRAME "\0\0\0\004CAN1"
 #define CANCEL_FRAME_BYTES (sizeof(CANCEL_FRAME) - 1)
 #define TASK_STREAM_COUNT 5
@@ -80,6 +87,29 @@
 #define SETUP_OUTPUT_TMP "/scratch/agent-setup-output/tmp"
 #define SETUP_OUTPUT_UPPER "/scratch/agent-setup-output/upper"
 #define SETUP_OUTPUT_WORK "/scratch/agent-setup-output/work"
+#define SETUP_COMPLETE_MARKER "/scratch/agent-setup-output/complete"
+#define SETUP_COMPLETE_VALUE '1'
+#define SETUP_AGENT_NAME_PREFIX "agent-"
+#define SETUP_AGENT_PREFIX SETUP_OUTPUT_DIRECTORY "/" SETUP_AGENT_NAME_PREFIX
+#define SETUP_AGENT_UPPER "upper"
+#define SETUP_AGENT_WORK "work"
+#define SETUP_COPY_BYTES 65536
+#define SETUP_COPY_STAGE_PREFIX ".gitvane-agent-copy-"
+#define SETUP_MERGE_STAGE_PREFIX ".gitvane-agent-merge-"
+#define SETUP_CLEANUP_STAGE_PREFIX ".gitvane-agent-cleanup-"
+#define SETUP_MERGE_NEXT "next"
+#define SETUP_MERGE_OLD "old"
+#define SETUP_MERGE_INSTALL "install"
+#define SETUP_MERGE_DELETE "delete"
+#define SETUP_MERGE_BUILDING "building"
+#define SETUP_MERGE_READY "ready"
+#define SETUP_MERGE_SETTLED "settled"
+#define SETUP_COPY_STAGE_MODE 0600
+#define SETUP_DIRECTORY_MODE 0700
+#define SETUP_PERMISSION_BITS 0777
+#define SETUP_PRESERVED_MODE_BITS 07777
+#define RUNTIME_MOUNT_PROGRAM "/etc/gitvane/runtime-mount"
+#define RUNTIME_MOUNT_MARKER "/run/gitvane/runtime-ready"
 #define SETUP_OVERLAY_OPTIONS_BYTES 512
 #define SETUP_STAGE_PATH_BYTES 256
 #define WORKSPACE_PREVIEW 1
@@ -92,6 +122,7 @@
 #define PREVIEW_CHOWN_PROGRAM "/bin/chown"
 #define TASK_CGROUP_PREFIX "/sys/fs/cgroup/gitvane-task-"
 #define TASK_CGROUP_PATH_BYTES 128
+#define TASK_CGROUP_SETTLE_MS 1000
 #define PROCESS_CAP_EXIT_CODE 125
 #define PROFILE_IDENTITY_BYTES (PROFILE_SESSION_BYTES + PROFILE_NONCE_BYTES)
 #define PROFILE_REPLY_BYTES (PROFILE_FRAME_METADATA_BYTES + sizeof(PROFILE_INSTALLED) \
@@ -908,16 +939,46 @@ static int prepare_preview_workspace(void)
 
 static int prepare_setup_output_directory(const char *path)
 {
-    if (mkdir(path, 0700) != 0 && errno != EEXIST) { return -1; }
+    if (mkdir(path, 0700) != 0 && errno != EEXIST) {
+        dprintf(STDERR_FILENO, "gitvane-service: setup mkdir %s errno %d\n", path, errno);
+        return -1;
+    }
     int directory = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (directory < 0) { return -1; }
+    if (directory < 0) {
+        dprintf(STDERR_FILENO, "gitvane-service: setup open %s errno %d\n", path, errno);
+        return -1;
+    }
     struct stat metadata;
-    int valid = fstat(directory, &metadata) == 0 && S_ISDIR(metadata.st_mode)
-        && (metadata.st_uid == 0 || metadata.st_uid == PREVIEW_UID)
-        && (metadata.st_mode & 0777) == 0700;
-    int ownership = valid ? fchown(directory, PREVIEW_UID, PREVIEW_GID) : -1;
-    int closed = close(directory);
-    return valid && ownership == 0 && closed == 0 ? 0 : -1;
+    if (fstat(directory, &metadata) != 0) {
+        int failure = errno;
+        close(directory);
+        dprintf(STDERR_FILENO, "gitvane-service: setup stat %s errno %d\n", path, failure);
+        return -1;
+    }
+    if (!S_ISDIR(metadata.st_mode)
+        || (metadata.st_uid != 0 && metadata.st_uid != PREVIEW_UID)
+        || (metadata.st_mode & 0777) != 0700) {
+        close(directory);
+        dprintf(STDERR_FILENO, "gitvane-service: setup directory %s invalid\n", path);
+        return -1;
+    }
+    if (fchown(directory, PREVIEW_UID, PREVIEW_GID) != 0) {
+        int failure = errno;
+        close(directory);
+        dprintf(STDERR_FILENO, "gitvane-service: setup chown %s errno %d\n", path, failure);
+        return -1;
+    }
+    if (close(directory) != 0) {
+        dprintf(STDERR_FILENO, "gitvane-service: setup close %s errno %d\n", path, errno);
+        return -1;
+    }
+    return 0;
+}
+
+static int setup_mount_failure(const char *step)
+{
+    dprintf(STDERR_FILENO, "gitvane-service: setup %s errno %d\n", step, errno);
+    return -1;
 }
 
 static int prepare_setup_workspace(const struct task *task)
@@ -927,45 +988,82 @@ static int prepare_setup_workspace(const struct task *task)
     for (size_t index = 0; task->environment[index] != NULL; index++) {
         const char *entry = task->environment[index];
         if (strncmp(entry, SETUP_STAGE_NAME "=", key_length + 1) == 0) {
-            if (stage != NULL) { return -1; }
+            if (stage != NULL) {
+                errno = EINVAL;
+                return setup_mount_failure("stage duplicate");
+            }
             stage = entry + key_length + 1;
         }
     }
     if (stage == NULL || strncmp(stage, SETUP_STAGE_PREFIX,
-            sizeof(SETUP_STAGE_PREFIX) - 1) != 0) { return -1; }
-    for (const char *cursor = stage; *cursor != '\0'; cursor++) {
+            sizeof(SETUP_STAGE_PREFIX) - 1) != 0) {
+        errno = EINVAL;
+        return setup_mount_failure("stage name");
+    }
+    const char *suffix = stage + sizeof(SETUP_STAGE_PREFIX) - 1;
+    if (*suffix == '\0') {
+        errno = EINVAL;
+        return setup_mount_failure("stage suffix");
+    }
+    for (const char *cursor = suffix; *cursor != '\0'; cursor++) {
         if ((*cursor < 'a' || *cursor > 'z')
             && (*cursor < 'A' || *cursor > 'Z')
             && (*cursor < '0' || *cursor > '9')
-            && *cursor != '-' && *cursor != '_') { return -1; }
+            && *cursor != '-' && *cursor != '_') {
+            errno = EINVAL;
+            return setup_mount_failure("stage suffix");
+        }
     }
     char path[SETUP_STAGE_PATH_BYTES];
     int length = snprintf(path, sizeof(path), TASK_ROOT "/%s", stage);
-    if (length < 0 || (size_t)length >= sizeof(path)) { return -1; }
+    if (length < 0 || (size_t)length >= sizeof(path)) {
+        errno = ENAMETOOLONG;
+        return setup_mount_failure("stage path");
+    }
+    if (unshare(CLONE_NEWNS) != 0) {
+        return setup_mount_failure("namespace");
+    }
+    if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0) {
+        return setup_mount_failure("private mounts");
+    }
     int directory = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (directory < 0) { return -1; }
+    if (directory < 0) { return setup_mount_failure("stage open"); }
     char source[SETUP_STAGE_PATH_BYTES];
     length = snprintf(source, sizeof(source), "/proc/self/fd/%d", directory);
-    if (length < 0 || (size_t)length >= sizeof(source)
-        || unshare(CLONE_NEWNS) != 0
-        || mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0
-        || mount(source, TASK_ROOT, NULL, MS_BIND | MS_REC, NULL) != 0
-        || mount(NULL, TASK_ROOT, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY, NULL) != 0) {
+    if (length < 0 || (size_t)length >= sizeof(source)) {
         close(directory);
-        return -1;
+        errno = ENAMETOOLONG;
+        return setup_mount_failure("stage descriptor");
     }
-    if (close(directory) != 0
-        || prepare_setup_output_directory(SETUP_OUTPUT_DIRECTORY) != 0
+    if (mount(source, TASK_ROOT, NULL, MS_BIND | MS_REC, NULL) != 0) {
+        int failure = errno;
+        close(directory);
+        errno = failure;
+        return setup_mount_failure("stage bind");
+    }
+    if (mount(NULL, TASK_ROOT, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY, NULL) != 0) {
+        int failure = errno;
+        close(directory);
+        errno = failure;
+        return setup_mount_failure("stage readonly");
+    }
+    if (close(directory) != 0) { return setup_mount_failure("stage close"); }
+    if (prepare_setup_output_directory(SETUP_OUTPUT_DIRECTORY) != 0
         || prepare_setup_output_directory(SETUP_OUTPUT_TMP) != 0
         || prepare_setup_output_directory(SETUP_OUTPUT_UPPER) != 0
-        || prepare_setup_output_directory(SETUP_OUTPUT_WORK) != 0
-        || mount(SETUP_OUTPUT_TMP, "/tmp", NULL, MS_BIND, NULL) != 0) { return -1; }
+        || prepare_setup_output_directory(SETUP_OUTPUT_WORK) != 0) { return -1; }
+    if (mount(SETUP_OUTPUT_TMP, "/tmp", NULL, MS_BIND, NULL) != 0) {
+        return setup_mount_failure("temporary bind");
+    }
     char options[SETUP_OVERLAY_OPTIONS_BYTES];
     length = snprintf(options, sizeof(options), "lowerdir=" TASK_ROOT
         ",upperdir=" SETUP_OUTPUT_UPPER ",workdir=" SETUP_OUTPUT_WORK);
-    if (length < 0 || (size_t)length >= sizeof(options)
-        || mount("overlay", TASK_ROOT, "overlay", MS_NODEV | MS_NOSUID, options) != 0) {
-        return -1;
+    if (length < 0 || (size_t)length >= sizeof(options)) {
+        errno = ENAMETOOLONG;
+        return setup_mount_failure("overlay options");
+    }
+    if (mount("overlay", TASK_ROOT, "overlay", MS_NODEV | MS_NOSUID, options) != 0) {
+        return setup_mount_failure("overlay mount");
     }
     return 0;
 }
@@ -981,21 +1079,817 @@ static int valid_setup_overlay_directory(const char *path)
     return valid && closed == 0 ? 0 : -1;
 }
 
+static int setup_complete(void)
+{
+    int marker = open(SETUP_COMPLETE_MARKER, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (marker < 0) { return -1; }
+    struct stat metadata;
+    char value;
+    int valid = fstat(marker, &metadata) == 0 && S_ISREG(metadata.st_mode)
+        && metadata.st_size == (off_t)sizeof(value)
+        && read(marker, &value, sizeof(value)) == (ssize_t)sizeof(value)
+        && value == SETUP_COMPLETE_VALUE;
+    int closed = close(marker);
+    return valid && closed == 0 ? 0 : -1;
+}
+
 static int prepare_agent_workspace(void)
 {
-    if (valid_setup_overlay_directory(SETUP_OUTPUT_DIRECTORY) != 0
+    if (setup_complete() != 0
+        || valid_setup_overlay_directory(SETUP_OUTPUT_UPPER) != 0
+        || prepare_setup_output_directory(SETUP_OUTPUT_DIRECTORY) != 0
+        || prepare_setup_output_directory(SETUP_OUTPUT_UPPER) != 0
+        || prepare_setup_output_directory(SETUP_OUTPUT_WORK) != 0
+        || valid_setup_overlay_directory(SETUP_OUTPUT_DIRECTORY) != 0
         || valid_setup_overlay_directory(SETUP_OUTPUT_UPPER) != 0
         || valid_setup_overlay_directory(SETUP_OUTPUT_WORK) != 0
         || unshare(CLONE_NEWNS) != 0
         || mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0) { return -1; }
+    char directory[SETUP_STAGE_PATH_BYTES];
+    char upper[SETUP_STAGE_PATH_BYTES];
+    char work[SETUP_STAGE_PATH_BYTES];
+    int length = snprintf(directory, sizeof(directory), SETUP_AGENT_PREFIX "%ld",
+        (long)getpid());
+    if (length < 0 || (size_t)length >= sizeof(directory)) { return -1; }
+    length = snprintf(upper, sizeof(upper), "%s/" SETUP_AGENT_UPPER, directory);
+    if (length < 0 || (size_t)length >= sizeof(upper)) { return -1; }
+    length = snprintf(work, sizeof(work), "%s/" SETUP_AGENT_WORK, directory);
+    if (length < 0 || (size_t)length >= sizeof(work)
+        || mkdir(directory, SETUP_DIRECTORY_MODE) != 0
+        || mkdir(upper, SETUP_DIRECTORY_MODE) != 0
+        || mkdir(work, SETUP_DIRECTORY_MODE) != 0) { return -1; }
     char options[SETUP_OVERLAY_OPTIONS_BYTES];
-    int length = snprintf(options, sizeof(options), "lowerdir=" TASK_ROOT
-        ",upperdir=" SETUP_OUTPUT_UPPER ",workdir=" SETUP_OUTPUT_WORK);
+    length = snprintf(options, sizeof(options), "lowerdir=" SETUP_OUTPUT_UPPER ":" TASK_ROOT
+        ",upperdir=%s,workdir=%s,metacopy=off,redirect_dir=off", upper, work);
     if (length < 0 || (size_t)length >= sizeof(options)
-        || mount("overlay", TASK_ROOT, "overlay", MS_NODEV | MS_NOSUID, options) != 0) {
+        || mount("overlay", TASK_ROOT, "overlay",
+            MS_NODEV | MS_NOSUID, options) != 0) {
         return -1;
     }
     return 0;
+}
+
+static int remove_overlay_entry(int directory, const char *name)
+{
+    struct stat metadata;
+    if (fstatat(directory, name, &metadata, AT_SYMLINK_NOFOLLOW) != 0) {
+        return errno == ENOENT ? 0 : -1;
+    }
+    if (!S_ISDIR(metadata.st_mode)) { return unlinkat(directory, name, 0); }
+    int child = openat(directory, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (child < 0) { return -1; }
+    DIR *entries = fdopendir(child);
+    if (entries == NULL) { close(child); return -1; }
+    struct dirent *entry;
+    for (;;) {
+        errno = 0;
+        entry = readdir(entries);
+        if (entry == NULL) {
+            if (errno != 0) { closedir(entries); return -1; }
+            break;
+        }
+        if (strcmp(entry->d_name, ".") != 0 && strcmp(entry->d_name, "..") != 0
+            && remove_overlay_entry(child, entry->d_name) != 0) {
+            closedir(entries);
+            return -1;
+        }
+    }
+    if (closedir(entries) != 0) { return -1; }
+    return unlinkat(directory, name, AT_REMOVEDIR);
+}
+
+static int overlay_directory_opaque(int directory)
+{
+    char value;
+    const char *names[] = { "trusted.overlay.opaque", "user.overlay.opaque" };
+    for (size_t index = 0; index < sizeof(names) / sizeof(names[0]); index++) {
+        ssize_t size = fgetxattr(directory, names[index], &value, sizeof(value));
+        if (size == 1) { return value == 'y' ? 1 : 0; }
+        if (size >= 0 || (errno != ENODATA && errno != ENOTSUP)) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+static char *read_overlay_link(int directory, const char *name, off_t reported_size)
+{
+    if (reported_size < 0 || (uintmax_t)reported_size >= SIZE_MAX) { return NULL; }
+    size_t capacity = (size_t)reported_size + 1;
+    char *link = NULL;
+    for (;;) {
+        char *expanded = realloc(link, capacity);
+        if (expanded == NULL) { free(link); return NULL; }
+        link = expanded;
+        ssize_t size = readlinkat(directory, name, link, capacity);
+        if (size < 0) { free(link); return NULL; }
+        if ((size_t)size < capacity) {
+            link[size] = '\0';
+            return link;
+        }
+        if (capacity > SIZE_MAX / 2) { free(link); return NULL; }
+        capacity *= 2;
+    }
+}
+
+static unsigned long long overlay_copy_sequence;
+
+static int overlay_original_entry(int original, const char *name, struct stat *metadata)
+{
+    if (original < 0) { return 0; }
+    if (fstatat(original, name, metadata, AT_SYMLINK_NOFOLLOW) == 0) { return 1; }
+    return errno == ENOENT ? 0 : -1;
+}
+
+static int sync_overlay_file(int source, int target, int original,
+    const char *name, mode_t mode)
+{
+    struct stat previous;
+    uid_t owner = PREVIEW_UID;
+    gid_t group = PREVIEW_GID;
+    int existed = overlay_original_entry(original, name, &previous);
+    if (existed < 0) { return -1; }
+    if (existed) {
+        owner = previous.st_uid;
+        group = previous.st_gid;
+    }
+    int from = openat(source, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (from < 0) { return -1; }
+    if (++overlay_copy_sequence == 0) { close(from); return -1; }
+    char stage[SETUP_STAGE_PATH_BYTES];
+    int length = snprintf(stage, sizeof(stage), SETUP_COPY_STAGE_PREFIX "%ld-%llu",
+        (long)getpid(), overlay_copy_sequence);
+    if (length < 0 || (size_t)length >= sizeof(stage)) { close(from); return -1; }
+    int to = openat(target, stage,
+        O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, SETUP_COPY_STAGE_MODE);
+    if (to < 0) { close(from); return -1; }
+    char bytes[SETUP_COPY_BYTES];
+    ssize_t count;
+    int copied = 1;
+    while ((count = read(from, bytes, sizeof(bytes))) > 0) {
+        ssize_t offset = 0;
+        while (offset < count) {
+            ssize_t written = write(to, bytes + offset, (size_t)(count - offset));
+            if (written <= 0) { copied = 0; break; }
+            offset += written;
+        }
+        if (!copied) { break; }
+    }
+    copied = copied && count == 0
+        && fchown(to, owner, group) == 0
+        && fchmod(to, mode & SETUP_PERMISSION_BITS) == 0
+        && fsync(to) == 0;
+    int from_closed = close(from) == 0;
+    int to_closed = close(to) == 0;
+    if (!copied || !from_closed || !to_closed) {
+        unlinkat(target, stage, 0);
+        return -1;
+    }
+    if (fstatat(target, name, &previous, AT_SYMLINK_NOFOLLOW) != 0) {
+        if (errno != ENOENT) { unlinkat(target, stage, 0); return -1; }
+    } else if (S_ISDIR(previous.st_mode) && remove_overlay_entry(target, name) != 0) {
+        unlinkat(target, stage, 0);
+        return -1;
+    }
+    if (renameat(target, stage, target, name) != 0) {
+        unlinkat(target, stage, 0);
+        return -1;
+    }
+    return 0;
+}
+
+static int sync_overlay_directory(int source, int target, int original)
+{
+    int opaque = overlay_directory_opaque(source);
+    if (opaque < 0) { return -1; }
+    if (opaque) {
+        DIR *existing = fdopendir(dup(target));
+        if (existing == NULL) { return -1; }
+        struct dirent *entry;
+        for (;;) {
+            errno = 0;
+            entry = readdir(existing);
+            if (entry == NULL) {
+                if (errno != 0) { closedir(existing); return -1; }
+                break;
+            }
+            if (strcmp(entry->d_name, ".") != 0 && strcmp(entry->d_name, "..") != 0
+                && remove_overlay_entry(target, entry->d_name) != 0) {
+                closedir(existing);
+                return -1;
+            }
+        }
+        if (closedir(existing) != 0) { return -1; }
+    }
+    DIR *changes = fdopendir(dup(source));
+    if (changes == NULL) { return -1; }
+    struct dirent *entry;
+    for (;;) {
+        errno = 0;
+        entry = readdir(changes);
+        if (entry == NULL) {
+            if (errno != 0) { closedir(changes); return -1; }
+            break;
+        }
+        const char *name = entry->d_name;
+        if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) { continue; }
+        struct stat metadata;
+        if (fstatat(source, name, &metadata, AT_SYMLINK_NOFOLLOW) != 0) {
+            closedir(changes);
+            return -1;
+        }
+        if (S_ISCHR(metadata.st_mode) && metadata.st_rdev == 0) {
+            if (remove_overlay_entry(target, name) != 0) {
+                closedir(changes);
+                return -1;
+            }
+            continue;
+        }
+        if (S_ISDIR(metadata.st_mode)) {
+            struct stat previous;
+            uid_t owner = PREVIEW_UID;
+            gid_t group = PREVIEW_GID;
+            int original_exists = overlay_original_entry(original, name, &previous);
+            if (original_exists < 0) { closedir(changes); return -1; }
+            int prior = -1;
+            if (original_exists) {
+                owner = previous.st_uid;
+                group = previous.st_gid;
+                if (S_ISDIR(previous.st_mode)) {
+                    prior = openat(original, name,
+                        O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+                    if (prior < 0) { closedir(changes); return -1; }
+                }
+            }
+            int exists = fstatat(target, name, &previous, AT_SYMLINK_NOFOLLOW) == 0;
+            if (!exists && errno != ENOENT) {
+                if (prior >= 0) { close(prior); }
+                closedir(changes);
+                return -1;
+            }
+            if (exists && !S_ISDIR(previous.st_mode)
+                && remove_overlay_entry(target, name) != 0) {
+                if (prior >= 0) { close(prior); }
+                closedir(changes);
+                return -1;
+            }
+            if (mkdirat(target, name, metadata.st_mode & SETUP_PERMISSION_BITS) != 0
+                && errno != EEXIST) {
+                if (prior >= 0) { close(prior); }
+                closedir(changes);
+                return -1;
+            }
+            int from = openat(source, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            int to = openat(target, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            int copied = from >= 0 && to >= 0
+                && sync_overlay_directory(from, to, prior) == 0
+                && fchown(to, owner, group) == 0
+                && fchmod(to, metadata.st_mode & SETUP_PERMISSION_BITS) == 0;
+            if (from >= 0) { close(from); }
+            if (to >= 0) { close(to); }
+            if (prior >= 0 && close(prior) != 0) { copied = 0; }
+            if (!copied) { closedir(changes); return -1; }
+            continue;
+        }
+        if (S_ISLNK(metadata.st_mode)) {
+            struct stat previous;
+            uid_t owner = PREVIEW_UID;
+            gid_t group = PREVIEW_GID;
+            int existed = overlay_original_entry(original, name, &previous);
+            if (existed < 0) { closedir(changes); return -1; }
+            if (existed) {
+                owner = previous.st_uid;
+                group = previous.st_gid;
+            }
+            char *link = read_overlay_link(source, name, metadata.st_size);
+            if (link == NULL) { closedir(changes); return -1; }
+            int copied = remove_overlay_entry(target, name) == 0
+                && symlinkat(link, target, name) == 0
+                && fchownat(target, name, owner, group, AT_SYMLINK_NOFOLLOW) == 0;
+            free(link);
+            if (!copied) { closedir(changes); return -1; }
+            continue;
+        }
+        if (!S_ISREG(metadata.st_mode)) { closedir(changes); return -1; }
+        if (sync_overlay_file(source, target, original, name, metadata.st_mode) != 0) {
+            closedir(changes);
+            return -1;
+        }
+    }
+    return closedir(changes) == 0 ? 0 : -1;
+}
+
+struct overlay_change {
+    struct overlay_change *next;
+    char *name;
+    int previous;
+    int installed;
+};
+
+static void free_overlay_changes(struct overlay_change *changes)
+{
+    while (changes != NULL) {
+        struct overlay_change *next = changes->next;
+        free(changes->name);
+        free(changes);
+        changes = next;
+    }
+}
+
+static int collect_overlay_changes(int directory, struct overlay_change **changes)
+{
+    int descriptor = openat(directory, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (descriptor < 0) { return -1; }
+    DIR *entries = fdopendir(descriptor);
+    if (entries == NULL) { close(descriptor); return -1; }
+    struct dirent *entry;
+    for (;;) {
+        errno = 0;
+        entry = readdir(entries);
+        if (entry == NULL) {
+            if (errno != 0) { closedir(entries); return -1; }
+            break;
+        }
+        const char *name = entry->d_name;
+        if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) { continue; }
+        if (strncmp(name, SETUP_MERGE_STAGE_PREFIX,
+                sizeof(SETUP_MERGE_STAGE_PREFIX) - 1) == 0
+            || strncmp(name, SETUP_CLEANUP_STAGE_PREFIX,
+                sizeof(SETUP_CLEANUP_STAGE_PREFIX) - 1) == 0) {
+            closedir(entries);
+            return -1;
+        }
+        struct overlay_change *change = *changes;
+        while (change != NULL && strcmp(change->name, name) != 0) {
+            change = change->next;
+        }
+        if (change != NULL) { continue; }
+        change = calloc(1, sizeof(*change));
+        if (change == NULL) { closedir(entries); return -1; }
+        change->name = strdup(name);
+        if (change->name == NULL) { free(change); closedir(entries); return -1; }
+        change->next = *changes;
+        *changes = change;
+    }
+    return closedir(entries) == 0 ? 0 : -1;
+}
+
+static int copy_overlay_entry(int source, int target, const char *name)
+{
+    struct stat metadata;
+    if (fstatat(source, name, &metadata, AT_SYMLINK_NOFOLLOW) != 0) { return -1; }
+    if (S_ISREG(metadata.st_mode) || S_ISLNK(metadata.st_mode)) {
+        return linkat(source, name, target, name, 0);
+    }
+    if (!S_ISDIR(metadata.st_mode)
+        || mkdirat(target, name, SETUP_DIRECTORY_MODE) != 0) { return -1; }
+    int from = openat(source, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int to = openat(target, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (from < 0 || to < 0) {
+        if (from >= 0) { close(from); }
+        if (to >= 0) { close(to); }
+        return -1;
+    }
+    int descriptor = dup(from);
+    if (descriptor < 0) { close(from); close(to); return -1; }
+    DIR *entries = fdopendir(descriptor);
+    if (entries == NULL) { close(descriptor); close(from); close(to); return -1; }
+    int copied = 1;
+    struct dirent *entry;
+    for (;;) {
+        errno = 0;
+        entry = readdir(entries);
+        if (entry == NULL) {
+            if (errno != 0) { copied = 0; }
+            break;
+        }
+        if (strcmp(entry->d_name, ".") != 0 && strcmp(entry->d_name, "..") != 0
+            && copy_overlay_entry(from, to, entry->d_name) != 0) {
+            copied = 0;
+            break;
+        }
+    }
+    if (closedir(entries) != 0) { copied = 0; }
+    struct timespec times[2] = { metadata.st_atim, metadata.st_mtim };
+    if (copied && (fchown(to, metadata.st_uid, metadata.st_gid) != 0
+        || fchmod(to, metadata.st_mode & SETUP_PRESERVED_MODE_BITS) != 0
+        || futimens(to, times) != 0)) { copied = 0; }
+    if (close(from) != 0) { copied = 0; }
+    if (close(to) != 0) { copied = 0; }
+    return copied ? 0 : -1;
+}
+
+static int rollback_overlay_changes(int worktree, int next, int old,
+    struct overlay_change *changes)
+{
+    int restored = 1;
+    for (struct overlay_change *change = changes; change != NULL; change = change->next) {
+        if (change->installed && renameat(worktree, change->name, next, change->name) != 0) {
+            restored = 0;
+        }
+        if (change->previous && renameat(old, change->name, worktree, change->name) != 0) {
+            restored = 0;
+        }
+    }
+    return restored ? 0 : -1;
+}
+
+static int commit_overlay_changes(int worktree, int next, int old,
+    struct overlay_change *changes)
+{
+    for (struct overlay_change *change = changes; change != NULL; change = change->next) {
+        struct stat metadata;
+        if (fstatat(worktree, change->name, &metadata, AT_SYMLINK_NOFOLLOW) == 0) {
+            if (renameat(worktree, change->name, old, change->name) != 0) {
+                return rollback_overlay_changes(worktree, next, old, changes) == 0
+                    ? -1 : -2;
+            }
+            change->previous = 1;
+        } else if (errno != ENOENT) {
+            return rollback_overlay_changes(worktree, next, old, changes) == 0
+                ? -1 : -2;
+        }
+        if (fstatat(next, change->name, &metadata, AT_SYMLINK_NOFOLLOW) == 0) {
+            if (renameat(next, change->name, worktree, change->name) != 0) {
+                return rollback_overlay_changes(worktree, next, old, changes) == 0
+                    ? -1 : -2;
+            }
+            change->installed = 1;
+        } else if (errno != ENOENT) {
+            return rollback_overlay_changes(worktree, next, old, changes) == 0
+                ? -1 : -2;
+        }
+    }
+    return 0;
+}
+
+static int overlay_stage_marker(int stage, const char *name)
+{
+    int marker = openat(stage, name,
+        O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, SETUP_COPY_STAGE_MODE);
+    if (marker < 0) { return -1; }
+    int synced = fsync(marker) == 0;
+    int closed = close(marker) == 0;
+    return synced && closed && fsync(stage) == 0 ? 0 : -1;
+}
+
+static int overlay_stage_has(int stage, const char *name)
+{
+    struct stat metadata;
+    if (fstatat(stage, name, &metadata, AT_SYMLINK_NOFOLLOW) == 0) {
+        return S_ISREG(metadata.st_mode) && metadata.st_size == 0 ? 1 : -1;
+    }
+    return errno == ENOENT ? 0 : -1;
+}
+
+static int overlay_stage_empty(int stage)
+{
+    int descriptor = dup(stage);
+    if (descriptor < 0) { return -1; }
+    DIR *entries = fdopendir(descriptor);
+    if (entries == NULL) { close(descriptor); return -1; }
+    int empty = 1;
+    struct dirent *entry;
+    for (;;) {
+        errno = 0;
+        entry = readdir(entries);
+        if (entry == NULL) {
+            if (errno != 0) { empty = -1; }
+            break;
+        }
+        if (strcmp(entry->d_name, ".") != 0 && strcmp(entry->d_name, "..") != 0) {
+            empty = 0; break;
+        }
+    }
+    if (closedir(entries) != 0) { empty = -1; }
+    return empty;
+}
+
+static int remove_overlay_stage(int worktree, const char *name)
+{
+    int stage = openat(worktree, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (stage < 0) { return -1; }
+    int building = overlay_stage_has(stage, SETUP_MERGE_BUILDING);
+    if (building < 0 || (building == 0 && overlay_stage_empty(stage) != 1)) {
+        close(stage);
+        return -1;
+    }
+    int descriptor = openat(stage, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (descriptor < 0) { close(stage); return -1; }
+    DIR *entries = fdopendir(descriptor);
+    if (entries == NULL) { close(descriptor); close(stage); return -1; }
+    int removed = 1;
+    struct dirent *entry;
+    for (;;) {
+        errno = 0;
+        entry = readdir(entries);
+        if (entry == NULL) {
+            if (errno != 0) { removed = 0; }
+            break;
+        }
+        if (strcmp(entry->d_name, ".") != 0 && strcmp(entry->d_name, "..") != 0
+            && strcmp(entry->d_name, SETUP_MERGE_BUILDING) != 0
+            && remove_overlay_entry(stage, entry->d_name) != 0) {
+            removed = 0; break;
+        }
+    }
+    if (closedir(entries) != 0) { removed = 0; }
+    if (removed && building == 1
+        && unlinkat(stage, SETUP_MERGE_BUILDING, 0) != 0) { removed = 0; }
+    if (close(stage) != 0) { removed = 0; }
+    return removed && unlinkat(worktree, name, AT_REMOVEDIR) == 0 ? 0 : -1;
+}
+
+static int prepare_overlay_manifest(int stage, int next, int old,
+    int worktree, struct overlay_change *changes)
+{
+    if (mkdirat(stage, SETUP_MERGE_INSTALL, SETUP_DIRECTORY_MODE) != 0
+        || mkdirat(stage, SETUP_MERGE_DELETE, SETUP_DIRECTORY_MODE) != 0) { return -1; }
+    int install = openat(stage, SETUP_MERGE_INSTALL,
+        O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int deletion = openat(stage, SETUP_MERGE_DELETE,
+        O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int prepared = install >= 0 && deletion >= 0;
+    for (struct overlay_change *change = changes; prepared && change != NULL;
+        change = change->next) {
+        struct stat metadata;
+        int target = -1;
+        if (fstatat(next, change->name, &metadata, AT_SYMLINK_NOFOLLOW) == 0) {
+            target = install;
+        } else if (errno == ENOENT) {
+            target = deletion;
+        }
+        prepared = target >= 0 && overlay_stage_marker(target, change->name) == 0;
+    }
+    if (prepared) {
+        prepared = fsync(install) == 0 && fsync(deletion) == 0
+            && fsync(next) == 0 && fsync(old) == 0 && fsync(worktree) == 0
+            && overlay_stage_marker(stage, SETUP_MERGE_READY) == 0;
+    }
+    if (install >= 0 && close(install) != 0) { prepared = 0; }
+    if (deletion >= 0 && close(deletion) != 0) { prepared = 0; }
+    return prepared ? 0 : -1;
+}
+
+static int recover_overlay_manifest_entries(int worktree, int next, int old,
+    int manifest, int installing)
+{
+    int descriptor = dup(manifest);
+    if (descriptor < 0) { return -1; }
+    DIR *entries = fdopendir(descriptor);
+    if (entries == NULL) { close(descriptor); return -1; }
+    int recovered = 1;
+    struct dirent *entry;
+    for (;;) {
+        errno = 0;
+        entry = readdir(entries);
+        if (entry == NULL) {
+            if (errno != 0) { recovered = 0; }
+            break;
+        }
+        const char *name = entry->d_name;
+        if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) { continue; }
+        if (overlay_stage_has(manifest, name) != 1) { recovered = 0; break; }
+        struct stat metadata;
+        int candidate = fstatat(next, name, &metadata, AT_SYMLINK_NOFOLLOW);
+        if (candidate != 0 && errno != ENOENT) { recovered = 0; break; }
+        int current = fstatat(worktree, name, &metadata, AT_SYMLINK_NOFOLLOW);
+        if (current != 0 && errno != ENOENT) { recovered = 0; break; }
+        int previous = fstatat(old, name, &metadata, AT_SYMLINK_NOFOLLOW);
+        if (previous != 0 && errno != ENOENT) { recovered = 0; break; }
+        if (installing && candidate != 0 && current != 0) {
+            recovered = 0; break;
+        }
+        if (candidate == 0 || !installing) {
+            if (previous == 0 && current == 0) { recovered = 0; break; }
+            if (previous != 0 && current == 0
+                && renameat(worktree, name, old, name) != 0) {
+                recovered = 0; break;
+            }
+            if (installing && candidate == 0
+                && renameat(next, name, worktree, name) != 0) {
+                recovered = 0; break;
+            }
+            if (fsync(worktree) != 0 || fsync(next) != 0 || fsync(old) != 0) {
+                recovered = 0; break;
+            }
+        }
+    }
+    if (closedir(entries) != 0) { recovered = 0; }
+    return recovered ? 0 : -1;
+}
+
+static int recover_overlay_stage(int worktree, const char *name)
+{
+    int stage = openat(worktree, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (stage < 0) { return -1; }
+    struct stat metadata;
+    int valid = fstat(stage, &metadata) == 0 && metadata.st_uid == geteuid()
+        && (metadata.st_mode & 0777) == SETUP_DIRECTORY_MODE;
+    int ready = valid ? overlay_stage_has(stage, SETUP_MERGE_READY) : -1;
+    int settled = ready >= 0 ? overlay_stage_has(stage, SETUP_MERGE_SETTLED) : -1;
+    int building = settled >= 0 ? overlay_stage_has(stage, SETUP_MERGE_BUILDING) : -1;
+    int recovered = ready >= 0 && settled >= 0
+        && (building == 1 || (building == 0 && ready == 0 && settled == 0
+            && overlay_stage_empty(stage) == 1));
+    if (recovered && ready == 1 && settled == 0) {
+        int next = openat(stage, SETUP_MERGE_NEXT,
+            O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        int old = openat(stage, SETUP_MERGE_OLD,
+            O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        int install = openat(stage, SETUP_MERGE_INSTALL,
+            O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        int deletion = openat(stage, SETUP_MERGE_DELETE,
+            O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        recovered = next >= 0 && old >= 0 && install >= 0 && deletion >= 0
+            && recover_overlay_manifest_entries(worktree, next, old, install, 1) == 0
+            && recover_overlay_manifest_entries(worktree, next, old, deletion, 0) == 0
+            && overlay_stage_marker(stage, SETUP_MERGE_SETTLED) == 0;
+        if (next >= 0) { close(next); }
+        if (old >= 0) { close(old); }
+        if (install >= 0) { close(install); }
+        if (deletion >= 0) { close(deletion); }
+    }
+    if (close(stage) != 0) { recovered = 0; }
+    if (recovered) {
+        char cleanup[SETUP_STAGE_PATH_BYTES];
+        int length = snprintf(cleanup, sizeof(cleanup), SETUP_CLEANUP_STAGE_PREFIX "%s",
+            name + sizeof(SETUP_MERGE_STAGE_PREFIX) - 1);
+        recovered = length >= 0 && (size_t)length < sizeof(cleanup)
+            && renameat(worktree, name, worktree, cleanup) == 0
+            && remove_overlay_stage(worktree, cleanup) == 0;
+    }
+    return recovered ? 0 : -1;
+}
+
+static int recover_agent_overlays(void)
+{
+    int worktree = open(TASK_ROOT, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (worktree < 0) { return -1; }
+    int descriptor = dup(worktree);
+    if (descriptor < 0) { close(worktree); return -1; }
+    DIR *entries = fdopendir(descriptor);
+    if (entries == NULL) { close(descriptor); close(worktree); return -1; }
+    int recovered = 1;
+    struct dirent *entry;
+    for (;;) {
+        errno = 0;
+        entry = readdir(entries);
+        if (entry == NULL) {
+            if (errno != 0) { recovered = 0; }
+            break;
+        }
+        if (strncmp(entry->d_name, SETUP_MERGE_STAGE_PREFIX,
+                sizeof(SETUP_MERGE_STAGE_PREFIX) - 1) == 0) {
+            if (recover_overlay_stage(worktree, entry->d_name) != 0) {
+                recovered = 0; break;
+            }
+        } else if (strncmp(entry->d_name, SETUP_CLEANUP_STAGE_PREFIX,
+                sizeof(SETUP_CLEANUP_STAGE_PREFIX) - 1) == 0) {
+            int cleanup = openat(worktree, entry->d_name,
+                O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            struct stat metadata;
+            int valid = cleanup >= 0 && fstat(cleanup, &metadata) == 0
+                && metadata.st_uid == geteuid()
+                && (metadata.st_mode & 0777) == SETUP_DIRECTORY_MODE;
+            int building = valid ? overlay_stage_has(cleanup, SETUP_MERGE_BUILDING) : 0;
+            int empty = valid && building == 0 ? overlay_stage_empty(cleanup) : 0;
+            if ((cleanup >= 0 && close(cleanup) != 0) || building < 0 || empty < 0) {
+                recovered = 0; break;
+            }
+            if ((building == 1 || empty == 1)
+                && remove_overlay_stage(worktree, entry->d_name) != 0) {
+                recovered = 0; break;
+            }
+        }
+    }
+    if (closedir(entries) != 0) { recovered = 0; }
+    if (close(worktree) != 0) { recovered = 0; }
+    return recovered ? 0 : -1;
+}
+
+static int sync_agent_overlay(pid_t child)
+{
+    char name[SETUP_STAGE_PATH_BYTES];
+    int length = snprintf(name, sizeof(name), SETUP_AGENT_NAME_PREFIX "%ld", (long)child);
+    if (length < 0 || (size_t)length >= sizeof(name)) { return -1; }
+    int output = open(SETUP_OUTPUT_DIRECTORY, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int run = output >= 0 ? openat(output, name,
+        O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
+    int upper = run >= 0 ? openat(run, SETUP_AGENT_UPPER,
+        O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
+    int worktree = open(TASK_ROOT, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    struct overlay_change *changes = NULL;
+    int opaque = upper >= 0 ? overlay_directory_opaque(upper) : -1;
+    int prepared = upper >= 0 && worktree >= 0 && opaque >= 0
+        && collect_overlay_changes(upper, &changes) == 0
+        && (!opaque || collect_overlay_changes(worktree, &changes) == 0);
+    char stage[SETUP_STAGE_PATH_BYTES];
+    int stage_created = 0;
+    if (prepared) {
+        if (++overlay_copy_sequence == 0) { prepared = 0; }
+        int stage_length = snprintf(stage, sizeof(stage),
+            SETUP_MERGE_STAGE_PREFIX "%ld-%llu", (long)getpid(), overlay_copy_sequence);
+        if (stage_length < 0 || (size_t)stage_length >= sizeof(stage)) { prepared = 0; }
+    }
+    if (prepared) {
+        stage_created = mkdirat(worktree, stage, SETUP_DIRECTORY_MODE) == 0;
+        prepared = stage_created;
+    }
+    int staging = stage_created ? openat(worktree, stage,
+        O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
+    if (prepared) {
+        prepared = staging >= 0
+            && overlay_stage_marker(staging, SETUP_MERGE_BUILDING) == 0
+            && mkdirat(staging, SETUP_MERGE_NEXT, SETUP_DIRECTORY_MODE) == 0
+            && mkdirat(staging, SETUP_MERGE_OLD, SETUP_DIRECTORY_MODE) == 0;
+    }
+    int next = prepared ? openat(staging, SETUP_MERGE_NEXT,
+        O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
+    int old = prepared ? openat(staging, SETUP_MERGE_OLD,
+        O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
+    prepared = prepared && next >= 0 && old >= 0;
+    for (struct overlay_change *change = changes; prepared && change != NULL;
+        change = change->next) {
+        struct stat metadata;
+        if (opaque) { continue; }
+        if (fstatat(worktree, change->name, &metadata, AT_SYMLINK_NOFOLLOW) == 0) {
+            prepared = copy_overlay_entry(worktree, next, change->name) == 0;
+        } else if (errno != ENOENT) {
+            prepared = 0;
+        }
+    }
+    if (prepared) { prepared = sync_overlay_directory(upper, next, worktree) == 0; }
+    if (prepared) {
+        prepared = prepare_overlay_manifest(staging, next, old, worktree, changes) == 0;
+    }
+    if (upper >= 0) { close(upper); }
+    if (run >= 0) { close(run); }
+    int committed = prepared ? commit_overlay_changes(worktree, next, old, changes) : -1;
+    int cleanup_residue = 0;
+    if (prepared && committed != -2
+        && overlay_stage_marker(staging, SETUP_MERGE_SETTLED) != 0) {
+        committed = -2;
+    }
+    if (committed == 0 && remove_overlay_entry(output, name) != 0) {
+        cleanup_residue = 1;
+    }
+    if (next >= 0) { close(next); }
+    if (old >= 0) { close(old); }
+    if (staging >= 0) { close(staging); }
+    if (stage_created && committed != -2) {
+        char cleanup[SETUP_STAGE_PATH_BYTES];
+        int length = snprintf(cleanup, sizeof(cleanup),
+            SETUP_CLEANUP_STAGE_PREFIX "%ld-%llu", (long)getpid(), overlay_copy_sequence);
+        if (length < 0 || (size_t)length >= sizeof(cleanup)
+            || renameat(worktree, stage, worktree, cleanup) != 0
+            || remove_overlay_stage(worktree, cleanup) != 0) { cleanup_residue = 1; }
+    }
+    if (worktree >= 0) { close(worktree); }
+    if (output >= 0) { close(output); }
+    free_overlay_changes(changes);
+    return committed == 0 ? cleanup_residue : committed == -2 ? -2 : -1;
+}
+
+static int stop_task_cgroup(const char *cgroup)
+{
+    char kill_path[TASK_CGROUP_PATH_BYTES];
+    char events_path[TASK_CGROUP_PATH_BYTES];
+    int kill_length = snprintf(kill_path, sizeof(kill_path), "%s/cgroup.kill", cgroup);
+    int events_length = snprintf(events_path, sizeof(events_path), "%s/cgroup.events", cgroup);
+    if (kill_length < 0 || (size_t)kill_length >= sizeof(kill_path)
+        || events_length < 0 || (size_t)events_length >= sizeof(events_path)) { return -1; }
+    uint64_t started_ms;
+    if (monotonic_ms(&started_ms) != 0) { return -1; }
+    int kill_fd = open(kill_path, O_WRONLY | O_CLOEXEC);
+    if (kill_fd < 0) { return -1; }
+    int killed = write(kill_fd, "1", 1) == 1;
+    int closed = close(kill_fd) == 0;
+    if (!killed || !closed) { return -1; }
+    uint64_t deadline_ms = started_ms + TASK_CGROUP_SETTLE_MS;
+    for (;;) {
+        FILE *events = fopen(events_path, "r");
+        if (events == NULL) { return -1; }
+        char key[32];
+        unsigned int value;
+        int populated = -1;
+        while (fscanf(events, "%31s %u", key, &value) == 2) {
+            if (strcmp(key, "populated") == 0) {
+                if (value > 1) { populated = -1; break; }
+                populated = (int)value;
+            }
+        }
+        int read_failed = ferror(events);
+        int events_closed = fclose(events) == 0;
+        if (read_failed || !events_closed || populated < 0) { return -1; }
+        if (populated == 0) { return 0; }
+        uint64_t now_ms;
+        if (monotonic_ms(&now_ms) != 0 || now_ms >= deadline_ms) { return -1; }
+        int wait_ms = (int)(deadline_ms - now_ms < POLL_INTERVAL_MS
+            ? deadline_ms - now_ms : POLL_INTERVAL_MS);
+        int waited = poll(NULL, 0, wait_ms);
+        if (waited < 0 && errno != EINTR) { return -1; }
+    }
 }
 
 static int task_memory_ceiling(uint64_t totalram, uint64_t unit, uint64_t *ceiling)
@@ -1107,14 +2001,32 @@ static int execute(int channel, const struct task *task, int input_channel)
             && (size_t)pid_length < sizeof(pid_text)
             && write(member, pid_text, (size_t)pid_length) == pid_length;
         if (member >= 0) { close(member); }
-        if (!joined || setsid() < 0 || setrlimit(RLIMIT_NPROC, &process_limit) != 0
-            || (task->preview && prepare_preview_workspace() != 0)
-            || (task->setup && prepare_setup_workspace(task) != 0)
-            || ((task->preview || task->setup) && (setgroups(0, NULL) != 0
-                || setresgid(PREVIEW_GID, PREVIEW_GID, PREVIEW_GID) != 0
-                || setresuid(PREVIEW_UID, PREVIEW_UID, PREVIEW_UID) != 0
-                || prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0))
-            || chdir(task->preview ? PREVIEW_ROOT : TASK_ROOT) != 0) {
+        if (!joined || setsid() < 0 || setrlimit(RLIMIT_NPROC, &process_limit) != 0) {
+            dprintf(diagnostic, "gitvane-service: task process setup errno %d\n", errno);
+            _exit(126);
+        }
+        if (task->preview && prepare_preview_workspace() != 0) { _exit(126); }
+        if (task->setup && prepare_setup_workspace(task) != 0) { _exit(126); }
+        if (task->preview || task->setup) {
+            if (setgroups(0, NULL) != 0) {
+                dprintf(diagnostic, "gitvane-service: task setgroups errno %d\n", errno);
+                _exit(126);
+            }
+            if (setresgid(PREVIEW_GID, PREVIEW_GID, PREVIEW_GID) != 0) {
+                dprintf(diagnostic, "gitvane-service: task setresgid errno %d\n", errno);
+                _exit(126);
+            }
+            if (setresuid(PREVIEW_UID, PREVIEW_UID, PREVIEW_UID) != 0) {
+                dprintf(diagnostic, "gitvane-service: task setresuid errno %d\n", errno);
+                _exit(126);
+            }
+            if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) {
+                dprintf(diagnostic, "gitvane-service: task no new privileges errno %d\n", errno);
+                _exit(126);
+            }
+        }
+        if (chdir(task->preview ? PREVIEW_ROOT : TASK_ROOT) != 0) {
+            dprintf(diagnostic, "gitvane-service: task working directory errno %d\n", errno);
             _exit(126);
         }
         report_step("exec");
@@ -1140,6 +2052,10 @@ static int execute(int channel, const struct task *task, int input_channel)
             if (installed != 0) {
                 _exit(126);
             }
+        }
+        if (task->agent_overlay
+            && setenv("GITVANE_SETUP_OUTPUT", TASK_ROOT, 1) != 0) {
+            _exit(126);
         }
         if (setenv("PATH", GUEST_COMMAND_PATH, 1) != 0) { _exit(126); }
         if (signal(SIGPIPE, SIG_DFL) == SIG_ERR) { _exit(126); }
@@ -1290,6 +2206,10 @@ static int execute(int channel, const struct task *task, int input_channel)
         if (kill(-child, SIGKILL) != 0 && errno != ESRCH) { return -1; }
         if (!exited && kill(child, SIGKILL) != 0 && errno != ESRCH) { return -1; }
         if (!exited && waitpid(child, NULL, 0) < 0) { return -1; }
+        if (task->agent_overlay
+            && (stop_task_cgroup(cgroup) != 0 || sync_agent_overlay(child) < 0)) {
+            return -1;
+        }
         if (cancelled) {
             if (monotonic_ms(&terminal_deadline_ms) != 0) { return -1; }
             terminal_deadline_ms += TERMINAL_EXPIRY_SIGNAL_MS;
@@ -1309,11 +2229,30 @@ static int execute(int channel, const struct task *task, int input_channel)
             return -1;
         }
     }
-    uint8_t terminal[EXIT_FRAME_BYTES] = { EXIT_FRAME_KIND, 0, 0, 0, 0,
-        (uint8_t)residue(cgroup) };
     int code = WIFEXITED(status) ? WEXITSTATUS(status)
         : WIFSIGNALED(status) ? -WTERMSIG(status) : -1;
     if (process_cap_exceeded(cgroup) != 0) { code = PROCESS_CAP_EXIT_CODE; }
+    int merge_result = 0;
+    if (task->agent_overlay) {
+        merge_result = stop_task_cgroup(cgroup) == 0 ? sync_agent_overlay(child) : -1;
+        if (merge_result < 0) { code = 126; }
+    }
+    uint8_t terminal[EXIT_FRAME_BYTES] = { EXIT_FRAME_KIND, 0, 0, 0, 0,
+        (uint8_t)(residue(cgroup) || merge_result != 0) };
+    if (task->setup && code == 0) {
+        int marker = open(SETUP_COMPLETE_MARKER,
+            O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
+        char value = SETUP_COMPLETE_VALUE;
+        int recorded = marker >= 0
+            && write(marker, &value, sizeof(value)) == (ssize_t)sizeof(value)
+            && fsync(marker) == 0;
+        int closed = marker >= 0 && close(marker) == 0;
+        if (!recorded || !closed) {
+            code = 126;
+        } else {
+            sync();
+        }
+    }
     report_exit(code);
     put32(terminal + 1, (uint32_t)code);
     int result = send_frame(channel, terminal, sizeof(terminal), terminal_deadline_ms);
@@ -1360,6 +2299,22 @@ static int send_inbox_doorbell(const char *value)
     return result == 0 ? 0 : 1;
 }
 
+static int prepare_runtime_mount(void)
+{
+    if (access(RUNTIME_MOUNT_MARKER, F_OK) == 0) { return 0; }
+    pid_t child = fork();
+    if (child == 0) {
+        execl(RUNTIME_MOUNT_PROGRAM, RUNTIME_MOUNT_PROGRAM, (char *)NULL);
+        _exit(126);
+    }
+    if (child < 0) { return -1; }
+    int status;
+    if (waitpid(child, &status, 0) != child || !WIFEXITED(status)
+        || WEXITSTATUS(status) != 0
+        || access(RUNTIME_MOUNT_MARKER, F_OK) != 0) { return -1; }
+    return 0;
+}
+
 static int serve_inbox_doorbell(int channel, const struct task *task)
 {
     uint64_t started_ms;
@@ -1374,12 +2329,35 @@ static int serve_inbox_doorbell(int channel, const struct task *task)
     return send_frame(channel, terminal, sizeof(terminal), deadline_ms);
 }
 
+static int send_dispatch_failure(int channel)
+{
+    uint64_t now_ms;
+    if (monotonic_ms(&now_ms) != 0) { return -1; }
+    return send_frame(channel, DISPATCH_FAILED_FRAME,
+        DISPATCH_FAILED_FRAME_BYTES, now_ms + ACK_TIMEOUT_MS);
+}
+
+static int send_busy(int channel)
+{
+    uint64_t now_ms;
+    if (monotonic_ms(&now_ms) != 0) { return -1; }
+    return send_frame(channel, BUSY_FRAME, BUSY_FRAME_BYTES,
+        now_ms + REQUEST_READ_DEADLINE_MS);
+}
+
 static int serve_task(int listener, int channel, int input_channel, uint8_t *bytes,
     struct task *task)
 {
     close(listener);
+    report_step("serving request");
     int result;
-    if (access(task->program, X_OK) != 0 && errno == ENOENT) {
+    if (prepare_runtime_mount() != 0) {
+        uint64_t started_ms;
+        result = monotonic_ms(&started_ms) == 0
+            ? send_frame(channel, OVERLAY_FAILED_FRAME, OVERLAY_FAILED_FRAME_BYTES,
+                started_ms + ACK_TIMEOUT_MS) : -1;
+    } else if (access(task->program, X_OK) != 0 && errno == ENOENT) {
+        report_step("program unavailable");
         uint64_t started_ms;
         result = monotonic_ms(&started_ms) == 0
             ? send_frame(channel, UNAVAILABLE_FRAME, UNAVAILABLE_FRAME_BYTES,
@@ -1500,6 +2478,7 @@ static int serve_listener(int listener)
                 active = 0; expire_profile(&profile);
                 if (input_channel >= 0) { close(input_channel); input_channel = -1; }
                 pending_length = 0; pending_closed = 0;
+                if (recover_agent_overlays() != 0) { close(listener); return 1; }
             }
             else if (reaped < 0 && errno != EINTR) { close(listener); return 1; }
         }
@@ -1611,39 +2590,71 @@ static int serve_listener(int listener)
             && strcmp(task.program, INBOX_DOORBELL_PROGRAM) == 0) {
             result = serve_inbox_doorbell(channel, &task);
         } else if (!is_control && !is_output && result == 0 && active == 0) {
-            int input_pair[2];
-            if (socketpair(AF_UNIX, SOCK_DGRAM, 0, input_pair) != 0) {
-                result = -1;
+            uint64_t launch_started_ms;
+            if (monotonic_ms(&launch_started_ms) != 0) {
+                result = send_dispatch_failure(channel);
             } else {
-                pid_t child = fork();
-                if (child == 0) {
-                    close(input_pair[0]);
-                    if (control_channel >= 0) { close(control_channel); }
-                    if (output_channel >= 0) { close(output_channel); }
-                    _exit(serve_task(listener, channel, input_pair[1], bytes, &task));
-                }
-                close(input_pair[1]);
-                if (child > 0) {
-                    active = child;
-                    input_channel = input_pair[0];
-                    for (size_t offset = 0; offset < pending_length
-                        && result == 0; offset += PROFILE_FRAME_MAX_PAYLOAD_BYTES) {
-                        size_t chunk = pending_length - offset;
-                        if (chunk > PROFILE_FRAME_MAX_PAYLOAD_BYTES) {
-                            chunk = PROFILE_FRAME_MAX_PAYLOAD_BYTES;
+                uint64_t launch_deadline_ms = launch_started_ms + LAUNCH_RETRY_WINDOW_MS;
+                for (;;) {
+                    int input_pair[2] = { -1, -1 };
+                    if (socketpair(AF_UNIX, SOCK_DGRAM, 0, input_pair) != 0) {
+                        int failure = errno;
+                        uint64_t now_ms;
+                        if ((failure == EINTR || failure == EAGAIN || failure == ENOMEM)
+                            && monotonic_ms(&now_ms) == 0
+                            && now_ms < launch_deadline_ms) {
+                            poll(NULL, 0, POLL_INTERVAL_MS);
+                            continue;
                         }
-                        result = send_input_packet(input_channel, INPUT_PACKET_DATA,
-                            pending_input + offset, chunk);
+                        report_step("socketpair failed");
+                        result = send_dispatch_failure(channel);
+                        break;
                     }
-                    if (result == 0 && pending_closed) {
-                        result = send_input_packet(input_channel, INPUT_PACKET_CLOSE, NULL, 0);
+                    pid_t child = fork();
+                    int fork_failure = errno;
+                    if (child == 0) {
+                        close(input_pair[0]);
+                        if (control_channel >= 0) { close(control_channel); }
+                        if (output_channel >= 0) { close(output_channel); }
+                        _exit(serve_task(listener, channel, input_pair[1], bytes, &task));
                     }
-                    pending_length = 0;
-                } else {
-                    close(input_pair[0]);
-                    result = -1;
+                    close(input_pair[1]);
+                    if (child > 0) {
+                        active = child;
+                        input_channel = input_pair[0];
+                        for (size_t offset = 0; offset < pending_length
+                            && result == 0; offset += PROFILE_FRAME_MAX_PAYLOAD_BYTES) {
+                            size_t chunk = pending_length - offset;
+                            if (chunk > PROFILE_FRAME_MAX_PAYLOAD_BYTES) {
+                                chunk = PROFILE_FRAME_MAX_PAYLOAD_BYTES;
+                            }
+                            result = send_input_packet(input_channel, INPUT_PACKET_DATA,
+                                pending_input + offset, chunk);
+                        }
+                        if (result == 0 && pending_closed) {
+                            result = send_input_packet(input_channel, INPUT_PACKET_CLOSE, NULL, 0);
+                        }
+                        pending_length = 0;
+                        break;
+                    } else {
+                        close(input_pair[0]);
+                        uint64_t now_ms;
+                        if ((fork_failure == EINTR || fork_failure == EAGAIN
+                                || fork_failure == ENOMEM)
+                            && monotonic_ms(&now_ms) == 0
+                            && now_ms < launch_deadline_ms) {
+                            poll(NULL, 0, POLL_INTERVAL_MS);
+                            continue;
+                        }
+                        report_step("fork failed");
+                        result = send_dispatch_failure(channel);
+                        break;
+                    }
                 }
             }
+        } else if (!is_control && !is_output && result == 0) {
+            report_step("busy request refused");
+            result = send_busy(channel);
         }
         free_task(&task);
         wipe_bytes(bytes, length);
@@ -1660,6 +2671,7 @@ int main(int argc, char **argv)
     }
     if (argc != 1) { return 2; }
     if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) { return 1; }
+    if (recover_agent_overlays() != 0) { return 1; }
     int listener = socket(AF_VSOCK, SOCK_STREAM, 0);
     if (listener < 0) { return 1; }
     struct sockaddr_vm address = {

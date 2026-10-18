@@ -33,7 +33,8 @@ use tempfile::TempDir;
 use super::backend::{
     BackendDriver, BackendHandle, ConsoleTail, Device, DevicePlan, EGRESS_PORT, GuestExitFuture,
     KERNEL_COMMAND_LINE, RELAY_PORT, SHA256_BYTES, ShareBinding, SnapshotFallbackReason,
-    VmStartKind, VmStartTiming, VmStream, copy_sparse, verify_digest,
+    VmStartKind, VmStartTiming, VmStream, copy_sparse, disk_digest, restore_scratch_source,
+    verify_digest,
 };
 use super::overlay::{STAGED_SCRATCH_FILE_NAME, StagedScratch};
 
@@ -46,7 +47,7 @@ const VSOCK_READ_TIMEOUT: Duration = Duration::from_secs(2);
 const CONSOLE_READER_NAME: &str = "gitvane-vm-console";
 const KERNEL_NAME: &str = "kernel";
 const BASE_DISK_NAME: &str = "base-disk";
-const SNAPSHOT_DIRECTORY: &str = "vm-snapshots";
+pub const SNAPSHOT_DIRECTORY: &str = "vm-snapshots";
 const SNAPSHOT_DIRECTORY_MODE: u32 = 0o700;
 const SNAPSHOT_FILE_MODE: u32 = 0o600;
 const SNAPSHOT_FILE_LINKS: u64 = 1;
@@ -83,21 +84,25 @@ pub struct VzActor {
 impl VzActor {
     pub fn start(plan: &DevicePlan) -> Result<BackendHandle> {
         let started = Instant::now();
-        let snapshot = snapshot_path(plan)?;
-        let snapshot_supported = supports_save_restore(plan.session_id())?;
-        let template = if snapshot_supported {
-            Self::ensure_template(plan, &snapshot)?
-        } else {
-            TemplateState::Fallback(SnapshotFallbackReason::Unsupported)
+        let snapshot = snapshot_for_plan(plan)?;
+        let snapshot_supported = snapshot.is_some() && supports_save_restore(plan.session_id())?;
+        let template = match snapshot.as_deref() {
+            Some(snapshot) if snapshot_supported => {
+                let template = Self::ensure_template(plan, snapshot)?;
+                let template = checked_template_setup(plan, snapshot, template)?;
+                prepare_launch_scratch(plan, snapshot, template)?
+            }
+            None => TemplateState::Fallback(SnapshotFallbackReason::RestoredSetup),
+            Some(_) => TemplateState::Fallback(SnapshotFallbackReason::Unsupported),
         };
-        if matches!(template, TemplateState::Ready { .. }) {
-            copy_template_scratch(plan, &snapshot)?;
-        }
         let (staged_artifacts, staged_scratch, devices) = stage_artifacts(plan)?;
         let (mut actor, save_supported) =
             Self::build(plan, staged_artifacts, staged_scratch, devices, snapshot_supported)?;
         let kind = match template {
             TemplateState::Ready { built_now } if save_supported => {
+                let snapshot = snapshot
+                    .as_deref()
+                    .ok_or_else(|| failure(MicroVmStage::Boot, plan.session_id()))?;
                 match actor.restore(&snapshot.join(TEMPLATE_STATE)) {
                     Ok(true) if built_now => VmStartKind::ColdBoot,
                     Ok(true) => VmStartKind::Restore,
@@ -204,6 +209,9 @@ impl VzActor {
         let root =
             snapshot.parent().ok_or_else(|| failure(MicroVmStage::Boot, plan.session_id()))?;
         let (pending, destination) = prepare_template_storage(plan, root)?;
+        if disk_digest(&destination, plan.session_id())? != plan.scratch_digest() {
+            return Ok(TemplateState::Fallback(plan.scratch_mismatch_reason()));
+        }
         let share = pending.path().join(TEMPLATE_SHARE);
         let scratch = pending.path().join(TEMPLATE_SCRATCH);
         let (staged_artifacts, staged_scratch, mut devices) =
@@ -350,6 +358,18 @@ impl VzActor {
     }
 }
 
+fn snapshot_for_plan(plan: &DevicePlan) -> Result<Option<PathBuf>> {
+    if plan.restored_setup() {
+        return Ok(None);
+    }
+    snapshot_path(plan).map(Some)
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn snapshot_for_plan_for_test(plan: &DevicePlan) -> Result<Option<PathBuf>> {
+    snapshot_for_plan(plan)
+}
+
 fn snapshot_path(plan: &DevicePlan) -> Result<PathBuf> {
     let scratch = plan
         .devices()
@@ -441,6 +461,7 @@ fn prepare_template_storage(plan: &DevicePlan, root: &Path) -> Result<(TempDir, 
     scratch
         .set_len(plan.scratch_bytes())
         .map_err(|_| failure(MicroVmStage::Boot, plan.session_id()))?;
+    copy_sparse(plan.scratch_source(), &scratch, plan.session_id())?;
     Ok((pending, scratch))
 }
 
@@ -504,21 +525,93 @@ fn template_valid(snapshot: &Path) -> Result<bool> {
         && snapshot_file_valid(&snapshot.join(TEMPLATE_SCRATCH))?)
 }
 
-fn copy_template_scratch(plan: &DevicePlan, snapshot: &Path) -> Result<()> {
+fn template_setup_matches(plan: &DevicePlan, snapshot: &Path) -> Result<bool> {
+    let image = File::open(snapshot.join(TEMPLATE_SCRATCH))
+        .map_err(|_| failure(MicroVmStage::Boot, plan.session_id()))?;
+    Ok(disk_digest(&image, plan.session_id())? == plan.scratch_digest())
+}
+
+fn checked_template_setup(
+    plan: &DevicePlan,
+    snapshot: &Path,
+    template: TemplateState,
+) -> Result<TemplateState> {
+    match template {
+        TemplateState::Ready { .. } if !template_setup_matches(plan, snapshot)? => {
+            Ok(TemplateState::Fallback(plan.scratch_mismatch_reason()))
+        }
+        state => Ok(state),
+    }
+}
+
+fn copy_template_scratch(plan: &DevicePlan, snapshot: &Path) -> Result<bool> {
     let path = snapshot.join(TEMPLATE_SCRATCH);
     if !snapshot_file_valid(&path)? {
-        return Err(failure(MicroVmStage::Boot, plan.session_id()));
+        return Ok(false);
     }
-    let source = File::open(path).map_err(|_| failure(MicroVmStage::Boot, plan.session_id()))?;
+    let source = match File::open(path) {
+        Ok(source) => source,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(_) => return Err(failure(MicroVmStage::Boot, plan.session_id())),
+    };
     let (_, _, scratch) = plan.artifact_files();
     let expected =
         scratch.metadata().map_err(|_| failure(MicroVmStage::Boot, plan.session_id()))?.len();
     if source.metadata().map_err(|_| failure(MicroVmStage::Boot, plan.session_id()))?.len()
         != expected
     {
-        return Err(failure(MicroVmStage::Boot, plan.session_id()));
+        return Ok(false);
     }
-    copy_sparse(&source, scratch, plan.session_id())
+    if disk_digest(&source, plan.session_id())? != plan.scratch_digest() {
+        return Ok(false);
+    }
+    if let Err(error) = copy_sparse(&source, scratch, plan.session_id()) {
+        if disk_digest(&source, plan.session_id())? == plan.scratch_digest() {
+            return Err(error);
+        }
+        restore_scratch_source(plan)?;
+        return Ok(false);
+    }
+    if disk_digest(scratch, plan.session_id())? != plan.scratch_digest() {
+        restore_scratch_source(plan)?;
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+fn prepare_launch_scratch(
+    plan: &DevicePlan,
+    snapshot: &Path,
+    template: TemplateState,
+) -> Result<TemplateState> {
+    match template {
+        TemplateState::Ready { .. } if !copy_template_scratch(plan, snapshot)? => {
+            Ok(TemplateState::Fallback(plan.scratch_mismatch_reason()))
+        }
+        state => Ok(state),
+    }
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn prepare_launch_scratch_for_test(
+    plan: &DevicePlan,
+    snapshot: &Path,
+) -> Result<VmStartKind> {
+    Ok(match prepare_launch_scratch(plan, snapshot, TemplateState::Ready { built_now: false })? {
+        TemplateState::Ready { .. } => VmStartKind::Restore,
+        TemplateState::Fallback(reason) => VmStartKind::ColdBootFallback(reason),
+    })
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn template_setup_kind_for_test(
+    plan: &DevicePlan,
+    snapshot: &Path,
+) -> Result<VmStartKind> {
+    Ok(match checked_template_setup(plan, snapshot, TemplateState::Ready { built_now: false })? {
+        TemplateState::Ready { .. } => VmStartKind::Restore,
+        TemplateState::Fallback(reason) => VmStartKind::ColdBootFallback(reason),
+    })
 }
 
 impl BackendDriver for VzActor {

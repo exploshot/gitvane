@@ -56,7 +56,8 @@ use shared_errors::{
 };
 use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::{
-    AgentRunId, AgentRunInput, BoundedText, IsolationClass, RunAttempt, WorktreeId,
+    AgentRun, AgentRunId, AgentRunInput, BoundedText, IsolationClass, RunAttempt, RunGroupId,
+    RunKind, RunState, WorktreeDisposition, WorktreeId,
 };
 use shared_types::agent_tooling::{CliSessionId, GitVaneTool, McpServerActivation, RunToolGrant};
 use shared_types::microvm::{
@@ -69,7 +70,7 @@ use shared_types::repository_configuration::{
     McpServerTransport, REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
 };
 use store::guest_layer_cache::{GuestLayerCache, InstalledGuestLayer};
-use store::{AgentEnvironmentCache, MicroVmRecord, NewMicroVmRecord};
+use store::{AgentEnvironmentCache, AgentRunRecord, MicroVmRecord, NewMicroVmRecord};
 use tempfile::TempDir;
 
 const PRIVATE_RUNTIME_MODE: u32 = 0o700;
@@ -378,8 +379,8 @@ const BLOCKING_MCP_READ_BYTES: usize = 1;
 const BLOCKING_MCP_REQUEST: &[u8] = b"?";
 const BLOCKING_MCP_RESPONSE: &[u8] = b"!";
 
-fn write_scratch_usage(scratch: &ScratchLayer, free_blocks: u32) {
-    let mut disk = scratch.scratch_device().file().try_clone().expect("scratch disk");
+fn write_scratch_usage(scratch_path: &Path, free_blocks: u32) {
+    let mut disk = fs::OpenOptions::new().write(true).open(scratch_path).expect("scratch disk");
     disk.seek(SeekFrom::Start(EXT4_SUPERBLOCK_OFFSET + EXT4_BLOCK_COUNT_OFFSET)).expect("blocks");
     disk.write_all(&EXT4_BLOCK_COUNT.to_le_bytes()).expect("blocks");
     disk.seek(SeekFrom::Start(EXT4_SUPERBLOCK_OFFSET + EXT4_FREE_COUNT_OFFSET))
@@ -1742,11 +1743,22 @@ enum Failure {
     HostIoMismatch,
     GuestIoProtocol,
     GuestIoTimeout,
+    TransportClose,
 }
+
+enum RestoreCacheChange {
+    Evict(Arc<AgentEnvironmentCache>, String),
+    Corrupt(PathBuf, Vec<u8>),
+    Republish(Arc<AgentEnvironmentCache>, String, PathBuf, Vec<u8>),
+}
+
+type LateRestoreChange = Arc<Mutex<Option<(PathBuf, Vec<u8>)>>>;
 
 struct FakeBackend {
     log: Log,
     failure: Option<Failure>,
+    change_before_restore: Arc<Mutex<Option<RestoreCacheChange>>>,
+    change_after_restore: LateRestoreChange,
     stop_fails: Arc<AtomicBool>,
     console_fails: Arc<AtomicBool>,
     in_process_vm_active: Arc<AtomicBool>,
@@ -1777,16 +1789,32 @@ impl SessionBackend for FakeBackend {
 
     fn verify_sandbox(&self, _spec: &SessionSpec) -> Result<()> {
         self.log.lock().expect("log").push("sandbox");
+        if let Some(change) = self.change_before_restore.lock().expect("cache change").take() {
+            match change {
+                RestoreCacheChange::Evict(cache, key) => cache.rebuild(&key)?,
+                RestoreCacheChange::Corrupt(path, bytes) => {
+                    fs::write(path, bytes).expect("change published image");
+                }
+                RestoreCacheChange::Republish(cache, key, path, bytes) => {
+                    fs::write(&path, bytes).expect("write replacement image");
+                    cache.publish(&key, &path)?;
+                }
+            }
+        }
         self.refuse(Failure::Sandbox, MicroVmStage::Preflight)
     }
 
     fn launch(
         &self,
-        _spec: &SessionSpec,
+        spec: &mut SessionSpec,
         share: &agents::microvm::share::WorktreeShare,
         scratch: &agents::microvm::overlay::ScratchLayer,
     ) -> Result<BackendHandle> {
         self.log.lock().expect("log").push("launch");
+        if let Some((path, bytes)) = self.change_after_restore.lock().expect("late change").take() {
+            fs::write(path, bytes).expect("change published image after restore");
+            spec.prepare_device_plan_for_test(share, scratch)?;
+        }
         if self.failure == Some(Failure::PendingLaunch) {
             let (ready, signal) = &*self.launch_gate;
             let mut released = ready.lock().expect("launch gate");
@@ -1839,7 +1867,6 @@ impl SessionBackend for FakeBackend {
             *self.mounted_path.lock().expect("mounted path") = Some(self.worktree_path.clone());
         }
         self.refuse(Failure::Launch, MicroVmStage::Boot)?;
-        write_scratch_usage(scratch, EXT4_BLOCK_COUNT);
         Ok(BackendHandle::from_driver(Box::new(FakeDriver {
             log: Arc::clone(&self.log),
             stop_fails: Arc::clone(&self.stop_fails),
@@ -2446,6 +2473,7 @@ impl SessionGateway for StreamingGateway {
 
 struct FakeTransport {
     log: Log,
+    stream_failed: Arc<AtomicBool>,
     failure: Option<Failure>,
     stream_frames: usize,
     empty_frame_channels: Vec<GuestChannel>,
@@ -2596,6 +2624,12 @@ impl GuestTransport for FakeTransport {
     }
 
     fn send(&self, frame: GuestFrame) -> Result<()> {
+        if self.stream_failed.load(Ordering::Acquire) {
+            return Err(Error::MicroVmFailed {
+                stage: MicroVmStage::Stream,
+                session_id: frame.session_id().clone(),
+            });
+        }
         if frame.channel() == GuestChannel::Egress {
             self.egress_replies
                 .lock()
@@ -2745,6 +2779,23 @@ impl GuestTransport for FakeTransport {
 
     fn close_stdin(&self, _sequence: u64) -> Result<()> {
         self.log.lock().expect("log").push("close_stdin");
+        if self.stream_failed.load(Ordering::Acquire) {
+            return Err(Error::MicroVmFailed {
+                stage: MicroVmStage::Stream,
+                session_id: session_id(),
+            });
+        }
+        Ok(())
+    }
+
+    fn close(&self, _id: &MicroVmSessionId) -> Result<()> {
+        self.log.lock().expect("log").push("transport_close");
+        if self.failure == Some(Failure::TransportClose) {
+            return Err(Error::MicroVmFailed {
+                stage: MicroVmStage::Stop,
+                session_id: session_id(),
+            });
+        }
         Ok(())
     }
 
@@ -2863,6 +2914,8 @@ struct Fixture {
     _root: TempDir,
     spec: SessionSpec,
     log: Log,
+    change_before_restore: Arc<Mutex<Option<RestoreCacheChange>>>,
+    change_after_restore: LateRestoreChange,
     records: Arc<Mutex<Vec<MicroVmRecord>>>,
     profile_frames: Arc<Mutex<Vec<Vec<u8>>>>,
     egress_replies: EgressReplies,
@@ -2871,6 +2924,7 @@ struct Fixture {
     measured_io_complete: Arc<Notify>,
     blocked_guest_read: Arc<AtomicBool>,
     fail_cancel_write: Arc<AtomicBool>,
+    stream_failed: Arc<AtomicBool>,
     frames_drained: Arc<Notify>,
     frames: Arc<Mutex<VecDeque<GuestFrame>>>,
     frames_available: Arc<Notify>,
@@ -3034,6 +3088,8 @@ impl Fixture {
         )
         .expect("spec");
         let log = Arc::new(Mutex::new(Vec::new()));
+        let change_before_restore = Arc::new(Mutex::new(None));
+        let change_after_restore = Arc::new(Mutex::new(None));
         let records = Arc::new(Mutex::new(Vec::new()));
         let profile_frames = Arc::new(Mutex::new(Vec::new()));
         let egress_replies = Arc::new(Mutex::new(Vec::new()));
@@ -3042,6 +3098,7 @@ impl Fixture {
         let measured_io_complete = Arc::new(Notify::new());
         let blocked_guest_read = Arc::new(AtomicBool::new(false));
         let fail_cancel_write = Arc::new(AtomicBool::new(false));
+        let stream_failed = Arc::new(AtomicBool::new(false));
         let frames = Arc::new(Mutex::new(VecDeque::new()));
         let frames_drained = Arc::new(Notify::new());
         let frames_available = Arc::new(Notify::new());
@@ -3059,6 +3116,8 @@ impl Fixture {
         let backend_service: Arc<dyn SessionBackend> = Arc::new(FakeBackend {
             log: Arc::clone(&log),
             failure,
+            change_before_restore: Arc::clone(&change_before_restore),
+            change_after_restore: Arc::clone(&change_after_restore),
             stop_fails: Arc::clone(&stop_fails),
             console_fails: Arc::clone(&console_fails),
             in_process_vm_active: Arc::clone(&in_process_vm_active),
@@ -3089,6 +3148,7 @@ impl Fixture {
         });
         let transport_service: Arc<dyn GuestTransport> = Arc::new(FakeTransport {
             log: Arc::clone(&log),
+            stream_failed: Arc::clone(&stream_failed),
             failure,
             stream_frames,
             empty_frame_channels,
@@ -3116,6 +3176,8 @@ impl Fixture {
             _root: root,
             spec,
             log,
+            change_before_restore,
+            change_after_restore,
             records,
             profile_frames,
             egress_replies,
@@ -3124,6 +3186,7 @@ impl Fixture {
             measured_io_complete,
             blocked_guest_read,
             fail_cancel_write,
+            stream_failed,
             frames_drained,
             frames,
             frames_available,
@@ -3516,6 +3579,72 @@ async fn stop_is_idempotent_and_emits_one_exit_after_revoke() {
 }
 
 #[tokio::test]
+async fn idle_ready_session_discards_blank_scratch_without_residue() {
+    let fixture = Fixture::new(None);
+    let records = Arc::clone(&fixture.records);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let scratch_path = records.lock().expect("records")[0].scratch_path.clone();
+    let scratch = fs::read(&scratch_path).expect("blank scratch");
+    assert!(!scratch.is_empty());
+    assert!(scratch.iter().all(|byte| *byte == 0));
+    let report = session.stop(STOP_GRACE).await.expect("idle stop");
+    assert_eq!(report.scratch_used_bytes, Some(0));
+    assert!(report.overlay_removed);
+    assert!(report.residue.is_empty());
+    assert!(!Path::new(&scratch_path).exists());
+}
+
+#[tokio::test]
+async fn failed_guest_stream_closes_transport_without_socket_residue() {
+    let fixture = Fixture::new(None);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    fixture.stream_failed.store(true, Ordering::Release);
+    let report = session.stop(STOP_GRACE).await.expect("teardown after stream failure");
+    assert!(report.guest_stopped);
+    assert!(report.residue.is_empty());
+    let log = fixture.log.lock().expect("log");
+    assert!(log.contains(&"close_stdin"));
+    assert!(log.contains(&"transport_close"));
+    assert!(log.contains(&"backend_stop"));
+}
+
+#[test]
+fn native_transport_reports_shutdown_failure() {
+    let transport = agents::microvm::session::NativeGuestTransport::new();
+    let file = tempfile::tempfile().expect("regular file");
+    transport
+        .install_abort_descriptor_for_test(&session_id(), file.into())
+        .expect("install abort descriptor");
+    assert!(matches!(
+        transport.close(&session_id()),
+        Err(Error::MicroVmFailed { stage: MicroVmStage::Stop, .. })
+    ));
+}
+
+#[tokio::test]
+async fn failed_transport_shutdown_is_recorded_as_socket_residue() {
+    let fixture = Fixture::new(Some(Failure::TransportClose));
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let session_id = session.description().session_id.clone();
+    let error = session.stop(STOP_GRACE).await.expect_err("socket residue refuses clean stop");
+    let Error::MicroVmTeardown { session_id: stopped, residue } = error else {
+        panic!("expected teardown residue");
+    };
+    assert_eq!(stopped, session_id);
+    assert_eq!(residue.len(), 1);
+    assert_eq!(residue[0].kind, ResidueKind::Socket);
+    assert_eq!(residue[0].identifier, stopped.as_str());
+    let records = fixture.records.lock().expect("records");
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].session.session_id, stopped);
+    assert_eq!(records[0].residue, residue);
+    assert!(fixture.log.lock().expect("log").contains(&"backend_stop"));
+}
+
+#[tokio::test]
 async fn stdout_frames_remain_complete_and_exit_sequence_is_later() {
     let fixture = Fixture::new_with_stream(None, STREAM_FRAME_COUNT);
     let (session, mut events) =
@@ -3608,6 +3737,7 @@ async fn stopped_session_reports_guest_scratch_usage() {
     let (session, _events) =
         MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
     let scratch_path = fixture.records.lock().expect("records")[0].scratch_path.clone();
+    write_scratch_usage(Path::new(&scratch_path), EXT4_BLOCK_COUNT);
     let mut disk = fs::OpenOptions::new().write(true).open(scratch_path).expect("scratch disk");
     disk.seek(SeekFrom::Start(EXT4_SUPERBLOCK_OFFSET + EXT4_FREE_COUNT_OFFSET))
         .expect("free blocks");
@@ -3624,6 +3754,7 @@ async fn unreadable_scratch_usage_blocks_clean_teardown_after_overlay_removal() 
     let (session, _events) =
         MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
     let scratch_path = records.lock().expect("records")[0].scratch_path.clone();
+    write_scratch_usage(Path::new(&scratch_path), EXT4_BLOCK_COUNT);
     let mut disk = fs::OpenOptions::new().write(true).open(&scratch_path).expect("scratch disk");
     disk.seek(SeekFrom::Start(EXT4_SUPERBLOCK_OFFSET + EXT4_MAGIC_OFFSET)).expect("magic offset");
     disk.write_all(&[0_u8; EXT4_MAGIC.len()]).expect("corrupt magic");
@@ -3856,7 +3987,7 @@ fn native_recovery_reclaims_only_proven_preparing_scratch() {
         ScratchQuota::new(SCRATCH_BYTES).expect("quota"),
     )
     .expect("scratch");
-    write_scratch_usage(&scratch, EXT4_BLOCK_COUNT);
+    write_scratch_usage(&scratch.scratch_path(), EXT4_BLOCK_COUNT);
     let scratch_path = fixture._root.path().join("scratch").join(id.as_str()).join("scratch.raw");
     let record = MicroVmRecord {
         session: fixture.spec.description().clone(),
@@ -3879,7 +4010,7 @@ fn native_recovery_reclaims_only_proven_preparing_scratch() {
 }
 
 #[test]
-fn preparing_recovery_reports_unreadable_scratch_usage_after_reclaim() {
+fn preparing_recovery_reclaims_blank_scratch_without_residue() {
     let fixture = Fixture::new(None);
     let id = fixture.spec.description().session_id.clone();
     let scratch = ScratchLayer::create(
@@ -3903,6 +4034,40 @@ fn preparing_recovery_reports_unreadable_scratch_usage_after_reclaim() {
         residue: Vec::new(),
     };
     assert!(scratch_path.is_file());
+    let report = NativeSessionBackend.recover(&record, RunAttempt::new(1)).expect("recovery");
+    assert_eq!(report.scratch_used_bytes, Some(0));
+    assert!(report.overlay_removed);
+    assert!(report.residue.is_empty());
+    assert!(!scratch_path.exists());
+}
+
+#[test]
+fn preparing_recovery_reports_zero_superblock_with_data_as_residue() {
+    let fixture = Fixture::new(None);
+    let id = fixture.spec.description().session_id.clone();
+    let scratch = ScratchLayer::create(
+        &id,
+        &fixture.scratch_root,
+        &BaseImage::new(fixture.base_path.clone(), sha2::Sha256::digest(BASE_BYTES).into()),
+        ScratchQuota::new(SCRATCH_BYTES).expect("quota"),
+    )
+    .expect("scratch");
+    let scratch_path = scratch.scratch_path();
+    let mut disk = scratch.scratch_device().file().try_clone().expect("scratch disk");
+    disk.seek(SeekFrom::Start(SCRATCH_BYTES - 1)).expect("end of scratch");
+    disk.write_all(&[1]).expect("write outside superblock");
+    let record = MicroVmRecord {
+        session: fixture.spec.description().clone(),
+        run_fence: FENCE,
+        sidecar_digest: None,
+        process_identity: format!("session:{id}"),
+        scratch_path: scratch_path.to_str().expect("scratch path").to_owned(),
+        worktree_identity: fixture.worktree.admin_identity,
+        created_at_ms: 0,
+        updated_at_ms: 0,
+        oauth_revoked_at_ms: None,
+        residue: Vec::new(),
+    };
     assert!(matches!(
         NativeSessionBackend.recover(&record, RunAttempt::new(1)),
         Err(Error::MicroVmTeardown { ref residue, .. })
@@ -4304,7 +4469,10 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
             prepared_key: None,
             cache: Arc::clone(&cache),
             staged_inputs: Some(
-                tempfile::Builder::new().prefix(".gitvane-setup-").tempdir().expect("stage"),
+                tempfile::Builder::new()
+                    .prefix(".gitvane-setup-")
+                    .tempdir_in(&fixture.worktree.canonical_path)
+                    .expect("stage"),
             ),
         }),
         restored_environment_key: None,
@@ -4380,6 +4548,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         ],
     )
     .expect("guest key")
+    .with_scratch_capacity(SCRATCH_BYTES)
     .snapshot_key;
     assert!(cache.setup_recorded(&key).expect("setup key"));
     assert_eq!(cache.last_setup_skipped(&key).expect("setup decision"), Some(false));
@@ -4533,17 +4702,265 @@ async fn non_subscription_runner_passes_toolchain_path_to_setup_and_agent() {
         &[("rust-toolchain".to_owned(), layer_digest.into())],
     )
     .expect("guest key")
+    .with_scratch_capacity(SCRATCH_BYTES)
     .snapshot_key;
     assert!(cache.setup_recorded(&key).expect("setup key"));
     runner.stop(&handle).await.expect("stop");
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RestoreChangeKind {
+    None,
+    Evict,
+    Corrupt,
+    LateCorrupt,
+    Republish,
+}
+
+async fn launch_with_published_setup_image(change: RestoreChangeKind) {
+    const SETUP_MARKER_OFFSET: usize = 0;
+    const SETUP_MARKER_BYTE: u8 = b'!';
+    let architecture =
+        shared_types::microvm::host_guest_architecture().expect("supported host architecture");
+    let fixture = Fixture::new(None);
+    let mut reply = guest_frame(GUEST_ACK);
+    reply.extend_from_slice(&guest_frame(&[GUEST_EXIT_KIND, 0, 0, 0, 0, SETUP_SUCCESS_CODE]));
+    *fixture.doorbell_reply.lock().expect("reply") = reply;
+    let requests = Arc::clone(&fixture.doorbell_requests);
+    let (_lease, worktree_handle) = contained_service(&fixture);
+    let cache = Arc::new(AgentEnvironmentCache::open(fixture._root.path()).expect("cache"));
+    let snapshot_key = AgentEnvironmentRun {
+        snapshot_key: "d".repeat(64),
+        setup: Vec::new(),
+        setup_network: Vec::new(),
+        agent_network: Vec::new(),
+        toolchain_layers: Vec::new(),
+        cli_layers: Vec::new(),
+        prepared_key: None,
+        cache: Arc::clone(&cache),
+        staged_inputs: None,
+    }
+    .with_scratch_capacity(SCRATCH_BYTES)
+    .snapshot_key;
+    let image = fixture._root.path().join("recorded-setup.img");
+    let mut bytes = vec![0; SCRATCH_BYTES as usize];
+    let superblock = EXT4_SUPERBLOCK_OFFSET as usize;
+    bytes[SETUP_MARKER_OFFSET] = SETUP_MARKER_BYTE;
+    bytes[superblock + EXT4_BLOCK_COUNT_OFFSET as usize
+        ..superblock + EXT4_BLOCK_COUNT_OFFSET as usize + std::mem::size_of::<u32>()]
+        .copy_from_slice(&EXT4_BLOCK_COUNT.to_le_bytes());
+    bytes[superblock + EXT4_FREE_COUNT_OFFSET as usize
+        ..superblock + EXT4_FREE_COUNT_OFFSET as usize + std::mem::size_of::<u32>()]
+        .copy_from_slice(&EXT4_BLOCK_COUNT.to_le_bytes());
+    bytes[superblock + EXT4_MAGIC_OFFSET as usize
+        ..superblock + EXT4_MAGIC_OFFSET as usize + EXT4_MAGIC.len()]
+        .copy_from_slice(&EXT4_MAGIC);
+    let blank = vec![0; SCRATCH_BYTES as usize];
+    fs::write(&image, &bytes).expect("recorded setup image");
+    cache.publish(&snapshot_key, &image).expect("publish setup image");
+    cache.record_setup(&snapshot_key).expect("record setup key");
+    match change {
+        RestoreChangeKind::None => {}
+        RestoreChangeKind::Evict => {
+            *fixture.change_before_restore.lock().expect("cache change") =
+                Some(RestoreCacheChange::Evict(Arc::clone(&cache), snapshot_key.clone()));
+        }
+        RestoreChangeKind::Corrupt => {
+            let mut corrupt = bytes.clone();
+            corrupt[SETUP_MARKER_OFFSET] ^= SETUP_MARKER_BYTE;
+            *fixture.change_before_restore.lock().expect("cache change") =
+                Some(RestoreCacheChange::Corrupt(
+                    fixture
+                        ._root
+                        .path()
+                        .join("agent-environment-cache")
+                        .join(format!("{snapshot_key}.img")),
+                    corrupt,
+                ));
+        }
+        RestoreChangeKind::LateCorrupt => {
+            let mut corrupt = bytes.clone();
+            corrupt[SETUP_MARKER_OFFSET] ^= SETUP_MARKER_BYTE;
+            *fixture.change_after_restore.lock().expect("late change") = Some((
+                fixture
+                    ._root
+                    .path()
+                    .join("agent-environment-cache")
+                    .join(format!("{snapshot_key}.img")),
+                corrupt,
+            ));
+        }
+        RestoreChangeKind::Republish => {
+            let mut replacement = bytes.clone();
+            replacement[SETUP_MARKER_OFFSET] ^= SETUP_MARKER_BYTE;
+            *fixture.change_before_restore.lock().expect("cache change") =
+                Some(RestoreCacheChange::Republish(
+                    Arc::clone(&cache),
+                    snapshot_key.clone(),
+                    image.clone(),
+                    replacement,
+                ));
+        }
+    }
+    let context = RunContext {
+        run_id: fixture.spec.description().run_id,
+        attempt: RunAttempt::new(1),
+        account_lease: None,
+        egress_account_id: None,
+        worktree: fixture.worktree.clone(),
+        required_isolation: IsolationClass::MicroVm,
+        lease_fence: RepositoryLeaseFence::new(FENCE).expect("fence"),
+        repository_path: fixture
+            ._root
+            .path()
+            .join("checkout")
+            .to_str()
+            .expect("checkout")
+            .to_owned(),
+        worktree_handle,
+        owner: CONTAINED_OWNER.to_owned(),
+        task: CONTAINED_TASK.to_owned(),
+        input: AgentRunInput::new(
+            BoundedText::new(CONTAINED_TASK.to_owned()).expect("text"),
+            Vec::new(),
+        )
+        .expect("input"),
+        timing: contained_timing(),
+        launch: WorkerProcessLaunch {
+            profile: Arc::new(
+                WorkerProcessProfile::new(PathBuf::from(CONTAINED_PROFILE), Vec::new(), Vec::new())
+                    .expect("profile"),
+            ),
+            input: None,
+            limits: WorkerProcessLimits {
+                max_runtime: CONTAINED_RUNTIME,
+                termination_grace: CONTAINED_WAIT,
+                drain_deadline: CONTAINED_WAIT,
+                output_updates: CONTAINED_OUTPUT_CAPACITY,
+            },
+        },
+        lane_launch: None,
+        guest_mcp: None,
+        environment: Some(AgentEnvironmentRun {
+            snapshot_key: "d".repeat(64),
+            setup: vec![AgentEnvironmentCommand {
+                executable: "true".to_owned(),
+                args: Vec::new(),
+            }],
+            setup_network: Vec::new(),
+            agent_network: Vec::new(),
+            toolchain_layers: Vec::new(),
+            cli_layers: Vec::new(),
+            prepared_key: Some(agents::PreparedEnvironmentKey {
+                architecture,
+                base_image_digest: sha2::Sha256::digest(BASE_BYTES).into(),
+                mounted_layers: Vec::new(),
+            }),
+            cache: Arc::clone(&cache),
+            staged_inputs: Some(
+                tempfile::Builder::new().prefix(".gitvane-setup-").tempdir().expect("stage"),
+            ),
+        }),
+        restored_environment_key: cache.select_setup_snapshot(&snapshot_key).expect("selection"),
+    };
+    let artifacts = if change == RestoreChangeKind::LateCorrupt {
+        fs::write(fixture._root.path().join("kernel"), WORKER_KERNEL_BYTES).expect("plan kernel");
+        SessionArtifacts::new(
+            SessionArtifactFiles {
+                manifest: fixture._root.path().join("manifest"),
+                manifest_bytes: WORKER_MANIFEST_BYTES.len() as u64,
+                kernel: fixture._root.path().join("kernel"),
+                kernel_sha256: sha2::Sha256::digest(WORKER_KERNEL_BYTES).into(),
+                kernel_bytes: WORKER_KERNEL_BYTES.len() as u64,
+                base_disk: fixture.base_path.clone(),
+                base_disk_sha256: sha2::Sha256::digest(BASE_BYTES).into(),
+                base_disk_bytes: BASE_BYTES.len() as u64,
+            },
+            None,
+            fixture._root.path().join("runtime"),
+        )
+        .expect("plan artifacts")
+    } else {
+        fixture.artifacts.clone()
+    };
+    let runner = MicroVmRunner::new(
+        architecture,
+        MANIFEST_DIGEST.to_owned(),
+        artifacts,
+        fixture.scratch_root,
+        fixture.limits,
+        REVISION,
+        fixture.services,
+    )
+    .expect("runner");
+    let handle = runner.start(context).await.expect("setup launch");
+    let sent = requests.lock().expect("requests").clone();
+    let scratch_path = {
+        let records = fixture.records.lock().expect("records");
+        assert_eq!(records.len(), 1);
+        records[0].scratch_path.clone()
+    };
+    let attached = fs::read(scratch_path).expect("attached scratch");
+    if change != RestoreChangeKind::None {
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0][GUEST_REQUEST_WORKSPACE_INDEX], GUEST_REQUEST_SETUP_MODE);
+        assert_eq!(sent[1][GUEST_REQUEST_WORKSPACE_INDEX], GUEST_REQUEST_AGENT_OVERLAY_MODE);
+        assert_eq!(attached, blank);
+        assert!(cache.contains(&snapshot_key).expect("published cold setup"));
+        assert!(cache.setup_recorded(&snapshot_key).expect("recorded cold setup"));
+        assert_eq!(cache.last_setup_skipped(&snapshot_key).expect("setup decision"), Some(false));
+    } else {
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0][GUEST_REQUEST_WORKSPACE_INDEX], GUEST_REQUEST_AGENT_OVERLAY_MODE);
+        assert_eq!(attached, bytes);
+        assert_ne!(attached, blank);
+        assert_eq!(cache.last_setup_skipped(&snapshot_key).expect("setup decision"), Some(true));
+    }
+    runner.stop(&handle).await.expect("stop");
+}
+
+#[tokio::test]
+async fn restored_setup_image_skips_setup_and_launches_agent() {
+    launch_with_published_setup_image(RestoreChangeKind::None).await;
+}
+
+#[tokio::test]
+async fn evicted_setup_image_before_scratch_copy_runs_setup_cold() {
+    launch_with_published_setup_image(RestoreChangeKind::Evict).await;
+}
+
+#[tokio::test]
+async fn changed_setup_image_before_scratch_copy_runs_setup_cold() {
+    launch_with_published_setup_image(RestoreChangeKind::Corrupt).await;
+}
+
+#[tokio::test]
+async fn changed_setup_image_after_scratch_copy_runs_setup_cold() {
+    launch_with_published_setup_image(RestoreChangeKind::LateCorrupt).await;
+}
+
+#[tokio::test]
+async fn republished_setup_image_before_scratch_copy_runs_setup_cold() {
+    launch_with_published_setup_image(RestoreChangeKind::Republish).await;
+}
+
 async fn setup_start_refusal(reply: Vec<u8>, stop_fails: bool) -> Error {
+    setup_start_refusal_with_budget(reply, stop_fails, store::AGENT_ENVIRONMENT_CACHE_BUDGET_BYTES)
+        .await
+}
+
+async fn setup_start_refusal_with_budget(
+    reply: Vec<u8>,
+    stop_fails: bool,
+    cache_budget: u64,
+) -> Error {
     let fixture = Fixture::new(None);
     fixture.stop_fails.store(stop_fails, Ordering::Release);
     *fixture.doorbell_reply.lock().expect("reply") = reply;
     let (_lease, worktree_handle) = contained_service(&fixture);
-    let cache = Arc::new(AgentEnvironmentCache::open(fixture._root.path()).expect("cache"));
+    let cache = Arc::new(
+        AgentEnvironmentCache::with_budget(fixture._root.path(), cache_budget).expect("cache"),
+    );
     let snapshot_key = "b".repeat(64);
     let context = RunContext {
         run_id: fixture.spec.description().run_id,
@@ -4618,6 +5035,19 @@ async fn setup_start_refusal(reply: Vec<u8>, stop_fails: bool) -> Error {
     };
     assert!(!cache.setup_recorded(&snapshot_key).expect("setup key"));
     failure
+}
+
+#[tokio::test]
+async fn setup_image_over_cache_budget_refuses_before_launch() {
+    let error =
+        setup_start_refusal_with_budget(guest_frame(GUEST_ACK), false, SCRATCH_BYTES - 1).await;
+    assert!(matches!(
+        error,
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::ScratchCacheLimit { requested_bytes, cache_bytes },
+        } if requested_bytes == SCRATCH_BYTES && cache_bytes == SCRATCH_BYTES - 1
+    ));
 }
 
 #[tokio::test]
@@ -6144,7 +6574,7 @@ fn recovery_reaps_proven_processes_and_removes_runtime_and_scratch() {
         ScratchQuota::new(SCRATCH_BYTES).expect("quota"),
     )
     .expect("scratch");
-    write_scratch_usage(&scratch, EXT4_BLOCK_COUNT);
+    write_scratch_usage(&scratch.scratch_path(), EXT4_BLOCK_COUNT);
     let scratch_path = scratch.scratch_path();
     let mut description = fixture.spec.description().clone();
     description.state = MicroVmState::Booting;
@@ -6180,7 +6610,7 @@ fn recovery_reaps_proven_processes_and_removes_runtime_and_scratch() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn reused_pid_and_unreadable_scratch_fail_closed() {
+fn reused_pid_remains_running_while_blank_scratch_reconciles() {
     let fixture = Fixture::new(None);
     let id = fixture.spec.description().session_id.clone();
     let runtime_root = fixture._root.path().join("runtime");
@@ -6248,11 +6678,10 @@ fn reused_pid_and_unreadable_scratch_fail_closed() {
     backend["boot_id"] = serde_json::json!("different-boot-id");
     identity["backend"] = serde_json::json!(backend.to_string());
     record.process_identity = identity.to_string();
-    assert!(matches!(
-        NativeSessionBackend.recover(&record, RunAttempt::new(1)),
-        Err(Error::MicroVmTeardown { ref residue, .. })
-            if residue.len() == 1 && residue[0].kind == ResidueKind::Overlay
-    ));
+    let report =
+        NativeSessionBackend.recover(&record, RunAttempt::new(1)).expect("blank scratch recovery");
+    assert_eq!(report.scratch_used_bytes, Some(0));
+    assert!(report.residue.is_empty());
     assert!(!scratch_path.exists());
     assert!(unrelated.try_wait().expect("child status").is_none());
     assert!(other.try_wait().expect("second child status").is_none());
@@ -6732,6 +7161,70 @@ async fn guest_reader_error_stops_vm_before_releasing_task_fence() {
 }
 
 #[tokio::test]
+async fn signaled_guest_task_reports_nonzero_exit_and_keeps_vm_alive() {
+    let fixture = Fixture::new(None);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("session");
+    let mut reply = DOORBELL_REPLY[..GUEST_ACK_FRAME_BYTES].to_vec();
+    reply.extend_from_slice(&guest_frame(&[GUEST_EXIT_KIND, 255, 255, 255, 247, 0]));
+    *fixture.doorbell_reply.lock().expect("reply") = reply;
+    let result = session.run_guest_task(&contained_task()).await.expect("signaled task");
+    assert_eq!(result.exit_code, 137);
+    assert!(session.stop(STOP_GRACE).await.expect("stop").guest_stopped);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn measurement_resource_probe_excludes_persistent_vz_snapshot_cache() {
+    use measurement_harness::{NativeResourceProbe, ResourceProbe};
+
+    const TEMPLATE_KEY_LENGTH: usize = 64;
+    let root = tempfile::tempdir().expect("resource root");
+    let scratch = root.path().join("scratch");
+    let snapshot = scratch.join(agents::microvm::MACOS_SNAPSHOT_DIRECTORY);
+    let template = snapshot.join("a".repeat(TEMPLATE_KEY_LENGTH));
+    let leaked = scratch.join("active-session");
+    fs::create_dir_all(template.join("empty-share")).expect("snapshot share");
+    fs::set_permissions(&snapshot, fs::Permissions::from_mode(0o700)).expect("cache mode");
+    fs::set_permissions(&template, fs::Permissions::from_mode(0o700)).expect("template mode");
+    fs::set_permissions(template.join("empty-share"), fs::Permissions::from_mode(0o700))
+        .expect("share mode");
+    for name in ["state.vzvmsave", "scratch.raw"] {
+        let path = template.join(name);
+        fs::write(&path, b"cached state").expect("snapshot file");
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).expect("snapshot mode");
+    }
+    fs::create_dir(&leaked).expect("leaked session");
+    fs::write(leaked.join("scratch.raw"), b"leaked scratch").expect("leaked file");
+    let roots = Arc::new(Mutex::new(vec![root.path().to_path_buf()]));
+    let probe = NativeResourceProbe { roots };
+    let measured = probe.snapshot().expect("resource snapshot");
+    assert!(measured.scratch_dirs.iter().any(|path| path == "0/scratch/active-session"));
+    assert!(
+        measured.scratch_files.iter().any(|path| path == "0/scratch/active-session/scratch.raw")
+    );
+    assert!(measured.scratch_dirs.iter().all(|path| !path.contains("vm-snapshots")));
+    assert!(measured.scratch_files.iter().all(|path| !path.contains("vm-snapshots")));
+
+    fs::write(snapshot.join("stray"), b"residue").expect("stray snapshot file");
+    let measured = probe.snapshot().expect("resource snapshot with residue");
+    assert!(measured.scratch_dirs.iter().any(|path| path == "0/scratch/vm-snapshots"));
+    assert!(measured.scratch_files.iter().any(|path| path == "0/scratch/vm-snapshots/stray"));
+
+    fs::remove_file(snapshot.join("stray")).expect("remove stray file");
+    fs::write(template.join("unexpected"), b"residue").expect("stray template file");
+    let measured = probe.snapshot().expect("resource snapshot with template residue");
+    assert!(measured.scratch_dirs.iter().any(|path| path == "0/scratch/vm-snapshots"));
+    let unexpected =
+        format!("0/scratch/vm-snapshots/{}/unexpected", "a".repeat(TEMPLATE_KEY_LENGTH));
+    assert!(measured.scratch_files.iter().any(|path| path == &unexpected));
+    fs::remove_file(template.join("unexpected")).expect("remove template residue");
+    fs::remove_file(template.join("state.vzvmsave")).expect("remove template state");
+    let measured = probe.snapshot().expect("resource snapshot with incomplete template");
+    assert!(measured.scratch_dirs.iter().any(|path| path == "0/scratch/vm-snapshots"));
+}
+
+#[tokio::test]
 async fn timed_out_guest_task_keeps_traffic_fenced_until_reader_exits() {
     let fixture = Fixture::new(None);
     let (session, _events) =
@@ -6814,6 +7307,82 @@ async fn measured_cycle_rejects_public_session_residue() {
     assert!(matches!(result, Err(MeasurementError::Residue(items)) if !items.is_empty()));
 }
 
+const LIVE_RUN_CREATED_AT_MS: i64 = 1;
+const LIVE_ACCEPTANCE_RUN_GROUP: &str = "live-acceptance";
+
+fn live_agent_run_record(run_id: AgentRunId, run_label: &str, root: &Path) -> AgentRunRecord {
+    AgentRunRecord {
+        run: AgentRun {
+            run_id,
+            run_group_id: RunGroupId::new(run_label.to_owned()).expect("run group"),
+            repository_id: root.to_string_lossy().into_owned(),
+            display_name: None,
+            provider: None,
+            ticket_ref: None,
+            worktree_id: None,
+            worktree_path: None,
+            kind: RunKind::LocalTask,
+            state: RunState::Queued,
+            required_isolation: IsolationClass::MicroVm,
+            actual_isolation: None,
+            attempt: RunAttempt::new(0),
+            revision: 0,
+            disposition: WorktreeDisposition::None,
+            failure: None,
+            waiting_reset_at_ms: None,
+            created_at_ms: LIVE_RUN_CREATED_AT_MS,
+            updated_at_ms: LIVE_RUN_CREATED_AT_MS,
+        },
+        resume_session_id: None,
+        source_worktree_path: None,
+        task_ref: run_label.to_owned(),
+        input: None,
+        worktree_admin_identity: None,
+        lease_id: None,
+        lease_fence: None,
+        owner_instance_id: None,
+        ended_at_ms: None,
+    }
+}
+
+async fn live_store(
+    root: &Path,
+    run_id: AgentRunId,
+    run_label: &str,
+) -> Result<Arc<store::SqlStore>> {
+    let sql = Arc::new(store::open_app_sql_store(root)?);
+    sql.insert_agent_run(live_agent_run_record(run_id, run_label, root)).await?;
+    Ok(sql)
+}
+
+#[tokio::test]
+async fn live_store_fixture_inserts_parent_before_microvm_session() {
+    let root = tempfile::tempdir().expect("live fixture root");
+    let run_id = AgentRunId::generate().expect("run id");
+    let sql =
+        live_store(root.path(), run_id, LIVE_ACCEPTANCE_RUN_GROUP).await.expect("fixture store");
+    let session = SessionDescription::new(
+        run_id,
+        IsolationClass::MicroVm,
+        GuestArchitecture::X86_64,
+        MANIFEST_DIGEST.to_owned(),
+    )
+    .expect("session");
+    sql.record_microvm_preparing(NewMicroVmRecord {
+        session: session.clone(),
+        run_fence: FENCE,
+        sidecar_digest: None,
+        process_identity: "fixture-vm".to_owned(),
+        scratch_path: root.path().join("scratch").to_string_lossy().into_owned(),
+        worktree_identity: "fixture-worktree".to_owned(),
+        user_layer: None,
+    })
+    .await
+    .expect("session insert");
+    let stored = sql.get_microvm_record_for_run(run_id).await.expect("session lookup");
+    assert_eq!(stored.expect("session row").session.session_id, session.session_id);
+}
+
 #[tokio::test]
 #[ignore]
 async fn live_microvm_subscription_reaches_ready() {
@@ -6821,14 +7390,8 @@ async fn live_microvm_subscription_reaches_ready() {
         ArtifactDigests, MeasurementClock, MeasurementResult, MeasurementSpec, MicroVmCycle,
         MonotonicClock, NativeHostProbe, NativeResourceProbe, SessionCycle, measure_microvm,
     };
-    use shared_types::agent_runtime::{
-        AgentRun, RunAttempt, RunGroupId, RunKind, RunState, WorktreeDisposition,
-    };
-    use store::AgentRunRecord;
-
     const LIVE_CYCLES: usize = 10;
     const LIVE_SCRATCH_BYTES: u64 = 512 * 1024 * 1024;
-    const LIVE_RUN_CREATED_AT_MS: i64 = 1;
     const RECORD_DIRECTORY: &str = "tools/benchmarks/microvm/records";
 
     fn required(name: &str) -> String {
@@ -6924,47 +7487,14 @@ async fn live_microvm_subscription_reaches_ready() {
             SessionCapacity::new(fixture.scratch_root, limits),
             REVISION,
         )?;
-        let sql = Arc::new(store::open_app_sql_store(&root_path)?);
-        let run_record = AgentRunRecord {
-            run: AgentRun {
-                run_id,
-                run_group_id: RunGroupId::new(run_label.clone())?,
-                repository_id: root_path.to_string_lossy().into_owned(),
-                display_name: None,
-                provider: None,
-                ticket_ref: None,
-                worktree_id: None,
-                worktree_path: None,
-                kind: RunKind::LocalTask,
-                state: RunState::Queued,
-                required_isolation: IsolationClass::MicroVm,
-                actual_isolation: None,
-                attempt: RunAttempt::new(0),
-                revision: 0,
-                disposition: WorktreeDisposition::None,
-                failure: None,
-                waiting_reset_at_ms: None,
-                created_at_ms: LIVE_RUN_CREATED_AT_MS,
-                updated_at_ms: LIVE_RUN_CREATED_AT_MS,
-            },
-            resume_session_id: None,
-            source_worktree_path: None,
-            task_ref: run_label.clone(),
-            input: None,
-            worktree_admin_identity: None,
-            lease_id: None,
-            lease_fence: None,
-            owner_instance_id: None,
-            ended_at_ms: None,
-        };
         let handle = tokio::runtime::Handle::current();
-        let (sql, insert_result) = std::thread::spawn(move || {
-            let insert_result = handle.block_on(sql.insert_agent_run(run_record));
-            (sql, insert_result)
+        let insert_root = root_path.clone();
+        let insert_label = run_label.clone();
+        let sql = std::thread::spawn(move || {
+            handle.block_on(live_store(&insert_root, run_id, &insert_label))
         })
         .join()
-        .map_err(|_| measurement_harness::MeasurementError::Invalid("agent run insert thread"))?;
-        insert_result?;
+        .map_err(|_| measurement_harness::MeasurementError::Invalid("agent run insert thread"))??;
         resource_roots.lock().expect("resource roots").push(root_path);
         let probe: Arc<dyn measurement_harness::ResourceProbe> = resource_probe.clone();
         Ok(Box::new(
@@ -7043,6 +7573,7 @@ const LIVE_TRUE_PROGRAM: &str = "/bin/true";
 struct DelayedNativeBackend {
     armed: Arc<AtomicBool>,
     delayed: Arc<AtomicBool>,
+    console: Arc<Mutex<Option<Vec<u8>>>>,
 }
 
 impl SessionBackend for DelayedNativeBackend {
@@ -7060,7 +7591,7 @@ impl SessionBackend for DelayedNativeBackend {
 
     fn launch(
         &self,
-        spec: &SessionSpec,
+        spec: &mut SessionSpec,
         share: &agents::microvm::share::WorktreeShare,
         scratch: &ScratchLayer,
     ) -> Result<BackendHandle> {
@@ -7069,6 +7600,7 @@ impl SessionBackend for DelayedNativeBackend {
             native,
             armed: Arc::clone(&self.armed),
             delayed: Arc::clone(&self.delayed),
+            console: Arc::clone(&self.console),
         })))
     }
 
@@ -7081,10 +7613,12 @@ struct DelayedNativeDriver {
     native: BackendHandle,
     armed: Arc<AtomicBool>,
     delayed: Arc<AtomicBool>,
+    console: Arc<Mutex<Option<Vec<u8>>>>,
 }
 
 impl BackendDriver for DelayedNativeDriver {
     fn stop(&self, grace: Duration) -> Result<GuestExit> {
+        *self.console.lock().expect("console capture") = self.native.console_tail()?;
         self.native.stop(grace)
     }
 
@@ -7121,6 +7655,53 @@ impl BackendDriver for DelayedNativeDriver {
     fn in_process_vm_active(&self) -> Result<bool> {
         self.native.in_process_vm_active()
     }
+}
+
+#[test]
+fn delayed_native_driver_captures_console_before_stop() {
+    struct StoppingConsoleDriver {
+        stopped: Arc<AtomicBool>,
+    }
+
+    impl BackendDriver for StoppingConsoleDriver {
+        fn stop(&self, _grace: Duration) -> Result<GuestExit> {
+            self.stopped.store(true, Ordering::Release);
+            Ok(GuestExit::Lost)
+        }
+
+        fn wait(&self) -> GuestExitFuture<'_> {
+            Box::pin(async { Ok(GuestExit::Lost) })
+        }
+
+        fn probe_liveness(&self) -> Result<bool> {
+            Ok(true)
+        }
+
+        fn connect_vsock(&self, _port: u32) -> Result<Box<dyn VmStream>> {
+            panic!("unused test connection")
+        }
+
+        fn console_tail(&self) -> Result<Option<Vec<u8>>> {
+            let bytes = if self.stopped.load(Ordering::Acquire) {
+                b"stopped".to_vec()
+            } else {
+                b"setup failure".to_vec()
+            };
+            Ok(Some(bytes))
+        }
+    }
+
+    let console = Arc::new(Mutex::new(None));
+    let driver = DelayedNativeDriver {
+        native: BackendHandle::from_driver(Box::new(StoppingConsoleDriver {
+            stopped: Arc::new(AtomicBool::new(false)),
+        })),
+        armed: Arc::new(AtomicBool::new(false)),
+        delayed: Arc::new(AtomicBool::new(false)),
+        console: Arc::clone(&console),
+    };
+    assert_eq!(driver.stop(STOP_GRACE).expect("stop"), GuestExit::Lost);
+    assert_eq!(console.lock().expect("console").as_deref(), Some(b"setup failure".as_slice()));
 }
 
 struct DelayedNativeStream {
@@ -7184,55 +7765,13 @@ fn pinned_guest_sizes(path: &Path) -> (u64, u64, u64) {
     (bytes.len() as u64, manifest.kernel_bytes(), manifest.rootfs_shipped_bytes())
 }
 
-async fn persist_live_acceptance_run(sql: &store::SqlStore, run_id: AgentRunId, root: &Path) {
-    use shared_types::agent_runtime::{
-        AgentRun, RunGroupId, RunKind, RunState, WorktreeDisposition,
-    };
-
-    const CREATED_AT_MS: i64 = 1;
-    const RUN_GROUP: &str = "microvm-live-acceptance";
-
-    let record = store::AgentRunRecord {
-        run: AgentRun {
-            run_id,
-            run_group_id: RunGroupId::new(RUN_GROUP.to_owned()).expect("run group"),
-            repository_id: root.to_string_lossy().into_owned(),
-            display_name: None,
-            provider: None,
-            ticket_ref: None,
-            worktree_id: None,
-            worktree_path: None,
-            kind: RunKind::LocalTask,
-            state: RunState::Queued,
-            required_isolation: IsolationClass::MicroVm,
-            actual_isolation: None,
-            attempt: RunAttempt::new(0),
-            revision: 0,
-            disposition: WorktreeDisposition::None,
-            failure: None,
-            waiting_reset_at_ms: None,
-            created_at_ms: CREATED_AT_MS,
-            updated_at_ms: CREATED_AT_MS,
-        },
-        resume_session_id: None,
-        source_worktree_path: None,
-        task_ref: RUN_GROUP.to_owned(),
-        input: None,
-        worktree_admin_identity: None,
-        lease_id: None,
-        lease_fence: None,
-        owner_instance_id: None,
-        ended_at_ms: None,
-    };
-    sql.insert_agent_run(record).await.expect("persist live acceptance run");
-}
-
 #[tokio::test]
 async fn persisted_parent_precedes_sql_session_start() {
     let fixture = Fixture::new(None);
     let run_id = fixture.spec.description().run_id;
-    let sql = Arc::new(store::open_app_sql_store(fixture._root.path()).expect("session store"));
-    persist_live_acceptance_run(sql.as_ref(), run_id, fixture._root.path()).await;
+    let sql = live_store(fixture._root.path(), run_id, LIVE_ACCEPTANCE_RUN_GROUP)
+        .await
+        .expect("session store");
     let services = SessionServices::new(
         Arc::clone(&fixture.backend_service),
         Arc::new(agents::microvm::session::SqlSessionRecords::new(Arc::clone(&sql))),
@@ -7255,6 +7794,7 @@ async fn start_live_acceptance_session() -> (
     tokio::sync::mpsc::Receiver<SessionEvent>,
     Arc<AtomicBool>,
     Arc<AtomicBool>,
+    Arc<Mutex<Option<Vec<u8>>>>,
     PathBuf,
 ) {
     let Fixture { _root: root, worktree, scratch_root, gateway_service, .. } = Fixture::new(None);
@@ -7290,8 +7830,9 @@ async fn start_live_acceptance_session() -> (
     } else {
         GuestArchitecture::X86_64
     };
+    let run_id = AgentRunId::generate().expect("run id");
     let description = SessionDescription::new(
-        AgentRunId::generate().expect("run id"),
+        run_id,
         IsolationClass::MicroVm,
         architecture,
         live_required("NGG_MICROVM_BENCH_MANIFEST_SHA256"),
@@ -7316,19 +7857,23 @@ async fn start_live_acceptance_session() -> (
         REVISION,
     )
     .expect("live spec");
-    let sql = Arc::new(store::open_app_sql_store(root.path()).expect("live store"));
-    persist_live_acceptance_run(sql.as_ref(), spec.description().run_id, root.path()).await;
+    let sql = live_store(root.path(), run_id, LIVE_ACCEPTANCE_RUN_GROUP).await.expect("live store");
     let armed = Arc::new(AtomicBool::new(false));
     let delayed = Arc::new(AtomicBool::new(false));
+    let console = Arc::new(Mutex::new(None));
     let services = SessionServices::new(
-        Arc::new(DelayedNativeBackend { armed: Arc::clone(&armed), delayed: Arc::clone(&delayed) }),
+        Arc::new(DelayedNativeBackend {
+            armed: Arc::clone(&armed),
+            delayed: Arc::clone(&delayed),
+            console: Arc::clone(&console),
+        }),
         Arc::new(agents::microvm::session::SqlSessionRecords::new(sql)),
         gateway_service,
         Arc::new(agents::microvm::session::NativeGuestTransport::new()),
         Arc::new(agents::microvm::session::SystemSessionClock),
     );
     let (session, events) = MicroVmSession::start(spec, services).await.expect("live session");
-    (root, session, events, armed, delayed, worktree_path)
+    (root, session, events, armed, delayed, console, worktree_path)
 }
 
 fn live_acceptance_task(program: &str, arguments: &[&str]) -> GuestTask {
@@ -7354,7 +7899,7 @@ fn live_acceptance_task(program: &str, arguments: &[&str]) -> GuestTask {
 #[tokio::test]
 #[ignore]
 async fn live_guest_reads_embedded_manifest_from_base_image() {
-    let (_root, session, _events, _armed, _delayed, _worktree) =
+    let (_root, session, _events, _armed, _delayed, _console, _worktree) =
         start_live_acceptance_session().await;
     let task = live_acceptance_task(
         MEASURED_IO_PROGRAM,
@@ -7381,14 +7926,57 @@ async fn live_guest_reads_embedded_manifest_from_base_image() {
 }
 
 #[tokio::test]
-#[ignore]
+#[ignore = "NGG-70 live acceptance requires a real VM and rebuilt guest image"]
+async fn live_guest_delivers_inbox_doorbell_during_running_task() {
+    const READY_FILE: &str = "doorbell-ready";
+    const RELEASE_FILE: &str = "doorbell-release";
+    const TASK_OUTPUT: &str = "task output";
+    const TASK_SCRIPT: &str = "from pathlib import Path\nimport time\nPath('doorbell-ready').write_text('ready')\nprint('task output', end='', flush=True)\ndeadline = time.monotonic() + 20\nwhile not Path('doorbell-release').exists():\n    if time.monotonic() >= deadline:\n        raise TimeoutError('release missing')\n    time.sleep(0.02)";
+    let (_root, session, _events, _armed, _delayed, _console, worktree) =
+        start_live_acceptance_session().await;
+    let session = Arc::new(session);
+    let run_id = session.description().run_id;
+    let task_session = Arc::clone(&session);
+    let running = tokio::spawn(async move {
+        task_session
+            .run_guest_task(&live_acceptance_task(
+                MEASURED_IO_PROGRAM,
+                &[LIVE_PYTHON_COMMAND_OPTION, TASK_SCRIPT],
+            ))
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !worktree.join(READY_FILE).exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("running guest task ready");
+    assert!(!running.is_finished());
+    session
+        .send_inbox_doorbell(run_id, RepositoryLeaseFence::new(FENCE).expect("fence"), REVISION)
+        .await
+        .expect("doorbell during task");
+    assert!(!running.is_finished());
+    fs::write(worktree.join(RELEASE_FILE), b"release").expect("release task");
+    let result = running.await.expect("task join").expect("guest task");
+    assert_eq!(result.stdout, TASK_OUTPUT.as_bytes());
+    assert_eq!(result.exit_code, 0);
+    let report = session.stop(STOP_GRACE).await.expect("live teardown");
+    assert!(report.guest_stopped);
+}
+
+#[tokio::test]
+#[ignore = "NGG-70 live acceptance requires a real VM and rebuilt guest image"]
 async fn live_guest_agent_reads_file_written_by_setup_overlay() {
     const STAGE_NAME: &str = ".gitvane-setup-overlay";
     const OUTPUT_FILE: &str = "installed.txt";
     const OUTPUT_CONTENT: &str = "setup dependency";
+    const AGENT_EDIT: &str = "agent-edit.txt";
     const SETUP_SCRIPT: &str =
         "from pathlib import Path; Path('installed.txt').write_text('setup dependency')";
-    let (_root, session, _events, _armed, _delayed, worktree) =
+    const AGENT_SCRIPT: &str = "from pathlib import Path; print(Path('/worktree/installed.txt').read_text(), end=''); Path('agent-edit.txt').write_text('agent edit')";
+    let (_root, session, _events, _armed, _delayed, console, worktree) =
         start_live_acceptance_session().await;
     fs::create_dir(worktree.join(STAGE_NAME)).expect("staged setup directory");
     let setup_profile = WorkerProcessProfile::new(
@@ -7410,7 +7998,13 @@ async fn live_guest_agent_reads_file_written_by_setup_overlay() {
     .expect("setup task")
     .for_environment_setup();
     let setup_result = session.run_guest_task(&setup).await.expect("setup execution");
-    assert_eq!(setup_result.exit_code, 0);
+    let setup_console = if setup_result.exit_code == 0 {
+        Vec::new()
+    } else {
+        let _stop = session.stop(STOP_GRACE).await;
+        console.lock().expect("setup console capture").clone().expect("setup console tail")
+    };
+    assert_eq!(setup_result.exit_code, 0, "{}", String::from_utf8_lossy(&setup_console));
     assert!(!worktree.join(OUTPUT_FILE).exists());
     let plain = session
         .run_guest_task(&live_acceptance_task("/bin/cat", &[OUTPUT_FILE]))
@@ -7418,18 +8012,29 @@ async fn live_guest_agent_reads_file_written_by_setup_overlay() {
         .expect("plain task");
     assert_ne!(plain.exit_code, 0);
     let agent = session
-        .run_guest_task(&live_acceptance_task("/bin/cat", &[OUTPUT_FILE]).for_environment_agent())
+        .run_guest_task(
+            &live_acceptance_task(MEASURED_IO_PROGRAM, &[LIVE_PYTHON_COMMAND_OPTION, AGENT_SCRIPT])
+                .for_environment_agent(),
+        )
         .await
         .expect("agent overlay task");
-    assert_eq!(agent.exit_code, 0);
+    let agent_console = if agent.exit_code == 0 {
+        Vec::new()
+    } else {
+        let _stop = session.stop(STOP_GRACE).await;
+        console.lock().expect("agent console capture").clone().expect("agent console tail")
+    };
+    assert_eq!(agent.exit_code, 0, "{}", String::from_utf8_lossy(&agent_console));
     assert_eq!(agent.stdout, OUTPUT_CONTENT.as_bytes());
     session.stop(STOP_GRACE).await.expect("live teardown");
+    assert_eq!(fs::read_to_string(worktree.join(AGENT_EDIT)).expect("agent edit"), "agent edit");
+    assert!(!worktree.join(OUTPUT_FILE).exists());
 }
 
 #[tokio::test]
 #[ignore]
 async fn live_guest_allocation_past_memory_ceiling_is_refused_and_vm_survives() {
-    let (_root, session, _events, _armed, _delayed, _worktree) =
+    let (_root, session, _events, _armed, _delayed, _console, _worktree) =
         start_live_acceptance_session().await;
     let limit_task = live_acceptance_task(
         MEASURED_IO_PROGRAM,
@@ -7467,7 +8072,7 @@ async fn live_guest_allocation_past_memory_ceiling_is_refused_and_vm_survives() 
 #[tokio::test]
 #[ignore]
 async fn live_guest_large_stdout_survives_delayed_reader_in_order() {
-    let (_root, session, _events, armed, delayed, _worktree) =
+    let (_root, session, _events, armed, delayed, _console, _worktree) =
         start_live_acceptance_session().await;
     armed.store(true, Ordering::Release);
     let size = LIVE_STDOUT_BYTES.to_string();
@@ -7521,8 +8126,9 @@ print(json.dumps(results, sort_keys=True), flush=True)
         GuestArchitecture::X86_64
     };
     let artifacts = live_egress_artifacts(fixture._root.path());
+    let run_id = AgentRunId::from_bytes(RUN_BYTES);
     let description = SessionDescription::new(
-        AgentRunId::from_bytes(RUN_BYTES),
+        run_id,
         IsolationClass::MicroVm,
         architecture,
         std::env::var("NGG_MICROVM_BENCH_MANIFEST_SHA256").expect("manifest digest"),
@@ -7551,9 +8157,9 @@ print(json.dumps(results, sort_keys=True), flush=True)
     )
     .expect("spec")
     .with_egress_account_id(Some(account.clone()));
-    let sql = Arc::new(store::open_app_sql_store(fixture._root.path()).expect("sql store"));
-    persist_live_acceptance_run(sql.as_ref(), spec.description().run_id, fixture._root.path())
-        .await;
+    let sql = live_store(fixture._root.path(), run_id, LIVE_ACCEPTANCE_RUN_GROUP)
+        .await
+        .expect("sql store");
     let (_, revision) = sql.load_configured_account_registry_revision().expect("registry");
     sql.mutate_configured_account_registry(
         revision,
@@ -7786,6 +8392,10 @@ impl GuestTransport for LiveEgressProbeTransport {
 
     fn close_stdin(&self, sequence: u64) -> Result<()> {
         self.inner.close_stdin(sequence)
+    }
+
+    fn close(&self, id: &MicroVmSessionId) -> Result<()> {
+        self.inner.close(id)
     }
 
     fn open_mcp(&self, backend: &BackendHandle) -> Result<Box<dyn VmStream>> {

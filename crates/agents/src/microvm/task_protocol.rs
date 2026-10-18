@@ -28,6 +28,8 @@ const CODEX_PROGRAM: &str = "/bin/codex";
 const ACKNOWLEDGEMENT: &[u8; 4] = b"ACK1";
 const UNAVAILABLE: &[u8; 4] = b"UNA1";
 const OVERLAY_FAILED: &[u8; 4] = b"MNT1";
+const DISPATCH_FAILED: &[u8; 4] = b"LCH1";
+const TASK_BUSY: &[u8; 4] = b"BUS1";
 const CANCELLATION: &[u8; 8] = b"\0\0\0\x04CAN1";
 const HEADER_BYTES: usize = 20;
 const CLI_HEADER_BYTES: usize = HEADER_BYTES + 2;
@@ -141,6 +143,18 @@ impl GuestTaskProtocol {
         if reply == OVERLAY_FAILED {
             return Err(Error::AgentRun { reason: AgentRunError::EnvironmentOverlayUnavailable });
         }
+        if reply == DISPATCH_FAILED {
+            return Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Handshake,
+                reason: MicroVmRefusal::GuestTaskLaunchFailed,
+            });
+        }
+        if reply == TASK_BUSY {
+            return Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Handshake,
+                reason: MicroVmRefusal::GuestTaskBusy,
+            });
+        }
         if reply != ACKNOWLEDGEMENT {
             return Err(invalid(MicroVmStage::Handshake));
         }
@@ -157,6 +171,18 @@ impl GuestTaskProtocol {
         }
         if reply == OVERLAY_FAILED {
             return Err(Error::AgentRun { reason: AgentRunError::EnvironmentOverlayUnavailable });
+        }
+        if reply == DISPATCH_FAILED {
+            return Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Handshake,
+                reason: MicroVmRefusal::GuestTaskLaunchFailed,
+            });
+        }
+        if reply == TASK_BUSY {
+            return Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Handshake,
+                reason: MicroVmRefusal::GuestTaskBusy,
+            });
         }
         if reply != ACKNOWLEDGEMENT {
             return Err(invalid(MicroVmStage::Handshake));

@@ -70,6 +70,7 @@ class GuestImageValidationTests(unittest.TestCase):
         base = self.image / 'base'
         self.manifest['arch'] = self.architecture
         (base / 'kernel.config').write_text(KERNEL_CONFIG[self.architecture])
+        (base / 'kernel.required.config').write_text(KERNEL_CONFIG[self.architecture])
         (base / 'manifest.json').write_text(json.dumps(self.manifest))
         contributor = [{'storePath': '/nix/store/fixture', 'narBytes': 1, 'closureBytes': 1}]
         (base / 'size-report.json').write_text(json.dumps({

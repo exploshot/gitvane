@@ -322,7 +322,9 @@ async fn repeated_owned_launch_requires_ready_line_before_forwarding_and_authent
     )
     .await;
     match result {
-        Err(shared_errors::RemoteConnectError::SupervisorStopped) => {}
+        Err(shared_errors::RemoteConnectError::Timeout {
+            phase: shared_errors::RemoteConnectPhase::Launch,
+        }) => {}
         Err(error) => panic!("unexpected readiness refusal: {error}"),
         Ok(owned) => {
             owned.shutdown_complete().await.unwrap();

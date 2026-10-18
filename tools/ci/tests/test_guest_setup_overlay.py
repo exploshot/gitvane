@@ -20,8 +20,14 @@ def setup_harness_source():
                                             '#define SETUP_STAGE_PREFIX ',
                                             '#define SETUP_COPY_STAGE_PREFIX ',
                                             '#define SETUP_MERGE_STAGE_PREFIX ',
+                                            '#define SETUP_CLEANUP_STAGE_PREFIX ',
                                             '#define SETUP_MERGE_NEXT ',
                                             '#define SETUP_MERGE_OLD ',
+                                            '#define SETUP_MERGE_INSTALL ',
+                                            '#define SETUP_MERGE_DELETE ',
+                                            '#define SETUP_MERGE_BUILDING ',
+                                            '#define SETUP_MERGE_READY ',
+                                            '#define SETUP_MERGE_SETTLED ',
                                             '#define SETUP_COPY_STAGE_MODE ',
                                             '#define SETUP_OUTPUT_DIRECTORY ',
                                             '#define SETUP_OUTPUT_TMP ', '#define SETUP_OUTPUT_UPPER ',
@@ -94,6 +100,8 @@ static int opaque_overlay;
 static int fail_overlay_commit;
 static int fail_overlay_rollback;
 static int fail_overlay_cleanup;
+static int fail_stage_cleanup;
+static int crash_after_first_install;
 static int commit_failed;
 static int rollback_failures;
 static int overlay_installs;
@@ -171,7 +179,9 @@ static int fake_renameat(int from, const char *source, int to, const char *name)
     struct stat directory;
     int targets_worktree = mapped_path(TASK_ROOT, path, sizeof(path)) == 0
         && stat(path, &target) == 0 && fstat(to, &directory) == 0
-        && target.st_dev == directory.st_dev && target.st_ino == directory.st_ino;
+        && target.st_dev == directory.st_dev && target.st_ino == directory.st_ino
+        && strncmp(source, SETUP_MERGE_STAGE_PREFIX,
+            sizeof(SETUP_MERGE_STAGE_PREFIX) - 1) != 0;
     if (fail_overlay_rollback && commit_failed && targets_worktree) {
         rollback_failures++;
         errno = EIO;
@@ -182,10 +192,18 @@ static int fake_renameat(int from, const char *source, int to, const char *name)
         errno = EIO;
         return -1;
     }
-    return renameat(from, source, to, name);
+    int renamed = renameat(from, source, to, name);
+    if (renamed == 0 && crash_after_first_install && targets_worktree
+        && overlay_installs == 1) { _exit(77); }
+    return renamed;
 }
 static int fake_unlinkat(int directory, const char *name, int flags)
 {
+    if (fail_stage_cleanup && strcmp(name, SETUP_MERGE_READY) == 0) {
+        fail_stage_cleanup = 0;
+        errno = EIO;
+        return -1;
+    }
     if (fail_overlay_cleanup && overlay_installs > 0
         && strcmp(name, "tracked.txt") == 0) {
         fail_overlay_cleanup = 0;
@@ -415,6 +433,9 @@ int main(int argc, char **argv)
 {
     if (argc != 2 && argc != 3 && argc != 4) { return 2; }
     host_root = argv[1];
+    if (argc == 3 && strcmp(argv[2], "recover") == 0) {
+        return recover_agent_overlays() == 0 ? 0 : 70;
+    }
     if (argc >= 3 && strcmp(argv[2], "restore") == 0) {
         if (prepare_agent_workspace() != 0) { return 61; }
         if (mount_namespace != 1 || saw_overlay != 1) { return 62; }
@@ -506,11 +527,22 @@ int main(int argc, char **argv)
                 if (rollback_failures == 0) { return 66; }
                 return merged == -2 ? 0 : 67;
             }
+            if (strcmp(argv[3], "crash-first-install") == 0) {
+                if (agent_write("tracked.txt", "replacement") != 0
+                    || agent_write("other.txt", "replacement") != 0) { return 64; }
+                crash_after_first_install = 1;
+                return sync_agent_overlay(getpid()) == 0 ? 71 : 72;
+            }
             if (strcmp(argv[3], "cleanup-failure") == 0) {
                 if (agent_write("tracked.txt", "replacement") != 0) { return 64; }
                 fail_overlay_cleanup = 1;
                 int merged = sync_agent_overlay(getpid());
                 return merged == 1 && overlay_installs == 1 ? 0 : 65;
+            }
+            if (strcmp(argv[3], "stage-cleanup-failure") == 0) {
+                if (agent_write("tracked.txt", "replacement") != 0) { return 64; }
+                fail_stage_cleanup = 1;
+                return sync_agent_overlay(getpid()) == 1 ? 0 : 65;
             }
             if (strcmp(argv[3], "copy-read-failure") == 0
                 || strcmp(argv[3], "copy-write-failure") == 0) {
@@ -854,6 +886,86 @@ class GuestSetupOverlayTests(unittest.TestCase):
             self.assertLess(service.index('sync_agent_overlay(child)'),
                             service.index('uint8_t terminal['))
             self.assertIn('residue(cgroup) || merge_result != 0', service)
+
+    def test_guest_crash_recovers_partial_merge_before_next_task(self):
+        service = SERVICE.read_text()
+        listener = service.split('static int serve_listener(', 1)[1].split('int main(', 1)[0]
+        startup = service.split('int main(', 1)[1]
+        self.assertIn('if (recover_agent_overlays() != 0)', listener)
+        self.assertLess(startup.index('recover_agent_overlays()'),
+                        startup.index('socket(AF_VSOCK'))
+        compiler = shutil.which('cc')
+        self.assertIsNotNone(compiler)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'worktree').mkdir()
+            (root / 'worktree/tracked.txt').write_text('first original')
+            (root / 'worktree/other.txt').write_text('second original')
+            (root / 'run/gitvane').mkdir(parents=True)
+            upper = root / 'scratch/agent-setup-output/upper'
+            upper.mkdir(parents=True, mode=0o700)
+            upper.parent.chmod(0o700)
+            (upper / 'installed.txt').write_text('setup dependency')
+            (upper.parent / 'complete').write_text('1')
+            program = root / 'overlay-harness'
+            built = subprocess.run(
+                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+                 '-x', 'c', '-', '-o', str(program)],
+                input=setup_harness_source(), text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(built.returncode, 0, built.stderr)
+            crashed = subprocess.run([str(program), str(root), 'restore',
+                                      'crash-first-install'],
+                                     capture_output=True, text=True, check=False)
+            self.assertEqual(crashed.returncode, 77, crashed.stderr)
+            before = [(root / 'worktree/tracked.txt').read_text(),
+                      (root / 'worktree/other.txt').read_text()]
+            self.assertEqual(before.count('replacement'), 1)
+            stages = list((root / 'worktree').glob('.gitvane-agent-merge-*'))
+            self.assertEqual(len(stages), 1)
+            self.assertTrue((stages[0] / 'ready').is_file())
+            recovered = subprocess.run([str(program), str(root), 'recover'],
+                                       capture_output=True, text=True, check=False)
+            self.assertEqual(recovered.returncode, 0, recovered.stderr)
+            self.assertEqual((root / 'worktree/tracked.txt').read_text(), 'replacement')
+            self.assertEqual((root / 'worktree/other.txt').read_text(), 'replacement')
+            self.assertEqual(len(list((root / 'worktree').glob('.gitvane-agent-merge-*'))), 0)
+            again = subprocess.run([str(program), str(root), 'recover'],
+                                   capture_output=True, text=True, check=False)
+            self.assertEqual(again.returncode, 0, again.stderr)
+
+    def test_interrupted_stage_cleanup_is_safe_to_resume(self):
+        compiler = shutil.which('cc')
+        self.assertIsNotNone(compiler)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'worktree').mkdir()
+            (root / 'worktree/tracked.txt').write_text('original')
+            (root / 'run/gitvane').mkdir(parents=True)
+            upper = root / 'scratch/agent-setup-output/upper'
+            upper.mkdir(parents=True, mode=0o700)
+            upper.parent.chmod(0o700)
+            (upper / 'installed.txt').write_text('setup dependency')
+            (upper.parent / 'complete').write_text('1')
+            program = root / 'overlay-harness'
+            built = subprocess.run(
+                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+                 '-x', 'c', '-', '-o', str(program)],
+                input=setup_harness_source(), text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(built.returncode, 0, built.stderr)
+            incomplete = subprocess.run([str(program), str(root), 'restore',
+                                         'stage-cleanup-failure'],
+                                        capture_output=True, text=True, check=False)
+            self.assertEqual(incomplete.returncode, 0, incomplete.stderr)
+            self.assertEqual((root / 'worktree/tracked.txt').read_text(), 'replacement')
+            cleanup = list((root / 'worktree').glob('.gitvane-agent-cleanup-*'))
+            self.assertEqual(len(cleanup), 1)
+            resumed = subprocess.run([str(program), str(root), 'recover'],
+                                     capture_output=True, text=True, check=False)
+            self.assertEqual(resumed.returncode, 0, resumed.stderr)
+            self.assertEqual((root / 'worktree/tracked.txt').read_text(), 'replacement')
+            self.assertEqual(len(list((root / 'worktree').glob('.gitvane-agent-cleanup-*'))), 0)
 
     def test_post_commit_cleanup_failure_reports_residue_without_failing_edits(self):
         compiler = shutil.which('cc')

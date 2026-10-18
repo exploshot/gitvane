@@ -213,11 +213,19 @@ pub struct FlowExecutionDriverLock {
     _lock: std::os::fd::OwnedFd,
 }
 
+pub struct FlowExecutionDecisionLock {
+    #[cfg(unix)]
+    _lock: std::os::fd::OwnedFd,
+}
+
 const FLOW_EXECUTION_DRIVER_LOCK_OPERATION: &str = "sql_flow_execution_driver_lock";
+const FLOW_EXECUTION_DECISION_LOCK_OPERATION: &str = "sql_flow_execution_decision_lock";
 #[cfg(unix)]
 const FLOW_EXECUTION_DRIVER_LOCK_PREFIX: &str = "-flow-execution-";
 #[cfg(unix)]
 const FLOW_EXECUTION_DRIVER_LOCK_SUFFIX: &str = ".lock";
+#[cfg(unix)]
+const FLOW_EXECUTION_DECISION_LOCK_SUFFIX: &str = "-decision.lock";
 
 #[cfg(unix)]
 fn acquire_flow_execution_driver_lock(
@@ -246,12 +254,48 @@ fn acquire_flow_execution_driver_lock(
     }
 }
 
+#[cfg(unix)]
+fn acquire_flow_execution_decision_lock(
+    path: &Path,
+    id: AgentRunId,
+    wait: bool,
+) -> Result<Option<FlowExecutionDecisionLock>> {
+    use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
+
+    let suffix = format!(
+        "{FLOW_EXECUTION_DRIVER_LOCK_PREFIX}{}{FLOW_EXECUTION_DECISION_LOCK_SUFFIX}",
+        id.to_hex()
+    );
+    let lock_path = sidecar_path(path, &suffix);
+    crate::secure_fs::create_private_file(&lock_path)?;
+    let lock = open(&lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
+        .map_err(sql_err(FLOW_EXECUTION_DECISION_LOCK_OPERATION, SQL_DATABASE_SUBJECT))?;
+    let operation =
+        if wait { FlockOperation::LockExclusive } else { FlockOperation::NonBlockingLockExclusive };
+    match flock(&lock, operation) {
+        Ok(()) => Ok(Some(FlowExecutionDecisionLock { _lock: lock })),
+        Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
+        Err(error) => {
+            Err(sql_err(FLOW_EXECUTION_DECISION_LOCK_OPERATION, SQL_DATABASE_SUBJECT)(error))
+        }
+    }
+}
+
 #[cfg(not(unix))]
 fn acquire_flow_execution_driver_lock(
     _path: &Path,
     _id: AgentRunId,
     _wait: bool,
 ) -> Result<Option<FlowExecutionDriverLock>> {
+    Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
+}
+
+#[cfg(not(unix))]
+fn acquire_flow_execution_decision_lock(
+    _path: &Path,
+    _id: AgentRunId,
+    _wait: bool,
+) -> Result<Option<FlowExecutionDecisionLock>> {
     Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
 }
 
@@ -295,6 +339,34 @@ fn acquire_provider_repository_guard(
 }
 
 impl SqlStore {
+    pub fn try_lock_flow_execution_decision(
+        &self,
+        id: &str,
+    ) -> Result<Option<FlowExecutionDecisionLock>> {
+        let id = AgentRunId::try_from(id.to_owned())
+            .map_err(|_| Error::Flow { reason: FlowRejection::Identity })?;
+        acquire_flow_execution_decision_lock(&self.path, id, false)
+    }
+
+    pub async fn wait_for_flow_execution_decision_lock(
+        &self,
+        id: String,
+    ) -> Result<FlowExecutionDecisionLock> {
+        let id = AgentRunId::try_from(id)
+            .map_err(|_| Error::Flow { reason: FlowRejection::Identity })?;
+        let path = self.path.clone();
+        tokio::task::spawn_blocking(move || acquire_flow_execution_decision_lock(&path, id, true))
+            .await
+            .map_err(|error| {
+                sql_failure(
+                    FLOW_EXECUTION_DECISION_LOCK_OPERATION,
+                    SQL_DATABASE_SUBJECT,
+                    error.to_string(),
+                )
+            })??
+            .ok_or_else(|| Error::Flow { reason: FlowRejection::ExecutionUnavailable })
+    }
+
     pub fn try_lock_flow_execution_driver(
         &self,
         id: &str,

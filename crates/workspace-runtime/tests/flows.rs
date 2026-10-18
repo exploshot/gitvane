@@ -1048,6 +1048,10 @@ async fn checkpoint_decisions_wait_for_untracked_driver_after_prior_driver_retur
                 release: Notify::new(),
                 decision_waiting: Notify::new(),
                 pause_published: AtomicBool::new(false),
+                decision_registered: Notify::new(),
+                release_decision: Notify::new(),
+                pause_registered_decision: AtomicBool::new(false),
+                decision_blocked: Notify::new(),
             });
             let service = Arc::new(
                 FlowService::new(Arc::clone(&store), runner)
@@ -1135,6 +1139,10 @@ async fn checkpoint_decisions_wait_for_local_driver_publishing_checkpoint() {
                 release: Notify::new(),
                 decision_waiting: Notify::new(),
                 pause_published: AtomicBool::new(true),
+                decision_registered: Notify::new(),
+                release_decision: Notify::new(),
+                pause_registered_decision: AtomicBool::new(false),
+                decision_blocked: Notify::new(),
             });
             let service = Arc::new(
                 FlowService::new(
@@ -1229,6 +1237,93 @@ async fn checkpoint_decisions_wait_for_local_driver_publishing_checkpoint() {
             );
             exercised += 1;
         }
+    }
+    assert!(exercised > 0);
+    assert_eq!(exercised, expected);
+}
+
+#[tokio::test]
+async fn concurrent_checkpoint_decision_returns_while_first_driver_is_live() {
+    let decisions = [true, false];
+    let expected = decisions.len();
+    let mut exercised = 0;
+    for approved in decisions {
+        let directory = tempfile::tempdir().expect("flow data directory");
+        let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("flow store"));
+        let runner = Arc::new(BlockedPhaseRunner {
+            phase: FlowNodeType::DeliveryIntegrate,
+            entered: Notify::new(),
+            cancelled: Notify::new(),
+            release: Notify::new(),
+            effects: AtomicUsize::new(0),
+            cleanups: AtomicUsize::new(0),
+        });
+        let barrier = Arc::new(FlowCheckpointBarrier {
+            published: Notify::new(),
+            release: Notify::new(),
+            decision_waiting: Notify::new(),
+            pause_published: AtomicBool::new(false),
+            decision_registered: Notify::new(),
+            release_decision: Notify::new(),
+            pause_registered_decision: AtomicBool::new(true),
+            decision_blocked: Notify::new(),
+        });
+        let service = Arc::new(
+            FlowService::new(Arc::clone(&store), runner.clone())
+                .with_checkpoint_barrier_for_test(Arc::clone(&barrier)),
+        );
+        let review =
+            service.start(built_in_definition().id, 1, package()).await.expect("review checkpoint");
+        assert_eq!(review.state, FlowExecutionState::WaitingReview);
+        let first_service = Arc::clone(&service);
+        let first_id = review.id.clone();
+        let first_revision = review.revision;
+        let mut first =
+            tokio::spawn(async move { first_service.approve(first_id, first_revision).await });
+        tokio::time::timeout(DRIVER_TEST_DEADLINE, barrier.decision_registered.notified())
+            .await
+            .expect("first decision registered");
+        assert_eq!(
+            store.get_flow_execution(review.id.clone()).await.expect("waiting checkpoint"),
+            review
+        );
+        let second_service = Arc::clone(&service);
+        let second_id = review.id.clone();
+        let second_revision = review.revision;
+        let second = tokio::spawn(async move {
+            if approved {
+                second_service.approve(second_id, second_revision).await
+            } else {
+                second_service.reject(second_id, second_revision).await
+            }
+        });
+        tokio::time::timeout(DRIVER_TEST_DEADLINE, barrier.decision_blocked.notified())
+            .await
+            .expect("second decision waits for claim");
+        assert!(!second.is_finished());
+        barrier.release_decision.notify_one();
+        tokio::time::timeout(DRIVER_TEST_DEADLINE, runner.entered.notified())
+            .await
+            .expect("first driver entered live work");
+        assert!(!first.is_finished());
+        assert_eq!(
+            store.get_flow_execution(review.id.clone()).await.expect("live execution").state,
+            FlowExecutionState::Running
+        );
+        let second_result = tokio::time::timeout(DRIVER_TEST_DEADLINE, second)
+            .await
+            .expect("second decision deadline")
+            .expect("second decision task");
+        assert_flow_rejection(second_result, FlowRejection::Checkpoint);
+        assert!(!first.is_finished());
+        runner.release.notify_one();
+        let advanced = tokio::time::timeout(DRIVER_TEST_DEADLINE, &mut first)
+            .await
+            .expect("first decision deadline")
+            .expect("first decision task")
+            .expect("first decision result");
+        assert_eq!(advanced.state, FlowExecutionState::WaitingDelivery);
+        exercised += 1;
     }
     assert!(exercised > 0);
     assert_eq!(exercised, expected);

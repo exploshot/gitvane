@@ -35,6 +35,10 @@ pub struct FlowCheckpointBarrier {
     pub release: Notify,
     pub decision_waiting: Notify,
     pub pause_published: AtomicBool,
+    pub decision_registered: Notify,
+    pub release_decision: Notify,
+    pub pause_registered_decision: AtomicBool,
+    pub decision_blocked: Notify,
 }
 
 struct Driver {
@@ -191,6 +195,16 @@ impl FlowService {
         {
             barrier.published.notify_one();
             barrier.release.notified().await;
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    async fn pause_registered_decision(&self) {
+        if let Some(barrier) = &self.checkpoint_barrier
+            && barrier.pause_registered_decision.swap(false, Ordering::AcqRel)
+        {
+            barrier.decision_registered.notify_one();
+            barrier.release_decision.notified().await;
         }
     }
 
@@ -353,6 +367,7 @@ impl FlowService {
                 #[cfg(feature = "test-support")]
                 if let Some(barrier) = &self.checkpoint_barrier {
                     barrier.decision_waiting.notify_one();
+                    barrier.decision_blocked.notify_one();
                 }
                 if let Some(driver) = active {
                     let mut finished = driver.finished.subscribe();
@@ -377,16 +392,31 @@ impl FlowService {
         }
     }
 
+    async fn lock_checkpoint_decision(&self, id: &str) -> Result<store::FlowExecutionDecisionLock> {
+        match self.store.try_lock_flow_execution_decision(id)? {
+            Some(lock) => Ok(lock),
+            None => {
+                #[cfg(feature = "test-support")]
+                if let Some(barrier) = &self.checkpoint_barrier {
+                    barrier.decision_blocked.notify_one();
+                }
+                self.store.wait_for_flow_execution_decision_lock(id.to_owned()).await
+            }
+        }
+    }
+
     pub async fn approve(&self, id: String, expected_revision: u64) -> Result<FlowExecution> {
+        let decision = self.lock_checkpoint_decision(&id).await?;
         let current = self.get(id.clone()).await?;
         if matches!(
             current.state,
             FlowExecutionState::Interrupted | FlowExecutionState::Unavailable
         ) {
+            drop(decision);
             return self.resume(id, expected_revision).await;
         }
         let lock = self.lock_checkpoint_driver(&id, &current).await?;
-        self.approve_with_driver_lock(id, expected_revision, lock).await
+        self.approve_with_driver_lock(id, expected_revision, lock, decision).await
     }
 
     async fn approve_with_driver_lock(
@@ -394,8 +424,11 @@ impl FlowService {
         id: String,
         expected_revision: u64,
         lock: store::FlowExecutionDriverLock,
+        decision: store::FlowExecutionDecisionLock,
     ) -> Result<FlowExecution> {
         let mut driver = register_driver(&id, lock)?;
+        #[cfg(feature = "test-support")]
+        self.pause_registered_decision().await;
         let pending = self.store.get_flow_execution(id.clone()).await?;
         if pending.revision != expected_revision {
             return Err(rejected(FlowRejection::ExecutionChanged));
@@ -416,6 +449,7 @@ impl FlowService {
             Err(error) => return Err(error),
         }
         let (mut execution, review_decided) = self.claim(id, expected_revision, true).await?;
+        drop(decision);
         let progress = StoreProgress::new(
             Arc::clone(&self.store),
             execution.revision,
@@ -448,10 +482,12 @@ impl FlowService {
     }
 
     pub async fn reject(&self, id: String, expected_revision: u64) -> Result<FlowExecution> {
+        let decision = self.lock_checkpoint_decision(&id).await?;
         let current = self.store.get_flow_execution(id.clone()).await?;
         let lock = self.lock_checkpoint_driver(&id, &current).await?;
         let mut driver = register_driver(&id, lock)?;
         let (mut execution, _) = self.claim(id, expected_revision, false).await?;
+        drop(decision);
         let progress = StoreProgress::new(
             Arc::clone(&self.store),
             execution.revision,

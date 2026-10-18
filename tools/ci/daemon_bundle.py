@@ -69,7 +69,8 @@ def bounded_process(arguments, timeout=PROCESS_TIMEOUT_SECONDS):
                 raise ValueError('process timed out after pipe drainage') from error
             drained_and_reaped = True
             if exit_code != 0:
-                raise ValueError('process failed')
+                diagnostic = bytes(output[process.stderr]).decode(errors='replace').strip()
+                raise ValueError(f'process failed: {diagnostic}')
         return bytes(output[process.stdout])
     finally:
         try:

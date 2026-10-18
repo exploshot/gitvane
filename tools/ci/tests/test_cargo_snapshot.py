@@ -614,8 +614,10 @@ class CargoSnapshotTests(unittest.TestCase):
             (['check', '--profile', 'custom'], ['--profile', 'custom']),
             (['bench'], ['--profile', 'release']),
             (['test', '--', '--target', 'not-a-build-target', '--release'], ['--profile', 'dev']),
+            (['zigbuild', '--profile', 'daemon-release', '--target', 'x86_64-unknown-linux-musl'],
+             ['--profile', 'daemon-release', '--target', 'x86_64-unknown-linux-musl']),
         ]
-        self.assertEqual(len(cases), 6)
+        self.assertEqual(len(cases), 7)
         for index, (arguments, selectors) in enumerate(cases):
             self.source.write_text(f'case {index}')
             calls = self.run_cargo(arguments=arguments)
@@ -625,7 +627,7 @@ class CargoSnapshotTests(unittest.TestCase):
             self.assertIn('shared-types@1.0.0', clean)
             self.assertNotIn('registry-dependency@1.0.0', clean)
             self.assertEqual(calls[-1], arguments)
-        self.assertEqual(self.clean_count(), 6)
+        self.assertEqual(self.clean_count(), 7)
 
     def test_source_changes_invalidate_each_populated_target_profile_scope(self):
         release = ['build', '--target', 'aarch64-unknown-linux-musl', '--release']

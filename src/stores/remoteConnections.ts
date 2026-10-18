@@ -66,10 +66,10 @@ export function hasFailedBundleVerification(catalog: RemoteConnectionCatalog): b
   return catalogResourceBundleStatus(catalog) === 'failedVerification'
 }
 
-function publishConnectFailure(draft: RemoteConnectDraft, message: string,
+function publishConnectFailure(messages: ReturnType<typeof useMessagesStore>, draft: RemoteConnectDraft, message: string,
   reviewApproval: (() => void) | null = null): void {
   const subject = JSON.stringify([draft.host, draft.port, draft.path])
-  useMessagesStore().add({ key: remoteConnectMessageKey(draft),
+  messages.add({ key: remoteConnectMessageKey(draft),
     identity: { kind: 'remote-connect', subject }, severity: 'error',
     source: REMOTE_CONNECT_COPY.connectFailed, text: message,
     action: reviewApproval === null ? undefined
@@ -80,8 +80,9 @@ function remoteConnectMessageKey(draft: RemoteConnectDraft): string {
   return `${REMOTE_CONNECT_MESSAGE_PREFIX}${JSON.stringify([draft.host, draft.port, draft.path])}`
 }
 
-function publishBundleVerificationFailure(host: string, user: string | null, port: number): void {
-  useMessagesStore().add({ key: `remote-consent:bundle:${remoteDeploymentConsentKey({ host, user, port })}`,
+function publishBundleVerificationFailure(messages: ReturnType<typeof useMessagesStore>,
+  host: string, user: string | null, port: number): void {
+  messages.add({ key: `remote-consent:bundle:${remoteDeploymentConsentKey({ host, user, port })}`,
     severity: 'error', source: REMOTE_CONSENT_COPY.title,
     text: REMOTE_CONSENT_COPY.containedFailedVerification })
 }
@@ -282,6 +283,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       tasks.finishClone(taskId, 'failed', REMOTE_CONNECT_COPY.notificationsUnavailable)
     },
     async ensureWindowRegistered(): Promise<boolean> {
+      const messages = useMessagesStore()
       if (this.windowRegistered) return true
       const pending = windowRegistrations.get(toRaw(this))
       if (pending !== undefined) return pending
@@ -295,7 +297,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           if (generation !== this.windowRegistrationGeneration) return false
           if (result.status === 'error') {
             this.failureMessage = result.error.message
-            if (!captureRegistrationFailure(this, result.error.message)) useMessagesStore().add({ key: REMOTE_WINDOW_REGISTRATION_MESSAGE_KEY, severity: 'error',
+            if (!captureRegistrationFailure(this, result.error.message)) messages.add({ key: REMOTE_WINDOW_REGISTRATION_MESSAGE_KEY, severity: 'error',
               source: REMOTE_CONNECT_COPY.registrationFailed, text: result.error.message })
             return false
           }
@@ -303,7 +305,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           return true
         } catch (reason: unknown) {
           this.failureMessage = errorMessage(reason, REMOTE_CONNECT_COPY.registrationFailed)
-          if (generation === this.windowRegistrationGeneration && !captureRegistrationFailure(this, this.failureMessage)) useMessagesStore().add({
+          if (generation === this.windowRegistrationGeneration && !captureRegistrationFailure(this, this.failureMessage)) messages.add({
             key: REMOTE_WINDOW_REGISTRATION_MESSAGE_KEY, severity: 'error', source: REMOTE_CONNECT_COPY.registrationFailed,
             text: this.failureMessage })
           return false
@@ -318,6 +320,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
     async connect(draft: RemoteConnectDraft, options: {
       reviewApproval?: (code: 'consentMissing' | 'consentArtifactUnapproved') => void } = {}): Promise<RemoteConnectionCatalog | null> {
       if (this.connecting) return null
+      const messages = useMessagesStore()
       this.validationFailure = null
       this.connectFailure = null
       this.failureMessage = null
@@ -325,7 +328,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       if (failure !== null) {
         this.validationFailure = failure
         this.failureMessage = failure.message
-        if (!captureDraftFailure(this, draft, failure.message)) publishConnectFailure(draft, failure.message)
+        if (!captureDraftFailure(this, draft, failure.message)) publishConnectFailure(messages, draft, failure.message)
         return null
       }
       const intent = buildIntent(draft)
@@ -333,7 +336,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         this.validationFailure = { field: 'payload', message: REMOTE_CONNECT_COPY.payloadTooLarge }
         this.failureMessage = REMOTE_CONNECT_COPY.payloadTooLarge
         if (!captureDraftFailure(this, draft, REMOTE_CONNECT_COPY.payloadTooLarge)) {
-          publishConnectFailure(draft, REMOTE_CONNECT_COPY.payloadTooLarge)
+          publishConnectFailure(messages, draft, REMOTE_CONNECT_COPY.payloadTooLarge)
         }
         return null
       }
@@ -355,7 +358,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
             const review = reviewApproval !== undefined
               && (code === 'consentMissing' || code === 'consentArtifactUnapproved')
               ? () => reviewApproval(code) : null
-            publishConnectFailure(draft, message, review)
+            publishConnectFailure(messages, draft, message, review)
           }
           return null
         }
@@ -363,7 +366,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         if (connectedResourceBundleStatus === null) throw new Error(REMOTE_CONNECT_FAILURE_COPY.invalidCatalog)
         if (connectedResourceBundleStatus === 'failedVerification'
           && !captureDraftFailure(this, draft, REMOTE_CONSENT_COPY.containedFailedVerification)) {
-          publishBundleVerificationFailure(draft.host, intent.user, draft.port)
+          publishBundleVerificationFailure(messages, draft.host, intent.user, draft.port)
         }
         for (const repository of result.data.repositories) {
           claimForDraft(this, draft)?.boundEndpoints.add(repository.endpoint)
@@ -393,11 +396,11 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
             }
           }
         }
-        useMessagesStore().dismissKey(remoteConnectMessageKey(draft))
+        messages.dismissKey(remoteConnectMessageKey(draft))
         return catalog
       } catch (reason: unknown) {
         this.failureMessage = errorMessage(reason, REMOTE_CONNECT_COPY.connectFailed)
-        if (!captureDraftFailure(this, draft, this.failureMessage)) publishConnectFailure(draft, this.failureMessage)
+        if (!captureDraftFailure(this, draft, this.failureMessage)) publishConnectFailure(messages, draft, this.failureMessage)
         return null
       } finally {
         this.connecting = false
@@ -559,7 +562,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         }
         if (resourceBundleStatus === 'failedVerification'
           && !captureRecordFailure(this, record, REMOTE_CONSENT_COPY.containedFailedVerification)) {
-          publishBundleVerificationFailure(record.host, record.user, record.port)
+          publishBundleVerificationFailure(useMessagesStore(), record.host, record.user, record.port)
         }
         const repository = useRepositoryStore()
         for (const tab of tabs) {
@@ -650,6 +653,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       return matching.length === 1 && matching[0] !== undefined ? matching[0].endpoint : null
     },
     async closeWindow(): Promise<void> {
+      const messages = useMessagesStore()
       this.windowRegistrationGeneration += 1
       this.windowRegistered = false
       const pending = windowRegistrations.get(toRaw(this))
@@ -660,10 +664,10 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           if (previousClose !== undefined) await previousClose
           if (pending !== undefined) await pending
           const result = await commands.closeWindow()
-          if (result.status === 'error') useMessagesStore().add({ key: REMOTE_WINDOW_CLOSE_MESSAGE_KEY,
+          if (result.status === 'error') messages.add({ key: REMOTE_WINDOW_CLOSE_MESSAGE_KEY,
             severity: 'error', source: REMOTE_CONNECT_COPY.connectFailed, text: result.error.message })
         } catch (reason: unknown) {
-          useMessagesStore().add({ key: REMOTE_WINDOW_CLOSE_MESSAGE_KEY, severity: 'error',
+          messages.add({ key: REMOTE_WINDOW_CLOSE_MESSAGE_KEY, severity: 'error',
             source: REMOTE_CONNECT_COPY.connectFailed, text: errorMessage(reason, REMOTE_CONNECT_COPY.connectFailed) })
         } finally {
           this.connections = {}

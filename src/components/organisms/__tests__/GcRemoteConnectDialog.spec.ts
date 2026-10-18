@@ -31,13 +31,13 @@ const ENDPOINT = `remote://${REMOTE_SESSION_ID.length}-${REMOTE_SESSION_ID}-inca
 
 enableAutoUnmount(afterEach)
 let testPinia: Pinia
-const useMessagesStore = () => createMessagesStore(testPinia)
-const useRemoteConnectionsStore = () => createRemoteConnectionsStore(testPinia)
-const useRecentRepositories = () => createRecentRepositories(testPinia)
-const useBackgroundTasksStore = () => createBackgroundTasksStore(testPinia)
-const useDashboardRepositoriesStore = () => createDashboardRepositoriesStore(testPinia)
-const useToastStore = () => createToastStore(testPinia)
-const useWorkspaceStore = () => createWorkspaceStore(testPinia)
+const useMessagesStore = (pinia: Pinia = testPinia) => createMessagesStore(pinia)
+const useRemoteConnectionsStore = (pinia: Pinia = testPinia) => createRemoteConnectionsStore(pinia)
+const useRecentRepositories = (pinia: Pinia = testPinia) => createRecentRepositories(pinia)
+const useBackgroundTasksStore = (pinia: Pinia = testPinia) => createBackgroundTasksStore(pinia)
+const useDashboardRepositoriesStore = (pinia: Pinia = testPinia) => createDashboardRepositoriesStore(pinia)
+const useToastStore = (pinia: Pinia = testPinia) => createToastStore(pinia)
+const useWorkspaceStore = (pinia: Pinia = testPinia) => createWorkspaceStore(pinia)
 
 beforeEach(() => {
   vi.resetAllMocks()

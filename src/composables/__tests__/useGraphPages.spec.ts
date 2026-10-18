@@ -187,11 +187,36 @@ describe('history snapshot paging', () => {
     const message = useMessagesStore().items.find(item => item.text === 'First scope failed')
     const failure = useBackgroundTasksStore().failures.find(item => item.message === 'First scope failed')
     expect(message).toBeDefined()
+    expect(message?.key).toBe('history-pages:"/repo"')
     expect(failure).toBeDefined()
     repository.activeTabId = 'second-tab'
+    repository.repoPath = '/second-repo'
     expect(await pages.loadMore()).toBe(true)
     expect(useMessagesStore().items.some(item => item.id === message?.id)).toBe(true)
     expect(useBackgroundTasksStore().failures.some(item => item.id === failure?.id)).toBe(true)
+  })
+  it('keeps one retryable page failure across navigation and reopening the repository', async () => {
+    const { repository, pages } = setup()
+    const messages = useMessagesStore()
+    getCommitGraphPage.mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'First read failed' } })
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'Second read failed' } })
+      .mockResolvedValueOnce(respond(page([node(1)], null)))
+    expect(await pages.loadMore()).toBe(false)
+    const failed = messages.items[0]
+    expect(failed).toBeDefined()
+    scopes.at(-1)?.stop()
+    repository.repoPath = '/other-repo'
+    repository.activeTabId = 'other-tab'
+    expect(failed?.action?.disabled?.()).toBe(true)
+    repository.activeTabId = 'reopened-tab'
+    const reopened = setup([], '/repo').pages
+    expect(failed?.action?.disabled?.()).toBe(false)
+    expect(await reopened.loadMore()).toBe(false)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.id).toBe(failed?.id)
+    await messages.act(failed!.id)
+    expect(getCommitGraphPage).toHaveBeenCalledTimes(3)
+    expect(messages.items).toHaveLength(0)
   })
   it('retries cancellation against the job that failed', async () => {
     const { pages } = setup()

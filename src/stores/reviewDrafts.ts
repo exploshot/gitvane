@@ -275,36 +275,46 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       }
       return false
     },
-    publishCommentFailure(id: string, path: string | null, failure: string): void {
+    publishCommentFailure(id: string, path: string | null, failure: string,
+      retry: { available: () => boolean; run: () => Promise<void> }): void {
       useMessagesStore().add({ key: reviewDraftCommentFailureKey(id, path), severity: 'error',
-        source: REVIEW_DRAFT_COPY.addComment, text: failure, detail: path ?? undefined })
+        source: REVIEW_DRAFT_COPY.addComment, text: failure, detail: path ?? undefined,
+        action: { label: REVIEW_DRAFT_COPY.retryComment, disabled: () => !retry.available(), run: retry.run } })
     },
     async saveLineComment(id: string, baseOid: string, headOid: string, path: string, line: DiffLine,
-      body: string, blocked: boolean, current: () => boolean): Promise<boolean> {
+      body: string, blocked: () => boolean, current: () => boolean): Promise<boolean> {
       const record = this.records[id]
       if (record === undefined) return false
-      if (blocked) { this.publishCommentFailure(id, path, REVIEW_DRAFT_COPY.unavailable); return false }
+      const retry = { available: () => this.records[id] === record && !blocked(),
+        run: async () => { await this.saveLineComment(id, baseOid, headOid, path, line, body, blocked,
+          () => this.records[id] === record) } }
+      if (blocked()) { this.publishCommentFailure(id, path, REVIEW_DRAFT_COPY.unavailable, retry); return false }
       const lineNumber = resolveLineNumber(line)
-      if (lineNumber === null) { this.publishCommentFailure(id, path, REVIEW_DRAFT_COPY.anchorUnavailable); return false }
+      if (lineNumber === null) { this.publishCommentFailure(id, path, REVIEW_DRAFT_COPY.anchorUnavailable, retry); return false }
       const side = resolveDiffSide(line)
       const input: NewDraftCommentInput = { path, side, lineStart: lineNumber, lineEnd: lineNumber,
         anchorHeadOid: headOid, body }
       if (!this.isDurable(id)) {
         const saved = this.upsertSessionComment(id, baseOid, headOid, input)
-        if (saved === null) this.publishCommentFailure(id, path, record.error ?? REVIEW_DRAFT_COPY.saveFailed)
+        if (saved === null) this.publishCommentFailure(id, path, record.error ?? REVIEW_DRAFT_COPY.saveFailed, retry)
+        else useMessagesStore().dismissKey(reviewDraftCommentFailureKey(id, path))
         return saved !== null
       }
       let contextHash: string | null
-      // see NGG-232 round3: a thrown error is a real backend failure, distinct
-      // from the structural "cannot anchor yet" null case below.
+      // see NGG-232
       try {
         contextHash = await this.resolveAnchorContextHash(id, path, side, lineNumber, baseOid, headOid)
-      } catch { return false }
+      } catch (reason: unknown) {
+        dismissDraftFailure(id, `anchor:${path}`)
+        this.publishCommentFailure(id, path, errorMessage(reason, REVIEW_DRAFT_COPY.anchorCheckFailed), retry)
+        return false
+      }
       if (!current() || this.records[id] !== record) return false
-      if (contextHash === null) { this.publishCommentFailure(id, path, REVIEW_DRAFT_COPY.anchorUnavailable); return false }
+      if (contextHash === null) { this.publishCommentFailure(id, path, REVIEW_DRAFT_COPY.anchorUnavailable, retry); return false }
       const saved = this.upsertComment(id, baseOid, headOid, contextHash, input)
       if (saved === null) this.publishCommentFailure(id, path, record.syncState === 'unavailable'
-        ? record.error ?? REVIEW_DRAFT_COPY.unavailable : REVIEW_DRAFT_COPY.saveFailed)
+        ? record.error ?? REVIEW_DRAFT_COPY.unavailable : REVIEW_DRAFT_COPY.saveFailed, retry)
+      else useMessagesStore().dismissKey(reviewDraftCommentFailureKey(id, path))
       return saved !== null
     },
     publishReanchorFailure(id: string, failure: string): void {

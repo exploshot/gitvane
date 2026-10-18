@@ -10,7 +10,7 @@ import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { ReviewDraftTabState } from '@/stores/reviewDrafts'
-import type { DraftCommentDto, ReviewDraftDto, SaveReviewDraftRequest, WorkspaceReview } from '@/types/generated/bindings'
+import type { DiffLine, DraftCommentDto, ReviewDraftDto, SaveReviewDraftRequest, WorkspaceReview } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   saveReviewDraft: vi.fn(),
@@ -178,6 +178,45 @@ describe('review draft failure publication', () => {
     await expect(store.resolveAnchorContextHash(TAB_ID, 'src/index.ts', 'new', 1, 'a'.repeat(40), 'b'.repeat(40)))
       .rejects.toBeInstanceOf(IpcApiError)
     expect(useMessagesStore().items).toMatchObject([{ text: 'Anchor failed', count: 1 }])
+  })
+
+  it('retries a blocked session comment and dismisses its failure after saving', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { localRepositoryId: null, pullRequestId: null, syncState: 'unavailable' })
+    let blocked = true
+    const line: DiffLine = { origin: 'addition', oldLineno: null, newLineno: 3,
+      content: 'line body', rawContent: [] }
+    const messages = useMessagesStore()
+    expect(await store.saveLineComment(TAB_ID, 'a'.repeat(40), 'b'.repeat(40), 'src/index.ts',
+      line, 'retry this', () => blocked, () => true)).toBe(false)
+    const failed = messages.items[0]
+    expect(failed?.action?.label).toBe(REVIEW_DRAFT_COPY.retryComment)
+    expect(failed?.action?.disabled?.()).toBe(true)
+    blocked = false
+    await messages.act(failed!.id)
+    expect(store.records[TAB_ID]?.sessionDraft?.comments).toHaveLength(1)
+    expect(store.records[TAB_ID]?.sessionDraft?.comments[0]?.body).toBe('retry this')
+    expect(messages.items).toHaveLength(0)
+  })
+
+  it('retries a failed anchor lookup from the comment message and dismisses it on success', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { repoPath: '/path' })
+    const line: DiffLine = { origin: 'addition', oldLineno: null, newLineno: 3,
+      content: 'line body', rawContent: [] }
+    commands.computeAnchorContextHash.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'storage', message: 'Anchor failed',
+    } }).mockResolvedValueOnce({ status: 'ok', data: PLACEHOLDER_CONTEXT_HASH })
+    const messages = useMessagesStore()
+    expect(await store.saveLineComment(TAB_ID, 'a'.repeat(40), 'b'.repeat(40), 'src/index.ts',
+      line, 'retry this', () => false, () => true)).toBe(false)
+    const failed = messages.items[0]
+    expect(messages.items).toHaveLength(1)
+    expect(failed?.action?.label).toBe(REVIEW_DRAFT_COPY.retryComment)
+    await messages.act(failed!.id)
+    expect(commands.computeAnchorContextHash).toHaveBeenCalledTimes(2)
+    expect(store.records[TAB_ID]?.draft?.comments).toHaveLength(1)
+    expect(messages.items).toHaveLength(0)
   })
 
   it('drops late anchor results and failures after the draft tab closes', async () => {

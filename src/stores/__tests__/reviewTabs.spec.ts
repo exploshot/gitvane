@@ -345,6 +345,72 @@ describe('independent provider review tabs', () => {
     expect(commands.getDiffFile).toHaveBeenCalledWith('/repo', { kind: 'treeToTree', oldSha: 'base', newSha: 'head' }, 'file.ts', null)
   })
 
+  it('retries one picker failure after closing and reopening the review', async () => {
+    const reviews = useReviewTabsStore()
+    const workspace = useWorkspaceStore()
+    const messages = useMessagesStore()
+    const firstId = open()
+    const failure = { status: 'error', error: { code: 'provider', message: 'Picker failed' } }
+    commands.openRepository.mockResolvedValueOnce(failure).mockResolvedValueOnce(failure)
+      .mockResolvedValueOnce({ status: 'ok', data: { kind: 'local', path: '/selected' } })
+    commands.linkReviewTabRepository.mockResolvedValue({ status: 'ok', data: {} })
+    await reviews.pickRepositoryForReview(firstId)
+    const failed = messages.items[0]
+    expect(failed?.action?.label).toBe(REVIEW_TAB_COPY.retry)
+    workspace.closeTab(firstId)
+    expect(failed?.action?.disabled?.()).toBe(true)
+    const reopened = open()
+    expect(reopened).not.toBe(firstId)
+    await reviews.pickRepositoryForReview(reopened)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.id).toBe(failed?.id)
+    expect(failed?.action?.disabled?.()).toBe(false)
+    await messages.act(failed!.id)
+    expect(commands.openRepository).toHaveBeenCalledTimes(3)
+    expect(commands.linkReviewTabRepository).toHaveBeenCalledWith('/selected', account.connectionId, repository.remoteId)
+    expect(messages.items).toHaveLength(0)
+  })
+
+  it('retries one repository-link failure after closing and reopening the review', async () => {
+    const reviews = useReviewTabsStore()
+    const workspace = useWorkspaceStore()
+    const messages = useMessagesStore()
+    const firstId = open()
+    const failure = { status: 'error', error: { code: 'provider', message: 'Link failed' } }
+    commands.linkReviewTabRepository.mockResolvedValueOnce(failure).mockResolvedValueOnce(failure)
+      .mockResolvedValueOnce({ status: 'ok', data: {} })
+    await reviews.linkReviewRepository(firstId, '/selected', account.connectionId, repository.remoteId)
+    const failed = messages.items[0]
+    expect(failed?.action?.label).toBe(REVIEW_TAB_COPY.retry)
+    workspace.closeTab(firstId)
+    expect(failed?.action?.disabled?.()).toBe(true)
+    const reopened = open()
+    expect(reopened).not.toBe(firstId)
+    await reviews.linkReviewRepository(reopened, '/selected', account.connectionId, repository.remoteId)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.id).toBe(failed?.id)
+    expect(failed?.action?.disabled?.()).toBe(false)
+    await messages.act(failed!.id)
+    expect(commands.linkReviewTabRepository).toHaveBeenCalledTimes(3)
+    expect(messages.items).toHaveLength(0)
+  })
+
+  it('keeps one link failure when the message-centre retry also throws', async () => {
+    const reviews = useReviewTabsStore()
+    const messages = useMessagesStore()
+    const id = open()
+    commands.linkReviewTabRepository.mockRejectedValue(new Error('Link refused'))
+    await expect(reviews.linkReviewRepository(id, '/selected', account.connectionId, repository.remoteId))
+      .rejects.toThrow('Link refused')
+    const failed = messages.items[0]
+    expect(failed).toBeDefined()
+    await messages.act(failed!.id)
+    expect(commands.linkReviewTabRepository).toHaveBeenCalledTimes(2)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.id).toBe(failed?.id)
+    expect(messages.items[0]?.count).toBe(2)
+  })
+
   it('retries the durable PR ID when provider review detail finishes loading', async () => {
     commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'repo-id', repoPath: '/path', grantRecoveryCount: 0 } })
     commands.resolveReviewPullRequestId
@@ -375,7 +441,8 @@ describe('independent provider review tabs', () => {
     } as Awaited<ReturnType<typeof reviews.linkReviewRepository>>)
     const linkRepository = vi.spyOn(reviews, 'linkReviewRepository')
     await reviews.linkReviewRepository(id, '/selected', account.connectionId, repository.remoteId)
-    const failureKey = JSON.stringify([REVIEW_REPOSITORY_LINK_COPY.toastKey, id, 'link', '/selected'])
+    const failureKey = JSON.stringify([REVIEW_REPOSITORY_LINK_COPY.toastKey,
+      JSON.stringify([account.connectionId, repository.remoteId, repository.fullPath, 7]), 'link', '/selected'])
     expect(useMessagesStore().items.filter(item => item.key === failureKey)).toHaveLength(1)
     useMessagesStore().dismissKey(failureKey)
     useToastStore().remove(failureKey)
@@ -1581,7 +1648,7 @@ describe('auto-paging the files section', () => {
     expect(messages.items.find(item => item.id === failed?.id)).toBeUndefined()
   })
 
-  it('retires the old check-enrichment failure when its replacement page fails', async () => {
+  it('keeps the old check-enrichment failure when its replacement page fails', async () => {
     const reviews = useReviewTabsStore()
     const messages = useMessagesStore()
     const id = open()
@@ -1605,7 +1672,7 @@ describe('auto-paging the files section', () => {
     await messages.act(failed!.id)
 
     expect(commands.loadProviderReviewPage).toHaveBeenCalledTimes(2)
-    expect(messages.items.some(item => item.id === failed?.id)).toBe(false)
+    expect(messages.items.some(item => item.id === failed?.id)).toBe(true)
     expect(messages.items.filter(item => item.detail === 'Replacement page failed')).toHaveLength(1)
   })
 

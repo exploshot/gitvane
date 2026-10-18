@@ -86,6 +86,40 @@ function reviewAccountFailureKey(context: WorkspaceReview): string {
   return `provider-review-account:${reviewScope(context)}`
 }
 
+function reviewRepositoryFailureKey(context: WorkspaceReview, operation: 'picker' | 'link', path?: string): string {
+  return JSON.stringify([REVIEW_REPOSITORY_LINK_COPY.toastKey, reviewScope(context), operation, path ?? null])
+}
+
+function retryRepositorySelection(context: WorkspaceReview) {
+  return { label: REVIEW_TAB_COPY.retry,
+    disabled: () => currentReviewTab(context) === null,
+    run: async () => {
+      const tab = currentReviewTab(context)
+      if (tab === null) return
+      const selected = await useReviewTabsStore().pickRepositoryForReview(tab.id).catch(() => null)
+      if (selected?.status !== 'ok' || selected.data?.kind !== 'local' || selected.data.path.length === 0) return
+      const current = currentReviewTab(context)
+      if (current !== null) {
+        try { await useReviewTabsStore().linkReviewRepository(current.id, selected.data.path,
+          context.connectionId, context.remoteId) }
+        catch { return }
+      }
+    } }
+}
+
+function retryRepositoryLink(context: WorkspaceReview, path: string) {
+  return { label: REVIEW_TAB_COPY.retry,
+    disabled: () => currentReviewTab(context) === null,
+    run: async () => {
+      const tab = currentReviewTab(context)
+      if (tab !== null) {
+        try { await useReviewTabsStore().linkReviewRepository(tab.id, path,
+          context.connectionId, context.remoteId) }
+        catch { return }
+      }
+    } }
+}
+
 function reviewPageFailureKey(context: WorkspaceReview, headOid: string, section: ProviderReviewSection, cursor: string): string {
   return `provider-review-page:${JSON.stringify([reviewScope(context), headOid, section, cursor])}`
 }
@@ -143,7 +177,7 @@ function retireUnreportedCheckEnrichmentFailures(context: WorkspaceReview, headO
 }
 
 function publishCheckEnrichmentDiagnostics(context: WorkspaceReview, headOid: string,
-  cursor: string | null, diagnostics: readonly ProviderCheckDiagnostic[]): void {
+  diagnostics: readonly ProviderCheckDiagnostic[]): void {
   const messages = useMessagesStore()
   for (const diagnostic of diagnostics) {
     const key = checkEnrichmentFailureKey(context, headOid, diagnostic.runId)
@@ -155,7 +189,7 @@ function publishCheckEnrichmentDiagnostics(context: WorkspaceReview, headOid: st
       action: { label: BACKGROUND_TASK_COPY.retry, disabled: () => !available(),
         run: async () => {
           const tab = currentReviewTab(context)
-          if (available() && tab !== null) await useReviewTabsStore().retryCheckEnrichment(tab.id, headOid, cursor, diagnostic.runId)
+          if (available() && tab !== null) await useReviewTabsStore().retryCheckEnrichment(tab.id, headOid)
         } } })
   }
 }
@@ -433,27 +467,35 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       return null
     },
     async pickRepositoryForReview(tabId: string) {
-      const key = JSON.stringify([REVIEW_REPOSITORY_LINK_COPY.toastKey, tabId, 'picker'])
+      const context = this.records[tabId]?.context
+      if (context === undefined) throw new Error(REVIEW_TAB_COPY.unavailable)
+      const key = reviewRepositoryFailureKey(context, 'picker')
+      const action = retryRepositorySelection(context)
       try {
         const selected = await commands.openRepository()
         if (selected.status === 'error') {
           if (!isNonFailureOperation(selected.error)) useMessagesStore().add({ key,
             failure: { kind: 'review-repository-link', code: selected.error.code },
-            severity: 'error', source: REVIEW_REPOSITORY_LINK_COPY.failed, text: REVIEW_REPOSITORY_LINK_COPY.pickerFailed })
+            severity: 'error', source: REVIEW_REPOSITORY_LINK_COPY.failed, text: REVIEW_REPOSITORY_LINK_COPY.pickerFailed, action })
         }
         else if (selected.data !== null && (selected.data.kind !== 'local' || selected.data.path.length === 0)) {
           useMessagesStore().add({ key,
-            severity: 'error', source: REVIEW_REPOSITORY_LINK_COPY.failed, text: REVIEW_REPOSITORY_LINK_COPY.invalidSelection })
+            failure: { kind: 'review-repository-link' },
+            severity: 'error', source: REVIEW_REPOSITORY_LINK_COPY.failed, text: REVIEW_REPOSITORY_LINK_COPY.invalidSelection, action })
         } else if (selected.status === 'ok' && selected.data !== null) useMessagesStore().dismissKey(key)
         return selected
       } catch (reason: unknown) {
         if (!isNonFailureOperation(reason)) useMessagesStore().add({ key,
-          severity: 'error', source: REVIEW_REPOSITORY_LINK_COPY.failed, text: REVIEW_REPOSITORY_LINK_COPY.pickerFailed })
+          failure: { kind: 'review-repository-link' },
+          severity: 'error', source: REVIEW_REPOSITORY_LINK_COPY.failed, text: REVIEW_REPOSITORY_LINK_COPY.pickerFailed, action })
         throw reason
       }
     },
     async linkReviewRepository(tabId: string, path: string, connectionId: string, remoteId: string) {
-      const key = JSON.stringify([REVIEW_REPOSITORY_LINK_COPY.toastKey, tabId, 'link', path])
+      const context = this.records[tabId]?.context
+      if (context === undefined) throw new Error(REVIEW_TAB_COPY.unavailable)
+      const key = reviewRepositoryFailureKey(context, 'link', path)
+      const action = retryRepositoryLink(context, path)
       try {
         const linked = await commands.linkReviewTabRepository(path, connectionId, remoteId)
         if (linked.status === 'error' && !isNonFailureOperation(linked.error)) useMessagesStore().add({ key,
@@ -461,12 +503,13 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           severity: linked.error.code === REVIEW_REPOSITORY_NOT_FOUND ? 'warning' : 'error',
           source: REVIEW_REPOSITORY_LINK_COPY.failed,
           text: linked.error.code === REVIEW_REPOSITORY_NOT_FOUND
-            ? REVIEW_REPOSITORY_LINK_COPY.noMatch : REVIEW_REPOSITORY_LINK_COPY.failed })
+            ? REVIEW_REPOSITORY_LINK_COPY.noMatch : REVIEW_REPOSITORY_LINK_COPY.failed, action })
         else if (linked.status === 'ok') useMessagesStore().dismissKey(key)
         return linked
       } catch (reason: unknown) {
         if (!isNonFailureOperation(reason)) useMessagesStore().add({ key,
-          severity: 'error', source: REVIEW_REPOSITORY_LINK_COPY.failed, text: REVIEW_REPOSITORY_LINK_COPY.failed })
+          failure: { kind: 'review-repository-link' },
+          severity: 'error', source: REVIEW_REPOSITORY_LINK_COPY.failed, text: REVIEW_REPOSITORY_LINK_COPY.failed, action })
         throw reason
       }
     },
@@ -712,7 +755,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         useMessagesStore().dismissKey(`provider-review-refresh:${identityKey}`)
         publishProviderCheckFailures(record.context, result.data.request.headOid,
           result.data.checks.items, result.data.checks.nextCursor === null ? result.data.checks.items : null)
-        publishCheckEnrichmentDiagnostics(record.context, result.data.request.headOid, null, result.data.checks.diagnostics)
+        publishCheckEnrichmentDiagnostics(record.context, result.data.request.headOid, result.data.checks.diagnostics)
         if (result.data.checks.nextCursor === null) retireUnreportedCheckEnrichmentFailures(record.context,
           result.data.request.headOid, result.data.checks.diagnostics)
         for (const head of Object.keys(record.drafts)) {
@@ -881,7 +924,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
             detail.checks.diagnostics.push(...page.page.diagnostics)
             publishProviderCheckFailures(record.context, detail.request.headOid,
               page.page.items, detail.checks.nextCursor === null ? detail.checks.items : null)
-            publishCheckEnrichmentDiagnostics(record.context, detail.request.headOid, cursor, page.page.diagnostics)
+            publishCheckEnrichmentDiagnostics(record.context, detail.request.headOid, page.page.diagnostics)
             if (detail.checks.nextCursor === null) retireUnreportedCheckEnrichmentFailures(record.context,
               detail.request.headOid, detail.checks.diagnostics)
             break
@@ -912,7 +955,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         }
       }
     },
-    async retryCheckEnrichment(id: string, headOid: string, cursor: string | null, runId: string): Promise<void> {
+    async retryCheckEnrichment(id: string, headOid: string): Promise<void> {
       const current = () => this.records[id]?.detail?.request.headOid === headOid
       if (!current() || !await this.load(id)) return
       for (let page = 0; page < PROVIDER_PAGE_LIMIT; page += 1) {
@@ -920,13 +963,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         if (!current() || record?.detail === null || record?.detail === undefined) return
         const next = record.detail.checks.nextCursor
         if (next === null) return
-        if (!await this.more(id, 'checks')) {
-          if (next !== cursor && useMessagesStore().items.some(item =>
-            item.key === reviewPageFailureKey(record.context, headOid, 'checks', next))
-            && !record.detail.checks.diagnostics.some(diagnostic => diagnostic.runId === runId))
-            useMessagesStore().dismissKey(checkEnrichmentFailureKey(record.context, headOid, runId))
-          return
-        }
+        if (!await this.more(id, 'checks')) return
       }
     },
     async retryProviderCheck(id: string, headOid: string, subject: string): Promise<void> {

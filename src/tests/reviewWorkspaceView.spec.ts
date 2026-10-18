@@ -1263,16 +1263,17 @@ describe('GcReviewWorkspaceView', () => {
       ? { status: 'error', error: { code: 'internal', message: rawMessage } }
       : { status: 'ok', data: { kind: 'local', path: '/selected' } })
     commands.linkReviewTabRepository.mockResolvedValue({ status: 'error', error: { code: 'internal', message: rawMessage } })
-    const id = openReviewWorkspace()
+    openReviewWorkspace()
     const wrapper = mountWorkspace()
     await flushPromises()
 
     await openRepositoryPickerFromMessage()
     await flushPromises()
 
+    const scope = JSON.stringify([account.connectionId, repository.remoteId, repository.fullPath, 7])
     const key = failure === 'picker'
-      ? JSON.stringify([REVIEW_REPOSITORY_LINK_COPY.toastKey, id, 'picker'])
-      : JSON.stringify([REVIEW_REPOSITORY_LINK_COPY.toastKey, id, 'link', '/selected'])
+      ? JSON.stringify([REVIEW_REPOSITORY_LINK_COPY.toastKey, scope, 'picker', null])
+      : JSON.stringify([REVIEW_REPOSITORY_LINK_COPY.toastKey, scope, 'link', '/selected'])
     expect(useToastStore().items.find(item => item.key === key)?.message).toBe(expected)
     expect(wrapper.text()).not.toContain(rawMessage)
     expect(useToastStore().items.find(item => item.key === key)?.message).not.toContain(rawMessage)
@@ -1284,7 +1285,7 @@ describe('GcReviewWorkspaceView', () => {
     commands.resolveReviewTabRepository.mockResolvedValue({ status: 'error', error: { code: 'not_found', message: 'Unlinked' } })
     commands.openRepository.mockResolvedValue({ status: 'ok', data: { kind: 'local', path: '/other' } })
     commands.linkReviewTabRepository.mockResolvedValue({ status: 'error', error: { code: 'not_found', message: 'Mismatched' } })
-    const id = openReviewWorkspace()
+    openReviewWorkspace()
     const wrapper = mountWorkspace()
     await flushPromises()
 
@@ -1293,7 +1294,8 @@ describe('GcReviewWorkspaceView', () => {
 
     expect(commands.linkReviewTabRepository).toHaveBeenCalledWith('/other', account.connectionId, repository.remoteId)
     expect(commands.resolveRepositoryProviderLink).not.toHaveBeenCalled()
-    const key = JSON.stringify([REVIEW_REPOSITORY_LINK_COPY.toastKey, id, 'link', '/other'])
+    const scope = JSON.stringify([account.connectionId, repository.remoteId, repository.fullPath, 7])
+    const key = JSON.stringify([REVIEW_REPOSITORY_LINK_COPY.toastKey, scope, 'link', '/other'])
     expect(useToastStore().items.find(item => item.key === key)?.message).toBe(REVIEW_REPOSITORY_LINK_COPY.noMatch)
     wrapper.unmount()
   })

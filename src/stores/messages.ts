@@ -176,9 +176,6 @@ export const useMessagesStore = defineStore('messages', () => {
     items.value = items.value.filter(item => !matching.includes(item))
     for (const item of matching) toasts.remove(item.key)
   }
-  function resetCredentialStoreReportedAccount(connectionId: string): void {
-    credentialStoreReportedAccounts.value = credentialStoreReportedAccounts.value.filter(account => account !== connectionId)
-  }
   function clear(): void {
     for (const item of items.value) toasts.remove(item.key)
     items.value = []

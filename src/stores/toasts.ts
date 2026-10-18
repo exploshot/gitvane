@@ -13,7 +13,7 @@ export interface ToastInput {
   message: string
   source?: string
   details?: string
-  action?: { label: string; run: () => Promise<void>; disabled?: () => boolean }
+  action?: { label: string; run: () => Promise<void | boolean>; disabled?: () => boolean }
   journaled?: boolean
 }
 export interface Toast extends ToastInput { id: number; busy: boolean; expiresAt: number }
@@ -47,8 +47,8 @@ export const useToastStore = defineStore('toasts', {
       if (toast === undefined || toast.busy || toast.action === undefined || toast.action.disabled?.()) return
       toast.busy = true
       try {
-        await toast.action.run()
-        useMessagesStore().dismissIdentity({ kind: 'toast', subject: toast.key })
+        const recovered = await toast.action.run()
+        if (recovered !== false) useMessagesStore().dismissIdentity({ kind: 'toast', subject: toast.key })
       }
       catch (reason: unknown) {
         if (!isJobSuperseded(reason) && this.items.some(item => item.id === id)) {

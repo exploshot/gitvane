@@ -1799,6 +1799,31 @@ describe('auto-paging the files section', () => {
     expect(useBackgroundTasksStore().failures.filter(failure => failure.message === 'Review unavailable')).toHaveLength(1)
   })
 
+  it('retries a retained review load failure against the reopened tab', async () => {
+    const reviews = useReviewTabsStore()
+    const workspace = useWorkspaceStore()
+    const firstId = open()
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'transport', message: 'Review unavailable',
+    } })
+    await reviews.load(firstId)
+    const failure = useMessagesStore().items.find(item => item.text === 'Review unavailable')
+    expect(failure?.action).toBeDefined()
+    workspace.closeTab(firstId)
+    expect(failure?.action?.disabled?.()).toBe(true)
+    const reopenedId = open()
+    expect(reopenedId).not.toBe(firstId)
+    expect(failure?.action?.disabled?.()).toBe(false)
+    const priorReads = commands.getProviderReview.mock.calls.length
+
+    await useMessagesStore().act(failure!.id)
+    await flushPromises()
+
+    expect(commands.getProviderReview.mock.calls.length).toBe(priorReads + 1)
+    expect(reviews.records[reopenedId]?.detail?.request.number).toBe(7)
+    expect(useMessagesStore().items.filter(item => item.text === 'Review unavailable')).toHaveLength(0)
+  })
+
   it('routes typed status diagnostics to the checks task', async () => {
     const reviews = useReviewTabsStore()
     const id = open()
@@ -2295,6 +2320,55 @@ describe('auto-paging the files section', () => {
     const toast = useToastStore().items.find(item => item.message === 'Could not refresh this pull request.')
     expect(toast?.action?.label).toBe(REVIEW_TAB_COPY.retry)
     expect(tasks.failures.some(task => task.kind === 'pr-load')).toBe(true)
+  })
+  it('retains a cached review failure when its retry fails again', async () => {
+    const reviews = useReviewTabsStore()
+    const id = open()
+    await reviews.load(id)
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'transport', message: 'First refresh failed',
+    } }).mockResolvedValueOnce({ status: 'error', error: {
+      code: 'transport', message: 'Second refresh failed',
+    } })
+    await reviews.load(id)
+    const toasts = useToastStore()
+    const messages = useMessagesStore()
+    const toast = toasts.items.find(item => item.key.startsWith('provider-review-refresh:'))
+    const failure = messages.items.find(item => item.key.startsWith('provider-review-refresh:'))
+    expect(toast).toBeDefined()
+    expect(failure).toBeDefined()
+
+    await toasts.act(toast!.id)
+
+    expect(commands.getProviderReview).toHaveBeenCalledTimes(3)
+    expect(messages.items.filter(item => item.id === failure!.id)).toMatchObject([
+      { text: REVIEW_TAB_COPY.refreshFailed, detail: 'Second refresh failed', count: 2 },
+    ])
+    expect(toasts.items.filter(item => item.key === toast!.key)).toHaveLength(1)
+  })
+  it('retries a cached review failure against the reopened tab', async () => {
+    const reviews = useReviewTabsStore()
+    const workspace = useWorkspaceStore()
+    const firstId = open()
+    await reviews.load(firstId)
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'transport', message: 'Refresh failed',
+    } })
+    await reviews.load(firstId)
+    const toast = useToastStore().items.find(item => item.key.startsWith('provider-review-refresh:'))
+    expect(toast?.action).toBeDefined()
+    workspace.closeTab(firstId)
+    expect(toast?.action?.disabled?.()).toBe(true)
+    const reopenedId = open()
+    expect(reopenedId).not.toBe(firstId)
+    expect(toast?.action?.disabled?.()).toBe(false)
+    const priorReads = commands.getProviderReview.mock.calls.length
+
+    await useToastStore().act(toast!.id)
+
+    expect(commands.getProviderReview.mock.calls.length).toBe(priorReads + 1)
+    expect(reviews.records[reopenedId]?.detail?.request.number).toBe(7)
+    expect(useMessagesStore().items.filter(item => item.key === toast?.key)).toHaveLength(0)
   })
   it('holds cached refresh retries and scheduled loads through provider cool-off', async () => {
     vi.useFakeTimers()

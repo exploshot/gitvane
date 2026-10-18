@@ -340,7 +340,21 @@ function diagnosticTaskKind(kind: ProviderReviewDiagnosticKind): 'pr-files' | 'p
 
 const PR_LOAD_TASK_KINDS = ['pr-load', 'pr-files', 'pr-comments', 'pr-checks', 'pr-approvals'] as const satisfies readonly BackgroundTaskKind[]
 
-function reportCachedLoadFailure(record: ReviewTabState, message: string, retry: () => Promise<unknown>, suppressMessage = false): void {
+function reviewRetry(context: WorkspaceReview, operation: 'load' | 'sync'): {
+  available: () => boolean; run: () => Promise<boolean>
+} {
+  const available = () => {
+    const tab = currentReviewTab(context)
+    return tab !== null && retryAvailable(tab.record)
+  }
+  return { available, run: async () => {
+    const tab = currentReviewTab(context)
+    if (tab === null || !retryAvailable(tab.record)) return false
+    return operation === 'sync' ? useReviewTabsStore().sync(tab.id) : useReviewTabsStore().load(tab.id)
+  } }
+}
+
+function reportCachedLoadFailure(record: ReviewTabState, message: string, operation: 'load' | 'sync', suppressMessage = false): void {
   record.unavailable = unavailableState(message)
   if (record.detail === null) {
     record.error = message
@@ -348,12 +362,13 @@ function reportCachedLoadFailure(record: ReviewTabState, message: string, retry:
   }
   record.error = null
   if (suppressMessage) return
+  const retry = reviewRetry(record.context, operation)
   useToastStore().show({
     key: `provider-review-refresh:${record.identityKey ?? taskIdentity(record.context)}`,
     kind: 'error',
     message: REVIEW_TAB_COPY.refreshFailed,
     details: message,
-    action: { label: REVIEW_TAB_COPY.retry, disabled: () => !retryAvailable(record), run: async () => { await retry() } },
+    action: { label: REVIEW_TAB_COPY.retry, disabled: () => !retry.available(), run: retry.run },
   })
 }
 
@@ -528,13 +543,13 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       try {
         const result = await commands.syncPullRequests(repository(record.context))
         if (!this.current(id, record, generation)) return false
-        if (result.status === 'error') { reportCachedLoadFailure(record, result.error.message, () => this.sync(id)); return false }
+        if (result.status === 'error') { reportCachedLoadFailure(record, result.error.message, 'sync'); return false }
         await useReviewDraftsStore().refreshRepository(id)
         useMessagesStore().dismissKey(`provider-review-refresh:${record.identityKey}`)
         useMessagesStore().dismissKey(`provider-review-operation:${record.identityKey}:sync`)
         return true
       } catch (error) {
-        if (this.current(id, record, generation)) reportCachedLoadFailure(record, errorMessage(error, PROVIDER_COPY.operationFailed), () => this.sync(id))
+        if (this.current(id, record, generation)) reportCachedLoadFailure(record, errorMessage(error, PROVIDER_COPY.operationFailed), 'sync')
         return false
       } finally { if (this.current(id, record, generation)) record.busy = false }
     },
@@ -560,6 +575,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       const suppressFailureMessage = options.suppressFailureMessage === true
       const record = this.records[id]
       if (!record || record.submitting || !retryAvailable(record)) return false
+      const retry = reviewRetry(record.context, 'load')
       const previousFilesIdentityKey = record.detail === null
         ? this.closedRevisions[reviewScope(record.context)]?.filesIdentityKey ?? null : filesTaskIdentity(record, record.detail)
       const generation = ++this.sequence
@@ -586,7 +602,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
             return false
           }
           const message = providers.error ?? REVIEW_TAB_COPY.unavailable
-          reportCachedLoadFailure(record, message, () => this.load(id), suppressFailureMessage)
+          reportCachedLoadFailure(record, message, 'load', suppressFailureMessage)
           if (!suppressFailureMessage) publishMissingAccountFailure(record.context, message)
           record.busy = false
           return false
@@ -609,7 +625,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           const message = REVIEW_TAB_COPY.unavailable
           record.error = record.detail === null ? message : null
           record.unavailable = unavailableState(message)
-          tasks.fail(taskId, message, { available: () => retryAvailable(record), run: () => { void this.load(id) } },
+          tasks.fail(taskId, message, { available: retry.available, run: () => { void retry.run() } },
             !suppressFailureMessage)
           return false
         }
@@ -620,8 +636,8 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
             tasks.abandon(taskId)
             return false
           }
-          reportCachedLoadFailure(record, result.error.message, () => this.load(id), suppressFailureMessage)
-          tasks.fail(taskId, result.error.message, { available: () => retryAvailable(record), run: () => { void this.load(id) } },
+          reportCachedLoadFailure(record, result.error.message, 'load', suppressFailureMessage)
+          tasks.fail(taskId, result.error.message, { available: retry.available, run: () => { void retry.run() } },
             record.detail === null && !suppressFailureMessage, result.error.code, record.detail === null
               ? undefined : `provider-review-refresh:${identityKey}`)
           return false
@@ -701,8 +717,8 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
             return false
           }
           const message = errorMessage(error, PROVIDER_COPY.operationFailed)
-          reportCachedLoadFailure(record, message, () => this.load(id), suppressFailureMessage)
-          tasks.fail(taskId, message, { available: () => retryAvailable(record), run: () => { void this.load(id) } },
+          reportCachedLoadFailure(record, message, 'load', suppressFailureMessage)
+          tasks.fail(taskId, message, { available: retry.available, run: () => { void retry.run() } },
             record.detail === null && !suppressFailureMessage, ipcErrorCode(error), record.detail === null
               ? undefined : `provider-review-refresh:${identityKey}`)
         }

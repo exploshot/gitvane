@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onScopeDispose, provide, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onScopeDispose, provide, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import GcIssueHovercard from '@/components/molecules/GcIssueHovercard.vue'
 import { useIssueTrackerAssets } from '@/composables/useIssueTrackerAssets'
@@ -54,16 +54,27 @@ function sourceFailure(source: IssueSource, connectionId: string, detail: string
   if (isNonFailureOperation(reason) || isTransientBusy(reason)) return
   if (source === 'provider' && props.view === 'repository') return
   const key = sourceKey(source, connectionId, operation, subject)
-  const owner = JSON.stringify([workspace.activeTabId, props.view, reviewIdentity.value,
-    props.view === 'review' && operation === 'mapping' ? null : path.value])
+  const ownerView = props.view
+  const ownerReview = reviewIdentity.value
+  const ownerPath = path.value
+  const ownerTab = () => workspace.tabs.find(tab => ownerView === 'review'
+    ? tab.kind === 'review' && JSON.stringify([tab.review, tab.localReview]) === ownerReview
+    : tab.kind === 'repository' && tab.available && tab.repoPath === ownerPath)
   useMessagesStore().add({ key, severity: 'error', source: REPOSITORY_ISSUES_COPY.title,
     failure: { kind: source === 'provider' ? 'issues' : 'tracker-issues',
     code: ipcErrorCode(reason), provider: source === 'tracker' ? connectionId : null, repository: path.value },
     text: source === 'provider' ? REPOSITORY_ISSUES_COPY.loadFailed : REPOSITORY_ISSUES_COPY.trackerFailed, detail,
     action: { label: REPOSITORY_ISSUES_COPY.retryDetail,
-      disabled: () => owner !== JSON.stringify([workspace.activeTabId, props.view, reviewIdentity.value,
-        props.view === 'review' && operation === 'mapping' ? null : path.value]),
-      run: retry } }, { toast: false })
+      disabled: () => ownerTab() === undefined,
+      run: async () => {
+        const tab = ownerTab()
+        if (tab === undefined) return
+        const changed = workspace.activeTabId !== tab.id
+        if (changed && !workspace.activateTab(tab.id)) return
+        await nextTick()
+        if (changed && (operation === 'link' || operation === 'mapping')) return
+        await retry()
+      } } }, { toast: false })
 }
 function providerMappingFailure(error: unknown, connectionId: string, subject: string): void {
   if (classifyProviderRepositoryError(error) === 'error') {
@@ -244,11 +255,13 @@ const hover = useIssueHovercard(context, async (reference, signal) => {
   }
   const hits: TrackerIssuePreview[] = []
   let failed = false
+  let busy = false
   for (const [index, result] of results.entries()) {
     const connectionId = connectionIds[index]
     if (connectionId === undefined) continue
     if (result.status === 'rejected') {
       failed = true
+      if (isTransientBusy(result.reason)) busy = true
       reportFailure('tracker', connectionId, REPOSITORY_ISSUES_COPY.connectionUnavailable, result.reason)
       continue
     }
@@ -266,6 +279,11 @@ const hover = useIssueHovercard(context, async (reference, signal) => {
       reportFailure('tracker', connectionId, REPOSITORY_ISSUES_COPY.connectionUnavailable)
     }
     else if (!signal.aborted && owner === context.value) dismissSource('tracker', connectionId, 'hover', reference.issueId)
+  }
+  if (busy && !signal.aborted && owner === context.value) {
+    const active = hover.target.value?.reference
+    if (active?.connectionId === reference.connectionId && active.issueId === reference.issueId) scheduleHoverRetry(reference, owner)
+    else schedulePrefetch()
   }
   const [hit] = hits
   if (hits.length === 1 && hit !== undefined) return { kind: 'found', issue: hit }
@@ -303,7 +321,18 @@ let prefetchTimer: ReturnType<typeof setTimeout> | null = null
 let prefetchTask: number | null = null
 let activeWarmRequest: string | null = null
 let prefetchAbort: AbortController | null = null
+let hoverRetryTimer: ReturnType<typeof setTimeout> | null = null
 let prefetchGeneration = 0
+function scheduleHoverRetry(reference: IssueHoverReference, owner: string): void {
+  if (hoverRetryTimer !== null) clearTimeout(hoverRetryTimer)
+  hoverRetryTimer = setTimeout(() => {
+    hoverRetryTimer = null
+    const active = hover.target.value?.reference
+    if (owner !== context.value || !hover.visible.value || active?.connectionId !== reference.connectionId
+      || active.issueId !== reference.issueId) return
+    void hover.retry(reference)
+  }, ISSUE_HOVER.delayMs)
+}
 function referenceKey(reference: IssueHoverReference): string {
   return JSON.stringify([reference.connectionId, reference.issueId, reference.connectionIds])
 }
@@ -370,6 +399,10 @@ function schedulePrefetch(): void {
         if (generation === prefetchGeneration && (isNonFailureOperation(reason) || isTransientBusy(reason))) {
           backgroundTasks.abandon(task)
           prefetchTask = null
+          if (isTransientBusy(reason)) {
+            activeWarmRequest = null
+            schedulePrefetch()
+          }
           return
         }
         if (generation === prefetchGeneration) sourceFailure('tracker', batch.connectionId, REPOSITORY_ISSUES_COPY.connectionUnavailable,
@@ -428,8 +461,18 @@ onMounted(() => {
   }, { root: content.value })
   for (const element of elementReferences.keys()) visibilityObserver.observe(element)
 })
-watch(context, () => { cancelPrefetch(); prefetchedKeys.clear(); schedulePrefetch() }, { flush: 'sync' })
-onScopeDispose(() => { cancelPrefetch(); visibilityObserver?.disconnect() })
+watch(context, () => {
+  cancelPrefetch()
+  if (hoverRetryTimer !== null) clearTimeout(hoverRetryTimer)
+  hoverRetryTimer = null
+  prefetchedKeys.clear()
+  schedulePrefetch()
+}, { flush: 'sync' })
+onScopeDispose(() => {
+  cancelPrefetch()
+  if (hoverRetryTimer !== null) clearTimeout(hoverRetryTimer)
+  visibilityObserver?.disconnect()
+})
 const assetContext = computed(() => JSON.stringify([context.value, hover.target.value?.reference]))
 const loadAsset = useIssueTrackerAssets(assetContext, path)
 const avatarIssue = computed(() => {

@@ -113,7 +113,7 @@ describe('workspace issue integration', () => {
     expect(messages.items.some(item => item.id === failed?.id)).toBe(false)
     expect(useBackgroundTasksStore().tasks).toHaveLength(0)
   })
-  it('retries a busy warm batch when its references become visible again', async () => {
+  it('retries a busy warm batch while its references stay visible', async () => {
     ipc.warmIssueTrackerPreviews.mockRejectedValueOnce({ code: 'scheduler_saturated', message: 'Tracker is busy' })
     const wrapper = render('NGG-1')
     await flushPromises()
@@ -129,8 +129,6 @@ describe('workspace issue integration', () => {
     expect(report.mock.calls.map(([, completed, total]) => [completed, total])).toEqual([[0, 2]])
     expect(tasks.tasks).toHaveLength(0)
     expect(useMessagesStore().items).toHaveLength(0)
-    visibility.hide([pill])
-    visibility.show([pill])
     await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
     await flushPromises()
 
@@ -138,6 +136,22 @@ describe('workspace issue integration', () => {
     expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(1)
     expect(report.mock.calls.map(([, completed, total]) => [completed, total])).toEqual([[0, 2], [0, 2], [1, 2], [2, 2]])
     expect(tasks.tasks).toHaveLength(0)
+  })
+  it('retries a busy tracker hover without another hover event', async () => {
+    ipc.getIssueTrackerPreview.mockRejectedValueOnce({ code: 'scheduler_saturated', message: 'Tracker is busy' })
+      .mockResolvedValueOnce({ status: 'ok', data: { kind: 'found', issue: {
+        connectionId: 'work', issueId: 'NGG-1', summary: 'Recovered preview',
+      } as TrackerIssuePreview } })
+    const wrapper = render('NGG-1')
+    await flushPromises()
+    await wrapper.get('.issue-pill').trigger('focus')
+    await flushPromises()
+    expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+    await flushPromises()
+    expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(2)
+    expect(document.querySelector('[data-issue-hovercard]')?.textContent).toContain('Recovered preview')
+    expect(useMessagesStore().items).toHaveLength(0)
   })
   it('only warms intersecting references and reports batch progress', async () => {
     const wrapper = render()
@@ -450,6 +464,28 @@ describe('workspace issue integration', () => {
     await messages.act(openFailure!.id)
     expect(ipc.openIssueTrackerIssue).toHaveBeenCalledTimes(2)
     expect(messages.items.some(item => item.id === openFailure?.id)).toBe(false)
+  })
+  it('retries a retained tracker failure after navigating to another tab', async () => {
+    ipc.getIssueTrackerPreview.mockRejectedValueOnce({ code: 'provider', message: 'Tracker read failed' })
+    const repository = useRepositoryStore()
+    repository.registerTab('one')
+    repository.registerTab('two')
+    const wrapper = render('NGG-1')
+    await flushPromises()
+    await wrapper.get('.issue-pill').trigger('focus')
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+    await flushPromises()
+    const messages = useMessagesStore()
+    const failed = messages.items.find(item => item.text === REPOSITORY_ISSUES_COPY.trackerFailed)
+    expect(failed).toBeDefined()
+    expect(useWorkspaceStore().activateTab('two')).toBe(true)
+    await flushPromises()
+    expect(failed?.action?.disabled?.()).toBe(false)
+    await messages.act(failed!.id)
+    await flushPromises()
+    expect(useWorkspaceStore().activeTabId).toBe('one')
+    expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(2)
+    expect(messages.items.some(item => item.id === failed?.id)).toBe(false)
   })
   it.each(['credential_store_pending', 'job_cancelled', 'scheduler_saturated'])(
     'keeps a rejected %s tracker preview out of messages', async code => {

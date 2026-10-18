@@ -11,6 +11,47 @@ const FAST_FORWARD_BRANCH: &str = "topic";
 const FAST_FORWARD_TARGET: &str = "base";
 const FAST_FORWARD_MESSAGE: &str = "advance";
 const IGNORED_BUILD_BYTES: usize = 37;
+const FRESH_BRANCH: &str = "fresh-at-base";
+const FRESH_WORKTREE_DIRECTORY: &str = "fresh-at-base-worktree";
+const FRESH_IGNORED_DIRECTORY: &str = "build-output";
+const FRESH_IGNORED_ARTIFACT: &str = "artifact";
+const FRESH_IGNORED_CONTENT: &str = "ignored build output";
+const FRESH_ADVANCED_MESSAGE: &str = "advance fresh branch after classification";
+
+fn fresh_removal_fixture() -> (common::Fixture, std::path::PathBuf, String) {
+    let fixture = common::repository();
+    std::fs::write(
+        fixture.repo.path().join("info/exclude"),
+        format!("{FRESH_IGNORED_DIRECTORY}/\n"),
+    )
+    .unwrap();
+    let worktree_path = fixture.temp.path().join(FRESH_WORKTREE_DIRECTORY);
+    let worktree_text = worktree_path.to_str().unwrap();
+    let (add_exit, add_reply) =
+        json_in(&fixture.path, ["worktree", "add", worktree_text, "-b", FRESH_BRANCH]);
+    assert_eq!(add_exit, 0, "{add_reply}");
+    let ignored_path = worktree_path.join(FRESH_IGNORED_DIRECTORY);
+    std::fs::create_dir(&ignored_path).unwrap();
+    std::fs::write(ignored_path.join(FRESH_IGNORED_ARTIFACT), FRESH_IGNORED_CONTENT).unwrap();
+
+    let local_count = fixture.repo.branches(Some(BranchType::Local)).unwrap().count();
+    assert!(local_count >= 2);
+    let (report_exit, report) = json_in(&fixture.path, ["branch", "hygiene", "--base", "HEAD"]);
+    assert_eq!(report_exit, 0, "{report}");
+    let entries = report["result"]["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), local_count - 1);
+    let entry = entries.iter().find(|entry| entry["branchName"] == FRESH_BRANCH).unwrap();
+    assert_eq!(entry["verdict"]["kind"], "fresh");
+    assert_eq!(entry["commitsSinceFork"], 0);
+    assert_eq!(entry["tipOid"], fixture.head.to_string());
+    let request = serde_json::json!({
+        "branchName": FRESH_BRANCH,
+        "observedTipOid": entry["tipOid"],
+        "observedVerdict": entry["verdict"]
+    })
+    .to_string();
+    (fixture, worktree_path, request)
+}
 
 fn create_contained_branch(fixture: &common::Fixture, name: &str) {
     let parent = fixture.repo.head().unwrap().peel_to_commit().unwrap();
@@ -516,6 +557,57 @@ fn branch_hygiene_cleanup_skips_new_worktree_at_base_with_typed_reason() {
     }
     let text = gv_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--dry-run"]);
     assert!(String::from_utf8(text.stdout).unwrap().contains("skipped: fresh"));
+}
+
+#[test]
+fn branch_hygiene_remove_fresh_at_base_removes_ignored_only_worktree_and_keeps_backup() {
+    let (fixture, worktree_path, request) = fresh_removal_fixture();
+    let (remove_exit, removed) =
+        json_in(&fixture.path, ["branch", "hygiene", "remove", "HEAD", &request, "--yes"]);
+    assert_eq!(remove_exit, 0, "{removed}");
+    assert_eq!(removed["status"], "success");
+    assert_eq!(removed["command"], "branch.hygiene.remove");
+    assert_eq!(removed["result"]["branchName"], FRESH_BRANCH);
+    assert_eq!(removed["result"]["removedWorktreePath"], worktree_path.to_str().unwrap());
+    assert!(!worktree_path.exists());
+    assert!(fixture.repo.find_branch(FRESH_BRANCH, BranchType::Local).is_err());
+    let backup_ref = removed["result"]["backupRef"].as_str().unwrap();
+    assert_eq!(fixture.repo.find_reference(backup_ref).unwrap().target(), Some(fixture.head));
+
+    let (undo_exit, undone) =
+        json_in(&fixture.path, ["branch", "hygiene", "undo", FRESH_BRANCH, "--yes"]);
+    assert_eq!(undo_exit, 0, "{undone}");
+    assert_eq!(undone["result"]["restoredTipOid"], fixture.head.to_string());
+    assert_eq!(
+        fixture.repo.find_branch(FRESH_BRANCH, BranchType::Local).unwrap().get().target(),
+        Some(fixture.head)
+    );
+}
+
+#[test]
+fn branch_hygiene_remove_refuses_fresh_report_after_branch_tip_moves() {
+    let (fixture, worktree_path, request) = fresh_removal_fixture();
+    let linked_repo = git2::Repository::open(&worktree_path).unwrap();
+    let parent = linked_repo.head().unwrap().peel_to_commit().unwrap();
+    let tree = parent.tree().unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let moved_tip = linked_repo
+        .commit(Some("HEAD"), &signature, &signature, FRESH_ADVANCED_MESSAGE, &tree, &[&parent])
+        .unwrap();
+
+    let (remove_exit, refused) =
+        json_in(&fixture.path, ["branch", "hygiene", "remove", "HEAD", &request, "--yes"]);
+    assert_eq!(remove_exit, 4, "{refused}");
+    assert_failure(&refused, "branch_removal", "refused");
+    let message = refused["message"].as_str().unwrap();
+    assert!(message.contains("was classified at"));
+    assert!(message.contains(&fixture.head.to_string()));
+    assert!(message.contains(&moved_tip.to_string()));
+    assert_eq!(
+        fixture.repo.find_branch(FRESH_BRANCH, BranchType::Local).unwrap().get().target(),
+        Some(moved_tip)
+    );
+    assert!(worktree_path.exists());
 }
 
 #[test]

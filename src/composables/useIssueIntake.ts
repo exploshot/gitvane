@@ -194,7 +194,7 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
   }
 
   const requests = useIssueIntakeRequestsStore()
-  const { resolve, unavailableRepository,
+  const { resolve, unavailableRepository, stopTrackerNotice,
     loadMentionedIssues, loadTrackers, loadMentions, loadPage } = requests.create({
     props, state, issues, trackerIssues, mentionedProviderIssues, mentionedTrackerIssues,
     lookupFailures, trackerBindings, trackerLoading, trackerError, trackerOffsets, trackerPages,
@@ -205,12 +205,6 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
     providerRequest, nextSyncAt, getRepository: () => repository,
     setRepository: value => { repository = value }, clearSyncTimer, scheduleSync,
   })
-  watch(() => props.repoPath !== null && state.value.kind === 'ready'
-    && (source.value === ISSUE_SOURCE_IDS.youtrack || source.value === ISSUE_SOURCE_IDS.jira)
-    && trackerListReady.value && trackerBindings.value.length === 0
-    && !trackerLoading.value && trackerError.value === null, available => {
-    if (available && props.repoPath !== null) requests.reportTrackerUnconfigured(props.repoPath)
-  }, { flush: 'sync' })
   function refresh(automatic = false): void {
     if (loading.value || trackerLoading.value || props.repoPath === null) return
     if (state.value.kind !== 'ready' && trackerBindings.value.length === 0) { void resolve(props.repoPath); return }
@@ -345,6 +339,7 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
   })
   onBeforeUnmount(() => {
     active = false
+    stopTrackerNotice()
     detailRequest.value += 1
     generation.value += 1
     trackerRequest.value += 1

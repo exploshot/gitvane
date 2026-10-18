@@ -103,6 +103,32 @@ describe('GcPreviewComparisonPanel publication with both panels mounted', () => 
     await flushPromises()
   })
 
+  it('publishes a new stop failure after a successful retry with both panels mounted', async () => {
+    runningHead()
+    const store = usePreviewStore()
+    const stop = vi.spyOn(store, 'stop').mockResolvedValue(false)
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+
+    expect(wrapper.findAllComponents(GcPreviewPanel)).toHaveLength(2)
+    await store.stopComparison(props.tabId, props.repositoryPath, [headId])
+    const notices = () => useMessagesStore().items.filter(item => item.text === PREVIEW_COPY.stopRequired)
+    expect(notices()).toHaveLength(1)
+    expect(notices()[0]?.count).toBe(1)
+    await store.stopComparison(props.tabId, props.repositoryPath, [headId])
+    expect(notices()).toHaveLength(1)
+    expect(notices()[0]?.count).toBe(1)
+    stop.mockResolvedValueOnce(true)
+    await store.stopComparison(props.tabId, props.repositoryPath, [headId])
+    expect(notices()).toHaveLength(1)
+    expect(notices()[0]?.count).toBe(1)
+    await store.stopComparison(props.tabId, props.repositoryPath, [headId])
+    expect(notices()).toHaveLength(1)
+    expect(notices()[0]?.count).toBe(2)
+    stop.mockResolvedValue(true)
+    wrapper.unmount()
+    await flushPromises()
+  })
+
   it('publishes only the repository failure when the head stop loses its checkout', async () => {
     runningHead()
     api.stopPreview.mockResolvedValueOnce({ kind: 'unavailable', value: 'repository' })

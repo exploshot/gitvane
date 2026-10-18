@@ -1,6 +1,6 @@
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { defineStore } from 'pinia'
-import { type Ref } from 'vue';
+import { type Ref, watch } from 'vue';
 import { commands } from '@/api/ipcCommands';
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore';
 import { ISSUE_FILTER_IDS, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_TRACKER_FIRST_OFFSET, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues';
@@ -170,6 +170,12 @@ function create(context: IssueIntakeRequestsContext) {
     nextCursor, loading, loadError, selectedKey, detailState, menuKey, background, messages,
     generation, detailRequest, trackerRequest, mentionRequest, issueLookupRequest,
     providerRequest, nextSyncAt, clearSyncTimer, scheduleSync } = context
+  const stopTrackerNotice = watch(() => props.repoPath !== null && state.value.kind === 'ready'
+    && (source.value === ISSUE_SOURCE_IDS.youtrack || source.value === ISSUE_SOURCE_IDS.jira)
+    && trackerListReady.value && trackerBindings.value.length === 0
+    && !trackerLoading.value && trackerError.value === null, available => {
+    if (available && props.repoPath !== null) publishTrackerUnconfigured(props.repoPath)
+  }, { flush: 'sync' })
   function providerIssueFailure(reason: unknown): ProviderIssueFailure {
     if (typeof reason !== 'object' || reason === null || !('message' in reason) || typeof reason.message !== 'string'
       || !REVIEW_RATE_LIMIT_PATTERN.test(reason.message)) return { kind: 'unavailable' }
@@ -682,9 +688,8 @@ function create(context: IssueIntakeRequestsContext) {
     }
   }
 
-  return { resolve, unavailableRepository, failure,
+  return { resolve, unavailableRepository, failure, stopTrackerNotice,
     loadMentionedIssues, loadTrackers, loadMentions, loadPage }
 }
-return { create, trackerDetail, createWorkBranch, openProviderIssue, openTrackerIssue,
-  reportTrackerUnconfigured: publishTrackerUnconfigured }
+return { create, trackerDetail, createWorkBranch, openProviderIssue, openTrackerIssue }
 })

@@ -173,46 +173,59 @@ export function comparisonCopyBlocked(state: PreviewState | null): boolean {
 
 export const usePreviewStore = defineStore('preview', () => {
   const records = ref<Record<string, PreviewState>>({})
+  const activeNotices = new Map<string, Set<string>>()
+
+  function clearNotice(tabId: string, subject: string): void {
+    activeNotices.delete(JSON.stringify([tabId, subject]))
+  }
 
   function publishPanelNotice(tabId: string, subject: string, message: string, detail?: string): void {
     const messages = useMessagesStore()
     const identity = { kind: 'preview' as const, subject: JSON.stringify([tabId, subject]) }
-    if (messages.items.some(item => item.identity.kind === identity.kind && item.identity.subject === identity.subject
-      && item.text === message && item.detail === detail)) return
+    const signature = JSON.stringify([message, detail])
+    const active = activeNotices.get(identity.subject)
+    if (active?.has(signature) && messages.items.some(item => item.identity.kind === identity.kind
+      && item.identity.subject === identity.subject && item.text === message && item.detail === detail)) return
     messages.add({ key: JSON.stringify(['preview-panel', tabId, subject]), identity,
       severity: 'warning', source: PREVIEW_COPY.title, text: message, detail })
+    activeNotices.set(identity.subject, new Set([...(active ?? []), signature]))
   }
 
   function publishComparisonNotice(tabId: string, subject: string, message: string,
     severity: 'warning' | 'error', repoPath: string | null): void {
     const messages = useMessagesStore()
     const identity = { kind: 'preview' as const, subject: JSON.stringify([tabId, subject]) }
-    if (messages.items.some(item => item.identity.kind === identity.kind && item.identity.subject === identity.subject
-      && item.text === message && item.severity === severity)) return
+    const signature = JSON.stringify([message, severity])
+    const active = activeNotices.get(identity.subject)
+    if (active?.has(signature) && messages.items.some(item => item.identity.kind === identity.kind
+      && item.identity.subject === identity.subject && item.text === message && item.severity === severity)) return
     if (severity === 'error') useBackgroundTasksStore().recordFailure({ kind: 'component-progress',
       repoPath, subject: PREVIEW_COPY.compare, identityKey: `${tabId}:${subject}` }, message, null, false)
     messages.add({ key: JSON.stringify(['preview-comparison', tabId, subject]), identity,
       severity, source: PREVIEW_COPY.compare, text: message })
+    activeNotices.set(identity.subject, new Set([...(active ?? []), signature]))
   }
 
   function inspectSelectedSource(tabId: string, selectedPath: string | null | undefined,
     selectedSourceAbsent: boolean | undefined): void {
     if (selectedSourceAbsent === true && selectedPath != null) publishPanelNotice(tabId,
       `source:${selectedPath}`, PREVIEW_COPY.sourceAbsentAtRevision(selectedPath), selectedPath)
+    else if (selectedPath != null) clearNotice(tabId, `source:${selectedPath}`)
   }
 
   function inspectStaleRevision(tabId: string, stale: boolean): void {
     if (stale) publishPanelNotice(tabId, 'stale', PREVIEW_COPY.stale)
+    else clearNotice(tabId, 'stale')
   }
 
   function inspectPanelBounds(tabId: string, bounds: PreviewBounds | null): boolean {
-    if (bounds !== null) return true
+    if (bounds !== null) { clearNotice(tabId, 'browser'); return true }
     publishPanelNotice(tabId, 'browser', PREVIEW_COPY.browserUnavailable)
     return false
   }
 
   async function setPanelViewport(tabId: string, sessionId: string, bounds: PreviewBounds | null, owner: number): Promise<void> {
-    try { await setPreviewViewport(sessionId, bounds, owner) }
+    try { await setPreviewViewport(sessionId, bounds, owner); clearNotice(tabId, 'browser') }
     catch (reason: unknown) {
       publishPanelNotice(tabId, 'browser', PREVIEW_COPY.browserUnavailable)
       throw reason
@@ -221,7 +234,7 @@ export const usePreviewStore = defineStore('preview', () => {
 
   async function openPanelBrowser(tabId: string, sessionId: string, owner: number, changedPaths: string[],
     current: () => boolean): Promise<void> {
-    try { await openPreviewWebview(sessionId, owner, changedPaths) }
+    try { await openPreviewWebview(sessionId, owner, changedPaths); if (current()) clearNotice(tabId, 'browser') }
     catch (reason: unknown) {
       if (current()) publishPanelNotice(tabId, 'browser', PREVIEW_COPY.browserUnavailable)
       throw reason
@@ -229,7 +242,7 @@ export const usePreviewStore = defineStore('preview', () => {
   }
 
   async function closePanelBrowser(tabId: string, sessionId: string, owner: number): Promise<void> {
-    try { await closePreviewWebview(sessionId, owner) }
+    try { await closePreviewWebview(sessionId, owner); clearNotice(tabId, 'browser') }
     catch (reason: unknown) {
       publishPanelNotice(tabId, 'browser', PREVIEW_COPY.browserUnavailable)
       throw reason
@@ -241,14 +254,17 @@ export const usePreviewStore = defineStore('preview', () => {
     let availability: PreviewRouteAvailability
     try { availability = sessionId === null ? 'unavailable' : await navigatePreview(sessionId, { route: { path } }) }
     catch { availability = 'unavailable' }
-    if (current() && availability !== 'available') publishPanelNotice(tabId, `route:${path}`,
-      availability === 'notFoundByProbe' ? PREVIEW_COPY.routeNotFoundByProbe(path)
-        : availability === 'unknown' ? PREVIEW_COPY.routeUnknown : PREVIEW_COPY.routeUnavailable, path)
+    if (current()) {
+      if (availability === 'available') clearNotice(tabId, `route:${path}`)
+      else publishPanelNotice(tabId, `route:${path}`,
+        availability === 'notFoundByProbe' ? PREVIEW_COPY.routeNotFoundByProbe(path)
+          : availability === 'unknown' ? PREVIEW_COPY.routeUnknown : PREVIEW_COPY.routeUnavailable, path)
+    }
     return availability
   }
 
   async function navigatePanel(tabId: string, sessionId: string, direction: PreviewNavigation): Promise<void> {
-    try { await navigatePreview(sessionId, direction) }
+    try { await navigatePreview(sessionId, direction); clearNotice(tabId, 'browser') }
     catch (reason: unknown) {
       publishPanelNotice(tabId, 'browser', PREVIEW_COPY.browserUnavailable)
       throw reason
@@ -268,21 +284,21 @@ export const usePreviewStore = defineStore('preview', () => {
     if (adapter.status === 'error' || adapter.status === 'unavailable' || adapter.status === 'unsupported') {
       publishPanelNotice(tabId, 'adapter', adapter.status === 'error' ? PREVIEW_COPY.adapterError
         : adapter.status === 'unsupported' ? PREVIEW_COPY.adapterUnsupported : PREVIEW_COPY.adapterUnavailable)
-    }
+    } else clearNotice(tabId, 'adapter')
     if (adapter.status === 'available' && (adapter.adapterName === 'vue'
       && (changedPaths == null || changedPathsComplete === false)
       || adapter.adapterName === 'svelte' && (changedPathsComplete !== true || changedPaths == null)
       || adapter.adapterName !== 'svelte' && changedPaths === null)) {
       publishPanelNotice(tabId, 'changed-files', PREVIEW_COPY.adapterChangedFilesUnavailable)
-    }
+    } else clearNotice(tabId, 'changed-files')
     if (adapter.adapterName === 'svelte' && projectRoot == null) {
       publishPanelNotice(tabId, 'project-root', PREVIEW_COPY.adapterUnavailable)
-    }
+    } else clearNotice(tabId, 'project-root')
     return adapter
   }
 
   async function focusPanelInstance(tabId: string, sessionId: string, instanceId: string): Promise<void> {
-    try { await focusPreviewInstance(sessionId, instanceId) }
+    try { await focusPreviewInstance(sessionId, instanceId); clearNotice(tabId, 'adapter') }
     catch (reason: unknown) {
       publishPanelNotice(tabId, 'adapter', PREVIEW_COPY.adapterUnavailable)
       throw reason
@@ -291,6 +307,7 @@ export const usePreviewStore = defineStore('preview', () => {
 
   function inspectComparison(tabId: string, repoPath: string | null, stale: boolean): void {
     if (stale) publishComparisonNotice(tabId, 'stale-pair', PREVIEW_COPY.stalePair, 'warning', repoPath)
+    else clearNotice(tabId, 'stale-pair')
   }
 
   async function stopComparison(tabId: string, repoPath: string | null, targets: readonly string[]): Promise<boolean[]> {
@@ -300,7 +317,7 @@ export const usePreviewStore = defineStore('preview', () => {
     if (targets.some((id, index) => !stopped[index]
       && !(repositoryUnavailable(records.value[id]?.status) && repositoryFailures.has(repositoryFailureKey(id))))) {
       publishComparisonNotice(tabId, 'stop', PREVIEW_COPY.stopRequired, 'error', repoPath)
-    }
+    } else if (stopped.length > 0 && stopped.every(Boolean)) clearNotice(tabId, 'stop')
     return stopped
   }
 
@@ -342,6 +359,7 @@ export const usePreviewStore = defineStore('preview', () => {
         || !identityMatches(refreshed.identity, identity)
         || JSON.stringify(refreshed.settings.proposal) !== JSON.stringify(source.proposal)
         || JSON.stringify(refreshed.settings.localAuthorization) !== JSON.stringify(source.localAuthorization)) return failed()
+      clearNotice(tabId, 'copy-configuration')
       return 'copied'
     } catch {
       return current() ? failed() : 'cancelled'

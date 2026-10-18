@@ -560,7 +560,7 @@ export const useStacksStore = defineStore('stacks', {
         repository.branchesLoaded && repository.branchLoadError === null &&
           repository.localBranches.some((branch) => branch.name === candidate.trunkBranch)) return
       const messages = useMessagesStore()
-      const key = `stack-trunk:${repoPath}:${candidate.id}`
+      const key = STACK_VIEW_MESSAGE_IDENTITY.trunkUnavailable(repoPath, candidate.id)
       if (messages.items.some(item => item.key === key && item.text === STACK_VIEW_COPY.trunkUnavailable)) return
       messages.add({ key, severity: 'warning',
         source: STACK_VIEW_COPY.stackOverview, text: STACK_VIEW_COPY.trunkUnavailable })

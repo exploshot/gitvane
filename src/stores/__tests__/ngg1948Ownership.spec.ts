@@ -54,11 +54,12 @@ describe('NGG-1948 failure ownership', () => {
 
   it('keeps stack view message identities in constants', () => {
     expect(stackView).toContain('STACK_VIEW_MESSAGE_IDENTITY')
+    expect(stacks).toContain('STACK_VIEW_MESSAGE_IDENTITY.trunkUnavailable(')
     expect(stacks).toContain('STACK_VIEW_MESSAGE_IDENTITY.importUnavailable(')
     expect(stacks).toContain('STACK_VIEW_MESSAGE_IDENTITY.projection(')
     expect(stacks).toContain('STACK_VIEW_MESSAGE_IDENTITY.projectionKind')
     expect(stacks).toContain('STACK_VIEW_MESSAGE_IDENTITY.name(')
-    expect(stacks).not.toMatch(/key: `(?:stack-import-unavailable|stack-projection|stack-name):/)
+    expect(stacks).not.toMatch(/key: `(?:stack-trunk|stack-import-unavailable|stack-projection|stack-name):/)
     expect(stacks).not.toContain("kind: 'stack-projection'")
   })
 
@@ -117,9 +118,12 @@ describe('NGG-1948 failure ownership', () => {
 
   it('uses named identities for persisted-view failures', () => {
     expect(viewStateConstants).toContain('VIEW_STATE_FAILURE_IDENTITY')
+    expect(viewStateConstants).toContain('VIEW_STATE_NOTICE_IDENTITY')
     expect(worktreeViewPersistence).toContain('VIEW_STATE_FAILURE_IDENTITY.key(')
+    expect(worktreeViewPersistence).toContain('VIEW_STATE_NOTICE_IDENTITY.key(')
     expect(worktreeViewPersistence).toContain('VIEW_STATE_FAILURE_IDENTITY.kind')
     expect(worktreeViewPersistence).not.toContain('`workspace-view:${kind}:${path}`')
+    expect(worktreeViewPersistence).not.toContain('`workspace-view:${++noticeSequence}:notice`')
     expect(worktreeViewPersistence).not.toContain("kind: 'workspace-restore'")
   })
 

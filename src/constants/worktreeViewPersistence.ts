@@ -3,6 +3,9 @@ export const VIEW_STATE_FAILURE_IDENTITY = {
   kind: 'workspace-restore',
   key: (kind: 'save' | 'restore', path: string) => `workspace-view:${kind}:${path}`,
 } as const
+export const VIEW_STATE_NOTICE_IDENTITY = {
+  key: (sequence: number) => `workspace-view:${sequence}:notice`,
+} as const
 export const VIEW_STATE_REMOTE_CACHE_MAX_ENTRIES = 32
 export const VIEW_STATE_MAX_UNSIGNED = 4_294_967_295
 export const VIEW_STATE_RENDER_FRAMES = 180

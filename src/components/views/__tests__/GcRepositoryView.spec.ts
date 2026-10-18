@@ -1364,7 +1364,9 @@ describe('GcRepositoryView', () => {
     expect(commands.listWorktrees).toHaveBeenCalledWith('/repo')
     await vi.waitFor(() => expect(store.selectedSha).toBeNull())
     expect(wrapper.getComponent(GcCommitGraphPanel).props('selectedWorktree')).toBe('/repo')
-    expect(useMessagesStore(pinia).items.filter(item => item.failure?.code === 'worktree_not_a_working_tree')).toHaveLength(1)
+    expect(useMessagesStore(pinia).items).toHaveLength(1)
+    expect(useMessagesStore(pinia).items).toMatchObject([{ text: 'Path vanished', count: 1,
+      failure: { code: 'worktree_not_a_working_tree', repository: '/repo' } }])
     expect(useBackgroundTasksStore(pinia).failures.filter(failure =>
       failure.message === 'Path vanished' && failure.subject === '/linked')).toHaveLength(1)
   })

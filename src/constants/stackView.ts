@@ -22,6 +22,7 @@ export const STACK_CREATE_FAILURE_IDENTITY = {
 } as const
 
 export const STACK_VIEW_MESSAGE_IDENTITY = {
+  trunkUnavailable: (repoPath: string, stackId: string) => `stack-trunk:${repoPath}:${stackId}`,
   importUnavailable: (repoPath: string) => `stack-import-unavailable:${repoPath}`,
   projection: (repoPath: string) => `stack-projection:${repoPath}`,
   projectionKind: 'stack-projection',

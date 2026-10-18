@@ -6,7 +6,7 @@ import { isGraphSeedFilter, seedGraphFilter, withGraphSeedFilter } from '@/compo
 import { isExplorerExpansionMap, isExplorerExpansionMapShape, normalizeExplorerExpansions } from '@/composables/explorerExpansion'
 import { seedGraphPin, withGraphPin } from '@/composables/graphPin'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
-import { VIEW_STATE_COPY as copy, VIEW_STATE_FAILURE_IDENTITY, VIEW_STATE_MAX_UNSIGNED, VIEW_STATE_REMOTE_CACHE_MAX_ENTRIES, VIEW_STATE_SAVE_DELAY_MS, VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
+import { VIEW_STATE_COPY as copy, VIEW_STATE_FAILURE_IDENTITY, VIEW_STATE_NOTICE_IDENTITY, VIEW_STATE_MAX_UNSIGNED, VIEW_STATE_REMOTE_CACHE_MAX_ENTRIES, VIEW_STATE_SAVE_DELAY_MS, VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
 import { commands } from '@/api/ipcCommands'
 import type { WorktreeViewPatch, WorktreeViewState } from '@/types/generated/bindings'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
@@ -190,7 +190,7 @@ function createSession(adapter: WorktreeViewAdapter) {
   const restoreFailure = computed(() => adapter.path.value === activePath ? restoreError.value : null)
   const error = computed(() => queued.value.get(adapter.path.value ?? '')?.message ?? restoreFailure.value)
   const notice = ref<string | null>(null)
-  const noticeKey = `workspace-view:${++noticeSequence}:notice`
+  const noticeKey = VIEW_STATE_NOTICE_IDENTITY.key(++noticeSequence)
   let activeReady = false
   let loaded = false
   let generation = 0

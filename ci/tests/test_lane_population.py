@@ -582,8 +582,10 @@ class LaneWiring(unittest.TestCase):
         self.assertNotIn('MUSL_GATED_TEST', body)
         self.assertIn('const nativeTarget = await this.nativeMuslTarget()', body)
         self.assertIn('this.muslContainer(source, nativeTarget, cache,', body)
-        self.assertIn("'--bin', 'verify_daemon_bundle'", body)
-        self.assertIn('this.muslCrossContainer(nativeBuilder, target)', body)
+        self.assertIn("'--bin', 'verify_daemon_bundle', '--target', nativeTarget]", body)
+        self.assertIn("'install', '-D', `${CARGO_TARGET_PATH}/${nativeTarget}/${DAEMON_RELEASE_PROFILE}/verify_daemon_bundle`, DAEMON_VERIFY_TOOL]", body)
+        self.assertIn("nativeBuilder.file(DAEMON_VERIFY_TOOL)", body)
+        self.assertIn('this.muslCrossContainer(nativeBuilder, nativeTarget, target)', body)
         self.assertIn("cross ? 'zigbuild' : 'build'", body)
         self.assertIn("'--profile', DAEMON_RELEASE_PROFILE", body)
         built = body.index("cross ? 'zigbuild' : 'build'")
@@ -598,7 +600,8 @@ class LaneWiring(unittest.TestCase):
         self.assertIn('dag.container({ platform: await dag.defaultPlatform() })', validator)
         self.assertIn('.withFile(\'/verify_daemon_bundle\', nativeBuilder.file(', validator)
         self.assertIn(".withDirectory('/bundle', builder.directory('/bundle'))", runtime)
-        self.assertIn(".withDirectory('/bundle', runtime.directory('/bundle'))", validator)
+        self.assertIn(".withDirectory(DAEMON_STAGED_BUNDLE, runtime.directory('/bundle'))", validator)
+        self.assertLess(validator.index("'cp', '-R', DAEMON_STAGED_BUNDLE, '/bundle'"), validator.index("'python3', '/daemon_bundle.py'"))
         self.assertIn('const probeOutput = await runtime.stdout()', body)
         self.assertIn(".withFile('/probe.json', dag.directory().withNewFile('probe.json', probeOutput).file('probe.json'))", validator)
         self.assertIn("'/verify_daemon_bundle', '/probe.json'", validator)
@@ -645,7 +648,7 @@ class LaneWiring(unittest.TestCase):
         targets = re.findall(r"\[(MUSL_TARGET_[A-Z0-9_]+)\]: '([^']+)'", mapping.group(1))
         self.assertGreater(len(targets), 0)
         wrappers = re.findall(
-            r'\.withNewFile\(DAEMON_ZIG_CC, `([^`]*)`\)', cross)
+            r'\.withNewFile\(DAEMON_ZIG_CC, \{ contents: `([^`]*)` \}\)', cross)
         self.assertEqual(len(wrappers), 1)
         self.assertIn("const DAEMON_ZIG_CC_MODE = '755'", self.text)
         for target_name, zig_target in targets:
@@ -667,6 +670,15 @@ class LaneWiring(unittest.TestCase):
         self.assertLess(executable, linker)
         self.assertNotIn('permissions:', cross)
         self.assertIn("const DAEMON_ZIG_CC_MODE = '755'", self.text)
+
+    def test_cross_tool_install_targets_the_native_triple_to_keep_proc_macros_dynamic(self):
+        cross = self.text.split('  private muslCrossContainer(', 1)[1].split('\n  }', 1)[0]
+        self.assertIn("'--version', CLI_ZIGBUILD_VERSION, '--target', nativeTarget, 'cargo-zigbuild']", cross)
+
+    def test_container_new_file_passes_contents_as_an_option_not_a_positional_string(self):
+        cross = self.text.split('  private muslCrossContainer(', 1)[1].split('\n  }', 1)[0]
+        created = re.findall(r'\.withNewFile\(DAEMON_ZIG_CC, (.)', cross)
+        self.assertEqual(created, ['{'])
 
     def test_the_store_sql_lane_runs_the_schema_conformance_test(self):
         body = self.lane('storeSqlTests')

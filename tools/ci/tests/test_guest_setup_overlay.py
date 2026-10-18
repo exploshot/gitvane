@@ -544,6 +544,21 @@ int main(int argc, char **argv)
                 fail_stage_cleanup = 1;
                 return sync_agent_overlay(getpid()) == 1 ? 0 : 65;
             }
+            if (strcmp(argv[3], "agent-cleanup-directory") == 0) {
+                char guest[4096];
+                char host[4096];
+                int length = snprintf(guest, sizeof(guest), SETUP_AGENT_PREFIX "%ld/"
+                    SETUP_AGENT_UPPER "/" SETUP_CLEANUP_STAGE_PREFIX "payload",
+                    (long)getpid());
+                if (length < 0 || (size_t)length >= sizeof(guest)
+                    || mapped_path(guest, host, sizeof(host)) != 0
+                    || mkdir(host, 0700) != 0) { return 64; }
+                if (agent_write(SETUP_CLEANUP_STAGE_PREFIX "payload/important.txt",
+                    "agent data") != 0
+                    || agent_write(SETUP_CLEANUP_STAGE_PREFIX "payload/"
+                        SETUP_MERGE_BUILDING, "") != 0) { return 64; }
+                return sync_agent_overlay(getpid()) == -1 ? 0 : 65;
+            }
             if (strcmp(argv[3], "copy-read-failure") == 0
                 || strcmp(argv[3], "copy-write-failure") == 0) {
                 if (agent_write("tracked.txt", "restored agent edit") != 0) { return 64; }
@@ -966,6 +981,55 @@ class GuestSetupOverlayTests(unittest.TestCase):
             self.assertEqual(resumed.returncode, 0, resumed.stderr)
             self.assertEqual((root / 'worktree/tracked.txt').read_text(), 'replacement')
             self.assertEqual(len(list((root / 'worktree').glob('.gitvane-agent-cleanup-*'))), 0)
+
+    def test_agent_cleanup_directory_cannot_be_committed_as_a_stage(self):
+        compiler = shutil.which('cc')
+        self.assertIsNotNone(compiler)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'worktree').mkdir()
+            (root / 'run/gitvane').mkdir(parents=True)
+            upper = root / 'scratch/agent-setup-output/upper'
+            upper.mkdir(parents=True, mode=0o700)
+            upper.parent.chmod(0o700)
+            (upper / 'installed.txt').write_text('setup dependency')
+            (upper.parent / 'complete').write_text('1')
+            program = root / 'overlay-harness'
+            built = subprocess.run(
+                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+                 '-x', 'c', '-', '-o', str(program)],
+                input=setup_harness_source(), text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(built.returncode, 0, built.stderr)
+            result = subprocess.run([str(program), str(root), 'restore',
+                                     'agent-cleanup-directory'],
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            agents = list(upper.parent.glob('agent-*'))
+            self.assertEqual(len(agents), 1)
+            self.assertEqual((agents[0] / 'upper/.gitvane-agent-cleanup-payload'
+                              / 'important.txt').read_text(), 'agent data')
+            self.assertFalse((root / 'worktree/.gitvane-agent-cleanup-payload').exists())
+
+    def test_recovery_preserves_unmarked_cleanup_directory(self):
+        compiler = shutil.which('cc')
+        self.assertIsNotNone(compiler)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cleanup = root / 'worktree/.gitvane-agent-cleanup-payload'
+            cleanup.mkdir(parents=True, mode=0o700)
+            (cleanup / 'important.txt').write_text('agent data')
+            program = root / 'overlay-harness'
+            built = subprocess.run(
+                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+                 '-x', 'c', '-', '-o', str(program)],
+                input=setup_harness_source(), text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(built.returncode, 0, built.stderr)
+            recovered = subprocess.run([str(program), str(root), 'recover'],
+                                       capture_output=True, text=True, check=False)
+            self.assertEqual(recovered.returncode, 0, recovered.stderr)
+            self.assertEqual((cleanup / 'important.txt').read_text(), 'agent data')
 
     def test_post_commit_cleanup_failure_reports_residue_without_failing_edits(self):
         compiler = shutil.which('cc')

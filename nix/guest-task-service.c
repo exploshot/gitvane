@@ -1362,6 +1362,13 @@ static int collect_overlay_changes(int directory, struct overlay_change **change
         }
         const char *name = entry->d_name;
         if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) { continue; }
+        if (strncmp(name, SETUP_MERGE_STAGE_PREFIX,
+                sizeof(SETUP_MERGE_STAGE_PREFIX) - 1) == 0
+            || strncmp(name, SETUP_CLEANUP_STAGE_PREFIX,
+                sizeof(SETUP_CLEANUP_STAGE_PREFIX) - 1) == 0) {
+            closedir(entries);
+            return -1;
+        }
         struct overlay_change *change = *changes;
         while (change != NULL && strcmp(change->name, name) != 0) {
             change = change->next;
@@ -1508,6 +1515,41 @@ static int overlay_stage_empty(int stage)
     return empty;
 }
 
+static int remove_overlay_stage(int worktree, const char *name)
+{
+    int stage = openat(worktree, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (stage < 0) { return -1; }
+    int building = overlay_stage_has(stage, SETUP_MERGE_BUILDING);
+    if (building < 0 || (building == 0 && overlay_stage_empty(stage) != 1)) {
+        close(stage);
+        return -1;
+    }
+    int descriptor = openat(stage, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (descriptor < 0) { close(stage); return -1; }
+    DIR *entries = fdopendir(descriptor);
+    if (entries == NULL) { close(descriptor); close(stage); return -1; }
+    int removed = 1;
+    struct dirent *entry;
+    for (;;) {
+        errno = 0;
+        entry = readdir(entries);
+        if (entry == NULL) {
+            if (errno != 0) { removed = 0; }
+            break;
+        }
+        if (strcmp(entry->d_name, ".") != 0 && strcmp(entry->d_name, "..") != 0
+            && strcmp(entry->d_name, SETUP_MERGE_BUILDING) != 0
+            && remove_overlay_entry(stage, entry->d_name) != 0) {
+            removed = 0; break;
+        }
+    }
+    if (closedir(entries) != 0) { removed = 0; }
+    if (removed && building == 1
+        && unlinkat(stage, SETUP_MERGE_BUILDING, 0) != 0) { removed = 0; }
+    if (close(stage) != 0) { removed = 0; }
+    return removed && unlinkat(worktree, name, AT_REMOVEDIR) == 0 ? 0 : -1;
+}
+
 static int prepare_overlay_manifest(int stage, int next, int old,
     int worktree, struct overlay_change *changes)
 {
@@ -1625,7 +1667,7 @@ static int recover_overlay_stage(int worktree, const char *name)
             name + sizeof(SETUP_MERGE_STAGE_PREFIX) - 1);
         recovered = length >= 0 && (size_t)length < sizeof(cleanup)
             && renameat(worktree, name, worktree, cleanup) == 0
-            && remove_overlay_entry(worktree, cleanup) == 0;
+            && remove_overlay_stage(worktree, cleanup) == 0;
     }
     return recovered ? 0 : -1;
 }
@@ -1660,8 +1702,11 @@ static int recover_agent_overlays(void)
             int valid = cleanup >= 0 && fstat(cleanup, &metadata) == 0
                 && metadata.st_uid == geteuid()
                 && (metadata.st_mode & 0777) == SETUP_DIRECTORY_MODE;
-            if (cleanup >= 0) { close(cleanup); }
-            if (!valid || remove_overlay_entry(worktree, entry->d_name) != 0) {
+            int building = valid ? overlay_stage_has(cleanup, SETUP_MERGE_BUILDING) : 0;
+            if ((cleanup >= 0 && close(cleanup) != 0) || building < 0) {
+                recovered = 0; break;
+            }
+            if (building == 1 && remove_overlay_stage(worktree, entry->d_name) != 0) {
                 recovered = 0; break;
             }
         }
@@ -1746,7 +1791,7 @@ static int sync_agent_overlay(pid_t child)
             SETUP_CLEANUP_STAGE_PREFIX "%ld-%llu", (long)getpid(), overlay_copy_sequence);
         if (length < 0 || (size_t)length >= sizeof(cleanup)
             || renameat(worktree, stage, worktree, cleanup) != 0
-            || remove_overlay_entry(worktree, cleanup) != 0) { cleanup_residue = 1; }
+            || remove_overlay_stage(worktree, cleanup) != 0) { cleanup_residue = 1; }
     }
     if (worktree >= 0) { close(worktree); }
     if (output >= 0) { close(output); }

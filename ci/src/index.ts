@@ -196,6 +196,8 @@ const DAEMON_CACHE_PREFIX = 'ngg-daemon'
 const DAEMON_RELEASE_PROFILE = 'daemon-release'
 const DAEMON_RELEASE_CACHE = `rust-1.98-${DAEMON_RELEASE_PROFILE}`
 const DAEMON_MUSL_CROSS_FEATURE = 'musl-cross'
+const DAEMON_STAGED_BUNDLE = '/staged-bundle'
+const DAEMON_VERIFY_TOOL = '/opt/daemon/verify_daemon_bundle'
 const DAEMON_ZIG_CC = '/opt/zig/zigcc-musl'
 const DAEMON_ZIG_CC_MODE = '755'
 const DAEMON_CROSS_PACKAGES = ['py3-pip', 'perl']
@@ -419,7 +421,7 @@ export class Ci {
     return cached.withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
   }
 
-  private muslCrossContainer(container: Container, target: string): Container {
+  private muslCrossContainer(container: Container, nativeTarget: string, target: string): Container {
     const targetEnvironment = target.replaceAll('-', '_')
     const zigTarget = MUSL_ZIG_TARGETS[target]
     if (zigTarget === undefined) throw new Error(MUSL_TARGET_UNSUPPORTED)
@@ -429,7 +431,7 @@ export class Ci {
       .withExec(['/opt/zig/bin/pip', 'install', `ziglang==${CLI_ZIG_VERSION}`])
       .withExec(['rustup', 'target', 'add', target])
       .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_ONLINE_VALUE)
-      .withExec(['cargo', 'install', '--locked', '--version', CLI_ZIGBUILD_VERSION, 'cargo-zigbuild'])
+      .withExec(['cargo', 'install', '--locked', '--version', CLI_ZIGBUILD_VERSION, '--target', nativeTarget, 'cargo-zigbuild'])
       .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
       .withEnvVariable('CARGO_ZIGBUILD_PYTHON_PATH', '/opt/zig/bin/python')
       .withNewFile(DAEMON_ZIG_CC, `#!/bin/sh
@@ -456,8 +458,9 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const release = `/src/target/${target}/${DAEMON_RELEASE_PROFILE}`
     const cache = `${DAEMON_CACHE_PREFIX}-${nativeTarget}-${target}-${DAEMON_RELEASE_CACHE}`
     const nativeBuilder = this.muslContainer(source, nativeTarget, cache, await this.probedReleaseCargoJobs(source))
-      .withExec(['cargo', 'build', '--locked', '--profile', DAEMON_RELEASE_PROFILE, '-p', DAEMON_PACKAGE, '--bin', 'verify_daemon_bundle'])
-    const builder = (cross ? this.muslCrossContainer(nativeBuilder, target) : nativeBuilder)
+      .withExec(['cargo', 'build', '--locked', '--profile', DAEMON_RELEASE_PROFILE, '-p', DAEMON_PACKAGE, '--bin', 'verify_daemon_bundle', '--target', nativeTarget])
+      .withExec(['install', '-D', `${CARGO_TARGET_PATH}/${nativeTarget}/${DAEMON_RELEASE_PROFILE}/verify_daemon_bundle`, DAEMON_VERIFY_TOOL])
+    const builder = (cross ? this.muslCrossContainer(nativeBuilder, nativeTarget, target) : nativeBuilder)
       .withExec([...CARGO_SNAPSHOT, cross ? 'zigbuild' : 'build', '--locked', '--profile', DAEMON_RELEASE_PROFILE, '-p', DAEMON_PACKAGE, '--bins', '--target', target, ...(cross ? ['--features', DAEMON_MUSL_CROSS_FEATURE] : [])])
       .withExec(['mkdir', '/bundle'])
       .withExec(['cp', `${release}/${DAEMON_BINARY}`, `/bundle/${DAEMON_BINARY}`])
@@ -469,8 +472,9 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const validator = dag.container({ platform: await dag.defaultPlatform() })
       .from(MUSL_RUNTIME_IMAGE)
       .withExec(['apk', 'add', '--no-cache', 'python3'])
-      .withDirectory('/bundle', runtime.directory('/bundle'))
-      .withFile('/verify_daemon_bundle', nativeBuilder.file(`/src/target/${DAEMON_RELEASE_PROFILE}/verify_daemon_bundle`))
+      .withDirectory(DAEMON_STAGED_BUNDLE, runtime.directory('/bundle'))
+      .withExec(['cp', '-R', DAEMON_STAGED_BUNDLE, '/bundle'])
+      .withFile('/verify_daemon_bundle', nativeBuilder.file(DAEMON_VERIFY_TOOL))
       .withFile('/daemon_bundle.py', source.file('tools/ci/daemon_bundle.py'))
       .withFile('/Cargo.toml', source.file('Cargo.toml'))
       .withFile('/probe.json', dag.directory().withNewFile('probe.json', probeOutput).file('probe.json'))
@@ -1351,6 +1355,16 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   @func()
   async ciTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
+    const crossSerialization = this.withLaneRunId(
+      dag.container()
+        .from(NODE_IMAGE)
+        .withDirectory('/src', source, { include: ['ci/package.json', 'ci/src/index.ts', 'ci/tests/daemon-cross.test.mjs'] })
+        .withWorkdir('/src')
+        .withExec(['npm', 'install', '--prefix', 'ci', '--ignore-scripts', '--no-package-lock', '--no-audit', '--no-fund'])
+        .withExec(['node', '--test', 'ci/tests/daemon-cross.test.mjs']),
+      runId,
+    )
+    await crossSerialization.sync()
     const apparmor = this.withLaneRunId(
       dag.container()
         .from('ubuntu:24.04')

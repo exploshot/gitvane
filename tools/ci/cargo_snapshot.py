@@ -323,7 +323,7 @@ def cargo_configuration():
 
 
 def clean_selection(arguments):
-    if arguments[0] not in ('build', 'check', 'test', 'bench', 'run', 'clippy'):
+    if arguments[0] not in ('build', 'zigbuild', 'check', 'test', 'bench', 'run', 'clippy'):
         raise ValueError('Cargo snapshot requires a supported compilation command')
     for name in ('CARGO_BUILD_TARGET_DIR', 'CARGO_BUILD_BUILD_DIR', 'CARGO_BUILD_DIR'):
         if name in os.environ:

@@ -645,9 +645,9 @@ class LaneWiring(unittest.TestCase):
         targets = re.findall(r"\[(MUSL_TARGET_[A-Z0-9_]+)\]: '([^']+)'", mapping.group(1))
         self.assertGreater(len(targets), 0)
         wrappers = re.findall(
-            r'\.withNewFile\(DAEMON_ZIG_CC, `([^`]*)`, \{ permissions: DAEMON_ZIG_CC_MODE \}\)', cross)
+            r'\.withNewFile\(DAEMON_ZIG_CC, `([^`]*)`\)', cross)
         self.assertEqual(len(wrappers), 1)
-        self.assertIn('const DAEMON_ZIG_CC_MODE = 0o755', self.text)
+        self.assertIn("const DAEMON_ZIG_CC_MODE = '755'", self.text)
         for target_name, zig_target in targets:
             target = ts_constant_string(self.text, target_name)
             self.assertIn(target, ('aarch64-unknown-linux-musl', 'x86_64-unknown-linux-musl'))
@@ -657,6 +657,16 @@ class LaneWiring(unittest.TestCase):
                 f'exec cargo-zigbuild zig cc -- -target {zig_target} "$@"',
             ])
             self.assertTrue(wrapper.endswith('\n'))
+
+    def test_cross_compiler_wrapper_avoids_numeric_graphql_file_permissions(self):
+        cross = self.text.split('  private muslCrossContainer(', 1)[1].split('\n  }', 1)[0]
+        created = cross.index('.withNewFile(DAEMON_ZIG_CC,')
+        executable = cross.index(".withExec(['chmod', DAEMON_ZIG_CC_MODE, DAEMON_ZIG_CC])")
+        linker = cross.index('.withEnvVariable(`CC_${targetEnvironment}`, DAEMON_ZIG_CC)')
+        self.assertLess(created, executable)
+        self.assertLess(executable, linker)
+        self.assertNotIn('permissions:', cross)
+        self.assertIn("const DAEMON_ZIG_CC_MODE = '755'", self.text)
 
     def test_the_store_sql_lane_runs_the_schema_conformance_test(self):
         body = self.lane('storeSqlTests')

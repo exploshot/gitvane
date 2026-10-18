@@ -1751,11 +1751,13 @@ enum RestoreCacheChange {
     Corrupt(PathBuf, Vec<u8>),
 }
 
+type LateRestoreChange = Arc<Mutex<Option<(PathBuf, Vec<u8>)>>>;
+
 struct FakeBackend {
     log: Log,
     failure: Option<Failure>,
     change_before_restore: Arc<Mutex<Option<RestoreCacheChange>>>,
-    change_after_restore: Arc<Mutex<Option<(PathBuf, Vec<u8>)>>>,
+    change_after_restore: LateRestoreChange,
     stop_fails: Arc<AtomicBool>,
     console_fails: Arc<AtomicBool>,
     in_process_vm_active: Arc<AtomicBool>,
@@ -2909,7 +2911,7 @@ struct Fixture {
     spec: SessionSpec,
     log: Log,
     change_before_restore: Arc<Mutex<Option<RestoreCacheChange>>>,
-    change_after_restore: Arc<Mutex<Option<(PathBuf, Vec<u8>)>>>,
+    change_after_restore: LateRestoreChange,
     records: Arc<Mutex<Vec<MicroVmRecord>>>,
     profile_frames: Arc<Mutex<Vec<Vec<u8>>>>,
     egress_replies: EgressReplies,
@@ -4816,10 +4818,11 @@ async fn launch_with_published_setup_image(change: RestoreChangeKind) {
     .expect("runner");
     let handle = runner.start(context).await.expect("setup launch");
     let sent = requests.lock().expect("requests").clone();
-    let records = fixture.records.lock().expect("records");
-    assert_eq!(records.len(), 1);
-    let scratch_path = records[0].scratch_path.clone();
-    drop(records);
+    let scratch_path = {
+        let records = fixture.records.lock().expect("records");
+        assert_eq!(records.len(), 1);
+        records[0].scratch_path.clone()
+    };
     let attached = fs::read(scratch_path).expect("attached scratch");
     if change != RestoreChangeKind::None {
         assert_eq!(sent.len(), 2);

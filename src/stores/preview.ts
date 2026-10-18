@@ -137,6 +137,10 @@ function repositoryFailureKey(tabId: string): string {
   return `preview:repository:${tabId}`
 }
 
+function previewFailureKey(tabId: string, operation: 'save-draft' | 'approve' | 'export' | 'refresh'): string {
+  return JSON.stringify(['preview', tabId, operation])
+}
+
 function previewStopped(session: PreviewSession): boolean {
   return session.phase === 'stopped' && session.guestRunning === false
     && session.snapshotResidue === false && !session.cleanupError
@@ -349,8 +353,16 @@ export const usePreviewStore = defineStore('preview', () => {
       if (source.localAuthorization === null) await revokePreviewAuthorization(identity)
       else await authorizePreviewConfiguration(identity, source.localAuthorization)
       if (!current()) return 'cancelled'
+      const reloadMessageCounts = new Map(useMessagesStore().items.map(item => [item.id, item.count]))
       await usePreviewStore().open(baseId, repositoryPath, pullRequestId, baseRevision, true)
       if (!current()) return 'cancelled'
+      const reloadKey = JSON.stringify([repositoryPath, pullRequestId, baseRevision])
+      const reloadTaskSubject = JSON.stringify([repositoryPath, null, reloadKey, null])
+      const reloadFailurePublished = useMessagesStore().items.some(item =>
+        item.count > (reloadMessageCounts.get(item.id) ?? 0)
+        && (item.key === repositoryFailureKey(baseId)
+          || item.key === previewFailureKey(baseId, 'refresh')
+          || item.identity.kind === 'preview' && item.identity.subject === reloadTaskSubject))
       const refreshed = records.value[baseId]
       if (refreshed === undefined || refreshed.identity === null || refreshed.settings === null
         || refreshed.error !== null
@@ -358,7 +370,9 @@ export const usePreviewStore = defineStore('preview', () => {
         || refreshed.status.kind === 'authorization' || refreshed.status.kind === 'conflict'
         || !identityMatches(refreshed.identity, identity)
         || JSON.stringify(refreshed.settings.proposal) !== JSON.stringify(source.proposal)
-        || JSON.stringify(refreshed.settings.localAuthorization) !== JSON.stringify(source.localAuthorization)) return failed()
+        || JSON.stringify(refreshed.settings.localAuthorization) !== JSON.stringify(source.localAuthorization)) {
+        return reloadFailurePublished ? 'failed' : failed()
+      }
       clearNotice(tabId, 'copy-configuration')
       return 'copied'
     } catch {
@@ -372,7 +386,7 @@ export const usePreviewStore = defineStore('preview', () => {
   }
 
   function publishPreviewFailure(tabId: string, operation: 'save-draft' | 'approve' | 'export' | 'refresh', message: string): void {
-    useMessagesStore().add({ key: JSON.stringify(['preview', tabId, operation]),
+    useMessagesStore().add({ key: previewFailureKey(tabId, operation),
       severity: 'error', source: PREVIEW_COPY.title, text: message })
   }
 

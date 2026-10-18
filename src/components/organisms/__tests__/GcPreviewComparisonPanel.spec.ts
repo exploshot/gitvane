@@ -15,8 +15,9 @@ type TestPreviewStore = Omit<ReturnType<typeof usePreviewStore>, 'records' | 'st
   open: ReturnType<typeof vi.fn>
 }
 let store: TestPreviewStore
+let actualOpen: ReturnType<typeof usePreviewStore>['open']
 const api = vi.hoisted(() => ({ savePreviewProposal: vi.fn(), authorizePreviewConfiguration: vi.fn(),
-  revokePreviewAuthorization: vi.fn() }))
+  revokePreviewAuthorization: vi.fn(), resolvePreviewIdentity: vi.fn(), readPreviewConfigurationSource: vi.fn() }))
 const routes = vi.hoisted(() => ({ before: vi.fn(), after: vi.fn() }))
 vi.mock('@/api/preview', () => api)
 vi.mock('@/components/atoms/GcModal.vue', async () => {
@@ -54,7 +55,9 @@ enableAutoUnmount(afterEach)
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.resetAllMocks()
-  store = usePreviewStore() as unknown as TestPreviewStore
+  const preview = usePreviewStore()
+  actualOpen = preview.open.bind(preview)
+  store = preview as unknown as TestPreviewStore
   vi.spyOn(store, 'stop')
   vi.spyOn(store, 'open')
   store.records = reactive({})
@@ -631,6 +634,27 @@ describe('GcPreviewComparisonPanel', () => {
     expect(store.open).toHaveBeenCalledWith(baseId, props.repositoryPath, props.pullRequestId, BASE, true)
     expect(wrapper.find('[data-ui="preview.configuration-source"]').exists()).toBe(false)
     expect(useMessagesStore().items.at(-1)?.text).toBe(PREVIEW_COPY.copyConfigurationFailed)
+  })
+
+  it('publishes one message when the Before reload fails after identity resolution', async () => {
+    const identity = { repositoryIdentity: 'directory:1:2', providerRepositoryId: 'provider:1',
+      pullRequestId: props.pullRequestId, revision: BASE }
+    const proposal = { image: 'sha256:new', toolchain: 'new', requirements: [] }
+    store.records[baseId] = { identity, settings: { proposal: { image: 'sha256:old', toolchain: 'old', requirements: [] },
+      localAuthorization: null }, status: { kind: 'configured', session: null }, liveGeneration: null }
+    store.records[headId] = { settings: { proposal, localAuthorization: null } }
+    api.resolvePreviewIdentity.mockResolvedValueOnce({ kind: 'identity', value: identity })
+    api.readPreviewConfigurationSource.mockRejectedValueOnce(new Error('configuration unavailable'))
+    store.open.mockImplementationOnce(actualOpen)
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+    await wrapper.get('[data-ui="preview.copy-configuration"]').trigger('click')
+    await wrapper.get('[data-ui="preview.confirm-overwrite"]').trigger('click')
+    await flushPromises()
+    expect(store.open).toHaveBeenCalledWith(baseId, props.repositoryPath, props.pullRequestId, BASE, true)
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.text).toBe(PREVIEW_COPY.error)
+    expect(useBackgroundTasksStore().failures.filter(item => item.message === PREVIEW_COPY.error)).toHaveLength(1)
+    expect(wrapper.find('[data-ui="preview.configuration-source"]').exists()).toBe(false)
   })
 
   it('does not report a copy when the reloaded Before session is unavailable', async () => {

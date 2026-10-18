@@ -1,18 +1,20 @@
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { createPinia, setActivePinia } from 'pinia'
-import { useMessagesStore } from '@/stores/messages'
+import { createPinia, setActivePinia, type Pinia } from 'pinia'
+import { useMessagesStore as createMessagesStore } from '@/stores/messages'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRemoteConnectDialog from '@/components/organisms/GcRemoteConnectDialog.vue'
-import { REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY, SSH_CONFIG_PORT, remoteRecentRepositoryUri } from '@/constants/remoteConnect'
+import { REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY, REMOTE_DISCONNECT_COPY, SSH_CONFIG_PORT, remoteRecentRepositoryUri } from '@/constants/remoteConnect'
 import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 import { REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
-import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
-import { useRecentRepositories } from '@/stores/recentRepositories'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
+import { useRemoteConnectionsStore as createRemoteConnectionsStore } from '@/stores/remoteConnections'
+import { useRecentRepositories as createRecentRepositories } from '@/stores/recentRepositories'
+import { useBackgroundTasksStore as createBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useDashboardRepositoriesStore as createDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
+import { useToastStore as createToastStore } from '@/stores/toasts'
+import { useWorkspaceStore as createWorkspaceStore } from '@/stores/workspace'
 import { expectNoClippingAncestor } from '@/tests/harness/invariants'
 
 const commands = vi.hoisted(() => ({
@@ -28,6 +30,15 @@ const REMOTE_SESSION_ID = 'session_a_1234567'
 const ENDPOINT = `remote://${REMOTE_SESSION_ID.length}-${REMOTE_SESSION_ID}-incarnation_12345/grant_12345678901`
 
 enableAutoUnmount(afterEach)
+let testPinia: Pinia
+const useMessagesStore = (pinia: Pinia = testPinia) => createMessagesStore(pinia)
+const useRemoteConnectionsStore = (pinia: Pinia = testPinia) => createRemoteConnectionsStore(pinia)
+const useRecentRepositories = (pinia: Pinia = testPinia) => createRecentRepositories(pinia)
+const useBackgroundTasksStore = (pinia: Pinia = testPinia) => createBackgroundTasksStore(pinia)
+const useDashboardRepositoriesStore = (pinia: Pinia = testPinia) => createDashboardRepositoriesStore(pinia)
+const useToastStore = (pinia: Pinia = testPinia) => createToastStore(pinia)
+const useWorkspaceStore = (pinia: Pinia = testPinia) => createWorkspaceStore(pinia)
+
 beforeEach(() => {
   vi.resetAllMocks()
   navigation.openPath.mockResolvedValue(undefined)
@@ -44,6 +55,7 @@ afterEach(() => { document.body.innerHTML = '' })
 
 function mountDialog() {
   const pinia = createPinia()
+  testPinia = pinia
   setActivePinia(pinia)
   return mount(GcRemoteConnectDialog, { attachTo: document.body, global: { plugins: [pinia], stubs: { teleport: true } } })
 }
@@ -97,13 +109,172 @@ describe('GcRemoteConnectDialog manual entry', () => {
     const replacement = remoteRecentRepositoryUri({ host: 'box-96core', user: '', port: SSH_CONFIG_PORT,
       path: '/home/ada/project', label: 'Old repo' })
     expect(navigation.openPath).toHaveBeenCalledWith(ENDPOINT, null,
-      { publishFailure: false, recentPath: replacement })
+      { publishFailure: false, recentPath: ENDPOINT })
     expect(recent.repositories).toHaveLength(1)
     expect(recent.repositories[0]?.path).toBe(replacement)
     expect(commands.replaceRecentRepositories).toHaveBeenCalledWith(expect.anything(), [expect.objectContaining({ path: replacement })])
   })
 
-  it('persists an opaque recent upgrade before a failed open and retries from that entry', async () => {
+  it('retires a legacy recent disconnect and its toast after a successful dialog reopen', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    const nextSession = 'session_b_1234567'
+    const nextEndpoint = `remote://${nextSession.length}-${nextSession}-incarnation_12345/grant_12345678901`
+    const catalog = (sessionId: string, endpoint: string) => ({ status: 'ok', data: {
+      schemaVersion: 1, sessionId, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+      resourceBundleStatus: 'available', repositories: [{ endpoint, grantId: 'grant_12345678901',
+        label: 'Old repo', repositoryPath: '/home/ada/project' }],
+    } })
+    commands.connect.mockResolvedValueOnce(catalog(REMOTE_SESSION_ID, ENDPOINT))
+      .mockResolvedValueOnce(catalog(nextSession, nextEndpoint))
+    const wrapper = mountDialog()
+    const connections = useRemoteConnectionsStore()
+    await connections.connect({ host: 'box-96core', user: '', port: SSH_CONFIG_PORT,
+      path: '/home/ada/project', label: 'Old repo' })
+    const workspace = useWorkspaceStore()
+    const tab = workspace.openRepositoryTab(ENDPOINT)
+    workspace.setRepositoryTabRecentPath(tab, ENDPOINT)
+    const revision = workspace.setCommitDraft(tab, {
+      repoPath: ENDPOINT, summary: 'Unsent summary', description: 'Unsent details',
+      amend: false, amendHeadSha: null, amendStale: false, authorOverride: null,
+    })
+    expect(revision).not.toBeNull()
+    navigation.openPath.mockImplementation(async (endpoint: string) => {
+      expect(workspace.repositoryTabFor(endpoint)?.id).toBe(tab)
+      return { status: 'opened' }
+    })
+    connections.applyEvent({ schemaVersion: 1, endpoint: ENDPOINT, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', event: { type: 'disconnected', reason: 'transportLost', cause: null } })
+    const messages = useMessagesStore()
+    const toasts = useToastStore()
+    expect(messages.items).toHaveLength(1)
+    expect(toasts.items).toHaveLength(1)
+    useRecentRepositories().repositories = [{ path: ENDPOINT, openedAt: 1 }]
+    wrapper.vm.show({ legacyRecentPath: ENDPOINT, label: 'Old repo' })
+    await flushPromises()
+    await wrapper.get('[data-ui="remote-connect.manual-entry"]').trigger('click')
+    await wrapper.get('[data-ui="remote-connect.host"]').setValue('box-96core')
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue('/home/ada/project')
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+
+    expect(commands.connect).toHaveBeenCalledTimes(2)
+    expect(navigation.openPath).toHaveBeenCalledWith(nextEndpoint, null, { publishFailure: false,
+      recentPath: ENDPOINT })
+    expect(workspace.tabs).toHaveLength(1)
+    expect(workspace.tabFor(tab)?.repoPath).toBe(nextEndpoint)
+    expect(workspace.commitDraftFor(tab, nextEndpoint)?.revision).toBe(revision)
+    expect(messages.items).toHaveLength(0)
+    expect(toasts.items).toHaveLength(0)
+  })
+
+  it('keeps one retry after a failed legacy recent dialog reconnect', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValueOnce({ status: 'ok', data: {
+      schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345',
+      daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'Old repo',
+        repositoryPath: '/home/ada/project' }],
+    } }).mockResolvedValueOnce({ status: 'error', error: {
+      code: 'remote_connect', message: 'Host unreachable',
+    } })
+    const wrapper = mountDialog()
+    const connections = useRemoteConnectionsStore()
+    await connections.connect({ host: 'box-96core', user: '', port: SSH_CONFIG_PORT,
+      path: '/home/ada/project', label: 'Old repo' })
+    const workspace = useWorkspaceStore()
+    const tab = workspace.openRepositoryTab(ENDPOINT)
+    workspace.setRepositoryTabRecentPath(tab, ENDPOINT)
+    connections.applyEvent({ schemaVersion: 1, endpoint: ENDPOINT, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', event: { type: 'disconnected', reason: 'transportLost', cause: null } })
+    useRecentRepositories().repositories = [{ path: ENDPOINT, openedAt: 1 }]
+    wrapper.vm.show({ legacyRecentPath: ENDPOINT, label: 'Old repo' })
+    await flushPromises()
+    await wrapper.get('[data-ui="remote-connect.manual-entry"]').trigger('click')
+    await wrapper.get('[data-ui="remote-connect.host"]').setValue('box-96core')
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue('/home/ada/project')
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+
+    const messages = useMessagesStore().items
+    expect(commands.connect).toHaveBeenCalledTimes(2)
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.key).toBe(`remote-disconnect:${ENDPOINT}`)
+    expect(messages.filter(item => item.action !== undefined)).toHaveLength(1)
+    expect(messages[0]?.action?.label).toBe(REMOTE_DISCONNECT_COPY.connectAgain)
+    expect(workspace.tabFor(tab)?.repoPath).toBe(ENDPOINT)
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
+  })
+
+  it.each([
+    { host: 'other-host', path: '/home/ada/project' },
+    { host: 'box-96core', path: '/home/ada/other' },
+  ])('keeps Connect again on the old disconnect when a legacy recent opens $host:$path', async ({ host, path }) => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    const nextSession = 'session_b_1234567'
+    const nextEndpoint = `remote://${nextSession.length}-${nextSession}-incarnation_12345/grant_12345678901`
+    const recoverySession = 'session_c_1234567'
+    const recoveryEndpoint = `remote://${recoverySession.length}-${recoverySession}-incarnation_12345/grant_12345678901`
+    const catalog = (sessionId: string, endpoint: string, repositoryPath: string) => ({ status: 'ok', data: {
+      schemaVersion: 1, sessionId, incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+      resourceBundleStatus: 'available', repositories: [{ endpoint, grantId: 'grant_12345678901',
+        label: 'Old repo', repositoryPath }],
+    } })
+    commands.connect.mockResolvedValueOnce(catalog(REMOTE_SESSION_ID, ENDPOINT, '/home/ada/project'))
+      .mockResolvedValueOnce(catalog(nextSession, nextEndpoint, path))
+      .mockResolvedValueOnce(catalog(recoverySession, recoveryEndpoint, '/home/ada/project'))
+    navigation.openPath.mockResolvedValue({ status: 'opened' })
+    const wrapper = mountDialog()
+    const connections = useRemoteConnectionsStore()
+    await connections.connect({ host: 'box-96core', user: '', port: SSH_CONFIG_PORT,
+      path: '/home/ada/project', label: 'Old repo' })
+    const workspace = useWorkspaceStore()
+    const tab = workspace.openRepositoryTab(ENDPOINT)
+    workspace.setRepositoryTabRecentPath(tab, ENDPOINT)
+    connections.applyEvent({ schemaVersion: 1, endpoint: ENDPOINT, sessionId: REMOTE_SESSION_ID,
+      incarnation: 'incarnation_12345', event: { type: 'disconnected', reason: 'transportLost', cause: null } })
+    const messages = useMessagesStore()
+    const toasts = useToastStore()
+    expect(messages.items).toHaveLength(1)
+    expect(toasts.items).toHaveLength(1)
+    const recent = useRecentRepositories()
+    recent.repositories = [{ path: ENDPOINT, openedAt: 1 }]
+    wrapper.vm.show({ legacyRecentPath: ENDPOINT, label: 'Old repo' })
+    await flushPromises()
+    await wrapper.get('[data-ui="remote-connect.manual-entry"]').trigger('click')
+    await wrapper.get('[data-ui="remote-connect.host"]').setValue(host)
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue(path)
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+
+    expect(commands.connect).toHaveBeenCalledTimes(2)
+    expect(navigation.openPath).toHaveBeenCalledWith(nextEndpoint, null, { publishFailure: false,
+      recentPath: ENDPOINT })
+    expect(connections.recordFor(ENDPOINT)?.health.status).toBe('disconnected')
+    expect(workspace.tabFor(tab)?.repoPath).toBe(ENDPOINT)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.key).toBe(`remote-disconnect:${ENDPOINT}`)
+    expect(messages.items[0]?.action?.label).toBe(REMOTE_DISCONNECT_COPY.connectAgain)
+    expect(toasts.items).toHaveLength(1)
+    expect(toasts.items[0]?.key).toBe(`remote-disconnect:${ENDPOINT}`)
+    expect(recent.repositories).toEqual([{ path: remoteRecentRepositoryUri({ host, user: '',
+      port: SSH_CONFIG_PORT, path, label: 'Old repo' }), openedAt: 1 }])
+
+    const oldDisconnect = messages.items[0]
+    if (oldDisconnect === undefined) throw new Error('Old disconnect must keep Connect again')
+    await messages.act(oldDisconnect.id)
+    await flushPromises()
+    expect(commands.connect).toHaveBeenCalledTimes(3)
+    expect(commands.connect).toHaveBeenNthCalledWith(3, expect.objectContaining({
+      host: 'box-96core', user: null, port: SSH_CONFIG_PORT,
+      repository: { label: 'Old repo', path: '/home/ada/project' },
+    }))
+    expect(navigation.openPath).toHaveBeenLastCalledWith(recoveryEndpoint, null, { publishFailure: false })
+    expect(workspace.tabFor(tab)?.repoPath).toBe(recoveryEndpoint)
+    expect(messages.items).toHaveLength(0)
+    expect(toasts.items).toHaveLength(0)
+  })
+
+  it('retains an opaque recent and its retry after a failed open, then upgrades on recovery', async () => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
     commands.connect.mockResolvedValue({ status: 'ok', data: {
       schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345',
@@ -127,25 +298,70 @@ describe('GcRemoteConnectDialog manual entry', () => {
 
     const replacement = remoteRecentRepositoryUri({ host: 'box-96core', user: '', port: SSH_CONFIG_PORT,
       path: '/home/ada/project', label: 'Old repo' })
-    expect(recent.repositories).toEqual([{ path: replacement, openedAt: 1 }])
-    expect(commands.replaceRecentRepositories).toHaveBeenCalledWith(expect.anything(), [{ path: replacement, openedAt: 1 }])
+    expect(recent.repositories).toEqual([{ path: ENDPOINT, openedAt: 1 }])
+    expect(commands.replaceRecentRepositories).not.toHaveBeenCalled()
     expect(useDashboardRepositoriesStore().remoteConnectRequest).toBeNull()
     const messages = useMessagesStore()
     expect(messages.items).toHaveLength(1)
-    expect(messages.items[0]).toMatchObject({ key: `remote-reopen:${replacement}`,
-      failure: { kind: 'remote-connect', repository: replacement }, text: 'Open failed' })
-    expect(useBackgroundTasksStore().failures).toMatchObject([{ repoPath: replacement,
-      identityKey: replacement, message: 'Open failed' }])
+    expect(messages.items[0]).toMatchObject({ key: `remote-reopen:${ENDPOINT}`,
+      failure: { kind: 'remote-connect', repository: ENDPOINT }, text: 'Open failed' })
+    expect(useBackgroundTasksStore().failures).toMatchObject([{ repoPath: ENDPOINT,
+      identityKey: ENDPOINT, message: 'Open failed' }])
     const failure = messages.items[0]
     if (failure === undefined) throw new Error('Failed open must keep a recent retry')
     await messages.act(failure.id)
     await flushPromises()
     expect(commands.connect).toHaveBeenCalledTimes(2)
     expect(navigation.openPath).toHaveBeenLastCalledWith(ENDPOINT, null,
-      { publishFailure: false, recentPath: replacement })
+      { publishFailure: false, recentPath: ENDPOINT })
     expect(recent.repositories).toEqual([{ path: replacement, openedAt: 1 }])
     expect(useDashboardRepositoriesStore().remoteConnectRequest).toBeNull()
     expect(messages.items).toHaveLength(0)
+  })
+
+  it('keeps a legacy dialog retry when navigation is pending without a repository load', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({ status: 'ok', data: {
+      schemaVersion: 1, sessionId: REMOTE_SESSION_ID, incarnation: 'incarnation_12345',
+      daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
+      repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'Old repo',
+        repositoryPath: '/home/ada/project' }],
+    } })
+    navigation.openPath.mockResolvedValueOnce({ status: 'pending' }).mockResolvedValueOnce({ status: 'opened' })
+    const wrapper = mountDialog()
+    const recent = useRecentRepositories()
+    recent.repositories = [{ path: ENDPOINT, openedAt: 1 }]
+    wrapper.vm.show({ legacyRecentPath: ENDPOINT, label: 'Old repo' })
+    await flushPromises()
+    const dashboard = useDashboardRepositoriesStore()
+    const tasks = useBackgroundTasksStore()
+    const draft = { host: 'box-96core', user: '', port: SSH_CONFIG_PORT,
+      path: '/home/ada/project', label: 'Old repo' }
+    const failedTask = tasks.begin({ phase: 'running', kind: 'component-progress', repoPath: ENDPOINT,
+      subject: REMOTE_CONNECT_COPY.connecting, identityKey: ENDPOINT })
+    dashboard.reportRemoteReopenFailure(ENDPOINT, 'Earlier failure', failedTask, draft)
+    const messages = useMessagesStore()
+    const message = messages.items[0]
+    if (message === undefined) throw new Error('Legacy dialog retry must be journaled')
+    await wrapper.get('[data-ui="remote-connect.manual-entry"]').trigger('click')
+    await wrapper.get('[data-ui="remote-connect.host"]').setValue(draft.host)
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue(draft.path)
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+
+    expect(recent.repositories).toEqual([{ path: ENDPOINT, openedAt: 1 }])
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.id).toBe(message.id)
+    expect(messages.items[0]?.action).toBeDefined()
+    expect(tasks.failures).toHaveLength(1)
+
+    await messages.act(message.id)
+    await flushPromises()
+
+    expect(commands.connect).toHaveBeenCalledTimes(2)
+    expect(recent.repositories).toEqual([{ path: remoteRecentRepositoryUri(draft), openedAt: 1 }])
+    expect(messages.items).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(0)
   })
 
   it('keeps a failed opaque reconnect under one recent identity', async () => {
@@ -204,9 +420,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
       repository: { label: 'Old repo', path: '/home/ada/project' },
     }))
     expect(navigation.openPath).toHaveBeenCalledWith(ENDPOINT, null,
-      { publishFailure: false, recentPath: remoteRecentRepositoryUri({
-        host: 'box-96core', user: 'ada', port: 2222, path: '/home/ada/project', label: 'Old repo',
-      }) })
+      { publishFailure: false, recentPath: ENDPOINT })
     expect(useRecentRepositories().repositories).toHaveLength(1)
     expect(useRecentRepositories().repositories[0]?.path).toBe(remoteRecentRepositoryUri({
       host: 'box-96core', user: 'ada', port: 2222, path: '/home/ada/project', label: 'Old repo',
@@ -268,9 +482,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
     await flushPromises()
     expect(commands.connect).toHaveBeenCalledTimes(2)
     expect(navigation.openPath).toHaveBeenCalledWith(ENDPOINT, null,
-      { publishFailure: false, recentPath: remoteRecentRepositoryUri({
-        host: 'box-96core', user: '', port: SSH_CONFIG_PORT, path: '/home/ada/project', label: 'Old repo',
-      }) })
+      { publishFailure: false, recentPath: ENDPOINT })
     expect(useRecentRepositories().repositories).toHaveLength(1)
     expect(useRecentRepositories().repositories[0]?.path).toBe(remoteRecentRepositoryUri({
       host: 'box-96core', user: '', port: SSH_CONFIG_PORT, path: '/home/ada/project', label: 'Old repo',
@@ -564,6 +776,30 @@ describe('GcRemoteConnectDialog manual entry', () => {
 })
 
 describe('GcRemoteConnectDialog host list states', () => {
+  it('reopens the dialog when the SSH host failure is retried after close', async () => {
+    commands.listSshConfigHosts.mockResolvedValueOnce({ status: 'error', error: { code: 'ssh_config', message: 'Access denied' } })
+      .mockResolvedValueOnce({ status: 'ok', data: { schemaVersion: 1,
+        hosts: [{ alias: 'recovered-box', hostname: null, user: null, port: null }] } })
+    const wrapper = mountDialog()
+    await openDialog(wrapper)
+    const messages = useMessagesStore()
+    expect(messages.items).toHaveLength(1)
+    const retry = messages.items[0]?.action
+    expect(retry).toBeDefined()
+
+    await wrapper.get('[data-modal-close]').trigger('click')
+    expect(wrapper.find('[data-ui="remote-connect.body"]').exists()).toBe(false)
+    expect(messages.items).toHaveLength(1)
+    expect(useToastStore().items).toHaveLength(1)
+
+    await retry?.run()
+    await flushPromises()
+    expect(commands.listSshConfigHosts).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('[data-ui="remote-connect.host-option"]').text()).toContain('recovered-box')
+    expect(messages.items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
+  })
+
   it('lets SSH resolve earlier wildcard user and port directives for a selected alias', async () => {
     commands.listSshConfigHosts.mockResolvedValue({
       status: 'ok', data: { schemaVersion: 1, hosts: [{ alias: 'configured-box', hostname: 'box.example.test', user: 'stanza-user', port: 2222 }] },
@@ -902,6 +1138,31 @@ describe('GcRemoteConnectDialog consent recovery', () => {
     await messages.act(message.id)
     await flushPromises()
   }
+
+  it('retires a manual consent failure and its toast after a successful connection', async () => {
+    const wrapper = mountDialog()
+    await failWithConsentCode(wrapper, 'consentMissing')
+    const messages = useMessagesStore()
+    const toasts = useToastStore()
+    expect(messages.items).toHaveLength(1)
+    expect(toasts.items).toHaveLength(1)
+    const failure = messages.items[0]
+    if (failure === undefined) throw new Error('Manual consent failure must have a message')
+    expect(failure.action?.label).toBe(REMOTE_CONNECT_COPY.reviewApproval)
+
+    commands.connect.mockResolvedValueOnce(SUCCESS_CATALOG)
+    navigation.openPath.mockResolvedValue({ status: 'opened' })
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+
+    expect(commands.connect).toHaveBeenCalledTimes(2)
+    expect(navigation.openPath).toHaveBeenCalledWith(ENDPOINT)
+    expect(messages.items).toHaveLength(0)
+    expect(toasts.items).toHaveLength(0)
+    await messages.act(failure.id)
+    expect(commands.prepareRemoteDeploymentConsent).not.toHaveBeenCalled()
+    expect(useDashboardRepositoriesStore().remoteConsentRequest).toBeNull()
+  })
 
   it('offers approval on the failure message without an inline control', async () => {
     const wrapper = mountDialog()

@@ -1216,12 +1216,9 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
                     .expect("review after refused approval"),
                 review
             );
+            drop(driver_lock);
             let service = Arc::clone(&service);
-            tokio::spawn(async move {
-                service
-                    .approve_with_driver_lock_for_test(review.id, review.revision, driver_lock)
-                    .await
-            })
+            tokio::spawn(async move { service.approve(review.id, review.revision).await })
         } else {
             let service = Arc::clone(&service);
             let flow_id = id.clone();

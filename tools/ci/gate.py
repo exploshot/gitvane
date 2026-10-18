@@ -753,6 +753,7 @@ def run(args):
                 except ProcessLookupError:
                     pass
             output_lock = threading.Lock()
+            forward_terminal = args.stream
 
             def copy_output(stream, terminal):
                 live = Path(args.log).open('ab') if getattr(args, 'live_log', False) else None
@@ -765,9 +766,9 @@ def run(args):
                                 if live is not None:
                                     live.write(chunk)
                                     live.flush()
-                            if args.stream:
-                                terminal.write(chunk)
-                                terminal.flush()
+                                if forward_terminal:
+                                    terminal.write(chunk)
+                                    terminal.flush()
                 finally:
                     if live is not None:
                         live.close()
@@ -807,7 +808,9 @@ def run(args):
                     args.timed_out = True
                     message = (f'No command output for {args.silence_seconds:g}s; '
                                'recover: check the Nix daemon and Dagger engine')
-                    verdict(args.log, RED, message)
+                    with output_lock:
+                        forward_terminal = False
+                        verdict(args.log, RED, message)
                     sessions = getattr(args, 'sessions', None)
                     if sessions is not None:
                         stop_registered_sessions(sessions, close=True)
@@ -816,8 +819,6 @@ def run(args):
                     except GateSilenceTimeout as error:
                         print(f'gate-silence: {RED}: {error}', file=sys.stderr)
                         return 1
-                    if sessions is not None:
-                        stop_registered_sessions(sessions)
                     for copier in copiers:
                         copier.join(timeout=STOP_SECONDS)
                     print(f'gate-silence: {RED}: {message}', file=sys.stderr)

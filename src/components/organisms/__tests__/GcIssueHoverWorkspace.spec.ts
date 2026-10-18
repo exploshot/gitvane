@@ -95,6 +95,24 @@ describe('workspace issue integration', () => {
     await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
     expect(ipc.warmIssueTrackerPreviews).toHaveBeenCalledTimes(1)
   })
+  it('retries a failed warm batch from its message and clears the failure', async () => {
+    ipc.warmIssueTrackerPreviews.mockRejectedValueOnce(new Error('Warm failed'))
+    const wrapper = render('NGG-1')
+    await flushPromises()
+    const pill = wrapper.get<HTMLElement>('.issue-pill').element
+    visibility.show([pill])
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+    await flushPromises()
+
+    const messages = useMessagesStore()
+    const failed = messages.items.find(item => item.detail === REPOSITORY_ISSUES_COPY.connectionUnavailable)
+    expect(failed?.action?.disabled?.()).toBe(false)
+    expect(useToastStore().items).toHaveLength(0)
+    await messages.act(failed!.id)
+    expect(ipc.warmIssueTrackerPreviews).toHaveBeenCalledTimes(2)
+    expect(messages.items.some(item => item.id === failed?.id)).toBe(false)
+    expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+  })
   it('only warms intersecting references and reports batch progress', async () => {
     const wrapper = render()
     await flushPromises()
@@ -281,11 +299,13 @@ describe('workspace issue integration', () => {
       apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com', serverVersion: null, providerAccountId: 'account-1',
     }], unavailable: [] } })
     ipc.mapProviderRepository.mockResolvedValue({ status: 'ok', data: {
-      connectionId: 'github', remoteId: '1', fullPath: 'owner/repo',
+      connectionId: 'github', remoteId: 'r', fullPath: 'owner/repo',
       webUrl: 'https://github.com/owner/repo', canWrite: true,
     } })
     ipc.resolveRepositoryProviderLink.mockImplementation((path: string) => path === '/one'
-      ? Promise.reject(new Error('Provider link IPC failed'))
+      ? Promise.resolve({ status: 'ok', data: { resolution: { kind: 'resolved', repository: {
+        providerAccountId: 'account-1', host: 'github.com', fullPath: 'owner/repo',
+      } }, unrecognizedRemotes: [], unconnectedHosts: [] } })
       : Promise.resolve({ status: 'error', error: { code: 'provider', message: 'Provider link unavailable' } }))
     const workspace = useWorkspaceStore()
     workspace.tabs.push({ id: 'review1', kind: 'review', reviewSource: 'provider', repoPath: null, localReview: null, label: 'PR', available: true,
@@ -295,13 +315,26 @@ describe('workspace issue integration', () => {
     mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'review' }, slots: { default: () => h(GcIssueText, { text: 'NGG-1' }) } })
     await flushPromises()
 
-    const toasts = useToastStore().items
+    const messages = useMessagesStore()
     expect(ipc.mapProviderRepository).toHaveBeenCalledWith('github', 'owner/repo')
-    expect(toasts).toEqual([expect.objectContaining({
-      message: REPOSITORY_ISSUES_COPY.loadFailed,
-      details: REPOSITORY_ISSUES_COPY.providerUnavailable,
+    expect(messages.items).toEqual([expect.objectContaining({
+      text: REPOSITORY_ISSUES_COPY.loadFailed,
+      detail: REPOSITORY_ISSUES_COPY.providerUnavailable,
     })])
-    expect(useIssueTrackerStore().repoPath).toBeNull()
+    const failed = messages.items[0]
+    expect(failed?.action?.disabled?.()).toBe(false)
+    expect(useToastStore().items).toHaveLength(0)
+    expect(useIssueTrackerStore().repoPath).toBe('/one')
+    ipc.resolveRepositoryProviderLink.mockImplementation((path: string) => Promise.resolve({ status: 'ok', data: {
+      resolution: path === '/one' ? { kind: 'resolved', repository: {
+        providerAccountId: 'account-1', host: 'github.com', fullPath: 'owner/repo',
+      } } : { kind: 'noRemote' }, unrecognizedRemotes: [], unconnectedHosts: [],
+    } }))
+    await messages.act(failed!.id)
+    await flushPromises()
+    expect(ipc.resolveRepositoryProviderLink).toHaveBeenCalledTimes(4)
+    expect(useIssueTrackerStore().repoPath).toBe('/one')
+    expect(messages.items.some(item => item.id === failed?.id)).toBe(false)
   })
   it('keeps PR issue chips after rebinding a repository tab without changing the tab count', async () => {
     ipc.resolveRepositoryProviderLink.mockResolvedValue({ status: 'ok', data: {
@@ -330,7 +363,7 @@ describe('workspace issue integration', () => {
     await flushPromises()
     expect(ipc.getIssueTrackerPreview).toHaveBeenCalledWith('/rebound', 'work', 'NGG-978', expect.any(AbortSignal))
   })
-  it('maps preview failure into an unavailable state and open failure into a toast', async () => {
+  it('retries preview and open failures from messages', async () => {
     ipc.getIssueTrackerPreview.mockRejectedValueOnce({ code: 'provider', message: 'Preview denied by tracker' })
     const wrapper = render()
     await flushPromises()
@@ -340,6 +373,12 @@ describe('workspace issue integration', () => {
     expect(document.querySelector('[data-issue-hovercard]')?.textContent).not.toContain(ISSUE_HOVER_COPY.unavailable)
     expect(document.querySelector('[data-issue-hovercard]')?.textContent).not.toContain('Preview denied by tracker')
     expect(useToastStore().items).toEqual([])
+    const messages = useMessagesStore()
+    const previewFailure = messages.items.find(item => item.detail === REPOSITORY_ISSUES_COPY.connectionUnavailable)
+    expect(previewFailure?.action?.disabled?.()).toBe(false)
+    await messages.act(previewFailure!.id)
+    expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(2)
+    expect(messages.items.some(item => item.id === previewFailure?.id)).toBe(false)
     ipc.getIssueTrackerPreview.mockResolvedValueOnce({ status: 'ok', data: { kind: 'found', issue: {
       connectionId: 'work', issueId: 'NGG-2', summary: 'Issue', project: { key: 'NGG', name: 'GitVane', icon: null },
       issueType: null, state: null, priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null,
@@ -350,9 +389,14 @@ describe('workspace issue integration', () => {
     await flushPromises()
     document.querySelector<HTMLButtonElement>('[data-ui="issue-hover.open"]')!.click()
     await flushPromises()
-    expect(useToastStore().items).toHaveLength(1)
-    expect(useToastStore().items.every(toast => !JSON.stringify(toast).includes('Issue URL was rejected'))).toBe(true)
-    expect(useToastStore().items.some(toast => toast.message === REPOSITORY_ISSUES_COPY.trackerFailed)).toBe(true)
+    const openFailure = messages.items.find(item => item.text === REPOSITORY_ISSUES_COPY.trackerFailed)
+    expect(openFailure?.action?.disabled?.()).toBe(false)
+    expect(JSON.stringify(messages.items)).not.toContain('Issue URL was rejected')
+    expect(useToastStore().items).toHaveLength(0)
+    ipc.openIssueTrackerIssue.mockResolvedValueOnce({ status: 'ok', data: null })
+    await messages.act(openFailure!.id)
+    expect(ipc.openIssueTrackerIssue).toHaveBeenCalledTimes(2)
+    expect(messages.items.some(item => item.id === openFailure?.id)).toBe(false)
   })
   it('keeps an unavailable repository issue chip scoped to its active tab without preview IPC', async () => {
     const workspace = useWorkspaceStore()

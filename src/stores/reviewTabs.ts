@@ -859,7 +859,13 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           retireCheckEnrichmentPageFailures(record.context, headOid, cursor)
           return
         }
-        if (!await this.more(id, 'checks')) return
+        if (!await this.more(id, 'checks')) {
+          if (next !== cursor && useMessagesStore().items.some(item =>
+            item.key === reviewPageFailureKey(record.context, headOid, 'checks', next))) {
+            retireCheckEnrichmentPageFailures(record.context, headOid, cursor)
+          }
+          return
+        }
         if (next === cursor) return
       }
     },

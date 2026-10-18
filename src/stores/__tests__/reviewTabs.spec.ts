@@ -1419,6 +1419,34 @@ describe('auto-paging the files section', () => {
     expect(messages.items.find(item => item.id === failed?.id)).toBeUndefined()
   })
 
+  it('retires the old check-enrichment failure when its replacement page fails', async () => {
+    const reviews = useReviewTabsStore()
+    const messages = useMessagesStore()
+    const id = open()
+    const first = review()
+    first.checks.nextCursor = 'checks-next'
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: first })
+    expect(await reviews.load(id)).toBe(true)
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'checks', page: {
+      items: [], nextCursor: null, diagnostics: [checkDiagnostic('901', 'Old page enrichment failed')],
+    } } })
+    expect(await reviews.more(id, 'checks')).toBe(true)
+    const failed = messages.items.find(item => item.text === 'Old page enrichment failed')
+    expect(failed).toBeDefined()
+
+    const refreshed = review()
+    refreshed.checks.nextCursor = 'checks-replaced'
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: refreshed })
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'provider', message: 'Replacement page failed',
+    } })
+    await messages.act(failed!.id)
+
+    expect(commands.loadProviderReviewPage).toHaveBeenCalledTimes(2)
+    expect(messages.items.some(item => item.id === failed?.id)).toBe(false)
+    expect(messages.items.filter(item => item.detail === 'Replacement page failed')).toHaveLength(1)
+  })
+
   it('dismisses a paged enrichment failure when the refreshed first page has no next cursor', async () => {
     const reviews = useReviewTabsStore()
     const messages = useMessagesStore()

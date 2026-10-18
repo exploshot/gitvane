@@ -89,6 +89,22 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
       void Promise.all(references.slice(0, ISSUE_HOVER.prefetchCapacity).map(reference => load(reference, signal))).then(finish)
     })
   }
+  async function retry(reference: IssueHoverReference): Promise<void> {
+    cache.delete(key(reference))
+    const owner = context.value
+    const active = target.value?.reference
+    const selected = active?.connectionId === reference.connectionId && active.issueId === reference.issueId
+    if (selected) loading.value = true
+    try {
+      const result = await load(reference)
+      if (!selected || owner !== context.value || target.value?.reference !== active) return
+      const identity = result.kind === 'found' ? result.issue : result
+      outcome.value = (identity.connectionId === reference.connectionId || reference.connectionIds?.includes(identity.connectionId))
+        && identity.issueId === reference.issueId ? result : { kind: 'unavailable', ...reference, reason: 'invalidResponse' }
+    } finally {
+      if (selected && owner === context.value && target.value?.reference === active) loading.value = false
+    }
+  }
   function dismiss(): void {
     generation += 1
     timing.reset()
@@ -175,5 +191,5 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
   }
   watch(context, () => { cacheRevision += 1; cache.clear(); cancelPending(); dismiss() }, { flush: 'sync' })
   onScopeDispose(() => { cancelPending(); dismiss() })
-  return { id, target, outcome, loading, visible, pinned: timing.pinned, card, enter, leave, cardEnter: timing.cancelClose, dismiss, close, focusCard, prefetch }
+  return { id, target, outcome, loading, visible, pinned: timing.pinned, card, enter, leave, cardEnter: timing.cancelClose, dismiss, close, focusCard, prefetch, retry }
 }

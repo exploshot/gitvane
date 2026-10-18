@@ -3154,7 +3154,7 @@ fn recover_staged_removal(
         match removal {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::DirectoryNotEmpty => {
-                return Err(Error::WorktreePruneRequiresAttention { path: staged });
+                return Ok(None);
             }
             Err(error)
                 if matches!(
@@ -3467,12 +3467,14 @@ fn recover_provenance_removal(
         .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
     if validated.staged_checkout_present {
         #[cfg(unix)]
-        recover_staged_checkout(
+        if !recover_staged_checkout(
             &provenance.staging_directory,
             &validated,
             marker,
             before_recovery,
-        )?;
+        )? {
+            return Ok(None);
+        }
         #[cfg(not(unix))]
         return Ok(None);
     }
@@ -3610,11 +3612,7 @@ fn recover_pending_removal_setup(
     });
     match removed {
         Ok(true) => {}
-        Ok(false) => {
-            return Err(Error::WorktreePruneRequiresAttention {
-                path: provenance.staging_directory.clone(),
-            });
-        }
+        Ok(false) => return Ok(None),
         Err(error) if error.kind() == std::io::ErrorKind::InvalidData => return Ok(None),
         Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
     }
@@ -3638,11 +3636,10 @@ fn recover_staged_checkout(
     validated: &ValidatedRemovalProvenance,
     marker: &Path,
     before_attempt: &mut impl FnMut(&Path) -> std::io::Result<()>,
-) -> Result<(), Error> {
-    let checkout = staging.join(STAGED_CHECKOUT_DIRECTORY);
-    let checkout_identity = validated
-        .checkout_identity
-        .ok_or_else(|| Error::WorktreePruneRequiresAttention { path: checkout.clone() })?;
+) -> Result<bool, Error> {
+    let Some(checkout_identity) = validated.checkout_identity else {
+        return Ok(false);
+    };
     match remove_checkout_with_retry(
         staging,
         validated.staging_identity,
@@ -3651,19 +3648,17 @@ fn recover_staged_checkout(
         marker,
         before_attempt,
     ) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::DirectoryNotEmpty => {
-            Err(Error::WorktreePruneRequiresAttention { path: checkout })
-        }
+        Ok(()) => Ok(true),
         Err(error)
             if matches!(
                 error.kind(),
                 std::io::ErrorKind::InvalidData
                     | std::io::ErrorKind::NotFound
                     | std::io::ErrorKind::NotADirectory
+                    | std::io::ErrorKind::DirectoryNotEmpty
             ) =>
         {
-            Err(Error::WorktreePruneRequiresAttention { path: checkout })
+            Ok(false)
         }
         Err(error) => Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
     }

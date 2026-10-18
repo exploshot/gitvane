@@ -604,7 +604,6 @@ define_ipc_error_codes! {
     shared_errors::Error::WorktreeRemoveLocked { .. } => WorktreeRemoveLocked,
     shared_errors::Error::WorktreeRemoveSymlink { .. } => WorktreeRemoveSymlink,
     shared_errors::Error::WorktreeStagedDeletionFailed { .. } => WorktreeStagedDeletionFailed,
-    shared_errors::Error::WorktreePruneRequiresAttention { .. } => WorktreePruneRequiresAttention,
     shared_errors::Error::RevertRefused { .. } => RevertRefused,
     shared_errors::Error::RevertMainlineRequired { .. } => RevertMainlineRequired,
     shared_errors::Error::RevertConflict { .. } => RevertConflict,

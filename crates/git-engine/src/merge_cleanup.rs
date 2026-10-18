@@ -1503,17 +1503,17 @@ fn replay_merge_cleanup_record(
     record_incomplete_merge_cleanup_backup(&mut record)?;
     if let Some(backup) = &record.backup {
         let backup_staging = backup.path.parent().ok_or(std::io::ErrorKind::InvalidData)?;
-        if merge_cleanup_metadata(backup_staging)?.is_some() {
-            if let Some(directory_identity) = backup.directory_identity {
-                if merge_cleanup_metadata(&backup.path)?.is_some() {
-                    remove_recorded_snapshot_directory(
-                        &backup.path,
-                        backup.identity.ok_or(std::io::ErrorKind::InvalidData)?,
-                        backup.snapshot.as_deref().ok_or(std::io::ErrorKind::InvalidData)?,
-                    )?;
-                }
-                remove_empty_directory_identity_bound(backup_staging, directory_identity)?;
+        if merge_cleanup_metadata(backup_staging)?.is_some()
+            && let Some(directory_identity) = backup.directory_identity
+        {
+            if merge_cleanup_metadata(&backup.path)?.is_some() {
+                remove_recorded_snapshot_directory(
+                    &backup.path,
+                    backup.identity.ok_or(std::io::ErrorKind::InvalidData)?,
+                    backup.snapshot.as_deref().ok_or(std::io::ErrorKind::InvalidData)?,
+                )?;
             }
+            remove_empty_directory_identity_bound(backup_staging, directory_identity)?;
         }
     }
     finish_merge_cleanup_stage(repo, &staging)

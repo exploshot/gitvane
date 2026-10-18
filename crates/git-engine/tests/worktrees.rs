@@ -1805,7 +1805,7 @@ fn prune_setup_finder_race_exhaustion_retains_record() {
         .expect("setup marker");
     let mut stage_calls = 0;
 
-    let error = git_engine::prune_worktrees_with(repo_path(&fixture), |path| {
+    let result = git_engine::prune_worktrees_with(repo_path(&fixture), |path| {
         if path == removal.staging.as_path() {
             stage_calls += 1;
             if stage_calls >= 2 {
@@ -1814,11 +1814,21 @@ fn prune_setup_finder_race_exhaustion_retains_record() {
         }
         Ok(())
     })
-    .expect_err("repeated arrivals require attention");
+    .expect("repeated arrivals are reported per path");
 
     assert!(stage_calls >= 2);
     assert!(
-        matches!(error, Error::WorktreePruneRequiresAttention { path } if path == removal.staging)
+        result.unrecovered_staged_paths.contains(&removal.marker.to_string_lossy().into_owned())
+    );
+    assert!(
+        result.unrecovered_staged_paths.contains(&removal.staging.to_string_lossy().into_owned())
+    );
+    assert!(
+        result
+            .staged_path_outcomes
+            .iter()
+            .any(|outcome| outcome.path == removal.staging.to_string_lossy()
+                && outcome.status == git_engine::StagedPathStatus::RequiresAttention)
     );
     assert!(removal.marker.exists());
     assert!(removal.staging.join(MACOS_FINDER_FILE).exists());
@@ -2795,20 +2805,22 @@ fn provenance_checkout_retry_exhaustion_requires_attention_with_path() {
     )
     .unwrap();
     let mut attempts = 0;
-    let error = git_engine::prune_worktrees_with(repo_path(&fixture), |path| {
+    let result = git_engine::prune_worktrees_with(repo_path(&fixture), |path| {
         if path == staged_checkout {
             attempts += 1;
             return Err(std::io::ErrorKind::DirectoryNotEmpty.into());
         }
         Ok(())
     })
-    .unwrap_err();
+    .expect("retry exhaustion is reported per path");
 
     assert!(attempts > 1);
-    assert!(matches!(
-        error,
-        Error::WorktreePruneRequiresAttention { path } if path == staged_checkout
-    ));
+    assert!(result.unrecovered_staged_paths.contains(&marker.to_string_lossy().into_owned()));
+    assert!(result.unrecovered_staged_paths.contains(&stage.to_string_lossy().into_owned()));
+    assert!(
+        result.staged_path_outcomes.iter().any(|outcome| outcome.path == stage.to_string_lossy()
+            && outcome.status == git_engine::StagedPathStatus::RequiresAttention)
+    );
     assert!(staged_checkout.is_dir());
     assert!(marker.is_file());
 }
@@ -4125,15 +4137,18 @@ fn prune_preserves_checkout_file_added_after_provenance_validation() {
     )
     .unwrap();
     let late_file = staged_checkout.join("late-user-file");
-    let error = git_engine::prune_worktrees_with(repo_path(&fixture), |_| {
+    let result = git_engine::prune_worktrees_with(repo_path(&fixture), |_| {
         std::fs::write(&late_file, b"keep")
     })
-    .unwrap_err();
+    .expect("late file is reported per path");
 
-    assert!(matches!(
-        error,
-        Error::WorktreePruneRequiresAttention { path } if path == staged_checkout
-    ));
+    assert_eq!(result.pruned_registrations.len(), EXPECTED_PRUNED_WORKTREE_COUNT);
+    assert!(result.unrecovered_staged_paths.contains(&marker.to_string_lossy().into_owned()));
+    assert!(result.unrecovered_staged_paths.contains(&stage.to_string_lossy().into_owned()));
+    assert!(
+        result.staged_path_outcomes.iter().any(|outcome| outcome.path == stage.to_string_lossy()
+            && outcome.status == git_engine::StagedPathStatus::RequiresAttention)
+    );
     assert_eq!(std::fs::read(&late_file).unwrap(), b"keep");
     assert!(staged_checkout.is_dir());
     assert!(marker.is_file());

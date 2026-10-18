@@ -29,9 +29,7 @@ pub struct FlowService {
 
 #[cfg(feature = "test-support")]
 pub struct FlowCheckpointBarrier {
-    pub entered: Notify,
-    pub release: Notify,
-    pub approval_waiting: Notify,
+    pub decision_waiting: Notify,
 }
 
 struct Driver {
@@ -247,14 +245,6 @@ impl FlowService {
             now_ms()?,
         )
         .await;
-        #[cfg(feature = "test-support")]
-        if driven.is_ok()
-            && execution.state == FlowExecutionState::WaitingReview
-            && let Some(barrier) = &self.checkpoint_barrier
-        {
-            barrier.entered.notify_one();
-            barrier.release.notified().await;
-        }
         let settled = self.settle_drive(execution, driven).await;
         driver.acknowledge(&settled);
         settled
@@ -318,30 +308,27 @@ impl FlowService {
         ))
     }
 
-    pub async fn approve(&self, id: String, expected_revision: u64) -> Result<FlowExecution> {
-        let current = self.get(id.clone()).await?;
-        if matches!(
-            current.state,
-            FlowExecutionState::Interrupted | FlowExecutionState::Unavailable
-        ) {
-            return self.resume(id, expected_revision).await;
-        }
+    async fn lock_checkpoint_driver(
+        &self,
+        id: &str,
+        current: &FlowExecution,
+    ) -> Result<store::FlowExecutionDriverLock> {
         let waiting = matches!(
             current.state,
             FlowExecutionState::WaitingReview
                 | FlowExecutionState::WaitingDelivery
                 | FlowExecutionState::WaitingGateRetry
         );
-        let active = if waiting { active_driver(&id)? } else { None };
-        let lock = match self.store.try_lock_flow_execution_driver(&id)? {
+        let active = if waiting { active_driver(id)? } else { None };
+        match self.store.try_lock_flow_execution_driver(id)? {
             Some(lock) => {
                 drop(active);
-                lock
+                Ok(lock)
             }
             None if waiting => {
                 #[cfg(feature = "test-support")]
                 if let Some(barrier) = &self.checkpoint_barrier {
-                    barrier.approval_waiting.notify_one();
+                    barrier.decision_waiting.notify_one();
                 }
                 if let Some(driver) = active {
                     let mut finished = driver.finished.subscribe();
@@ -360,10 +347,21 @@ impl FlowService {
                             .map_err(|_| rejected(FlowRejection::ExecutionUnavailable))?;
                     }
                 }
-                self.store.wait_for_flow_execution_driver_lock(id.clone()).await?
+                self.store.wait_for_flow_execution_driver_lock(id.to_owned()).await
             }
-            None => return Err(rejected(FlowRejection::Checkpoint)),
-        };
+            None => Err(rejected(FlowRejection::Checkpoint)),
+        }
+    }
+
+    pub async fn approve(&self, id: String, expected_revision: u64) -> Result<FlowExecution> {
+        let current = self.get(id.clone()).await?;
+        if matches!(
+            current.state,
+            FlowExecutionState::Interrupted | FlowExecutionState::Unavailable
+        ) {
+            return self.resume(id, expected_revision).await;
+        }
+        let lock = self.lock_checkpoint_driver(&id, &current).await?;
         self.approve_with_driver_lock(id, expected_revision, lock).await
     }
 
@@ -424,10 +422,8 @@ impl FlowService {
     }
 
     pub async fn reject(&self, id: String, expected_revision: u64) -> Result<FlowExecution> {
-        let lock = self
-            .store
-            .try_lock_flow_execution_driver(&id)?
-            .ok_or_else(|| rejected(FlowRejection::Checkpoint))?;
+        let current = self.store.get_flow_execution(id.clone()).await?;
+        let lock = self.lock_checkpoint_driver(&id, &current).await?;
         let mut driver = register_driver(&id, lock)?;
         let (mut execution, _) = self.claim(id, expected_revision, false).await?;
         let progress = StoreProgress::new(

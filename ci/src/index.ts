@@ -15,7 +15,8 @@ const E2E_KEY_PATH = '/run/secrets/incus-client.key'
 const E2E_PUBLIC_KEY_PATH = '/run/gitvane/e2e.pub'
 const E2E_INCUS_PROJECT = 'default'
 const YOUTRACK_TESTS = 'tools/youtrack/tests'
-const RUST_IMAGE = 'rust:1.98-bookworm'
+const RUST_TOOLCHAIN = '1.98.0'
+const RUST_IMAGE = `rust:${RUST_TOOLCHAIN}-bookworm`
 const MOLD_PACKAGE = 'mold=1.10.1+dfsg-1'
 const GIT_CREDENTIAL_VERSION = '2.41.0'
 const GIT_CREDENTIAL_SOURCE = `https://www.kernel.org/pub/software/scm/git/git-${GIT_CREDENTIAL_VERSION}.tar.gz`
@@ -704,8 +705,9 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     return container
       .withFile(`${TOOLCHAIN_PATH}/${TOOLCHAIN_FILE}`, source.file(TOOLCHAIN_FILE))
       .withWorkdir(TOOLCHAIN_PATH)
+      .withEnvVariable('RUSTUP_TOOLCHAIN', RUST_TOOLCHAIN)
+      .withExec(['rustup', 'component', 'add', 'rustfmt', 'clippy'])
       .withExec(['cargo', '--version'])
-      .withExec(['sh', '-ec', 'rustup default "$(rustup show active-toolchain | cut -d" " -f1)"'])
   }
 
   private rustToolchainContainer(source: Directory, cargoJobs: number, cacheVolume: string = CARGO_TARGET_VOLUME, platform?: Platform): Container {

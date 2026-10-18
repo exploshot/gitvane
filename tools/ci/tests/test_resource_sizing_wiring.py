@@ -1,8 +1,5 @@
 from pathlib import Path
-import os
 import re
-import subprocess
-import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -179,29 +176,11 @@ class ResourceSizingWiringTests(unittest.TestCase):
         source = SOURCE.read_text()
         helper = self.method(source, 'withInstalledToolchain').split('\n  }\n', 1)[0]
         self.assertIn('source.file(TOOLCHAIN_FILE)', helper)
+        pin = ".withEnvVariable('RUSTUP_TOOLCHAIN', RUST_TOOLCHAIN)"
+        self.assertIn(pin, helper)
+        self.assertLess(helper.index(pin), helper.index(".withExec(['cargo', '--version'])"))
         self.assertIn(".withExec(['cargo', '--version'])", helper)
-        command = re.search(r"\.withExec\(\['sh', '-ec', '([^']+)'\]\)", helper)
-        self.assertIsNotNone(command)
-        self.assertLess(helper.index(".withExec(['cargo', '--version'])"),
-                        command.start())
-        with tempfile.TemporaryDirectory() as directory:
-            rustup = Path(directory) / 'rustup'
-            recorded = Path(directory) / 'default'
-            rustup.write_text(
-                '#!/bin/sh\n'
-                'if [ "$1" = show ]; then\n'
-                '  printf "%s (overridden by /toolchain/rust-toolchain.toml)\\n" "$EXPECTED_TOOLCHAIN"\n'
-                'elif [ "$1" = default ]; then\n'
-                '  printf "%s" "$2" > "$RECORDED_DEFAULT"\n'
-                'else\n'
-                '  exit 1\n'
-                'fi\n'
-            )
-            rustup.chmod(0o755)
-            environment = dict(os.environ, PATH=f'{directory}{os.pathsep}{os.environ["PATH"]}',
-                               EXPECTED_TOOLCHAIN='pinned-test-toolchain', RECORDED_DEFAULT=str(recorded))
-            subprocess.run(['sh', '-ec', command.group(1)], env=environment, check=True)
-            self.assertEqual(recorded.read_text(), environment['EXPECTED_TOOLCHAIN'])
+        self.assertNotIn('rustup default', helper)
         constructors = ['rustToolchainContainer', 'muslContainer']
         for constructor in constructors:
             body = self.method(source, constructor)

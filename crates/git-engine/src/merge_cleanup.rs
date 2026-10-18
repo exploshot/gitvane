@@ -346,7 +346,7 @@ fn write_merge_cleanup_journal(
         file.persist(&path).map_err(|error| error.error)?;
         std::fs::File::open(root)?.sync_all()
     } else {
-        crate::atomic_write::publish_prefixed(&path, &bytes, true, &temporary_prefix)
+        crate::atomic_write::publish_prefixed(&path, &bytes, true, &temporary_prefix, |_| {})
     }
 }
 

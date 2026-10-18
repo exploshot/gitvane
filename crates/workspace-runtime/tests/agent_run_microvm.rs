@@ -864,6 +864,60 @@ fn bundle_accepts_bounded_trusted_resource_settings() {
 }
 
 #[test]
+fn configured_resource_limits_allow_scratch_without_a_setup_image() {
+    const SETTING: &str = "GITVANE_MICROVM_SCRATCH_BYTES";
+    const CHILD: &str = "GITVANE_SCRATCH_CACHE_LIMIT_CHILD";
+    let limit = store::AGENT_ENVIRONMENT_CACHE_BUDGET_BYTES;
+    let max = agents::microvm::backend::MAX_SCRATCH_BYTES;
+    if let Some(case) = std::env::var_os(CHILD) {
+        if case == std::ffi::OsStr::new("over_max") {
+            let error = match configured_resource_limits() {
+                Err(error) => error,
+                Ok(_) => panic!("scratch over backend limit was accepted"),
+            };
+            assert!(matches!(
+                &error,
+                Error::MicroVmRefused {
+                    stage: MicroVmStage::Preflight,
+                    reason: MicroVmRefusal::DiskLimit,
+                }
+            ));
+        } else {
+            let requested = std::env::var(SETTING)
+                .expect("scratch setting")
+                .parse::<u64>()
+                .expect("scratch bytes");
+            assert_eq!(
+                configured_resource_limits().expect("scratch within backend limit").scratch_bytes(),
+                requested
+            );
+        }
+        return;
+    }
+    let cases = [("limit", limit), ("above_cache", limit + 1), ("max", max), ("over_max", max + 1)];
+    let expected = cases.len();
+    let mut tested = 0;
+    for (case, bytes) in cases {
+        let result = Command::new(std::env::current_exe().expect("test executable"))
+            .arg(
+                "agent_run_microvm::configured_resource_limits_allow_scratch_without_a_setup_image",
+            )
+            .arg("--exact")
+            .env(SETTING, bytes.to_string())
+            .env(CHILD, case)
+            .env_remove("GITVANE_MICROVM_VCPUS")
+            .env_remove("GITVANE_MICROVM_MEMORY_BYTES")
+            .env_remove("GITVANE_MICROVM_OUTPUT_BYTES")
+            .env_remove("GITVANE_MICROVM_RUNTIME_SECONDS")
+            .status()
+            .expect("child result");
+        assert!(result.success());
+        tested += 1;
+    }
+    assert_eq!(tested, expected);
+}
+
+#[test]
 fn bundle_refuses_missing_or_invalid_artifacts() {
     #[cfg(target_os = "macos")]
     {

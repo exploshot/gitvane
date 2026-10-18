@@ -1,3 +1,4 @@
+import re
 import unittest
 from pathlib import Path
 from tools.ci.tests.guest_cli_resume import check_guest_cli_resume
@@ -42,6 +43,40 @@ class GuestOutputTests(unittest.TestCase):
         self.assertIn('if (report_step_to(diagnostic, "exec failed") < 0) { _exit(126); }', service)
         redirected = service.split('dup2(error[1], STDERR_FILENO)', 1)[1].split('if (child < 0)', 1)[0]
         self.assertNotIn('report_step(', redirected)
+
+    def test_setup_stage_validates_suffix_after_reserved_prefix(self):
+        service = (ROOT / 'nix/guest-task-service.c').read_text()
+        setup = service.split('static int prepare_setup_workspace(', 1)[1].split(
+            'static int valid_setup_overlay_directory(', 1)[0]
+        self.assertIn('const char *suffix = stage + sizeof(SETUP_STAGE_PREFIX) - 1;', setup)
+        self.assertIn("if (*suffix == '\\0') {", setup)
+        self.assertIn('return setup_mount_failure("stage suffix");', setup)
+        self.assertIn('for (const char *cursor = suffix;', setup)
+        self.assertNotIn('for (const char *cursor = stage;', setup)
+
+    def test_setup_stage_bind_opens_source_inside_mount_namespace(self):
+        service = (ROOT / 'nix/guest-task-service.c').read_text()
+        signature = 'static int prepare_setup_workspace(const struct task *task)\n{'
+        self.assertEqual(service.count(signature), 1)
+        setup = service.split(signature, 1)[1].split('\n}\n', 1)[0]
+        self.assertEqual(setup.count('unshare(CLONE_NEWNS)'), 1)
+        self.assertEqual(setup.count('mount(source, TASK_ROOT, NULL, MS_BIND | MS_REC, NULL)'), 1)
+        stage_open = re.search(r'int (\w+) = open\(path, ([^;]+)\);', setup)
+        descriptor = re.search(
+            r'snprintf\(source, sizeof\(source\), "/proc/self/fd/%d", (\w+)\);', setup
+        )
+        self.assertIsNotNone(stage_open)
+        self.assertIsNotNone(descriptor)
+        self.assertIn('O_NOFOLLOW', stage_open.group(2))
+        self.assertIn('O_DIRECTORY', stage_open.group(2))
+        self.assertEqual(stage_open.group(1), descriptor.group(1))
+        namespace = setup.index('unshare(CLONE_NEWNS)')
+        private = setup.index('mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL)')
+        bind = setup.index('mount(source, TASK_ROOT, NULL, MS_BIND | MS_REC, NULL)')
+        self.assertLess(namespace, private)
+        self.assertLess(private, stage_open.start())
+        self.assertLess(stage_open.end(), descriptor.start())
+        self.assertLess(descriptor.end(), bind)
 
     def test_guest_output_writer_is_nonblocking_framed_and_deadline_bounded(self):
         service = (ROOT / 'nix/guest-task-service.c').read_text()

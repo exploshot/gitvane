@@ -21,19 +21,21 @@ class GuestKernelTests(unittest.TestCase):
         self.assertGreaterEqual(len(selected), 40)
         self.assertTrue({'VIRTIO_MENU', 'VIRTIO_MMIO', 'VIRTIO_PCI', 'VIRTIO_BLK',
                          'VIRTIO_CONSOLE', 'VIRTIO_FS'} <= selected)
-        self.assertIn('VIRTIO_MENU VIRTIO_MMIO VIRTIO_PCI', self.image)
+        self.assertIn('for fragment in ${kernelCommonConfig} ${kernelArchConfig}; do', self.image)
+        self.assertIn('if ! grep -Fqx "$option" .config; then', self.image)
 
     def test_pvh_keeps_hypervisor_guest_parent(self):
         selected = set(re.findall(r'^\s*CONFIG_(\w+)=y$', self.arch, re.MULTILINE))
         self.assertGreaterEqual(len(selected), 10)
         self.assertTrue({'HYPERVISOR_GUEST', 'PVH'} <= selected)
-        self.assertIn('grep -qx "CONFIG_HYPERVISOR_GUEST=y"', self.image)
+        self.assertIn('cat ${kernelCommonConfig} ${kernelArchConfig} > "$out/base/kernel.required.config"', self.image)
+        self.assertIn('python3 ${./verify-guest-kernel.py} "$out/base/kernel"', self.image)
 
     def test_virtio_rng_is_available_on_both_vmm_paths(self):
         selected = set(re.findall(r'^\s*CONFIG_(\w+)=y$', self.common, re.MULTILINE))
         self.assertGreaterEqual(len(selected), 40)
         self.assertTrue({'HW_RANDOM', 'HW_RANDOM_VIRTIO', 'VIRTIO_MENU', 'VIRTIO_PCI'} <= selected)
-        self.assertIn('HW_RANDOM HW_RANDOM_VIRTIO', self.image)
+        self.assertIn('cat ${kernelCommonConfig} ${kernelArchConfig} > "$out/base/kernel.required.config"', self.image)
         features = (ROOT / 'Cargo.toml').read_text()
         self.assertIn('"VZEntropyDeviceConfiguration"', features)
         self.assertIn('"VZVirtioEntropyDeviceConfiguration"', features)
@@ -60,10 +62,13 @@ class GuestKernelTests(unittest.TestCase):
         self.assertIsNotNone(spec.loader)
         validator = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(validator)
-        options = re.search(r'for option in ([A-Z0-9_ ]+); do', self.image)
-        self.assertIsNotNone(options)
-        self.assertGreater(len(options.group(1).split()), 0)
-        self.assertEqual(set(options.group(1).split()), validator.KERNEL_COMMON_OPTIONS)
+        selected_common = set(re.findall(r'^\s*CONFIG_(\w+)=y$', self.common, re.MULTILINE))
+        self.assertGreaterEqual(len(selected_common), 40)
+        self.assertGreater(len(validator.KERNEL_COMMON_OPTIONS), 0)
+        self.assertEqual(selected_common, validator.KERNEL_COMMON_OPTIONS)
+        self.assertIn('cat ${kernelCommonConfig} ${kernelArchConfig} > "$out/base/kernel.required.config"', self.image)
+        self.assertIn('for name, value in sorted(required.items()):',
+                      (ROOT / 'nix/verify-guest-kernel.py').read_text())
         self.assertGreater(len(validator.KERNEL_ARCH_OPTIONS), 0)
         self.assertEqual(set(validator.KERNEL_ARCH_OPTIONS), validator.ARCHITECTURES)
         x86, arm = self.arch.split("'' else ''", 1)

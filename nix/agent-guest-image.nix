@@ -26,6 +26,8 @@ let
   previewGid = 1000;
   previewScratchMode = "0700";
   temporaryMode = "1777";
+  scratchMagicOffset = 1080;
+  scratchMagicHex = "53ef";
   claudeCode = pkgsUnstable.claude-code.overrideAttrs (_: { doInstallCheck = false; });
   codex = pkgsUnstable.codex;
   commandPackages = {
@@ -114,6 +116,8 @@ let
     CONFIG_CGROUPS=y
     CONFIG_CGROUP_PIDS=y
     CONFIG_MEMCG=y
+    CONFIG_NAMESPACES=y
+    CONFIG_IKCONFIG=y
     CONFIG_BINFMT_ELF=y
     CONFIG_BINFMT_SCRIPT=y
     CONFIG_NET=y
@@ -195,7 +199,7 @@ let
   kernelBase = pkgs.linuxManualConfig {
     inherit (pkgs.linux) version src modDirVersion;
     configfile = kernelConfig;
-    config = { CONFIG_MODULES = "n"; };
+    config = { CONFIG_MODULES = "n"; CONFIG_NAMESPACES = "y"; CONFIG_IKCONFIG = "y"; };
   };
   kernel = kernelBase.overrideAttrs (previous: {
     postInstall = (previous.postInstall or "") + lib.optionalString (system == "x86_64-linux") ''
@@ -254,44 +258,22 @@ let
       rootPaths = [ runtime.package ] ++ (runtime.extraPackages or [ ]);
     };
   }) layerRuntimes;
-  init = pkgs.writeScript "gitvane-guest-init" ''
+  runtimeMount = pkgs.writeScript "gitvane-runtime-mount" ''
     #!${busybox}/bin/sh
     set -eu
-    stage=devtmpfs
-    trap 'status=$?; if [ "$status" -ne 0 ]; then printf "gitvane-init: failed at %s (exit %s)\n" "$stage" "$status" >&2; fi' EXIT
-    ${busybox}/bin/mount -t devtmpfs devtmpfs /dev
-    exec </dev/console >/dev/console 2>&1
-    step() {
-      stage="$1"
-      printf 'gitvane-init: %s\n' "$stage"
-    }
-    step devtmpfs
-    step proc
-    ${busybox}/bin/mount -t proc proc /proc
-    step root-read-only
-    ${busybox}/bin/mount -o remount,ro /
-    step sysfs
-    ${busybox}/bin/mount -t sysfs sysfs /sys
-    step cgroup
-    ${busybox}/bin/mkdir -p /sys/fs/cgroup
-    ${busybox}/bin/mount -t cgroup2 none /sys/fs/cgroup
-    printf '+pids +memory' > /sys/fs/cgroup/cgroup.subtree_control
-    step loopback
-    ${busybox}/bin/ip link set lo up
-    step scratch-format
-    ${pkgs.e2fsprogs}/bin/mkfs.ext4 -F -q /dev/vdb
+    step() { printf 'gitvane-runtime: %s\n' "$1"; }
+    scratchMagic=$(${busybox}/bin/dd if=/dev/vdb bs=1 skip=${toString scratchMagicOffset} count=2 2>/dev/null | ${busybox}/bin/od -An -tx1 | ${busybox}/bin/tr -d '[:space:]')
+    if [ "$scratchMagic" = "${scratchMagicHex}" ]; then
+      step scratch-restore
+    else
+      step scratch-format
+      ${pkgs.e2fsprogs}/bin/mkfs.ext4 -F -q /dev/vdb
+    fi
     step scratch-mount
     ${busybox}/bin/mount -t ext4 /dev/vdb /scratch
     step scratch-permissions
     ${busybox}/bin/chown ${toString previewUid}:${toString previewGid} /scratch
     ${busybox}/bin/chmod ${previewScratchMode} /scratch
-    step run-tmpfs
-    ${busybox}/bin/mount -t tmpfs tmpfs /run
-    step tmp-tmpfs
-    ${busybox}/bin/mount -t tmpfs tmpfs /tmp
-    ${busybox}/bin/chmod ${temporaryMode} /tmp
-    step runtime-directory
-    ${busybox}/bin/mkdir -p /run/gitvane
     step store-overlay
     ${busybox}/bin/mkdir -p /run/gitvane/base-store /scratch/store-upper /scratch/store-work /scratch/nix-var
     ${busybox}/bin/mount --bind /scratch/nix-var /nix/var
@@ -339,6 +321,39 @@ let
         fi
       '') layerRuntimes}
     fi
+    ${busybox}/bin/touch /run/gitvane/runtime-ready
+  '';
+  init = pkgs.writeScript "gitvane-guest-init" ''
+    #!${busybox}/bin/sh
+    set -eu
+    stage=devtmpfs
+    trap 'status=$?; if [ "$status" -ne 0 ]; then printf "gitvane-init: failed at %s (exit %s)\n" "$stage" "$status" >&2; fi' EXIT
+    ${busybox}/bin/mount -t devtmpfs devtmpfs /dev
+    exec </dev/console >/dev/console 2>&1
+    step() {
+      stage="$1"
+      printf 'gitvane-init: %s\n' "$stage"
+    }
+    step devtmpfs
+    step proc
+    ${busybox}/bin/mount -t proc proc /proc
+    step root-read-only
+    ${busybox}/bin/mount -o remount,ro /
+    step sysfs
+    ${busybox}/bin/mount -t sysfs sysfs /sys
+    step cgroup
+    ${busybox}/bin/mkdir -p /sys/fs/cgroup
+    ${busybox}/bin/mount -t cgroup2 none /sys/fs/cgroup
+    printf '+pids +memory' > /sys/fs/cgroup/cgroup.subtree_control
+    step loopback
+    ${busybox}/bin/ip link set lo up
+    step run-tmpfs
+    ${busybox}/bin/mount -t tmpfs tmpfs /run
+    step tmp-tmpfs
+    ${busybox}/bin/mount -t tmpfs tmpfs /tmp
+    ${busybox}/bin/chmod ${temporaryMode} /tmp
+    step runtime-directory
+    ${busybox}/bin/mkdir -p /run/gitvane
     step worktree-virtiofs
     ${busybox}/bin/mount -t virtiofs gitvane-worktree /worktree
     export HOME=/run/gitvane
@@ -369,12 +384,13 @@ pkgs.stdenvNoCC.mkDerivation {
   nativeBuildInputs = [ pkgs.squashfsTools pkgs.python3 ] ++ lib.optional ptraceSmoke pkgs.proot;
   buildPhase = ''
     export LC_ALL=C
-    for option in CGROUPS CGROUP_PIDS MEMCG DEVTMPFS EXT4_FS FUSE_FS HW_RANDOM HW_RANDOM_VIRTIO MISC_FILESYSTEMS OVERLAY_FS PCI PROC_FS SQUASHFS SQUASHFS_XZ SYSFS TMPFS VIRTIO VIRTIO_BLK VIRTIO_CONSOLE VIRTIO_FS VIRTIO_MENU VIRTIO_MMIO VIRTIO_PCI VSOCKETS VIRTIO_VSOCKETS; do
-      grep -qx "CONFIG_$option=y" ${kernel.configfile}
+    for fragment in ${kernelCommonConfig} ${kernelArchConfig}; do
+      while IFS= read -r option; do
+        case "$option" in
+          CONFIG_*=y|'# CONFIG_'*' is not set') grep -Fqx "$option" ${kernel.configfile} ;;
+        esac
+      done < "$fragment"
     done
-    grep -qx '# CONFIG_MODULES is not set' ${kernel.configfile}
-    ${lib.optionalString (system == "x86_64-linux") ''grep -qx "CONFIG_HYPERVISOR_GUEST=y" ${kernel.configfile}''}
-    ${lib.optionalString (system == "x86_64-linux") ''grep -qx "CONFIG_PVH=y" ${kernel.configfile}''}
     mkdir -p root/nix/store root/nix/var root/bin root/sbin root/etc/gitvane root/proc root/sys root/dev root/run root/tmp root/worktree root/scratch layers
     LC_ALL=C sort ${baseClosure}/store-paths | while IFS= read -r storePath; do
       cp -a --no-preserve=ownership "$storePath" root/nix/store/
@@ -390,6 +406,8 @@ pkgs.stdenvNoCC.mkDerivation {
     cp ${./egress-timeouts.json} root/etc/gitvane/egress-timeouts.json
     cp ${init} root/init
     chmod 0555 root/init
+    cp ${runtimeMount} root/etc/gitvane/runtime-mount
+    chmod 0555 root/etc/gitvane/runtime-mount
     cp ${startService} root/etc/gitvane/start-service
     chmod 0555 root/etc/gitvane/start-service
     cat > root/etc/inittab <<'INITTAB'
@@ -496,6 +514,8 @@ PY
     mkdir -p "$out/base" "$out/layers"
     cp ${kernelImage} "$out/base/kernel"
     cp ${kernel.configfile} "$out/base/kernel.config"
+    cat ${kernelCommonConfig} ${kernelArchConfig} > "$out/base/kernel.required.config"
+    python3 ${./verify-guest-kernel.py} "$out/base/kernel" "$out/base/kernel.config" "$out/base/kernel.required.config"
     cp rootfs.squashfs "$out/base/rootfs.squashfs"
     cp size-report.json "$out/base/size-report.json"
     for layer in layers/*; do
@@ -517,5 +537,6 @@ manifest['rootfsUncompressedBytes'] = report['rootfsBytes']
 manifest['rootfsShippedBytes'] = report['shippedBytes']
 (destination / 'manifest.json').write_text(json.dumps(manifest, sort_keys=True, separators=(',', ':')) + '\n')
 PY
+    python3 ${./verify-guest-kernel.py} "$out/base/kernel" "$out/base/kernel.config" "$out/base/kernel.required.config" "$out/base/manifest.json"
   '';
 }

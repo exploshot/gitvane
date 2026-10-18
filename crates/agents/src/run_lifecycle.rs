@@ -674,7 +674,7 @@ pub struct RunContext {
     pub lane_launch: Option<LaneLaunch>,
     pub guest_mcp: Option<GuestMcpAdmission>,
     pub environment: Option<AgentEnvironmentRun>,
-    pub restored_environment_key: Option<String>,
+    pub restored_environment_key: Option<store::SelectedAgentEnvironmentSnapshot>,
 }
 
 pub struct AgentEnvironmentRun {
@@ -718,6 +718,36 @@ impl PreparedEnvironmentKey {
 }
 
 impl AgentEnvironmentRun {
+    pub fn ensure_setup_cache_capacity(&self, scratch_bytes: u64) -> Result<()> {
+        let cache_bytes = self.cache.budget_bytes();
+        if !self.setup.is_empty() && scratch_bytes > cache_bytes {
+            return Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Preflight,
+                reason: MicroVmRefusal::ScratchCacheLimit {
+                    requested_bytes: scratch_bytes,
+                    cache_bytes,
+                },
+            });
+        }
+        Ok(())
+    }
+
+    pub fn scratch_snapshot_key(snapshot_key: &str, scratch_bytes: u64) -> String {
+        use sha2::{Digest, Sha256};
+
+        const SCRATCH_KEY_DOMAIN: &[u8] = b"gitvane-agent-environment-scratch-v1\0";
+        let mut digest = Sha256::new();
+        digest.update(SCRATCH_KEY_DOMAIN);
+        digest.update(snapshot_key.as_bytes());
+        digest.update(scratch_bytes.to_be_bytes());
+        format!("{:x}", digest.finalize())
+    }
+
+    pub fn with_scratch_capacity(mut self, scratch_bytes: u64) -> Self {
+        self.snapshot_key = Self::scratch_snapshot_key(&self.snapshot_key, scratch_bytes);
+        self
+    }
+
     pub fn staged_directory_name(&self) -> Result<&str> {
         const PREFIX: &str = ".gitvane-setup-";
         self.staged_inputs
@@ -788,14 +818,17 @@ impl AgentEnvironmentRun {
         Ok(self)
     }
 
-    pub fn setup_required(&self, restored_key: Option<&str>) -> Result<bool> {
-        let Some(restored_key) = restored_key else {
+    pub fn setup_required(
+        &self,
+        restored: Option<&store::SelectedAgentEnvironmentSnapshot>,
+    ) -> Result<bool> {
+        let Some(restored) = restored else {
             return Ok(true);
         };
-        if restored_key != self.snapshot_key.as_str() || !self.cache.contains(&self.snapshot_key)? {
-            return Err(run_error(AgentRunError::EnvironmentRestoreUnavailable));
+        if restored.key() != self.snapshot_key.as_str() {
+            return Ok(true);
         }
-        Ok(!self.cache.setup_recorded(&self.snapshot_key)?)
+        Ok(!self.cache.selected_snapshot_available(restored)?)
     }
 }
 

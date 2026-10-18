@@ -4,6 +4,8 @@ use shared_types::flow::{FlowExecution, FlowExecutionState, FlowPackage};
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
+#[cfg(feature = "test-support")]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 #[cfg(feature = "test-support")]
 use tokio::sync::Notify;
@@ -29,7 +31,10 @@ pub struct FlowService {
 
 #[cfg(feature = "test-support")]
 pub struct FlowCheckpointBarrier {
+    pub published: Notify,
+    pub release: Notify,
     pub decision_waiting: Notify,
+    pub pause_published: AtomicBool,
 }
 
 struct Driver {
@@ -172,6 +177,23 @@ impl FlowService {
         self
     }
 
+    #[cfg(feature = "test-support")]
+    async fn pause_published_checkpoint(&self, execution: &FlowExecution, driven: &Result<()>) {
+        if driven.is_ok()
+            && matches!(
+                execution.state,
+                FlowExecutionState::WaitingReview
+                    | FlowExecutionState::WaitingDelivery
+                    | FlowExecutionState::WaitingGateRetry
+            )
+            && let Some(barrier) = &self.checkpoint_barrier
+            && barrier.pause_published.swap(false, Ordering::AcqRel)
+        {
+            barrier.published.notify_one();
+            barrier.release.notified().await;
+        }
+    }
+
     async fn unavailable_execution(&self, id: String) -> Result<FlowExecution> {
         let mut execution = self.store.get_flow_execution(id).await?;
         if execution.state == FlowExecutionState::Unavailable {
@@ -245,6 +267,8 @@ impl FlowService {
             now_ms()?,
         )
         .await;
+        #[cfg(feature = "test-support")]
+        self.pause_published_checkpoint(&execution, &driven).await;
         let settled = self.settle_drive(execution, driven).await;
         driver.acknowledge(&settled);
         settled
@@ -326,26 +350,27 @@ impl FlowService {
                 Ok(lock)
             }
             None if waiting => {
+                let Some(driver) = active else {
+                    return Err(rejected(FlowRejection::Checkpoint));
+                };
                 #[cfg(feature = "test-support")]
                 if let Some(barrier) = &self.checkpoint_barrier {
                     barrier.decision_waiting.notify_one();
                 }
-                if let Some(driver) = active {
-                    let mut finished = driver.finished.subscribe();
-                    drop(driver);
-                    loop {
-                        match *finished.borrow_and_update() {
-                            Some(true) => break,
-                            Some(false) => {
-                                return Err(rejected(FlowRejection::ExecutionUnavailable));
-                            }
-                            None => {}
+                let mut finished = driver.finished.subscribe();
+                drop(driver);
+                loop {
+                    match *finished.borrow_and_update() {
+                        Some(true) => break,
+                        Some(false) => {
+                            return Err(rejected(FlowRejection::ExecutionUnavailable));
                         }
-                        finished
-                            .changed()
-                            .await
-                            .map_err(|_| rejected(FlowRejection::ExecutionUnavailable))?;
+                        None => {}
                     }
+                    finished
+                        .changed()
+                        .await
+                        .map_err(|_| rejected(FlowRejection::ExecutionUnavailable))?;
                 }
                 self.store.wait_for_flow_execution_driver_lock(id.to_owned()).await
             }
@@ -416,6 +441,8 @@ impl FlowService {
             )
             .await
         };
+        #[cfg(feature = "test-support")]
+        self.pause_published_checkpoint(&execution, &driven).await;
         let settled = self.settle_drive(execution, driven).await;
         driver.acknowledge(&settled);
         settled

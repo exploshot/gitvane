@@ -22,7 +22,7 @@ use agents::microvm::preview::{
 use agents::microvm::session::{DevicePlanRequest, SessionArtifactFiles, SessionArtifacts};
 use agents::microvm::task_protocol::MAX_PROCESS_CAP;
 use sha2::{Digest, Sha256};
-use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage};
+use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage};
 use shared_types::microvm::{GuestArchitecture, GuestExit};
 use shared_types::preview::{GuestLiveness, PreviewGuestLimits};
 use std::fs;
@@ -36,8 +36,13 @@ const KERNEL_BYTES: &[u8] = b"kernel image";
 const BASE_BYTES: &[u8] = b"base";
 const LAYER_BYTES: &[u8] = b"cached layer";
 const SCRATCH_BYTES: &[u8] = b"scratch";
+const CHANGED_SCRATCH_BYTES: &[u8] = b"scratcx";
+#[cfg(target_os = "macos")]
+const MODIFIED_SCRATCH_BYTE: u8 = 1;
 const CHANGED_LAYER_BYTES: &[u8] = b"changed cached layer";
 const TIMING_SAMPLE: Duration = Duration::from_millis(17);
+const PREALLOCATED_SCRATCH_BYTES: u64 = 4 * 1024 * 1024;
+const STAT_BLOCK_BYTES: u64 = 512;
 
 #[test]
 fn user_layer_occupies_single_slot_after_optional_builder() {
@@ -105,6 +110,156 @@ fn snapshot_key_changes_with_layer_digest_and_ignores_task_paths() {
         .expect("read-only share plan")
         .snapshot_key();
     assert_ne!(read_only, second);
+}
+
+#[test]
+fn snapshot_key_includes_scratch_source_digest() {
+    let (root, spec) = fixture();
+    let first = DevicePlan::from_spec(&spec).expect("first plan").snapshot_key();
+    fs::write(root.path().join("scratch"), CHANGED_SCRATCH_BYTES).expect("change scratch source");
+    let changed = DevicePlan::from_spec(&spec).expect("changed plan").snapshot_key();
+    assert_ne!(first, changed);
+}
+
+#[test]
+fn preallocated_blank_scratch_pins_without_a_second_quota() {
+    let (root, _) = fixture();
+    let fixture_path = root.path().canonicalize().expect("canonical fixture");
+    let base_path = fixture_path.join("base");
+    fs::set_permissions(&base_path, fs::Permissions::from_mode(0o444)).expect("read-only base");
+    let scratch_root_path = fixture_path.join("scratch-root");
+    fs::create_dir(&scratch_root_path).expect("scratch root");
+    fs::set_permissions(&scratch_root_path, fs::Permissions::from_mode(0o700))
+        .expect("private scratch root");
+    let scratch_root = ScratchRoot::new(scratch_root_path).expect("scratch root");
+    let session_id = MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session");
+    let scratch = ScratchLayer::create(
+        &session_id,
+        &scratch_root,
+        &BaseImage::new(base_path.clone(), Sha256::digest(BASE_BYTES).into()),
+        ScratchQuota::new(PREALLOCATED_SCRATCH_BYTES).expect("quota"),
+    )
+    .expect("preallocated scratch");
+    let zeroes = vec![0_u8; PREALLOCATED_SCRATCH_BYTES as usize];
+    fs::OpenOptions::new()
+        .write(true)
+        .open(scratch.scratch_path())
+        .expect("scratch")
+        .write_all(&zeroes)
+        .expect("allocated zeroes");
+    let spec = BackendSpec::new(
+        session_id,
+        arch(),
+        GuestArtifacts {
+            kernel: fixture_path.join("kernel"),
+            kernel_sha256: Sha256::digest(KERNEL_BYTES).into(),
+            kernel_bytes: KERNEL_BYTES.len() as u64,
+            base_disk: base_path,
+            base_disk_sha256: Sha256::digest(BASE_BYTES).into(),
+            base_disk_bytes: BASE_BYTES.len() as u64,
+            scratch_disk: scratch.scratch_path(),
+        },
+        fixture_path.join("share"),
+        GuestResources {
+            vcpus: MIN_VCPUS,
+            memory_bytes: MIN_MEMORY_BYTES,
+            scratch_bytes: PREALLOCATED_SCRATCH_BYTES,
+        },
+    )
+    .expect("spec");
+    let allocated = fs::metadata(scratch.scratch_path()).expect("scratch allocation").blocks()
+        * STAT_BLOCK_BYTES;
+    assert!(allocated >= PREALLOCATED_SCRATCH_BYTES);
+
+    let first = DevicePlan::from_spec(&spec).expect("cold plan");
+    assert_eq!(first.scratch_source().metadata().expect("pin").len(), PREALLOCATED_SCRATCH_BYTES);
+    assert!(
+        first.scratch_source().metadata().expect("pin allocation").blocks() * STAT_BLOCK_BYTES
+            < PREALLOCATED_SCRATCH_BYTES
+    );
+
+    fs::OpenOptions::new()
+        .write(true)
+        .open(scratch.scratch_path())
+        .expect("scratch")
+        .write_all(b"dirty")
+        .expect("dirty scratch");
+    scratch.reset_environment().expect("restore fallback reset");
+    fs::OpenOptions::new()
+        .write(true)
+        .open(scratch.scratch_path())
+        .expect("reset scratch")
+        .write_all(&zeroes)
+        .expect("reset allocated zeroes");
+    let fallback = DevicePlan::from_spec(&spec).expect("cold fallback plan");
+    assert_eq!(first.scratch_digest(), fallback.scratch_digest());
+    assert!(
+        fallback.scratch_source().metadata().expect("fallback pin allocation").blocks()
+            * STAT_BLOCK_BYTES
+            < PREALLOCATED_SCRATCH_BYTES
+    );
+    assert!(scratch.discard().expect("discard").is_empty());
+}
+
+#[test]
+fn restored_setup_uses_the_published_image_without_a_new_scratch_copy() {
+    let (root, spec) = fixture();
+    let published = root.path().join("published.img");
+    fs::write(&published, SCRATCH_BYTES).expect("published image");
+    let source = fs::File::open(&published).expect("open published image");
+    let share = fs::File::open(root.path().join("share")).expect("open share");
+    let plan = DevicePlan::from_spec_with_restored_source(&spec, &share, &source)
+        .expect("restored source plan");
+    assert_eq!(
+        plan.scratch_source().metadata().expect("source identity").ino(),
+        source.metadata().expect("published identity").ino()
+    );
+    fs::remove_file(published).expect("evict published image");
+    fs::write(root.path().join("scratch"), CHANGED_SCRATCH_BYTES).expect("change run scratch");
+    let expected: [u8; 32] = Sha256::digest(SCRATCH_BYTES).into();
+    assert_eq!(plan.scratch_digest(), expected);
+    assert_eq!(plan.scratch_source().metadata().expect("held source").nlink(), 0);
+}
+
+#[test]
+fn changed_published_source_after_scratch_copy_is_unavailable_for_restore() {
+    let (root, spec) = fixture();
+    let published = root.path().join("published.img");
+    fs::write(&published, SCRATCH_BYTES).expect("published image");
+    let source = fs::File::open(&published).expect("open published image");
+    let share = fs::File::open(root.path().join("share")).expect("open share");
+    fs::write(&published, CHANGED_SCRATCH_BYTES).expect("change published image after copy");
+    let error = DevicePlan::from_spec_with_restored_source(&spec, &share, &source)
+        .err()
+        .expect("changed source must refuse restore");
+    assert!(matches!(
+        error,
+        Error::AgentRun { reason: AgentRunError::EnvironmentRestoreUnavailable }
+    ));
+    assert_eq!(fs::read(root.path().join("scratch")).expect("copied image"), SCRATCH_BYTES);
+}
+
+#[test]
+fn unreadable_published_source_digest_is_unavailable_for_restore() {
+    let (root, _) = fixture();
+    let source = fs::File::open(root.path().join("share")).expect("unreadable source");
+    let source_bytes = source.metadata().expect("source size").len();
+    assert!(source_bytes > 0);
+    fs::OpenOptions::new()
+        .write(true)
+        .open(root.path().join("scratch"))
+        .expect("scratch")
+        .set_len(source_bytes)
+        .expect("scratch size");
+    let spec = fixture_spec(&root, source_bytes);
+    let share = fs::File::open(root.path().join("share")).expect("open share");
+    let error = DevicePlan::from_spec_with_restored_source(&spec, &share, &source)
+        .err()
+        .expect("unreadable source must refuse restore");
+    assert!(matches!(
+        error,
+        Error::AgentRun { reason: AgentRunError::EnvironmentRestoreUnavailable }
+    ));
 }
 
 #[test]
@@ -204,6 +359,7 @@ fn macos_template_storage_excludes_task_material_and_publishes_once() {
     assert_eq!(scratch_paths.len(), 1);
     let attached = fs::read(scratch_paths[0]).expect("attached pristine scratch");
     assert_eq!(attached.len(), TASK_SECRET.len());
+    assert_eq!(attached.as_slice(), SCRATCH_BYTES);
     assert!(!attached.windows(TASK_SECRET.len()).any(|part| part == TASK_SECRET));
     drop(staged_scratch);
     drop(staged_artifacts);
@@ -213,6 +369,7 @@ fn macos_template_storage_excludes_task_material_and_publishes_once() {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("state mode");
         let scratch = fs::read(pending.path().join(TEMPLATE_SCRATCH)).expect("pristine scratch");
         assert_eq!(scratch.len(), TASK_SECRET.len());
+        assert_eq!(scratch.as_slice(), SCRATCH_BYTES);
         assert!(!scratch.windows(TASK_SECRET.len()).any(|part| part == TASK_SECRET));
         let state = fs::read(path).expect("pristine state");
         assert!(state.len() >= TASK_NONCE.len());
@@ -239,10 +396,108 @@ fn macos_template_storage_excludes_task_material_and_publishes_once() {
     ));
     let published = fs::read(snapshot.join(TEMPLATE_SCRATCH)).expect("published scratch");
     assert!(published.len() >= TASK_SECRET.len());
+    assert_eq!(published.as_slice(), SCRATCH_BYTES);
     assert!(!published.windows(TASK_SECRET.len()).any(|part| part == TASK_SECRET));
     let state = fs::read(snapshot.join(TEMPLATE_STATE)).expect("published state");
     assert!(state.len() >= TASK_NONCE.len());
     assert!(!state.windows(TASK_NONCE.len()).any(|part| part == TASK_NONCE));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn restored_setup_survives_macos_backend_launch_preparation() {
+    use agents::microvm::backend::{
+        macos_snapshot_for_plan_for_test, macos_template_setup_kind_for_test,
+        prepare_macos_launch_scratch_for_test,
+    };
+
+    const TEMPLATE_SCRATCH: &str = "scratch.raw";
+    let (root, spec) = fixture();
+    let template = root.path().join("template");
+    fs::create_dir(&template).expect("template directory");
+    let restored: Vec<u8> = (0..SCRATCH_BYTES.len()).map(|index| index as u8).collect();
+    fs::write(template.join(TEMPLATE_SCRATCH), &restored).expect("template setup image");
+    fs::set_permissions(template.join(TEMPLATE_SCRATCH), fs::Permissions::from_mode(0o600))
+        .expect("private template setup image");
+    let scratch = root.path().join("scratch");
+    fs::write(&scratch, &restored).expect("restored setup image");
+    let source_path = root.path().join("published.img");
+    fs::write(&source_path, &restored).expect("published setup image");
+    let source = fs::File::open(source_path).expect("open published setup image");
+    let share = fs::File::open(root.path().join("share")).expect("open share");
+    let plan = DevicePlan::from_spec_with_restored_source(&spec, &share, &source)
+        .expect("restored setup plan");
+    assert!(macos_snapshot_for_plan_for_test(&plan).expect("snapshot selection").is_none());
+    assert_eq!(
+        macos_template_setup_kind_for_test(&plan, &template).expect("matching setup"),
+        VmStartKind::Restore
+    );
+    fs::write(&scratch, SCRATCH_BYTES).expect("fresh run scratch");
+    prepare_macos_launch_scratch_for_test(&plan, &template).expect("launch preparation");
+    assert_eq!(fs::read(&scratch).expect("launch disk"), restored);
+    fs::write(&scratch, SCRATCH_BYTES).expect("mutate run disk");
+    assert_eq!(fs::read(template.join(TEMPLATE_SCRATCH)).expect("template disk"), restored);
+    fs::write(template.join(TEMPLATE_SCRATCH), SCRATCH_BYTES).expect("changed template setup");
+    assert_eq!(
+        macos_template_setup_kind_for_test(&plan, &template).expect("mismatched setup"),
+        VmStartKind::ColdBootFallback(
+            agents::microvm::backend::SnapshotFallbackReason::SetupDiskMismatch
+        )
+    );
+    fs::write(template.join(TEMPLATE_SCRATCH), &restored).expect("restore template setup");
+    assert_eq!(
+        macos_template_setup_kind_for_test(&plan, &template).expect("checked setup"),
+        VmStartKind::Restore
+    );
+    fs::write(template.join(TEMPLATE_SCRATCH), SCRATCH_BYTES)
+        .expect("change template after setup check");
+    fs::write(&scratch, &restored).expect("original restored scratch");
+    assert_eq!(
+        prepare_macos_launch_scratch_for_test(&plan, &template).expect("late template fallback"),
+        VmStartKind::ColdBootFallback(
+            agents::microvm::backend::SnapshotFallbackReason::SetupDiskMismatch
+        )
+    );
+    assert_eq!(fs::read(&scratch).expect("fallback scratch"), restored);
+    fs::write(&scratch, SCRATCH_BYTES).expect("fresh scratch");
+    let fresh_plan = DevicePlan::from_spec(&spec).expect("fresh plan");
+    assert_ne!(plan.snapshot_key(), fresh_plan.snapshot_key());
+    prepare_macos_launch_scratch_for_test(&fresh_plan, &template).expect("fresh preparation");
+    assert_eq!(fs::read(&scratch).expect("fresh launch disk"), SCRATCH_BYTES.to_vec());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn blank_scratch_source_is_preserved_across_macos_snapshot_restore() {
+    use agents::microvm::backend::{
+        SnapshotFallbackReason, macos_template_setup_kind_for_test,
+        prepare_macos_launch_scratch_for_test,
+    };
+
+    const TEMPLATE_SCRATCH: &str = "scratch.raw";
+    let (root, spec) = fixture();
+    let blank = vec![0_u8; SCRATCH_BYTES.len()];
+    let scratch = root.path().join("scratch");
+    fs::write(&scratch, &blank).expect("blank scratch source");
+    let plan = DevicePlan::from_spec(&spec).expect("blank plan");
+    let template = root.path().join("template");
+    fs::create_dir(&template).expect("template directory");
+    fs::write(template.join(TEMPLATE_SCRATCH), &blank).expect("template image");
+    fs::set_permissions(template.join(TEMPLATE_SCRATCH), fs::Permissions::from_mode(0o600))
+        .expect("private template image");
+    assert_eq!(
+        macos_template_setup_kind_for_test(&plan, &template).expect("matching blank image"),
+        VmStartKind::Restore
+    );
+    prepare_macos_launch_scratch_for_test(&plan, &template).expect("restore preparation");
+    assert_eq!(fs::read(&scratch).expect("attached scratch"), blank);
+    let mut different = blank.clone();
+    different[0] = MODIFIED_SCRATCH_BYTE;
+    fs::write(template.join(TEMPLATE_SCRATCH), different).expect("change template image");
+    assert_eq!(
+        macos_template_setup_kind_for_test(&plan, &template).expect("different digest"),
+        VmStartKind::ColdBootFallback(SnapshotFallbackReason::BlankScratchDigestMismatch)
+    );
 }
 
 #[test]
@@ -316,7 +571,7 @@ fn every_vm_launch_path_attaches_installed_layer() {
     let production_paths = source_paths
         .iter()
         .map(|(source, expected)| {
-            let actual = source.matches(".device_plan(").count();
+            let actual = source.matches(".device_plan(DevicePlanRequest {").count();
             assert_eq!(actual, *expected);
             actual
         })
@@ -337,6 +592,7 @@ fn every_vm_launch_path_attaches_installed_layer() {
                     scratch_bytes: SCRATCH_BYTES.len() as u64,
                 },
                 held_share: held,
+                restored_source: None,
                 read_only_share: read_only,
             })
             .expect(path);
@@ -451,28 +707,28 @@ fn fixture() -> (TempDir, BackendSpec) {
     std::fs::write(&base, BASE_BYTES).expect("base");
     std::fs::write(&scratch, SCRATCH_BYTES).expect("scratch");
     std::fs::create_dir(&share).expect("share");
+    let spec = fixture_spec(&root, SCRATCH_BYTES.len() as u64);
+    (root, spec)
+}
+
+fn fixture_spec(root: &TempDir, scratch_bytes: u64) -> BackendSpec {
     let digest: [u8; 32] = Sha256::digest(KERNEL_BYTES).into();
-    let spec = BackendSpec::new(
+    BackendSpec::new(
         MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session"),
         arch(),
         GuestArtifacts {
-            kernel,
+            kernel: root.path().join("kernel"),
             kernel_sha256: digest,
             kernel_bytes: KERNEL_BYTES.len() as u64,
-            base_disk: base,
+            base_disk: root.path().join("base"),
             base_disk_sha256: Sha256::digest(BASE_BYTES).into(),
             base_disk_bytes: BASE_BYTES.len() as u64,
-            scratch_disk: scratch,
+            scratch_disk: root.path().join("scratch"),
         },
-        share,
-        GuestResources {
-            vcpus: MIN_VCPUS,
-            memory_bytes: MIN_MEMORY_BYTES,
-            scratch_bytes: SCRATCH_BYTES.len() as u64,
-        },
+        root.path().join("share"),
+        GuestResources { vcpus: MIN_VCPUS, memory_bytes: MIN_MEMORY_BYTES, scratch_bytes },
     )
-    .expect("spec");
-    (root, spec)
+    .expect("spec")
 }
 
 #[test]
@@ -640,6 +896,16 @@ fn guest_image_installs_init_applet_and_reports_task_service_lifecycle() {
     assert!(image.contains("::once:/etc/gitvane/start-service task /bin/gitvane-task-service"));
     assert!(image.contains("gitvane-service: %s start"));
     assert!(image.contains("gitvane-service: %s failure %s"));
+}
+
+#[test]
+fn guest_image_enables_mount_namespaces_for_setup_overlay() {
+    let image = include_str!("../../../../nix/agent-guest-image.nix");
+    let service = include_str!("../../../../nix/guest-task-service.c");
+    assert!(service.contains("unshare(CLONE_NEWNS)"));
+    assert!(image.lines().any(|line| line.trim() == "CONFIG_NAMESPACES=y"));
+    assert!(image.contains("for fragment in ${kernelCommonConfig} ${kernelArchConfig}; do"));
+    assert!(image.contains("grep -Fqx \"$option\" ${kernel.configfile}"));
 }
 
 #[test]

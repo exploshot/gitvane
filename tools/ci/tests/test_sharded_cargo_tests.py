@@ -44,10 +44,11 @@ class ShardedCargoTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'cargo test --no-run exited 101'):
                 shards.prepare('unused.json', 'workspace')
         self.assertEqual(stderr.getvalue(), rendered)
-        self.assertEqual(launch.call_args.args[0], [
-            sys.executable, str(shards.SNAPSHOT), 'test', '--locked', '--workspace',
-            '--no-fail-fast', '--no-run', '--message-format=json',
-        ])
+        launch.assert_called_once_with(
+            [sys.executable, str(shards.SNAPSHOT), 'test', '--locked',
+             '--workspace', '--no-fail-fast', '--no-run',
+             '--message-format=json'],
+            stdout=shards.subprocess.PIPE, text=True)
 
     def test_copy_root_is_shared_with_ci_and_cache_is_unmounted(self):
         root = SCRIPT.parents[2]

@@ -326,6 +326,18 @@ pub(crate) fn conditional() {}
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['agents'],
         )
+        mac_names = module.source_parser().target_tests(tests / 'main.rs', 'aarch64-apple-darwin')
+        self.assertGreater(len(mac_names), 0)
+        self.assertEqual(len(mac_names), module.MACOS_CONSOLIDATED_TESTS['agents'])
+        self.assertEqual(module.source_parser().digest(mac_names, 'agents'),
+                         module.MACOS_NAME_DIGESTS['agents'])
+        arm_names = module.source_parser().target_tests(
+            tests / 'main.rs', 'aarch64-unknown-linux-gnu')
+        x86_names = module.source_parser().target_tests(
+            tests / 'main.rs', 'x86_64-unknown-linux-gnu')
+        self.assertGreater(len(arm_names), 0)
+        self.assertEqual(len(arm_names), module.CONSOLIDATED_TESTS['agents'][1])
+        self.assertEqual(sorted(arm_names), sorted(x86_names))
 
     def test_ngg_inventory_matches_default_feature_source(self):
         root = Path(__file__).resolve().parents[3]

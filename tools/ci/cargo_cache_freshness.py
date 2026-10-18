@@ -95,13 +95,14 @@ def refresh_sources(root, previous, current):
         raise ValueError('Cargo source timestamp exceeds supported range')
     refreshed = {}
     changed = set()
+    required_stamps = {}
     for name, digest in current.items():
         entry = previous.get(name)
         if entry is None or entry['digest'] != digest:
             entry = {'digest': digest, 'stamp': stamp}
             changed.add(name)
         refreshed[name] = entry
-        restore_timestamp(root / name, entry['stamp'])
+        required_stamps[root / name] = entry['stamp']
     removed = set(previous) - set(current)
     for name in sorted(removed):
         entry = previous[name]
@@ -113,12 +114,16 @@ def refresh_sources(root, previous, current):
         parent = (root / name).parent
         while not parent.exists() and parent != root:
             parent = parent.parent
-        restore_timestamp(parent, entry['stamp'])
+        required_stamps[parent] = max(required_stamps.get(parent, entry['stamp']),
+                                      entry['stamp'])
         manifest = parent / 'Cargo.toml'
         while not manifest.is_file() and parent != root:
             parent = parent.parent
             manifest = parent / 'Cargo.toml'
-        restore_timestamp(manifest, entry['stamp'])
+        required_stamps[manifest] = max(required_stamps.get(manifest, entry['stamp']),
+                                        entry['stamp'])
+    for path, required_stamp in required_stamps.items():
+        restore_timestamp(path, required_stamp)
     return refreshed, len(changed)
 
 

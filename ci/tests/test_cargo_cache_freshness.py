@@ -54,7 +54,11 @@ if '-p' in sys.argv:
 for crate in selected:
     source = root / 'crates' / crate / 'src/lib.rs'
     artifact = target / f'{crate}.artifact'
-    if not artifact.exists() or source.stat().st_mtime_ns > artifact.stat().st_mtime_ns:
+    input_mtime = source.stat().st_mtime_ns
+    if os.environ.get('NGG_TEST_WATCH_DIRECTORY') == crate:
+        input_mtime = max(input_mtime, source.parent.stat().st_mtime_ns,
+                          (source.parent.parent / 'Cargo.toml').stat().st_mtime_ns)
+    if not artifact.exists() or input_mtime > artifact.stat().st_mtime_ns:
         artifact.write_text(source.read_text())
         rebuilt.append(crate)
 with (target / 'builds.jsonl').open('a') as output:
@@ -150,6 +154,27 @@ class CargoCacheFreshnessTests(unittest.TestCase):
         os.utime(self.sources['beta'], (1, 1))
         self.assertEqual(self.build(), ['beta'])
         self.assertEqual((self.target / 'beta.artifact').read_text(), 'beta B')
+
+    def test_newer_deletion_preserves_directory_and_manifest_stamps(self):
+        self.environment['NGG_TEST_WATCH_DIRECTORY'] = 'alpha'
+        directory = self.sources['alpha'].parent
+        manifest = directory.parent / 'Cargo.toml'
+        first = directory / 'a.txt'
+        older = directory / 'z.txt'
+        first.write_text('a')
+        older.write_text('z')
+        self.assertEqual(self.build(), list(CRATES))
+        older.unlink()
+        self.assertEqual(self.build(), ['alpha'])
+        first.unlink()
+        self.assertEqual(self.build(), ['alpha'])
+        entries = json.loads((self.target / MANIFEST).read_text())['files']
+        first_stamp = entries['crates/alpha/src/a.txt']['stamp']
+        older_stamp = entries['crates/alpha/src/z.txt']['stamp']
+        self.assertGreater(first_stamp, older_stamp)
+        self.assertEqual(directory.stat().st_mtime_ns, first_stamp)
+        self.assertEqual(manifest.stat().st_mtime_ns, first_stamp)
+        self.assertEqual(self.build(), [])
 
     def test_installed_cargo_command_runs_content_check(self):
         binary = self.root / 'bin'

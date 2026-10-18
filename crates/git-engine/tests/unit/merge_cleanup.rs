@@ -419,7 +419,7 @@ fn merge_cleanup_replay_reattaches_branch_without_recorded_backup() {
     .expect("replay detached checkout");
 
     let linked = git2::Repository::open(&fixture.checkout).expect("restored linked repository");
-    assert_eq!(linked.head().expect("branch HEAD").name(), Some("refs/heads/feature"));
+    assert_eq!(linked.head().expect("branch HEAD").name(), Ok("refs/heads/feature"));
     assert!(fixture.checkout.join("tracked").is_file());
     assert!(!fixture.staging.exists());
     assert!(!fixture.record.exists());
@@ -501,7 +501,7 @@ fn merge_cleanup_replays_backup_created_before_identity_publication() {
     .expect("replay pending backup directory");
 
     let linked = git2::Repository::open(&fixture.checkout).expect("restored linked repository");
-    assert_eq!(linked.head().expect("branch HEAD").name(), Some("refs/heads/feature"));
+    assert_eq!(linked.head().expect("branch HEAD").name(), Ok("refs/heads/feature"));
     assert!(fixture.checkout.join("tracked").is_file());
     assert!(!backup_staging.exists());
     assert!(!fixture.staging.exists());
@@ -553,7 +553,7 @@ fn merge_cleanup_replay_cleans_partial_backup_copy() {
     git_engine::prune_worktrees(path).expect("replay partial backup");
 
     let linked = git2::Repository::open(&fixture.checkout).expect("restored linked repository");
-    assert_eq!(linked.head().expect("branch HEAD").name(), Some("refs/heads/feature"));
+    assert_eq!(linked.head().expect("branch HEAD").name(), Ok("refs/heads/feature"));
     assert!(fixture.checkout.join("tracked").is_file());
     assert!(!fixture.staged.exists());
     assert!(!backup_staging.exists());

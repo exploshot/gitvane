@@ -807,8 +807,9 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       settle(id)
       if (activeId === id) activeId = null
     }
-    const failActive = (id: BackgroundTaskId, message: string, retry: BackgroundTaskRetry | null, code?: string): void => {
-      fail(id, message, retry, true, code)
+    const failActive = (id: BackgroundTaskId, message: string, retry: BackgroundTaskRetry | null, code?: string,
+      publishMessage = true): void => {
+      fail(id, message, retry, publishMessage, code)
       if (activeId === id) activeId = null
     }
     return { begin: beginActive, settle: settleActive, fail: failActive, abandon: abandonActive }

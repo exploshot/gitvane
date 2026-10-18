@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  remoteConnectionBannerVisible, remoteConnectionLabel, remoteConnectionPresentationKey, remoteConnectionTone,
+  remoteConnectionLabel, remoteConnectionPresentationKey, remoteConnectionTone,
 } from '@/composables/remoteConnectionPresentation'
 import type { RemoteConnectionHealth } from '@/stores/remoteConnections'
 
@@ -32,15 +32,5 @@ describe('remoteConnectionTone and remoteConnectionLabel', () => {
     expect(remoteConnectionLabel(RECONNECTING)).toBe('Reconnecting')
     expect(remoteConnectionTone(DISCONNECTED_TRANSPORT_LOST)).toBe('danger')
     expect(remoteConnectionLabel(DISCONNECTED_TRANSPORT_LOST)).toBe('Disconnected')
-  })
-})
-
-describe('remoteConnectionBannerVisible', () => {
-  it('is visible during reconnect and after a terminal disconnect', () => {
-    expect(remoteConnectionBannerVisible(CONNECTED)).toBe(false)
-    expect(remoteConnectionBannerVisible(SYNCING)).toBe(false)
-    expect(remoteConnectionBannerVisible(RECONNECTING)).toBe(true)
-    expect(remoteConnectionBannerVisible(DISCONNECTED_REQUESTED)).toBe(true)
-    expect(remoteConnectionBannerVisible(DISCONNECTED_TRANSPORT_LOST)).toBe(true)
   })
 })

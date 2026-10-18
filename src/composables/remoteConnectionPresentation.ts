@@ -24,10 +24,6 @@ export function remoteConnectionLabel(health: RemoteConnectionHealth): string {
   return REMOTE_CONNECTION_PRESENTATION_COPY[remoteConnectionPresentationKey(health)]
 }
 
-export function remoteConnectionBannerVisible(health: RemoteConnectionHealth): boolean {
-  return health.status === 'disconnected' || health.status === 'reconnecting'
-}
-
 function lossTailSection(title: string, tail: RemoteLossTail | null): string[] {
   if (tail === null) return []
   const heading = tail.truncated ? `${title} ${REMOTE_LOSS_DETAILS_COPY.truncated}` : title

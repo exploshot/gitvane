@@ -10,7 +10,7 @@ import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/cons
 import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { useProvidersStore } from '@/stores/providers'
 import { useRepositoryStore } from '@/stores/repository'
-import { useMessagesStore } from '@/stores/messages'
+import { usePullRequestProviderLinksStore } from '@/stores/pullRequestProviderLinks'
 import { commands } from '@/api/ipcCommands'
 import type { LinkedProviderRepository } from '@/types/generated/bindings'
 import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
@@ -19,19 +19,23 @@ export type RepositoryProviderLink =
   | { kind: 'noProvider' }
   | { kind: 'notLinked'; reason: NotLinkedReason }
   | { kind: 'authorization'; message: string; code?: string }
-  | { kind: 'credentialStoreUnavailable'; message: string; code: string }
+  | { kind: 'credentialStoreUnavailable'; message: string; code: string; publishedBy?: 'providers' }
   | { kind: 'unavailable'; scope: 'repository' | 'remoteSession'; message: string; code?: string }
   | { kind: 'ambiguousRepositories'; candidates: LinkedProviderRepository[] }
   | { kind: 'connected'; repository: LinkedProviderRepository; connectionId: string; linkedRemoteId?: string }
-  | { kind: 'error'; message: string; code?: string }
+  | { kind: 'error'; message: string; code?: string; publishedBy?: 'providers' }
 
 async function connectedLink(linked: LinkedProviderRepository, providers: ReturnType<typeof useProvidersStore>, linkedRemoteId?: string): Promise<RepositoryProviderLink> {
   await bootstrapProviderAccounts(providers)
   if (providers.accountLoadCode === CREDENTIAL_STORE_UNAVAILABLE_CODE
     || providers.unavailable.some(account => 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE)) {
-    return { kind: 'credentialStoreUnavailable', message: CREDENTIAL_STORE_COPY.unavailable, code: CREDENTIAL_STORE_UNAVAILABLE_CODE }
+    return { kind: 'credentialStoreUnavailable', message: CREDENTIAL_STORE_COPY.unavailable,
+      code: CREDENTIAL_STORE_UNAVAILABLE_CODE, publishedBy: 'providers' }
   }
-  if (!providers.accountsLoaded && providers.error !== null) return { kind: 'error', message: providers.accountLoadDetails ?? providers.error }
+  if (!providers.accountsLoaded && providers.accountLoadDetails !== null) {
+    return { kind: 'error', message: providers.accountLoadDetails, publishedBy: 'providers' }
+  }
+  if (!providers.accountsLoaded && providers.error !== null) return { kind: 'error', message: providers.error }
   const match = providers.accounts.find(account => account.providerAccountId === linked.providerAccountId)
   if (match === undefined) return { kind: 'notLinked', reason: 'unconnectedAccount' }
   return linkedRemoteId === undefined
@@ -110,6 +114,7 @@ export function resolveRepositoryIssueProviderLink(repoPath: string): Promise<Re
 
 export function useRepositoryProviderAccount(repoPath: () => string | null) {
   const repository = useRepositoryStore()
+  const links = usePullRequestProviderLinksStore()
   const accountId = ref<string | null>(null)
   const failure = ref<string | null>(null)
   let generation = 0
@@ -120,26 +125,17 @@ export function useRepositoryProviderAccount(repoPath: () => string | null) {
     failure.value = null
     if (path === null) return
     try {
-      const link = await resolveRepositoryProviderLink(path)
+      const link = await links.resolve(path, () => resolveRepositoryProviderLink(path), () => owner === generation, 'account')
       if (owner !== generation) return
       if (link.kind === 'connected') {
         accountId.value = link.repository.providerAccountId
-        useMessagesStore().dismissKey(`repository-provider-link:${path}`)
       } else if (link.kind === 'error' || link.kind === 'unavailable' || link.kind === 'authorization') {
         failure.value = link.message
-        useMessagesStore().add({ key: `repository-provider-link:${path}`,
-          identity: { kind: 'repository-provider-link', subject: path }, severity: 'error',
-          source: SAVED_PR_VIEW_COPY.accountFailed, text: link.message,
-          failure: { kind: 'repository-provider-link', code: link.code } }, { toast: false })
-      } else useMessagesStore().dismissKey(`repository-provider-link:${path}`)
+      }
     } catch (reason: unknown) {
       if (owner === generation) {
         const message = errorMessage(reason, SAVED_PR_VIEW_COPY.accountFailed)
         failure.value = message
-        useMessagesStore().add({ key: `repository-provider-link:${path}`,
-          identity: { kind: 'repository-provider-link', subject: path }, severity: 'error',
-          source: SAVED_PR_VIEW_COPY.accountFailed, text: message,
-          failure: { kind: 'repository-provider-link', code: ipcErrorCode(reason) } }, { toast: false })
       }
     }
   }

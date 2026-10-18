@@ -13,14 +13,15 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { useRepositoryStore } from '@/stores/repository'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { useProvidersStore } from '@/stores/providers'
-import { ISSUE_HOVER } from '@/constants/issueHover'
-import { ISSUE_HOVER_COPY } from '@/constants/issueHover'
+import { ISSUE_HOVER, ISSUE_HOVER_COPY, TRACKER_SUBTASK_COUNT_MAX } from '@/constants/issueHover'
 import { COMMIT_HOVER } from '@/constants/commitHover'
 import { REPOSITORY_ISSUES_COPY, TRACKER_HOVER_LOOKUP_CONCURRENCY } from '@/constants/repositoryIssues'
 import { ISSUE_TRACKER_COPY } from '@/constants/issueTracker'
+import { PROVIDER_ACCOUNT_LOAD_TOAST_KEY, PROVIDER_COPY } from '@/constants/providers'
 import { useToastStore } from '@/stores/toasts'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
+import { useIssueHoverStore } from '@/stores/issueHover'
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import type { IssueReference } from '@/composables/issueReferences'
 import type { ProviderReviewDetail, TrackerIssueOutcome, TrackerIssuePreview } from '@/types/generated/bindings'
@@ -79,6 +80,14 @@ beforeEach(() => {
 })
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 function render(text = 'Fix NGG-1 then NGG-2') { return mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'repository' }, slots: { default: () => h(GcIssueText, { text }) } }) }
+const validTrackerPreview: TrackerIssuePreview = {
+  connectionId: 'work', issueId: 'NGG-1', summary: 'Issue',
+  project: { key: 'NGG', name: 'GitVane', icon: null }, issueType: null, state: null, stateCategory: 'open',
+  priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null,
+  descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null,
+  linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null,
+  commentCount: null, latestComment: null,
+}
 describe('workspace issue integration', () => {
   it('warms the visible references once as one bounded tracker batch', async () => {
     const wrapper = render()
@@ -94,6 +103,20 @@ describe('workspace issue integration', () => {
     visibility.show(wrapper.findAll<HTMLElement>('.issue-pill').map(pill => pill.element))
     await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
     expect(ipc.warmIssueTrackerPreviews).toHaveBeenCalledTimes(1)
+  })
+  it('records one message and one background failure for a rejected warm batch', async () => {
+    ipc.warmIssueTrackerPreviews.mockRejectedValueOnce(new Error('private warm failure'))
+    const wrapper = render('NGG-1')
+    await flushPromises()
+    const pill = wrapper.get<HTMLElement>('.issue-pill')
+    visibility.show([pill.element])
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+    await flushPromises()
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
+    expect(useMessagesStore().items.filter(item => item.text === REPOSITORY_ISSUES_COPY.trackerFailed)).toEqual([
+      expect.objectContaining({ severity: 'error', count: 1 }),
+    ])
+    expect(JSON.stringify(useMessagesStore().items)).not.toContain('private warm failure')
   })
   it('only warms intersecting references and reports batch progress', async () => {
     const wrapper = render()
@@ -295,13 +318,40 @@ describe('workspace issue integration', () => {
     mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'review' }, slots: { default: () => h(GcIssueText, { text: 'NGG-1' }) } })
     await flushPromises()
 
-    const toasts = useToastStore().items
     expect(ipc.mapProviderRepository).toHaveBeenCalledWith('github', 'owner/repo')
-    expect(toasts).toEqual([expect.objectContaining({
-      message: REPOSITORY_ISSUES_COPY.loadFailed,
-      details: REPOSITORY_ISSUES_COPY.providerUnavailable,
-    })])
+    expect(useMessagesStore().items.filter(item => item.text === REPOSITORY_ISSUES_COPY.loadFailed)).toEqual([
+      expect.objectContaining({ severity: 'error', detail: REPOSITORY_ISSUES_COPY.providerUnavailable,
+        failure: expect.objectContaining({ repository: '/one' }), count: 1 }),
+      expect.objectContaining({ severity: 'error', detail: REPOSITORY_ISSUES_COPY.providerUnavailable,
+        failure: expect.objectContaining({ repository: '/two' }), count: 1 }),
+    ])
+    expect(useToastStore().items).toEqual([])
     expect(useIssueTrackerStore().repoPath).toBeNull()
+  })
+  it('keeps one account-list failure while resolving review repository tabs', async () => {
+    const detail = 'account listing unavailable'
+    ipc.listProviderAccounts.mockResolvedValue({ status: 'error', error: { code: 'provider', message: detail } })
+    ipc.resolveRepositoryProviderLink.mockResolvedValue({ status: 'ok', data: {
+      resolution: { kind: 'resolved', repository: {
+        providerAccountId: 'account-1', host: 'github.com', fullPath: 'owner/repo',
+      } }, unrecognizedRemotes: [], unconnectedHosts: [],
+    } })
+    const workspace = useWorkspaceStore()
+    workspace.tabs.push({ id: 'review1', kind: 'review', reviewSource: 'provider', repoPath: null, localReview: null,
+      label: 'PR', available: true, review: { connectionId: 'github', remoteId: 'r', fullPath: 'owner/repo', number: 1 } })
+    workspace.activeTabId = 'review1'
+
+    mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'review' },
+      slots: { default: () => h(GcIssueText, { text: 'NGG-1' }) } })
+    await flushPromises()
+
+    expect(ipc.resolveRepositoryProviderLink).toHaveBeenCalledTimes(2)
+    expect(ipc.listProviderAccounts).toHaveBeenCalledTimes(1)
+    expect(useMessagesStore().items).toMatchObject([{
+      key: PROVIDER_ACCOUNT_LOAD_TOAST_KEY, severity: 'error', text: PROVIDER_COPY.operationFailed,
+      detail, count: 1,
+    }])
+    expect(useToastStore().items).toHaveLength(0)
   })
   it('keeps PR issue chips after rebinding a repository tab without changing the tab count', async () => {
     ipc.resolveRepositoryProviderLink.mockResolvedValue({ status: 'ok', data: {
@@ -330,8 +380,57 @@ describe('workspace issue integration', () => {
     await flushPromises()
     expect(ipc.getIssueTrackerPreview).toHaveBeenCalledWith('/rebound', 'work', 'NGG-978', expect.any(AbortSignal))
   })
-  it('maps preview failure into an unavailable state and open failure into a toast', async () => {
+  it.each([
+    null,
+    { kind: 'found', issue: null },
+    { kind: 'found', issue: { connectionId: 'work', issueId: 'NGG-1', summary: 'Incomplete preview' } },
+  ])('publishes one store failure for a malformed hover response: %j', async data => {
+    ipc.getIssueTrackerPreview.mockResolvedValueOnce({ status: 'ok', data })
+    const lookup = vi.spyOn(useIssueHoverStore(), 'lookup')
+    const wrapper = render('NGG-1')
+    await flushPromises()
+    expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
+    await wrapper.get('.issue-pill').trigger('focus')
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+    await flushPromises()
+    expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(1)
+    expect(lookup).toHaveBeenCalledTimes(1)
+    await expect(lookup.mock.results[0]?.value).resolves.toMatchObject({ kind: 'unavailable', reason: 'invalidResponse' })
+    expect(useMessagesStore().items).toEqual([expect.objectContaining({
+      severity: 'error', text: REPOSITORY_ISSUES_COPY.trackerFailed,
+      detail: REPOSITORY_ISSUES_COPY.invalidResponse, count: 1,
+    })])
+    expect(useToastStore().items).toEqual([])
+  })
+  it.each([
+    { field: 'stateCategory', value: undefined },
+    { field: 'estimateMinutes', value: -1 },
+    { field: 'spentMinutes', value: -1 },
+    { field: 'commentCount', value: -1 },
+    { field: 'subtaskProgress', value: { resolved: -1, total: 1 } },
+    { field: 'subtaskProgress', value: { resolved: 0, total: -1 } },
+    { field: 'subtaskProgress', value: { resolved: TRACKER_SUBTASK_COUNT_MAX + 1, total: TRACKER_SUBTASK_COUNT_MAX } },
+  ])('rejects a malformed $field preview with one message', async ({ field, value }) => {
+    const issue: Record<string, unknown> = { ...validTrackerPreview }
+    if (value === undefined) delete issue[field]
+    else issue[field] = value
+    ipc.getIssueTrackerPreview.mockResolvedValueOnce({ status: 'ok', data: { kind: 'found', issue } })
+    const lookup = vi.spyOn(useIssueHoverStore(), 'lookup')
+    const wrapper = render('NGG-1')
+    await flushPromises()
+    expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
+    await wrapper.get('.issue-pill').trigger('focus')
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+    await flushPromises()
+    await expect(lookup.mock.results[0]?.value).resolves.toMatchObject({ kind: 'unavailable', reason: 'invalidResponse' })
+    expect(useMessagesStore().items).toEqual([expect.objectContaining({
+      severity: 'error', text: REPOSITORY_ISSUES_COPY.trackerFailed,
+      detail: REPOSITORY_ISSUES_COPY.invalidResponse, count: 1,
+    })])
+  })
+  it('maps preview and open failures into the message centre without toasts', async () => {
     ipc.getIssueTrackerPreview.mockRejectedValueOnce({ code: 'provider', message: 'Preview denied by tracker' })
+    const lookup = vi.spyOn(useIssueHoverStore(), 'lookup')
     const wrapper = render()
     await flushPromises()
     await wrapper.get('.issue-pill').trigger('focus')
@@ -339,10 +438,14 @@ describe('workspace issue integration', () => {
     await flushPromises()
     expect(document.querySelector('[data-issue-hovercard]')?.textContent).not.toContain(ISSUE_HOVER_COPY.unavailable)
     expect(document.querySelector('[data-issue-hovercard]')?.textContent).not.toContain('Preview denied by tracker')
+    expect(lookup).toHaveBeenCalled()
+    expect(useMessagesStore().items.filter(item => item.text === REPOSITORY_ISSUES_COPY.trackerFailed)).toEqual([
+      expect.objectContaining({ severity: 'error', count: 1 }),
+    ])
     expect(useToastStore().items).toEqual([])
     ipc.getIssueTrackerPreview.mockResolvedValueOnce({ status: 'ok', data: { kind: 'found', issue: {
       connectionId: 'work', issueId: 'NGG-2', summary: 'Issue', project: { key: 'NGG', name: 'GitVane', icon: null },
-      issueType: null, state: null, priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null,
+      issueType: null, state: null, stateCategory: 'open', priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null,
     } } })
     ipc.openIssueTrackerIssue.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'Issue URL was rejected' } })
     await wrapper.findAll('.issue-pill')[1]!.trigger('focus')
@@ -350,9 +453,10 @@ describe('workspace issue integration', () => {
     await flushPromises()
     document.querySelector<HTMLButtonElement>('[data-ui="issue-hover.open"]')!.click()
     await flushPromises()
-    expect(useToastStore().items).toHaveLength(1)
-    expect(useToastStore().items.every(toast => !JSON.stringify(toast).includes('Issue URL was rejected'))).toBe(true)
-    expect(useToastStore().items.some(toast => toast.message === REPOSITORY_ISSUES_COPY.trackerFailed)).toBe(true)
+    expect(useToastStore().items).toEqual([])
+    expect(useMessagesStore().items.filter(item => item.text === REPOSITORY_ISSUES_COPY.trackerFailed)).toEqual([
+      expect.objectContaining({ severity: 'error', count: 2 }),
+    ])
   })
   it('keeps an unavailable repository issue chip scoped to its active tab without preview IPC', async () => {
     const workspace = useWorkspaceStore()
@@ -401,7 +505,7 @@ describe('workspace issue integration', () => {
       { repositoryPath: repoPath, connectionId, prefixes: ['NGG'] })), lookupFailures: [] } }))
     ipc.getIssueTrackerPreview.mockImplementation((_path: string, connectionId: string, issueId: string) => Promise.resolve({ status: 'ok', data: { kind: 'found', issue: {
       connectionId, issueId, summary: `${connectionId} issue`, project: { key: 'NGG', name: 'GitVane', icon: null },
-      issueType: null, state: null, priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null,
+      issueType: null, state: null, stateCategory: 'open', priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null,
     } } }))
     const wrapper = render(); await flushPromises()
     expect(wrapper.findAll('.issue-pill')).toHaveLength(2)
@@ -468,7 +572,7 @@ describe('workspace issue integration', () => {
     ipc.getIssueTrackerPreview.mockImplementation((_path: string, connectionId: string, issueId: string) => Promise.resolve({ status: 'ok', data:
       connectionId === 'work' ? { kind: 'notFound', connectionId, issueId } : { kind: 'found', issue: {
         connectionId, issueId, summary: 'Personal issue', project: { key: 'NGG', name: 'GitVane', icon: null },
-        issueType: null, state: null, priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null,
+        issueType: null, state: null, stateCategory: 'open', priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null,
       } },
     }))
     const wrapper = render(); await flushPromises()
@@ -477,11 +581,15 @@ describe('workspace issue integration', () => {
     expect(document.querySelector('[data-issue-hovercard]')?.textContent).toContain('Personal issue')
     document.querySelector<HTMLButtonElement>('[data-ui="issue-hover.open"]')?.click(); await flushPromises()
     expect(ipc.openIssueTrackerIssue).toHaveBeenCalledWith('/one', 'personal', 'NGG-1')
+    const outcome = vi.spyOn(useIssueHoverStore(), 'outcome')
     ipc.getIssueTrackerPreview.mockImplementation((_path: string, connectionId: string, issueId: string) => Promise.resolve({ status: 'ok', data: { kind: 'notFound', connectionId, issueId } }))
     await wrapper.findAll('.issue-pill')[1]!.trigger('focus')
     await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs); await flushPromises()
     expect(document.querySelector('[data-issue-hovercard]')?.textContent).not.toContain(ISSUE_HOVER_COPY.notFound)
-    expect(useMessagesStore().items.some(item => item.text === ISSUE_HOVER_COPY.notFound)).toBe(true)
+    expect(outcome).toHaveBeenCalledWith('/one', expect.any(String), expect.objectContaining({ kind: 'notFound' }))
+    expect(useMessagesStore().items.filter(item => item.text === ISSUE_HOVER_COPY.notFound)).toEqual([
+      expect.objectContaining({ severity: 'warning', count: 1 }),
+    ])
   })
   it('discards a pending preview on repository and configuration changes', async () => {
     let resolve!: (value: { status: 'ok'; data: TrackerIssueOutcome }) => void

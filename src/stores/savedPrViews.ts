@@ -18,7 +18,7 @@ import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useShellStore } from '@/stores/shell'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
-import { savedPrViewPredicateLabel } from '@/composables/savedPrViewFilter'
+import { savedPrViewPredicateLabel, savedPrViewRejectedToDraft } from '@/composables/savedPrViewFilter'
 import type {
   PrQuery,
   SavedPrViewDto,
@@ -198,6 +198,28 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
       const accountId = this.providerAccountId
       if (accountId === null) return null
       return previewSavedPrViewMatches(accountId, filter)
+    },
+    async previewDraftMatches(filter: PrQuery, subject: string, current: () => boolean): Promise<SavedPrViewMatchPreview | null> {
+      const accountId = this.providerAccountId
+      if (accountId === null) return null
+      try {
+        return await previewSavedPrViewMatches(accountId, filter)
+      } catch (reason: unknown) {
+        if (current() && this.providerAccountId === accountId) useMessagesStore().add({ key: `saved-pr-view-preview:${accountId}:${subject}`,
+          identity: { kind: 'saved-pr-view', subject: `${accountId}:${subject}:preview` },
+          severity: 'error', source: SAVED_PR_VIEW_COPY.editTitle,
+          text: savedPrViewErrorMessage(reason, SAVED_PR_VIEW_COPY.previewFailed) })
+        throw reason
+      }
+    },
+    rejectedDraft(entry: Extract<SavedPrViewEntry, { kind: 'rejected' }>): ReturnType<typeof savedPrViewRejectedToDraft> {
+      const draft = savedPrViewRejectedToDraft(entry.rejection)
+      for (const clause of draft.rejectedClauses) useMessagesStore().add({
+        key: JSON.stringify([entry.id, clause]),
+        identity: { kind: 'saved-pr-view', subject: JSON.stringify([entry.id, clause]) },
+        severity: 'error', source: SAVED_PR_VIEW_COPY.editTitle, text: clause,
+      })
+      return draft
     },
     select(id: string): void {
       const entry = this.entries.find(candidate => candidate.id === id)

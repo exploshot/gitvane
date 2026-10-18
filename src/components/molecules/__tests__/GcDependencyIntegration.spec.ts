@@ -109,6 +109,19 @@ beforeEach(() => {
 })
 
 describe('dependency integration', () => {
+  it('publishes one analysis failure from a mounted consumer', async () => {
+    commands.analyzeDependencies.mockResolvedValue({ status: 'error', error: { code: 'transport', message: 'Analysis failed' } })
+    const owner = useDependencyInsightsStore()
+    const analyze = vi.spyOn(owner, 'analyzeDiff')
+    const context: DependencyDiffContext = { repoPath: REPO, reviewTabId: null, headRevision: HEAD, baseRevision: BASE,
+      path: PATH, hunks: historyFile.hunks, surface: 'history' }
+    const wrapper = mount(GcDependencyDiffInsights, { props: { context } })
+    await flushPromises()
+    expect(analyze).toHaveBeenCalledTimes(1)
+    expect(commands.analyzeDependencies).toHaveBeenCalledTimes(1)
+    expect(useMessagesStore().items.filter(item => item.text === 'Analysis failed')).toHaveLength(1)
+    wrapper.unmount()
+  })
   it('registers and settles one popover inspection task without inline loading status', async () => {
     const wrapper = history()
     await flushPromises()
@@ -503,10 +516,13 @@ describe('dependency integration', () => {
     }))
     const file = { ...historyFile, oldPath: path, newPath: path,
       hunks: parseProviderPatch(`@@ -1,1 +1,1 @@\n-${line}\n+${line}\n`) }
+    const owner = useDependencyInsightsStore()
+    const map = vi.spyOn(owner, 'mapDiff')
     const wrapper = mount(GcRepositoryDiffPanel, { props: {
       file, path, repoPath: REPO, comparison: 'workspace-inheritance', focused: false,
     }, attachTo: document.body })
     await flushPromises()
+    expect(map.mock.calls.length).toBeGreaterThanOrEqual(1)
     const tokens = wrapper.findAll('[data-dependency-token]')
     expect(tokens).toHaveLength(1)
     expect(tokens[0]?.text()).toBe(token)
@@ -545,6 +561,29 @@ describe('dependency integration', () => {
     expect(wrapper.findAll('[data-dependency-token]')).toHaveLength(0)
     expect(wrapper.find('[data-dependency-incomplete]').exists()).toBe(false)
     expect(useMessagesStore().items.some(item => item.text === COPY.spanUnavailable)).toBe(true)
+  })
+  it.each(['dismiss', 'clear'] as const)('does not republish incomplete mapping after %s', async action => {
+    const data = report()
+    data.insights[0]!.declared.span = null
+    commands.analyzeDependencies.mockImplementationOnce((_repo: string, requestScope: DependencyAnalysisScope) => Promise.resolve({
+      status: 'ok', data: { ...data, scope: requestScope },
+    }))
+    const wrapper = history()
+    await flushPromises()
+    const messages = useMessagesStore()
+    const warnings = messages.items.filter(item => item.text === COPY.spanUnavailable)
+    expect(warnings).toHaveLength(1)
+    await wrapper.setProps({ file: { ...historyFile, hunks: [...historyFile.hunks] } })
+    await flushPromises()
+    expect(messages.items.filter(item => item.text === COPY.spanUnavailable)).toEqual([
+      expect.objectContaining({ count: 1 }),
+    ])
+    if (action === 'dismiss') messages.dismiss(warnings[0]!.id)
+    else messages.clear()
+    await wrapper.setProps({ file: { ...historyFile, hunks: historyFile.hunks.map(hunk => ({ ...hunk, lines: [...hunk.lines] })) } })
+    await flushPromises()
+    expect(wrapper.exists()).toBe(true)
+    expect(messages.items.filter(item => item.text === COPY.spanUnavailable)).toHaveLength(0)
   })
   it('pr and history views use the same analysis contract', async () => {
     const pr = mount(GcPrDiffViewer, {

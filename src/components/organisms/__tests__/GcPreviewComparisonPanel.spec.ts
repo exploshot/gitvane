@@ -3,15 +3,25 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { usePreviewStore } from '@/stores/preview'
 import GcPreviewComparisonPanel from '@/components/organisms/GcPreviewComparisonPanel.vue'
 import GcPreviewPanel from '@/components/organisms/GcPreviewPanel.vue'
 import { PREVIEW_COPY } from '@/constants/preview'
 
-const store = vi.hoisted(() => ({ records: {} as Record<string, unknown>, stop: vi.fn(), open: vi.fn() }))
-const api = vi.hoisted(() => ({ savePreviewProposal: vi.fn(), authorizePreviewConfiguration: vi.fn(),
-  revokePreviewAuthorization: vi.fn() }))
+type TestPreviewStore = Omit<ReturnType<typeof usePreviewStore>, 'records' | 'stop' | 'open'> & {
+  records: Record<string, unknown>
+  stop: ReturnType<typeof vi.fn>
+  open: ReturnType<typeof vi.fn>
+}
+let store: TestPreviewStore
+let actualOpen: ReturnType<typeof usePreviewStore>['open']
+let actualStop: ReturnType<typeof usePreviewStore>['stop']
+const api = vi.hoisted(() => ({ PreviewApiError: class extends Error {
+  constructor(readonly ipcError: { code: string; message: string }) { super(ipcError.message) }
+}, savePreviewProposal: vi.fn(), stopPreview: vi.fn(), authorizePreviewConfiguration: vi.fn(),
+  revokePreviewAuthorization: vi.fn(), resolvePreviewIdentity: vi.fn(), readPreviewConfigurationSource: vi.fn() }))
 const routes = vi.hoisted(() => ({ before: vi.fn(), after: vi.fn() }))
-vi.mock('@/stores/preview', () => ({ usePreviewStore: () => store }))
 vi.mock('@/api/preview', () => api)
 vi.mock('@/components/atoms/GcModal.vue', async () => {
   const { defineComponent, h } = await import('vue')
@@ -48,6 +58,12 @@ enableAutoUnmount(afterEach)
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.resetAllMocks()
+  const preview = usePreviewStore()
+  actualOpen = preview.open.bind(preview)
+  actualStop = preview.stop.bind(preview)
+  store = preview as unknown as TestPreviewStore
+  vi.spyOn(store, 'stop')
+  vi.spyOn(store, 'open')
   store.records = reactive({})
   store.stop.mockResolvedValue(true)
   store.open.mockImplementation(async (id: string) => {
@@ -166,7 +182,10 @@ describe('GcPreviewComparisonPanel', () => {
     expect(store.records[headId]).toMatchObject({ status: { kind: 'configured', session: { identity: { revision: HEAD }, generation: 2 } } })
     expect(store.stop).not.toHaveBeenCalled()
     expect(wrapper.find('[data-ui="preview.stale-pair"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text === PREVIEW_COPY.stalePair)).toBe(true)
+    const staleMessages = useMessagesStore().items.filter(item => item.text === PREVIEW_COPY.stalePair)
+    expect(staleMessages).toHaveLength(1)
+    expect(staleMessages[0]?.identity).toEqual({ kind: 'preview',
+      subject: JSON.stringify([props.tabId, 'stale-pair']) })
     await wrapper.get('[data-ui="preview.refresh-pair"]').trigger('click')
     await flushPromises()
     expect(store.stop).not.toHaveBeenCalledWith(baseId)
@@ -435,7 +454,7 @@ describe('GcPreviewComparisonPanel', () => {
     expect(store.stop).toHaveBeenCalledWith(baseId)
     expect(api.savePreviewProposal).not.toHaveBeenCalled()
     expect(api.revokePreviewAuthorization).not.toHaveBeenCalled()
-    expect(useMessagesStore().items.at(-1)?.text).toBe(PREVIEW_COPY.copyConfigurationFailed)
+    expect(useMessagesStore().items.filter(item => item.text === PREVIEW_COPY.copyConfigurationFailed)).toHaveLength(1)
   })
 
   it('keeps approval after a settled unavailable Before session lookup', async () => {
@@ -531,6 +550,27 @@ describe('GcPreviewComparisonPanel', () => {
     expect(useMessagesStore().items.at(-1)?.text).toBe(PREVIEW_COPY.copyConfigurationFailed)
   })
 
+  it('publishes only the repository failure when stopping Before loses the repository', async () => {
+    const identity = { repositoryIdentity: 'directory:1:2', providerRepositoryId: 'provider:1',
+      pullRequestId: props.pullRequestId, revision: BASE }
+    const proposal = { image: 'sha256:same', toolchain: 'same', requirements: [] }
+    store.records[baseId] = { identity, settings: { proposal, localAuthorization: null },
+      status: { kind: 'configured', session: { identity, generation: 1, phase: 'running', guestRunning: true } },
+      liveGeneration: 1, stopping: false, sessionLookups: 0 }
+    store.records[headId] = { settings: { proposal: { ...proposal, image: 'sha256:new' }, localAuthorization: null } }
+    store.stop.mockImplementationOnce(actualStop)
+    api.stopPreview.mockResolvedValueOnce({ kind: 'unavailable', value: 'repository' })
+    mount(GcPreviewComparisonPanel, { props })
+    const result = await store.copyComparisonConfiguration({ ...props, baseId, headId,
+      baseRevision: BASE, current: () => true })
+    expect(result).toBe('failed')
+    expect(api.stopPreview).toHaveBeenCalledWith(identity, 1)
+    expect(api.savePreviewProposal).not.toHaveBeenCalled()
+    expect(useMessagesStore().items).toEqual([expect.objectContaining({
+      text: PREVIEW_COPY.unavailableReason('repository'), severity: 'error', count: 1,
+    })])
+  })
+
   it.each([
     { phase: 'stopping', guestRunning: false },
     { phase: 'failed', guestRunning: true },
@@ -621,6 +661,32 @@ describe('GcPreviewComparisonPanel', () => {
     expect(useMessagesStore().items.at(-1)?.text).toBe(PREVIEW_COPY.copyConfigurationFailed)
   })
 
+  it('publishes one message when the Before reload fails after identity resolution', async () => {
+    const identity = { repositoryIdentity: 'directory:1:2', providerRepositoryId: 'provider:1',
+      pullRequestId: props.pullRequestId, revision: BASE }
+    const proposal = { image: 'sha256:new', toolchain: 'new', requirements: [] }
+    store.records[baseId] = { identity, settings: { proposal: { image: 'sha256:old', toolchain: 'old', requirements: [] },
+      localAuthorization: null }, status: { kind: 'configured', session: null }, liveGeneration: null }
+    store.records[headId] = { settings: { proposal, localAuthorization: null } }
+    api.resolvePreviewIdentity.mockResolvedValueOnce({ kind: 'identity', value: identity })
+    api.readPreviewConfigurationSource.mockRejectedValueOnce(new Error('configuration unavailable'))
+    store.open.mockImplementationOnce(actualOpen)
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+    await wrapper.get('[data-ui="preview.copy-configuration"]').trigger('click')
+    await wrapper.get('[data-ui="preview.confirm-overwrite"]').trigger('click')
+    await flushPromises()
+    expect(store.open).toHaveBeenCalledWith(baseId, props.repositoryPath, props.pullRequestId, BASE, true)
+    expect(api.resolvePreviewIdentity).toHaveBeenCalledWith(props.repositoryPath, props.pullRequestId, BASE)
+    expect(api.readPreviewConfigurationSource).toHaveBeenCalledWith(props.repositoryPath, identity)
+    expect(store.records[baseId]).toMatchObject({ error: PREVIEW_COPY.error,
+      status: { kind: 'unavailable', reason: 'configuration' } })
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.text).toBe(PREVIEW_COPY.error)
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
+    expect(useBackgroundTasksStore().failures[0]?.message).toBe(PREVIEW_COPY.error)
+    expect(wrapper.find('[data-ui="preview.configuration-source"]').exists()).toBe(false)
+  })
+
   it('does not report a copy when the reloaded Before session is unavailable', async () => {
     const identity = { repositoryIdentity: 'directory:1:2', providerRepositoryId: 'provider:1',
       pullRequestId: props.pullRequestId, revision: BASE }
@@ -653,6 +719,7 @@ describe('GcPreviewComparisonPanel', () => {
   })
 
   it('does not report a copy when revoking Before approval fails', async () => {
+    const copyAction = vi.spyOn(store, 'copyComparisonConfiguration')
     const identity = { repositoryIdentity: 'directory:1:2', providerRepositoryId: 'provider:1',
       pullRequestId: props.pullRequestId, revision: BASE }
     const proposal = { image: 'sha256:same', toolchain: 'same', requirements: [] }
@@ -667,7 +734,13 @@ describe('GcPreviewComparisonPanel', () => {
     expect(api.revokePreviewAuthorization).toHaveBeenCalledWith(identity)
     expect(store.open).not.toHaveBeenCalled()
     expect(wrapper.find('[data-ui="preview.configuration-source"]').exists()).toBe(false)
-    expect(useMessagesStore().items.at(-1)?.text).toBe(PREVIEW_COPY.copyConfigurationFailed)
+    expect(copyAction).toHaveBeenCalledOnce()
+    const messages = useMessagesStore().items.filter(item => item.text === PREVIEW_COPY.copyConfigurationFailed)
+    const failures = useBackgroundTasksStore().failures.filter(item => item.message === PREVIEW_COPY.copyConfigurationFailed)
+    expect(messages.length).toBeGreaterThan(0)
+    expect(failures.length).toBeGreaterThan(0)
+    expect(messages).toHaveLength(1)
+    expect(failures).toHaveLength(1)
   })
 
   it('hides the copy action when both proposals match', () => {

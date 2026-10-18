@@ -193,11 +193,36 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       }
       return null
     },
-    pickRepositoryForReview() {
-      return commands.openRepository()
+    async pickRepositoryForReview() {
+      try {
+        const selected = await commands.openRepository()
+        if (selected.status === 'error') useMessagesStore().add({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey,
+          severity: 'error', source: REVIEW_REPOSITORY_LINK_COPY.failed, text: REVIEW_REPOSITORY_LINK_COPY.pickerFailed })
+        else if (selected.data !== null && (selected.data.kind !== 'local' || selected.data.path.length === 0)) {
+          useMessagesStore().add({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey,
+            severity: 'error', source: REVIEW_REPOSITORY_LINK_COPY.failed, text: REVIEW_REPOSITORY_LINK_COPY.invalidSelection })
+        }
+        return selected
+      } catch (reason: unknown) {
+        useMessagesStore().add({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey,
+          severity: 'error', source: REVIEW_REPOSITORY_LINK_COPY.failed, text: REVIEW_REPOSITORY_LINK_COPY.pickerFailed })
+        throw reason
+      }
     },
-    linkReviewRepository(path: string, connectionId: string, remoteId: string) {
-      return commands.linkReviewTabRepository(path, connectionId, remoteId)
+    async linkReviewRepository(path: string, connectionId: string, remoteId: string) {
+      try {
+        const linked = await commands.linkReviewTabRepository(path, connectionId, remoteId)
+        if (linked.status === 'error') useMessagesStore().add({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey,
+          severity: linked.error.code === REVIEW_REPOSITORY_NOT_FOUND ? 'warning' : 'error',
+          source: REVIEW_REPOSITORY_LINK_COPY.failed,
+          text: linked.error.code === REVIEW_REPOSITORY_NOT_FOUND
+            ? REVIEW_REPOSITORY_LINK_COPY.noMatch : REVIEW_REPOSITORY_LINK_COPY.failed })
+        return linked
+      } catch (reason: unknown) {
+        useMessagesStore().add({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey,
+          severity: 'error', source: REVIEW_REPOSITORY_LINK_COPY.failed, text: REVIEW_REPOSITORY_LINK_COPY.failed })
+        throw reason
+      }
     },
     getLinkedRepositoryDiff(repoPath: string, mergeBaseOid: string, headOid: string, path: string) {
       return commandsForOwner(this).getDiffFile(repoPath, { kind: 'treeToTree', oldSha: mergeBaseOid, newSha: headOid }, path, null)

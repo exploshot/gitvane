@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, ref } from 'vue'
 
 import { getOwnershipGaps } from '@/api/ownershipGaps'
+import type { OwnershipGaps } from '@/api/ownershipGaps'
 import GcOwnershipGaps from '@/components/molecules/GcOwnershipGaps.vue'
 import { REMOTE_EVENT_NAME } from '@/composables/remoteRepositoryEvents'
 import { useOwnershipGaps } from '@/composables/useOwnershipGaps'
@@ -225,6 +226,37 @@ describe('linked review repository ownership without a repository tab', () => {
     expect(wrapper.text()).toContain('src/returned.ts')
     expect(wrapper.find('.review-analysis-owners-not-live').exists()).toBe(false)
     expect(vi.mocked(getOwnershipGaps).mock.calls.length).toBeGreaterThan(readsWhileMissing)
+  })
+
+  it('keeps a typed first-read failure when the watch reports path loss before the read finishes', async () => {
+    const pending: { resolve?: (value: OwnershipGaps) => void } = {}
+    mocks.watch.mockResolvedValueOnce({ status: 'error', error: { code: 'repository_not_found', message: 'Gone' } })
+    vi.mocked(getOwnershipGaps).mockImplementationOnce(() => new Promise<OwnershipGaps>(resolve => { pending.resolve = resolve }))
+    const { wrapper } = render()
+    await flushPromises()
+    expect(getOwnershipGaps).toHaveBeenCalledOnce()
+    expect(wrapper.attributes('data-state')).toBe('unavailable')
+    if (pending.resolve === undefined) throw new Error('first ownership read was not started')
+    pending.resolve({ state: 'repositoryUnavailable', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable })
+    await flushPromises()
+    expect(wrapper.attributes('data-state')).toBe('repositoryUnavailable')
+    expectOwnershipWarning(wrapper)
+  })
+
+  it('keeps a missing path unavailable when its superseded first read succeeds', async () => {
+    const pending: { resolve?: (value: OwnershipGaps) => void } = {}
+    mocks.watch.mockResolvedValueOnce({ status: 'error', error: { code: 'repository_not_found', message: 'Gone' } })
+    vi.mocked(getOwnershipGaps).mockImplementationOnce(() => new Promise<OwnershipGaps>(resolve => { pending.resolve = resolve }))
+    const { wrapper } = render()
+    await flushPromises()
+    expect(getOwnershipGaps).toHaveBeenCalledOnce()
+    expect(wrapper.attributes('data-state')).toBe('unavailable')
+    if (pending.resolve === undefined) throw new Error('first ownership read was not started')
+    pending.resolve(available('src/stale.ts'))
+    await flushPromises()
+    expect(wrapper.attributes('data-state')).toBe('unavailable')
+    expect(wrapper.attributes('data-repository-available')).toBe('false')
+    expect(wrapper.text()).not.toContain('src/stale.ts')
   })
 
   it('re-subscribes after a path loss notification and recovers coverage at the same path', async () => {

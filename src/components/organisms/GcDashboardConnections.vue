@@ -6,14 +6,12 @@ import GcListRow from '@/components/molecules/GcListRow.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcDashboardCard from '@/components/molecules/GcDashboardCard.vue'
 import { isTauri } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
-import { isPrInboxChangedEvent, PR_INBOX_CHANGED_EVENT } from '@/api/pullRequestInbox'
 import { relativeShort } from '@/composables/useRelativeTime'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { DASHBOARD_PR_ALL_ID, DASHBOARD_PR_BUCKETS, DASHBOARD_PR_COPY as copy } from '@/constants/dashboardPullRequests'
@@ -86,15 +84,9 @@ watch(() => props.bucket, async bucket => {
 })
 onMounted(() => {
   if (!isTauri()) return
-  void listen<unknown>(PR_INBOX_CHANGED_EVENT, event => {
-    if (!alive) return
-    if (!isPrInboxChangedEvent(event.payload)) { store.reportDashboardEventError(copy.invalidEvent); return }
-    void store.loadDashboard()
-  }).then(stop => {
+  void store.listenForDashboardChanges(() => alive).then(stop => {
     if (!alive) { stop(); return }
     unlisten = stop
-  }).catch(() => {
-    if (alive) store.reportDashboardEventError(copy.eventsUnavailable)
   })
 })
 onBeforeUnmount(() => { alive = false; unlisten?.() })

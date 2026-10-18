@@ -838,8 +838,16 @@ pub async fn list_pull_request_inbox_service_scoped(
 ) -> Result<PrInboxPage, Error> {
     let scope = provider_account_id.map(store::RecordId::parse).transpose()?;
     let listing = provider.accounts().await?;
-    let connected = select_connected_ids(connected_ids(&listing)?, scope.as_ref());
-    let reconnect = select_reconnect_accounts(provider.reconnect_required().await?, scope.as_ref());
+    let mut connected = select_connected_ids(connected_ids(&listing)?, scope.as_ref());
+    let mut reconnect =
+        select_reconnect_accounts(provider.reconnect_required().await?, scope.as_ref());
+    if let Some(connection_id) = request.connection_id.as_deref() {
+        connected.retain(|account| account.connection_id == connection_id);
+        reconnect.retain(|account| account.connection_id == connection_id);
+        if connected.is_empty() && reconnect.is_empty() {
+            return Err(Error::Validation { reason: INBOX_ACCOUNT_NOT_CONNECTED.to_owned() });
+        }
+    }
     require_selected_account(scope.as_ref(), connected.len(), reconnect.len())?;
     list_pull_request_inbox_with(store, &connected, &reconnect, request, clock).await
 }

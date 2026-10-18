@@ -1,8 +1,8 @@
 import { ref, watch } from 'vue'
 import type { Ref } from 'vue'
 
-import { readStoredJson, writeStoredJson } from '@/utils/storedJson'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { readStoredJson } from '@/utils/storedJson'
+import { useReviewPaneLayoutStore } from '@/stores/reviewPaneLayout'
 import {
   REVIEW_DETAIL_PANE_COPY,
   REVIEW_DETAIL_PANE_DEFAULT_WIDTH_PX,
@@ -44,16 +44,13 @@ function readStoredLayout(viewerKey: string): StoredReviewPaneLayout | null {
   return readStoredJson(storageKey(viewerKey), isStoredReviewPaneLayout)
 }
 
-function writeStoredLayout(viewerKey: string, layout: StoredReviewPaneLayout): boolean {
-  return writeStoredJson(storageKey(viewerKey), layout)
-}
-
 function clampToContainer(px: number, containerWidth: number): number {
   const max = Math.max(REVIEW_DETAIL_PANE_MIN_WIDTH_PX, containerWidth * REVIEW_DETAIL_PANE_MAX_FRACTION)
   return Math.min(Math.max(px, REVIEW_DETAIL_PANE_MIN_WIDTH_PX), max)
 }
 
 export function useReviewPaneLayout(viewerKey: () => string): ReviewPaneLayout {
+  const layoutStore = useReviewPaneLayoutStore()
   const width = ref(REVIEW_DETAIL_PANE_DEFAULT_WIDTH_PX)
   const collapsed = ref(false)
   const maximized = ref(false)
@@ -68,13 +65,10 @@ export function useReviewPaneLayout(viewerKey: () => string): ReviewPaneLayout {
 
   function persist(): void {
     const key = viewerKey()
-    const saved = writeStoredLayout(key, {
+    const saved = layoutStore.persist(key, {
       width: width.value, collapsed: collapsed.value, maximized: maximized.value,
     })
     persistenceError.value = saved ? null : REVIEW_DETAIL_PANE_COPY.persistenceFailed
-    if (!saved) useBackgroundTasksStore().recordFailure({ kind: 'component-progress',
-      subject: REVIEW_DETAIL_PANE_COPY.persistenceFailed, identityKey: key },
-      REVIEW_DETAIL_PANE_COPY.persistenceFailed, null, true)
   }
 
   function setWidth(px: number, containerWidth: number): void {

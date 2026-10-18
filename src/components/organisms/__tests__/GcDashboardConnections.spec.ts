@@ -1,7 +1,7 @@
 import { useMessagesStore } from '@/stores/messages'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcDashboardConnections from '@/components/organisms/GcDashboardConnections.vue'
 import dashboardConnectionsSource from '@/components/organisms/GcDashboardConnections.vue?raw'
@@ -13,8 +13,19 @@ import { useShellStore } from '@/stores/shell'
 import { inboxAccountStatus, inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
 import type { ProviderAccountView } from '@/types/generated/bindings'
 
+const event = vi.hoisted(() => ({ listen: vi.fn(), callback: null as null | ((value: { payload: unknown }) => void) }))
+vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true }))
+vi.mock('@tauri-apps/api/event', () => ({ listen: event.listen }))
+
 enableAutoUnmount(afterEach)
 afterEach(() => vi.restoreAllMocks())
+beforeEach(() => {
+  event.callback = null
+  event.listen.mockImplementation(async (_name: string, callback: (value: { payload: unknown }) => void) => {
+    event.callback = callback
+    return () => {}
+  })
+})
 
 const account: ProviderAccountView = {
   connectionId: 'github|account-1', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'octocat',
@@ -166,11 +177,13 @@ describe('GcDashboardConnections', () => {
     const { wrapper, store, open } = mountConnections()
     const row = inboxRow(3)
     store.dashboardPages.authored = inboxPage('authored', [row])
-    store.reportDashboardEventError('Provider unavailable')
+    await flushPromises()
+    expect(typeof store.listenForDashboardChanges).toBe('function')
+    event.callback?.({ payload: {} })
     await wrapper.vm.$nextTick()
     expect(store.dashboardError).toBeNull()
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
-    expect(wrapper.text()).not.toContain('Provider unavailable')
+    expect(wrapper.text()).not.toContain(DASHBOARD_PR_COPY.invalidEvent)
     const messages = useMessagesStore().items.filter(item => item.key === DASHBOARD_PR_EVENT_ERROR_KEY)
     expect(messages.length).toBeGreaterThan(0)
     expect(messages).toHaveLength(1)

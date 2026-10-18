@@ -1,6 +1,7 @@
 import importlib.util
 import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 
@@ -11,7 +12,11 @@ SPEC.loader.exec_module(MODULE)
 SNAPSHOT_SPEC = importlib.util.spec_from_file_location(
     'cargo_snapshot', SCRIPT.with_name('cargo_snapshot.py'))
 SNAPSHOT = importlib.util.module_from_spec(SNAPSHOT_SPEC)
-SNAPSHOT_SPEC.loader.exec_module(SNAPSHOT)
+sys.path.insert(0, str(SCRIPT.parent))
+try:
+    SNAPSHOT_SPEC.loader.exec_module(SNAPSHOT)
+finally:
+    sys.path.pop(0)
 
 
 class TauriFrontendFingerprintTests(unittest.TestCase):

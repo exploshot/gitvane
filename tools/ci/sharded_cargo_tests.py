@@ -35,6 +35,7 @@ MIN_SELECTED_TESTS = {'workspace': 10000, 'lease': 40}
 MIN_TEST_BINARIES = {'workspace': 150, 'lease': 1}
 OUTPUT_TAIL_LINES = 8
 RUNTIME_DIRECTORY_MODE = 0o700
+SERIAL_TEST_BINARIES = frozenset({('providers-remote', 'ssh_bootstrap')})
 
 
 def capture(command, cwd=None, env=None):
@@ -412,6 +413,8 @@ def run_binary(binary, names, unprivileged, shard_env=None):
         command = [binary['executable'], *names]
         if names:
             command.append('--exact')
+        if (binary['package'], binary['target']) in SERIAL_TEST_BINARIES:
+            command.append('--test-threads=1')
         command.extend(('--logfile', str(logfile)))
         if unprivileged:
             command = ['runuser', '-u', os.environ['RUST_TEST_USER'], '--', 'env',

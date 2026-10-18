@@ -42,6 +42,20 @@ async function retryReviewMapping(): Promise<void> {
   reviewRepository.value = null
   await retryMapping()
 }
+async function retryBusyRead<T>(read: () => Promise<T>, failure: (value: T) => unknown): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    let value: T
+    try {
+      value = await read()
+    } catch (reason: unknown) {
+      if (!isTransientBusy(reason) || attempt >= ISSUE_HOVER.busyMaxAttempts) throw reason
+      await new Promise<void>(resolve => setTimeout(resolve, ISSUE_HOVER.delayMs))
+      continue
+    }
+    if (!isTransientBusy(failure(value)) || attempt >= ISSUE_HOVER.busyMaxAttempts) return value
+    await new Promise<void>(resolve => setTimeout(resolve, ISSUE_HOVER.delayMs))
+  }
+}
 function sourceKey(source: IssueSource, connectionId: string, operation: IssueSourceOperation, subject: string): string {
   return `issue-source:${JSON.stringify([source, props.view === 'review' && operation === 'mapping' ? reviewIdentity.value : path.value,
     connectionId, operation, subject])}`
@@ -78,7 +92,8 @@ function sourceFailure(source: IssueSource, connectionId: string, detail: string
 }
 function providerMappingFailure(error: unknown, connectionId: string, subject: string): void {
   if (classifyProviderRepositoryError(error) === 'error') {
-    sourceFailure('provider', connectionId, REPOSITORY_ISSUES_COPY.providerUnavailable, 'mapping', subject, retryMapping, error)
+    sourceFailure('provider', connectionId, REPOSITORY_ISSUES_COPY.providerUnavailable, 'mapping', subject,
+      retryMapping, error, isTransientBusy(error))
   }
 }
 const repositoryTabs = computed(() => workspace.tabs.filter(tab => tab.kind === 'repository' && tab.available))
@@ -103,13 +118,15 @@ watch(() => [workspace.activeTabId, props.view, reviewIdentity.value, repository
   const identity = reviewIdentity.value
   const tabsIdentity = repositoryTabIdentities.value
   const results = await Promise.all(repositoryTabs.value.map(async tab => {
-    if (tab.repoPath === null) return { path: null, failed: false, reason: null }
+    const repoPath = tab.repoPath
+    if (repoPath === null) return { path: null, failed: false, reason: null }
     try {
-      const link = await resolveRepositoryIssueProviderLink(tab.repoPath)
+      const link = await retryBusyRead(() => resolveRepositoryIssueProviderLink(repoPath),
+        value => value.kind === 'error' ? value : null)
       if (link.kind === 'error') return { path: null, failed: true, reason: link }
       return {
         path: link.kind === 'connected' && link.connectionId === active.review.connectionId
-          && link.repository.fullPath === active.review.fullPath ? tab.repoPath : null,
+          && link.repository.fullPath === active.review.fullPath ? repoPath : null,
         failed: false,
         reason: null,
       }
@@ -117,9 +134,9 @@ watch(() => [workspace.activeTabId, props.view, reviewIdentity.value, repository
   }))
   if (identity !== reviewIdentity.value || tabsIdentity !== repositoryTabIdentities.value
     || workspace.activeTabId !== active.id || reviewRepository.value !== null) return
-  const failure = results.find(result => result.failed && !isNonFailureOperation(result.reason) && !isTransientBusy(result.reason))
+  const failure = results.find(result => result.failed && !isNonFailureOperation(result.reason))
   if (failure !== undefined) sourceFailure('provider', active.review.connectionId, REPOSITORY_ISSUES_COPY.providerUnavailable,
-    'mapping', active.review.fullPath, retryReviewMapping, failure.reason)
+    'mapping', active.review.fullPath, retryReviewMapping, failure.reason, isTransientBusy(failure.reason))
   else if (results.every(result => !result.failed)) dismissSource('provider', active.review.connectionId, 'mapping', active.review.fullPath)
   const matches = results.map(result => result.path).filter((path): path is string => path !== null)
   if (matches.length === 1) reviewRepository.value = matches[0]
@@ -158,7 +175,8 @@ watch([providerPath, providerReview, reviewIdentity, mappingRetry], async ([valu
       if (request !== providerRequest) return
       const account = useProvidersStore().accounts.find(item => item.connectionId === review.connectionId)
       if (account === undefined) return
-      const mapped = await commands.mapProviderRepository(review.connectionId, review.fullPath)
+      const mapped = await retryBusyRead(() => commands.mapProviderRepository(review.connectionId, review.fullPath),
+        value => value.status === 'error' ? value.error : null)
       if (request !== providerRequest) return
       if (mapped.status === 'error') {
         providerMappingFailure(mapped.error, review.connectionId, review.fullPath)
@@ -180,10 +198,12 @@ watch([providerPath, providerReview, reviewIdentity, mappingRetry], async ([valu
   if (value === null) return
   let mapping: { connectionId: string; fullPath: string } | null = null
   try {
-    const link = await resolveRepositoryIssueProviderLink(value)
+    const link = await retryBusyRead(() => resolveRepositoryIssueProviderLink(value),
+      result => result.kind === 'error' ? result : null)
     if (request !== providerRequest) return
     if (link.kind === 'error') {
-      sourceFailure('provider', 'provider', REPOSITORY_ISSUES_COPY.providerUnavailable, 'link', value, retryMapping, link)
+      sourceFailure('provider', 'provider', REPOSITORY_ISSUES_COPY.providerUnavailable, 'link', value,
+        retryMapping, link, isTransientBusy(link))
       return
     }
     if (link.kind !== 'connected') return
@@ -191,7 +211,8 @@ watch([providerPath, providerReview, reviewIdentity, mappingRetry], async ([valu
     const account = useProvidersStore().accounts.find(item => item.connectionId === link.connectionId)
     if (account === undefined) return
     mapping = { connectionId: link.connectionId, fullPath: link.repository.fullPath }
-    const mapped = await commands.mapProviderRepository(link.connectionId, link.repository.fullPath)
+    const mapped = await retryBusyRead(() => commands.mapProviderRepository(link.connectionId, link.repository.fullPath),
+      result => result.status === 'error' ? result.error : null)
     if (request !== providerRequest) return
     if (mapped.status === 'error') {
       providerMappingFailure(mapped.error, link.connectionId, link.repository.fullPath)
@@ -209,7 +230,8 @@ watch([providerPath, providerReview, reviewIdentity, mappingRetry], async ([valu
     if (request === providerRequest) {
       if (mapping === null) {
         if (classifyProviderRepositoryError(error) === 'error') {
-          sourceFailure('provider', 'provider', REPOSITORY_ISSUES_COPY.providerUnavailable, 'link', value, retryMapping, error)
+          sourceFailure('provider', 'provider', REPOSITORY_ISSUES_COPY.providerUnavailable, 'link', value,
+            retryMapping, error, isTransientBusy(error))
         }
       } else providerMappingFailure(error, mapping.connectionId, mapping.fullPath)
     }
@@ -233,10 +255,12 @@ const hover = useIssueHovercard(context, async (reference, signal) => {
       reportFailure('provider', reference.connectionId, REPOSITORY_ISSUES_COPY.invalidResponse)
       return { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' }
     }
-    const result = await useProvidersStore().getIssue(target, number).then(value => value,
+    const result = await retryBusyRead(() => useProvidersStore().getIssue(target, number),
+      value => value.status === 'error' ? value.error : null).then(value => value,
       (reason: unknown) => ({ status: 'error' as const, error: reason }))
     if (result.status === 'error') {
-      reportFailure('provider', reference.connectionId, REPOSITORY_ISSUES_COPY.providerUnavailable, result.error)
+      reportFailure('provider', reference.connectionId, REPOSITORY_ISSUES_COPY.providerUnavailable,
+        result.error, isTransientBusy(result.error))
       return { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' }
     }
     if (result.data.number !== number) {

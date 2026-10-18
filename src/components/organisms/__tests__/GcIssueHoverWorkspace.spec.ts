@@ -529,6 +529,85 @@ describe('workspace issue integration', () => {
     expect(ipc.resolveRepositoryProviderLink).toHaveBeenCalledTimes(2)
     expect(useMessagesStore().items).toHaveLength(0)
   })
+  it.each([false, true])('retries a busy review repository lookup and reports exhaustion (rejected: %s)', async rejected => {
+    ipc.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [{
+      connectionId: 'github', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
+      apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com', serverVersion: null, providerAccountId: 'account-1',
+    }], unavailable: [] } })
+    ipc.mapProviderRepository.mockResolvedValue({ status: 'ok', data: {
+      connectionId: 'github', remoteId: 'r', fullPath: 'owner/repo',
+      webUrl: 'https://github.com/owner/repo', canWrite: true,
+    } })
+    const busy = { code: 'scheduler_saturated', message: 'Provider link is busy' }
+    if (rejected) ipc.resolveRepositoryProviderLink.mockRejectedValue(busy)
+    else ipc.resolveRepositoryProviderLink.mockResolvedValue({ status: 'error', error: busy })
+    const workspace = useWorkspaceStore()
+    workspace.tabs.push({ id: 'review1', kind: 'review', reviewSource: 'provider', repoPath: null, localReview: null, label: 'PR', available: true,
+      review: { connectionId: 'github', remoteId: 'r', fullPath: 'owner/repo', number: 1 } })
+    workspace.activeTabId = 'review1'
+    mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'review' }, slots: {
+      default: () => h(GcIssueText, { text: 'NGG-1' }),
+    } })
+    await flushPromises()
+    for (let attempt = 1; attempt < ISSUE_HOVER.busyMaxAttempts; attempt += 1) {
+      expect(ipc.resolveRepositoryProviderLink).toHaveBeenCalledTimes(attempt * 2)
+      expect(useMessagesStore().items).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+      await flushPromises()
+    }
+    expect(ipc.resolveRepositoryProviderLink).toHaveBeenCalledTimes(ISSUE_HOVER.busyMaxAttempts * 2)
+    const messages = useMessagesStore()
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.failure?.code).toBe('scheduler_saturated')
+    expect(messages.items[0]?.action?.disabled?.()).toBe(false)
+    const failed = messages.items[0]!
+    ipc.resolveRepositoryProviderLink.mockImplementation((repoPath: string) => Promise.resolve({ status: 'ok', data: {
+      resolution: repoPath === '/one' ? { kind: 'resolved', repository: {
+        providerAccountId: 'account-1', host: 'github.com', fullPath: 'owner/repo',
+      } } : { kind: 'noRemote' }, unrecognizedRemotes: [], unconnectedHosts: [],
+    } }))
+    await messages.act(failed.id)
+    await flushPromises()
+    expect(useIssueTrackerStore().repoPath).toBe('/one')
+    expect(messages.items).toHaveLength(0)
+  })
+  it.each([false, true])('retries a busy provider mapping and reports exhaustion (rejected: %s)', async rejected => {
+    ipc.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [{
+      connectionId: 'github', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
+      apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com', serverVersion: null, providerAccountId: 'account-1',
+    }], unavailable: [] } })
+    const busy = { code: 'scheduler_saturated', message: 'Provider mapping is busy' }
+    if (rejected) ipc.mapProviderRepository.mockRejectedValue(busy)
+    else ipc.mapProviderRepository.mockResolvedValue({ status: 'error', error: busy })
+    const workspace = useWorkspaceStore()
+    workspace.tabs = [{ id: 'review1', kind: 'review', reviewSource: 'provider', repoPath: null, localReview: null, label: 'PR', available: true,
+      review: { connectionId: 'github', remoteId: 'r', fullPath: 'owner/repo', number: 1 } }]
+    workspace.activeTabId = 'review1'
+    mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'review' }, slots: {
+      default: () => h(GcIssueText, { text: '#973', reference: unavailableProviderReference }),
+    } })
+    await flushPromises()
+    for (let attempt = 1; attempt < ISSUE_HOVER.busyMaxAttempts; attempt += 1) {
+      expect(ipc.mapProviderRepository).toHaveBeenCalledTimes(attempt)
+      expect(useMessagesStore().items).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+      await flushPromises()
+    }
+    expect(ipc.mapProviderRepository).toHaveBeenCalledTimes(ISSUE_HOVER.busyMaxAttempts)
+    const messages = useMessagesStore()
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.failure?.code).toBe('scheduler_saturated')
+    expect(messages.items[0]?.action?.disabled?.()).toBe(false)
+    const failed = messages.items[0]!
+    ipc.mapProviderRepository.mockResolvedValue({ status: 'ok', data: {
+      connectionId: 'github', remoteId: 'r', fullPath: 'owner/repo',
+      webUrl: 'https://github.com/owner/repo', canWrite: true,
+    } })
+    await messages.act(failed.id)
+    await flushPromises()
+    expect(ipc.mapProviderRepository).toHaveBeenCalledTimes(ISSUE_HOVER.busyMaxAttempts + 1)
+    expect(messages.items).toHaveLength(0)
+  })
   it('keeps PR issue chips after rebinding a repository tab without changing the tab count', async () => {
     ipc.resolveRepositoryProviderLink.mockResolvedValue({ status: 'ok', data: {
       resolution: { kind: 'noRemote' }, unrecognizedRemotes: [], unconnectedHosts: [],
@@ -949,7 +1028,7 @@ it.each([
   { code: 'credential_store_pending', rejected: false },
   { code: 'job_cancelled', rejected: true },
   { code: 'scheduler_saturated', rejected: false },
-])('keeps a %s provider issue read out of messages', async ({ code, rejected }) => {
+])('handles a %s provider issue read without a premature message', async ({ code, rejected }) => {
   const account = { connectionId: 'github', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
     apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com', serverVersion: null, providerAccountId: 'account-1' }
   const repository = { connectionId: 'github', remoteId: '1', fullPath: 'owner/repo', webUrl: 'https://github.com/owner/repo', canWrite: true }
@@ -968,10 +1047,31 @@ it.each([
   await flushPromises()
   expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
   await wrapper.get('.issue-pill').trigger('focus')
-  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
   await flushPromises()
   expect(ipc.getProviderIssue).toHaveBeenCalledTimes(1)
   expect(useMessagesStore().items).toHaveLength(0)
+  if (code === 'scheduler_saturated') {
+    for (let attempt = 2; attempt <= ISSUE_HOVER.busyMaxAttempts; attempt += 1) {
+      await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+      await flushPromises()
+      expect(ipc.getProviderIssue).toHaveBeenCalledTimes(attempt)
+      expect(useMessagesStore().items).toHaveLength(attempt === ISSUE_HOVER.busyMaxAttempts ? 1 : 0)
+    }
+    const messages = useMessagesStore()
+    const failed = messages.items[0]!
+    expect(failed.failure?.code).toBe('scheduler_saturated')
+    expect(failed.action?.disabled?.()).toBe(false)
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs * ISSUE_HOVER.busyMaxAttempts)
+    expect(ipc.getProviderIssue).toHaveBeenCalledTimes(ISSUE_HOVER.busyMaxAttempts)
+    ipc.getProviderIssue.mockResolvedValue({ status: 'ok', data: { number: 973, id: '973', title: 'Recovered issue', author: 'author',
+      state: 'open', assignee: null, assignees: [], labels: [], source: 'gitHub', webUrl: 'https://github.com/owner/repo/issues/973',
+      updatedAtMillis: null, description: null, commentCount: null } })
+    await messages.act(failed.id)
+    await flushPromises()
+    expect(ipc.getProviderIssue).toHaveBeenCalledTimes(ISSUE_HOVER.busyMaxAttempts + 1)
+    expect(messages.items).toHaveLength(0)
+    expect(document.querySelector('[data-issue-hovercard]')?.textContent).toContain('Recovered issue')
+  }
   expect(useToastStore().items).toHaveLength(0)
 })
 

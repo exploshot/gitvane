@@ -41,6 +41,8 @@ const CHANGED_SCRATCH_BYTES: &[u8] = b"scratcx";
 const MODIFIED_SCRATCH_BYTE: u8 = 1;
 const CHANGED_LAYER_BYTES: &[u8] = b"changed cached layer";
 const TIMING_SAMPLE: Duration = Duration::from_millis(17);
+const PREALLOCATED_SCRATCH_BYTES: u64 = 4 * 1024 * 1024;
+const STAT_BLOCK_BYTES: u64 = 512;
 
 #[test]
 fn user_layer_occupies_single_slot_after_optional_builder() {
@@ -117,6 +119,86 @@ fn snapshot_key_includes_scratch_source_digest() {
     fs::write(root.path().join("scratch"), CHANGED_SCRATCH_BYTES).expect("change scratch source");
     let changed = DevicePlan::from_spec(&spec).expect("changed plan").snapshot_key();
     assert_ne!(first, changed);
+}
+
+#[test]
+fn preallocated_blank_scratch_pins_without_a_second_quota() {
+    let (root, _) = fixture();
+    let fixture_path = root.path().canonicalize().expect("canonical fixture");
+    let base_path = fixture_path.join("base");
+    fs::set_permissions(&base_path, fs::Permissions::from_mode(0o444)).expect("read-only base");
+    let scratch_root_path = fixture_path.join("scratch-root");
+    fs::create_dir(&scratch_root_path).expect("scratch root");
+    fs::set_permissions(&scratch_root_path, fs::Permissions::from_mode(0o700))
+        .expect("private scratch root");
+    let scratch_root = ScratchRoot::new(scratch_root_path).expect("scratch root");
+    let session_id = MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session");
+    let scratch = ScratchLayer::create(
+        &session_id,
+        &scratch_root,
+        &BaseImage::new(base_path.clone(), Sha256::digest(BASE_BYTES).into()),
+        ScratchQuota::new(PREALLOCATED_SCRATCH_BYTES).expect("quota"),
+    )
+    .expect("preallocated scratch");
+    let zeroes = vec![0_u8; PREALLOCATED_SCRATCH_BYTES as usize];
+    fs::OpenOptions::new()
+        .write(true)
+        .open(scratch.scratch_path())
+        .expect("scratch")
+        .write_all(&zeroes)
+        .expect("allocated zeroes");
+    let spec = BackendSpec::new(
+        session_id,
+        arch(),
+        GuestArtifacts {
+            kernel: fixture_path.join("kernel"),
+            kernel_sha256: Sha256::digest(KERNEL_BYTES).into(),
+            kernel_bytes: KERNEL_BYTES.len() as u64,
+            base_disk: base_path,
+            base_disk_sha256: Sha256::digest(BASE_BYTES).into(),
+            base_disk_bytes: BASE_BYTES.len() as u64,
+            scratch_disk: scratch.scratch_path(),
+        },
+        fixture_path.join("share"),
+        GuestResources {
+            vcpus: MIN_VCPUS,
+            memory_bytes: MIN_MEMORY_BYTES,
+            scratch_bytes: PREALLOCATED_SCRATCH_BYTES,
+        },
+    )
+    .expect("spec");
+    let allocated = fs::metadata(scratch.scratch_path()).expect("scratch allocation").blocks()
+        * STAT_BLOCK_BYTES;
+    assert!(allocated >= PREALLOCATED_SCRATCH_BYTES);
+
+    let first = DevicePlan::from_spec(&spec).expect("cold plan");
+    assert_eq!(first.scratch_source().metadata().expect("pin").len(), PREALLOCATED_SCRATCH_BYTES);
+    assert!(
+        first.scratch_source().metadata().expect("pin allocation").blocks() * STAT_BLOCK_BYTES
+            < PREALLOCATED_SCRATCH_BYTES
+    );
+
+    fs::OpenOptions::new()
+        .write(true)
+        .open(scratch.scratch_path())
+        .expect("scratch")
+        .write_all(b"dirty")
+        .expect("dirty scratch");
+    scratch.reset_environment().expect("restore fallback reset");
+    fs::OpenOptions::new()
+        .write(true)
+        .open(scratch.scratch_path())
+        .expect("reset scratch")
+        .write_all(&zeroes)
+        .expect("reset allocated zeroes");
+    let fallback = DevicePlan::from_spec(&spec).expect("cold fallback plan");
+    assert_eq!(first.scratch_digest(), fallback.scratch_digest());
+    assert!(
+        fallback.scratch_source().metadata().expect("fallback pin allocation").blocks()
+            * STAT_BLOCK_BYTES
+            < PREALLOCATED_SCRATCH_BYTES
+    );
+    assert!(scratch.discard().expect("discard").is_empty());
 }
 
 #[test]

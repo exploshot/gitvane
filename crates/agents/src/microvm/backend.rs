@@ -670,15 +670,17 @@ pub(crate) fn copy_sparse(
             if count == 0 {
                 return Err(failed());
             }
-            let mut written = 0;
-            while written < count {
-                let count_written = destination
-                    .write_at(&buffer[written..count], position + written as u64)
-                    .map_err(|_| failed())?;
-                if count_written == 0 {
-                    return Err(failed());
+            if buffer[..count].iter().any(|byte| *byte != 0) {
+                let mut written = 0;
+                while written < count {
+                    let count_written = destination
+                        .write_at(&buffer[written..count], position + written as u64)
+                        .map_err(|_| failed())?;
+                    if count_written == 0 {
+                        return Err(failed());
+                    }
+                    written += count_written;
                 }
-                written += count_written;
             }
             position += count as u64;
         }

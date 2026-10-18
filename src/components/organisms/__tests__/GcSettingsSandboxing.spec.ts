@@ -20,7 +20,7 @@ it('publishes invalid sandbox input once through settings', async () => {
   vi.spyOn(useUserLayersStore(pinia), 'load').mockResolvedValue(undefined)
   const wrapper = mount(GcSettingsSandboxing, { global: { plugins: [pinia] } })
   const input = wrapper.get('#runtimeSeconds')
-  await input.setValue('0')
+  await input.setValue('bad')
   await input.trigger('blur')
   expect(useMessagesStore(pinia).items).toHaveLength(1)
   expect(useMessagesStore(pinia).items[0]).toMatchObject({

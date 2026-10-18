@@ -10,7 +10,7 @@ import { isDiffFileSummaryArray } from '@/composables/useDiffFileStats'
 import { validateDiffFiles } from '@/composables/useDiffValidation'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { isSuperseded } from '@/utils/superseded'
-import { isJobSuperseded } from '@/utils/ipcError'
+import { isJobSuperseded, isSchedulerSaturated } from '@/utils/ipcError'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import type { DiffTarget, IpcError } from '@/types/generated/bindings'
@@ -24,17 +24,13 @@ export const useWorktreeInspectionOperationsStore = defineStore('worktreeInspect
     const subject = WORKTREE_INSPECTION_MESSAGE_IDENTITY.subject(repository, path, error.code)
     const key = WORKTREE_INSPECTION_MESSAGE_IDENTITY.key(subject)
     if (once && messages.items.some(item => item.key === key && item.text === error.message)) return
+    if (!isSchedulerSaturated(error)) backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: repository,
+      subject: path, identityKey: JSON.stringify([repository, path]) },
+    error.message, null, false, error.code)
     messages.add({ key,
       identity: { kind: WORKTREE_INSPECTION_MESSAGE_IDENTITY.kind, subject },
       failure: { kind: WORKTREE_INSPECTION_MESSAGE_IDENTITY.kind, code: error.code, repository },
       severity: 'error', source: WORKTREE_COPY.heading, text: error.message })
-  }
-
-  function failDeferredState(repository: string, path: string, error: IpcError): void {
-    backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: repository,
-      subject: path, identityKey: JSON.stringify([repository, path]) },
-    error.message, null, false, error.code)
-    reportFailure(repository, path, error, true)
   }
 
   function availablePath(repository: string | null, path: string, operationPath: string | null) {
@@ -103,18 +99,18 @@ export const useWorktreeInspectionOperationsStore = defineStore('worktreeInspect
       const result = await commands.getWorktreeState(operationPath, path)
       if (!current()) return result
       if (result.status === 'error') {
-        if (WORKTREE_MISSING_ERROR_CODES.has(result.error.code)) failDeferredState(repository, path, result.error)
+        if (WORKTREE_MISSING_ERROR_CODES.has(result.error.code)) reportFailure(repository, path, result.error, true)
         else reportFailure(repository, path, result.error)
       } else if (!isWorktreeState(result.data) || result.data.worktree.path !== path) {
         const error: IpcError = { code: 'worktree_not_a_working_tree', message: WORKBENCH_COPY.worktreeMissing }
-        failDeferredState(repository, path, error)
+        reportFailure(repository, path, error, true)
         return { status: 'error', error }
       }
       return result
     } catch (reason: unknown) {
       if (current()) {
         const error = worktreeError(reason)
-        if (WORKTREE_MISSING_ERROR_CODES.has(error.code)) failDeferredState(repository, path, error)
+        if (WORKTREE_MISSING_ERROR_CODES.has(error.code)) reportFailure(repository, path, error, true)
         else reportFailure(repository, path, error)
       }
       throw reason

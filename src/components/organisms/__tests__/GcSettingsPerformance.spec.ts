@@ -36,7 +36,7 @@ describe('GcSettingsPerformance', () => {
     useSettingsStore(pinia).loaded = true
     const wrapper = mount(GcSettingsPerformance, { global: { plugins: [pinia] } })
     const input = wrapper.get('#graphPageSize')
-    await input.setValue('0')
+    await input.setValue('bad')
     await input.trigger('blur')
     expect(useMessagesStore(pinia).items).toHaveLength(1)
     expect(useMessagesStore(pinia).items[0]).toMatchObject({

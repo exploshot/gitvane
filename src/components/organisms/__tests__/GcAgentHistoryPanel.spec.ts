@@ -67,6 +67,7 @@ describe('GcAgentHistoryPanel', () => {
     }).mockRejectedValueOnce(new Error('History page failed'))
     const wrapper = mount(GcAgentHistoryPanel, { props: { runId: AGENT_TEST_RUN_ID, revision: 0 } })
     await flushPromises()
+    expect(useMessagesStore().items.filter(item => item.severity === 'warning')).toHaveLength(0)
     await wrapper.get('[data-ui="agent-history.ready"] button').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-ui="agent-history.ready"]').text()).toContain('admission')

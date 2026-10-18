@@ -201,6 +201,9 @@ let busReceiptGeneration = 0
 const recordedRun = computed(() => props.showRun && props.runHistoryPhase === 'ready'
   && props.runId !== null && props.runId !== undefined && props.runDetail !== null
   && props.runDetail !== undefined && props.runDetail.run.runId === props.runId ? props.runDetail : null)
+watch(recordedRun, run => {
+  if (run !== null) flowOperations.recordRunHistory(props.repositoryPath ?? null, run)
+}, { immediate: true })
 const runInCurrentFlow = computed(() => {
   const runId = props.runId
   if (!props.showRun || !runId) return false

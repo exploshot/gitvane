@@ -3,14 +3,14 @@ import { defineStore } from 'pinia'
 import { listRecentBusInbox } from '@/api/agentBus'
 import { FlowApiError, getFlowExecution, getFlowExecutionForRun, listFlowExecutions, parseFlowYaml } from '@/api/flows'
 import { AGENT_BUS_PAGE_LIMIT } from '@/constants/agentBus'
-import { FLOW_COPY, FLOW_MAX_YAML_BYTES, FLOW_NOTICE_IDENTITY, FLOW_VALIDATION_COPY, FLOW_WORKSPACE_FAILURE_IDENTITY, FLOW_WORKSPACE_FAILURE_KEY } from '@/constants/flows'
+import { FLOW_COPY, FLOW_MAX_YAML_BYTES, FLOW_NOTICE_IDENTITY, FLOW_VALIDATION_COPY, FLOW_WORKSPACE_FAILURE_IDENTITY, FLOW_WORKSPACE_FAILURE_KEY, flowValidationErrorText } from '@/constants/flows'
 import type { FlowWorkspaceFailureIdentity } from '@/constants/flows'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
-import type { AgentRunId, BusConversationReceipt, BusPrincipalId, FlowExecution } from '@/types/generated/bindings'
+import type { AgentRunDetail, AgentRunId, BusConversationReceipt, BusPrincipalId, FlowExecution } from '@/types/generated/bindings'
 
 function flowFailureText(reason: unknown): string {
-  if (reason instanceof FlowApiError) return FLOW_VALIDATION_COPY[reason.ipcError.code] ?? FLOW_COPY.operationFailed
+  if (reason instanceof FlowApiError) return flowValidationErrorText(reason.ipcError.code)
   return FLOW_COPY.operationFailed
 }
 
@@ -22,6 +22,12 @@ export const useFlowWorkspaceOperationsStore = defineStore('flowWorkspaceOperati
   function recordExecutionListFailure(repository: string | null): void {
     backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: repository,
       subject: FLOW_COPY.title, identityKey: FLOW_NOTICE_IDENTITY.executionList }, FLOW_COPY.executionUnavailable, null)
+  }
+
+  function recordRunHistory(repository: string | null, detail: AgentRunDetail): void {
+    if (detail.nextStepSequence === null && detail.nextArtifactId === null) return
+    backgroundTasks.warn({ kind: 'component-progress', repoPath: repository,
+      subject: FLOW_COPY.runState, identityKey: detail.run.runId }, FLOW_COPY.partialRun)
   }
 
   function recordExecutionFailures(executions: FlowExecution[]): void {
@@ -139,6 +145,6 @@ export const useFlowWorkspaceOperationsStore = defineStore('flowWorkspaceOperati
     })
   }
 
-  return { run, readImportFile, parseYamlForFlow, loadExecutions, loadLinkedExecution,
+  return { run, readImportFile, parseYamlForFlow, recordRunHistory, loadExecutions, loadLinkedExecution,
     loadRunReceipts }
 })

@@ -25,8 +25,9 @@ describe('NGG-1948 failure ownership', () => {
     expect(flowWorkspace).toContain('flowOperations.loadExecutions(')
     expect(flowWorkspace).toContain('flowOperations.loadRunReceipts(')
     expect(flowWorkspace).toContain('flowOperations.loadLinkedExecution(')
-    expect(flowWorkspace).not.toContain('flowOperations.recordRunHistory(')
+    expect(flowWorkspace).toContain('flowOperations.recordRunHistory(')
     expect(flowOperations).toContain('recordExecutionFailures(executions)')
+    expect(flowOperations).toContain('backgroundTasks.warn({ kind: \'component-progress\'')
   })
 
   it('publishes run history failures from the reading store', () => {

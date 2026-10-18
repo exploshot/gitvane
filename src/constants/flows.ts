@@ -334,3 +334,7 @@ export const FLOW_VALIDATION_COPY: Record<string, string> = {
   repository_path_unavailable: 'The repository is unavailable. Reopen it before starting this flow.',
   repository_not_found: 'The repository is unavailable. Reopen it before starting this flow.',
 }
+
+export function flowValidationErrorText(code: string): string {
+  return Object.hasOwn(FLOW_VALIDATION_COPY, code) ? FLOW_VALIDATION_COPY[code] : FLOW_COPY.operationFailed
+}

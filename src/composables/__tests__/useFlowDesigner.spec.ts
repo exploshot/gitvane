@@ -2,6 +2,8 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, nextTick, ref } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
+import { FlowApiError } from '@/api/flows'
+import { FLOW_COPY } from '@/constants/flows'
 import { useFlowDesigner } from '@/composables/useFlowDesigner'
 import { useFlowWorkspaceOperationsStore } from '@/stores/flowWorkspaceOperations'
 import { useMessagesStore } from '@/stores/messages'
@@ -55,6 +57,31 @@ describe('useFlowDesigner', () => {
     await designer.switchEditor('yaml')
     expect(operation).toHaveBeenCalledOnce()
     expect(renderFlowYaml).toHaveBeenCalledOnce()
+    wrapper.unmount()
+  })
+
+  it('uses fallback copy for an inherited YAML error code', async () => {
+    setActivePinia(createPinia())
+    const draft = ref({ id: 'flow', name: 'Flow', nodes: [], edges: [] } as unknown as FlowDefinition)
+    const yamlError = ref<string | null>(null)
+    let designer!: ReturnType<typeof useFlowDesigner>
+    renderFlowYaml.mockRejectedValueOnce(new FlowApiError({ code: 'constructor', message: 'untrusted text' } as never))
+    const wrapper = mount(defineComponent({ setup() {
+      designer = useFlowDesigner({
+        repositoryPath: () => '/repo', draft, past: ref([]), future: ref([]), dirty: ref(false),
+        editor: ref('visual'), selectedNodeId: ref(null), labelInput: ref(null), yamlText: ref(''),
+        yamlError, yamlErrorLine: ref(null), validationError: ref(null), validating: ref(false), pending: ref(false),
+        versionYaml: ref({}), choices: ref({}), simulation: ref(null), simulationStep: ref(0),
+        clipboard: ref([]), tab: ref('designer'), record: ref(null), operationError: ref(null),
+        availableExecutions: () => [], selectedExecution: () => null, persistDraft: vi.fn(),
+      } as unknown as Parameters<typeof useFlowDesigner>[0])
+      return () => null
+    } }))
+    await designer.switchEditor('yaml')
+    expect(yamlError.value).toBe(FLOW_COPY.operationFailed)
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({ severity: 'error', text: FLOW_COPY.operationFailed, count: 1 })
     wrapper.unmount()
   })
 

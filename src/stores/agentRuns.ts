@@ -7,7 +7,6 @@ import {
 } from '@/api/agentRuns'
 import { AGENT_RUN_ALREADY_ADMITTED_CODE, AGENT_RUN_COPY, AGENT_RUN_GROUPS, AGENT_RUN_PAGE_LIMIT, agentRunGroup, agentRunUnavailableReason } from '@/constants/agentRuns'
 import { FLOW_COPY } from '@/constants/flows'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { isRepositoryUnavailableCode, REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
 import type { AgentRunGroup } from '@/constants/agentRuns'
@@ -63,10 +62,6 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
     const currentRead = () => isCurrent() && repositoryPath.value === repository && generation === epoch
     try {
       const detail = await getAgentRunDetail(runId, afterStepSequence, afterArtifactId)
-      if (currentRead() && (detail.nextStepSequence !== null || detail.nextArtifactId !== null)) {
-        useBackgroundTasksStore().warn({ kind: 'component-progress', repoPath: repository,
-          subject: FLOW_COPY.runState, identityKey: runId }, FLOW_COPY.partialRun)
-      }
       return detail
     } catch (reason: unknown) {
       if (currentRead()) {

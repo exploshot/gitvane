@@ -1141,7 +1141,7 @@ describe('GcFlowsView', () => {
         runState: 'running', kind: 'execution', state: 'succeeded', startedAtMs: 100, finishedAtMs: 150, failure: null }],
       artifacts: [{ id: 'a'.repeat(32), runId: run.runId, stepSequence: 1, kind: 'snapshot',
         sha256Hex: 'b'.repeat(64), sizeBytes: 12, createdAtMs: 150, expiresAtMs: null }],
-      nextStepSequence: null, nextArtifactId: null, egressDenials: [], egressDenialOverflow: 0,
+      nextStepSequence: 1, nextArtifactId: null, egressDenials: [], egressDenialOverflow: 0,
     }
     const wrapper = mount(GcFlowsView, { props: {
       runId: run.runId, runDetail: detail, runHistoryPhase: 'ready', showRun: true,
@@ -1155,6 +1155,9 @@ describe('GcFlowsView', () => {
     expect(wrapper.get('[data-ui="flow.run-steps"]').text()).toContain('execution · succeeded')
     expect(wrapper.get('[data-ui="flow.run-artifacts"]').text()).toContain('snapshot')
     expect(wrapper.get('[data-ui="flow.run-artifacts"]').text()).toContain('12 bytes')
+    const partialWarnings = useMessagesStore().items.filter(item => item.text === FLOW_COPY.partialRun)
+    expect(partialWarnings).toHaveLength(1)
+    expect(partialWarnings[0]).toMatchObject({ severity: 'warning', count: 1 })
     await wrapper.get('[data-ui="flow.tab.designer"]').trigger('click')
     expect(wrapper.find('[data-ui="flow.run-steps"]').exists()).toBe(false)
     expect(wrapper.findComponent(GcNodeCanvas).exists()).toBe(true)

@@ -1,7 +1,7 @@
 import importlib.util
 import io
 import json
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 import re
 import sys
@@ -31,6 +31,20 @@ def manifest(mode, binaries, skips=()):
 
 
 class ShardedCargoTests(unittest.TestCase):
+    def test_prepare_emits_rendered_diagnostic_on_failed_build(self):
+        rendered = 'error[E0001]: test target failed to compile\n'
+        message = {'reason': 'compiler-message',
+                   'message': {'rendered': rendered}}
+        process = mock.Mock(stdout=[json.dumps(message)])
+        process.wait.return_value = 101
+        stderr = io.StringIO()
+        with mock.patch.object(shards, 'package_metadata', return_value={}), \
+                mock.patch.object(shards.subprocess, 'Popen', return_value=process), \
+                redirect_stderr(stderr):
+            with self.assertRaisesRegex(ValueError, 'cargo test --no-run exited 101'):
+                shards.prepare('unused.json', 'workspace')
+        self.assertEqual(stderr.getvalue(), rendered)
+
     def test_copy_root_is_shared_with_ci_and_cache_is_unmounted(self):
         root = SCRIPT.parents[2]
         config = root / 'ci/src/sharded_cargo_paths.json'

@@ -36,8 +36,9 @@ const OWNER_BEFORE_TUNNEL_MODE: &str = "ownerbeforetunnel";
 const OWNER_BEFORE_TUNNEL_MARKER: &str = "owner-before-tunnel";
 const AUTH_FAIL_OWNER_BEFORE_TUNNEL_MODE: &str = "authfail-ownerbeforetunnel";
 const DELAYED_READY_MODE: &str = "delayedready";
+const INVALID_READY_MODE: &str = "invalidready";
+const INVALID_READY_LINE: &[u8] = b"invalid-ready\n";
 const REPEATED_OWNED_ATTEMPTS: usize = 4;
-const PREMATURE_FORWARD_LIMIT: Duration = Duration::from_secs(1);
 const REPEATED_READ_VALUE: u32 = 284;
 const GRANTED_AT: i64 = 1;
 fn grant() -> Result<RemoteGrantId> {
@@ -284,9 +285,11 @@ fn serve() {
         let version=if mode=="versionbad"{"wrong"}else{env!("CARGO_PKG_VERSION")};
         let owner_before_tunnel =
             mode == OWNER_BEFORE_TUNNEL_MODE || mode == AUTH_FAIL_OWNER_BEFORE_TUNNEL_MODE;
+        let invalid_ready = mode == INVALID_READY_MODE;
         let server=RemoteServer::new(Handler{root:root.clone(),mode},AuthSecret::from_bytes(token),RemoteIncarnationId::try_from("fixture-incarnation".to_owned()).unwrap(),ProtocolText::try_from(version.to_owned()).unwrap(),TransportLimits::default()).unwrap();
         let mut output = unsafe { fs::File::from_raw_fd(3) };
-        output.write_all(DAEMON_READY_LINE).unwrap();
+        let ready_line = if invalid_ready { INVALID_READY_LINE } else { DAEMON_READY_LINE };
+        output.write_all(ready_line).unwrap();
         output.flush().unwrap();
         tokio::select!{_ = stop.cancelled()=>(),accepted=listener.accept()=>{let(stream,_)=accepted.unwrap();let _result=server.serve_private_stream(stream).await;}}
         stop.cancelled().await;
@@ -305,7 +308,24 @@ fn serve() {
     fs::write(root.join("stopped"), b"stopped").unwrap();
 }
 #[tokio::test]
-async fn repeated_owned_launch_waits_for_listener_before_forwarding_and_authenticates() {
+async fn repeated_owned_launch_requires_ready_line_before_forwarding_and_authenticates() {
+    let invalid_ready = bootstrap::Fixture::new("normal", HELPER);
+    fs::write(invalid_ready.root.path().join("test-mode"), INVALID_READY_MODE).unwrap();
+    let result = connect_owned_remote::<Operation, u32>(
+        config(&invalid_ready),
+        invalid_ready.config.intent.clone(),
+    )
+    .await;
+    match result {
+        Err(shared_errors::RemoteConnectError::SupervisorStopped) => {}
+        Err(error) => panic!("unexpected readiness refusal: {error}"),
+        Ok(owned) => {
+            owned.shutdown_complete().await.unwrap();
+            panic!("daemon with invalid readiness connected");
+        }
+    }
+    assert!(invalid_ready.root.path().join("serving").exists());
+    assert!(!invalid_ready.root.path().join("forward-target").exists());
     let mut completed = 0;
     for _ in 0..REPEATED_OWNED_ATTEMPTS {
         let fixture = bootstrap::Fixture::new("normal", HELPER);
@@ -314,13 +334,8 @@ async fn repeated_owned_launch_waits_for_listener_before_forwarding_and_authenti
         let settings = config(&fixture);
         let connection = tokio::spawn(connect_owned_remote::<Operation, u32>(settings, intent));
         fixture.marker("listener-pending").await;
-        let premature =
-            tokio::time::timeout(PREMATURE_FORWARD_LIMIT, fixture.marker("forward-target"))
-                .await
-                .is_ok();
         fs::write(fixture.root.path().join("allow-listen"), b"allowed").unwrap();
         let owned = connection.await.unwrap().unwrap();
-        assert!(!premature);
         assert_eq!(owned.catalog().repositories().len(), 1);
         let grant = owned.catalog().repositories()[0].grant_id().clone();
         let response = owned

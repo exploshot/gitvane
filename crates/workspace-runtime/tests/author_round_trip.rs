@@ -256,6 +256,7 @@ impl AgentRunner for FailingConcurrentAuthorRunner {
                             events: Mutex::new(Some(receiver)),
                         },
                         _sender: sender,
+                        entered: Arc::new(Notify::new()),
                         stops,
                     }),
                 )

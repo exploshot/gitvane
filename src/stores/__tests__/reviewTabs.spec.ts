@@ -2099,6 +2099,94 @@ describe('auto-paging the files section', () => {
     expect(reviews.records[id]?.filesPageError).toBeNull()
   })
 
+  it('retries a retained file-list failure through the reopened review', async () => {
+    const reviews = useReviewTabsStore(), tasks = useBackgroundTasksStore()
+    const messages = useMessagesStore(), workspace = useWorkspaceStore()
+    const firstId = open()
+    const failed = review()
+    failed.files = { items: [], nextCursor: null }
+    failed.diagnostics = [{ kind: 'files', message: 'File list unavailable' }]
+    const repeated = review()
+    repeated.files = { items: [], nextCursor: null }
+    repeated.diagnostics = [{ kind: 'files', message: 'File list still unavailable' }]
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: failed })
+      .mockResolvedValueOnce({ status: 'ok', data: repeated })
+      .mockResolvedValueOnce({ status: 'ok', data: review() })
+
+    await reviews.load(firstId)
+
+    const fileMessages = () => messages.items.filter(item => item.key.startsWith('provider-review-files:'))
+    const firstMessage = fileMessages()[0]
+    const firstFailure = tasks.failures.find(failure => failure.kind === 'pr-files')
+    expect(fileMessages()).toHaveLength(1)
+    expect(tasks.failures.filter(failure => failure.kind === 'pr-files')).toHaveLength(1)
+    if (firstMessage === undefined || firstFailure === undefined || firstFailure.retry === null) {
+      throw new Error('File-list retry missing')
+    }
+    workspace.closeTab(firstId)
+    expect(firstMessage.action?.disabled?.()).toBe(true)
+    expect(firstFailure.retry.available()).toBe(false)
+    const reopenedId = open()
+    expect(reopenedId).not.toBe(firstId)
+    expect(firstMessage.action?.disabled?.()).toBe(false)
+    expect(firstFailure.retry.available()).toBe(true)
+    const priorReads = commands.getProviderReview.mock.calls.length
+
+    tasks.retry(firstFailure.id)
+    await flushPromises()
+
+    expect(commands.getProviderReview.mock.calls.length).toBe(priorReads + 1)
+    expect(fileMessages()).toMatchObject([{ id: firstMessage.id, detail: 'File list still unavailable' }])
+    expect(tasks.failures.filter(failure => failure.kind === 'pr-files')).toHaveLength(1)
+    expect(reviews.records[reopenedId]?.filesPageError).toBe('File list still unavailable')
+
+    await messages.act(firstMessage.id)
+    await flushPromises()
+
+    expect(commands.getProviderReview.mock.calls.length).toBe(priorReads + 2)
+    expect(fileMessages()).toHaveLength(0)
+    expect(tasks.failures.filter(failure => failure.kind === 'pr-files')).toHaveLength(0)
+    expect(reviews.records[reopenedId]?.filesPageError).toBeNull()
+  })
+
+  it.each([
+    ['comments', 'pr-comments'], ['checks', 'pr-checks'], ['statuses', 'pr-checks'], ['approvals', 'pr-approvals'],
+  ] as const)('retries retained %s diagnostics through the reopened review', async (diagnosticKind, taskKind) => {
+    const reviews = useReviewTabsStore(), tasks = useBackgroundTasksStore()
+    const messages = useMessagesStore(), workspace = useWorkspaceStore()
+    const firstId = open()
+    const failed = review()
+    failed.diagnostics = [{ kind: diagnosticKind, message: 'Provider section unavailable' }]
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: failed })
+      .mockResolvedValueOnce({ status: 'ok', data: review() })
+
+    await reviews.load(firstId)
+
+    const firstMessage = messages.items.find(item => item.text === 'Provider section unavailable')
+    const firstFailure = tasks.failures.find(failure => failure.kind === taskKind)
+    expect(messages.items.filter(item => item.text === 'Provider section unavailable')).toHaveLength(1)
+    expect(tasks.failures.filter(failure => failure.kind === taskKind)).toHaveLength(1)
+    if (firstMessage === undefined || firstFailure === undefined || firstFailure.retry === null) {
+      throw new Error('Review diagnostic retry missing')
+    }
+    workspace.closeTab(firstId)
+    expect(firstMessage.action?.disabled?.()).toBe(true)
+    expect(firstFailure.retry.available()).toBe(false)
+    const reopenedId = open()
+    expect(reopenedId).not.toBe(firstId)
+    expect(firstMessage.action?.disabled?.()).toBe(false)
+    expect(firstFailure.retry.available()).toBe(true)
+    const priorReads = commands.getProviderReview.mock.calls.length
+
+    await messages.act(firstMessage.id)
+    await flushPromises()
+
+    expect(commands.getProviderReview.mock.calls.length).toBe(priorReads + 1)
+    expect(reviews.records[reopenedId]?.detail?.request.number).toBe(7)
+    expect(messages.items.filter(item => item.text === 'Provider section unavailable')).toHaveLength(0)
+    expect(tasks.failures.filter(failure => failure.kind === taskKind)).toHaveLength(0)
+  })
+
   it('clears a cached local merge base when a PR is retargeted without changing its head', async () => {
     const reviews = useReviewTabsStore()
     const id = open()

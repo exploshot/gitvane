@@ -94,6 +94,19 @@ describe('independent provider review tabs', () => {
     expect(tasks.failures).toHaveLength(0)
   })
 
+  it('does not retain revisions for clean reviews after closing distinct tabs', async () => {
+    const reviews = useReviewTabsStore(), workspace = useWorkspaceStore()
+    const ids = [7, 8, 9].map(number => open(number))
+    expect(new Set(ids).size).toBe(ids.length)
+    for (const id of ids) {
+      expect(await reviews.load(id)).toBe(true)
+      expect(reviews.records[id]?.detail).not.toBeNull()
+      workspace.closeTab(id)
+    }
+    expect(commands.getProviderReview).toHaveBeenCalledTimes(ids.length)
+    expect(Object.keys(reviews.closedRevisions)).toHaveLength(0)
+  })
+
   it('reports a coupling repository request rejection once from its action', async () => {
     commands.resolveReviewTabRepository.mockRejectedValueOnce(new Error('Private repository detail'))
     const path = await useReviewTabsStore().resolveCouplingRepositoryPath(account.connectionId, repository.remoteId, () => true)
@@ -1102,23 +1115,39 @@ describe('auto-paging the files section', () => {
     } finally { opening.mockRestore() }
   })
 
-  it('refreshes the review when a page limit has an untrusted provider link', async () => {
+  it('retries the blocked cursor when a page limit has an untrusted provider link', async () => {
     const reviews = useReviewTabsStore(), messages = useMessagesStore()
     const id = open()
-    const detail = review()
-    detail.request.webUrl = 'https://outside.example/review'
-    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
+    const pageReview = () => {
+      const detail = review()
+      detail.request.webUrl = 'https://outside.example/review'
+      detail.comments.nextCursor = 'comments-page-2'
+      return detail
+    }
+    commands.getProviderReview.mockImplementation(async () => ({ status: 'ok', data: pageReview() }))
+    commands.loadProviderReviewPage.mockImplementation(async (_repository, _number, _head, _section, cursor: string) => {
+      const page = Number(cursor.slice('comments-page-'.length))
+      return { status: 'ok', data: { kind: 'comments', page: {
+        items: [], nextCursor: page > PROVIDER_PAGE_LIMIT ? null : `comments-page-${page + 1}`,
+      } } }
+    })
     await reviews.load(id)
     const record = reviews.records[id]
     if (record === undefined) throw new Error('Review record fixture missing')
-    record.pageCounts.comments = PROVIDER_PAGE_LIMIT
+    for (let page = 1; page < PROVIDER_PAGE_LIMIT; page += 1) expect(await reviews.more(id, 'comments')).toBe(true)
+    expect(record.pageCounts.comments).toBe(PROVIDER_PAGE_LIMIT)
     const opening = vi.spyOn(window, 'open').mockImplementation(() => null)
     try {
       expect(await reviews.more(id, 'comments')).toBe(false)
       const failure = messages.items.find(item => item.text === PROVIDER_COPY.pageLimit)
+      expect(failure).toBeDefined()
       expect(failure?.action?.label).toBe(REVIEW_TAB_COPY.retry)
       await messages.act(failure!.id)
       expect(commands.getProviderReview).toHaveBeenCalledTimes(2)
+      expect(commands.loadProviderReviewPage).toHaveBeenCalledTimes(PROVIDER_PAGE_LIMIT * 2 - 1)
+      expect(commands.loadProviderReviewPage.mock.lastCall?.[4]).toBe(`comments-page-${PROVIDER_PAGE_LIMIT + 1}`)
+      expect(record.detail?.comments.nextCursor).toBeNull()
+      expect(messages.items.some(item => item.id === failure?.id)).toBe(false)
       expect(opening).not.toHaveBeenCalled()
     } finally { opening.mockRestore() }
   })

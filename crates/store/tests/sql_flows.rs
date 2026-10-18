@@ -506,6 +506,7 @@ fn flow_lock_waits_do_not_require_runtime_timer() {
         .expect("decision lock")
         .expect("free decision lock");
     let runtime = tokio::runtime::Builder::new_current_thread().build().expect("runtime");
+    let worker_threads = store::flow_execution_lock_waiter_count_for_test();
     runtime.block_on(async {
         let mut driver_wait =
             Box::pin(second.wait_for_flow_execution_driver_lock(EXECUTION_ID.to_owned()));
@@ -517,6 +518,7 @@ fn flow_lock_waits_do_not_require_runtime_timer() {
             Poll::Ready(())
         })
         .await;
+        assert_eq!(store::flow_execution_lock_waiter_count_for_test(), worker_threads);
         drop(driver);
         drop(decision);
         let (driver_lock, decision_lock) = tokio::join!(driver_wait, decision_wait);

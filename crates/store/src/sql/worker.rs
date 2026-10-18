@@ -1,10 +1,16 @@
 use std::any::Any;
 use std::cell::Cell;
+#[cfg(unix)]
+use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+#[cfg(unix)]
+use std::sync::Weak;
+#[cfg(any(unix, feature = "test-support"))]
+use std::sync::atomic::AtomicU64;
 #[cfg(feature = "test-support")]
-use std::sync::atomic::{AtomicU64, AtomicUsize};
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -21,7 +27,9 @@ use shared_types::{
     SetReviewNodesExpandedRequest, ViewerTeams,
 };
 use shared_types::{DroppedEntityChange, NewDroppedEntityChange};
-use tokio::sync::{Semaphore, mpsc, oneshot, watch};
+#[cfg(unix)]
+use tokio::sync::Semaphore;
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::secure_fs::{
     create_private_directory, create_private_staging_file, restrict_existing_sqlite_file,
@@ -210,38 +218,89 @@ pub struct ProviderRepositoryGuard {
 
 pub struct FlowExecutionDriverLock {
     #[cfg(unix)]
-    _lock: std::os::fd::OwnedFd,
+    lock: Option<std::os::fd::OwnedFd>,
+    #[cfg(unix)]
+    signal: Arc<FlowExecutionLockSignal>,
+    #[cfg(unix)]
+    owner: u64,
 }
 
 pub struct FlowExecutionDecisionLock {
     #[cfg(unix)]
-    _lock: std::os::fd::OwnedFd,
+    lock: Option<std::os::fd::OwnedFd>,
+    #[cfg(unix)]
+    signal: Arc<FlowExecutionLockSignal>,
+    #[cfg(unix)]
+    owner: u64,
 }
 
 const FLOW_EXECUTION_DRIVER_LOCK_OPERATION: &str = "sql_flow_execution_driver_lock";
 const FLOW_EXECUTION_DECISION_LOCK_OPERATION: &str = "sql_flow_execution_decision_lock";
+#[cfg(unix)]
 const FLOW_EXECUTION_LOCK_THREAD_NAME: &str = "sql-flow-execution-lock";
-const FLOW_EXECUTION_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(25);
 pub const FLOW_EXECUTION_LOCK_WAITER_CAPACITY: usize = 8;
+#[cfg(unix)]
+const FLOW_EXECUTION_NO_LOCK_OWNER: u64 = 0;
+#[cfg(unix)]
+const FLOW_EXECUTION_LOCK_OWNER_STEP: u64 = 1;
+#[cfg(unix)]
 static FLOW_EXECUTION_LOCK_WAITERS: OnceLock<Arc<Semaphore>> = OnceLock::new();
+#[cfg(unix)]
+static FLOW_EXECUTION_LOCK_SIGNALS: OnceLock<
+    Mutex<HashMap<PathBuf, Weak<FlowExecutionLockSignal>>>,
+> = OnceLock::new();
+#[cfg(unix)]
+struct FlowExecutionLockSignal {
+    current_owner: AtomicU64,
+    next_owner: AtomicU64,
+    acquisition: Mutex<()>,
+    released: watch::Sender<()>,
+}
+#[cfg(unix)]
 struct FlowExecutionLockWait<T> {
     receiver: oneshot::Receiver<Result<T>>,
-    thread: std::thread::Thread,
 }
 
+#[cfg(unix)]
 impl<T> Drop for FlowExecutionLockWait<T> {
     fn drop(&mut self) {
         self.receiver.close();
-        self.thread.unpark();
+    }
+}
+#[cfg(unix)]
+impl Drop for FlowExecutionDriverLock {
+    fn drop(&mut self) {
+        drop(self.lock.take());
+        let _released_owner = self.signal.current_owner.compare_exchange(
+            self.owner,
+            FLOW_EXECUTION_NO_LOCK_OWNER,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+        self.signal.released.send_replace(());
+    }
+}
+
+#[cfg(unix)]
+impl Drop for FlowExecutionDecisionLock {
+    fn drop(&mut self) {
+        drop(self.lock.take());
+        let _released_owner = self.signal.current_owner.compare_exchange(
+            self.owner,
+            FLOW_EXECUTION_NO_LOCK_OWNER,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+        self.signal.released.send_replace(());
     }
 }
 #[cfg(feature = "test-support")]
 static FLOW_EXECUTION_LOCK_THREAD_COUNT: AtomicUsize = AtomicUsize::new(0);
 
-#[cfg(feature = "test-support")]
+#[cfg(all(unix, feature = "test-support"))]
 struct FlowExecutionLockThreadCount;
 
-#[cfg(feature = "test-support")]
+#[cfg(all(unix, feature = "test-support"))]
 impl FlowExecutionLockThreadCount {
     fn new() -> Self {
         FLOW_EXECUTION_LOCK_THREAD_COUNT.fetch_add(1, Ordering::AcqRel);
@@ -249,7 +308,7 @@ impl FlowExecutionLockThreadCount {
     }
 }
 
-#[cfg(feature = "test-support")]
+#[cfg(all(unix, feature = "test-support"))]
 impl Drop for FlowExecutionLockThreadCount {
     fn drop(&mut self) {
         FLOW_EXECUTION_LOCK_THREAD_COUNT.fetch_sub(1, Ordering::AcqRel);
@@ -257,33 +316,101 @@ impl Drop for FlowExecutionLockThreadCount {
 }
 #[cfg(unix)]
 const FLOW_EXECUTION_DRIVER_LOCK_PREFIX: &str = "-flow-execution-";
-#[cfg(unix)]
 const FLOW_EXECUTION_DRIVER_LOCK_SUFFIX: &str = ".lock";
-#[cfg(unix)]
 const FLOW_EXECUTION_DECISION_LOCK_SUFFIX: &str = "-decision.lock";
+
+#[cfg(unix)]
+fn flow_execution_lock_path(path: &Path, id: AgentRunId, suffix: &str) -> PathBuf {
+    sidecar_path(path, &format!("{FLOW_EXECUTION_DRIVER_LOCK_PREFIX}{}{suffix}", id.to_hex()))
+}
+
+#[cfg(unix)]
+fn flow_execution_lock_signal(
+    path: &Path,
+    operation: &'static str,
+) -> Result<Arc<FlowExecutionLockSignal>> {
+    let signals = FLOW_EXECUTION_LOCK_SIGNALS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut signals = signals
+        .lock()
+        .map_err(|error| sql_failure(operation, SQL_DATABASE_SUBJECT, error.to_string()))?;
+    signals.retain(|_, signal| signal.strong_count() > 0);
+    if let Some(signal) = signals.get(path).and_then(Weak::upgrade) {
+        return Ok(signal);
+    }
+    let (released, _) = watch::channel(());
+    let signal = Arc::new(FlowExecutionLockSignal {
+        current_owner: AtomicU64::new(FLOW_EXECUTION_NO_LOCK_OWNER),
+        next_owner: AtomicU64::new(FLOW_EXECUTION_NO_LOCK_OWNER),
+        acquisition: Mutex::new(()),
+        released,
+    });
+    signals.insert(path.to_path_buf(), Arc::downgrade(&signal));
+    Ok(signal)
+}
+
+#[cfg(unix)]
+fn acquire_flow_execution_file_lock(
+    path: &Path,
+    id: AgentRunId,
+    suffix: &str,
+    operation: &'static str,
+    blocking: bool,
+) -> Result<Option<(std::os::fd::OwnedFd, Arc<FlowExecutionLockSignal>, u64)>> {
+    use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
+
+    let lock_path = flow_execution_lock_path(path, id, suffix);
+    let signal = flow_execution_lock_signal(&lock_path, operation)?;
+    let acquisition = if blocking {
+        None
+    } else {
+        Some(signal.acquisition.lock().map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?)
+    };
+    crate::secure_fs::create_private_file(&lock_path)?;
+    let lock = open(&lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
+        .map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
+    let mode = if blocking {
+        FlockOperation::LockExclusive
+    } else {
+        FlockOperation::NonBlockingLockExclusive
+    };
+    let acquired = match flock(&lock, mode) {
+        Ok(()) => {
+            let previous = signal
+                .next_owner
+                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |owner| {
+                    owner.checked_add(FLOW_EXECUTION_LOCK_OWNER_STEP)
+                })
+                .map_err(|_| Error::Flow { reason: FlowRejection::ExecutionUnavailable })?;
+            let owner = previous + FLOW_EXECUTION_LOCK_OWNER_STEP;
+            signal.current_owner.store(owner, Ordering::Release);
+            Ok(Some((lock, Arc::clone(&signal), owner)))
+        }
+        Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
+        Err(error) => Err(sql_err(operation, SQL_DATABASE_SUBJECT)(error)),
+    };
+    drop(acquisition);
+    acquired
+}
 
 #[cfg(unix)]
 fn acquire_flow_execution_driver_lock(
     path: &Path,
     id: AgentRunId,
 ) -> Result<Option<FlowExecutionDriverLock>> {
-    use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
-
-    let suffix = format!(
-        "{FLOW_EXECUTION_DRIVER_LOCK_PREFIX}{}{FLOW_EXECUTION_DRIVER_LOCK_SUFFIX}",
-        id.to_hex()
-    );
-    let lock_path = sidecar_path(path, &suffix);
-    crate::secure_fs::create_private_file(&lock_path)?;
-    let lock = open(&lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
-        .map_err(sql_err(FLOW_EXECUTION_DRIVER_LOCK_OPERATION, SQL_DATABASE_SUBJECT))?;
-    match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
-        Ok(()) => Ok(Some(FlowExecutionDriverLock { _lock: lock })),
-        Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
-        Err(error) => {
-            Err(sql_err(FLOW_EXECUTION_DRIVER_LOCK_OPERATION, SQL_DATABASE_SUBJECT)(error))
-        }
-    }
+    acquire_flow_execution_file_lock(
+        path,
+        id,
+        FLOW_EXECUTION_DRIVER_LOCK_SUFFIX,
+        FLOW_EXECUTION_DRIVER_LOCK_OPERATION,
+        false,
+    )
+    .map(|lock| {
+        lock.map(|(lock, signal, owner)| FlowExecutionDriverLock {
+            lock: Some(lock),
+            signal,
+            owner,
+        })
+    })
 }
 
 #[cfg(unix)]
@@ -291,23 +418,52 @@ fn acquire_flow_execution_decision_lock(
     path: &Path,
     id: AgentRunId,
 ) -> Result<Option<FlowExecutionDecisionLock>> {
-    use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
+    acquire_flow_execution_file_lock(
+        path,
+        id,
+        FLOW_EXECUTION_DECISION_LOCK_SUFFIX,
+        FLOW_EXECUTION_DECISION_LOCK_OPERATION,
+        false,
+    )
+    .map(|lock| {
+        lock.map(|(lock, signal, owner)| FlowExecutionDecisionLock {
+            lock: Some(lock),
+            signal,
+            owner,
+        })
+    })
+}
 
-    let suffix = format!(
-        "{FLOW_EXECUTION_DRIVER_LOCK_PREFIX}{}{FLOW_EXECUTION_DECISION_LOCK_SUFFIX}",
-        id.to_hex()
-    );
-    let lock_path = sidecar_path(path, &suffix);
-    crate::secure_fs::create_private_file(&lock_path)?;
-    let lock = open(&lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
-        .map_err(sql_err(FLOW_EXECUTION_DECISION_LOCK_OPERATION, SQL_DATABASE_SUBJECT))?;
-    match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
-        Ok(()) => Ok(Some(FlowExecutionDecisionLock { _lock: lock })),
-        Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
-        Err(error) => {
-            Err(sql_err(FLOW_EXECUTION_DECISION_LOCK_OPERATION, SQL_DATABASE_SUBJECT)(error))
-        }
-    }
+#[cfg(unix)]
+fn wait_for_flow_execution_driver_lock_blocking(
+    path: &Path,
+    id: AgentRunId,
+) -> Result<FlowExecutionDriverLock> {
+    acquire_flow_execution_file_lock(
+        path,
+        id,
+        FLOW_EXECUTION_DRIVER_LOCK_SUFFIX,
+        FLOW_EXECUTION_DRIVER_LOCK_OPERATION,
+        true,
+    )?
+    .map(|(lock, signal, owner)| FlowExecutionDriverLock { lock: Some(lock), signal, owner })
+    .ok_or(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
+}
+
+#[cfg(unix)]
+fn wait_for_flow_execution_decision_lock_blocking(
+    path: &Path,
+    id: AgentRunId,
+) -> Result<FlowExecutionDecisionLock> {
+    acquire_flow_execution_file_lock(
+        path,
+        id,
+        FLOW_EXECUTION_DECISION_LOCK_SUFFIX,
+        FLOW_EXECUTION_DECISION_LOCK_OPERATION,
+        true,
+    )?
+    .map(|(lock, signal, owner)| FlowExecutionDecisionLock { lock: Some(lock), signal, owner })
+    .ok_or(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
 }
 
 #[cfg(not(unix))]
@@ -365,12 +521,32 @@ fn acquire_provider_repository_guard(
     ))
 }
 
+#[cfg(unix)]
 async fn wait_for_flow_execution_lock<T: Send + 'static>(
     path: PathBuf,
     id: AgentRunId,
+    suffix: &str,
     operation: &'static str,
     acquire: fn(&Path, AgentRunId) -> Result<Option<T>>,
+    blocking_acquire: fn(&Path, AgentRunId) -> Result<T>,
 ) -> Result<T> {
+    let lock_path = flow_execution_lock_path(&path, id, suffix);
+    let signal = flow_execution_lock_signal(&lock_path, operation)?;
+    let mut released = signal.released.subscribe();
+    loop {
+        if let Some(lock) = acquire(&path, id)? {
+            return Ok(lock);
+        }
+        let locally_held = {
+            let _acquisition =
+                signal.acquisition.lock().map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
+            signal.current_owner.load(Ordering::Acquire) != FLOW_EXECUTION_NO_LOCK_OWNER
+        };
+        if !locally_held {
+            break;
+        }
+        released.changed().await.map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
+    }
     let waiters = FLOW_EXECUTION_LOCK_WAITERS
         .get_or_init(|| Arc::new(Semaphore::new(FLOW_EXECUTION_LOCK_WAITER_CAPACITY)));
     let permit = Arc::clone(waiters)
@@ -386,30 +562,29 @@ async fn wait_for_flow_execution_lock<T: Send + 'static>(
             let _permit = permit;
             #[cfg(feature = "test-support")]
             let _thread_count = thread_count;
-            loop {
-                if sender.is_closed() {
-                    break;
-                }
-                match acquire(&path, id) {
-                    Ok(Some(lock)) => {
-                        if let Err(result) = sender.send(Ok(lock)) {
-                            drop(result);
-                        }
-                        break;
-                    }
-                    Ok(None) => std::thread::park_timeout(FLOW_EXECUTION_LOCK_RETRY_INTERVAL),
-                    Err(error) => {
-                        if let Err(result) = sender.send(Err(error)) {
-                            drop(result);
-                        }
-                        break;
-                    }
-                }
+            if sender.is_closed() {
+                return;
+            }
+            let result = blocking_acquire(&path, id);
+            if let Err(result) = sender.send(result) {
+                drop(result);
             }
         })
         .map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
-    let mut wait = FlowExecutionLockWait { receiver, thread: thread.thread().clone() };
+    drop(thread);
+    let mut wait = FlowExecutionLockWait { receiver };
     (&mut wait.receiver).await.map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?
+}
+
+#[cfg(not(unix))]
+async fn wait_for_flow_execution_lock<T: Send + 'static>(
+    path: PathBuf,
+    id: AgentRunId,
+    _suffix: &str,
+    _operation: &'static str,
+    acquire: fn(&Path, AgentRunId) -> Result<Option<T>>,
+) -> Result<T> {
+    acquire(&path, id)?.ok_or(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
 }
 
 #[cfg(feature = "test-support")]
@@ -436,8 +611,11 @@ impl SqlStore {
         wait_for_flow_execution_lock(
             self.path.clone(),
             id,
+            FLOW_EXECUTION_DECISION_LOCK_SUFFIX,
             FLOW_EXECUTION_DECISION_LOCK_OPERATION,
             acquire_flow_execution_decision_lock,
+            #[cfg(unix)]
+            wait_for_flow_execution_decision_lock_blocking,
         )
         .await
     }
@@ -460,8 +638,11 @@ impl SqlStore {
         wait_for_flow_execution_lock(
             self.path.clone(),
             id,
+            FLOW_EXECUTION_DRIVER_LOCK_SUFFIX,
             FLOW_EXECUTION_DRIVER_LOCK_OPERATION,
             acquire_flow_execution_driver_lock,
+            #[cfg(unix)]
+            wait_for_flow_execution_driver_lock_blocking,
         )
         .await
     }

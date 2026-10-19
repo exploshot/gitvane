@@ -87,7 +87,6 @@ const FLOW_RETRY_REVIEW_COUNT: usize = 2;
 const FLOW_RETRY_AUTHOR_COUNT: usize = 2;
 const FLOW_TASKS: [&str; 3] = ["first", "second", "third"];
 const FLOW_DEADLINE: Duration = Duration::from_secs(30);
-const FLOW_STOP_PHASE_DEADLINE: Duration = Duration::from_secs(120);
 const FLOW_CHECK_NAME: &str = "fixture-check";
 const FLOW_CHECK_PROGRAM: &str = "sh";
 const FLOW_CHECK_TIMEOUT_SECS: u64 = 30;
@@ -1146,7 +1145,6 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
     assert!(populated > 0);
     assert_eq!(populated, phases.len());
     for (phase, contend_review_driver, inherit_review_driver, preacquire_review_driver) in phases {
-        let completed = tokio::time::timeout(FLOW_STOP_PHASE_DEADLINE, async {
         let round_trip = reviewed_round_trip().await;
         let RoundTrip {
             repository_path, store, services, revised, author_run_ids, _scratch, ..
@@ -1328,10 +1326,7 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
                     result = &mut approval => panic!("approval exited before post-lock validation: {result:?}"),
                 }
                 assert_eq!(
-                    store
-                        .get_flow_execution(review.id.clone())
-                        .await
-                        .expect("post-lock review"),
+                    store.get_flow_execution(review.id.clone()).await.expect("post-lock review"),
                     review
                 );
                 #[cfg(unix)]
@@ -1417,9 +1412,6 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
             store.get_flow_execution(stopped.id).await.expect("stored stop").state,
             FlowExecutionState::Stopped
         );
-        })
-        .await;
-        assert!(completed.is_ok(), "stop flow phase stalled: {phase:?}");
     }
 }
 

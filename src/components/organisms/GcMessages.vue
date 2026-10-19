@@ -30,10 +30,6 @@ function dismissRow(members: Message[]): void {
   for (const item of members) store.dismiss(item.id)
 }
 
-async function actRow(members: Message[]): Promise<void> {
-  for (const item of members) if (item.action !== undefined && !item.action.disabled?.()) await store.act(item.id)
-}
-
 async function clearAll(): Promise<void> {
   store.clear()
   await nextTick()
@@ -88,7 +84,7 @@ function sourceFor(item: Message): string {
             <div class="flex items-center justify-between gap-gc-6 text-gc-11 text-tx3">
               <time :datetime="new Date(row.item.timestamp).toISOString()">{{ copy.timestamp(row.item.timestamp) }}</time>
               <div class="flex items-center gap-gc-6">
-                <GcButton size="compact" v-if="row.item.action" type="button" data-ui="messages.action" :disabled="row.members.every(item => item.action === undefined || item.busy || item.action.disabled?.())" @click="actRow(row.members)">{{ row.item.action.label }}</GcButton>
+                <GcButton size="compact" v-if="row.item.action" type="button" data-ui="messages.action" :disabled="row.item.busy || row.item.action.disabled?.()" @click="store.act(row.item.id)">{{ row.item.action.label }}</GcButton>
                 <GcButton size="compact" type="button" data-ui="messages.copy" @click="store.copyDetail(row.item)">{{ copy.copy }}</GcButton>
               </div>
             </div>

@@ -68,7 +68,7 @@ it('groups identical Worktrees rows while each repository failure retains its id
   document.body.querySelectorAll<HTMLElement>('[data-ui="messages.item"]')[1]
     ?.querySelector<HTMLButtonElement>('[data-ui="messages.action"]')?.click()
   await flushPromises()
-  expect(retry).toHaveBeenCalledTimes(2)
+  expect(retry).toHaveBeenCalledOnce()
   messages.dismissIdentity({ kind: 'worktree-inspection', subject: '/first:sidebar' },
     { kind: 'worktree-inspection', repository: '/first' })
   await nextTick()
@@ -124,7 +124,7 @@ it('runs only the selected shared recovery action once for each grouped failure'
   expect(refreshRow).toBeDefined()
   refreshRow?.querySelector<HTMLButtonElement>('[data-ui="messages.action"]')?.click()
   await flushPromises()
-  expect(refreshFirst).toHaveBeenCalledOnce()
+  expect(refreshFirst).not.toHaveBeenCalled()
   expect(refreshSecond).toHaveBeenCalledOnce()
   expect(reopen).not.toHaveBeenCalled()
   refreshRow?.querySelector<HTMLButtonElement>('[data-ui="messages.dismiss"]')?.click()

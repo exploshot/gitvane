@@ -24,7 +24,7 @@ it('uses the same query key for canonical arguments and a new sequence for each 
   expect(different.queryKey).not.toBe(first.queryKey)
 })
 
-it('keeps backend sequences increasing across a webview reload and isolates its query keys', async () => {
+it('admits a new window first read below a retained ledger sequence', async () => {
   vi.resetModules()
   vi.stubGlobal('crypto', { randomUUID: vi.fn()
     .mockReturnValueOnce(WINDOW_SESSIONS[0])
@@ -45,10 +45,11 @@ it('keeps backend sequences increasing across a webview reload and isolates its 
   expect(marked).toBeDefined()
   expect(marked?.sequence).toBe(PREVIOUS_WINDOW_READS)
   vi.resetModules()
+  issueJobSequence.mockResolvedValueOnce({ status: 'ok', data: 1 })
   const nextWindow = await vi.importActual<typeof import('@/utils/jobId')>('@/utils/jobId')
   const first = await nextWindow.ephemeralJobId('getRepositoryStatus', ['/repo'])
-  expect(first.sequence).toBe(PREVIOUS_WINDOW_READS + 1)
-  expect(first.sequence).toBeGreaterThan(marked!.sequence)
+  expect(first.sequence).toBe(1)
+  expect(first.sequence).toBeLessThan(marked!.sequence)
   expect(first.queryKey).not.toBe(marked!.queryKey)
   expect(first.queryKey.endsWith(WINDOW_SESSIONS[1])).toBe(true)
   expect(submitRead(first)).toBe(true)

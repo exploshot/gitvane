@@ -590,15 +590,11 @@ const PEER_LOCK_HOLDER_RETAINED_WAKE_COMMAND: u8 = 2;
 #[cfg(unix)]
 const PEER_LOCK_HOLDER_RETAINED_WAKE_RELEASED: &str = "FLOW_LOCKS_RELEASED_WITH_RETAINED_WAKE";
 #[cfg(unix)]
-const PEER_LOCK_HOLDER_EOF_BEFORE_RELEASE: &str = "eof-before-release";
+const PEER_LOCK_HOLDER_EOF_BEFORE_EXIT: &str = "eof-before-exit";
 #[cfg(unix)]
 const PEER_LOCK_HOLDER_CLOSE_WAKE_COMMAND: u8 = 3;
 #[cfg(unix)]
-const PEER_LOCK_HOLDER_RELEASE_AFTER_EOF_COMMAND: u8 = 4;
-#[cfg(unix)]
 const PEER_LOCK_HOLDER_WAKE_CLOSED: &str = "FLOW_LOCK_WAKE_WRITERS_CLOSED";
-#[cfg(unix)]
-const PEER_LOCK_HOLDER_LOCKS_RELEASED: &str = "FLOW_LOCKS_RELEASED_AFTER_EOF";
 
 #[cfg(unix)]
 struct PeerLockHolder {
@@ -668,15 +664,6 @@ impl PeerLockHolder {
             .write_all(&[PEER_LOCK_HOLDER_CLOSE_WAKE_COMMAND])
             .expect("close peer wake writers");
         self.read_marker(PEER_LOCK_HOLDER_WAKE_CLOSED);
-    }
-
-    fn release_after_eof(&mut self) {
-        self.stdin
-            .as_mut()
-            .expect("peer input")
-            .write_all(&[PEER_LOCK_HOLDER_RELEASE_AFTER_EOF_COMMAND])
-            .expect("release peer locks after EOF");
-        self.read_marker(PEER_LOCK_HOLDER_LOCKS_RELEASED);
     }
 
     fn finish(mut self) {
@@ -750,17 +737,11 @@ fn hold_peer_flow_locks() -> bool {
         PEER_LOCK_HOLDER_CLOSE_WAKE_COMMAND => {
             assert!(matches!(
                 std::env::var(PEER_LOCK_HOLDER_WAKE_MODE),
-                Ok(mode) if mode == PEER_LOCK_HOLDER_EOF_BEFORE_RELEASE
+                Ok(mode) if mode == PEER_LOCK_HOLDER_EOF_BEFORE_EXIT
             ));
             driver.close_wake_for_test();
             decision.close_wake_for_test();
             println!("{PEER_LOCK_HOLDER_WAKE_CLOSED}");
-            std::io::stdout().flush().expect("flush closed wake writers");
-            input.read_exact(&mut command).expect("release after EOF command");
-            assert_eq!(command, [PEER_LOCK_HOLDER_RELEASE_AFTER_EOF_COMMAND]);
-            drop(driver);
-            drop(decision);
-            println!("{PEER_LOCK_HOLDER_LOCKS_RELEASED}");
         }
         other => panic!("unexpected peer command: {other}"),
     }
@@ -989,16 +970,14 @@ fn peer_flow_lock_waits_complete_with_retained_wake_writers() {
 
 #[cfg(unix)]
 #[test]
-fn peer_flow_lock_eof_retries_until_contending_holder_releases() {
+fn peer_crash_after_flow_lock_fifo_eof_releases_pending_waits() {
     const EXECUTION_ID: &str = "00000000000000000000000000000001";
     const EOF_DEADLINE: Duration = Duration::from_secs(5);
 
     let directory = scratch();
     let store = store::open_peer_sql_store(directory.path()).expect("open waiting store");
-    let mut peer = PeerLockHolder::start_with_mode(
-        directory.path(),
-        Some(PEER_LOCK_HOLDER_EOF_BEFORE_RELEASE),
-    );
+    let mut peer =
+        PeerLockHolder::start_with_mode(directory.path(), Some(PEER_LOCK_HOLDER_EOF_BEFORE_EXIT));
     let driver_eof =
         store.observe_flow_execution_driver_eof_for_test(EXECUTION_ID).expect("observe driver EOF");
     let decision_eof = store
@@ -1037,15 +1016,24 @@ fn peer_flow_lock_eof_retries_until_contending_holder_releases() {
             Poll::Ready(())
         })
         .await;
-        peer.release_after_eof();
-        let (driver_lock, decision_lock) =
-            tokio::time::timeout(EOF_DEADLINE, async { tokio::join!(driver_wait, decision_wait) })
-                .await
-                .expect("released peer locks left EOF waits pending");
+        assert!(peer.child.try_wait().expect("peer state before crash").is_none());
+        let mut crash_peer = true;
+        let mut waits = Box::pin(async { tokio::join!(driver_wait, decision_wait) });
+        let waits = std::future::poll_fn(|context| {
+            let result = waits.as_mut().poll(context);
+            if crash_peer {
+                assert!(result.is_pending());
+                crash_peer = false;
+                peer.terminate();
+            }
+            result
+        });
+        let (driver_lock, decision_lock) = tokio::time::timeout(EOF_DEADLINE, waits)
+            .await
+            .expect("peer crash left EOF waits pending");
         drop(driver_lock.expect("driver lock after EOF"));
         drop(decision_lock.expect("decision lock after EOF"));
     });
-    peer.finish();
 }
 
 #[test]

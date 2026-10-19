@@ -639,6 +639,17 @@ fn acquire_flow_execution_decision_lock(
     Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
 }
 
+#[cfg(unix)]
+fn wait_for_flow_execution_file_unlock(lock_path: &Path, operation: &'static str) -> Result<()> {
+    use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
+
+    let lock = open(lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
+        .map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
+    flock(&lock, FlockOperation::LockExclusive)
+        .map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
+    Ok(())
+}
+
 const PROVIDER_REPOSITORY_LOCK_OPERATION: &str = "sql_provider_repository_lock";
 const PROVIDER_REPOSITORY_LOCK_PREFIX: &str = "-provider-repository-";
 const PROVIDER_REPOSITORY_LOCK_SUFFIX: &str = ".lock";
@@ -735,6 +746,15 @@ async fn wait_for_flow_execution_lock<T: Send + 'static>(
     loop {
         if let Some(lock) = acquire(&path, id)? {
             return Ok(lock);
+        }
+        if !wake_open {
+            let lock_path = lock_path.clone();
+            tokio::task::spawn_blocking(move || {
+                wait_for_flow_execution_file_unlock(&lock_path, operation)
+            })
+            .await
+            .map_err(sql_err(operation, SQL_DATABASE_SUBJECT))??;
+            continue;
         }
         tokio::select! {
             biased;

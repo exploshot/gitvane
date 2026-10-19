@@ -100,6 +100,7 @@ const DAEMON_ARTIFACT_DEV_ROOT_UNRESOLVED: &str = "the dev daemon artifact root 
 #[cfg(debug_assertions)]
 const DAEMON_ARTIFACT_DEV_SUBDIR: &str = "dist/daemon-bundles";
 const DAEMON_ARTIFACT_CATALOG_PREFIX: &str = "daemon artifact catalog";
+const DAEMON_ARTIFACT_BASE_UNAVAILABLE: &str = "unavailable";
 #[cfg(all(not(debug_assertions), target_os = "linux"))]
 const DAEMON_ARTIFACT_PACKAGED_TARGETS: &[DaemonArtifactTarget] =
     &[DaemonArtifactTarget::X86_64UnknownLinuxMusl, DaemonArtifactTarget::Aarch64UnknownLinuxMusl];
@@ -292,9 +293,14 @@ fn register_remote_transport(
         ),
         None => Vec::new(),
     };
+    let daemon_artifact_base_label = match daemon_artifact_base.as_deref() {
+        Some(base) => base.display().to_string(),
+        None => DAEMON_ARTIFACT_BASE_UNAVAILABLE.to_owned(),
+    };
     eprintln!(
-        "{DAEMON_ARTIFACT_CATALOG_PREFIX}: available={} base={daemon_artifact_base:?}",
+        "{DAEMON_ARTIFACT_CATALOG_PREFIX}: available={} base={}",
         daemon_artifacts.len(),
+        daemon_artifact_base_label
     );
     let deployment_consent = Arc::new(ngg::remote_consent::DeploymentConsentService::new(
         sql_store,

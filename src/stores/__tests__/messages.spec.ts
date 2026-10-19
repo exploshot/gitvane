@@ -2,7 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, expect, it, vi } from 'vitest'
 
 import { MESSAGE_DEDUPE_WINDOW_MS, MESSAGE_LIMIT } from '@/constants/messages'
-import { useMessagesStore } from '@/stores/messages'
+import { groupMessageRows, useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
 import { CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
@@ -114,6 +114,24 @@ it('coalesces identical Worktrees failures from separate call sites in one windo
   messages.add({ ...input, key: 'worktrees:manager' })
   expect(messages.items).toHaveLength(1)
   expect(messages.items[0]).toMatchObject({ id: first, count: 2, source: 'Worktrees' })
+})
+
+it('groups visible Worktrees failures across operation kinds and action availability', () => {
+  const messages = useMessagesStore()
+  const text = 'The repository changed on disk; reopen it.'
+  messages.add({ key: 'worktree-inspection:/repo',
+    identity: { kind: 'worktree-inspection', subject: '/repo:/worktree' },
+    failure: { kind: 'worktree-inspection', code: 'repository_metadata_changed', repository: '/repo' },
+    severity: 'error', source: WORKTREE_COPY.heading, text,
+    action: { label: WORKTREE_COPY.refresh, run: async () => {} } })
+  messages.add({ key: 'worktree-status:/repo',
+    failure: { kind: 'worktree-status', code: 'repository_metadata_changed', repository: '/repo' },
+    severity: 'error', source: WORKTREE_COPY.heading, text })
+  expect(messages.items).toHaveLength(2)
+  const rows = groupMessageRows(messages.items)
+  expect(rows).toHaveLength(1)
+  expect(rows[0]?.count).toBe(2)
+  expect(messages.unread.error).toBe(1)
 })
 
 it('clears a merged Worktrees failure by either source key', () => {

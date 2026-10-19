@@ -77,6 +77,30 @@ it('groups identical Worktrees rows while each repository failure retains its id
   expect(document.body.textContent).not.toContain('2×')
 })
 
+it('keeps inspection recovery available when a later lazy Worktrees failure shares its row', async () => {
+  const pinia = createPinia()
+  const messages = useMessagesStore(pinia)
+  const retry = vi.fn(async () => {})
+  const text = 'The repository changed on disk; reopen it.'
+  messages.add({ key: 'inspection', identity: { kind: 'worktree-inspection', subject: '/repo:/worktree' },
+    failure: { kind: 'worktree-inspection', code: 'repository_metadata_changed', repository: '/repo' },
+    severity: 'error', source: WORKTREE_COPY.heading, text,
+    action: { label: WORKTREE_COPY.refresh, run: retry } })
+  messages.add({ key: 'lazy', failure: { kind: 'worktree-status', code: 'repository_metadata_changed', repository: '/repo' },
+    severity: 'error', source: WORKTREE_COPY.heading, text })
+  expect(messages.items).toHaveLength(2)
+  const wrapper = mount(GcMessages, { global: { plugins: [pinia] }, attachTo: document.body })
+  expect(wrapper.get('[data-ui="messages.badge"]').text()).toBe('1')
+  await wrapper.get('[data-ui="messages.trigger"]').trigger('click')
+  await nextTick()
+  expect(document.body.querySelectorAll('[data-ui="messages.item"]')).toHaveLength(1)
+  const action = document.body.querySelector<HTMLButtonElement>('[data-ui="messages.action"]')
+  expect(action?.textContent).toBe(WORKTREE_COPY.refresh)
+  action?.click()
+  await flushPromises()
+  expect(retry).toHaveBeenCalledOnce()
+})
+
 it('names the failed workspace session operation and exposes its cause', async () => {
   const pinia = createPinia()
   const settings = useSettingsStore(pinia)

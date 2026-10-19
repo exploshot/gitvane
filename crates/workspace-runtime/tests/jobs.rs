@@ -12,8 +12,8 @@ use shared_types::{
 };
 use workspace_runtime::jobs::{
     BACKGROUND_STARVATION_LIMIT, GitOperationKind, GitScheduler, INTERACTIVE_READ_BUDGET, JobLane,
-    MutationInterruption, RUNNING_MUTATION_NOT_INTERRUPTIBLE, SchedulerLimits, named_job,
-    named_job_for_request, named_job_for_scope,
+    MutationInterruption, RUNNING_MUTATION_NOT_INTERRUPTIBLE, SchedulerLimits, issue_job_sequence,
+    named_job, named_job_for_request, named_job_for_scope,
 };
 
 #[tokio::test]
@@ -2036,24 +2036,23 @@ async fn dropping_async_resolution_cancels_detached_blocking_context() {
 }
 
 #[tokio::test]
-async fn new_window_first_read_admits_reset_sequence_after_previous_ledger_mark() {
-    const PREVIOUS_WINDOW_QUERY: &str = "window-first-read:previous-session";
-    const NEW_WINDOW_QUERY: &str = "window-first-read:new-session";
+async fn process_wide_issuer_advances_read_sequence_after_ledger_mark() {
+    const QUERY: &str = "window-first-read";
     let scheduler = GitScheduler::new(SchedulerLimits {
         admitted: EVICTION_CAPACITY,
         records: EVICTION_CAPACITY,
         ..Default::default()
     })
     .unwrap();
-    let previous = JobId { query_key: PREVIOUS_WINDOW_QUERY.to_owned(), sequence: NEWER_SEQUENCE };
+    let previous = JobId { query_key: QUERY.to_owned(), sequence: issue_job_sequence().unwrap() };
     scheduler.run(GitOperationKind::Read, None, Some(previous.clone()), |_| Ok(())).await.unwrap();
     assert_eq!(scheduler.retained_sequence_count().unwrap(), 1);
 
-    let first = JobId { query_key: NEW_WINDOW_QUERY.to_owned(), sequence: 1 };
-    assert!(first.sequence < previous.sequence);
-    assert_ne!(first.query_key, previous.query_key);
+    let first = JobId { query_key: QUERY.to_owned(), sequence: issue_job_sequence().unwrap() };
+    assert!(first.sequence > previous.sequence);
+    assert_eq!(first.query_key, previous.query_key);
     scheduler.run(GitOperationKind::Read, None, Some(first.clone()), |_| Ok(())).await.unwrap();
-    assert_eq!(scheduler.retained_sequence_count().unwrap(), 2);
+    assert_eq!(scheduler.retained_sequence_count().unwrap(), 1);
     assert!(
         matches!(scheduler.poll(&first), Ok(progress) if progress.phase == JobPhase::Succeeded)
     );

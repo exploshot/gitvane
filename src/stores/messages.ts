@@ -83,9 +83,6 @@ export function groupMessageRows(items: Message[]): MessageRow[] {
         && candidate.item.source === item.source && candidate.item.text === item.text
         && candidate.item.detail === item.detail
         && candidate.item.failure?.repository === item.failure?.repository
-        && candidate.item.failure?.code === item.failure?.code
-        && candidate.item.failure?.kind === item.failure?.kind
-        && candidate.item.action?.label === item.action?.label
         && candidate.item.timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
       : undefined
     if (row === undefined) grouped.push({ item, members: [item], count: item.count })

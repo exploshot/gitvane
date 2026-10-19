@@ -10,6 +10,8 @@ use std::path::PathBuf;
 use std::pin::Pin;
 #[cfg(unix)]
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+#[cfg(unix)]
+use std::sync::Arc;
 use std::task::Poll;
 use std::time::Duration;
 
@@ -550,6 +552,10 @@ const PEER_LOCK_HOLDER_MODE: &str = "NGG_FLOW_LOCK_HOLDER_MODE";
 #[cfg(unix)]
 const PEER_LOCK_HOLDER_BARE_FLOCK: &str = "bare-flock";
 #[cfg(unix)]
+const PEER_LOCK_HOLDER_DISTINCT_FLOCKS: &str = "distinct-flocks";
+#[cfg(unix)]
+const DISTINCT_PEER_LOCK_COUNT: usize = 24;
+#[cfg(unix)]
 const PEER_DRIVER_LOCK_SUFFIX: &str = "-flow-execution-00000000000000000000000000000001.lock";
 #[cfg(unix)]
 const PEER_DECISION_LOCK_SUFFIX: &str =
@@ -659,6 +665,27 @@ fn hold_peer_flow_locks() -> bool {
         std::io::stdin().read_to_end(&mut Vec::new()).expect("wait for bare lock shutdown");
         drop(driver);
         drop(decision);
+        return true;
+    }
+    if matches!(
+        std::env::var(PEER_LOCK_HOLDER_MODE),
+        Ok(mode) if mode == PEER_LOCK_HOLDER_DISTINCT_FLOCKS
+    ) {
+        let peer = store::open_peer_sql_store(&directory).expect("open distinct lock holder");
+        let mut locks = Vec::new();
+        for index in 0..DISTINCT_PEER_LOCK_COUNT {
+            let id = format!("{:032x}", index + 1);
+            locks.push(
+                peer.try_lock_flow_execution_decision(&id)
+                    .expect("distinct peer decision lock")
+                    .expect("free distinct peer decision lock"),
+            );
+        }
+        assert_eq!(locks.len(), DISTINCT_PEER_LOCK_COUNT);
+        println!("{PEER_LOCK_HOLDER_READY}");
+        std::io::stdout().flush().expect("flush distinct lock readiness");
+        std::io::stdin().read_to_end(&mut Vec::new()).expect("wait for distinct lock shutdown");
+        drop(locks);
         return true;
     }
     let peer = store::open_peer_sql_store(&directory).expect("open peer lock holder");
@@ -806,6 +833,67 @@ fn cancelled_peer_waits_exceed_blocking_capacity_without_blocking_new_work() {
         available.expect("cancelled waits exhausted blocking capacity").expect("blocking task");
         drop(fresh.await.expect("fresh waiter after peer exit"));
     });
+}
+
+#[cfg(unix)]
+#[test]
+fn cancelled_distinct_peer_waits_use_one_worker_thread() {
+    const WORKER_LIMIT: usize = 1;
+    const IDLE_DEADLINE: Duration = Duration::from_secs(5);
+
+    if hold_peer_flow_locks() {
+        return;
+    }
+    let directory = scratch();
+    let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("open waiting store"));
+    let peer =
+        PeerLockHolder::start_with_mode(directory.path(), Some(PEER_LOCK_HOLDER_DISTINCT_FLOCKS));
+    let runtime =
+        tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+    runtime.block_on(async {
+        let ids: Vec<String> =
+            (0..DISTINCT_PEER_LOCK_COUNT).map(|index| format!("{:032x}", index + 1)).collect();
+        let mut waits = Vec::new();
+        let mut pending_waits = 0;
+        for id in &ids {
+            let mut wait = Box::pin(store.wait_for_flow_execution_decision_lock(id.clone()));
+            std::future::poll_fn(|context| match wait.as_mut().poll(context) {
+                Poll::Pending => Poll::Ready(()),
+                Poll::Ready(result) => {
+                    panic!("distinct peer wait completed: {:?}", result.map(|_| ()))
+                }
+            })
+            .await;
+            pending_waits += 1;
+            waits.push(wait);
+            assert!(store.active_flow_execution_wait_threads_for_test() <= WORKER_LIMIT);
+        }
+        assert_eq!(pending_waits, waits.len());
+        assert!(pending_waits > WORKER_LIMIT);
+        assert_eq!(
+            store.pending_flow_execution_decision_wait_paths_for_test(&ids).expect("pending paths"),
+            pending_waits
+        );
+        assert_eq!(store.active_flow_execution_wait_threads_for_test(), WORKER_LIMIT);
+        drop(waits);
+        let idle_store = Arc::clone(&store);
+        let idle_ids = ids.clone();
+        tokio::time::timeout(
+            IDLE_DEADLINE,
+            tokio::task::spawn_blocking(move || {
+                idle_store.wait_for_flow_execution_decision_wait_paths_idle_for_test(&idle_ids)
+            }),
+        )
+        .await
+        .expect("cancelled distinct waits retained the worker")
+        .expect("idle observer")
+        .expect("wait for distinct paths idle");
+        assert_eq!(
+            store.pending_flow_execution_decision_wait_paths_for_test(&ids).expect("idle paths"),
+            0
+        );
+    });
+    peer.finish();
 }
 
 #[cfg(unix)]

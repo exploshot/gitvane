@@ -5,9 +5,11 @@ use std::collections::{HashMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 #[cfg(unix)]
-use std::sync::Weak;
+use std::sync::Condvar;
 #[cfg(feature = "test-support")]
 use std::sync::atomic::AtomicU64;
+#[cfg(all(unix, feature = "test-support"))]
+use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -227,17 +229,37 @@ const FLOW_EXECUTION_DECISION_LOCK_OPERATION: &str = "sql_flow_execution_decisio
 #[cfg(unix)]
 const FLOW_EXECUTION_WAIT_THREAD_NAME: &str = "ngg-flow-lock-wait";
 #[cfg(unix)]
-static FLOW_EXECUTION_LOCK_SIGNALS: OnceLock<
-    Mutex<HashMap<PathBuf, Weak<FlowExecutionLockSignal>>>,
-> = OnceLock::new();
+const FLOW_EXECUTION_LOCK_RECHECK_INTERVAL: Duration = Duration::from_millis(25);
 #[cfg(unix)]
-struct FlowExecutionLockSignal {
-    wait: Mutex<FlowExecutionLockWaitState>,
+static FLOW_EXECUTION_LOCK_COORDINATOR: OnceLock<FlowExecutionLockCoordinator> = OnceLock::new();
+#[cfg(all(unix, feature = "test-support"))]
+static FLOW_EXECUTION_WAIT_THREADS: AtomicUsize = AtomicUsize::new(0);
+#[cfg(unix)]
+struct FlowExecutionLockCoordinator {
+    state: Mutex<FlowExecutionLockCoordinatorState>,
+    changed: Condvar,
+}
+#[cfg(unix)]
+struct FlowExecutionLockCoordinatorState {
+    running: bool,
+    waits: HashMap<PathBuf, FlowExecutionLockWaitState>,
 }
 #[cfg(unix)]
 struct FlowExecutionLockWaitState {
-    running: bool,
+    operation: &'static str,
     waiters: VecDeque<oneshot::Sender<std::result::Result<std::os::fd::OwnedFd, String>>>,
+}
+#[cfg(unix)]
+struct FlowExecutionLockWaiter {
+    receiver: oneshot::Receiver<std::result::Result<std::os::fd::OwnedFd, String>>,
+    coordinator: &'static FlowExecutionLockCoordinator,
+}
+#[cfg(unix)]
+impl Drop for FlowExecutionLockWaiter {
+    fn drop(&mut self) {
+        self.receiver.close();
+        self.coordinator.changed.notify_one();
+    }
 }
 #[cfg(unix)]
 struct FlowExecutionFileLock {
@@ -294,23 +316,31 @@ fn flow_execution_lock_path(path: &Path, id: AgentRunId, suffix: &str) -> PathBu
 }
 
 #[cfg(unix)]
-fn flow_execution_lock_signal(
-    path: &Path,
+fn flow_execution_lock_coordinator() -> &'static FlowExecutionLockCoordinator {
+    FLOW_EXECUTION_LOCK_COORDINATOR.get_or_init(|| FlowExecutionLockCoordinator {
+        state: Mutex::new(FlowExecutionLockCoordinatorState {
+            running: false,
+            waits: HashMap::new(),
+        }),
+        changed: Condvar::new(),
+    })
+}
+
+#[cfg(unix)]
+fn try_acquire_flow_execution_file_lock(
+    lock_path: &Path,
     operation: &'static str,
-) -> Result<Arc<FlowExecutionLockSignal>> {
-    let signals = FLOW_EXECUTION_LOCK_SIGNALS.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut signals = signals
-        .lock()
-        .map_err(|error| sql_failure(operation, SQL_DATABASE_SUBJECT, error.to_string()))?;
-    signals.retain(|_, signal| signal.strong_count() > 0);
-    if let Some(signal) = signals.get(path).and_then(Weak::upgrade) {
-        return Ok(signal);
+) -> Result<Option<std::os::fd::OwnedFd>> {
+    use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
+
+    crate::secure_fs::create_private_file(lock_path)?;
+    let lock = open(lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
+        .map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
+    match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(Some(lock)),
+        Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
+        Err(error) => Err(sql_err(operation, SQL_DATABASE_SUBJECT)(error)),
     }
-    let signal = Arc::new(FlowExecutionLockSignal {
-        wait: Mutex::new(FlowExecutionLockWaitState { running: false, waiters: VecDeque::new() }),
-    });
-    signals.insert(path.to_path_buf(), Arc::downgrade(&signal));
-    Ok(signal)
 }
 
 #[cfg(unix)]
@@ -320,17 +350,9 @@ fn acquire_flow_execution_file_lock(
     suffix: &str,
     operation: &'static str,
 ) -> Result<Option<FlowExecutionFileLock>> {
-    use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
-
     let lock_path = flow_execution_lock_path(path, id, suffix);
-    crate::secure_fs::create_private_file(&lock_path)?;
-    let lock = open(&lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
-        .map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
-    match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
-        Ok(()) => Ok(Some(FlowExecutionFileLock { lock: Some(lock) })),
-        Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
-        Err(error) => Err(sql_err(operation, SQL_DATABASE_SUBJECT)(error)),
-    }
+    try_acquire_flow_execution_file_lock(&lock_path, operation)
+        .map(|lock| lock.map(|lock| FlowExecutionFileLock { lock: Some(lock) }))
 }
 
 #[cfg(unix)]
@@ -417,51 +439,56 @@ fn acquire_provider_repository_guard(
 }
 
 #[cfg(unix)]
-fn run_flow_execution_lock_wait(
-    lock_path: PathBuf,
-    operation: &'static str,
-    signal: Arc<FlowExecutionLockSignal>,
-) {
-    use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
-
+fn run_flow_execution_lock_wait(coordinator: &'static FlowExecutionLockCoordinator) {
+    let mut state = match coordinator.state.lock() {
+        Ok(state) => state,
+        Err(_) => std::process::abort(),
+    };
     loop {
-        let acquired = (|| -> Result<std::os::fd::OwnedFd> {
-            crate::secure_fs::create_private_file(&lock_path)?;
-            let lock =
-                open(&lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
-                    .map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
-            flock(&lock, FlockOperation::LockExclusive)
-                .map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
-            Ok(lock)
-        })();
-        let mut wait = match signal.wait.lock() {
-            Ok(wait) => wait,
-            Err(_) => std::process::abort(),
-        };
-        match acquired {
-            Ok(mut lock) => {
-                while let Some(waiter) = wait.waiters.pop_front() {
-                    match waiter.send(Ok(lock)) {
-                        Ok(()) => break,
-                        Err(Ok(returned)) => lock = returned,
-                        Err(Err(_)) => std::process::abort(),
+        for (lock_path, wait) in &mut state.waits {
+            wait.waiters.retain(|waiter| !waiter.is_closed());
+            if wait.waiters.is_empty() {
+                continue;
+            }
+            match try_acquire_flow_execution_file_lock(lock_path, wait.operation) {
+                Ok(Some(mut lock)) => {
+                    while let Some(waiter) = wait.waiters.pop_front() {
+                        match waiter.send(Ok(lock)) {
+                            Ok(()) => break,
+                            Err(Ok(returned)) => lock = returned,
+                            Err(Err(_)) => std::process::abort(),
+                        }
                     }
                 }
-                wait.waiters.retain(|waiter| !waiter.is_closed());
-                if wait.waiters.is_empty() {
-                    wait.running = false;
-                    return;
+                Ok(None) => {}
+                Err(error) => {
+                    let message = error.to_string();
+                    for waiter in wait.waiters.drain(..) {
+                        let _cancelled = waiter.send(Err(message.clone()));
+                    }
                 }
-            }
-            Err(error) => {
-                let message = error.to_string();
-                for waiter in wait.waiters.drain(..) {
-                    let _cancelled = waiter.send(Err(message.clone()));
-                }
-                wait.running = false;
-                return;
             }
         }
+        let path_count = state.waits.len();
+        state.waits.retain(|_, wait| {
+            wait.waiters.retain(|waiter| !waiter.is_closed());
+            !wait.waiters.is_empty()
+        });
+        if state.waits.len() != path_count {
+            coordinator.changed.notify_all();
+        }
+        if state.waits.is_empty() {
+            #[cfg(feature = "test-support")]
+            FLOW_EXECUTION_WAIT_THREADS.fetch_sub(1, Ordering::SeqCst);
+            state.running = false;
+            coordinator.changed.notify_all();
+            return;
+        }
+        state = match coordinator.changed.wait_timeout(state, FLOW_EXECUTION_LOCK_RECHECK_INTERVAL)
+        {
+            Ok((state, _)) => state,
+            Err(_) => std::process::abort(),
+        };
     }
 }
 
@@ -478,28 +505,42 @@ async fn wait_for_flow_execution_lock<T: Send + 'static>(
     if let Some(lock) = acquire(&path, id)? {
         return Ok(lock);
     }
-    let signal = flow_execution_lock_signal(&lock_path, operation)?;
+    let coordinator = flow_execution_lock_coordinator();
     let (sender, receiver) = oneshot::channel();
     {
-        let mut wait = signal.wait.lock().map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
+        let mut state =
+            coordinator.state.lock().map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
+        let wait = state
+            .waits
+            .entry(lock_path.clone())
+            .or_insert_with(|| FlowExecutionLockWaitState { operation, waiters: VecDeque::new() });
         wait.waiters.retain(|waiter| !waiter.is_closed());
         wait.waiters.push_back(sender);
-        if !wait.running {
-            let thread_signal = Arc::clone(&signal);
-            let thread_path = lock_path.clone();
+        if !state.running {
+            #[cfg(feature = "test-support")]
+            FLOW_EXECUTION_WAIT_THREADS.fetch_add(1, Ordering::SeqCst);
             let started = std::thread::Builder::new()
                 .name(FLOW_EXECUTION_WAIT_THREAD_NAME.to_owned())
-                .spawn(move || run_flow_execution_lock_wait(thread_path, operation, thread_signal));
+                .spawn(move || run_flow_execution_lock_wait(coordinator));
             match started {
-                Ok(_worker) => wait.running = true,
+                Ok(_worker) => state.running = true,
                 Err(error) => {
-                    wait.waiters.pop_back();
+                    #[cfg(feature = "test-support")]
+                    FLOW_EXECUTION_WAIT_THREADS.fetch_sub(1, Ordering::SeqCst);
+                    if let Some(wait) = state.waits.get_mut(&lock_path) {
+                        wait.waiters.pop_back();
+                        if wait.waiters.is_empty() {
+                            state.waits.remove(&lock_path);
+                        }
+                    }
                     return Err(sql_err(operation, SQL_DATABASE_SUBJECT)(error));
                 }
             }
         }
+        coordinator.changed.notify_one();
     }
-    let lock = receiver
+    let mut waiter = FlowExecutionLockWaiter { receiver, coordinator };
+    let lock = (&mut waiter.receiver)
         .await
         .map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?
         .map_err(|message| sql_failure(operation, SQL_DATABASE_SUBJECT, message))?;
@@ -519,6 +560,56 @@ async fn wait_for_flow_execution_lock<T: Send + 'static>(
 }
 
 impl SqlStore {
+    #[cfg(all(unix, feature = "test-support"))]
+    pub fn active_flow_execution_wait_threads_for_test(&self) -> usize {
+        FLOW_EXECUTION_WAIT_THREADS.load(Ordering::SeqCst)
+    }
+
+    #[cfg(all(unix, feature = "test-support"))]
+    fn decision_wait_paths_for_test(&self, ids: &[String]) -> Result<Vec<PathBuf>> {
+        ids.iter()
+            .map(|id| {
+                let id = AgentRunId::try_from(id.clone())
+                    .map_err(|_| Error::Flow { reason: FlowRejection::Identity })?;
+                Ok(flow_execution_lock_path(&self.path, id, FLOW_EXECUTION_DECISION_LOCK_SUFFIX))
+            })
+            .collect()
+    }
+
+    #[cfg(all(unix, feature = "test-support"))]
+    pub fn pending_flow_execution_decision_wait_paths_for_test(
+        &self,
+        ids: &[String],
+    ) -> Result<usize> {
+        let paths = self.decision_wait_paths_for_test(ids)?;
+        let coordinator = flow_execution_lock_coordinator();
+        let state = coordinator
+            .state
+            .lock()
+            .map_err(sql_err(FLOW_EXECUTION_DECISION_LOCK_OPERATION, SQL_DATABASE_SUBJECT))?;
+        Ok(paths.iter().filter(|path| state.waits.contains_key(*path)).count())
+    }
+
+    #[cfg(all(unix, feature = "test-support"))]
+    pub fn wait_for_flow_execution_decision_wait_paths_idle_for_test(
+        &self,
+        ids: &[String],
+    ) -> Result<()> {
+        let paths = self.decision_wait_paths_for_test(ids)?;
+        let coordinator = flow_execution_lock_coordinator();
+        let mut state = coordinator
+            .state
+            .lock()
+            .map_err(sql_err(FLOW_EXECUTION_DECISION_LOCK_OPERATION, SQL_DATABASE_SUBJECT))?;
+        while paths.iter().any(|path| state.waits.contains_key(path)) {
+            state = coordinator
+                .changed
+                .wait(state)
+                .map_err(sql_err(FLOW_EXECUTION_DECISION_LOCK_OPERATION, SQL_DATABASE_SUBJECT))?;
+        }
+        Ok(())
+    }
+
     pub fn try_lock_flow_execution_decision(
         &self,
         id: &str,

@@ -1141,6 +1141,8 @@ describe('auto-paging the files section', () => {
     expect(commentCount).toBeGreaterThan(0)
     expect(fileCount).toBeGreaterThan(0)
     const cursor = detail.comments.nextCursor
+    const pageCount = reviews.records[id]?.pageCounts.comments
+    expect(pageCount).toBe(1)
     commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'files', page: {
       items: [changedFile('wrong-section.ts')], nextCursor: null,
     } } })
@@ -1149,7 +1151,7 @@ describe('auto-paging the files section', () => {
     expect(detail.comments.items).toHaveLength(commentCount)
     expect(detail.files.items).toHaveLength(fileCount)
     expect(detail.comments.nextCursor).toBe(cursor)
-    expect(reviews.records[id]?.pageCounts.comments).toBe(0)
+    expect(reviews.records[id]?.pageCounts.comments).toBe(pageCount)
     expect(messages.items.find(item => item.id === message?.id)?.detail).toBe(REVIEW_TAB_COPY.refreshFailed)
     expect(tasks.failures.find(item => item.id === failure?.id)?.message).toBe(REVIEW_TAB_COPY.refreshFailed)
   })

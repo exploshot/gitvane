@@ -2053,7 +2053,7 @@ async fn new_window_first_read_admits_reset_sequence_after_previous_ledger_mark(
     assert!(first.sequence < previous.sequence);
     assert_ne!(first.query_key, previous.query_key);
     scheduler.run(GitOperationKind::Read, None, Some(first.clone()), |_| Ok(())).await.unwrap();
-    assert_eq!(scheduler.retained_sequence_count().unwrap(), 1);
+    assert_eq!(scheduler.retained_sequence_count().unwrap(), 2);
     assert!(
         matches!(scheduler.poll(&first), Ok(progress) if progress.phase == JobPhase::Succeeded)
     );

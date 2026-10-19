@@ -35,7 +35,7 @@ use std::ffi::OsString;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{Notify, mpsc, watch};
@@ -44,7 +44,7 @@ use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
 use workspace_runtime::flow_execution::{self, FlowNodeResult, FlowNodeRunner, FlowProgress};
 use workspace_runtime::flow_live::LiveFlowRunner;
-use workspace_runtime::flow_service::FlowService;
+use workspace_runtime::flow_service::{FlowCheckpointBarrier, FlowService};
 use workspace_runtime::flows::{built_in_definition, ensure_builtin};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::local_agent_review::{
@@ -1127,19 +1127,24 @@ fn stopping_live_flow_cancels_planning_author_review_and_checks() {
 
 async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
     let phases = [
-        FlowNodeType::AgentsPlan,
-        FlowNodeType::AgentsRun,
-        FlowNodeType::AgentsReview,
-        FlowNodeType::DeliveryIntegrate,
+        (FlowNodeType::AgentsPlan, false, false, false),
+        (FlowNodeType::AgentsRun, false, false, false),
+        (FlowNodeType::AgentsReview, false, false, false),
+        (FlowNodeType::DeliveryIntegrate, false, false, false),
+        (FlowNodeType::DeliveryIntegrate, true, false, false),
+        #[cfg(unix)]
+        (FlowNodeType::DeliveryIntegrate, false, true, false),
+        #[cfg(unix)]
+        (FlowNodeType::DeliveryIntegrate, false, true, true),
     ];
     let definition = built_in_definition();
     let populated = phases
         .iter()
-        .filter(|phase| definition.nodes.iter().any(|node| node.kind == **phase))
+        .filter(|(phase, _, _, _)| definition.nodes.iter().any(|node| node.kind == *phase))
         .count();
     assert!(populated > 0);
     assert_eq!(populated, phases.len());
-    for phase in phases {
+    for (phase, contend_review_driver, inherit_review_driver, preacquire_review_driver) in phases {
         let round_trip = reviewed_round_trip().await;
         let RoundTrip {
             repository_path, store, services, revised, author_run_ids, _scratch, ..
@@ -1176,7 +1181,22 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
             pull_request_id: revised.id.as_str().to_owned(),
             author_run_id: author_run_ids[1].to_hex(),
         });
-        let service = Arc::new(FlowService::new(Arc::clone(&store), runner));
+        let barrier = Arc::new(FlowCheckpointBarrier {
+            published: Notify::new(),
+            release: Notify::new(),
+            decision_waiting: Notify::new(),
+            pause_published: AtomicBool::new(contend_review_driver || inherit_review_driver),
+            decision_registered: Notify::new(),
+            release_decision: Notify::new(),
+            pause_registered_decision: AtomicBool::new(
+                contend_review_driver || preacquire_review_driver,
+            ),
+            decision_blocked: Notify::new(),
+        });
+        let service = Arc::new(
+            FlowService::new(Arc::clone(&store), runner)
+                .with_checkpoint_barrier_for_test(Arc::clone(&barrier)),
+        );
         let package = FlowPackage {
             repository_path,
             title: TITLE.to_owned(),
@@ -1186,43 +1206,175 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
         };
         let diagnostics_repository_path = package.repository_path.clone();
         let id = definition.id.clone();
+        #[cfg(unix)]
+        let mut inherited_driver_descriptor = None;
         let mut driver = if phase == FlowNodeType::DeliveryIntegrate {
-            let review = service.start(id.clone(), 1, package).await.expect("review checkpoint");
-            assert_waiting_review(&review, store.as_ref()).await;
-            assert_eq!(
-                store
-                    .get_flow_execution(review.id.clone())
+            let (review, approval) = if contend_review_driver {
+                let starting_service = Arc::clone(&service);
+                let starting_id = id.clone();
+                let mut starting =
+                    tokio::spawn(
+                        async move { starting_service.start(starting_id, 1, package).await },
+                    );
+                tokio::time::timeout(FLOW_DEADLINE, async {
+                    tokio::select! {
+                        () = barrier.published.notified() => {}
+                        result = &mut starting => panic!("driver exited before review publication: {result:?}"),
+                    }
+                })
+                .await
+                .expect("review published while driver owns lock");
+                let rows = store.list_flow_executions(id.clone()).await.expect("published review");
+                assert_eq!(rows.len(), 1);
+                let review = rows[0].clone();
+                assert_eq!(review.state, FlowExecutionState::WaitingReview);
+                assert!(
+                    store
+                        .try_lock_flow_execution_driver(&review.id)
+                        .expect("published driver lock")
+                        .is_none()
+                );
+                let approval_service = Arc::clone(&service);
+                let approval_id = review.id.clone();
+                let approval_revision = review.revision;
+                let mut approval = tokio::spawn(async move {
+                    approval_service.approve(approval_id, approval_revision).await
+                });
+                tokio::time::timeout(FLOW_DEADLINE, async {
+                    tokio::select! {
+                        () = barrier.decision_waiting.notified() => {}
+                        result = &mut approval => panic!("approval exited before driver handoff: {result:?}"),
+                    }
+                })
+                .await
+                .expect("approval waits for publishing driver");
+                assert!(!approval.is_finished());
+                assert_eq!(
+                    store.get_flow_execution(review.id.clone()).await.expect("held review"),
+                    review
+                );
+                barrier.release.notify_one();
+                let returned = tokio::time::timeout(FLOW_DEADLINE, starting)
                     .await
-                    .expect("stored review checkpoint"),
-                review
-            );
-            let driver_lock = store
-                .try_lock_flow_execution_driver(&review.id)
-                .expect("inspect review driver lock")
-                .expect("review driver released before approval");
-            assert!(
-                store
+                    .expect("publishing driver deadline")
+                    .expect("publishing driver task")
+                    .expect("publishing driver result");
+                assert_eq!(returned, review);
+                tokio::time::timeout(FLOW_DEADLINE, async {
+                    tokio::select! {
+                        () = barrier.decision_registered.notified() => {}
+                        result = &mut approval => panic!("approval exited before post-lock validation: {result:?}"),
+                    }
+                })
+                .await
+                .expect("approval registered after driver handoff");
+                assert_eq!(
+                    store.get_flow_execution(review.id.clone()).await.expect("post-lock review"),
+                    review
+                );
+                assert!(!approval.is_finished());
+                barrier.release_decision.notify_one();
+                (review, approval)
+            } else {
+                #[cfg(unix)]
+                let review = if inherit_review_driver {
+                    let starting_service = Arc::clone(&service);
+                    let starting_id = id.clone();
+                    let mut starting = tokio::spawn(async move {
+                        starting_service.start(starting_id, 1, package).await
+                    });
+                    tokio::time::timeout(FLOW_DEADLINE, async {
+                        tokio::select! {
+                            () = barrier.published.notified() => {}
+                            result = &mut starting => panic!("driver exited before review publication: {result:?}"),
+                        }
+                    })
+                    .await
+                    .expect("review published while driver owns lock");
+                    let rows =
+                        store.list_flow_executions(id.clone()).await.expect("published review");
+                    assert_eq!(rows.len(), 1);
+                    let review = rows[0].clone();
+                    assert_eq!(review.state, FlowExecutionState::WaitingReview);
+                    inherited_driver_descriptor = Some(
+                        FlowService::duplicate_active_driver_descriptor_for_test(&review.id)
+                            .expect("duplicate active review driver descriptor"),
+                    );
+                    barrier.release.notify_one();
+                    let returned = tokio::time::timeout(FLOW_DEADLINE, starting)
+                        .await
+                        .expect("publishing driver deadline")
+                        .expect("publishing driver task")
+                        .expect("publishing driver result");
+                    assert_eq!(returned, review);
+                    returned
+                } else {
+                    service.start(id.clone(), 1, package).await.expect("review checkpoint")
+                };
+                #[cfg(not(unix))]
+                let review =
+                    service.start(id.clone(), 1, package).await.expect("review checkpoint");
+                assert_waiting_review(&review, store.as_ref()).await;
+                assert_eq!(
+                    store.get_flow_execution(review.id.clone()).await.expect("stored review"),
+                    review
+                );
+                let previous_driver = store
                     .try_lock_flow_execution_driver(&review.id)
-                    .expect("probe retained driver lock")
-                    .is_none()
-            );
-            assert!(matches!(
-                service.approve(review.id.clone(), review.revision).await,
-                Err(Error::Flow { reason: shared_errors::FlowRejection::Checkpoint })
-            ));
-            assert_eq!(
-                store
-                    .get_flow_execution(review.id.clone())
+                    .expect("review driver lock")
+                    .expect("review driver released after start");
+                drop(previous_driver);
+                let approval_service = Arc::clone(&service);
+                let approval_id = review.id.clone();
+                let approval_revision = review.revision;
+                let approval = if preacquire_review_driver {
+                    let lock = store
+                        .try_lock_flow_execution_driver(&review.id)
+                        .expect("pre-acquired review driver lock")
+                        .expect("review driver available after start");
+                    tokio::spawn(async move {
+                        approval_service
+                            .approve_with_driver_lock_for_test(approval_id, approval_revision, lock)
+                            .await
+                    })
+                } else {
+                    tokio::spawn(async move {
+                        approval_service.approve(approval_id, approval_revision).await
+                    })
+                };
+                if preacquire_review_driver {
+                    let mut approval = approval;
+                    tokio::time::timeout(FLOW_DEADLINE, async {
+                        tokio::select! {
+                            () = barrier.decision_registered.notified() => {}
+                            result = &mut approval => panic!("pre-acquired approval exited before post-lock validation: {result:?}"),
+                        }
+                    })
                     .await
-                    .expect("review after refused approval"),
-                review
-            );
-            let service = Arc::clone(&service);
-            tokio::spawn(async move {
-                service
-                    .approve_with_driver_lock_for_test(review.id, review.revision, driver_lock)
-                    .await
-            })
+                    .expect("pre-acquired approval registered driver");
+                    assert_eq!(
+                        store
+                            .get_flow_execution(review.id.clone())
+                            .await
+                            .expect("post-lock review"),
+                        review
+                    );
+                    #[cfg(unix)]
+                    rustix::fs::fstat(
+                        inherited_driver_descriptor
+                            .as_ref()
+                            .expect("inherited review driver descriptor"),
+                    )
+                    .expect("inherited review driver descriptor remains open");
+                    assert!(!approval.is_finished());
+                    barrier.release_decision.notify_one();
+                    (review, approval)
+                } else {
+                    (review, approval)
+                }
+            };
+            assert_waiting_review(&review, store.as_ref()).await;
+            approval
         } else {
             let service = Arc::clone(&service);
             let flow_id = id.clone();
@@ -1248,6 +1400,10 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
                     check_guest.attempted.load(Ordering::Acquire),
                 );
             }
+            #[cfg(unix)]
+            if let Some(descriptor) = &inherited_driver_descriptor {
+                rustix::fs::fstat(descriptor).expect("inherited driver descriptor remains open");
+            }
         } else {
             tokio::time::timeout(FLOW_DEADLINE, suspended.entered.notified())
                 .await
@@ -1257,6 +1413,19 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
         let rows = store.list_flow_executions(id).await.expect("running flow");
         assert_eq!(rows.len(), 1);
         let active = &rows[0];
+        if phase == FlowNodeType::DeliveryIntegrate {
+            assert!(matches!(
+                service.approve(active.id.clone(), active.revision).await,
+                Err(Error::Flow { reason: shared_errors::FlowRejection::Checkpoint })
+            ));
+            assert_eq!(
+                store
+                    .get_flow_execution(active.id.clone())
+                    .await
+                    .expect("execution after refused approval"),
+                *active
+            );
+        }
         let stop_service = Arc::clone(&service);
         let execution_id = active.id.clone();
         let revision = active.revision;

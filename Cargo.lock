@@ -5645,6 +5645,7 @@ dependencies = [
  "diesel_migrations",
  "getrandom 0.3.4",
  "libc",
+ "notify",
  "proc-macro2",
  "redb",
  "rusqlite",

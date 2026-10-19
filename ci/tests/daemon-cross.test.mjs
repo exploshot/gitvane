@@ -71,7 +71,13 @@ test('arm64 to x86_64 daemon build serializes native builder, cross builder, run
   const nativeTarget = 'aarch64-unknown-linux-musl'
   const crossTarget = 'x86_64-unknown-linux-musl'
   const wrapper = '#!/bin/sh\nexec cargo-zigbuild zig cc -- -target x86_64-linux-musl "$@"\n'
-  assert.ok(has('withNewFile (path: "/opt/zig/zigcc-musl",contents: ' + JSON.stringify(wrapper) + ')'))
+  const wrapperCreation = queries.find(query => query.includes('withNewFile (path: "zigcc-musl",contents: ' + JSON.stringify(wrapper) + ')'))
+  assert.ok(wrapperCreation)
+  assert.equal(parse(wrapperCreation).definitions[0].selectionSet.selections[0].name.value, 'directory')
+  assert.ok(wrapperCreation.includes('file (path: "zigcc-musl")'))
+  assert.ok(has('withFile (path: "/opt/zig/zigcc-musl",source: '))
+  const nonDirectoryNewFileQueries = queries.filter(query => query.includes('withNewFile') && parse(query).definitions[0].selectionSet.selections[0].name.value !== 'directory')
+  assert.equal(nonDirectoryNewFileQueries.length, 0)
   assert.ok(has('"--bin","verify_daemon_bundle","--target","' + nativeTarget + '"'))
   assert.ok(has('"--target","' + nativeTarget + '","cargo-zigbuild"'))
   assert.ok(has('"zigbuild","--locked","--profile","daemon-release","-p","gitvane-daemon","--bins","--target","' + crossTarget + '"'))

@@ -4,7 +4,11 @@ use shared_types::flow::{FlowExecution, FlowExecutionState, FlowPackage};
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
+#[cfg(feature = "test-support")]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
+#[cfg(feature = "test-support")]
+use tokio::sync::Notify;
 use tokio::sync::watch;
 
 use crate::flow_execution::{self, FlowNodeRunner, FlowProgress};
@@ -21,6 +25,20 @@ fn now_ms() -> Result<i64> {
 pub struct FlowService {
     store: Arc<store::SqlStore>,
     runner: Arc<dyn FlowNodeRunner>,
+    #[cfg(feature = "test-support")]
+    checkpoint_barrier: Option<Arc<FlowCheckpointBarrier>>,
+}
+
+#[cfg(feature = "test-support")]
+pub struct FlowCheckpointBarrier {
+    pub published: Notify,
+    pub release: Notify,
+    pub decision_waiting: Notify,
+    pub pause_published: AtomicBool,
+    pub decision_registered: Notify,
+    pub release_decision: Notify,
+    pub pause_registered_decision: AtomicBool,
+    pub decision_blocked: Notify,
 }
 
 struct Driver {
@@ -149,7 +167,55 @@ impl FlowProgress for StoreProgress {
 
 impl FlowService {
     pub fn new(store: Arc<store::SqlStore>, runner: Arc<dyn FlowNodeRunner>) -> Self {
-        Self { store, runner }
+        Self {
+            store,
+            runner,
+            #[cfg(feature = "test-support")]
+            checkpoint_barrier: None,
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_checkpoint_barrier_for_test(mut self, barrier: Arc<FlowCheckpointBarrier>) -> Self {
+        self.checkpoint_barrier = Some(barrier);
+        self
+    }
+
+    #[cfg(all(feature = "test-support", unix))]
+    pub fn duplicate_active_driver_descriptor_for_test(id: &str) -> Result<std::os::fd::OwnedFd> {
+        let driver =
+            active_driver(id)?.ok_or_else(|| rejected(FlowRejection::ExecutionUnavailable))?;
+        let held = driver.lock.lock().map_err(|_| rejected(FlowRejection::ExecutionUnavailable))?;
+        held.as_ref()
+            .ok_or_else(|| rejected(FlowRejection::ExecutionUnavailable))?
+            .duplicate_descriptor_for_test()
+    }
+
+    #[cfg(feature = "test-support")]
+    async fn pause_published_checkpoint(&self, execution: &FlowExecution, driven: &Result<()>) {
+        if driven.is_ok()
+            && matches!(
+                execution.state,
+                FlowExecutionState::WaitingReview
+                    | FlowExecutionState::WaitingDelivery
+                    | FlowExecutionState::WaitingGateRetry
+            )
+            && let Some(barrier) = &self.checkpoint_barrier
+            && barrier.pause_published.swap(false, Ordering::AcqRel)
+        {
+            barrier.published.notify_one();
+            barrier.release.notified().await;
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    async fn pause_registered_decision(&self) {
+        if let Some(barrier) = &self.checkpoint_barrier
+            && barrier.pause_registered_decision.swap(false, Ordering::AcqRel)
+        {
+            barrier.decision_registered.notify_one();
+            barrier.release_decision.notified().await;
+        }
     }
 
     async fn unavailable_execution(&self, id: String) -> Result<FlowExecution> {
@@ -225,6 +291,8 @@ impl FlowService {
             now_ms()?,
         )
         .await;
+        #[cfg(feature = "test-support")]
+        self.pause_published_checkpoint(&execution, &driven).await;
         let settled = self.settle_drive(execution, driven).await;
         driver.acknowledge(&settled);
         drop(driver);
@@ -289,18 +357,77 @@ impl FlowService {
         ))
     }
 
+    async fn lock_checkpoint_driver(
+        &self,
+        id: &str,
+        current: &FlowExecution,
+    ) -> Result<store::FlowExecutionDriverLock> {
+        let waiting = matches!(
+            current.state,
+            FlowExecutionState::WaitingReview
+                | FlowExecutionState::WaitingDelivery
+                | FlowExecutionState::WaitingGateRetry
+        );
+        let active = if waiting { active_driver(id)? } else { None };
+        match self.store.try_lock_flow_execution_driver(id)? {
+            Some(lock) => {
+                drop(active);
+                Ok(lock)
+            }
+            None if waiting => {
+                #[cfg(feature = "test-support")]
+                if let Some(barrier) = &self.checkpoint_barrier {
+                    barrier.decision_waiting.notify_one();
+                    barrier.decision_blocked.notify_one();
+                }
+                if let Some(driver) = active {
+                    let mut finished = driver.finished.subscribe();
+                    drop(driver);
+                    loop {
+                        match *finished.borrow_and_update() {
+                            Some(true) => break,
+                            Some(false) => {
+                                return Err(rejected(FlowRejection::ExecutionUnavailable));
+                            }
+                            None => {}
+                        }
+                        finished
+                            .changed()
+                            .await
+                            .map_err(|_| rejected(FlowRejection::ExecutionUnavailable))?;
+                    }
+                }
+                self.store.wait_for_flow_execution_driver_lock(id.to_owned()).await
+            }
+            None => Err(rejected(FlowRejection::Checkpoint)),
+        }
+    }
+
+    async fn lock_checkpoint_decision(&self, id: &str) -> Result<store::FlowExecutionDecisionLock> {
+        match self.store.try_lock_flow_execution_decision(id)? {
+            Some(lock) => Ok(lock),
+            None => {
+                #[cfg(feature = "test-support")]
+                if let Some(barrier) = &self.checkpoint_barrier {
+                    barrier.decision_blocked.notify_one();
+                }
+                self.store.wait_for_flow_execution_decision_lock(id.to_owned()).await
+            }
+        }
+    }
+
     pub async fn approve(&self, id: String, expected_revision: u64) -> Result<FlowExecution> {
+        let decision = self.lock_checkpoint_decision(&id).await?;
+        let current = self.get(id.clone()).await?;
         if matches!(
-            self.get(id.clone()).await?.state,
+            current.state,
             FlowExecutionState::Interrupted | FlowExecutionState::Unavailable
         ) {
+            drop(decision);
             return self.resume(id, expected_revision).await;
         }
-        let lock = self
-            .store
-            .try_lock_flow_execution_driver(&id)?
-            .ok_or_else(|| rejected(FlowRejection::Checkpoint))?;
-        self.approve_with_driver_lock(id, expected_revision, lock).await
+        let lock = self.lock_checkpoint_driver(&id, &current).await?;
+        self.approve_with_driver_lock(id, expected_revision, lock, Some(decision)).await
     }
 
     #[cfg(feature = "test-support")]
@@ -310,7 +437,7 @@ impl FlowService {
         expected_revision: u64,
         lock: store::FlowExecutionDriverLock,
     ) -> Result<FlowExecution> {
-        self.approve_with_driver_lock(id, expected_revision, lock).await
+        self.approve_with_driver_lock(id, expected_revision, lock, None).await
     }
 
     async fn approve_with_driver_lock(
@@ -318,8 +445,11 @@ impl FlowService {
         id: String,
         expected_revision: u64,
         lock: store::FlowExecutionDriverLock,
+        decision: Option<store::FlowExecutionDecisionLock>,
     ) -> Result<FlowExecution> {
         let mut driver = register_driver(&id, lock)?;
+        #[cfg(feature = "test-support")]
+        self.pause_registered_decision().await;
         let pending = self.store.get_flow_execution(id.clone()).await?;
         if pending.revision != expected_revision {
             return Err(rejected(FlowRejection::ExecutionChanged));
@@ -340,6 +470,7 @@ impl FlowService {
             Err(error) => return Err(error),
         }
         let (mut execution, review_decided) = self.claim(id, expected_revision, true).await?;
+        drop(decision);
         let progress = StoreProgress::new(
             Arc::clone(&self.store),
             execution.revision,
@@ -364,18 +495,20 @@ impl FlowService {
             )
             .await
         };
+        #[cfg(feature = "test-support")]
+        self.pause_published_checkpoint(&execution, &driven).await;
         let settled = self.settle_drive(execution, driven).await;
         driver.acknowledge(&settled);
         settled
     }
 
     pub async fn reject(&self, id: String, expected_revision: u64) -> Result<FlowExecution> {
-        let lock = self
-            .store
-            .try_lock_flow_execution_driver(&id)?
-            .ok_or_else(|| rejected(FlowRejection::Checkpoint))?;
+        let decision = self.lock_checkpoint_decision(&id).await?;
+        let current = self.store.get_flow_execution(id.clone()).await?;
+        let lock = self.lock_checkpoint_driver(&id, &current).await?;
         let mut driver = register_driver(&id, lock)?;
         let (mut execution, _) = self.claim(id, expected_revision, false).await?;
+        drop(decision);
         let progress = StoreProgress::new(
             Arc::clone(&self.store),
             execution.revision,

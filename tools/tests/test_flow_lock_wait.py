@@ -45,4 +45,10 @@ class FlowLockWaitTests(unittest.TestCase):
             self.assertGreater(closed, notified)
         self.assertNotIn("FLOW_EXECUTION_LOCK_PROBE_INTERVAL", WORKER)
         self.assertNotIn("FlowExecutionLockMonitor", WORKER)
-        self.assertNotRegex(wait, r"recv_timeout|sleep\(|interval\(")
+        self.assertIn(
+            "() = async { tokio::time::sleep(FLOW_EXECUTION_EOF_RECHECK_INTERVAL).await }, if !wake_open => {}",
+            wait,
+        )
+        self.assertEqual(wait.count("tokio::time::sleep("), 1)
+        self.assertNotIn("spawn_blocking", wait)
+        self.assertNotRegex(wait, r"recv_timeout|interval\(")

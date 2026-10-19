@@ -1036,6 +1036,69 @@ fn peer_crash_after_flow_lock_fifo_eof_releases_pending_waits() {
     });
 }
 
+#[cfg(unix)]
+#[test]
+fn cancelled_flow_lock_waits_after_fifo_eof_release_blocking_capacity() {
+    const EXECUTION_ID: &str = "00000000000000000000000000000001";
+    const CAPACITY_DEADLINE: Duration = Duration::from_secs(5);
+
+    let directory = scratch();
+    let store = store::open_peer_sql_store(directory.path()).expect("open waiting store");
+    let mut peer =
+        PeerLockHolder::start_with_mode(directory.path(), Some(PEER_LOCK_HOLDER_EOF_BEFORE_EXIT));
+    let driver_eof =
+        store.observe_flow_execution_driver_eof_for_test(EXECUTION_ID).expect("observe driver EOF");
+    let decision_eof = store
+        .observe_flow_execution_decision_eof_for_test(EXECUTION_ID)
+        .expect("observe decision EOF");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .expect("single blocking worker runtime");
+    runtime.block_on(async {
+        let mut driver_wait =
+            Box::pin(store.wait_for_flow_execution_driver_lock(EXECUTION_ID.to_owned()));
+        let mut decision_wait =
+            Box::pin(store.wait_for_flow_execution_decision_lock(EXECUTION_ID.to_owned()));
+        std::future::poll_fn(|context| {
+            assert!(driver_wait.as_mut().poll(context).is_pending());
+            assert!(decision_wait.as_mut().poll(context).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        peer.close_wake_before_release();
+        tokio::time::timeout(CAPACITY_DEADLINE, async {
+            tokio::select! {
+                () = async { tokio::join!(driver_eof.notified(), decision_eof.notified()); } => {}
+                result = &mut driver_wait => {
+                    panic!("driver wait completed before peer release: {:?}", result.map(|_| ()))
+                }
+                result = &mut decision_wait => {
+                    panic!("decision wait completed before peer release: {:?}", result.map(|_| ()))
+                }
+            }
+        })
+        .await
+        .expect("waits did not observe peer writer EOF");
+        std::future::poll_fn(|context| {
+            assert!(driver_wait.as_mut().poll(context).is_pending());
+            assert!(decision_wait.as_mut().poll(context).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        drop(driver_wait);
+        drop(decision_wait);
+        assert!(peer.child.try_wait().expect("peer state after cancellation").is_none());
+        let available =
+            tokio::time::timeout(CAPACITY_DEADLINE, tokio::task::spawn_blocking(|| ())).await;
+        peer.terminate();
+        available
+            .expect("cancelled EOF wait retained the blocking worker")
+            .expect("blocking worker task");
+    });
+}
+
 #[test]
 fn saved_versions_remain_immutable_when_the_draft_changes() {
     let directory = scratch();

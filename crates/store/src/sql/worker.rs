@@ -259,6 +259,8 @@ const FLOW_EXECUTION_DECISION_LOCK_OPERATION: &str = "sql_flow_execution_decisio
 #[cfg(unix)]
 const FLOW_EXECUTION_LOCK_RELEASE_MARKER: u8 = 1;
 #[cfg(unix)]
+const FLOW_EXECUTION_EOF_RECHECK_INTERVAL: Duration = Duration::from_millis(100);
+#[cfg(unix)]
 const FLOW_EXECUTION_NO_LOCK_OWNER: u64 = 0;
 #[cfg(unix)]
 const FLOW_EXECUTION_LOCK_OWNER_STEP: u64 = 1;
@@ -639,17 +641,6 @@ fn acquire_flow_execution_decision_lock(
     Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
 }
 
-#[cfg(unix)]
-fn wait_for_flow_execution_file_unlock(lock_path: &Path, operation: &'static str) -> Result<()> {
-    use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
-
-    let lock = open(lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
-        .map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
-    flock(&lock, FlockOperation::LockExclusive)
-        .map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
-    Ok(())
-}
-
 const PROVIDER_REPOSITORY_LOCK_OPERATION: &str = "sql_provider_repository_lock";
 const PROVIDER_REPOSITORY_LOCK_PREFIX: &str = "-provider-repository-";
 const PROVIDER_REPOSITORY_LOCK_SUFFIX: &str = ".lock";
@@ -747,15 +738,6 @@ async fn wait_for_flow_execution_lock<T: Send + 'static>(
         if let Some(lock) = acquire(&path, id)? {
             return Ok(lock);
         }
-        if !wake_open {
-            let lock_path = lock_path.clone();
-            tokio::task::spawn_blocking(move || {
-                wait_for_flow_execution_file_unlock(&lock_path, operation)
-            })
-            .await
-            .map_err(sql_err(operation, SQL_DATABASE_SUBJECT))??;
-            continue;
-        }
         tokio::select! {
             biased;
             changed = released.changed() => {
@@ -786,6 +768,7 @@ async fn wait_for_flow_execution_lock<T: Send + 'static>(
                     Err(error) => return Err(sql_err(operation, SQL_DATABASE_SUBJECT)(error)),
                 }
             }
+            () = async { tokio::time::sleep(FLOW_EXECUTION_EOF_RECHECK_INTERVAL).await }, if !wake_open => {}
         }
     }
 }

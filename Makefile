@@ -139,7 +139,7 @@ build-cli:
 			if [ -z "$$sdk" ]; then sdk=$$(python3 tools/ci/gate.py precommand --label macos-sdk --silence-seconds "$${GATE_SILENCE_SECONDS}" -- xcrun --sdk macosx --show-sdk-path); fi; \
 			test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { echo 'build-cli: set MACOS_SDK to a complete macOS SDK directory' >&2; exit 1; }; \
 			set -- cli-build --source=. --macos-sdk="$$sdk" ;; \
-		x86_64-unknown-linux-gnu|aarch64-unknown-linux-gnu) \
+		x86_64-unknown-linux-gnu|aarch64-unknown-linux-gnu|x86_64-unknown-linux-musl|aarch64-unknown-linux-musl) \
 			set -- cli-build-linux --source=. --target="$$target" ;; \
 		*) echo "build-cli: unsupported CLI_TARGET $$target" >&2; exit 1 ;; \
 	esac; \

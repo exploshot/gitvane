@@ -682,9 +682,11 @@ class LaneWiring(unittest.TestCase):
         lane = self.lane('ciTests')
         self.assertIn("'ci/tests/daemon-cross.test.mjs'", lane)
         self.assertIn("'node', '--test', 'ci/tests/daemon-cross.test.mjs'", lane)
+        self.assertIn("'ci/tests/cli-cross.test.mjs'", lane)
+        self.assertIn("'node', '--test', 'ci/tests/cli-cross.test.mjs'", lane)
         self.assertIn("'ci/package.json'", lane)
         self.assertIn("'npm', 'install', '--prefix', 'ci'", lane)
-        self.assertIn(".withExec(['node', '--test', 'ci/tests/daemon-cross.test.mjs']),\n      runId,", lane)
+        self.assertIn(".withExec(['node', '--test', 'ci/tests/daemon-cross.test.mjs'])\n        .withExec(['node', '--test', 'ci/tests/cli-cross.test.mjs']),\n      runId,", lane)
 
     def test_the_store_sql_lane_runs_the_schema_conformance_test(self):
         body = self.lane('storeSqlTests')

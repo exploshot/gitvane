@@ -29,10 +29,12 @@ const TOOLCHAIN_FILE = 'rust-toolchain.toml'
 const CLI_MACOS_TARGET = 'aarch64-apple-darwin'
 const CLI_MACOS_ZIG_TARGET = 'aarch64-macos-none'
 const CLI_MACOS_ZIG_CC = '/opt/zig/zigcc-macos'
-const CLI_LINUX_ARCHITECTURES: Record<string, string | undefined> = { 'x86_64-unknown-linux-gnu': 'x86-64', 'aarch64-unknown-linux-gnu': 'ARM aarch64' }
-const CLI_LINUX_TARGET_UNSUPPORTED = 'native gv builds support only x86_64/aarch64 unknown-linux-gnu targets'
+const CLI_LINUX_ARCHITECTURES: Record<string, string | undefined> = { 'x86_64-unknown-linux-gnu': 'x86-64', 'aarch64-unknown-linux-gnu': 'ARM aarch64', 'x86_64-unknown-linux-musl': 'x86-64', 'aarch64-unknown-linux-musl': 'ARM aarch64' }
+const CLI_LINUX_TARGET_UNSUPPORTED = 'Linux gv builds support only x86_64/aarch64 unknown-linux-gnu or unknown-linux-musl targets'
 const CLI_PACKAGE = 'gitvane-cli'
 const CLI_BINARY = 'gv'
+const CLI_MUSL_CROSS_FEATURE = `${CLI_PACKAGE}/musl-cross`
+const CLI_MUSL_STATIC_LINK = '(statically linked|static-pie linked)'
 const CLI_ZIGBUILD_VERSION = '0.23.3'
 const CARGO_DENY_VERSION = '0.19.9'
 const CLI_ZIG_VERSION = '0.16.0'
@@ -1361,10 +1363,11 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const crossSerialization = this.withLaneRunId(
       dag.container()
         .from(NODE_IMAGE)
-        .withDirectory('/src', source, { include: ['ci/package.json', 'ci/src/index.ts', 'ci/tests/daemon-cross.test.mjs'] })
+        .withDirectory('/src', source, { include: ['ci/package.json', 'ci/src/index.ts', 'ci/tests/daemon-cross.test.mjs', 'ci/tests/cli-cross.test.mjs'] })
         .withWorkdir('/src')
         .withExec(['npm', 'install', '--prefix', 'ci', '--ignore-scripts', '--no-package-lock', '--no-audit', '--no-fund'])
-        .withExec(['node', '--test', 'ci/tests/daemon-cross.test.mjs']),
+        .withExec(['node', '--test', 'ci/tests/daemon-cross.test.mjs'])
+        .withExec(['node', '--test', 'ci/tests/cli-cross.test.mjs']),
       runId,
     )
     await crossSerialization.sync()
@@ -1766,6 +1769,24 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   private async cliBuildLinuxBody(source: Directory, target: string): Promise<Directory> {
     const architecture = CLI_LINUX_ARCHITECTURES[target]
     if (architecture === undefined) throw new Error(CLI_LINUX_TARGET_UNSUPPORTED)
+    if (target === MUSL_TARGET_X86_64 || target === MUSL_TARGET_AARCH64) {
+      const nativeTarget = await this.nativeMuslTarget()
+      const cross = target !== nativeTarget
+      const container = this.muslContainer(source, nativeTarget, `${CARGO_CLI_BUILD_VOLUME_PREFIX}-${nativeTarget}-${target}`, await this.probedCargoJobs(source))
+        .withExec(['apk', 'add', '--no-cache', 'file'])
+      const builder = (cross ? this.muslCrossContainer(container, nativeTarget, target) : container)
+        .withExec([...CARGO_SNAPSHOT, cross ? 'zigbuild' : 'build', '--locked', '-p', CLI_PACKAGE, '-p', 'git-engine', '--bins', '--target', target, ...(cross ? ['--features', CLI_MUSL_CROSS_FEATURE] : [])])
+        .withExec(['sh', '-ec', `file target/${target}/debug/${CLI_BINARY} | grep -E 'ELF 64-bit LSB [^,]*executable, ${architecture}.*${CLI_MUSL_STATIC_LINK}'`])
+        .withExec(['sh', '-ec', `file target/${target}/debug/${TAURI_STRUCTURAL_HELPER} | grep -E 'ELF 64-bit LSB [^,]*executable, ${architecture}.*${CLI_MUSL_STATIC_LINK}'`])
+        .withExec(['install', '-D', `target/${target}/debug/${CLI_BINARY}`, `/cli-output/${CLI_BINARY}`])
+        .withExec(['install', '-D', `target/${target}/debug/${TAURI_STRUCTURAL_HELPER}`, `/cli-output/${TAURI_STRUCTURAL_HELPER}`])
+      const runtime = dag.container({ platform: this.muslPlatform(target) })
+        .from(MUSL_RUNTIME_IMAGE)
+        .withFile(`/bundle/${CLI_BINARY}`, builder.file(`/cli-output/${CLI_BINARY}`))
+        .withExec([`/bundle/${CLI_BINARY}`, '--version'])
+      await runtime.stdout()
+      return builder.directory('/cli-output')
+    }
     const builder = this.rustToolchainContainer(source, await this.probedCargoJobs(source), `${CARGO_CLI_BUILD_VOLUME_PREFIX}-${target}`)
       .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'file'])
       .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${target}' || { echo 'Requested gv target must match the engine native Rust host' >&2; exit 1; }`])

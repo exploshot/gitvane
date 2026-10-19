@@ -494,8 +494,8 @@ fn running_phase_migration_rollback_preserves_sessions_as_starting() {
     );
 }
 
-#[test]
-fn preview_vm_ownership_is_durable_until_reconciled() {
+#[tokio::test]
+async fn preview_vm_ownership_is_durable_until_reconciled() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");
     let identity = identity("directory:1:2", VM_PROVIDER_ID, VM_PULL_ID);
@@ -534,7 +534,7 @@ fn preview_vm_ownership_is_durable_until_reconciled() {
             GuestLiveness::ProcessIdentity("process proof".to_owned()),
         )
         .expect("record process");
-    drop(store);
+    store.close().await.expect("close owner");
     let reopened = open_app_sql_store(directory.path()).expect("reopen store");
     let records = reopened.list_preview_recovery_vms().expect("ownership");
     assert_eq!(records.len(), 1);
@@ -547,7 +547,7 @@ fn preview_vm_ownership_is_durable_until_reconciled() {
     reopened
         .confirm_preview_vm_stopped(identity.clone(), session.generation, CONFIRMED_STOP_AT)
         .expect("confirm guest stop");
-    drop(reopened);
+    reopened.close().await.expect("close reopened owner");
     let reopened = open_app_sql_store(directory.path()).expect("reopen confirmed store");
     let confirmed = reopened.list_preview_recovery_vms().expect("confirmed ownership");
     assert_eq!(confirmed.len(), 1);
@@ -636,8 +636,8 @@ fn preview_recovery_does_not_stop_session_with_vm_residue() {
     );
 }
 
-#[test]
-fn preview_owner_recovery_preserves_failure_and_allows_restart_after_vm_is_drained() {
+#[tokio::test]
+async fn preview_owner_recovery_preserves_failure_and_allows_restart_after_vm_is_drained() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");
     let identity = identity("directory:1:2", VM_PROVIDER_ID, VM_PULL_ID);
@@ -701,7 +701,7 @@ fn preview_owner_recovery_preserves_failure_and_allows_restart_after_vm_is_drain
     assert_eq!(settled.failure, Some(PreviewFailure::Cleanup));
     assert_eq!(settled.stop_reason, Some(PreviewStopReason::CleanupFailed));
     assert!(!settled.cleanup_error);
-    drop(store);
+    store.close().await.expect("close owner");
     let reopened = open_app_sql_store(directory.path()).expect("reopened store");
     let restarted = reopened.begin_preview_session(identity).expect("restart failed preview");
     assert_eq!(restarted.generation, session.generation + 1);
@@ -709,8 +709,8 @@ fn preview_owner_recovery_preserves_failure_and_allows_restart_after_vm_is_drain
     assert_eq!(restarted.failure, None);
 }
 
-#[test]
-fn preview_recovery_preserves_unowned_failure_and_allows_restart_without_residue() {
+#[tokio::test]
+async fn preview_recovery_preserves_unowned_failure_and_allows_restart_without_residue() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");
     let identity = identity("directory:1:2", VM_PROVIDER_ID, VM_PULL_ID);
@@ -735,7 +735,7 @@ fn preview_recovery_preserves_unowned_failure_and_allows_restart_without_residue
     assert_eq!(recovered.phase, PreviewPhase::Failed);
     assert_eq!(recovered.failure, Some(PreviewFailure::Readiness));
     assert_eq!(recovered.stop_reason, None);
-    drop(store);
+    store.close().await.expect("close owner");
     let reopened = open_app_sql_store(directory.path()).expect("reopened store");
     let restarted = reopened.begin_preview_session(identity).expect("restart failed preview");
     assert_eq!(restarted.generation, session.generation + 1);
@@ -967,8 +967,8 @@ fn failed_preview_with_vm_residue_cannot_restart_until_record_is_cleared() {
     assert_eq!(restarted.generation, session.generation + 1);
 }
 
-#[test]
-fn preview_session_owner_id_and_bounded_logs_survive_reopen() {
+#[tokio::test]
+async fn preview_session_owner_id_and_bounded_logs_survive_reopen() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");
     let identity = identity("directory:1:2", VM_PROVIDER_ID, VM_PULL_ID);
@@ -1029,7 +1029,7 @@ fn preview_session_owner_id_and_bounded_logs_survive_reopen() {
             )
             .is_err()
     );
-    drop(store);
+    store.close().await.expect("close owner");
     let reopened = open_app_sql_store(directory.path()).expect("reopen");
     let durable = reopened
         .get_durable_preview_session_by_id(VM_SESSION_ID.to_owned())

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use diesel::prelude::*;
 use git2::{Repository, Signature};
-use shared_errors::{Error, PreviewSourceUnavailableReason};
+use shared_errors::{AgentBusRejection, Error, PreviewSourceUnavailableReason};
 use shared_types::preview::{
     GuestLiveness, MAX_PREVIEW_ADAPTER_INSTANCES, PREVIEW_OID_BYTES, PREVIEW_SCHEMA_VERSION,
     PreviewCapabilities, PreviewCommand, PreviewFailure, PreviewIdentity, PreviewIdentityOutcome,
@@ -2371,8 +2371,8 @@ fn invalid_snapshot_recovery_keeps_ownership_without_blocking_healthy_session() 
     assert_eq!(pending[0].identity, invalid_identity);
 }
 
-#[test]
-fn failed_preview_keeps_its_failure_after_owner_restart() {
+#[tokio::test]
+async fn failed_preview_keeps_its_failure_after_owner_restart() {
     let data = tempfile::tempdir().expect("app data");
     let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
     let identity = PreviewIdentity {
@@ -2414,7 +2414,7 @@ fn failed_preview_keeps_its_failure_after_owner_restart() {
             false,
         )
         .expect("fail");
-    drop(store);
+    store.close().await.expect("close owner");
     let reopened = Arc::new(open_app_sql_store(data.path()).expect("reopen"));
     let service = PreviewService::new(Arc::clone(&reopened));
     assert_eq!(
@@ -3596,8 +3596,8 @@ async fn completed_preview_logs_are_evicted_and_active_logs_share_budget() {
     fixture.service.stop(second_identity, next.generation).expect("second stop");
 }
 
-#[test]
-fn startup_reconciles_registered_vm_share_before_preview_session() {
+#[tokio::test]
+async fn startup_reconciles_registered_vm_share_before_preview_session() {
     let fixture = launch_fixture(Arc::new(FakeLauncher::new()), Arc::new(FakeClock::new()));
     let store = Arc::clone(&fixture.store);
     let session = store.begin_preview_session(fixture.identity.clone()).expect("session");
@@ -3638,7 +3638,11 @@ fn startup_reconciles_registered_vm_share_before_preview_session() {
     assert_eq!(pending.len(), 1);
     drop(store);
     drop(fixture.service);
-    drop(fixture.store);
+    assert!(matches!(
+        open_app_sql_store(fixture._data.path()),
+        Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy })
+    ));
+    fixture.store.close().await.expect("close owner");
     let reopened = Arc::new(open_app_sql_store(fixture._data.path()).expect("reopen"));
     let service = PreviewService::with_launcher_and_clock(
         Arc::clone(&reopened),

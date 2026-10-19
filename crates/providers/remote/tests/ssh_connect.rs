@@ -369,6 +369,7 @@ async fn repeated_owned_launch_requires_ready_line_before_forwarding_and_authent
         owned.shutdown_complete().await.unwrap();
         completed += 1;
     }
+    assert!(completed > 0);
     assert_eq!(completed, REPEATED_OWNED_ATTEMPTS);
 }
 #[tokio::test]

@@ -1,5 +1,7 @@
 #![cfg(unix)]
-use providers_remote::{SshDaemonLauncher, SshLauncherConfig};
+use providers_remote::{
+    DAEMON_READY_NONCE_ENV, DAEMON_READY_NONCE_HEX_BYTES, SshDaemonLauncher, SshLauncherConfig,
+};
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
 use shared_types::daemon_bootstrap::{
     BootstrapInstallDisposition, DaemonBootstrapReceipt, decode_bootstrap_request,
@@ -169,9 +171,26 @@ async fn retained_launcher_uses_fixed_trust_arguments_and_owner_eof_reaps_child(
     assert!(!args.iter().any(|argument| argument == "-F"));
     assert!(args.windows(2).any(|pair| pair == ["-p", "2222"]));
     assert!(args.windows(2).any(|pair| pair == ["-l", "fixture-user"]));
+    let remote = match args.last() {
+        Some(remote) => remote,
+        None => panic!("missing remote command"),
+    };
+    let (assignment, command) = match remote.split_once(' ') {
+        Some(parts) => parts,
+        None => panic!("missing readiness assignment"),
+    };
+    let nonce = match assignment
+        .strip_prefix(&format!("{DAEMON_READY_NONCE_ENV}='"))
+        .and_then(|value| value.strip_suffix('\''))
+    {
+        Some(nonce) => nonce,
+        None => panic!("invalid readiness assignment"),
+    };
+    assert_eq!(nonce.len(), DAEMON_READY_NONCE_HEX_BYTES);
+    assert!(nonce.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)));
     assert_eq!(
-        args.last().unwrap(),
-        &format!(
+        command,
+        format!(
             "GITVANE_RESOURCE_DIR='{}' exec '{}' --serve-owned '{}'",
             Path::new(prepared.executable_path()).parent().unwrap().display(),
             prepared.executable_path(),

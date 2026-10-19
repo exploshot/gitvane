@@ -399,7 +399,7 @@ async fn owned_daemon_authenticates_reads_then_owner_eof_removes_only_runtime() 
     drop(daemon.0.stdin.take().unwrap());
     let output = finish(daemon).await;
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert!(output.stdout.is_empty());
+    assert_eq!(output.stdout.as_slice(), providers_remote::DAEMON_READY_LINE);
     assert!(!fixture.runtime.exists());
     fixture.preserved_artifact();
     drop(client);
@@ -556,7 +556,7 @@ async fn owned_signals_and_invalid_owner_input_converge_on_cleanup() {
     }
     assert_eq!(outcomes.len(), 4);
     for output in outcomes {
-        assert!(output.stdout.is_empty());
+        assert_eq!(output.stdout.as_slice(), providers_remote::DAEMON_READY_LINE);
     }
 }
 
@@ -943,7 +943,7 @@ async fn missing_worker_resource_dir_is_silent_until_typed_launch_refusal() {
     drop(daemon.0.stdin.take().unwrap());
     let output = finish(daemon).await;
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+    assert_eq!(output.stdout.as_slice(), providers_remote::DAEMON_READY_LINE);
     assert_eq!(String::from_utf8_lossy(&output.stderr), "");
     drop(client);
 }

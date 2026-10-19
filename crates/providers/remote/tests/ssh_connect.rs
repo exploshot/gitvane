@@ -1,10 +1,10 @@
 #![cfg(target_os = "linux")]
 use providers_remote::{
-    AuthSecret, Cancellation, DaemonDeploymentConsent, DeploymentConsentToken, ReadHandler,
-    RemoteServer, SshConnectConfig, SshStagingConfig, StagedDaemon, TransportLimits,
-    VerifiedDaemonArtifact, VerifiedResourceBundle, connect_owned_remote,
-    connect_owned_remote_with_resources, daemon_deployment_consent_request, discover_ssh_host,
-    stage_daemon, verify_daemon_artifact_bundle,
+    AuthSecret, Cancellation, DAEMON_READY_LINE, DAEMON_READY_NONCE_ENV, DaemonDeploymentConsent,
+    DeploymentConsentToken, ReadHandler, RemoteServer, SshConnectConfig, SshStagingConfig,
+    StagedDaemon, TransportLimits, VerifiedDaemonArtifact, VerifiedResourceBundle,
+    connect_owned_remote, connect_owned_remote_with_resources, daemon_deployment_consent_request,
+    daemon_ready_line, discover_ssh_host, stage_daemon, verify_daemon_artifact_bundle,
 };
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, RemoteProtocolRefusal, Result};
@@ -15,7 +15,8 @@ use shared_types::remote_consent::{
 };
 use shared_types::remote_protocol::*;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
+use std::os::fd::FromRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -34,6 +35,13 @@ const SUB_FLOOR_GRANT: &str = "short-grant";
 const OWNER_BEFORE_TUNNEL_MODE: &str = "ownerbeforetunnel";
 const OWNER_BEFORE_TUNNEL_MARKER: &str = "owner-before-tunnel";
 const AUTH_FAIL_OWNER_BEFORE_TUNNEL_MODE: &str = "authfail-ownerbeforetunnel";
+const DELAYED_READY_MODE: &str = "delayedready";
+const INVALID_READY_MODE: &str = "invalidready";
+const INVALID_READY_LINE: &[u8] = b"invalid-ready\n";
+const STARTUP_OUTPUT: &[u8] = b"GitVane daemon starting\n";
+const PRE_READY_OBSERVATION: Duration = Duration::from_secs(5);
+const REPEATED_OWNED_ATTEMPTS: usize = 4;
+const REPEATED_READ_VALUE: u32 = 284;
 const GRANTED_AT: i64 = 1;
 fn grant() -> Result<RemoteGrantId> {
     RemoteGrantId::try_from(GRANT.to_owned())
@@ -208,6 +216,7 @@ fn connect_process_helper() {
 fn tunnel() {
     let root = PathBuf::from(std::env::var("FIXTURE_ROOT").unwrap());
     let forward = std::env::var("FIXTURE_FORWARD").unwrap();
+    let mode = fs::read_to_string(root.join("test-mode")).unwrap();
     let (local, remote) = forward.split_once(':').unwrap();
     fs::write(root.join("forward-target"), remote).unwrap();
     fs::write(root.join("local-socket"), local).unwrap();
@@ -225,10 +234,12 @@ fn tunnel() {
         let listener = tokio::net::UnixListener::bind(local).unwrap();
         fs::set_permissions(local, fs::Permissions::from_mode(0o600)).unwrap();
         let (mut incoming, _) = listener.accept().await.unwrap();
+        fs::write(root.join("forward-attempt"), b"attempted").unwrap();
         let mut outgoing = tokio::time::timeout(WAIT, async {
             loop {
                 match tokio::net::UnixStream::connect(remote).await {
                     Ok(stream) => break stream,
+                    Err(error) if mode == DELAYED_READY_MODE => panic!("forward refused {error}"),
                     Err(error)
                         if matches!(
                             error.kind(),
@@ -265,11 +276,34 @@ fn serve() {
         owner_stop.request();
     });
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async{
+        let mut output = unsafe { fs::File::from_raw_fd(3) };
+        if mode == DELAYED_READY_MODE {
+            output.write_all(STARTUP_OUTPUT).unwrap();
+            output.flush().unwrap();
+            fs::write(root.join("listener-pending"), b"pending").unwrap();
+            tokio::time::timeout(WAIT, async {
+                while !root.join("allow-listen").exists() {
+                    tokio::time::sleep(POLL).await;
+                }
+            }).await.unwrap();
+        }
         let socket=runtime.join("gitvane.sock");let listener=tokio::net::UnixListener::bind(&socket).unwrap();fs::set_permissions(&socket,fs::Permissions::from_mode(0o600)).unwrap();fs::write(root.join("serving"),b"serving").unwrap();
         let version=if mode=="versionbad"{"wrong"}else{env!("CARGO_PKG_VERSION")};
         let owner_before_tunnel =
             mode == OWNER_BEFORE_TUNNEL_MODE || mode == AUTH_FAIL_OWNER_BEFORE_TUNNEL_MODE;
+        let invalid_ready = mode == INVALID_READY_MODE;
         let server=RemoteServer::new(Handler{root:root.clone(),mode},AuthSecret::from_bytes(token),RemoteIncarnationId::try_from("fixture-incarnation".to_owned()).unwrap(),ProtocolText::try_from(version.to_owned()).unwrap(),TransportLimits::default()).unwrap();
+        let ready_line = if invalid_ready {
+            INVALID_READY_LINE.to_vec()
+        } else {
+            let nonce = match std::env::var(DAEMON_READY_NONCE_ENV) {
+                Ok(nonce) => nonce,
+                Err(error) => panic!("missing readiness nonce: {error}"),
+            };
+            daemon_ready_line(&nonce)
+        };
+        assert!(output.write_all(&ready_line).is_ok());
+        output.flush().unwrap();
         tokio::select!{_ = stop.cancelled()=>(),accepted=listener.accept()=>{let(stream,_)=accepted.unwrap();let _result=server.serve_private_stream(stream).await;}}
         stop.cancelled().await;
         if owner_before_tunnel {
@@ -285,6 +319,70 @@ fn serve() {
     }
     fs::remove_dir(&runtime).unwrap();
     fs::write(root.join("stopped"), b"stopped").unwrap();
+}
+#[tokio::test]
+async fn repeated_owned_launch_requires_ready_line_before_forwarding_and_authenticates() {
+    let invalid_ready = bootstrap::Fixture::new("normal", HELPER);
+    fs::write(invalid_ready.root.path().join("test-mode"), INVALID_READY_MODE).unwrap();
+    assert!(
+        fs::write(invalid_ready.root.path().join("shim-startup-ready"), DAEMON_READY_LINE).is_ok()
+    );
+    let result = connect_owned_remote::<Operation, u32>(
+        config(&invalid_ready),
+        invalid_ready.config.intent.clone(),
+    )
+    .await;
+    match result {
+        Err(shared_errors::RemoteConnectError::Timeout {
+            phase: shared_errors::RemoteConnectPhase::Launch,
+        }) => {}
+        Err(error) => panic!("unexpected readiness refusal: {error}"),
+        Ok(owned) => {
+            owned.shutdown_complete().await.unwrap();
+            panic!("daemon with invalid readiness connected");
+        }
+    }
+    assert!(invalid_ready.root.path().join("startup-ready-emitted").exists());
+    assert!(invalid_ready.root.path().join("serving").exists());
+    assert!(!invalid_ready.root.path().join("forward-target").exists());
+    let mut completed = 0;
+    for _ in 0..REPEATED_OWNED_ATTEMPTS {
+        let fixture = bootstrap::Fixture::new("normal", HELPER);
+        fs::write(fixture.root.path().join("test-mode"), DELAYED_READY_MODE).unwrap();
+        let intent = fixture.config.intent.clone();
+        let settings = config(&fixture);
+        let connection = tokio::spawn(connect_owned_remote::<Operation, u32>(settings, intent));
+        fixture.marker("listener-pending").await;
+        fixture.no_stage().await;
+        let forwarded_before_ready =
+            tokio::time::timeout(PRE_READY_OBSERVATION, fixture.marker("forward-attempt"))
+                .await
+                .is_ok();
+        let connection_finished_before_ready = connection.is_finished();
+        let listener_bound_before_ready = fixture.runtime().join("gitvane.sock").exists();
+        fs::write(fixture.root.path().join("allow-listen"), b"allowed").unwrap();
+        assert!(!forwarded_before_ready);
+        assert!(!connection_finished_before_ready);
+        assert!(!listener_bound_before_ready);
+        let owned = connection.await.unwrap().unwrap();
+        assert!(fixture.root.path().join("forward-attempt").exists());
+        assert_eq!(owned.catalog().repositories().len(), 1);
+        let grant = owned.catalog().repositories()[0].grant_id().clone();
+        let response = owned
+            .client()
+            .unwrap()
+            .request(grant, Operation { value: REPEATED_READ_VALUE })
+            .await
+            .unwrap();
+        match response {
+            RpcResponse::Success(success) => assert_eq!(success.result, REPEATED_READ_VALUE),
+            _ => panic!("owned read refused"),
+        }
+        owned.shutdown_complete().await.unwrap();
+        completed += 1;
+    }
+    assert!(completed > 0);
+    assert_eq!(completed, REPEATED_OWNED_ATTEMPTS);
 }
 #[tokio::test]
 async fn common_attempt_forwards_prepared_socket_and_authenticates_its_generated_secret() {

@@ -6,10 +6,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ForeignStackDetection, ForeignStackProbeResult, StackForeignStackSource } from '@/composables/useStackPlan'
 import { stackUpstreamMergeProbes } from '@/composables/useStackPlan'
 import { STACK_COPY, STACK_NODE_VERDICT_LABELS, STACK_REFUSAL_COPY, STACK_UPSTREAM_MERGE_SCAN_LIMIT } from '@/constants/stacks'
+import { MESSAGE_COPY } from '@/constants/messages'
 import { STACK_VIEW_COPY, STACK_VIEW_MESSAGE_IDENTITY } from '@/constants/stackView'
 import { isStaleCheckoutRefusal, stackRefusalMessage, upstreamMergeReparentOffered, useStacksStore } from '@/stores/stacks'
 import { useMessagesStore } from '@/stores/messages'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useRepositoryStore } from '@/stores/repository'
 import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import {
   branchTipsFixture,
@@ -99,6 +101,7 @@ const mockCommands = vi.hoisted(() => ({
   getWorktreeOverlaps: vi.fn(),
   getStackProviderProjection: vi.fn(),
   readStackBranchSummaries: vi.fn(),
+  createStack: vi.fn(),
   updateStack: vi.fn(),
   previewStackRestack: vi.fn(),
   applyStackRestack: vi.fn(),
@@ -219,6 +222,55 @@ describe('useStacksStore', () => {
       failure: { kind: STACK_VIEW_MESSAGE_IDENTITY.projectionKind, code: 'repository_metadata_changed', repository: repoPath },
       text: 'The repository changed on disk; reopen it.',
     })
+  })
+
+  it('attributes a stack creation refusal to its repository', async () => {
+    const store = useStacksStore()
+    store.repoState(repoPath).loadState = 'ready'
+    useRepositoryStore().$patch({ repoPath, loadState: 'ready' })
+    mockCommands.createStack.mockResolvedValue({ status: 'error', error: {
+      code: 'repository_metadata_changed', message: 'RegisteredWorktreeCommonIdentity',
+    } })
+
+    expect(await store.createStack(repoPath, 'Delivery', 'main', 'feature/a')).toBe(false)
+    expect(mockCommands.createStack).toHaveBeenCalledOnce()
+    expect(useMessagesStore().items).toMatchObject([{
+      source: STACK_VIEW_COPY.createStack,
+      failure: { kind: 'stack-create', code: 'repository_metadata_changed', repository: repoPath },
+      text: MESSAGE_COPY.repositoryMetadataChanged,
+    }])
+  })
+
+  it('attributes an invalid stack rename to its repository', async () => {
+    const stack = linearStackFixture()
+    const store = useStacksStore()
+    store.repoState(repoPath).loadState = 'ready'
+    store.repoState(repoPath).stacks = [stack]
+
+    expect(await store.renameStack(repoPath, stack, ' ')).toBe(false)
+    expect(mockCommands.updateStack).not.toHaveBeenCalled()
+    expect(useMessagesStore().items).toMatchObject([{
+      source: STACK_VIEW_COPY.renameStack, text: STACK_VIEW_COPY.nameRequired,
+      failure: { kind: 'stack-rename', repository: repoPath },
+    }])
+  })
+
+  it('attributes a stack rename refusal to its repository', async () => {
+    const stack = linearStackFixture()
+    const store = useStacksStore()
+    store.repoState(repoPath).loadState = 'ready'
+    store.repoState(repoPath).stacks = [stack]
+    mockCommands.updateStack.mockResolvedValue({ status: 'error', error: {
+      code: 'repository_metadata_changed', message: 'RegisteredWorktreeCommonIdentity',
+    } })
+
+    expect(await store.renameStack(repoPath, stack, 'Renamed')).toBe(false)
+    expect(mockCommands.updateStack).toHaveBeenCalledOnce()
+    expect(useMessagesStore().items).toMatchObject([{
+      source: STACK_VIEW_COPY.renameStack, text: MESSAGE_COPY.repositoryMetadataChanged,
+      failure: { kind: 'stack-rename', code: 'repository_metadata_changed', repository: repoPath },
+    }])
+    expect(useMessagesStore().items[0]?.detail).toBeUndefined()
   })
 
   it('drops three consecutive superseded overlap requests before Messages', async () => {

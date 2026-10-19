@@ -2048,11 +2048,16 @@ async fn process_wide_issuer_advances_read_sequence_after_ledger_mark() {
     scheduler.run(GitOperationKind::Read, None, Some(previous.clone()), |_| Ok(())).await.unwrap();
     assert_eq!(scheduler.retained_sequence_count().unwrap(), 1);
 
-    let first = JobId { query_key: QUERY.to_owned(), sequence: issue_job_sequence().unwrap() };
-    assert!(first.sequence > previous.sequence);
-    assert_eq!(first.query_key, previous.query_key);
-    scheduler.run(GitOperationKind::Read, None, Some(first.clone()), |_| Ok(())).await.unwrap();
+    let marked = JobId { query_key: QUERY.to_owned(), sequence: issue_job_sequence().unwrap() };
+    assert!(marked.sequence > previous.sequence);
+    scheduler.run(GitOperationKind::Read, None, Some(marked.clone()), |_| Ok(())).await.unwrap();
     assert_eq!(scheduler.retained_sequence_count().unwrap(), 1);
+
+    let first = JobId { query_key: format!("{QUERY}:new-window"), sequence: 1 };
+    assert!(first.sequence < marked.sequence);
+    assert_ne!(first.query_key, marked.query_key);
+    scheduler.run(GitOperationKind::Read, None, Some(first.clone()), |_| Ok(())).await.unwrap();
+    assert_eq!(scheduler.retained_sequence_count().unwrap(), 2);
     assert!(
         matches!(scheduler.poll(&first), Ok(progress) if progress.phase == JobPhase::Succeeded)
     );

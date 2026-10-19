@@ -729,6 +729,7 @@ export const useStacksStore = defineStore('stacks', {
           state.createError = result.error
           recordRepositoryUnavailable(state, result.error)
           useMessagesStore().add({ key: `stack-create:${repoPath}`, severity: 'error', source: STACK_VIEW_COPY.createStack,
+            failure: { kind: 'stack-create', code: result.error.code, repository: repoPath },
             text: result.error.refusal?.kind === 'stack' && result.error.refusal.reason === 'branchInTwoStacks'
               ? STACK_VIEW_COPY.createStackDuplicate : stackRefusalMessage(result.error) })
           return false
@@ -777,6 +778,7 @@ export const useStacksStore = defineStore('stacks', {
       const name = displayName.trim()
       if (name.length === 0) {
         useMessagesStore().add({ key: STACK_VIEW_MESSAGE_IDENTITY.name(repoPath, stack.id), severity: 'error',
+          failure: { kind: 'stack-rename', repository: repoPath },
           source: STACK_VIEW_COPY.renameStack, text: STACK_VIEW_COPY.nameRequired })
         return false
       }
@@ -801,6 +803,7 @@ export const useStacksStore = defineStore('stacks', {
         const error = stackIpcError(reason)
         recordRepositoryUnavailable(state, error)
         useMessagesStore().add({ key: `stack-rename:${repoPath}:${stack.id}`, severity: 'error',
+          failure: { kind: 'stack-rename', code: error.code, repository: repoPath },
           source: STACK_VIEW_COPY.renameStack, text: STACK_VIEW_COPY.renameFailed,
           detail: stackRefusalMessage(error) })
         return false

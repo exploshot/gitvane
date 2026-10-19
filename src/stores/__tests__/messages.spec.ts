@@ -106,6 +106,18 @@ it('groups identical Worktrees failures from separate call sites without merging
   expect(groupMessageRows(messages.items)).toMatchObject([{ count: 2 }])
 })
 
+it.each(['warning', 'info'] as const)('groups identical %s rows with distinct keys inside the window', severity => {
+  vi.useFakeTimers()
+  const messages = useMessagesStore()
+  const input = { severity, source: 'Workspace', text: 'Scan is delayed' }
+  messages.add({ ...input, key: 'inspection:sidebar' })
+  vi.advanceTimersByTime(MESSAGE_DEDUPE_WINDOW_MS - 1)
+  messages.add({ ...input, key: 'inspection:manager' })
+  expect(messages.items).toHaveLength(2)
+  expect(groupMessageRows(messages.items)).toMatchObject([{ count: 2 }])
+  expect(messages.unread[severity]).toBe(1)
+})
+
 it('groups unscoped Pull requests failures while resolving only the recovered key', () => {
   const messages = useMessagesStore()
   const common = { failure: { kind: 'pr-inbox-load', repository: '/repo' },

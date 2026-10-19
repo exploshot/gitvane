@@ -65,16 +65,14 @@ function sameFailureScope(previous: Message, input: MessageInput): boolean {
 export function groupMessageRows(items: Message[]): MessageRow[] {
   const grouped: MessageRow[] = []
   for (const item of [...items].reverse()) {
-    const row = item.severity === 'error'
-      ? grouped.find(candidate => candidate.item.severity === item.severity
-        && candidate.item.source === item.source && candidate.item.text === item.text
-        && candidate.item.detail === item.detail
-        && candidate.item.failure?.kind === item.failure?.kind
-        && candidate.item.action?.label === item.action?.label
-        && candidate.item.failure?.provider === item.failure?.provider
-        && candidate.item.failure?.repository === item.failure?.repository
-        && candidate.item.timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
-      : undefined
+    const row = grouped.find(candidate => candidate.item.severity === item.severity
+      && candidate.item.source === item.source && candidate.item.text === item.text
+      && candidate.item.detail === item.detail
+      && candidate.item.failure?.kind === item.failure?.kind
+      && candidate.item.action?.label === item.action?.label
+      && candidate.item.failure?.provider === item.failure?.provider
+      && candidate.item.failure?.repository === item.failure?.repository
+      && candidate.item.timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
     if (row === undefined) grouped.push({ item, members: [item], count: item.count })
     else { row.members.push(item); row.count += item.count }
   }

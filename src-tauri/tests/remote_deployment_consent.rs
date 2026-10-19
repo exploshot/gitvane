@@ -23,6 +23,8 @@ const HOST: &str = "deploy-consent.example.test";
 const OTHER_HOST: &str = "never-approved.example.test";
 const USER: &str = "operator";
 const PORT: u16 = 2222;
+const LINUX_HOST_UID: u32 = 1000;
+const LINUX_HOST_RUNTIME_ROOT: &str = "/tmp";
 
 fn host_target() -> DaemonArtifactTarget {
     match std::env::consts::ARCH {
@@ -78,12 +80,10 @@ fn harness() -> Harness {
     let database = Arc::new(store::open_app_sql_store(root.path()).unwrap());
     let ssh_binary = root.path().join("ssh");
     let artifact_target = host_target();
-    let (uid, runtime_root) =
-        if cfg!(target_os = "macos") { (501, "/private/tmp") } else { (1000, "/tmp") };
     fs::write(
         &ssh_binary,
         format!(
-            "#!/bin/sh\nif [ \"$1\" = '-G' ]; then printf 'hostname %s\\nuser %s\\nport %s\\n' '{HOST}' '{USER}' '{PORT}'; exit 0; fi\nprintf 'GITVANE_HOST_V2\\n{}\\n{}\\n{uid}\\n/home/operator\\n{runtime_root}/gv-{uid}\\n'\n",
+            "#!/bin/sh\nif [ \"$1\" = '-G' ]; then printf 'hostname %s\\nuser %s\\nport %s\\n' '{HOST}' '{USER}' '{PORT}'; exit 0; fi\nprintf 'GITVANE_HOST_V2\\n{}\\n{}\\n{LINUX_HOST_UID}\\n/home/operator\\n{LINUX_HOST_RUNTIME_ROOT}/gv-{LINUX_HOST_UID}\\n'\n",
             artifact_target.os(),
             artifact_target.arch(),
         ),
@@ -253,6 +253,24 @@ fn a_build_that_ships_no_artifact_cannot_produce_a_consent_request() {
 
 #[tokio::test]
 async fn unresolved_resource_directory_keeps_consent_and_transport_available() {
+    let source = include_str!("../src/main.rs");
+    let registration = source
+        .split_once("fn register_remote_transport(")
+        .expect("remote transport registration")
+        .1
+        .split_once("fn register_services(")
+        .expect("remote transport registration body")
+        .0;
+    let registration: String =
+        registration.chars().filter(|character| !character.is_whitespace()).collect();
+    assert_eq!(registration.matches("app.path().resource_dir()").count(), 1);
+    assert!(registration.contains("resolve_remote_resource_dir(||app.path().resource_dir())"));
+    assert!(
+        registration
+            .contains("daemon_artifacts.clone(),resource_dir.clone(),store::DurableGrantee::Gui")
+    );
+    assert!(registration.contains("resource_dir,client_version:"));
+
     let resource_dir = resolve_remote_resource_dir(|| {
         Err(std::io::Error::new(std::io::ErrorKind::NotFound, "unknown path"))
     });

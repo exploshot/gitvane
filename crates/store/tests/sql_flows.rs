@@ -986,7 +986,15 @@ fn peer_flow_lock_eof_retries_until_contending_holder_releases() {
         .await;
         peer.close_wake_before_release();
         tokio::time::timeout(EOF_DEADLINE, async {
-            tokio::join!(driver_eof.notified(), decision_eof.notified());
+            tokio::select! {
+                () = async { tokio::join!(driver_eof.notified(), decision_eof.notified()); } => {}
+                result = &mut driver_wait => {
+                    panic!("driver wait completed before peer release: {:?}", result.map(|_| ()))
+                }
+                result = &mut decision_wait => {
+                    panic!("decision wait completed before peer release: {:?}", result.map(|_| ()))
+                }
+            }
         })
         .await
         .expect("waits did not observe peer writer EOF");

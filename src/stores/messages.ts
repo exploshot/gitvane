@@ -78,10 +78,11 @@ function sameWorktreeFailure(previous: Message, input: MessageInput, timestamp: 
 export function groupMessageRows(items: Message[]): MessageRow[] {
   const grouped: MessageRow[] = []
   for (const item of [...items].reverse()) {
-    const row = item.severity === 'error' && item.source === WORKTREE_COPY.heading
+    const row = item.severity === 'error'
       ? grouped.find(candidate => candidate.item.severity === item.severity
         && candidate.item.source === item.source && candidate.item.text === item.text
         && candidate.item.detail === item.detail
+        && candidate.item.failure?.provider === item.failure?.provider
         && candidate.item.failure?.repository === item.failure?.repository
         && candidate.item.timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
       : undefined

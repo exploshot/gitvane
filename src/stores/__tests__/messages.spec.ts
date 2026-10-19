@@ -123,6 +123,25 @@ it('groups visible Worktrees failures across operation kinds and action availabi
   expect(messages.unread.error).toBe(1)
 })
 
+it('groups identical failures from other sources while retaining each operation', () => {
+  const messages = useMessagesStore()
+  const source = 'Pull requests'
+  const text = 'The request could not be loaded.'
+  messages.add({ key: 'request:first', identity: { kind: 'pr-inbox-load', subject: 'first' },
+    failure: { kind: 'pr-inbox-load', code: 'provider', repository: '/repo' },
+    severity: 'error', source, text })
+  messages.add({ key: 'request:second', identity: { kind: 'pr-inbox-status-refresh', subject: 'second' },
+    failure: { kind: 'pr-inbox-status-refresh', code: 'provider', repository: '/repo' },
+    severity: 'error', source, text })
+  expect(messages.items).toHaveLength(2)
+  expect(groupMessageRows(messages.items)).toMatchObject([{ count: 2, members: [{}, {}] }])
+  expect(messages.unread.error).toBe(1)
+  messages.dismissIdentity({ kind: 'pr-inbox-load', subject: 'first' },
+    { kind: 'pr-inbox-load', repository: '/repo' })
+  expect(messages.items).toHaveLength(1)
+  expect(groupMessageRows(messages.items)).toMatchObject([{ count: 1 }])
+})
+
 it('clears a merged Worktrees failure by either source key', () => {
   const messages = useMessagesStore()
   const toasts = useToastStore()

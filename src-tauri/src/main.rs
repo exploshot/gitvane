@@ -266,41 +266,40 @@ fn register_remote_transport(
     app: &tauri::App,
     sql_store: Arc<store::SqlStore>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let resource_dir =
+        ngg::remote_resource_dir::resolve_remote_resource_dir(|| app.path().resource_dir());
     #[cfg(debug_assertions)]
-    let daemon_artifact_base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .ok_or(shared_errors::Error::Validation {
-            reason: DAEMON_ARTIFACT_DEV_ROOT_UNRESOLVED.to_string(),
-        })?
-        .join(DAEMON_ARTIFACT_DEV_SUBDIR);
+    let daemon_artifact_base = Some(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .ok_or(shared_errors::Error::Validation {
+                reason: DAEMON_ARTIFACT_DEV_ROOT_UNRESOLVED.to_string(),
+            })?
+            .join(DAEMON_ARTIFACT_DEV_SUBDIR),
+    );
     #[cfg(not(debug_assertions))]
-    let daemon_artifact_base = app
-        .path()
-        .resource_dir()
-        .map(|dir| dir.join(DAEMON_ARTIFACT_RESOURCE_SUBDIR))
-        .map_err(|err| shared_errors::Error::Ipc { detail: err.to_string() })?;
+    let daemon_artifact_base =
+        resource_dir.as_ref().map(|dir| dir.join(DAEMON_ARTIFACT_RESOURCE_SUBDIR));
     #[cfg(debug_assertions)]
     let daemon_artifact_targets = &providers_remote::DAEMON_ARTIFACT_TARGETS;
     #[cfg(not(debug_assertions))]
     let daemon_artifact_targets = DAEMON_ARTIFACT_PACKAGED_TARGETS;
-    let daemon_artifacts = providers_remote::load_daemon_artifact_catalog_for_targets(
-        &daemon_artifact_base,
-        env!("CARGO_PKG_VERSION"),
-        daemon_artifact_targets,
-    );
+    let daemon_artifacts = match daemon_artifact_base.as_deref() {
+        Some(base) => providers_remote::load_daemon_artifact_catalog_for_targets(
+            base,
+            env!("CARGO_PKG_VERSION"),
+            daemon_artifact_targets,
+        ),
+        None => Vec::new(),
+    };
     eprintln!(
-        "{DAEMON_ARTIFACT_CATALOG_PREFIX}: available={} base={}",
+        "{DAEMON_ARTIFACT_CATALOG_PREFIX}: available={} base={daemon_artifact_base:?}",
         daemon_artifacts.len(),
-        daemon_artifact_base.display()
     );
-    let resource_dir = app
-        .path()
-        .resource_dir()
-        .map_err(|err| shared_errors::Error::Ipc { detail: err.to_string() })?;
     let deployment_consent = Arc::new(ngg::remote_consent::DeploymentConsentService::new(
         sql_store,
         daemon_artifacts.clone(),
-        Some(resource_dir.clone()),
+        resource_dir.clone(),
         store::DurableGrantee::Gui,
     ));
     manage_once(app, Arc::clone(&deployment_consent), DEPLOYMENT_CONSENT_SERVICE_ALREADY_MANAGED)?;
@@ -308,7 +307,7 @@ fn register_remote_transport(
     let remote_config = ngg::remote_connections::service::RemoteTransportConfig {
         known_hosts: providers_remote::user_known_hosts()?,
         artifacts: daemon_artifacts,
-        resource_dir: Some(resource_dir),
+        resource_dir,
         client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())?,
         limits: TransportLimits::default(),
         consent: deployment_consent,

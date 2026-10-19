@@ -1,15 +1,19 @@
 #![cfg(unix)]
+use gitvane_core::remote_connections::{RemoteTransportConfig, provision_remote_resources};
 use ngg::remote_consent::DeploymentConsentService;
+use ngg::remote_resource_dir::resolve_remote_resource_dir;
 use providers_remote::{
-    DaemonDeploymentConsent, VerifiedDaemonArtifact, verify_daemon_artifact_bundle,
+    DaemonDeploymentConsent, TransportLimits, VerifiedDaemonArtifact, verify_daemon_artifact_bundle,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::RemoteConnectError;
 use shared_types::daemon_artifact::DaemonArtifactTarget;
+use shared_types::remote_connect::{REMOTE_CONNECT_SCHEMA_VERSION, decode_remote_connect_intent};
 use shared_types::remote_consent::{
     REMOTE_CONSENT_STAGING_PATH, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
+    ResourceBundleStatus,
 };
-use shared_types::remote_protocol::REMOTE_PROTOCOL_VERSION;
+use shared_types::remote_protocol::{ProtocolText, REMOTE_PROTOCOL_VERSION};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -73,10 +77,15 @@ fn harness() -> Harness {
     );
     let database = Arc::new(store::open_app_sql_store(root.path()).unwrap());
     let ssh_binary = root.path().join("ssh");
+    let artifact_target = host_target();
+    let (uid, runtime_root) =
+        if cfg!(target_os = "macos") { (501, "/private/tmp") } else { (1000, "/tmp") };
     fs::write(
         &ssh_binary,
         format!(
-            "#!/bin/sh\nprintf 'hostname %s\\nuser %s\\nport %s\\n' '{HOST}' '{USER}' '{PORT}'\n"
+            "#!/bin/sh\nif [ \"$1\" = '-G' ]; then printf 'hostname %s\\nuser %s\\nport %s\\n' '{HOST}' '{USER}' '{PORT}'; exit 0; fi\nprintf 'GITVANE_HOST_V2\\n{}\\n{}\\n{uid}\\n/home/operator\\n{runtime_root}/gv-{uid}\\n'\n",
+            artifact_target.os(),
+            artifact_target.arch(),
         ),
     )
     .unwrap();
@@ -240,4 +249,49 @@ fn a_build_that_ships_no_artifact_cannot_produce_a_consent_request() {
             request.artifacts().len()
         ),
     }
+}
+
+#[tokio::test]
+async fn unresolved_resource_directory_keeps_consent_and_transport_available() {
+    let resource_dir = resolve_remote_resource_dir(|| {
+        Err(std::io::Error::new(std::io::ErrorKind::NotFound, "unknown path"))
+    });
+    assert!(resource_dir.is_none());
+
+    let harness = harness();
+    let known_hosts = harness._root.path().join("known_hosts");
+    fs::write(&known_hosts, b"populated fixture host key\n").unwrap();
+    let service = Arc::new(DeploymentConsentService::new(
+        Arc::clone(&harness.database),
+        vec![Arc::clone(&harness.digest_a)],
+        resource_dir.clone(),
+        store::DurableGrantee::Gui,
+    ));
+    let preview = service
+        .preview_resources(target(HOST), harness.ssh_binary.clone(), known_hosts.clone())
+        .await
+        .unwrap();
+    assert_eq!(preview.resource_bundle_status(), ResourceBundleStatus::Missing);
+
+    let intent = decode_remote_connect_intent(
+        &serde_json::to_vec(&serde_json::json!({
+            "schemaVersion": REMOTE_CONNECT_SCHEMA_VERSION,
+            "host": HOST,
+            "user": USER,
+            "port": PORT,
+            "repository": {"label": "Fixture", "path": "/home/operator/repository"},
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let config = RemoteTransportConfig {
+        known_hosts,
+        artifacts: vec![Arc::clone(&harness.digest_a)],
+        resource_dir,
+        client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned()).unwrap(),
+        limits: TransportLimits::default(),
+        consent: service,
+    };
+    let status = provision_remote_resources(&config, &intent, &target(HOST)).await.unwrap();
+    assert_eq!(status, ResourceBundleStatus::Missing);
 }

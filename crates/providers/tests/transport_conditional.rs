@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::Semaphore;
 use tracing::field::{Field, Visit};
+use tracing::instrument::WithSubscriber;
 use tracing::span::{Attributes, Id, Record};
 use tracing::{Event, Metadata, Subscriber};
 
@@ -708,15 +709,18 @@ async fn canonical_repository_route_is_preserved_in_observation_endpoint() {
     let _observation_lock = OBSERVATION_TEST_LOCK.lock().await;
     let scope = github_scope("canonical-observation");
     let transport = ScriptedTransport::new(vec![reply(StatusCode::OK, "{}", &[])]);
-    let api = client(&scope, transport);
+    let api = client(&scope, transport.clone());
     let fields = Arc::new(Mutex::new(Vec::new()));
-    let _guard = tracing::subscriber::set_default(ObservationSubscriber(fields.clone()));
-    api.get(&["repositories", "42", "pulls", "59", "files"]).await.unwrap();
+    api.get(&["repositories", "42", "pulls", "59", "files"])
+        .with_subscriber(ObservationSubscriber(fields.clone()))
+        .await
+        .unwrap();
     let captured = fields.lock().unwrap();
     assert!(!captured.is_empty());
     assert!(
         captured.iter().any(|field| field.contains("/repositories/{value}/pulls/{value}/files"))
     );
+    transport.assert_exhausted(1);
 }
 
 async fn fetch_and_commit(client: &ApiClient) -> ConditionalOutcome {

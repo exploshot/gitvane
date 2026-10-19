@@ -411,7 +411,14 @@ fn repository_metadata_mismatch(
 }
 
 fn cache_metadata_changed(cause: MetadataCause, cache: &Path, checked: &Path) -> Error {
-    local_check_cache_error(cache, metadata_change_detail(cause, checked))
+    local_check_cache_error(
+        cache,
+        format!(
+            "repository metadata changed for {} at {}",
+            cause.path_role().description(),
+            checked.display()
+        ),
+    )
 }
 const MISSING_WORKTREE_NAME: &str = "worktree name is missing";
 const OPEN_OPERATION: &str = "open";

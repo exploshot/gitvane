@@ -734,6 +734,7 @@ fn local_check_cache_object_write_refuses_fanout_swap_after_pin() {
             if operation == super::LOCAL_CHECK_CACHE_OPERATION
                 && path == cache
                 && detail.contains(&fanout.display().to_string())
+                && !detail.contains("CacheObjectFanoutIdentity")
     ));
     assert!(displaced.join(suffix).is_file());
     assert!(!fanout.join(suffix).exists());

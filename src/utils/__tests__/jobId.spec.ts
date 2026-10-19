@@ -18,13 +18,17 @@ it('uses the same query key for canonical arguments and a new sequence for each 
   expect(different.queryKey).not.toBe(first.queryKey)
 })
 
-it('keys a reloaded window separately while the backend sequence keeps increasing', async () => {
+it('keys a reloaded window separately when its first sequence is below the old ledger mark', async () => {
   const previousWindow = await vi.importActual<typeof import('@/utils/jobId')>('@/utils/jobId')
   const previous = await previousWindow.ephemeralJobId('getRepositoryStatus', ['/repo'])
+  await previousWindow.ephemeralJobId('getRepositoryStatus', ['/repo'])
+  const marked = await previousWindow.ephemeralJobId('getRepositoryStatus', ['/repo'])
   vi.resetModules()
+  issueJobSequence.mockResolvedValue({ status: 'ok', data: previous.sequence })
   const nextWindow = await vi.importActual<typeof import('@/utils/jobId')>('@/utils/jobId')
   const first = await nextWindow.ephemeralJobId('getRepositoryStatus', ['/repo'])
   expect(previous.sequence).toBe(1)
-  expect(first.sequence).toBe(2)
+  expect(marked.sequence).toBe(3)
+  expect(first.sequence).toBeLessThan(marked.sequence)
   expect(first.queryKey).not.toBe(previous.queryKey)
 })

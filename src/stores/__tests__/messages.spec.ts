@@ -27,6 +27,17 @@ it.each([IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE, CREDENTIAL
   },
 )
 
+it('keeps stale mutation and remote transport refusals visible', () => {
+  const messages = useMessagesStore()
+  for (const kind of ['git-mutation', 'remote-transport']) messages.add({
+    key: kind, failure: { kind, code: 'validation' }, severity: 'error',
+    source: 'Operation', text: `${kind} sequence is stale`,
+  })
+  expect(messages.items).toHaveLength(2)
+  expect(messages.unread.error).toBe(2)
+  expect(useToastStore().items).toHaveLength(2)
+})
+
 it('keeps a reported busy failure under its unit identity', () => {
   const messages = useMessagesStore()
   messages.add({ key: 'busy-page', failure: { kind: 'review-analysis-page', code: INDEX_BUSY_ERROR_CODE },
@@ -103,6 +114,22 @@ it('coalesces identical Worktrees failures from separate call sites in one windo
   messages.add({ ...input, key: 'worktrees:manager' })
   expect(messages.items).toHaveLength(1)
   expect(messages.items[0]).toMatchObject({ id: first, count: 2, source: 'Worktrees' })
+})
+
+it('clears a merged Worktrees failure by either source key', () => {
+  const messages = useMessagesStore()
+  const toasts = useToastStore()
+  const input = { failure: { kind: 'worktree-inspection', code: 'git', repository: '/repo' },
+    severity: 'error' as const, source: WORKTREE_COPY.heading, text: 'Worktree inspection failed' }
+  for (const dismissKey of ['worktrees:sidebar', 'worktrees:manager']) {
+    messages.add({ ...input, key: 'worktrees:sidebar' })
+    messages.add({ ...input, key: 'worktrees:manager' })
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.keys).toEqual(['worktrees:sidebar', 'worktrees:manager'])
+    messages.dismissKey(dismissKey)
+    expect(messages.items).toHaveLength(0)
+    expect(toasts.items).toHaveLength(0)
+  }
 })
 
 it('counts one unread Worktrees row for seven distinct inspection failures', () => {

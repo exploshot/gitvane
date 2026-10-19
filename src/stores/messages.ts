@@ -26,6 +26,7 @@ export interface MessageInput {
 export interface Message extends MessageInput {
   identity: MessageIdentity
   id: number
+  keys: string[]
   count: number
   timestamp: number
   read: boolean
@@ -162,6 +163,7 @@ export const useMessagesStore = defineStore('messages', () => {
       || sameWorktreeFailure(item, input, timestamp))
     if (previous !== undefined) {
       const sameFailureCode = previous.failure?.code === input.failure?.code
+      if (!previous.keys.includes(input.key)) previous.keys.push(input.key)
       previous.count += 1
       previous.timestamp = timestamp
       previous.read = false
@@ -186,7 +188,7 @@ export const useMessagesStore = defineStore('messages', () => {
     const key = scoped && items.value.some(item => item.key === input.key)
       ? JSON.stringify([input.key, identity.kind, identity.subject, input.failure?.provider ?? null,
         input.failure?.repository ?? null]) : input.key
-    const next = [...items.value, { ...input, key, identity, id, count: 1, timestamp, read: false, busy: false }]
+    const next = [...items.value, { ...input, key, keys: [key], identity, id, count: 1, timestamp, read: false, busy: false }]
     const notices = next.filter(item => item.severity !== 'error' && item.failure === undefined
       && item.action === undefined)
     const excess = Math.max(0, notices.length - MESSAGE_LIMIT)
@@ -205,7 +207,9 @@ export const useMessagesStore = defineStore('messages', () => {
     toasts.remove(item.key)
   }
   function dismissKey(key: string): void {
-    items.value = items.value.filter(item => item.key !== key)
+    const removed = items.value.filter(item => item.keys.includes(key))
+    items.value = items.value.filter(item => !removed.includes(item))
+    for (const item of removed) toasts.remove(item.key)
     toasts.remove(key)
   }
   function dismissIdentity(identity: MessageIdentity, failure?: MessageFailure): void {

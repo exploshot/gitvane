@@ -26,6 +26,7 @@ const INCONSISTENT: &str = "remote job registry is inconsistent";
 const FOREIGN_JOB: &str = "remote job belongs to another window";
 const EXHAUSTED: &str = "remote job registrations are exhausted";
 const TRANSPORT_RUNNING: &str = "job query key is held by an unfinished remote transport job";
+const STALE_TRANSPORT_SEQUENCE: &str = "remote transport job sequence is stale";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ReadRegistration(u64);
@@ -103,6 +104,9 @@ impl ReadJobs {
         for (id, entry) in self.jobs.iter().filter(|(id, _)| id.query_key == job.query_key) {
             entry.owned_by(Some(owner))?;
             if id.sequence >= job.sequence {
+                if kind == JobKind::Transport {
+                    return Err(invalid(STALE_TRANSPORT_SEQUENCE));
+                }
                 return Err(cancelled(job, JobCancellationReason::SupersededByNewerRequest));
             }
             let exclusive = kind == JobKind::Transport || entry.kind == JobKind::Transport;
@@ -112,6 +116,9 @@ impl ReadJobs {
         }
         let watermark = self.sequences.get(&job.query_key).copied();
         if watermark.is_some_and(|sequence| sequence >= job.sequence) {
+            if kind == JobKind::Transport {
+                return Err(invalid(STALE_TRANSPORT_SEQUENCE));
+            }
             return Err(cancelled(job, JobCancellationReason::SupersededByNewerRequest));
         }
         self.cancellation_tombstones

@@ -99,6 +99,7 @@ const CLOSED: &str = "Git command dispatcher is closed";
 const FAILED_WORKER: &str = "Git command worker did not complete";
 const RUNTIME_UNAVAILABLE: &str = "Git command requires an active Tokio runtime";
 const JOB_SEQUENCE_EXHAUSTED: &str = "job sequence is exhausted";
+const STALE_MUTATION_SEQUENCE: &str = "Git mutation sequence is stale";
 static JOB_SEQUENCE: AtomicU32 = AtomicU32::new(0);
 
 pub fn issue_job_sequence() -> Result<u32, Error> {
@@ -1190,6 +1191,9 @@ impl GitScheduler {
         };
         let key = sequence_key(repository.as_deref(), &job.query_key);
         if ledger.get(&key)?.is_some_and(|sequence| sequence >= job.sequence) {
+            if kind.is_mutation() {
+                return Err(invalid(STALE_MUTATION_SEQUENCE));
+            }
             return Err(cancelled_error(&job, JobCancellationReason::SupersededByNewerRequest));
         }
         prune_cancellation_tombstones(&mut state.cancellation_tombstones);
@@ -1277,6 +1281,7 @@ impl GitScheduler {
                         id.query_key == job.query_key
                             && record.repository == repository
                             && record.lane == lane
+                            && !record.kind.is_mutation()
                             && (kind.is_mutation()
                                 || (record.kind == kind
                                     && record.lane == lane
@@ -1311,6 +1316,7 @@ impl GitScheduler {
                 if old_state.finished
                     || (id.query_key == job.query_key
                         && old.repository == repository
+                        && !old.kind.is_mutation()
                         && (kind.is_mutation()
                             || (old.kind == kind
                                 && old.lane == lane
@@ -1340,6 +1346,7 @@ impl GitScheduler {
                     .ok_or_else(|| invalid("job registry is inconsistent"))?;
                 if existing_id.query_key == job.query_key
                     && existing.repository == repository
+                    && !existing.kind.is_mutation()
                     && matches!(lock(&existing.state)?.progress.phase, JobPhase::Queued)
                 {
                     request_cancellation(

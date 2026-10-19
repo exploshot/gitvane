@@ -528,11 +528,36 @@ async fn mutation_marks_remain_memory_bounded_without_replay() {
     assert!(scheduler.retained_sequence_count().unwrap() <= SEQUENCE_MARK_CAPACITY);
     assert!(matches!(
         scheduler.run(GitOperationKind::Mutation, None, Some(first), |_| Ok(())).await,
-        Err(Error::JobCancelled {
-            cause: shared_errors::JobCancellationCause::SupersededByNewerRequest,
-            ..
-        })
+        Err(Error::Validation { .. })
     ));
+}
+
+#[tokio::test]
+async fn stale_mutation_and_transport_sequences_are_visible_refusals() {
+    const STALE_MUTATION_SEQUENCE: &str = "Git mutation sequence is stale";
+    let kinds = [
+        GitOperationKind::Mutation,
+        GitOperationKind::TransportMutation,
+        GitOperationKind::BackgroundTransportMutation,
+    ];
+    let mut tested = 0;
+    for kind in kinds {
+        let scheduler = GitScheduler::new(SchedulerLimits {
+            admitted: EVICTION_CAPACITY,
+            records: EVICTION_CAPACITY,
+            ..Default::default()
+        })
+        .unwrap();
+        let previous = JobId { query_key: EVICTED_QUERY.to_owned(), sequence: NEWER_SEQUENCE };
+        scheduler.run(kind, None, Some(previous), |_| Ok(())).await.unwrap();
+        let stale = JobId { query_key: EVICTED_QUERY.to_owned(), sequence: 1 };
+        let refusal = scheduler.run(kind, None, Some(stale), |_| Ok(())).await;
+        assert!(
+            matches!(refusal, Err(Error::Validation { reason }) if reason == STALE_MUTATION_SEQUENCE)
+        );
+        tested += 1;
+    }
+    assert_eq!(tested, 3);
 }
 
 #[tokio::test]
@@ -624,13 +649,7 @@ async fn new_query_keys_remain_available_without_allowing_evicted_replays() {
             Ok(())
         })
         .await;
-    assert!(matches!(
-        replay,
-        Err(Error::JobCancelled {
-            cause: shared_errors::JobCancellationCause::SupersededByNewerRequest,
-            ..
-        })
-    ));
+    assert!(matches!(replay, Err(Error::Validation { .. })));
     assert_eq!(executions.load(Ordering::SeqCst), 0);
 
     let next = JobId { query_key: EVICTION_QUERY.to_owned(), sequence: 1 };
@@ -645,13 +664,7 @@ async fn new_query_keys_remain_available_without_allowing_evicted_replays() {
             Ok(())
         })
         .await;
-    assert!(matches!(
-        replay,
-        Err(Error::JobCancelled {
-            cause: shared_errors::JobCancellationCause::SupersededByNewerRequest,
-            ..
-        })
-    ));
+    assert!(matches!(replay, Err(Error::Validation { .. })));
     assert_eq!(executions.load(Ordering::SeqCst), 0);
 
     let called = Arc::clone(&executions);
@@ -701,13 +714,7 @@ async fn oldest_mutation_mark_survives_record_and_mark_pressure() {
             Ok(())
         })
         .await;
-    assert!(matches!(
-        replay,
-        Err(Error::JobCancelled {
-            cause: shared_errors::JobCancellationCause::SupersededByNewerRequest,
-            ..
-        })
-    ));
+    assert!(matches!(replay, Err(Error::Validation { .. })));
     assert_eq!(executions.load(Ordering::SeqCst), 1);
 
     let latest = JobId {
@@ -745,13 +752,7 @@ async fn fresh_query_keys_remain_available_after_mutation_mark_capacity() {
             Ok(())
         })
         .await;
-    assert!(matches!(
-        replay,
-        Err(Error::JobCancelled {
-            cause: shared_errors::JobCancellationCause::SupersededByNewerRequest,
-            ..
-        })
-    ));
+    assert!(matches!(replay, Err(Error::Validation { .. })));
     assert!(!called.load(Ordering::SeqCst));
 }
 
@@ -792,13 +793,7 @@ async fn evicted_mutation_sequence_cannot_run_again() {
                 },
             )
             .await;
-        assert!(matches!(
-            replay,
-            Err(Error::JobCancelled {
-                cause: shared_errors::JobCancellationCause::SupersededByNewerRequest,
-                ..
-            })
-        ));
+        assert!(matches!(replay, Err(Error::Validation { .. })));
     }
     assert_eq!(executions.load(Ordering::SeqCst), 1);
 
@@ -1763,6 +1758,51 @@ async fn queued_mutations_cancel_before_execution_whatever_their_interruption() 
     occupant.await.unwrap().unwrap();
 }
 
+#[tokio::test]
+async fn newer_mutation_does_not_silently_supersede_an_admitted_mutation() {
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
+    let (occupant, started, release) = hold_read(
+        scheduler.clone(),
+        GitOperationKind::Mutation,
+        "queued-sequences",
+        "queued-sequences-occupant",
+    );
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    let executions = Arc::new(AtomicUsize::new(0));
+    let first = JobId { query_key: SUPERSEDED_QUERY.to_owned(), sequence: 1 };
+    let first_executions = Arc::clone(&executions);
+    let mut first_future = Box::pin(scheduler.run(
+        GitOperationKind::Mutation,
+        Some(PathBuf::from("queued-sequences")),
+        Some(first.clone()),
+        move |_| {
+            first_executions.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        },
+    ));
+    assert_pending(first_future.as_mut()).await;
+    let second = JobId { query_key: SUPERSEDED_QUERY.to_owned(), sequence: NEWER_SEQUENCE };
+    let second_executions = Arc::clone(&executions);
+    let mut second_future = Box::pin(scheduler.run(
+        GitOperationKind::Mutation,
+        Some(PathBuf::from("queued-sequences")),
+        Some(second.clone()),
+        move |_| {
+            second_executions.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        },
+    ));
+    assert_pending(second_future.as_mut()).await;
+    assert!(matches!(scheduler.poll(&first).unwrap().phase, JobPhase::Queued));
+    assert!(matches!(scheduler.poll(&second).unwrap().phase, JobPhase::Queued));
+    release.send(()).unwrap();
+    occupant.await.unwrap().unwrap();
+    let (first_result, second_result) = tokio::join!(first_future, second_future);
+    first_result.unwrap();
+    second_result.unwrap();
+    assert_eq!(executions.load(Ordering::SeqCst), 2);
+}
+
 struct HeldResumableMutation {
     running: tokio::task::JoinHandle<Result<(), Error>>,
     release: mpsc::Sender<()>,
@@ -1996,26 +2036,22 @@ async fn dropping_async_resolution_cancels_detached_blocking_context() {
 }
 
 #[tokio::test]
-async fn new_window_first_read_uses_shared_issuer_after_previous_ledger_mark() {
-    const QUERY: &str = "window-first-read";
+async fn new_window_first_read_admits_reset_sequence_after_previous_ledger_mark() {
+    const PREVIOUS_WINDOW_QUERY: &str = "window-first-read:previous-session";
+    const NEW_WINDOW_QUERY: &str = "window-first-read:new-session";
     let scheduler = GitScheduler::new(SchedulerLimits {
         admitted: EVICTION_CAPACITY,
         records: EVICTION_CAPACITY,
         ..Default::default()
     })
     .unwrap();
-    let previous = JobId {
-        query_key: QUERY.to_owned(),
-        sequence: workspace_runtime::jobs::issue_job_sequence().expect("previous sequence"),
-    };
+    let previous = JobId { query_key: PREVIOUS_WINDOW_QUERY.to_owned(), sequence: NEWER_SEQUENCE };
     scheduler.run(GitOperationKind::Read, None, Some(previous.clone()), |_| Ok(())).await.unwrap();
     assert_eq!(scheduler.retained_sequence_count().unwrap(), 1);
 
-    let first = JobId {
-        query_key: QUERY.to_owned(),
-        sequence: workspace_runtime::jobs::issue_job_sequence().expect("new window sequence"),
-    };
-    assert!(first.sequence > previous.sequence);
+    let first = JobId { query_key: NEW_WINDOW_QUERY.to_owned(), sequence: 1 };
+    assert!(first.sequence < previous.sequence);
+    assert_ne!(first.query_key, previous.query_key);
     scheduler.run(GitOperationKind::Read, None, Some(first.clone()), |_| Ok(())).await.unwrap();
     assert_eq!(scheduler.retained_sequence_count().unwrap(), 1);
     assert!(

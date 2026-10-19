@@ -139,6 +139,7 @@ const FETCH_REFSPEC: &str = "+refs/heads/main:refs/remotes/origin/main";
 const REMOTE_REF: &str = "refs/remotes/origin/main";
 const ADVANCED_SHA: &str = "89abcdef0123456789abcdef0123456789abcdef";
 const TRANSPORT_RUNNING: &str = "job query key is held by an unfinished remote transport job";
+const STALE_TRANSPORT_SEQUENCE: &str = "remote transport job sequence is stale";
 const INCONSISTENT: &str = "remote job registry is inconsistent";
 const CONNECTION_CLOSED: &str = "remote connection closed";
 const HOST_SECRET: &str = "ghp_fixture-secret denied for fixture.example.test";
@@ -1409,6 +1410,22 @@ fn evicted_remote_job_keeps_its_sequence_watermark() {
 }
 
 #[test]
+fn stale_remote_transport_watermark_is_a_visible_refusal() {
+    let mut jobs = ReadJobs::default();
+    let owner = Arc::new(());
+    let previous = job_id(PULL_KEY, 2);
+    jobs.sequences.insert(previous.query_key.clone(), previous.sequence);
+    let stale = job_id(PULL_KEY, 1);
+    let transport = jobs.register(&stale, &owner, Weak::new(), false, JobKind::Transport);
+    assert_eq!(refusal(transport), validation_error(STALE_TRANSPORT_SEQUENCE));
+    let read = jobs.register(&stale, &owner, Weak::new(), false, JobKind::Read);
+    assert_eq!(
+        refusal(read),
+        cancelled_error(&stale, JobCancellationReason::SupersededByNewerRequest)
+    );
+}
+
+#[test]
 fn evicted_caller_sequence_does_not_reject_an_unrelated_query_key() {
     let mut jobs = ReadJobs::default();
     let owner = Arc::new(());
@@ -1811,10 +1828,7 @@ async fn remote_pull_jobs_are_owned_exclusive_and_cancel_as_unknown_outcomes() {
     let stale = Some(job_id(PULL_KEY, 1));
     let operation = pull(PullPolicy::FastForwardOnly);
     let error = transported(route, endpoint, operation, &credentials, stale).await;
-    assert_eq!(
-        error.unwrap_err(),
-        cancelled_error(&job_id(PULL_KEY, 1), JobCancellationReason::SupersededByNewerRequest)
-    );
+    assert_eq!(error.unwrap_err(), validation_error(STALE_TRANSPORT_SEQUENCE));
     let operation = pull(PullPolicy::FastForwardOnly);
     let error = transported(route, endpoint, operation, &credentials, Some(job.clone())).await;
     assert_eq!(error.unwrap_err(), validation_error(DUPLICATE_JOB));

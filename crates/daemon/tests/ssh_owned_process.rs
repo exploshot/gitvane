@@ -17,6 +17,19 @@ const DAEMON_BINARY: &str = env!("CARGO_BIN_EXE_gitvane-daemon");
 const COPY_COMMAND: &str = "cp";
 const EXECUTABLE_MODE: u32 = 0o700;
 
+fn assert_nonce_ready(bytes: &[u8]) {
+    let fixed = providers_remote::DAEMON_READY_LINE;
+    let prefix = &fixed[..fixed.len() - 1];
+    let nonce_bytes = providers_remote::DAEMON_READY_NONCE_HEX_BYTES;
+    assert_eq!(bytes.len(), prefix.len() + 1 + nonce_bytes + 1);
+    assert_eq!(&bytes[..prefix.len()], prefix);
+    assert_eq!(bytes[prefix.len()], b' ');
+    assert_eq!(bytes[bytes.len() - 1], b'\n');
+    let nonce = &bytes[prefix.len() + 1..bytes.len() - 1];
+    assert_eq!(nonce.len(), nonce_bytes);
+    assert!(nonce.iter().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte)));
+}
+
 struct Running(Child);
 impl Drop for Running {
     fn drop(&mut self) {
@@ -345,12 +358,10 @@ async fn actual_prepared_daemon_launcher_reads_and_joins_before_owned_runtime_cl
     assert!(runtime.is_dir(), "client join is not owner-channel EOF");
     let output = tokio::time::timeout(DEADLINE, launcher.shutdown()).await.unwrap().unwrap();
     assert_eq!(output.code, Some(0));
-    let outputs = [output.stdout, output.stderr];
-    assert_eq!(outputs.len(), 2);
-    for output in outputs {
-        assert!(!output.truncated);
-        assert_eq!(String::from_utf8_lossy(&output.bytes), "");
-    }
+    assert!(!output.stdout.truncated);
+    assert!(!output.stderr.truncated);
+    assert_nonce_ready(&output.stdout.bytes);
+    assert!(output.stderr.bytes.is_empty());
     assert!(!runtime.exists());
     assert_eq!(fs::read(fixture.root.join("unrelated-artifact")).unwrap(), ARTIFACT);
     assert_eq!(
@@ -641,12 +652,10 @@ async fn actual_discovered_native_preparation_authenticates_and_owned_eof_cleans
     let output = tokio::time::timeout(DEADLINE, owned.shutdown()).await.unwrap().unwrap();
     drop(client);
     assert_eq!(output.code, Some(0));
-    let streams = [output.stdout, output.stderr];
-    assert_eq!(streams.len(), 2);
-    for stream in streams {
-        assert!(!stream.truncated);
-        assert_eq!(String::from_utf8_lossy(&stream.bytes), "");
-    }
+    assert!(!output.stdout.truncated);
+    assert!(!output.stderr.truncated);
+    assert_nonce_ready(&output.stdout.bytes);
+    assert!(output.stderr.bytes.is_empty());
     assert!(!runtime.exists());
     assert!(runtime_base.is_dir());
     assert_eq!(fs::symlink_metadata(&installed).unwrap().ino(), installed_inode);

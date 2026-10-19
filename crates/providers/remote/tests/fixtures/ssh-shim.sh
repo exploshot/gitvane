@@ -53,6 +53,15 @@ printf '%s\0' "$@" >"$root/argv"
 printf '%s\n' "$remote" >>"$root/commands"
 printf 'call\n' >>"$root/calls"
 
+if [ -f "$root/shim-startup-ready" ]; then
+	case "$remote" in
+	*--serve-owned*)
+		cat "$root/shim-startup-ready"
+		printf ready >"$root/startup-ready-emitted"
+		;;
+	esac
+fi
+
 if [ -f "$root/shim-host-key-changed" ]; then
 	printf '@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n' >&2
 	exit 255

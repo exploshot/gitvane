@@ -11,7 +11,10 @@ mod worker_backend;
 mod worker_catalog;
 
 use daemon_binding::{DaemonReadBinding, WorkerHost};
-use providers_remote::{AuthSecret, RemoteServer, TransportLimits};
+use providers_remote::{
+    AuthSecret, DAEMON_READY_LINE, DAEMON_READY_NONCE_ENV, DAEMON_READY_NONCE_HEX_BYTES,
+    RemoteServer, TransportLimits, daemon_ready_line,
+};
 use shared_errors::{Error, Result};
 use shared_types::daemon_probe::{
     DAEMON_PROBE_PRODUCT, DAEMON_PROBE_SCHEMA_VERSION, DaemonProbeIdentity, MAX_DAEMON_PROBE_BYTES,
@@ -48,7 +51,6 @@ const MAX_CONNECTIONS: usize = 32;
 const SOCKET_MODE: u32 = 0o600;
 const APP_DATA_MODE: u32 = 0o700;
 const APP_DATA_MODE_BITS: u32 = 0o7777;
-const READY: &str = "GitVane daemon ready";
 const FAILED: &str = "GitVane daemon refused startup or shutdown";
 const INVALID: &str = "daemon configuration or lifecycle is invalid";
 const ID_BYTES: usize = 16;
@@ -322,7 +324,7 @@ async fn serve_claimed(
     };
     runtime.work_started();
     let mut connections = JoinSet::new();
-    let outcome = serve_listener(runtime, &binding, &mut connections, stop, owned).await;
+    let outcome = serve_listener(runtime, &binding, &mut connections, stop).await;
     let connections_drained = owned_runtime::abort_and_join_connections(&mut connections).await;
     let drained = binding.shutdown_and_drain().await.map_err(owned_runtime::lifecycle);
     let index_joined = join_history_index(&history_index).await;
@@ -399,7 +401,6 @@ async fn serve_listener(
     binding: &DaemonReadBinding,
     connections: &mut JoinSet<Result<()>>,
     stop: &mut owner_channel::Stop,
-    owned: bool,
 ) -> owned_runtime::Result<()> {
     if stop.checkpoint().await? {
         return Ok(());
@@ -423,10 +424,22 @@ async fn serve_listener(
     std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(SOCKET_MODE))
         .map_err(|error| owned_runtime::io("socket_mode", error))?;
     config::verify_directory(&runtime.config).map_err(owned_runtime::lifecycle)?;
-    if !owned {
-        writeln!(std::io::stdout().lock(), "{READY}")
-            .map_err(|error| owned_runtime::io("ready", error))?;
-    }
+    let mut output = std::io::stdout().lock();
+    let ready_line = match std::env::var(DAEMON_READY_NONCE_ENV) {
+        Ok(nonce)
+            if nonce.len() == DAEMON_READY_NONCE_HEX_BYTES
+                && nonce
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) =>
+        {
+            daemon_ready_line(&nonce)
+        }
+        Ok(_) => return Err(owned_runtime::lifecycle(invalid())),
+        Err(std::env::VarError::NotPresent) => DAEMON_READY_LINE.to_vec(),
+        Err(std::env::VarError::NotUnicode(_)) => return Err(owned_runtime::lifecycle(invalid())),
+    };
+    output.write_all(&ready_line).map_err(|error| owned_runtime::io("ready", error))?;
+    output.flush().map_err(|error| owned_runtime::io("ready", error))?;
     let outcome = loop {
         tokio::select! {
             result = stop.ended() => break result,

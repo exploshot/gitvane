@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 DARWIN_TARGET = 'aarch64-apple-darwin'
 LINUX_TARGET = 'x86_64-unknown-linux-gnu'
+MUSL_TARGET = 'x86_64-unknown-linux-musl'
 HOST_MACHINE = {'x86_64': 'x86_64', 'amd64': 'x86_64', 'aarch64': 'aarch64', 'arm64': 'aarch64'}.get(
     platform.machine().lower())
 HOST_TARGET = (DARWIN_TARGET if platform.system() == 'Darwin'
@@ -156,8 +157,17 @@ class CliBuildMakeTests(unittest.TestCase):
         self.assertEqual(artifact.read_bytes(), b'new fixture binary')
         self.assertEqual(artifact.with_name('gitvane-structural-helper').read_bytes(), b'new fixture helper')
 
+    def test_cross_target_exports_both_binaries_without_an_sdk(self):
+        result, capture, artifact, _ = self.invoke(complete_sdk=False, target=MUSL_TARGET)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        arguments = json.loads(capture.read_text())
+        self.assertEqual(arguments[0], 'cli-build-linux')
+        self.assertIn(f'--target={MUSL_TARGET}', arguments)
+        self.assertEqual(artifact.read_bytes(), b'new fixture binary')
+        self.assertEqual(artifact.with_name('gitvane-structural-helper').read_bytes(), b'new fixture helper')
+
     def test_unsupported_target_never_dispatches(self):
-        result, capture, artifact, _ = self.invoke(target='x86_64-unknown-linux-musl')
+        result, capture, artifact, _ = self.invoke(target='riscv64-unknown-linux-musl')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('unsupported CLI_TARGET', result.stderr)
         self.assertFalse(capture.exists())

@@ -1971,22 +1971,29 @@ describe('GcStackPanel', () => {
     expect(actions.filter(action => action.classes().includes('is-latest'))).toHaveLength(0)
   })
 
-  it('NGG-2008 hides zero-branch restacks from the operations pane', async () => {
+  it('NGG-2008 hides completed zero-branch restacks but keeps failed and paused ones', async () => {
     const stack = diamondStackFixture()
     mockCommands.listStacksForRepository.mockResolvedValue(listing([]))
     const { wrapper, store } = panel()
     await flushPromises()
     const completed = stackOperationFixture({ id: 'restack-with-branches', stackId: stack.id })
-    const empty = stackOperationFixture({ id: 'restack-without-branches', stackId: stack.id, steps: [] })
-    store.rememberOperations(repoPath, [completed, empty])
+    const completedEmpty = stackOperationFixture({ id: 'completed-without-branches', stackId: stack.id, steps: [] })
+    const failedEmpty = stackOperationFixture({ id: 'failed-without-branches', stackId: stack.id, state: { kind: 'failed', detail: 'replay failed' }, steps: [] })
+    const pausedEmpty = stackOperationFixture({ id: 'paused-without-branches', stackId: stack.id, state: { kind: 'paused', pauses: [stackPause('feature/b')] }, steps: [] })
+    store.rememberOperations(repoPath, [completed, completedEmpty, failedEmpty, pausedEmpty])
     await flushPromises()
 
     expect(completed.steps.length).toBeGreaterThan(0)
-    expect(empty.steps).toHaveLength(0)
+    expect(completedEmpty.steps).toHaveLength(0)
+    expect(failedEmpty.steps).toHaveLength(0)
+    expect(pausedEmpty.steps).toHaveLength(0)
     const rows = wrapper.findAll('[data-stack-timeline-operation]')
-    expect(rows).toHaveLength(1)
-    expect(rows[0]?.attributes('data-stack-timeline-operation')).toBe(completed.id)
-    expect(wrapper.find('[data-stack-timeline-operation="restack-without-branches"]').exists()).toBe(false)
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows).toHaveLength(3)
+    expect(rows.map((row) => row.attributes('data-stack-timeline-operation'))).toEqual(
+      expect.arrayContaining([completed.id, failedEmpty.id, pausedEmpty.id]),
+    )
+    expect(wrapper.find('[data-stack-timeline-operation="completed-without-branches"]').exists()).toBe(false)
     expect(wrapper.findAll('[data-stack-timeline-undo]')).toHaveLength(0)
   })
 

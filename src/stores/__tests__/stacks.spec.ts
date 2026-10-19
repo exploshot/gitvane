@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ForeignStackDetection, ForeignStackProbeResult, StackForeignStackSource } from '@/composables/useStackPlan'
 import { stackUpstreamMergeProbes } from '@/composables/useStackPlan'
 import { STACK_COPY, STACK_NODE_VERDICT_LABELS, STACK_REFUSAL_COPY, STACK_UPSTREAM_MERGE_SCAN_LIMIT } from '@/constants/stacks'
+import { STACK_VIEW_COPY, STACK_VIEW_MESSAGE_IDENTITY } from '@/constants/stackView'
 import { isStaleCheckoutRefusal, stackRefusalMessage, upstreamMergeReparentOffered, useStacksStore } from '@/stores/stacks'
 import { useMessagesStore } from '@/stores/messages'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -96,6 +97,7 @@ const mockCommands = vi.hoisted(() => ({
   stackRevision: vi.fn(),
   adoptStackCandidate: vi.fn(),
   getWorktreeOverlaps: vi.fn(),
+  getStackProviderProjection: vi.fn(),
   readStackBranchSummaries: vi.fn(),
   updateStack: vi.fn(),
   previewStackRestack: vi.fn(),
@@ -201,6 +203,24 @@ beforeEach(() => {
 })
 
 describe('useStacksStore', () => {
+  it('attributes a background stack projection failure to its repository', async () => {
+    const stack = diamondStackFixture()
+    mockCommands.getStackProviderProjection.mockResolvedValue({ status: 'error', error: {
+      code: 'repository_metadata_changed',
+      message: 'validation rejected input: repository metadata changed: RegisteredWorktreeCommonIdentity',
+    } })
+    const store = useStacksStore()
+
+    expect(await store.getStackProviderProjection(repoPath, stack, () => true)).toBeNull()
+    expect(mockCommands.getStackProviderProjection).toHaveBeenCalledWith(repoPath, stack)
+    const messages = useMessagesStore()
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]).toMatchObject({ source: STACK_VIEW_COPY.stacks,
+      failure: { kind: STACK_VIEW_MESSAGE_IDENTITY.projectionKind, code: 'repository_metadata_changed', repository: repoPath },
+      text: 'The repository changed on disk; reopen it.',
+    })
+  })
+
   it('drops three consecutive superseded overlap requests before Messages', async () => {
     const store = useStacksStore()
     store.repoState(repoPath).discoveryState = 'available'

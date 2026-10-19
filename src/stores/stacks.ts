@@ -709,6 +709,7 @@ export const useStacksStore = defineStore('stacks', {
         recordRepositoryUnavailable(state, error)
         useMessagesStore().add({ key: STACK_VIEW_MESSAGE_IDENTITY.projection(repoPath),
           identity: { kind: STACK_VIEW_MESSAGE_IDENTITY.projectionKind, subject: repoPath },
+          failure: { kind: STACK_VIEW_MESSAGE_IDENTITY.projectionKind, code: error.code, repository: repoPath },
           severity: 'error', source: STACK_VIEW_COPY.stacks, text: error.message })
         return null
       }

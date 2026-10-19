@@ -194,7 +194,7 @@ function dismissHandoff(): void {
                   {{ STACK_COPY.importParent(edge.parentBranch, edge.primary) }}
                 </span>
                 <span v-if="row.node.providerBinding !== null">{{ STACK_COPY.importPreviewBindingHint(row.branchName, row.node.providerBinding.changeRequestNumber) }}</span>
-                <span v-for="hint in bindingHints.filter((entry) => entry.branchName === row.branchName && entry.changeRequestNumber !== row.node?.providerBinding?.changeRequestNumber)" :key="hint.changeRequestNumber">
+                <span v-for="hint in bindingHints.filter((entry) => entry.branchName === row.branchName && entry.changeRequestNumber !== row.node?.providerBinding?.changeRequestNumber)" :key="hint.changeRequestNumber" :data-stack-import-inline-binding-hint="hint.branchName">
                   {{ STACK_COPY.importPreviewBindingHint(row.branchName, hint.changeRequestNumber) }}
                 </span>
               </div>

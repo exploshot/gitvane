@@ -377,6 +377,7 @@ describe('useRemoteConnectionsStore applyEvent', () => {
     const tasks = useBackgroundTasksStore()
     expect(messages.items).toHaveLength(1)
     expect(messages.items[0]?.action).toBeDefined()
+    const disconnectId = messages.items[0]?.id
 
     let finishConnect!: (value: { status: 'error'; error: { code: string; message: string } }) => void
     commands.connect.mockReturnValueOnce(new Promise(resolve => { finishConnect = resolve }))
@@ -387,6 +388,7 @@ describe('useRemoteConnectionsStore applyEvent', () => {
     await first
 
     expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.id).toBe(disconnectId)
     expect(messages.items[0]?.action).toBeDefined()
     expect(tasks.failures).toHaveLength(1)
     const pendingSession = 'session_b_1234567'

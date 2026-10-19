@@ -3,8 +3,25 @@ import type { Ref } from 'vue'
 import type { IssueHoverReference } from '@/composables/useIssueHovercard'
 import { ISSUE_ASSETS, ISSUE_ASSET_PNG_SIGNATURE } from '@/constants/issueAssets'
 import { commands } from '@/api/ipcCommands'
+import { isNonFailureOperation, retryTransientRead } from '@/utils/ipcError'
 export type IssueTrackerAssetOutcome = { kind: 'loaded'; bytes: Uint8Array } | { kind: 'missing' } | { kind: 'error' }
+export interface IssueTrackerAssetLoader {
+  (reference: IssueHoverReference, assetId: string): Promise<IssueTrackerAssetOutcome>
+  retryFor: (reference: IssueHoverReference, assetId: string) => () => Promise<IssueTrackerAssetOutcome>
+}
 interface Request { reference: IssueHoverReference; assetId: string; path: string; generation: number; resolve: (value: IssueTrackerAssetOutcome) => void }
+async function readAsset(path: string, reference: IssueHoverReference, assetId: string): Promise<IssueTrackerAssetOutcome> {
+  try {
+    const result = await retryTransientRead(() => commands.getIssueTrackerAsset(path,
+      reference.connectionId, reference.issueId, assetId))
+    if (result.status === 'error') return { kind: isNonFailureOperation(result.error) ? 'missing' : 'error' }
+    const bytes = result.data
+    if (bytes.length > ISSUE_ASSETS.maxBytes || bytes.length < ISSUE_ASSET_PNG_SIGNATURE.length
+      || !ISSUE_ASSET_PNG_SIGNATURE.every((value, index) => bytes[index] === value)
+      || !bytes.every(value => Number.isInteger(value) && value >= 0 && value <= 255)) return { kind: 'error' }
+    return { kind: 'loaded', bytes: Uint8Array.from(bytes) }
+  } catch (reason) { return { kind: isNonFailureOperation(reason) ? 'missing' : 'error' } }
+}
 export function useIssueTrackerAssets(context: Readonly<Ref<string>>, repoPath: Readonly<Ref<string | null>>) {
   let generation = 0
   let active = 0
@@ -17,14 +34,8 @@ export function useIssueTrackerAssets(context: Readonly<Ref<string>>, repoPath: 
   async function run(request: Request): Promise<void> {
     active += 1
     try {
-      const result = await commands.getIssueTrackerAsset(request.path, request.reference.connectionId, request.reference.issueId, request.assetId)
-      if (disposed || request.generation !== generation) { request.resolve({ kind: 'missing' }); return }
-      if (result.status === 'error') { request.resolve({ kind: 'error' }); return }
-      const bytes = result.data
-      if (bytes.length > ISSUE_ASSETS.maxBytes || bytes.length < ISSUE_ASSET_PNG_SIGNATURE.length
-        || !ISSUE_ASSET_PNG_SIGNATURE.every((value, index) => bytes[index] === value)
-        || !bytes.every(value => Number.isInteger(value) && value >= 0 && value <= 255)) { request.resolve({ kind: 'error' }); return }
-      request.resolve({ kind: 'loaded', bytes: Uint8Array.from(bytes) })
+      const result = await readAsset(request.path, request.reference, request.assetId)
+      request.resolve(disposed || request.generation !== generation ? { kind: 'missing' } : result)
     } catch { request.resolve({ kind: 'error' }) }
     finally { active -= 1; drain() }
   }
@@ -43,5 +54,9 @@ export function useIssueTrackerAssets(context: Readonly<Ref<string>>, repoPath: 
   }
   watch([context, repoPath], invalidate, { flush: 'sync' })
   onScopeDispose(() => { disposed = true; invalidate() })
-  return load
+  return Object.assign(load, { retryFor: (reference: IssueHoverReference, assetId: string) => {
+    const path = repoPath.value
+    const retained = { ...reference }
+    return () => path === null ? Promise.resolve({ kind: 'missing' as const }) : readAsset(path, retained, assetId)
+  } }) satisfies IssueTrackerAssetLoader
 }

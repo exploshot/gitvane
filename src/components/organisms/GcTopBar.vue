@@ -16,7 +16,8 @@ import { useOpenRepositoryStore } from '@/stores/openRepository'
 import { SHELL_COPY } from '@/constants/copy'
 import { REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
 import { TOPBAR_DRAG_REGION_CLASSES } from '@/constants/shell'
-import { useShellStore } from '@/stores/shell'
+import { useShellStore, windowControlFailureKey } from '@/stores/shell'
+import { useMessagesStore } from '@/stores/messages'
 import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
 
 const { openRepository, opening, openResult } = useOpenRepositoryStore().createSession()
@@ -77,6 +78,6 @@ watch(() => dashboard.remoteConnectRequest, (request) => {
     </GcSurface>
     <GcRemoteConnectDialog ref="remoteConnectDialog" :show-trigger="false" @return-to-clone="reopenCloneOnRemoteTab" />
     <GcCloneModal ref="cloneModal" @connect-remote="openRemoteConnect" />
-    <GcWindowControls @failure="shell.reportWindowFailure" />
+    <GcWindowControls @failure="shell.reportWindowFailure($event.operation, $event.message, $event.retry)" @success="useMessagesStore().dismissKey(windowControlFailureKey($event))" />
   </header>
 </template>

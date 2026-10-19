@@ -35,6 +35,18 @@ beforeEach(() => {
 })
 
 describe('dependencyInsights store', () => {
+  it('dismisses a detail failure when the same selection loads', async () => {
+    const selection = dependencySelection()
+    vi.mocked(api.getDependencyInsight).mockRejectedValueOnce(new Error('detail unavailable'))
+      .mockResolvedValueOnce(dependencyInsight())
+    const store = useDependencyInsightsStore()
+    await store.select(selection)
+    expect(useMessagesStore().items.some(item => item.text === 'detail unavailable')).toBe(true)
+    await store.select(selection)
+    expect(store.detail.data).toEqual(dependencyInsight())
+    expect(useMessagesStore().items.some(item => item.text === 'detail unavailable')).toBe(false)
+  })
+
   it('does not publish a warning for a clear dependency diff analysis', async () => {
     const scope = { ...dependencyScope, selectionId: 'clear-diff' }
     const insight = dependencyInsight()

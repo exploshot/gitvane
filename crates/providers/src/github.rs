@@ -48,7 +48,7 @@ pub struct GithubAdapter {
 
 pub struct GithubCheckRunPage {
     pub page: Page<CheckRun>,
-    pub errors: Vec<Error>,
+    pub errors: Vec<(String, Error)>,
 }
 
 enum StackReadback {
@@ -652,7 +652,7 @@ impl GithubAdapter {
                     Ok(run) => match wire::text(&run, "name") {
                         Ok(name) => Some(name),
                         Err(error) => {
-                            errors.push(error);
+                            errors.push((run_id.clone(), error));
                             None
                         }
                     },
@@ -663,7 +663,7 @@ impl GithubAdapter {
                         None
                     }
                     Err(error) => {
-                        errors.push(error);
+                        errors.push((run_id.clone(), error));
                         None
                     }
                 };

@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
-import { isJobSuperseded } from '@/utils/ipcError'
+import { ipcErrorCode, isJobCancelled, isJobSuperseded } from '@/utils/ipcError'
+import { INDEX_BUSY_ERROR_CODE } from '@/constants/indexedHistory'
 
 export type OwnershipGapFile = {
   path: string
@@ -60,6 +61,8 @@ export async function getOwnershipGaps(repoPath: string, since: number): Promise
       ? { state: 'absent' } : result
   } catch (reason) {
     if (isJobSuperseded(reason)) throw reason
+    if (ipcErrorCode(reason) === INDEX_BUSY_ERROR_CODE) return { state: 'indexBuilding' }
+    if (isJobCancelled(reason)) return { state: 'snapshotReplaced' }
     return { state: 'readError', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }
   }
   return { state: 'readError', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }

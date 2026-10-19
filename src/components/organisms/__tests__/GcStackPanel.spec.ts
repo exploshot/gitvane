@@ -12,7 +12,6 @@ import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
 import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
-import GcSkeleton from '@/components/molecules/GcSkeleton.vue'
 import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
@@ -618,18 +617,17 @@ async function importPreviewPanel(preview: StackImportPreview) {
 }
 
 describe('GcStackPanel', () => {
-  it('NGG-1940 shows loading skeletons in both panes while stacks load', async () => {
+  it('keeps stack loading progress in Background jobs', async () => {
     let completeLoad: ((value: ReturnType<typeof listing>) => void) | undefined
     mockCommands.listStacksForRepository.mockImplementationOnce(() => new Promise(resolve => { completeLoad = resolve }))
     const { wrapper, store, tasks } = panel()
     await flushPromises()
 
-    const skeletons = wrapper.findAllComponents(GcSkeleton)
-    expect(skeletons.length).toBeGreaterThan(0)
-    expect(skeletons).toHaveLength(2)
-    expect(skeletons.every(skeleton => skeleton.props('label') === STACK_COPY.loading)).toBe(true)
-    expect(wrapper.get('[data-stack-list-loading]').attributes('role')).toBe('status')
-    expect(wrapper.get('[data-stack-loading]').attributes('role')).toBe('status')
+    expect(wrapper.find('.sp-rail').exists()).toBe(true)
+    expect(wrapper.find('.sp-main').exists()).toBe(true)
+    expect(wrapper.findAll('[data-ui="skeleton"]')).toHaveLength(0)
+    expect(wrapper.find('[data-stack-list-loading]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-loading]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-empty]').exists()).toBe(false)
     expect(tasks.tasks.filter(task => task.subject === STACK_COPY.loading).length).toBeGreaterThan(0)
     expect(store.stateFor(repoPath).loadState).toBe('loading')
@@ -729,7 +727,7 @@ describe('GcStackPanel', () => {
     expect(wrapper.find('[data-ui="stacks.import-unsupported"]').exists()).toBe(false)
   })
 
-  it('NGG-1940 sends stack load errors to the message centre', async () => {
+  it('NGG-1940 sends stack load errors to the message centre without inline errors', async () => {
     const failure = 'stack listing failed'
     mockCommands.listStacksForRepository.mockResolvedValue({ status: 'error', error: { code: 'ipc', message: failure } })
     const { wrapper, messages } = panel()
@@ -739,7 +737,8 @@ describe('GcStackPanel', () => {
     expect(failures.length).toBeGreaterThan(0)
     expect(failures).toHaveLength(1)
     expect(failures[0]?.severity).toBe('error')
-    expect(wrapper.find('[data-stack-load-error]').exists()).toBe(true)
+    expect(wrapper.find('[data-stack-load-error]').exists()).toBe(false)
+    expect(wrapper.find('[data-repository-unavailable]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain(failure)
     expect(wrapper.find('[data-stack-empty]').exists()).toBe(false)
   })
@@ -1349,7 +1348,7 @@ describe('GcStackPanel', () => {
     expect(toasts.items).toHaveLength(0)
   })
 
-  it('NGG-1841 renders only the neutral state for a generic repository load error', async () => {
+  it('NGG-1841 hides stack content after a generic repository load error', async () => {
     mockCommands.listStacksForRepository.mockResolvedValue(listing([]))
     const { wrapper, store, repository } = panel()
     await flushPromises()
@@ -1362,7 +1361,7 @@ describe('GcStackPanel', () => {
     repository.$patch({ loadState: 'error', error: { code: 'git', message: 'repository load failed' } })
     await flushPromises()
 
-    expect(wrapper.get('[data-repository-unavailable]').text()).toContain(REPOSITORY_UNAVAILABLE_COPY.loadFailure.title)
+    expect(wrapper.find('[data-repository-unavailable]').exists()).toBe(false)
     expect(wrapper.find('.sp-rail').exists()).toBe(false)
     expect(wrapper.find('[data-stack-candidates]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-create]').exists()).toBe(false)
@@ -1370,7 +1369,7 @@ describe('GcStackPanel', () => {
     expect(wrapper.find('[data-stack-retry]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain(STACK_COPY.idle)
-    expect(wrapper.get('[data-repository-unavailable]').text()).not.toContain('message centre')
+    expect(wrapper.text()).not.toContain('repository load failed')
   })
 
   it('NGG-1841 renders session loss and publishes one stack load failure', async () => {
@@ -1427,7 +1426,7 @@ describe('GcStackPanel', () => {
     await flushPromises()
 
     expect(store.stateFor(repoPath).loadState).toBe('error')
-    expect(wrapper.get('[data-repository-unavailable]').text()).toContain(REPOSITORY_UNAVAILABLE_COPY.loadFailure.title)
+    expect(wrapper.find('[data-repository-unavailable]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-retry]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('scheduler saturated')
@@ -1459,7 +1458,7 @@ describe('GcStackPanel', () => {
     }))
   })
 
-  it('NGG-1841 keeps stack failures with different IPC codes as separate messages', async () => {
+  it('updates one stack failure when the IPC code changes for the same operation', async () => {
     mockCommands.listStacksForRepository.mockResolvedValueOnce(listing([]))
     const { store } = panel()
     await flushPromises()
@@ -1472,8 +1471,8 @@ describe('GcStackPanel', () => {
     await flushPromises()
 
     const failures = messages.items.filter(item => item.text === 'same failure')
-    expect(failures).toHaveLength(2)
-    expect(failures.map(item => item.failure?.code)).toEqual(expect.arrayContaining(['git', 'ipc']))
+    expect(failures).toHaveLength(1)
+    expect(failures[0]).toMatchObject({ count: 2, failure: { code: 'ipc' } })
   })
 
   it('NGG-1721 hides cached stack facts when the repository disappears during rename', async () => {
@@ -3168,9 +3167,10 @@ describe('GcStackPanel', () => {
     await wrapper.get('[data-ui="stacks.undo.confirm"]').trigger('click')
     await flushPromises()
 
-    expect(wrapper.find('[data-stack-load-error]').exists()).toBe(true)
+    expect(wrapper.find('[data-stack-load-error]').exists()).toBe(false)
+    expect(wrapper.find('[data-repository-unavailable]').exists()).toBe(false)
     const failures = useMessagesStore().items.slice(messageCount)
-    const loadFailure = failures.find(item => item.key === `stack:${repoPath}:load:${ipcFailure().error.code}`)
+    const loadFailure = failures.find(item => item.identity.subject === JSON.stringify([repoPath, 'load']))
     const restoreOutcome = failures.find(item => item.key === `stack-restore:${repoPath}:${operation.id}`)
     expect(failures).toHaveLength(2)
     expect(loadFailure?.severity).toBe('error')
@@ -3492,13 +3492,16 @@ describe('GcStackPanel', () => {
     mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.detectStackMerge.mockResolvedValue({ status: 'error' as const, error: { code: 'ipc' as const, message: 'merge probe failed' } })
 
-    const { wrapper } = panel(tips)
+    const { wrapper, messages } = panel(tips)
     await flushPromises()
 
     expect(mockCommands.detectStackMerge).toHaveBeenCalledTimes(probes.length)
     expect(wrapper.find('[data-stack-upstream-merge-error]').exists()).toBe(false)
 
-    await wrapper.get('[data-stack-retry-upstream-merge]').trigger('click')
+    expect(wrapper.find('[data-stack-retry-upstream-merge]').exists()).toBe(false)
+    const failures = messages.items.filter(item => item.text === 'merge probe failed')
+    expect(failures).toHaveLength(probes.length)
+    for (const failure of failures) await failure.action?.run()
     await flushPromises()
 
     expect(mockCommands.detectStackMerge).toHaveBeenCalledTimes(probes.length * 2)
@@ -4445,7 +4448,7 @@ describe('stack QA regressions', () => {
     mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     let resolveRead!: (value: ReturnType<typeof ipcFailure>) => void
     mockCommands.readStackBranchSummaries.mockImplementation(() => new Promise((resolve) => { resolveRead = resolve }))
-    const { wrapper, tasks } = panel(liveTips([stack]))
+    const { wrapper, tasks, messages } = panel(liveTips([stack]))
     await flushPromises()
     expect(wrapper.find('[data-stack-row-loading]').exists()).toBe(false)
     expect(tasks.tasks.filter(task => task.subject === STACK_ROW_COPY.branchDetailsLoading)).toHaveLength(1)
@@ -4459,7 +4462,10 @@ describe('stack QA regressions', () => {
       commits: [], commitsTruncated: false, checkedOut: false, canAdoptTip: false,
       pullRequest: null, unavailable: null,
     } satisfies StackBranchSummary]))
-    await wrapper.get('[data-stack-row-retry]').trigger('click')
+    expect(wrapper.find('[data-stack-row-retry]').exists()).toBe(false)
+    const failure = messages.items.find(item => item.text === RAW_IPC_MESSAGE)
+    expect(failure?.action).toBeDefined()
+    await failure?.action?.run()
     await flushPromises()
     expect(wrapper.find('[data-stack-row-load-error]').exists()).toBe(false)
   })

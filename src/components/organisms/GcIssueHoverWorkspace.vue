@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, onScopeDispose, provide, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onScopeDispose, provide, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import GcIssueHovercard from '@/components/molecules/GcIssueHovercard.vue'
 import { useIssueTrackerAssets } from '@/composables/useIssueTrackerAssets'
+import { useIssueAvatarAssets } from '@/composables/useIssueAvatarAssets'
 import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
 import { REVIEW_ISSUE_REPOSITORY_CONTEXT } from '@/composables/reviewIssueRepository'
 import { useIssueHovercard } from '@/composables/useIssueHovercard'
@@ -28,6 +29,8 @@ const retainedBindings = ref<{ tabId: string; repoPath: string; bindings: Reposi
 const provider = ref<IssueProviderContext | null>(null)
 const providerRepository = ref<ProviderRepository | null>(null)
 const reviewRepository = ref<string | null>(null)
+const mappingRetry = ref(0)
+let disposed = false
 const repositoryTabs = computed(() => workspace.tabs.filter(tab => tab.kind === 'repository' && tab.available))
 const repositoryTabIdentities = computed(() => repositoryTabs.value.map(tab => ({ id: tab.id, repoPath: tab.repoPath })))
 const reviewing = computed(() => props.view === 'review' && workspace.activeTab?.kind === 'review')
@@ -42,7 +45,7 @@ watch(repositoryTabIdentities, (current, previous) => {
   if (selected === undefined) return
   reviewRepository.value = current.find(tab => tab.id === selected.id)?.repoPath ?? null
 }, { flush: 'sync' })
-watch(() => [workspace.activeTabId, props.view, reviewIdentity.value, repositoryTabIdentities.value], async () => {
+watch(() => [workspace.activeTabId, props.view, reviewIdentity.value, repositoryTabIdentities.value, mappingRetry.value], async () => {
   const active = workspace.activeTab
   if (props.view !== 'review' || active?.kind !== 'review') return
   if (active.reviewSource === 'local') { reviewRepository.value = active.repoPath; return }
@@ -52,12 +55,13 @@ watch(() => [workspace.activeTabId, props.view, reviewIdentity.value, repository
   const results = await Promise.all(repositoryTabs.value.map(async tab => {
     if (tab.repoPath === null) return null
     const link = await hoverStore.resolveLink(tab.repoPath, props.view,
-      () => identity === reviewIdentity.value && tabsIdentity === repositoryTabIdentities.value
-        && workspace.activeTabId === active.id)
+      () => !disposed && identity === reviewIdentity.value && tabsIdentity === repositoryTabIdentities.value
+        && workspace.activeTabId === active.id,
+      async () => { reviewRepository.value = null; mappingRetry.value += 1 })
     return link?.kind === 'connected' && link.connectionId === active.review.connectionId
       && link.repository.fullPath === active.review.fullPath ? tab.repoPath : null
   }))
-  if (identity !== reviewIdentity.value || tabsIdentity !== repositoryTabIdentities.value
+  if (disposed || identity !== reviewIdentity.value || tabsIdentity !== repositoryTabIdentities.value
     || workspace.activeTabId !== active.id || reviewRepository.value !== null) return
   const matches = results.filter((result): result is string => result !== null)
   if (matches.length === 1) reviewRepository.value = matches[0]
@@ -86,37 +90,47 @@ const hoverBindings = computed(() => {
 const providerPath = computed(() => providerReview.value === null ? path.value : null)
 watch(path, value => tracker.setRepository(value), { immediate: true, flush: 'sync' })
 let providerRequest = 0
-watch([providerPath, providerReview, reviewIdentity], async ([value, review]) => {
+watch([providerPath, providerReview, reviewIdentity, mappingRetry], async ([value, review]) => {
   const request = ++providerRequest
   provider.value = null
   providerRepository.value = null
   if (review !== null) {
     const account = await hoverStore.ensureAccount(review.connectionId, path.value, props.view,
-      () => request === providerRequest)
-    if (!account || request !== providerRequest) return
+      () => !disposed && request === providerRequest)
+    if (!account || disposed || request !== providerRequest) return
     const mapped = await hoverStore.mapRepository(review.connectionId, review.fullPath, review.remoteId,
-      path.value, props.view, () => request === providerRequest)
-    if (request !== providerRequest || mapped === null) return
+      path.value, props.view, () => !disposed && request === providerRequest,
+      async () => { mappingRetry.value += 1 })
+    if (disposed || request !== providerRequest || mapped === null) return
     providerRepository.value = mapped
     provider.value = { connectionId: review.connectionId, fullPath: review.fullPath }
     return
   }
   if (value === null) return
-  const link = await hoverStore.resolveLink(value, props.view, () => request === providerRequest)
-  if (request !== providerRequest || link?.kind !== 'connected') return
+  const link = await hoverStore.resolveLink(value, props.view, () => !disposed && request === providerRequest,
+    async () => { mappingRetry.value += 1 })
+  if (disposed || request !== providerRequest || link?.kind !== 'connected') return
   const account = useProvidersStore().accounts.find(item => item.connectionId === link.connectionId)
   if (account === undefined) return
   const mapped = await hoverStore.mapRepository(link.connectionId, link.repository.fullPath,
-    link.linkedRemoteId ?? null, value, props.view, () => request === providerRequest)
-  if (request !== providerRequest || mapped === null) return
+    link.linkedRemoteId ?? null, value, props.view, () => !disposed && request === providerRequest,
+    async () => { mappingRetry.value += 1 })
+  if (disposed || request !== providerRequest || mapped === null) return
   providerRepository.value = mapped
   provider.value = { connectionId: link.connectionId, fullPath: link.repository.fullPath }
 }, { immediate: true })
 const context = computed(() => JSON.stringify([workspace.activeTabId, reviewIdentity.value, props.view, path.value, tracker.revision, provider.value]))
 const hover = useIssueHovercard(context, async (reference, signal) => {
   const owner = context.value
+  const tabId = workspace.activeTabId
   const target = provider.value?.connectionId === reference.connectionId ? providerRepository.value : null
-  return hoverStore.lookup(reference, target, path.value, signal, () => owner === context.value, props.view)
+  return hoverStore.lookup(reference, target, path.value, signal,
+    () => owner === context.value && !disposed, props.view, async () => {
+      if (tabId === null || !workspace.tabs.some(tab => tab.id === tabId)) return
+      workspace.activateTab(tabId)
+      await nextTick()
+      await hover.retry(reference)
+    }, () => !disposed && tabId !== null && workspace.tabs.some(tab => tab.id === tabId))
 })
 const content = ref<HTMLElement | null>(null)
 const registeredReferences = new Map<symbol, readonly HTMLElement[]>()
@@ -146,10 +160,12 @@ function cancelPrefetch(): void {
   prefetchTask = null
 }
 function schedulePrefetch(): void {
+  if (disposed) return
   cancelPrefetch()
   const generation = prefetchGeneration
   prefetchTimer = setTimeout(async () => {
     prefetchTimer = null
+    if (disposed) return
     const unique = new Map<string, IssueHoverReference>()
     for (const element of visibleElements) {
       const reference = elementReferences.get(element)
@@ -184,26 +200,39 @@ function schedulePrefetch(): void {
     backgroundTasks.setPhase(task, 'running')
     backgroundTasks.report(task, 0, batches.length + 1)
     let completed = 0
+    const blockedIssues = new Set<string>()
     for (const batch of batches) {
       if (generation !== prefetchGeneration || repoPath === null) return
       const requestId = crypto.randomUUID()
       activeWarmRequest = requestId
-      await hoverStore.warm(repoPath, batch.connectionId, batch.issueIds, requestId,
+      const warmed = await hoverStore.warm(repoPath, batch.connectionId, batch.issueIds, requestId,
         () => generation === prefetchGeneration, props.view)
       if (activeWarmRequest === requestId) activeWarmRequest = null
       if (generation !== prefetchGeneration) return
+      if (!warmed) for (const issueId of batch.issueIds) blockedIssues.add(JSON.stringify([batch.connectionId, issueId]))
       completed += 1
       backgroundTasks.report(task, completed, batches.length + 1)
     }
     if (generation !== prefetchGeneration) return
+    const readyReferences = references.filter(reference =>
+      (reference.connectionIds ?? [reference.connectionId]).every(connectionId =>
+        !blockedIssues.has(JSON.stringify([connectionId, reference.issueId]))))
+    if (readyReferences.length === 0) {
+      backgroundTasks.abandon(task)
+      prefetchTask = null
+      return
+    }
     const controller = new AbortController()
     prefetchAbort = controller
-    await hover.prefetch(references, controller.signal)
+    await hover.prefetch(readyReferences, controller.signal)
     if (prefetchAbort === controller) prefetchAbort = null
     if (generation !== prefetchGeneration) return
-    for (const reference of references) prefetchedKeys.add(referenceKey(reference))
-    backgroundTasks.report(task, batches.length + 1, batches.length + 1)
-    backgroundTasks.settle(task)
+    for (const reference of readyReferences) prefetchedKeys.add(referenceKey(reference))
+    if (blockedIssues.size > 0) backgroundTasks.abandon(task)
+    else {
+      backgroundTasks.report(task, batches.length + 1, batches.length + 1)
+      backgroundTasks.settle(task)
+    }
     prefetchTask = null
   }, ISSUE_HOVER.delayMs)
 }
@@ -214,7 +243,7 @@ function register(owner: symbol, references: readonly IssueHoverReference[] | nu
     elementReferences.delete(element)
   }
   registeredReferences.delete(owner)
-  if (references !== null) {
+  if (!disposed && references !== null) {
     if (references.length !== elements.length) throw new Error('Issue preview elements do not match references')
     registeredReferences.set(owner, elements)
     for (const [index, element] of elements.entries()) {
@@ -224,7 +253,7 @@ function register(owner: symbol, references: readonly IssueHoverReference[] | nu
       visibilityObserver?.observe(element)
     }
   }
-  schedulePrefetch()
+  if (!disposed) schedulePrefetch()
 }
 onMounted(() => {
   if (content.value === null || typeof IntersectionObserver !== 'function') return
@@ -242,10 +271,24 @@ onMounted(() => {
   }, { root: content.value })
   for (const element of elementReferences.keys()) visibilityObserver.observe(element)
 })
-watch(context, () => { cancelPrefetch(); prefetchedKeys.clear(); schedulePrefetch() }, { flush: 'sync' })
-onScopeDispose(() => { cancelPrefetch(); visibilityObserver?.disconnect() })
+watch(context, () => {
+  cancelPrefetch()
+  prefetchedKeys.clear()
+  schedulePrefetch()
+}, { flush: 'sync' })
+onScopeDispose(() => {
+  disposed = true
+  providerRequest += 1
+  cancelPrefetch()
+  visibilityObserver?.disconnect()
+})
 const assetContext = computed(() => JSON.stringify([context.value, hover.target.value?.reference]))
 const loadAsset = useIssueTrackerAssets(assetContext, path)
+const avatarIssue = computed(() => {
+  const outcome = hover.outcome.value
+  return outcome?.kind === 'found' ? outcome.issue : null
+})
+const { urls: avatarUrls, imageFailed: avatarImageFailed } = useIssueAvatarAssets(avatarIssue, assetContext, loadAsset)
 provide(ISSUE_HOVER_CONTEXT, {
   loadAsset,
   register,
@@ -266,14 +309,14 @@ async function open(reference: IssueHoverReference): Promise<void> {
   const owner = context.value
   const providerIssue = provider.value?.connectionId === reference.connectionId && reference.issueId.startsWith('#')
   await hoverStore.open(reference, providerIssue, providerRepository.value, repoPath, props.view,
-    () => owner === context.value)
+    () => !disposed && owner === context.value)
 }
 </script>
 <template>
   <div class="issue-workspace">
     <div ref="content" class="issue-workspace-content"><slot /></div>
     <GcIssueHovercard v-if="hover.visible.value && hover.target.value" :id="hover.id" :target="hover.target.value"
-      :loading="hover.loading.value" :outcome="hover.outcome.value" :pinned="hover.pinned.value" @element="hover.card.value = $event"
+      :loading="hover.loading.value" :outcome="hover.outcome.value" :pinned="hover.pinned.value" :avatar-urls="avatarUrls" @avatar-error="avatarImageFailed" @element="hover.card.value = $event"
       @enter="hover.cardEnter" @leave="hover.leave" @dismiss="hover.dismiss" @close="hover.close" @open="open" />
   </div>
 </template>

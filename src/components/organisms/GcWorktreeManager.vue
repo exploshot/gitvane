@@ -119,10 +119,6 @@ function refreshWorktrees(): void {
   void store.loadAgentWorktreeLeases()
 }
 
-function retryRepository(): void {
-  if (repoPath.value !== null) void store.loadRepository(repoPath.value)
-}
-
 // NGG-150: a tab switch alone must not re-trigger a load.
 watch(
   () => ({ tabId: store.activeTabId, path: repoPath.value, generation: loadGeneration.value,
@@ -195,9 +191,7 @@ function requestBreakLease(leaseId: string): void {
       </div>
       <GcEmptyState v-if="repoPath === null" icon="folder" :line="WORKTREE_COPY.idle" />
       <GcRepositoryUnavailableState v-else-if="loadState === 'error' && unavailableScope !== 'worktree' && store.error !== null && isRepositoryScopeUnavailableCode(store.error.code)" reason="repository" />
-      <GcEmptyState v-else-if="loadState === 'error'" icon="folder" :line="WORKTREE_COPY.idle">
-        <GcButton data-worktree-repository-retry @click="retryRepository">{{ WORKTREE_COPY.refresh }}</GcButton>
-      </GcEmptyState>
+      <div v-else-if="loadState === 'error'" />
       <p v-else-if="!repositoryReady" role="status" class="text-tx3">{{ WORKTREE_COPY.repositoryLoading }}</p>
       <template v-else>
         <form class="flex flex-col gap-gc-8" @submit.prevent="createWorktree">
@@ -288,9 +282,7 @@ function requestBreakLease(leaseId: string): void {
           </ul>
         </template>
         <GcRepositoryUnavailableState v-else-if="worktreeLoadState === 'error' && unavailableScope === 'worktree'" reason="worktree" />
-        <GcEmptyState v-else-if="worktreeLoadState === 'error'" icon="folder" :line="WORKTREE_COPY.unavailable">
-          <GcButton data-worktree-retry @click="refreshWorktrees">{{ WORKTREE_COPY.refresh }}</GcButton>
-        </GcEmptyState>
+        <GcEmptyState v-else-if="worktreeLoadState === 'error'" icon="folder" :line="WORKTREE_COPY.unavailable" />
       </template>
     </section>
   </GcSurface>

@@ -10,7 +10,7 @@ import GcTopBar from '@/components/organisms/GcTopBar.vue'
 import { rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { useRecentRepositories } from '@/stores/recentRepositories'
 import { WORKSPACE_COPY } from '@/constants/dashboard'
-import { currentRecentRepositoriesKey, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSITORIES_PREVIEW,
+import { currentRecentRepositoriesKey, currentRecentRepositoriesProfile, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSITORIES_PREVIEW,
   RECENT_REPOSITORY_PATH_MAX_BYTES } from '@/constants/shell'
 import { useRepositoryStore } from '@/stores/repository'
 import { useToastStore } from '@/stores/toasts'
@@ -1100,7 +1100,7 @@ describe('GcRecentRepositories', () => {
     expect(replaceRecentRepositories.mock.calls.length).toBeGreaterThan(0)
     expect(messages.items.length).toBeGreaterThan(0)
     expect(messages.items).toHaveLength(1)
-    expect(messages.items[0]).toMatchObject({ key: 'recent-repository-persist', text: 'Storage blocked', count: 1 })
+    expect(messages.items[0]).toMatchObject({ key: JSON.stringify(['recent-repository', currentRecentRepositoriesProfile(), 'persist']), text: 'Storage blocked', count: 1 })
     expect(toasts.items.length).toBeGreaterThan(0)
     expect(toasts.items).toHaveLength(1)
     expect(toasts.items[0]?.kind).toBe('error')
@@ -1127,7 +1127,7 @@ describe('GcRecentRepositories', () => {
     expect(replaceRecentRepositories.mock.calls.length).toBeGreaterThan(0)
     expect(messages.items.length).toBeGreaterThan(0)
     expect(messages.items).toHaveLength(1)
-    expect(messages.items[0]).toMatchObject({ key: 'recent-repository-persist', text: 'Storage blocked', count: 1 })
+    expect(messages.items[0]).toMatchObject({ key: JSON.stringify(['recent-repository', currentRecentRepositoriesProfile(), 'persist']), text: 'Storage blocked', count: 1 })
     expect(toasts.items.length).toBeGreaterThan(0)
     expect(toasts.items).toHaveLength(1)
     expect(toasts.items[0]?.kind).toBe('error')

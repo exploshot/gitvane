@@ -8,14 +8,16 @@ import GcMenuItem from '@/components/atoms/GcMenuItem.vue'
 import GcPopover from '@/components/molecules/GcPopover.vue'
 import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
-import GcCredentialWaitingState from '@/components/molecules/GcCredentialWaitingState.vue'
 import GcUserAvatar from '@/components/atoms/GcUserAvatar.vue'
 import GcIssueFields from '@/components/molecules/GcIssueFields.vue'
 import GcIssueDetailSections from '@/components/molecules/GcIssueDetailSections.vue'
 import GcJiraIssueActions from '@/components/organisms/GcJiraIssueActions.vue'
 import GcIssueIntakeToolbar from '@/components/organisms/GcIssueIntakeToolbar.vue'
 import { useIssueIntake } from '@/composables/useIssueIntake'
-import { ref } from 'vue'
+import { useCredentialApprovalTask } from '@/composables/useCredentialApprovalTask'
+import { computed, inject, ref } from 'vue'
+import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
+import { useIssueAvatarAssets } from '@/composables/useIssueAvatarAssets'
 
 const menuAnchor = ref<HTMLElement | null>(null)
 
@@ -26,12 +28,19 @@ const {
   listElement, now, visibleIssues, entryId, entryTitle, entryState, displayIssues,
   selected, detailLoading, detailUnavailable, loadTrackerDetail, refreshTrackerList, syncTooltip, syncIndicator, hasTrackerPages,
   nextCursor, history, loading, loadError, opening, starting, shell,
-  resolve, refresh, next, previous, moreTrackers, prepareJiraFlow, selectEntry, onRowClick,
+  refresh, next, previous, moreTrackers, prepareJiraFlow, selectEntry, onRowClick,
   toggleMenu, openEntry, startEntry, entryAssignee, entryInitials, entryStateLabel, sourceLabel,
-  linkedBranches, linkedPullRequests, updatedLabel, onRowKeydown, retryCredentialStore,
+  linkedBranches, linkedPullRequests, updatedLabel, onRowKeydown,
   relativeShort, ISSUE_ROW_HEIGHT_PX, ISSUE_SOURCE_WIDTH_PX, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, copy,
-  useProvidersStore
 } = useIssueIntake(props)
+const avatarIssue = computed(() => {
+  const entry = selected.value
+  return entry?.kind === 'tracker' ? entry.issue : null
+})
+const avatarIdentity = computed(() => JSON.stringify([props.repoPath, avatarIssue.value?.connectionId, avatarIssue.value?.issueId]))
+const loadAvatar = inject(ISSUE_HOVER_CONTEXT, null)?.loadAsset ?? null
+const { urls: avatarUrls, imageFailed: avatarImageFailed } = useIssueAvatarAssets(avatarIssue, avatarIdentity, loadAvatar)
+useCredentialApprovalTask(() => state.value.kind === 'credentialStoreUnavailable', () => props.repoPath)
 function commentAge(createdAtMillis: number): string {
   return relativeShort(Math.floor(createdAtMillis / MILLISECONDS_PER_SECOND), now.value)
 }
@@ -52,10 +61,7 @@ function onJiraUpdated(): void {
     <div class="issue-content">
       <GcSurface variant="island" class="issue-card">
         <div class="issue-main">
-          <GcCredentialWaitingState v-if="state.kind === 'credentialStoreUnavailable'" data-ui="issues.credential-store-unavailable" show-account-settings
-            @retry="retryCredentialStore(async () => { await useProvidersStore().loadAccounts(); await resolve(repoPath) })"
-            @open-settings="shell.openSettings('accounts')" />
-          <template v-else-if="state.kind === 'unavailable' || state.kind === 'authorization'"></template>
+          <template v-if="state.kind === 'credentialStoreUnavailable' || state.kind === 'unavailable' || state.kind === 'authorization'"></template>
           <GcEmptyState v-else-if="state.kind === 'noProvider'" icon="search" :line="copy.noRemote" />
           <div v-else-if="state.kind === 'notLinked'" class="issue-message">
             <GcButton size="sm" v-if="state.reason === 'unconnectedHost' || state.reason === 'unconnectedAccount'" type="button" @click="shell.openSettings('accounts')">{{ copy.connect }}</GcButton>
@@ -110,12 +116,10 @@ function onJiraUpdated(): void {
             <div class="min-w-0 flex-1"><span class="text-gc-11 text-ac2">{{ entryId(selected) }}</span><h2 class="text-gc-15 font-semibold">{{ entryTitle(selected) }}</h2></div>
             <GcButton size="iconAction" variant="mutedIcon" type="button" :aria-label="copy.dismissDetails" @click="selectedKey = null"><GcIcon name="x" size="utility" /></GcButton>
           </header>
-          <div v-if="detailUnavailable" class="issue-detail-body">
-            <GcButton size="sm" type="button" @click="selected.kind === 'tracker' ? loadTrackerDetail() : selectEntry(selected)">{{ copy.retryDetail }}</GcButton>
-          </div>
+          <div v-if="detailUnavailable" class="issue-detail-body" />
           <div v-else class="issue-detail-body">
             <div class="issue-detail-meta"><span>{{ entryStateLabel(selected) }}</span><span>{{ copy[selected.source] }}{{ selected.kind === 'tracker' ? ` · ${trackerHosts.get(selected.issue.connectionId) ?? selected.issue.connectionId}` : '' }}</span></div>
-            <GcIssueFields v-if="!detailLoading" :issue="selected.issue" />
+            <GcIssueFields v-if="!detailLoading" :issue="selected.issue" :avatar-urls="avatarUrls" @avatar-error="avatarImageFailed" />
             <GcIssueDetailSections :issue="selected.issue" variant="full" :ready="!detailLoading" :labels="copy" :age-label="commentAge" :source-label="sourceLabel" :related-pull-requests="linkedPullRequests(selected)">
               <section><GcSectionHeader variant="eyebrow" as="h3" :title="copy.branches" class="mb-gc-6" /><ul v-if="linkedBranches(selected).length"><li v-for="branch in linkedBranches(selected)" :key="branch" class="issue-branch"><GcIcon name="branch" size="utility" />{{ branch }}</li></ul><GcEmptyState v-else icon="branch" :line="copy.noBranches" /></section>
             </GcIssueDetailSections>

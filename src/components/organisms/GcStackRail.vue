@@ -4,10 +4,9 @@ import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcListRow from '@/components/molecules/GcListRow.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
-import GcSkeleton from '@/components/molecules/GcSkeleton.vue'
 import GcStackRecoveryBanner from '@/components/molecules/GcStackRecoveryBanner.vue'
 import { STACK_COPY, STACK_LIST_LABEL, STACK_OPERATION_STATE_TONES } from '@/constants/stacks'
-import { STACK_COLUMN_HEADER_CLASSES, STACK_LOADING_SKELETON_LINES, STACK_VIEW_COPY } from '@/constants/stackView'
+import { STACK_COLUMN_HEADER_CLASSES, STACK_VIEW_COPY } from '@/constants/stackView'
 import { stackRootLabel } from '@/composables/useStackPlan'
 import type { useStackPanel } from '@/composables/useStackPanel'
 import type { StackOperation } from '@/types/generated/bindings'
@@ -52,7 +51,6 @@ const emit = defineEmits<{
                 <GcStatusPill v-for="latest in (state.discoveryState === 'available' ? state.operationsByStack[candidate.id] ?? [] : []).slice(0, 1)" :key="latest.id" :tone="STACK_OPERATION_STATE_TONES[latest.state.kind]" :label="operationLabel(latest)" />
               </GcSurface>
             </nav>
-      <GcSkeleton v-if="repositoryReady && state.loadState === 'loading'" data-stack-list-loading :label="STACK_COPY.loading" :lines="STACK_LOADING_SKELETON_LINES" />
       <p v-if="repositoryReady && state.loadState === 'ready'" class="sp-list-footer">{{ visibleStacks.length === 0 ? STACK_VIEW_COPY.nativeStackCount(0) : STACK_VIEW_COPY.stackListFooter }}</p>
 
       <GcStackRecoveryBanner v-if="repositoryReady && state.discoveryState === 'available'"

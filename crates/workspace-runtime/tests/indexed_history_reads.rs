@@ -385,6 +385,27 @@ async fn current_hotspots_report_building_while_another_owner_uses_the_index_wor
     ));
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn history_status_waits_for_the_index_worker_then_starts() {
+    let fixture = Fixture::build();
+    let release = ResumeOnDrop(Arc::clone(&fixture.resume));
+    pause_index_worker(&fixture, OWNER_A).await;
+    let pending = fixture.owned_read(
+        OWNER_B,
+        ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false },
+    );
+    tokio::pin!(pending);
+    assert!(tokio::time::timeout(Duration::from_millis(100), &mut pending).await.is_err());
+    drop(release);
+    let result = tokio::time::timeout(SETTLE, pending).await.unwrap().unwrap();
+    let status = result.into_commit_index_status().unwrap();
+    assert!(!status.snapshot.is_empty());
+    assert!(matches!(
+        owned_completed(&fixture, OWNER_B, &status.snapshot).await,
+        HistoryIndexStatus { is_complete: true, .. }
+    ));
+}
+
 #[tokio::test]
 async fn indexed_hotspots_report_replaced_snapshot_then_read_new_history() {
     let fixture = Fixture::build();

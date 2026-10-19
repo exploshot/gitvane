@@ -5,7 +5,8 @@ import { IpcApiError } from '@/api/ipcResult'
 import { PREVIEW_COPY } from '@/constants/preview'
 import { REPOSITORY_LOSS_ERROR_CODES, REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { useMessagesStore } from '@/stores/messages'
+import { useMessagesStore, type MessageInput } from '@/stores/messages'
+import { useToastStore } from '@/stores/toasts'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import type { IpcError, PreviewAdapterSnapshot, PreviewBounds, PreviewConfigurationSource, PreviewIdentity, PreviewNavigation, PreviewProposal, PreviewProposalLayer, PreviewRejection, PreviewSession, PreviewSessionOutcome, PreviewSettings, PreviewUnavailable, ResolutionContext } from '@/types/generated/bindings'
 
@@ -196,17 +197,24 @@ export const usePreviewStore = defineStore('preview', () => {
   }
 
   function publishComparisonNotice(tabId: string, subject: string, message: string,
-    severity: 'warning' | 'error', repoPath: string | null): void {
+    severity: 'warning' | 'error', repoPath: string | null, action?: MessageInput['action']): void {
     const messages = useMessagesStore()
     const identity = { kind: 'preview' as const, subject: JSON.stringify([tabId, subject]) }
     const signature = JSON.stringify([message, severity])
     const active = activeNotices.get(identity.subject)
-    if (active?.has(signature) && messages.items.some(item => item.identity.kind === identity.kind
-      && item.identity.subject === identity.subject && item.text === message && item.severity === severity)) return
+    const previous = messages.items.find(item => item.identity.kind === identity.kind
+      && item.identity.subject === identity.subject && item.text === message && item.severity === severity)
+    if (active?.has(signature) && previous !== undefined) {
+      if (action !== undefined) {
+        previous.action = action
+        useToastStore().update({ key: previous.key, kind: severity, message, action, journaled: true })
+      }
+      return
+    }
     if (severity === 'error') useBackgroundTasksStore().recordFailure({ kind: 'component-progress',
       repoPath, subject: PREVIEW_COPY.compare, identityKey: `${tabId}:${subject}` }, message, null, false)
     messages.add({ key: JSON.stringify(['preview-comparison', tabId, subject]), identity,
-      severity, source: PREVIEW_COPY.compare, text: message })
+      severity, source: PREVIEW_COPY.compare, text: message, action })
     activeNotices.set(identity.subject, new Set([...(active ?? []), signature]))
   }
 
@@ -314,14 +322,27 @@ export const usePreviewStore = defineStore('preview', () => {
     else clearNotice(tabId, 'stale-pair')
   }
 
-  async function stopComparison(tabId: string, repoPath: string | null, targets: readonly string[]): Promise<boolean[]> {
+  async function stopComparison(tabId: string, repoPath: string | null, targets: readonly string[],
+    retry?: () => Promise<void>): Promise<boolean[]> {
     const results = await Promise.allSettled(targets.map(id => usePreviewStore().stop(id)))
     const stopped = results.map(result => result.status === 'fulfilled' && result.value)
     const repositoryFailures = new Set(useMessagesStore().items.map(item => item.key))
     if (targets.some((id, index) => !stopped[index]
       && !(repositoryUnavailable(records.value[id]?.status) && repositoryFailures.has(repositoryFailureKey(id))))) {
-      publishComparisonNotice(tabId, 'stop', PREVIEW_COPY.stopRequired, 'error', repoPath)
-    } else if (stopped.length > 0 && stopped.every(Boolean)) clearNotice(tabId, 'stop')
+      publishComparisonNotice(tabId, 'stop', PREVIEW_COPY.stopRequired, 'error', repoPath, {
+        label: PREVIEW_COPY.retryStop,
+        disabled: () => targets.every(id => records.value[id] === undefined),
+        run: async () => {
+          if (retry === undefined) await stopComparison(tabId, repoPath, targets)
+          else await retry()
+        },
+      })
+    } else if (stopped.length > 0 && stopped.every(Boolean)) {
+      clearNotice(tabId, 'stop')
+      useMessagesStore().dismissKey(JSON.stringify(['preview-comparison', tabId, 'stop']))
+      useBackgroundTasksStore().resolveFailure({ kind: 'component-progress', repoPath,
+        subject: PREVIEW_COPY.compare, identityKey: `${tabId}:stop` })
+    }
     return stopped
   }
 
@@ -363,7 +384,7 @@ export const usePreviewStore = defineStore('preview', () => {
       await usePreviewStore().open(baseId, repositoryPath, pullRequestId, baseRevision, true)
       if (!current()) return 'cancelled'
       const reloadKey = JSON.stringify([repositoryPath, pullRequestId, baseRevision])
-      const reloadTaskSubject = JSON.stringify([repositoryPath, null, reloadKey, null])
+      const reloadTaskSubject = JSON.stringify([repositoryPath, null, reloadKey])
       const reloadFailurePublished = useMessagesStore().items.some(item =>
         item.count > (reloadMessageCounts.get(item.id) ?? 0)
         && (item.key === repositoryFailureKey(baseId)
@@ -394,6 +415,10 @@ export const usePreviewStore = defineStore('preview', () => {
   function publishPreviewFailure(tabId: string, operation: 'save-draft' | 'approve' | 'export' | 'refresh', message: string): void {
     useMessagesStore().add({ key: previewFailureKey(tabId, operation),
       severity: 'error', source: PREVIEW_COPY.title, text: message })
+  }
+
+  function dismissPreviewFailure(tabId: string, operation: 'save-draft' | 'approve' | 'export' | 'refresh'): void {
+    useMessagesStore().dismissKey(previewFailureKey(tabId, operation))
   }
 
   function readUnavailable(tabId: string, state: PreviewState, reason: PreviewUnavailable): void {
@@ -480,6 +505,7 @@ export const usePreviewStore = defineStore('preview', () => {
         state.settings = configuration.value
       }
       if (state.settings === null) { state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'unavailable', reason: 'configuration' } }); return }
+      useMessagesStore().dismissKey(repositoryFailureKey(tabId))
       if (state.source === 'detected') state.draftText = JSON.stringify(state.settings.proposal, null, 2)
       state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'configured', session: null } })
       await refresh(tabId)
@@ -539,6 +565,7 @@ export const usePreviewStore = defineStore('preview', () => {
       }
       state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'configured', session: previewSession(state.status) } })
       state.error = null
+      dismissPreviewFailure(tabId, 'save-draft')
     } catch (error) {
       if (latestSave(tabId, state, sequence)) {
         if (supersededSave(error)) {
@@ -582,6 +609,7 @@ export const usePreviewStore = defineStore('preview', () => {
         state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'configured', session: previewSession(state.status) } })
       } else readUnavailable(tabId, state, result.value)
       state.error = null
+      dismissPreviewFailure(tabId, 'approve')
     } catch (error) {
       if (current(tabId, state)) {
         if (staleProposal(error)) {
@@ -611,6 +639,7 @@ export const usePreviewStore = defineStore('preview', () => {
         return null
       }
       state.error = null
+      dismissPreviewFailure(tabId, 'export')
       return yaml
     } catch {
       if (current(tabId, state)) {
@@ -681,6 +710,10 @@ export const usePreviewStore = defineStore('preview', () => {
       }
       if (outcome.kind === 'unavailable' && outcome.value === 'repository' && state.liveGeneration !== null) {
         await stop(tabId)
+      }
+      if (outcome.kind === 'session' || outcome.kind === 'absent') {
+        dismissPreviewFailure(tabId, 'refresh')
+        useMessagesStore().dismissKey(repositoryFailureKey(tabId))
       }
     } catch (error) {
       if (current(tabId, state) && previewSession(state.status) === observed

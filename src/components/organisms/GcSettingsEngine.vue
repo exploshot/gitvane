@@ -23,7 +23,9 @@ const { busy, pending, error, remotes, remotesLoading, remotesLoaded, remotesCan
 useStoreStatusTask({ kind: 'component-progress', active: () => remotesLoading.value,
   repoPath: () => repository.repoPath, subject: () => copy.loading,
   cancelled: () => remotesCancelled.value,
-  failure: () => error.value })
+  failure: () => remotesLoaded.value ? null : error.value,
+  retry: () => ({ available: () => repository.repoPath !== null && !pending.value && !remotesLoading.value,
+    run: () => { void load() } }) })
 const selected = ref('')
 const prune = ref<boolean>(ENGINE_FETCH_DEFAULTS.prune)
 const downloadTags = ref<boolean>(ENGINE_FETCH_DEFAULTS.downloadTags)
@@ -36,7 +38,6 @@ const branchLabel = computed(() => repository.loadState === 'error' || repositor
   { unavailable: copy.branchLoading, loading: copy.branchLoading, detached: copy.detached },
 ))
 const remotesUnavailable = computed(() => repository.loadState === 'error' || repository.branchLoadError !== null || repository.remoteEntriesError !== null)
-const remotesRetryable = computed(() => remotesUnavailable.value || (error.value !== null && !remotesLoaded.value && !remotesLoading.value))
 const options = computed(() => [
   { value: '', label: copy.chooseRemote, disabled: true },
   ...remotes.value.map(entry => ({ value: entry.name, label: `${entry.name} · ${entry.sanitizedUrl}` })),
@@ -116,9 +117,6 @@ watch([() => repository.repoPath, () => repository.activeTabId, () => repository
         <GcSelect variant="settings" v-model="selected" :label="copy.remote" :options="options" :disabled="pending || remotesLoading" />
       </GcSettingsRow>
       <GcSettingsRow v-if="!remotesUnavailable && remotesLoaded && !remotesLoading && !error && !remotes.length" :label="copy.noRemotes" :description="copy.noRemotesHint" />
-      <div v-if="remotesRetryable" class="gc-settings-row">
-        <GcButton size="compact" data-settings-engine-retry :disabled="pending || remotesLoading" @click="load">{{ copy.retry }}</GcButton>
-      </div>
     </GcSettingsGroup>
     <GcSettingsGroup :title="copy.operationGroup">
       <GcSettingsRow :label="copy.prune" :description="copy.optionsNote">

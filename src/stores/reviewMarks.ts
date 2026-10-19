@@ -24,8 +24,12 @@ function scopeKey(scope: ReviewAnalysisScope): string {
   return JSON.stringify([scope.providerKind, scope.providerAccountId, scope.providerRepositoryId, scope.pullRequestId, scope.headOid])
 }
 
-function publishMarkFailure(scope: ReviewAnalysisScope, operation: string, message: string): void {
-  useMessagesStore().add({ key: `review-mark:${scopeKey(scope)}:${operation}`,
+function markFailureKey(scope: ReviewAnalysisScope, operation: string, node: ReviewNodeId | null): string {
+  return JSON.stringify(['review-mark', scopeKey(scope), operation, node === null ? null : nodeKey(node)])
+}
+
+function publishMarkFailure(scope: ReviewAnalysisScope, operation: string, message: string, node: ReviewNodeId | null = null): void {
+  useMessagesStore().add({ key: markFailureKey(scope, operation, node),
     severity: 'error', source: REVIEW_DETAIL_PANE_COPY.markFailed, text: message })
 }
 
@@ -76,7 +80,10 @@ export const useReviewMarksStore = defineStore('reviewMarks', {
       this.pending = true
       try {
         const marks = await listReviewMarks(review, scope)
-        if (this.generation === generation) this.marks = marks
+        if (this.generation === generation) {
+          this.marks = marks
+          useMessagesStore().dismissKey(markFailureKey(scope, 'activate', null))
+        }
       } catch (reason: unknown) {
         if (this.generation === generation) {
           const message = errorMessage(reason, REVIEW_DETAIL_PANE_COPY.markFailed)
@@ -117,12 +124,15 @@ export const useReviewMarksStore = defineStore('reviewMarks', {
         const marks = this.status(node) === 'reviewed'
           ? await clearReviewMark(request)
           : await setReviewMark(request)
-        if (this.generation === generation) this.marks = marks
+        if (this.generation === generation) {
+          this.marks = marks
+          useMessagesStore().dismissKey(markFailureKey(scope, 'toggle', node))
+        }
       } catch (reason: unknown) {
         if (this.generation === generation) {
           const message = errorMessage(reason, REVIEW_DETAIL_PANE_COPY.markFailed)
           this.error = message
-          publishMarkFailure(scope, 'toggle', message)
+          publishMarkFailure(scope, 'toggle', message, node)
         }
       } finally {
         if (this.generation === generation) this.pending = false

@@ -1,8 +1,9 @@
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
+import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { useMessagesStore } from '@/stores/messages'
-import { useIssueIntakeRequestsStore } from '@/stores/issueIntakeRequests'
-import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { PROVIDER_ACCOUNT_LOAD_TOAST_KEY, PROVIDER_COPY } from '@/constants/providers'
+import { useIssueIntakeRequestsStore } from '@/stores/issueIntakeRequests'
 import { createPinia, setActivePinia } from 'pinia'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -11,7 +12,7 @@ import GcIssueHovercard from '@/components/molecules/GcIssueHovercard.vue'
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import { PROVIDER_LINK_RECORD_MISSING_CODE, PROVIDER_REPOSITORY_IDENTITY_CHANGED_CODE } from '@/constants/providerRepositoryErrors'
 import { SAFE_MARKDOWN_MAX_SOURCE_BYTES } from '@/composables/useSafeMarkdown'
-import { ISSUE_ROW_HEIGHT_PX, ISSUE_STATE_IDS, ISSUE_STATE_OPTIONS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, REPOSITORY_ISSUES_COPY as copy } from '@/constants/repositoryIssues'
+import { ISSUE_ROW_HEIGHT_PX, ISSUE_STATE_IDS, ISSUE_STATE_OPTIONS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_TRANSIENT_MAX_ATTEMPTS, REPOSITORY_ISSUES_COPY as copy } from '@/constants/repositoryIssues'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { useProvidersStore } from '@/stores/providers'
@@ -327,25 +328,33 @@ it('shows typed unavailable when no repository is open', async () => {
   expect(ipc.resolveRepositoryProviderLink).not.toHaveBeenCalled()
 })
 
-it('shows keychain unavailability with a retry action', async () => {
+it('queues keychain approval without an inline state', async () => {
   ipc.resolveRepositoryProviderLink.mockResolvedValueOnce({ status: 'error', error: {
-    code: CREDENTIAL_STORE_UNAVAILABLE_CODE, message: CREDENTIAL_STORE_COPY.unavailable,
+    code: CREDENTIAL_STORE_PENDING_CODE, message: CREDENTIAL_STORE_COPY.unavailable,
   } })
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/keychain' } })
   await flushPromises()
   expect(wrapper.attributes('data-issues-state')).toBe('credentialStoreUnavailable')
-  const waiting = wrapper.get('[data-ui="issues.credential-store-unavailable"]')
-  expect(waiting.text()).toContain(CREDENTIAL_STORE_COPY.unavailable)
-  expect(useMessagesStore().items.filter(item => item.text === CREDENTIAL_STORE_COPY.unavailable)).toHaveLength(1)
-  expect(waiting.classes()).toContain('gc-empty-state--stage')
-  expect(waiting.element.closest('.issue-card')).not.toBeNull()
-  expect(waiting.findAll('button')).toHaveLength(2)
-  expect(waiting.get('button').text()).toBe(CREDENTIAL_STORE_COPY.retryAccounts)
+  expect(wrapper.find('[data-ui="issues.credential-store-unavailable"]').exists()).toBe(false)
+  expect(useMessagesStore().items.filter(item => item.text === CREDENTIAL_STORE_COPY.unavailable)).toHaveLength(0)
+  expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', repoPath: '/repos/keychain' }])
+  expect(wrapper.text()).not.toContain(CREDENTIAL_STORE_COPY.unavailable)
+})
+it('reports a locked keychain in Messages without a waiting job', async () => {
+  ipc.resolveRepositoryProviderLink.mockResolvedValueOnce({ status: 'error', error: {
+    code: CREDENTIAL_STORE_LOCKED_CODE, message: CREDENTIAL_STORE_COPY.locked,
+  } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/locked' } })
+  await flushPromises()
+  expect(wrapper.text()).not.toContain(CREDENTIAL_STORE_COPY.locked)
+  expect(useBackgroundTasksStore().queued.filter(task => task.kind === 'credential-approval')).toHaveLength(0)
+  expect(useMessagesStore().items.filter(item => item.text === CREDENTIAL_STORE_COPY.locked))
+    .toMatchObject([{ severity: 'error' }])
 })
 
 it.each([
   { code: 'provider', kind: 'error' },
-  { code: CREDENTIAL_STORE_UNAVAILABLE_CODE, kind: 'credentialStoreUnavailable' },
+  { code: CREDENTIAL_STORE_UNAVAILABLE_CODE, kind: 'error' },
 ] as const)('keeps one $code account-list failure in the full issue intake', async ({ code, kind }) => {
   const detail = 'account listing unavailable'
   ipc.listProviderAccounts.mockResolvedValue({ status: 'error', error: { code, message: detail } })
@@ -403,7 +412,7 @@ it('toasts a rejected branch IPC failure for a live remote session', async () =>
 
   expect(ipc.listBranches).toHaveBeenCalledWith(endpoint)
   expect(useToastStore().items).toEqual([expect.objectContaining({
-    key: `repository-issues:${endpoint}`, kind: 'error', message: copy.loadFailed,
+    key: `repository-issues:branches:${endpoint}:`, kind: 'error', message: copy.loadFailed,
   })])
 })
 
@@ -429,7 +438,7 @@ it('toasts a remote protocol refusal from listBranches', async () => {
   await flushPromises()
 
   expect(useToastStore().items).toEqual([expect.objectContaining({
-    key: `repository-issues:${endpoint}`, kind: 'error', message: copy.loadFailed,
+    key: `repository-issues:branches:${endpoint}:`, kind: 'error', message: copy.loadFailed,
   })])
 })
 
@@ -976,6 +985,68 @@ it('toasts a failed mention lookup and keeps issues from another source visible'
   expect(useProvidersStore().getIssue).not.toHaveBeenCalled()
   expect(wrapper.text()).not.toContain('private tracker error')
   expect(useToastStore().items).toEqual([expect.objectContaining({ message: copy.trackerFailed, details: copy.connectionUnavailable })])
+  const failure = useMessagesStore().items.find(item => item.identity.subject === JSON.stringify([
+    '/repos/next-git-gui', 'tracker-lookup', 'work', 'NGG-978',
+  ]))
+  expect(failure?.action).toBeDefined()
+  ipc.getIssueTrackerPreview.mockResolvedValue({ status: 'ok', data: { kind: 'found', issue: {
+    ...detailFixture, issueId: 'NGG-978', summary: 'Recovered tracker issue',
+  } } })
+  await useMessagesStore().act(failure!.id)
+  await flushPromises()
+  expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(2)
+  expect(wrapper.find('[data-issue-key="work:NGG-978"]').exists()).toBe(true)
+  expect(wrapper.text()).toContain('Recovered tracker issue')
+  expect(useMessagesStore().items.some(item => item.id === failure?.id)).toBe(false)
+})
+
+it('retries only an automatic tracker lookup from its message action', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [{ connectionId: 'work', baseUrl: 'https://tracker.example/', label: 'Work' }] })
+  ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: { bindings: [{
+    repositoryPath: '/repos/next-git-gui', connectionId: 'work', prefixes: ['NGG'],
+  }], lookupFailures: [] } })
+  ipc.listOpenIssueTrackerIssues.mockResolvedValue({ status: 'ok', data: {
+    kind: 'fresh', issues: [], records: [], lookupFailures: [], nextOffset: null, fetchedAtMillis: 1,
+  } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  try {
+    await flushPromises()
+    await wrapper.get('[aria-label="Issue filter"]').setValue('mentioned')
+    ipc.listBranches.mockResolvedValue({ status: 'ok', data: [{ name: 'fix/NGG-978', kind: 'localBranch', remoteName: null }] })
+    ipc.getIssueTrackerPreview.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'Tracker unavailable' } })
+    await vi.advanceTimersByTimeAsync(ISSUE_SYNC_INTERVAL_MS)
+    await flushPromises()
+    const failure = useMessagesStore().items.find(item => item.text === copy.trackerFailed)
+    expect(failure?.action).toBeDefined()
+    const unit = JSON.stringify(['/repos/next-git-gui', 'work', 'NGG-978'])
+    const jobFailure = useBackgroundTasksStore().failures.find(item => item.identityKey === unit)
+    expect(jobFailure).toBeDefined()
+    const listCalls = ipc.listOpenIssueTrackerIssues.mock.calls.length
+    await useMessagesStore().act(failure!.id)
+    await flushPromises()
+    expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(2)
+    expect(useMessagesStore().items.filter(item => item.id === failure?.id)).toHaveLength(1)
+    expect(useMessagesStore().items.find(item => item.id === failure?.id)?.count).toBe(2)
+    expect(useBackgroundTasksStore().failures.filter(item => item.identityKey === unit && item.id === jobFailure?.id)).toHaveLength(1)
+    await wrapper.get('[aria-label="Issue filter"]').setValue('open')
+    const attempts = ipc.getIssueTrackerPreview.mock.calls.length
+    expect(useMessagesStore().items.find(item => item.id === failure?.id)?.action?.disabled?.()).toBe(true)
+    await useMessagesStore().act(failure!.id)
+    expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(attempts)
+    await wrapper.get('[aria-label="Issue filter"]').setValue('mentioned')
+    await flushPromises()
+    ipc.getIssueTrackerPreview.mockResolvedValue({ status: 'ok', data: { kind: 'found', issue: {
+      ...detailFixture, issueId: 'NGG-978', summary: 'Recovered tracker issue',
+    } } })
+    await useMessagesStore().act(failure!.id)
+    await flushPromises()
+    expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(3)
+    expect(ipc.listOpenIssueTrackerIssues).toHaveBeenCalledTimes(listCalls)
+    expect(wrapper.find('[data-issue-key="work:NGG-978"]').exists()).toBe(true)
+    expect(useBackgroundTasksStore().failures.filter(item => item.identityKey === unit)).toHaveLength(0)
+    expect(useMessagesStore().items.some(item => item.id === failure?.id)).toBe(false)
+  } finally { wrapper.unmount(); vi.useRealTimers() }
 })
 
 it('keeps a mentioned YouTrack issue visible when a provider mention lookup fails', async () => {
@@ -1137,7 +1208,10 @@ it('retains failed host rows and reports automatic tracker refresh failures in t
     await wrapper.get('[data-ui="issues.refresh"]').trigger('focusin')
     await flushPromises()
     expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(copy.refresh)
-    expect(useToastStore().items).toEqual([expect.objectContaining({ kind: 'error', message: copy.trackerFailed })])
+    expect(useToastStore().items).toHaveLength(0)
+    const failures = useMessagesStore().items.filter(item => item.text === copy.trackerFailed)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.action).toBeDefined()
   } finally { wrapper.unmount(); vi.useRealTimers() }
 })
 
@@ -1315,7 +1389,10 @@ it('shows a typed detail failure with Retry and clears stale description and com
   expect(detail.find('[data-issue-description]').exists()).toBe(false)
   expect(detail.text()).not.toContain(copy.noDescription)
   expect(detail.text()).not.toContain(copy.commentsUnavailable)
-  await detail.get('.issue-detail-body button').trigger('click')
+  expect(detail.find('.issue-detail-body button').exists()).toBe(false)
+  const failure = useMessagesStore().items.find(item => item.text.includes(copy.network))
+  expect(failure?.action).toBeDefined()
+  await failure?.action?.run()
   await flushPromises()
   expect(detail.get('[data-issue-description]').text()).toContain('Acceptance details')
   expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(2)
@@ -1658,6 +1735,7 @@ it.each(['youTrack', 'jira'])('records automatic %s failures under a tracker sub
     expect(wrapper.text()).not.toContain(copy.trackerFailed)
     expect(useMessagesStore().items.some(item => item.text === copy.trackerFailed)).toBe(true)
     expect(useToastStore().items).toEqual([expect.objectContaining({ kind: 'error', message: copy.trackerFailed })])
+    expect(useMessagesStore().items.find(item => item.text === copy.trackerFailed)?.action).toBeDefined()
   } finally { wrapper.unmount(); vi.useRealTimers() }
 })
 

@@ -30,8 +30,9 @@ export const useSigningStore = defineStore('signing', {
       this.loading = true
       try {
         this.value = await invoke<SigningSettings>('get_signing_settings', { repoPath })
+        useMessagesStore().dismissKey(JSON.stringify([SIGNING_KEYS.load, repoPath]))
       } catch (reason) {
-        useMessagesStore().add({ key: SIGNING_KEYS.load, severity: 'error', source: SIGNING_COPY.group,
+        useMessagesStore().add({ key: JSON.stringify([SIGNING_KEYS.load, repoPath]), severity: 'error', source: SIGNING_COPY.group,
           text: SIGNING_COPY.loadFailed, detail: String(reason) })
       } finally { this.loading = false }
     },
@@ -39,10 +40,11 @@ export const useSigningStore = defineStore('signing', {
       this.saving = true
       try {
         await invoke('set_global_signing_value', { key, value })
+        useMessagesStore().dismissKey(JSON.stringify([SIGNING_KEYS.save, key]))
         await this.load(repoPath)
         return true
       } catch (reason) {
-        useMessagesStore().add({ key: SIGNING_KEYS.save, severity: 'error', source: SIGNING_COPY.group,
+        useMessagesStore().add({ key: JSON.stringify([SIGNING_KEYS.save, key]), severity: 'error', source: SIGNING_COPY.group,
           text: SIGNING_COPY.saveFailed, detail: String(reason) })
         return false
       } finally { this.saving = false }

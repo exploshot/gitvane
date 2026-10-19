@@ -11,9 +11,11 @@ import { SANDBOX_FALLBACK_REASONS, SANDBOX_GUEST_IMAGE_PROBE_FAILURES } from '@/
 import { useSettingsStore } from '@/stores/settings';
 import { useShellStore } from '@/stores/shell';
 import { commands } from '@/api/ipcCommands';
+import { ipcErrorCode, isNonFailureOperation, isTransientBusy, retryTransientRead } from '@/utils/ipcError';
 import { storeToRefs } from 'pinia';
 import { useFlowExecutionsStore } from '@/stores/flowExecutions';
 import { useFlowWorkspaceOperationsStore } from '@/stores/flowWorkspaceOperations';
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks';
 
 
 type FlowTab = 'overview' | 'designer' | 'runs' | 'simulations' | 'versions'
@@ -42,6 +44,7 @@ const workspaceReceipts = computed(() => props.workspaceReceipts?.filter(row => 
 
 const flowExecutions = useFlowExecutionsStore()
 const flowOperations = useFlowWorkspaceOperationsStore()
+const backgroundTasks = useBackgroundTasksStore()
 let workspaceActive = true
 function isWorkspaceActive(): boolean { return workspaceActive }
 function isCurrentRepository(repository: string | null): boolean {
@@ -57,17 +60,31 @@ const repositoryOptIn = ref<'loading' | 'enabled' | 'disabled' | 'unavailable'>(
 const repositoryOptInPath = ref<string | null>(null)
 const repositoryOptInPending = ref(false)
 let repositorySettingsGeneration = 0
+const FLOW_OPT_IN_READ_SCOPE = 'repository-opt-in-read'
+const FLOW_OPT_IN_WRITE_SCOPE = 'repository-opt-in-write'
 function loadRepositoryOptIn(path: string): void {
   const generation = ++repositorySettingsGeneration
   repositoryOptInPath.value = path
   repositoryOptIn.value = 'loading'
-  void commands.getRepositorySettings(path).then(result => {
+  void retryTransientRead(() => commands.getRepositorySettings(path)).then(result => {
     if (generation !== repositorySettingsGeneration) return
     repositoryOptIn.value = result.status === 'ok'
       ? result.data.osSandboxAgentsEnabled ? 'enabled' : 'disabled'
       : 'unavailable'
-  }).catch(() => {
-    if (generation === repositorySettingsGeneration) repositoryOptIn.value = 'unavailable'
+    if (result.status === 'ok') backgroundTasks.resolveFailure({ kind: 'component-progress', repoPath: path,
+      subject: FLOW_COPY.osSandboxOptInUnavailable, identityKey: FLOW_OPT_IN_READ_SCOPE })
+    else if (!isNonFailureOperation(result.error) && !isTransientBusy(result.error)) backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: path,
+      subject: FLOW_COPY.osSandboxOptInUnavailable, identityKey: FLOW_OPT_IN_READ_SCOPE }, result.error.message,
+    { available: () => props.repositoryPath === path && !repositoryOptInPending.value,
+      run: () => loadRepositoryOptIn(path) }, true, result.error.code)
+  }).catch((reason: unknown) => {
+    if (generation === repositorySettingsGeneration && !isNonFailureOperation(reason) && !isTransientBusy(reason)) {
+      repositoryOptIn.value = 'unavailable'
+      backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: path,
+        subject: FLOW_COPY.osSandboxOptInUnavailable, identityKey: FLOW_OPT_IN_READ_SCOPE }, errorText(reason),
+      { available: () => props.repositoryPath === path && !repositoryOptInPending.value,
+        run: () => loadRepositoryOptIn(path) }, true, ipcErrorCode(reason))
+    }
   })
 }
 watch(() => props.repositoryPath, path => {
@@ -101,23 +118,33 @@ const runIsolationReason = computed(() => {
 })
 const showOsSandboxOptIn = computed(() => settings.agentStatus?.effectiveBackend === 'osSandbox'
   && !!props.repositoryPath && repositoryOptInPath.value === props.repositoryPath
-  && (repositoryOptIn.value === 'disabled' || repositoryOptIn.value === 'unavailable'))
+  && repositoryOptIn.value === 'disabled')
 function enableOsSandbox(): void {
   const path = props.repositoryPath
   if (!path || repositoryOptInPath.value !== path || repositoryOptInPending.value) return
-  if (repositoryOptIn.value === 'unavailable') {
-    loadRepositoryOptIn(path)
-    return
-  }
   if (repositoryOptIn.value !== 'disabled') return
   const generation = repositorySettingsGeneration
   repositoryOptInPending.value = true
-  void commands.setOsSandboxAgentsEnabled(path, true).then(result => {
+  void retryTransientRead(() => commands.setOsSandboxAgentsEnabled(path, true)).then(result => {
     if (generation !== repositorySettingsGeneration) return
     repositoryOptIn.value = result.status === 'ok' && result.data.osSandboxAgentsEnabled
       ? 'enabled' : 'unavailable'
-  }).catch(() => {
-    if (generation === repositorySettingsGeneration) repositoryOptIn.value = 'unavailable'
+    if (repositoryOptIn.value === 'enabled') backgroundTasks.resolveFailure({ kind: 'component-progress', repoPath: path,
+      subject: FLOW_COPY.osSandboxOptInUnavailable, identityKey: FLOW_OPT_IN_WRITE_SCOPE })
+    else if (result.status === 'ok' || !isNonFailureOperation(result.error) && !isTransientBusy(result.error)) backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: path,
+      subject: FLOW_COPY.osSandboxOptInUnavailable, identityKey: FLOW_OPT_IN_WRITE_SCOPE },
+    result.status === 'error' ? result.error.message : FLOW_COPY.osSandboxOptInUnavailable,
+    { available: () => props.repositoryPath === path && !repositoryOptInPending.value,
+      run: () => { repositoryOptIn.value = 'disabled'; enableOsSandbox() } },
+    true, result.status === 'error' ? result.error.code : 'validation')
+  }).catch((reason: unknown) => {
+    if (generation === repositorySettingsGeneration && !isNonFailureOperation(reason) && !isTransientBusy(reason)) {
+      repositoryOptIn.value = 'unavailable'
+      backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: path,
+        subject: FLOW_COPY.osSandboxOptInUnavailable, identityKey: FLOW_OPT_IN_WRITE_SCOPE }, errorText(reason),
+      { available: () => props.repositoryPath === path && !repositoryOptInPending.value,
+        run: () => { repositoryOptIn.value = 'disabled'; enableOsSandbox() } }, true, ipcErrorCode(reason))
+    }
   }).finally(() => {
     if (generation === repositorySettingsGeneration) repositoryOptInPending.value = false
   })

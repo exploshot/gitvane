@@ -72,6 +72,18 @@ it('opens a keyboard accessible history and dismisses one message', async () => 
   expect(document.body.querySelector('[data-ui="messages.panel"]')).toBeNull()
 })
 
+it('renders identical summary and detail text once', async () => {
+  const pinia = createPinia()
+  useMessagesStore(pinia).add({ key: 'same-text', severity: 'error', source: 'History',
+    text: 'Index read failed', detail: 'Index read failed' })
+  const wrapper = mount(GcMessages, { global: { plugins: [pinia] }, attachTo: document.body })
+  await wrapper.get('[data-ui="messages.trigger"]').trigger('click')
+  await nextTick()
+  const entry = document.body.querySelector<HTMLElement>('[data-ui="messages.item"]')
+  expect(entry?.querySelectorAll('p')).toHaveLength(1)
+  expect(entry?.textContent?.match(/Index read failed/g)).toHaveLength(1)
+})
+
 it('copies the detail and clears history', async () => {
   const writeText = vi.fn().mockResolvedValue(undefined)
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })

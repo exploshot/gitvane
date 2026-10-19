@@ -58,6 +58,17 @@ beforeEach(() => {
 })
 
 describe('history purge wizard state', () => {
+  it('dismisses a failed preview after the same preview succeeds', async () => {
+    const store = useHistoryPurgeStore()
+    store.open(REPO, ['.env'])
+    commands.purgeHistory.mockResolvedValueOnce({ status: 'error', error: IPC_ERROR })
+      .mockResolvedValueOnce({ status: 'ok', data: PREVIEW })
+    expect(await store.preview()).toBe(false)
+    expectPublishedError(IPC_ERROR.message)
+    expect(await store.preview()).toBe(true)
+    expect(useMessagesStore().items.some(item => item.text === IPC_ERROR.message)).toBe(false)
+  })
+
   it('keeps audited filenames with glob characters exact through the purge request', () => {
     const store = useHistoryPurgeStore()
     store.open(REPO)
@@ -251,8 +262,8 @@ describe('history purge wizard state', () => {
     expect(await running).toBe(false)
     expect(store.report).toBeNull()
     expect(useBackgroundTasksStore().tasks).toContainEqual(expect.objectContaining({ kind: 'history-purge', outcome: 'cancelled' }))
-    expect(useMessagesStore().items).toHaveLength(messageCount + 1)
-    expectPublishedError('Cancelled')
+    // see NGG-1964
+    expect(useMessagesStore().items).toHaveLength(messageCount)
   })
 
   it('publishes a failed cancellation once through Background jobs', async () => {
@@ -467,12 +478,14 @@ describe('history purge wizard state', () => {
     vi.useFakeTimers()
     try {
       const running = store.purge()
-      const counts = [1, 1, 1, 2, 3, 3, 4, 4]
+      await vi.advanceTimersByTimeAsync(0)
+      expect(store.purgeJob).not.toBeNull()
+      const counts = [1, 1, 0, 1, 2, 2, 3, 3]
       for (const expected of counts) {
         await vi.advanceTimersByTimeAsync(HISTORY_PURGE_POLL_INTERVAL_MS)
         const messages = useMessagesStore().items.filter(item => item.key.startsWith('history-purge:progress:'))
-        expect(messages).toHaveLength(1)
-        expect(messages[0]?.count).toBe(expected)
+        expect(messages).toHaveLength(expected === 0 ? 0 : 1)
+        if (expected > 0) expect(messages[0]?.count).toBe(expected)
       }
       expect(commands.getJobProgress).toHaveBeenCalledTimes(counts.length)
       finish?.({ status: 'ok', data: PREVIEW })

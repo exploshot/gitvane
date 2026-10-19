@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { getOwnershipGaps } from '@/api/ownershipGaps'
 import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
+import { INDEX_BUSY_ERROR_CODE } from '@/constants/indexedHistory'
 import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
 
@@ -39,6 +40,14 @@ describe('repository ownership gaps IPC', () => {
     expect((await getOwnershipGaps('/repository', 0)).state).toBe('readError')
     vi.mocked(invoke).mockResolvedValueOnce({ state: 'available', files: [] })
     expect((await getOwnershipGaps('/repository', 0)).state).toBe('readError')
+  })
+
+  it('keeps a missing CODEOWNERS read waiting while history workers are busy', async () => {
+    setActivePinia(createPinia())
+    vi.mocked(invoke).mockRejectedValueOnce({ code: INDEX_BUSY_ERROR_CODE, message: 'workers busy' })
+    expect(await getOwnershipGaps('/repository', 0)).toEqual({ state: 'indexBuilding' })
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
   })
 
   it.each([

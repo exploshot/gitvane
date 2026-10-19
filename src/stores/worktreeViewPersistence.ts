@@ -12,6 +12,7 @@ import type { WorktreeViewPatch, WorktreeViewState } from '@/types/generated/bin
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import { useMessagesStore } from '@/stores/messages'
 import { useToastStore, TOAST_COPY } from '@/stores/toasts'
+import { isNonFailureOperation, isTransientBusy, retryTransientRead } from '@/utils/ipcError'
 
 export type NormalizedWorktreeViewState = WorktreeViewState & {
   explorerSections: Record<string, boolean>
@@ -263,9 +264,14 @@ function createSession(adapter: WorktreeViewAdapter) {
           state = clone(remembered)
         }
       } else {
-        const result = await commands.getWorktreeViewState(path)
+        const result = await retryTransientRead(() => commands.getWorktreeViewState(path))
         if (!current()) return
-        if (result.status === 'error') { failRestore(path, `${copy.restoreFailed} ${result.error.message}`); return }
+        if (result.status === 'error') {
+          if (!isNonFailureOperation(result.error) && !isTransientBusy(result.error)) {
+            failRestore(path, `${copy.restoreFailed} ${result.error.message}`)
+          }
+          return
+        }
         recovered = result.data.recovery !== null
         state = result.data.state
       }
@@ -297,7 +303,9 @@ function createSession(adapter: WorktreeViewAdapter) {
       editsSinceRead = {}
       if (restoreError.value === null) clearFailure('restore', path)
     } catch (reason: unknown) {
-      if (current()) failRestore(path, `${copy.restoreFailed} ${failureDetail(reason)}`)
+      if (current() && !isNonFailureOperation(reason) && !isTransientBusy(reason)) {
+        failRestore(path, `${copy.restoreFailed} ${failureDetail(reason)}`)
+      }
     } finally {
       if (current()) {
         restoreOutcome.value = 'completed'

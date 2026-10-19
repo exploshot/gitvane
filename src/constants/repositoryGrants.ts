@@ -4,8 +4,10 @@ import { pluralize } from '@/utils/pluralize'
 
 export const GRANT_DATE_FORMAT = { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' } as const
 
+const REPOSITORY_GRANTS_UNREADABLE_PREFIX = 'repository-grants:unreadable:'
 export const REPOSITORY_GRANTS_MESSAGE_IDENTITY = {
-  unreadable: (count: number) => `repository-grants:unreadable:${count}`,
+  unreadablePrefix: REPOSITORY_GRANTS_UNREADABLE_PREFIX,
+  unreadable: (count: number) => `${REPOSITORY_GRANTS_UNREADABLE_PREFIX}${count}`,
   revoke: (identity: string) => `repository-grants:revoke:${identity}`,
   read: 'repository-grants:read',
   authorize: 'repository-grants:authorize',

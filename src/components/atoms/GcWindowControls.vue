@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { watch } from 'vue'
-import { useWindowChrome } from '@/composables/useWindowChrome'
+import { useWindowChrome, type WindowControlOperation } from '@/composables/useWindowChrome'
 import { WINDOW_CHROME_COPY as copy } from '@/constants/windowChrome'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 
-const { enabled, maximized, error, minimize, close, toggleMaximize } = useWindowChrome()
-const emit = defineEmits<{ failure: [message: string] }>()
-watch(error, failure => {
-  if (failure) emit('failure', failure)
-})
+const { enabled, maximized, outcome, minimize, close, toggleMaximize } = useWindowChrome()
+const emit = defineEmits<{ failure: [detail: { operation: WindowControlOperation; message: string; retry: () => Promise<void> }]; success: [operation: WindowControlOperation] }>()
+watch(outcome, result => {
+  if (result === null) return
+  if (result.success) emit('success', result.operation)
+  else emit('failure', { operation: result.operation, message: result.message, retry: result.retry })
+}, { flush: 'sync' })
 </script>
 
 <template>

@@ -3,7 +3,7 @@ import { createPinia } from 'pinia'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import App from '@/App.vue'
-import { CREDENTIAL_WARNING_KEY } from '@/constants/credentialStore'
+import { CREDENTIAL_WARNING_KEY, CREDENTIAL_WARNING_LISTENER_KEY } from '@/constants/credentialStore'
 import { useAgentBusStore } from '@/stores/agentBus'
 import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import { useMessagesStore } from '@/stores/messages'
@@ -84,7 +84,7 @@ it('publishes one listener setup failure from the provider action with App mount
   const { messages, subscribeCredentialWarnings } = mountApp()
   await flushPromises()
   expect(subscribeCredentialWarnings).toHaveBeenCalledOnce()
-  const warnings = messages.items.filter(item => item.key === CREDENTIAL_WARNING_KEY)
+  const warnings = messages.items.filter(item => item.key === CREDENTIAL_WARNING_LISTENER_KEY)
   expect(warnings).toHaveLength(1)
   expect(warnings[0]?.count).toBe(1)
 })

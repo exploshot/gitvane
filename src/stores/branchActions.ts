@@ -62,21 +62,36 @@ export const useBranchActionsStore = defineStore('branchActions', {
       const error = ref<string | null>(null)
       const notice = ref<string | null>(null)
       const warnings = ref<string[]>([])
+      const failureOperation = ref('precondition')
       let active = true
       const messages = useMessagesStore()
+      function messageIdentity(kind: 'branch-action' | 'branch-action-warning' | 'branch-action-notice', path: string | null, name: string, operation: string, detail?: string) {
+        return { kind: 'message' as const, subject: JSON.stringify(detail === undefined ? [kind, path, name, operation] : [kind, path, name, operation, detail]) }
+      }
+      function dismissOutcome(path: string | null, name: string, operation: string): void {
+        messages.dismissIdentity(messageIdentity('branch-action', path, name, operation))
+        messages.dismissIdentity(messageIdentity('branch-action-notice', path, name, operation))
+        const warningPrefix = JSON.stringify(['branch-action-warning', path, name, operation]).slice(0, -1) + ','
+        for (const item of messages.items) {
+          if (item.identity.kind === 'message' && item.identity.subject.startsWith(warningPrefix)) messages.dismiss(item.id)
+        }
+      }
       watch(error, failure => {
         if (active && failure !== null) messages.add({ key: `branch-action:${branch.value.fullName}:error`, severity: 'error',
+          identity: messageIdentity('branch-action', repoPath.value, branch.value.fullName, failureOperation.value),
           source: copy.outcomeTitle, text: failure })
-      })
+      }, { flush: 'sync' })
       watch(notice, text => {
         if (active && text !== null) messages.add({ key: `branch-action:${branch.value.fullName}:notice`, severity: 'info',
+          identity: messageIdentity('branch-action-notice', repoPath.value, branch.value.fullName, failureOperation.value),
           source: copy.outcomeTitle, text })
-      })
+      }, { flush: 'sync' })
       watch(warnings, values => {
         if (!active) return
         for (const text of values) messages.add({ key: `branch-action:${branch.value.fullName}:warning:${text}`,
+          identity: messageIdentity('branch-action-warning', repoPath.value, branch.value.fullName, failureOperation.value, text),
           severity: 'warning', source: copy.outcomeTitle, text })
-      })
+      }, { flush: 'sync' })
       const prompt = ref<BranchActionPrompt | null>(null)
       const remoteDelete = ref<RemoteDeleteOperation | null>(null)
       const localDelete = ref<{
@@ -164,11 +179,13 @@ export const useBranchActionsStore = defineStore('branchActions', {
       }
 
       async function run<T>(
+        operationName: string,
         action: (path: string) => Promise<Result<T, IpcError>>,
         describe: (data: T) => string,
         warningMessages?: (data: T) => string[] | null,
       ): Promise<void> {
         const path = repoPath.value
+        failureOperation.value = operationName
         if (path === null) { error.value = history.refusals.noRepository; return }
         if (pending.value) return
         const attempt = ++epoch
@@ -180,14 +197,19 @@ export const useBranchActionsStore = defineStore('branchActions', {
           const result = await action(path)
           if (attempt !== epoch) return
           if (result.status === 'error') { error.value = result.error.message; return }
-          const messages = warningMessages?.(result.data)
-          if (messages === null) error.value = copy.failed
+          const warningList = warningMessages?.(result.data)
+          if (warningList === null) error.value = copy.failed
           else {
+            dismissOutcome(path, branch.value.fullName, operationName)
             notice.value = describe(result.data)
-            if (messages !== undefined) warnings.value = messages
+            if (warningList !== undefined) warnings.value = warningList
           }
           const refreshed = await repository.refreshRepository()
-          if (attempt === epoch && !refreshed) error.value = copy.refreshFailed
+          if (attempt === epoch && !refreshed) {
+            failureOperation.value = 'refresh'
+            error.value = copy.refreshFailed
+          }
+          else if (attempt === epoch) messages.dismissIdentity(messageIdentity('branch-action', path, branch.value.fullName, 'refresh'))
         } catch (reason: unknown) {
           if (attempt === epoch) error.value = branchActionMessage(reason)
         } finally {
@@ -196,11 +218,13 @@ export const useBranchActionsStore = defineStore('branchActions', {
       }
 
       async function runConfirmed<T>(
+        operationName: string,
         action: (path: string) => Promise<Result<T, IpcError>>,
         describe: (data: T) => string,
       ): Promise<void> {
         const owner = confirmedOwner
         if (owner === null) throw new BranchActionFailure({ code: 'validation', message: history.refusals.noRepository })
+        failureOperation.value = operationName
         let result: Result<T, IpcError>
         try {
           result = await action(owner.path)
@@ -214,28 +238,35 @@ export const useBranchActionsStore = defineStore('branchActions', {
         }
         const current = isCurrentOwner(owner)
         if (current) {
+          dismissOutcome(owner.path, branch.value.fullName, operationName)
           notice.value = describe(result.data)
           error.value = null
         }
         if (!ownerTabIsLive(owner)) return
         const refreshed = await repository.refreshRepository(owner.tabId)
-        if (isCurrentOwner(owner) && !refreshed) error.value = copy.refreshFailed
+        if (isCurrentOwner(owner) && !refreshed) {
+          failureOperation.value = 'refresh'
+          error.value = copy.refreshFailed
+        } else if (isCurrentOwner(owner)) messages.dismissIdentity(messageIdentity('branch-action', owner.path, branch.value.fullName, 'refresh'))
       }
 
       confirmation.onConfirmed(async (operation: DestructiveOperation): Promise<void> => {
         switch (operation.kind) {
           case 'resetHard':
             return runConfirmed(
+              operation.kind,
               path => commands.resetBranch(path, { branchName: operation.branchName, targetOid: operation.targetOid, targetExpression: null, mode: CONFIRMED_RESET_MODE }),
               () => history.outcomes.reset,
             )
           case 'dropCommit':
             return runConfirmed(
+              operation.kind,
               path => commands.applyHistoryEdit(path, { kind: 'drop', commitOid: operation.commitOid }),
               historyEditSummary(history.outcomes.dropped),
             )
           case 'revertCommit':
             return runConfirmed(
+              operation.kind,
               path => commands.revertCommit(path, { commitOid: operation.commitOid, mainlineParentIndex: operation.mainlineParentIndex }),
               () => history.outcomes.reverted,
             )
@@ -245,12 +276,14 @@ export const useBranchActionsStore = defineStore('branchActions', {
       })
 
       function requestRemoteDelete(): void {
+        failureOperation.value = 'prepare-delete-remote'
         if (remoteDeleteReason.value !== null) { error.value = remoteDeleteReason.value; return }
         const branchName = localBranchNameOf(branch.value)
         const remoteName = branch.value.remoteName
         if (branchName === null || remoteName === null) { error.value = CONTEXT_MENU_COPY.unavailable.remoteDelete; return }
         error.value = null
         notice.value = null
+        dismissOutcome(repoPath.value, branch.value.fullName, 'prepare-delete-remote')
         remoteDelete.value = { kind: 'deleteRemoteBranch', remoteName, branchName, expectedRemoteOid: branch.value.targetSha }
         useDestructiveConfirmationStore().warn(repoPath.value, remoteDelete.value)
       }
@@ -262,13 +295,14 @@ export const useBranchActionsStore = defineStore('branchActions', {
       async function confirmRemoteDelete(): Promise<void> {
         const opened = remoteDelete.value
         if (opened === null || pending.value) return
-        await run(path => deleteRemoteBranch(path, {
+        await run('delete-remote', path => deleteRemoteBranch(path, {
           remoteName: opened.remoteName, branchName: opened.branchName, expectedRemoteOid: opened.expectedRemoteOid,
         }), () => REMOTE_DELETE_COPY.deleted(opened.remoteName, opened.branchName), pushWarningMessages)
         if (remoteDelete.value === opened) remoteDelete.value = null
       }
 
       function requestLocalDelete(target: ContextTargetState | null): void {
+        failureOperation.value = 'prepare-delete-local'
         const path = repoPath.value
         if (path === null || branch.value.kind !== 'localBranch' || branch.value.isHead
           || target === null || typeof target.branchMerged !== 'boolean'
@@ -279,6 +313,7 @@ export const useBranchActionsStore = defineStore('branchActions', {
         }
         error.value = null
         notice.value = null
+        dismissOutcome(path, branch.value.fullName, 'prepare-delete-local')
         localDelete.value = {
           branchName: branch.value.name, targetOid: branch.value.targetSha, merged: target.branchMerged,
           checkedRef: target.branchMergeTarget,
@@ -296,10 +331,11 @@ export const useBranchActionsStore = defineStore('branchActions', {
         if (opened.path !== repoPath.value || opened.tabId !== repository.activeTabId
           || opened.tabEpoch !== repository.activeTabEpoch || opened.loadGeneration !== loadGeneration.value) {
           localDelete.value = null
+          failureOperation.value = 'delete-local'
           error.value = copy.deleteLocalBranchChanged
           return
         }
-        await run(async path => {
+        await run('delete-local', async path => {
           const checked = await commands.inspectContextTarget(path, opened.targetOid, opened.branchName)
           if (opened.path !== repoPath.value || opened.tabId !== repository.activeTabId
             || opened.tabEpoch !== repository.activeTabEpoch || opened.loadGeneration !== loadGeneration.value) {
@@ -322,6 +358,7 @@ export const useBranchActionsStore = defineStore('branchActions', {
       }
 
       async function prepareBranchRemoval(worktreePath: string): Promise<void> {
+        failureOperation.value = 'prepare-branch-removal'
         const path = repoPath.value
         const baseRef = repository.currentBranch?.fullName
         if (path === null || baseRef === undefined || branch.value.kind !== 'localBranch' || branch.value.isHead) {
@@ -346,6 +383,7 @@ export const useBranchActionsStore = defineStore('branchActions', {
           branchRemoval.value = { baseRef, worktreePath, request: {
             branchName: branch.value.name, observedTipOid: entry.tipOid, observedVerdict: entry.verdict,
           } }
+          dismissOutcome(path, branch.value.fullName, 'prepare-branch-removal')
         } catch (reason: unknown) {
           if (attempt === epoch) error.value = branchActionMessage(reason)
         } finally {
@@ -356,6 +394,7 @@ export const useBranchActionsStore = defineStore('branchActions', {
       function cancelBranchRemoval(): void { if (!pending.value) branchRemoval.value = null }
 
       async function confirmBranchRemoval(): Promise<void> {
+        failureOperation.value = 'remove-branch-worktree'
         const opened = branchRemoval.value
         const path = repoPath.value
         if (opened === null || path === null || pending.value) return
@@ -367,6 +406,7 @@ export const useBranchActionsStore = defineStore('branchActions', {
           if (attempt !== epoch) return
           if (result.status === 'error') { error.value = result.error.message; return }
           branchRemoval.value = null
+          dismissOutcome(path, branch.value.fullName, 'remove-branch-worktree')
           const branchName = result.data.branchName
           useToastStore().show({ key: `branch-removal:${path}:${branchName}`, kind: 'success',
             message: copy.removeLinkedBranchSucceeded(branchName),
@@ -377,7 +417,10 @@ export const useBranchActionsStore = defineStore('branchActions', {
               await repository.refreshRepository()
             } },
           })
-          if (!await repository.refreshRepository()) error.value = copy.refreshFailed
+          if (!await repository.refreshRepository()) {
+            failureOperation.value = 'refresh'
+            error.value = copy.refreshFailed
+          } else messages.dismissIdentity(messageIdentity('branch-action', path, branch.value.fullName, 'refresh'))
         } catch (reason: unknown) {
           if (attempt === epoch) error.value = branchActionMessage(reason)
         } finally {
@@ -385,20 +428,24 @@ export const useBranchActionsStore = defineStore('branchActions', {
         }
       }
 
-      function resetTo(mode: DirectResetMode): void {
+      async function resetTo(mode: DirectResetMode): Promise<void> {
+        failureOperation.value = `reset-${mode}`
         const branchName = currentBranchName.value
         if (branchName === null) { error.value = history.refusals.detachedHead; return }
-        void run(
+        await run(
+          `reset-${mode}`,
           path => commands.resetBranch(path, { branchName, targetOid: branch.value.targetSha, targetExpression: null, mode }),
           () => history.outcomes.reset,
         )
       }
 
       function requestResetHard(): void {
+        failureOperation.value = 'prepare-reset-hard'
         const branchName = currentBranchName.value
         if (branchName === null) { error.value = history.refusals.detachedHead; return }
         captureConfirmedOwner()
         confirmation.request({ kind: 'resetHard', branchName, targetOid: branch.value.targetSha })
+        dismissOutcome(repoPath.value, branch.value.fullName, 'prepare-reset-hard')
       }
 
       function requestDropCommit(): void {
@@ -407,15 +454,18 @@ export const useBranchActionsStore = defineStore('branchActions', {
       }
 
       function requestRevertCommit(): void {
+        failureOperation.value = 'prepare-revert-commit'
         const candidates = mainlineCandidates.value
         const first = candidates[0]
         if (first === undefined) { error.value = CONTEXT_MENU_COPY.unavailable.revertRootCommit; return }
         captureConfirmedOwner()
         confirmation.request({ kind: 'revertCommit', commitOid: branch.value.targetSha, mainlineParentIndex: first.index }, candidates)
+        dismissOutcome(repoPath.value, branch.value.fullName, 'prepare-revert-commit')
       }
 
       function moveCommitDown(): void {
         void run(
+          'move-commit-down',
           path => commands.applyHistoryEdit(path, { kind: 'move', commitOid: branch.value.targetSha, direction: MOVE_COMMIT_DOWN_DIRECTION }),
           historyEditSummary(history.outcomes.moved),
         )
@@ -434,9 +484,11 @@ export const useBranchActionsStore = defineStore('branchActions', {
       }
 
       function openPrompt(kind: BranchActionPromptKind): void {
+        failureOperation.value = `open-${kind}`
         if (kind === 'upstream' && upstreamReason.value !== null) { error.value = upstreamReason.value; return }
         error.value = null
         notice.value = null
+        dismissOutcome(repoPath.value, branch.value.fullName, `open-${kind}`)
         prompt.value = emptyPrompt(kind)
       }
 
@@ -447,12 +499,14 @@ export const useBranchActionsStore = defineStore('branchActions', {
       async function submitPrompt(): Promise<void> {
         const opened = prompt.value
         if (opened === null) return
+        failureOperation.value = `submit-${opened.kind}`
         const value = opened.text.trim()
         const annotation = opened.annotation.trim()
         if (value.length === 0 || (opened.kind === 'annotatedTag' && annotation.length === 0)) {
           error.value = history.refusals.incompleteInput
           return
         }
+        dismissOutcome(repoPath.value, branch.value.fullName, `submit-${opened.kind}`)
         prompt.value = null
         const targetOid = branch.value.targetSha
         switch (opened.kind) {
@@ -462,19 +516,19 @@ export const useBranchActionsStore = defineStore('branchActions', {
               return
             }
             const branchName = branch.value.name
-            return run(path => commands.setBranchUpstream(path, { branchName, upstreamRef: value }),
+            return run('set-upstream', path => commands.setBranchUpstream(path, { branchName, upstreamRef: value }),
               () => copy.upstreamSet(branchName, value))
           }
           case 'rename':
-            return run(path => commands.renameBranch(path, { currentName: branch.value.name, newName: value }), () => copy.renamed(value))
+            return run('rename', path => commands.renameBranch(path, { currentName: branch.value.name, newName: value }), () => copy.renamed(value))
           case 'reword':
-            return run(path => commands.applyHistoryEdit(path, { kind: 'reword', commitOid: targetOid, message: value }), historyEditSummary(history.outcomes.reworded))
+            return run('reword', path => commands.applyHistoryEdit(path, { kind: 'reword', commitOid: targetOid, message: value }), historyEditSummary(history.outcomes.reworded))
           case 'tag':
-            return run(path => commands.createTag(path, { tagName: value, targetOid, annotation: null }), outcome => history.outcomes.tagCreated(outcome.tagName))
+            return run('tag', path => commands.createTag(path, { tagName: value, targetOid, annotation: null }), outcome => history.outcomes.tagCreated(outcome.tagName))
           case 'annotatedTag':
-            return run(path => createAnnotatedTag(path, value, annotation), outcome => history.outcomes.tagCreated(outcome.tagName))
+            return run('annotated-tag', path => createAnnotatedTag(path, value, annotation), outcome => history.outcomes.tagCreated(outcome.tagName))
           case 'patch':
-            return run(path => commands.applyPatch(path, { patchText: opened.text }), patchSummary)
+            return run('patch', path => commands.applyPatch(path, { patchText: opened.text }), patchSummary)
         }
       }
 

@@ -27,10 +27,14 @@ export const REVIEW_PRIORITY_TONES: Record<ReviewPriority, StatusTone> = {
 
 export const REVIEW_UNKNOWN_COUNT = '—'
 export const REVIEW_FAILURE_TOAST_PREFIX = 'review-analysis:'
+export const REVIEW_PROVIDER_ERROR_CODE = 'provider'
 export const REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS = 180_000
 export const REVIEW_HEAD_RESTART_LIMIT = 2
 export const REVIEW_FIRST_PAGE_ORDINAL = 0
 export const REVIEW_SECOND_PAGE_ORDINAL = 1
+export const REVIEW_READ_BUSY_MAX_ATTEMPTS = 3
+export const REVIEW_READ_BUSY_BACKOFF_MS = 100
+export const REVIEW_READ_BUSY_RETRY_MULTIPLIER = 2
 export const REVIEW_HOTSPOT_WINDOW_SECONDS = 90 * 24 * 60 * 60
 export const REVIEW_HOTSPOT_INDEX_POLL_MS = 300
 export const OWNERSHIP_SYNTAX_UNKNOWN_REASON = 'ownership syntax unknown'

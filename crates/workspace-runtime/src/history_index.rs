@@ -21,6 +21,8 @@ use shared_types::{
 
 const UNKNOWN_TOTAL: u64 = u64::MAX;
 const MAX_INDEXERS: usize = 1;
+const HISTORY_ADMISSION_MAX_ATTEMPTS: usize = 120;
+const HISTORY_ADMISSION_RETRY_DELAY: Duration = Duration::from_millis(250);
 const PIN_COVERAGE_POLL: Duration = Duration::from_millis(25);
 const MAX_ENTRIES: usize = 16;
 const MAX_PIN_LAYOUT_WORKERS: usize = 16;
@@ -1475,7 +1477,7 @@ impl HistoryIndexService {
     ) -> Result<crate::file_hotspots::FileHotspots> {
         use crate::file_hotspots::FileHotspots;
 
-        match self.start_admitted_history(repo.to_owned(), None, admission.clone(), false) {
+        match self.start_history_attempt(repo.to_owned(), None, admission.clone(), false) {
             Ok(status) => self.file_hotspots(admission, &status.snapshot, since, checkpoint),
             Err(Error::HistoryIndexRetry { reason: HistoryIndexRetry::PreviousStopping }) => {
                 Ok(FileHotspots::SnapshotReplaced)
@@ -1618,6 +1620,32 @@ impl HistoryIndexService {
     }
 
     pub fn start_admitted_history(
+        &self,
+        repo: String,
+        filter: Option<GraphSeedFilter>,
+        admission: HistoryAdmission,
+        retry_failed: bool,
+    ) -> Result<HistoryIndexStatus> {
+        for attempt in 0..HISTORY_ADMISSION_MAX_ATTEMPTS {
+            match self.start_history_attempt(
+                repo.clone(),
+                filter.clone(),
+                admission.clone(),
+                retry_failed,
+            ) {
+                Err(Error::HistoryIndexRetry { .. })
+                    if attempt + 1 < HISTORY_ADMISSION_MAX_ATTEMPTS =>
+                {
+                    admission.checkpoint()?;
+                    std::thread::sleep(HISTORY_ADMISSION_RETRY_DELAY);
+                }
+                outcome => return outcome,
+            }
+        }
+        Err(Error::HistoryIndexRetry { reason: HistoryIndexRetry::WorkersBusy })
+    }
+
+    fn start_history_attempt(
         &self,
         repo: String,
         filter: Option<GraphSeedFilter>,

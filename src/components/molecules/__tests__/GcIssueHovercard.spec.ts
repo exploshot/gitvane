@@ -176,13 +176,15 @@ it.each([
   expect(panel.textContent).not.toContain(text)
   expect(panel.querySelector('h3')).toBeNull()
 })
-it('omits the inline loading note while the hovercard lookup is pending', async () => {
+it('keeps lookup progress out of the hovercard', async () => {
   fixture(null, true)
   await flushPromises()
   const panel = document.querySelector('[data-issue-hovercard]')!
+  expect(panel.querySelector('header')).not.toBeNull()
   expect(panel.textContent).not.toContain(ISSUE_HOVER_COPY.loading)
   expect(panel.querySelector('[role="status"]')).toBeNull()
-  expect(panel.querySelector('.issue-skeleton')).not.toBeNull()
+  expect(panel.querySelector('.issue-skeleton')).toBeNull()
+  expect(panel.hasAttribute('aria-busy')).toBe(false)
 })
 it('clamps the floating panel to viewport edges and flips above its anchor', async () => {
   vi.stubGlobal('innerWidth', 420); vi.stubGlobal('innerHeight', 320)

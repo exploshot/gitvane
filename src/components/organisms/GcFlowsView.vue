@@ -25,15 +25,15 @@ const workspace = useFlowWorkspace(props, emit)
 provide(flowWorkspaceKey, workspace)
 const { phase, record, draft, query, tab, nameDialog, newName, importOpen, importText,
   pending, filteredSummaries, dirty, runModalOpen, packageTitle, packageBrief, packagePlan, packageTargetBranch,
-  checkpointPending, refresh, create, importYaml, readImportFile, openFlow, duplicate,
+  checkpointPending, create, importYaml, readImportFile, openFlow, duplicate,
   setArchived, back, startExecution, runIsolationUnavailable, runIsolationReason, showOsSandboxOptIn,
-  repositoryOptIn, repositoryOptInPending, enableOsSandbox, openIsolationSettings } = workspace
+  repositoryOptInPending, enableOsSandbox, openIsolationSettings } = workspace
 const flowTabs = FLOW_TABS.map(id => ({ id, label: FLOW_COPY[id], dataUi: `flow.tab.${id}` }))
 </script>
 
 <template>
   <GcSurface variant="island" class="flows-view" data-ui="agent-workspace.flows">
-    <template v-if="phase === 'unavailable'"><GcButton @click="refresh">{{ FLOW_COPY.retry }}</GcButton></template>
+    <template v-if="phase === 'unavailable'"></template>
     <template v-else-if="phase === 'loading'"><div data-ui="flow.loading" /></template>
     <template v-else-if="record === null || draft === null">
       <header class="flows-head">
@@ -79,7 +79,7 @@ const flowTabs = FLOW_TABS.map(id => ({ id, label: FLOW_COPY[id], dataUi: `flow.
           <div v-if="runIsolationUnavailable" data-ui="flow.isolation-unavailable">
             <p>{{ runIsolationReason }}</p>
             <GcButton v-if="showOsSandboxOptIn" size="content" variant="ghost" data-ui="flow.os-sandbox-opt-in"
-              :disabled="repositoryOptInPending" @click="enableOsSandbox">{{ repositoryOptIn === 'unavailable' ? FLOW_COPY.retry : FLOW_COPY.enableOsSandbox }}</GcButton>
+              :disabled="repositoryOptInPending" @click="enableOsSandbox">{{ FLOW_COPY.enableOsSandbox }}</GcButton>
             <GcButton v-else size="content" variant="ghost"
               data-ui="flow.isolation-settings" @click="openIsolationSettings">{{ FLOW_COPY.isolationSettings }}</GcButton>
           </div>

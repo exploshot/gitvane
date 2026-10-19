@@ -35,15 +35,14 @@ describe('repository pane read actions', () => {
     expect(useMessagesStore().items).toHaveLength(0)
   })
 
-  it('reports a genuine file-list cancellation once', async () => {
+  it('reports a file-list cancellation that this task did not request', async () => {
     commands.listDiffFiles.mockResolvedValueOnce({ status: 'error', error: {
       code: IPC_JOB_CANCELLED_ERROR_CODE, message: 'requested by user',
     } })
     const result = await useRepositoryStore().listDiffFiles('/repo', { kind: 'indexToHead' })
     expect(result.status).toBe('error')
     expect(commands.listDiffFiles).toHaveBeenCalledOnce()
-    expect(useMessagesStore().items).toHaveLength(1)
-    expect(useMessagesStore().items[0]?.failure?.code).toBe(IPC_JOB_CANCELLED_ERROR_CODE)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('forwards diff summary reads through the repository store', async () => {

@@ -4,6 +4,12 @@ import type { PrQueryState } from '@/types/generated/bindings'
 export const SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS = 200
 export const SAVED_PR_VIEW_COUNT_BUDGET = 24
 export const SAVED_PR_VIEW_RAW_QUERY_MAX_CHARS = 16_384
+export const REPOSITORY_PROVIDER_LEASE_RETRY_MS = 500
+export const REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS = 5_000
+export const REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER = 2
+export const REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT = 10
+export const REPOSITORY_PROVIDER_LEASE_MAX_ATTEMPTS = 6
+export const REPOSITORY_PROVIDER_LEASE_BUSY_CODE = 'worktree_occupied_by_agent'
 
 export type SavedPrViewClauseField =
   | 'state'
@@ -68,7 +74,9 @@ export const SAVED_PR_VIEW_COPY = {
   listLabel: 'Saved pull request views',
   empty: 'No PR views yet.',
   noAccount: 'PR views need a provider account. None is selected for this workspace yet.',
-  accountFailed: 'The provider account for this repository could not be resolved.',
+  accountFailed: 'Repository provider lookup failed',
+  accountPending: 'Waiting for repository worktree',
+  retryAccount: 'Retry provider lookup',
   accountUnresolved: (message: string) => `PR views need a provider account. ${message}`,
   create: 'New view',
   createTitle: 'New PR view',

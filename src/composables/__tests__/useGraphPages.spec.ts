@@ -1,14 +1,17 @@
 import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { effectScope } from 'vue'
+import { computed, effectScope } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { clearGraphSeedFilters, seedGraphFilter } from '@/composables/graphSeedFilter'
+import { clearGraphPins, seedGraphPin } from '@/composables/graphPin'
 import { isGraphPage, isGraphRefsPage, useGraphPages } from '@/composables/useGraphPages'
 import { graphDisplayRows, graphFilterDisplayRows } from '@/composables/useGraphDisplayRows'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { GRAPH_PAGES } from '@/constants/graphPages'
+import { CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
 import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
+import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { DEFAULT_PERFORMANCE_SETTINGS } from '@/constants/performance'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
@@ -37,8 +40,8 @@ function setup(nodes: CommitNode[] = [], repoPath = '/repo') {
   const pages = scope.run(useGraphPages)!
   return { repository, pages }
 }
-beforeEach(() => { setActivePinia(createPinia()); clearGraphSeedFilters(); vi.resetAllMocks(); getCommitGraphRefsPage.mockImplementation(async (_path, request) => ({ status: 'ok', data: { snapshotId: request.snapshotId, refs: [], totalRefs: 0, nextOffset: null } })); cancelJob.mockResolvedValue({ status: 'ok', data: {} }); getJobProgress.mockImplementation(async job => ({ status: 'ok', data: { job, phase: { kind: 'running' }, completedUnits: 0, totalUnits: null } })); let sequence = 0; issueJobSequence.mockImplementation(async () => ({ status: 'ok', data: ++sequence })) })
-afterEach(() => { for (const scope of scopes.splice(0)) scope.stop() })
+beforeEach(() => { setActivePinia(createPinia()); clearGraphSeedFilters(); clearGraphPins(); vi.resetAllMocks(); getCommitGraphRefsPage.mockImplementation(async (_path, request) => ({ status: 'ok', data: { snapshotId: request.snapshotId, refs: [], totalRefs: 0, nextOffset: null } })); cancelJob.mockResolvedValue({ status: 'ok', data: {} }); getJobProgress.mockImplementation(async job => ({ status: 'ok', data: { job, phase: { kind: 'running' }, completedUnits: 0, totalUnits: null } })); let sequence = 0; issueJobSequence.mockImplementation(async () => ({ status: 'ok', data: ++sequence })) })
+afterEach(() => { for (const scope of scopes.splice(0)) scope.stop(); vi.useRealTimers() })
 
 describe('history snapshot paging', () => {
   it('drops a superseded history page without a message', async () => {
@@ -52,15 +55,63 @@ describe('history snapshot paging', () => {
     expect(useMessagesStore().items).toHaveLength(0)
   })
 
-  it('reports one genuine history cancellation', async () => {
+  it.each([
+    ['cancelled', IPC_JOB_CANCELLED_ERROR_CODE],
+    ['credential pending', CREDENTIAL_STORE_PENDING_CODE],
+  ] as const)('drops a %s history page without a message', async (_state, code) => {
     const { pages } = setup()
     getCommitGraphPage.mockResolvedValueOnce({ status: 'error', error: {
-      code: IPC_JOB_CANCELLED_ERROR_CODE, message: 'requested by user',
+      code, message: 'History read interrupted',
     } })
     expect(await pages.loadMore()).toBe(false)
     expect(getCommitGraphPage).toHaveBeenCalledOnce()
-    expect(useMessagesStore().items).toHaveLength(1)
-    expect(useMessagesStore().items[0]?.text).toBe('requested by user')
+    expect(pages.error.value).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+  })
+
+  it.each([
+    ['graph', 'rejection', IPC_JOB_CANCELLED_ERROR_CODE],
+    ['graph', 'rejection', CREDENTIAL_STORE_PENDING_CODE],
+    ['refs', 'result', IPC_JOB_CANCELLED_ERROR_CODE],
+    ['refs', 'result', CREDENTIAL_STORE_PENDING_CODE],
+    ['refs', 'rejection', IPC_JOB_CANCELLED_ERROR_CODE],
+    ['refs', 'rejection', CREDENTIAL_STORE_PENDING_CODE],
+  ] as const)('drops an interrupted %s %s with code %s', async (source, delivery, code) => {
+    const { pages } = setup()
+    const failure = { code, message: 'History read interrupted' }
+    if (source === 'graph') getCommitGraphPage.mockRejectedValueOnce(failure)
+    else {
+      getCommitGraphPage.mockResolvedValueOnce(respond(page([node(1)], null)))
+      if (delivery === 'result') getCommitGraphRefsPage.mockResolvedValueOnce({ status: 'error', error: failure })
+      else getCommitGraphRefsPage.mockRejectedValueOnce(failure)
+    }
+    expect(await pages.loadMore()).toBe(false)
+    expect(pages.error.value).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+  })
+
+  it.each([
+    ['result', IPC_JOB_CANCELLED_ERROR_CODE],
+    ['result', CREDENTIAL_STORE_PENDING_CODE],
+    ['rejection', IPC_JOB_CANCELLED_ERROR_CODE],
+    ['rejection', CREDENTIAL_STORE_PENDING_CODE],
+  ] as const)('drops an interrupted cancellation %s with code %s', async (delivery, code) => {
+    const { pages } = setup()
+    let finish!: (value: unknown) => void
+    getCommitGraphPage.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const failure = { code, message: 'Cancellation interrupted' }
+    if (delivery === 'result') cancelJob.mockResolvedValueOnce({ status: 'error', error: failure })
+    else cancelJob.mockRejectedValueOnce(failure)
+    const loading = pages.loadMore()
+    await flushPromises()
+    await pages.cancel()
+    expect(pages.error.value).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    finish(respond(page([node(1)], null)))
+    expect(await loading).toBe(false)
   })
 
   it('records a graph-page IPC failure in Messages before showing Retry', async () => {
@@ -76,7 +127,43 @@ describe('history snapshot paging', () => {
       severity: 'error', source: GRAPH_PAGES.errorSource, text: failure.message,
     })])
   })
-  it('removes a graph-page error toast when its repository tab closes', async () => {
+  it.each(['graph', 'refs'] as const)('retries a busy %s page before publishing once at the bound', async source => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    const { pages } = setup()
+    const failure = { code: 'scheduler_saturated', message: `${source} scheduler full` }
+    getCommitGraphPage.mockResolvedValue(source === 'graph'
+      ? { status: 'error', error: failure } : respond(page([node(1)], null)))
+    if (source === 'refs') getCommitGraphRefsPage.mockRejectedValue(failure)
+    const loading = pages.loadMore()
+    await flushPromises()
+    expect(useMessagesStore().items).toHaveLength(0)
+    for (let attempt = 1; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
+      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
+        * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1))
+      if (attempt + 1 < TRANSIENT_READ_RETRY.attempts) expect(useMessagesStore().items).toHaveLength(0)
+    }
+    expect(await loading).toBe(false)
+    const read = source === 'graph' ? getCommitGraphPage : getCommitGraphRefsPage
+    expect(read).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]).toMatchObject({ text: failure.message, count: 1 })
+    expect(useMessagesStore().items[0]?.action).toBeDefined()
+  })
+
+  it('recovers a busy graph page without publishing', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    const { pages } = setup()
+    getCommitGraphPage.mockResolvedValueOnce({ status: 'error', error: { code: 'scheduler_saturated', message: 'Busy' } })
+      .mockResolvedValueOnce(respond(page([node(1)], null)))
+    const loading = pages.loadMore()
+    await flushPromises()
+    expect(useMessagesStore().items).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs)
+    expect(await loading).toBe(true)
+    expect(getCommitGraphPage).toHaveBeenCalledTimes(2)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+  it('retains a graph-page error toast when its repository tab closes', async () => {
     const path = '/repo'
     const tab = useWorkspaceStore().openRepositoryTab(path)
     const { pages } = setup([], path)
@@ -84,11 +171,203 @@ describe('history snapshot paging', () => {
     getCommitGraphPage.mockResolvedValueOnce({ status: 'error', error: failure })
 
     expect(await pages.loadMore()).toBe(false)
-    expect(useToastStore().items.map(toast => toast.key)).toEqual([`history-pages:${path}`])
+    const keys = useToastStore().items.map(toast => toast.key)
+    expect(keys).toHaveLength(1)
+    expect(keys[0]).toMatch(/^history-pages:/)
 
     useRepositoryNavigation().closeTab(tab)
 
-    expect(useToastStore().items).toHaveLength(0)
+    expect(useToastStore().items.map(toast => toast.key)).toEqual(keys)
+  })
+  it.each(['tab', 'tab epoch', 'load generation', 'filter', 'pin'] as const)('retains a failed page when another %s scope in the same repository succeeds', async selection => {
+    const { repository, pages } = setup()
+    repository.activeTabId = 'first-tab'
+    getCommitGraphPage.mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'First scope failed' } })
+      .mockResolvedValueOnce(respond(page([node(2)], null)))
+      .mockResolvedValueOnce(respond(page([node(3)], null)))
+    expect(await pages.loadMore()).toBe(false)
+    const message = useMessagesStore().items.find(item => item.text === 'First scope failed')
+    const failure = useBackgroundTasksStore().failures.find(item => item.message === 'First scope failed')
+    expect(message).toBeDefined()
+    expect(message?.key).toMatch(/^history-pages:\[/)
+    expect(failure).toBeDefined()
+    if (selection === 'tab') repository.activeTabId = 'second-tab'
+    else if (selection === 'tab epoch') repository.activeTabEpoch += 1
+    else if (selection === 'load generation') repository.loadGeneration += 1
+    else if (selection === 'filter') seedGraphFilter('/repo', { hiddenRefs: ['refs/heads/main'], soloRef: null })
+    else seedGraphPin('/repo', 'refs/heads/main')
+    if (selection !== 'filter' && selection !== 'pin') expect(await pages.loadMore()).toBe(true)
+    else await flushPromises()
+    expect(repository.commitGraph).toHaveLength(1)
+    expect(getCommitGraphPage).toHaveBeenCalledTimes(2)
+    expect(useMessagesStore().items.some(item => item.id === message?.id)).toBe(true)
+    expect(useBackgroundTasksStore().failures.some(item => item.id === failure?.id)).toBe(true)
+    expect(message?.action?.disabled?.()).toBe(false)
+    await useMessagesStore().act(message!.id)
+    expect(getCommitGraphPage).toHaveBeenCalledTimes(3)
+    expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(3).sha])
+    expect(useMessagesStore().items.some(item => item.id === message?.id)).toBe(false)
+    expect(useBackgroundTasksStore().failures.some(item => item.id === failure?.id)).toBe(false)
+  })
+  it('keeps a retained page-two failure until Retry reads page two in the new scope', async () => {
+    const { repository, pages } = setup()
+    const messages = useMessagesStore()
+    const backgroundTasks = useBackgroundTasksStore()
+    let completeSecond!: (value: unknown) => void
+    getCommitGraphPage.mockResolvedValueOnce(respond(page([node(1)], 'page-2')))
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'Page two failed' } })
+      .mockResolvedValueOnce(respond(page([node(2)], 'page-2', 'snapshot-b')))
+      .mockImplementationOnce(() => new Promise(resolve => { completeSecond = resolve }))
+    expect(await pages.loadMore()).toBe(true)
+    expect(await pages.loadMore()).toBe(false)
+    expect(messages.items).toHaveLength(1)
+    expect(backgroundTasks.failures).toHaveLength(1)
+    const retained = messages.items[0]!
+    const failureId = backgroundTasks.failures[0]!.id
+
+    repository.activeTabId = 'new-tab'
+    const retry = messages.act(retained.id)
+    await vi.waitFor(() => expect(getCommitGraphPage).toHaveBeenCalledTimes(4))
+    expect(getCommitGraphPage.mock.calls[3]?.[1].cursor).toEqual({ snapshotId: 'snapshot-b', position: 'page-2' })
+    expect(messages.items.map(item => item.id)).toContain(retained.id)
+    expect(backgroundTasks.failures.map(item => item.id)).toContain(failureId)
+
+    completeSecond(respond(page([node(3)], null, 'snapshot-b')))
+    await retry
+    expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(2).sha, node(3).sha])
+    expect(messages.items).toHaveLength(0)
+    expect(backgroundTasks.failures).toHaveLength(0)
+  })
+  it.each([false, true])('retains a page-two failure when a one-page new scope is preloaded: %s', async preload => {
+    const { repository, pages } = setup()
+    const messages = useMessagesStore()
+    const backgroundTasks = useBackgroundTasksStore()
+    getCommitGraphPage.mockResolvedValueOnce(respond(page([node(1)], 'page-2')))
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'Page two failed' } })
+      .mockResolvedValueOnce(respond(page([node(2)], null, 'snapshot-b')))
+      .mockResolvedValueOnce(respond(page([node(3)], null, 'snapshot-c')))
+    expect(await pages.loadMore()).toBe(true)
+    expect(await pages.loadMore()).toBe(false)
+    expect(messages.items).toHaveLength(1)
+    expect(backgroundTasks.failures).toHaveLength(1)
+    const retained = messages.items[0]!
+    const failureId = backgroundTasks.failures[0]!.id
+
+    repository.activeTabId = 'new-tab'
+    if (preload) expect(await pages.loadMore()).toBe(true)
+    await messages.act(retained.id)
+
+    expect(getCommitGraphPage).toHaveBeenCalledTimes(preload ? 4 : 3)
+    expect(getCommitGraphPage.mock.lastCall?.[1].cursor).toBeNull()
+    expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(preload ? 3 : 2).sha])
+    expect(messages.items.map(item => item.id)).toEqual([retained.id])
+    expect(backgroundTasks.failures.map(item => item.id)).toEqual([failureId])
+  })
+  it('retries a retained graph failure after reopening its repository', async () => {
+    const { repository, pages } = setup()
+    const messages = useMessagesStore()
+    getCommitGraphPage.mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'First read failed' } })
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'Second read failed' } })
+      .mockResolvedValueOnce(respond(page([node(1)], null)))
+    expect(await pages.loadMore()).toBe(false)
+    const failed = messages.items[0]
+    expect(failed).toBeDefined()
+    const retryAvailable = computed(() => failed?.action?.disabled?.() === false)
+    scopes.at(-1)?.stop()
+    repository.repoPath = '/other-repo'
+    repository.activeTabId = 'other-tab'
+    setup([], '/other-repo')
+    expect(retryAvailable.value).toBe(false)
+    scopes.at(-1)?.stop()
+    repository.activeTabId = 'reopened-tab'
+    const reopened = setup([], '/repo').pages
+    expect(retryAvailable.value).toBe(true)
+    expect(await reopened.loadMore()).toBe(false)
+    expect(messages.items).toHaveLength(2)
+    const reopenedFailure = messages.items.find(item => item.text === 'Second read failed')
+    expect(reopenedFailure?.id).not.toBe(failed?.id)
+    expect(reopenedFailure?.key).not.toBe(failed?.key)
+    await messages.act(failed!.id)
+    expect(getCommitGraphPage).toHaveBeenCalledTimes(3)
+    expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(1).sha])
+    expect(messages.items).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+  })
+  it('retries cancellation against the job that failed', async () => {
+    const { pages } = setup()
+    let finish!: (value: unknown) => void
+    getCommitGraphPage.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    cancelJob.mockResolvedValueOnce({ status: 'error', error: { code: 'ipc', message: 'Cancellation failed' } })
+      .mockRejectedValueOnce({ code: IPC_JOB_CANCELLED_ERROR_CODE, message: 'Cancellation completed' })
+    const loading = pages.loadMore()
+    await flushPromises()
+    const job = getCommitGraphPage.mock.calls[0]?.[2]
+    await pages.cancel()
+    const message = useMessagesStore().items.find(item => item.text === 'Cancellation failed')
+    expect(message?.action).toBeDefined()
+    expect(useBackgroundTasksStore().failures.some(item => item.message === 'Cancellation failed')).toBe(true)
+    await useMessagesStore().act(message!.id)
+    expect(cancelJob).toHaveBeenCalledTimes(2)
+    expect(cancelJob).toHaveBeenLastCalledWith({ job, reason: 'requestedByUser' })
+    expect(useMessagesStore().items.some(item => item.id === message?.id)).toBe(false)
+    expect(useBackgroundTasksStore().failures.some(item => item.message === 'Cancellation failed')).toBe(false)
+    finish(respond(page([node(1)], null)))
+    expect(await loading).toBe(false)
+  })
+  it('retries a failed cancellation after a new graph request starts', async () => {
+    const { pages } = setup()
+    let finish!: (value: unknown) => void
+    getCommitGraphPage.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+      .mockResolvedValueOnce(respond(page([node(2)], null)))
+    cancelJob.mockResolvedValueOnce({ status: 'error', error: { code: 'ipc', message: 'Cancellation failed' } })
+      .mockResolvedValueOnce({ status: 'ok', data: {} })
+    const loading = pages.loadMore()
+    await flushPromises()
+    const job = getCommitGraphPage.mock.calls[0]?.[2]
+    await pages.cancel()
+    const messages = useMessagesStore()
+    const message = messages.items.find(item => item.text === 'Cancellation failed')
+    expect(message).toBeDefined()
+    expect(await pages.loadMore()).toBe(true)
+    expect(message?.action?.disabled?.()).toBe(false)
+    expect(useBackgroundTasksStore().failures.find(item => item.message === 'Cancellation failed')?.retry?.available()).toBe(true)
+    await messages.act(message!.id)
+    expect(cancelJob).toHaveBeenLastCalledWith({ job, reason: 'requestedByUser' })
+    expect(messages.items.some(item => item.id === message?.id)).toBe(false)
+    expect(useBackgroundTasksStore().failures.some(item => item.message === 'Cancellation failed')).toBe(false)
+    finish(respond(page([node(1)], null)))
+    expect(await loading).toBe(false)
+  })
+  it('retries a failed cancellation after its graph owner unmounts', async () => {
+    const { repository, pages } = setup()
+    let finish!: (value: unknown) => void
+    getCommitGraphPage.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    cancelJob.mockResolvedValueOnce({ status: 'error', error: { code: 'ipc', message: 'Cancellation failed' } })
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'ipc', message: 'Cancellation still failed' } })
+      .mockResolvedValueOnce({ status: 'ok', data: {} })
+    const loading = pages.loadMore()
+    await flushPromises()
+    const job = getCommitGraphPage.mock.calls[0]?.[2]
+    await pages.cancel()
+    const messages = useMessagesStore()
+    const message = messages.items.find(item => item.text === 'Cancellation failed')
+    const failure = useBackgroundTasksStore().failures.find(item => item.message === 'Cancellation failed')
+    expect(message).toBeDefined()
+    expect(failure).toBeDefined()
+    scopes.at(-1)?.stop()
+    repository.repoPath = '/other-repo'
+    expect(message?.action?.disabled?.()).toBe(false)
+    expect(failure?.retry?.available()).toBe(true)
+    await messages.act(message!.id)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]).toMatchObject({ id: message?.id, text: 'Cancellation still failed' })
+    await messages.act(message!.id)
+    expect(cancelJob).toHaveBeenCalledTimes(3)
+    expect(cancelJob).toHaveBeenLastCalledWith({ job, reason: 'requestedByUser' })
+    expect(messages.items).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures.some(item => item.id === failure?.id)).toBe(false)
+    finish(respond(page([node(1)], null)))
+    expect(await loading).toBe(false)
   })
   it('pages portable remote history with embedded refs without requesting desktop refs', async () => {
     const first = node(1)

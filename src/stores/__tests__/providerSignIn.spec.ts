@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useProvidersStore } from '@/stores/providers'
 import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
 import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import type { ProviderAccountView, ProviderSignInStatus } from '@/types/generated/bindings'
@@ -58,15 +59,14 @@ describe('browser sign-in lifecycle', () => {
     commands.beginProviderSignIn.mockResolvedValueOnce({ status: 'ok', data: status('connected') })
 
     await store.loadAccounts()
-    expect(messages.items.filter(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)).toHaveLength(2)
+    expect(messages.items.filter(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)).toHaveLength(0)
+    expect(useBackgroundTasksStore().queued.map(task => task.identityKey)).toEqual([account.connectionId, otherConnectionId])
     await store.startSignIn('gitHub', 'full')
 
     expect(store.unavailable.map(item => item.connectionId)).toEqual([otherConnectionId])
-    expect(messages.items.map(item => item.key)).toEqual([`provider-account:${otherConnectionId}`])
-    expect(toasts.items.map(item => item.key)).toEqual([`provider-account:${otherConnectionId}`])
-    expect(messages.credentialStoreReportedAccounts).not.toContain(account.connectionId)
-    expect(messages.credentialStoreReportedAccounts).toContain(otherConnectionId)
-    expect(messages.credentialStoreReported).toBe(true)
+    expect(messages.items).toHaveLength(0)
+    expect(toasts.items).toHaveLength(0)
+    expect(useBackgroundTasksStore().queued.map(task => task.identityKey)).toEqual([otherConnectionId])
   })
 
   it('serializes begin requests and cancels a late attempt after the form closes', async () => {
@@ -104,7 +104,7 @@ describe('browser sign-in lifecycle', () => {
     await vi.advanceTimersByTimeAsync(1000)
     await starting
     expect(store.error).toBe('IPC unavailable')
-    expect(useMessagesStore().items.filter(item => item.key === 'provider-account:sign-in-poll')).toHaveLength(1)
+    expect(useMessagesStore().items.filter(item => item.key === JSON.stringify(['provider-account', 'sign-in-poll', 'attempt-a']))).toHaveLength(1)
     expect(store.signIn?.attemptId).toBe('attempt-a')
     expect(store.signingIn).toBe(true)
     commands.cancelProviderSignIn.mockResolvedValue({ status: 'ok', data: status('cancelled') })
@@ -119,7 +119,7 @@ describe('browser sign-in lifecycle', () => {
     await store.cancelSignIn()
     expect(store.signIn?.state).toBe('exchanging')
     expect(store.error).toBe('IPC disconnected')
-    expect(useMessagesStore().items.filter(item => item.key === 'provider-account:sign-in-cancel')).toHaveLength(1)
+    expect(useMessagesStore().items.filter(item => item.key === JSON.stringify(['provider-account', 'sign-in-cancel', 'attempt-a']))).toHaveLength(1)
     expect(store.signInCancelling).toBe(false)
   })
 

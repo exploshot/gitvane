@@ -78,7 +78,8 @@ async function loadStructuralMergeSetting(path: string | null): Promise<void> {
   osSandboxError.value = false
   if (path === null) return
   const current = () => repoPath.value === path && request === settingsReadGeneration
-  const setting = await repository.readRepositorySettings(path, current)
+  const setting = await repository.readRepositorySettings(path, current,
+    () => { if (current()) void loadStructuralMergeSetting(path) })
   if (current()) {
     structuralMergeEnabled.value = setting?.structuralMergeEnabled ?? null
     osSandboxAgentsEnabled.value = setting?.osSandboxAgentsEnabled ?? null
@@ -89,16 +90,13 @@ async function loadStructuralMergeSetting(path: string | null): Promise<void> {
 async function toggleOsSandboxAgents(): Promise<void> {
   const path = repoPath.value
   if (path === null || osSandboxPending.value) return
-  if (osSandboxError.value) {
-    await loadStructuralMergeSetting(path)
-    return
-  }
   if (osSandboxAgentsEnabled.value === null) return
   const owner = settingsOwnerGeneration
   const current = () => repoPath.value === path && owner === settingsOwnerGeneration
   osSandboxPending.value = true
   try {
-    const enabled = await repository.setRepositoryOsSandboxAgents(path, !osSandboxAgentsEnabled.value, current)
+    const enabled = await repository.setRepositoryOsSandboxAgents(path, !osSandboxAgentsEnabled.value, current,
+      () => { if (current()) void toggleOsSandboxAgents() })
     if (current()) {
       osSandboxAgentsEnabled.value = enabled ?? osSandboxAgentsEnabled.value
       osSandboxError.value = enabled === null
@@ -110,16 +108,13 @@ async function toggleOsSandboxAgents(): Promise<void> {
 async function toggleStructuralMergeSetting(): Promise<void> {
   const path = repoPath.value
   if (path === null || structuralMergePending.value) return
-  if (structuralMergeError.value) {
-    await loadStructuralMergeSetting(path)
-    return
-  }
   if (structuralMergeEnabled.value === null) return
   const owner = settingsOwnerGeneration
   const current = () => repoPath.value === path && owner === settingsOwnerGeneration
   structuralMergePending.value = true
   try {
-    const enabled = await repository.setRepositoryStructuralMerge(path, !structuralMergeEnabled.value, current)
+    const enabled = await repository.setRepositoryStructuralMerge(path, !structuralMergeEnabled.value, current,
+      () => { if (current()) void toggleStructuralMergeSetting() })
     if (current()) {
       structuralMergeEnabled.value = enabled ?? structuralMergeEnabled.value
       structuralMergeError.value = enabled === null
@@ -170,7 +165,7 @@ watch(tab, selected => {
         <dt>{{ copy.path }}</dt><dd>{{ displayRepositoryPath }}</dd>
         <dt>{{ copy.branch }}</dt><dd>{{ loadState === 'error' || branchLoadError ? '' : !branchesLoaded ? '' : currentBranch?.name ?? copy.detached }}</dd>
         <dt>{{ copy.remotes }}</dt><dd>{{ loadState === 'error' || branchLoadError || remoteEntriesError ? '' : !remoteEntriesLoaded ? '' : remoteEntries.length ? remoteEntries.map(remote => remote.name).join(', ') : copy.noRemotes }}</dd>
-        <dt>{{ copy.structuralMerge }}</dt><dd><GcButton type="button" data-ui="repo.settings.structural-merge" :aria-pressed="structuralMergeEnabled === true" :disabled="structuralMergePending || structuralMergeEnabled === null && !structuralMergeError" @click="toggleStructuralMergeSetting">{{ structuralMergeError ? copy.retry : structuralMergeEnabled === null ? copy.structuralMergeLoading : structuralMergeEnabled ? copy.structuralMergeEnabled : copy.structuralMergeDisabled }}</GcButton></dd>
+        <dt>{{ copy.structuralMerge }}</dt><dd><GcButton v-if="structuralMergeEnabled !== null" type="button" data-ui="repo.settings.structural-merge" :aria-pressed="structuralMergeEnabled === true" :disabled="structuralMergePending || structuralMergeError" @click="toggleStructuralMergeSetting">{{ structuralMergeEnabled ? copy.structuralMergeEnabled : copy.structuralMergeDisabled }}</GcButton></dd>
       </dl>
       <template v-else-if="tab === 'integrations'">
         <div v-if="loadState === 'error' || branchLoadError || remoteEntriesError" />
@@ -181,7 +176,7 @@ watch(tab, selected => {
       </template>
       <div v-else-if="tab === 'agents'">
         <p>{{ copy.osSandboxAgentsDescription }}</p>
-        <GcButton type="button" data-ui="repo.settings.os-sandbox-agents" :aria-pressed="osSandboxAgentsEnabled === true" :disabled="osSandboxPending || osSandboxAgentsEnabled === null && !osSandboxError" @click="toggleOsSandboxAgents">{{ osSandboxError ? copy.retry : osSandboxAgentsEnabled === null ? copy.osSandboxAgentsLoading : osSandboxAgentsEnabled ? copy.osSandboxAgentsEnabled : copy.osSandboxAgentsDisabled }}</GcButton>
+        <GcButton v-if="osSandboxAgentsEnabled !== null" type="button" data-ui="repo.settings.os-sandbox-agents" :aria-pressed="osSandboxAgentsEnabled === true" :disabled="osSandboxPending || osSandboxError" @click="toggleOsSandboxAgents">{{ osSandboxAgentsEnabled ? copy.osSandboxAgentsEnabled : copy.osSandboxAgentsDisabled }}</GcButton>
       </div>
       <GcEmptyState v-else-if="tab === 'rules'" data-ui="repo.settings.rules.unavailable" role="status" icon="settings" :line="copy.rulesUnavailable" />
       <GcRepositorySubmoduleSettings

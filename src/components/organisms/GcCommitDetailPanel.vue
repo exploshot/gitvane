@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
-import GcButton from '@/components/atoms/GcButton.vue'
 import GcIssueText from '@/components/molecules/GcIssueText.vue'
 import { storeToRefs } from 'pinia'
 import { computed, onScopeDispose, ref, watch } from 'vue'
@@ -29,6 +28,7 @@ import { REPOSITORY_INSPECTOR_COPY } from '@/constants/repositoryInspector'
 import { useRepositoryStore } from '@/stores/repository'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
 import { errorMessage } from '@/utils/ipcError'
 
 const props = withDefaults(defineProps<{ now: number; inlineDiff?: boolean; scrollContainer?: HTMLElement | null }>(), { inlineDiff: true })
@@ -40,6 +40,9 @@ const historyPurge = useHistoryPurgeStore()
 const toasts = useToastStore()
 function reportHashCopyFailure(sha: string): void {
   toasts.show({ key: `commit-hash:${sha}`, kind: 'error', message: COMMIT_HASH_COPY.failed })
+}
+function dismissHashCopyFailure(sha: string): void {
+  useMessagesStore().dismissKey(`commit-hash:${sha}`)
 }
 const {
   selectedCommit, selectedSha, selectedPath, selectedDiffFile,
@@ -121,8 +124,9 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
   else if (action === 'copy-path') {
     try {
       await navigator.clipboard.writeText(path)
+      useMessagesStore().dismissKey(`commit-file-copy-path:${path}`)
     } catch (reason: unknown) {
-      toasts.show({ key: 'commit-file-copy-path', kind: 'error', message: errorMessage(reason, CONTEXT_MENU_COPY.copyPathFailed) })
+      toasts.show({ key: `commit-file-copy-path:${path}`, kind: 'error', message: errorMessage(reason, CONTEXT_MENU_COPY.copyPathFailed) })
     }
   }
   else if (action === 'purge-history' && store.repoPath !== null) historyPurge.open(store.repoPath, [path])
@@ -165,6 +169,7 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
                 :sha="selectedCommit.sha"
                 @navigate="emit('navigate', $event)"
                 @copy-failure="reportHashCopyFailure"
+                @copy-success="dismissHashCopyFailure"
               />
             </dd>
           </div>
@@ -186,6 +191,7 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
                 :explanation="index === 0 ? COMMIT_HASH_COPY.previousHint : COMMIT_HASH_COPY.mergedHint"
                 @navigate="emit('navigate', $event)"
                 @copy-failure="reportHashCopyFailure"
+                @copy-success="dismissHashCopyFailure"
               />
             </dd>
           </div>
@@ -227,7 +233,6 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
         v-else-if="commitDiffError !== null && pathedFiles.length === 0"
         class="px-gc-16 py-gc-12 text-gc-12"
       >
-        <GcButton size="text" variant="link" type="button" data-commit-diff-retry class="ml-gc-8" @click="store.retryCommitDiff()">{{ REPOSITORY_COPY.retry }}</GcButton>
       </p>
       <GcEmptyState
         v-else-if="pathedFiles.length === 0"
@@ -250,7 +255,6 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
           v-if="commitDiffError !== null"
           class="px-gc-16 text-gc-12"
         >
-          <GcButton size="text" variant="link" type="button" data-commit-diff-retry class="ml-gc-8" :disabled="commitDiffLoadState === 'loading'" @click="store.retryCommitDiff()">{{ REPOSITORY_COPY.retry }}</GcButton>
         </p>
         <div class="py-gc-6" data-diff-stats-list>
           <GcContextMenu

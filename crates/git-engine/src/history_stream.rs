@@ -20,6 +20,7 @@ const INVALID_COMMITTER: &str = "history commit has an invalid committer timesta
 const UNDATED_TIMESTAMP: i64 = 0;
 const OVERSIZED_COMMIT: &str = "history commit exceeds the bounded batch payload";
 const MAX_TIP_REACHABILITY_CHECKS: usize = 4_096;
+const MAX_REF_CAPTURE_ATTEMPTS: usize = 4;
 
 #[derive(Debug, Clone)]
 pub struct CommitHistorySnapshot {
@@ -145,29 +146,47 @@ pub fn capture_commit_history_snapshot<F>(
 where
     F: FnMut() -> Result<(), Error>,
 {
-    checkpoint()?;
-    let before = capture_commit_graph_refs_filtered(repo_path, None)?;
-    checkpoint()?;
-    let selected = match filter {
-        Some(filter) => capture_commit_graph_refs_filtered(repo_path, Some(filter))?,
-        None => before.clone(),
-    };
-    checkpoint()?;
-    let after = capture_commit_graph_refs_filtered(repo_path, None)?;
-    let before_tips =
-        before.tips().iter().map(|tip| (tip.name(), tip.target_oid())).collect::<HashSet<_>>();
-    if before != after
-        || selected.tips().iter().any(|tip| {
-            !before_tips.contains(&(tip.name(), tip.target_oid()))
-                && !filter.and_then(|value| value.solo_ref.as_deref()).is_some_and(|solo| {
-                    crate::validation::is_canonical_oid(solo)
-                        && tip.name() == solo
-                        && tip.target_oid() == solo
-                })
-        })
-    {
-        return Err(invalid(CHANGED_REFS));
+    for attempt in 0..MAX_REF_CAPTURE_ATTEMPTS {
+        checkpoint()?;
+        let before = capture_commit_graph_refs_filtered(repo_path, None)?;
+        checkpoint()?;
+        let selected = match filter {
+            Some(filter) => capture_commit_graph_refs_filtered(repo_path, Some(filter))?,
+            None => before.clone(),
+        };
+        checkpoint()?;
+        let after = capture_commit_graph_refs_filtered(repo_path, None)?;
+        let before_tips =
+            before.tips().iter().map(|tip| (tip.name(), tip.target_oid())).collect::<HashSet<_>>();
+        if before != after
+            || selected.tips().iter().any(|tip| {
+                !before_tips.contains(&(tip.name(), tip.target_oid()))
+                    && !filter.and_then(|value| value.solo_ref.as_deref()).is_some_and(|solo| {
+                        crate::validation::is_canonical_oid(solo)
+                            && tip.name() == solo
+                            && tip.target_oid() == solo
+                    })
+            })
+        {
+            if attempt + 1 == MAX_REF_CAPTURE_ATTEMPTS {
+                return Err(invalid(CHANGED_REFS));
+            }
+            continue;
+        }
+        return captured_snapshot(before, selected, filter, &mut checkpoint);
     }
+    Err(invalid(CHANGED_REFS))
+}
+
+fn captured_snapshot<F>(
+    before: CommitGraphRefSnapshot,
+    selected: CommitGraphRefSnapshot,
+    filter: Option<&GraphSeedFilter>,
+    checkpoint: &mut F,
+) -> Result<CommitHistorySnapshot, Error>
+where
+    F: FnMut() -> Result<(), Error>,
+{
     let mut shallow = selected.shallow_boundaries().collect::<Vec<_>>();
     shallow.sort_unstable();
     let mut hidden =

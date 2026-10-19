@@ -1,10 +1,10 @@
 import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
-import { toIpcError } from '@/utils/ipcError'
+import { isTransientBusy, toIpcError } from '@/utils/ipcError'
 import { Channel } from '@tauri-apps/api/core'
 import { commands, commandsForOwner } from '@/api/ipcCommands'
 import { isSuperseded } from '@/utils/superseded'
 import type { Superseded } from '@/utils/superseded'
-import { REVIEW_ANALYSIS_COPY, REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS, REVIEW_NODE_EXPANSION_BATCH_LIMIT } from '@/constants/reviewAnalysis'
+import { REVIEW_ANALYSIS_COPY, REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS, REVIEW_NODE_EXPANSION_BATCH_LIMIT, REVIEW_READ_BUSY_BACKOFF_MS, REVIEW_READ_BUSY_MAX_ATTEMPTS, REVIEW_READ_BUSY_RETRY_MULTIPLIER } from '@/constants/reviewAnalysis'
 import type {
   InboxRanking,
   JobId,
@@ -100,6 +100,17 @@ function exactDiff(value: unknown): value is DiffFile {
 
 export class ReviewAnalysisApiError extends IpcApiError {}
 
+async function withTransientReviewRead<T>(read: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await read()
+    } catch (reason: unknown) {
+      if (!isTransientBusy(reason) || attempt === REVIEW_READ_BUSY_MAX_ATTEMPTS) throw reason
+      await new Promise<void>(resolve => { setTimeout(resolve, REVIEW_READ_BUSY_BACKOFF_MS * REVIEW_READ_BUSY_RETRY_MULTIPLIER ** (attempt - 1)) })
+    }
+  }
+}
+
 function requestError(reason: unknown): ReviewAnalysisApiError {
   if (reason instanceof ReviewAnalysisApiError) return reason
   if (reason instanceof IpcApiError) return new ReviewAnalysisApiError(reason.ipcError)
@@ -172,10 +183,10 @@ export async function getReviewAnalysisManifest(
   review: WorkspaceReview,
   onProgress: (progress: ReviewRepositoryProgress) => void,
 ): Promise<ReviewAnalysisManifest | null> {
-  const value = unwrapIpc(
+  const value = await withTransientReviewRead(async () => unwrapIpc(
     await withProgressDeadline(progress => commands.getReviewAnalysisManifest(review, progress), onProgress),
     ReviewAnalysisApiError,
-  )
+  ))
   return value === null ? null : validated(value, manifest)
 }
 
@@ -184,18 +195,20 @@ export async function getReviewAnalysisPage(
   ordinal: number,
   onProgress: (progress: ReviewRepositoryProgress) => void = () => {},
 ): Promise<ReviewAnalysisPage | null> {
-  return unwrapIpc(
+  return withTransientReviewRead(async () => unwrapIpc(
     await withProgressDeadline(progress => commands.getReviewAnalysisPage(review, ordinal, progress), onProgress),
     ReviewAnalysisApiError,
-  )
+  ))
 }
 
 export async function getReviewPrecomputeProgress(review: WorkspaceReview, headOid: string): Promise<ReviewRepositoryProgress | null> {
-  return unwrapIpc(await withRequestDeadline(() => commands.getReviewPrecomputeProgress(review, headOid)), ReviewAnalysisApiError)
+  return withTransientReviewRead(async () => unwrapIpc(
+    await withRequestDeadline(() => commands.getReviewPrecomputeProgress(review, headOid)), ReviewAnalysisApiError))
 }
 
 export async function getReviewDensity(providerAccountId: string): Promise<ReviewDensity | null> {
-  const value = unwrapIpc(await withRequestDeadline(() => commands.getReviewDensity(providerAccountId)), ReviewAnalysisApiError)
+  const value = await withTransientReviewRead(async () => unwrapIpc(
+    await withRequestDeadline(() => commands.getReviewDensity(providerAccountId)), ReviewAnalysisApiError))
   return value === null ? null : validated(value, density)
 }
 
@@ -204,7 +217,8 @@ export async function setReviewDensity(request: SetReviewDensityRequest): Promis
 }
 
 export async function getReviewNodeExpansions(scope: ReviewAnalysisScope, ordinal: number): Promise<ReviewNodeId[] | null> {
-  const value = unwrapIpc(await withRequestDeadline(() => commands.getReviewNodeExpansions(scope, ordinal)), ReviewAnalysisApiError)
+  const value = await withTransientReviewRead(async () => unwrapIpc(
+    await withRequestDeadline(() => commands.getReviewNodeExpansions(scope, ordinal)), ReviewAnalysisApiError))
   return value === null ? null : validated(value, (candidate): candidate is ReviewNodeId[] => Array.isArray(candidate) && candidate.every(node))
 }
 
@@ -230,8 +244,10 @@ export async function rankPullRequestInbox(): Promise<InboxRanking> {
 }
 
 export async function getReviewFileDiff(scope: ReviewAnalysisScope, fileId: string, job: JobId, owner: object): Promise<DiffFile | null | Superseded> {
-  const result = await withRequestDeadline(() => commandsForOwner(owner).getReviewFileDiff(scope, fileId, job))
-  if (isSuperseded(result)) return result
-  const value = unwrapIpc(result, ReviewAnalysisApiError)
-  return value === null ? null : validated(value, exactDiff)
+  return withTransientReviewRead(async () => {
+    const result = await withRequestDeadline(() => commandsForOwner(owner).getReviewFileDiff(scope, fileId, job))
+    if (isSuperseded(result)) return result
+    const value = unwrapIpc(result, ReviewAnalysisApiError)
+    return value === null ? null : validated(value, exactDiff)
+  })
 }

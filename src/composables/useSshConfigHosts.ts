@@ -5,6 +5,7 @@ import { useBackgroundTaskHandle } from '@/composables/useBackgroundTaskHandle'
 import { retryAlways } from '@/stores/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import { useRemoteDiscoveryOperationsStore } from '@/stores/remoteDiscoveryOperations'
+import { isNonFailureOperation, isTransientBusy } from '@/utils/ipcError'
 import type { SshConfigHost } from '@/types/generated/bindings'
 
 export type SshConfigHostsState = 'idle' | 'loading' | 'loaded' | 'error'
@@ -23,6 +24,10 @@ export function useSshConfigHosts(recover?: () => Promise<void>) {
   }
 
   function failLoad(taskId: BackgroundTaskId, message: string, code?: string): void {
+    if (isNonFailureOperation({ code }) || isTransientBusy({ code })) {
+      backgroundTask.abandon(taskId)
+      return
+    }
     backgroundTask.fail(taskId, message, retryAlways(() => { void retry() }), code)
   }
 

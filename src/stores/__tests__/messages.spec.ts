@@ -4,35 +4,48 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { MESSAGE_DEDUPE_WINDOW_MS, MESSAGE_LIMIT } from '@/constants/messages'
 import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
-import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
+import { INDEX_BUSY_ERROR_CODE } from '@/constants/indexedHistory'
+import { REPOSITORY_PROVIDER_LEASE_BUSY_CODE } from '@/constants/savedPrViews'
 
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.useRealTimers()
 })
 
-it.each(['overlap', 'stacks', 'history', 'file-list'])(
-  'records typed %s cancellation at the message bridge', kind => {
+it.each([IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE, CREDENTIAL_STORE_PENDING_CODE])(
+  'drops a typed %s result at the message bridge', code => {
     const messages = useMessagesStore()
     const add = vi.spyOn(messages, 'add')
-    messages.add({ key: kind, failure: { kind, code: IPC_JOB_CANCELLED_ERROR_CODE }, severity: 'error',
-      source: kind, text: 'requested by user' })
+    messages.add({ key: code, failure: { kind: 'operation', code }, severity: 'error',
+      source: 'Operation', text: 'Waiting' })
     expect(add).toHaveBeenCalledOnce()
-    expect(messages.items).toHaveLength(1)
-    expect(useToastStore().items).toHaveLength(1)
+    expect(messages.items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
   },
 )
 
-it('drops a typed superseded failure before the message and toast bridges', () => {
+it('keeps a reported busy failure under its unit identity', () => {
   const messages = useMessagesStore()
-  const add = vi.spyOn(messages, 'add')
-  const id = messages.add({ key: 'history', failure: { kind: 'history', code: IPC_JOB_SUPERSEDED_ERROR_CODE },
-    severity: 'error', source: 'History', text: 'Older history job was superseded' })
-  expect(add).toHaveBeenCalledOnce()
-  expect(id).toBe(0)
-  expect(messages.items).toHaveLength(0)
-  expect(useToastStore().items).toHaveLength(0)
+  messages.add({ key: 'busy-page', failure: { kind: 'review-analysis-page', code: INDEX_BUSY_ERROR_CODE },
+    severity: 'error', source: 'Review plan', text: 'Page remained busy',
+    action: { label: 'Retry', run: async () => {} } })
+  expect(messages.items).toHaveLength(1)
+  expect(messages.items[0]?.failure?.code).toBe(INDEX_BUSY_ERROR_CODE)
+  expect(messages.items[0]?.action).toBeDefined()
+})
+
+it('keeps a warning and a failure for one operation as separate messages', () => {
+  const messages = useMessagesStore()
+  const identity = { kind: 'pr-sync' as const, subject: 'repository-sync' }
+  messages.add({ key: 'repository-sync', identity, severity: 'warning',
+    source: 'Pull requests', text: 'Offline cache' })
+  messages.add({ key: 'repository-sync', identity, failure: { kind: 'pr-sync', code: 'transport' },
+    severity: 'error', source: 'Pull requests', text: 'Sync failed' })
+  expect(messages.items).toHaveLength(2)
+  expect(messages.items.map(item => item.severity)).toEqual(['warning', 'error'])
+  expect(messages.items.map(item => item.count)).toEqual([1, 1])
 })
 
 it('silently releases a rejected superseded message action', async () => {
@@ -48,19 +61,62 @@ it('silently releases a rejected superseded message action', async () => {
   expect(useToastStore().items).toHaveLength(1)
 })
 
-it('records credential store unavailability once for the session across accounts', () => {
+it('keeps one keychain failure per account and re-surfaces a repeated account failure', () => {
   const messages = useMessagesStore()
   for (const account of ['one', 'one', 'two']) messages.add({
     key: 'keychain', failure: { kind: 'provider', code: CREDENTIAL_STORE_UNAVAILABLE_CODE, provider: account },
     severity: 'error', source: 'Provider', text: 'Keychain access is waiting for approval.',
   })
-  expect(messages.items).toHaveLength(1)
-  expect(useToastStore().items).toHaveLength(1)
+  expect(messages.items).toMatchObject([
+    { count: 2, failure: { code: CREDENTIAL_STORE_UNAVAILABLE_CODE, provider: 'one' } },
+    { count: 1, failure: { code: CREDENTIAL_STORE_UNAVAILABLE_CODE, provider: 'two' } },
+  ])
+  expect(useToastStore().items).toHaveLength(2)
+  expect(new Set(messages.items.map(item => item.id)).size).toBe(2)
+  expect(new Set(messages.items.map(item => item.identity.subject)).size).toBe(2)
   messages.clear()
   messages.add({ key: 'again', failure: { kind: 'provider', code: CREDENTIAL_STORE_UNAVAILABLE_CODE, provider: 'one' },
     severity: 'error', source: 'Provider', text: 'Keychain access is waiting for approval.' })
-  expect(messages.items).toHaveLength(0)
+  expect(messages.items).toHaveLength(1)
 })
+
+it('keeps identical coded repository failures separate and repeats only within one repository', () => {
+  const messages = useMessagesStore()
+  for (const repository of ['/first', '/second', '/first']) messages.add({
+    key: 'repository-error', failure: { kind: 'repository-load', code: 'git', repository },
+    severity: 'error', source: 'Repository', text: 'History failed',
+  })
+  expect(messages.items).toHaveLength(2)
+  expect(messages.items.map(item => item.failure?.repository)).toEqual(['/second', '/first'])
+  expect(messages.items.map(item => item.count)).toEqual([1, 2])
+  expect(useToastStore().items).toHaveLength(2)
+})
+
+it('dismisses only the matching failure scope after its operation succeeds', () => {
+  const messages = useMessagesStore()
+  const identity = { kind: 'repository-open' as const, subject: 'load' }
+  for (const repository of ['/first', '/second']) messages.add({ key: 'repository-load', identity,
+    failure: { kind: 'repository-load', code: 'git', repository },
+    severity: 'error', source: 'Repository', text: 'History failed' })
+  expect(messages.items).toHaveLength(2)
+  expect(useToastStore().items).toHaveLength(2)
+
+  messages.dismissIdentity(identity, { kind: 'repository-load', code: 'provider', repository: '/first' })
+
+  expect(messages.items).toMatchObject([{ failure: { repository: '/second' } }])
+  expect(useToastStore().items).toHaveLength(1)
+  expect(useToastStore().items[0]?.key).toBe(messages.items[0]?.key)
+})
+
+it.each([REPOSITORY_PROVIDER_LEASE_BUSY_CODE])(
+  'does not globally discard a forwarded operation refusal %s', code => {
+    const messages = useMessagesStore()
+    messages.add({ key: code, failure: { kind: 'repository-load', code }, severity: 'error',
+      source: 'Repository', text: 'worker busy' })
+    expect(messages.items).toMatchObject([{ failure: { code } }])
+    expect(useToastStore().items).toHaveLength(1)
+  },
+)
 
 it('deduplicates errors within the window and updates one toast', () => {
   vi.useFakeTimers()
@@ -102,6 +158,18 @@ it('raises a new toast for a repeat at the dedupe window boundary and bounds ret
   expect(messages.items).toHaveLength(MESSAGE_LIMIT - 1)
   messages.clear()
   expect(messages.items).toHaveLength(0)
+})
+
+it('retains every unresolved failure beyond the informational display limit', () => {
+  const messages = useMessagesStore()
+  const failures = MESSAGE_LIMIT + 1
+  for (let index = 0; index < failures; index += 1) {
+    messages.add({ key: `failure:${index}`, severity: 'error', source: 'Repository',
+      text: `Failure ${index}`, action: { label: 'Retry', run: async () => {} } })
+  }
+  expect(messages.items).toHaveLength(failures)
+  expect(new Set(messages.items.map(item => item.key)).size).toBe(failures)
+  expect(messages.items.filter(item => item.action?.label === 'Retry')).toHaveLength(failures)
 })
 
 it('shows informational messages in a toast and the footer history', () => {
@@ -153,21 +221,21 @@ it('keeps distinct failure kinds separate despite identical text', () => {
   expect(toasts.items).toHaveLength(2)
 })
 
-it('coalesces one failure across buckets, tasks and call sites', () => {
+it('keeps different failure subjects separate across buckets and call sites', () => {
   const messages = useMessagesStore()
   const toasts = useToastStore()
   for (const key of ['authored', 'reviewRequested', 'sync']) messages.add({
     key, failure: { kind: 'pr-inbox-account', provider: 'github|account-1' },
     severity: 'error', source: key, text: key === 'sync' ? ' Some pull requests could not be refreshed:  provider rate limit reached. ' : 'Some pull requests could not be refreshed: provider rate limit reached.',
   })
-  expect(messages.items).toHaveLength(1)
-  expect(messages.items[0]?.count).toBe(3)
-  expect(toasts.items).toHaveLength(1)
+  expect(messages.items).toHaveLength(3)
+  expect(messages.items.map(item => item.count)).toEqual([1, 1, 1])
+  expect(toasts.items).toHaveLength(3)
   messages.add({ key: 'issues-background', failure: { kind: 'issues', repository: '/repo' }, severity: 'error', source: 'Loading issues', text: 'Could not load repository issues.' })
   toasts.show({ key: 'issues-operation', kind: 'error', failure: { kind: 'issues', repository: '/repo' }, message: 'Could not load repository issues.' })
-  expect(messages.items).toHaveLength(2)
-  expect(messages.items[1]?.count).toBe(2)
-  expect(toasts.items).toHaveLength(2)
+  expect(messages.items).toHaveLength(5)
+  expect(messages.items.slice(3).map(item => item.count)).toEqual([1, 1])
+  expect(toasts.items).toHaveLength(5)
 })
 
 it('updates the failure code when one account refresh fails again', () => {
@@ -201,7 +269,7 @@ it('increments a repeated key even when its text or severity changes', () => {
   expect(messages.items[0]).toMatchObject({ count: 2, severity: 'error', text: 'Still unavailable' })
 })
 
-it('updates one message and one toast for a repeated source identity', () => {
+it('updates one message and re-surfaces a toast for a repeated source identity', () => {
   vi.useFakeTimers()
   const messages = useMessagesStore()
   const toasts = useToastStore()
@@ -215,14 +283,14 @@ it('updates one message and one toast for a repeated source identity', () => {
   expect(messages.items).toHaveLength(1)
   expect(messages.items[0]).toMatchObject({ id: messageId, count: 2, text: 'Second failure' })
   expect(toasts.items).toHaveLength(1)
-  expect(toasts.items[0]?.id).toBe(toastId)
-  expect(toasts.sequence).toBe(toastId)
-  toasts.dismiss(toastId!)
+  expect(toasts.items[0]?.id).not.toBe(toastId)
+  expect(toasts.sequence).toBe(toastId! + 1)
+  toasts.dismiss(toasts.items[0]!.id)
   messages.add({ key: 'third', identity: { kind: 'component-progress', subject: '/linked' },
     severity: 'error', source: 'Worktree', text: 'Third failure' })
   expect(messages.items).toMatchObject([{ id: messageId, count: 3, text: 'Third failure' }])
   expect(toasts.items).toMatchObject([{ key: 'first', message: 'Third failure (Repeated 3 times)' }])
-  expect(toasts.sequence).toBe(toastId! + 1)
+  expect(toasts.sequence).toBe(toastId! + 2)
 })
 
 it('keeps one entry and raises a new toast when an identity returns after dismissal', () => {
@@ -249,24 +317,23 @@ it('journals a store error toast once with a typed source identity', () => {
   expect(messages.items).toMatchObject([{ identity: { kind: 'toast', subject: 'repository:load' }, detail: 'index locked' }])
 })
 
-it('collapses identical codes and messages across call sites into one toast', () => {
+it('keeps distinct operations separate when codes and messages match', () => {
   const messages = useMessagesStore()
   const toasts = useToastStore()
   for (const key of ['status', 'graph', 'branches']) messages.add({ key,
     failure: { kind: key, code: 'git' }, severity: 'error',
     source: key, text: 'Repository access is unavailable in this session.' })
-  expect(messages.items).toHaveLength(1)
-  expect(messages.items[0]?.count).toBe(3)
-  expect(toasts.items).toHaveLength(1)
-  expect(toasts.items[0]?.message).toContain('Repeated 3 times')
+  expect(messages.items).toHaveLength(3)
+  expect(messages.items.map(item => item.count)).toEqual([1, 1, 1])
+  expect(toasts.items).toHaveLength(3)
 })
 
 it('drops a stale action when a later failure on the same key has a different code', () => {
   const messages = useMessagesStore()
   const run = vi.fn(async () => {})
   messages.add({
-    key: 'inbox:account', failure: { kind: 'provider', code: 'credential_pending', provider: 'account' },
-    severity: 'error', source: 'Provider', text: 'Waiting for keychain approval.', action: { label: 'Retry', run },
+    key: 'inbox:account', failure: { kind: 'provider', code: 'store', provider: 'account' },
+    severity: 'error', source: 'Provider', text: 'Storage unavailable.', action: { label: 'Retry', run },
   })
   messages.add({
     key: 'inbox:account', failure: { kind: 'provider', code: 'network', provider: 'account' },

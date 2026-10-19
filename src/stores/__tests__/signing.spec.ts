@@ -33,4 +33,17 @@ describe('signing store', () => {
     expect(useMessagesStore().items).toHaveLength(1)
     expect(useMessagesStore().items[0]?.severity).toBe('error')
   })
+
+  it('dismisses a signing load failure only after the same repository loads', async () => {
+    invoke.mockRejectedValueOnce(new Error('first failed'))
+      .mockRejectedValueOnce(new Error('second failed'))
+      .mockResolvedValueOnce({ global: {}, effective: null })
+    const signing = useSigningStore()
+    await signing.load('/first')
+    await signing.load('/second')
+    await signing.load('/first')
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.key).toBe('["signing-load","/second"]')
+  })
 })

@@ -21,12 +21,13 @@ import {
   REMOTE_CONNECT_PORT, SSH_CONFIG_PORT, SSH_HOST_FILTER_MIN_COUNT,
 } from '@/constants/remoteConnect'
 import { REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
+import { REMOTE_SESSION_UNAVAILABLE_ERROR_CODE } from '@/constants/repositoryRefresh'
 import { useRemoteCloneStore } from '@/stores/remoteClone'
 import { hasFailedBundleVerification, useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
 import { useMessagesStore } from '@/stores/messages'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { errorMessage } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
 import type { RemoteConnectDraft, RemoteConnectValidationField } from '@/stores/remoteConnections'
 import type { SshConfigHost } from '@/types/generated/bindings'
 
@@ -223,14 +224,16 @@ async function attemptConnect(requestedDraft: RemoteConnectDraft = draft.value,
           ? () => dashboard.requestRemoteConsent(attemptedDraft, code,
             async () => { await dashboard.openRecentRepository(legacyPath, { remoteDraft: attemptedDraft, recoveringEndpoint }) }) : null
         dashboard.reportRemoteReopenFailure(legacyPath, claim?.message ?? connections.failureMessage ?? copy.connectFailed,
-          task, attemptedDraft, review, recoveringEndpoint)
+          task, attemptedDraft, review, claim?.code ?? code, recoveringEndpoint)
       }
-      else backgroundTasks.fail(task, connections.failureMessage ?? copy.connectFailed, null, false)
+      else backgroundTasks.fail(task, connections.failureMessage ?? copy.connectFailed, null, false,
+        connections.connectFailure?.code ?? REMOTE_SESSION_UNAVAILABLE_ERROR_CODE)
       return
     }
     if (legacyPath !== null && ((claim !== null && claim.message !== null) || hasFailedBundleVerification(catalog))) {
       dashboard.reportRemoteReopenFailure(legacyPath,
-        claim?.message ?? REMOTE_CONSENT_COPY.containedFailedVerification, task, attemptedDraft, null, recoveringEndpoint)
+        claim?.message ?? REMOTE_CONSENT_COPY.containedFailedVerification, task, attemptedDraft, null,
+        claim?.code ?? undefined, recoveringEndpoint)
       return
     }
     const binding = catalog.repositories[0]
@@ -239,9 +242,11 @@ async function attemptConnect(requestedDraft: RemoteConnectDraft = draft.value,
         null, recoveringEndpoint)
       else {
         const retry = () => attemptConnect(attemptedDraft, legacyPath)
-        backgroundTasks.fail(task, copy.catalogEmpty, retryAlways(() => { void retry() }), false)
+        backgroundTasks.fail(task, copy.catalogEmpty, retryAlways(() => { void retry() }), false,
+          REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, false, catalogKey)
         useMessagesStore().add({ key: catalogKey, identity: { kind: 'remote-connect', subject: catalogKey },
-          severity: 'error', source: copy.connectFailed, text: copy.catalogEmpty,
+          failure: { kind: 'remote-connect', code: REMOTE_SESSION_UNAVAILABLE_ERROR_CODE,
+            repository: attemptedDraft.path }, severity: 'error', source: copy.connectFailed, text: copy.catalogEmpty,
           action: { label: copy.retry, run: retry } }, { toast: false })
       }
       return
@@ -267,24 +272,27 @@ async function attemptConnect(requestedDraft: RemoteConnectDraft = draft.value,
           dashboard.restoreRemoteReopen(binding.endpoint, reboundEndpoint)
           dashboard.reportRemoteReopenFailure(recentPath,
             claim?.message ?? (result.status === 'unavailable' ? result.error?.message : null) ?? copy.connectFailed,
-            task, attemptedDraft, null, reboundEndpoint?.disconnectedEndpoint ?? recoveringEndpoint)
+            task, attemptedDraft, null,
+            claim?.code ?? (result.status === 'unavailable' ? result.error?.code : undefined),
+            reboundEndpoint?.disconnectedEndpoint ?? recoveringEndpoint)
         } else if (result.status === 'pending') {
           dashboard.restoreRemoteReopen(binding.endpoint, reboundEndpoint)
           backgroundTasks.abandon(task)
         } else if (dashboard.upgradeRemoteRecent(recentPath, binding.endpoint) === null) {
           dashboard.restoreRemoteReopen(binding.endpoint, reboundEndpoint)
           dashboard.reportRemoteReopenFailure(recentPath, copy.connectFailed, task, attemptedDraft, null,
-            reboundEndpoint?.disconnectedEndpoint ?? recoveringEndpoint)
+            undefined, reboundEndpoint?.disconnectedEndpoint ?? recoveringEndpoint)
         } else dashboard.settleRemoteReopen(recentPath, binding.endpoint, task, reboundEndpoint)
       } else backgroundTasks.settle(task)
     } catch (reason: unknown) {
       if (recentPath !== null) {
         dashboard.restoreRemoteReopen(binding.endpoint, reboundEndpoint)
         dashboard.reportRemoteReopenFailure(recentPath, errorMessage(reason, copy.connectFailed),
-          task, attemptedDraft, null, reboundEndpoint?.disconnectedEndpoint ?? recoveringEndpoint)
+          task, attemptedDraft, null, claim?.code ?? ipcErrorCode(reason),
+          reboundEndpoint?.disconnectedEndpoint ?? recoveringEndpoint)
       }
       else {
-        backgroundTasks.fail(task, errorMessage(reason, copy.connectFailed), null, true)
+        backgroundTasks.fail(task, errorMessage(reason, copy.connectFailed), null, true, ipcErrorCode(reason))
         throw reason
       }
     }

@@ -107,6 +107,7 @@ export async function cancelCloneJob<TJob extends CloneProgressJob>(
       return false
     }
     if (!TERMINAL_STATUSES.includes(job.status)) job.status = 'cancelling'
+    messages.dismissKey(JSON.stringify(['clone-cancel', scope, jobId]))
     return true
   } catch (reason: unknown) {
     if (isCurrent(job)) {

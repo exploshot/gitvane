@@ -3,7 +3,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_LOAD_MESSAGE_KEY } from '@/constants/localPullRequests'
-import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
+import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
+import { CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
 import GcLocalPullRequests from '@/components/organisms/GcLocalPullRequests.vue'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
@@ -75,6 +76,16 @@ beforeEach(() => {
 })
 
 describe('local pull requests', () => {
+  it.each([IPC_JOB_CANCELLED_ERROR_CODE, CREDENTIAL_STORE_PENDING_CODE])(
+    'keeps a nonfailure local list result out of Messages: %s', async code => {
+      commands.listLocalPullRequests.mockResolvedValueOnce({ status: 'error', error: { code, message: 'List did not complete' } })
+      const store = useLocalPullRequestsStore()
+      expect(await store.load(REPO_PATH)).toBe(false)
+      expect(store.error).toBeNull()
+      expect(useBackgroundTasksStore().failures).toHaveLength(0)
+      expect(useMessagesStore().items).toHaveLength(0)
+      expect(useToastStore().items).toHaveLength(0)
+    })
   it.each(['returned', 'rejected'] as const)('does not report a %s superseded list', async outcome => {
     const failure = { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'Older local PR list was superseded' }
     if (outcome === 'returned') commands.listLocalPullRequests.mockResolvedValueOnce({ status: 'error', error: failure })
@@ -289,7 +300,7 @@ describe('local pull requests', () => {
     expect(useToastStore().items).toEqual([])
   })
 
-  it('clears local pull request failures when a repository closes after leaving PRs', async () => {
+  it('retains local pull request failures when a repository closes after leaving PRs', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const workspace = useWorkspaceStore()
@@ -309,9 +320,9 @@ describe('local pull requests', () => {
     expect(store.repoPath).toBeNull()
     expect(store.loading).toBe(false)
     expect(useBackgroundTasksStore().tasks).toEqual([])
-    expect(useBackgroundTasksStore().failures).toEqual([])
+    expect(useBackgroundTasksStore().failures).toHaveLength(LOCAL_PULL_REQUEST_POPULATION_FLOOR)
     expect(useToastStore().items).toEqual([])
-    expect(useMessagesStore().items).toEqual([])
+    expect(useMessagesStore().items).toHaveLength(LOCAL_PULL_REQUEST_POPULATION_FLOOR)
 
     const reopenedTab = workspace.openRepositoryTab(REPO_PATH)
     repository.repoPath = REPO_PATH
@@ -324,8 +335,9 @@ describe('local pull requests', () => {
     resolveLoad(failure)
     await flushPromises()
     expect(store.error).toBeNull()
-    expect(useBackgroundTasksStore().failures).toEqual([])
+    expect(useBackgroundTasksStore().failures).toHaveLength(LOCAL_PULL_REQUEST_POPULATION_FLOOR)
     expect(useToastStore().items).toEqual([])
+    expect(useMessagesStore().items).toHaveLength(LOCAL_PULL_REQUEST_POPULATION_FLOOR)
   })
 
   it('creates a branch-backed local pull request and exposes a refusal', async () => {
@@ -573,7 +585,7 @@ describe('local pull requests', () => {
     expect(tasks.failures.some(task => task.kind === 'pr-load')).toBe(true)
   })
 
-  it('abandons local review tasks and retries when the tab closes', async () => {
+  it('abandons pending local review work and retains failure when the tab closes', async () => {
     const store = useLocalPullRequestsStore()
     const tasks = useBackgroundTasksStore()
     store.registerReview('pending-tab', { repoPath: REPO_PATH, localPullRequestId: record.id })
@@ -593,7 +605,8 @@ describe('local pull requests', () => {
     await store.loadReview('failed-tab')
     expect(tasks.failures).toHaveLength(1)
     store.closeReview('failed-tab')
-    expect(tasks.failures).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(1)
+    expect(useMessagesStore().items.some(item => item.text === 'Unavailable')).toBe(true)
   })
 
   it('changes a review section by tab id and ignores missing reviews', () => {

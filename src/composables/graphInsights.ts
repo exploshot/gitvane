@@ -4,6 +4,7 @@ import type { Superseded } from '@/utils/superseded'
 import { unwrapIpc } from '@/api/ipcResult'
 import type { GraphDateMap, GraphDateMapOutcome, GraphDateSelection, GraphDateSelectionOutcome, GraphHeatMetric, GraphHeatRangeOutcome, JobId } from '@/types/generated/bindings'
 import { GRAPH_MINIMAP_MAX_BINS } from '@/constants/graphInsights'
+import { retryTransientRead } from '@/utils/ipcError'
 
 export type { GraphHeatMetric, GraphHeatRangeOutcome, GraphDateMap, GraphDateSelection } from '@/types/generated/bindings'
 
@@ -39,15 +40,15 @@ export function graphDateWindow(selection: GraphDateSelection | null): { first: 
 
 export const graphInsightsIpc = {
   dateMap: async (repoPath: string, snapshot: string, job: JobId, owner: object): Promise<GraphDateMapOutcome | Superseded> => {
-    const result = await commandsForOwner(owner).getGraphDateMap(repoPath, snapshot, job)
+    const result = await retryTransientRead(() => commandsForOwner(owner).getGraphDateMap(repoPath, snapshot, job))
     return isSuperseded(result) ? result : unwrapIpc(result)
   },
   dateSelection: async (repoPath: string, snapshot: string, fromTimestamp: number, toTimestamp: number, job: JobId, owner: object): Promise<GraphDateSelectionOutcome | Superseded> => {
-    const result = await commandsForOwner(owner).getGraphDateSelection(repoPath, { snapshot, fromTimestamp, toTimestamp }, job)
+    const result = await retryTransientRead(() => commandsForOwner(owner).getGraphDateSelection(repoPath, { snapshot, fromTimestamp, toTimestamp }, job))
     return isSuperseded(result) ? result : unwrapIpc(result)
   },
   heatRange: async (repoPath: string, snapshot: string, start: number, count: number, metric: GraphHeatMetric, job: JobId, owner: object): Promise<GraphHeatRangeOutcome | Superseded> => {
-    const result = await commandsForOwner(owner).getGraphHeatRange(repoPath, { snapshot, start, count, metric }, job)
+    const result = await retryTransientRead(() => commandsForOwner(owner).getGraphHeatRange(repoPath, { snapshot, start, count, metric }, job))
     return isSuperseded(result) ? result : unwrapIpc(result)
   },
 }

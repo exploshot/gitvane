@@ -87,7 +87,8 @@ const effectiveDescription = computed(() => {
       :description="field.key === 'runtimeSeconds' ? copy.processRuntime : undefined"
       :value="settings.settings.sandboxing[field.key]" :default-value="field.defaultValue" :min="field.min" :max="field.max"
       :unit="field.unit" :disabled="!ready || (settings.agentStatus?.effectiveBackend !== 'microVm' && field.key !== 'runtimeSeconds')"
-      @change="settings.setSandboxLimit(field.key, $event)" @invalid="settings.rejectNumericSetting('sandboxing', field.key)" />
+      @change="settings.setSandboxLimit(field.key, $event)" @invalid="settings.rejectNumericSetting('sandboxing', field.key)"
+      @valid="settings.acceptNumericSetting('sandboxing', field.key)" />
   </GcSettingsGroup>
   <GcSettingsUserLayers />
 </template>

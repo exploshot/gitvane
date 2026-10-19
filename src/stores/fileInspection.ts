@@ -1,9 +1,10 @@
 import { defineStore } from 'pinia'
 
 import { commands, commandsForOwner } from '@/api/ipcCommands'
-import { FILE_INSPECTION_COPY as COPY } from '@/constants/fileInspection'
+import { FILE_INSPECTION_BUSY_MAX_ATTEMPTS, FILE_INSPECTION_COPY as COPY } from '@/constants/fileInspection'
+import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { errorMessage, isJobSuperseded, isSchedulerSaturated } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isNonFailureOperation, isTransientBusy } from '@/utils/ipcError'
 import { isSuperseded } from '@/utils/superseded'
 import type { DiffFile, DiffTarget, FileBlame, FileHistoryEntry, IpcError, JobId, Result } from '@/types/generated/bindings'
 import { issueJobId } from '@/utils/jobId'
@@ -15,6 +16,7 @@ const TASK_KIND = 'component-progress'
 export interface FileInspectionRead<T> {
   result: Promise<ReadResult<T>>
   cancel: () => void
+  onRetry: (available: () => boolean, resume: (read: FileInspectionRead<T>) => void) => void
 }
 
 export const useFileInspectionStore = defineStore('fileInspection', () => {
@@ -26,16 +28,19 @@ export const useFileInspectionStore = defineStore('fileInspection', () => {
 
   function read<T>(repoPath: string | null, path: string | null, revision: string | null,
     subject: string, operation: (repo: string, file: string, sha: string,
-      submitJob: (job: JobId) => boolean) => Promise<CommandResult<T>>): FileInspectionRead<T> {
+      submitJob: (job: JobId) => boolean) => Promise<CommandResult<T>>,
+    retryIdentity?: string): FileInspectionRead<T> {
     if (repoPath === null || path === null || revision === null) {
       tasks.recordFailure({ kind: TASK_KIND, repoPath,
         subject: COPY.unavailable, identityKey: path }, COPY.unavailable, null)
-      return { result: Promise.resolve({ kind: 'failed', message: COPY.unavailable }), cancel: () => {} }
+      return { result: Promise.resolve({ kind: 'failed', message: COPY.unavailable }), cancel: () => {}, onRetry: () => {} }
     }
-    const id = tasks.begin({ kind: TASK_KIND, repoPath, subject,
-      identityKey: JSON.stringify([path, revision, subject, ++sequence]) })
+    const identityKey = retryIdentity ?? JSON.stringify([path, revision, subject, ++sequence])
+    const id = tasks.begin({ kind: TASK_KIND, repoPath, subject, identityKey })
     let cancelled = false
     let activeJob: JobId | null = null
+    let retryAvailable: (() => boolean) | null = null
+    let resume: ((read: FileInspectionRead<T>) => void) | null = null
     const cancel = (): void => {
       if (cancelled) return
       cancelled = true
@@ -48,15 +53,36 @@ export const useFileInspectionStore = defineStore('fileInspection', () => {
       tasks.submitted(id, job)
       return true
     }
+    const retry = { available: () => !cancelled && (retryAvailable?.() ?? true),
+      run: () => {
+        if (!retry.available()) return
+        const next = read(repoPath, path, revision, subject, operation, identityKey)
+        if (resume === null) void next.result
+        else resume(next)
+      } }
+    const invoke = async (): Promise<CommandResult<T>> => {
+      for (let attempt = 1; ; attempt++) {
+        try {
+          const response = await operation(repoPath, path, revision, submitJob)
+          activeJob = null
+          if (cancelled || response.status !== 'error' || !isTransientBusy(response.error)
+            || attempt >= FILE_INSPECTION_BUSY_MAX_ATTEMPTS) return response
+        } catch (reason: unknown) {
+          activeJob = null
+          if (cancelled || !isTransientBusy(reason) || attempt >= FILE_INSPECTION_BUSY_MAX_ATTEMPTS) throw reason
+        }
+        await new Promise<void>(resolve => setTimeout(resolve,
+          TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1)))
+      }
+    }
     const result = (async (): Promise<ReadResult<T>> => {
       try {
-        const response = await operation(repoPath, path, revision, submitJob)
-        activeJob = null
+        const response = await invoke()
         if (cancelled) return { kind: 'superseded' }
         if (isSuperseded(response)) { cancel(); return { kind: 'superseded' } }
         if (response.status === 'error') {
-          if (isSchedulerSaturated(response.error) || isJobSuperseded(response.error)) { cancel(); return { kind: 'superseded' } }
-          tasks.fail(id, response.error.message, null)
+          if (isNonFailureOperation(response.error)) { cancel(); return { kind: 'superseded' } }
+          tasks.fail(id, response.error.message, retry, true, ipcErrorCode(response.error))
           return { kind: 'failed', message: response.error.message }
         }
         tasks.settle(id)
@@ -64,13 +90,13 @@ export const useFileInspectionStore = defineStore('fileInspection', () => {
       } catch (reason: unknown) {
         activeJob = null
         if (cancelled) return { kind: 'superseded' }
-        if (isSchedulerSaturated(reason) || isJobSuperseded(reason)) { cancel(); return { kind: 'superseded' } }
+        if (isNonFailureOperation(reason)) { cancel(); return { kind: 'superseded' } }
         const message = errorMessage(reason, COPY.unavailable)
-        tasks.fail(id, message, null)
+        tasks.fail(id, message, retry, true, ipcErrorCode(reason))
         return { kind: 'failed', message }
       }
     })()
-    return { result, cancel }
+    return { result, cancel, onRetry: (available, handler) => { retryAvailable = available; resume = handler } }
   }
 
   function readHistory(repoPath: string | null, path: string | null,

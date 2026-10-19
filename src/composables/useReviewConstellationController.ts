@@ -60,7 +60,7 @@ const positionLabel = computed(() => REVIEW_CANVAS_ARIA.positionPill(
   stacks.value.length,
 ))
 const actionLabel = computed(() => props.analysis === null ? REVIEW_ANALYSIS_COPY.analyze : REVIEW_ANALYSIS_COPY.reanalyze)
-const actionDisabled = computed(() => busy.value || props.recovering)
+const actionDisabled = computed(() => busy.value)
 const emptyLine = computed(() => props.analysis === null ? REVIEW_ANALYSIS_COPY.noPlanTitle : copy.noSteps)
 const emptyDetail = computed(() => props.analysis === null ? REVIEW_ANALYSIS_COPY.noPlanBody : undefined)
 

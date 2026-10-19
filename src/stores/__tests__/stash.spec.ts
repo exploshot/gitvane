@@ -85,7 +85,7 @@ describe('useStashStore load', () => {
     await store.load(REPO_PATH)
     expect(store.stateFor(REPO_PATH).loadState).toBe('error')
     expect(store.stateFor(REPO_PATH).loadError).toEqual({ code: 'git', message: 'stash list failed' })
-    expect(useMessagesStore().items.filter(item => item.key === `stash:${REPO_PATH}:load:git`)).toMatchObject([
+    expect(useMessagesStore().items.filter(item => item.key === JSON.stringify(['stash', REPO_PATH, 'load', null]))).toMatchObject([
       { text: 'stash list failed', count: 1 },
     ])
   })
@@ -96,7 +96,7 @@ describe('useStashStore load', () => {
     await store.load(REPO_PATH)
     expect(store.stateFor(REPO_PATH).loadState).toBe('error')
     expect(store.stateFor(REPO_PATH).loadError?.message).toBe('bridge down')
-    expect(useMessagesStore().items.filter(item => item.key === `stash:${REPO_PATH}:load:ipc`)).toMatchObject([
+    expect(useMessagesStore().items.filter(item => item.key === JSON.stringify(['stash', REPO_PATH, 'load', null]))).toMatchObject([
       { text: 'bridge down', count: 1 },
     ])
   })
@@ -118,6 +118,18 @@ describe('useStashStore load', () => {
     expect(store.stateFor(REPO_PATH).loadState).toBe('ready')
     expect(store.stateFor(REPO_PATH).entries).toHaveLength(1)
     expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('dismisses a successful stash load failure for only its repository', async () => {
+    commands.listStashes.mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'first failed' } })
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'second failed' } })
+      .mockResolvedValueOnce({ status: 'ok', data: listing([]) })
+    const store = useStashStore()
+    await store.load(REPO_PATH)
+    await store.load('/other')
+    await store.load(REPO_PATH)
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.key).toBe(JSON.stringify(['stash', '/other', 'load', null]))
   })
 
   it('discards a stale in-flight load when a newer load for the same repository resolves first', async () => {
@@ -158,7 +170,7 @@ describe('useStashStore save', () => {
     expect(ok).toBe(false)
     expect(commands.saveStash).toHaveBeenCalledWith(REPO_PATH, { message: 'checkpoint', includeUntracked: false, keepIndex: false })
     expect(store.stateFor(REPO_PATH).mutationError?.message).toBe('stash save refused: no local changes to stash')
-    expect(useMessagesStore().items.filter(item => item.key === `stash:${REPO_PATH}:save:git`)).toMatchObject([
+    expect(useMessagesStore().items.filter(item => item.key === JSON.stringify(['stash', REPO_PATH, 'save', null]))).toMatchObject([
       { text: 'stash save refused: no local changes to stash', count: 1 },
     ])
     expect(commands.listStashes).not.toHaveBeenCalled()

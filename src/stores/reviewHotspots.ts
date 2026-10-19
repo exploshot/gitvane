@@ -3,12 +3,12 @@ import { reactive } from 'vue'
 
 import { unwrapIpc } from '@/api/ipcResult'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
-import { REVIEW_ANALYSIS_COPY, REVIEW_HOTSPOT_INDEX_POLL_MS, REVIEW_HOTSPOT_WINDOW_SECONDS } from '@/constants/reviewAnalysis'
+import { REVIEW_ANALYSIS_COPY, REVIEW_HOTSPOT_INDEX_POLL_MS, REVIEW_HOTSPOT_WINDOW_SECONDS, REVIEW_READ_BUSY_MAX_ATTEMPTS, REVIEW_READ_BUSY_BACKOFF_MS, REVIEW_READ_BUSY_RETRY_MULTIPLIER } from '@/constants/reviewAnalysis'
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import { commands, type FileHotspots } from '@/types/generated/bindings'
-import { errorMessage, isJobSuperseded } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isNonFailureOperation, isTransientBusy } from '@/utils/ipcError'
 
 function createSession() {
   const state = reactive({
@@ -21,6 +21,7 @@ function createSession() {
   let available = false
   let sequence = 0
   let timer: ReturnType<typeof setTimeout> | null = null
+  let cancelDelay: (() => void) | null = null
   let taskId: BackgroundTaskId | null = null
 
   function cancel(): void {
@@ -28,6 +29,8 @@ function createSession() {
     available = false
     if (timer !== null) clearTimeout(timer)
     timer = null
+    cancelDelay?.()
+    cancelDelay = null
     if (taskId !== null) useBackgroundTasksStore().abandon(taskId)
     taskId = null
     state.loading = false
@@ -43,8 +46,24 @@ function createSession() {
       repoPath: repositoryPath, subject: REVIEW_ANALYSIS_COPY.hotspotsUnavailable, identityKey: repositoryPath })
     taskId = started
     try {
-      const next = unwrapIpc(await commands.getFileHotspots(repositoryPath, since))
+      let next: FileHotspots | null = null
+      for (let attempt = 1; ; attempt += 1) {
+        try {
+          next = unwrapIpc(await commands.getFileHotspots(repositoryPath, since))
+          break
+        } catch (reason: unknown) {
+          if (!current()) return
+          if (!isTransientBusy(reason) || attempt >= REVIEW_READ_BUSY_MAX_ATTEMPTS) throw reason
+          await new Promise<void>(resolve => {
+            cancelDelay = resolve
+            timer = setTimeout(() => { timer = null; cancelDelay = null; resolve() },
+              REVIEW_READ_BUSY_BACKOFF_MS * REVIEW_READ_BUSY_RETRY_MULTIPLIER ** (attempt - 1))
+          })
+          if (!current()) return
+        }
+      }
       if (!current()) return
+      if (next === null) return
       state.result = next
       if (next.state === 'unavailable') {
         const message = REVIEW_ANALYSIS_COPY.hotspotsUnavailable
@@ -59,7 +78,7 @@ function createSession() {
       }
     } catch (reason: unknown) {
       if (!current()) return
-      if (isJobSuperseded(reason)) {
+      if (isNonFailureOperation(reason)) {
         state.cancelled = true
         tasks.abandon(started)
       } else {
@@ -67,7 +86,7 @@ function createSession() {
         const message = errorMessage(reason, REVIEW_ANALYSIS_COPY.hotspotsUnavailable)
         state.error = message
         tasks.fail(started, message, { available: () => state.path === repositoryPath && available,
-          run: () => { load(repositoryPath, true) } })
+          run: () => { load(repositoryPath, true) } }, true, ipcErrorCode(reason))
       }
     } finally {
       if (current()) {

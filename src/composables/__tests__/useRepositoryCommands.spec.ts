@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
 import { TOAST_SUCCESS_MS } from '@/constants/toasts'
 import { READ_LANE } from '@/constants/repositoryRefresh'
-import { PULL_REFUSAL_COPY, REPOSITORY_COMMAND_COMPLETION, REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
+import { PULL_REFUSAL_COPY, REPOSITORY_COMMAND_COMPLETION, REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK, REPOSITORY_COMMAND_MESSAGE_IDENTITY } from '@/constants/repositoryCommands'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
@@ -143,11 +143,11 @@ describe('repository commands', () => {
     } })
     expect(await actions.commit('message', 'Reviewer', 'reviewer@example.test')).toBe(true)
     const warnings = useMessagesStore().items.filter(item => item.text === 'stdout warning' || item.text === 'stderr warning')
-    expect(warnings).toHaveLength(2)
-    expect(warnings.every(item => item.count === 1)).toBe(true)
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toMatchObject({ text: 'stderr warning', count: 2 })
     mocks.createCommit.mockResolvedValueOnce({ status: 'error', error: { code: 'commit', message: 'refused' } })
     expect(await actions.commit('message', 'Reviewer', 'reviewer@example.test')).toBe(false)
-    expect(useMessagesStore().items.filter(item => item.text === 'stdout warning' || item.text === 'stderr warning')).toHaveLength(2)
+    expect(useMessagesStore().items.filter(item => item.text === 'stdout warning' || item.text === 'stderr warning')).toHaveLength(1)
   })
   it('does not show hook output from a commit completed after leaving its tab', async () => {
     const { actions, repository } = setup()
@@ -184,6 +184,16 @@ describe('repository commands', () => {
     const failures = useMessagesStore().items.filter(item => item.text === REPOSITORY_COMMAND_COPY.refreshFailed)
     expect(failures).toHaveLength(1)
     expect(failures[0]?.count).toBe(1)
+  })
+  it('dismisses the matching refresh failure after a later successful command', async () => {
+    const { actions, refresh } = setup()
+    const key = REPOSITORY_COMMAND_MESSAGE_IDENTITY.refreshFailed('/repo')
+    mocks.createCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
+    refresh.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    expect(await actions.commit('message', 'Reviewer', 'reviewer@example.test')).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.key === key)).toHaveLength(1)
+    expect(await actions.commit('message', 'Reviewer', 'reviewer@example.test')).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.key === key)).toHaveLength(0)
   })
   it('accepts a refresh superseded by a completed repository refresh', async () => {
     const { actions, repository, refresh } = setup()

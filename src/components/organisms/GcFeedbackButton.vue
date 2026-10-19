@@ -24,7 +24,9 @@ import {
 } from '@/constants/feedback'
 import { commands } from '@/api/ipcCommands'
 import type { FeedbackAttachment, FeedbackKind, FeedbackReporter } from '@/types/generated/bindings'
-import { useFeedbackStore } from '@/stores/feedback'
+import { feedbackFailureKey, useFeedbackStore } from '@/stores/feedback'
+import { useMessagesStore } from '@/stores/messages'
+import { retryTransientRead } from '@/utils/ipcError'
 import { trackFeedbackTask, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
 const FEEDBACK_TASK_KIND = 'component-progress'
@@ -57,6 +59,7 @@ let submitSequence = 0
 const emailValid = computed(() => anonymous.value || FEEDBACK_EMAIL_PATTERN.test(email.value))
 watch([email, anonymous], () => {
   if (!emailValid.value && email.value) feedback.reportInvalidEmail()
+  else useMessagesStore().dismissKey('feedback:invalid-email')
 })
 
 watch(anonymous, value => { if (value) email.value = '' })
@@ -67,11 +70,12 @@ async function load(): Promise<void> {
   error.value = ''
   const sequence = ++loadSequence
   const tracked = await trackFeedbackTask(tasks, { kind: FEEDBACK_TASK_KIND, subject: copy.loadTask,
-    identityKey: FEEDBACK_LOAD_TASK_IDENTITY, phase: 'running' }, commands.getFeedbackKinds,
+    identityKey: FEEDBACK_LOAD_TASK_IDENTITY, phase: 'running' }, () => retryTransientRead(() => commands.getFeedbackKinds()),
   { isCurrent: () => sequence === loadSequence,
     caught: () => copy.failed,
-    onFailure: message => { error.value = message; feedback.reportFailure(message) } })
+    onFailure: message => { error.value = message; feedback.reportFailure(message, 'load', load) } })
   if (tracked.kind === 'completed') {
+    useMessagesStore().dismissKey(feedbackFailureKey('load'))
     kinds.value = tracked.value
     if (!tracked.value.some(kind => kind.id === kindId.value)) kindId.value = defaultKindId()
   }
@@ -103,11 +107,11 @@ function close(): void {
   open.value = false
   loadSequence += 1
   loading.value = false
-  tasks.abandonOwner(FEEDBACK_LOAD_TASK_IDENTITY, [FEEDBACK_TASK_KIND], false)
+  tasks.abandonOwner(FEEDBACK_LOAD_TASK_IDENTITY, [FEEDBACK_TASK_KIND])
 }
 
-function reportAttachmentError(message: string): void {
-  feedback.reportAttachmentFailure(message)
+function reportAttachmentError(message: string, operation: 'screenshot' | 'logs' | 'images'): void {
+  feedback.reportAttachmentFailure(message, operation)
 }
 
 function attachmentBytes(attachment: FeedbackAttachment): number {
@@ -116,18 +120,18 @@ function attachmentBytes(attachment: FeedbackAttachment): number {
   return encoded.length * 3 / 4 - padding
 }
 
-function addAttachment(attachment: FeedbackAttachment): string | null {
+function addAttachment(attachment: FeedbackAttachment, operation: 'screenshot' | 'logs' | 'images'): string | null {
   if (attachments.value.length >= limits.attachments) {
-    reportAttachmentError(copy.imageLimit)
+    reportAttachmentError(copy.imageLimit, operation)
     return copy.imageLimit
   }
   const bytes = attachmentBytes(attachment)
   if (bytes > (attachment.kind === 'logs' ? limits.logBytes : limits.fileBytes)) {
-    reportAttachmentError(attachment.kind === 'logs' ? copy.logLimit : copy.fileLimit)
+    reportAttachmentError(attachment.kind === 'logs' ? copy.logLimit : copy.fileLimit, operation)
     return attachment.kind === 'logs' ? copy.logLimit : copy.fileLimit
   }
   if (attachments.value.reduce((total, item) => total + attachmentBytes(item), bytes) > limits.totalBytes) {
-    reportAttachmentError(copy.totalLimit)
+    reportAttachmentError(copy.totalLimit, operation)
     return copy.totalLimit
   }
   attachments.value = [...attachments.value, attachment]
@@ -146,7 +150,7 @@ async function toggleScreenshot(checked: boolean): Promise<void> {
     return
   }
   if (sending.value || attachmentBusy.value || hasScreenshot.value) return
-  if (attachments.value.length >= limits.attachments) { reportAttachmentError(copy.imageLimit); return }
+  if (attachments.value.length >= limits.attachments) { reportAttachmentError(copy.imageLimit, 'screenshot'); return }
   capturePending.value = true
   const task = tasks.begin({ kind: 'component-progress', subject: copy.screenshotProgress, phase: 'running' })
   let failure: string | null = null
@@ -159,15 +163,18 @@ async function toggleScreenshot(checked: boolean): Promise<void> {
     const result = await commands.captureFeedbackView()
     if (result.status === 'error') {
       failure = result.error.message
-      reportAttachmentError(failure)
+      reportAttachmentError(failure, 'screenshot')
       return
     }
-    failure = addAttachment(result.data)
+    failure = addAttachment(result.data, 'screenshot')
   } catch {
     failure = copy.screenshotFailed
-    reportAttachmentError(failure)
+    reportAttachmentError(failure, 'screenshot')
   } finally {
-    if (failure === null) tasks.settle(task)
+    if (failure === null) {
+      tasks.settle(task)
+      useMessagesStore().dismissKey(feedbackFailureKey('screenshot'))
+    }
     else tasks.fail(task, failure, null, false)
     open.value = true
     capturePending.value = false
@@ -190,23 +197,26 @@ async function toggleLogs(checked: boolean): Promise<void> {
     return
   }
   if (sending.value || attachmentBusy.value || hasLogs.value) return
-  if (attachments.value.length >= limits.attachments) { reportAttachmentError(copy.imageLimit); return }
+  if (attachments.value.length >= limits.attachments) { reportAttachmentError(copy.imageLimit, 'logs'); return }
   logsPending.value = true
   const task = tasks.begin({ kind: 'component-progress', subject: copy.logsProgress, phase: 'running' })
   let failure: string | null = null
   try {
     const result = await commands.getFeedbackLogPreview()
-    if (result.status === 'error') { failure = result.error.message; reportAttachmentError(failure); return }
+    if (result.status === 'error') { failure = result.error.message; reportAttachmentError(failure, 'logs'); return }
     if (!matchesLogPreview(result.data.attachment, result.data.text)) {
       failure = copy.logsFailed
-      reportAttachmentError(failure)
+      reportAttachmentError(failure, 'logs')
       return
     }
-    failure = addAttachment(result.data.attachment)
+    failure = addAttachment(result.data.attachment, 'logs')
     if (failure === null) logText.value = result.data.text
-  } catch { failure = copy.logsFailed; reportAttachmentError(failure) }
+  } catch { failure = copy.logsFailed; reportAttachmentError(failure, 'logs') }
   finally {
-    if (failure === null) tasks.settle(task)
+    if (failure === null) {
+      tasks.settle(task)
+      useMessagesStore().dismissKey(feedbackFailureKey('logs'))
+    }
     else tasks.fail(task, failure, null, false)
     logsPending.value = false
   }
@@ -233,23 +243,26 @@ async function addImages(files: readonly File[]): Promise<void> {
   let failure: string | null = null
   try {
     for (const file of files) {
-      if (attachments.value.length >= limits.attachments) { failure = copy.imageLimit; reportAttachmentError(failure); break }
-      if (file.size > limits.fileBytes) { failure = copy.fileLimit; reportAttachmentError(failure); continue }
+      if (attachments.value.length >= limits.attachments) { failure = copy.imageLimit; reportAttachmentError(failure, 'images'); break }
+      if (file.size > limits.fileBytes) { failure = copy.fileLimit; reportAttachmentError(failure, 'images'); continue }
       if (attachments.value.reduce((total, item) => total + attachmentBytes(item), file.size) > limits.totalBytes) {
         failure = copy.totalLimit
-        reportAttachmentError(failure)
+        reportAttachmentError(failure, 'images')
         continue
       }
       try {
         const result = await commands.validateFeedbackImage(file.name, await readImage(file))
-        if (result.status === 'error') { failure = result.error.message; reportAttachmentError(failure); continue }
-        const attachmentFailure = addAttachment(result.data)
+        if (result.status === 'error') { failure = result.error.message; reportAttachmentError(failure, 'images'); continue }
+        const attachmentFailure = addAttachment(result.data, 'images')
         if (attachmentFailure !== null) failure = attachmentFailure
-      } catch { failure = copy.imageReadFailed; reportAttachmentError(failure) }
+      } catch { failure = copy.imageReadFailed; reportAttachmentError(failure, 'images') }
     }
-  } catch { failure = copy.imageReadFailed; reportAttachmentError(failure) }
+  } catch { failure = copy.imageReadFailed; reportAttachmentError(failure, 'images') }
   finally {
-    if (failure === null) tasks.settle(task)
+    if (failure === null) {
+      tasks.settle(task)
+      useMessagesStore().dismissKey(feedbackFailureKey('images'))
+    }
     else tasks.fail(task, failure, null, false)
     addingImages.value = false
   }
@@ -287,7 +300,7 @@ async function submit(): Promise<void> {
     kindId: kindId.value, attachments: [...attachments.value] }),
   { isCurrent: () => sequence === submitSequence,
     caught: () => copy.uncertain,
-    onFailure: message => { error.value = message; feedback.reportFailure(message) } })
+    onFailure: message => { error.value = message; feedback.reportFailure(message, 'submit') } })
   if (tracked.kind === 'completed') {
     feedback.reportSuccess(reporter.kind === 'anonymous' ? null : tracked.value.issueId)
     reset()
@@ -299,8 +312,8 @@ async function submit(): Promise<void> {
 onBeforeUnmount(() => {
   loadSequence += 1
   submitSequence += 1
-  tasks.abandonOwner(FEEDBACK_LOAD_TASK_IDENTITY, [FEEDBACK_TASK_KIND], false)
-  tasks.abandonOwner(FEEDBACK_SUBMIT_TASK_IDENTITY, [FEEDBACK_TASK_KIND], false)
+  tasks.abandonOwner(FEEDBACK_LOAD_TASK_IDENTITY, [FEEDBACK_TASK_KIND])
+  tasks.abandonOwner(FEEDBACK_SUBMIT_TASK_IDENTITY, [FEEDBACK_TASK_KIND])
 })
 </script>
 
@@ -328,7 +341,6 @@ onBeforeUnmount(() => {
         <GcFormField class="flex items-center gap-gc-6" :label="copy.logs" inline><GcCheckbox :model-value="hasLogs" :label="copy.logs" :disabled="sending || attachmentBusy" data-ui="feedback.logs" @update:model-value="toggleLogs" /></GcFormField>
         <GcFeedbackAttachmentPreview v-for="(attachment, index) in attachments" :key="`${attachment.kind}:${index}`" :attachment="attachment" :log-text="attachment.kind === 'logs' ? logText ?? undefined : undefined" :disabled="sending || attachmentBusy" @remove="removeAttachment(attachment)" />
       </section>
-      <GcButton size="text" variant="accent" v-if="kinds.length === 0 && !loading" type="button"  @click="load">{{ copy.retry }}</GcButton>
     </form>
     <template #actions>
       <GcButton size="sm" type="button" :disabled="sending" @click="close">{{ copy.close }}</GcButton>

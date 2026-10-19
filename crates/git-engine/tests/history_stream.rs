@@ -290,7 +290,7 @@ fn cancellation_stops_before_publishing_the_next_batch_and_during_prepass() {
 }
 
 #[test]
-fn capture_refuses_a_changed_ref_set_and_batch_limits_are_enforced() {
+fn capture_recovers_a_changed_ref_set_and_batch_limits_are_enforced() {
     let (directory, repo, merge) = fixture();
     let checkpoints = Cell::new(0);
     let result = capture_commit_history_snapshot(directory.path().to_str().unwrap(), None, || {
@@ -300,8 +300,17 @@ fn capture_refuses_a_changed_ref_set_and_batch_limits_are_enforced() {
         }
         Ok(())
     });
-    assert!(
-        matches!(result, Err(Error::Validation { reason }) if reason.contains("references changed"))
+    let recovered = result.unwrap();
+    assert_eq!(checkpoints.get(), 7);
+    let expected_tip = repo.refname_to_id("refs/heads/main").unwrap().to_string();
+    assert_eq!(
+        recovered
+            .refs()
+            .tips()
+            .iter()
+            .find(|tip| tip.name() == "refs/heads/main")
+            .map(|tip| tip.target_oid()),
+        Some(expected_tip.as_str())
     );
     let snapshot =
         capture_commit_history_snapshot(directory.path().to_str().unwrap(), None, || Ok(()))
@@ -317,6 +326,31 @@ fn capture_refuses_a_changed_ref_set_and_batch_limits_are_enforced() {
             Err(Error::Validation { .. })
         ));
     }
+}
+
+#[test]
+fn capture_stops_after_bounded_ref_churn() {
+    let (directory, repo, merge) = fixture();
+    let checkpoints = Cell::new(0);
+    let mut tip = merge;
+    let result = capture_commit_history_snapshot(directory.path().to_str().unwrap(), None, || {
+        let count = checkpoints.get() + 1;
+        checkpoints.set(count);
+        if count % 3 == 2 {
+            tip = commit(
+                &repo,
+                "refs/heads/main",
+                &format!("changed-{count}"),
+                900 + count as i64,
+                &[tip],
+            );
+        }
+        Ok(())
+    });
+    assert!(
+        matches!(result, Err(Error::Validation { reason }) if reason.contains("references changed"))
+    );
+    assert_eq!(checkpoints.get(), 12);
 }
 
 #[test]

@@ -7,6 +7,7 @@ import { commands } from '@/api/ipcCommands'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { useRemoteWorkersStore } from '@/stores/remoteWorkers'
+import { isNonFailureOperation, isTransientBusy, retryTransientRead } from '@/utils/ipcError'
 import type { BackgroundFailureId, BackgroundTaskId } from '@/stores/backgroundTasks'
 import type {
   IpcError, RemoteDeploymentConsentGrant, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
@@ -70,8 +71,8 @@ export function useRemoteDeploymentConsent() {
     activePrepareTask = taskId
     try {
       const result = contained
-        ? await commands.prepareRemoteWorkerConsent(target)
-        : await commands.prepareRemoteDeploymentConsent(target)
+        ? await retryTransientRead(() => commands.prepareRemoteWorkerConsent(target))
+        : await retryTransientRead(() => commands.prepareRemoteDeploymentConsent(target))
       if (generation !== prepareGeneration || activeTargetKey !== key) return null
       if (result.status === 'error') {
         failPrepare(taskId, target, contained, result.error,
@@ -87,6 +88,7 @@ export function useRemoteDeploymentConsent() {
       if (result.data.resourceBundleStatus === 'failedVerification') {
         useRemoteWorkersStore().reportConsentBundleFailure(remoteDeploymentConsentKey(target))
       }
+      else useMessagesStore().dismissKey(`remote-consent:bundle:${remoteDeploymentConsentKey(target)}`)
       useBackgroundTasksStore().settle(taskId)
       const messageKey = prepareMessageKey(key, contained)
       useMessagesStore().dismissKey(messageKey)
@@ -119,6 +121,7 @@ export function useRemoteDeploymentConsent() {
         return null
       }
       useBackgroundTasksStore().settle(taskId)
+      useMessagesStore().dismissKey(`remote-consent:grant:${identityKey}`)
       return result.data
     } catch (reason: unknown) {
       const error = worktreeError(reason)
@@ -131,6 +134,10 @@ export function useRemoteDeploymentConsent() {
 
   function failPrepare(taskId: BackgroundTaskId, target: RemoteDeploymentTarget, contained: boolean,
     error: IpcError, message: string): void {
+    if (isNonFailureOperation(error) || isTransientBusy(error)) {
+      useBackgroundTasksStore().abandon(taskId)
+      return
+    }
     const targetIdentity = targetKey(target)
     const key = prepareMessageKey(targetIdentity, contained)
     const generation = prepareGeneration
@@ -150,18 +157,23 @@ export function useRemoteDeploymentConsent() {
 
   function failGrant(taskId: BackgroundTaskId, identityKey: string, error: IpcError, message: string): void {
     const tasks = useBackgroundTasksStore()
+    if (isNonFailureOperation(error) || isTransientBusy(error)) {
+      tasks.abandon(taskId)
+      return
+    }
     tasks.describe(taskId, error.message)
-    tasks.fail(taskId, message, null, false)
+    tasks.fail(taskId, message, null, false, error.code)
     useRemoteWorkersStore().reportConsentGrantFailure(identityKey, message)
   }
 
   async function list(): Promise<void> {
+    if (disposed) return
     const generation = ++listGeneration
     const current = () => !disposed && generation === listGeneration
     listing.value = true
     listError.value = null
     try {
-      const result = await useRemoteWorkersStore().readRemoteConsentGrants(current)
+      const result = await useRemoteWorkersStore().readRemoteConsentGrants(current, list)
       if (!current()) return
       if (result.status === 'error') { listError.value = result.error; return }
       grants.value = result.data.grants
@@ -171,6 +183,7 @@ export function useRemoteDeploymentConsent() {
   }
 
   async function revoke(target: RemoteDeploymentTarget, key: string): Promise<boolean> {
+    if (disposed || revokingKey.value !== null) return false
     revokingKey.value = key
     staleKey.value = null
     listError.value = null

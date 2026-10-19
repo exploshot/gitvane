@@ -9,12 +9,13 @@ import { useMessagesStore } from '@/stores/messages'
 enableAutoUnmount(afterEach)
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())
-it('dismisses each severity after its duration and retains errors in Messages', async () => {
+it('dismisses each severity after its duration and resolves a successful retry in Messages', async () => {
   const pinia = createPinia()
   const store = useToastStore(pinia)
   const retry = vi.fn(async () => {})
   store.show({ key: 'error', kind: 'error', message: 'Save failed', action: { label: 'Retry', run: retry } })
   store.show({ key: 'warning', kind: 'warning', message: 'View partially restored' })
+  expect(useMessagesStore(pinia).items.filter(item => item.text === 'Save failed')).toHaveLength(1)
   const wrapper = mount(GcToastHost, { global: { plugins: [pinia] } })
   await vi.advanceTimersByTimeAsync(TOAST_NOTICE_MS)
   expect(wrapper.get('[role="alert"]').text()).toContain('Save failed')
@@ -24,7 +25,7 @@ it('dismisses each severity after its duration and retains errors in Messages', 
   await vi.advanceTimersByTimeAsync(TOAST_ERROR_MS - TOAST_NOTICE_MS)
   expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   expect(store.items).toHaveLength(0)
-  expect(useMessagesStore(pinia).items.some(item => item.text === 'Save failed')).toBe(true)
+  expect(useMessagesStore(pinia).items.some(item => item.text === 'Save failed')).toBe(false)
 })
 it('caps visible notifications and links to the Messages list', async () => {
   const pinia = createPinia()
@@ -163,6 +164,7 @@ it('keeps a backend error banner intact with long technical details and a workin
   let release: () => void = () => undefined
   const retry = vi.fn(() => new Promise<void>(resolve => { release = resolve }))
   store.show({ key: 'history', kind: 'error', message: 'Could not load history', details, action: { label: 'Retry', run: retry } })
+  expect(useMessagesStore(pinia).items.filter(item => item.text === 'Could not load history')).toHaveLength(1)
   const wrapper = mount(GcToastHost, { global: { plugins: [pinia] } })
   const alerts = wrapper.findAll('[role="alert"]')
   expect(alerts).toHaveLength(1)
@@ -179,7 +181,6 @@ it('keeps a backend error banner intact with long technical details and a workin
   release()
   await flushPromises()
   await nextTick()
-  expect(action.attributes('disabled')).toBeUndefined()
-  await action.trigger('click')
-  expect(retry).toHaveBeenCalledTimes(2)
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  expect(useMessagesStore(pinia).items.filter(item => item.text === 'Could not load history')).toHaveLength(0)
 })

@@ -119,6 +119,7 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
       try {
         const page = await listSavedPrViews(accountId)
         if (generation !== this.generation || loadGeneration !== this.loadGeneration) return false
+        const previousRejected = this.rejected
         this.views = page.views
         this.rejected = page.rejected
         this.limit = page.limit
@@ -127,10 +128,12 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
           identity: { kind: 'saved-pr-view', subject: `${accountId}:truncated` },
           severity: 'warning', source: SAVED_PR_VIEW_COPY.listLabel,
           text: SAVED_PR_VIEW_COPY.truncated(page.limit) })
+        else useMessagesStore().dismissIdentity({ kind: 'saved-pr-view', subject: `${accountId}:truncated` })
         if (page.views.length > SAVED_PR_VIEW_COUNT_BUDGET) useMessagesStore().add({ key: `saved-pr-view:${accountId}:count-budget`,
           identity: { kind: 'saved-pr-view', subject: `${accountId}:count-budget` },
           severity: 'warning', source: SAVED_PR_VIEW_COPY.listLabel,
           text: SAVED_PR_VIEW_COPY.countsTruncated(SAVED_PR_VIEW_COUNT_BUDGET) })
+        else useMessagesStore().dismissIdentity({ kind: 'saved-pr-view', subject: `${accountId}:count-budget` })
         for (const rejected of page.rejected) {
           const reason = rejected.reason
           const predicate = savedPrViewPredicateLabel(reason) ?? SAVED_PR_VIEW_COPY.unknownPredicate
@@ -140,9 +143,14 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
             text: reason.kind === 'undecodable' ? SAVED_PR_VIEW_COPY.undecodable : SAVED_PR_VIEW_COPY.invalidFilterDetail(predicate),
             detail: rejected.name })
         }
+        const rejectedIds = new Set(page.rejected.map(rejected => rejected.id))
+        for (const rejected of previousRejected) {
+          if (!rejectedIds.has(rejected.id)) useMessagesStore().dismissIdentity({ kind: 'saved-pr-view', subject: `${accountId}:${rejected.id}` })
+        }
         this.matchCounts = {}
         this.countError = null
         this.loadState = 'ready'
+        useMessagesStore().dismissKey(JSON.stringify([SAVED_VIEW_LOAD_TOAST_KEY, accountId]))
         const selected = this.selectedEntry
         if (this.selectedViewId !== null && selected?.kind !== 'evaluable') {
           usePullRequestDashboardStore().clearSavedView(true)
@@ -158,7 +166,7 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
         if (generation !== this.generation || loadGeneration !== this.loadGeneration) return false
         this.loadState = 'error'
         this.loadError = savedPrViewErrorMessage(reason, SAVED_PR_VIEW_COPY.operationFailed)
-        useToastStore().show({ key: SAVED_VIEW_LOAD_TOAST_KEY, kind: 'error', message: this.loadError })
+        useToastStore().show({ key: JSON.stringify([SAVED_VIEW_LOAD_TOAST_KEY, accountId]), kind: 'error', message: this.loadError })
         return false
       }
       await this.refreshMatchCounts()
@@ -171,6 +179,7 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
       const loadGeneration = this.loadGeneration
       const countGeneration = ++this.countGeneration
       const counted: Record<string, SavedPrViewMatchPreview> = {}
+      let failed = false
       this.countError = null
       for (const view of this.views.slice(0, SAVED_PR_VIEW_COUNT_BUDGET)) {
         let preview: SavedPrViewMatchPreview | null = null
@@ -179,7 +188,8 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
         } catch (reason: unknown) {
           if (generation === this.generation && loadGeneration === this.loadGeneration && countGeneration === this.countGeneration) {
             this.countError = savedPrViewErrorMessage(reason, SAVED_PR_VIEW_COPY.previewFailed)
-            useToastStore().show({ key: SAVED_VIEW_COUNT_TOAST_KEY, kind: 'error', message: this.countError })
+            useToastStore().show({ key: JSON.stringify([SAVED_VIEW_COUNT_TOAST_KEY, accountId]), kind: 'error', message: this.countError })
+            failed = true
           }
         }
         if (generation !== this.generation || loadGeneration !== this.loadGeneration || countGeneration !== this.countGeneration) return
@@ -189,10 +199,12 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
             identity: { kind: 'saved-pr-view', subject: `${accountId}:${view.id}:matches` },
             severity: 'warning', source: SAVED_PR_VIEW_COPY.listLabel,
             text: SAVED_PR_VIEW_COPY.matchesTruncated(preview.limit), detail: view.name })
+          else useMessagesStore().dismissIdentity({ kind: 'saved-pr-view', subject: `${accountId}:${view.id}:matches` })
         }
       }
       if (generation !== this.generation || loadGeneration !== this.loadGeneration || countGeneration !== this.countGeneration) return
       this.matchCounts = counted
+      if (!failed) useMessagesStore().dismissKey(JSON.stringify([SAVED_VIEW_COUNT_TOAST_KEY, accountId]))
     },
     async previewMatches(filter: PrQuery): Promise<SavedPrViewMatchPreview | null> {
       const accountId = this.providerAccountId
@@ -233,7 +245,8 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
         useShellStore().navigate({ view: 'repository', surface: 'pullRequests' })
       }
     },
-    async runMutation<T>(operation: (accountId: string) => Promise<T>, apply?: (result: T) => void): Promise<boolean> {
+    async runMutation<T>(kind: 'reorder' | 'save' | 'remove', subject: string,
+      operation: (accountId: string) => Promise<T>, apply?: (result: T) => void): Promise<boolean> {
       const accountId = this.providerAccountId
       if (accountId === null || this.mutationPending) return false
       const generation = this.generation
@@ -244,11 +257,13 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
           result = await operation(accountId)
         } catch (reason: unknown) {
           if (generation === this.generation) {
-            useToastStore().show({ key: SAVED_VIEW_MUTATION_TOAST_KEY, kind: 'error', message: savedPrViewErrorMessage(reason, SAVED_PR_VIEW_COPY.operationFailed) })
+            useToastStore().show({ key: JSON.stringify([SAVED_VIEW_MUTATION_TOAST_KEY, accountId, kind, subject]),
+              kind: 'error', message: savedPrViewErrorMessage(reason, SAVED_PR_VIEW_COPY.operationFailed) })
           }
           return false
         }
         if (generation !== this.generation) return false
+        useMessagesStore().dismissKey(JSON.stringify([SAVED_VIEW_MUTATION_TOAST_KEY, accountId, kind, subject]))
         apply?.(result)
         const loaded = await this.load()
         return loaded && generation === this.generation
@@ -260,11 +275,11 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
       if (!this.reorderable) return false
       const ordered = moveSavedPrViewId(this.orderedIds, id, offset)
       if (ordered === null) return false
-      return this.runMutation(accountId => reorderSavedPrViews(accountId, ordered))
+      return this.runMutation('reorder', id, accountId => reorderSavedPrViews(accountId, ordered))
     },
     async save(view: SavedPrViewInput, onPersisted?: (id: string) => void): Promise<boolean> {
       let savedId: string | null = null
-      const saved = await this.runMutation(accountId => upsertSavedPrView(accountId, view), result => {
+      const saved = await this.runMutation('save', JSON.stringify([view.id, view.name]), accountId => upsertSavedPrView(accountId, view), result => {
         savedId = result.id
         if (this.selectedViewId === result.id && this.providerAccountId !== null) {
           usePullRequestDashboardStore().setSavedView(this.providerAccountId, result.filter, result.id)
@@ -280,7 +295,7 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
       return saved
     },
     async remove(id: string): Promise<boolean> {
-      return this.runMutation(accountId => deleteSavedPrView(accountId, id), () => {
+      return this.runMutation('remove', id, accountId => deleteSavedPrView(accountId, id), () => {
         if (this.selectedViewId === id) usePullRequestDashboardStore().clearSavedView(true)
       })
     },

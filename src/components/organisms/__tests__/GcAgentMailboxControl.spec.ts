@@ -38,7 +38,7 @@ describe('GcAgentMailboxControl', () => {
       kind: 'agent-mailbox-refresh', identityKey: AGENT_TEST_RUN_ID, message: AGENT_BUS_COPY.modeChangeFailed,
     }])
     expect(useMessagesStore().items).toMatchObject([{
-      key: `agent-mailbox:${AGENT_TEST_RUN_ID}:${AGENT_BUS_COPY.modeChangeFailed}`,
+      key: `agent-mailbox:refresh:${AGENT_TEST_RUN_ID}`,
       text: AGENT_BUS_COPY.modeChangeFailed,
     }])
     expect(useMessagesStore().items).toHaveLength(1)

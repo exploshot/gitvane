@@ -1,5 +1,8 @@
-import type { IpcError } from '@/types/generated/bindings'
-import { IPC_CONTRACT_COPY, IPC_CONTRACT_MISMATCH_PATTERNS, IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
+import type { IpcError, Result } from '@/types/generated/bindings'
+import { IPC_BUSY_ERROR_CODES, IPC_CANCELLED_ERROR_CODE, IPC_CONTRACT_COPY, IPC_CONTRACT_MISMATCH_PATTERNS, IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE, IPC_SCHEDULER_SATURATED_ERROR_CODE, IPC_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
+import { CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
+import { isSuperseded } from '@/utils/superseded'
+import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 
 export function errorMessage(reason: unknown, fallback: string): string
 export function errorMessage(reason: unknown, fallback: string | null): string | null
@@ -18,18 +21,47 @@ export function ipcErrorCode(reason: unknown): string | undefined {
 }
 
 export function isJobCancelled(reason: unknown): boolean {
-  return ipcErrorCode(reason) === IPC_JOB_CANCELLED_ERROR_CODE
+  const code = ipcErrorCode(reason)
+  return code === IPC_JOB_CANCELLED_ERROR_CODE || code === IPC_CANCELLED_ERROR_CODE
 }
 
 export function isJobSuperseded(reason: unknown): boolean {
-  return ipcErrorCode(reason) === IPC_JOB_SUPERSEDED_ERROR_CODE
+  const code = ipcErrorCode(reason)
+  return code === IPC_JOB_SUPERSEDED_ERROR_CODE || code === IPC_SUPERSEDED_ERROR_CODE || isSuperseded(reason)
+}
+
+export function isPendingOperation(reason: unknown): boolean {
+  return ipcErrorCode(reason) === CREDENTIAL_STORE_PENDING_CODE
+}
+
+export function isNonFailureOperation(reason: unknown): boolean {
+  return isPendingOperation(reason) || isJobCancelled(reason) || isJobSuperseded(reason)
+}
+
+export function isTransientBusy(reason: unknown): boolean {
+  const code = ipcErrorCode(reason)
+  return code !== undefined && IPC_BUSY_ERROR_CODES.has(code)
+}
+
+export async function retryTransientRead<T>(read: () => Promise<Result<T, IpcError>>): Promise<Result<T, IpcError>> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      const result = await read()
+      if (result.status !== 'error' || !isTransientBusy(result.error)
+        || attempt >= TRANSIENT_READ_RETRY.attempts) return result
+    } catch (reason: unknown) {
+      if (!isTransientBusy(reason) || attempt >= TRANSIENT_READ_RETRY.attempts) throw reason
+    }
+    await new Promise<void>(resolve => setTimeout(resolve,
+      TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1)))
+  }
 }
 
 export function toIpcError(reason: unknown, fallback: string): IpcError {
   if (isJobCancelled(reason)) return { code: IPC_JOB_CANCELLED_ERROR_CODE, message: errorMessage(reason, fallback) }
   if (isJobSuperseded(reason)) return { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: errorMessage(reason, fallback) }
   if (isSchedulerSaturated(reason) && typeof reason.message === 'string') {
-    return { code: 'scheduler_saturated', message: reason.message }
+    return { code: IPC_SCHEDULER_SATURATED_ERROR_CODE, message: reason.message }
   }
   const message = errorMessage(reason, fallback)
   const contractMessage = typeof reason === 'string' ? reason : message
@@ -44,7 +76,7 @@ export function isBindingsOutOfDate(error: IpcError): boolean {
   return error.code === 'ipc' && error.message === IPC_CONTRACT_COPY.recovery
 }
 
-export function isSchedulerSaturated(error: unknown): error is { code: 'scheduler_saturated'; message: string } {
-  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'scheduler_saturated'
+export function isSchedulerSaturated(error: unknown): error is { code: typeof IPC_SCHEDULER_SATURATED_ERROR_CODE; message: string } {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === IPC_SCHEDULER_SATURATED_ERROR_CODE
     && 'message' in error && typeof error.message === 'string'
 }

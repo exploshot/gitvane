@@ -6,7 +6,7 @@ import GcPullRequestInbox from '@/components/organisms/GcPullRequestInbox.vue'
 import GcLocalPullRequests from '@/components/organisms/GcLocalPullRequests.vue'
 import GcPageTemplate from '@/components/templates/GcPageTemplate.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
-import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { PROVIDER_COPY as copy } from '@/constants/providers'
 import { PR_INBOX_COPY } from '@/constants/pullRequestInbox'
 import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_MIN_BRANCHES } from '@/constants/localPullRequests'
@@ -35,8 +35,8 @@ useBackgroundStatusTask({
 
 onMounted(() => {
   if (!providers.accountsLoaded && !providers.accountsLoading
-    && providers.accountLoadCode !== CREDENTIAL_STORE_UNAVAILABLE_CODE
-    && !providers.unavailable.some(account => 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE)) {
+    && providers.accountLoadCode !== CREDENTIAL_STORE_PENDING_CODE
+    && !providers.unavailable.some(account => 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE && account.credentialStoreReason === 'promptPending')) {
     void providers.loadAccounts()
   }
 })

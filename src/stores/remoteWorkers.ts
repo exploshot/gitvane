@@ -8,10 +8,11 @@ import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
 import { REMOTE_CONSENT_COPY, REMOTE_CONSENT_GRANTS_MESSAGE_IDENTITY, REMOTE_CONSENT_MESSAGE_IDENTITY, REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY } from '@/constants/remoteDeploymentConsent'
+import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { commands } from '@/api/ipcCommands'
 import { worktreeError } from '@/composables/useWorktrees'
-import { isSchedulerSaturated } from '@/utils/ipcError'
-import type { RemoteDeploymentTarget, RemoteWorkerOrigin, RemoteWorkerOutcome, RemoteWorkerOutputEvent, RemoteWorkerProfile } from '@/types/generated/bindings'
+import { isNonFailureOperation, isSchedulerSaturated, isTransientBusy, retryTransientRead } from '@/utils/ipcError'
+import type { IpcError, RemoteDeploymentTarget, RemoteWorkerOrigin, RemoteWorkerOutcome, RemoteWorkerOutputEvent, RemoteWorkerProfile } from '@/types/generated/bindings'
 
 interface WorkerLog { sequence: number; stream: 'stdout' | 'stderr'; text: string; bytes: number }
 export interface WorkerRun {
@@ -70,34 +71,50 @@ export const useRemoteWorkersStore = defineStore('remoteWorkers', {
       useMessagesStore().add({ key: REMOTE_CONSENT_GRANTS_MESSAGE_IDENTITY.revoke(identity), severity: 'error',
         source: REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.revoke, text: message })
     },
-    async readRemoteConsentGrants(current: () => boolean) {
+    reportRemoteConsentGrantReadFailure(error: IpcError, retry: () => Promise<void>): void {
+      useMessagesStore().add({ key: REMOTE_CONSENT_GRANTS_MESSAGE_IDENTITY.read, severity: 'error',
+        failure: { kind: 'remote-consent-grants', code: error.code },
+        source: REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.loading, text: error.message,
+        action: isSchedulerSaturated(error)
+          ? { label: REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.retry, run: retry } : undefined })
+    },
+    async readRemoteConsentGrants(current: () => boolean, retry: () => Promise<void>) {
       try {
-        const result = await commands.listRemoteDeploymentConsent()
-        if (current() && result.status === 'error' && !isSchedulerSaturated(result.error)) {
-          useMessagesStore().add({ key: REMOTE_CONSENT_GRANTS_MESSAGE_IDENTITY.read, severity: 'error',
-            source: REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.loading, text: result.error.message })
-        } else if (current() && result.status === 'ok' && result.data.unreadableCount > 0) {
-          this.reportUnreadableRemoteConsentGrants(result.data.unreadableCount)
+        const result = await retryTransientRead(() => current() ? commands.listRemoteDeploymentConsent()
+          : Promise.resolve({ status: 'error' as const,
+            error: { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.loading } }))
+        if (current() && result.status === 'error' && !isNonFailureOperation(result.error)
+          && (!isTransientBusy(result.error) || isSchedulerSaturated(result.error))) {
+          this.reportRemoteConsentGrantReadFailure(result.error, retry)
+        } else if (current() && result.status === 'ok') {
+          const messages = useMessagesStore()
+          for (const message of messages.items) {
+            if (message.key.startsWith(REMOTE_CONSENT_GRANTS_MESSAGE_IDENTITY.unreadablePrefix)) messages.dismiss(message.id)
+          }
+          if (result.data.unreadableCount > 0) this.reportUnreadableRemoteConsentGrants(result.data.unreadableCount)
+          messages.dismissKey(REMOTE_CONSENT_GRANTS_MESSAGE_IDENTITY.read)
         }
         return result
       } catch (reason: unknown) {
         const error = worktreeError(reason)
-        if (current() && !isSchedulerSaturated(error)) useMessagesStore().add({ key: REMOTE_CONSENT_GRANTS_MESSAGE_IDENTITY.read, severity: 'error',
-          source: REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.loading, text: error.message })
+        if (current() && !isNonFailureOperation(error)
+          && (!isTransientBusy(error) || isSchedulerSaturated(error))) this.reportRemoteConsentGrantReadFailure(error, retry)
         return { status: 'error', error } as const
       }
     },
     async revokeRemoteConsentGrant(target: RemoteDeploymentTarget, identity: string) {
       try {
         const result = await commands.revokeRemoteDeploymentConsent(target)
-        if (result.status === 'error') this.reportRemoteConsentGrantRevocationFailure(identity, result.error.message)
-        else if (!result.data) useMessagesStore().add({ key: REMOTE_CONSENT_GRANTS_MESSAGE_IDENTITY.stale(identity),
+        if (result.status === 'error' && !isNonFailureOperation(result.error)
+          && !isTransientBusy(result.error)) this.reportRemoteConsentGrantRevocationFailure(identity, result.error.message)
+        else if (result.status === 'ok' && !result.data) useMessagesStore().add({ key: REMOTE_CONSENT_GRANTS_MESSAGE_IDENTITY.stale(identity),
           severity: 'warning', source: REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.loading,
           text: REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.staleNotice })
+        else if (result.status === 'ok') useMessagesStore().dismissKey(REMOTE_CONSENT_GRANTS_MESSAGE_IDENTITY.revoke(identity))
         return result
       } catch (reason: unknown) {
         const error = worktreeError(reason)
-        this.reportRemoteConsentGrantRevocationFailure(identity, error.message)
+        if (!isNonFailureOperation(error) && !isTransientBusy(error)) this.reportRemoteConsentGrantRevocationFailure(identity, error.message)
         return { status: 'error', error } as const
       }
     },
@@ -172,6 +189,7 @@ export const useRemoteWorkersStore = defineStore('remoteWorkers', {
         else state.profiles = result.data
         if (state.error !== null) useMessagesStore().add({ key: `remote-worker:profiles:${endpoint}`,
           severity: 'error', source: WORKER_COPY.loading, text: state.error })
+        else useMessagesStore().dismissKey(`remote-worker:profiles:${endpoint}`)
       } catch {
         if (current()) {
           state.error = WORKER_COPY.failed
@@ -310,6 +328,7 @@ export const useRemoteWorkersStore = defineStore('remoteWorkers', {
         }
         tasks.settle(provisioning)
         provisioning = null
+        useMessagesStore().dismissKey(`remote-worker:bundle:${endpoint}`)
         const live = useRemoteConnectionsStore().recordFor(endpoint)
         if (live !== null) live.resourceBundleStatus = 'available'
         starting = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE,
@@ -352,6 +371,7 @@ export const useRemoteWorkersStore = defineStore('remoteWorkers', {
           subject: WORKER_COPY.running, identityKey: endpoint })
         this.finishTask(endpoint, insertedRun)
         this.refreshLeases(endpoint)
+        useMessagesStore().dismissKey(`remote-worker:launch:${endpoint}`)
         return true
       } catch {
         if (provisioning !== null) {

@@ -997,6 +997,69 @@ fn checkpoint_decision_cases()
     ]
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn approval_after_start_releases_an_inherited_driver_descriptor() {
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("flow store"));
+    let runner = Arc::new(StubFlowRunner::new(&[
+        STUB_OUTCOME_COMPLETED,
+        STUB_OUTCOME_COMPLETED,
+        STUB_OUTCOME_ACCEPTED,
+        STUB_OUTCOME_COMPLETED,
+        STUB_OUTCOME_PASSED,
+    ]));
+    let barrier = Arc::new(FlowCheckpointBarrier {
+        published: Notify::new(),
+        release: Notify::new(),
+        decision_waiting: Notify::new(),
+        pause_published: AtomicBool::new(true),
+        decision_registered: Notify::new(),
+        release_decision: Notify::new(),
+        pause_registered_decision: AtomicBool::new(false),
+        decision_blocked: Notify::new(),
+    });
+    let service = Arc::new(
+        FlowService::new(Arc::clone(&store), runner as Arc<dyn FlowNodeRunner>)
+            .with_checkpoint_barrier_for_test(Arc::clone(&barrier)),
+    );
+    let flow_id = built_in_definition().id;
+    let starting_service = Arc::clone(&service);
+    let starting_id = flow_id.clone();
+    let mut starting =
+        tokio::spawn(async move { starting_service.start(starting_id, 1, package()).await });
+    tokio::time::timeout(PHASE_ENTRY_DEADLINE, async {
+        tokio::select! {
+            () = barrier.published.notified() => {}
+            result = &mut starting => panic!("start exited before review publication: {result:?}"),
+        }
+    })
+    .await
+    .expect("review published while driver owns its lock");
+    let rows = store.list_flow_executions(flow_id).await.expect("published review");
+    assert_eq!(rows.len(), 1);
+    let review = rows[0].clone();
+    assert_eq!(review.state, FlowExecutionState::WaitingReview);
+    let inherited = FlowService::duplicate_active_driver_descriptor_for_test(&review.id)
+        .expect("duplicate active driver descriptor");
+    barrier.release.notify_one();
+    let returned = tokio::time::timeout(PHASE_ENTRY_DEADLINE, starting)
+        .await
+        .expect("start deadline")
+        .expect("start task")
+        .expect("start result");
+    assert_eq!(returned, review);
+    let approved = tokio::time::timeout(
+        PHASE_ENTRY_DEADLINE,
+        service.approve(review.id.clone(), review.revision),
+    )
+    .await
+    .expect("inherited descriptor blocked approval")
+    .expect("approve published review");
+    assert_eq!(approved.state, FlowExecutionState::WaitingDelivery);
+    rustix::fs::fstat(&inherited).expect("inherited descriptor remains open");
+}
+
 #[tokio::test]
 async fn checkpoint_decisions_wait_for_untracked_driver_after_prior_driver_returns() {
     let checkpoints = checkpoint_decision_cases();

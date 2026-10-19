@@ -286,6 +286,7 @@ struct FlowExecutionFileLock {
 #[cfg(unix)]
 impl Drop for FlowExecutionDriverLock {
     fn drop(&mut self) {
+        release_flow_execution_file_lock(&self.lock);
         drop(self.lock.take());
         if let Some(notification) = self.notification.take() {
             let _notified = rustix::io::write(&notification, &[FLOW_EXECUTION_LOCK_RELEASE_MARKER]);
@@ -304,6 +305,7 @@ impl Drop for FlowExecutionDriverLock {
 #[cfg(unix)]
 impl Drop for FlowExecutionDecisionLock {
     fn drop(&mut self) {
+        release_flow_execution_file_lock(&self.lock);
         drop(self.lock.take());
         if let Some(notification) = self.notification.take() {
             let _notified = rustix::io::write(&notification, &[FLOW_EXECUTION_LOCK_RELEASE_MARKER]);
@@ -316,6 +318,37 @@ impl Drop for FlowExecutionDecisionLock {
             Ordering::Acquire,
         );
         self.signal.released.send_replace(());
+    }
+}
+#[cfg(unix)]
+fn release_flow_execution_file_lock(lock: &Option<std::os::fd::OwnedFd>) {
+    if let Some(lock) = lock
+        && rustix::fs::flock(lock, rustix::fs::FlockOperation::Unlock).is_err()
+    {
+        std::process::abort();
+    }
+}
+
+#[cfg(all(unix, feature = "test-support"))]
+fn duplicate_flow_execution_file_lock(
+    lock: &Option<std::os::fd::OwnedFd>,
+    operation: &'static str,
+) -> Result<std::os::fd::OwnedFd> {
+    let lock = lock.as_ref().ok_or(Error::Flow { reason: FlowRejection::ExecutionUnavailable })?;
+    rustix::io::dup(lock).map_err(sql_err(operation, SQL_DATABASE_SUBJECT))
+}
+
+#[cfg(all(unix, feature = "test-support"))]
+impl FlowExecutionDriverLock {
+    pub fn duplicate_descriptor_for_test(&self) -> Result<std::os::fd::OwnedFd> {
+        duplicate_flow_execution_file_lock(&self.lock, FLOW_EXECUTION_DRIVER_LOCK_OPERATION)
+    }
+}
+
+#[cfg(all(unix, feature = "test-support"))]
+impl FlowExecutionDecisionLock {
+    pub fn duplicate_descriptor_for_test(&self) -> Result<std::os::fd::OwnedFd> {
+        duplicate_flow_execution_file_lock(&self.lock, FLOW_EXECUTION_DECISION_LOCK_OPERATION)
     }
 }
 #[cfg(unix)]

@@ -181,6 +181,16 @@ impl FlowService {
         self
     }
 
+    #[cfg(all(feature = "test-support", unix))]
+    pub fn duplicate_active_driver_descriptor_for_test(id: &str) -> Result<std::os::fd::OwnedFd> {
+        let driver =
+            active_driver(id)?.ok_or_else(|| rejected(FlowRejection::ExecutionUnavailable))?;
+        let held = driver.lock.lock().map_err(|_| rejected(FlowRejection::ExecutionUnavailable))?;
+        held.as_ref()
+            .ok_or_else(|| rejected(FlowRejection::ExecutionUnavailable))?
+            .duplicate_descriptor_for_test()
+    }
+
     #[cfg(feature = "test-support")]
     async fn pause_published_checkpoint(&self, execution: &FlowExecution, driven: &Result<()>) {
         if driven.is_ok()

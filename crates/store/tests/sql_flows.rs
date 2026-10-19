@@ -499,6 +499,43 @@ fn cancelled_lock_waits_allow_unrelated_flow() {
 }
 
 #[cfg(unix)]
+#[test]
+fn released_flow_locks_are_free_while_duplicated_descriptors_remain_open() {
+    const EXECUTION_ID: &str = "00000000000000000000000000000001";
+
+    let directory = scratch();
+    let store = store::open_peer_sql_store(directory.path()).expect("open flow store");
+    let driver = store
+        .try_lock_flow_execution_driver(EXECUTION_ID)
+        .expect("driver lock attempt")
+        .expect("driver lock");
+    let decision = store
+        .try_lock_flow_execution_decision(EXECUTION_ID)
+        .expect("decision lock attempt")
+        .expect("decision lock");
+    let duplicated_driver = driver.duplicate_descriptor_for_test().expect("duplicate driver");
+    let duplicated_decision = decision.duplicate_descriptor_for_test().expect("duplicate decision");
+    assert!(store.try_lock_flow_execution_driver(EXECUTION_ID).expect("held driver").is_none());
+    assert!(store.try_lock_flow_execution_decision(EXECUTION_ID).expect("held decision").is_none());
+
+    drop(driver);
+    drop(decision);
+
+    let next_driver = store
+        .try_lock_flow_execution_driver(EXECUTION_ID)
+        .expect("released driver attempt")
+        .expect("released driver lock");
+    let next_decision = store
+        .try_lock_flow_execution_decision(EXECUTION_ID)
+        .expect("released decision attempt")
+        .expect("released decision lock");
+    rustix::fs::fstat(&duplicated_driver).expect("driver descriptor remains open");
+    rustix::fs::fstat(&duplicated_decision).expect("decision descriptor remains open");
+    drop(next_driver);
+    drop(next_decision);
+}
+
+#[cfg(unix)]
 const PEER_LOCK_HOLDER_DIRECTORY: &str = "NGG_FLOW_LOCK_HOLDER_DIRECTORY";
 #[cfg(unix)]
 const PEER_LOCK_HOLDER_TEST: &str = "sql_flows::cancelled_peer_lock_waits_release_capacity";

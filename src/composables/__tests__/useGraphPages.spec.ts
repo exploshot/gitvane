@@ -1,6 +1,6 @@
 import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { effectScope } from 'vue'
+import { computed, effectScope } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { clearGraphSeedFilters, seedGraphFilter } from '@/composables/graphSeedFilter'
@@ -184,6 +184,7 @@ describe('history snapshot paging', () => {
     repository.activeTabId = 'first-tab'
     getCommitGraphPage.mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'First scope failed' } })
       .mockResolvedValueOnce(respond(page([node(2)], null)))
+      .mockResolvedValueOnce(respond(page([node(3)], null)))
     expect(await pages.loadMore()).toBe(false)
     const message = useMessagesStore().items.find(item => item.text === 'First scope failed')
     const failure = useBackgroundTasksStore().failures.find(item => item.message === 'First scope failed')
@@ -201,9 +202,14 @@ describe('history snapshot paging', () => {
     expect(getCommitGraphPage).toHaveBeenCalledTimes(2)
     expect(useMessagesStore().items.some(item => item.id === message?.id)).toBe(true)
     expect(useBackgroundTasksStore().failures.some(item => item.id === failure?.id)).toBe(true)
-    expect(message?.action?.disabled?.()).toBe(true)
+    expect(message?.action?.disabled?.()).toBe(false)
+    await useMessagesStore().act(message!.id)
+    expect(getCommitGraphPage).toHaveBeenCalledTimes(3)
+    expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(3).sha])
+    expect(useMessagesStore().items.some(item => item.id === message?.id)).toBe(false)
+    expect(useBackgroundTasksStore().failures.some(item => item.id === failure?.id)).toBe(false)
   })
-  it('keeps retries bound to the failed graph scope across repository reopening', async () => {
+  it('retries a retained graph failure after reopening its repository', async () => {
     const { repository, pages } = setup()
     const messages = useMessagesStore()
     getCommitGraphPage.mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'First read failed' } })
@@ -212,21 +218,26 @@ describe('history snapshot paging', () => {
     expect(await pages.loadMore()).toBe(false)
     const failed = messages.items[0]
     expect(failed).toBeDefined()
+    const retryAvailable = computed(() => failed?.action?.disabled?.() === false)
     scopes.at(-1)?.stop()
     repository.repoPath = '/other-repo'
     repository.activeTabId = 'other-tab'
-    expect(failed?.action?.disabled?.()).toBe(true)
+    setup([], '/other-repo')
+    expect(retryAvailable.value).toBe(false)
+    scopes.at(-1)?.stop()
     repository.activeTabId = 'reopened-tab'
     const reopened = setup([], '/repo').pages
-    expect(failed?.action?.disabled?.()).toBe(true)
+    expect(retryAvailable.value).toBe(true)
     expect(await reopened.loadMore()).toBe(false)
     expect(messages.items).toHaveLength(2)
     const reopenedFailure = messages.items.find(item => item.text === 'Second read failed')
     expect(reopenedFailure?.id).not.toBe(failed?.id)
     expect(reopenedFailure?.key).not.toBe(failed?.key)
-    await messages.act(reopenedFailure!.id)
+    await messages.act(failed!.id)
     expect(getCommitGraphPage).toHaveBeenCalledTimes(3)
-    expect(messages.items.map(item => item.id)).toEqual([failed?.id])
+    expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(1).sha])
+    expect(messages.items).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
   })
   it('retries cancellation against the job that failed', async () => {
     const { pages } = setup()
@@ -270,6 +281,37 @@ describe('history snapshot paging', () => {
     expect(cancelJob).toHaveBeenLastCalledWith({ job, reason: 'requestedByUser' })
     expect(messages.items.some(item => item.id === message?.id)).toBe(false)
     expect(useBackgroundTasksStore().failures.some(item => item.message === 'Cancellation failed')).toBe(false)
+    finish(respond(page([node(1)], null)))
+    expect(await loading).toBe(false)
+  })
+  it('retries a failed cancellation after its graph owner unmounts', async () => {
+    const { repository, pages } = setup()
+    let finish!: (value: unknown) => void
+    getCommitGraphPage.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    cancelJob.mockResolvedValueOnce({ status: 'error', error: { code: 'ipc', message: 'Cancellation failed' } })
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'ipc', message: 'Cancellation still failed' } })
+      .mockResolvedValueOnce({ status: 'ok', data: {} })
+    const loading = pages.loadMore()
+    await flushPromises()
+    const job = getCommitGraphPage.mock.calls[0]?.[2]
+    await pages.cancel()
+    const messages = useMessagesStore()
+    const message = messages.items.find(item => item.text === 'Cancellation failed')
+    const failure = useBackgroundTasksStore().failures.find(item => item.message === 'Cancellation failed')
+    expect(message).toBeDefined()
+    expect(failure).toBeDefined()
+    scopes.at(-1)?.stop()
+    repository.repoPath = '/other-repo'
+    expect(message?.action?.disabled?.()).toBe(false)
+    expect(failure?.retry?.available()).toBe(true)
+    await messages.act(message!.id)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]).toMatchObject({ id: message?.id, text: 'Cancellation still failed' })
+    await messages.act(message!.id)
+    expect(cancelJob).toHaveBeenCalledTimes(3)
+    expect(cancelJob).toHaveBeenLastCalledWith({ job, reason: 'requestedByUser' })
+    expect(messages.items).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures.some(item => item.id === failure?.id)).toBe(false)
     finish(respond(page([node(1)], null)))
     expect(await loading).toBe(false)
   })

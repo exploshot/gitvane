@@ -1996,8 +1996,10 @@ async fn dropping_async_resolution_cancels_detached_blocking_context() {
 }
 
 #[tokio::test]
-async fn issued_job_sequences_advance_in_the_shared_runtime() {
-    const QUERY: &str = "window-first-read";
+async fn new_window_first_read_accepts_reset_sequence_after_previous_ledger_mark() {
+    const PREVIOUS_WINDOW_QUERY: &str = "window-first-read:previous";
+    const NEXT_WINDOW_QUERY: &str = "window-first-read:next";
+    const RESET_WINDOW_SEQUENCE: u32 = 1;
     let scheduler = GitScheduler::new(SchedulerLimits {
         admitted: EVICTION_CAPACITY,
         records: EVICTION_CAPACITY,
@@ -2005,18 +2007,18 @@ async fn issued_job_sequences_advance_in_the_shared_runtime() {
     })
     .unwrap();
     let previous = JobId {
-        query_key: QUERY.to_owned(),
+        query_key: PREVIOUS_WINDOW_QUERY.to_owned(),
         sequence: workspace_runtime::jobs::issue_job_sequence().expect("previous sequence"),
     };
     scheduler.run(GitOperationKind::Read, None, Some(previous.clone()), |_| Ok(())).await.unwrap();
     assert_eq!(scheduler.retained_sequence_count().unwrap(), 1);
 
-    let first = JobId {
-        query_key: QUERY.to_owned(),
-        sequence: workspace_runtime::jobs::issue_job_sequence().expect("new window sequence"),
-    };
-    assert!(first.sequence > previous.sequence);
+    let first = JobId { query_key: NEXT_WINDOW_QUERY.to_owned(), sequence: RESET_WINDOW_SEQUENCE };
+    assert!(first.sequence <= previous.sequence);
     scheduler.run(GitOperationKind::Read, None, Some(first.clone()), |_| Ok(())).await.unwrap();
+    assert_eq!(scheduler.retained_sequence_count().unwrap(), 2);
+    let issued = workspace_runtime::jobs::issue_job_sequence().expect("shared sequence");
+    assert!(issued > previous.sequence);
     assert!(
         matches!(scheduler.poll(&first), Ok(progress) if progress.phase == JobPhase::Succeeded)
     );

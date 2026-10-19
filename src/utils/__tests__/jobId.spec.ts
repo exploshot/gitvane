@@ -36,7 +36,7 @@ it('admits the first read from a new window below the previous session ledger ma
     ledger.set(job.queryKey, job.sequence)
     return true
   }
-  const previousWindow = await import('@/utils/jobId')
+  const previousWindow = await vi.importActual<typeof import('@/utils/jobId')>('@/utils/jobId')
   let marked: { queryKey: string; sequence: number } | undefined
   for (let index = 0; index < PREVIOUS_WINDOW_READS; index += 1) {
     marked = await previousWindow.ephemeralJobId('getRepositoryStatus', ['/repo'])
@@ -47,7 +47,7 @@ it('admits the first read from a new window below the previous session ledger ma
   vi.resetModules()
   let nextSequence = 0
   issueJobSequence.mockImplementation(async () => ({ status: 'ok', data: ++nextSequence }))
-  const nextWindow = await import('@/utils/jobId')
+  const nextWindow = await vi.importActual<typeof import('@/utils/jobId')>('@/utils/jobId')
   const first = await nextWindow.ephemeralJobId('getRepositoryStatus', ['/repo'])
   expect(first.sequence).toBe(1)
   expect(first.sequence).toBeLessThan(marked!.sequence)

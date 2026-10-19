@@ -401,7 +401,7 @@ fn fetched_base_passes_bundle_validation() {
     let staged = staged_fixture(&resource, &app_data);
     let cache = GuestLayerCache::new(&app_data).expect("cache");
     install_fixture_base(&cache, &app_data, &staged);
-    assert!(locate_fixture(&resource, &app_data).is_ok());
+    locate_fixture(&resource, &app_data).expect("fetched base must validate");
 }
 
 #[cfg(target_os = "linux")]

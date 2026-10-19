@@ -1,10 +1,13 @@
 use std::cell::RefCell;
+#[cfg(unix)]
 use std::future::Future;
 #[cfg(unix)]
 use std::io::{BufRead, BufReader, Read, Write};
 #[cfg(unix)]
 use std::path::Path;
 use std::path::PathBuf;
+#[cfg(unix)]
+use std::pin::Pin;
 #[cfg(unix)]
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::task::Poll;
@@ -29,6 +32,9 @@ use store::{
 use crate::sql_support::{open_in, scratch};
 
 const REPLACE_DRAFT_SQL: &str = "UPDATE flow_definitions SET draft_json = ? WHERE id = ?";
+
+#[cfg(unix)]
+type FlowLockWait<'a> = Pin<Box<dyn Future<Output = Result<(), Error>> + 'a>>;
 
 thread_local! {
     static DRAFT_REPLACEMENT: RefCell<Option<(PathBuf, String, bool)>> = const { RefCell::new(None) };
@@ -677,23 +683,19 @@ fn live_peer_waits_do_not_block_unrelated_flow() {
     let runtime =
         tokio::runtime::Builder::new_current_thread().enable_time().build().expect("runtime");
     runtime.block_on(async {
-        let mut stalled: Vec<std::pin::Pin<Box<dyn Future<Output = Result<(), Error>> + '_>>> =
-            Vec::new();
+        let mut stalled: Vec<FlowLockWait<'_>> = Vec::new();
         for attempt in 0..STALLED_PEER_WAITS {
-            let mut wait: std::pin::Pin<Box<dyn Future<Output = Result<(), Error>> + '_>> =
-                if attempt % 2 == 0 {
-                    Box::pin(async {
-                        store.wait_for_flow_execution_driver_lock(EXECUTION_ID.to_owned()).await?;
-                        Ok(())
-                    })
-                } else {
-                    Box::pin(async {
-                        store
-                            .wait_for_flow_execution_decision_lock(EXECUTION_ID.to_owned())
-                            .await?;
-                        Ok(())
-                    })
-                };
+            let mut wait: FlowLockWait<'_> = if attempt % 2 == 0 {
+                Box::pin(async {
+                    store.wait_for_flow_execution_driver_lock(EXECUTION_ID.to_owned()).await?;
+                    Ok(())
+                })
+            } else {
+                Box::pin(async {
+                    store.wait_for_flow_execution_decision_lock(EXECUTION_ID.to_owned()).await?;
+                    Ok(())
+                })
+            };
             std::future::poll_fn(|context| match wait.as_mut().poll(context) {
                 Poll::Pending => Poll::Ready(()),
                 Poll::Ready(result) => panic!("stalled peer wait completed: {result:?}"),

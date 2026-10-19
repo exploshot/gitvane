@@ -42,7 +42,7 @@ workspace-runtime = { path = ".", features = ["test-support"] }
 diesel = { workspace = true }
 git2 = { workspace = true }
 store = { workspace = true, features = ["test-support", "test-fixtures"] }
-tokio = { workspace = true, features = ["sync", "rt", "macros", "time"] }
+tokio = { workspace = true, features = ["sync", "rt", "macros", "time", "test-util"] }
 tempfile = { workspace = true }
 
 [[test]]

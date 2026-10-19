@@ -369,6 +369,7 @@ fn ensure_flow_execution_lock_recheck(operation: &'static str) -> Result<()> {
         })
         .as_ref()
         .map_err(|error| sql_failure(operation, SQL_DATABASE_SUBJECT, error.clone()))
+        .copied()
 }
 
 #[cfg(all(unix, feature = "test-support"))]

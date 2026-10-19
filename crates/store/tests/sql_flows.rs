@@ -837,8 +837,7 @@ fn cancelled_peer_waits_exceed_blocking_capacity_without_blocking_new_work() {
 
 #[cfg(unix)]
 #[test]
-fn cancelled_distinct_peer_waits_use_one_worker_thread() {
-    const WORKER_LIMIT: usize = 1;
+fn cancelled_distinct_peer_waits_use_one_thread_per_path() {
     const IDLE_DEADLINE: Duration = Duration::from_secs(5);
 
     if hold_peer_flow_locks() {
@@ -846,7 +845,7 @@ fn cancelled_distinct_peer_waits_use_one_worker_thread() {
     }
     let directory = scratch();
     let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("open waiting store"));
-    let peer =
+    let mut peer =
         PeerLockHolder::start_with_mode(directory.path(), Some(PEER_LOCK_HOLDER_DISTINCT_FLOCKS));
     let runtime =
         tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
@@ -866,16 +865,20 @@ fn cancelled_distinct_peer_waits_use_one_worker_thread() {
             .await;
             pending_waits += 1;
             waits.push(wait);
-            assert!(store.active_flow_execution_wait_threads_for_test() <= WORKER_LIMIT);
         }
         assert_eq!(pending_waits, waits.len());
-        assert!(pending_waits > WORKER_LIMIT);
+        assert_eq!(pending_waits, DISTINCT_PEER_LOCK_COUNT);
         assert_eq!(
             store.pending_flow_execution_decision_wait_paths_for_test(&ids).expect("pending paths"),
             pending_waits
         );
-        assert_eq!(store.active_flow_execution_wait_threads_for_test(), WORKER_LIMIT);
+        assert!(store.active_flow_execution_wait_threads_for_test() >= pending_waits);
         drop(waits);
+        assert_eq!(
+            store.pending_flow_execution_decision_wait_paths_for_test(&ids).expect("held paths"),
+            pending_waits
+        );
+        peer.terminate();
         let idle_store = Arc::clone(&store);
         let idle_ids = ids.clone();
         tokio::time::timeout(
@@ -885,7 +888,7 @@ fn cancelled_distinct_peer_waits_use_one_worker_thread() {
             }),
         )
         .await
-        .expect("cancelled distinct waits retained the worker")
+        .expect("released distinct paths retained a worker")
         .expect("idle observer")
         .expect("wait for distinct paths idle");
         assert_eq!(
@@ -893,7 +896,6 @@ fn cancelled_distinct_peer_waits_use_one_worker_thread() {
             0
         );
     });
-    peer.finish();
 }
 
 #[cfg(unix)]

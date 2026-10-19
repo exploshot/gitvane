@@ -295,6 +295,7 @@ async fn captured_observations<T: std::fmt::Debug>(
     };
     let sender = OBSERVATION_SENDER.lock().unwrap().take();
     assert!(sender.is_some());
+    drop(sender);
     assert!(receiver.recv().await.is_none());
     (captured, result)
 }

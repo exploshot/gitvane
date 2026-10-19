@@ -264,17 +264,25 @@ async fn unresolved_resource_directory_keeps_consent_and_transport_available() {
     let registration: String =
         registration.chars().filter(|character| !character.is_whitespace()).collect();
     assert_eq!(registration.matches("app.path().resource_dir()").count(), 1);
-    assert!(registration.contains("resolve_remote_resource_dir(||app.path().resource_dir())"));
+    assert!(registration.contains("resolve_remote_resource_dir(||app.path().resource_dir(),"));
+    assert!(
+        registration.contains("|error|eprintln!(\"{REMOTE_RESOURCE_DIR_UNAVAILABLE}:{error}\")")
+    );
     assert!(
         registration
             .contains("daemon_artifacts.clone(),resource_dir.clone(),store::DurableGrantee::Gui")
     );
     assert!(registration.contains("resource_dir,client_version:"));
 
-    let resource_dir = resolve_remote_resource_dir(|| {
-        Err(std::io::Error::new(std::io::ErrorKind::NotFound, "unknown path"))
-    });
+    let mut diagnostic = None;
+    let resource_dir = resolve_remote_resource_dir(
+        || Err(std::io::Error::new(std::io::ErrorKind::NotFound, "unknown path")),
+        |error| diagnostic = Some(error),
+    );
     assert!(resource_dir.is_none());
+    assert!(
+        matches!(diagnostic, Some(error) if error.kind() == std::io::ErrorKind::NotFound && error.to_string() == "unknown path")
+    );
 
     let harness = harness();
     let known_hosts = harness._root.path().join("known_hosts");

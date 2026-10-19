@@ -101,6 +101,7 @@ const DAEMON_ARTIFACT_DEV_ROOT_UNRESOLVED: &str = "the dev daemon artifact root 
 const DAEMON_ARTIFACT_DEV_SUBDIR: &str = "dist/daemon-bundles";
 const DAEMON_ARTIFACT_CATALOG_PREFIX: &str = "daemon artifact catalog";
 const DAEMON_ARTIFACT_BASE_UNAVAILABLE: &str = "unavailable";
+const REMOTE_RESOURCE_DIR_UNAVAILABLE: &str = "remote resource directory unavailable";
 #[cfg(all(not(debug_assertions), target_os = "linux"))]
 const DAEMON_ARTIFACT_PACKAGED_TARGETS: &[DaemonArtifactTarget] =
     &[DaemonArtifactTarget::X86_64UnknownLinuxMusl, DaemonArtifactTarget::Aarch64UnknownLinuxMusl];
@@ -267,8 +268,10 @@ fn register_remote_transport(
     app: &tauri::App,
     sql_store: Arc<store::SqlStore>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let resource_dir =
-        ngg::remote_resource_dir::resolve_remote_resource_dir(|| app.path().resource_dir());
+    let resource_dir = ngg::remote_resource_dir::resolve_remote_resource_dir(
+        || app.path().resource_dir(),
+        |error| eprintln!("{REMOTE_RESOURCE_DIR_UNAVAILABLE}: {error}"),
+    );
     #[cfg(debug_assertions)]
     let daemon_artifact_base = Some(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

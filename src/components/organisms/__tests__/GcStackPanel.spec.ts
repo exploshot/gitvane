@@ -1911,10 +1911,15 @@ describe('GcStackPanel', () => {
     expect(row.get('.sp-restore-label').text()).toContain(STACK_COPY.nodeCount(names.length))
   })
 
-  it('NGG-1721 keeps operation time and Undo on one line and expands branch names', async () => {
-    const stack = diamondStackFixture()
-    const operation = stackOperationFixture()
+  it('NGG-1721/2008 keeps operation details together and names the saved stack', async () => {
+    const stack = diamondStackFixture({ id: 'opaque-imported-stack-id', displayName: 'Imported delivery' })
+    const operation = stackOperationFixture({ stackId: stack.id })
     mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
+    mockCommands.listStackRestorePoints.mockResolvedValue(ok([{
+      operationId: operation.id, stackId: stack.id,
+      branches: [{ branchName: 'feature/b', targetOid: NODE_B_SHA }],
+      writtenAtUnixMs: operation.updatedAtUnixMs, status: { kind: 'restorable' },
+    }]))
     const { wrapper, store } = panel(liveTips([stack]))
     await flushPromises()
     store.rememberOperations(repoPath, [operation])
@@ -1935,7 +1940,13 @@ describe('GcStackPanel', () => {
     await row.get('.sp-timeline-entry').trigger('click')
     const branches = row.get('.sp-operation-branches').findAll('li')
     expect(branches.length).toBeGreaterThan(0)
-    expect(branches.map((branch) => branch.text())).toEqual(['feature/b', 'feature/c', 'feature/join'])
+    expect(branches.map((branch) => branch.text())).toEqual([
+      'feature/b', 'feature/c', 'feature/join', `${STACK_VIEW_COPY.restorePointLabel} · ${stack.displayName}`,
+    ])
+    const restoreTitle = wrapper.get('[data-stack-restore-title]')
+    expect(restoreTitle.text()).toBe(`${STACK_COPY.restorePointOperation} · ${stack.displayName}`)
+    expect(restoreTitle.attributes('title')).toBe(`${stack.displayName} — ${operation.id}`)
+    expect(restoreTitle.text()).not.toContain(stack.id)
     expect(wrapper.get('[data-stack-timeline]').text()).toContain(STACK_VIEW_COPY.restorePointNote)
   })
 

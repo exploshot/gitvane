@@ -81,6 +81,12 @@ function toggleRestorePoint(operationId: string) {
     ? expandedRestorePoints.value.filter((id) => id !== operationId)
     : [...expandedRestorePoints.value, operationId]
 }
+
+function operationStackName(stackId: string | null): string {
+  if (stackId === null) return STACK_COPY.restorePointUnknownStack
+  const knownStack = state.value.stacks.find((candidate) => candidate.id === stackId)
+  return knownStack === undefined ? stackId : stackTitle(knownStack)
+}
 </script>
 
 <template>
@@ -388,7 +394,7 @@ function toggleRestorePoint(operationId: string) {
                 <template #meta><time :datetime="dateTime(entry.updatedAtUnixMs)">{{ relativeTimestamp(entry.updatedAtUnixMs) }}</time></template>
                 <template #actions><GcButton v-if="entry.kind === 'restack' && entry.state.kind === 'completed' && state.stacks.some((item) => item.id === entry.stackId) && state.restoresByStack[entry.stackId]?.operationId !== entry.id" data-stack-timeline-undo class="sp-timeline-undo" size="row" variant="ghost" :disabled="mutationBusy" @click.stop="prepareTimelineUndo(entry)">{{ STACK_VIEW_COPY.undoRestack }}</GcButton></template>
               </GcListRow>
-              <ul v-if="expandedOperations.has(entry.id)" class="sp-operation-branches"><li v-for="branchName in operationBranchNames(entry)" :key="branchName">{{ branchName }}</li><li v-if="state.restorePoints.some((point) => point.operationId === entry.id)">{{ STACK_VIEW_COPY.restorePointLabel }} · {{ entry.stackId }}</li></ul>
+              <ul v-if="expandedOperations.has(entry.id)" class="sp-operation-branches"><li v-for="branchName in operationBranchNames(entry)" :key="branchName">{{ branchName }}</li><li v-if="state.restorePoints.some((point) => point.operationId === entry.id)">{{ STACK_VIEW_COPY.restorePointLabel }} · {{ operationStackName(entry.stackId) }}</li></ul>
               <p v-if="entry.kind === 'submit' && entry.steps.some((step) => step.state === 'uncertain')">{{ STACK_VIEW_COPY.uncertainSubmissionGuidance }}</p>
               <GcButton v-if="canRecoverSubmission(entry)" :data-stack-recover="entry.id" :disabled="mutationBusy" @click="recoverSubmission(entry)">{{ state.operationBusy && operation?.id === entry.id ? STACK_VIEW_COPY.recoveringSubmission : STACK_VIEW_COPY.recoverSubmission }}</GcButton>
             </li>
@@ -417,7 +423,7 @@ function toggleRestorePoint(operationId: string) {
             <ol class="sp-restore-list"><li v-for="point in visibleRestorePoints" :key="point.operationId" :data-stack-restore-point="point.operationId" class="sp-restore-point">
               <div class="sp-restore-row">
                 <div class="sp-restore-label">
-                  <strong data-stack-restore-title :title="`${point.stackId ?? STACK_COPY.restorePointUnknownStack} — ${point.operationId}`" class="text-gc-12 text-tx">{{ STACK_COPY.restorePointOperation }} · {{ point.stackId ?? STACK_COPY.restorePointUnknownStack }}</strong>
+                  <strong data-stack-restore-title :title="`${operationStackName(point.stackId)} — ${point.operationId}`" class="text-gc-12 text-tx">{{ STACK_COPY.restorePointOperation }} · {{ operationStackName(point.stackId) }}</strong>
                   <GcCountBadge :count="STACK_COPY.nodeCount(point.branches.length)" />
                   <time v-if="point.writtenAtUnixMs !== null" :datetime="dateTime(point.writtenAtUnixMs)" class="text-gc-11_5 text-tx3">{{ relativeTimestamp(point.writtenAtUnixMs) }}</time>
                   <GcStatusPill v-if="point.status.kind === 'refused' && point.status.reason === 'stackChanged'" data-stack-restore-refused tone="neutral" :label="STACK_COPY.restorePointStackChanged" />

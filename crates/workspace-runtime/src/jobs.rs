@@ -493,6 +493,12 @@ impl GitScheduler {
     }
 
     #[cfg(feature = "test-support")]
+    pub fn waiting_for_admission(&self, job: &JobId) -> Result<bool, Error> {
+        let record = self.record(job)?;
+        Ok(lock(&record.state)?.admission_queued)
+    }
+
+    #[cfg(feature = "test-support")]
     pub fn fail_next_sequence_write(&self) -> Result<(), Error> {
         let mut state = lock(&self.inner.state)?;
         state

@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+use std::sync::mpsc as blocking_mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{Semaphore, mpsc};
@@ -247,20 +248,27 @@ impl Visit for ObservationVisitor<'_> {
     }
 }
 
-struct ObservationSubscriber(mpsc::UnboundedSender<Vec<String>>);
+type ObservationCapture = (Vec<String>, blocking_mpsc::Sender<()>);
 
-fn observation_channel() -> (tracing::Dispatch, mpsc::UnboundedReceiver<Vec<String>>) {
+struct ObservationSubscriber(mpsc::UnboundedSender<ObservationCapture>);
+
+fn observation_channel() -> (tracing::Dispatch, mpsc::UnboundedReceiver<ObservationCapture>) {
     let (sender, receiver) = mpsc::unbounded_channel();
     (tracing::Dispatch::new(ObservationSubscriber(sender)), receiver)
 }
 
-async fn captured_observations(
-    mut receiver: mpsc::UnboundedReceiver<Vec<String>>,
+async fn captured_observations<T>(
+    mut receiver: mpsc::UnboundedReceiver<ObservationCapture>,
     expected: usize,
+    call: &tokio::task::JoinHandle<T>,
 ) -> Vec<String> {
     let mut captured = Vec::new();
     for _ in 0..expected {
-        captured.extend(receiver.recv().await.expect("expected provider observation"));
+        let (fields, release) = receiver.recv().await.expect("expected provider observation");
+        assert!(!fields.is_empty());
+        assert!(!call.is_finished());
+        captured.extend(fields);
+        release.send(()).expect("provider observation remains active");
     }
     assert!(!captured.is_empty());
     assert!(receiver.recv().await.is_none());
@@ -283,7 +291,9 @@ impl Subscriber for ObservationSubscriber {
     fn event(&self, event: &Event<'_>) {
         let mut fields = Vec::new();
         event.record(&mut ObservationVisitor(&mut fields));
-        self.0.send(fields).expect("observation receiver remains open");
+        let (release, wait) = blocking_mpsc::channel();
+        self.0.send((fields, release)).expect("observation receiver remains open");
+        wait.recv().expect("provider observation was captured");
     }
 
     fn enter(&self, _span: &Id) {}
@@ -579,7 +589,7 @@ async fn queued_github_page_is_refused_after_account_cooloff_begins() {
     assert_eq!(transport.started.load(Ordering::SeqCst), MAX_GITHUB_CONCURRENT_REQUESTS);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rate_limit_observation_records_the_resource_and_endpoint_template() {
     let _observation_lock = OBSERVATION_TEST_LOCK.lock().await;
     let scope = github_scope("observation");
@@ -595,11 +605,13 @@ async fn rate_limit_observation_records_the_resource_and_endpoint_template() {
     )]);
     let api = client(&scope, transport);
     let (subscriber, observations) = observation_channel();
-    api.get(&["repos", "owner", "repository", "pulls", "59", "files"])
-        .with_subscriber(subscriber)
-        .await
-        .unwrap();
-    let captured = captured_observations(observations, 1).await;
+    let call = tokio::spawn(async move {
+        api.get(&["repos", "owner", "repository", "pulls", "59", "files"])
+            .with_subscriber(subscriber)
+            .await
+    });
+    let captured = captured_observations(observations, 1, &call).await;
+    call.await.unwrap().unwrap();
     assert!(captured.len() >= 6);
     assert!(captured.iter().any(|field| field == "resource=\"search\""));
     assert!(captured.iter().any(|field| field == "status=200"));
@@ -611,7 +623,7 @@ async fn rate_limit_observation_records_the_resource_and_endpoint_template() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn prefixed_enterprise_search_cool_off_refuses_repeat_search_and_permits_core() {
     let _observation_lock = OBSERVATION_TEST_LOCK.lock().await;
     let scope = AccountScope::new(
@@ -634,23 +646,21 @@ async fn prefixed_enterprise_search_cool_off_refuses_repeat_search_and_permits_c
     let api = client(&scope, transport.clone());
     let (subscriber, observations) = observation_channel();
 
-    assert!(matches!(
-        api.get(&["search", "issues"]).with_subscriber(subscriber.clone()).await,
-        Err(Error::RateLimited { .. })
-    ));
-    assert!(matches!(
-        api.get(&["search", "issues"]).with_subscriber(subscriber.clone()).await,
-        Err(Error::RateLimited { .. })
-    ));
-    assert!(
-        api.get(&["repos", "owner", "repository"])
-            .with_subscriber(subscriber.clone())
-            .await
-            .is_ok()
-    );
-
-    drop(subscriber);
-    let captured = captured_observations(observations, 2).await;
+    let call = tokio::spawn(async move {
+        assert!(matches!(
+            api.get(&["search", "issues"]).with_subscriber(subscriber.clone()).await,
+            Err(Error::RateLimited { .. })
+        ));
+        assert!(matches!(
+            api.get(&["search", "issues"]).with_subscriber(subscriber.clone()).await,
+            Err(Error::RateLimited { .. })
+        ));
+        assert!(
+            api.get(&["repos", "owner", "repository"]).with_subscriber(subscriber).await.is_ok()
+        );
+    });
+    let captured = captured_observations(observations, 2, &call).await;
+    call.await.unwrap();
     let endpoints: Vec<_> =
         captured.iter().filter(|field| field.starts_with("endpoint=")).collect();
     assert_eq!(endpoints.len(), 2);
@@ -663,7 +673,7 @@ async fn prefixed_enterprise_search_cool_off_refuses_repeat_search_and_permits_c
     transport.assert_exhausted(2);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn graphql_cool_off_refuses_repeat_graphql_and_permits_core() {
     let _observation_lock = OBSERVATION_TEST_LOCK.lock().await;
     let scope = github_scope("graphql-cooloff");
@@ -678,28 +688,27 @@ async fn graphql_cool_off_refuses_repeat_graphql_and_permits_core() {
         GitHubInboxRequest::new(PrInboxBucket::Authored, None).unwrap(),
     );
 
-    assert!(matches!(
-        api.execute_github_graphql(&request).with_subscriber(subscriber.clone()).await,
-        Err(Error::RateLimited { .. })
-    ));
-    assert!(matches!(
-        api.execute_github_graphql(&request).with_subscriber(subscriber.clone()).await,
-        Err(Error::RateLimited { .. })
-    ));
-    assert!(api.get(&["search", "issues"]).with_subscriber(subscriber.clone()).await.is_ok());
-    assert!(
-        api.get(&["repos", "owner", "repository"])
-            .with_subscriber(subscriber.clone())
-            .await
-            .is_ok()
-    );
-    drop(subscriber);
-    let captured = captured_observations(observations, 3).await;
+    let call = tokio::spawn(async move {
+        assert!(matches!(
+            api.execute_github_graphql(&request).with_subscriber(subscriber.clone()).await,
+            Err(Error::RateLimited { .. })
+        ));
+        assert!(matches!(
+            api.execute_github_graphql(&request).with_subscriber(subscriber.clone()).await,
+            Err(Error::RateLimited { .. })
+        ));
+        assert!(api.get(&["search", "issues"]).with_subscriber(subscriber.clone()).await.is_ok());
+        assert!(
+            api.get(&["repos", "owner", "repository"]).with_subscriber(subscriber).await.is_ok()
+        );
+    });
+    let captured = captured_observations(observations, 3, &call).await;
+    call.await.unwrap();
     assert!(captured.iter().any(|field| field == "resource=\"graphql\""));
     transport.assert_exhausted(3);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_search_cool_off_refuses_repeat_code_search_and_permits_core() {
     let _observation_lock = OBSERVATION_TEST_LOCK.lock().await;
     let scope = github_scope("code-search-cooloff");
@@ -711,28 +720,27 @@ async fn code_search_cool_off_refuses_repeat_code_search_and_permits_core() {
     let api = client(&scope, transport.clone());
     let (subscriber, observations) = observation_channel();
 
-    assert!(matches!(
-        api.get(&["search", "code"]).with_subscriber(subscriber.clone()).await,
-        Err(Error::RateLimited { .. })
-    ));
-    assert!(matches!(
-        api.get(&["search", "code"]).with_subscriber(subscriber.clone()).await,
-        Err(Error::RateLimited { .. })
-    ));
-    assert!(api.get(&["search", "issues"]).with_subscriber(subscriber.clone()).await.is_ok());
-    assert!(
-        api.get(&["repos", "owner", "repository"])
-            .with_subscriber(subscriber.clone())
-            .await
-            .is_ok()
-    );
-    drop(subscriber);
-    let captured = captured_observations(observations, 3).await;
+    let call = tokio::spawn(async move {
+        assert!(matches!(
+            api.get(&["search", "code"]).with_subscriber(subscriber.clone()).await,
+            Err(Error::RateLimited { .. })
+        ));
+        assert!(matches!(
+            api.get(&["search", "code"]).with_subscriber(subscriber.clone()).await,
+            Err(Error::RateLimited { .. })
+        ));
+        assert!(api.get(&["search", "issues"]).with_subscriber(subscriber.clone()).await.is_ok());
+        assert!(
+            api.get(&["repos", "owner", "repository"]).with_subscriber(subscriber).await.is_ok()
+        );
+    });
+    let captured = captured_observations(observations, 3, &call).await;
+    call.await.unwrap();
     assert!(captured.iter().any(|field| field == "resource=\"code_search\""));
     transport.assert_exhausted(3);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn route_word_owner_and_repository_names_are_redacted_in_observation_endpoint() {
     let _observation_lock = OBSERVATION_TEST_LOCK.lock().await;
     let scope = github_scope("route-word-observation");
@@ -741,14 +749,16 @@ async fn route_word_owner_and_repository_names_are_redacted_in_observation_endpo
     let transport = ScriptedTransport::new(replies);
     let api = client(&scope, transport.clone());
     let (subscriber, observations) = observation_channel();
-    for (owner, repository) in ROUTE_WORD_REPOSITORIES {
-        api.get(&["repos", owner, repository, "pulls", "59", "files"])
-            .with_subscriber(subscriber.clone())
-            .await
-            .unwrap();
-    }
-    drop(subscriber);
-    let captured = captured_observations(observations, ROUTE_WORD_REPOSITORIES.len()).await;
+    let call = tokio::spawn(async move {
+        for (owner, repository) in ROUTE_WORD_REPOSITORIES {
+            api.get(&["repos", owner, repository, "pulls", "59", "files"])
+                .with_subscriber(subscriber.clone())
+                .await
+                .unwrap();
+        }
+    });
+    let captured = captured_observations(observations, ROUTE_WORD_REPOSITORIES.len(), &call).await;
+    call.await.unwrap();
     let endpoints: Vec<_> =
         captured.iter().filter(|field| field.starts_with("endpoint=")).collect();
     assert_eq!(endpoints.len(), ROUTE_WORD_REPOSITORIES.len());
@@ -758,18 +768,18 @@ async fn route_word_owner_and_repository_names_are_redacted_in_observation_endpo
     transport.assert_exhausted(ROUTE_WORD_REPOSITORIES.len());
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn canonical_repository_route_is_preserved_in_observation_endpoint() {
     let _observation_lock = OBSERVATION_TEST_LOCK.lock().await;
     let scope = github_scope("canonical-observation");
     let transport = ScriptedTransport::new(vec![reply(StatusCode::OK, "{}", &[])]);
     let api = client(&scope, transport.clone());
     let (subscriber, observations) = observation_channel();
-    api.get(&["repositories", "42", "pulls", "59", "files"])
-        .with_subscriber(subscriber)
-        .await
-        .unwrap();
-    let captured = captured_observations(observations, 1).await;
+    let call = tokio::spawn(async move {
+        api.get(&["repositories", "42", "pulls", "59", "files"]).with_subscriber(subscriber).await
+    });
+    let captured = captured_observations(observations, 1, &call).await;
+    call.await.unwrap().unwrap();
     assert!(
         captured.iter().any(|field| field.contains("/repositories/{value}/pulls/{value}/files"))
     );

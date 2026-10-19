@@ -9,7 +9,7 @@ import tomllib
 from pathlib import Path
 import unittest
 
-import ts_source
+from ci.tests import ts_source
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location('lane_population', ROOT / 'tools/ci/lane_population.py')
@@ -648,8 +648,10 @@ class LaneWiring(unittest.TestCase):
         targets = re.findall(r"\[(MUSL_TARGET_[A-Z0-9_]+)\]: '([^']+)'", mapping.group(1))
         self.assertGreater(len(targets), 0)
         wrappers = re.findall(
-            r'\.withNewFile\(DAEMON_ZIG_CC, `([^`]*)`\)', cross)
+            r'\.withFile\(DAEMON_ZIG_CC, dag\.directory\(\)\.withNewFile\(DAEMON_ZIG_CC_FILE, `([^`]*)`\)\.file\(DAEMON_ZIG_CC_FILE\)\)', cross)
         self.assertEqual(len(wrappers), 1)
+        self.assertIn("const DAEMON_ZIG_CC_FILE = 'zigcc-musl'", self.text)
+        self.assertIn('const DAEMON_ZIG_CC = `/opt/zig/${DAEMON_ZIG_CC_FILE}`', self.text)
         self.assertIn("const DAEMON_ZIG_CC_MODE = '755'", self.text)
         for target_name, zig_target in targets:
             target = ts_constant_string(self.text, target_name)
@@ -663,11 +665,12 @@ class LaneWiring(unittest.TestCase):
 
     def test_cross_compiler_wrapper_avoids_numeric_graphql_file_permissions(self):
         cross = self.text.split('  private muslCrossContainer(', 1)[1].split('\n  }', 1)[0]
-        created = cross.index('.withNewFile(DAEMON_ZIG_CC,')
+        created = cross.index('.withFile(DAEMON_ZIG_CC, dag.directory().withNewFile(DAEMON_ZIG_CC_FILE,')
         executable = cross.index(".withExec(['chmod', DAEMON_ZIG_CC_MODE, DAEMON_ZIG_CC])")
         linker = cross.index('.withEnvVariable(`CC_${targetEnvironment}`, DAEMON_ZIG_CC)')
         self.assertLess(created, executable)
         self.assertLess(executable, linker)
+        self.assertNotIn('.withNewFile(DAEMON_ZIG_CC,', cross)
         self.assertNotIn('permissions:', cross)
         self.assertIn("const DAEMON_ZIG_CC_MODE = '755'", self.text)
 

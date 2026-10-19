@@ -198,7 +198,8 @@ const DAEMON_RELEASE_CACHE = `rust-1.98-${DAEMON_RELEASE_PROFILE}`
 const DAEMON_MUSL_CROSS_FEATURE = 'musl-cross'
 const DAEMON_STAGED_BUNDLE = '/staged-bundle'
 const DAEMON_VERIFY_TOOL = '/opt/daemon/verify_daemon_bundle'
-const DAEMON_ZIG_CC = '/opt/zig/zigcc-musl'
+const DAEMON_ZIG_CC_FILE = 'zigcc-musl'
+const DAEMON_ZIG_CC = `/opt/zig/${DAEMON_ZIG_CC_FILE}`
 const DAEMON_ZIG_CC_MODE = '755'
 const DAEMON_CROSS_PACKAGES = ['py3-pip', 'perl']
 const DAEMON_OPENSSL_VENDOR_ENABLED = '0'
@@ -434,9 +435,9 @@ export class Ci {
       .withExec(['cargo', 'install', '--locked', '--version', CLI_ZIGBUILD_VERSION, '--target', nativeTarget, 'cargo-zigbuild'])
       .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
       .withEnvVariable('CARGO_ZIGBUILD_PYTHON_PATH', '/opt/zig/bin/python')
-      .withNewFile(DAEMON_ZIG_CC, `#!/bin/sh
+      .withFile(DAEMON_ZIG_CC, dag.directory().withNewFile(DAEMON_ZIG_CC_FILE, `#!/bin/sh
 exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
-`)
+`).file(DAEMON_ZIG_CC_FILE))
       .withExec(['chmod', DAEMON_ZIG_CC_MODE, DAEMON_ZIG_CC])
       .withEnvVariable(`CC_${targetEnvironment}`, DAEMON_ZIG_CC)
       .withEnvVariable(`AR_${targetEnvironment}`, 'ar')

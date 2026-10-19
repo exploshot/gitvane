@@ -1900,7 +1900,7 @@ impl RunLifecycle {
         match handle.map(|handle| *handle.publication.borrow()) {
             Some(PublicationState::Active) => {
                 if let Some(handle) = handle {
-                    self.checkpoint_handle(&current, handle).await?;
+                    self.checkpoint_handle(&current, permit, handle).await?;
                 }
             }
             Some(PublicationState::Fenced) => return Err(fenced(&current.run)),
@@ -2074,7 +2074,7 @@ impl RunLifecycle {
         match handle.map(|handle| *handle.publication.borrow()) {
             Some(PublicationState::Active) => {
                 if let Some(handle) = handle {
-                    self.checkpoint_handle(&current, handle).await?;
+                    self.checkpoint_handle(&current, permit, handle).await?;
                 }
             }
             Some(PublicationState::Fenced) => return Err(fenced(&current.run)),
@@ -2581,7 +2581,7 @@ impl RunLifecycle {
         self.check_handle(&current, handle)?;
         let publication_state = *handle.publication.borrow();
         match publication_state {
-            PublicationState::Active => self.checkpoint_handle(&current, handle).await?,
+            PublicationState::Active => self.checkpoint_handle(&current, permit, handle).await?,
             PublicationState::Fenced => return Err(fenced(&current.run)),
             PublicationState::Inactive => self.validate_permit(&current, permit)?,
         }
@@ -2644,7 +2644,9 @@ impl RunLifecycle {
             Ok(RunnerLiveness::Alive) => {
                 let publication_state = *handle.publication.borrow();
                 match publication_state {
-                    PublicationState::Active => self.checkpoint_handle(&current, handle).await?,
+                    PublicationState::Active => {
+                        self.checkpoint_handle(&current, permit, handle).await?
+                    }
                     PublicationState::Inactive => self.validate_permit(&current, permit)?,
                     PublicationState::Fenced => return Err(fenced(&current.run)),
                 }
@@ -2800,11 +2802,25 @@ impl RunLifecycle {
         Ok(report)
     }
 
-    async fn checkpoint_handle(&self, record: &AgentRunRecord, handle: &RunHandle) -> Result<()> {
+    async fn checkpoint_handle<P: RepositoryLeasePermit>(
+        &self,
+        record: &AgentRunRecord,
+        permit: &P,
+        handle: &RunHandle,
+    ) -> Result<()> {
         let sender = handle.checkpoint.as_ref().ok_or_else(|| fenced(&record.run))?;
         let (reply, result) = oneshot::channel();
-        sender.send(reply).await.map_err(|_| fenced(&record.run))?;
-        result.await.map_err(|_| fenced(&record.run))?
+        if sender.send(reply).await.is_err() {
+            self.wait_publication(record, handle).await?;
+            return self.validate_permit(record, permit);
+        }
+        match result.await {
+            Ok(result) => result,
+            Err(_) => {
+                self.wait_publication(record, handle).await?;
+                self.validate_permit(record, permit)
+            }
+        }
     }
 
     async fn wait_publication(&self, record: &AgentRunRecord, handle: &RunHandle) -> Result<()> {

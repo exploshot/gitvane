@@ -107,7 +107,7 @@ const seedData = computed(() => [baseState.value?.settings?.proposal, headState.
   .some(proposal => proposal?.requirements.some(requirement => requirement.seedData))
   && !repositoryUnavailable.value)
 
-async function stopBoth(): Promise<boolean> {
+async function stopBoth(retry?: () => Promise<void>): Promise<boolean> {
   const sides = identicalRevisions.value
     ? [[headId.value, headState.value] as const]
     : [[baseId.value, baseState.value] as const, [headId.value, headState.value] as const]
@@ -120,7 +120,13 @@ async function stopBoth(): Promise<boolean> {
     }
   }
   const targets = sides.filter(([id, state]) => active(state) || pendingStops.has(id))
-  const results = await store.stopComparison(pair.value.tabId, pair.value.repositoryPath, targets.map(([id]) => id))
+  const requestedPair = pair.value
+  const targetIds = targets.map(([id]) => id)
+  const retryStop = retry === undefined ? undefined : async () => {
+    if (disposed) await store.stopComparison(requestedPair.tabId, requestedPair.repositoryPath, targetIds)
+    else await retry()
+  }
+  const results = await store.stopComparison(requestedPair.tabId, requestedPair.repositoryPath, targetIds, retryStop)
   results.forEach((stopped, index) => {
     const target = targets[index]
     if (target === undefined) return
@@ -141,7 +147,7 @@ async function stopBoth(): Promise<boolean> {
 async function closeComparison(): Promise<void> {
   if (closing.value) return
   closing.value = true
-  if (await stopBoth()) {
+  if (await stopBoth(closeComparison)) {
     emit('close')
   }
   else {
@@ -153,7 +159,7 @@ onUnmounted(() => { disposed = true; if (!closing.value) void stopBoth() })
 
 async function refreshPair(): Promise<void> {
   if (closing.value) return
-  if (!(await stopBoth())) {
+  if (!(await stopBoth(refreshPair))) {
     return
   }
   if (closing.value) return

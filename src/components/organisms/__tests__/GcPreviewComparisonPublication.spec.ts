@@ -7,6 +7,7 @@ import { PREVIEW_COPY } from '@/constants/preview'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { usePreviewStore, type PreviewState } from '@/stores/preview'
+import { useToastStore } from '@/stores/toasts'
 
 const api = vi.hoisted(() => ({ stopPreview: vi.fn() }))
 vi.mock('@/api/preview', async importOriginal => {
@@ -127,6 +128,35 @@ describe('GcPreviewComparisonPanel publication with both panels mounted', () => 
     stop.mockResolvedValue(true)
     wrapper.unmount()
     await flushPromises()
+  })
+
+  it('closes after a message retry when a toolbar stop failed first', async () => {
+    runningHead()
+    const store = usePreviewStore()
+    const stop = vi.spyOn(store, 'stop').mockResolvedValue(false)
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+
+    await store.stopComparison(props.tabId, props.repositoryPath, [headId])
+    await wrapper.get(`button[aria-label="${PREVIEW_COPY.close}"]`).trigger('click')
+    await flushPromises()
+
+    const messages = useMessagesStore()
+    const failures = messages.items.filter(item => item.text === PREVIEW_COPY.stopRequired)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+    expect(failures[0]?.action).toBeDefined()
+    expect(wrapper.emitted('close')).toBeUndefined()
+    const toast = useToastStore().items.find(item => item.key === failures[0]?.key)
+    expect(toast?.action).toBeDefined()
+    expect(toast?.action?.run).toBe(failures[0]?.action?.run)
+
+    stop.mockResolvedValue(true)
+    await messages.act(failures[0]!.id)
+    await flushPromises()
+
+    expect(wrapper.emitted('close')).toHaveLength(1)
+    expect(messages.items.filter(item => item.text === PREVIEW_COPY.stopRequired)).toHaveLength(0)
+    expect(stop).toHaveBeenCalledTimes(3)
   })
 
   it('publishes only the repository failure when the head stop loses its checkout', async () => {

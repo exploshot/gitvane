@@ -10,8 +10,10 @@ use shared_types::preview::{
     PreviewProposal, PreviewProposalLayer, PreviewReadiness, PreviewSessionOutcome,
 };
 use shared_types::repository_configuration::{ConfigurationScope, ResolutionContext};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -32,6 +34,9 @@ const CONFIRMED_STOP_AT_MS: u64 = 1;
 const FIXTURE_PROVIDER_ID: &str = "00000000000000000000000000000001";
 const FIXTURE_PULL_REQUEST_ID: &str = "00000000000000000000000000000002";
 const FOREIGN_PULL_REQUEST_ID: &str = "00000000000000000000000000000003";
+const INHERITED_LOCK_SIGNAL: u8 = 1;
+const INHERITED_LOCK_TEST_CHILD_ENV: &str = "NGG1997_INHERITED_LOCK_TEST_CHILD";
+const INHERITED_LOCK_TEST_NAME: &str = "preview::preview_fixture_seeding_avoids_inherited_gui_lock";
 
 fn identity(repository: &Path, revision: &str) -> PreviewIdentity {
     let common = git_engine::repository_identity(repository.to_str().expect("repository path"))
@@ -787,7 +792,19 @@ fn linked_pull_request(
     head: &str,
     base: Option<&str>,
 ) -> (store::RecordId, store::RecordId) {
-    let sql = store::open_app_sql_store(data).expect("store");
+    let (pull_id, provider_id, ()) =
+        linked_pull_request_with_after_seed(data, repository, head, base, || ());
+    (pull_id, provider_id)
+}
+
+fn linked_pull_request_with_after_seed<T>(
+    data: &Path,
+    repository: &Path,
+    head: &str,
+    base: Option<&str>,
+    after_seed: impl FnOnce() -> T,
+) -> (store::RecordId, store::RecordId, T) {
+    let sql = store::open_peer_sql_store(data).expect("store");
     let local_id = store::RecordId::generate().expect("local id");
     let account_id = store::RecordId::generate().expect("account id");
     let provider_id = store::RecordId::generate().expect("provider id");
@@ -852,7 +869,8 @@ fn linked_pull_request(
         .await
         .expect("pull request");
     });
-    (pull_id, provider_id)
+    let after_seed_result = after_seed();
+    (pull_id, provider_id, after_seed_result)
 }
 
 fn linked_comparison_pair(
@@ -963,6 +981,94 @@ fn preview_identity_resolves_linked_pull_request() {
     assert_eq!(reply["result"]["value"]["providerRepositoryId"], provider_id.as_str());
     assert_eq!(reply["result"]["value"]["pullRequestId"], pull_id.as_str());
     assert_eq!(reply["result"]["value"]["revision"], revision);
+}
+
+#[test]
+fn preview_fixture_seeding_avoids_inherited_gui_lock() {
+    if std::env::var_os(INHERITED_LOCK_TEST_CHILD_ENV).is_none() {
+        let output = Command::new(std::env::current_exe().expect("test executable"))
+            .args(["--exact", INHERITED_LOCK_TEST_NAME])
+            .env(INHERITED_LOCK_TEST_CHILD_ENV, "1")
+            .output()
+            .expect("isolated test process");
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let stdout = String::from_utf8(output.stdout).expect("isolated test output");
+        assert!(stdout.contains("test result: ok. 1 passed; 0 failed;"), "{stdout}");
+        return;
+    }
+    let fixture = common::repository();
+    let first_data = tempfile::tempdir().expect("first data");
+    let second_data = tempfile::tempdir().expect("second data");
+    assert_ne!(first_data.path(), second_data.path());
+    let (second_pull_id, _) =
+        linked_pull_request(second_data.path(), &fixture.path, &fixture.head.to_string(), None);
+    let (first_pull_id, _, inherited_owner) = linked_pull_request_with_after_seed(
+        first_data.path(),
+        &fixture.path,
+        &fixture.head.to_string(),
+        None,
+        hold_inherited_lock,
+    );
+    let first_owner = store::open_app_sql_store(first_data.path()).expect("first GUI owner");
+    let second_owner = store::open_app_sql_store(second_data.path()).expect("second GUI owner");
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let first_pull_request = runtime
+        .block_on(first_owner.find_pull_request(first_pull_id))
+        .expect("first GUI read")
+        .expect("first seeded pull request");
+    let second_pull_request = runtime
+        .block_on(second_owner.find_pull_request(second_pull_id))
+        .expect("second GUI read")
+        .expect("second seeded pull request");
+    assert_eq!(first_pull_request.head_oid.as_str(), fixture.head.to_string());
+    assert_eq!(second_pull_request.head_oid.as_str(), fixture.head.to_string());
+    drop(inherited_owner);
+}
+
+struct InheritedLockHolder {
+    pid: libc::pid_t,
+    release: UnixStream,
+}
+
+impl Drop for InheritedLockHolder {
+    fn drop(&mut self) {
+        self.release.write_all(&[INHERITED_LOCK_SIGNAL]).expect("release inherited lock");
+        let mut status = 0;
+        assert_eq!(unsafe { libc::waitpid(self.pid, &mut status, 0) }, self.pid);
+        assert!(libc::WIFEXITED(status));
+        assert_eq!(libc::WEXITSTATUS(status), 0);
+    }
+}
+
+fn hold_inherited_lock() -> InheritedLockHolder {
+    let (mut ready_parent, ready_child) = UnixStream::pair().expect("ready pipe");
+    let (release_parent, release_child) = UnixStream::pair().expect("release pipe");
+    let pid = unsafe { libc::fork() };
+    assert!(pid >= 0, "fork");
+    if pid == 0 {
+        let ready = [INHERITED_LOCK_SIGNAL];
+        let mut release = [0_u8];
+        unsafe {
+            if libc::write(ready_child.as_raw_fd(), ready.as_ptr().cast(), ready.len())
+                != ready.len() as isize
+            {
+                libc::_exit(1);
+            }
+            if libc::read(release_child.as_raw_fd(), release.as_mut_ptr().cast(), release.len())
+                != release.len() as isize
+                || release != [INHERITED_LOCK_SIGNAL]
+            {
+                libc::_exit(1);
+            }
+            libc::_exit(0);
+        }
+    }
+    drop(ready_child);
+    drop(release_child);
+    let mut ready = [0_u8];
+    ready_parent.read_exact(&mut ready).expect("inherited lock ready");
+    assert_eq!(ready, [INHERITED_LOCK_SIGNAL]);
+    InheritedLockHolder { pid, release: release_parent }
 }
 
 #[test]

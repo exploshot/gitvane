@@ -25,7 +25,6 @@ export interface MessageInput {
 export interface Message extends MessageInput {
   identity: MessageIdentity
   id: number
-  keys: string[]
   count: number
   timestamp: number
   read: boolean
@@ -61,19 +60,6 @@ function sameFailureScope(previous: Message, input: MessageInput): boolean {
   return previous.failure.kind === input.failure.kind
     && previous.failure.provider === input.failure.provider
     && previous.failure.repository === input.failure.repository
-}
-
-function sameVisibleFailure(previous: Message, input: MessageInput, timestamp: number): boolean {
-  return input.identity === undefined && previous.identity.kind === 'message'
-    && previous.failure !== undefined && input.failure !== undefined
-    && previous.action === undefined && input.action === undefined
-    && previous.onDismiss === undefined && input.onDismiss === undefined
-    && previous.failure?.kind === input.failure?.kind
-    && previous.failure?.code === input.failure?.code
-    && previous.severity === input.severity
-    && previous.source === input.source && previous.text === input.text
-    && previous.detail === input.detail && sameFailureScope(previous, input)
-    && timestamp - previous.timestamp < MESSAGE_DEDUPE_WINDOW_MS
 }
 
 export function groupMessageRows(items: Message[]): MessageRow[] {
@@ -160,11 +146,9 @@ export const useMessagesStore = defineStore('messages', () => {
       ? item.identity.kind === identity.kind && item.identity.subject === identity.subject
         && sameFailureScope(item, input)
         || input.identity === undefined && input.failure === undefined && item.key === input.key
-      : item.key === input.key && timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
-      || sameVisibleFailure(item, input, timestamp))
+      : item.key === input.key && timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS))
     if (previous !== undefined) {
       const sameFailureCode = previous.failure?.code === input.failure?.code
-      if (!previous.keys.includes(input.key)) previous.keys.push(input.key)
       previous.count += 1
       previous.timestamp = timestamp
       previous.read = false
@@ -189,7 +173,7 @@ export const useMessagesStore = defineStore('messages', () => {
     const key = scoped && items.value.some(item => item.key === input.key)
       ? JSON.stringify([input.key, identity.kind, identity.subject, input.failure?.provider ?? null,
         input.failure?.repository ?? null]) : input.key
-    const next = [...items.value, { ...input, key, keys: [key], identity, id, count: 1, timestamp, read: false, busy: false }]
+    const next = [...items.value, { ...input, key, identity, id, count: 1, timestamp, read: false, busy: false }]
     const notices = next.filter(item => item.severity !== 'error' && item.failure === undefined
       && item.action === undefined)
     const excess = Math.max(0, notices.length - MESSAGE_LIMIT)
@@ -208,7 +192,7 @@ export const useMessagesStore = defineStore('messages', () => {
     toasts.remove(item.key)
   }
   function dismissKey(key: string): void {
-    const removed = items.value.filter(item => item.keys.includes(key))
+    const removed = items.value.filter(item => item.key === key)
     items.value = items.value.filter(item => !removed.includes(item))
     for (const item of removed) toasts.remove(item.key)
     toasts.remove(key)

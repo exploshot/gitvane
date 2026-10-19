@@ -93,7 +93,7 @@ it('keeps identical coded repository failures separate and repeats only within o
   expect(useToastStore().items).toHaveLength(2)
 })
 
-it('coalesces identical Worktrees failures from separate call sites in one window', () => {
+it('groups identical Worktrees failures from separate call sites without merging their identities', () => {
   vi.useFakeTimers()
   const messages = useMessagesStore()
   const input = { failure: { kind: 'worktree-inspection', code: 'repository_metadata_changed', repository: '/repo' },
@@ -101,20 +101,22 @@ it('coalesces identical Worktrees failures from separate call sites in one windo
   const first = messages.add({ ...input, key: 'worktrees:sidebar' })
   vi.advanceTimersByTime(MESSAGE_DEDUPE_WINDOW_MS - 1)
   messages.add({ ...input, key: 'worktrees:manager' })
-  expect(messages.items).toHaveLength(1)
-  expect(messages.items[0]).toMatchObject({ id: first, count: 2, source: 'Worktrees' })
+  expect(messages.items).toHaveLength(2)
+  expect(messages.items[0]).toMatchObject({ id: first, count: 1, source: 'Worktrees' })
+  expect(groupMessageRows(messages.items)).toMatchObject([{ count: 2 }])
 })
 
-it('coalesces unscoped Pull requests failures and clears every merged key', () => {
+it('groups unscoped Pull requests failures while resolving only the recovered key', () => {
   const messages = useMessagesStore()
   const common = { failure: { kind: 'pr-inbox-load', repository: '/repo' },
     severity: 'error' as const, source: 'Pull requests', text: 'The request could not be loaded.' }
   messages.add({ ...common, key: 'request:first' })
   messages.add({ ...common, key: 'request:second' })
-  expect(messages.items).toMatchObject([{ count: 2, keys: ['request:first', 'request:second'] }])
+  expect(messages.items).toHaveLength(2)
+  expect(groupMessageRows(messages.items)).toMatchObject([{ count: 2 }])
   messages.dismissKey('request:second')
-  expect(messages.items).toHaveLength(0)
-  expect(useToastStore().items).toHaveLength(0)
+  expect(messages.items).toMatchObject([{ key: 'request:first', count: 1 }])
+  expect(useToastStore().items).toHaveLength(1)
 })
 
 it('keeps Worktrees failures with different kinds and action labels in separate rows', () => {
@@ -166,20 +168,23 @@ it('keeps different recovery labels in separate rows for the same failure kind',
   expect(messages.unread.error).toBe(2)
 })
 
-it('clears a merged Worktrees failure by either source key', () => {
+it('keeps another worktree failure after one worktree recovers', () => {
   const messages = useMessagesStore()
   const toasts = useToastStore()
-  const input = { failure: { kind: 'worktree-inspection', code: 'git', repository: '/repo' },
+  const input = { failure: { kind: 'worktree-status', code: 'git', repository: '/repo' },
     severity: 'error' as const, source: WORKTREE_COPY.heading, text: 'Worktree inspection failed' }
-  for (const dismissKey of ['worktrees:sidebar', 'worktrees:manager']) {
-    messages.add({ ...input, key: 'worktrees:sidebar' })
-    messages.add({ ...input, key: 'worktrees:manager' })
-    expect(messages.items).toHaveLength(1)
-    expect(messages.items[0]?.keys).toEqual(['worktrees:sidebar', 'worktrees:manager'])
-    messages.dismissKey(dismissKey)
-    expect(messages.items).toHaveLength(0)
-    expect(toasts.items).toHaveLength(0)
-  }
+  const first = JSON.stringify(['worktree-status', '/repo', '/first'])
+  const second = JSON.stringify(['worktree-status', '/repo', '/second'])
+  messages.add({ ...input, key: first })
+  messages.add({ ...input, key: second })
+  expect(messages.items).toHaveLength(2)
+  expect(groupMessageRows(messages.items)).toMatchObject([{ count: 2 }])
+  messages.dismissKey(first)
+  expect(messages.items).toMatchObject([{ key: second, count: 1 }])
+  expect(toasts.items).toHaveLength(1)
+  messages.dismissKey(second)
+  expect(messages.items).toHaveLength(0)
+  expect(toasts.items).toHaveLength(0)
 })
 
 it('counts one unread Worktrees row for seven distinct inspection failures', () => {

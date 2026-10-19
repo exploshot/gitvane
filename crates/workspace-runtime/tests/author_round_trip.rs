@@ -1127,20 +1127,22 @@ fn stopping_live_flow_cancels_planning_author_review_and_checks() {
 
 async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
     let phases = [
-        (FlowNodeType::AgentsPlan, false),
-        (FlowNodeType::AgentsRun, false),
-        (FlowNodeType::AgentsReview, false),
-        (FlowNodeType::DeliveryIntegrate, false),
-        (FlowNodeType::DeliveryIntegrate, true),
+        (FlowNodeType::AgentsPlan, false, false),
+        (FlowNodeType::AgentsRun, false, false),
+        (FlowNodeType::AgentsReview, false, false),
+        (FlowNodeType::DeliveryIntegrate, false, false),
+        (FlowNodeType::DeliveryIntegrate, true, false),
+        #[cfg(unix)]
+        (FlowNodeType::DeliveryIntegrate, false, true),
     ];
     let definition = built_in_definition();
     let populated = phases
         .iter()
-        .filter(|(phase, _)| definition.nodes.iter().any(|node| node.kind == *phase))
+        .filter(|(phase, _, _)| definition.nodes.iter().any(|node| node.kind == *phase))
         .count();
     assert!(populated > 0);
     assert_eq!(populated, phases.len());
-    for (phase, contend_review_driver) in phases {
+    for (phase, contend_review_driver, inherit_review_driver) in phases {
         let round_trip = reviewed_round_trip().await;
         let RoundTrip {
             repository_path, store, services, revised, author_run_ids, _scratch, ..
@@ -1181,7 +1183,7 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
             published: Notify::new(),
             release: Notify::new(),
             decision_waiting: Notify::new(),
-            pause_published: AtomicBool::new(contend_review_driver),
+            pause_published: AtomicBool::new(contend_review_driver || inherit_review_driver),
             decision_registered: Notify::new(),
             release_decision: Notify::new(),
             pause_registered_decision: AtomicBool::new(contend_review_driver),
@@ -1200,6 +1202,8 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
         };
         let diagnostics_repository_path = package.repository_path.clone();
         let id = definition.id.clone();
+        #[cfg(unix)]
+        let mut inherited_driver_descriptor = None;
         let mut driver = if phase == FlowNodeType::DeliveryIntegrate {
             let (review, approval) = if contend_review_driver {
                 let starting_service = Arc::clone(&service);
@@ -1268,6 +1272,42 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
                 barrier.release_decision.notify_one();
                 (review, approval)
             } else {
+                #[cfg(unix)]
+                let review = if inherit_review_driver {
+                    let starting_service = Arc::clone(&service);
+                    let starting_id = id.clone();
+                    let mut starting = tokio::spawn(async move {
+                        starting_service.start(starting_id, 1, package).await
+                    });
+                    tokio::time::timeout(FLOW_DEADLINE, async {
+                        tokio::select! {
+                            () = barrier.published.notified() => {}
+                            result = &mut starting => panic!("driver exited before review publication: {result:?}"),
+                        }
+                    })
+                    .await
+                    .expect("review published while driver owns lock");
+                    let rows =
+                        store.list_flow_executions(id.clone()).await.expect("published review");
+                    assert_eq!(rows.len(), 1);
+                    let review = rows[0].clone();
+                    assert_eq!(review.state, FlowExecutionState::WaitingReview);
+                    inherited_driver_descriptor = Some(
+                        FlowService::duplicate_active_driver_descriptor_for_test(&review.id)
+                            .expect("duplicate active review driver descriptor"),
+                    );
+                    barrier.release.notify_one();
+                    let returned = tokio::time::timeout(FLOW_DEADLINE, starting)
+                        .await
+                        .expect("publishing driver deadline")
+                        .expect("publishing driver task")
+                        .expect("publishing driver result");
+                    assert_eq!(returned, review);
+                    returned
+                } else {
+                    service.start(id.clone(), 1, package).await.expect("review checkpoint")
+                };
+                #[cfg(not(unix))]
                 let review =
                     service.start(id.clone(), 1, package).await.expect("review checkpoint");
                 assert_waiting_review(&review, store.as_ref()).await;
@@ -1314,6 +1354,10 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
                     "live check not entered; attempted: {}; flows: {flows:#?}; runs: {runs}",
                     check_guest.attempted.load(Ordering::Acquire),
                 );
+            }
+            #[cfg(unix)]
+            if let Some(descriptor) = &inherited_driver_descriptor {
+                rustix::fs::fstat(descriptor).expect("inherited driver descriptor remains open");
             }
         } else {
             tokio::time::timeout(FLOW_DEADLINE, suspended.entered.notified())

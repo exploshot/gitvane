@@ -9,12 +9,11 @@ import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcPopover from '@/components/molecules/GcPopover.vue'
 import { useStatusPanelPopover } from '@/composables/useStatusPanelPopover'
-import { MESSAGE_COPY as copy, MESSAGE_DEDUPE_WINDOW_MS } from '@/constants/messages'
-import { WORKTREE_COPY } from '@/constants/worktrees'
+import { MESSAGE_COPY as copy } from '@/constants/messages'
 import { repositoryTabLabel } from '@/composables/useRepositoryPath'
 import { REPOSITORY_TAB_KIND } from '@/constants/workspace'
 import { useWorkspaceStore } from '@/stores/workspace'
-import { useMessagesStore, type Message } from '@/stores/messages'
+import { groupMessageRows, useMessagesStore, type Message } from '@/stores/messages'
 
 const store = useMessagesStore()
 const workspace = useWorkspaceStore()
@@ -25,24 +24,7 @@ const headingId = `${panelId}-heading`
 const { open, style: panelStyle, close, toggle, onKeydown, panel, setPanel } = useStatusPanelPopover(trigger, {
   onOpen: () => store.markRead(),
 })
-const rows = computed(() => {
-  const grouped: { item: Message; members: Message[]; count: number }[] = []
-  for (const item of [...items.value].reverse()) {
-    const row = item.severity === 'error' && item.source === WORKTREE_COPY.heading
-      ? grouped.find(candidate => candidate.item.severity === item.severity
-        && candidate.item.source === item.source && candidate.item.text === item.text
-        && candidate.item.detail === item.detail
-        && candidate.item.failure?.repository === item.failure?.repository
-        && candidate.item.failure?.code === item.failure?.code
-        && candidate.item.failure?.kind === item.failure?.kind
-        && candidate.item.action?.label === item.action?.label
-        && candidate.item.timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
-      : undefined
-    if (row === undefined) grouped.push({ item, members: [item], count: item.count })
-    else { row.members.push(item); row.count += item.count }
-  }
-  return grouped
-})
+const rows = computed(() => groupMessageRows(items.value))
 
 function dismissRow(members: Message[]): void {
   for (const item of members) store.dismiss(item.id)

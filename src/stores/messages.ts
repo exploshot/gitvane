@@ -31,6 +31,7 @@ export interface Message extends MessageInput {
   read: boolean
   busy: boolean
 }
+export interface MessageRow { item: Message; members: Message[]; count: number }
 export interface IndexedRangeFailure {
   repo: string
   key: string
@@ -71,6 +72,25 @@ function sameWorktreeFailure(previous: Message, input: MessageInput, timestamp: 
     && previous.source === WORKTREE_COPY.heading && input.source === WORKTREE_COPY.heading
     && previous.text === input.text && sameFailureScope(previous, input)
     && timestamp - previous.timestamp < MESSAGE_DEDUPE_WINDOW_MS
+}
+
+export function groupMessageRows(items: Message[]): MessageRow[] {
+  const grouped: MessageRow[] = []
+  for (const item of [...items].reverse()) {
+    const row = item.severity === 'error' && item.source === WORKTREE_COPY.heading
+      ? grouped.find(candidate => candidate.item.severity === item.severity
+        && candidate.item.source === item.source && candidate.item.text === item.text
+        && candidate.item.detail === item.detail
+        && candidate.item.failure?.repository === item.failure?.repository
+        && candidate.item.failure?.code === item.failure?.code
+        && candidate.item.failure?.kind === item.failure?.kind
+        && candidate.item.action?.label === item.action?.label
+        && candidate.item.timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
+      : undefined
+    if (row === undefined) grouped.push({ item, members: [item], count: item.count })
+    else { row.members.push(item); row.count += item.count }
+  }
+  return grouped
 }
 
 export const useMessagesStore = defineStore('messages', () => {
@@ -117,11 +137,14 @@ export const useMessagesStore = defineStore('messages', () => {
     const retry = owners === undefined ? undefined : [...owners.values()].at(-1)
     retry?.(key)
   }
-  const unread = computed(() => ({
-    error: items.value.filter(item => !item.read && item.severity === 'error').length,
-    warning: items.value.filter(item => !item.read && item.severity === 'warning').length,
-    info: items.value.filter(item => !item.read && item.severity === 'info').length,
-  }))
+  const unread = computed(() => {
+    const rows = groupMessageRows(items.value).filter(row => row.members.some(item => !item.read))
+    return {
+      error: rows.filter(row => row.item.severity === 'error').length,
+      warning: rows.filter(row => row.item.severity === 'warning').length,
+      info: rows.filter(row => row.item.severity === 'info').length,
+    }
+  })
 
   function add(rawInput: MessageInput, options: { toast?: boolean } = {}): number {
     const input = rawInput.failure?.code === REPOSITORY_METADATA_CHANGED_CODE

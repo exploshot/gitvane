@@ -58,7 +58,9 @@ it('groups identical Worktrees rows while each repository failure retains its id
       failure: { kind: 'worktree-inspection', code: 'repository_metadata_changed', repository } })
   }
   expect(messages.items).toHaveLength(3)
+  expect(messages.unread.error).toBe(2)
   const wrapper = mount(GcMessages, { global: { plugins: [pinia] }, attachTo: document.body })
+  expect(wrapper.get('[data-ui="messages.badge"]').text()).toBe('2')
   await wrapper.get('[data-ui="messages.trigger"]').trigger('click')
   await nextTick()
   expect(document.body.querySelectorAll('[data-ui="messages.item"]')).toHaveLength(2)

@@ -8,6 +8,7 @@ import { CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from
 import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { INDEX_BUSY_ERROR_CODE } from '@/constants/indexedHistory'
 import { REPOSITORY_PROVIDER_LEASE_BUSY_CODE } from '@/constants/savedPrViews'
+import { WORKTREE_COPY, WORKTREE_INSPECTION_MESSAGE_IDENTITY } from '@/constants/worktrees'
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -102,6 +103,29 @@ it('coalesces identical Worktrees failures from separate call sites in one windo
   messages.add({ ...input, key: 'worktrees:manager' })
   expect(messages.items).toHaveLength(1)
   expect(messages.items[0]).toMatchObject({ id: first, count: 2, source: 'Worktrees' })
+})
+
+it('counts one unread Worktrees row for seven distinct inspection failures', () => {
+  vi.useFakeTimers()
+  const messages = useMessagesStore()
+  const addFailure = (repository: string, subject: string) => messages.add({
+    key: subject,
+    identity: { kind: WORKTREE_INSPECTION_MESSAGE_IDENTITY.kind, subject },
+    failure: { kind: WORKTREE_INSPECTION_MESSAGE_IDENTITY.kind,
+      code: 'repository_metadata_changed', repository },
+    severity: 'error', source: WORKTREE_COPY.heading,
+    text: 'The repository changed on disk; reopen it.',
+  })
+  for (let index = 0; index < 7; index += 1) addFailure('/first', `inspection:${index}`)
+  expect(messages.items).toHaveLength(7)
+  expect(messages.unread.error).toBe(1)
+  addFailure('/second', 'inspection:other-repository')
+  expect(messages.unread.error).toBe(2)
+  vi.advanceTimersByTime(MESSAGE_DEDUPE_WINDOW_MS)
+  addFailure('/first', 'inspection:later')
+  expect(messages.unread.error).toBe(3)
+  messages.markRead()
+  expect(messages.unread.error).toBe(0)
 })
 
 it('dismisses only the matching failure scope after its operation succeeds', () => {

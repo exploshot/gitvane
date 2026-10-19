@@ -1995,11 +1995,36 @@ async fn dropping_async_resolution_cancels_detached_blocking_context() {
     assert!(matches!(scheduler.poll(&job).unwrap().phase, JobPhase::Cancelled { .. }));
 }
 
-#[test]
-fn issued_job_sequences_advance_in_the_shared_runtime() {
-    let first = workspace_runtime::jobs::issue_job_sequence().expect("first sequence");
-    let next = workspace_runtime::jobs::issue_job_sequence().expect("next sequence");
-    assert_eq!(next, first + 1);
+#[tokio::test]
+async fn issued_job_sequences_advance_in_the_shared_runtime() {
+    const QUERY: &str = "window-first-read";
+    let scheduler =
+        GitScheduler::new(SchedulerLimits { records: EVICTION_CAPACITY, ..Default::default() })
+            .unwrap();
+    let previous = JobId {
+        query_key: QUERY.to_owned(),
+        sequence: workspace_runtime::jobs::issue_job_sequence().expect("previous sequence"),
+    };
+    scheduler.run(GitOperationKind::Read, None, Some(previous.clone()), |_| Ok(())).await.unwrap();
+    assert_eq!(scheduler.retained_sequence_count().unwrap(), 1);
+
+    let first = JobId {
+        query_key: QUERY.to_owned(),
+        sequence: workspace_runtime::jobs::issue_job_sequence().expect("new window sequence"),
+    };
+    assert!(first.sequence > previous.sequence);
+    scheduler.run(GitOperationKind::Read, None, Some(first.clone()), |_| Ok(())).await.unwrap();
+    assert!(
+        matches!(scheduler.poll(&first), Ok(progress) if progress.phase == JobPhase::Succeeded)
+    );
+    assert!(matches!(scheduler.poll(&previous), Err(Error::JobNotFound { .. })));
+    assert!(matches!(
+        scheduler.run(GitOperationKind::Read, None, Some(previous), |_| Ok(())).await,
+        Err(Error::JobCancelled {
+            cause: shared_errors::JobCancellationCause::SupersededByNewerRequest,
+            ..
+        })
+    ));
 }
 
 #[tokio::test]

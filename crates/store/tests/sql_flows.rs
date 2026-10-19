@@ -769,7 +769,6 @@ fn cancelled_peer_waits_exceed_blocking_capacity_without_blocking_new_work() {
     const MAX_BLOCKING_THREADS: usize = 1;
     const CAPACITY_DEADLINE: Duration = Duration::from_secs(5);
 
-    assert!(CANCELLATION_ATTEMPTS > MAX_BLOCKING_THREADS);
     let directory = scratch();
     let store = store::open_peer_sql_store(directory.path()).expect("open waiting store");
     let mut peer = PeerLockHolder::start(directory.path());
@@ -779,7 +778,8 @@ fn cancelled_peer_waits_exceed_blocking_capacity_without_blocking_new_work() {
         .build()
         .expect("limited blocking runtime");
     runtime.block_on(async {
-        for _ in 0..CANCELLATION_ATTEMPTS {
+        let mut cancelled_waits = 0;
+        while cancelled_waits < CANCELLATION_ATTEMPTS {
             let mut wait =
                 Box::pin(store.wait_for_flow_execution_decision_lock(EXECUTION_ID.to_owned()));
             std::future::poll_fn(|context| match wait.as_mut().poll(context) {
@@ -788,7 +788,9 @@ fn cancelled_peer_waits_exceed_blocking_capacity_without_blocking_new_work() {
             })
             .await;
             drop(wait);
+            cancelled_waits += 1;
         }
+        assert!(cancelled_waits > MAX_BLOCKING_THREADS);
         let available =
             tokio::time::timeout(CAPACITY_DEADLINE, tokio::task::spawn_blocking(|| ())).await;
         let mut fresh =

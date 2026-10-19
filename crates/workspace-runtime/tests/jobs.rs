@@ -1137,60 +1137,91 @@ async fn admission_waiters_preserve_fifo_within_each_lane() {
     assert_eq!(scheduler.admitted_count(), 0);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn background_admission_progresses_during_a_steady_interactive_stream() {
     const STREAM_JOBS: usize = 64;
+    const ADMISSION_POLL_INTERVAL: Duration = Duration::from_millis(10);
     let scheduler =
-        GitScheduler::new(SchedulerLimits { admitted: 4, records: 128, result_bytes: 1024 })
+        GitScheduler::new(SchedulerLimits { admitted: 1, records: 128, result_bytes: 1024 })
             .unwrap();
-    let mut holders = Vec::new();
-    let mut releases = Vec::new();
-    for index in 0..4 {
-        let name = format!("interactive-held-{index}");
-        let (held, started, release) =
-            hold_read(scheduler.clone(), GitOperationKind::Read, &name, &name);
-        tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
-        holders.push(held);
-        releases.push(release);
+    let (started, entered) = tokio::sync::oneshot::channel();
+    let (release, released) = tokio::sync::oneshot::channel();
+    let held_scheduler = scheduler.clone();
+    let held = tokio::spawn(async move {
+        held_scheduler
+            .run_read_async(job("interactive-held"), move |_| async move {
+                started.send(()).unwrap();
+                released.await.unwrap();
+                Ok(())
+            })
+            .await
+    });
+    entered.await.unwrap();
+    let interactive_admissions = Arc::new(AtomicUsize::new(0));
+    let mut stream = Vec::new();
+    let mut stream_ids = Vec::new();
+    for index in 0..STREAM_JOBS {
+        let name = format!("interactive-stream-{index}");
+        let id = job(&name);
+        stream_ids.push(id.clone());
+        let stream_scheduler = scheduler.clone();
+        let admissions = Arc::clone(&interactive_admissions);
+        stream.push(tokio::spawn(async move {
+            stream_scheduler
+                .run_read_async(id, move |_| async move {
+                    admissions.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                })
+                .await
+        }));
     }
-    assert_eq!(holders.len(), 4);
+    assert_eq!(stream_ids.len(), STREAM_JOBS);
+    tokio::time::timeout(DEADLINE, async {
+        while !stream_ids.iter().all(
+            |id| matches!(scheduler.poll(id), Ok(progress) if progress.phase == JobPhase::Queued),
+        ) || !stream_ids
+            .iter()
+            .any(|id| matches!(scheduler.waiting_for_admission(id), Ok(true)))
+        {
+            tokio::time::sleep(ADMISSION_POLL_INTERVAL).await;
+        }
+    })
+    .await
+    .unwrap();
     let background_id = job("background-stream-waiter");
     let queued_id = background_id.clone();
     let background_scheduler = scheduler.clone();
+    let admissions = Arc::clone(&interactive_admissions);
+    let (admitted, mut admission_event) = tokio::sync::oneshot::channel();
     let background = tokio::spawn(async move {
         background_scheduler
-            .run(GitOperationKind::BackgroundRead, None, Some(queued_id), |_| Ok(()))
+            .run_background_async(queued_id, move |_| async move {
+                admitted.send(admissions.load(Ordering::SeqCst)).unwrap();
+                Ok(())
+            })
             .await
     });
     tokio::time::timeout(DEADLINE, async {
-        while !matches!(scheduler.poll(&background_id), Ok(progress) if progress.phase == JobPhase::Queued) {
-            tokio::task::yield_now().await;
+        while !matches!(scheduler.waiting_for_admission(&background_id), Ok(true)) {
+            tokio::time::sleep(ADMISSION_POLL_INTERVAL).await;
         }
-    }).await.unwrap();
-    let stream_scheduler = scheduler.clone();
-    let stream = tokio::spawn(async move {
-        for _ in 0..STREAM_JOBS {
-            stream_scheduler
-                .run(
-                    GitOperationKind::Read,
-                    None,
-                    Some(workspace_runtime::jobs::named_job("scheduler-test").expect("test job")),
-                    |_| Ok(()),
-                )
-                .await?;
+    })
+    .await
+    .unwrap();
+    release.send(()).unwrap();
+    held.await.unwrap().unwrap();
+    tokio::time::timeout(DEADLINE, async {
+        for runner in stream {
+            runner.await.unwrap().unwrap();
         }
-        Ok::<(), Error>(())
-    });
-    releases.remove(0).send(()).unwrap();
-    holders.remove(0).await.unwrap().unwrap();
-    tokio::time::timeout(DEADLINE, background).await.unwrap().unwrap().unwrap();
-    for release in releases {
-        release.send(()).unwrap();
-    }
-    for holder in holders {
-        holder.await.unwrap().unwrap();
-    }
-    tokio::time::timeout(DEADLINE, stream).await.unwrap().unwrap().unwrap();
+    })
+    .await
+    .unwrap();
+    let admitted_after = admission_event.try_recv().unwrap();
+    assert!((1..=BACKGROUND_STARVATION_LIMIT).contains(&admitted_after));
+    assert!(admitted_after < STREAM_JOBS);
+    background.await.unwrap().unwrap();
+    assert_eq!(scheduler.admitted_count(), 0);
 }
 
 #[tokio::test]

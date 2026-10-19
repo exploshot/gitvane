@@ -4,6 +4,7 @@ import { effectScope } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { clearGraphSeedFilters, seedGraphFilter } from '@/composables/graphSeedFilter'
+import { clearGraphPins, seedGraphPin } from '@/composables/graphPin'
 import { isGraphPage, isGraphRefsPage, useGraphPages } from '@/composables/useGraphPages'
 import { graphDisplayRows, graphFilterDisplayRows } from '@/composables/useGraphDisplayRows'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
@@ -39,7 +40,7 @@ function setup(nodes: CommitNode[] = [], repoPath = '/repo') {
   const pages = scope.run(useGraphPages)!
   return { repository, pages }
 }
-beforeEach(() => { setActivePinia(createPinia()); clearGraphSeedFilters(); vi.resetAllMocks(); getCommitGraphRefsPage.mockImplementation(async (_path, request) => ({ status: 'ok', data: { snapshotId: request.snapshotId, refs: [], totalRefs: 0, nextOffset: null } })); cancelJob.mockResolvedValue({ status: 'ok', data: {} }); getJobProgress.mockImplementation(async job => ({ status: 'ok', data: { job, phase: { kind: 'running' }, completedUnits: 0, totalUnits: null } })); let sequence = 0; issueJobSequence.mockImplementation(async () => ({ status: 'ok', data: ++sequence })) })
+beforeEach(() => { setActivePinia(createPinia()); clearGraphSeedFilters(); clearGraphPins(); vi.resetAllMocks(); getCommitGraphRefsPage.mockImplementation(async (_path, request) => ({ status: 'ok', data: { snapshotId: request.snapshotId, refs: [], totalRefs: 0, nextOffset: null } })); cancelJob.mockResolvedValue({ status: 'ok', data: {} }); getJobProgress.mockImplementation(async job => ({ status: 'ok', data: { job, phase: { kind: 'running' }, completedUnits: 0, totalUnits: null } })); let sequence = 0; issueJobSequence.mockImplementation(async () => ({ status: 'ok', data: ++sequence })) })
 afterEach(() => { for (const scope of scopes.splice(0)) scope.stop(); vi.useRealTimers() })
 
 describe('history snapshot paging', () => {
@@ -178,7 +179,7 @@ describe('history snapshot paging', () => {
 
     expect(useToastStore().items.map(toast => toast.key)).toEqual(keys)
   })
-  it('retains a failed page in one graph scope when another scope succeeds', async () => {
+  it.each(['tab', 'tab epoch', 'load generation', 'filter', 'pin'] as const)('retains a failed page when another %s scope in the same repository succeeds', async selection => {
     const { repository, pages } = setup()
     repository.activeTabId = 'first-tab'
     getCommitGraphPage.mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'First scope failed' } })
@@ -187,15 +188,22 @@ describe('history snapshot paging', () => {
     const message = useMessagesStore().items.find(item => item.text === 'First scope failed')
     const failure = useBackgroundTasksStore().failures.find(item => item.message === 'First scope failed')
     expect(message).toBeDefined()
-    expect(message?.key).toBe('history-pages:"/repo"')
+    expect(message?.key).toMatch(/^history-pages:\[/)
     expect(failure).toBeDefined()
-    repository.activeTabId = 'second-tab'
-    repository.repoPath = '/second-repo'
-    expect(await pages.loadMore()).toBe(true)
+    if (selection === 'tab') repository.activeTabId = 'second-tab'
+    else if (selection === 'tab epoch') repository.activeTabEpoch += 1
+    else if (selection === 'load generation') repository.loadGeneration += 1
+    else if (selection === 'filter') seedGraphFilter('/repo', { hiddenRefs: ['refs/heads/main'], soloRef: null })
+    else seedGraphPin('/repo', 'refs/heads/main')
+    if (selection !== 'filter' && selection !== 'pin') expect(await pages.loadMore()).toBe(true)
+    else await flushPromises()
+    expect(repository.commitGraph).toHaveLength(1)
+    expect(getCommitGraphPage).toHaveBeenCalledTimes(2)
     expect(useMessagesStore().items.some(item => item.id === message?.id)).toBe(true)
     expect(useBackgroundTasksStore().failures.some(item => item.id === failure?.id)).toBe(true)
+    expect(message?.action?.disabled?.()).toBe(true)
   })
-  it('keeps one retryable page failure across navigation and reopening the repository', async () => {
+  it('keeps retries bound to the failed graph scope across repository reopening', async () => {
     const { repository, pages } = setup()
     const messages = useMessagesStore()
     getCommitGraphPage.mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'First read failed' } })
@@ -210,13 +218,15 @@ describe('history snapshot paging', () => {
     expect(failed?.action?.disabled?.()).toBe(true)
     repository.activeTabId = 'reopened-tab'
     const reopened = setup([], '/repo').pages
-    expect(failed?.action?.disabled?.()).toBe(false)
+    expect(failed?.action?.disabled?.()).toBe(true)
     expect(await reopened.loadMore()).toBe(false)
-    expect(messages.items).toHaveLength(1)
-    expect(messages.items[0]?.id).toBe(failed?.id)
-    await messages.act(failed!.id)
+    expect(messages.items).toHaveLength(2)
+    const reopenedFailure = messages.items.find(item => item.text === 'Second read failed')
+    expect(reopenedFailure?.id).not.toBe(failed?.id)
+    expect(reopenedFailure?.key).not.toBe(failed?.key)
+    await messages.act(reopenedFailure!.id)
     expect(getCommitGraphPage).toHaveBeenCalledTimes(3)
-    expect(messages.items).toHaveLength(0)
+    expect(messages.items.map(item => item.id)).toEqual([failed?.id])
   })
   it('retries cancellation against the job that failed', async () => {
     const { pages } = setup()

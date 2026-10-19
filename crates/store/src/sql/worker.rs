@@ -256,6 +256,13 @@ struct FlowExecutionLockSignal {
     released: watch::Sender<()>,
 }
 #[cfg(unix)]
+struct FlowExecutionFileLock {
+    lock: std::os::fd::OwnedFd,
+    notification: std::os::fd::OwnedFd,
+    signal: Arc<FlowExecutionLockSignal>,
+    owner: u64,
+}
+#[cfg(unix)]
 impl Drop for FlowExecutionDriverLock {
     fn drop(&mut self) {
         drop(self.lock.take());
@@ -328,8 +335,7 @@ fn acquire_flow_execution_file_lock(
     id: AgentRunId,
     suffix: &str,
     operation: &'static str,
-) -> Result<Option<(std::os::fd::OwnedFd, std::os::fd::OwnedFd, Arc<FlowExecutionLockSignal>, u64)>>
-{
+) -> Result<Option<FlowExecutionFileLock>> {
     use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 
     let lock_path = flow_execution_lock_path(path, id, suffix);
@@ -355,7 +361,12 @@ fn acquire_flow_execution_file_lock(
                 .map_err(|_| Error::Flow { reason: FlowRejection::ExecutionUnavailable })?;
             let owner = previous + FLOW_EXECUTION_LOCK_OWNER_STEP;
             signal.current_owner.store(owner, Ordering::Release);
-            Ok(Some((lock, notification, Arc::clone(&signal), owner)))
+            Ok(Some(FlowExecutionFileLock {
+                lock,
+                notification,
+                signal: Arc::clone(&signal),
+                owner,
+            }))
         }
         Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
         Err(error) => Err(sql_err(operation, SQL_DATABASE_SUBJECT)(error)),
@@ -376,11 +387,11 @@ fn acquire_flow_execution_driver_lock(
         FLOW_EXECUTION_DRIVER_LOCK_OPERATION,
     )
     .map(|lock| {
-        lock.map(|(lock, notification, signal, owner)| FlowExecutionDriverLock {
-            lock: Some(lock),
-            notification: Some(notification),
-            signal,
-            owner,
+        lock.map(|file_lock| FlowExecutionDriverLock {
+            lock: Some(file_lock.lock),
+            notification: Some(file_lock.notification),
+            signal: file_lock.signal,
+            owner: file_lock.owner,
         })
     })
 }
@@ -397,11 +408,11 @@ fn acquire_flow_execution_decision_lock(
         FLOW_EXECUTION_DECISION_LOCK_OPERATION,
     )
     .map(|lock| {
-        lock.map(|(lock, notification, signal, owner)| FlowExecutionDecisionLock {
-            lock: Some(lock),
-            notification: Some(notification),
-            signal,
-            owner,
+        lock.map(|file_lock| FlowExecutionDecisionLock {
+            lock: Some(file_lock.lock),
+            notification: Some(file_lock.notification),
+            signal: file_lock.signal,
+            owner: file_lock.owner,
         })
     })
 }

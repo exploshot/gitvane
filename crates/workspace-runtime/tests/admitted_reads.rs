@@ -165,6 +165,7 @@ async fn linked_worktree_git_file_replaced_with_same_common_directory_is_refused
     let changed = Arc::clone(&swapped);
     let git_file = first.join(".git");
     std::fs::write(second_gitdir.join("gitdir"), format!("{}\n", git_file.display())).unwrap();
+    let swapped_gitdir = second_gitdir.clone();
     let result = execute_admitted_read(
         ReadAuthority::new(scope, admission, HistoryOwner::in_process()),
         &GitScheduler::new(Default::default()).unwrap(),
@@ -174,7 +175,7 @@ async fn linked_worktree_git_file_replaced_with_same_common_directory_is_refused
         git_engine::GitEnvironmentPolicy::ScrubInherited,
         move || {
             if !changed.swap(true, Ordering::SeqCst) {
-                std::fs::write(&git_file, format!("gitdir: {}\n", second_gitdir.display()))
+                std::fs::write(&git_file, format!("gitdir: {}\n", swapped_gitdir.display()))
                     .unwrap();
                 assert!(
                     git_engine::get_repository_status(git_file.parent().unwrap().to_str().unwrap())

@@ -533,7 +533,11 @@ describe('useStacksStore', () => {
 
     expect(store.stateFor(repoPath).stacks).toHaveLength(1)
     expect(store.stateFor(repoPath).loadState).toBe('ready')
-    expect(useMessagesStore().items.some(message => message.text === 'stack exceeds the node limit')).toBe(true)
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items).toMatchObject([{
+      text: 'stack exceeds the node limit',
+      failure: { kind: 'stack-discovery', repository: repoPath },
+    }])
   })
 
   it('adopts a discovered candidate only through the explicit IPC action', async () => {
@@ -662,6 +666,11 @@ describe('useStacksStore', () => {
     expect(store.stateFor(repoPath).stacks).toEqual([stack])
     expect(store.stateFor(repoPath).selectedStackId).toBe(stack.id)
     expect(store.stateFor(repoPath).discoveryState).toBe('repositoryUnavailable')
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items).toMatchObject([{
+      text: STACK_COPY.discoveryRepositoryUnavailable,
+      failure: { kind: 'stack-discovery', repository: repoPath },
+    }])
   })
 
   it.each([repoPath, `${repoPath}/worktree`])('classifies a removed repository or worktree at %s before requesting its stack revision', async path => {

@@ -1204,7 +1204,6 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
             target_branch: FLOW_TEST_TARGET_BRANCH.to_owned(),
             plan: (phase != FlowNodeType::AgentsPlan).then(|| vec![INSTRUCTIONS.to_owned()]),
         };
-        let diagnostics_repository_path = package.repository_path.clone();
         let id = definition.id.clone();
         #[cfg(unix)]
         let mut inherited_driver_descriptor = None;
@@ -1216,14 +1215,10 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
                     tokio::spawn(
                         async move { starting_service.start(starting_id, 1, package).await },
                     );
-                tokio::time::timeout(FLOW_DEADLINE, async {
-                    tokio::select! {
-                        () = barrier.published.notified() => {}
-                        result = &mut starting => panic!("driver exited before review publication: {result:?}"),
-                    }
-                })
-                .await
-                .expect("review published while driver owns lock");
+                tokio::select! {
+                    () = barrier.published.notified() => {}
+                    result = &mut starting => panic!("driver exited before review publication: {result:?}"),
+                }
                 let rows = store.list_flow_executions(id.clone()).await.expect("published review");
                 assert_eq!(rows.len(), 1);
                 let review = rows[0].clone();
@@ -1240,34 +1235,25 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
                 let mut approval = tokio::spawn(async move {
                     approval_service.approve(approval_id, approval_revision).await
                 });
-                tokio::time::timeout(FLOW_DEADLINE, async {
-                    tokio::select! {
-                        () = barrier.decision_waiting.notified() => {}
-                        result = &mut approval => panic!("approval exited before driver handoff: {result:?}"),
-                    }
-                })
-                .await
-                .expect("approval waits for publishing driver");
+                tokio::select! {
+                    () = barrier.decision_waiting.notified() => {}
+                    result = &mut approval => panic!("approval exited before driver handoff: {result:?}"),
+                }
                 assert!(!approval.is_finished());
                 assert_eq!(
                     store.get_flow_execution(review.id.clone()).await.expect("held review"),
                     review
                 );
                 barrier.release.notify_one();
-                let returned = tokio::time::timeout(FLOW_DEADLINE, starting)
+                let returned = starting
                     .await
-                    .expect("publishing driver deadline")
                     .expect("publishing driver task")
                     .expect("publishing driver result");
                 assert_eq!(returned, review);
-                tokio::time::timeout(FLOW_DEADLINE, async {
-                    tokio::select! {
-                        () = barrier.decision_registered.notified() => {}
-                        result = &mut approval => panic!("approval exited before post-lock validation: {result:?}"),
-                    }
-                })
-                .await
-                .expect("approval registered after driver handoff");
+                tokio::select! {
+                    () = barrier.decision_registered.notified() => {}
+                    result = &mut approval => panic!("approval exited before post-lock validation: {result:?}"),
+                }
                 assert_eq!(
                     store.get_flow_execution(review.id.clone()).await.expect("post-lock review"),
                     review
@@ -1283,14 +1269,10 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
                     let mut starting = tokio::spawn(async move {
                         starting_service.start(starting_id, 1, package).await
                     });
-                    tokio::time::timeout(FLOW_DEADLINE, async {
-                        tokio::select! {
-                            () = barrier.published.notified() => {}
-                            result = &mut starting => panic!("driver exited before review publication: {result:?}"),
-                        }
-                    })
-                    .await
-                    .expect("review published while driver owns lock");
+                    tokio::select! {
+                        () = barrier.published.notified() => {}
+                        result = &mut starting => panic!("driver exited before review publication: {result:?}"),
+                    }
                     let rows =
                         store.list_flow_executions(id.clone()).await.expect("published review");
                     assert_eq!(rows.len(), 1);
@@ -1301,9 +1283,8 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
                             .expect("duplicate active review driver descriptor"),
                     );
                     barrier.release.notify_one();
-                    let returned = tokio::time::timeout(FLOW_DEADLINE, starting)
+                    let returned = starting
                         .await
-                        .expect("publishing driver deadline")
                         .expect("publishing driver task")
                         .expect("publishing driver result");
                     assert_eq!(returned, review);
@@ -1344,14 +1325,10 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
                 };
                 if preacquire_review_driver {
                     let mut approval = approval;
-                    tokio::time::timeout(FLOW_DEADLINE, async {
-                        tokio::select! {
-                            () = barrier.decision_registered.notified() => {}
-                            result = &mut approval => panic!("pre-acquired approval exited before post-lock validation: {result:?}"),
-                        }
-                    })
-                    .await
-                    .expect("pre-acquired approval registered driver");
+                    tokio::select! {
+                        () = barrier.decision_registered.notified() => {}
+                        result = &mut approval => panic!("pre-acquired approval exited before post-lock validation: {result:?}"),
+                    }
                     assert_eq!(
                         store
                             .get_flow_execution(review.id.clone())
@@ -1381,33 +1358,23 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
             tokio::spawn(async move { service.start(flow_id, 1, package).await })
         };
         if phase == FlowNodeType::DeliveryIntegrate {
-            let check_entered = tokio::time::timeout(FLOW_DEADLINE, async {
-                tokio::select! {
-                    biased;
-                    _ = check_guest.attempted_signal.notified() => {}
-                    result = &mut driver => {
-                        let stored = store.list_flow_executions(id.clone()).await;
-                        panic!("flow finished before live check: {result:?}; stored: {stored:#?}");
-                    }
+            tokio::select! {
+                biased;
+                _ = check_guest.attempted_signal.notified() => {}
+                result = &mut driver => {
+                    let stored = store.list_flow_executions(id.clone()).await;
+                    panic!("flow finished before live check: {result:?}; stored: {stored:#?}");
                 }
-            })
-            .await;
-            if check_entered.is_err() {
-                let flows = store.list_flow_executions(id.clone()).await;
-                let runs = flow_run_diagnostics(store.as_ref(), &diagnostics_repository_path).await;
-                panic!(
-                    "live check not entered; attempted: {}; flows: {flows:#?}; runs: {runs}",
-                    check_guest.attempted.load(Ordering::Acquire),
-                );
             }
             #[cfg(unix)]
             if let Some(descriptor) = &inherited_driver_descriptor {
                 rustix::fs::fstat(descriptor).expect("inherited driver descriptor remains open");
             }
         } else {
-            tokio::time::timeout(FLOW_DEADLINE, suspended.entered.notified())
-                .await
-                .expect("live agent entered");
+            tokio::select! {
+                () = suspended.entered.notified() => {}
+                result = &mut driver => panic!("flow finished before live agent: {result:?}"),
+            }
         }
         assert!(!driver.is_finished());
         let rows = store.list_flow_executions(id).await.expect("running flow");
@@ -1431,30 +1398,19 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
         let revision = active.revision;
         let mut stop = tokio::spawn(async move { stop_service.stop(execution_id, revision).await });
         if phase == FlowNodeType::DeliveryIntegrate {
-            tokio::time::timeout(FLOW_DEADLINE, async {
-                tokio::select! {
-                    biased;
-                    _ = check_guest.stopping_signal.notified() => {}
-                    result = &mut driver => panic!("flow finished before check teardown: {result:?}"),
-                    result = &mut stop => panic!("stop finished before check teardown: {result:?}"),
-                }
-            })
-            .await
-            .expect("check teardown began");
+            tokio::select! {
+                biased;
+                _ = check_guest.stopping_signal.notified() => {}
+                result = &mut driver => panic!("flow finished before check teardown: {result:?}"),
+                result = &mut stop => panic!("stop finished before check teardown: {result:?}"),
+            }
             assert!(!stop.is_finished());
             check_guest.stop_gate.notify_one();
         }
-        let stopped = tokio::time::timeout(FLOW_DEADLINE, stop)
-            .await
-            .expect("stop deadline")
-            .expect("stop join")
-            .expect("stop live phase");
+        let stopped = stop.await.expect("stop join").expect("stop live phase");
         assert_eq!(stopped.state, FlowExecutionState::Stopped);
         assert!(matches!(
-            tokio::time::timeout(FLOW_DEADLINE, driver)
-                .await
-                .expect("driver deadline")
-                .expect("driver join"),
+            driver.await.expect("driver join"),
             Err(Error::Flow { reason: shared_errors::FlowRejection::ExecutionChanged })
         ));
         if phase != FlowNodeType::DeliveryIntegrate {

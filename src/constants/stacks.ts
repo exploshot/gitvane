@@ -420,6 +420,7 @@ export const STACK_COPY = {
   restorePointsLoadFailed: 'Restore points could not be loaded.',
   restorePointStackChanged: 'Stack changed',
   restorePointUnknownStack: 'Unknown stack',
+  restorePointMissingStack: (branch: string) => `Stack with ${branch}`,
   skippedBranch: 'Skipped / behind parent',
   retrySkipped: 'Preview restack to retry skipped branches',
   completedWithSkipped: (branches: string, descendants: number) => `Restack completed with skipped branches: ${branches}${descendants > 0 ? ` and ${pluralize(descendants, 'descendant')}` : ''}. They still need a restack.`,

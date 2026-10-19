@@ -209,6 +209,35 @@ describe('history snapshot paging', () => {
     expect(useMessagesStore().items.some(item => item.id === message?.id)).toBe(false)
     expect(useBackgroundTasksStore().failures.some(item => item.id === failure?.id)).toBe(false)
   })
+  it('keeps a retained page-two failure until Retry reads page two in the new scope', async () => {
+    const { repository, pages } = setup()
+    const messages = useMessagesStore()
+    const backgroundTasks = useBackgroundTasksStore()
+    let completeSecond!: (value: unknown) => void
+    getCommitGraphPage.mockResolvedValueOnce(respond(page([node(1)], 'page-2')))
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'Page two failed' } })
+      .mockResolvedValueOnce(respond(page([node(2)], 'page-2', 'snapshot-b')))
+      .mockImplementationOnce(() => new Promise(resolve => { completeSecond = resolve }))
+    expect(await pages.loadMore()).toBe(true)
+    expect(await pages.loadMore()).toBe(false)
+    expect(messages.items).toHaveLength(1)
+    expect(backgroundTasks.failures).toHaveLength(1)
+    const retained = messages.items[0]!
+    const failureId = backgroundTasks.failures[0]!.id
+
+    repository.activeTabId = 'new-tab'
+    const retry = messages.act(retained.id)
+    await vi.waitFor(() => expect(getCommitGraphPage).toHaveBeenCalledTimes(4))
+    expect(getCommitGraphPage.mock.calls[3]?.[1].cursor).toEqual({ snapshotId: 'snapshot-b', position: 'page-2' })
+    expect(messages.items.map(item => item.id)).toContain(retained.id)
+    expect(backgroundTasks.failures.map(item => item.id)).toContain(failureId)
+
+    completeSecond(respond(page([node(3)], null, 'snapshot-b')))
+    await retry
+    expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(2).sha, node(3).sha])
+    expect(messages.items).toHaveLength(0)
+    expect(backgroundTasks.failures).toHaveLength(0)
+  })
   it('retries a retained graph failure after reopening its repository', async () => {
     const { repository, pages } = setup()
     const messages = useMessagesStore()

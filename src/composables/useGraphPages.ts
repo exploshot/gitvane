@@ -23,7 +23,7 @@ const token = (value: unknown): value is string => typeof value === 'string' && 
 const oid = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{40}$/i.test(value)
 const EMPTY_GRAPH_SELECTION = JSON.stringify([null, null, null])
 const CANCELLATION_OPERATION = 'cancel'
-type PageRetry = { available: () => boolean; run: (context: string) => Promise<boolean> }
+type PageRetry = { available: () => boolean; run: (context: string, page: number) => Promise<boolean> }
 const pageRetryOwners = shallowRef(new WeakMap<ReturnType<typeof useMessagesStore>, Map<string, Map<symbol, PageRetry>>>())
 function pageRetry(messages: ReturnType<typeof useMessagesStore>, path: string): PageRetry | null {
   const owners = pageRetryOwners.value.get(messages)?.get(path)
@@ -75,6 +75,8 @@ export function useGraphPages() {
   const refsBySha = shallowRef<Map<string, BranchRef[]> | null>(null)
   let snapshot: string | null = null
   let snapshotRefs: GraphPageRef[] | null = null
+  let loadedPages = 0
+  let failedPage = 0
   let generation = 0
   let disposed = false
   const queryKey = `history-pages-${crypto.randomUUID()}`
@@ -88,6 +90,8 @@ export function useGraphPages() {
     JSON.stringify([context, CANCELLATION_OPERATION, job.queryKey, job.sequence])
   function reportFailure(message: string, context: string): void {
     error.value = message
+    failedPage = loadedPages + 1
+    const retryPage = failedPage
     const path = repository.repoPath
     messages.add({ key: failureKey(context), severity: 'error',
       source: GRAPH_PAGES.errorSource, text: message,
@@ -96,7 +100,7 @@ export function useGraphPages() {
         run: async () => {
           if (path === null) return
           const owner = pageRetry(messages, path)
-          if (owner === null || !await owner.run(context)) return
+          if (owner === null || !await owner.run(context, retryPage)) return
           messages.dismissKey(failureKey(context))
           backgroundTasks.resolveFailure({ kind: 'component-progress', repoPath: path,
             subject: GRAPH_PAGES.loading, identityKey: failureKey(context) })
@@ -173,6 +177,8 @@ export function useGraphPages() {
     void stop(false)
     initialized.value = false; more.value = true; truncated.value = false
     cursor.value = null; snapshot = null; snapshotRefs = null; refsBySha.value = null; error.value = null
+    loadedPages = 0
+    if (ownedScope !== scope()) failedPage = 0
     pendingEdges = new Map()
     ownedGraph = repository.commitGraph; ownedScope = scope()
   }
@@ -205,7 +211,7 @@ export function useGraphPages() {
     return null
   }
 
-  async function loadMore(target: string | null = null): Promise<boolean> {
+  async function loadMore(target: string | null = null, minimumPage = loadedPages + 1): Promise<boolean> {
     if (disposed || busy.value || repository.repoPath === null || repository.loadState !== 'ready') return false
     if (target !== null && !oid(target)) { error.value = GRAPH_PAGES.invalid; return false }
     if (target !== null && repository.commitGraph.some(node => node.sha === target)) return true
@@ -215,10 +221,10 @@ export function useGraphPages() {
     }
     const path = repository.repoPath
     const context = scope()
+    const requiredPage = Math.max(minimumPage, failedPage)
     const run = ++generation
     const current = () => !disposed && run === generation && context === scope() && repository.loadState === 'ready'
     busy.value = true; error.value = null
-    const oldCount = repository.commitGraph.length
     try {
       const performance = useSettingsStore().settings.performance
       while (current()) {
@@ -315,7 +321,11 @@ export function useGraphPages() {
         repository.commitGraph = ownedGraph
         repository.commitGraphLayout = markRaw(layout)
         initialized.value = true
-        messages.dismissKey(failureKey(context))
+        loadedPages += 1
+        if (loadedPages >= failedPage && failedPage > 0) {
+          failedPage = 0
+          messages.dismissKey(failureKey(context))
+        }
         if (target !== null && ids.has(target)) return true
         if (repository.commitGraph.length >= performance.graphNodeLimit && page.hasMore) {
           more.value = false
@@ -327,7 +337,7 @@ export function useGraphPages() {
           if (target !== null) error.value = truncated.value ? GRAPH_PAGES.unavailable : GRAPH_PAGES.missing
           return target === null
         }
-        if (target === null && repository.commitGraph.length > oldCount) return true
+        if (target === null && loadedPages >= requiredPage) return true
         await new Promise<void>(resolve => setTimeout(resolve, GRAPH_PAGES.yieldDelayMs))
       }
       return false
@@ -350,6 +360,7 @@ export function useGraphPages() {
     void loadMore()
   }, { flush: 'post', immediate: true })
   function restart(): Promise<boolean> { reset(); return loadMore() }
+  function restartThroughPage(page: number): Promise<boolean> { reset(); return loadMore(null, page) }
   const retryOwner = Symbol()
   let registeredPath: string | null = null
   watch(scope, context => {
@@ -361,7 +372,8 @@ export function useGraphPages() {
     let owners = scopes.get(registeredPath)
     if (owners === undefined) { owners = new Map(); scopes.set(registeredPath, owners) }
     owners.set(retryOwner, { available: () => !disposed && scope() === context && !busy.value
-      && repository.loadState === 'ready', run: failedContext => failedContext === context ? loadMore() : restart() })
+      && repository.loadState === 'ready', run: (failedContext, page) => failedContext === context
+        ? loadMore(null, page) : restartThroughPage(page) })
     triggerRef(pageRetryOwners)
   }, { immediate: true, flush: 'sync' })
   onScopeDispose(() => {

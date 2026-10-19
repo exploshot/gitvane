@@ -500,6 +500,80 @@ fn cancelled_lock_waits_allow_unrelated_flow() {
 
 #[cfg(unix)]
 #[test]
+fn cancelled_distinct_peer_lock_waits_stop_their_monitors() {
+    const DISTINCT_LOCKS: usize = 8;
+
+    let directory = scratch();
+    let store = store::open_peer_sql_store(directory.path()).expect("open waiting peer store");
+    let mut peer = PeerLockHolder::start_with_extra_locks(directory.path(), DISTINCT_LOCKS);
+    let ids: Vec<String> = (PEER_LOCK_HOLDER_FIRST_EXTRA_ID
+        ..PEER_LOCK_HOLDER_FIRST_EXTRA_ID + DISTINCT_LOCKS)
+        .map(|id| format!("{id:032x}"))
+        .collect();
+    assert_eq!(ids.len(), DISTINCT_LOCKS);
+    let runtime =
+        tokio::runtime::Builder::new_current_thread().enable_io().build().expect("runtime");
+    runtime.block_on(async {
+        let mut waits: Vec<FlowLockWait<'_>> = Vec::new();
+        for (index, id) in ids.iter().enumerate() {
+            let mut wait: FlowLockWait<'_> = if index % 2 == 0 {
+                assert!(
+                    store.try_lock_flow_execution_driver(id).expect("probe peer driver").is_none()
+                );
+                Box::pin(async {
+                    store.wait_for_flow_execution_driver_lock(id.clone()).await?;
+                    Ok(())
+                })
+            } else {
+                assert!(
+                    store
+                        .try_lock_flow_execution_decision(id)
+                        .expect("probe peer decision")
+                        .is_none()
+                );
+                Box::pin(async {
+                    store.wait_for_flow_execution_decision_lock(id.clone()).await?;
+                    Ok(())
+                })
+            };
+            std::future::poll_fn(|context| match wait.as_mut().poll(context) {
+                Poll::Pending => Poll::Ready(()),
+                Poll::Ready(result) => panic!("contended wait completed: {result:?}"),
+            })
+            .await;
+            waits.push(wait);
+        }
+        assert_eq!(waits.len(), ids.len());
+        assert_eq!(
+            store.active_flow_execution_lock_monitors_for_test(&ids).expect("active monitors"),
+            ids.len()
+        );
+        drop(waits);
+        assert_eq!(
+            store.active_flow_execution_lock_monitors_for_test(&ids).expect("cancelled monitors"),
+            0
+        );
+        for id in &ids {
+            assert!(
+                store
+                    .try_lock_flow_execution_driver(id)
+                    .expect("peer driver remains held")
+                    .is_none()
+            );
+            assert!(
+                store
+                    .try_lock_flow_execution_decision(id)
+                    .expect("peer decision remains held")
+                    .is_none()
+            );
+        }
+    });
+    peer.release_unrelated();
+    peer.finish();
+}
+
+#[cfg(unix)]
+#[test]
 fn released_flow_locks_are_free_while_duplicated_descriptors_remain_open() {
     const EXECUTION_ID: &str = "00000000000000000000000000000001";
 
@@ -550,6 +624,10 @@ const PEER_LOCK_HOLDER_MISSED_WAKE: &str = "missed-wake";
 #[cfg(unix)]
 const PEER_LOCK_HOLDER_WAKE_MODE: &str = "NGG_FLOW_LOCK_HOLDER_WAKE_MODE";
 #[cfg(unix)]
+const PEER_LOCK_HOLDER_EXTRA_LOCKS: &str = "NGG_FLOW_LOCK_HOLDER_EXTRA_LOCKS";
+#[cfg(unix)]
+const PEER_LOCK_HOLDER_FIRST_EXTRA_ID: usize = 3;
+#[cfg(unix)]
 const PEER_LOCK_HOLDER_MISSED_WAKE_COMMAND: u8 = 2;
 #[cfg(unix)]
 const PEER_LOCK_HOLDER_MISSED_WAKE_RELEASED: &str = "FLOW_LOCKS_RELEASED_WITHOUT_WAKE";
@@ -578,10 +656,19 @@ impl PeerLockHolder {
     }
 
     fn start_with_mode(directory: &Path, mode: Option<&str>) -> Self {
+        Self::start_with_settings(directory, mode, None)
+    }
+
+    fn start_with_extra_locks(directory: &Path, count: usize) -> Self {
+        Self::start_with_settings(directory, None, Some(count))
+    }
+
+    fn start_with_settings(directory: &Path, mode: Option<&str>, extra: Option<usize>) -> Self {
         let mut child = Command::new(std::env::current_exe().expect("test executable"))
             .args(["--exact", PEER_LOCK_HOLDER_TEST, "--nocapture"])
             .env(PEER_LOCK_HOLDER_DIRECTORY, directory)
             .envs(mode.map(|value| (PEER_LOCK_HOLDER_WAKE_MODE, value)))
+            .envs(extra.map(|count| (PEER_LOCK_HOLDER_EXTRA_LOCKS, count.to_string())))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -680,6 +767,25 @@ fn hold_peer_flow_locks() -> bool {
         .try_lock_flow_execution_decision(OTHER_EXECUTION_ID)
         .expect("unrelated peer decision lock")
         .expect("free unrelated peer decision lock");
+    let extra_count = match std::env::var(PEER_LOCK_HOLDER_EXTRA_LOCKS) {
+        Ok(count) => count.parse::<usize>().expect("extra lock count"),
+        Err(std::env::VarError::NotPresent) => 0,
+        Err(error) => panic!("extra lock setting: {error}"),
+    };
+    let mut extra_locks = Vec::new();
+    for id in PEER_LOCK_HOLDER_FIRST_EXTRA_ID..PEER_LOCK_HOLDER_FIRST_EXTRA_ID + extra_count {
+        let id = format!("{id:032x}");
+        let driver = peer
+            .try_lock_flow_execution_driver(&id)
+            .expect("extra peer driver lock")
+            .expect("free extra peer driver lock");
+        let decision = peer
+            .try_lock_flow_execution_decision(&id)
+            .expect("extra peer decision lock")
+            .expect("free extra peer decision lock");
+        extra_locks.push((driver, decision));
+    }
+    assert_eq!(extra_locks.len(), extra_count);
     let retained_wake = if matches!(
         std::env::var(PEER_LOCK_HOLDER_WAKE_MODE),
         Ok(mode) if mode == PEER_LOCK_HOLDER_MISSED_WAKE

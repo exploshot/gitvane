@@ -17,6 +17,8 @@ use std::sync::Weak;
 #[cfg(any(unix, feature = "test-support"))]
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+#[cfg(unix)]
+use std::sync::mpsc as std_mpsc;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -265,6 +267,8 @@ const FLOW_EXECUTION_WAKE_FILE_INVALID: &str = "flow lock wake path is not a pri
 #[cfg(unix)]
 const FLOW_EXECUTION_LOCK_MONITOR_THREAD_NAME: &str = "flow-lock-monitor";
 #[cfg(unix)]
+const FLOW_EXECUTION_LOCK_PROBE_INTERVAL: Duration = Duration::from_millis(25);
+#[cfg(unix)]
 const FLOW_EXECUTION_WAKE_MODE: libc::mode_t = 0o600;
 #[cfg(unix)]
 const FLOW_EXECUTION_FILE_MODE_MASK: u32 = 0o777;
@@ -281,8 +285,57 @@ struct FlowExecutionLockSignal {
     next_owner: AtomicU64,
     acquisition: Mutex<()>,
     released: watch::Sender<()>,
-    monitor_running: AtomicBool,
+    monitor: Mutex<FlowExecutionLockMonitorState>,
     monitor_error: Mutex<Option<String>>,
+}
+#[cfg(unix)]
+struct FlowExecutionLockMonitorState {
+    waiters: usize,
+    worker: Option<FlowExecutionLockMonitor>,
+}
+#[cfg(unix)]
+struct FlowExecutionLockMonitor {
+    cancel: std_mpsc::Sender<()>,
+    worker: std::thread::JoinHandle<()>,
+}
+#[cfg(unix)]
+struct FlowExecutionLockWaiter {
+    signal: Arc<FlowExecutionLockSignal>,
+}
+
+#[cfg(unix)]
+impl Drop for FlowExecutionLockWaiter {
+    fn drop(&mut self) {
+        let mut monitor = match self.signal.monitor.lock() {
+            Ok(monitor) => monitor,
+            Err(_) => std::process::abort(),
+        };
+        monitor.waiters = match monitor.waiters.checked_sub(1) {
+            Some(waiters) => waiters,
+            None => std::process::abort(),
+        };
+        if monitor.waiters == 0
+            && let Some(worker) = monitor.worker.take()
+        {
+            let _cancelled = worker.cancel.send(());
+            if worker.worker.join().is_err() {
+                std::process::abort();
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+fn register_flow_execution_lock_waiter(
+    signal: &Arc<FlowExecutionLockSignal>,
+    operation: &'static str,
+) -> Result<FlowExecutionLockWaiter> {
+    let mut monitor = signal.monitor.lock().map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
+    monitor.waiters = monitor
+        .waiters
+        .checked_add(1)
+        .ok_or(Error::Flow { reason: FlowRejection::ExecutionUnavailable })?;
+    Ok(FlowExecutionLockWaiter { signal: Arc::clone(signal) })
 }
 #[cfg(unix)]
 struct FlowExecutionFileLock {
@@ -358,34 +411,41 @@ fn ensure_flow_execution_lock_monitor(
     crate::secure_fs::create_private_file(lock_path)?;
     let lock = open(lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
         .map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
-    if signal
-        .monitor_running
-        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-        .is_err()
-    {
+    let mut monitor = signal.monitor.lock().map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
+    if monitor.worker.is_some() {
         return Ok(());
     }
+    let (cancel, cancellation) = std_mpsc::channel();
     let monitor_signal = Arc::clone(signal);
-    let spawned = std::thread::Builder::new()
+    let worker = std::thread::Builder::new()
         .name(FLOW_EXECUTION_LOCK_MONITOR_THREAD_NAME.to_owned())
         .spawn(move || {
-            let result = rustix::fs::flock(&lock, FlockOperation::LockExclusive)
-                .and_then(|()| rustix::fs::flock(&lock, FlockOperation::Unlock));
-            if let Err(error) = result {
-                let mut monitor_error = match monitor_signal.monitor_error.lock() {
-                    Ok(monitor_error) => monitor_error,
-                    Err(_) => std::process::abort(),
-                };
-                *monitor_error = Some(error.to_string());
+            loop {
+                let result = rustix::fs::flock(&lock, FlockOperation::NonBlockingLockExclusive)
+                    .and_then(|()| rustix::fs::flock(&lock, FlockOperation::Unlock));
+                match result {
+                    Ok(()) => {
+                        monitor_signal.released.send_replace(());
+                    }
+                    Err(rustix::io::Errno::WOULDBLOCK) => {}
+                    Err(error) => {
+                        let mut monitor_error = match monitor_signal.monitor_error.lock() {
+                            Ok(monitor_error) => monitor_error,
+                            Err(_) => std::process::abort(),
+                        };
+                        *monitor_error = Some(error.to_string());
+                        monitor_signal.released.send_replace(());
+                        break;
+                    }
+                }
+                match cancellation.recv_timeout(FLOW_EXECUTION_LOCK_PROBE_INTERVAL) {
+                    Ok(()) | Err(std_mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(std_mpsc::RecvTimeoutError::Timeout) => {}
+                }
             }
-            monitor_signal.monitor_running.store(false, Ordering::Release);
-            monitor_signal.released.send_replace(());
-        });
-    if let Err(error) = spawned {
-        signal.monitor_running.store(false, Ordering::Release);
-        signal.released.send_replace(());
-        return Err(sql_err(operation, SQL_DATABASE_SUBJECT)(error));
-    }
+        })
+        .map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
+    monitor.worker = Some(FlowExecutionLockMonitor { cancel, worker });
     Ok(())
 }
 
@@ -556,7 +616,7 @@ fn flow_execution_lock_signal(
         next_owner: AtomicU64::new(FLOW_EXECUTION_NO_LOCK_OWNER),
         acquisition: Mutex::new(()),
         released,
-        monitor_running: AtomicBool::new(false),
+        monitor: Mutex::new(FlowExecutionLockMonitorState { waiters: 0, worker: None }),
         monitor_error: Mutex::new(None),
     });
     signals.insert(path.to_path_buf(), Arc::downgrade(&signal));
@@ -722,6 +782,7 @@ async fn wait_for_flow_execution_lock<T: Send + 'static>(
 ) -> Result<T> {
     let lock_path = flow_execution_lock_path(&path, id, suffix);
     let signal = flow_execution_lock_signal(&lock_path, operation)?;
+    let _waiter = register_flow_execution_lock_waiter(&signal, operation)?;
     let mut released = signal.released.subscribe();
     loop {
         if let Some(lock) = acquire(&path, id)? {
@@ -817,6 +878,32 @@ async fn wait_for_flow_execution_lock<T: Send + 'static>(
 }
 
 impl SqlStore {
+    #[cfg(all(unix, feature = "test-support"))]
+    pub fn active_flow_execution_lock_monitors_for_test(&self, ids: &[String]) -> Result<usize> {
+        let signals = FLOW_EXECUTION_LOCK_SIGNALS.get_or_init(|| Mutex::new(HashMap::new()));
+        let signals = signals
+            .lock()
+            .map_err(sql_err(FLOW_EXECUTION_DRIVER_LOCK_OPERATION, SQL_DATABASE_SUBJECT))?;
+        let mut active = 0;
+        for id in ids {
+            let id = AgentRunId::try_from(id.clone())
+                .map_err(|_| Error::Flow { reason: FlowRejection::Identity })?;
+            for suffix in [FLOW_EXECUTION_DRIVER_LOCK_SUFFIX, FLOW_EXECUTION_DECISION_LOCK_SUFFIX] {
+                let path = flow_execution_lock_path(&self.path, id, suffix);
+                if let Some(signal) = signals.get(&path).and_then(Weak::upgrade) {
+                    let monitor = signal.monitor.lock().map_err(sql_err(
+                        FLOW_EXECUTION_DRIVER_LOCK_OPERATION,
+                        SQL_DATABASE_SUBJECT,
+                    ))?;
+                    if monitor.worker.is_some() {
+                        active += 1;
+                    }
+                }
+            }
+        }
+        Ok(active)
+    }
+
     #[cfg(all(unix, feature = "test-support"))]
     pub fn observe_flow_execution_driver_eof_for_test(&self, id: &str) -> Result<Arc<Notify>> {
         let id = AgentRunId::try_from(id.to_owned())

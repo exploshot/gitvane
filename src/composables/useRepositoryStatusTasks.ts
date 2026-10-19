@@ -4,9 +4,13 @@ import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useWorktreeInspection } from '@/composables/useWorktreeInspection'
 import { useSubmodules } from '@/composables/useSubmodules'
 import { useRepositoryStore } from '@/stores/repository'
-import { isSchedulerSaturated } from '@/utils/ipcError'
 import { SUBMODULE_COPY } from '@/constants/submodules'
 import { WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
+import { isNonFailureOperation, isTransientBusy } from '@/utils/ipcError'
+
+function failureText(error: { code: string; message: string } | null): string | null {
+  return error === null || isNonFailureOperation(error) || isTransientBusy(error) ? null : error.message
+}
 
 export function useRepositoryStatusTasks(
   inspection: ReturnType<typeof useWorktreeInspection>,
@@ -24,18 +28,19 @@ useStoreStatusTask({ kind: 'component-progress', active: () => inspectionLoading
   identityKey: () => inspectionPath.value, publishMessage: false })
 useStoreStatusTask({ kind: 'component-progress', active: () => submoduleListState.value === 'loading',
   repoPath: () => repoPath.value, subject: () => SUBMODULE_COPY.loading,
-  failure: () => isSchedulerSaturated(submoduleListError.value) ? null : submoduleListError.value?.message ?? null,
+  failure: () => failureText(submoduleListError.value),
   failureCode: () => submoduleListError.value?.code ?? null, publishMessage: false })
 useStoreStatusTask({ kind: 'component-progress', active: () => submoduleInspectState.value === 'loading',
   repoPath: () => repoPath.value, subject: () => SUBMODULE_COPY.loadingInspection,
-  identityKey: () => submodulePath.value, failure: () => isSchedulerSaturated(submoduleInspectError.value) ? null : submoduleInspectError.value?.message ?? null,
+  identityKey: () => submodulePath.value, failure: () => failureText(submoduleInspectError.value),
   failureCode: () => submoduleInspectError.value?.code ?? null, publishMessage: false })
 useStoreStatusTask({ kind: 'component-progress', active: () => submoduleSubtreeState.value === 'loading',
   repoPath: () => repoPath.value, subject: () => SUBMODULE_COPY.subtreesLoading,
-  failure: () => isSchedulerSaturated(submoduleSubtreeError.value) ? null : submoduleSubtreeError.value?.message ?? null,
-  failureCode: () => submoduleSubtreeError.value?.code ?? null, publishMessage: false })
+  failure: () => failureText(submoduleSubtreeError.value),
+  failureCode: () => submoduleSubtreeError.value?.code ?? null, publishMessage: false,
+  retry: () => ({ available: () => submoduleSubtreeState.value !== 'loading', run: () => { void submodules.loadSubtrees() } }) })
 useStoreStatusTask({ kind: 'component-progress', active: () => submoduleActionPending.value,
   repoPath: () => repoPath.value, subject: () => SUBMODULE_COPY.actionPending,
-  identityKey: () => submodulePath.value, failure: () => isSchedulerSaturated(submoduleActionError.value) ? null : submoduleActionError.value?.message ?? null,
+  identityKey: () => submodulePath.value, failure: () => failureText(submoduleActionError.value),
   failureCode: () => submoduleActionError.value?.code ?? null, publishMessage: false })
 }

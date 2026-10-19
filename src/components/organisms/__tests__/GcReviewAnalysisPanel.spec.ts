@@ -16,6 +16,9 @@ import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_DENSITY_OPTIONS,
   REVIEW_HOTSPOT_INDEX_POLL_MS,
+  REVIEW_READ_BUSY_BACKOFF_MS,
+  REVIEW_READ_BUSY_MAX_ATTEMPTS,
+  REVIEW_READ_BUSY_RETRY_MULTIPLIER,
   REVIEW_NODE_EXPANSION_BATCH_LIMIT,
   REVIEW_ROUTE_FILE_ROW_HEIGHT_PX,
   REVIEW_ROUTE_FILE_LIST_MAX_HEIGHT_PX,
@@ -115,6 +118,26 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
 describe('GcReviewAnalysisPanel', () => {
+  it('hides the load page action while a files mode page waits for approval', async () => {
+    const plan = analysis()
+    const manifest: ReviewAnalysisManifest = {
+      schemaVersion: plan.schemaVersion, generation: 'pending-page', scope: plan.scope,
+      intent: plan.intent, summary: plan.summary, confidence: plan.confidence,
+      orderRuleVersion: plan.orderRuleVersion, orderRuleDigest: plan.orderRuleDigest,
+      relationsTruncated: plan.relationsTruncated, stackIds: ['request-path', 'waiting-stack'],
+      stackSummaries: [], fileIds: plan.files.map(file => file.id),
+      fileTreeStackIds: ['request-path', 'waiting-stack'], pendingStackIds: [], complete: true,
+    }
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: plan, manifest, density: '10x', pageWaiting: { 1: true },
+    } })
+    const waiting = wrapper.get('[data-review-stack="waiting-stack"]')
+    expect(waiting.attributes('aria-disabled')).toBe('true')
+    expect(waiting.find('.review-stack-counts').exists()).toBe(false)
+    await waiting.trigger('click')
+    expect(wrapper.emitted('requestOrdinal')).toBeUndefined()
+  })
+
   it('keeps the header above the full review route in one panel scroller', () => {
     const wrapper = panel()
     const scrollers = wrapper.findAll('.review-analysis-panel')
@@ -362,6 +385,58 @@ describe('GcReviewAnalysisPanel', () => {
     expect(second.get('.review-analysis-hotspot').text()).toContain('2 commits')
   })
 
+  it('retries busy hotspot reads before publishing a failure', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      const repository = useRepositoryStore()
+      repository.registerTab('hotspot-busy-recovery')
+      repository.$patch({ repoPath: '/repo', loadState: 'ready' })
+      const request = vi.spyOn(commands, 'getFileHotspots')
+        .mockResolvedValueOnce({ status: 'error', error: { code: 'scheduler_saturated', message: 'Workers busy' } })
+        .mockResolvedValueOnce({ status: 'ok', data: { state: 'available', since: 0, files: [] } })
+      mount(GcReviewAnalysisPanel, { props: { analysis: analysis(), density: '10x', repositoryPath: '/repo' } })
+      await flushPromises()
+      expect(useMessagesStore().items.filter(item => item.text === 'Workers busy')).toHaveLength(0)
+      expect(useBackgroundTasksStore().failures).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(REVIEW_READ_BUSY_BACKOFF_MS)
+      await flushPromises()
+      expect(request).toHaveBeenCalledTimes(2)
+      expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    } finally { vi.useRealTimers() }
+  })
+
+  it.each(['returned', 'rejected'] as const)('publishes one exhausted %s busy hotspot failure with retry', async outcome => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      const repository = useRepositoryStore()
+      repository.registerTab('hotspot-busy-exhaustion')
+      repository.$patch({ repoPath: '/repo', loadState: 'ready' })
+      const error: IpcError = { code: 'scheduler_saturated', message: 'Workers busy' }
+      const request = vi.spyOn(commands, 'getFileHotspots')
+      if (outcome === 'returned') request.mockResolvedValue({ status: 'error', error })
+      else request.mockRejectedValue(error)
+      mount(GcReviewAnalysisPanel, { props: { analysis: analysis(), density: '10x', repositoryPath: '/repo' } })
+      await flushPromises()
+      for (let attempt = 1; attempt < REVIEW_READ_BUSY_MAX_ATTEMPTS; attempt += 1) {
+        await vi.advanceTimersByTimeAsync(REVIEW_READ_BUSY_BACKOFF_MS
+          * REVIEW_READ_BUSY_RETRY_MULTIPLIER ** (attempt - 1))
+      }
+      await flushPromises()
+      expect(request).toHaveBeenCalledTimes(REVIEW_READ_BUSY_MAX_ATTEMPTS)
+      const messages = useMessagesStore().items.filter(item => item.text === 'Workers busy')
+      expect(messages).toHaveLength(1)
+      expect(messages[0]?.action?.disabled?.()).toBe(false)
+      const failures = useBackgroundTasksStore().failures.filter(item => item.message === 'Workers busy')
+      expect(failures).toHaveLength(1)
+      expect(failures[0]?.retry?.available()).toBe(true)
+      request.mockResolvedValue({ status: 'ok', data: { state: 'available', since: 0, files: [] } })
+      await useMessagesStore().act(messages[0]!.id)
+      await flushPromises()
+      expect(useMessagesStore().items.filter(item => item.text === 'Workers busy')).toHaveLength(0)
+      expect(useBackgroundTasksStore().failures.filter(item => item.message === 'Workers busy')).toHaveLength(0)
+    } finally { vi.useRealTimers() }
+  })
+
   it.each(['returned', 'rejected'] as const)('keeps a %s superseded hotspot silent', async outcome => {
     const repository = useRepositoryStore()
     repository.registerTab('hotspot-superseded')
@@ -386,7 +461,6 @@ describe('GcReviewAnalysisPanel', () => {
     const cases = [
       'repository_not_found', 'repository_path_unavailable', 'worktree_not_a_working_tree',
       'remote_peer_closed', 'transport', 'remote_connect', 'remote_protocol', 'remote_protocol_version_mismatch',
-      'remote_request_capacity_busy',
     ] as const
     expect(cases.length).toBeGreaterThan(0)
     for (const code of cases) {
@@ -966,6 +1040,26 @@ describe('GcReviewAnalysisPanel', () => {
     expect(empty.emitted('analyze')).toHaveLength(1)
   })
 
+  it('keeps a failed empty plan free of inline error and retry controls', async () => {
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: null, density: '1x', pageErrors: { 0: 'Invalid review data.' },
+    } })
+    expect(wrapper.text()).not.toContain('Invalid review data.')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(REVIEW_ANALYSIS_COPY.retry)
+    await wrapper.get('.review-analysis-actions button').trigger('click')
+    expect(wrapper.emitted('analyze')).toHaveLength(1)
+  })
+
+  it('renders no inline repository link when the local clone is unavailable', () => {
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: null, density: '1x', repositoryUnavailable: true,
+    } })
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.findAll('.review-analysis-empty button')).toHaveLength(0)
+    expect(wrapper.find('.review-analysis-actions button').exists()).toBe(false)
+  })
+
   it('keeps retained analysis and Reanalyze visible with a failed page', async () => {
     const wrapper = mount(GcReviewAnalysisPanel, { props: {
       analysis: twoStackAnalysis(), density: '1x',
@@ -988,8 +1082,9 @@ describe('GcReviewAnalysisPanel', () => {
     expect(wrapper.emitted('linkRepository')).toBeUndefined()
   })
 
-  it('offers re-analysis beside a loaded plan', () => {
+  it('keeps the normal Reanalyze action beside a loaded plan', () => {
     const labels = panel().findAll('button').map((button) => button.text())
+    expect(labels.length).toBeGreaterThan(0)
     expect(labels).toContain(REVIEW_ANALYSIS_COPY.reanalyze)
   })
 

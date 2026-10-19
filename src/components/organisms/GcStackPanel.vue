@@ -8,7 +8,6 @@ import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
-import GcSkeleton from '@/components/molecules/GcSkeleton.vue'
 import GcConfirmationDialog from '@/components/molecules/GcConfirmationDialog.vue'
 import GcRepositoryUnavailableState from '@/components/molecules/GcRepositoryUnavailableState.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
@@ -28,7 +27,7 @@ import GcConflictResolutionPanel from '@/components/organisms/GcConflictResoluti
 import GcStackConflictAgentHook from '@/components/organisms/GcStackConflictAgentHook.vue'
 import GcStackRail from '@/components/organisms/GcStackRail.vue'
 import { useStackPanel } from '@/composables/useStackPanel'
-import { STACK_COLUMN_HEADER_CLASSES, STACK_CONFIRMATION_HOOKS, STACK_CONFIRMATION_UI, STACK_LOADING_SKELETON_LINES, STACK_RESTORE_POINT_PREVIEW_LIMIT } from '@/constants/stackView'
+import { STACK_COLUMN_HEADER_CLASSES, STACK_CONFIRMATION_HOOKS, STACK_CONFIRMATION_UI, STACK_RESTORE_POINT_PREVIEW_LIMIT } from '@/constants/stackView'
 import { SECTION_LABEL_CLASSES } from '@/constants/shell'
 import { isRepositoryPathUnavailableCode } from '@/constants/repositoryUnavailable'
 
@@ -87,9 +86,8 @@ function toggleRestorePoint(operationId: string) {
 
 <template>
   <section :aria-label="STACK_COPY.heading" class="sp-shell" :class="{ 'sp-shell--with-inspector': repositoryReady && state.loadState === 'ready' && stack !== null, 'sp-shell--with-restores': repositoryReady && state.loadState === 'ready' && showRestoreAside }">
-    <GcRepositoryUnavailableState v-if="pathUnavailable" reason="repository" />
-    <GcRepositoryUnavailableState v-else-if="loadFailed" reason="loadFailure" data-stack-load-error />
-    <template v-else>
+    <GcRepositoryUnavailableState v-if="pathUnavailable || state.repositoryUnavailableError !== null" reason="repository" />
+    <template v-else-if="!loadFailed">
     <GcStackRail
       :repository-ready="repositoryReady" :state="state" :stack="stack"
       :visible-stacks="visibleStacks" :show-recoveries="showRecoveries"
@@ -104,7 +102,6 @@ function toggleRestorePoint(operationId: string) {
       <div v-show="!importReview || !repositoryReady || state.loadState !== 'ready'" class="sp-main-content">
       <GcStackImportOffer v-if="repositoryReady && state.loadState === 'ready' && state.stacks.length > 0" :repo-path="repoPath" review-target="#stack-import-review" :review-open="importReview" @review="importReview = $event" />
       <GcEmptyState v-if="!repositoryReady" icon="branch" :line="STACK_COPY.idle" data-stack-unavailable />
-          <GcSkeleton v-if="repositoryReady && state.loadState === 'loading'" data-stack-loading :label="STACK_COPY.loading" :lines="STACK_LOADING_SKELETON_LINES" />
           <section v-if="state.loadState === 'ready' && state.discoveryState === 'available' && state.discoveryCandidates.length > 0" class="min-w-0 border-b border-bd" data-stack-candidates>
             <GcSectionHeader variant="eyebrow" as="h3" :class="STACK_COLUMN_HEADER_CLASSES" :title="STACK_COPY.discoveryCandidates" />
             <div class="px-gc-8 py-gc-6">
@@ -189,7 +186,6 @@ function toggleRestorePoint(operationId: string) {
           <GcButton data-stack-more class="sp-more" variant="secondary" :aria-label="STACK_VIEW_COPY.moreActions" @click="showRecoveries = !showRecoveries">{{ STACK_VIEW_COPY.moreGlyph }}</GcButton>
         </div></GcSurface>
 
-        <GcButton v-if="state.branchSummaryState === 'error'" data-stack-row-retry @click="repoPath !== null && stacks.readBranchSummaries(repoPath, stack)">{{ STACK_ROW_COPY.retry }}</GcButton>
         <p v-if="showRestackPreview && state.preview?.rootBranch" data-stack-preview-scope>{{ STACK_VIEW_COPY.subtreeScope(state.preview.rootBranch) }}</p>
         <p v-if="state.submissionPreview?.rootBranch" data-stack-submission-scope>{{ STACK_VIEW_COPY.subtreeScope(state.submissionPreview.rootBranch) }}</p>
         <GcStackUpstreamMergeBanner v-if="state.submissionPreview === null && (state.upstreamMergeBanner === null || state.upstreamMergeBanner.stackId === stack.id)" :repo-path="repoPath" @continue-scan="continueUpstreamMergeScan" />
@@ -416,7 +412,6 @@ function toggleRestorePoint(operationId: string) {
             <GcSectionHeader variant="eyebrow" :title="STACK_COPY.restorePointsHeading" />
             <GcRepositoryUnavailableState v-if="state.restorePointLoadState === 'error' && state.restorePointError !== null && isRepositoryPathUnavailableCode(state.restorePointError.code)" reason="path" />
             <GcEmptyState v-else-if="state.restorePointLoadState === 'error'" icon="clock" :line="STACK_COPY.restorePointsNotLoaded">
-              <GcButton data-stack-restore-points-retry @click="repoPath !== null && stacks.loadRestorePoints(repoPath)">{{ STACK_ROW_COPY.retry }}</GcButton>
             </GcEmptyState>
             <GcEmptyState v-else-if="state.restorePointLoadState === 'ready' && state.restorePoints.length === 0" data-stack-restore-points-empty icon="clock" :line="STACK_COPY.restorePointsEmpty" />
             <ol class="sp-restore-list"><li v-for="point in visibleRestorePoints" :key="point.operationId" :data-stack-restore-point="point.operationId" class="sp-restore-point">

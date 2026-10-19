@@ -2,13 +2,16 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as providerMappingCache from '@/composables/providerRepositoryMappingCache'
+import { IpcApiError } from '@/api/ipcResult'
 import { PROVIDER_ACCOUNT_LOAD_TOAST_KEY, PROVIDER_COPY } from '@/constants/providers'
+import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import {
   CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE,
-  CREDENTIAL_STORE_UNAVAILABLE_CODE, CREDENTIAL_STORE_UNKNOWN_CODE,
+  CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE, CREDENTIAL_STORE_UNKNOWN_CODE,
 } from '@/constants/credentialStore'
 import { useProvidersStore } from '@/stores/providers'
 import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
 import type { ProviderAccountView } from '@/types/generated/bindings'
 
@@ -29,15 +32,78 @@ beforeEach(() => {
   vi.resetAllMocks()
   commands.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [account], unavailable: [] } })
 })
-afterEach(() => { vi.restoreAllMocks() })
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
 describe('provider accounts', () => {
+  it.each(['returned', 'rejected'] as const)('reports a terminal %s busy account load with a working retry action', async outcome => {
+    vi.useFakeTimers()
+    const store = useProvidersStore()
+    const messages = useMessagesStore()
+    const error = { code: 'scheduler_saturated', message: 'Account loading is busy' }
+    if (outcome === 'returned') commands.listProviderAccounts.mockResolvedValue({ status: 'error', error })
+    else commands.listProviderAccounts.mockRejectedValue(new IpcApiError(error))
+
+    const loading = store.loadAccounts()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(commands.listProviderAccounts).toHaveBeenCalledTimes(1)
+    expect(messages.items).toHaveLength(0)
+    for (let attempt = 2; attempt <= TRANSIENT_READ_RETRY.attempts; attempt += 1) {
+      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
+        * TRANSIENT_READ_RETRY.multiplier ** (attempt - 2))
+      expect(commands.listProviderAccounts).toHaveBeenCalledTimes(attempt)
+      expect(messages.items).toHaveLength(attempt === TRANSIENT_READ_RETRY.attempts ? 1 : 0)
+    }
+    await loading
+    expect(store.accountLoadCode).toBe(error.code)
+    expect(store.error).toBe(PROVIDER_COPY.operationFailed)
+    expect(useBackgroundTasksStore().queued).toHaveLength(0)
+    const [failure] = messages.items
+    expect(failure?.key).toBe(PROVIDER_ACCOUNT_LOAD_TOAST_KEY)
+    expect(failure?.failure?.code).toBe(error.code)
+    expect(failure?.detail).toBe(error.message)
+    expect(failure?.action?.label).toBe(PROVIDER_COPY.retryAccounts)
+    await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.attempts)
+    expect(commands.listProviderAccounts).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
+
+    commands.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [account], unavailable: [] } })
+    await messages.act(failure!.id)
+    expect(commands.listProviderAccounts).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts + 1)
+    expect(store.accounts).toEqual([account])
+    expect(messages.items).toHaveLength(0)
+  })
+  it.each(['returned', 'rejected'] as const)('queues a direct %s credential approval without a message', async outcome => {
+    const store = useProvidersStore()
+    const error = { code: CREDENTIAL_STORE_PENDING_CODE, message: 'Waiting for keychain approval' } as const
+    if (outcome === 'returned') commands.listProviderAccounts.mockResolvedValueOnce({ status: 'error', error })
+    else commands.listProviderAccounts.mockRejectedValueOnce(new IpcApiError(error))
+    await store.loadAccounts()
+    expect(store.accountLoadCode).toBe(CREDENTIAL_STORE_PENDING_CODE)
+    expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval' }])
+    expect(useMessagesStore().items).toHaveLength(0)
+    await store.loadAccounts()
+    expect(useBackgroundTasksStore().queued).toHaveLength(0)
+    expect(store.accounts).toEqual([account])
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
   it.each(['returned', 'rejected'] as const)('publishes a %s connect failure once', async outcome => {
     const diagnostic = 'Provider connection unavailable'
     if (outcome === 'returned') commands.connectProvider.mockResolvedValue({ status: 'error', error: { code: 'provider', message: diagnostic } })
     else commands.connectProvider.mockRejectedValue(new Error(diagnostic))
     expect(await useProvidersStore().connect(connectRequest)).toBe(false)
-    expect(useMessagesStore().items.filter(item => item.key === 'provider-account:connect')).toHaveLength(1)
+    expect(useMessagesStore().items.filter(item => item.key === JSON.stringify(['provider-account', 'connect',
+      JSON.stringify([connectRequest.kind, connectRequest.apiOrigin, connectRequest.webOrigin])]))).toHaveLength(1)
+  })
+  it('dismisses a provider connect failure only for the successful endpoint', async () => {
+    const other = { ...connectRequest, apiOrigin: 'https://other.example', webOrigin: 'https://other.example' }
+    commands.connectProvider.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'first failed' } })
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'second failed' } })
+      .mockResolvedValueOnce({ status: 'ok', data: account })
+    const store = useProvidersStore()
+    expect(await store.connect(connectRequest)).toBe(false)
+    expect(await store.connect(other)).toBe(false)
+    expect(await store.connect(connectRequest)).toBe(true)
+    expect(useMessagesStore().items.map(item => item.key)).toEqual([JSON.stringify(['provider-account', 'connect',
+      JSON.stringify([other.kind, other.apiOrigin, other.webOrigin])])])
   })
   it('reports a new pending credential after a resolved credential warning', async () => {
     const store = useProvidersStore()
@@ -47,26 +113,25 @@ describe('provider accounts', () => {
       errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, credentialStoreReason: 'promptPending', canDisconnect: true }
     commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: { accounts: [], unavailable: [unavailable] } })
     await store.loadAccounts()
-    expect(messages.items.filter(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)).toHaveLength(1)
-    expect(messages.items[0]?.source).toBe(PROVIDER_COPY.operationFailedTitle)
-    expect(messages.credentialStoreReported).toBe(true)
+    expect(messages.items.filter(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)).toHaveLength(0)
     expect(store.accountStates.map(state => state.kind)).toEqual(['credentialPending'])
-    expect(toasts.items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(1)
+    expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', identityKey: account.connectionId }])
+    expect(toasts.items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(0)
 
     await store.loadAccounts()
     expect(messages.items.filter(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)).toHaveLength(0)
-    expect(messages.credentialStoreReported).toBe(false)
+    expect(useBackgroundTasksStore().queued).toHaveLength(0)
     expect(store.accountStates.map(state => state.kind)).toEqual(['available'])
     expect(toasts.items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(0)
 
     commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: { accounts: [], unavailable: [unavailable] } })
     await store.loadAccounts()
-    expect(messages.items.filter(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)).toHaveLength(1)
-    expect(messages.credentialStoreReported).toBe(true)
-    expect(toasts.items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(1)
+    expect(messages.items.filter(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)).toHaveLength(0)
+    expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', identityKey: account.connectionId }])
+    expect(toasts.items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(0)
   })
 
-  it('replaces pending and unavailable warnings when the account error code changes', async () => {
+  it('keeps one account failure through code changes and pending until account success', async () => {
     const store = useProvidersStore()
     const messages = useMessagesStore()
     const toasts = useToastStore()
@@ -82,32 +147,37 @@ describe('provider accounts', () => {
     }
 
     await loadUnavailable(CREDENTIAL_STORE_UNAVAILABLE_CODE)
-    expect(messages.credentialStoreReportedAccounts).toContain(account.connectionId)
-    expect(toasts.items.find(item => item.key === key)?.message).toBe(CREDENTIAL_STORE_COPY.unavailable)
-    const pendingToastId = toasts.items.find(item => item.key === key)?.id
+    expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', identityKey: account.connectionId }])
+    expect(messages.items.filter(item => item.key === key)).toHaveLength(0)
+    expect(toasts.items.filter(item => item.key === key)).toHaveLength(0)
 
     await loadUnavailable(UNAVAILABLE_CODE)
     expect(store.accountStates).toMatchObject([{ kind: 'unavailable', code: UNAVAILABLE_CODE }])
-    expect(messages.credentialStoreReportedAccounts).not.toContain(account.connectionId)
-    expect(messages.credentialStoreReported).toBe(false)
+    expect(useBackgroundTasksStore().queued).toHaveLength(0)
     expect(messages.items.filter(item => item.key === key)).toMatchObject([{ failure: { code: UNAVAILABLE_CODE } }])
+    const unavailableMessageId = messages.items.find(item => item.key === key)?.id
+    expect(unavailableMessageId).toBeDefined()
     expect(toasts.items.filter(item => item.key === key)).toMatchObject([{ message: PROVIDER_COPY.operationFailed }])
     const unavailableToastId = toasts.items.find(item => item.key === key)?.id
-    expect(unavailableToastId).not.toBe(pendingToastId)
+    expect(unavailableToastId).toBeDefined()
 
     await loadUnavailable(CHANGED_UNAVAILABLE_CODE)
     expect(store.accountStates).toMatchObject([{ kind: 'unavailable', code: CHANGED_UNAVAILABLE_CODE }])
-    expect(messages.items.filter(item => item.key === key)).toMatchObject([{ failure: { code: CHANGED_UNAVAILABLE_CODE } }])
+    expect(messages.items.filter(item => item.key === key)).toMatchObject([{
+      id: unavailableMessageId, count: 2, failure: { code: CHANGED_UNAVAILABLE_CODE },
+    }])
     expect(toasts.items.filter(item => item.key === key)).toHaveLength(1)
     expect(toasts.items.find(item => item.key === key)?.id).not.toBe(unavailableToastId)
 
     await loadUnavailable(CREDENTIAL_STORE_UNAVAILABLE_CODE)
     expect(store.accountStates.map(state => state.kind)).toEqual(['credentialPending'])
-    expect(messages.items.filter(item => item.key === key)).toMatchObject([{
-      failure: { code: CREDENTIAL_STORE_UNAVAILABLE_CODE }, text: CREDENTIAL_STORE_COPY.unavailable,
-    }])
-    expect(messages.credentialStoreReportedAccounts).toContain(account.connectionId)
-    expect(toasts.items.filter(item => item.key === key)).toMatchObject([{ message: CREDENTIAL_STORE_COPY.unavailable }])
+    expect(messages.items.filter(item => item.key === key)).toHaveLength(1)
+    expect(toasts.items.filter(item => item.key === key)).toHaveLength(1)
+    expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', identityKey: account.connectionId }])
+
+    await store.loadAccounts()
+    expect(messages.items.filter(item => item.key === key)).toHaveLength(0)
+    expect(toasts.items.filter(item => item.key === key)).toHaveLength(0)
   })
 
   it.each([CREDENTIAL_STORE_UNAVAILABLE_CODE, UNAVAILABLE_CODE])(
@@ -128,9 +198,16 @@ describe('provider accounts', () => {
       expect(store.accountStates.map(state => state.kind)).toEqual([
         errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE ? 'credentialPending' : 'unavailable',
       ])
-      expect(messages.items.filter(item => item.key === `provider-account:${account.connectionId}`))
-        .toMatchObject([{ failure: { code: errorCode } }])
-      expect(toasts.items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(1)
+      if (errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE) {
+        expect(messages.items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(0)
+        expect(toasts.items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(0)
+        expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', identityKey: account.connectionId }])
+      } else {
+        expect(messages.items.filter(item => item.key === `provider-account:${account.connectionId}`))
+          .toMatchObject([{ failure: { code: errorCode } }])
+        expect(toasts.items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(1)
+        expect(useBackgroundTasksStore().queued).toHaveLength(0)
+      }
     },
   )
 
@@ -146,11 +223,42 @@ describe('provider accounts', () => {
     await store.loadAccounts()
 
     expect(store.accountStates.map(state => state.kind)).toEqual([kind])
-    expect(useMessagesStore().credentialStoreReported).toBe(false)
+    expect(useBackgroundTasksStore().queued).toHaveLength(0)
     expect(useMessagesStore().items.filter(item => item.key === `provider-account:${account.connectionId}`))
       .toMatchObject([{ failure: { code }, text: copy, detail: unavailable.detail }])
     expect(useToastStore().items.filter(item => item.key === `provider-account:${account.connectionId}`))
       .toMatchObject([{ message: copy }])
+    const failures = useMessagesStore().items.filter(item => item.key === `provider-account:${account.connectionId}`)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.action?.label).toBe(PROVIDER_COPY.retryAccounts)
+    await failures[0]?.action?.run()
+    expect(commands.listProviderAccounts).toHaveBeenCalledTimes(2)
+    expect(useMessagesStore().items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(0)
+  })
+
+  it('keeps one account failure identity and retry when keychain refusal changes', async () => {
+    const store = useProvidersStore()
+    const messages = useMessagesStore()
+    const unavailable = (reason: 'locked' | 'denied') => ({ connectionId: account.connectionId,
+      detail: `credential store unavailable: ${reason}`, errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE,
+      credentialStoreReason: reason, canDisconnect: true })
+    commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: {
+      accounts: [], unavailable: [unavailable('locked')],
+    } }).mockResolvedValueOnce({ status: 'ok', data: {
+      accounts: [], unavailable: [unavailable('denied')],
+    } })
+
+    await store.loadAccounts()
+    const first = messages.items.find(item => item.key === `provider-account:${account.connectionId}`)
+    expect(first?.failure?.code).toBe(CREDENTIAL_STORE_LOCKED_CODE)
+    await first?.action?.run()
+    const failures = messages.items.filter(item => item.key === `provider-account:${account.connectionId}`)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.id).toBe(first?.id)
+    expect(failures[0]?.failure?.code).toBe(CREDENTIAL_STORE_DENIED_CODE)
+    expect(failures[0]?.action?.label).toBe(PROVIDER_COPY.retryAccounts)
+    await failures[0]?.action?.run()
+    expect(messages.items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(0)
   })
 
   it('does not call an untyped credential failure pending', async () => {
@@ -162,11 +270,11 @@ describe('provider accounts', () => {
     await store.loadAccounts()
 
     expect(store.accountStates).toMatchObject([{ kind: 'unavailable', code: CREDENTIAL_STORE_UNAVAILABLE_CODE }])
-    expect(useMessagesStore().credentialStoreReported).toBe(false)
+    expect(useBackgroundTasksStore().queued).toHaveLength(0)
     expect(useMessagesStore().items).toMatchObject([{ failure: { code: CREDENTIAL_STORE_UNKNOWN_CODE } }])
   })
 
-  it.each(['available', 'absent'] as const)('clears an unavailable warning when the account becomes %s', async destination => {
+  it.each(['available', 'absent'] as const)('retains an unavailable warning unless the account becomes available: %s', async destination => {
     const store = useProvidersStore()
     const messages = useMessagesStore()
     const toasts = useToastStore()
@@ -183,8 +291,8 @@ describe('provider accounts', () => {
     expect(store.accounts).toEqual(destination === 'available' ? [account] : [])
     expect(store.unavailable).toEqual([])
     expect(store.accountStates.map(state => state.kind)).toEqual(destination === 'available' ? ['available'] : [])
-    expect(messages.items.some(item => item.key === `provider-account:${account.connectionId}`)).toBe(false)
-    expect(toasts.items.some(item => item.key === `provider-account:${account.connectionId}`)).toBe(false)
+    expect(messages.items.some(item => item.key === `provider-account:${account.connectionId}`)).toBe(destination === 'absent')
+    expect(toasts.items.some(item => item.key === `provider-account:${account.connectionId}`)).toBe(destination === 'absent')
   })
 
   it('keeps another account pending after one account reconnects', async () => {
@@ -201,13 +309,13 @@ describe('provider accounts', () => {
     } })
 
     await store.loadAccounts()
-    expect(messages.items.filter(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)).toHaveLength(2)
+    expect(messages.items.filter(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)).toHaveLength(0)
+    expect(useBackgroundTasksStore().queued.map(task => task.identityKey)).toEqual([account.connectionId, otherConnectionId])
 
     await store.loadAccounts()
 
-    expect(messages.items.filter(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)).toHaveLength(1)
-    expect(messages.items.find(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)?.key)
-      .toBe(`provider-account:${otherConnectionId}`)
+    expect(messages.items.filter(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)).toHaveLength(0)
+    expect(useBackgroundTasksStore().queued.map(task => task.identityKey)).toEqual([otherConnectionId])
     expect(store.unavailable.map(item => item.connectionId)).toEqual([otherConnectionId])
   })
 
@@ -230,13 +338,13 @@ describe('provider accounts', () => {
 
     await store.loadAccounts()
     await store.loadAccounts()
-    expect(messages.credentialStoreReportedAccounts).not.toContain(account.connectionId)
+    expect(useBackgroundTasksStore().queued.map(task => task.identityKey)).toEqual([otherConnectionId])
     expect(toasts.items.some(item => item.key === `provider-account:${account.connectionId}`)).toBe(false)
     await store.loadAccounts()
 
-    expect(messages.items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(1)
-    expect(messages.credentialStoreReportedAccounts).toContain(account.connectionId)
-    expect(toasts.items.some(item => item.key === `provider-account:${account.connectionId}`)).toBe(true)
+    expect(messages.items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(0)
+    expect(useBackgroundTasksStore().queued.map(task => task.identityKey)).toEqual([otherConnectionId, account.connectionId])
+    expect(toasts.items.some(item => item.key === `provider-account:${account.connectionId}`)).toBe(false)
   })
 
   it('routes provider issue lookup through the generated IPC command', async () => {
@@ -293,6 +401,18 @@ describe('provider accounts', () => {
     expect(toasts.items).toHaveLength(0)
   })
 
+  it('resolves a returned account-load error in the message centre after recovery', async () => {
+    const store = useProvidersStore()
+    commands.listProviderAccounts.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Account load failed' } })
+    await store.loadAccounts()
+    expect(useMessagesStore().items).toMatchObject([{ text: PROVIDER_COPY.operationFailed }])
+    expect(useMessagesStore().items).toHaveLength(1)
+
+    await store.loadAccounts()
+    expect(store.accounts).toEqual([account])
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
   it('retains only the latest account restoration result and its loading state', async () => {
     const store = useProvidersStore()
     let first!: (value: unknown) => void
@@ -332,7 +452,7 @@ describe('provider accounts', () => {
     expect(store.unavailable).toEqual([unavailable])
     expect(store.error).toBe(diagnostic)
     expect(store.busy).toBe(false)
-    expect(useMessagesStore().items.filter(item => item.key === 'provider-account:disconnect')).toHaveLength(1)
+    expect(useMessagesStore().items.filter(item => item.key === JSON.stringify(['provider-account', 'disconnect', account.connectionId]))).toHaveLength(1)
   })
 
   it('keeps usable saved accounts visible alongside credential restoration failures', async () => {
@@ -345,9 +465,9 @@ describe('provider accounts', () => {
     await store.loadAccounts()
     expect(store.accounts).toHaveLength(1)
     expect(store.unavailable).toEqual([unavailable])
-    expect(messages.items.some(item => item.key === `provider-account:${unavailable.connectionId}`)).toBe(true)
-    expect(toasts.items.some(item => item.key === `provider-account:${unavailable.connectionId}`)).toBe(true)
-    expect(messages.credentialStoreReported).toBe(true)
+    expect(messages.items.some(item => item.key === `provider-account:${unavailable.connectionId}`)).toBe(false)
+    expect(toasts.items.some(item => item.key === `provider-account:${unavailable.connectionId}`)).toBe(false)
+    expect(useBackgroundTasksStore().queued.map(task => task.identityKey)).toEqual([unavailable.connectionId])
     commands.disconnectProvider.mockResolvedValue({ status: 'ok', data: null })
     await store.disconnect(unavailable.connectionId)
     expect(commands.disconnectProvider).toHaveBeenCalledWith(unavailable.connectionId)
@@ -355,8 +475,7 @@ describe('provider accounts', () => {
     expect(store.unavailable).toHaveLength(0)
     expect(messages.items.some(item => item.key === `provider-account:${unavailable.connectionId}`)).toBe(false)
     expect(toasts.items.some(item => item.key === `provider-account:${unavailable.connectionId}`)).toBe(false)
-    expect(messages.credentialStoreReportedAccounts).not.toContain(unavailable.connectionId)
-    expect(messages.credentialStoreReported).toBe(false)
+    expect(useBackgroundTasksStore().queued).toHaveLength(0)
   })
 
   it('connects an account through IPC and never stores access tokens in Pinia', async () => {
@@ -384,15 +503,14 @@ describe('provider accounts', () => {
     commands.connectProvider.mockResolvedValueOnce({ status: 'ok', data: account })
 
     await store.loadAccounts()
-    expect(messages.items.filter(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)).toHaveLength(2)
+    expect(messages.items.filter(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)).toHaveLength(0)
+    expect(useBackgroundTasksStore().queued.map(task => task.identityKey)).toEqual([account.connectionId, otherConnectionId])
     expect(await store.connect(connectRequest)).toBe(true)
 
     expect(store.unavailable.map(item => item.connectionId)).toEqual([otherConnectionId])
-    expect(messages.items.map(item => item.key)).toEqual([`provider-account:${otherConnectionId}`])
-    expect(toasts.items.map(item => item.key)).toEqual([`provider-account:${otherConnectionId}`])
-    expect(messages.credentialStoreReportedAccounts).not.toContain(account.connectionId)
-    expect(messages.credentialStoreReportedAccounts).toContain(otherConnectionId)
-    expect(messages.credentialStoreReported).toBe(true)
+    expect(messages.items).toHaveLength(0)
+    expect(toasts.items).toHaveLength(0)
+    expect(useBackgroundTasksStore().queued.map(task => task.identityKey)).toEqual([otherConnectionId])
   })
 
   it('applies a successful connect after a later account load finishes first', async () => {

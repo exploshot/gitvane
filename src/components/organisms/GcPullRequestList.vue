@@ -129,9 +129,7 @@ function onKeydown(event: KeyboardEvent): void {
 <template>
   <div class="pr-list" data-ui="pull-request-list">
     <div v-if="emptyState === 'syncUnsupported' || emptyState === 'offline'" />
-    <div v-else-if="emptyState === 'syncError'">
-      <GcButton class="mt-gc-8" data-ui="pull-request-list.retry-sync" :disabled="syncState === 'syncing'" @click="store.refresh()">{{ PR_DASHBOARD_COPY.retrySync }}</GcButton>
-    </div>
+    <div v-else-if="emptyState === 'syncError'" />
     <div v-else-if="emptyState === 'listError'" />
     <div v-else-if="emptyState === 'loading'" />
     <GcEmptyState v-else-if="emptyState === 'noOpenPrs'" icon="pullRequests" :line="PR_DASHBOARD_COPY.noOpenPrs" :detail="PR_DASHBOARD_COPY.noOpenPrsDetail(filterLabel)">

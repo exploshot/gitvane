@@ -7,8 +7,10 @@ import {
 } from '@/api/agentRuns'
 import { AGENT_RUN_ALREADY_ADMITTED_CODE, AGENT_RUN_COPY, AGENT_RUN_GROUPS, AGENT_RUN_MESSAGE_IDENTITY, AGENT_RUN_PAGE_LIMIT, agentRunGroup, agentRunUnavailableReason } from '@/constants/agentRuns'
 import { FLOW_COPY } from '@/constants/flows'
+import { TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
-import { errorMessage, ipcErrorCode, isJobSuperseded } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isNonFailureOperation, isTransientBusy } from '@/utils/ipcError'
 import { isRepositoryUnavailableCode, REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
 import type { AgentRunGroup } from '@/constants/agentRuns'
 import type { AgentRun, AgentRunDetail, AgentRunEvent, AgentRunId, AgentWorktreeOwnership, ModelPoolObservability } from '@/types/generated/bindings'
@@ -18,7 +20,10 @@ export type AgentRunAction = 'pause' | 'resume' | 'checkInbox' | 'cancel'
 
 function publishRunFailure(run: AgentRun): void {
   const message = agentRunUnavailableReason(run.failure)
-  if (message === null) return
+  if (message === null) {
+    useMessagesStore().dismissIdentity({ kind: 'agent-run', subject: run.runId }, { kind: 'agent-run' })
+    return
+  }
   useMessagesStore().add({ key: `agent-run:${run.runId}`,
     identity: { kind: 'agent-run', subject: run.runId }, severity: 'error',
     failure: { kind: 'agent-run', code: String(run.failure) },
@@ -60,9 +65,11 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
   async function loadModelPool(runId: AgentRunId, isCurrent: () => boolean,
     retry: () => void, retryAvailable: () => boolean): Promise<ModelPoolObservability> {
     try {
-      return await getModelPoolObservability(runId)
+      const pool = await getModelPoolObservability(runId)
+      if (isCurrent()) useMessagesStore().dismissKey(AGENT_RUN_MESSAGE_IDENTITY.pool(runId))
+      return pool
     } catch (reason: unknown) {
-      if (isCurrent() && !isJobSuperseded(reason)) {
+      if (isCurrent() && !isNonFailureOperation(reason) && !isTransientBusy(reason)) {
         const identity = AGENT_RUN_MESSAGE_IDENTITY.pool(runId)
         useMessagesStore().add({ key: identity,
           identity: { kind: 'agent-run', subject: identity },
@@ -92,12 +99,14 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
   }
 
   async function loadRunHistory(runId: AgentRunId, afterStepSequence: number | null,
-    afterArtifactId: string | null, isCurrent: () => boolean): Promise<AgentRunDetail> {
+    afterArtifactId: string | null, isCurrent: () => boolean,
+    retry: () => Promise<void>): Promise<AgentRunDetail> {
     const repository = repositoryPath.value
     const epoch = generation
     const currentRead = () => isCurrent() && repositoryPath.value === repository && generation === epoch
     try {
       const detail = await getAgentRunDetail(runId, afterStepSequence, afterArtifactId)
+      if (currentRead()) useMessagesStore().dismissKey(AGENT_RUN_MESSAGE_IDENTITY.historyLoad(repository, runId))
       if (currentRead() && (detail.worktreeAvailability === 'removed'
         || detail.worktreeAvailability === 'missing' || detail.worktreeAvailability === 'unavailable')) {
         const key = AGENT_RUN_MESSAGE_IDENTITY.worktree(runId)
@@ -110,15 +119,17 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
       }
       return detail
     } catch (reason: unknown) {
-      if (currentRead()) {
+      if (currentRead() && !isNonFailureOperation(reason) && !isTransientBusy(reason)) {
         const missing = typeof reason === 'object' && reason !== null && 'ipcError' in reason
           && typeof reason.ipcError === 'object' && reason.ipcError !== null
           && 'code' in reason.ipcError && reason.ipcError.code === 'agent_run_not_found'
         const failure = missing ? FLOW_COPY.runUnavailable
           : reason instanceof Error && reason.message.length > 0 ? reason.message : AGENT_RUN_COPY.historyFailed
         if (missing && repository !== null) publishMissingRun(repository, runId)
-        else useMessagesStore().add({ key: AGENT_RUN_MESSAGE_IDENTITY.history(repository, runId, failure),
-          severity: 'error', source: AGENT_RUN_COPY.history, text: failure })
+        else useMessagesStore().add({ key: AGENT_RUN_MESSAGE_IDENTITY.historyLoad(repository, runId),
+          severity: 'error', source: AGENT_RUN_COPY.history, text: failure,
+          action: { label: AGENT_RUN_COPY.historyRetry, disabled: () => !currentRead(),
+            run: async () => { if (currentRead()) await retry() } } })
       }
       throw reason
     }
@@ -145,7 +156,8 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
   }
 
   function publishOperationFailure(reason: unknown, path: string, epoch: number): void {
-    if (!current(path, epoch) || phase.value === 'repositoryUnavailable' || phase.value === 'authorization') return
+    if (!current(path, epoch) || phase.value === 'repositoryUnavailable' || phase.value === 'authorization'
+      || isNonFailureOperation(reason) || isTransientBusy(reason)) return
     const detail = reason instanceof Error ? reason.message : AGENT_RUN_COPY.failed
     message.value = detail
     if (reason instanceof AgentRunApiError && reason.ipcError.code === REPOSITORY_SESSION_ERROR_CODE) {
@@ -157,8 +169,10 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
     } else {
       phase.value = 'error'
     }
-    useMessagesStore().add({ key: `agent-runs:${path}:${detail}`, severity: 'error',
-      source: AGENT_RUN_COPY.failed, text: detail })
+    useMessagesStore().add({ key: `agent-runs:${path}:load`, severity: 'error',
+      source: AGENT_RUN_COPY.failed, text: detail,
+      action: { label: AGENT_RUN_COPY.retry, disabled: () => !current(path, epoch),
+        run: () => openTracked(path) } })
   }
 
   async function loadRows(path: string, epoch: number): Promise<void> {
@@ -191,10 +205,13 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
       unsubscribe?.()
       unsubscribe = null
       useMessagesStore().add({ key: `agent-runs:${path}:ownership`, severity: 'error',
-        source: AGENT_RUN_COPY.title, text: AGENT_RUN_COPY.unavailable })
+        source: AGENT_RUN_COPY.title, text: AGENT_RUN_COPY.unavailable,
+        action: { label: AGENT_RUN_COPY.retry, disabled: () => !current(path, epoch),
+          run: () => openTracked(path) } })
       return
     }
     owners.value = snapshot.value.rows
+    useMessagesStore().dismissKey(`agent-runs:${path}:ownership`)
   }
 
   async function refetch(path: string, epoch: number): Promise<void> {
@@ -295,7 +312,10 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
         reason => { publishOperationFailure(reason, path, epoch) },
         async () => {
           await enqueue(() => replay(path, epoch), path, epoch)
-          if (current(path, epoch) && currentPhase() !== 'repositoryUnavailable' && currentPhase() !== 'authorization') phase.value = 'ready'
+          if (current(path, epoch) && currentPhase() !== 'repositoryUnavailable' && currentPhase() !== 'authorization') {
+            phase.value = 'ready'
+            useMessagesStore().dismissKey(`agent-runs:${path}:load`)
+          }
           return lastSequence.value
         },
       )
@@ -306,7 +326,18 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
       }
       unsubscribe = stopSubscription
       phase.value = 'ready'
+      useMessagesStore().dismissKey(`agent-runs:${path}:load`)
     } catch (reason) { publishOperationFailure(reason, path, epoch) }
+  }
+
+  function openTracked(path: string): Promise<void> {
+    if (repositoryPath.value === path && (phase.value === 'loading' || phase.value === 'ready')) return Promise.resolve()
+    return useBackgroundTasksStore().track({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE,
+      kind: 'agentRuns', repoPath: path, subject: AGENT_RUN_COPY.loading }, () => open(path), {
+      outcome: () => phase.value === 'error' ? taskFailed(AGENT_RUN_COPY.failed) : TASK_SETTLED,
+      retry: { available: () => repositoryPath.value === path, run: () => { void openTracked(path) } },
+      publishMessage: false,
+    })
   }
 
   async function act(run: AgentRun, action: AgentRunAction): Promise<void> {
@@ -346,5 +377,5 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
   }
 
   return { repositoryPath, phase, error: message, runs, owners, lastSequence, pending, groupedRuns,
-    open, stop, act, reportArtifactDownloadFailure, loadModelPool, loadRunHistory, reconcileSelectedRun }
+    open, openTracked, stop, act, reportArtifactDownloadFailure, loadModelPool, loadRunHistory, reconcileSelectedRun }
 })

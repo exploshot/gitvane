@@ -51,7 +51,7 @@ describe('provider browser connection form', () => {
     await flushPromises()
     await wrapper.findAll('button').find(button => button.text() === copy.signInGithub)!.trigger('click')
     await flushPromises()
-    expect(useMessagesStore(pinia).items.filter(item => item.key === 'provider-account:sign-in')).toHaveLength(1)
+    expect(useMessagesStore(pinia).items.filter(item => item.key === JSON.stringify(['provider-account', 'sign-in', JSON.stringify(['gitHub', 'full'])]))).toHaveLength(1)
   })
   it('defaults to browser actions with manual credentials collapsed and scopes explicit', async () => {
     const { wrapper, start } = setup()
@@ -211,16 +211,17 @@ describe('provider browser connection form', () => {
     expect(useMessagesStore(pinia).items.some(item => item.text === 'the system browser could not be opened')).toBe(true)
   })
 
-  it('offers a retry once the code expires and starts a fresh device authorization', async () => {
+  it('starts a fresh device authorization from the sign-in action after expiry', async () => {
     const { wrapper, store, start } = setup()
     await flushPromises()
     store.signIn = deviceStatus({ state: 'expired', failure: { code: 'expired', message: 'The code expired.' } })
     await flushPromises()
     expect(wrapper.find('.provider-expired').exists()).toBe(false)
     expect(wrapper.find('.provider-expires').exists()).toBe(false)
-    const retry = wrapper.findAll('button').find((button) => button.text() === copy.signInRetry)
-    expect(retry).toBeDefined()
-    await retry!.trigger('click')
+    expect(wrapper.findAll('button').some(button => button.text() === copy.signInRetry)).toBe(false)
+    const signIn = wrapper.findAll('button').find(button => button.text() === copy.signInGithub)
+    expect(signIn).toBeDefined()
+    await signIn!.trigger('click')
     expect(start).toHaveBeenLastCalledWith('gitHub', 'full')
   })
 

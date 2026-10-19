@@ -6,6 +6,7 @@ import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import { type ReviewAnchor, type ReviewFile, type ReviewNodeId, type ReviewPriority, type ReviewStack, type WorkspaceReview } from '@/types/generated/bindings'
 import { isReviewKeyboardTargetEditable, useReviewKeyboard } from '@/composables/useReviewKeyboard'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useCredentialApprovalTask } from '@/composables/useCredentialApprovalTask'
 import { reviewComposerOpen } from '@/composables/useReviewLineComments'
 import { useProvidersStore } from '@/stores/providers'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
@@ -14,14 +15,14 @@ import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useShellStore } from '@/stores/shell'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
-import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
+import { REVIEW_ANALYSIS_SOURCE, useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { providerReviewTaskKey, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { COUPLING_COPY, COUPLING_RENAMED_FILE_KIND } from '@/constants/repositoryCoupling'
 import { couplingFilePaths } from '@/utils/repositoryCoupling'
 import { PROVIDER_COPY } from '@/constants/providers'
-import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { BACKGROUND_TASK_PERCENT, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { reviewTaskProgress, reviewProgressTaskDetail } from '@/constants/reviewAnalysis'
 import type { ReviewMode } from '@/constants/reviewAnalysis'
@@ -61,8 +62,14 @@ const previewContext = ref<{
 const previewReturnFocus = ref<HTMLElement | null>(null)
 const tab = computed(() => workspace.activeTab?.kind === 'review' ? workspace.activeTab : null)
 const providerTab = computed(() => tab.value?.reviewSource === 'provider' ? tab.value : null)
-const localTab = computed(() => tab.value?.reviewSource === 'local' ? tab.value : null)
 const record = computed(() => providerTab.value === null ? null : reviews.records[providerTab.value.id] ?? null)
+useCredentialApprovalTask(() => providerTab.value !== null
+  && (analysis.active.errorCode === CREDENTIAL_STORE_PENDING_CODE
+    || Object.values(analysis.active.pageWaiting).some(Boolean)
+    || record.value?.unavailable?.kind === 'credentialPending'),
+  () => providerTab.value?.repoPath ?? null,
+  () => providerTab.value?.review.connectionId ?? null)
+const localTab = computed(() => tab.value?.reviewSource === 'local' ? tab.value : null)
 const activeAnalysisOwnerKey = computed(() => providerTab.value === null ? null
   : providerReviewTaskKey(providerTab.value.review, accountFor(providerTab.value.review.connectionId)))
 watch(() => [activeAnalysisOwnerKey.value, analysis.active.phase, analysis.active.progress, analysis.active.analyzing] as const,
@@ -140,7 +147,6 @@ const draftSavedAt = computed(() => {
 const mode = computed<ReviewMode>(() => record.value?.section === 'constellation' ? 'constellation' : 'files')
 const canAnalyze = computed(() => !analysis.active.loading
   && !analysis.active.analyzing && !analysis.active.preferencesLoading)
-const canRecover = computed(() => analysis.active.recovery === 'syncAndRetry')
 const detailPaneVisible = computed(() => (detailPaneOpen.value || dependencyPaneOpen.value) && mode.value === 'constellation')
 const priorityByPath = computed<Readonly<Record<string, ReviewPriority>>>(() => {
   const priorities = Object.create(null) as Record<string, ReviewPriority>
@@ -187,7 +193,7 @@ function load(): void {
   if (providerTab.value) void reviews.load(providerTab.value.id)
   else if (localTab.value) void localPullRequests.loadReview(localTab.value.id)
 }
-async function trackAnalysis(review: WorkspaceReview, headOid: string | null, run: () => Promise<void>, retry: () => void,
+async function trackAnalysis(review: WorkspaceReview, headOid: string | null, run: () => Promise<void>,
   replaceExisting = false): Promise<void> {
   const taskAccount = accountFor(review.connectionId)
   const ownerKey = providerReviewTaskKey(review, taskAccount)
@@ -232,12 +238,9 @@ async function trackAnalysis(review: WorkspaceReview, headOid: string | null, ru
         })
       }
       if (!isCurrentReview()) { backgroundTasks.abandon(taskId); return }
-      const message = analysis.active.error
-      if (message !== null && analysis.active.errorCode !== CREDENTIAL_STORE_UNAVAILABLE_CODE) backgroundTasks.fail(taskId, message, {
-        available: () => activeAnalysisOwnerKey.value === ownerKey,
-        run: retry,
-      }, false)
-      else if (message === null) backgroundTasks.settle(taskId)
+      if (analysis.active.credentialWaitingSources.size > 0) { backgroundTasks.abandon(taskId); return }
+      const failure = analysis.active.failures[REVIEW_ANALYSIS_SOURCE]
+      if (failure === undefined) backgroundTasks.settle(taskId)
       else backgroundTasks.abandon(taskId)
     } finally {
       analysis.removeAnalysisTask(ownerKey, taskId)
@@ -268,7 +271,6 @@ function loadAnalysis(): void {
   void trackAnalysis(
     current.review, headOid,
     () => analysis.load(current.review, headOid),
-    loadAnalysis,
   )
 }
 function analyze(): void {
@@ -279,21 +281,21 @@ function analyze(): void {
     void analysis.recoverFailure()
     return
   }
-  void trackAnalysis(current.review, headOid, () => analysis.analyze(current.review, headOid), analyze)
+  void trackAnalysis(current.review, headOid, () => analysis.analyze(current.review, headOid))
 }
 async function linkRepository(): Promise<boolean> {
   const current = providerTab.value
   if (current === null || shell.repositoryPickerOpen) return false
   shell.repositoryPickerOpen = true
   try {
-    const selected = await reviews.pickRepositoryForReview()
+    const selected = await reviews.pickRepositoryForReview(current.id)
     if (selected.status === 'error') return false
     if (selected.data === null) return false
     if (selected.data.kind !== 'local' || selected.data.path.length === 0) {
       return false
     }
     const linked = await reviews.linkReviewRepository(
-      selected.data.path, current.review.connectionId, current.review.remoteId
+      current.id, selected.data.path, current.review.connectionId, current.review.remoteId
     )
     if (linked.status === 'error') return false
     if (providerTab.value?.id !== current.id) return false
@@ -303,7 +305,7 @@ async function linkRepository(): Promise<boolean> {
     shell.repositoryPickerOpen = false
     await trackAnalysis(current.review, headOid,
       () => hasManifest ? analysis.load(current.review, headOid, true) : analysis.analyze(current.review, headOid),
-      loadAnalysis, true)
+      true)
     return true
   } catch { return false } finally { shell.repositoryPickerOpen = false }
 }
@@ -320,7 +322,7 @@ async function recover(deferAnalysis = false): Promise<boolean> {
     if (headOid === undefined) return false
     if (deferAnalysis) return true
     recovering.value = false
-    await trackAnalysis(current.review, headOid, () => analysis.analyze(current.review, headOid), analyze, true)
+    await trackAnalysis(current.review, headOid, () => analysis.analyze(current.review, headOid), true)
     return true
   } finally { recovering.value = false }
 }
@@ -405,12 +407,6 @@ function openFullDiff(selection: { path: string; anchor: ReviewAnchor | null }):
   selectedAnchor.value = selection.anchor
   if (selection.anchor !== null) selectAnchor(selection.anchor)
 }
-function retrySelectedAnchor(): void {
-  const anchor = analysis.selectedAnchor
-  if (anchor === null) return
-  const fileId = fileIdForAnchor(anchor)
-  if (fileId !== null) void analysis.selectAnchor(anchor, fileId)
-}
 function openDetailPane(): void {
   if (mode.value !== 'constellation') return
   detailPaneOpen.value = true
@@ -469,7 +465,7 @@ onMounted(() => {
   analysis.setRecoveryHandlers({ linkLocalRepository: linkRepository, syncAndRetry: recover })
   if (providerTab.value && !providers.accounts.length && !providers.accountsLoading
     && !providers.unavailable.some(account => account.connectionId === providerTab.value?.review.connectionId
-      && 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE)) void providers.loadAccounts()
+      && 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE && account.credentialStoreReason === 'promptPending')) void providers.loadAccounts()
   if (localTab.value && localReview.value?.record === null) load()
 })
 onUnmounted(() => {
@@ -482,7 +478,7 @@ watch(() => [tab.value?.id, account.value?.connectionId, providers.accountsLoadi
 }, { immediate: true })
 watch(() => [account.value?.connectionId, providers.accountsLoading, providers.accountLoadGeneration,
   analysis.active.errorCode] as const, ([connectionId, loading, generation, errorCode]) => {
-  if (connectionId === undefined || loading || errorCode !== CREDENTIAL_STORE_UNAVAILABLE_CODE
+  if (connectionId === undefined || loading || errorCode !== CREDENTIAL_STORE_PENDING_CODE
     || lastCredentialRetryGeneration.value === generation) return
   lastCredentialRetryGeneration.value = generation
   loadAnalysis()
@@ -527,7 +523,7 @@ watch(() => [providerTab.value?.id, drafts.records[providerTab.value?.id ?? '']?
     || analysis.active.recovery !== 'linkLocalRepository' || providerTab.value === null) return
   const current = providerTab.value
   const headOid = record.value?.detail?.request.headOid ?? null
-  void trackAnalysis(current.review, headOid, () => analysis.load(current.review, headOid, true), loadAnalysis)
+  void trackAnalysis(current.review, headOid, () => analysis.load(current.review, headOid, true))
 })
 watch(() => [tab.value?.id, record.value?.detail?.request.headOid] as const, () => {
   dependencyPaneOpen.value = false
@@ -555,19 +551,19 @@ watch(mode, (next) => {
     <GcReviewWorkspaceContent ref="content" :tab="tab" :provider-tab="providerTab" :local-tab="localTab"
       :local-review="localReview" :record="record" :account="account" :coupling-repo-path="couplingRepoPath"
       :coupling-paths="couplingPaths" :mode="mode" :draft-notice="draftNotice" :draft-saved-at="draftSavedAt"
-      :session-comments-pending="sessionCommentsPending" :can-analyze="canAnalyze" :can-recover="canRecover"
-      :recovering="recovering" :priority-by-path="priorityByPath" :stack-scope="stackScope"
+      :session-comments-pending="sessionCommentsPending" :can-analyze="canAnalyze"
+      :priority-by-path="priorityByPath" :stack-scope="stackScope"
       :selected-anchor="selectedAnchor" :selected-stack-id="selectedStackId" :expansion-keys-by-stack-id="expansionKeysByStackId"
       :detail-pane-visible="detailPaneVisible" :detail-review-node-id="detailReviewNodeId" :dependency-pane-open="dependencyPaneOpen"
       :dependency-return-focus="dependencyReturnFocus"
       :preview-open="previewOpen" :preview-context="previewContext" :shortcut-sheet-open="shortcutSheetOpen"
       @load-analysis="loadAnalysis" @back="back" @load="load" @analyze="analyze" @link-repository="linkRepository"
-      @recover="recover" @toggle-preview="togglePreview" @select-stack="selectStack"
+      @toggle-preview="togglePreview" @select-stack="selectStack"
       @open-dependency-details="openDependencyDetails"
       @open-full-diff="openFullDiff"
       @select-anchor="selectAnchor" @select-file-anchor="selectFileAnchor" @select-review-node="selectReviewNode"
       @request-stack="requestStack" @finish-detail-pane-close="finishDetailPaneClose" @close-detail-pane="closeDetailPane"
-      @retry-selected-anchor="retrySelectedAnchor" @preview-closed="onPreviewClosed"
+      @preview-closed="onPreviewClosed"
       @close-shortcuts="shortcutSheetOpen = false" @section="setSection" @selected-path="setSelectedPath" />
   </GcPageTemplate>
 </template>

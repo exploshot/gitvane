@@ -39,3 +39,15 @@ it('publishes one toggle failure from the store action', async () => {
   expect(store.error).toBe('Mark update failed')
   expect(useMessagesStore().items).toMatchObject([{ text: 'Mark update failed', count: 1 }])
 })
+
+it('dismisses a successful mark toggle only for the retried node', async () => {
+  const store = useReviewMarksStore()
+  await store.activate(review, scope)
+  marks.setReviewMark.mockRejectedValueOnce(new Error('First failed'))
+    .mockRejectedValueOnce(new Error('Second failed'))
+    .mockResolvedValueOnce({ current: [], olderHead: [] })
+  await store.toggle({ kind: 'file', fileId: 'first' })
+  await store.toggle({ kind: 'file', fileId: 'second' })
+  await store.toggle({ kind: 'file', fileId: 'first' })
+  expect(useMessagesStore().items.map(item => item.text)).toEqual(['Second failed'])
+})

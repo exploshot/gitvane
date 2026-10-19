@@ -2,7 +2,7 @@ import { ref } from 'vue'
 
 import { classifyProviderRepositoryError } from '@/composables/providerRepositoryErrors'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullRequestsPanel'
-import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
 import { commands } from '@/types/generated/bindings'
 import type { LinkedProviderRepository, MappedProviderRepository } from '@/types/generated/bindings'
 import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
@@ -105,14 +105,14 @@ export function revalidateProviderMapping(
       )
       value = result.status === 'ok'
         ? { kind: 'resolved', mapped: result.data }
-        : ipcErrorCode(result.error) === CREDENTIAL_STORE_UNAVAILABLE_CODE
-          ? { kind: 'credentialStoreUnavailable', message: CREDENTIAL_STORE_COPY.unavailable, code: CREDENTIAL_STORE_UNAVAILABLE_CODE }
+        : ipcErrorCode(result.error) === CREDENTIAL_STORE_PENDING_CODE
+          ? { kind: 'credentialStoreUnavailable', message: CREDENTIAL_STORE_COPY.unavailable, code: CREDENTIAL_STORE_PENDING_CODE }
         : classifyProviderRepositoryError(result.error) === 'unavailable'
           ? { kind: 'notLinked', reason: 'unavailable' }
           : { kind: 'unavailable', scope: 'provider', message: result.error.message }
     } catch (reason: unknown) {
-      value = ipcErrorCode(reason) === CREDENTIAL_STORE_UNAVAILABLE_CODE
-        ? { kind: 'credentialStoreUnavailable', message: CREDENTIAL_STORE_COPY.unavailable, code: CREDENTIAL_STORE_UNAVAILABLE_CODE }
+      value = ipcErrorCode(reason) === CREDENTIAL_STORE_PENDING_CODE
+        ? { kind: 'credentialStoreUnavailable', message: CREDENTIAL_STORE_COPY.unavailable, code: CREDENTIAL_STORE_PENDING_CODE }
         : classifyProviderRepositoryError(reason) === 'unavailable'
         ? { kind: 'notLinked', reason: 'unavailable' }
         : { kind: 'unavailable', scope: 'provider', message: errorMessage(reason, REPOSITORY_PULL_REQUESTS_PANEL_COPY.unavailableHeading) }

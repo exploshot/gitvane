@@ -10,7 +10,7 @@ import { useRemoteDeploymentConsent } from '@/composables/useRemoteDeploymentCon
 import type { RemoteDeploymentConsentGrant } from '@/types/generated/bindings'
 
 const {
-  grants, listing, listError, list, staleKey, revoke: revokeGrant,
+  grants, listing, listError, list, revoke: revokeGrant,
 } = useRemoteDeploymentConsent()
 
 async function revoke(grant: RemoteDeploymentConsentGrant): Promise<boolean> {
@@ -29,12 +29,11 @@ async function revoke(grant: RemoteDeploymentConsentGrant): Promise<boolean> {
 <template>
   <GcGrantsPanel :grants="grants" :identity="remoteDeploymentConsentKey"
     :load="list" :revoke="revoke" :loading="listing"
-    :load-error="listError" :stale-identity="staleKey"
+    :load-error="listError"
     ui="remote-consent-grants" :loading-text="copy.loading" :empty-text="copy.empty"
-    :retry-text="copy.retry" :revoke-text="copy.revoke" :revoking-text="copy.revoking"
+    :revoke-text="copy.revoke" :revoking-text="copy.revoking"
     :confirm-body="copy.confirmBody" :confirm-cancel="copy.confirmCancel"
-    :confirm-confirm="copy.confirmConfirm" :confirm-title="grant => copy.confirmTitle(grant.host)"
-    :stale-notice="copy.staleNotice">
+    :confirm-confirm="copy.confirmConfirm" :confirm-title="grant => copy.confirmTitle(grant.host)">
     <template #header>
       <p data-ui="remote-consent-grants.description" class="gc-settings-description">
         {{ copy.description }}

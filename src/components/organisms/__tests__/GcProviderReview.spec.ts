@@ -8,6 +8,7 @@ import GcPrCommentThread from '@/components/molecules/GcPrCommentThread.vue'
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
 import { PROVIDER_COPY as providerCopy, PROVIDER_JOB_LOG_UNAVAILABLE_CODE } from '@/constants/providers'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { useToastStore } from '@/stores/toasts'
@@ -256,7 +257,7 @@ describe('GcProviderReview CI log', () => {
     wrapper.unmount()
   })
 
-  it('sends job-log failures only to the message centre', async () => {
+  it('links job-log failures in Background jobs and the message centre', async () => {
     const reviews = useReviewTabsStore()
     reviews.register('tab-1', { connectionId: 'conn-1', remoteId: 'remote-1', fullPath: 'octo/repo', number: 7 })
     commands.getProviderJobLog.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'Log unavailable' } })
@@ -272,6 +273,12 @@ describe('GcProviderReview CI log', () => {
     expect(rows.length).toBeGreaterThan(0)
     await rows[0]!.get('[data-ui="provider-check.open-log"]').trigger('click')
     await vi.waitFor(() => expect(useMessagesStore().items.some(item => item.text === 'Log unavailable')).toBe(true))
+    const failure = useBackgroundTasksStore().failures.find(item => item.message === 'Log unavailable')
+    const message = useMessagesStore().items.find(item => item.text === 'Log unavailable')
+    expect(failure).toBeDefined()
+    expect(failure?.messageKey).toBe(message?.key)
+    expect(failure?.retry?.available()).toBe(true)
+    expect(message?.action?.disabled?.()).toBe(false)
     expect(wrapper.find('[data-ui="provider-check.log-text"]').exists()).toBe(false)
     expect(rows[0]!.get('[data-ui="provider-check.open-log"]').attributes('disabled')).toBeUndefined()
     expect(useToastStore().items).toHaveLength(0)

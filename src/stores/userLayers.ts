@@ -35,6 +35,7 @@ export const useUserLayersStore = defineStore('userLayers', {
           text: USER_LAYER_COPY.invalid })
         return false
       }
+      useMessagesStore().dismissKey(USER_LAYER_INVALID_MESSAGE_KEY)
       this.busy = true
       const tasks = useBackgroundTasksStore()
       const taskId = tasks.begin({ kind: 'user-layer', phase: 'running', subject: USER_LAYER_COPY.buildSubject(request.name) })

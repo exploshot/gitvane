@@ -18,6 +18,7 @@ import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS, STATUS_CODE_LETTERS } from '@/constants/repositoryStatus'
 import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/repositoryUnavailable'
+import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { commands } from '@/types/generated/bindings'
 import type { RepositoryStatus } from '@/types/generated/bindings'
 
@@ -245,7 +246,7 @@ describe('GcRepositoryStatusPanel', () => {
     await nextTick()
 
     expect(wrapper.get('[data-repository-unavailable]').text()).toContain(REPOSITORY_UNAVAILABLE_COPY.loadFailure.title)
-    expect(wrapper.find('[data-status-retry]').exists()).toBe(true)
+    expect(wrapper.find('[data-status-retry]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('scheduler saturated')
   })
 
@@ -365,13 +366,20 @@ describe('GcRepositoryStatusPanel', () => {
   })
 
   it('publishes one scheduler-saturated status load with the sidebar and panel mounted', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const error = { code: 'scheduler_saturated', message: 'Status scheduler is full' }
     fetchRepositoryStatus.mockResolvedValue({ status: 'error', error })
     const { pinia, store, messages, wrapper } = mountPanel()
     const sidebar = mount(GcWorkspaceSidebar, { props: { now: Date.now() }, global: { plugins: [pinia] } })
 
-    await store.loadRepository(REPO_PATH)
+    const loading = store.loadRepository(REPO_PATH)
     await flushPromises()
+
+    for (let attempt = 1; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
+      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
+        * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1))
+    }
+    await loading
 
     const published = messages.items.filter(item => item.text === error.message)
     expect(published).toHaveLength(1)

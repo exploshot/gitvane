@@ -33,9 +33,10 @@ use providers::transport::{
 use shared_errors::Error;
 use shared_types::ViewerTeamsOutcome;
 use shared_types::provider::{
-    ProviderAccount, ProviderChangedFile, ProviderCheck, ProviderCheckPage, ProviderCommentPage,
-    ProviderCompatibility, ProviderFilePage, ProviderIssue, ProviderKind, ProviderProfile,
-    ProviderRepository, ProviderReviewComment, ProviderReviewReceipt, ProviderTokenKind,
+    ProviderAccount, ProviderChangedFile, ProviderCheck, ProviderCheckDiagnostic,
+    ProviderCheckPage, ProviderCommentPage, ProviderCompatibility, ProviderFilePage, ProviderIssue,
+    ProviderKind, ProviderProfile, ProviderRepository, ProviderReviewComment,
+    ProviderReviewReceipt, ProviderTokenKind,
 };
 use shared_types::pull_request_inbox::PrInboxBucket;
 use shared_types::pull_request_ipc::PrSyncSummary;
@@ -507,7 +508,13 @@ impl Adapter {
         Ok(ProviderCheckPage {
             items: page.items.into_iter().map(check_dto).collect(),
             next_cursor: page.next.map(|url| url.to_string()),
-            diagnostics: errors.into_iter().map(|error| error.to_string()).collect(),
+            diagnostics: errors
+                .into_iter()
+                .map(|(run_id, error)| ProviderCheckDiagnostic {
+                    run_id,
+                    message: error.to_string(),
+                })
+                .collect(),
         })
     }
 

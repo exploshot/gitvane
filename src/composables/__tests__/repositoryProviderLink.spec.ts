@@ -5,12 +5,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { resolveRepositoryProviderLink, useRepositoryProviderAccount } from '@/composables/repositoryProviderLink'
 import { bootstrapProviderAccounts, resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
-import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
+import { REPOSITORY_PROVIDER_LEASE_BUSY_CODE, REPOSITORY_PROVIDER_LEASE_MAX_ATTEMPTS, REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT, REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER, SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullRequestsPanel'
+import { CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
+import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { useProvidersStore } from '@/stores/providers'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type {
   ForwardRepositoryLinkOutcome, IpcError, LinkedProviderRepository, ProviderAccountView, Result,
 } from '@/types/generated/bindings'
@@ -53,6 +56,7 @@ beforeEach(() => {
 
 afterEach(() => {
   for (const scope of scopes.splice(0)) scope.stop()
+  vi.useRealTimers()
 })
 
 describe('useRepositoryProviderAccount', () => {
@@ -102,6 +106,97 @@ describe('useRepositoryProviderAccount', () => {
     await flushPromises()
     expect(useMessagesStore().items).toHaveLength(1)
     expect(useMessagesStore().items[0]?.failure?.code).toBe(code)
+  })
+  it.each([IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE, CREDENTIAL_STORE_PENDING_CODE])(
+    'keeps nonfailure provider-link outcomes out of Messages: %s', async code => {
+      bindings.resolveRepositoryProviderLink.mockResolvedValue({ status: 'error', error: { code, message: 'Lookup did not complete' } })
+      const { accountId, failure } = setup()
+      await flushPromises()
+      expect(accountId.value).toBeNull()
+      expect(failure.value).toBeNull()
+      expect(useMessagesStore().items).toHaveLength(0)
+      expect(useToastStore().items).toHaveLength(0)
+    })
+  it('updates one repository-link failure across codes and dismisses it only after success', async () => {
+    bindings.resolveRepositoryProviderLink
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'Provider refused link' } })
+      .mockResolvedValueOnce(ok(outcome({ kind: 'resolved', repository: linked })))
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'transport', message: 'Link transport failed' } })
+      .mockResolvedValueOnce(ok(outcome({ kind: 'resolved', repository: linked })))
+      .mockResolvedValueOnce(ok(outcome({ kind: 'resolved', repository: linked })))
+    const { repoPath, failure } = setup()
+    await flushPromises()
+    const messages = useMessagesStore()
+    expect(messages.items).toHaveLength(1)
+    const firstId = messages.items[0]!.id
+    expect(useToastStore().items).toHaveLength(0)
+    repoPath.value = OTHER_REPO_PATH
+    await flushPromises()
+    expect(messages.items.map(item => item.id)).toEqual([firstId])
+    repoPath.value = REPO_PATH
+    await flushPromises()
+    expect(messages.items).toMatchObject([{ id: firstId, count: 2, text: 'Link transport failed',
+      failure: { code: 'transport' } }])
+    expect(useToastStore().items).toHaveLength(0)
+    expect(failure.value).toBe('Link transport failed')
+    repoPath.value = OTHER_REPO_PATH
+    await flushPromises()
+    repoPath.value = REPO_PATH
+    await flushPromises()
+    expect(failure.value).toBeNull()
+    expect(messages.items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
+    expect(bindings.resolveRepositoryProviderLink).toHaveBeenCalledTimes(5)
+  })
+  it('waits for a contended worktree and resolves the account without a failure message', async () => {
+    vi.useFakeTimers()
+    bindings.resolveRepositoryProviderLink
+      .mockResolvedValueOnce({ status: 'error', error: { code: REPOSITORY_PROVIDER_LEASE_BUSY_CODE,
+        message: 'worktree occupied by agent runtime' } })
+      .mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
+    const { accountId, failure } = setup()
+    await flushPromises()
+    expect(accountId.value).toBeNull()
+    expect(failure.value).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useBackgroundTasksStore().queued).toMatchObject([{ repoPath: REPO_PATH,
+      subject: SAVED_PR_VIEW_COPY.accountPending }])
+    await vi.advanceTimersByTimeAsync(REPOSITORY_PROVIDER_LEASE_RETRY_MS)
+    expect(bindings.resolveRepositoryProviderLink).toHaveBeenCalledTimes(2)
+    expect(accountId.value).toBe(linked.providerAccountId)
+    expect(useBackgroundTasksStore().queued).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+  it('ends repeated lease contention with one retryable owner and task message', async () => {
+    vi.useFakeTimers()
+    const refusal = 'worktree occupied by agent reviewer on task NGG-1964'
+    bindings.resolveRepositoryProviderLink.mockResolvedValue({ status: 'error', error: {
+      code: REPOSITORY_PROVIDER_LEASE_BUSY_CODE, message: refusal,
+    } })
+    const { accountId, failure } = setup()
+    await flushPromises()
+    expect(bindings.resolveRepositoryProviderLink).toHaveBeenCalledTimes(1)
+    for (let attempt = 0; attempt < REPOSITORY_PROVIDER_LEASE_MAX_ATTEMPTS - 1; attempt += 1) {
+      const delay = Math.min(REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS,
+        REPOSITORY_PROVIDER_LEASE_RETRY_MS * REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER ** Math.min(attempt, REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT))
+      await vi.advanceTimersByTimeAsync(delay)
+    }
+    expect(bindings.resolveRepositoryProviderLink).toHaveBeenCalledTimes(REPOSITORY_PROVIDER_LEASE_MAX_ATTEMPTS)
+    expect(accountId.value).toBeNull()
+    expect(failure.value).toBe(refusal)
+    expect(useBackgroundTasksStore().queued).toHaveLength(0)
+    expect(useMessagesStore().items).toMatchObject([{ text: refusal,
+      failure: { code: REPOSITORY_PROVIDER_LEASE_BUSY_CODE },
+      action: { label: SAVED_PR_VIEW_COPY.retryAccount } }])
+    await vi.advanceTimersByTimeAsync(REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS)
+    expect(bindings.resolveRepositoryProviderLink).toHaveBeenCalledTimes(REPOSITORY_PROVIDER_LEASE_MAX_ATTEMPTS)
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
+    const item = useMessagesStore().items[0]
+    if (item === undefined) throw new Error('Expected retryable lease refusal')
+    await useMessagesStore().act(item.id)
+    await flushPromises()
+    expect(accountId.value).toBe(linked.providerAccountId)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
   it('resolves the account from the repository link without the pull request dashboard', async () => {
     bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))

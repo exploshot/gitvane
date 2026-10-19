@@ -7,8 +7,8 @@ import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccount
 import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
 import { PROVIDER_ACCOUNT_LOAD_TOAST_KEY } from '@/constants/providers'
 import { useRepositoryStore } from '@/stores/repository'
-import { useMessagesStore } from '@/stores/messages'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 import type { ProviderAccountView, RemoteEntry } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -54,6 +54,29 @@ beforeEach(() => {
 })
 
 describe('GcRepositorySettings integrations', () => {
+  it('tracks a settings read in Background jobs without inline progress', async () => {
+    let resolveSettings!: (value: { status: 'ok'; data: {
+      structuralMergeEnabled: boolean; osSandboxAgentsEnabled: boolean } }) => void
+    commands.getRepositorySettings.mockReturnValueOnce(new Promise(resolve => { resolveSettings = resolve }))
+    useRepositoryStore().repoPath = '/repo/main'
+    const wrapper = mountSettings()
+    const tasks = useBackgroundTasksStore()
+
+    expect(tasks.tasks.filter(task => task.identityKey === 'repository-settings-read')).toHaveLength(1)
+    expect(wrapper.find('[data-ui="repo.settings.structural-merge"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Loading structural merge setting')
+    const agentsTab = wrapper.findAll('nav button').find(button => button.text() === WORKBENCH_COPY.agents)
+    if (agentsTab === undefined) throw new Error('Expected Agents tab')
+    await agentsTab.trigger('click')
+    expect(wrapper.find('[data-ui="repo.settings.os-sandbox-agents"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Loading OS sandbox setting')
+
+    resolveSettings({ status: 'ok', data: { structuralMergeEnabled: true, osSandboxAgentsEnabled: false } })
+    await flushPromises()
+    expect(tasks.tasks.filter(task => task.identityKey === 'repository-settings-read')).toHaveLength(0)
+    expect(wrapper.get('[data-ui="repo.settings.os-sandbox-agents"]').text()).toBe(WORKBENCH_COPY.osSandboxAgentsDisabled)
+  })
+
   it('publishes one account load failure from the provider store with settings mounted', async () => {
     commands.listProviderAccounts.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'Accounts unavailable' } })
     useRepositoryStore().repoPath = '/repo/main'
@@ -121,18 +144,19 @@ describe('GcRepositorySettings integrations', () => {
     await flushPromises()
     const toggle = wrapper.find('[data-ui="repo.settings.structural-merge"]')
 
-    expect(toggle.text()).toBe(WORKBENCH_COPY.retry)
-    expect(read).toHaveBeenCalledWith('/repo/main', expect.any(Function))
+    expect(toggle.exists()).toBe(false)
+    expect(read).toHaveBeenCalledWith('/repo/main', expect.any(Function), expect.any(Function))
     const failures = useMessagesStore().items.filter(item => item.text === WORKBENCH_COPY.structuralMergeFailed)
     expect(failures).toHaveLength(1)
     expect(failures[0]?.count).toBe(1)
+    expect(failures[0]?.action).toBeDefined()
     expect(useBackgroundTasksStore().failures).toHaveLength(1)
-    expect(toggle.attributes('disabled')).toBeUndefined()
-    await toggle.trigger('click')
+    await failures[0]?.action?.run()
     await flushPromises()
 
     expect(commands.getRepositorySettings).toHaveBeenCalledTimes(2)
-    expect(toggle.text()).toBe(WORKBENCH_COPY.structuralMergeEnabled)
+    expect(wrapper.get('[data-ui="repo.settings.structural-merge"]').text()).toBe(WORKBENCH_COPY.structuralMergeEnabled)
+    expect(useBackgroundTasksStore().failures.filter(task => task.identityKey === 'repository-settings-read')).toHaveLength(0)
   })
 
   it.each([
@@ -145,11 +169,11 @@ describe('GcRepositorySettings integrations', () => {
     const wrapper = mountSettings()
     await flushPromises()
 
-    expect(wrapper.get('[data-ui="repo.settings.structural-merge"]').text()).toBe(WORKBENCH_COPY.retry)
+    expect(wrapper.find('[data-ui="repo.settings.structural-merge"]').exists()).toBe(false)
     const agentsTab = wrapper.findAll('nav button').find(button => button.text() === WORKBENCH_COPY.agents)
     if (agentsTab === undefined) throw new Error('Expected Agents tab')
     await agentsTab.trigger('click')
-    expect(wrapper.get('[data-ui="repo.settings.os-sandbox-agents"]').text()).toBe(WORKBENCH_COPY.retry)
+    expect(wrapper.find('[data-ui="repo.settings.os-sandbox-agents"]').exists()).toBe(false)
     const failures = useMessagesStore().items.filter(item => item.text === WORKBENCH_COPY.structuralMergeFailed)
     expect(failures).toHaveLength(1)
     expect(failures[0]?.count).toBe(1)
@@ -201,12 +225,27 @@ describe('GcRepositorySettings integrations', () => {
     await agentsTab!.trigger('click')
     await wrapper.get('[data-ui="repo.settings.os-sandbox-agents"]').trigger('click')
     await flushPromises()
-    expect(write).toHaveBeenCalledWith('/repo/main', true, expect.any(Function))
+    expect(write).toHaveBeenCalledWith('/repo/main', true, expect.any(Function), expect.any(Function))
     const failures = useMessagesStore().items.filter(item => item.text === WORKBENCH_COPY.osSandboxAgentsFailed)
     expect(failures).toHaveLength(1)
     expect(failures[0]?.count).toBe(1)
     expect(useBackgroundTasksStore().failures).toHaveLength(1)
   })
+
+  it.each(['busy', 'job_cancelled', 'credential_store_pending'])(
+    'keeps a %s structural merge response out of Message centre', async code => {
+      commands.setRepositorySettings.mockResolvedValueOnce({ status: 'error', error: { code, message: 'Still working' } })
+      useRepositoryStore().repoPath = '/repo/main'
+      const wrapper = mountSettings()
+      await flushPromises()
+      await wrapper.get('[data-ui="repo.settings.structural-merge"]').trigger('click')
+      await flushPromises()
+
+      expect(commands.setRepositorySettings).toHaveBeenCalledOnce()
+      expect(useMessagesStore().items.filter(item => item.text === WORKBENCH_COPY.structuralMergeFailed)).toHaveLength(0)
+      expect(useBackgroundTasksStore().failures.filter(item => item.identityKey === 'structural-merge-setting')).toHaveLength(0)
+    },
+  )
 
   it.each([
     ['missing flags', {}],
@@ -225,7 +264,8 @@ describe('GcRepositorySettings integrations', () => {
     await flushPromises()
 
     expect(commands.setOsSandboxAgentsEnabled).toHaveBeenCalledOnce()
-    expect(toggle.text()).toBe(WORKBENCH_COPY.retry)
+    expect(toggle.text()).not.toBe(WORKBENCH_COPY.retry)
+    expect(toggle.attributes('disabled')).toBeDefined()
     const failures = useMessagesStore().items.filter(item => item.text === WORKBENCH_COPY.osSandboxAgentsFailed)
     expect(failures).toHaveLength(1)
     expect(failures[0]?.count).toBe(1)
@@ -243,19 +283,20 @@ describe('GcRepositorySettings integrations', () => {
 
     await toggle.trigger('click')
     await flushPromises()
-    expect(toggle.text()).toBe(WORKBENCH_COPY.retry)
-    expect(write).toHaveBeenCalledWith('/repo/main', false, expect.any(Function))
+    expect(toggle.text()).not.toBe(WORKBENCH_COPY.retry)
+    expect(write).toHaveBeenCalledWith('/repo/main', false, expect.any(Function), expect.any(Function))
     const failures = useMessagesStore().items.filter(item => item.text === WORKBENCH_COPY.structuralMergeFailed)
     expect(failures).toHaveLength(1)
     expect(failures[0]?.count).toBe(1)
+    expect(failures[0]?.action).toBeDefined()
     expect(useBackgroundTasksStore().failures).toHaveLength(1)
-    expect(toggle.attributes('disabled')).toBeUndefined()
-    await toggle.trigger('click')
+    expect(toggle.attributes('disabled')).toBeDefined()
+    await failures[0]?.action?.run()
     await flushPromises()
 
-    expect(commands.setRepositorySettings).toHaveBeenCalledTimes(1)
-    expect(commands.getRepositorySettings).toHaveBeenCalledTimes(2)
-    expect(toggle.text()).toBe(WORKBENCH_COPY.structuralMergeEnabled)
+    expect(commands.setRepositorySettings).toHaveBeenCalledTimes(2)
+    expect(commands.getRepositorySettings).toHaveBeenCalledTimes(1)
+    expect(toggle.text()).toBe(WORKBENCH_COPY.structuralMergeDisabled)
   })
 
   it.each([
@@ -272,7 +313,8 @@ describe('GcRepositorySettings integrations', () => {
     await flushPromises()
 
     expect(commands.setRepositorySettings).toHaveBeenCalledOnce()
-    expect(toggle.text()).toBe(WORKBENCH_COPY.retry)
+    expect(toggle.text()).not.toBe(WORKBENCH_COPY.retry)
+    expect(toggle.attributes('disabled')).toBeDefined()
     const failures = useMessagesStore().items.filter(item => item.text === WORKBENCH_COPY.structuralMergeFailed)
     expect(failures).toHaveLength(1)
     expect(failures[0]?.count).toBe(1)

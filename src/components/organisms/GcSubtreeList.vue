@@ -8,7 +8,7 @@ import { reactive, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcOidToken from '@/components/atoms/GcOidToken.vue'
-import { reportOidCopyFailure } from '@/composables/reportOidCopyFailure'
+import { dismissOidCopyFailure, reportOidCopyFailure } from '@/composables/reportOidCopyFailure'
 import { SUBMODULE_COPY as copy, SUBTREE_DEFAULT_REF } from '@/constants/submodules'
 import { validateSubtreeRemoteUrl } from '@/composables/useSubmodules'
 import type { SubmoduleLoadState } from '@/composables/useSubmodules'
@@ -82,12 +82,12 @@ function pull(subtree: SubtreeEntry): void {
           <span :data-ui="`${namespace}.subtree-prefix`" class="overflow-wrap-anywhere text-tx">{{ subtree.prefix }}</span>
           <span class="flex flex-wrap items-center gap-gc-4 text-tx3">
             {{ copy.subtreeSplit }}:
-            <GcOidToken @copy-error="reportOidCopyFailure" v-if="subtree.splitCommit" :data-ui="`${namespace}.subtree-split`" :oid="subtree.splitCommit" />
+            <GcOidToken @copy-error="reportOidCopyFailure" @copy-success="dismissOidCopyFailure" v-if="subtree.splitCommit" :data-ui="`${namespace}.subtree-split`" :oid="subtree.splitCommit" />
             <span v-else :data-ui="`${namespace}.subtree-split-none`">{{ copy.subtreeNone }}</span>
           </span>
           <span class="flex flex-wrap items-center gap-gc-4 text-tx3">
             {{ copy.subtreeLastSync }}:
-            <GcOidToken @copy-error="reportOidCopyFailure" :data-ui="`${namespace}.subtree-last-sync`" :oid="subtree.lastSyncCommit" />
+            <GcOidToken @copy-error="reportOidCopyFailure" @copy-success="dismissOidCopyFailure" :data-ui="`${namespace}.subtree-last-sync`" :oid="subtree.lastSyncCommit" />
           </span>
           <div class="flex flex-wrap items-center gap-gc-4">
             <GcFormField :data-ui="`${namespace}.subtree-pull-remote-label`" class="text-tx3" :label="copy.subtreePullRemoteLabel">

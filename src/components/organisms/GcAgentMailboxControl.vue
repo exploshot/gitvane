@@ -15,6 +15,7 @@ import {
 } from '@/constants/agentBus'
 import { isRepositoryUnavailableCode } from '@/constants/repositoryRefresh'
 import { useAgentBusStore } from '@/stores/agentBus'
+import { useMessagesStore } from '@/stores/messages'
 import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { AgentRunId, BusDeliveryId, BusMailbox, BusPage, MailboxMode } from '@/types/generated/bindings'
 
@@ -66,6 +67,7 @@ async function refresh(runId: AgentRunId, snapshot?: BusMailbox[]): Promise<void
       }
       heldPages.value = Object.fromEntries(pages.flatMap(page => page.status === 'fulfilled' ? [page.value] : []))
       if (pages.some(page => page.status === 'rejected')) failure.value = AGENT_BUS_COPY.heldUnavailable
+      else useMessagesStore().dismissKey(`agent-mailbox:refresh:${runId}`)
     }
   } catch (reason) {
     if (isCurrent()) failure.value = failureText(reason)
@@ -129,6 +131,7 @@ async function pollMailboxRevisions(): Promise<void> {
     else if (pollingFailure) {
       failure.value = null
       pollingFailure = false
+      useMessagesStore().dismissKey(`agent-mailbox:refresh:${runId}`)
     }
   } catch (reason) {
     if (generation === current && props.runId === runId) {
@@ -185,6 +188,7 @@ async function changeMode(mailbox: BusMailbox, event: Event): Promise<void> {
   const mode = select.value
   if (mode !== 'accept' && mode !== 'hold' && mode !== 'refuse') return
   const runId = props.runId
+  const subject = JSON.stringify([mailbox.principalId, mode])
   const current = ++generation
   writeRunId = runId
   pending.value = mailbox.principalId
@@ -192,6 +196,7 @@ async function changeMode(mailbox: BusMailbox, event: Event): Promise<void> {
   pollingFailure = false
   try {
     await setAgentBusMailboxMode(runId, mailbox.principalId, mode)
+    useMessagesStore().dismissKey(`agent-mailbox:mode:${runId}:${subject}`)
     if (generation === current) {
       pending.value = null
       refreshAfterWrite = false
@@ -204,7 +209,7 @@ async function changeMode(mailbox: BusMailbox, event: Event): Promise<void> {
         failure.value = failureText(reason)
         mailboxes.value = []
         heldPages.value = {}
-      } else agentBus.reportMailboxFailure(runId, failureText(reason), 'mode', mailbox.principalId)
+      } else agentBus.reportMailboxFailure(runId, failureText(reason), 'mode', subject)
     }
   } finally {
     if (writeRunId === runId) {
@@ -221,6 +226,7 @@ async function loadMoreHeld(mailbox: BusMailbox): Promise<void> {
   const page = heldPages.value[mailbox.principalId]
   if (!page?.hasMore || pending.value !== null) return
   const runId = props.runId
+  const subject = JSON.stringify([mailbox.principalId, page.nextSeq])
   pending.value = mailbox.principalId
   failure.value = null
   pollingFailure = false
@@ -230,6 +236,7 @@ async function loadMoreHeld(mailbox: BusMailbox): Promise<void> {
     })
     if (props.runId === runId && heldPages.value[mailbox.principalId] === page) {
       heldPages.value[mailbox.principalId] = { ...next, rows: [...page.rows, ...next.rows] }
+      useMessagesStore().dismissKey(`agent-mailbox:page:${runId}:${subject}`)
     }
   } catch (reason) {
     if (props.runId === runId) {
@@ -237,7 +244,7 @@ async function loadMoreHeld(mailbox: BusMailbox): Promise<void> {
         failure.value = failureText(reason)
         mailboxes.value = []
         heldPages.value = {}
-      } else agentBus.reportMailboxFailure(runId, failureText(reason), 'page', mailbox.principalId)
+      } else agentBus.reportMailboxFailure(runId, failureText(reason), 'page', subject)
     }
   } finally {
     pending.value = null
@@ -247,11 +254,13 @@ async function loadMoreHeld(mailbox: BusMailbox): Promise<void> {
 async function releaseHeld(mailbox: BusMailbox, deliveryId: BusDeliveryId): Promise<void> {
   if (pending.value !== null) return
   const runId = props.runId
+  const subject = JSON.stringify([mailbox.principalId, deliveryId])
   pending.value = mailbox.principalId
   failure.value = null
   pollingFailure = false
   try {
     await releaseAgentBusHeldDelivery(runId, mailbox.principalId, deliveryId)
+    useMessagesStore().dismissKey(`agent-mailbox:release:${runId}:${subject}`)
     if (props.runId === runId) await trackedRefresh(runId, props.runRevision)
   } catch (reason) {
     if (props.runId === runId) {
@@ -259,7 +268,7 @@ async function releaseHeld(mailbox: BusMailbox, deliveryId: BusDeliveryId): Prom
         failure.value = failureText(reason)
         mailboxes.value = []
         heldPages.value = {}
-      } else agentBus.reportMailboxFailure(runId, failureText(reason), 'release', mailbox.principalId)
+      } else agentBus.reportMailboxFailure(runId, failureText(reason), 'release', subject)
     }
   } finally {
     pending.value = null

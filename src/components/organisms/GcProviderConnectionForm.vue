@@ -44,7 +44,6 @@ const stateCopy = computed(() => {
     default: return null
   }
 })
-const expired = computed(() => status.value?.state === 'expired')
 
 const copyState = ref<'idle' | 'copied'>('idle')
 let copiedForCode: string | null = null
@@ -114,12 +113,6 @@ async function signIn(provider: ProviderKind): Promise<void> {
   await providers.startSignIn(provider, provider === 'gitLab' ? scopeProfile.value : 'full')
 }
 
-function retrySignIn(): void {
-  const current = status.value
-  if (current === null) return
-  void signIn(current.kind)
-}
-
 function connect(): void {
   if (blocked.value || !token.value.trim() || !apiOrigin.value.trim() || !webOrigin.value.trim()) return
   const request: ProviderConnectRequest = { kind: kind.value, deployment: deployment.value,
@@ -164,8 +157,7 @@ function connect(): void {
         <GcButton size="row" @click="providers.openVerificationPage()">{{ copy.signInOpenVerification }}</GcButton>
       </div>
       <p v-if="remainingSeconds !== null" class="provider-help provider-expires">{{ copy.signInExpires }} {{ remainingSeconds }}{{ copy.signInSeconds }}</p>
-      <GcButton v-if="expired" :disabled="busy || signingIn" @click="retrySignIn">{{ copy.signInRetry }}</GcButton>
-      <GcButton v-else-if="signingIn" :disabled="busy || providers.signInCancelling" @click="providers.cancelSignIn()">{{ copy.signInCancel }}</GcButton>
+      <GcButton v-if="signingIn" :disabled="busy || providers.signInCancelling" @click="providers.cancelSignIn()">{{ copy.signInCancel }}</GcButton>
     </div>
     <details class="provider-advanced">
       <summary>{{ copy.advanced }}</summary>

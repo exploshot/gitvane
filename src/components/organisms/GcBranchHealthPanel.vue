@@ -18,6 +18,7 @@ import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import type { StatusTone } from '@/constants/shell'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
 import { commands } from '@/api/ipcCommands'
@@ -101,6 +102,7 @@ function commitStaleDays(): void {
   }
   staleDraft.value = String(days)
   staleAfterDays.value = days
+  useMessagesStore().dismissKey(`branch-health:${props.repoPath}:days`)
 }
 
 function openGraph(sha: string | null): void {

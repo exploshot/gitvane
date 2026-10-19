@@ -264,7 +264,8 @@ export function useWorktreeInspection() {
           && worktreeGeneration === store.worktreeGeneration && row.value?.worktree.path === nextPath
           && operationPath.value === capturedOperation && operationScope.value === capturedScope
         const result = await operations.getWorktreeState(repository,
-          isRemoteRepository(repository) ? capturedOperation : repository, nextPath, current)
+          isRemoteRepository(repository) ? capturedOperation : repository, nextPath, current,
+          () => inspect(nextPath, restored))
         if (request !== generation || repository !== store.repoPath || tabEpoch !== store.activeTabEpoch
           || worktreeGeneration !== store.worktreeGeneration || row.value?.worktree.path !== nextPath
           || operationPath.value !== capturedOperation || operationScope.value !== capturedScope) return

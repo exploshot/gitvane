@@ -46,9 +46,6 @@ function toggleConnect(): void {
         </div>
         <GcButton size="compact" v-if="entry.canDisconnect" :disabled="providers.busy" @click="providers.disconnect(entry.connectionId)">{{ copy.disconnect }}</GcButton>
       </div>
-      <div class="gc-settings-row">
-        <GcButton size="compact" :disabled="providers.busy" @click="providers.loadAccounts()">{{ copy.retryAccounts }}</GcButton>
-      </div>
     </template>
     <div v-for="account in providers.accounts" :key="account.connectionId" class="gc-settings-row" data-settings-accounts-account>
       <div class="flex min-w-0 items-center gap-gc-10">

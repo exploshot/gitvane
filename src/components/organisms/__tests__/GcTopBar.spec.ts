@@ -10,6 +10,7 @@ import GcTopBar from '@/components/organisms/GcTopBar.vue'
 import GcWindowControls from '@/components/atoms/GcWindowControls.vue'
 import { SHELL_COPY } from '@/constants/copy'
 import { TOPBAR_DRAG_REGION_CLASSES } from '@/constants/shell'
+import { WINDOW_CHROME_COPY } from '@/constants/windowChrome'
 import { CLASS_SEPARATOR, WORKSPACE_TABS_LAYOUT_CLASSES } from '@/constants/workspace'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useMessagesStore } from '@/stores/messages'
@@ -123,9 +124,29 @@ function setup(platform: HostPlatform = 'macos') {
 it('publishes one window control failure from the shell store', async () => {
   const { wrapper } = setup()
   const failure = 'Window unavailable'
-  wrapper.getComponent(GcWindowControls).vm.$emit('failure', failure)
+  const retry = vi.fn().mockResolvedValue(undefined)
+  wrapper.getComponent(GcWindowControls).vm.$emit('failure', { operation: 'minimize', message: failure, retry })
   await nextTick()
-  expect(useMessagesStore().items.filter(item => item.text === failure)).toHaveLength(1)
+  const messages = useMessagesStore().items.filter(item => item.text === failure)
+  expect(messages).toHaveLength(1)
+  expect(messages[0]?.action?.label).toBe(WINDOW_CHROME_COPY.retry)
+  await messages[0]?.action?.run()
+  expect(retry).toHaveBeenCalledOnce()
+})
+
+it('dismisses only the successful window control failure', async () => {
+  const { wrapper } = setup()
+  const controls = wrapper.getComponent(GcWindowControls)
+  controls.vm.$emit('failure', { operation: 'minimize', message: 'Minimize unavailable', retry: vi.fn() })
+  controls.vm.$emit('failure', { operation: 'close', message: 'Close unavailable', retry: vi.fn() })
+  await nextTick()
+  expect(useMessagesStore().items).toHaveLength(2)
+  expect(useMessagesStore().items.every(item => item.action?.label === WINDOW_CHROME_COPY.retry)).toBe(true)
+
+  controls.vm.$emit('success', 'minimize')
+  await nextTick()
+
+  expect(useMessagesStore().items.map(item => item.text)).toEqual(['Close unavailable'])
 })
 
 function readRepositoryFile(path: string): string {

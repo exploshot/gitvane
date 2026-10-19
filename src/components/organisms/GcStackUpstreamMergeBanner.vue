@@ -85,7 +85,6 @@ function dismiss(): void {
       </details>
     </div>
   </div>
-  <div v-if="state?.upstreamMergeError"><GcButton data-stack-retry-upstream-merge @click="emit('continueScan')">{{ STACK_COPY.upstreamMergeCheckRetry }}</GcButton></div>
   <div v-if="state?.upstreamMergeScanIncomplete" role="status" class="flex items-center gap-gc-8 border-b border-bd px-gc-12 py-gc-8">
     <GcButton data-stack-continue-upstream-merge-scan @click="emit('continueScan')">{{ STACK_COPY.upstreamMergeScanContinue }}</GcButton>
   </div>

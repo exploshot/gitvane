@@ -96,6 +96,36 @@ it('rejects malformed search results without showing misleading hits', async () 
   expect(useMessagesStore(pinia).items.some(item => item.text === HISTORY_SEARCH_COPY.invalidResult)).toBe(true)
 })
 
+it.each(['returned', 'rejected'] as const)('retries a %s search failure from Messages with the original request', async outcome => {
+  const failure = { code: 'transport', message: 'Search temporarily unavailable' }
+  const sha = 'd'.repeat(40)
+  if (outcome === 'returned') api.searchHistory.mockResolvedValueOnce({ status: 'error', error: failure })
+  else api.searchHistory.mockRejectedValueOnce(failure)
+  api.searchHistory.mockResolvedValueOnce({ status: 'ok', data: {
+    hits: [{ sha, summary: 'Recovered' }], examined: 1, truncated: false,
+  } })
+  const pinia = createPinia()
+  const wrapper = mount(GcHistoryCodeSearch, { props: { repoPath: '/repo', available: true }, global: { plugins: [pinia] } })
+  await wrapper.get('[data-ui="history-search.pattern"]').setValue('original')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  const messages = useMessagesStore(pinia)
+  const tasks = useBackgroundTasksStore(pinia)
+  expect(api.searchHistory).toHaveBeenCalledTimes(1)
+  expect(tasks.failures).toHaveLength(1)
+  expect(messages.items).toHaveLength(1)
+  const message = messages.items[0]
+  expect(message?.action?.disabled?.()).toBe(false)
+  await wrapper.get('[data-ui="history-search.pattern"]').setValue('changed')
+  await messages.act(message!.id)
+  await flushPromises()
+  expect(api.searchHistory).toHaveBeenCalledTimes(2)
+  expect(api.searchHistory.mock.calls[1]?.[1]).toEqual({ mode: 'occurrences', pattern: 'original', path: null })
+  expect(wrapper.find(`[data-history-hit="${sha}"]`).exists()).toBe(true)
+  expect(tasks.failures).toHaveLength(0)
+  expect(messages.items).toHaveLength(0)
+})
+
 it('publishes invalid input and truncation without inline notices', async () => {
   api.searchHistory.mockResolvedValue({ status: 'ok', data: { hits: [], examined: 1, truncated: true } })
   const pinia = createPinia()

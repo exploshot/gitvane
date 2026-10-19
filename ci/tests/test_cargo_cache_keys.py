@@ -8,6 +8,14 @@ SOURCE = Path(__file__).resolve().parents[1] / 'src/index.ts'
 
 
 class CargoCacheKeyTests(unittest.TestCase):
+    def test_frontend_contract_mounts_backend_error_classifications(self):
+        source = SOURCE.read_text()
+        frontend_tests = re.search(r'^const FRONTEND_TEST_SOURCE = \[(.*)\]$', source, re.MULTILINE)
+        self.assertIsNotNone(frontend_tests)
+        mounted = re.findall(r"'([^']+)'", frontend_tests.group(1))
+        self.assertGreater(len(mounted), 0)
+        self.assertIn('crates/shared-errors/src/code.rs', mounted)
+
     def test_gate_target_keys_are_stable_and_isolated(self):
         source = SOURCE.read_text()
         expected = {

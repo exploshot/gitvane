@@ -2,13 +2,11 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
-import GcCredentialWaitingState from '@/components/molecules/GcCredentialWaitingState.vue'
+import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
 import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcPullRequestRow from '@/components/molecules/GcPullRequestRow.vue'
 import GcLocalPullRequests from '@/components/organisms/GcLocalPullRequests.vue'
-import { retryCredentialStore } from '@/api/credentialStore'
-import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import GcPullRequestDashboard from '@/components/organisms/GcPullRequestDashboard.vue'
 import {
   cachedProviderMapping, invalidateProviderMapping, providerMappingDue,
@@ -18,6 +16,7 @@ import {
 import type { ProviderMapping } from '@/composables/providerRepositoryMappingCache'
 import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useCredentialStoreFocusRetry } from '@/composables/useCredentialStoreFocusRetry'
+import { useCredentialApprovalTask } from '@/composables/useCredentialApprovalTask'
 import { classifyProviderRepositoryError } from '@/composables/providerRepositoryErrors'
 import { resolveRepositoryProviderLink } from '@/composables/repositoryProviderLink'
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink'
@@ -26,7 +25,6 @@ import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_MIN_BRANCHES } from '@/cons
 import { REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
 import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { useRepositoryStore } from '@/stores/repository'
-import { useProvidersStore } from '@/stores/providers'
 import { usePullRequestProviderLinksStore } from '@/stores/pullRequestProviderLinks'
 import { useShellStore } from '@/stores/shell'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
@@ -66,10 +64,11 @@ const state = computed<PanelState>(() => {
   if (props.repoPath === null) return { kind: 'unavailable', scope: 'repository', message: COPY.noRepository }
   return { kind: 'loading' }
 })
+useCredentialApprovalTask(() => state.value.kind === 'credentialStoreUnavailable', () => props.repoPath)
 const revalidating = ref(false)
 function mappingFailure(reason: unknown): PanelState {
-  if (ipcErrorCode(reason) === CREDENTIAL_STORE_UNAVAILABLE_CODE) {
-    return { kind: 'credentialStoreUnavailable', message: CREDENTIAL_STORE_COPY.unavailable, code: CREDENTIAL_STORE_UNAVAILABLE_CODE }
+  if (ipcErrorCode(reason) === CREDENTIAL_STORE_PENDING_CODE) {
+    return { kind: 'credentialStoreUnavailable', message: CREDENTIAL_STORE_COPY.unavailable, code: CREDENTIAL_STORE_PENDING_CODE }
   }
   if (typeof reason === 'object' && reason !== null && 'code' in reason
     && reason.code === REPOSITORY_SESSION_ERROR_CODE) {
@@ -140,7 +139,7 @@ async function load(repoPath: string | null): Promise<void> {
   let link: RepositoryProviderLink
   try {
     link = await links.resolve(repoPath, () => resolveRepositoryProviderLink(repoPath),
-      () => owner === generation && repositoryIdentity(repoPath) === identity, 'panel')
+      () => owner === generation && repositoryIdentity(repoPath) === identity, 'panel', () => load(repoPath))
   } catch (reason: unknown) {
     if (owner === generation) showState(repoPath, mappingFailure(reason))
     return
@@ -215,11 +214,7 @@ onUnmounted(() => { generation += 1; clearExpiryTimer() })
     </GcSurface>
     <GcEmptyState v-else-if="state.kind === 'notLinked'" icon="pullRequests" :line="COPY.notLinkedHeading" />
     <GcEmptyState v-else-if="state.kind === 'ambiguousRepositories'" icon="pullRequests" :line="COPY.ambiguousHeading" :detail="`${COPY.ambiguousRepositoriesDetail}${state.candidates.map(candidate => candidate.fullPath).join(COPY.ambiguousListSeparator)}`" />
-    <GcSurface variant="island" v-else-if="state.kind === 'credentialStoreUnavailable'" class="flex min-h-0 flex-1 flex-col" data-ui="pr-panel.card">
-      <GcCredentialWaitingState data-ui="pr-panel.credential-store-unavailable" show-account-settings
-        @retry="retryCredentialStore(async () => { await useProvidersStore().loadAccounts(); await load(repoPath) })"
-        @open-settings="shell.openSettings('accounts')" />
-    </GcSurface>
+    <div v-else-if="state.kind === 'credentialStoreUnavailable'" />
     <GcEmptyState v-else-if="state.kind === 'unavailable' && repoPath === null" icon="pullRequests" :line="COPY.noRepository" />
     <div v-else-if="state.kind === 'unavailable' || state.kind === 'authorization' || state.kind === 'error'" />
   </div>

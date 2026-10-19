@@ -14,12 +14,10 @@ import GcReviewConstellationFoldNode from '@/components/molecules/GcReviewConste
 import GcReviewCanvasCard from '@/components/organisms/GcReviewCanvasCard.vue'
 import GcReviewCommentableDiff from '@/components/organisms/GcReviewCommentableDiff.vue'
 import GcReviewConstellationToolbar from '@/components/molecules/GcReviewConstellationToolbar.vue'
-import GcReviewConstellationSkeleton from '@/components/molecules/GcReviewConstellationSkeleton.vue'
 import { useReviewConstellationController } from '@/composables/useReviewConstellationController'
 import { reviewConstellationKey } from '@/composables/reviewConstellationContext'
 import type { ReviewConstellationProps, ReviewConstellationEvents } from '@/composables/reviewConstellationTypes'
 import { REVIEW_ANALYSIS_COPY, REVIEW_ANALYSIS_ICONS, REVIEW_CANVAS_ARIA, REVIEW_CANVAS_NODE_COPY as nodeCopy, REVIEW_CONSTELLATION_COPY as copy } from '@/constants/reviewAnalysis'
-import { REVIEW_CANVAS_CARD_PREVIEW_LINES } from '@/constants/reviewCanvas'
 
 const props = withDefaults(defineProps<ReviewConstellationProps>(), {
   expandedNodeKeysByStackId: () => new Map(),
@@ -30,8 +28,6 @@ const props = withDefaults(defineProps<ReviewConstellationProps>(), {
   recovery: null,
   hasFailure: false,
   repositoryUnavailable: false,
-  canRecover: false,
-  recovering: false,
   fileDiffs: () => ({}),
   reviewTabId: null,
   baseOid: null,
@@ -41,6 +37,7 @@ const props = withDefaults(defineProps<ReviewConstellationProps>(), {
   localAnalysisMode: false,
   manifest: null,
   pageErrors: () => ({}),
+  pageWaiting: () => ({}),
   pageLoading: () => ({}),
   pageRecoveries: () => ({}),
 })
@@ -50,7 +47,6 @@ const state = useReviewConstellationController(props, emit)
 provide(reviewConstellationKey, state)
 const { canvasRef, announcement, steps, stepCounter, stepTotal, foldedCount, currentStepId, stacks,
   positionLabel, actionLabel, actionDisabled, emptyLine, emptyDetail, primaryAction, layout,
-  busy,
   minimapVisible, minimapOpen, viewport, selectedFileId, foldedSectionIds,
   chooseDensity, selectFile, chooseStack,
   centerFromMinimap, zoomPercent, zoomOut, zoomIn, toggleMinimap, minimapNodes,
@@ -91,7 +87,9 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
         :analysis="analysis"
         :manifest="manifest"
         :page-errors="pageErrors"
+        :page-waiting="pageWaiting"
         :page-loading="pageLoading"
+        :page-recoveries="pageRecoveries"
         :selected-stack-id="selectedStackId"
         :selected-file-id="selectedFileId"
         :folded-section-ids="foldedSectionIds"
@@ -104,8 +102,7 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
       ref="canvasRef"
       class="review-canvas"
     >
-      <GcReviewConstellationSkeleton v-if="busy && layout.nodes.length === 0" />
-      <div v-else-if="repositoryUnavailable" class="review-constellation-empty">
+      <div v-if="repositoryUnavailable" class="review-constellation-empty">
         <GcEmptyState :icon="REVIEW_ANALYSIS_ICONS.noPlan" :line="emptyLine" :detail="emptyDetail" />
       </div>
       <div v-else-if="selectedStackId !== null && manifest?.stackIds.includes(selectedStackId) && !stacks.some(stack => stack.id === selectedStackId)"
@@ -215,13 +212,9 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
           <div
     class="review-canvas-node-diff"
     data-review-canvas-diff
-    :aria-busy="!fileDiffs[placed.card.fileId]?.error && (fileDiffs[placed.card.fileId]?.loading || diffFor(placed.card.fileId) === null)"
           >
-    <div v-if="diffFor(placed.card.fileId) === null && !fileDiffs[placed.card.fileId]?.error" class="review-canvas-expanded-pending" :aria-label="nodeCopy.diffLoading">
-      <span v-for="line in REVIEW_CANVAS_CARD_PREVIEW_LINES" :key="line" class="review-canvas-expanded-skeleton-line" aria-hidden="true" />
-    </div>
     <div
-      v-else-if="diffFor(placed.card.fileId) !== null && (diffFor(placed.card.fileId)?.hunks.length ?? 0) > 0"
+      v-if="diffFor(placed.card.fileId) !== null && (diffFor(placed.card.fileId)?.hunks.length ?? 0) > 0"
       class="review-canvas-node-diff-content"
     >
       <GcReviewCommentableDiff
@@ -441,8 +434,6 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
   font-size: var(--gc-size-11);
   user-select: text;
 }
-.review-canvas-expanded-pending { display: grid; align-content: start; gap: var(--gc-size-8); height: 100%; }
-.review-canvas-expanded-skeleton-line { height: var(--gc-size-12); border-radius: var(--gc-size-4); background: var(--gc-elev2); }
 .review-canvas-tile {
   display: flex;
   align-items: flex-start;

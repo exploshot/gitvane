@@ -22,9 +22,20 @@ export interface NavigationEntry {
 
 export type RepositoryPaletteAction = 'fetch' | 'pull' | 'push' | 'branch'
 
-function publishSurfaceFailure(kind: RepositoryPaletteAction | 'stash', code: RepositorySurfaceFailureCode): void {
+export function windowControlFailureKey(operation: string): string {
+  return `window:controls:${operation}`
+}
+
+function surfaceFailureIdentity(kind: RepositoryPaletteAction | 'stash', repoPath: string | null) {
+  return { kind: 'message' as const, subject: JSON.stringify(['repository-surface', repoPath, kind]) }
+}
+
+function publishSurfaceFailure(kind: RepositoryPaletteAction | 'stash', code: RepositorySurfaceFailureCode,
+  repoPath: string | null): void {
   if (code === 'navigationSuperseded') return
-  useMessagesStore().add({ key: JSON.stringify(['repository-surface', kind, code]), severity: 'error',
+  const identity = surfaceFailureIdentity(kind, repoPath)
+  useMessagesStore().add({ key: identity.subject, identity,
+    failure: { kind: 'repository-surface', code, repository: repoPath }, severity: 'error',
     source: REPOSITORY_COMMAND_COPY.error, text: REPOSITORY_COMMAND_COPY.unavailable })
 }
 
@@ -87,15 +98,17 @@ export const useShellStore = defineStore('shell', {
     },
   },
   actions: {
-    reportWindowFailure(failure: string): void {
-      useMessagesStore().add({ key: `window:${failure}`, severity: 'error',
-        source: WINDOW_CHROME_COPY.controls, text: failure })
+    reportWindowFailure(operation: string, failure: string, retry: () => Promise<void>): void {
+      useMessagesStore().add({ key: windowControlFailureKey(operation), severity: 'error',
+        source: WINDOW_CHROME_COPY.controls, text: failure,
+        action: { label: WINDOW_CHROME_COPY.retry, run: retry } })
     },
     async openStashSave(): Promise<boolean> {
       if (repositoryActionUnavailability(this, 'stash') !== null) return false
+      const repoPath = useRepositoryStore().repoPath
       try { await openRepositorySurface(this, 'stash', DEFAULT_REPOSITORY_SURFACE) }
       catch (reason) {
-        if (reason instanceof RepositorySurfaceFailure) { publishSurfaceFailure('stash', reason.code); return false }
+        if (reason instanceof RepositorySurfaceFailure) { publishSurfaceFailure('stash', reason.code, repoPath); return false }
         throw reason
       }
       if (repositoryActionUnavailability(this, 'stash') !== null) return false
@@ -104,9 +117,10 @@ export const useShellStore = defineStore('shell', {
     },
     async requestRepositoryAction(kind: RepositoryPaletteAction): Promise<boolean> {
       if (repositoryActionUnavailability(this, kind) !== null) return false
+      const repoPath = useRepositoryStore().repoPath
       try { await openRepositorySurface(this, kind, this.repositorySurface) }
       catch (reason) {
-        if (reason instanceof RepositorySurfaceFailure) { publishSurfaceFailure(kind, reason.code); return false }
+        if (reason instanceof RepositorySurfaceFailure) { publishSurfaceFailure(kind, reason.code, repoPath); return false }
         throw reason
       }
       if (repositoryActionUnavailability(this, kind) !== null) return false

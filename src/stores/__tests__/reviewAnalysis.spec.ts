@@ -1,17 +1,20 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { defineComponent, h, watch } from 'vue'
 import { enableAutoUnmount, flushPromises, mount, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import ts from 'typescript'
 
 import { ReviewAnalysisApiError } from '@/api/reviewAnalysis'
 import { expansionNodeKey } from '@/composables/useReviewDensity'
 import { REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 import { BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
-import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { INDEX_BUSY_ERROR_CODE } from '@/constants/indexedHistory'
 import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
 import {
   REVIEW_ANALYSIS_COPY,
-  REVIEW_FAILURE_TOAST_PREFIX,
   REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS,
   REVIEW_REPOSITORY_BUDGET_RECOVERY_COPY,
   REVIEW_CAPTURE_COPY,
@@ -20,23 +23,26 @@ import {
   REVIEW_CAPTURE_SYNC_REFUSALS,
   REVIEW_RECOVERY_COPY,
   REVIEW_FIRST_PAGE_ORDINAL,
+  REVIEW_READ_BUSY_MAX_ATTEMPTS,
+  REVIEW_READ_BUSY_BACKOFF_MS,
+  REVIEW_READ_BUSY_RETRY_MULTIPLIER,
   REVIEW_HEAD_RESTART_LIMIT,
   REVIEW_SECOND_PAGE_ORDINAL,
   REVIEW_PRECOMPUTE_POLL_MS,
   reviewTaskProgress,
 } from '@/constants/reviewAnalysis'
 import type { ReviewCaptureRefusal } from '@/constants/reviewAnalysis'
-import { REVIEW_PAGE_PIN_LIMIT, REVIEW_RECORD_LIMIT, reviewAnalysisMessage, reviewAnalysisScopeKey, useReviewAnalysisStore, validManifest, validPage } from '@/stores/reviewAnalysis'
+import { REVIEW_FAILURE_SOURCE, REVIEW_PAGE_PIN_LIMIT, REVIEW_RECORD_LIMIT, reviewAnalysisFailureMessageKey, reviewAnalysisMessage, reviewAnalysisScopeKey, useReviewAnalysisStore, validManifest, validPage } from '@/stores/reviewAnalysis'
 import type { ReviewAnalysisRecovery, ReviewPageRecovery } from '@/stores/reviewAnalysis'
 import { REVIEW_PAGE_WINDOW_RADIUS } from '@/constants/reviewAnalysis'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
-import { MESSAGE_COPY } from '@/constants/messages'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useProvidersStore } from '@/stores/providers'
+import { IPC_SCHEDULER_SATURATED_ERROR_CODE } from '@/constants/ipcContract'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import GcMessages from '@/components/organisms/GcMessages.vue'
 import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.vue'
@@ -44,7 +50,7 @@ import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.
 import GcReviewDetailPane from '@/components/organisms/GcReviewDetailPane.vue'
 import { providerReviewTaskKey, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { reviewAnalysis, reviewFile, reviewSection, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
-import type { DiffFile, DiffTarget, IpcError, ProviderAccountUnavailable, ProviderAccountView, ProviderReviewDetail, ReviewAnalysis, ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnchor, ReviewRepositoryProgress, WorkspaceReview } from '@/types/generated/bindings'
+import type { DiffFile, DiffTarget, IpcError, ProviderAccountUnavailable, ProviderAccountView, ProviderReviewDetail, ReviewAnalysis, ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnalysisScope, ReviewAnchor, ReviewRepositoryProgress, WorkspaceReview } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
   analyzePullRequest: vi.fn(),
@@ -56,6 +62,7 @@ const mockCommands = vi.hoisted(() => ({
   setReviewDensity: vi.fn(),
   getReviewNodeExpansions: vi.fn(),
   setReviewNodeExpanded: vi.fn(),
+  setReviewNodesExpanded: vi.fn(),
   listProviderAccounts: vi.fn(),
   rankPullRequestInbox: vi.fn(),
   getReviewFileDiff: vi.fn(),
@@ -263,18 +270,19 @@ it('retries review analysis and clears resolved messages when a pending credenti
     actions: [], diagnostics: [],
   } satisfies ProviderReviewDetail
   mockCommands.fixtureAnalysis.mockRejectedValueOnce(new ReviewAnalysisApiError({
-    code: CREDENTIAL_STORE_UNAVAILABLE_CODE, message: 'waiting for approval',
+    code: CREDENTIAL_STORE_PENDING_CODE, message: 'waiting for approval',
   }))
   mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
   const wrapper = shallowMount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
   await flushPromises()
   const analysisStore = useReviewAnalysisStore()
-  expect(analysisStore.active.errorCode).toBe(CREDENTIAL_STORE_UNAVAILABLE_CODE)
-  const analysisMessageKey = `${REVIEW_FAILURE_TOAST_PREFIX}${JSON.stringify([review.connectionId, review.remoteId, review.number])}`
-  expect(messages.items.filter(item => item.key === analysisMessageKey)).toMatchObject([{
-    failure: { kind: 'review-analysis', code: CREDENTIAL_STORE_UNAVAILABLE_CODE },
-    action: { label: REVIEW_ANALYSIS_COPY.retry },
-  }])
+  expect(analysisStore.active.errorCode).toBe(CREDENTIAL_STORE_PENDING_CODE)
+  expect(analysisStore.active.error).toBeNull()
+  expect(analysisStore.active.recovery).toBeNull()
+  // see NGG-1964
+  const analysisMessageKey = reviewAnalysisFailureMessageKey(review, null, headOid)
+  expect(messages.items.filter(item => item.key === analysisMessageKey)).toHaveLength(0)
+  expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', identityKey: review.connectionId }])
   expect(useBackgroundTasksStore().failures.filter(task => task.kind === 'review-analysis')).toHaveLength(0)
   const account: ProviderAccountView = { connectionId: review.connectionId, kind: 'gitHub', deployment: 'cloud',
     accountId: 'account-1', login: 'reviewer', apiOrigin: 'https://api.github.com:443',
@@ -286,6 +294,7 @@ it('retries review analysis and clears resolved messages when a pending credenti
   expect(analysisStore.active.error).toBeNull()
   expect(analysisStore.active.manifest).not.toBeNull()
   expect(messages.items.filter(item => item.key === analysisMessageKey)).toHaveLength(0)
+  expect(useBackgroundTasksStore().queued).toHaveLength(0)
   expect(messages.items.some(item => item.key === `provider-account:${review.connectionId}`
     || item.identity.kind === 'review-analysis')).toBe(false)
   expect(useBackgroundTasksStore().failures.filter(task => task.kind === 'review-analysis')).toHaveLength(0)
@@ -293,6 +302,135 @@ it('retries review analysis and clears resolved messages when a pending credenti
 })
 
 describe('review analysis store', () => {
+  it('keeps pending manifest loading out of the active error', async () => {
+    mockCommands.fixtureAnalysis.mockRejectedValueOnce(new ReviewAnalysisApiError({
+      code: CREDENTIAL_STORE_PENDING_CODE, message: 'waiting for approval',
+    }))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    expect(mockCommands.fixtureAnalysis).toHaveBeenCalledTimes(1)
+    expect(store.active.error).toBeNull()
+    expect(store.active.recovery).toBeNull()
+    expect(store.active.errorCode).toBe(CREDENTIAL_STORE_PENDING_CODE)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('keeps pending analysis capture out of the active error', async () => {
+    mockCommands.analyzePullRequest.mockRejectedValueOnce(new ReviewAnalysisApiError({
+      code: CREDENTIAL_STORE_PENDING_CODE, message: 'waiting for approval',
+    }))
+    const store = useReviewAnalysisStore()
+    await store.analyze(review, headOid)
+    expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(1)
+    expect(store.active.error).toBeNull()
+    expect(store.active.recovery).toBeNull()
+    expect(store.active.errorCode).toBe(CREDENTIAL_STORE_PENDING_CODE)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('keeps pending publication polling out of the active error', async () => {
+    vi.useFakeTimers()
+    try {
+      mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
+      const store = useReviewAnalysisStore()
+      await store.load(review, headOid)
+      store.active.analyzing = true
+      mockCommands.getReviewPrecomputeProgress.mockRejectedValueOnce(new ReviewAnalysisApiError({
+        code: CREDENTIAL_STORE_PENDING_CODE, message: 'waiting for approval',
+      }))
+      const following = store.followPublication(review, headOid, store.activeKey!, store.requestGeneration, store.active)
+      await vi.advanceTimersByTimeAsync(REVIEW_PRECOMPUTE_POLL_MS)
+      await following
+      expect(mockCommands.getReviewPrecomputeProgress).toHaveBeenCalledTimes(2)
+      expect(store.active.error).toBeNull()
+      expect(store.active.errorCode).toBe(CREDENTIAL_STORE_PENDING_CODE)
+      expect(useMessagesStore().items).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps pending preference loading out of the active error', async () => {
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
+    mockCommands.getReviewDensity.mockRejectedValueOnce(new ReviewAnalysisApiError({
+      code: CREDENTIAL_STORE_PENDING_CODE, message: 'waiting for approval',
+    }))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    expect(mockCommands.getReviewDensity).toHaveBeenCalledTimes(1)
+    expect(store.active.error).toBeNull()
+    expect(store.active.errorCode).toBe(CREDENTIAL_STORE_PENDING_CODE)
+    expect(useMessagesStore().items).toHaveLength(0)
+    await store.restorePreferences(analysis().scope, store.activeKey!, store.requestGeneration)
+    expect(mockCommands.getReviewDensity).toHaveBeenCalledTimes(2)
+    expect(store.active.errorCode).toBeNull()
+  })
+
+  it('keeps pending density updates out of the active error', async () => {
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    mockCommands.setReviewDensity.mockRejectedValueOnce(new ReviewAnalysisApiError({
+      code: CREDENTIAL_STORE_PENDING_CODE, message: 'waiting for approval',
+    }))
+    await store.updateDensity({ providerAccountId: 'account-1', density: '10x' })
+    expect(mockCommands.setReviewDensity).toHaveBeenCalledTimes(1)
+    expect(store.active.error).toBeNull()
+    expect(store.active.errorCode).toBe(CREDENTIAL_STORE_PENDING_CODE)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('keeps pending file diffs out of inline and active errors', async () => {
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysisWithFile()))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    mockCommands.getReviewFileDiff.mockRejectedValueOnce(new ReviewAnalysisApiError({
+      code: CREDENTIAL_STORE_PENDING_CODE, message: 'waiting for approval',
+    }))
+    const diff = await store.ensureFileDiff('request', true)
+    expect(mockCommands.getReviewFileDiff).toHaveBeenCalledTimes(1)
+    expect(diff.error).toBeNull()
+    expect(store.active.error).toBeNull()
+    expect(store.active.errorCode).toBe(CREDENTIAL_STORE_PENDING_CODE)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('keeps a pending selected diff out of inline and background failures', async () => {
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysisWithFile()))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    mockCommands.getReviewFileDiff.mockRejectedValueOnce(new ReviewAnalysisApiError({
+      code: CREDENTIAL_STORE_PENDING_CODE, message: 'waiting for approval',
+    }))
+    await store.selectAnchor(anchor(), 'request')
+    expect(mockCommands.getReviewFileDiff).toHaveBeenCalledTimes(1)
+    expect(store.diffError).toBeNull()
+    expect(store.active.error).toBeNull()
+    expect(store.active.errorCode).toBe(CREDENTIAL_STORE_PENDING_CODE)
+    expect(useBackgroundTasksStore().failures.filter(task => task.kind === 'review-file-diff')).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it.each(['single', 'batch'] as const)('keeps pending %s expansion out of the active error', async kind => {
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysisWithFile()))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    const pending = new ReviewAnalysisApiError({ code: CREDENTIAL_STORE_PENDING_CODE, message: 'waiting for approval' })
+    const nodeId = { kind: 'file' as const, fileId: 'request' }
+    if (kind === 'single') {
+      mockCommands.setReviewNodeExpanded.mockRejectedValueOnce(pending)
+      await store.updateNodeExpanded({ scope: analysis().scope, nodeId, expanded: true })
+      expect(mockCommands.setReviewNodeExpanded).toHaveBeenCalledTimes(1)
+    } else {
+      mockCommands.setReviewNodesExpanded.mockRejectedValueOnce(pending)
+      await store.updateNodesExpanded({ scope: analysis().scope, nodeIds: [nodeId], expanded: true })
+      expect(mockCommands.setReviewNodesExpanded).toHaveBeenCalledTimes(1)
+    }
+    expect(store.active.error).toBeNull()
+    expect(store.active.errorCode).toBe(CREDENTIAL_STORE_PENDING_CODE)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
   it('keys file diffs by operation, repository, review scope, and file', async () => {
     const plan = visibleDiffAnalysis()
     const otherReview = { ...review, number: review.number + 1 }
@@ -412,14 +550,14 @@ describe('review analysis store', () => {
       .toEqual({ message: REVIEW_ANALYSIS_COPY.loadFailed, recovery: null })
   })
 
-  it('dismisses a failed review when its view unmounts', async () => {
+  it('retains a failed review when its view unmounts', async () => {
     const { wrapper, store, toast } = await mountedFailure()
     const update = vi.spyOn(store, 'publishToastFailure')
     wrapper.unmount()
     expect(update).toHaveBeenCalledWith({ kind: 'unmount' })
-    expect(useToastStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(1)
     await store.analyze(review, headOid)
-    expect(useToastStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(1)
     await toast?.action?.run()
     expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(2)
   })
@@ -462,7 +600,7 @@ describe('review analysis store', () => {
     await flushPromises()
     expect(shell.activeView).toBe('settings')
     expect(update).toHaveBeenCalledWith({ kind: 'unmount' })
-    expect(useToastStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(1)
     await toast?.action?.run()
     expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(1)
     wrapper.unmount()
@@ -483,7 +621,8 @@ describe('review analysis store', () => {
     const update = vi.spyOn(store, 'publishToastFailure')
     const state = await store.ensureFileDiff('runtime', true)
     expect(state.diff).not.toBeNull()
-    expect(update).toHaveBeenCalledWith({ kind: 'success', review, headOid })
+    expect(update).toHaveBeenCalledWith({ kind: 'success', review, headOid,
+      source: JSON.stringify(['fileDiff', 'runtime']) })
     expect(useToastStore().items).toHaveLength(0)
   })
 
@@ -534,7 +673,8 @@ describe('review analysis store', () => {
     await store.ensureFileDiff('a')
     await store.ensureFileDiff('b')
     expect(store.active.errorDetails).toBe('Second diff failed')
-    expect(useToastStore().items[0]?.details).toBe('Second diff failed')
+    expect(useToastStore().items).toHaveLength(2)
+    expect(useToastStore().items[1]?.details).toBe('Second diff failed')
 
     await store.ensureFileDiff('b', true)
     expect(useToastStore().items).toHaveLength(1)
@@ -557,11 +697,188 @@ describe('review analysis store', () => {
     const update = vi.spyOn(store, 'publishToastFailure')
     await store.requestPage(2, true)
     expect(store.active.pageErrors[2]).toBeUndefined()
-    expect(update).toHaveBeenCalledWith({ kind: 'success', review, headOid })
+    expect(update).toHaveBeenCalledWith({ kind: 'success', review, headOid,
+      source: JSON.stringify(['page', '2']) })
     expect(useToastStore().items).toHaveLength(0)
   })
 
-  it('dismisses the failed head when a new head becomes active', async () => {
+  it('keeps pending page credentials out of page errors and messages', async () => {
+    const plan = analysis()
+    plan.stacks = ['first', 'second', 'third'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    mockCommands.getReviewAnalysisPage.mockRejectedValueOnce(new ReviewAnalysisApiError({
+      code: CREDENTIAL_STORE_PENDING_CODE, message: 'waiting for approval',
+    }))
+    await store.focusStack(2)
+    expect(store.active.pageWaiting[2]).toBe(true)
+    expect(store.active.pageErrors[2]).toBeUndefined()
+    expect(store.active.pageRecoveries[2]).toBeUndefined()
+    expect(useBackgroundTasksStore().failures.filter(task => task.kind === 'review-analysis-page')).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+    await store.requestPage(2)
+    expect(store.active.pageWaiting[2]).toBeUndefined()
+    expect(store.active.pages[2]).toBeDefined()
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('retries a busy page without a focus event and loads it', async () => {
+    const plan = analysis()
+    plan.stacks = ['first', 'second', 'third'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    let attempts = 0
+    mockCommands.getReviewAnalysisPage.mockImplementation(async (_context: WorkspaceReview, ordinal: number) => {
+      if (ordinal === 2 && attempts++ === 0) return { status: 'error', error: { code: INDEX_BUSY_ERROR_CODE, message: 'Workers busy' } }
+      return ok(pages[ordinal])
+    })
+    vi.useFakeTimers()
+    try {
+      const loading = store.focusStack(2)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(store.active.pageWaiting[2]).toBeUndefined()
+      expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'review-analysis-page')).toHaveLength(1)
+      expect(useMessagesStore().items).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(REVIEW_READ_BUSY_BACKOFF_MS)
+      await loading
+      expect(mockCommands.getReviewAnalysisPage.mock.calls.filter(([, ordinal]) => ordinal === 2)).toHaveLength(2)
+      expect(store.active.pages[2]).toBeDefined()
+      expect(store.active.pageErrors[2]).toBeUndefined()
+      expect(useBackgroundTasksStore().failures.filter(task => task.kind === 'review-analysis-page')).toHaveLength(0)
+      expect(useMessagesStore().items).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('retries a busy node expansion read without a message and loads its page', async () => {
+    const plan = analysis()
+    plan.stacks = ['first', 'second', 'third'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    let attempts = 0
+    mockCommands.getReviewNodeExpansions.mockImplementation(async (_scope: ReviewAnalysisScope, ordinal: number) => {
+      if (ordinal === 2 && attempts++ === 0) return { status: 'error', error: { code: IPC_SCHEDULER_SATURATED_ERROR_CODE, message: 'Workers busy' } }
+      return ok([])
+    })
+    vi.useFakeTimers()
+    try {
+      const loading = store.focusStack(2)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(store.active.pageWaiting[2]).toBeUndefined()
+      expect(useMessagesStore().items).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(REVIEW_READ_BUSY_BACKOFF_MS)
+      await loading
+      expect(mockCommands.getReviewNodeExpansions.mock.calls.filter(([, ordinal]) => ordinal === 2)).toHaveLength(2)
+      expect(store.active.pages[2]).toBeDefined()
+      expect(store.active.pageErrors[2]).toBeUndefined()
+      expect(useBackgroundTasksStore().failures.filter(task => task.kind === 'review-analysis-page')).toHaveLength(0)
+      expect(useMessagesStore().items).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([
+    ['cancelled', 'cancelled'],
+    ['job cancelled', 'job_cancelled'],
+    ['superseded', 'superseded'],
+    ['job superseded', 'job_superseded'],
+  ])('settles a %s page read as cancelled and lets a new read own the unit', async (_name, code) => {
+    const plan = analysis()
+    plan.stacks = ['first', 'second', 'third'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    let attempts = 0
+    mockCommands.getReviewAnalysisPage.mockImplementation(async (_context: WorkspaceReview, ordinal: number) => {
+      if (ordinal === 2 && attempts++ === 0) return { status: 'error', error: { code, message: 'Read stopped' } }
+      return ok(pages[ordinal])
+    })
+    await store.focusStack(2)
+    expect(mockCommands.getReviewAnalysisPage.mock.calls.filter(([, ordinal]) => ordinal === 2)).toHaveLength(1)
+    expect(store.active.pageWaiting[2]).toBeUndefined()
+    expect(store.active.pageErrors[2]).toBeUndefined()
+    expect(useBackgroundTasksStore().completed.filter(task => task.kind === 'review-analysis-page'))
+      .toMatchObject([{ outcome: 'cancelled' }])
+    expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'credential-approval')).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures.filter(task => task.kind === 'review-analysis-page')).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+    await store.requestPage(2)
+    expect(mockCommands.getReviewAnalysisPage.mock.calls.filter(([, ordinal]) => ordinal === 2)).toHaveLength(2)
+    expect(store.active.pages[2]).toBeDefined()
+    expect(store.active.pageWaiting[2]).toBeUndefined()
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('keeps the superseding page read active after the older read is cancelled', async () => {
+    const plan = analysis()
+    plan.stacks = ['first', 'second', 'third'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    let finishOld!: (value: unknown) => void
+    let attempts = 0
+    mockCommands.getReviewAnalysisPage.mockImplementation(async (_context: WorkspaceReview, ordinal: number) => {
+      if (ordinal === 2 && attempts++ === 0) return new Promise(resolve => { finishOld = resolve })
+      return ok(pages[ordinal])
+    })
+    const old = store.requestPage(2)
+    await flushPromises()
+    expect(mockCommands.getReviewAnalysisPage.mock.calls.filter(([, ordinal]) => ordinal === 2)).toHaveLength(1)
+    store.invalidatePageRequests(store.active)
+    expect(useBackgroundTasksStore().completed.filter(task => task.kind === 'review-analysis-page'))
+      .toMatchObject([{ outcome: 'cancelled' }])
+    const replacement = store.requestPage(2, true)
+    await replacement
+    finishOld({ status: 'error', error: { code: 'job_superseded', message: 'Older read stopped' } })
+    await old
+    expect(mockCommands.getReviewAnalysisPage.mock.calls.filter(([, ordinal]) => ordinal === 2)).toHaveLength(2)
+    expect(store.active.pages[2]).toBeDefined()
+    expect(store.active.pageWaiting[2]).toBeUndefined()
+    expect(store.active.pageErrors[2]).toBeUndefined()
+    expect(useBackgroundTasksStore().failures.filter(task => task.kind === 'review-analysis-page')).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('publishes one retryable page failure after its busy limit', async () => {
+    const plan = analysis()
+    plan.stacks = ['first', 'second', 'third'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    mockCommands.getReviewAnalysisPage.mockImplementation(async (_context: WorkspaceReview, ordinal: number) => ordinal === 2
+      ? { status: 'error', error: { code: INDEX_BUSY_ERROR_CODE, message: 'Workers busy' } } : ok(pages[ordinal]))
+    vi.useFakeTimers()
+    try {
+      const loading = store.focusStack(2)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'review-analysis-page')).toHaveLength(1)
+      expect(useMessagesStore().items).toHaveLength(0)
+      for (let attempt = 1; attempt < REVIEW_READ_BUSY_MAX_ATTEMPTS; attempt += 1) {
+        await vi.advanceTimersByTimeAsync(REVIEW_READ_BUSY_BACKOFF_MS * REVIEW_READ_BUSY_RETRY_MULTIPLIER ** (attempt - 1))
+      }
+      await loading
+      expect(mockCommands.getReviewAnalysisPage.mock.calls.filter(([, ordinal]) => ordinal === 2))
+        .toHaveLength(REVIEW_READ_BUSY_MAX_ATTEMPTS)
+      expect(store.active.pageWaiting[2]).toBeUndefined()
+      expect(store.active.pageErrors[2]).toBe(REVIEW_ANALYSIS_COPY.busyFailed)
+      const failures = useBackgroundTasksStore().failures.filter(task => task.kind === 'review-analysis-page')
+      const messages = useMessagesStore().items.filter(item => item.identity.kind === 'review-analysis')
+      expect(failures).toHaveLength(1)
+      expect(messages).toHaveLength(1)
+      expect(failures[0]?.messageKey).toBe(messages[0]?.key)
+      expect(failures[0]?.retry?.available()).toBe(true)
+      expect(messages[0]?.action?.disabled?.()).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('retains the failed head when a new head becomes active', async () => {
     mockCommands.analyzePullRequest.mockRejectedValue(new ReviewAnalysisApiError({ code: 'transport', message: 'Connection lost' }))
     mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis('3'.repeat(headOid.length))))
     const store = useReviewAnalysisStore()
@@ -570,10 +887,12 @@ describe('review analysis store', () => {
     const update = vi.spyOn(store, 'publishToastFailure')
     await store.load(review, '3'.repeat(headOid.length))
     expect(update).toHaveBeenCalledWith({ kind: 'switch', review })
-    expect(useToastStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(1)
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
   })
 
-  it('dismisses the failed review when its tab closes', async () => {
+  it('retains the failed review when its tab closes', async () => {
     mockCommands.analyzePullRequest.mockRejectedValue(new ReviewAnalysisApiError({ code: 'transport', message: 'Connection lost' }))
     const store = useReviewAnalysisStore()
     await store.analyze(review, headOid)
@@ -581,10 +900,10 @@ describe('review analysis store', () => {
     const update = vi.spyOn(store, 'publishToastFailure')
     store.closeReview(review)
     expect(update).toHaveBeenCalledWith({ kind: 'close', review })
-    expect(useToastStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(1)
   })
 
-  it('dismisses the failed review when another PR becomes active', async () => {
+  it('retains the failed review when another PR becomes active', async () => {
     mockCommands.analyzePullRequest.mockRejectedValue(new ReviewAnalysisApiError({ code: 'transport', message: 'Connection lost' }))
     mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
     const store = useReviewAnalysisStore()
@@ -594,7 +913,7 @@ describe('review analysis store', () => {
     const update = vi.spyOn(store, 'publishToastFailure')
     await store.load(nextReview, headOid)
     expect(update).toHaveBeenCalledWith({ kind: 'switch', review: nextReview })
-    expect(useToastStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(1)
   })
 
   it('renders committed stack pages while publication continues', async () => {
@@ -806,9 +1125,9 @@ describe('review analysis store', () => {
       await vi.advanceTimersByTimeAsync(REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS)
       await loading
       expect(store.active.preferencesLoading).toBe(false)
-      expect(useToastStore().items).toMatchObject([{
-        kind: 'error', message: REVIEW_ANALYSIS_COPY.connectionFailed,
-      }])
+      const failures = useToastStore().items
+      expect(failures).toHaveLength(2)
+      expect(failures.some(item => item.kind === 'error' && item.message === REVIEW_ANALYSIS_COPY.connectionFailed)).toBe(true)
 
       await store.load(review, headOid)
       expect(mockCommands.getReviewDensity).toHaveBeenCalledTimes(2)
@@ -956,7 +1275,7 @@ describe('review analysis store', () => {
     expect(store.active.pageExpansions[0]?.has(expansionNodeKey(nodeId))).toBe(false)
   })
 
-  it('keeps a failed expansion write out of record errors and shows a mapped toast', async () => {
+  it('records a failed expansion write and shows a mapped toast', async () => {
     mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysisWithFile()))
     mockCommands.getReviewNodeExpansions.mockResolvedValue(ok([]))
     mockCommands.setReviewNodeExpanded.mockRejectedValue(new Error('storage unavailable'))
@@ -966,10 +1285,45 @@ describe('review analysis store', () => {
     await store.updateNodeExpanded({ scope: analysis().scope, nodeId: { kind: 'file', fileId: 'request' }, expanded: true })
 
     expect(store.active.pageExpansions[0]?.size).toBe(0)
-    expect(store.active.error).toBeNull()
+    expect(store.active.error).toBe(REVIEW_ANALYSIS_COPY.loadFailed)
     expect(useToastStore().items).toEqual([expect.objectContaining({
       kind: 'error', message: REVIEW_ANALYSIS_COPY.loadFailed,
     })])
+  })
+
+  it('keeps failed expansion nodes separate until each node succeeds', async () => {
+    const plan = analysisWithFile()
+    plan.files.push(reviewFile({ id: 'guide', path: 'docs/guide.md', previousPath: null,
+      reviewPriority: 'secondary', changeKind: 'docs', explanation: '',
+      lineCoverage: { kind: 'complete' }, sectionTree: null }))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+    mockCommands.getReviewNodeExpansions.mockResolvedValue(ok([]))
+    mockCommands.setReviewNodesExpanded.mockRejectedValue(new Error('storage unavailable'))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    const first = { kind: 'file' as const, fileId: 'request' }
+    const second = { kind: 'file' as const, fileId: 'guide' }
+
+    await store.updateNodesExpanded({ scope: plan.scope, nodeIds: [first, second], expanded: true })
+    const messages = useMessagesStore()
+    const failures = messages.items.filter(item => item.failure?.kind === 'review-analysis')
+    expect(failures).toHaveLength(2)
+    expect(new Set(failures.map(item => item.identity.subject)).size).toBe(2)
+    expect(Object.keys(store.active.failures)).toHaveLength(2)
+    const retained = failures.find(item => item.identity.subject.includes('guide'))
+    expect(retained).toBeDefined()
+
+    mockCommands.setReviewNodeExpanded.mockResolvedValueOnce(ok({ nodeId: first, expanded: true }))
+      .mockResolvedValueOnce(ok({ nodeId: second, expanded: true }))
+    await store.updateNodeExpanded({ scope: plan.scope, nodeId: first, expanded: true })
+    expect(messages.items.filter(item => item.failure?.kind === 'review-analysis')).toMatchObject([{ id: retained?.id }])
+    expect(Object.keys(store.active.failures)).toHaveLength(1)
+    expect(store.active.error).toBe(REVIEW_ANALYSIS_COPY.loadFailed)
+
+    await store.updateNodeExpanded({ scope: plan.scope, nodeId: second, expanded: true })
+    expect(messages.items.filter(item => item.failure?.kind === 'review-analysis')).toHaveLength(0)
+    expect(Object.keys(store.active.failures)).toHaveLength(0)
+    expect(store.active.error).toBeNull()
   })
 
   it('reads expansion overrides by loaded stack and drops evicted stack overrides', async () => {
@@ -1129,7 +1483,7 @@ describe('review analysis store', () => {
     expect(useMessagesStore().items).toHaveLength(0)
   })
 
-  it('keeps the message centre Retry job until a replacement head finishes', async () => {
+  it('retains the old head failure when a replacement head starts', async () => {
     const nextHeadOid = '3'.repeat(headOid.length)
     const plan = analysisWithFile()
     const nextPlan = { ...plan, scope: { ...plan.scope, headOid: nextHeadOid } }
@@ -1151,13 +1505,16 @@ describe('review analysis store', () => {
     expect(taskId).toBeDefined()
 
     const replacement = store.restartForNewHead(review, nextHeadOid)
+    // see NGG-1964
+    expect(useMessagesStore().items).toMatchObject([{ id: message?.id }])
+    expect(message?.action?.disabled?.()).toBe(true)
     finishRetry(ok(paged(analysis())))
     await flushPromises()
     expect(store.active.analyzing).toBe(true)
     expect(store.active.headRestartCount).toBe(1)
     expect(tasks.tasks.filter(task => task.kind === 'review-analysis').map(task => task.id)).toEqual([taskId])
     expect(tasks.tasks.find(task => task.id === taskId)?.detail).toContain(REVIEW_ANALYSIS_COPY.headRestarted)
-    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items).toMatchObject([{ id: message?.id }])
 
     finishReplacement(ok(paged(nextPlan)))
     await flushPromises()
@@ -1169,7 +1526,7 @@ describe('review analysis store', () => {
     await Promise.all([retry, replacement])
     expect(store.active.analysis?.scope.headOid).toBe(nextHeadOid)
     expect(tasks.tasks.filter(task => task.kind === 'review-analysis')).toHaveLength(0)
-    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useMessagesStore().items).toMatchObject([{ id: message?.id }])
   })
 
   it('ignores late progress from a superseded capture attempt', async () => {
@@ -1393,8 +1750,9 @@ describe('review analysis store', () => {
     await store.selectAnchor(anchor(), 'runtime')
     expect(mockCommands.getReviewFileDiff).toHaveBeenCalledTimes(2)
     expect(store.diffError).toBe(REVIEW_ANALYSIS_COPY.anchorTargetMismatch)
-    expect(useToastStore().items).toMatchObject([{ message: REVIEW_ANALYSIS_COPY.anchorTargetMismatch, id: 1 }])
-    expect(useToastStore().sequence).toBe(1)
+    const messages = useMessagesStore().items.filter(item => item.text === REVIEW_ANALYSIS_COPY.anchorTargetMismatch)
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.count).toBe(2)
   })
 
   it('clears the anchor failure once a matching diff arrives', async () => {
@@ -1462,15 +1820,27 @@ describe('review analysis store', () => {
     expect(store.active.analyzing).toBe(false)
     expect(useToastStore().items[0]).toMatchObject({ kind: 'error', message: REVIEW_ANALYSIS_COPY.headRestartLimit,
       action: { label: REVIEW_ANALYSIS_COPY.retry } })
+    const messages = useMessagesStore()
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]).toMatchObject({ text: REVIEW_ANALYSIS_COPY.headRestartLimit,
+      action: { label: REVIEW_ANALYSIS_COPY.retry } })
+    const oldId = messages.items[0]!.id
     const backendText = "store operation 'review_analysis_save' failed: review_analysis has no column"
     mockCommands.analyzePullRequest.mockRejectedValueOnce(new ReviewAnalysisApiError({ code: 'store', message: backendText }))
     await store.analyze(review, headOid)
     expect(store.active.error).toBe(REVIEW_ANALYSIS_COPY.storageFailed)
-    expect(useToastStore().items).toHaveLength(1)
-    expect(useToastStore().items[0]).toMatchObject({ kind: 'error', message: `${REVIEW_ANALYSIS_COPY.storageFailed} (${MESSAGE_COPY.repeated(2)})`,
+    // see NGG-1964
+    expect(messages.items).toHaveLength(2)
+    expect(messages.items.find(item => item.id === oldId)).toBeDefined()
+    const currentFailure = messages.items.find(item => item.text === REVIEW_ANALYSIS_COPY.storageFailed)
+    expect(currentFailure).toMatchObject({ text: REVIEW_ANALYSIS_COPY.storageFailed,
+      count: 1, action: { label: REVIEW_ANALYSIS_COPY.retry } })
+    expect(currentFailure?.id).not.toBe(oldId)
+    expect(useToastStore().items).toHaveLength(2)
+    expect(useToastStore().items.find(item => item.message === REVIEW_ANALYSIS_COPY.storageFailed)).toMatchObject({ kind: 'error', message: REVIEW_ANALYSIS_COPY.storageFailed,
       action: { label: REVIEW_ANALYSIS_COPY.retry } })
     mockCommands.analyzePullRequest.mockResolvedValue(ok(paged(analysis())))
-    await useToastStore().items[0]?.action?.run()
+    await currentFailure?.action?.run()
     expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(REVIEW_HEAD_RESTART_LIMIT + 3)
     expect(store.active.analysis).not.toBeNull()
   })
@@ -1483,7 +1853,194 @@ describe('review analysis store', () => {
     expect(store.active.error).toBe(REVIEW_ANALYSIS_COPY.headRestartLimit)
   })
 
-  it('dismisses a closed review toast and guards its retained Retry action', async () => {
+  it('keeps distinct analysis operations on one review until each operation succeeds', async () => {
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    const operations = ['analysis', 'preferences', 'density', 'expansion'] as const
+    const sources = operations.map(operation => JSON.stringify([operation,
+      operation === 'expansion' ? expansionNodeKey({ kind: 'file', fileId: 'request' }) : null]))
+    for (const [index, source] of sources.entries()) store.active.failures[source] = {
+      message: `${operations[index]} failed`, details: `${operations[index]} detail`, code: 'store',
+      recovery: null, repositoryRefusal: null, repositoryUnavailable: false,
+    }
+    for (const source of sources) store.publishToastFailure({ kind: 'failure', review, headOid,
+      source, retry: async () => {} })
+    // see NGG-1964
+    const key = reviewAnalysisFailureMessageKey(review, store.activeScopeKey, headOid)
+    const entries = useMessagesStore().items.filter(item => item.key.startsWith(key))
+    expect(entries).toHaveLength(operations.length)
+    expect(new Set(entries.map(item => item.id)).size).toBe(operations.length)
+    const retained = new Map(entries.filter(item => !item.key.includes('preferences')).map(item => [item.key, item.id]))
+
+    delete store.active.failures[sources[1]!]
+    store.publishToastFailure({ kind: 'success', review, headOid, source: sources[1] })
+    const remaining = useMessagesStore().items.filter(item => item.key.startsWith(key))
+    expect(remaining).toHaveLength(operations.length - 1)
+    expect(remaining.map(item => item.key)).toEqual([...retained.keys()])
+    expect(remaining.map(item => item.id)).toEqual([...retained.values()])
+    useMessagesStore().dismissKey(remaining[0]!.key)
+    store.publishToastFailure({ kind: 'failure', review, headOid, source: sources[2], retry: async () => {} })
+    expect(useMessagesStore().items.filter(item => item.key.startsWith(key))).toHaveLength(operations.length - 2)
+    expect(useMessagesStore().items.some(item => item.key === remaining[0]!.key)).toBe(false)
+  })
+
+  // see NGG-1964
+  it('declares a recovery action for every review failure publisher', async () => {
+    const cases = [
+      { kind: REVIEW_FAILURE_SOURCE.analysis, subject: null },
+      { kind: REVIEW_FAILURE_SOURCE.preferences, subject: null },
+      { kind: REVIEW_FAILURE_SOURCE.density, subject: null },
+      { kind: REVIEW_FAILURE_SOURCE.fileDiff, subject: 'request' },
+      { kind: REVIEW_FAILURE_SOURCE.page, subject: '0' },
+      { kind: REVIEW_FAILURE_SOURCE.expansion, subject: expansionNodeKey({ kind: 'file', fileId: 'request' }) },
+    ] as const
+    const publishers = Object.values(REVIEW_FAILURE_SOURCE)
+    expect(publishers.length).toBeGreaterThan(0)
+    expect(new Set(cases.map(item => item.kind))).toEqual(new Set(publishers))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    for (const entry of cases) {
+      const source = JSON.stringify([entry.kind, entry.subject])
+      store.active.failures[source] = {
+        message: `${entry.kind} failed`, details: `${entry.kind} detail`, code: 'store',
+        recovery: null, repositoryRefusal: null, repositoryUnavailable: false,
+      }
+      store.publishToastFailure({ kind: 'failure', review, headOid, source, retry: async () => {} })
+    }
+    const entries = useMessagesStore().items.filter(item => item.failure?.kind === 'review-analysis')
+    expect(entries).toHaveLength(cases.length)
+    expect(entries.map(item => item.action?.label)).toEqual(cases.map(() => REVIEW_ANALYSIS_COPY.retry))
+  })
+
+  // see NGG-1964
+  it('requires every review failure publication site to declare its own retry', () => {
+    const text = readFileSync(resolve(process.cwd(), 'src/stores/reviewAnalysis.ts'), 'utf8')
+    const source = ts.createSourceFile('reviewAnalysis.ts', text, ts.ScriptTarget.Latest, true)
+    const publishers: ts.ObjectLiteralExpression[] = []
+    const visit = (node: ts.Node): void => {
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
+        && node.expression.name.text === 'publishToastFailure') {
+        const argument = node.arguments[0]
+        if (argument !== undefined && ts.isObjectLiteralExpression(argument)
+          && argument.properties.some(property => ts.isPropertyAssignment(property)
+            && property.name.getText(source) === 'kind' && ts.isStringLiteral(property.initializer)
+            && property.initializer.text === 'failure')) publishers.push(argument)
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(source)
+    // see NGG-1964
+    expect(publishers).toHaveLength(13)
+    const missing = publishers.filter(publisher => !publisher.properties.some(property =>
+      ts.isPropertyAssignment(property) && property.name.getText(source) === 'retry'))
+    expect(missing).toEqual([])
+  })
+
+  it('retries a failed preference read and dismisses only that unit on success', async () => {
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
+    mockCommands.getReviewDensity.mockRejectedValueOnce(new ReviewAnalysisApiError({
+      code: 'transport', message: 'Preference read failed',
+    }))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    const messages = useMessagesStore()
+    expect(messages.items).toHaveLength(1)
+    const entry = messages.items[0]!
+    expect(entry.action?.label).toBe(REVIEW_ANALYSIS_COPY.retry)
+    expect(entry.action?.disabled?.()).toBe(false)
+    const otherKey = 'other-review-unit'
+    messages.add({ key: otherKey, identity: { kind: 'review-analysis', subject: otherKey },
+      failure: { kind: 'review-analysis', repository: review.fullPath }, severity: 'error',
+      source: REVIEW_ANALYSIS_COPY.title, text: 'Other review unit failed', action: {
+        label: REVIEW_ANALYSIS_COPY.retry, run: async () => {},
+      } })
+    await messages.act(entry.id)
+    expect(mockCommands.getReviewDensity).toHaveBeenCalledTimes(2)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.key).toBe(otherKey)
+  })
+
+  // see NGG-1964
+  it.each(['head', 'base'] as const)('retains the old review scope when its %s OID moves', async moved => {
+    const plan = analysis()
+    plan.stacks = [reviewStack({ id: 'first', title: 'First', explanation: '', fileIds: [] })]
+    mockCommands.fixtureAnalysis.mockImplementation(async () => ok(plan))
+    mockCommands.getReviewAnalysisPage.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'transport', message: 'Old scope page failed',
+    } })
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    const oldKey = reviewAnalysisScopeKey(plan.scope)
+    const oldMessage = useMessagesStore().items[0]
+    expect(oldMessage).toBeDefined()
+    const oldFailure = useBackgroundTasksStore().failures.find(failure => failure.kind === 'review-analysis-page')
+    expect(oldFailure).toBeDefined()
+    const nextHead = moved === 'head' ? '3'.repeat(40) : headOid
+    if (moved === 'head') {
+      store.publishToastFailure({ kind: 'success', review, headOid: nextHead,
+        source: JSON.stringify([REVIEW_FAILURE_SOURCE.page, '0']) })
+      expect(useMessagesStore().items.some(item => item.id === oldMessage?.id)).toBe(true)
+    }
+    plan.scope = { ...plan.scope, baseOid: moved === 'base' ? '4'.repeat(40) : plan.scope.baseOid,
+      headOid: nextHead }
+    await store.load(review, nextHead, true)
+    expect(store.records[oldKey]).toBeDefined()
+    expect(useMessagesStore().items.some(item => item.id === oldMessage?.id)).toBe(true)
+    expect(useBackgroundTasksStore().failures.some(failure => failure.id === oldFailure?.id)).toBe(true)
+    expect(store.active.manifest?.scope).toEqual(plan.scope)
+  })
+
+  it('keeps a failed page in both surfaces when another review scope succeeds', async () => {
+    const plan = analysis()
+    plan.stacks = [reviewStack({ id: 'first', title: 'First', explanation: '', fileIds: [] })]
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+    mockCommands.getReviewAnalysisPage.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'transport', message: 'Scope A page failed',
+    } })
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    const messages = useMessagesStore()
+    const tasks = useBackgroundTasksStore()
+    expect(messages.items).toHaveLength(1)
+    expect(tasks.failures).toHaveLength(1)
+    const messageId = messages.items[0]!.id
+    const failureId = tasks.failures[0]!.id
+    const scopeA = reviewAnalysisScopeKey(plan.scope)
+    plan.scope = { ...plan.scope, baseOid: '4'.repeat(baseOid.length) }
+    await store.load(review, headOid, true)
+    expect(store.activeScopeKey).toBe(reviewAnalysisScopeKey(plan.scope))
+    expect(store.activeScopeKey).not.toBe(scopeA)
+    expect(store.active.pages[REVIEW_FIRST_PAGE_ORDINAL]).toBeDefined()
+    expect(messages.items).toMatchObject([{ id: messageId }])
+    expect(tasks.failures).toMatchObject([{ id: failureId }])
+    expect(messages.items).toHaveLength(1)
+    expect(tasks.failures).toHaveLength(1)
+  })
+
+  it('keeps an earlier head analysis failure in both surfaces after a new head succeeds', async () => {
+    const nextHeadOid = '3'.repeat(headOid.length)
+    mockCommands.analyzePullRequest.mockRejectedValueOnce(new ReviewAnalysisApiError({
+      code: 'transport', message: 'Old head analysis failed',
+    })).mockResolvedValueOnce(ok(paged(analysis(nextHeadOid))))
+    const store = useReviewAnalysisStore()
+    await store.retryTrackedAnalysis(review, headOid)
+    const messages = useMessagesStore()
+    const tasks = useBackgroundTasksStore()
+    expect(messages.items).toHaveLength(1)
+    expect(tasks.failures).toHaveLength(1)
+    const messageId = messages.items[0]!.id
+    const failureId = tasks.failures[0]!.id
+    await store.retryTrackedAnalysis(review, nextHeadOid)
+    expect(store.active.analysis?.scope.headOid).toBe(nextHeadOid)
+    expect(messages.items).toMatchObject([{ id: messageId }])
+    expect(tasks.failures).toMatchObject([{ id: failureId }])
+    expect(messages.items).toHaveLength(1)
+    expect(tasks.failures).toHaveLength(1)
+  })
+
+  it('retains a closed review failure and guards its Retry action', async () => {
     mockCommands.analyzePullRequest.mockRejectedValue(new ReviewAnalysisApiError({ code: 'transport', message: 'Connection lost' }))
     const store = useReviewAnalysisStore()
     await store.analyze(review, headOid)
@@ -1493,13 +2050,14 @@ describe('review analysis store', () => {
     expect(useToastStore().items).toHaveLength(1)
 
     store.closeReview(review)
-    expect(useToastStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(1)
+    expect(useMessagesStore().items).toHaveLength(1)
     expect(store.activeReview).toBeNull()
     await toast?.action?.run()
     expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(1)
   })
 
-  it('dismisses the previous review toast and guards its retained Retry action on a PR switch', async () => {
+  it('retains the previous review failure and guards its Retry action on a PR switch', async () => {
     mockCommands.analyzePullRequest.mockRejectedValue(new ReviewAnalysisApiError({ code: 'transport', message: 'Connection lost' }))
     mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
     const store = useReviewAnalysisStore()
@@ -1511,24 +2069,28 @@ describe('review analysis store', () => {
 
     const nextReview = { ...review, number: review.number + 1 }
     await store.load(nextReview, headOid)
-    expect(useToastStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(1)
+    expect(useMessagesStore().items).toHaveLength(1)
     await toast?.action?.run()
     expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(1)
     expect(store.activeReview).toEqual(nextReview)
   })
 
-  it('dismisses an earlier head failure before loading a newer head of the same review', async () => {
+  it('retains an earlier head failure when the next head starts loading', async () => {
     const nextHeadOid = '3'.repeat(headOid.length)
     mockCommands.analyzePullRequest.mockRejectedValue(new ReviewAnalysisApiError({ code: 'transport', message: 'Connection lost' }))
     const store = useReviewAnalysisStore()
     await store.analyze(review, headOid)
     const toast = useToastStore().items[0]
     expect(toast?.action).toBeDefined()
+    const oldId = useMessagesStore().items[0]?.id
 
     let finishLoad!: (value: unknown) => void
     mockCommands.fixtureAnalysis.mockImplementation(() => new Promise(resolve => { finishLoad = resolve }))
     const loading = store.load(review, nextHeadOid)
-    expect(useToastStore().items).toHaveLength(0)
+    // see NGG-1964
+    expect(useMessagesStore().items).toMatchObject([{ id: oldId }])
+    expect(toast?.action?.disabled?.()).toBe(true)
     await toast?.action?.run()
     expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(1)
 
@@ -1536,9 +2098,10 @@ describe('review analysis store', () => {
     await loading
     expect(store.active.analysis?.scope.headOid).toBe(nextHeadOid)
     expect(store.active.error).toBeNull()
+    expect(useMessagesStore().items).toMatchObject([{ id: oldId }])
   })
 
-  it('dismisses a provider failure toast and invalidates Retry when a local review becomes active', async () => {
+  it('retains a provider failure and invalidates Retry when a local review becomes active', async () => {
     mockCommands.fixtureAnalysis.mockResolvedValue(ok(null))
     mockCommands.analyzePullRequest.mockRejectedValue(new ReviewAnalysisApiError({ code: 'transport', message: 'Connection lost' }))
     const pinia = createPinia()
@@ -1561,11 +2124,13 @@ describe('review analysis store', () => {
 
     workspace.activeTabId = localTab.id
     await flushPromises()
-    expect(useToastStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(1)
+    expect(useMessagesStore().items).toHaveLength(1)
     expect(store.activeReview).toBeNull()
     await toast?.action?.run()
     expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(1)
     wrapper.unmount()
+    expect(useMessagesStore().items).toHaveLength(1)
   })
 
   it('retries analysis after an initial manifest failure without a known head', async () => {
@@ -1634,6 +2199,28 @@ describe('review analysis store', () => {
     expect(canvas.text()).not.toContain(REVIEW_ANALYSIS_COPY.retry)
   })
 
+  it('keeps one analysis failure through manifest success until its progress read succeeds', async () => {
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
+    let finishProgress!: (value: unknown) => void
+    mockCommands.getReviewPrecomputeProgress.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'store', message: 'First progress failure',
+    } }).mockImplementationOnce(() => new Promise(resolve => { finishProgress = resolve }))
+      .mockResolvedValue(ok(null))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    const messages = useMessagesStore()
+    expect(messages.items).toHaveLength(1)
+    const id = messages.items[0]!.id
+    const second = store.load(review, headOid, true)
+    await vi.waitFor(() => expect(mockCommands.getReviewPrecomputeProgress).toHaveBeenCalledTimes(2))
+    expect(messages.items).toMatchObject([{ id, count: 1, failure: { code: 'store' } }])
+    finishProgress({ status: 'error', error: { code: 'transport', message: 'Second progress failure' } })
+    await second
+    expect(messages.items).toMatchObject([{ id, count: 2, failure: { code: 'transport' } }])
+    await store.load(review, headOid, true)
+    expect(messages.items).toHaveLength(0)
+  })
+
   it('renews the retry action when an identical analysis failure repeats', async () => {
     mockCommands.analyzePullRequest.mockResolvedValue({ status: 'error', error: { code: 'store', message: 'Read failed' } })
     const store = useReviewAnalysisStore()
@@ -1647,7 +2234,9 @@ describe('review analysis store', () => {
     expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(2)
     expect(messages.items).toHaveLength(1)
     store.requestGeneration += 1
-    store.publishToastFailure({ kind: 'failure', review, headOid })
+    // see NGG-1964
+    store.publishToastFailure({ kind: 'failure', review, headOid,
+      retry: () => store.retryTrackedAnalysis(review, headOid) })
     expect(messages.items).toHaveLength(1)
     expect(messages.items[0]?.action?.disabled?.()).toBe(false)
 
@@ -1700,13 +2289,10 @@ describe('review analysis store', () => {
     expect(store.active.repositoryUnavailable).toBe(true)
     expect(store.active.pageErrors[REVIEW_FIRST_PAGE_ORDINAL]).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
     expect(store.active.pageErrors[REVIEW_SECOND_PAGE_ORDINAL]).toBe(REVIEW_ANALYSIS_COPY.invalidPayload)
-    expect(useMessagesStore().items).toMatchObject([{
-      failure: { kind: 'review-analysis', code: 'repository_not_in_session' },
-      text: REVIEW_REPOSITORY_UNAVAILABLE,
-      detail: 'Repository grant lost',
-      action: { label: REVIEW_ANALYSIS_COPY.linkLocalRepository },
-    }])
-    expect(useToastStore().items).toHaveLength(1)
+    expect(useMessagesStore().items).toHaveLength(plan.stacks.length)
+    expect(useMessagesStore().items.map(item => item.failure?.code).sort())
+      .toEqual(['repository_not_in_session', 'validation'])
+    expect(useToastStore().items).toHaveLength(plan.stacks.length)
     const steps: string[] = []
     store.setRecoveryHandlers({
       linkLocalRepository: async () => {
@@ -1721,7 +2307,7 @@ describe('review analysis store', () => {
       reanalyzed = true
       return ok(paged(plan))
     })
-    await useMessagesStore().items[0]?.action?.run()
+    await store.recoverFailure()
     expect(steps).toEqual(['link', 'reanalyze'])
     expect(mockCommands.analyzePullRequest).toHaveBeenCalledOnce()
     expect(Object.keys(store.active.pageErrors)).toHaveLength(0)
@@ -1729,7 +2315,7 @@ describe('review analysis store', () => {
     expect(useMessagesStore().items).toHaveLength(0)
   })
 
-  it('keeps one failure message when reanalysis fails after repository linking', async () => {
+  it('keeps the failed page beside a later reanalysis failure', async () => {
     const plan = analysis()
     plan.stacks = ['first', 'second'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))
     mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
@@ -1756,31 +2342,29 @@ describe('review analysis store', () => {
     mockCommands.analyzePullRequest.mockResolvedValue({
       status: 'error', error: { code: 'store', message: 'Reanalysis failed' },
     })
-    await useMessagesStore().items[0]?.action?.run()
+    await store.recoverFailure()
     expect(linked).toBe(true)
     expect(mockCommands.analyzePullRequest).toHaveBeenCalledOnce()
     expect(store.active.error).toBe(REVIEW_ANALYSIS_COPY.storageFailed)
     expect(store.active.manifest).toBeNull()
-    expect(useMessagesStore().items).toMatchObject([{
-      failure: { kind: 'review-analysis', code: 'store' },
-      action: { label: REVIEW_ANALYSIS_COPY.retry },
-    }])
-    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items).toHaveLength(2)
+    expect(useMessagesStore().items.map(item => item.failure?.code).sort()).toEqual(['store', 'validation'])
   })
 
   const mixedPageFailures: ReadonlyArray<{
     name: string
     recoveries: readonly ReviewPageRecovery[]
     action: ReviewAnalysisRecovery
+    visiblePages: readonly number[]
   }> = [
-    { name: 'retry and sync', recoveries: ['retry', 'syncAndRetry'], action: 'syncAndRetry' },
-    { name: 'retry and link', recoveries: ['retry', 'linkLocalRepository'], action: 'linkLocalRepository' },
-    { name: 'retry, sync and link', recoveries: ['retry', 'syncAndRetry', 'linkLocalRepository'], action: 'linkLocalRepository' },
-    { name: 'distant retry, sync and link pages', recoveries: ['retry', 'syncAndRetry', 'linkLocalRepository', 'retry', 'retry'], action: 'linkLocalRepository' },
-    { name: 'retry, sync, link and reanalyze', recoveries: ['retry', 'syncAndRetry', 'linkLocalRepository', 'reanalyze'], action: 'linkLocalRepository' },
+    { name: 'retry and sync', recoveries: ['retry', 'syncAndRetry'], action: 'syncAndRetry', visiblePages: [0, 1] },
+    { name: 'retry and link', recoveries: ['retry', 'linkLocalRepository'], action: 'linkLocalRepository', visiblePages: [0, 1] },
+    { name: 'retry, sync and link', recoveries: ['retry', 'syncAndRetry', 'linkLocalRepository'], action: 'linkLocalRepository', visiblePages: [0, 1, 2] },
+    { name: 'distant retry, sync and link pages', recoveries: ['retry', 'syncAndRetry', 'linkLocalRepository', 'retry', 'retry'], action: 'linkLocalRepository', visiblePages: [1, 2, 3, 4] },
+    { name: 'retry, sync, link and reanalyze', recoveries: ['retry', 'syncAndRetry', 'linkLocalRepository', 'reanalyze'], action: 'linkLocalRepository', visiblePages: [0, 1, 3] },
   ] as const
 
-  it.each(mixedPageFailures)('resolves every failed page after $name recovery', async ({ recoveries, action }) => {
+  it.each(mixedPageFailures)('resolves every failed page after $name recovery', async ({ recoveries, action, visiblePages }) => {
     const plan = analysis()
     plan.stacks = recoveries.map((_, ordinal) => reviewStack({
       id: `stack-${ordinal}`, title: `Stack ${ordinal}`, explanation: '', fileIds: [],
@@ -1827,12 +2411,15 @@ describe('review analysis store', () => {
       return ok(paged(plan))
     })
     store.setRecoveryHandlers({ linkLocalRepository, syncAndRetry })
-    const messages = useMessagesStore().items
-    expect(messages).toHaveLength(1)
-    expect(messages[0]?.action?.label).toBe(action === 'linkLocalRepository'
-      ? REVIEW_ANALYSIS_COPY.linkLocalRepository : REVIEW_RECOVERY_COPY.syncAndRetry)
-    expect(messages[0]?.action?.disabled?.()).toBe(false)
-    await messages[0]?.action?.run()
+    const recoverFailure = vi.spyOn(store, 'recoverFailure')
+    const messages = useMessagesStore()
+    expect(messages.items).toHaveLength(recoveries.length)
+    const recoveryMessage = messages.items.find(message => message.action?.label === (action === 'linkLocalRepository'
+      ? REVIEW_ANALYSIS_COPY.linkLocalRepository : REVIEW_RECOVERY_COPY.syncAndRetry))
+    expect(recoveryMessage).toBeDefined()
+    expect(recoveryMessage?.action?.disabled?.()).toBe(false)
+    await messages.act(recoveryMessage!.id)
+    expect(recoverFailure).toHaveBeenCalledOnce()
     expect(steps).toEqual([
       ...(recoveries.includes('linkLocalRepository') ? ['link'] : []),
       ...(recoveries.includes('syncAndRetry') ? ['sync'] : []),
@@ -1844,8 +2431,8 @@ describe('review analysis store', () => {
     expect(attempts.length).toBeGreaterThan(0)
     expect(attempts.every(count => count >= 2)).toBe(true)
     expect(Object.keys(store.active.pageErrors)).toHaveLength(0)
-    expect(Object.keys(store.active.pages)).toHaveLength(Math.min(recoveries.length,
-      recoveries.includes('reanalyze') ? REVIEW_PAGE_WINDOW_RADIUS + 1 : REVIEW_PAGE_WINDOW_RADIUS * 2 + 1))
+    // see NGG-1964
+    expect(Object.keys(store.active.pages).map(Number)).toEqual(visiblePages)
     expect(useMessagesStore().items).toHaveLength(0)
   })
 
@@ -1950,6 +2537,7 @@ describe('review analysis store', () => {
     await store.load(review, headOid)
     store.publishToastFailure({ kind: 'mount' })
     expect(useMessagesStore().items).toMatchObject([{ text: REVIEW_ANALYSIS_COPY.storageFailed, detail: cause }])
+    expect(useMessagesStore().items[0]?.failure?.code).toBe('store')
     expect(useToastStore().items).toHaveLength(1)
     expect(useToastStore().items[0]?.details).toBe(cause)
   })
@@ -1992,11 +2580,19 @@ describe('reviewAnalysisMessage', () => {
       ['validation', REVIEW_ANALYSIS_COPY.invalidPayload],
       ['store', REVIEW_ANALYSIS_COPY.storageFailed],
       ['transport', REVIEW_ANALYSIS_COPY.connectionFailed],
-      ['busy', REVIEW_ANALYSIS_COPY.busyFailed],
       ['provider', REVIEW_ANALYSIS_COPY.providerFailed],
     ] as const) {
       expect(reviewAnalysisMessage(new ReviewAnalysisApiError({ code, message: 'internal table name' })).message).toBe(message)
     }
+    useMessagesStore().add({ key: 'busy-review-plan', failure: { kind: 'review-analysis', code: INDEX_BUSY_ERROR_CODE },
+      severity: 'error', source: REVIEW_ANALYSIS_COPY.title, text: REVIEW_ANALYSIS_COPY.busyFailed,
+      action: { label: REVIEW_ANALYSIS_COPY.retry, run: async () => {} } })
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.action).toBeDefined()
+    expect(useToastStore().items).toHaveLength(1)
+    useMessagesStore().dismissKey('busy-review-plan')
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
     expect(captureVariants).not.toContain('somethingElse')
     expect(reviewAnalysisMessage(captureRefusal('somethingElse')))
       .toEqual({ message: REVIEW_ANALYSIS_COPY.providerFailed, recovery: null })
@@ -2088,7 +2684,6 @@ function mountAnalysisSurfaces(pinia: ReturnType<typeof createPinia>) {
           analysis: store.active.analysis,
           density: store.active.density,
           error: store.active.error,
-          recovery: store.active.recovery,
           repositoryUnavailable: store.active.repositoryUnavailable,
         }),
         h(GcReviewConstellation, {
@@ -2103,7 +2698,8 @@ function mountAnalysisSurfaces(pinia: ReturnType<typeof createPinia>) {
   return mount(harness, { global: { plugins: [pinia] } })
 }
 
-it.each(['load', 'analyze'] as const)('restores both analysis surfaces when %s reaches a reused repository', async action => {
+// see NGG-1964
+it.each(['load', 'analyze'] as const)('retains a failed file diff across %s until that diff succeeds', async action => {
   const pinia = createPinia()
   setActivePinia(pinia)
   const plan = visibleDiffAnalysis()
@@ -2123,9 +2719,16 @@ it.each(['load', 'analyze'] as const)('restores both analysis surfaces when %s r
 
   await store[action](review, headOid)
   await flushPromises()
+  expect(store.active.repositoryUnavailable).toBe(true)
+  expect(wrapper.find('.review-analysis-empty').exists()).toBe(true)
+  expect(wrapper.find('.review-rail').exists()).toBe(false)
+  expect(useMessagesStore().items.filter(item => item.failure?.code === 'repository_not_in_session')).toHaveLength(1)
+  await store.ensureFileDiff('a', true)
+  await flushPromises()
   expect(store.active.repositoryUnavailable).toBe(false)
   expect(wrapper.find('.review-analysis-empty').exists()).toBe(false)
   expect(wrapper.find('.review-rail').exists()).toBe(true)
+  expect(useMessagesStore().items.filter(item => item.failure?.code === 'repository_not_in_session')).toHaveLength(0)
   wrapper.unmount()
 })
 
@@ -2144,18 +2747,16 @@ it('keeps both surfaces hidden while any file diff has a repository failure', as
   await store.ensureFileDiff('a')
   await store.ensureFileDiff('b')
   await flushPromises()
-  expect(useMessagesStore().items).toMatchObject([{
-    failure: { kind: 'review-analysis', code: 'repository_not_in_session' },
-    text: REVIEW_REPOSITORY_UNAVAILABLE,
-    detail: 'Repository grant lost',
-  }])
+  expect(useMessagesStore().items).toHaveLength(2)
+  expect(useMessagesStore().items.map(item => item.failure?.code).sort())
+    .toEqual(['repository_not_in_session', 'transport'])
   expect(store.active.error).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
   expect(store.active.errorDetails).toBe('Repository grant lost')
   expect(store.active.recovery).toBe('linkLocalRepository')
   expect(store.active.repositoryUnavailable).toBe(true)
   const panel = wrapper.getComponent(GcReviewAnalysisPanel)
   const constellation = wrapper.getComponent(GcReviewConstellation)
-  const failureMessage = useMessagesStore().items[0]
+  const failureMessage = useMessagesStore().items.find(item => item.failure?.code === 'repository_not_in_session')
   expect(failureMessage?.action?.label).toBe(REVIEW_ANALYSIS_COPY.linkLocalRepository)
   expect(failureMessage?.action?.disabled?.()).toBe(true)
   expect(panel.find('.review-analysis-empty button').exists()).toBe(false)
@@ -2167,9 +2768,11 @@ it('keeps both surfaces hidden while any file diff has a repository failure', as
 
   await store.ensureFileDiff('b', true)
   expect(store.active.repositoryUnavailable).toBe(true)
+  expect(useMessagesStore().items.filter(item => item.failure?.kind === 'review-analysis')).toHaveLength(1)
   await store.ensureFileDiff('a', true)
   await flushPromises()
   expect(store.active.repositoryUnavailable).toBe(false)
+  expect(useMessagesStore().items.filter(item => item.failure?.kind === 'review-analysis')).toHaveLength(0)
   expect(wrapper.find('.review-analysis-empty').exists()).toBe(false)
   expect(wrapper.find('.review-rail').exists()).toBe(true)
   wrapper.unmount()
@@ -2216,11 +2819,12 @@ it('hides retained cards and offers repository linking when a page load loses th
   expect(store.active.error).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
   expect(store.active.errorDetails).toBe('Page grant lost')
   expect(store.active.recovery).toBe('linkLocalRepository')
-  expect(useMessagesStore().items[0]?.action?.label).toBe(REVIEW_ANALYSIS_COPY.linkLocalRepository)
+  const repositoryFailure = useMessagesStore().items.find(item => item.failure?.code === 'repository_not_in_session')
+  expect(repositoryFailure?.action?.label).toBe(REVIEW_ANALYSIS_COPY.linkLocalRepository)
   const linkLocalRepository = vi.fn(async () => {})
   store.setRecoveryHandlers({ linkLocalRepository, syncAndRetry: vi.fn(async () => {}) })
-  expect(useMessagesStore().items[0]?.action?.disabled?.()).toBe(false)
-  await useMessagesStore().items[0]?.action?.run()
+  expect(repositoryFailure?.action?.disabled?.()).toBe(false)
+  await repositoryFailure?.action?.run()
   expect(linkLocalRepository).toHaveBeenCalledOnce()
   expect(mockCommands.analyzePullRequest).not.toHaveBeenCalled()
   expect(panel.emitted('linkRepository')).toBeUndefined()
@@ -2287,6 +2891,48 @@ it('bounds resident scopes and releases a closed review tab', async () => {
   expect(Object.keys(store.records).length).toBeLessThanOrEqual(REVIEW_RECORD_LIMIT)
 })
 
+it('releases a failed closed scope while retaining only its unresolved unit', async () => {
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(visibleDiffAnalysis()))
+  mockCommands.getReviewFileDiff.mockResolvedValue(ok(diffFile({ kind: 'treeToTree', oldSha: baseOid, newSha: headOid })))
+  const store = useReviewAnalysisStore()
+  await store.load(review, headOid)
+  await store.ensureFileDiff('a')
+  const scopeKey = store.activeScopeKey
+  expect(scopeKey).not.toBeNull()
+  if (scopeKey === null) throw new Error('Active review scope is missing')
+  const resident = store.records[scopeKey]
+  expect(resident?.manifest).not.toBeNull()
+  expect(resident?.fileDiffs.a).toBeDefined()
+  resident!.pages = {}
+  mockCommands.getReviewAnalysisPage.mockResolvedValueOnce({ status: 'error', error: {
+    code: 'transport', message: 'Page unavailable',
+  } })
+  await store.requestPage(0, true, true)
+  const failures = useBackgroundTasksStore().failures.filter(task => task.kind === 'review-analysis-page')
+  const messages = useMessagesStore().items.filter(item => item.identity.kind === 'review-analysis')
+  expect(failures).toHaveLength(1)
+  expect(messages).toHaveLength(1)
+  const tabs = useReviewTabsStore()
+  tabs.register('failed-review-tab', review)
+  tabs.close('failed-review-tab')
+  expect(store.records[scopeKey]).toBeUndefined()
+  expect(resident?.manifest).toBeNull()
+  expect(resident?.analysis).toBeNull()
+  expect(resident?.pages).toEqual({})
+  expect(resident?.fileDiffs).toEqual({})
+  expect(resident?.pageErrors).toEqual({})
+  expect(resident?.failures).toEqual({})
+  expect(Object.keys(store.failureScopes)).toEqual([messages[0]!.key])
+  expect(useBackgroundTasksStore().failures.filter(task => task.kind === 'review-analysis-page')).toHaveLength(1)
+  expect(useMessagesStore().items.filter(item => item.identity.kind === 'review-analysis')).toHaveLength(1)
+  expect(messages[0]?.action?.disabled?.()).toBe(true)
+  await store.load(review, headOid)
+  expect(store.active.pages[0]).toBeDefined()
+  expect(useBackgroundTasksStore().failures.filter(task => task.kind === 'review-analysis-page')).toHaveLength(0)
+  expect(useMessagesStore().items.filter(item => item.identity.kind === 'review-analysis')).toHaveLength(0)
+  expect(Object.keys(store.failureScopes)).toHaveLength(0)
+})
+
 it('ignores a late page response after its scope is evicted', async () => {
   const scopeCount = REVIEW_RECORD_LIMIT + 1
   const reviews = Array.from({ length: scopeCount }, (_, index) => ({ ...review, number: index + 1 }))
@@ -2319,6 +2965,55 @@ it('ignores a late page response after its scope is evicted', async () => {
   expect(firstRecord?.pages).toEqual({})
   expect(store.records[firstKey]).toBe(replacement)
   expect(store.records[firstKey]?.pages[0]).toBe(replacementPage)
+})
+
+// see NGG-1964
+it.each(['message', 'background'] as const)('retries a retained distant page through its %s entry after the cache fills', async retrySurface => {
+  const contexts = Array.from({ length: REVIEW_RECORD_LIMIT + 1 }, (_, index) => ({ ...review, number: index + 1 }))
+  mockCommands.fixtureAnalysis.mockImplementation(async (context: WorkspaceReview) => {
+    const plan = analysis()
+    plan.scope.pullRequestId = String(context.number)
+    plan.stacks = ['first', 'second', 'third'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))
+    return ok(plan)
+  })
+  const store = useReviewAnalysisStore()
+  const first = contexts[0]!
+  await store.load(first, headOid)
+  const failedOrdinal = REVIEW_PAGE_WINDOW_RADIUS + 1
+  mockCommands.getReviewAnalysisPage.mockResolvedValueOnce({ status: 'error', error: {
+    code: 'transport', message: 'Evicted page unavailable',
+  } })
+  await store.requestPage(failedOrdinal)
+  const messages = useMessagesStore()
+  const tasks = useBackgroundTasksStore()
+  expect(messages.items).toHaveLength(1)
+  expect(tasks.failures.filter(failure => failure.kind === 'review-analysis-page')).toHaveLength(1)
+  const messageId = messages.items[0]!.id
+  const failureId = tasks.failures.find(failure => failure.kind === 'review-analysis-page')!.id
+  const messageKey = messages.items[0]!.key
+  const scopeKey = reviewAnalysisScopeKey({ ...analysis().scope, pullRequestId: String(first.number) })
+
+  for (const context of contexts.slice(1)) await store.load(context, headOid)
+  expect(Object.keys(store.records)).toHaveLength(REVIEW_RECORD_LIMIT)
+  // see NGG-1964
+  expect(store.records[scopeKey]?.pageErrors[failedOrdinal]).toBeDefined()
+  expect(messages.items).toMatchObject([{ id: messageId, key: messageKey }])
+  expect(tasks.failures.find(failure => failure.id === failureId)).toBeDefined()
+
+  await store.load(first, headOid)
+  expect(store.active.pages[failedOrdinal]).toBeUndefined()
+  expect(messages.items[0]?.action?.disabled?.()).toBe(false)
+  expect(tasks.failures.find(failure => failure.id === failureId)?.retry?.available()).toBe(true)
+  const previousRequests = mockCommands.getReviewAnalysisPage.mock.calls.length
+  if (retrySurface === 'message') await messages.act(messageId)
+  else {
+    tasks.retry(failureId)
+    await vi.waitFor(() => expect(store.active.pages[failedOrdinal]).toBeDefined())
+  }
+  expect(mockCommands.getReviewAnalysisPage.mock.calls.slice(previousRequests)).toEqual([[first, failedOrdinal, expect.anything()]])
+  expect(store.active.pages[failedOrdinal]).toBeDefined()
+  expect(messages.items.filter(item => item.key === messageKey)).toHaveLength(0)
+  expect(tasks.failures.filter(failure => failure.id === failureId)).toHaveLength(0)
 })
 
 it('keeps a bounded page window across a 3,145-file, 300-stack review and retries one failed page', async () => {
@@ -2418,13 +3113,14 @@ it('ends a pending stack page task on PR switch and drops its late progress', as
   const describe = vi.spyOn(tasks, 'describe')
   mockCommands.getReviewAnalysisManifest.mockImplementationOnce(() => new Promise(() => {}))
   void store.load({ ...review, number: review.number + 1 }, headOid)
-  expect(tasks.tasks.some(candidate => candidate.id === task?.id)).toBe(false)
+  expect(tasks.tasks.some(candidate => candidate.id === task?.id && candidate.outcome === null)).toBe(false)
+  expect(tasks.completed.some(candidate => candidate.id === task?.id && candidate.outcome === 'cancelled')).toBe(true)
   expect(store.records[reviewAnalysisScopeKey(plan.scope)]?.pageLoading[0]).toBeUndefined()
   channel.onmessage({ phase: 'preparingRepository' })
   expect(describe).not.toHaveBeenCalled()
 })
 
-it('abandons a pending page task after its provider account is removed', async () => {
+it('cancels pending page tasks after their provider account is removed', async () => {
   const plan = analysis()
   plan.stacks = [0, 1].map(index => reviewStack({ id: `test-stack-${index}`, title: `Test stack ${index}`, explanation: '', fileIds: [] }))
   plan.fileTree = plan.stacks.map(stack => ({ stackId: stack.id, tree: { branches: [] } }))
@@ -2450,7 +3146,8 @@ it('abandons a pending page task after its provider account is removed', async (
   mockCommands.getReviewAnalysisManifest.mockImplementationOnce(() => new Promise(() => {}))
   void store.load({ ...review, number: review.number + 1 }, headOid)
 
-  expect(tasks.tasks.filter(candidate => candidate.kind === 'review-analysis-page')).toHaveLength(0)
+  expect(tasks.tasks.filter(candidate => candidate.kind === 'review-analysis-page' && candidate.outcome === null)).toHaveLength(0)
+  expect(tasks.completed.filter(candidate => candidate.kind === 'review-analysis-page' && candidate.outcome === 'cancelled')).toHaveLength(2)
 })
 
 it('evicts pages with drafts while retaining draft anchors for a revisited stack', async () => {
@@ -2749,6 +3446,213 @@ it('keeps the toast when the first of two failed pages is retried successfully',
   expect(store.active.pageErrors[REVIEW_SECOND_PAGE_ORDINAL]).toBeDefined()
   expect(useToastStore().items).toHaveLength(1)
   expect(useToastStore().items[0]?.action?.disabled?.()).toBe(false)
+})
+
+it('keeps each failed page in Messages and Background jobs until that page recovers', async () => {
+  const plan = analysis()
+  plan.stacks = ['first', 'second'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+  mockCommands.getReviewAnalysisPage.mockResolvedValue({ status: 'error', error: { code: 'transport', message: 'Page unavailable' } })
+
+  const store = useReviewAnalysisStore()
+  const tasks = useBackgroundTasksStore()
+  await store.load(review, headOid)
+  const failed = tasks.failures.filter(task => task.kind === 'review-analysis-page')
+  expect(failed).toHaveLength(2)
+  expect(new Set(failed.map(task => task.identityKey)).size).toBe(plan.stacks.length)
+  const pageMessages = useMessagesStore().items.filter(item => item.failure?.kind === 'review-analysis')
+  expect(pageMessages).toHaveLength(plan.stacks.length)
+  expect(new Set(pageMessages.map(item => item.identity.subject)).size).toBe(plan.stacks.length)
+  expect(pageMessages.map(item => item.action?.label)).toEqual([
+    REVIEW_ANALYSIS_COPY.retry, REVIEW_ANALYSIS_COPY.retry,
+  ])
+
+  mockCommands.getReviewAnalysisPage.mockImplementation(async (_review, ordinal: number) => ok(pages[ordinal]))
+  await useMessagesStore().act(pageMessages[0]!.id)
+  expect(tasks.failures.filter(task => task.kind === 'review-analysis-page')).toMatchObject([
+    { identityKey: failed.find(task => task.detail?.includes('Stack 2 of 2'))?.identityKey },
+  ])
+  expect(tasks.failures.filter(task => task.kind === 'review-analysis-page')).toHaveLength(1)
+  const remainingMessages = useMessagesStore().items.filter(item => item.failure?.kind === 'review-analysis')
+  expect(remainingMessages).toHaveLength(1)
+  expect(remainingMessages[0]?.key).toBe(pageMessages[1]?.key)
+  await store.requestPage(REVIEW_SECOND_PAGE_ORDINAL, true)
+  expect(tasks.failures.filter(task => task.kind === 'review-analysis-page')).toHaveLength(0)
+  expect(useMessagesStore().items.filter(item => item.failure?.kind === 'review-analysis')).toHaveLength(0)
+})
+
+it('records a tracked page failure once in Background jobs', async () => {
+  const plan = analysis()
+  plan.stacks = [reviewStack({ id: 'first', title: 'First', explanation: '', fileIds: [] })]
+  mockCommands.analyzePullRequest.mockResolvedValue(ok(paged(plan)))
+  mockCommands.getReviewAnalysisPage.mockResolvedValue({ status: 'error', error: {
+    code: 'transport', message: 'Page unavailable',
+  } })
+  const store = useReviewAnalysisStore()
+  await store.retryTrackedAnalysis(review, headOid)
+  const tasks = useBackgroundTasksStore()
+  const failures = tasks.failures.filter(failure => failure.kind === 'review-analysis-page'
+    || failure.kind === 'review-analysis')
+  expect(failures).toHaveLength(1)
+  expect(failures[0]?.kind).toBe('review-analysis-page')
+  expect(useMessagesStore().items.filter(item => item.failure?.kind === 'review-analysis')).toHaveLength(1)
+  expect(store.active.pageErrors[REVIEW_FIRST_PAGE_ORDINAL]).toBe(REVIEW_ANALYSIS_COPY.connectionFailed)
+})
+
+it('updates one page failure across codes and keeps its message and Background jobs IDs', async () => {
+  const plan = analysis()
+  plan.stacks = [reviewStack({ id: 'first', title: 'First', explanation: '', fileIds: [] })]
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+  mockCommands.getReviewAnalysisPage.mockResolvedValueOnce({ status: 'error', error: {
+    code: 'transport', message: 'Page transport failed',
+  } }).mockResolvedValueOnce({ status: 'error', error: {
+    code: 'provider', message: 'Page provider failed',
+  } }).mockImplementationOnce(async (_review, ordinal: number) => ok(pages[ordinal]))
+  const store = useReviewAnalysisStore()
+  store.publishToastFailure({ kind: 'mount' })
+  await store.load(review, headOid)
+  const messages = useMessagesStore()
+  const tasks = useBackgroundTasksStore()
+  expect(messages.items).toHaveLength(1)
+  expect(tasks.failures).toHaveLength(1)
+  const messageId = messages.items[0]!.id
+  const messageKey = messages.items[0]!.key
+  const failureId = tasks.failures[0]!.id
+  const toastId = useToastStore().items[0]?.id
+  expect(toastId).toBeDefined()
+  await store.requestPage(REVIEW_FIRST_PAGE_ORDINAL, true)
+  expect(messages.items).toMatchObject([{ id: messageId, count: 2, failure: { code: 'provider' } }])
+  expect(messages.items[0]?.key).toBe(messageKey)
+  expect(tasks.failures.map(failure => failure.id)).toEqual([failureId])
+  expect(useToastStore().items).toHaveLength(1)
+  expect(useToastStore().items[0]?.id).not.toBe(toastId)
+  await store.requestPage(REVIEW_FIRST_PAGE_ORDINAL, true)
+  expect(messages.items).toHaveLength(0)
+  expect(tasks.failures).toHaveLength(0)
+  expect(useToastStore().items).toHaveLength(0)
+})
+
+it('publishes an ordinary page failure and dismisses it when that page succeeds', async () => {
+  const plan = analysis()
+  plan.stacks = [reviewStack({ id: 'first', title: 'First', explanation: '', fileIds: [] })]
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+  mockCommands.getReviewAnalysisPage.mockResolvedValueOnce({ status: 'error', error: {
+    code: 'transport', message: 'Page unavailable',
+  } }).mockImplementationOnce(async (_review, ordinal: number) => ok(pages[ordinal]))
+  const store = useReviewAnalysisStore()
+  store.publishToastFailure({ kind: 'mount' })
+
+  await store.load(review, headOid)
+  expect(mockCommands.getReviewAnalysisPage).toHaveBeenCalledTimes(1)
+  expect(useMessagesStore().items).toMatchObject([{ failure: { kind: 'review-analysis', code: 'transport' } }])
+  expect(useBackgroundTasksStore().failures.filter(failure => failure.kind === 'review-analysis-page')).toHaveLength(1)
+
+  await store.requestPage(0, true)
+  expect(useMessagesStore().items).toHaveLength(0)
+  expect(useBackgroundTasksStore().failures.filter(failure => failure.kind === 'review-analysis-page')).toHaveLength(0)
+})
+
+it.each(['manifest reload', 'reanalysis'] as const)('keeps a failed page retry usable across %s until that page succeeds', async operation => {
+  const plan = analysis()
+  plan.stacks = ['first', 'second', 'third'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+  const store = useReviewAnalysisStore()
+  await store.load(review, headOid)
+  const failedOrdinal = REVIEW_PAGE_WINDOW_RADIUS + 1
+  mockCommands.getReviewAnalysisPage.mockResolvedValueOnce({ status: 'error', error: {
+    code: 'transport', message: 'Distant page unavailable',
+  } })
+  await store.requestPage(failedOrdinal)
+  const messages = useMessagesStore()
+  const tasks = useBackgroundTasksStore()
+  expect(messages.items).toHaveLength(1)
+  expect(tasks.failures.filter(failure => failure.kind === 'review-analysis-page')).toHaveLength(1)
+  const messageId = messages.items[0]!.id
+  const failureId = tasks.failures.find(failure => failure.kind === 'review-analysis-page')!.id
+
+  if (operation === 'manifest reload') await store.load(review, headOid, true)
+  else {
+    mockCommands.analyzePullRequest.mockResolvedValue(ok(paged(plan)))
+    await store.analyze(review, headOid)
+  }
+
+  expect(store.active.pageErrors[failedOrdinal]).toBeDefined()
+  expect(store.active.pageRecoveries[failedOrdinal]).toBe('retry')
+  // see NGG-1964
+  expect(messages.items).toMatchObject([{ id: messageId, text: REVIEW_ANALYSIS_COPY.connectionFailed,
+    detail: 'Distant page unavailable' }])
+  expect(messages.items[0]?.action?.disabled?.()).toBe(false)
+  expect(tasks.failures.filter(failure => failure.kind === 'review-analysis-page')).toMatchObject([{ id: failureId }])
+  expect(tasks.failures.find(failure => failure.id === failureId)?.retry?.available()).toBe(true)
+  await messages.act(messageId)
+  expect(store.active.pages[failedOrdinal]).toBeDefined()
+  expect(store.active.pageErrors[failedOrdinal]).toBeUndefined()
+  expect(messages.items).toHaveLength(0)
+  expect(tasks.failures.filter(failure => failure.kind === 'review-analysis-page')).toHaveLength(0)
+})
+
+it('keeps a failed page retry usable after reanalysis fails', async () => {
+  const plan = analysis()
+  plan.stacks = ['first', 'second', 'third'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+  const store = useReviewAnalysisStore()
+  await store.load(review, headOid)
+  const failedOrdinal = REVIEW_PAGE_WINDOW_RADIUS + 1
+  mockCommands.getReviewAnalysisPage.mockResolvedValueOnce({ status: 'error', error: {
+    code: 'transport', message: 'Distant page unavailable',
+  } })
+  await store.requestPage(failedOrdinal)
+  const messages = useMessagesStore()
+  const tasks = useBackgroundTasksStore()
+  expect(messages.items).toHaveLength(1)
+  expect(tasks.failures.filter(failure => failure.kind === 'review-analysis-page')).toHaveLength(1)
+  const pageId = messages.items[0]!.id
+  const failureId = tasks.failures.find(failure => failure.kind === 'review-analysis-page')!.id
+  mockCommands.analyzePullRequest.mockResolvedValue({ status: 'error', error: { code: 'store', message: 'Reanalysis failed' } })
+
+  await store.analyze(review, headOid)
+
+  expect(store.active.manifest).toBeNull()
+  expect(messages.items.find(item => item.id === pageId)?.action?.disabled?.()).toBe(false)
+  expect(tasks.failures.find(failure => failure.id === failureId)?.retry?.available()).toBe(true)
+  await messages.act(pageId)
+  expect(store.active.pages[failedOrdinal]).toBeDefined()
+  expect(messages.items.find(item => item.id === pageId)).toBeUndefined()
+  expect(tasks.failures.find(failure => failure.id === failureId)).toBeUndefined()
+})
+
+it('retries a distant validation page directly after successful reanalysis', async () => {
+  const plan = analysis()
+  plan.stacks = ['first', 'second', 'third'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+  const store = useReviewAnalysisStore()
+  await store.load(review, headOid)
+  const failedOrdinal = REVIEW_PAGE_WINDOW_RADIUS + 1
+  mockCommands.getReviewAnalysisPage.mockResolvedValueOnce({ status: 'error', error: {
+    code: 'validation', message: 'Distant page invalid',
+  } })
+  await store.requestPage(failedOrdinal)
+  const messages = useMessagesStore()
+  const tasks = useBackgroundTasksStore()
+  expect(store.active.pageRecoveries[failedOrdinal]).toBe('reanalyze')
+  expect(messages.items).toHaveLength(1)
+  expect(tasks.failures.filter(failure => failure.kind === 'review-analysis-page')).toHaveLength(1)
+  const messageId = messages.items[0]!.id
+  const failureId = tasks.failures.find(failure => failure.kind === 'review-analysis-page')!.id
+  mockCommands.analyzePullRequest.mockResolvedValue(ok(paged(plan)))
+
+  await store.analyze(review, headOid)
+
+  expect(store.active.pageErrors[failedOrdinal]).toBeDefined()
+  expect(store.active.pageRecoveries[failedOrdinal]).toBe('retry')
+  expect(messages.items).toMatchObject([{ id: messageId }])
+  expect(messages.items[0]?.action?.disabled?.()).toBe(false)
+  expect(tasks.failures.find(failure => failure.id === failureId)).toBeDefined()
+  await messages.act(messageId)
+  expect(store.active.pages[failedOrdinal]).toBeDefined()
+  expect(store.active.pageErrors[failedOrdinal]).toBeUndefined()
+  expect(messages.items).toHaveLength(0)
+  expect(tasks.failures.find(failure => failure.id === failureId)).toBeUndefined()
 })
 
 it('dismisses the toast after the last failed page is retried successfully', async () => {

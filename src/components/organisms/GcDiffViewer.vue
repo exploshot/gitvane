@@ -141,9 +141,7 @@ function selectedRefName(field: 'oldSha' | 'newSha'): string {
         <GcEmptyState v-if="repoPath === null" role="status" data-ui="diff.unavailable" icon="repository" :line="DIFF_COPY.noRepository" />
         <GcEmptyState v-else-if="diffLoadState === 'idle'" icon="fileDiff" :line="DIFF_COPY.idle" />
         <GcRepositoryUnavailableState v-else-if="diffLoadState === 'error' && diffError !== null && isRepositoryPathUnavailableCode(diffError.code)" reason="path" />
-        <GcEmptyState v-else-if="diffLoadState === 'error'" icon="fileDiff" :line="DIFF_COPY.idle">
-          <GcButton data-diff-retry @click="store.loadDiff()">{{ DIFF_COPY.load }}</GcButton>
-        </GcEmptyState>
+        <GcEmptyState v-else-if="diffLoadState === 'error'" icon="fileDiff" :line="DIFF_COPY.idle" />
         <div v-else-if="diffLoadState === 'loading' && diffFileSummaries.length === 0" />
         <GcEmptyState v-else-if="diffFileSummaries.length === 0" data-diff-empty icon="fileDiff" :line="DIFF_COPY.empty" />
         <div v-else class="flex min-w-0 flex-col gap-gc-12">

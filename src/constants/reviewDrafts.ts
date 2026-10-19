@@ -17,6 +17,7 @@ export const REVIEW_DRAFT_COPY = {
   reopen: 'Reopen',
   cancel: 'Cancel',
   addComment: 'Add comment',
+  retryComment: 'Retry comment',
   addCommentAt: (side: 'old' | 'new', line: number) => `Add comment on ${side} line ${line}`,
   addCommentInFile: (side: 'old' | 'new', line: number, path: string) => `Add comment on ${side} line ${line} in ${path}`,
   escapeKey: 'Esc',

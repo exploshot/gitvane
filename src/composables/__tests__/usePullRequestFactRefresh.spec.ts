@@ -129,7 +129,7 @@ describe('PR fact refresh completion', () => {
     host.unmount()
   })
 
-  it('journals distinct passive failures separately without a toast', async () => {
+  it('keeps distinct passive failures for the same account without a toast', async () => {
     const host = mount(Host)
     await flushPromises()
     event.callback?.({ payload: { providerAccountId: accountId, outcome: { syncFailed: { errorCode: 'provider_response' } } } })
@@ -165,6 +165,24 @@ describe('PR fact refresh completion', () => {
       identity: { kind: 'pr-fact-refresh', subject: failureSubject },
       severity: 'error', text: PR_DASHBOARD_COPY.syncError }])
     expect(useToastStore().items).toHaveLength(0)
+    host.unmount()
+  })
+
+  it('dismisses a successful account refresh without clearing a failed sibling', async () => {
+    const host = mount(Host)
+    await flushPromises()
+    event.callback?.({ payload: { providerAccountId: accountId, outcome: 'targetListingFailed' } })
+    event.callback?.({ payload: { providerAccountId: accountId, outcome: { syncFailed: { errorCode: 'transport' } } } })
+    event.callback?.({ payload: { providerAccountId: secondAccountId, outcome: 'targetListingFailed' } })
+    expect(useMessagesStore().items).toHaveLength(3)
+
+    event.callback?.({ payload: { providerAccountId: accountId, outcome: 'succeeded' } })
+    await flushPromises()
+
+    const refreshMessages = useMessagesStore().items.filter(item => item.identity.kind === 'pr-fact-refresh')
+    expect(refreshMessages).toHaveLength(1)
+    expect(refreshMessages[0]?.identity).toEqual({ kind: 'pr-fact-refresh',
+      subject: JSON.stringify([secondAccountId, 'targetListingFailed', null]) })
     host.unmount()
   })
 })

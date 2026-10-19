@@ -35,7 +35,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('NGG-939 per-card request state', () => {
-  it('renders an error only in the failed file and loading only in the active file', async () => {
+  it('keeps failed and loading file previews free of inline states', async () => {
     const analysis = reviewAnalysis({
       scope: {
         providerKind: 'gitHub', providerAccountId: 'account', providerRepositoryId: 'repository',
@@ -82,12 +82,12 @@ describe('NGG-939 per-card request state', () => {
     expect(cards).toHaveLength(2)
     const first = wrapper.get('[data-review-canvas-node="section:first:first"]')
     const second = wrapper.get('[data-review-canvas-node="section:second:second"]')
-    expect(first.get('[data-review-canvas-diff]').attributes('aria-busy')).toBe('false')
+    expect(first.get('[data-review-canvas-diff]').find('.review-canvas-node-diff-content').exists()).toBe(false)
     expect(first.find('[role="status"]').exists()).toBe(false)
     expect(first.text()).not.toContain('First file failed')
     expect(second.find('[role="alert"]').exists()).toBe(false)
-    expect(second.get('[data-review-canvas-diff]').attributes('aria-busy')).toBe('true')
-    expect(second.find('.review-canvas-expanded-pending').exists()).toBe(true)
+    expect(second.get('[data-review-canvas-diff]').find('.review-canvas-node-diff-content').exists()).toBe(false)
+    expect(second.find('.review-canvas-expanded-pending').exists()).toBe(false)
     expect(second.text()).not.toMatch(/Loading/i)
   })
 })

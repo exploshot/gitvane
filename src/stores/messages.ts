@@ -3,8 +3,8 @@ import { computed, ref } from 'vue'
 import { MESSAGE_CLIPBOARD_FAILURE_KEY, MESSAGE_COPY, MESSAGE_DEDUPE_WINDOW_MS, MESSAGE_LIMIT } from '@/constants/messages'
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import { TOAST_COPY, useToastStore, type ToastInput } from '@/stores/toasts'
-import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
-import { isJobSuperseded } from '@/utils/ipcError'
+import { isNonFailureOperation } from '@/utils/ipcError'
+import type { IpcError } from '@/types/generated/bindings'
 
 export type MessageSeverity = 'error' | 'warning' | 'info'
 export type MessageOperationKind = BackgroundTaskKind
@@ -30,22 +30,81 @@ export interface Message extends MessageInput {
   read: boolean
   busy: boolean
 }
+export interface IndexedRangeFailure {
+  repo: string
+  key: string
+  snapshot: string
+  first: number
+  count: number
+  message: string
+  ipc: IpcError | null
+  attempts: number
+  failureId: number | null
+}
 
 function failureIdentity(input: MessageInput): MessageIdentity {
   if (input.identity !== undefined) return input.identity
   const text = input.text.trim().replace(/\s+/g, ' ').toLocaleLowerCase()
-  if (input.failure?.code !== undefined) return { kind: 'message', subject: JSON.stringify([input.failure.code, text]) }
-  if (input.failure === undefined) return { kind: 'message', subject: JSON.stringify([input.severity, text]) }
-  return { kind: 'message', subject: JSON.stringify([input.failure.kind, input.failure.provider ?? null,
-    input.failure.repository ?? null, text]) }
+  if (input.failure !== undefined) return { kind: 'message', subject: JSON.stringify([
+    input.failure.kind, input.key, input.failure.provider ?? null, input.failure.repository ?? null,
+  ]) }
+  if (input.severity === 'error') return { kind: 'message', subject: input.key }
+  return { kind: 'message', subject: JSON.stringify([input.severity, text]) }
+}
+
+function sameFailureScope(previous: Message, input: MessageInput): boolean {
+  if (previous.failure === undefined || input.failure === undefined) {
+    return previous.failure === undefined && input.failure === undefined
+  }
+  return previous.failure.kind === input.failure.kind
+    && previous.failure.provider === input.failure.provider
+    && previous.failure.repository === input.failure.repository
 }
 
 export const useMessagesStore = defineStore('messages', () => {
   const items = ref<Message[]>([])
   const sequence = ref(0)
-  const credentialStoreReported = ref(false)
-  const credentialStoreReportedAccounts = ref<string[]>([])
   const toasts = useToastStore()
+  const indexedRanges = new Map<string, IndexedRangeFailure>()
+  const indexedRangeRetryOwners = new Map<string, Map<symbol, (key: string) => void>>()
+  function rangeIdentity(repo: string, key: string): string {
+    return JSON.stringify([repo, null, key])
+  }
+  function indexedRangeFailures(repo: string): IndexedRangeFailure[] {
+    for (const [identity, range] of indexedRanges) {
+      if (!items.value.some(item => item.identity.kind === 'indexing'
+        && item.identity.subject === rangeIdentity(range.repo, range.key))) indexedRanges.delete(identity)
+    }
+    return [...indexedRanges.values()].filter(range => range.repo === repo)
+  }
+  function indexedRangeFailure(repo: string, key: string): IndexedRangeFailure | undefined {
+    return indexedRangeFailures(repo).find(range => range.key === key)
+  }
+  function rememberIndexedRangeFailure(failure: IndexedRangeFailure): void {
+    indexedRanges.set(rangeIdentity(failure.repo, failure.key), failure)
+  }
+  function resolveIndexedRangeFailure(repo: string, key: string): void {
+    indexedRanges.delete(rangeIdentity(repo, key))
+  }
+  function registerIndexedRangeRetry(repo: string, owner: symbol, retry: (key: string) => void): void {
+    const owners = indexedRangeRetryOwners.get(repo) ?? new Map<symbol, (key: string) => void>()
+    owners.set(owner, retry)
+    indexedRangeRetryOwners.set(repo, owners)
+  }
+  function unregisterIndexedRangeRetry(repo: string, owner: symbol): void {
+    const owners = indexedRangeRetryOwners.get(repo)
+    owners?.delete(owner)
+    if (owners?.size === 0) indexedRangeRetryOwners.delete(repo)
+  }
+  function canRetryIndexedRange(repo: string, key: string): boolean {
+    return indexedRangeFailure(repo, key) !== undefined && (indexedRangeRetryOwners.get(repo)?.size ?? 0) > 0
+  }
+  function retryIndexedRange(repo: string, key: string): void {
+    if (!canRetryIndexedRange(repo, key)) return
+    const owners = indexedRangeRetryOwners.get(repo)
+    const retry = owners === undefined ? undefined : [...owners.values()].at(-1)
+    retry?.(key)
+  }
   const unread = computed(() => ({
     error: items.value.filter(item => !item.read && item.severity === 'error').length,
     warning: items.value.filter(item => !item.read && item.severity === 'warning').length,
@@ -53,26 +112,15 @@ export const useMessagesStore = defineStore('messages', () => {
   }))
 
   function add(input: MessageInput, options: { toast?: boolean } = {}): number {
-    if (isJobSuperseded(input.failure)) return 0
-    if (input.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE) {
-      if (input.identity?.kind === 'provider-account') {
-        if (credentialStoreReportedAccounts.value.includes(input.identity.subject)) {
-          if (input.action === undefined) return 0
-        } else {
-          credentialStoreReportedAccounts.value.push(input.identity.subject)
-          credentialStoreReported.value = true
-        }
-      } else if (input.identity?.kind !== 'review-analysis') {
-        if (credentialStoreReported.value && input.action === undefined) return 0
-        credentialStoreReported.value = true
-      }
-    }
+    if (isNonFailureOperation(input.failure)) return 0
     const timestamp = Date.now()
-    const key = input.key
     const identity = failureIdentity(input)
-    const previous = items.value.find(item => (item.key === key || (input.identity !== undefined || input.failure !== undefined)
-      && item.identity.kind === identity.kind && item.identity.subject === identity.subject)
-      && (input.identity !== undefined || input.failure !== undefined || timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS))
+    const scoped = input.identity !== undefined || input.failure !== undefined || input.severity === 'error'
+    const previous = items.value.find(item => scoped
+      ? item.identity.kind === identity.kind && item.identity.subject === identity.subject
+        && sameFailureScope(item, input)
+        || input.identity === undefined && input.failure === undefined && item.key === input.key
+      : item.key === input.key && timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
     if (previous !== undefined) {
       const sameFailureCode = previous.failure?.code === input.failure?.code
       previous.count += 1
@@ -91,13 +139,20 @@ export const useMessagesStore = defineStore('messages', () => {
         const toast = { key: previous.key, kind: input.severity === 'info' ? 'success' as const : input.severity,
           message: `${input.text} (${MESSAGE_COPY.repeated(previous.count)})`, details: input.detail, action: previous.action,
           journaled: true }
-        if (toasts.items.some(item => item.key === previous.key)) toasts.update(toast)
-        else toasts.show(toast)
+        toasts.show(toast)
       } else toasts.remove(previous.key)
       return previous.id
     }
     const id = ++sequence.value
-    items.value = [...items.value, { ...input, key, identity, id, count: 1, timestamp, read: false, busy: false }].slice(-MESSAGE_LIMIT)
+    const key = scoped && items.value.some(item => item.key === input.key)
+      ? JSON.stringify([input.key, identity.kind, identity.subject, input.failure?.provider ?? null,
+        input.failure?.repository ?? null]) : input.key
+    const next = [...items.value, { ...input, key, identity, id, count: 1, timestamp, read: false, busy: false }]
+    const notices = next.filter(item => item.severity !== 'error' && item.failure === undefined
+      && item.action === undefined)
+    const excess = Math.max(0, notices.length - MESSAGE_LIMIT)
+    const obsolete = new Set(notices.slice(0, excess).map(item => item.id))
+    items.value = next.filter(item => !obsolete.has(item.id))
     if (options.toast !== false) toasts.show({ key, kind: input.severity === 'info' ? 'success' : input.severity,
       message: input.text, details: input.detail, action: input.action, journaled: true })
     return id
@@ -114,12 +169,26 @@ export const useMessagesStore = defineStore('messages', () => {
     items.value = items.value.filter(item => item.key !== key)
     toasts.remove(key)
   }
-  function resetCredentialStoreReportedAccount(connectionId: string): void {
-    credentialStoreReportedAccounts.value = credentialStoreReportedAccounts.value.filter(account => account !== connectionId)
+  function dismissIdentity(identity: MessageIdentity, failure?: MessageFailure): void {
+    const matching = items.value.filter(item => item.identity.kind === identity.kind
+      && item.identity.subject === identity.subject
+      && (failure === undefined ? item.failure === undefined : item.failure !== undefined
+        && item.failure.kind === failure.kind && item.failure.provider === failure.provider
+        && item.failure.repository === failure.repository))
+    for (const item of matching) dismiss(item.id)
+  }
+  function dismissOperation(kind: MessageOperationKind, repoPath: string | null, subject: string | null,
+    identityKey: string | null): void {
+    const matching = items.value.filter(item => item.identity.kind === kind
+      && item.identity.subject === JSON.stringify([repoPath, subject, identityKey]))
+    if (matching.length === 0) return
+    items.value = items.value.filter(item => !matching.includes(item))
+    for (const item of matching) toasts.remove(item.key)
   }
   function clear(): void {
     const removed = items.value
     items.value = []
+    indexedRanges.clear()
     for (const item of removed) {
       toasts.remove(item.key)
       item.onDismiss?.()
@@ -128,6 +197,7 @@ export const useMessagesStore = defineStore('messages', () => {
   async function copyDetail(item: Message): Promise<void> {
     try {
       await navigator.clipboard.writeText(item.detail ?? item.text)
+      dismissKey(MESSAGE_CLIPBOARD_FAILURE_KEY)
     } catch {
       add({ key: MESSAGE_CLIPBOARD_FAILURE_KEY, severity: 'error', source: MESSAGE_COPY.heading, text: MESSAGE_COPY.copyFailed })
     }
@@ -136,12 +206,16 @@ export const useMessagesStore = defineStore('messages', () => {
     const item = items.value.find(message => message.id === id)
     if (item === undefined || item.busy || item.action === undefined || item.action.disabled?.()) return
     item.busy = true
-    try { await item.action.run() }
+    try {
+      await item.action.run()
+      dismissKey(`message-action:${item.key}`)
+    }
     catch (reason: unknown) {
-      if (!isJobSuperseded(reason)) add({ key: `message-action:${item.key}`, severity: 'error', source: item.source, text: TOAST_COPY.actionFailed })
+      if (!isNonFailureOperation(reason)) add({ key: `message-action:${item.key}`, severity: 'error', source: item.source, text: TOAST_COPY.actionFailed })
     }
     finally { item.busy = false }
   }
-  return { items, sequence, credentialStoreReported, credentialStoreReportedAccounts, unread,
-    add, markRead, dismiss, dismissKey, resetCredentialStoreReportedAccount, clear, copyDetail, act }
+  return { items, sequence, unread, add, markRead, dismiss, dismissKey, dismissIdentity, dismissOperation,
+    indexedRangeFailures, indexedRangeFailure, rememberIndexedRangeFailure, resolveIndexedRangeFailure,
+    registerIndexedRangeRetry, unregisterIndexedRangeRetry, canRetryIndexedRange, retryIndexedRange, clear, copyDetail, act }
 })

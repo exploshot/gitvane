@@ -23,7 +23,6 @@ defineProps<{
 defineEmits<{
   'update:runQuery': [value: string]
   'update:ownershipOpen': [value: boolean]
-  retry: []
   'select-run': [runId: AgentRunId]
   'new-task': []
 }>()
@@ -51,18 +50,7 @@ defineEmits<{
                 v-else-if="agentRuns.phase === 'loading'"
                 data-ui="agent-runs.loading"
               />
-              <div
-                v-else-if="agentRuns.phase === 'error'"
-                class="agents-rail-state"
-                data-ui="agent-runs.error"
-              >
-                <GcButton
-                  size="row"
-                  @click="$emit('retry')"
-                >
-                  {{ AGENT_RUN_COPY.retry }}
-                </GcButton>
-              </div>
+              <div v-else-if="agentRuns.phase === 'error'" class="agents-rail-state" data-ui="agent-runs.error" />
               <GcEmptyState
                 v-else-if="agentRuns.phase === 'ready' && runList.length === 0"
                 data-ui="agent-runs.empty"

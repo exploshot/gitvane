@@ -90,7 +90,8 @@ describe('foreign stack import offer priority', () => {
     expect(wrapper.find('[data-stack-import-detection-error]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-import-error]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="stacks.import.confirm"]').exists()).toBe(false)
-    await wrapper.get('[data-stack-retry-import-detection]').trigger('click')
+    expect(wrapper.find('[data-stack-retry-import-detection]').exists()).toBe(false)
+    await store.detectImportable(REPO_PATH)
     await flushPromises()
 
     expect(mocks.previewStackImport).toHaveBeenCalledTimes(3)
@@ -121,7 +122,8 @@ describe('foreign stack import offer priority', () => {
         const wrapper = mount(GcStackImportOffer, { props: { repoPath: REPO_PATH } })
         const messageCount = useMessagesStore().items.length
 
-        await wrapper.get('[data-stack-retry-import-detection]').trigger('click')
+        expect(wrapper.find('[data-stack-retry-import-detection]').exists()).toBe(false)
+        void store.detectImportable(REPO_PATH)
         expect(detect).toHaveBeenCalledTimes(1)
         const latestScan = store.detectImportable(REPO_PATH)
         expect(detect).toHaveBeenCalledTimes(2)
@@ -155,7 +157,7 @@ describe('foreign stack import offer priority', () => {
           expect(wrapper.find('[role="alert"]').exists()).toBe(false)
           expect(wrapper.text()).not.toContain(latestError.message)
           expect(wrapper.text()).not.toContain(entry?.text)
-          expect(wrapper.get<HTMLButtonElement>('[data-stack-retry-import-detection]').element.disabled).toBe(false)
+          expect(entry?.action).toBeDefined()
         }
       },
     )
@@ -175,9 +177,8 @@ describe('foreign stack import offer priority', () => {
     const wrapper = mount(GcStackImportOffer, { props: { repoPath: REPO_PATH } })
     const messageCount = useMessagesStore().items.length
 
-    await wrapper.get('[data-stack-retry-import-detection]').trigger('click')
-    expect(wrapper.get<HTMLButtonElement>('[data-stack-retry-import-detection]').element.disabled).toBe(true)
-    await wrapper.get('[data-stack-retry-import-detection]').trigger('click')
+    expect(wrapper.find('[data-stack-retry-import-detection]').exists()).toBe(false)
+    void store.detectImportable(REPO_PATH)
     expect(detect).toHaveBeenCalledTimes(1)
     const latestScan = store.detectImportable(REPO_PATH)
     await store.detectImportable(`${REPO_PATH}/other`)
@@ -187,7 +188,7 @@ describe('foreign stack import offer priority', () => {
     await flushPromises()
 
     expect(state.importDetectionBusy).toBe(true)
-    expect(wrapper.get<HTMLButtonElement>('[data-stack-retry-import-detection]').element.disabled).toBe(true)
+    expect(wrapper.find('[data-stack-retry-import-detection]').exists()).toBe(false)
     expect(state.importDetectionError?.message).toBe('retry needed')
     newer.reject({ code: 'ipc', message: latestFailureMessage })
     await latestScan
@@ -195,8 +196,8 @@ describe('foreign stack import offer priority', () => {
 
     expect(state.importDetectionBusy).toBe(false)
     expect(state.importDetectionError?.message).toBe(latestFailureMessage)
-    expect(wrapper.get<HTMLButtonElement>('[data-stack-retry-import-detection]').element.disabled).toBe(false)
     const entry = useMessagesStore().items.at(-1)
+    expect(entry?.action).toBeDefined()
     expect(useMessagesStore().items).toHaveLength(messageCount + 1)
     expect(entry?.severity).toBe('error')
     expect(entry?.text).toBe(latestFailureMessage)

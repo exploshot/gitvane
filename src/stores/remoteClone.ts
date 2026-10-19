@@ -57,8 +57,8 @@ export const useRemoteCloneStore = defineStore('remoteClone', {
     },
   },
   actions: {
-    reportStartFailure(error: IpcError): void {
-      useMessagesStore().add({ key: 'clone:remote-start', severity: 'error', source: CLONE_MODAL_COPY.title,
+    reportStartFailure(error: IpcError, sessionId: string, incarnation: string, draft: CloneDraft): void {
+      useMessagesStore().add({ key: JSON.stringify(['clone:remote-start', sessionId, incarnation, draft.url, draft.destination]), severity: 'error', source: CLONE_MODAL_COPY.title,
         text: remoteCloneErrorMessage(error.remoteClone?.code, error.message) })
     },
     reportListenerFailure(): void {
@@ -84,7 +84,7 @@ export const useRemoteCloneStore = defineStore('remoteClone', {
       try {
         const result = await commands.startRemoteClone(sessionId, incarnation, buildCloneRequest(draft))
         if (result.status === 'error') {
-          this.reportStartFailure(result.error)
+          this.reportStartFailure(result.error, sessionId, incarnation, draft)
           return null
         }
         const jobId = result.data.jobId
@@ -95,6 +95,7 @@ export const useRemoteCloneStore = defineStore('remoteClone', {
         }
         const insertedJob = this.jobs[jobId]
         if (insertedJob === undefined) throw new Error(REMOTE_CLONE_COPY.jobInsertMissing)
+        useMessagesStore().dismissKey(JSON.stringify(['clone:remote-start', sessionId, incarnation, draft.url, draft.destination]))
         const taskId = registerCloneBackgroundTask(tasks, insertedJob, `remote:${sessionId}:${incarnation}`, () => {
           void this.cancelClone(jobId).then(accepted => {
             const activeTaskId = this.backgroundTaskIds[jobId]
@@ -112,7 +113,7 @@ export const useRemoteCloneStore = defineStore('remoteClone', {
         }
         return jobId
       } catch (reason: unknown) {
-        this.reportStartFailure(toIpcError(reason, String(reason)))
+        this.reportStartFailure(toIpcError(reason, String(reason)), sessionId, incarnation, draft)
         return null
       } finally {
         this.pendingFrames = {}

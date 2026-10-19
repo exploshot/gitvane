@@ -398,7 +398,7 @@ export function useSubmodules() {
     entries, issues, truncation, listState, listError, load, reload,
     selectedPath, selectedEntry, inspection, inspectState, inspectError, checkout, openable,
     select, clearInspection, issuesFor,
-    subtrees, subtreeComplete, subtreeState, subtreeError,
+    subtrees, subtreeComplete, subtreeState, subtreeError, loadSubtrees,
     isActionPending, actionError, uncancelledJobs,
     initSubmodule, syncSubmoduleUrl, updateSubmoduleToRecordedCommit, removeSubmodule,
     addSubtree, pullSubtree,

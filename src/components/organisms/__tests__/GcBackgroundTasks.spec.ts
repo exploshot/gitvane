@@ -8,6 +8,7 @@ import { listen } from '@tauri-apps/api/event'
 import GcBackgroundTasks from '@/components/organisms/GcBackgroundTasks.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import { BACKGROUND_TASK_ANNOUNCE_MS, BACKGROUND_TASK_COPY, BACKGROUND_TASK_REVEAL_MS } from '@/constants/backgroundTasks'
+import { INDEX_ACTIVITY_OPERATION } from '@/constants/indexedHistory'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 
@@ -41,6 +42,18 @@ function panel(): HTMLElement | null {
 }
 
 describe('GcBackgroundTasks', () => {
+  it('shows pending keychain approval as a waiting background job', async () => {
+    const { tasks, messages, wrapper } = setup()
+    const id = tasks.begin({ kind: 'credential-approval', phase: 'queued', identityKey: 'account-1' })
+    tasks.reveal(id)
+    await nextTick()
+    await wrapper.get(TRIGGER).trigger('click')
+    await nextTick()
+    expect(panel()?.querySelectorAll('[data-ui="background-tasks.queued-task"]')).toHaveLength(1)
+    expect(panel()?.textContent).toContain(BACKGROUND_TASK_COPY.label('credential-approval', null))
+    expect(messages.items).toHaveLength(0)
+  })
+
   it('animates review analysis before measurable progress arrives', async () => {
     const { tasks, wrapper } = setup()
     const id = tasks.begin({ kind: 'review-analysis', phase: 'running' })
@@ -73,7 +86,7 @@ describe('GcBackgroundTasks', () => {
     publish?.({ payload: { ...progress, snapshot: 'two', activityIndexedCount: 0,
       lineIndexedCount: 0 } })
     expect(tasks.tasks).toHaveLength(1)
-    expect(tasks.tasks[0]?.identityKey).toBe('two')
+    expect(tasks.tasks[0]?.identityKey).toBe(INDEX_ACTIVITY_OPERATION)
     publish?.({ payload: { ...progress, snapshot: 'two', activityFailure: 'diff failed' } })
     expect(tasks.tasks).toHaveLength(0)
     expect(messages.items[0]?.text).toBe('diff failed')
@@ -100,6 +113,47 @@ describe('GcBackgroundTasks', () => {
     expect(tasks.tasks).toHaveLength(0)
     expect(tasks.failures).toEqual([expect.objectContaining({ kind: 'indexing', repoPath: '/repo', message: 'Index failed' })])
     expect(messages.items).toEqual([expect.objectContaining({ text: 'Index failed', count: 1 })])
+    wrapper.unmount()
+    vi.mocked(isTauri).mockReturnValue(false)
+  })
+
+  // see NGG-1964
+  it('resolves backend activity without clearing a failed graph startup', async () => {
+    vi.mocked(isTauri).mockReturnValue(true)
+    let publish: ((event: { payload: unknown }) => void) | undefined
+    vi.mocked(listen).mockImplementation(async (_name, handler) => {
+      publish = handler as (event: { payload: unknown }) => void
+      return vi.fn()
+    })
+    const { tasks, messages, wrapper } = setup()
+    await flushPromises()
+    const retry = vi.fn()
+    const firstId = tasks.recordFailure({ kind: 'indexing', repoPath: '/repo' },
+      'Graph failed', retryAlways(retry))
+    expect(tasks.failures).toHaveLength(1)
+    expect(messages.items).toHaveLength(1)
+    const messageId = messages.items[0]!.id
+    const progress = { repoPath: '/repo', snapshot: 'backend-snapshot', totalCount: 1,
+      activityIndexedCount: 0, lineIndexedCount: 0, activityComplete: false,
+      activityCancelled: false, activityFailure: null }
+    publish?.({ payload: progress })
+    expect(tasks.tasks).toHaveLength(1)
+    publish?.({ payload: { ...progress, activityFailure: 'Backend failed' } })
+
+    expect(tasks.failures).toHaveLength(2)
+    expect(messages.items).toHaveLength(2)
+    expect(tasks.failures.find(failure => failure.id === firstId)).toMatchObject({ identityKey: null, message: 'Graph failed' })
+    expect(messages.items.find(item => item.id === messageId)).toMatchObject({ text: 'Graph failed', count: 1 })
+    const activityFailure = tasks.failures.find(failure => failure.identityKey === INDEX_ACTIVITY_OPERATION)
+    expect(activityFailure).toMatchObject({ message: 'Backend failed', retry: null })
+    publish?.({ payload: { ...progress, activityComplete: true } })
+    expect(tasks.failures).toMatchObject([{ id: firstId, message: 'Graph failed' }])
+    expect(messages.items).toMatchObject([{ id: messageId, text: 'Graph failed' }])
+    tasks.retry(firstId)
+    expect(retry).toHaveBeenCalledOnce()
+    tasks.resolveFailure({ kind: 'indexing', repoPath: '/repo', subject: null, identityKey: null })
+    expect(tasks.failures).toHaveLength(0)
+    expect(messages.items).toHaveLength(0)
     wrapper.unmount()
     vi.mocked(isTauri).mockReturnValue(false)
   })

@@ -35,7 +35,7 @@ const {
   runList, matchingRuns, runningCount, queuedCount, attentionCount, currentStep,
   latestUpdateText, metricIsolation, metricThroughput, instructions, authorTitle,
   authorPending, publishPending, authorMessage, returnAvailable,
-  agentCost, isolationLabel, retryAgentRuns, selectRun, loadMoreHistory, openSelectedInWorkbench,
+  agentCost, isolationLabel, selectRun, loadMoreHistory, openSelectedInWorkbench,
   runTitle, runGroup, openSelectedWorktree, viewFlowExecution, openMapFlowExecution,
   returnFromWorkspace, act, startAuthor, publishAuthor,
 } = useAgentWorkspace()
@@ -113,7 +113,7 @@ const detailTabs = AGENT_DETAIL_TABS.map(id => ({ id, label: AGENT_WORKBENCH_COP
           <GcAgentRunRail v-model:run-query="runQuery" v-model:ownership-open="ownershipOpen"
             :agent-runs="agentRuns" :run-list="runList" :matching-runs="matchingRuns"
             :selected-run-id="selectedRunId" :run-title="runTitle" :run-group="runGroup"
-            @retry="retryAgentRuns" @select-run="selectRun" @new-task="taskModalOpen = true" />
+            @select-run="selectRun" @new-task="taskModalOpen = true" />
           <GcSurface variant="island"
             as="main"
             class="agents-main"

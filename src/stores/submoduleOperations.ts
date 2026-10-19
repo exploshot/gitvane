@@ -9,7 +9,7 @@ import {
 } from '@/constants/submodules'
 import { useMessagesStore } from '@/stores/messages'
 import type { MessageInput } from '@/stores/messages'
-import { isJobSuperseded, isSchedulerSaturated } from '@/utils/ipcError'
+import { isJobSuperseded, isNonFailureOperation, isTransientBusy, retryTransientRead } from '@/utils/ipcError'
 import { issueJobId } from '@/utils/jobId'
 import { isSuperseded } from '@/utils/superseded'
 import type { IpcError, JobId, Result, SubmoduleInspection, SubmoduleListing, SubtreeListing } from '@/types/generated/bindings'
@@ -29,7 +29,7 @@ export const useSubmoduleOperationsStore = defineStore('submoduleOperations', ()
   }
 
   function reportFailure(repository: string | null, operation: string, error: IpcError): void {
-    if (isSchedulerSaturated(error)) return
+    if (isNonFailureOperation(error) || isTransientBusy(error)) return
     messages.add({
       key: SUBMODULE_MESSAGE_IDENTITY.failureKey(repository, operation, error.code),
       identity: { kind: SUBMODULE_MESSAGE_IDENTITY.kind,
@@ -72,7 +72,7 @@ export const useSubmoduleOperationsStore = defineStore('submoduleOperations', ()
     run: () => Promise<Result<T, IpcError>>, valid: (value: T) => boolean,
     accepted: (value: T) => void): Promise<Result<T, IpcError>> {
     try {
-      const result = await run()
+      const result = await retryTransientRead(run)
       if (!current() || isSuperseded(result)) return result
       if (result.status === 'error') {
         if (!isJobSuperseded(result.error)) reportFailure(repository, operation, result.error)
@@ -84,6 +84,9 @@ export const useSubmoduleOperationsStore = defineStore('submoduleOperations', ()
         return { status: 'error', error }
       }
       accepted(result.data)
+      for (const message of messages.items) {
+        if (message.key.startsWith(`submodule:${repository}:${operation}:`)) messages.dismiss(message.id)
+      }
       return result
     } catch (reason: unknown) {
       if (current() && !isJobSuperseded(reason)) reportFailure(repository, operation, submoduleError(reason))
@@ -150,6 +153,12 @@ export const useSubmoduleOperationsStore = defineStore('submoduleOperations', ()
   }
 
   function acceptListing(repository: string, listing: SubmoduleListing): void {
+    const activeWarnings = new Set<string>()
+    for (const issue of listing.issues) activeWarnings.add(SUBMODULE_MESSAGE_IDENTITY.issueKey(repository, issue.path, issue.reason))
+    for (const entry of listing.entries) if (entry.presence.kind === 'refused') {
+      activeWarnings.add(SUBMODULE_MESSAGE_IDENTITY.presenceKey(repository, entry.path))
+    }
+    if (listing.truncation !== null) activeWarnings.add(SUBMODULE_MESSAGE_IDENTITY.truncationKey(repository))
     for (const issue of listing.issues) warnOnce({
       key: SUBMODULE_MESSAGE_IDENTITY.issueKey(repository, issue.path, issue.reason),
       identity: { kind: SUBMODULE_MESSAGE_IDENTITY.kind,
@@ -171,6 +180,12 @@ export const useSubmoduleOperationsStore = defineStore('submoduleOperations', ()
       severity: 'warning', source: SUBMODULE_COPY.heading,
       text: SUBMODULE_TRUNCATION_LABELS[listing.truncation],
     })
+    for (const message of messages.items) {
+      if ((message.key.startsWith(`submodule-issue:${repository}:`)
+        || message.key.startsWith(`submodule-presence:${repository}:`)
+        || message.key === SUBMODULE_MESSAGE_IDENTITY.truncationKey(repository))
+        && !activeWarnings.has(message.key)) messages.dismiss(message.id)
+    }
   }
 
   function acceptInspection(repository: string, path: string, inspection: SubmoduleInspection): void {
@@ -193,6 +208,12 @@ export const useSubmoduleOperationsStore = defineStore('submoduleOperations', ()
         subject: SUBMODULE_MESSAGE_IDENTITY.dirtyTruncatedSubject(repository, path) },
       severity: 'warning', source: SUBMODULE_COPY.inspector, text: SUBMODULE_COPY.dirtyTruncated,
     })
+    const activeCheckoutKey = reason === null ? null : SUBMODULE_MESSAGE_IDENTITY.checkoutKey(repository, path, reason)
+    for (const message of messages.items) {
+      if (message.key.startsWith(`submodule-checkout:${repository}:${path}:`) && message.key !== activeCheckoutKey) {
+        messages.dismiss(message.id)
+      }
+    }
   }
 
   function validateAdd(prefix: string, remoteUrl: string, namespace: string): boolean {

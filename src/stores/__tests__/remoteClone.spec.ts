@@ -100,7 +100,7 @@ describe('useRemoteCloneStore startClone', () => {
     const store = useRemoteCloneStore()
     const jobId = await store.startClone(SESSION, INCARNATION, DRAFT)
     expect(jobId).toBeNull()
-    expect(useMessagesStore().items.filter(item => item.key === 'clone:remote-start')).toHaveLength(1)
+    expect(useMessagesStore().items.filter(item => item.key === JSON.stringify(['clone:remote-start', SESSION, INCARNATION, DRAFT.url, DRAFT.destination]))).toHaveLength(1)
     expect(store.jobFor(JOB)).toBeNull()
   })
 

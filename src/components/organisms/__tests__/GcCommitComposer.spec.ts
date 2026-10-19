@@ -327,8 +327,8 @@ describe('GcCommitComposer', () => {
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     const warnings = useMessagesStore().items.filter(item => item.text === 'stdout warning' || item.text === 'stderr warning')
-    expect(warnings).toHaveLength(2)
-    expect(warnings.every(item => item.count === 1)).toBe(true)
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toMatchObject({ text: 'stderr warning', count: 2 })
   })
 
   it('publishes the empty staged commit refusal once', async () => {

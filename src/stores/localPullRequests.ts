@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { markRaw } from 'vue'
 
-import { errorMessage, ipcErrorCode, isJobSuperseded } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isJobSuperseded, isNonFailureOperation } from '@/utils/ipcError'
 import { ephemeralJobId } from '@/utils/jobId'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
@@ -60,29 +60,58 @@ function reviewTaskKey(tabId: string, identity: LocalPullRequestIdentity): strin
   return JSON.stringify(['local', tabId, identity.repoPath, identity.localPullRequestId])
 }
 
+function createFailureSubject(repoPath: string, input: LocalPullRequestCreateInput): string {
+  return JSON.stringify([repoPath, input.title, input.baseRef, input.headRef])
+}
+
+function createFailureKey(subject: string): string {
+  return `${PULL_REQUEST_ERROR_TOAST_KEYS.localCreate}:${subject}`
+}
+
+function checkFailureKey(review: LocalReviewState, subject: string): string {
+  return `local-review:checks:${review.identity.repoPath}:${review.identity.localPullRequestId}:${subject}`
+}
+
 function publishCheckFailure(review: LocalReviewState, subject: string, message: string, detail?: string): void {
-  useMessagesStore().add({ key: `local-review:checks:${review.identity.repoPath}:${review.identity.localPullRequestId}:${subject}`,
+  useMessagesStore().add({ key: checkFailureKey(review, subject),
     identity: { kind: 'message', subject: JSON.stringify(['local-check', review.identity.repoPath, review.identity.localPullRequestId, subject]) },
     severity: 'error', source: LOCAL_PULL_REQUEST_COPY.checks, text: message, detail })
 }
 
-function publishReviewFailure(tabId: string, action: 'advance' | 'merge' | 'reply' | 'resolve' | 'revision', message: string,
+function reviewFailureKey(tabId: string, action: 'advance' | 'merge' | 'reply' | 'resolve' | 'revision', threadId: string | null): string {
+  return `local-review:${action}:${tabId}${threadId === null ? '' : `:${threadId}`}`
+}
+
+function publishReviewFailure(review: LocalReviewState, tabId: string, action: 'advance' | 'merge' | 'reply' | 'resolve' | 'revision', message: string,
   threadId: string | null = null): void {
-  useMessagesStore().add({ key: `local-review:${action}:${tabId}${threadId === null ? '' : `:${threadId}`}`,
+  useMessagesStore().add({ key: reviewFailureKey(tabId, action, threadId),
+    identity: { kind: 'message', subject: JSON.stringify([action, review.identity.repoPath, review.identity.localPullRequestId, threadId]) },
     severity: 'error', source: LOCAL_PULL_REQUEST_COPY.title, text: message })
 }
 
+function dismissReviewFailure(review: LocalReviewState, action: 'advance' | 'merge' | 'reply' | 'resolve' | 'revision', threadId: string | null = null): void {
+  useMessagesStore().dismissIdentity({ kind: 'message', subject: JSON.stringify([action, review.identity.repoPath, review.identity.localPullRequestId, threadId]) })
+}
+
+function dismissCheckFailure(review: LocalReviewState, subject: string): void {
+  useMessagesStore().dismissIdentity({ kind: 'message', subject: JSON.stringify(['local-check', review.identity.repoPath, review.identity.localPullRequestId, subject]) })
+}
+
 function publishCreateFailure(messages: ReturnType<typeof useMessagesStore>, toasts: ReturnType<typeof useToastStore>,
-  repoPath: string, message: string): void {
-  messages.add({ key: `${PULL_REQUEST_ERROR_TOAST_KEYS.localCreate}:${repoPath}`,
+  subject: string, message: string): void {
+  const key = createFailureKey(subject)
+  messages.add({ key, identity: { kind: 'message', subject: JSON.stringify(['local-create', subject]) },
     severity: 'error', source: PULL_REQUEST_ERROR_COPY.localCreate, text: message }, { toast: false })
-  toasts.show({ key: PULL_REQUEST_ERROR_TOAST_KEYS.localCreate, kind: 'error',
+  toasts.show({ key, kind: 'error',
     message: PULL_REQUEST_ERROR_COPY.localCreate, details: message, journaled: true })
 }
 
 function publishCheckRunFailures(review: LocalReviewState, run: LocalCheckRun): void {
   for (const check of run.checks) {
-    if (check.status.kind === 'Passed') continue
+    if (check.status.kind === 'Passed') {
+      dismissCheckFailure(review, `${run.head_oid}:${check.name}`)
+      continue
+    }
     const detail = [localCheckReason(check.status), check.output_excerpt].filter(Boolean).join('\n')
     publishCheckFailure(review, `${run.head_oid}:${check.name}`,
       LOCAL_PULL_REQUEST_COPY.checkFailure(check.name, localCheckStatusCopy(check.status)), detail)
@@ -246,7 +275,6 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         }, true)
     },
     clearRepository(): void {
-      const path = this.repoPath
       const clearedGeneration = this.generation
       ++this.generation
       if (this.creatingGeneration === clearedGeneration) {
@@ -256,12 +284,6 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
       const tasks = useBackgroundTasksStore()
       if (this.activeTaskId !== null) tasks.abandon(this.activeTaskId)
       this.activeTaskId = null
-      if (path !== null) {
-        useMessagesStore().dismissKey(`${LOCAL_PULL_REQUEST_LOAD_MESSAGE_KEY}:${path}`)
-        for (const failure of tasks.failures) {
-          if (failure.kind === 'localPullRequests' && failure.repoPath === path) tasks.dismiss(failure.id)
-        }
-      }
       this.repoPath = null
       this.records = []
       this.loading = false
@@ -293,7 +315,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         tasks.fail(taskId, message, {
           available: () => this.repoPath === repoPath,
           run: () => { void this.load(repoPath) },
-        }, false)
+        }, false, code, false, messageKey)
         messages.add({ key: messageKey, identity: { kind: 'localPullRequests',
           subject: JSON.stringify([repoPath, LOCAL_PULL_REQUEST_LOAD_MESSAGE_KEY]) },
           failure: { kind: 'localPullRequests', code, repository: repoPath },
@@ -316,7 +338,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         }
         if (isSuperseded(result)) { tasks.abandon(taskId); return false }
         if (result.status === 'error') {
-          if (isJobSuperseded(result.error)) { tasks.abandon(taskId); return false }
+          if (isNonFailureOperation(result.error)) { tasks.abandon(taskId); return false }
           fail(localPullRequestLoadError(result.error), result.error.message, result.error.code)
           return false
         }
@@ -327,12 +349,13 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         }
         this.records = markRaw(result.data.data.records)
         this.loaded = true
+        tasks.resolveFailure({ kind: 'localPullRequests', repoPath, subject: null, identityKey: null })
         tasks.settle(taskId)
         messages.dismissKey(messageKey)
         return true
       } catch (reason: unknown) {
         if (generation === this.generation && repoPath === this.repoPath) {
-          if (isJobSuperseded(reason)) { tasks.abandon(taskId); return false }
+          if (isNonFailureOperation(reason)) { tasks.abandon(taskId); return false }
           const details = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)
           fail(LOCAL_PULL_REQUEST_COPY.loadFailed(details), details, ipcErrorCode(reason))
         } else tasks.abandon(taskId)
@@ -349,6 +372,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
       const messages = useMessagesStore()
       const toasts = useToastStore()
       const generation = this.generation
+      const failureSubject = createFailureSubject(repoPath, input)
       this.creating = true
       this.creatingGeneration = generation
       this.createError = null
@@ -362,22 +386,23 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         })
         if (generation !== this.generation || this.repoPath !== repoPath) return null
         if (result.status === 'error') {
-          publishCreateFailure(messages, toasts, repoPath, result.error.message)
+          publishCreateFailure(messages, toasts, failureSubject, result.error.message)
           return null
         }
         if (result.data.kind === 'Refused') {
           const message = localPullRequestCreateRefusal(result.data.data.reason)
           this.createError = message
-          publishCreateFailure(messages, toasts, repoPath, message)
+          publishCreateFailure(messages, toasts, failureSubject, message)
           return null
         }
         const record = result.data.data.record
         if (this.repoPath === repoPath) this.records = markRaw([record, ...this.records])
+        messages.dismissIdentity({ kind: 'message', subject: JSON.stringify(['local-create', failureSubject]) })
         return record
       } catch (reason: unknown) {
         if (generation === this.generation && this.repoPath === repoPath) {
           const message = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)
-          publishCreateFailure(messages, toasts, repoPath, message)
+          publishCreateFailure(messages, toasts, failureSubject, message)
         }
         return null
       } finally {
@@ -489,6 +514,9 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         review.checkVerdict = null
         review.mergeRefusal = null
         review.mergeNotice = null
+        useToastStore().remove(`local-review-refresh:${reviewTaskKey(tabId, review.identity)}`)
+        tasks.resolveFailure({ kind: 'pr-load', repoPath: review.identity.repoPath,
+          subject: review.identity.localPullRequestId, identityKey })
         if (review.selectedPath !== null && !review.files.some((file) => file.newPath === review.selectedPath || file.oldPath === review.selectedPath)) {
           review.selectedPath = null
         }
@@ -566,19 +594,20 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
           createdAt: Date.now(),
         })
         if (result.status === 'error') {
-          publishReviewFailure(tabId, 'reply', result.error.message, threadId)
+          publishReviewFailure(review, tabId, 'reply', result.error.message, threadId)
           return false
         }
         if (result.data.kind === 'refused') {
-          publishReviewFailure(tabId, 'reply', localReviewThreadRefusal(result.data.reason), threadId)
+          publishReviewFailure(review, tabId, 'reply', localReviewThreadRefusal(result.data.reason), threadId)
           return false
         }
         this.applyThreadMutation(review, result.data.result)
         const projectionFailure = result.data.result.projectionFailure?.detail ?? null
-        if (projectionFailure !== null) publishReviewFailure(tabId, 'reply', projectionFailure, threadId)
+        if (projectionFailure !== null) publishReviewFailure(review, tabId, 'reply', projectionFailure, threadId)
+        else dismissReviewFailure(review, 'reply', threadId)
         return true
       } catch (reason: unknown) {
-        publishReviewFailure(tabId, 'reply', errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed), threadId)
+        publishReviewFailure(review, tabId, 'reply', errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed), threadId)
         return false
       }
     },
@@ -594,19 +623,20 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
           resolved,
         })
         if (result.status === 'error') {
-          publishReviewFailure(tabId, 'resolve', result.error.message, threadId)
+          publishReviewFailure(review, tabId, 'resolve', result.error.message, threadId)
           return false
         }
         if (result.data.kind === 'refused') {
-          publishReviewFailure(tabId, 'resolve', localReviewThreadRefusal(result.data.reason), threadId)
+          publishReviewFailure(review, tabId, 'resolve', localReviewThreadRefusal(result.data.reason), threadId)
           return false
         }
         this.applyThreadMutation(review, result.data.result)
         const projectionFailure = result.data.result.projectionFailure?.detail ?? null
-        if (projectionFailure !== null) publishReviewFailure(tabId, 'resolve', projectionFailure, threadId)
+        if (projectionFailure !== null) publishReviewFailure(review, tabId, 'resolve', projectionFailure, threadId)
+        else dismissReviewFailure(review, 'resolve', threadId)
         return true
       } catch (reason: unknown) {
-        publishReviewFailure(tabId, 'resolve', errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed), threadId)
+        publishReviewFailure(review, tabId, 'resolve', errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed), threadId)
         return false
       }
     },
@@ -615,7 +645,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
       const record = review?.record
       const thread = review?.threads.find(item => item.id === threadId)
       const unavailable = (): false => {
-        publishReviewFailure(tabId, 'revision', LOCAL_PULL_REQUEST_COPY.revisionUnavailable)
+        if (review !== undefined) publishReviewFailure(review, tabId, 'revision', LOCAL_PULL_REQUEST_COPY.revisionUnavailable, threadId)
         return false
       }
       if (review === undefined || record === null || record === undefined || record.state !== 'open' || thread === undefined) return unavailable()
@@ -635,9 +665,10 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
           requiredIsolation: 'microVm',
           input: { instructions, contextRefs: [], providerModel: null, accountPin: null },
         })
+        dismissReviewFailure(review, 'revision', threadId)
         return true
       } catch {
-        publishReviewFailure(tabId, 'revision', LOCAL_PULL_REQUEST_COPY.revisionFailed)
+        publishReviewFailure(review, tabId, 'revision', LOCAL_PULL_REQUEST_COPY.revisionFailed, threadId)
         return false
       }
     },
@@ -672,6 +703,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         }
         review.checkRun = result.data === null ? null : markRaw(result.data)
         review.checkVerdict = result.data?.verdict ?? { kind: 'NotRun' }
+        dismissCheckFailure(review, 'load')
         if (result.data !== null) publishCheckRunFailures(review, result.data)
         return true
       } catch (reason: unknown) {
@@ -684,15 +716,16 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
     async runChecks(tabId: string): Promise<boolean> {
       const review = this.reviews[tabId]
       if (review === undefined || review.record === null || review.checksLoading) return false
+      const headOid = review.record.head_oid
       review.checksLoading = true
       try {
         const result = await commands.runLocalChecks({
           repository_path: review.identity.repoPath,
           id: review.identity.localPullRequestId,
-          expected_head_oid: review.record.head_oid,
+          expected_head_oid: headOid,
         })
         if (result.status === 'error') {
-          publishCheckFailure(review, 'run', result.error.message)
+          publishCheckFailure(review, `${headOid}:run`, result.error.message)
           return false
         }
         if (result.data.kind === 'Refused') {
@@ -702,15 +735,16 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
             : reason.kind === 'GuestTaskUnsupported'
               ? LOCAL_PULL_REQUEST_COPY.checkGuestTaskUnsupported
               : JSON.stringify(reason)
-          publishCheckFailure(review, 'run', failure)
+          publishCheckFailure(review, `${headOid}:run`, failure)
           return false
         }
         review.checkRun = markRaw(result.data.data.run)
         review.checkVerdict = result.data.data.run.verdict
+        dismissCheckFailure(review, `${headOid}:run`)
         publishCheckRunFailures(review, result.data.data.run)
         return true
       } catch (reason: unknown) {
-        publishCheckFailure(review, 'run', errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed))
+        publishCheckFailure(review, `${headOid}:run`, errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed))
         return false
       } finally {
         review.checksLoading = false
@@ -729,11 +763,11 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
           head: branchSource(headRef.trim()),
         })
         if (result.status === 'error') {
-          publishReviewFailure(tabId, 'advance', result.error.message)
+          publishReviewFailure(review, tabId, 'advance', result.error.message, headRef.trim())
           return false
         }
         if (result.data.kind === 'Refused') {
-          publishReviewFailure(tabId, 'advance', localPullRequestAdvanceRefusal(result.data.data.reason))
+          publishReviewFailure(review, tabId, 'advance', localPullRequestAdvanceRefusal(result.data.data.reason), headRef.trim())
           return false
         }
         const advanced = result.data.data.record
@@ -742,10 +776,11 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
           this.records = markRaw(this.records.map(record => record.id === advanced.id ? advanced : record))
         }
         await this.loadReview(tabId)
+        dismissReviewFailure(review, 'advance', headRef.trim())
         review.advanceNotice = LOCAL_PULL_REQUEST_COPY.advanceSucceeded
         return true
       } catch (reason: unknown) {
-        publishReviewFailure(tabId, 'advance', errorMessage(reason, LOCAL_PULL_REQUEST_COPY.advanceFailed))
+        publishReviewFailure(review, tabId, 'advance', errorMessage(reason, LOCAL_PULL_REQUEST_COPY.advanceFailed), headRef.trim())
         return false
       } finally {
         review.advancePending = false
@@ -777,20 +812,21 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
           squash_message: strategy === 'squash' ? review.record.title : null,
         })
         if (result.status === 'error') {
-          publishReviewFailure(tabId, 'merge', result.error.message)
+          publishReviewFailure(review, tabId, 'merge', result.error.message, JSON.stringify([strategy, targetBranch]))
           return false
         }
         if (result.data.kind === 'Refused') {
           review.mergeRefusal = result.data.data.reason
-          publishReviewFailure(tabId, 'merge', localMergeRefusal(result.data.data.reason))
+          publishReviewFailure(review, tabId, 'merge', localMergeRefusal(result.data.data.reason), JSON.stringify([strategy, targetBranch]))
           return false
         }
         const closed: LocalPullRequestRecord = { ...review.record, state: 'closed' }
         review.record = markRaw(closed)
+        dismissReviewFailure(review, 'merge', JSON.stringify([strategy, targetBranch]))
         review.mergeNotice = LOCAL_PULL_REQUEST_COPY.mergeSucceeded
         return true
       } catch (reason: unknown) {
-        publishReviewFailure(tabId, 'merge', errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed))
+        publishReviewFailure(review, tabId, 'merge', errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed), JSON.stringify([strategy, targetBranch]))
         return false
       } finally {
         review.mergePending = false

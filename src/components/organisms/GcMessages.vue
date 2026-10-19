@@ -64,7 +64,7 @@ async function clearAll(): Promise<void> {
               </GcButton>
             </div>
             <p class="whitespace-normal break-words" data-ui="messages.text">{{ item.text }}</p>
-            <p v-if="item.detail" class="whitespace-normal break-words font-mono text-gc-11 text-tx2">{{ item.detail }}</p>
+            <p v-if="item.detail && item.detail !== item.text" class="whitespace-normal break-words font-mono text-gc-11 text-tx2">{{ item.detail }}</p>
             <div class="flex items-center justify-between gap-gc-6 text-gc-11 text-tx3">
               <time :datetime="new Date(item.timestamp).toISOString()">{{ copy.timestamp(item.timestamp) }}</time>
               <div class="flex items-center gap-gc-6">

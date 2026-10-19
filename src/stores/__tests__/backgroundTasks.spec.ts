@@ -2,7 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, ref } from 'vue'
 
-import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_FAILURE_LIMIT, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
+import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS } from '@/constants/backgroundTasks'
 import { retryAlways, TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
@@ -10,6 +10,9 @@ import { supersededJob } from '@/utils/jobSupersession'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { LOCAL_CLONE_TASK_SCOPE } from '@/constants/localClone'
 import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
+import { INDEX_BUSY_ERROR_CODE } from '@/constants/indexedHistory'
+import { MESSAGE_COPY } from '@/constants/messages'
+import { CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 
 const REPO = '/repo'
 const MAILBOX_RUN = 'mailbox-run'
@@ -27,6 +30,20 @@ afterEach(() => {
 })
 
 describe('background tasks store', () => {
+  it('only abandons typed pending approval and publishes keychain refusals', () => {
+    const tasks = useBackgroundTasksStore()
+    for (const code of [CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE]) {
+      const id = tasks.begin({ kind: 'credential-approval', repoPath: REPO })
+      tasks.fail(id, `keychain ${code}`, null, true, code)
+    }
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]).toMatchObject({ count: 3,
+      failure: { code: CREDENTIAL_STORE_UNAVAILABLE_CODE } })
+    const pending = tasks.begin({ kind: 'credential-approval', repoPath: REPO })
+    tasks.fail(pending, 'waiting for approval', null, true, CREDENTIAL_STORE_PENDING_CODE)
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(tasks.tasks).toHaveLength(0)
+  })
   it('drops a superseded failure before task history and messages', async () => {
     const tasks = useBackgroundTasksStore()
     const failure = { ipcError: { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'Older job was superseded' } }
@@ -165,10 +182,11 @@ describe('background tasks store', () => {
     expect(tasks.tasks).toHaveLength(1)
     tasks.abandonOwner(MAILBOX_RUN, ['agent-mailbox-refresh'])
     expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(1)
     resolveLate(TASK_SETTLED)
     await late
     expect(tasks.tasks).toHaveLength(0)
-    expect(tasks.failures).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(1)
   })
 
   it('publishes a vanished-worktree task failure to the message centre', () => {
@@ -181,20 +199,42 @@ describe('background tasks store', () => {
       key: JSON.stringify(['component-progress', REPO, null, null]),
       text: 'Worktree was removed', failure: expect.objectContaining({ code: 'worktree_not_a_working_tree' }),
     }))
-    expect(useToastStore().items).toHaveLength(1)
-    expect(useToastStore().items[0]?.message).toBe('Worktree was removed')
+    expect(useToastStore().items).toHaveLength(0)
   })
 
-  it('keeps different failure codes from one task source as separate messages', () => {
+  it('updates one task message when its failure code changes', () => {
     const tasks = useBackgroundTasksStore()
     const source = { kind: 'component-progress' as const, repoPath: REPO }
     tasks.recordFailure(source, 'Load failed', null, true, 'git')
     tasks.recordFailure(source, 'Load failed', null, true, 'ipc')
     const messages = useMessagesStore().items
-    expect(messages).toHaveLength(2)
-    expect(messages.map(item => item.failure?.code)).toEqual(['git', 'ipc'])
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({ count: 2, failure: { code: 'ipc' } })
     expect(messages[0]?.key).toBe(JSON.stringify(['component-progress', REPO, null, null]))
-    expect(messages[1]?.key).toBe(JSON.stringify(['component-progress', REPO, null, null, 'ipc']))
+  })
+
+  it('publishes exhausted worker contention for its indexing unit', () => {
+    const tasks = useBackgroundTasksStore()
+    const id = tasks.begin({ kind: 'indexing', phase: 'queued', repoPath: REPO })
+    expect(tasks.fail(id, 'workers busy', null, true, INDEX_BUSY_ERROR_CODE)).not.toBeNull()
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(1)
+    expect(useMessagesStore().items).toHaveLength(1)
+  })
+
+  it('uses a failure title instead of a progress label and clears matching messages on success', () => {
+    const tasks = useBackgroundTasksStore()
+    const source = { kind: 'component-progress' as const, repoPath: REPO,
+      subject: 'Inspecting commit-message conventions…', identityKey: 'insights' }
+    tasks.recordFailure(source, 'inspection failed', null, true, 'git')
+    tasks.recordFailure(source, 'inspection failed', null, true, 'ipc')
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]).toMatchObject({ count: 2, source: MESSAGE_COPY.operationSource,
+      failure: { code: 'ipc' } })
+    tasks.settle(tasks.begin(source))
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
   })
 
   it('registers a task, reveals it after the reveal delay and settles it', async () => {
@@ -305,7 +345,7 @@ describe('background tasks store', () => {
     expect(getJobProgress).not.toHaveBeenCalled()
     registered = true
     tasks.submitted(id, job)
-    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS * 2)
     expect(tasks.tasks).toHaveLength(1)
     expect(tasks.tasks[0]?.progress).toEqual({ completed: 1, total: 2 })
     expect(tasks.failures).toHaveLength(0)
@@ -408,6 +448,32 @@ describe('background tasks store', () => {
     expect(tasks.tasks).toHaveLength(0)
   })
 
+  it('keeps a tracked task after poll success until a later command rejection publishes once', async () => {
+    const tasks = useBackgroundTasksStore()
+    const messages = useMessagesStore()
+    const job = { queryKey: 'poll-success-command-rejection', sequence: 1 }
+    getJobProgress.mockResolvedValue({ status: 'ok', data: {
+      job, phase: { kind: 'succeeded' }, completedUnits: 2, totalUnits: 2,
+    } })
+    let reject!: (reason: Error) => void
+    const pending = new Promise<string>((_, fail) => { reject = fail })
+    const tracked = tasks.track({ kind: 'guest-layer', repoPath: REPO, job }, () => pending, { pollDuringRun: true })
+
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(getJobProgress).toHaveBeenCalledOnce()
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]?.progress).toEqual({ completed: 2, total: 2 })
+    expect(messages.items).toHaveLength(0)
+
+    const reason = new Error('command failed after progress')
+    reject(reason)
+    await expect(tracked).rejects.toBe(reason)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(1)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.text).toBe(reason.message)
+  })
+
   it('surfaces an error result and stops polling the failed job', async () => {
     const tasks = useBackgroundTasksStore()
     const job = { queryKey: 'failed-result', sequence: 1 }
@@ -425,6 +491,69 @@ describe('background tasks store', () => {
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS * 2)
     expect(getJobProgress).toHaveBeenCalledOnce()
     tasks.settle(id)
+  })
+
+  it('keeps a busy job poll running through progress and its real terminal state', async () => {
+    const tasks = useBackgroundTasksStore()
+    const job = { queryKey: 'busy-then-succeeded', sequence: 1 }
+    getJobProgress.mockResolvedValueOnce({ status: 'error', error: {
+      code: INDEX_BUSY_ERROR_CODE, message: 'Workers busy',
+    } }).mockResolvedValueOnce({ status: 'ok', data: {
+      job, phase: { kind: 'running' }, completedUnits: 1, totalUnits: 2,
+    } }).mockResolvedValueOnce({ status: 'ok', data: {
+      job, phase: { kind: 'succeeded' }, completedUnits: 2, totalUnits: 2,
+    } })
+    const id = tasks.begin({ kind: 'diff', repoPath: REPO, job })
+    tasks.submitted(id, job)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(getJobProgress).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]?.progress).toEqual({ completed: 1, total: 2 })
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(getJobProgress).toHaveBeenCalledTimes(3)
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('publishes one retryable polling failure after the busy limit', async () => {
+    const tasks = useBackgroundTasksStore()
+    const job = { queryKey: 'always-busy-poll', sequence: 1 }
+    getJobProgress.mockResolvedValue({ status: 'error', error: {
+      code: INDEX_BUSY_ERROR_CODE, message: 'Workers busy',
+    } })
+    const id = tasks.begin({ kind: 'diff', repoPath: REPO, job })
+    tasks.submitted(id, job)
+    for (let attempt = 0; attempt < BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS; attempt += 1) {
+      await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS * 2 ** attempt)
+    }
+    expect(getJobProgress).toHaveBeenCalledTimes(BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(1)
+    expect(tasks.failures[0]?.retry?.available()).toBe(true)
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.failure?.code).toBe(INDEX_BUSY_ERROR_CODE)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS * 2 ** BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS)
+    expect(getJobProgress).toHaveBeenCalledTimes(BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS)
+  })
+
+  it('drops a cancelled progress poll without a failure when cancellation was not requested', async () => {
+    const tasks = useBackgroundTasksStore()
+    const job = { queryKey: 'cancelled-poll', sequence: 1 }
+    getJobProgress.mockResolvedValue({ status: 'error', error: { code: 'job_cancelled', message: 'Job cancelled' } })
+    const id = tasks.begin({ kind: 'diff', repoPath: REPO, job })
+    tasks.submitted(id, job)
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]?.cancelling).toBe(false)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('publishes repository-unavailable polling failures to the message centre', async () => {
@@ -592,22 +721,72 @@ describe('background tasks store', () => {
     expect(tasks.failures[0]).toMatchObject({ kind: 'fetch', repoPath: REPO, subject: 'origin', message: 'network unreachable' })
     tasks.retry(tasks.failures[0]!.id)
     expect(run).toHaveBeenCalledOnce()
-    expect(tasks.failures).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(1)
+    const originalId = tasks.failures[0]?.id
     tasks.fail(tasks.begin({ kind: 'fetch', repoPath: REPO, subject: 'origin' }), 'again', retry)
+    expect(tasks.failures[0]?.id).toBe(originalId)
     tasks.fail(tasks.begin({ kind: 'fetch', repoPath: REPO, subject: 'upstream' }), 'other remote', retry)
     expect(tasks.failures).toHaveLength(2)
     tasks.settle(tasks.begin({ kind: 'fetch', repoPath: REPO, subject: 'origin' }))
     expect(tasks.failures.map(failure => failure.subject)).toEqual(['upstream'])
+    expect(useMessagesStore().items.filter(item => item.text === 'again')).toHaveLength(0)
+    expect(useMessagesStore().items.filter(item => item.text === 'other remote')).toHaveLength(1)
   })
 
-  it('keeps one failure per source and bounds the recent failures', () => {
+  it('keeps linked background and message failures in sync through retry and dismissal', () => {
     const tasks = useBackgroundTasksStore()
-    const sources = BACKGROUND_TASK_FAILURE_LIMIT + 2
-    for (let index = 0; index < sources; index += 1) {
-      tasks.recordFailure({ kind: 'refresh', repoPath: `/repo-${index}` }, `failure ${index}`, null)
+    const messages = useMessagesStore()
+    const key = 'review-analysis:page:0'
+    const report = (code: string, text: string) => {
+      messages.add({ key, identity: { kind: 'review-analysis', subject: key },
+        failure: { kind: 'review-analysis', code }, severity: 'error', source: 'Review', text })
+      const task = tasks.begin({ kind: 'review-analysis-page', repoPath: REPO, subject: 'page:0' })
+      return tasks.fail(task, text, retryAlways(() => {}), false, code, false, key)
     }
-    tasks.recordFailure({ kind: 'refresh', repoPath: `/repo-${sources - 1}` }, 'replaced', null)
-    expect(tasks.failures).toHaveLength(BACKGROUND_TASK_FAILURE_LIMIT)
+    const first = report('store', 'First page failure')
+    expect(first).not.toBeNull()
+    expect(tasks.failures).toHaveLength(1)
+    expect(messages.items).toHaveLength(1)
+    tasks.retry(first!)
+    const second = report('transport', 'Second page failure')
+    expect(second).toBe(first)
+    expect(tasks.failures).toHaveLength(1)
+    expect(messages.items).toMatchObject([{ count: 2, failure: { code: 'transport' } }])
+    messages.dismissKey(key)
+    expect(tasks.failures).toHaveLength(0)
+
+    const renewed = report('store', 'Third page failure')
+    expect(renewed).not.toBeNull()
+    tasks.dismiss(renewed!)
+    expect(tasks.failures).toHaveLength(0)
+    expect(messages.items).toHaveLength(0)
+  })
+
+  it('keeps one failure per source without evicting unresolved units', async () => {
+    const tasks = useBackgroundTasksStore()
+    const sources = 7
+    const runs = Array.from({ length: sources }, () => vi.fn())
+    for (let index = 0; index < sources; index += 1) {
+      tasks.recordFailure({ kind: 'refresh', repoPath: `/repo-${index}` }, `failure ${index}`,
+        retryAlways(runs[index]!))
+    }
+    const messages = useMessagesStore()
+    expect(tasks.failures).toHaveLength(sources)
+    expect(messages.items).toHaveLength(sources)
+    for (let index = 0; index < sources; index += 1) {
+      const failure = tasks.failures.find(entry => entry.repoPath === `/repo-${index}`)
+      const message = messages.items.find(entry => entry.key === failure?.messageKey)
+      expect(failure).toBeDefined()
+      expect(message?.action?.disabled?.()).toBe(false)
+      await messages.act(message!.id)
+      expect(runs[index]).toHaveBeenCalledOnce()
+      tasks.retry(failure!.id)
+      expect(runs[index]).toHaveBeenCalledTimes(2)
+    }
+    tasks.recordFailure({ kind: 'refresh', repoPath: `/repo-${sources - 1}` }, 'replaced',
+      retryAlways(runs[sources - 1]!))
+    expect(tasks.failures).toHaveLength(sources)
+    expect(messages.items).toHaveLength(sources)
     expect(tasks.failures[0]?.message).toBe('replaced')
     expect(tasks.failures.filter(failure => failure.repoPath === `/repo-${sources - 1}`)).toHaveLength(1)
   })
@@ -691,7 +870,7 @@ describe('background tasks store', () => {
     available = true
     tasks.retry(id)
     expect(run).toHaveBeenCalledOnce()
-    expect(tasks.failures).toHaveLength(0)
+    expect(tasks.failures.map(failure => failure.id)).toEqual([id])
   })
 
   it('surfaces a failed request while an identical request is pending', () => {
@@ -703,7 +882,7 @@ describe('background tasks store', () => {
     tasks.fail(first, 'first request failed', null)
     expect(tasks.tasks).toHaveLength(1)
     expect(tasks.failures.map(failure => failure.message)).toEqual(['first request failed'])
-    expect(toasts.items.map(toast => toast.message)).toEqual(['first request failed'])
+    expect(toasts.items).toEqual([])
     tasks.settle(second)
     expect(tasks.tasks).toHaveLength(0)
     expect(tasks.failures.map(failure => failure.message)).toEqual(['first request failed'])

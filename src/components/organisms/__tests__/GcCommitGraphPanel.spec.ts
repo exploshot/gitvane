@@ -16,7 +16,6 @@ import { COMMIT_GRAPH_MAX_RAIL_WIDTH_PX } from '@/constants/graph'
 import { GRAPH_INSIGHTS_COPY } from '@/constants/graphInsights'
 import type { EmittedCommitAction } from '@/constants/commitActions'
 import { FIRST_MAINLINE_PARENT_INDEX, HISTORY_ACTION_COPY, MOVE_COMMIT_DOWN_DIRECTION } from '@/constants/historyActions'
-import { REBASE_COPY } from '@/constants/rebase'
 import { useRebaseStore } from '@/stores/rebase'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
@@ -131,15 +130,16 @@ describe('GcCommitGraphPanel', () => {
     expect(messages[0]).toMatchObject({ severity: 'error', text: 'History page failed', count: 1 })
     expect(toasts).toHaveLength(1)
     expect(toasts[0]).toMatchObject({ key: messages[0]?.key, kind: 'error', message: 'History page failed', journaled: true })
-    const retry = wrapper.get('[data-ui="history-pages.retry"]')
-    await retry.trigger('click')
+    expect(wrapper.find('[data-ui="history-pages.retry"]').exists()).toBe(false)
+    expect(messages[0]?.action).toBeDefined()
+    await useMessagesStore().act(messages[0]!.id)
     await flushPromises()
 
     expect(commands.getCommitGraphPage).toHaveBeenCalledTimes(2)
     expect(wrapper.find('[data-ui="history-pages.retry"]').exists()).toBe(false)
   })
 
-  it('keeps page retry visible when the graph has no rows', async () => {
+  it('keeps page recovery in the message centre when the graph has no rows', async () => {
     const { store, wrapper } = mountPanel()
     store.$patch({ repoPath: REPO_PATH, commitGraph: [], branches: [branch], loadState: 'ready' })
     await wrapper.setProps({ query: 'feature' })
@@ -152,7 +152,10 @@ describe('GcCommitGraphPanel', () => {
     await flushPromises()
 
     expect(wrapper.findComponent({ name: LIST_NAME }).exists()).toBe(false)
-    await wrapper.get('[data-ui="history-pages.retry"]').trigger('click')
+    expect(wrapper.find('[data-ui="history-pages.retry"]').exists()).toBe(false)
+    const message = useMessagesStore().items[0]
+    expect(message?.action).toBeDefined()
+    await useMessagesStore().act(message!.id)
     await flushPromises()
 
     expect(commands.getCommitGraphPage).toHaveBeenCalledTimes(2)
@@ -188,7 +191,10 @@ describe('GcCommitGraphPanel', () => {
     const entries = useMessagesStore().items
     expect(entries.length).toBeGreaterThan(0)
     expect(entries).toHaveLength(1)
-    expect(entries[0]).toMatchObject({ key: `rebase:${REPO_PATH}:${REBASE_COPY.discovering}:${code}`, severity: 'error', text: message, count: 1 })
+    expect(entries[0]).toMatchObject({
+      identity: { kind: 'message', subject: JSON.stringify([REPO_PATH, 'discover', null]) },
+      severity: 'error', text: message, count: 1,
+    })
   })
 
   it('publishes one plan execution failure for a reordered commit', async () => {
@@ -205,7 +211,10 @@ describe('GcCommitGraphPanel', () => {
     const entries = useMessagesStore().items
     expect(entries.length).toBeGreaterThan(0)
     expect(entries).toHaveLength(1)
-    expect(entries[0]).toMatchObject({ key: `rebase:${REPO_PATH}:${REBASE_COPY.busy}:${code}`, severity: 'error', text: message, count: 1 })
+    expect(entries[0]).toMatchObject({
+      identity: { kind: 'message', subject: JSON.stringify([REPO_PATH, 'execute', null]) },
+      severity: 'error', text: message, count: 1,
+    })
   })
 
   it('passes real WIP snapshots into the virtualized list only when ready', async () => {
@@ -608,7 +617,7 @@ describe('graph commit actions', () => {
     const failures = useMessagesStore().items.filter(item => item.severity === 'error')
     expect(failures.length).toBeGreaterThan(0)
     expect(failures).toHaveLength(1)
-    expect(failures[0]).toMatchObject({ key: `${REPO_PATH}:${message}`, text: message, count: 1 })
+    expect(failures[0]).toMatchObject({ key: JSON.stringify(['commit-action', REPO_PATH, 'reset-branch', headBranch.name]), text: message, count: 1 })
   })
 
   it('refuses to drop a commit the engine reports blockers for, even when confirm is pressed', async () => {

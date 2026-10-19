@@ -1103,10 +1103,15 @@ describe('GcAgentsView', () => {
     expect(tasks.failures.filter(failure => failure.kind === 'agentRuns' && failure.subject === AGENT_RUN_COPY.loading)).toHaveLength(1)
     let finish: ((value: ReturnType<typeof agentOwners>) => void) | undefined
     mocks.listAgentWorktreeOwners.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
-    await wrapper.get('[data-ui="agent-runs.error"] button').trigger('click')
+    expect(wrapper.find('[data-ui="agent-runs.error"] button').exists()).toBe(false)
+    const failure = useMessagesStore(pinia).items.find(item => item.text === 'unavailable')
+    expect(failure?.action).toBeDefined()
+    const retry = failure?.action?.run()
+    await flushPromises()
     expect(tasks.tasks.some(task => task.kind === 'agentRuns')).toBe(true)
     expect(finish).toBeDefined()
     finish?.(agentOwners())
+    await retry
     await flushPromises()
     expect(tasks.tasks.some(task => task.kind === 'agentRuns')).toBe(false)
     expect(tasks.failures.some(failure => failure.kind === 'agentRuns' && failure.subject === AGENT_RUN_COPY.loading)).toBe(false)

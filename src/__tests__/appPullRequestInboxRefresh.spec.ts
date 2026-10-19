@@ -3,12 +3,15 @@ import { createPinia } from 'pinia'
 import { expect, it, vi } from 'vitest'
 
 import App from '@/App.vue'
+import GcAppShell from '@/components/templates/GcAppShell.vue'
 import { ADVISORY_CORPUS_ERROR_EVENT, ADVISORY_CORPUS_STATUS_EVENT } from '@/constants/dependencyInsights'
 import { PR_INBOX_CHANGED_EVENT, PR_INBOX_POLL } from '@/constants/pullRequestInbox'
+import { WINDOW_CHROME_COPY } from '@/constants/windowChrome'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import { useShellStore } from '@/stores/shell'
+import { useMessagesStore } from '@/stores/messages'
 import { inboxRow } from '@/tests/support/pullRequestInboxFixtures'
 import { customView, matchPreview } from '@/tests/support/savedPrViewFixtures'
 
@@ -93,6 +96,28 @@ it('starts corpus event listeners when the app mounts without a dependency diff'
     const corpusEvents = event.listen.mock.calls.map(call => call[0]).filter(name =>
       name === ADVISORY_CORPUS_STATUS_EVENT || name === ADVISORY_CORPUS_ERROR_EVENT)
     expect(corpusEvents).toEqual([ADVISORY_CORPUS_STATUS_EVENT, ADVISORY_CORPUS_ERROR_EVENT])
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('offers a resize retry through the message centre and clears it on success', async () => {
+  event.listen.mockClear().mockResolvedValue(event.unlisten)
+  const pinia = createPinia()
+  const wrapper = shallowMount(App, { global: { plugins: [pinia] } })
+  try {
+    const retry = vi.fn().mockResolvedValue(undefined)
+    const shell = wrapper.getComponent(GcAppShell)
+    shell.vm.$emit('windowFailure', { edge: 'North', message: 'Resize blocked', retry })
+    const messages = useMessagesStore(pinia)
+    const failures = messages.items.filter(item => item.key === 'window:resize:North')
+    expect(failures).toMatchObject([{ key: 'window:resize:North', text: 'Resize blocked',
+      action: { label: WINDOW_CHROME_COPY.retry } }])
+    expect(failures).toHaveLength(1)
+    await failures[0]!.action!.run()
+    expect(retry).toHaveBeenCalledOnce()
+    shell.vm.$emit('windowSuccess', 'North')
+    expect(messages.items.filter(item => item.key === 'window:resize:North')).toHaveLength(0)
   } finally {
     wrapper.unmount()
   }

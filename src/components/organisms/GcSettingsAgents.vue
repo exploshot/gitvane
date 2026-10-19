@@ -7,6 +7,7 @@ import GcNumericSetting from '@/components/molecules/GcNumericSetting.vue'
 import { AGENT_CLI_OPTIONS, AGENT_CONCURRENCY_CONTROL_ID, AGENT_SETTINGS_COPY as copy, AGENT_SETTINGS_DEFAULT_CONCURRENCY, AGENT_SETTINGS_MAX_CONCURRENCY, AGENT_SETTINGS_MIN_CONCURRENCY, NUMERIC_SETTING_COPY, SETTINGS_TOAST_KEYS } from '@/constants/settings'
 import { useSettingsStore, type ResolvedAppSettings } from '@/stores/settings'
 import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 
 const settings = useSettingsStore()
@@ -24,7 +25,11 @@ function setCli(role: 'reviewerCli' | 'featureCli' | 'conflictCli', value: Resol
   void settings.setAgentCli(role, value)
 }
 function invalid(): void {
-  toasts.show({ key: SETTINGS_TOAST_KEYS.save, kind: 'error', message: NUMERIC_SETTING_COPY.invalid })
+  toasts.show({ key: JSON.stringify([SETTINGS_TOAST_KEYS.save, 'numeric', 'maxConcurrentAgents']),
+    kind: 'error', message: NUMERIC_SETTING_COPY.invalid })
+}
+function valid(): void {
+  useMessagesStore().dismissKey(JSON.stringify([SETTINGS_TOAST_KEYS.save, 'numeric', 'maxConcurrentAgents']))
 }
 </script>
 
@@ -44,7 +49,7 @@ function invalid(): void {
     <GcNumericSetting :id="AGENT_CONCURRENCY_CONTROL_ID" :label="copy.concurrency" :description="copy.concurrencyHint"
       :value="settings.settings.agents.maxConcurrentAgents" :default-value="AGENT_SETTINGS_DEFAULT_CONCURRENCY"
       :min="AGENT_SETTINGS_MIN_CONCURRENCY" :max="AGENT_SETTINGS_MAX_CONCURRENCY" unit="count" :disabled="!ready"
-      @change="settings.setMaxConcurrentAgents($event)" @invalid="invalid" />
+      @change="settings.setMaxConcurrentAgents($event)" @invalid="invalid" @valid="valid" />
   </GcSettingsGroup>
   <GcSettingsGroup :title="copy.mcpGroup">
     <GcSettingsRow :label="copy.endpoint" :description="settings.agentStatus?.mcpEndpointEnabled ? copy.endpointAvailable : copy.endpointUnavailable">

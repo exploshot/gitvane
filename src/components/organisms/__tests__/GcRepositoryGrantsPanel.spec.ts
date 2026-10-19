@@ -4,6 +4,7 @@ import { createPinia } from 'pinia'
 
 import GcRepositoryGrantsPanel from '@/components/organisms/GcRepositoryGrantsPanel.vue'
 import { REPOSITORY_GRANTS_COPY } from '@/constants/repositoryGrants'
+import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import type { IpcError, RepositoryGrantView } from '@/types/generated/bindings'
@@ -15,7 +16,7 @@ vi.mock('@/types/generated/bindings', () => ({ commands: { listRepositoryGrants,
 
 enableAutoUnmount(afterEach)
 beforeEach(() => { listRepositoryGrants.mockReset(); revokeRepositoryGrant.mockReset(); openRepository.mockReset() })
-afterEach(() => { document.body.innerHTML = '' })
+afterEach(() => { vi.useRealTimers(); document.body.innerHTML = '' })
 
 const GRANT_A = { identity: 'a', canonicalPath: '/repos/a', grantedAtUnixSeconds: 1_700_000_000, active: true, identityChanged: false } as RepositoryGrantView
 const GRANT_B = { identity: 'b', canonicalPath: '/repos/b', grantedAtUnixSeconds: 1_700_000_500, active: false, identityChanged: false } as RepositoryGrantView
@@ -93,15 +94,37 @@ describe('GcRepositoryGrantsPanel', () => {
     expect(failures[0]?.count).toBe(1)
   })
 
-  it.each(['result', 'rejection'] as const)('keeps a %s scheduler refusal out of the message centre', async kind => {
+  it.each(['result', 'rejection'] as const)('publishes one retryable %s scheduler refusal after bounded retries', async kind => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const failure: IpcError = { code: 'scheduler_saturated', message: 'Grant scheduler saturated' }
     if (kind === 'result') listRepositoryGrants.mockResolvedValue({ status: 'error', error: failure })
     else listRepositoryGrants.mockRejectedValue(failure)
     const wrapper = mountPanel()
     await flushPromises()
-    expect(wrapper.find('[data-ui="repo.grants.retry"]').exists()).toBe(true)
+    expect(listRepositoryGrants).toHaveBeenCalledTimes(1)
     expect(useMessagesStore().items.filter(item => item.text === failure.message)).toHaveLength(0)
+    for (let attempt = 2; attempt <= TRANSIENT_READ_RETRY.attempts; attempt += 1) {
+      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
+        * TRANSIENT_READ_RETRY.multiplier ** (attempt - 2))
+      await flushPromises()
+      expect(listRepositoryGrants).toHaveBeenCalledTimes(attempt)
+      if (attempt < TRANSIENT_READ_RETRY.attempts) {
+        expect(useMessagesStore().items.filter(item => item.text === failure.message)).toHaveLength(0)
+      }
+    }
+    expect(wrapper.find('[data-ui="repo.grants.retry"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="repo.grants.empty"]').exists()).toBe(false)
+    const messages = useMessagesStore().items.filter(item => item.text === failure.message)
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.failure?.code).toBe('scheduler_saturated')
+    expect(messages[0]?.action?.run).toBeTypeOf('function')
     expect(useBackgroundTasksStore().failures.filter(item => item.message === failure.message)).toHaveLength(0)
+    listRepositoryGrants.mockResolvedValue({ status: 'ok', data: { grants: [], unreadableCount: 0 } })
+    await useMessagesStore().act(messages[0]!.id)
+    await flushPromises()
+    expect(listRepositoryGrants).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts + 1)
+    expect(useMessagesStore().items.filter(item => item.text === failure.message)).toHaveLength(0)
+    expect(wrapper.find('[data-ui="repo.grants.empty"]').exists()).toBe(true)
   })
 
   it('does not publish an older list failure after authorization loads newer grants', async () => {

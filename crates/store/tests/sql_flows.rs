@@ -921,16 +921,15 @@ fn peer_flow_lock_waits_do_not_require_runtime_timer() {
 
 #[cfg(unix)]
 #[test]
-fn peer_flow_lock_waits_recheck_after_missing_release_writes() {
+fn peer_flow_lock_waits_complete_without_release_notifications() {
     const EXECUTION_ID: &str = "00000000000000000000000000000001";
-    const RECOVERY_DEADLINE: Duration = Duration::from_secs(5);
 
     let directory = scratch();
     let store = store::open_peer_sql_store(directory.path()).expect("open waiting store");
     let mut peer =
         PeerLockHolder::start_with_mode(directory.path(), Some(PEER_LOCK_HOLDER_MISSED_WAKE));
     let runtime =
-        tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+        tokio::runtime::Builder::new_current_thread().enable_io().build().expect("runtime");
     runtime.block_on(async {
         let mut driver_wait =
             Box::pin(store.wait_for_flow_execution_driver_lock(EXECUTION_ID.to_owned()));
@@ -943,11 +942,7 @@ fn peer_flow_lock_waits_recheck_after_missing_release_writes() {
         })
         .await;
         peer.release_without_wake();
-        let (driver_lock, decision_lock) = tokio::time::timeout(RECOVERY_DEADLINE, async {
-            tokio::join!(driver_wait, decision_wait)
-        })
-        .await
-        .expect("missing peer wake left waits pending");
+        let (driver_lock, decision_lock) = tokio::join!(driver_wait, decision_wait);
         drop(driver_lock.expect("driver lock after missed wake"));
         drop(decision_lock.expect("decision lock after missed wake"));
     });

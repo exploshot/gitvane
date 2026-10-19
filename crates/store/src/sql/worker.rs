@@ -263,9 +263,7 @@ const FLOW_EXECUTION_LOCK_WAKE_SUFFIX: &str = ".wake";
 #[cfg(unix)]
 const FLOW_EXECUTION_WAKE_FILE_INVALID: &str = "flow lock wake path is not a private FIFO";
 #[cfg(unix)]
-const FLOW_EXECUTION_LOCK_RECHECK_INTERVAL: Duration = Duration::from_millis(250);
-#[cfg(unix)]
-const FLOW_EXECUTION_LOCK_RECHECK_THREAD_NAME: &str = "flow-lock-recheck";
+const FLOW_EXECUTION_LOCK_MONITOR_THREAD_NAME: &str = "flow-lock-monitor";
 #[cfg(unix)]
 const FLOW_EXECUTION_WAKE_MODE: libc::mode_t = 0o600;
 #[cfg(unix)]
@@ -274,8 +272,6 @@ const FLOW_EXECUTION_FILE_MODE_MASK: u32 = 0o777;
 static FLOW_EXECUTION_LOCK_SIGNALS: OnceLock<
     Mutex<HashMap<PathBuf, Weak<FlowExecutionLockSignal>>>,
 > = OnceLock::new();
-#[cfg(unix)]
-static FLOW_EXECUTION_LOCK_RECHECK: OnceLock<std::result::Result<(), String>> = OnceLock::new();
 #[cfg(all(unix, feature = "test-support"))]
 static FLOW_EXECUTION_LOCK_EOF_PROBES: OnceLock<Mutex<HashMap<PathBuf, Weak<Notify>>>> =
     OnceLock::new();
@@ -285,6 +281,8 @@ struct FlowExecutionLockSignal {
     next_owner: AtomicU64,
     acquisition: Mutex<()>,
     released: watch::Sender<()>,
+    monitor_running: AtomicBool,
+    monitor_error: Mutex<Option<String>>,
 }
 #[cfg(unix)]
 struct FlowExecutionFileLock {
@@ -344,32 +342,51 @@ fn notify_flow_execution_lock_release(
 }
 
 #[cfg(unix)]
-fn ensure_flow_execution_lock_recheck(operation: &'static str) -> Result<()> {
-    FLOW_EXECUTION_LOCK_RECHECK
-        .get_or_init(|| {
-            std::thread::Builder::new()
-                .name(FLOW_EXECUTION_LOCK_RECHECK_THREAD_NAME.to_owned())
-                .spawn(|| {
-                    loop {
-                        std::thread::park_timeout(FLOW_EXECUTION_LOCK_RECHECK_INTERVAL);
-                        if let Some(signals) = FLOW_EXECUTION_LOCK_SIGNALS.get() {
-                            let mut signals = match signals.lock() {
-                                Ok(signals) => signals,
-                                Err(_) => std::process::abort(),
-                            };
-                            signals.retain(|_, signal| signal.strong_count() > 0);
-                            for signal in signals.values().filter_map(Weak::upgrade) {
-                                signal.released.send_replace(());
-                            }
-                        }
-                    }
-                })
-                .map(|_| ())
-                .map_err(|error| error.to_string())
-        })
-        .as_ref()
-        .map_err(|error| sql_failure(operation, SQL_DATABASE_SUBJECT, error.clone()))
-        .copied()
+fn ensure_flow_execution_lock_monitor(
+    lock_path: &Path,
+    signal: &Arc<FlowExecutionLockSignal>,
+    operation: &'static str,
+) -> Result<()> {
+    use rustix::fs::{FlockOperation, Mode, OFlags, open};
+
+    let monitor_error =
+        signal.monitor_error.lock().map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
+    if let Some(error) = monitor_error.as_ref() {
+        return Err(sql_failure(operation, SQL_DATABASE_SUBJECT, error.clone()));
+    }
+    drop(monitor_error);
+    crate::secure_fs::create_private_file(lock_path)?;
+    let lock = open(lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
+        .map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
+    if signal
+        .monitor_running
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return Ok(());
+    }
+    let monitor_signal = Arc::clone(signal);
+    let spawned = std::thread::Builder::new()
+        .name(FLOW_EXECUTION_LOCK_MONITOR_THREAD_NAME.to_owned())
+        .spawn(move || {
+            let result = rustix::fs::flock(&lock, FlockOperation::LockExclusive)
+                .and_then(|()| rustix::fs::flock(&lock, FlockOperation::Unlock));
+            if let Err(error) = result {
+                let mut monitor_error = match monitor_signal.monitor_error.lock() {
+                    Ok(monitor_error) => monitor_error,
+                    Err(_) => std::process::abort(),
+                };
+                *monitor_error = Some(error.to_string());
+            }
+            monitor_signal.monitor_running.store(false, Ordering::Release);
+            monitor_signal.released.send_replace(());
+        });
+    if let Err(error) = spawned {
+        signal.monitor_running.store(false, Ordering::Release);
+        signal.released.send_replace(());
+        return Err(sql_err(operation, SQL_DATABASE_SUBJECT)(error));
+    }
+    Ok(())
 }
 
 #[cfg(all(unix, feature = "test-support"))]
@@ -539,6 +556,8 @@ fn flow_execution_lock_signal(
         next_owner: AtomicU64::new(FLOW_EXECUTION_NO_LOCK_OWNER),
         acquisition: Mutex::new(()),
         released,
+        monitor_running: AtomicBool::new(false),
+        monitor_error: Mutex::new(None),
     });
     signals.insert(path.to_path_buf(), Arc::downgrade(&signal));
     Ok(signal)
@@ -718,7 +737,6 @@ async fn wait_for_flow_execution_lock<T: Send + 'static>(
         }
         released.changed().await.map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
     }
-    ensure_flow_execution_lock_recheck(operation)?;
     crate::secure_fs::create_private_file(&lock_path)?;
     let (notifications, mut events) = mpsc::unbounded_channel();
     let watched_name = lock_path
@@ -752,6 +770,7 @@ async fn wait_for_flow_execution_lock<T: Send + 'static>(
         if let Some(lock) = acquire(&path, id)? {
             return Ok(lock);
         }
+        ensure_flow_execution_lock_monitor(&lock_path, &signal, operation)?;
         tokio::select! {
             biased;
             changed = released.changed() => {

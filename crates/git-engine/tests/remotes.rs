@@ -743,7 +743,11 @@ fn pinned_list_remotes_refuses_replaced_git_directory_before_opening_it() {
     fs::create_dir(checkout.join(".git")).expect("replacement git directory");
 
     let result = with_repository_binding(&checkout, &metadata, || list_remotes_pinned(&directory));
-    assert!(matches!(result, Err(Error::Validation { .. })));
+    assert!(matches!(
+        result,
+        Err(Error::RepositoryMetadataChanged { role: "Git directory", path })
+            if path == checkout.join(".git")
+    ));
 }
 
 #[cfg(unix)]

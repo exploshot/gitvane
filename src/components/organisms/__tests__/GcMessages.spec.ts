@@ -5,6 +5,7 @@ import { nextTick } from 'vue'
 
 import GcMessages from '@/components/organisms/GcMessages.vue'
 import { PROVIDER_COPY } from '@/constants/providers'
+import { WORKTREE_COPY } from '@/constants/worktrees'
 import { SETTINGS_COPY, SETTINGS_TOAST_KEYS } from '@/constants/settings'
 import { useMessagesStore } from '@/stores/messages'
 import { useSettingsStore } from '@/stores/settings'
@@ -42,6 +43,36 @@ it('shows a typed metadata message under its owning repository tab without a Deb
   expect(entry?.textContent).toContain('The repository changed on disk; reopen it.')
   expect(entry?.textContent).not.toContain('RegisteredWorktreeCommonIdentity')
   expect(workspace.activeTab?.repoPath).toBe('/repos/sample-repo')
+})
+
+it('groups identical Worktrees rows while each repository failure retains its identity', async () => {
+  const pinia = createPinia()
+  const messages = useMessagesStore(pinia)
+  const retry = vi.fn(async () => {})
+  const input = { severity: 'error' as const, source: WORKTREE_COPY.heading,
+    text: 'The repository changed on disk; reopen it.',
+    action: { label: WORKTREE_COPY.refresh, run: retry } }
+  for (const [repository, subject] of [['/first', 'sidebar'], ['/first', 'manager'], ['/second', 'sidebar']] as const) {
+    messages.add({ ...input, key: `${repository}:${subject}`,
+      identity: { kind: 'worktree-inspection', subject: `${repository}:${subject}` },
+      failure: { kind: 'worktree-inspection', code: 'repository_metadata_changed', repository } })
+  }
+  expect(messages.items).toHaveLength(3)
+  const wrapper = mount(GcMessages, { global: { plugins: [pinia] }, attachTo: document.body })
+  await wrapper.get('[data-ui="messages.trigger"]').trigger('click')
+  await nextTick()
+  expect(document.body.querySelectorAll('[data-ui="messages.item"]')).toHaveLength(2)
+  expect(document.body.textContent).toContain('2×')
+  document.body.querySelectorAll<HTMLElement>('[data-ui="messages.item"]')[1]
+    ?.querySelector<HTMLButtonElement>('[data-ui="messages.action"]')?.click()
+  await flushPromises()
+  expect(retry).toHaveBeenCalledTimes(2)
+  messages.dismissIdentity({ kind: 'worktree-inspection', subject: '/first:sidebar' },
+    { kind: 'worktree-inspection', repository: '/first' })
+  await nextTick()
+  expect(messages.items).toHaveLength(2)
+  expect(document.body.querySelectorAll('[data-ui="messages.item"]')).toHaveLength(2)
+  expect(document.body.textContent).not.toContain('2×')
 })
 
 it('names the failed workspace session operation and exposes its cause', async () => {

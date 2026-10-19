@@ -118,7 +118,11 @@ fn bound_open_refuses_repository_path_redirected_to_another_checkout() {
     let result = git_engine::with_repository_binding(&checkout, &admitted, || {
         git_engine::repository_metadata(checkout.to_str().unwrap())
     });
-    assert!(matches!(result, Err(shared_errors::Error::Validation { .. })));
+    assert!(matches!(
+        result,
+        Err(shared_errors::Error::RepositoryMetadataChanged { role: "worktree", path })
+            if path == checkout
+    ));
 }
 
 #[test]
@@ -139,7 +143,11 @@ fn bound_open_refuses_parent_component_redirect_to_sibling_repository() {
     let result = git_engine::with_repository_binding(&checkout, &admitted, || {
         git_engine::repository_metadata(requested.to_str().unwrap())
     });
-    assert!(matches!(result, Err(shared_errors::Error::Validation { .. })));
+    assert!(matches!(
+        result,
+        Err(shared_errors::Error::RepositoryMetadataChanged { role: "worktree", path })
+            if path == checkout
+    ));
 }
 
 #[test]
@@ -159,5 +167,9 @@ fn bound_open_refuses_replaced_repository_through_canonical_equivalent_path() {
     let result = git_engine::with_repository_binding(&checkout, &admitted, || {
         git_engine::repository_metadata(equivalent.join(".").to_str().unwrap())
     });
-    assert!(matches!(result, Err(shared_errors::Error::Validation { .. })));
+    assert!(matches!(
+        result,
+        Err(shared_errors::Error::RepositoryMetadataChanged { role: "common directory", path })
+            if path == checkout.join(".git")
+    ));
 }

@@ -31,6 +31,7 @@ async fn replaced_git_file_is_refused(checkout: &Path) {
     let changed = Arc::clone(&swapped);
     let git_file = checkout.join(".git");
     let target = unrelated.join(".git");
+    let expected_common = target.clone();
     let result = execute_admitted_read(
         ReadAuthority::new(scope, admission, HistoryOwner::in_process()),
         &GitScheduler::new(Default::default()).unwrap(),
@@ -51,7 +52,11 @@ async fn replaced_git_file_is_refused(checkout: &Path) {
     )
     .await;
     assert!(swapped.load(Ordering::SeqCst));
-    assert!(matches!(result, Err(Error::Validation { .. })));
+    assert!(matches!(
+        result,
+        Err(Error::RepositoryMetadataChanged { role: "common directory", path })
+            if path == expected_common
+    ));
 }
 
 #[cfg(unix)]
@@ -97,7 +102,11 @@ async fn main_checkout_git_directory_replaced_at_same_path_is_refused() {
     assert!(swapped.load(Ordering::SeqCst));
     assert_ne!((admitted.dev(), admitted.ino()), (replacement.dev(), replacement.ino()));
     assert_eq!(admission.gitdir(), gitdir.canonicalize().unwrap());
-    assert!(matches!(result, Err(Error::Validation { .. })));
+    assert!(matches!(
+        result,
+        Err(Error::RepositoryMetadataChanged { role: "common directory", path })
+            if path == gitdir
+    ));
     assert!(matches!(
         scope.validate_repository_admission(&admission),
         Err(Error::RepositoryPathUnavailable { .. })
@@ -107,7 +116,11 @@ async fn main_checkout_git_directory_replaced_at_same_path_is_refused() {
         git_engine::with_repository_binding(admission.canonical(), admission.metadata(), || {
             git_engine::get_repository_status(checkout)
         });
-    assert!(matches!(direct, Err(Error::Validation { .. })));
+    assert!(matches!(
+        direct,
+        Err(Error::RepositoryMetadataChanged { role: "common directory", path })
+            if path == gitdir
+    ));
 }
 
 #[tokio::test]
@@ -173,7 +186,11 @@ async fn linked_worktree_git_file_replaced_with_same_common_directory_is_refused
     )
     .await;
     assert!(swapped.load(Ordering::SeqCst));
-    assert!(matches!(result, Err(Error::Validation { .. })));
+    assert!(matches!(
+        result,
+        Err(Error::RepositoryMetadataChanged { role: "Git directory", path })
+            if path == second_gitdir
+    ));
 }
 
 #[tokio::test]

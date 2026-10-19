@@ -4,6 +4,7 @@ import { MESSAGE_CLIPBOARD_FAILURE_KEY, MESSAGE_COPY, MESSAGE_DEDUPE_WINDOW_MS, 
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import { TOAST_COPY, useToastStore, type ToastInput } from '@/stores/toasts'
 import { isNonFailureOperation } from '@/utils/ipcError'
+import { WORKTREE_COPY, WORKTREE_INSPECTION_MESSAGE_IDENTITY } from '@/constants/worktrees'
 import type { IpcError } from '@/types/generated/bindings'
 
 export type MessageSeverity = 'error' | 'warning' | 'info'
@@ -59,6 +60,17 @@ function sameFailureScope(previous: Message, input: MessageInput): boolean {
   return previous.failure.kind === input.failure.kind
     && previous.failure.provider === input.failure.provider
     && previous.failure.repository === input.failure.repository
+}
+
+function sameWorktreeFailure(previous: Message, input: MessageInput, timestamp: number): boolean {
+  return input.identity === undefined && previous.identity.kind === 'message'
+    && previous.failure?.kind === WORKTREE_INSPECTION_MESSAGE_IDENTITY.kind
+    && input.failure?.kind === WORKTREE_INSPECTION_MESSAGE_IDENTITY.kind
+    && previous.failure.code === input.failure.code
+    && previous.severity === input.severity
+    && previous.source === WORKTREE_COPY.heading && input.source === WORKTREE_COPY.heading
+    && previous.text === input.text && sameFailureScope(previous, input)
+    && timestamp - previous.timestamp < MESSAGE_DEDUPE_WINDOW_MS
 }
 
 export const useMessagesStore = defineStore('messages', () => {
@@ -124,9 +136,7 @@ export const useMessagesStore = defineStore('messages', () => {
         && sameFailureScope(item, input)
         || input.identity === undefined && input.failure === undefined && item.key === input.key
       : item.key === input.key && timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
-      || item.severity === input.severity && item.source === input.source
-        && item.text === input.text && sameFailureScope(item, input)
-        && timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
+      || sameWorktreeFailure(item, input, timestamp))
     if (previous !== undefined) {
       const sameFailureCode = previous.failure?.code === input.failure?.code
       previous.count += 1

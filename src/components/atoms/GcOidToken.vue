@@ -7,7 +7,7 @@ import { shortOid } from '@/constants/oid'
 import { SUBMODULE_COPY as copy } from '@/constants/submodules'
 
 const props = withDefaults(defineProps<{ oid: string; mode?: 'token' | 'short' | 'compact' | 'full'; tooltip?: boolean }>(), { mode: 'token', tooltip: true })
-const emit = defineEmits<{ copyError: [] }>()
+const emit = defineEmits<{ copyError: [oid: string]; copySuccess: [oid: string] }>()
 const feedback = ref<'idle' | 'copied'>('idle')
 let copyRequest = 0
 watch(() => props.oid, () => { copyRequest++; feedback.value = 'idle' }, { flush: 'sync' })
@@ -18,9 +18,12 @@ async function copyOid(): Promise<void> {
   feedback.value = 'idle'
   try {
     await navigator.clipboard.writeText(props.oid)
-    if (request === copyRequest) feedback.value = 'copied'
+    if (request === copyRequest) {
+      feedback.value = 'copied'
+      emit('copySuccess', props.oid)
+    }
   } catch {
-    if (request === copyRequest) emit('copyError')
+    if (request === copyRequest) emit('copyError', props.oid)
   }
 }
 </script>

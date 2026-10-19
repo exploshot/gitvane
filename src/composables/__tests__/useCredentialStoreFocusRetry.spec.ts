@@ -34,7 +34,7 @@ beforeEach(() => {
 
 function mountInbox() {
   const wrapper = mount(GcPullRequestInbox)
-  expect(wrapper.find('[data-ui="pr-inbox.credential-store-unavailable"]').exists()).toBe(true)
+  expect(wrapper.find('[data-ui="provider.no-accounts"]').exists()).toBe(false)
   return wrapper
 }
 

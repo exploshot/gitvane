@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { markRaw, toRaw } from 'vue'
 
-import { errorMessage, isBindingsOutOfDate, isJobSuperseded, isSchedulerSaturated, toIpcError } from '@/utils/ipcError'
+import { errorMessage, isBindingsOutOfDate, isJobSuperseded, isNonFailureOperation, isSchedulerSaturated, isTransientBusy, retryTransientRead, toIpcError } from '@/utils/ipcError'
 import { resolveGraphRefEntry } from '@/composables/useGraphRefMenu'
 import type { GraphRefRequest, GraphRefWorktree } from '@/composables/useGraphRefMenu'
 import { GRAPH_REF_MENU_COPY } from '@/constants/graphRefMenu'
@@ -23,6 +23,7 @@ import { WORKTREE_COPY } from '@/constants/worktrees'
 import { AGENT_LEASE_COPY } from '@/constants/agentWorktreeLease'
 import { BRANCH_HEALTH_COPY } from '@/constants/branchHealth'
 import { REPOSITORY_GRANTS_COPY, REPOSITORY_GRANTS_MESSAGE_IDENTITY } from '@/constants/repositoryGrants'
+import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { SUBMODULE_COPY } from '@/constants/submodules'
 import { useMessagesStore } from '@/stores/messages'
 import { isAgentWorktreeLeaseList, isWorktreeList, isWorktreePruneResult, isWorktreeState, worktreeError, worktreePruneAttention } from '@/composables/useWorktrees'
@@ -43,7 +44,7 @@ import type { TabId } from '@/stores/workspace'
 import { retryAlways, TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { ephemeralJobId } from '@/utils/jobId'
-import { READ_LANE, REFRESH_COPY, REPOSITORY_LOSS_ERROR_CODES, REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_SETTINGS_TASK_IDENTITY, REPOSITORY_UNAVAILABLE_ERROR_CODES, TRANSIENT_READ_CODES, TRANSIENT_READ_RETRY, WORKTREE_MISSING_ERROR_CODES, isRepositoryChangeToken } from '@/constants/repositoryRefresh'
+import { READ_LANE, REFRESH_COPY, REPOSITORY_LOSS_ERROR_CODES, REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_SETTINGS_TASK_IDENTITY, REPOSITORY_UNAVAILABLE_ERROR_CODES, TRANSIENT_READ_RETRY, WORKTREE_MISSING_ERROR_CODES, isRepositoryChangeToken } from '@/constants/repositoryRefresh'
 import type { ReadLane } from '@/constants/repositoryRefresh'
 import { PULL_REFUSAL_COPY, PULL_STATUS_COPY, REPOSITORY_COMMAND_COMPLETION, REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK, REPOSITORY_COMMAND_MESSAGE_IDENTITY, REPOSITORY_FETCH_REFSPEC } from '@/constants/repositoryCommands'
 import type { RepositoryCommandCompletion } from '@/constants/repositoryCommands'
@@ -64,6 +65,8 @@ import { isFetchOutcome } from '@/composables/fetchOutcome'
 const STATUS_JOB_PREFIX = 'repository-status:'
 const DIFF_JOB_PREFIX = 'repository-diff:'
 const WORKTREE_WIP_DIFF_JOB_PREFIX = 'worktree-wip-diff:'
+const STARTUP_STATUS_SETTLE_DELAY_MS = TRANSIENT_READ_RETRY.initialDelayMs
+  * TRANSIENT_READ_RETRY.multiplier ** TRANSIENT_READ_RETRY.attempts
 
 function remoteRefusalRetry(repoPath: string, error: IpcError): BackgroundTaskRetry | null {
   if (error.code !== REPOSITORY_SESSION_ERROR_CODE || !isOpaqueRemoteRepositoryUri(repoPath)) return null
@@ -77,11 +80,19 @@ function repositoryFailureRetry(repoPath: string, error: IpcError, retry: () => 
   return remoteRefusalRetry(repoPath, error) ?? retryAlways(retry)
 }
 
-function publishDiffFailure(repoPath: string | null, target: DiffTarget, path: string | null, error: IpcError): void {
-  const subject = JSON.stringify([repoPath, target, path, error.code])
+function publishDiffFailure(repoPath: string | null, target: DiffTarget, path: string | null, error: IpcError,
+  retry: () => Promise<void>): void {
+  if (isTransientBusy(error) && !isSchedulerSaturated(error)) return
+  const subject = JSON.stringify([repoPath, target, path])
   useMessagesStore().add({ key: `diff-file:${subject}`, identity: { kind: 'diff', subject },
     severity: 'error', source: DIFF_COPY.heading, text: error.message,
-    failure: { kind: 'diff', code: error.code, repository: repoPath } }, { toast: !isSchedulerSaturated(error) })
+    failure: { kind: 'diff', code: error.code, repository: repoPath },
+    action: { label: WORKBENCH_COPY.retry, run: retry } }, { toast: !isSchedulerSaturated(error) })
+}
+
+function resolveDiffFailure(repoPath: string | null, target: DiffTarget, path: string | null): void {
+  useMessagesStore().dismissIdentity({ kind: 'diff', subject: JSON.stringify([repoPath, target, path]) },
+    { kind: 'diff', repository: repoPath })
 }
 
 function publishRemoteEntriesFailure(repoPath: string, failure: IpcError, retry: () => Promise<void>): void {
@@ -90,6 +101,11 @@ function publishRemoteEntriesFailure(repoPath: string, failure: IpcError, retry:
     severity: 'error', source: WORKBENCH_COPY.remoteLoading, text: failure.message,
     failure: { kind: 'repository-remotes', code: failure.code, repository: repoPath },
     action: { label: REPOSITORY_COPY.retry, run: retry } }, { toast: false })
+}
+
+function resolveRemoteEntriesFailure(repoPath: string): void {
+  useMessagesStore().dismissIdentity({ kind: 'component-progress', subject: JSON.stringify([repoPath, WORKBENCH_COPY.remoteLoading]) },
+    { kind: 'repository-remotes', repository: repoPath })
 }
 
 async function fetchWorktreeRows(repoPath: string, worktrees: Worktree[], lane: ReadLane = READ_LANE.interactive): Promise<Result<WorktreeRow[], IpcError>> {
@@ -102,7 +118,7 @@ async function fetchWorktreeRows(repoPath: string, worktrees: Worktree[], lane: 
     }
     let rootStatus: Result<RepositoryStatus, IpcError>
     try {
-      rootStatus = await fetchRepositoryStatus(repoPath, null, {})
+      rootStatus = await retryTransientRead(() => fetchRepositoryStatus(repoPath, null, {}))
     } catch (reason: unknown) {
       rootStatus = { status: 'error', error: repositoryIpcError(reason, WORKTREE_COPY.unavailable) }
     }
@@ -327,8 +343,13 @@ function sameRepositoryFailure(left: IpcError | null, right: IpcError): boolean 
 
 function publishStagingFailure(repoPath: string | null, key: string, error: IpcError): void {
   useBackgroundTasksStore().recordFailure({ kind: 'component-progress', repoPath,
-    subject: STAGING_COPY.staging, identityKey: JSON.stringify([key, error.code, error.message]) },
+    subject: STAGING_COPY.staging, identityKey: key },
     error.message, null, true, error.code)
+}
+
+function resolveStagingFailure(repoPath: string | null, key: string): void {
+  useBackgroundTasksStore().resolveFailure({ kind: 'component-progress', repoPath,
+    subject: STAGING_COPY.staging, identityKey: key })
 }
 
 const repositoryLoads = new WeakMap<object, Map<TabId, RepositoryLoadEntry>>()
@@ -864,7 +885,10 @@ export const useRepositoryStore = defineStore('repository', {
         severity: 'info', source: REPOSITORY_COMMAND_COPY.pull, text: message })
     },
     validateCommandData(data: unknown, valid: (data: unknown) => boolean, path: string, publish: boolean): boolean {
-      if (valid(data)) return true
+      if (valid(data)) {
+        useMessagesStore().dismissKey(REPOSITORY_COMMAND_MESSAGE_IDENTITY.invalid(path))
+        return true
+      }
       if (publish) useMessagesStore().add({ key: REPOSITORY_COMMAND_MESSAGE_IDENTITY.invalid(path), severity: 'error',
         source: REPOSITORY_COMMAND_COPY.error, text: REPOSITORY_COMMAND_COPY.invalid })
       return false
@@ -940,8 +964,9 @@ export const useRepositoryStore = defineStore('repository', {
       openWorktree: (parentRepoPath: string, worktreePath: string) => Promise<IpcError | null>,
       isCurrent: () => boolean): Promise<{ failure: string | null; selectedSha: string | null }> {
       const messages = useMessagesStore()
+      const failureKey = `graph-ref:${JSON.stringify([request.repositoryKey, action, request])}`
       const reject = (failure: string): { failure: string; selectedSha: null } => {
-        if (isCurrent()) messages.add({ key: `graph-ref:${failure}`, severity: 'error',
+        if (isCurrent()) messages.add({ key: failureKey, severity: 'error',
           source: GRAPH_REF_MENU_COPY.heading, text: failure })
         return { failure, selectedSha: null }
       }
@@ -956,16 +981,18 @@ export const useRepositoryStore = defineStore('repository', {
           if (parentRepoPath === null) return reject(GRAPH_REF_MENU_COPY.unavailable)
           const failure = await openWorktree(parentRepoPath, entry.worktreePath)
           if (!isCurrent()) return { failure: null, selectedSha: null }
+          if (failure === null) messages.dismissKey(failureKey)
           return failure === null ? { failure: null, selectedSha: null } : reject(failure.message)
         }
         if (action === 'switch' && await this.checkoutBranch(entry.fullName)) {
           const currentBranch = this.currentBranch
           if (!isCurrent() || currentBranch === undefined || currentBranch.fullName !== entry.fullName) return { failure: null, selectedSha: null }
+          messages.dismissKey(failureKey)
           return { failure: null, selectedSha: currentBranch.targetSha }
         }
         if (!isCurrent()) return { failure: null, selectedSha: null }
         const issue = this.branchCheckoutError
-        if (issue === null || messages.items.some(item => item.key === JSON.stringify(['branch-checkout', this.repoPath, issue.code]))) {
+        if (issue === null || messages.items.some(item => item.key === JSON.stringify(['branch-checkout', this.repoPath]))) {
           return { failure: issue?.message ?? null, selectedSha: null }
         }
         return reject(issue.message)
@@ -985,47 +1012,65 @@ export const useRepositoryStore = defineStore('repository', {
       useMessagesStore().add({ key: REPOSITORY_GRANTS_MESSAGE_IDENTITY.revoke(identity), severity: 'error',
         source: REPOSITORY_GRANTS_COPY.revoke, text: message })
     },
-    reportRepositoryGrantReadFailure(message: string): void {
+    reportRepositoryGrantReadFailure(error: IpcError, retry: () => Promise<void>): void {
       useMessagesStore().add({ key: REPOSITORY_GRANTS_MESSAGE_IDENTITY.read, severity: 'error',
-        source: REPOSITORY_GRANTS_COPY.loading, text: message })
+        failure: { kind: 'repository-grants', code: error.code },
+        source: REPOSITORY_GRANTS_COPY.loading, text: error.message,
+        action: isSchedulerSaturated(error) ? { label: REPOSITORY_GRANTS_COPY.retry, run: retry } : undefined })
     },
     reportRepositoryGrantAuthorizationFailure(message: string): void {
       useMessagesStore().add({ key: REPOSITORY_GRANTS_MESSAGE_IDENTITY.authorize, severity: 'error',
         source: REPOSITORY_GRANTS_COPY.authorize, text: message })
     },
-    async readRepositoryGrants(current: () => boolean) {
+    async readRepositoryGrants(current: () => boolean, retry: () => Promise<void>) {
       try {
-        const result = await commands.listRepositoryGrants()
-        if (current() && result.status === 'error' && !isSchedulerSaturated(result.error)) this.reportRepositoryGrantReadFailure(result.error.message)
-        else if (current() && result.status === 'ok' && result.data.unreadableCount > 0) this.reportUnreadableRepositoryGrants(result.data.unreadableCount)
+        const result = await retryTransientRead(() => current() ? commands.listRepositoryGrants()
+          : Promise.resolve({ status: 'error' as const,
+            error: { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: REPOSITORY_GRANTS_COPY.loading } }))
+        if (current() && result.status === 'error' && !isNonFailureOperation(result.error)
+          && (!isTransientBusy(result.error) || isSchedulerSaturated(result.error))) {
+          this.reportRepositoryGrantReadFailure(result.error, retry)
+        }
+        else if (current() && result.status === 'ok') {
+          const messages = useMessagesStore()
+          for (const message of messages.items) {
+            if (message.key.startsWith(REPOSITORY_GRANTS_MESSAGE_IDENTITY.unreadablePrefix)) messages.dismiss(message.id)
+          }
+          if (result.data.unreadableCount > 0) this.reportUnreadableRepositoryGrants(result.data.unreadableCount)
+          messages.dismissKey(REPOSITORY_GRANTS_MESSAGE_IDENTITY.read)
+        }
         return result
       } catch (reason: unknown) {
         const error = worktreeError(reason)
-        if (current() && !isSchedulerSaturated(error)) this.reportRepositoryGrantReadFailure(error.message)
+        if (current() && !isNonFailureOperation(error)
+          && (!isTransientBusy(error) || isSchedulerSaturated(error))) this.reportRepositoryGrantReadFailure(error, retry)
         return { status: 'error', error } as const
       }
     },
     async authorizeRepositoryGrant(current: () => boolean) {
       try {
         const result = await commands.openRepository()
-        if (current() && result.status === 'error') this.reportRepositoryGrantAuthorizationFailure(result.error.message)
+        if (current() && result.status === 'error' && !isNonFailureOperation(result.error)
+          && !isTransientBusy(result.error)) this.reportRepositoryGrantAuthorizationFailure(result.error.message)
         return result
       } catch (reason: unknown) {
         const error = worktreeError(reason)
-        if (current()) this.reportRepositoryGrantAuthorizationFailure(error.message)
+        if (current() && !isNonFailureOperation(error) && !isTransientBusy(error)) this.reportRepositoryGrantAuthorizationFailure(error.message)
         return { status: 'error', error } as const
       }
     },
     async revokeRepositoryGrant(identity: string, current: () => boolean) {
       try {
         const result = await commands.revokeRepositoryGrant(identity)
-        if (current() && result.status === 'error') this.reportRepositoryGrantRevocationFailure(identity, result.error.message)
+        if (current() && result.status === 'error' && !isNonFailureOperation(result.error)
+          && !isTransientBusy(result.error)) this.reportRepositoryGrantRevocationFailure(identity, result.error.message)
         else if (current() && result.status === 'ok' && !result.data) useMessagesStore().add({ key: REPOSITORY_GRANTS_MESSAGE_IDENTITY.stale(identity),
           severity: 'warning', source: REPOSITORY_GRANTS_COPY.loading, text: REPOSITORY_GRANTS_COPY.staleNotice })
+        else if (current() && result.status === 'ok') useMessagesStore().dismissKey(REPOSITORY_GRANTS_MESSAGE_IDENTITY.revoke(identity))
         return result
       } catch (reason: unknown) {
         const error = worktreeError(reason)
-        if (current()) this.reportRepositoryGrantRevocationFailure(identity, error.message)
+        if (current() && !isNonFailureOperation(error) && !isTransientBusy(error)) this.reportRepositoryGrantRevocationFailure(identity, error.message)
         return { status: 'error', error } as const
       }
     },
@@ -1157,46 +1202,75 @@ export const useRepositoryStore = defineStore('repository', {
       }
       return outcome
     },
-    async readRepositorySettings(path: string, current: () => boolean): Promise<RepositorySettingsFlags | null> {
+    async readRepositorySettings(path: string, current: () => boolean,
+      retry: () => void): Promise<RepositorySettingsFlags | null> {
+      const tasks = useBackgroundTasksStore()
+      const task = tasks.begin({ kind: 'component-progress', phase: 'running', repoPath: path,
+        subject: WORKBENCH_COPY.settings, identityKey: REPOSITORY_SETTINGS_TASK_IDENTITY.read })
+      let failure: IpcError | null = null
       try {
-        const result = await commands.getRepositorySettings(path)
-        if (!current() || this.repoPath !== path) return null
+        const result = await retryTransientRead(() => commands.getRepositorySettings(path))
+        if (!current() || this.repoPath !== path) { tasks.abandon(task); return null }
         if (result.status === 'ok' && isRepositorySettingsFlags(result.data)) {
+          tasks.settle(task)
           return { structuralMergeEnabled: result.data.structuralMergeEnabled,
             osSandboxAgentsEnabled: result.data.osSandboxAgentsEnabled }
         }
-      } catch {
-        if (!current() || this.repoPath !== path) return null
+        failure = result.status === 'error' ? result.error : { code: 'ipc', message: WORKBENCH_COPY.structuralMergeFailed }
+      } catch (reason: unknown) {
+        if (!current() || this.repoPath !== path) { tasks.abandon(task); return null }
+        failure = worktreeError(reason)
       }
-      useBackgroundTasksStore().recordFailure({ kind: 'component-progress', repoPath: path,
-        subject: WORKBENCH_COPY.settings, identityKey: REPOSITORY_SETTINGS_TASK_IDENTITY.read },
-        WORKBENCH_COPY.structuralMergeFailed, null)
+      if (failure !== null && !isNonFailureOperation(failure) && !isTransientBusy(failure)) {
+        tasks.fail(task, WORKBENCH_COPY.structuralMergeFailed,
+          { available: current, run: retry }, true, failure.code)
+      } else tasks.abandon(task)
       return null
     },
-    async setRepositoryStructuralMerge(path: string, enabled: boolean, current: () => boolean): Promise<boolean | null> {
+    async setRepositoryStructuralMerge(path: string, enabled: boolean, current: () => boolean,
+      retry: () => void): Promise<boolean | null> {
+      let failure: IpcError | null = null
       try {
         const result = await commands.setRepositorySettings(path, enabled)
         if (!current() || this.repoPath !== path) return null
-        if (result.status === 'ok' && isRepositorySettingsFlags(result.data)) return result.data.structuralMergeEnabled
-      } catch {
+        if (result.status === 'ok' && isRepositorySettingsFlags(result.data)) {
+          useBackgroundTasksStore().resolveFailure({ kind: 'component-progress', repoPath: path,
+            subject: WORKBENCH_COPY.structuralMerge, identityKey: REPOSITORY_SETTINGS_TASK_IDENTITY.structuralMerge })
+          return result.data.structuralMergeEnabled
+        }
+        failure = result.status === 'error' ? result.error : { code: 'ipc', message: WORKBENCH_COPY.structuralMergeFailed }
+      } catch (reason: unknown) {
         if (!current() || this.repoPath !== path) return null
+        failure = worktreeError(reason)
       }
-      useBackgroundTasksStore().recordFailure({ kind: 'component-progress', repoPath: path,
-        subject: WORKBENCH_COPY.structuralMerge, identityKey: REPOSITORY_SETTINGS_TASK_IDENTITY.structuralMerge },
-        WORKBENCH_COPY.structuralMergeFailed, null)
+      if (failure !== null && !isNonFailureOperation(failure) && !isTransientBusy(failure)) {
+        useBackgroundTasksStore().recordFailure({ kind: 'component-progress', repoPath: path,
+          subject: WORKBENCH_COPY.structuralMerge, identityKey: REPOSITORY_SETTINGS_TASK_IDENTITY.structuralMerge },
+          WORKBENCH_COPY.structuralMergeFailed, { available: current, run: retry }, true, failure.code)
+      }
       return null
     },
-    async setRepositoryOsSandboxAgents(path: string, enabled: boolean, current: () => boolean): Promise<boolean | null> {
+    async setRepositoryOsSandboxAgents(path: string, enabled: boolean, current: () => boolean,
+      retry: () => void): Promise<boolean | null> {
+      let failure: IpcError | null = null
       try {
         const result = await commands.setOsSandboxAgentsEnabled(path, enabled)
         if (!current() || this.repoPath !== path) return null
-        if (result.status === 'ok' && isRepositorySettingsFlags(result.data)) return result.data.osSandboxAgentsEnabled
-      } catch {
+        if (result.status === 'ok' && isRepositorySettingsFlags(result.data)) {
+          useBackgroundTasksStore().resolveFailure({ kind: 'component-progress', repoPath: path,
+            subject: WORKBENCH_COPY.agents, identityKey: REPOSITORY_SETTINGS_TASK_IDENTITY.osSandboxAgents })
+          return result.data.osSandboxAgentsEnabled
+        }
+        failure = result.status === 'error' ? result.error : { code: 'ipc', message: WORKBENCH_COPY.osSandboxAgentsFailed }
+      } catch (reason: unknown) {
         if (!current() || this.repoPath !== path) return null
+        failure = worktreeError(reason)
       }
-      useBackgroundTasksStore().recordFailure({ kind: 'component-progress', repoPath: path,
-        subject: WORKBENCH_COPY.agents, identityKey: REPOSITORY_SETTINGS_TASK_IDENTITY.osSandboxAgents },
-        WORKBENCH_COPY.osSandboxAgentsFailed, null)
+      if (failure !== null && !isNonFailureOperation(failure) && !isTransientBusy(failure)) {
+        useBackgroundTasksStore().recordFailure({ kind: 'component-progress', repoPath: path,
+          subject: WORKBENCH_COPY.agents, identityKey: REPOSITORY_SETTINGS_TASK_IDENTITY.osSandboxAgents },
+          WORKBENCH_COPY.osSandboxAgentsFailed, { available: current, run: retry }, true, failure.code)
+      }
       return null
     },
     async listDiffFiles(repoPath: string, target: DiffTarget): Promise<Result<DiffFileSummary[], IpcError>> {
@@ -1204,7 +1278,7 @@ export const useRepositoryStore = defineStore('repository', {
       const job = await ephemeralJobId(DIFF_JOB_PREFIX, [repoPath, target])
       const task = tasks.begin({ kind: 'diff', repoPath, job })
       try {
-        const pending = commandsForOwner(this).listDiffFiles(repoPath, target, job)
+        const pending = retryTransientRead(() => commandsForOwner(this).listDiffFiles(repoPath, target, job))
         tasks.submitted(task, job)
         const result = await pending
         if (result.status === 'error' && isJobSuperseded(result.error)) tasks.abandon(task)
@@ -1278,7 +1352,7 @@ export const useRepositoryStore = defineStore('repository', {
           return [{ id, path: tab.state.repoPath, generation: tab.handles.loadGeneration }]
         })
         return issue => {
-          if (TRANSIENT_READ_CODES.has(issue.code)) return
+          if (isTransientBusy(issue) || isJobSuperseded(issue)) return
           if (!isBindingsOutOfDate(issue)) return
           const affected = new Set<string>()
           for (const snapshot of snapshots) {
@@ -1321,18 +1395,21 @@ export const useRepositoryStore = defineStore('repository', {
       applyTabHandles(this, initialTabHandles())
     },
     publishRepositoryContractFailure(path: string, issue: IpcError): void {
-      useMessagesStore().add({ key: `repository-contract:${path}:${issue.code}`, severity: 'error',
+      useMessagesStore().add({ key: `repository-contract:${path}`,
+        failure: { kind: 'repository-contract', code: issue.code, repository: path }, severity: 'error',
         source: SHELL_COPY.ipcFailed, text: issue.message })
     },
     publishBranchCheckoutFailure(tabId: TabId | null, issue: IpcError): void {
       const tab = this.resolveTab(tabId)
       if (tab === null) return
       tab.state.branchCheckoutError = issue
-      useMessagesStore().add({ key: JSON.stringify(['branch-checkout', tab.state.repoPath, issue.code]),
+      useMessagesStore().add({ key: JSON.stringify(['branch-checkout', tab.state.repoPath]),
+        failure: { kind: 'branch-checkout', code: issue.code, repository: tab.state.repoPath },
         severity: 'error', source: SWITCHER_COPY.failed, text: issue.message })
     },
     publishLazyWorktreeFailure(repoPath: string, path: string | null, issue: IpcError): void {
-      useMessagesStore().add({ key: JSON.stringify(['worktree-status', repoPath, path, issue.code]),
+      useMessagesStore().add({ key: JSON.stringify(['worktree-status', repoPath, path]),
+        failure: { kind: 'worktree-status', code: issue.code, repository: repoPath },
         severity: 'error', source: WORKTREE_COPY.heading, text: issue.message })
     },
     async checkoutBranch(target: string, tabId: TabId | null = null): Promise<boolean> {
@@ -1416,6 +1493,7 @@ export const useRepositoryStore = defineStore('repository', {
           this.publishBranchCheckoutFailure(scope, { code: 'git', message: SWITCHER_COPY.changedDuringReload })
           return false
         }
+        useMessagesStore().dismissKey(JSON.stringify(['branch-checkout', repoPath]))
         return true
       } catch (reason: unknown) {
         const live = this.resolveTab(scope)
@@ -1485,7 +1563,8 @@ export const useRepositoryStore = defineStore('repository', {
           if (current() === null) { tasks.abandon(task); return false }
           tasks.setJob(task, job)
           const [branches, status, worktrees] = await Promise.all([
-            fetchBranches(repoPath), fetchRepositoryStatus(repoPath, job, toRaw(this)), commands.listWorktrees(repoPath),
+            fetchBranches(repoPath), retryTransientRead(() => fetchRepositoryStatus(repoPath, job, toRaw(this))),
+            retryTransientRead(() => commands.listWorktrees(repoPath)),
           ])
           const received = current()
           if (received === null) {
@@ -1663,6 +1742,7 @@ export const useRepositoryStore = defineStore('repository', {
         void this.loadDiff(false, scope).catch(refreshFailed)
         if (waitForRefresh) await statusRefresh
         else void statusRefresh.catch(refreshFailed)
+        resolveStagingFailure(repoPath, messageOperation)
         return true
       } catch (reason: unknown) {
         const live = this.resolveTab(scope)
@@ -1698,7 +1778,7 @@ export const useRepositoryStore = defineStore('repository', {
       const task = tasks.begin({ kind: 'refresh', repoPath, job })
       statusTaskEntries(toRaw(this)).set(taskKey, task)
       try {
-        const result = await fetchRepositoryStatus(repoPath, job, toRaw(this))
+        const result = await retryTransientRead(() => fetchRepositoryStatus(repoPath, job, toRaw(this)))
         const live = this.resolveTab(scope)
         if (result.status === 'ok' && live !== null && generation === live.handles.statusGeneration
           && repositoryGeneration === live.handles.loadGeneration && !isSuperseded(result)) tasks.submitted(task, job)
@@ -1709,8 +1789,7 @@ export const useRepositoryStore = defineStore('repository', {
           if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(result.error.code)) {
             transitionRepositoryUnavailable(live.state, result.error)
           }
-          if (isSchedulerSaturated(result.error)) tasks.abandon(task)
-          else tasks.fail(task, result.error.message, null, true, result.error.code)
+          tasks.fail(task, result.error.message, retryAlways(() => { void this.refreshStagingStatus(scope) }), true, result.error.code)
         } else if (!isRepositoryStatus(result.data)) {
           const error: IpcError = { code: 'validation', message: SHELL_COPY.invalidDto }
           live.state.stagingError = error
@@ -1728,8 +1807,7 @@ export const useRepositoryStore = defineStore('repository', {
         if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) {
           transitionRepositoryUnavailable(live.state, error)
         }
-        if (isSchedulerSaturated(error)) tasks.abandon(task)
-        else tasks.fail(task, error.message, null, true, error.code)
+        tasks.fail(task, error.message, retryAlways(() => { void this.refreshStagingStatus(scope) }), true, error.code)
       } finally {
         const entries = statusTaskEntries(toRaw(this))
         if (entries.get(taskKey) === task) entries.delete(taskKey)
@@ -1818,7 +1896,8 @@ export const useRepositoryStore = defineStore('repository', {
       }
       const key = stagingKey('file', path)
       const completed = await this.mutateStaging(key, () => verb === 'stage'
-        ? commands.stageFile(repoPath, path) : commands.unstageFile(repoPath, path), scope, true, publishFailure)
+        ? commands.stageFile(repoPath, path) : commands.unstageFile(repoPath, path), scope, true, publishFailure,
+      JSON.stringify([verb, key]))
       if (!completed) {
         const live = this.resolveTab(scope)
         if (live !== null && previousStatus !== null
@@ -1919,9 +1998,11 @@ export const useRepositoryStore = defineStore('repository', {
         return
       }
       const key = stagingKey('hunk', confirmation.id)
-      await this.mutateStaging(key,
+      const completed = await this.mutateStaging(key,
         () => commands.discardHunk(confirmation.repoPath, { id: confirmation.id, lines: copyHunkLines(confirmation.lines) }),
         scope, false, true, JSON.stringify([STAGING_COPY.discard, key]))
+      if (completed) useBackgroundTasksStore().resolveFailure({ kind: 'component-progress', repoPath: confirmation.repoPath,
+        subject: STAGING_COPY.discard, identityKey: confirmation.id })
     },
 
     resetWorktrees(tabId: TabId | null = null): void {
@@ -1962,7 +2043,7 @@ export const useRepositoryStore = defineStore('repository', {
       const entries = worktreeLoadEntries(toRaw(this))
       const pending = entries.get(repoPath)
       if (pending !== undefined) return this.performWorktreeLoad(scope, lazy, pending)
-      const result = (async () => commands.listWorktrees(repoPath))()
+      const result = retryTransientRead(() => commands.listWorktrees(repoPath))
       entries.set(repoPath, result)
       void result.then(() => {
         if (entries.get(repoPath) === result) entries.delete(repoPath)
@@ -2002,7 +2083,7 @@ export const useRepositoryStore = defineStore('repository', {
           if (!live.state.worktreeMutationPending) live.state.worktreeRows = []
           recordWorktreeUnavailable(live.state, result.error)
           live.state.worktreeLoadState = 'error'
-          tasks.fail(task, result.error.message, null, true, result.error.code)
+          tasks.fail(task, result.error.message, retryAlways(() => { void this.loadWorktrees(scope) }), true, result.error.code)
           return
         }
         if (!isWorktreeList(result.data)) {
@@ -2010,7 +2091,7 @@ export const useRepositoryStore = defineStore('repository', {
           live.state.worktreeError = { code: 'validation', message: WORKTREE_COPY.invalid }
           if (!live.state.worktreeMutationPending) live.state.worktreeRows = []
           live.state.worktreeLoadState = 'error'
-          tasks.fail(task, WORKTREE_COPY.invalid, null, true, 'validation')
+          tasks.fail(task, WORKTREE_COPY.invalid, retryAlways(() => { void this.loadWorktrees(scope) }), true, 'validation')
           return
         }
         const rows = lazy
@@ -2035,14 +2116,18 @@ export const useRepositoryStore = defineStore('repository', {
           settled.state.worktreeRows = []
           recordWorktreeUnavailable(settled.state, rows.error)
           settled.state.worktreeLoadState = 'error'
-          tasks.fail(task, rows.error.message, null, true, rows.error.code)
+          tasks.fail(task, rows.error.message, retryAlways(() => { void this.loadWorktrees(scope) }), true, rows.error.code)
           return
         }
         settled.state.worktreeRows = rows.data
         settled.state.worktreeLoadState = 'ready'
+        useMessagesStore().dismissKey(JSON.stringify(['worktree-status', repoPath, null]))
+        for (const row of rows.data) {
+          if (row.error === null) useMessagesStore().dismissKey(JSON.stringify(['worktree-status', repoPath, row.worktree.path]))
+        }
         const rowFailure = rows.data.find(row => row.error !== null)?.error ?? null
         if (rowFailure === null) tasks.settle(task)
-        else tasks.fail(task, rowFailure.message, null, true, rowFailure.code)
+        else tasks.fail(task, rowFailure.message, retryAlways(() => { void this.loadWorktrees(scope) }), true, rowFailure.code)
         if (confirmation !== null && settled.state.worktreeConfirmation === confirmation) {
           const [path] = confirmation.paths
           if (path === undefined) {
@@ -2063,7 +2148,7 @@ export const useRepositoryStore = defineStore('repository', {
         const error = repositoryIpcError(reason, WORKTREE_COPY.unavailable)
         recordWorktreeUnavailable(live.state, error)
         live.state.worktreeLoadState = 'error'
-        tasks.fail(task, error.message, null, true, error.code)
+        tasks.fail(task, error.message, retryAlways(() => { void this.loadWorktrees(scope) }), true, error.code)
       }
     },
     async loadLazyWorktreeStatuses(tabId: TabId | null = null): Promise<void> {
@@ -2097,6 +2182,7 @@ export const useRepositoryStore = defineStore('repository', {
         this.publishLazyWorktreeFailure(repoPath, null, updates.error)
         return
       }
+      useMessagesStore().dismissKey(JSON.stringify(['worktree-status', repoPath, null]))
       for (const [position, item] of pending.entries()) {
         const row = settled.state.worktreeRows[item.index]
         if (row?.state === null && row.error === null) {
@@ -2104,6 +2190,7 @@ export const useRepositoryStore = defineStore('repository', {
           if (update === undefined) continue
           settled.state.worktreeRows[item.index] = update
           if (update.error !== null) this.publishLazyWorktreeFailure(repoPath, item.worktree.path, update.error)
+          else useMessagesStore().dismissKey(JSON.stringify(['worktree-status', repoPath, item.worktree.path]))
         }
       }
     },
@@ -2128,7 +2215,7 @@ export const useRepositoryStore = defineStore('repository', {
           ? live : null
       }
       try {
-        const result = await commands.getWorktreeState(repoPath, path)
+        const result = await retryTransientRead(() => commands.getWorktreeState(repoPath, path))
         const live = current()
         if (live === null) return
         if (result.status === 'error') {
@@ -2143,6 +2230,8 @@ export const useRepositoryStore = defineStore('repository', {
         }
         live.state.worktreeRows = live.state.worktreeRows.map(item => item.worktree.path === path
           ? { worktree: result.data.worktree, state: result.data, error: null } : item)
+        useBackgroundTasksStore().resolveFailure({ kind: 'component-progress', repoPath,
+          subject: WORKTREE_COPY.heading, identityKey: path })
         this.requestWorktreeRemoval(path, scope)
       } catch (reason: unknown) {
         const live = current()
@@ -2292,6 +2381,7 @@ export const useRepositoryStore = defineStore('repository', {
         if (result.status === 'ok' && isAgentWorktreeLeaseList(result.data)) {
           live.state.agentWorktreeLeases = result.data
           live.state.agentWorktreeLeasesUnavailable = false
+          useMessagesStore().dismissKey(`agent-worktree-leases:${repoPath}`)
         } else {
           live.state.agentWorktreeLeasesUnavailable = true
           useMessagesStore().add({ key: `agent-worktree-leases:${repoPath}`,
@@ -2323,7 +2413,10 @@ export const useRepositoryStore = defineStore('repository', {
         this.publishWorktreeActionFailure(tab.state.worktreeError, null, path)
         return false
       }
-      return this.mutateWorktree(() => commands.addWorktree(repoPath, name, path, branch), isWorktreeState, scope)
+      const completed = await this.mutateWorktree(() => commands.addWorktree(repoPath, name, path, branch), isWorktreeState, scope)
+      if (completed) useBackgroundTasksStore().resolveFailure({ kind: 'component-progress', repoPath,
+        subject: WORKTREE_COPY.heading, identityKey: path })
+      return completed
     },
     async mutateWorktree<T>(
       operation: () => Promise<Result<T, IpcError>>,
@@ -2468,7 +2561,8 @@ export const useRepositoryStore = defineStore('repository', {
       if (!tab.state.diffFileSummaries.some(file => diffFilePath(file) === path)) {
         const error: IpcError = { code: 'validation', message: REPOSITORY_COPY.unknownFile }
         tab.state.diffError = error
-        publishDiffFailure(tab.state.repoPath, tab.state.diffTarget, path, error)
+        publishDiffFailure(tab.state.repoPath, tab.state.diffTarget, path, error,
+          () => this.loadDiff(true, scope))
         return
       }
       tab.state.workingDiffPath = path
@@ -2496,8 +2590,8 @@ export const useRepositoryStore = defineStore('repository', {
         ? commit === undefined ? null : commitDiffTarget(commit)
         : { ...tab.state.diffTarget }
       const publishFailure = (error: IpcError): void => {
-        if (history) return
-        if (target !== null) publishDiffFailure(repoPath, target, path, error)
+        if (target !== null) publishDiffFailure(repoPath, target, path, error,
+          () => this.hydrateDiffFile(kind, scope))
       }
       if (!preserve || !tab.state[filesKey].some(file => diffFilePath(file) === path)) tab.state[filesKey] = []
       tab.state[errorKey] = null
@@ -2540,6 +2634,7 @@ export const useRepositoryStore = defineStore('repository', {
           }
           settled.state[filesKey] = markRaw([result.data])
           settled.state[loadStateKey] = 'ready'
+          resolveDiffFailure(repoPath, target, path)
         } catch (reason: unknown) {
           const live = current()
           if (live === null) return
@@ -2623,9 +2718,10 @@ export const useRepositoryStore = defineStore('repository', {
       } finally {
         const settled = current()
         if (settled === null) tasks.abandon(task)
-        else if (settled.state.commitDiffLoadState === 'idle' || isSchedulerSaturated(settled.state.commitDiffError)) tasks.abandon(task)
+        else if (settled.state.commitDiffLoadState === 'idle') tasks.abandon(task)
         else if (settled.state.commitDiffError !== null) {
-          tasks.fail(task, settled.state.commitDiffError.message, null, true, settled.state.commitDiffError.code)
+          tasks.fail(task, settled.state.commitDiffError.message,
+            retryAlways(() => { void this.retryCommitDiff(scope) }), true, settled.state.commitDiffError.code)
           if (WORKTREE_MISSING_ERROR_CODES.has(settled.state.commitDiffError.code)) void this.loadWorktrees(scope)
         }
         else tasks.settle(task)
@@ -2675,7 +2771,7 @@ export const useRepositoryStore = defineStore('repository', {
         tab.state.diffLoadState = 'error'
         const error: IpcError = { code: 'validation', message: repoPath === null ? DIFF_COPY.noRepository : DIFF_COPY.invalidTarget }
         tab.state.diffError = error
-        publishDiffFailure(repoPath, target, null, error)
+        publishDiffFailure(repoPath, target, null, error, () => this.loadDiff(true, scope))
         return
       }
       const current = (): RepositoryTabSlice | null => {
@@ -2701,14 +2797,14 @@ export const useRepositoryStore = defineStore('repository', {
           live.state.diffLoadedFor = loadedFor
           if (result.status === 'error') {
             live.state.diffLoadState = 'error'; live.state.diffError = result.error
-            publishDiffFailure(repoPath, target, null, result.error)
+            publishDiffFailure(repoPath, target, null, result.error, () => this.loadDiff(true, scope))
             return
           }
           if (!isDiffFileSummaryArray(result.data)) {
             live.state.diffLoadState = 'error'
             const error: IpcError = { code: 'validation', message: SHELL_COPY.invalidDto }
             live.state.diffError = error
-            publishDiffFailure(repoPath, target, null, error)
+            publishDiffFailure(repoPath, target, null, error, () => this.loadDiff(true, scope))
             return
           }
           live.state.diffFileSummaries = markRaw(result.data.map(({ oldPath, newPath, status, identity }) => ({ oldPath, newPath, status, identity })))
@@ -2717,6 +2813,7 @@ export const useRepositoryStore = defineStore('repository', {
           live.state.workingDiffPath = result.data.some(file => diffFilePath(file) === wantedPath)
             ? wantedPath : first === undefined ? null : diffFilePath(first)
           live.state.diffLoadState = 'ready'
+          resolveDiffFailure(repoPath, target, null)
           if (live.state.workingDiffPath === null) live.state.diffFiles = []
           else if (live.handles.diffFileGeneration === initialFileGeneration || live.state.workingDiffPath !== wantedPath) {
             pendingHydration.promise = this.hydrateDiffFile('working', scope, preserve)
@@ -2728,7 +2825,7 @@ export const useRepositoryStore = defineStore('repository', {
           if (isJobSuperseded(error)) { live.state.diffLoadState = 'idle'; return }
           live.state.diffLoadedFor = loadedFor
           live.state.diffLoadState = 'error'; live.state.diffError = error
-          publishDiffFailure(repoPath, target, null, error)
+          publishDiffFailure(repoPath, target, null, error, () => this.loadDiff(true, scope))
         }
       }
       const task = tasks.begin({ kind: 'diff', repoPath, detail: previousPath, job })
@@ -2738,7 +2835,7 @@ export const useRepositoryStore = defineStore('repository', {
       } finally {
         const settled = current()
         if (settled === null) tasks.abandon(task)
-        else if (settled.state.diffLoadState === 'idle' || isSchedulerSaturated(settled.state.diffError)) tasks.abandon(task)
+        else if (settled.state.diffLoadState === 'idle') tasks.abandon(task)
         else if (settled.state.diffLoadState === 'error' && settled.state.diffError !== null) {
           tasks.fail(task, settled.state.diffError.message, retryAlways(() => { void this.loadDiff(true, scope) }),
             false, settled.state.diffError.code)
@@ -2767,7 +2864,7 @@ export const useRepositoryStore = defineStore('repository', {
         return error
       }
       try {
-        const result = await commands.listRemotes(repoPath)
+        const result = await retryTransientRead(() => commands.listRemotes(repoPath))
         const live = current()
         if (live === null) return null
         if (result.status === 'error') {
@@ -2782,7 +2879,7 @@ export const useRepositoryStore = defineStore('repository', {
         live.state.remoteEntries = result.data
         live.state.remoteEntriesLoaded = true
         live.state.remoteEntriesError = null
-        useMessagesStore().dismissKey(`repository-remotes:${repoPath}`)
+        resolveRemoteEntriesFailure(repoPath)
       } catch (reason: unknown) {
         const live = current()
         if (live !== null) {
@@ -2809,7 +2906,7 @@ export const useRepositoryStore = defineStore('repository', {
         tab.state.error = { code: REPOSITORY_SESSION_ERROR_CODE, message: REPOSITORY_COPY.unavailableDetail }
         if (publishFailure) useBackgroundTasksStore().recordFailure({ kind: 'repository-load', repoPath },
           tab.state.error.message, retryAlways(() => { void this.loadRepository(repoPath, scope, true) }),
-          true, tab.state.error.code)
+          true, tab.state.error.code, false)
       }
       return true
     },
@@ -2837,8 +2934,8 @@ export const useRepositoryStore = defineStore('repository', {
         for (let attempt = 0; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
           await this.performRepositoryLoad(repoPath, scope, publication, publishFailure)
           const loaded = this.resolveTab(scope)
-          const failure = loaded?.state.error ?? loaded?.state.graphLoadError ?? null
-          if (loaded?.state.repoPath !== repoPath || failure === null || !TRANSIENT_READ_CODES.has(failure.code)) return
+          const failure = loaded?.state.graphLoadError ?? null
+          if (loaded?.state.repoPath !== repoPath || failure === null || !isTransientBusy(failure)) return
           if (attempt + 1 === TRANSIENT_READ_RETRY.attempts) return
           await new Promise(resolve => setTimeout(resolve, TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** attempt))
         }
@@ -2857,46 +2954,39 @@ export const useRepositoryStore = defineStore('repository', {
           return { status: 'unavailable', error: null }
         }
         if (loaded.state.loadState === 'ready') {
+          useMessagesStore().dismissKey(`repository-contract:${repoPath}`)
           const graphError = loaded.state.graphLoadError
           if (useSettingsStore().settings.worktrees.pruneStaleOnOpen) void this.pruneStaleWorktreesOnOpen(repoPath)
-          if (loaded.state.graphLoadError === null) tasks.settle(task)
-          else if (TRANSIENT_READ_CODES.has(loaded.state.graphLoadError.code)) {
-            if (publishFailure && isSchedulerSaturated(loaded.state.graphLoadError)) tasks.recordFailure(
-              { kind: 'repository-load', repoPath }, loaded.state.graphLoadError.message,
-              retryAlways(() => { void this.loadRepository(repoPath, scope, true) }),
-              true, loaded.state.graphLoadError.code)
-            tasks.abandon(task)
+          if (graphError === null) tasks.settle(task)
+          else if (isTransientBusy(graphError)) {
+            if (publishFailure && !sameRepositoryFailure(publication.reportedStatusFailure, graphError)) {
+              tasks.fail(task, graphError.message,
+                retryAlways(() => { void this.loadRepository(repoPath, scope, true) }), true, graphError.code)
+              publication.reportedLoadFailure = graphError
+            }
+            else tasks.abandon(task)
             loaded.state.graphLoadError = null
             loaded.handles.graphStale = true
           }
-          else if (publishFailure) tasks.fail(task, loaded.state.graphLoadError.message,
-            repositoryFailureRetry(repoPath, loaded.state.graphLoadError,
-              () => { void this.loadRepository(repoPath, scope, true) }), true, loaded.state.graphLoadError.code)
+          else if (publishFailure && !sameRepositoryFailure(publication.reportedStatusFailure, graphError)) {
+            tasks.fail(task, graphError.message,
+              repositoryFailureRetry(repoPath, graphError,
+                () => { void this.loadRepository(repoPath, scope, true) }), true, graphError.code)
+            publication.reportedLoadFailure = graphError
+          }
           else tasks.abandon(task)
-          if (!publishFailure && graphError !== null
-            && (!TRANSIENT_READ_CODES.has(graphError.code) || isSchedulerSaturated(graphError))) {
+          if (!publishFailure && graphError !== null) {
             return { status: 'unavailable', error: graphError }
           }
           return { status: 'ready' }
         }
         const error = loaded.state.error ?? loaded.state.graphLoadError
-        if (error !== null && TRANSIENT_READ_CODES.has(error.code)) {
-          if (isSchedulerSaturated(error)) {
-            tasks.abandon(task)
-            return { status: 'unavailable', error }
-          }
-          loaded.state.error = null
-          loaded.state.graphLoadError = null
-          loaded.state.loadState = 'idle'
-          tasks.abandon(task)
-          return { status: 'unavailable', error: null }
-        }
         if (error !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) {
           transitionRepositoryUnavailable(loaded.state, error)
         }
         if (error === null || sameRepositoryFailure(publication.reportedStatusFailure, error)
           || REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code) && publication.reportedPathFailure) tasks.abandon(task)
-        else if (isSchedulerSaturated(error) || !publishFailure) tasks.abandon(task)
+        else if (!publishFailure) tasks.abandon(task)
         else {
           tasks.fail(task, error.message,
             repositoryFailureRetry(repoPath, error, () => { void this.loadRepository(repoPath, scope, true) }), true, error.code)
@@ -2926,7 +3016,7 @@ export const useRepositoryStore = defineStore('repository', {
           markBindingsOutOfDate(loaded.state, error)
           if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) transitionRepositoryUnavailable(loaded.state, error)
         }
-        if (!publishFailure || isSchedulerSaturated(error) || sameRepositoryFailure(publication.reportedStatusFailure, error)
+        if (!publishFailure || sameRepositoryFailure(publication.reportedStatusFailure, error)
           || REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code) && publication.reportedPathFailure) tasks.abandon(task)
         else {
           tasks.fail(task, error.message,
@@ -2945,17 +3035,21 @@ export const useRepositoryStore = defineStore('repository', {
       const tasks = useBackgroundTasksStore()
       const task = tasks.begin({ kind: 'worktree-prune', repoPath })
       try {
-        const result = await commands.pruneWorktrees(repoPath)
-        if (result.status === 'error') tasks.fail(task, result.error.message, null, true, result.error.code)
-        else if (!isWorktreePruneResult(result.data)) tasks.fail(task, WORKTREE_COPY.invalid, null, true, 'validation')
+        const result = await retryTransientRead(() => commands.pruneWorktrees(repoPath))
+        if (result.status === 'error') tasks.fail(task, result.error.message,
+          retryAlways(() => { void this.pruneStaleWorktreesOnOpen(repoPath) }), true, result.error.code)
+        else if (!isWorktreePruneResult(result.data)) tasks.fail(task, WORKTREE_COPY.invalid,
+          retryAlways(() => { void this.pruneStaleWorktreesOnOpen(repoPath) }), true, 'validation')
         else {
           const attention = worktreePruneAttention(result.data)
           if (attention === null) tasks.settle(task)
-          else tasks.fail(task, attention.message, null, true, attention.code)
+          else tasks.fail(task, attention.message,
+            retryAlways(() => { void this.pruneStaleWorktreesOnOpen(repoPath) }), true, attention.code)
         }
       } catch (reason) {
         const error = repositoryIpcError(reason, WORKTREE_COPY.failed)
-        tasks.fail(task, error.message, null, true, error.code)
+        tasks.fail(task, error.message,
+          retryAlways(() => { void this.pruneStaleWorktreesOnOpen(repoPath) }), true, error.code)
       }
     },
     publishWorktreeActionFailure(error: IpcError, repoPath: string | null, identityKey: string): void {
@@ -3000,6 +3094,7 @@ export const useRepositoryStore = defineStore('repository', {
       }
       if (failure !== null && current()) useMessagesStore().add({ key: `submodule-open:${repoPath}:${workdirPath}`,
         severity: 'error', source: SUBMODULE_COPY.inspector, text: failure.message })
+      if (failure === null && current()) useMessagesStore().dismissKey(`submodule-open:${repoPath}:${workdirPath}`)
       return failure
     },
     async performWorktreeAction<T>(repoPath: string, identityKey: string,
@@ -3023,9 +3118,9 @@ export const useRepositoryStore = defineStore('repository', {
             source: WORKTREE_COPY.heading, text: notice })
         }
         else if (result.error.code === 'worktree_removal_partially_succeeded' && partial !== null) {
+          tasks.abandon(task)
           tasks.warn({ kind: 'component-progress', repoPath, subject: WORKTREE_COPY.heading,
             identityKey, detail: result.error.message }, partial.message)
-          tasks.settle(task)
         } else tasks.fail(task, result.error.message, null, true, result.error.code)
         return result
       } catch (reason: unknown) {
@@ -3078,7 +3173,6 @@ export const useRepositoryStore = defineStore('repository', {
       const generation = ++tab.handles.loadGeneration
       tab.state.repoPath = repoPath
       tab.state.loadState = 'loading'
-      tab.state.ipcContractState = 'current'
       tab.state.loadChangeToken = null
       tab.state.error = null
       tab.state.unavailableScope = null
@@ -3092,7 +3186,6 @@ export const useRepositoryStore = defineStore('repository', {
       tab.state.branches = []
       tab.state.remoteEntries = []
       tab.state.remoteEntriesError = null
-      if (!publishFailure) useMessagesStore().dismissKey(`repository-remotes:${repoPath}`)
       tab.state.status = null
 
       const recordIndexFailure = (error: IpcError): void => {
@@ -3131,7 +3224,38 @@ export const useRepositoryStore = defineStore('repository', {
       const job = await ephemeralJobId(STATUS_JOB_PREFIX, [repoPath])
       const statusTask = statusTasks.begin({ kind: 'repository-status', repoPath, job })
       statusTaskEntries(toRaw(this)).set(scope, statusTask)
-      const statusPromise = Promise.resolve().then(() => fetchRepositoryStatus(repoPath, job, toRaw(this))).then(result => {
+      const publishStatusFailure = (error: IpcError): void => {
+        if (!publishFailure) {
+          statusTasks.abandon(statusTask)
+          return
+        }
+        if (sameRepositoryFailure(publication.reportedStatusFailure, error)) {
+          statusTasks.abandon(statusTask)
+          return
+        }
+        if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code) && publication.reportedLoadFailure !== null) {
+          statusTasks.resolveFailure({ kind: 'repository-load', repoPath, subject: null, identityKey: null })
+          publication.reportedLoadFailure = null
+        }
+        statusTasks.fail(statusTask, error.message,
+          repositoryFailureRetry(repoPath, error, () => { void this.loadRepository(repoPath, scope, true) }),
+          true, error.code)
+        publication.reportedStatusFailure = error
+        if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) publication.reportedPathFailure = true
+      }
+      const retryStatusRead = async (attempt: number): Promise<Result<RepositoryStatus, IpcError>> => {
+        try {
+          const result = await fetchRepositoryStatus(repoPath, job, toRaw(this))
+          if (result.status !== 'error' || !isTransientBusy(result.error)
+            || attempt >= TRANSIENT_READ_RETRY.attempts || current() === null) return result
+        } catch (reason: unknown) {
+          if (!isTransientBusy(reason) || attempt >= TRANSIENT_READ_RETRY.attempts || current() === null) throw reason
+        }
+        await new Promise(resolve => setTimeout(resolve,
+          TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1)))
+        return retryStatusRead(attempt + 1)
+      }
+      const statusPromise = Promise.resolve().then(() => retryStatusRead(1)).then(result => {
         const live = current()
         if (result.status === 'ok' && live !== null && startupStatusGeneration === live.handles.statusGeneration
           && !isSuperseded(result)) statusTasks.submitted(statusTask, job)
@@ -3142,30 +3266,22 @@ export const useRepositoryStore = defineStore('repository', {
         }
         if (result.status === 'error') {
           failRepositoryStatus(live.state, result.error)
-          if (!publishFailure || REPOSITORY_UNAVAILABLE_ERROR_CODES.has(result.error.code) && publication.reportedPathFailure
-            || sameRepositoryFailure(publication.reportedStatusFailure, result.error)
-            || sameRepositoryFailure(publication.reportedLoadFailure, result.error)) statusTasks.abandon(statusTask)
-          else {
-            statusTasks.fail(statusTask, result.error.message,
-              remoteRefusalRetry(repoPath, result.error), true, result.error.code)
-            publication.reportedStatusFailure = result.error
-            if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(result.error.code)) publication.reportedPathFailure = true
-          }
+          if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(result.error.code) && publication.reportedPathFailure
+            || sameRepositoryFailure(publication.reportedLoadFailure, result.error)
+            && !REPOSITORY_UNAVAILABLE_ERROR_CODES.has(result.error.code)) statusTasks.abandon(statusTask)
+          else publishStatusFailure(result.error)
         } else if (!isRepositoryStatus(result.data)) {
           const error: IpcError = { code: 'validation', message: SHELL_COPY.invalidDto }
           failRepositoryStatus(live.state, error)
-          if (!publishFailure || sameRepositoryFailure(publication.reportedLoadFailure, error)
-            || sameRepositoryFailure(publication.reportedStatusFailure, error)) statusTasks.abandon(statusTask)
-          else {
-            statusTasks.fail(statusTask, error.message, remoteRefusalRetry(repoPath, error), true, error.code)
-            publication.reportedStatusFailure = error
-          }
+          if (sameRepositoryFailure(publication.reportedLoadFailure, error)) statusTasks.abandon(statusTask)
+          else publishStatusFailure(error)
         } else {
           live.state.status = result.data
           live.state.worktreeRows = live.state.worktreeRows.map(row => row.worktree.path === repoPath
             ? { ...row, state: { worktree: row.worktree, isCurrent: true, status: result.data }, error: null }
             : row)
           statusTasks.settle(statusTask)
+          publication.reportedStatusFailure = null
         }
       }).catch((reason: unknown) => {
         const live = current()
@@ -3173,14 +3289,10 @@ export const useRepositoryStore = defineStore('repository', {
         if (live !== null && startupStatusGeneration === live.handles.statusGeneration) {
           const error = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
           failRepositoryStatus(live.state, error)
-          if (!publishFailure || REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code) && publication.reportedPathFailure
-            || sameRepositoryFailure(publication.reportedStatusFailure, error)
-            || sameRepositoryFailure(publication.reportedLoadFailure, error)) statusTasks.abandon(statusTask)
-          else {
-            statusTasks.fail(statusTask, error.message, remoteRefusalRetry(repoPath, error), true, error.code)
-            publication.reportedStatusFailure = error
-            if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) publication.reportedPathFailure = true
-          }
+          if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code) && publication.reportedPathFailure
+            || sameRepositoryFailure(publication.reportedLoadFailure, error)
+            && !REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) statusTasks.abandon(statusTask)
+          else publishStatusFailure(error)
         } else {
           statusTasks.abandon(statusTask)
         }
@@ -3267,6 +3379,10 @@ export const useRepositoryStore = defineStore('repository', {
         }
       }
       const live = current()
+      if (live !== null && (live.state.error !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(live.state.error.code)
+        || live.state.graphLoadError !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(live.state.graphLoadError.code))) {
+        await Promise.race([statusPromise, new Promise<void>(resolve => setTimeout(resolve, STARTUP_STATUS_SETTLE_DELAY_MS))])
+      }
       if (live === null || live.state.loadState !== 'ready' || live.state.graphLoadError !== null) return
       if (publishFailure) void remoteEntries.then(error => {
         const settled = current()

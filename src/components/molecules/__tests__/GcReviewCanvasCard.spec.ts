@@ -6,7 +6,6 @@ import GcReviewCanvasCard from '@/components/organisms/GcReviewCanvasCard.vue'
 import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
 import { useSettingsStore } from '@/stores/settings'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
-import { REVIEW_CANVAS_CARD_PREVIEW_LINES } from '@/constants/reviewCanvas'
 import { reviewSection } from '@/tests/support/reviewAnalysisFixtures'
 import type { ReviewAnchor, ReviewDensity, ReviewSection } from '@/types/generated/bindings'
 
@@ -83,18 +82,18 @@ describe('GcReviewCanvasCard', () => {
     expect(reviewedButton.attributes('disabled')).toBeDefined()
   })
 
-  it('fills the expanded-density preview with skeleton lines until its file diff arrives', async () => {
+  it('keeps static card content without a skeleton until its file diff arrives', async () => {
     const wrapper = mount(GcReviewCanvasCard, {
       props: { section: section(), fileId: 'file-1', path, density: '10x', diffLoading: true },
     })
     const preview = wrapper.get('.review-canvas-preview')
-    expect(preview.attributes('aria-busy')).toBe('true')
-    expect(preview.findAll('.review-canvas-preview-skeleton-line')).toHaveLength(REVIEW_CANVAS_CARD_PREVIEW_LINES)
-    expect(preview.get('.review-canvas-preview-pending').attributes('aria-hidden')).toBe('true')
+    expect(wrapper.get('.review-canvas-title').text()).toBe(section().title)
+    expect(preview.find('.review-canvas-preview-skeleton-line').exists()).toBe(false)
+    expect(preview.find('.review-canvas-preview-pending').exists()).toBe(false)
+    expect(preview.find('.diff-line-body').exists()).toBe(false)
 
     await wrapper.setProps({ diffLoading: false, diff: diffFile })
     expect(wrapper.get('.review-canvas-preview').element).toBe(preview.element)
-    expect(preview.attributes('aria-busy')).toBe('false')
     expect(preview.find('.review-canvas-preview-pending').exists()).toBe(false)
     expect(preview.find('.diff-line-body').exists()).toBe(true)
   })

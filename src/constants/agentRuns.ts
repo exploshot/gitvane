@@ -3,6 +3,7 @@ import { pluralize } from '@/utils/pluralize'
 
 export const AGENT_RUN_PAGE_LIMIT = 100
 export const AGENT_RUN_MESSAGE_IDENTITY = {
+  historyLoad: (repository: string | null, runId: string) => JSON.stringify(['agent-run-history', repository, runId]),
   history: (repository: string | null, runId: string, failure: string) =>
     JSON.stringify(['agent-run-history', repository, runId, failure]),
   pool: (runId: string) => JSON.stringify(['agent-model-pool', runId]),

@@ -10,3 +10,5 @@ export const FILE_INSPECTION_COPY = {
   unavailable: 'File inspection is unavailable.',
   openDiff: 'Open file diff',
 } as const
+
+export const FILE_INSPECTION_BUSY_MAX_ATTEMPTS = 4

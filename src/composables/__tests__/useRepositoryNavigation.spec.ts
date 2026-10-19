@@ -1196,17 +1196,17 @@ describe('useRepositoryNavigation', () => {
     expect(repository.repoPath).toBe('/second')
   })
 
-  it('removes repository open errors when their tab closes', async () => {
+  it('retains repository open errors when their tab closes', async () => {
     const navigation = useRepositoryNavigation()
     const workspace = useWorkspaceStore()
     const toasts = useToastStore()
     const tab = workspace.openRepositoryTab('/ungranted')
     toasts.show({ key: 'worktree-open:/ungranted', kind: 'error', message: 'Repository is not open in this session.' })
     navigation.closeTab(tab)
-    expect(toasts.items).toHaveLength(0)
+    expect(toasts.items.map(toast => toast.key)).toEqual(['worktree-open:/ungranted'])
   })
 
-  it('removes the closed repository history index error without clearing another tab', () => {
+  it('retains both repository history index errors after one tab closes', () => {
     const navigation = useRepositoryNavigation()
     const workspace = useWorkspaceStore()
     const toasts = useToastStore()
@@ -1217,7 +1217,7 @@ describe('useRepositoryNavigation', () => {
 
     navigation.closeTab(closing)
 
-    expect(toasts.items.map(toast => toast.key)).toEqual(['history-index:/granted'])
+    expect(toasts.items.map(toast => toast.key)).toEqual(['history-index:/ungranted', 'history-index:/granted'])
   })
 
   it('brings the repository view forward when activating a tab from another view', async () => {

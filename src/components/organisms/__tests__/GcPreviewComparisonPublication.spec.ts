@@ -7,6 +7,7 @@ import { PREVIEW_COPY } from '@/constants/preview'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { usePreviewStore, type PreviewState } from '@/stores/preview'
+import { useToastStore } from '@/stores/toasts'
 
 const api = vi.hoisted(() => ({ stopPreview: vi.fn() }))
 vi.mock('@/api/preview', async importOriginal => {
@@ -88,12 +89,13 @@ describe('GcPreviewComparisonPanel publication with both panels mounted', () => 
 
     expect(stopComparison).toHaveBeenCalledOnce()
     expect(stop).toHaveBeenCalledWith(headId)
-    expect(wrapper.get('[data-ui="preview.retry-stop"]').text()).toBe(PREVIEW_COPY.retryStop)
+    expect(wrapper.find('[data-ui="preview.retry-stop"]').exists()).toBe(false)
     const messages = useMessagesStore().items
     const failures = useBackgroundTasksStore().failures
     expect(messages).toHaveLength(1)
     expect(messages[0]?.text).toBe(PREVIEW_COPY.stopRequired)
     expect(messages[0]?.count).toBe(1)
+    expect(messages[0]?.action?.label).toBe(PREVIEW_COPY.retryStop)
     expect(failures).toHaveLength(1)
     expect(failures[0]?.message).toBe(PREVIEW_COPY.stopRequired)
     expect(wrapper.get('[data-ui="preview.before"]').text()).not.toContain(PREVIEW_COPY.stopRequired)
@@ -119,14 +121,42 @@ describe('GcPreviewComparisonPanel publication with both panels mounted', () => 
     expect(notices()[0]?.count).toBe(1)
     stop.mockResolvedValueOnce(true)
     await store.stopComparison(props.tabId, props.repositoryPath, [headId])
-    expect(notices()).toHaveLength(1)
-    expect(notices()[0]?.count).toBe(1)
+    expect(notices()).toHaveLength(0)
     await store.stopComparison(props.tabId, props.repositoryPath, [headId])
     expect(notices()).toHaveLength(1)
-    expect(notices()[0]?.count).toBe(2)
+    expect(notices()[0]?.count).toBe(1)
     stop.mockResolvedValue(true)
     wrapper.unmount()
     await flushPromises()
+  })
+
+  it('closes after a message retry when a toolbar stop failed first', async () => {
+    runningHead()
+    const store = usePreviewStore()
+    const stop = vi.spyOn(store, 'stop').mockResolvedValue(false)
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+
+    await store.stopComparison(props.tabId, props.repositoryPath, [headId])
+    await wrapper.get(`button[aria-label="${PREVIEW_COPY.close}"]`).trigger('click')
+    await flushPromises()
+
+    const messages = useMessagesStore()
+    const failures = messages.items.filter(item => item.text === PREVIEW_COPY.stopRequired)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+    expect(failures[0]?.action).toBeDefined()
+    expect(wrapper.emitted('close')).toBeUndefined()
+    const toast = useToastStore().items.find(item => item.key === failures[0]?.key)
+    expect(toast?.action).toBeDefined()
+    expect(toast?.action?.run).toBe(failures[0]?.action?.run)
+
+    stop.mockResolvedValue(true)
+    await messages.act(failures[0]!.id)
+    await flushPromises()
+
+    expect(wrapper.emitted('close')).toHaveLength(1)
+    expect(messages.items.filter(item => item.text === PREVIEW_COPY.stopRequired)).toHaveLength(0)
+    expect(stop).toHaveBeenCalledTimes(3)
   })
 
   it('publishes only the repository failure when the head stop loses its checkout', async () => {
@@ -139,7 +169,7 @@ describe('GcPreviewComparisonPanel publication with both panels mounted', () => 
     await flushPromises()
 
     expect(api.stopPreview).toHaveBeenCalledWith(identity, 2)
-    expect(wrapper.get('[data-ui="preview.retry-stop"]').text()).toBe(PREVIEW_COPY.retryStop)
+    expect(wrapper.find('[data-ui="preview.retry-stop"]').exists()).toBe(false)
     const messages = useMessagesStore().items
     expect(messages).toHaveLength(1)
     expect(messages[0]?.key).toBe(`preview:repository:${headId}`)
@@ -151,5 +181,25 @@ describe('GcPreviewComparisonPanel publication with both panels mounted', () => 
     vi.spyOn(usePreviewStore(), 'stop').mockResolvedValue(true)
     wrapper.unmount()
     await flushPromises()
+  })
+
+  it('retries a failed stop from the message centre after the comparison unmounts', async () => {
+    runningHead()
+    const store = usePreviewStore()
+    const stop = vi.spyOn(store, 'stop').mockResolvedValue(false)
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+    await wrapper.get(`button[aria-label="${PREVIEW_COPY.close}"]`).trigger('click')
+    await flushPromises()
+    const messages = useMessagesStore()
+    const failed = messages.items.find(item => item.text === PREVIEW_COPY.stopRequired)
+    expect(failed?.action?.label).toBe(PREVIEW_COPY.retryStop)
+    wrapper.unmount()
+    await flushPromises()
+    expect(failed?.action?.disabled?.()).toBe(false)
+    stop.mockResolvedValue(true)
+    await messages.act(failed!.id)
+    expect(stop).toHaveBeenCalledWith(headId)
+    expect(messages.items.some(item => item.id === failed?.id)).toBe(false)
+    expect(useBackgroundTasksStore().failures.some(item => item.message === PREVIEW_COPY.stopRequired)).toBe(false)
   })
 })

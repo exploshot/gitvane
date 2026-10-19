@@ -105,17 +105,19 @@ function publishLoadFailure(kind: 'detail' | 'comparison' | 'corpus', subject: s
     text: message })
 }
 function publishInsight(insight: DependencyInsight, subject: string): void {
+  const messages = useMessagesStore()
   const status = insight.status === 'clear' && insight.provenance.freshness !== 'fresh'
     ? insight.provenance.freshness : insight.status
   const detail = [insight.unsupportedReason, dependencyFailureReason(insight)].filter((value): value is string => value !== null).join('\n')
-  if (status !== 'clear' || detail !== '') useMessagesStore().add({ key: `dependency-insight:${subject}`,
+  if (status !== 'clear' || detail !== '') messages.add({ key: `dependency-insight:${subject}`,
     identity: { kind: 'dependency-insight', subject }, severity: 'warning',
     source: DEPENDENCY_DETAIL_COPY.security, text: DEPENDENCY_STATUS_COPY[status], detail: detail || undefined })
+  else messages.dismissKey(`dependency-insight:${subject}`)
   if (insight.releases.state === 'offline' || insight.releases.state === 'unsupported') {
-    useMessagesStore().add({ key: `dependency-insight:${subject}:releases`,
+    messages.add({ key: `dependency-insight:${subject}:releases`,
       identity: { kind: 'dependency-insight', subject: `${subject}:releases` }, severity: 'warning',
       source: DEPENDENCY_DETAIL_COPY.releases, text: DEPENDENCY_RELEASE_COPY[insight.releases.state] })
-  }
+  } else messages.dismissKey(`dependency-insight:${subject}:releases`)
 }
 function publishPopoverInsight(insight: DependencyInsight, subject: string): void {
   const status = insight.status === 'clear' && insight.provenance.freshness !== 'fresh'
@@ -148,6 +150,11 @@ function snapshot(selection: DependencySelection): DependencySelection {
     scope: { ...selection.scope, ecosystems: [...selection.scope.ecosystems] },
     identity: { ...selection.identity },
   }
+}
+
+function dependencySubject(selection: DependencySelection): string {
+  return JSON.stringify([selection.target, selection.scope.headRevision, selection.scope.baseRevision,
+    selection.scope.ecosystems, selection.identity, selection.version])
 }
 const corpusEventsKey: unique symbol = Symbol.for('gitvane.dependencyInsights.corpusEvents') as never
 const corpusStatusRequestKey: unique symbol = Symbol.for('gitvane.dependencyInsights.corpusStatusRequest') as never
@@ -355,7 +362,10 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
       this.schedulerFailed = snapshot.error !== null
       if (snapshot.error !== null) {
         const failure = failed(snapshot.error).message
-        if (failure !== null) useMessagesStore().add({ key: failure, severity: 'error', source: DEPENDENCY_INTEGRATION_COPY.title, text: failure })
+        if (failure !== null) useMessagesStore().add({ key: 'dependency-corpus:scheduled', severity: 'error', source: DEPENDENCY_INTEGRATION_COPY.title, text: failure })
+      } else {
+        useMessagesStore().dismissKey('dependency-corpus:scheduled')
+        useMessagesStore().dismissKey('dependency-corpus:sync:failed')
       }
       this.completeCorpusSync(snapshot.error === null
         ? { kind: 'succeeded' } : { kind: 'refused', status: failed(snapshot.error).status })
@@ -390,16 +400,17 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
         if (generation !== this.requestGeneration || reportGeneration !== this.reportGeneration) return
         if (!sameDependencyIdentity(data.identity, selected.identity) || (data.resolved?.version ?? null) !== selected.version) {
           this.detail = { ...empty<DependencyInsight>('invalid'), message: DEPENDENCY_DETAIL_COPY.identityMismatch }
-          publishLoadFailure('detail', selected.scope.selectionId, DEPENDENCY_DETAIL_COPY.identityMismatch)
+          publishLoadFailure('detail', dependencySubject(selected), DEPENDENCY_DETAIL_COPY.identityMismatch)
           return
         }
         const status = data.status === 'clear' && data.provenance.freshness !== 'fresh' ? data.provenance.freshness : data.status
         this.detail = { status, data, message: null, refusal: null }
-        publishInsight(data, JSON.stringify([selected.target.repoPath, selected.identity]))
+        useMessagesStore().dismissKey(`dependency-detail:${dependencySubject(selected)}:failed`)
+        publishInsight(data, dependencySubject(selected))
       } catch (reason: unknown) {
         if (generation === this.requestGeneration && reportGeneration === this.reportGeneration) {
           this.detail = failed(reason)
-          if (this.detail.message !== null) publishLoadFailure('detail', selected.scope.selectionId, this.detail.message)
+          if (this.detail.message !== null) publishLoadFailure('detail', dependencySubject(selected), this.detail.message)
         }
       }
     },
@@ -420,10 +431,11 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
         const data = await api.compareDependencies(selected.target, selected.scope)
         if (selectionGeneration !== this.requestGeneration || generation !== this.comparisonGeneration) return
         this.comparison = { status: dependencyEvidenceStatus([...data.baseProvenance, ...data.headProvenance]), data, message: DEPENDENCY_DETAIL_COPY.comparisonEvidence, refusal: null }
+        useMessagesStore().dismissKey(`dependency-comparison:${dependencySubject(selected)}:failed`)
       } catch (reason: unknown) {
         if (selectionGeneration === this.requestGeneration && generation === this.comparisonGeneration) {
           this.comparison = failed(reason)
-          if (this.comparison.message !== null) publishLoadFailure('comparison', selected.scope.selectionId, this.comparison.message)
+          if (this.comparison.message !== null) publishLoadFailure('comparison', dependencySubject(selected), this.comparison.message)
         }
       }
     },
@@ -447,18 +459,19 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
         const row = matches[0]
         if (matches.length !== DEPENDENCY_EXACT_MATCH_COUNT || row === undefined) {
           this.detail = { ...empty<DependencyInsight>('invalid'), message: DEPENDENCY_DETAIL_COPY.identityMismatch }
-          publishLoadFailure('detail', selected.scope.selectionId, DEPENDENCY_DETAIL_COPY.identityMismatch)
+          publishLoadFailure('detail', dependencySubject(selected), DEPENDENCY_DETAIL_COPY.identityMismatch)
           return
         }
         const detail = data.truncated ? { ...row, status: 'unknown' as const } : row
         const status = detail.status === 'clear' && detail.provenance.freshness !== 'fresh' ? detail.provenance.freshness : detail.status
         this.detail = { status, data: detail, message: this.report.message, refusal: null }
-        if (!data.truncated) publishInsight(detail, JSON.stringify([selected.target.repoPath, selected.identity]))
+        useMessagesStore().dismissKey(`dependency-detail:${dependencySubject(selected)}:failed`)
+        if (!data.truncated) publishInsight(detail, dependencySubject(selected))
       } catch (reason: unknown) {
         if (selectionGeneration === this.requestGeneration && generation === this.reportGeneration) {
           this.report = failed(reason)
           this.detail = failed(reason)
-          if (this.detail.message !== null) publishLoadFailure('detail', selected.scope.selectionId, this.detail.message)
+          if (this.detail.message !== null) publishLoadFailure('detail', dependencySubject(selected), this.detail.message)
         }
       }
     },
@@ -503,6 +516,7 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
         if (request !== null) {
           this.completeCorpusSync()
           this.acceptCorpusSync(result as AdvisoryCorpusSyncOutcome)
+          useMessagesStore().dismissKey('dependency-corpus:sync:failed')
         } else {
           const data = result as AdvisoryCorpusStatus
           this.corpusSyncFailures = []
@@ -511,6 +525,8 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
           if (data.provenance.freshness !== 'fresh') useMessagesStore().add({ key: 'dependency-corpus:status',
             identity: { kind: 'dependency-corpus', subject: 'status' }, severity: 'warning',
             source: DEPENDENCY_DETAIL_COPY.corpusLoading, text: DEPENDENCY_DETAIL_COPY[data.provenance.freshness] })
+          else useMessagesStore().dismissKey('dependency-corpus:status')
+          useMessagesStore().dismissKey('dependency-corpus:status:failed')
         }
       } catch (reason: unknown) {
         if (request === null && generation === this.corpusGeneration) {
@@ -546,7 +562,10 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
     acceptCorpusSync(outcome: AdvisoryCorpusSyncOutcome): void {
       this.corpusSyncFailures = outcome.failures
       this.corpusEcosystems = outcome.ecosystems
+      const messages = useMessagesStore()
+      const warned = new Set<string>()
       for (const failure of outcome.failures) {
+        warned.add(failure.ecosystem)
         useMessagesStore().add({ key: `dependency-corpus:${failure.ecosystem}`,
           identity: { kind: 'dependency-corpus', subject: failure.ecosystem }, severity: 'warning',
           source: DEPENDENCY_DETAIL_COPY.corpusLoading, text: DEPENDENCY_CORPUS_FAILURE_COPY[failure.reason],
@@ -555,10 +574,14 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
       for (const ecosystem of outcome.ecosystems) {
         if (ecosystem.status.provenance.freshness === 'fresh'
           || outcome.failures.some(failure => failure.ecosystem === ecosystem.ecosystem)) continue
+        warned.add(ecosystem.ecosystem)
         useMessagesStore().add({ key: `dependency-corpus:${ecosystem.ecosystem}`,
           identity: { kind: 'dependency-corpus', subject: ecosystem.ecosystem }, severity: 'warning',
           source: DEPENDENCY_DETAIL_COPY.corpusLoading,
           text: DEPENDENCY_DETAIL_COPY[ecosystem.status.provenance.freshness] })
+      }
+      for (const ecosystem of outcome.ecosystems) {
+        if (!warned.has(ecosystem.ecosystem)) messages.dismissKey(`dependency-corpus:${ecosystem.ecosystem}`)
       }
       const data = outcome.status
       this.corpus = { status: outcome.failures.length > 0 || data.provenance.freshness === 'fresh'

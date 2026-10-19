@@ -194,7 +194,7 @@ describe('guest image settings', () => {
     { action: 'remove', run: (layers: ReturnType<typeof useGuestLayersStore>) => layers.remove('base'), command: commands.removeGuestLayer },
     { action: 'remove all', run: (layers: ReturnType<typeof useGuestLayersStore>) => layers.removeAll(), command: commands.removeGuestLayer },
     { action: 'prune', run: (layers: ReturnType<typeof useGuestLayersStore>) => layers.prune(), command: commands.pruneGuestLayers },
-  ])('reports $action job ID failures in the message centre and toast', async ({ run, command }) => {
+  ])('reports $action job ID failures in the message centre and Background jobs', async ({ run, command }) => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const layers = useGuestLayersStore(pinia)
@@ -204,8 +204,19 @@ describe('guest image settings', () => {
     await run(layers)
     await flushPromises()
     expect(command).toHaveBeenCalledTimes(before)
-    expect(useMessagesStore(pinia).items.filter(item => item.severity === 'error' && item.text.includes(JOB_ISSUANCE_FAILURE))).toHaveLength(1)
-    expect(useToastStore(pinia).items.filter(item => item.kind === 'error' && item.message.includes(JOB_ISSUANCE_FAILURE))).toHaveLength(1)
+    const messages = useMessagesStore(pinia).items.filter(item => item.severity === 'error' && item.text.includes(JOB_ISSUANCE_FAILURE))
+    const failures = useBackgroundTasksStore(pinia).failures.filter(item => item.message.includes(JOB_ISSUANCE_FAILURE))
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.action).toBeDefined()
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.retry).not.toBeNull()
+    expect(useToastStore(pinia).items.filter(item => item.kind === 'error' && item.message.includes(JOB_ISSUANCE_FAILURE))).toHaveLength(0)
+    const failure = messages[0]
+    if (failure === undefined) throw new Error('Missing guest layer failure')
+    await useMessagesStore(pinia).act(failure.id)
+    await flushPromises()
+    expect(command).toHaveBeenCalledTimes(before + 1)
+    expect(useMessagesStore(pinia).items.filter(item => item.text.includes(JOB_ISSUANCE_FAILURE))).toHaveLength(0)
   })
 
   it('shows an unavailable state and sends failures to the message centre', async () => {
@@ -232,7 +243,7 @@ describe('guest image settings', () => {
     expect(useMessagesStore(pinia).items.some(item => item.text.includes('release missing'))).toBe(true)
   })
 
-  it('routes an in-use base refusal to the message centre and toast', async () => {
+  it('routes an in-use base refusal to the message centre and Background jobs', async () => {
     commands.removeGuestLayer.mockResolvedValueOnce({ status: 'error', error: {
       code: 'microvm_guest_base_view_in_use', message: BASE_IN_USE_MESSAGE,
     } })
@@ -242,17 +253,20 @@ describe('guest image settings', () => {
     await flushPromises()
     const messages = useMessagesStore(pinia).items
     const toasts = useToastStore(pinia).items
-    expect(messages.length).toBeGreaterThan(0)
-    expect(toasts.length).toBeGreaterThan(0)
-    expect(messages.some(item => item.text.includes(BASE_IN_USE_MESSAGE))).toBe(true)
-    expect(toasts.some(item => item.message.includes(BASE_IN_USE_MESSAGE))).toBe(true)
+    const refusals = messages.filter(item => item.text.includes(BASE_IN_USE_MESSAGE))
+    const failures = useBackgroundTasksStore(pinia).failures.filter(item => item.message.includes(BASE_IN_USE_MESSAGE))
+    expect(refusals).toHaveLength(1)
+    expect(refusals[0]?.action).toBeDefined()
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.retry).not.toBeNull()
+    expect(toasts).toHaveLength(0)
     expect(wrapper.text()).not.toContain(BASE_IN_USE_MESSAGE)
   })
 
   it.each([
     { name: 'one', selector: '[data-guest-layer-remove="rust-toolchain"]', argument: 'rust-toolchain' },
     { name: 'all', selector: '[data-guest-layer-remove-all]', argument: null },
-  ])('routes an in-use optional layer refusal from remove $name to the message centre and toast', async ({ selector, argument }) => {
+  ])('routes an in-use optional layer refusal from remove $name to the message centre and Background jobs', async ({ selector, argument }) => {
     commands.removeGuestLayer.mockResolvedValueOnce({ status: 'error', error: {
       code: 'microvm_guest_layer_in_use', message: LAYER_IN_USE_MESSAGE,
     } })
@@ -265,10 +279,13 @@ describe('guest image settings', () => {
     })
     const messages = useMessagesStore(pinia).items
     const toasts = useToastStore(pinia).items
-    expect(messages.length).toBeGreaterThan(0)
-    expect(toasts.length).toBeGreaterThan(0)
-    expect(messages.some(item => item.text.includes(LAYER_IN_USE_MESSAGE))).toBe(true)
-    expect(toasts.some(item => item.message.includes(LAYER_IN_USE_MESSAGE))).toBe(true)
+    const refusals = messages.filter(item => item.text.includes(LAYER_IN_USE_MESSAGE))
+    const failures = useBackgroundTasksStore(pinia).failures.filter(item => item.message.includes(LAYER_IN_USE_MESSAGE))
+    expect(refusals).toHaveLength(1)
+    expect(refusals[0]?.action).toBeDefined()
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.retry).not.toBeNull()
+    expect(toasts).toHaveLength(0)
     expect(wrapper.text()).not.toContain(LAYER_IN_USE_MESSAGE)
   })
 })

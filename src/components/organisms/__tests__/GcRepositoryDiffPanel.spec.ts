@@ -6,6 +6,7 @@ import { diffFile, mixedHunk } from '@/components/molecules/__tests__/diffFixtur
 import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
 import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
 import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.vue'
+import { DIFF_COPY } from '@/constants/diff'
 import { useSettingsStore } from '@/stores/settings'
 
 const { getDiffContext, issueJobSequence } = vi.hoisted(() => ({ getDiffContext: vi.fn(), issueJobSequence: vi.fn() }))
@@ -87,6 +88,7 @@ describe('repository diff context', () => {
     expect(wrapper.find('[data-ui="repo.diff.refreshing"]').exists()).toBe(false)
     await wrapper.setProps({ loading: false, error: { code: 'diff', message: 'Comparison unavailable' } })
     expect(wrapper.text()).not.toContain('Comparison unavailable')
+    expect(wrapper.text()).not.toContain(DIFF_COPY.empty)
     expect(wrapper.findComponent(GcVirtualDiff).exists()).toBe(false)
   })
 

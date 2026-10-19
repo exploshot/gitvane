@@ -301,10 +301,50 @@ describe('pull request dashboard store', () => {
 
     expect(store.syncState).toBe('error')
     expect(store.syncError).toBe(PR_DASHBOARD_COPY.syncError)
-    expect(useToastStore().items.at(-1)?.message).toBe('No network connection.')
-    expect(JSON.stringify(useToastStore().items)).toContain('No network connection.')
+    const failures = useMessagesStore().items.filter(item => item.text === 'No network connection.')
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.failure?.code).toBe('transport')
+    expect(failures[0]?.action).toBeDefined()
+    expect(useBackgroundTasksStore().failures.filter(failure => failure.kind === 'pr-sync')).toHaveLength(1)
     expect(store.emptyState).toBe('none')
     expect(store.items).toHaveLength(1)
+  })
+
+  it('disables an earlier repository list retry after switching repositories', async () => {
+    api.listCachedPullRequests.mockRejectedValueOnce(new Error('First repository unavailable'))
+      .mockResolvedValue(page())
+    const store = usePullRequestDashboardStore()
+    store.setRepository(repository)
+    await vi.waitFor(() => expect(store.loadState).toBe('error'))
+    const failed = useMessagesStore().items.find(item => item.text === PR_DASHBOARD_COPY.listError
+      && item.failure?.repository === repository.fullPath)
+    expect(failed?.action).toBeDefined()
+    expect(useMessagesStore().items.some(item => item.text === 'First repository unavailable')).toBe(false)
+    store.setRepository(otherRepository)
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+    const calls = api.listCachedPullRequests.mock.calls.length
+    expect(failed?.action?.disabled?.()).toBe(true)
+    await useMessagesStore().act(failed!.id)
+    expect(api.listCachedPullRequests).toHaveBeenCalledTimes(calls)
+  })
+
+  it('disables an earlier repository sync retry after switching repositories', async () => {
+    api.listCachedPullRequests.mockResolvedValue(page())
+    api.syncPullRequests.mockRejectedValueOnce(new api.PullRequestApiError({
+      code: 'transport', message: 'First repository sync failed',
+    }))
+    const store = usePullRequestDashboardStore()
+    store.setRepository(repository)
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+    await store.refresh()
+    const failed = useMessagesStore().items.find(item => item.text === 'First repository sync failed')
+    expect(failed?.action).toBeDefined()
+    store.setRepository(otherRepository)
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+    const calls = api.syncPullRequests.mock.calls.length
+    expect(failed?.action?.disabled?.()).toBe(true)
+    await useMessagesStore().act(failed!.id)
+    expect(api.syncPullRequests).toHaveBeenCalledTimes(calls)
   })
 
   it('holds syncState at syncing until the refresh promise settles', async () => {

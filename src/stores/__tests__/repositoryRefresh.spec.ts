@@ -708,6 +708,7 @@ describe('diff reload background task', () => {
     expect(tasks.tasks).toHaveLength(0)
     expect(tasks.failures.map(failure => [failure.kind, failure.detail, failure.message])).toEqual([['diff', 'after.ts', 'diff unavailable']])
     tasks.retry(tasks.failures[0]!.id)
+    await vi.waitFor(() => { expect(commands.listDiffFiles).toHaveBeenCalledTimes(2) })
     await vi.waitFor(() => { expect(tasks.tasks).toHaveLength(0) })
     expect(tasks.failures).toHaveLength(0)
   })

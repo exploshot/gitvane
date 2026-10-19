@@ -230,8 +230,8 @@ async function chooseContextAction(action: string): Promise<void> {
     await actions.prepareBranchRemoval(props.worktrees[0].row.worktree.path)
   }
   else if (action === 'open-worktree' && props.worktrees[0] !== undefined) emit('inspectWorktree', props.worktrees[0].row.worktree.path)
-  else if (action === RESET_ACTION_IDS.soft) actions.resetTo(RESET_MODE_BY_ACTION[RESET_ACTION_IDS.soft])
-  else if (action === RESET_ACTION_IDS.mixed) actions.resetTo(RESET_MODE_BY_ACTION[RESET_ACTION_IDS.mixed])
+  else if (action === RESET_ACTION_IDS.soft) void actions.resetTo(RESET_MODE_BY_ACTION[RESET_ACTION_IDS.soft])
+  else if (action === RESET_ACTION_IDS.mixed) void actions.resetTo(RESET_MODE_BY_ACTION[RESET_ACTION_IDS.mixed])
   else if (action === RESET_ACTION_IDS.hard) actions.requestResetHard()
   else if (action === 'revert') actions.requestRevertCommit()
   else if (action === 'drop' && targetState.rewriteReason.value === null) actions.requestDropCommit()

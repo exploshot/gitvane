@@ -16,6 +16,7 @@ import { useFlowExecutionsStore } from '@/stores/flowExecutions'
 import { useMessagesStore } from '@/stores/messages'
 import type { AgentRunDetail, AgentRunId, BusConversationReceipt, BusPrincipalId, FlowDefinition,
   FlowExecution, FlowPackage, FlowRecord, FlowSimulation, FlowSummary } from '@/types/generated/bindings'
+import { isNonFailureOperation, isTransientBusy } from '@/utils/ipcError'
 
 function flowFailureText(reason: unknown): string {
   if (reason instanceof FlowApiError) return flowValidationErrorText(reason.ipcError.code)
@@ -123,9 +124,13 @@ export const useFlowWorkspaceOperationsStore = defineStore('flowWorkspaceOperati
   async function withFailure<T>(repository: string | null, identityKey: FlowWorkspaceFailureIdentity,
     current: () => boolean, operation: () => Promise<T>, failureMessage?: string): Promise<T> {
     try {
-      return await operation()
+      const result = await operation()
+      if (current()) useMessagesStore().dismissKey(`${FLOW_WORKSPACE_FAILURE_KEY}:${JSON.stringify([repository, FLOW_COPY.title, identityKey])}`)
+      return result
     } catch (reason: unknown) {
-      if (current()) reject(repository, identityKey, failureMessage ?? flowFailureText(reason))
+      if (current() && !isNonFailureOperation(reason) && !isTransientBusy(reason)) {
+        reject(repository, identityKey, failureMessage ?? flowFailureText(reason))
+      }
       throw reason
     }
   }

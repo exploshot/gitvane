@@ -15,7 +15,7 @@ import GcPullRequestDashboard from '@/components/organisms/GcPullRequestDashboar
 import { PROVIDER_REVALIDATION_TASK_IDENTITY, REPOSITORY_PULL_REQUESTS_PANEL_COPY as COPY } from '@/constants/repositoryPullRequestsPanel'
 import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_LOAD_MESSAGE_KEY } from '@/constants/localPullRequests'
 import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
-import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { PROVIDER_ACCOUNT_LOAD_TOAST_KEY, PROVIDER_COPY } from '@/constants/providers'
 import { PROVIDER_REPOSITORY_IDENTITY_CHANGED_CODE } from '@/constants/providerRepositoryErrors'
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
@@ -178,7 +178,7 @@ describe('GcRepositoryPullRequestsPanel', () => {
 
   it.each([
     { code: 'provider', kind: 'error' },
-    { code: CREDENTIAL_STORE_UNAVAILABLE_CODE, kind: 'credentialStoreUnavailable' },
+    { code: CREDENTIAL_STORE_UNAVAILABLE_CODE, kind: 'error' },
   ] as const)('keeps one $code account failure when the full panel resolves a linked repository', async ({ code, kind }) => {
     const detail = 'account listing unavailable'
     bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
@@ -206,18 +206,27 @@ describe('GcRepositoryPullRequestsPanel', () => {
 
   it('shows keychain unavailability with a retry action', async () => {
     bindings.resolveRepositoryProviderLink.mockResolvedValue({ status: 'error', error: {
-      code: CREDENTIAL_STORE_UNAVAILABLE_CODE, message: CREDENTIAL_STORE_COPY.unavailable,
+      code: CREDENTIAL_STORE_PENDING_CODE, message: CREDENTIAL_STORE_COPY.unavailable,
     } })
     const { wrapper } = mountPanel('/repos/keychain')
     await vi.waitFor(() => expect(wrapper.attributes('data-pr-panel-state')).toBe('credentialStoreUnavailable'))
-    const waiting = wrapper.get('[data-ui="pr-panel.credential-store-unavailable"]')
-    expect(waiting.text()).toContain(CREDENTIAL_STORE_COPY.unavailable)
-    expect(waiting.classes()).toContain('gc-empty-state--stage')
-    expect(waiting.element.closest('[data-ui="pr-panel.card"]')).not.toBeNull()
+    expect(wrapper.find('[data-ui="pr-panel.credential-store-unavailable"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(CREDENTIAL_STORE_COPY.unavailable)
     expect(wrapper.find('[data-pr-panel-loading]').exists()).toBe(false)
-    expect(waiting.findAll('button')).toHaveLength(2)
-    expect(waiting.get('button').text()).toBe(CREDENTIAL_STORE_COPY.retryAccounts)
-    expect(useMessagesStore().items.filter(item => item.text === CREDENTIAL_STORE_COPY.unavailable)).toHaveLength(1)
+    expect(useMessagesStore().items.filter(item => item.text === CREDENTIAL_STORE_COPY.unavailable)).toHaveLength(0)
+    expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', repoPath: '/repos/keychain' }])
+  })
+  it('reports denied keychain access in Messages without a waiting job', async () => {
+    bindings.resolveRepositoryProviderLink.mockResolvedValue({ status: 'error', error: {
+      code: CREDENTIAL_STORE_DENIED_CODE, message: CREDENTIAL_STORE_COPY.denied,
+    } })
+    const { wrapper } = mountPanel('/repos/denied')
+    await vi.waitFor(() => expect(useMessagesStore().items.some(item =>
+      item.text === CREDENTIAL_STORE_COPY.denied)).toBe(true))
+    expect(wrapper.text()).not.toContain(CREDENTIAL_STORE_COPY.denied)
+    expect(useBackgroundTasksStore().queued.filter(task => task.kind === 'credential-approval')).toHaveLength(0)
+    expect(useMessagesStore().items.filter(item => item.text === CREDENTIAL_STORE_COPY.denied))
+      .toMatchObject([{ severity: 'error' }])
   })
   it('words the unrecognized remote reason grammatically', () => {
     const copy = COPY.notLinkedReason.unrecognizedRemotes
@@ -768,9 +777,11 @@ describe('GcRepositoryPullRequestsPanel', () => {
 
     expect(wrapper.text()).not.toContain(COPY.errorHeading)
     expect(wrapper.text()).not.toContain(message)
-    expect(useMessagesStore().items.filter(item => item.text === message)).toMatchObject([
+    const failures = useMessagesStore().items.filter(item => item.text === message)
+    expect(failures).toMatchObject([
       { source: COPY.heading, severity: 'error' },
     ])
+    expect(failures[0]?.action).toBeDefined()
     expect(useToastStore().items).toHaveLength(0)
   })
 

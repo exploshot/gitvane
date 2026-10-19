@@ -258,7 +258,7 @@ describe('subtree stack actions', () => {
     mocks.previewStackSubmission.mockResolvedValue({ status: 'ok', data: { ...submissionPreview(), rootBranch: null } })
     expect(await store.previewRestack(repoPath, stack, rootBranch)).toBe(false)
     expect(await store.previewSubmission(repoPath, stack, rootBranch)).toBe(false)
-    expect(useMessagesStore().items.find(item => item.key === `stack:${repoPath}:preview`)?.text).toBe(STACK_COPY.ipcFailed)
+    expect(useMessagesStore().items.find(item => item.identity.subject === JSON.stringify([repoPath, `preview:${JSON.stringify([stack.id, rootBranch])}`]))?.text).toBe(STACK_COPY.ipcFailed)
     expect(useMessagesStore().items.some(item => item.identity?.kind === 'stack-submission')).toBe(true)
   })
 })

@@ -210,7 +210,7 @@ export function useReviewLineComments(input: ReviewLineCommentsInput): ReviewLin
     const record = draftRecord.value
     if (!reviewTabId || !baseOid || !headOid) return
     const saved = await drafts.saveLineComment(reviewTabId, baseOid, headOid, path, line, body,
-      commentActionsDisabled.value, () => drafts.records[reviewTabId] === record && input.reviewTabId() === reviewTabId
+      () => commentActionsDisabled.value, () => drafts.records[reviewTabId] === record && input.reviewTabId() === reviewTabId
         && input.baseOid() === baseOid && input.headOid() === headOid)
     if (!saved) return
     clearSubmittedComposer(path, line, body)

@@ -132,7 +132,7 @@ describe('GcStatusBar', () => {
     expect(messages.items.at(-1)?.action?.label).toBe(SETTINGS_COPY.retrySession)
     expect(wrapper.text()).not.toContain(SETTINGS_COPY.sessionRestoreFailed)
 
-    settings.clearSessionError()
+    settings.clearSessionError('restore')
     await nextTick()
   })
 

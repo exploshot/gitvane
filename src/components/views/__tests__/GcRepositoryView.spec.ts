@@ -4,6 +4,7 @@ import { graphData } from '@/tests/support/graphData'
 import App from '@/App.vue'
 import { TOAST_COPY, useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
+import { currentRecentRepositoriesProfile } from '@/constants/shell'
 import { installLazyFileResponses, summaries } from '@/stores/__tests__/lazyDiffFixtures'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
@@ -49,7 +50,6 @@ import { DEPENDENCY_INSIGHTS_SCHEMA_VERSION } from '@/constants/dependencyInsigh
 import { workingListScope } from '@/composables/useDiffTarget'
 import { FILE_INSPECTION_COPY } from '@/constants/fileInspection'
 import { BRANCH_INTEGRATION_COPY } from '@/constants/branchIntegration'
-import { INDEX_COPY } from '@/constants/indexedHistory'
 import { REPO_LAYOUT, WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
 import { REFRESH_COPY, REPOSITORY_UNAVAILABLE_REASON_COPY } from '@/constants/repositoryRefresh'
 import { BACKGROUND_TASK_COPY } from '@/constants/backgroundTasks'
@@ -216,8 +216,9 @@ it('publishes one store failure when removing an unavailable repository cannot p
   expect(commands.replaceRecentRepositories.mock.calls.length).toBeGreaterThan(0)
   expect(recent.repositories.map(candidate => candidate.path)).toContain('/repo')
   expect(messages.items.length).toBeGreaterThan(0)
-  expect(messages.items.filter(item => item.key === 'recent-repository-persist')).toMatchObject([
-    { key: 'recent-repository-persist', text: 'Storage blocked', count: 1 },
+  const persistKey = JSON.stringify(['recent-repository', currentRecentRepositoriesProfile(), 'persist'])
+  expect(messages.items.filter(item => item.key === persistKey)).toMatchObject([
+    { key: persistKey, text: 'Storage blocked', count: 1 },
   ])
 })
 
@@ -305,8 +306,10 @@ describe('GcRepositoryView', () => {
     expect(new Set(repositorySurfaceCases.map(({ surface }) => surface)).size).toBe(REPOSITORY_SURFACES.length)
   })
 
+  // see NGG-1964
   it.each(repositorySurfaceCases)('hides $surface $tab when bindings are out of date', async ({ surface, tab }) => {
-    commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: {
+    if (tab === 'history') commands.getCommitIndexStatus.mockReturnValue(new Promise(() => {}))
+    else commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: {
       snapshot: 'indexed-repository', refs: [], indexedCount: 0, totalCount: 0, isComplete: true,
     } })
     const { store, wrapper, pinia } = mountView()
@@ -319,8 +322,7 @@ describe('GcRepositoryView', () => {
       expect(wrapper.findComponent(GcIndexedCommitGraph).exists()).toBe(true)
       store.commitIndexError = { code: 'ipc', message: IPC_CONTRACT_COPY.recovery }
       await nextTick()
-      expect(useToastStore(pinia).items.length).toBeGreaterThan(0)
-      expect(useToastStore(pinia).items.some(toast => toast.key === 'history-index:/repo')).toBe(true)
+      expect(useMessagesStore(pinia).items.some(message => message.key === 'history-index:/repo')).toBe(true)
     }
 
     store.ipcContractState = 'bindings-out-of-date'
@@ -329,7 +331,8 @@ describe('GcRepositoryView', () => {
     expect(wrapper.find('[data-ui="repo.bindings-out-of-date"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="repo.workspace"]').exists()).toBe(false)
     expect(wrapper.findComponent(GcIndexedCommitGraph).exists()).toBe(false)
-    expect(useToastStore(pinia).items.some(toast => toast.key === 'history-index:/repo')).toBe(false)
+    expect(useMessagesStore(pinia).items.some(message => message.key === 'history-index:/repo'))
+      .toBe(tab === 'history')
 
     store.$patch({ loadState: 'error', error: { code: 'ipc', message: IPC_CONTRACT_COPY.recovery } })
     await nextTick()
@@ -477,10 +480,13 @@ describe('GcRepositoryView', () => {
     expect(wrapper.find('[data-ui="repo.reopen"]').exists()).toBe(true)
     expect(wrapper.find('[data-ui="repo.locate"]').exists()).toBe(true)
     expect(wrapper.find('[data-ui="repo.remove-unavailable"]').exists()).toBe(true)
+    const failures = useBackgroundTasksStore(pinia).failures.filter(item => item.kind === 'repository-load' && item.repoPath === path)
     expect(useMessagesStore(pinia).items).toHaveLength(1)
     expect(useMessagesStore(pinia).items[0]?.severity).toBe('error')
-    expect(useToastStore(pinia).items).toHaveLength(1)
-    expect(useToastStore(pinia).items[0]?.kind).toBe('error')
+    expect(useMessagesStore(pinia).items[0]?.action).toBeDefined()
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.retry).not.toBeNull()
+    expect(useToastStore(pinia).items).toHaveLength(0)
     expect(commands.getRepositoryStatus).not.toHaveBeenCalled()
     expect(commands.getCommitGraph).not.toHaveBeenCalled()
     expect(commands.listBranches).not.toHaveBeenCalled()
@@ -735,23 +741,24 @@ describe('GcRepositoryView', () => {
       && item.identity.subject === path && item.text === REPOSITORY_COPY.unavailableDetail)).toHaveLength(1)
   })
 
-  it('suppresses a refused history index toast when a successful grant remounts the graph', async () => {
+  it('clears a refused history index message when a successful grant remounts the graph', async () => {
     readyRepositoryReads()
     const path = '/ungranted'
     const key = `history-index:${path}`
     const refusal = { code: 'repository_not_in_session' as const, message: 'Repository is not open in this session.' }
     commands.getCommitIndexStatus.mockResolvedValueOnce({ status: 'error', error: refusal })
-      .mockReturnValue(new Promise(() => {}))
+      .mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'granted', indexedCount: 0,
+        totalCount: 0, isComplete: true } })
     commands.openRepository.mockResolvedValue({ status: 'ok', data: { kind: 'local', path } })
     const { store, wrapper } = mountView()
     const workspace = useWorkspaceStore()
-    const toasts = useToastStore()
+    const messages = useMessagesStore()
     const tabId = workspace.openRepositoryTab(path)
     store.$patch({ repoPath: path, loadState: 'ready' })
     await flushPromises()
 
     expect(wrapper.findComponent(GcIndexedCommitGraph).exists()).toBe(true)
-    expect(toasts.items.find(toast => toast.key === key)).toBeUndefined()
+    expect(messages.items.find(message => message.key === key)).toBeUndefined()
 
     store.$patch({ loadState: 'error', error: refusal })
     await flushPromises()
@@ -767,9 +774,10 @@ describe('GcRepositoryView', () => {
     expect(store.error).toBeNull()
     expect(store.unavailableScope).toBeNull()
     expect(wrapper.findComponent(GcIndexedCommitGraph).exists()).toBe(true)
-    expect(toasts.items.some(toast => toast.key === key)).toBe(false)
+    expect(messages.items.some(message => message.key === key)).toBe(false)
   })
 
+  // see NGG-1964
   it.each(['repository_not_in_session', 'git'] as const)('publishes history load failures by typed code: %s', async code => {
     const path = '/history-failure'
     commands.getCommitIndexStatus.mockReturnValue(new Promise(() => {}))
@@ -777,8 +785,8 @@ describe('GcRepositoryView', () => {
     store.$patch({ repoPath: path, loadState: 'ready' })
     store.commitIndexError = { code, message: 'History failed' }
     await flushPromises()
-    expect(useMessagesStore(pinia).items.filter(item => item.text === INDEX_COPY.historyLoadFailed))
-      .toHaveLength(1)
+    expect(useMessagesStore(pinia).items.filter(item => item.key === `history-index:${path}`
+      && item.text === 'History failed' && item.failure?.code === code)).toHaveLength(1)
   })
 
   it('shows a branch-list failure without presenting empty or detached branch data and retries it', async () => {
@@ -868,13 +876,18 @@ describe('GcRepositoryView', () => {
     expect((wrapper.get('.repo-viewbar input[type="search"]').element as HTMLInputElement).value).toBe('retained history query')
   })
 
-  it('routes a visible historical diff retry through the selected commit action', async () => {
+  it('routes a historical diff retry through the message centre', async () => {
     const { store, wrapper } = mountView()
     store.$patch({ repoPath: '/repo', loadState: 'ready', commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout, selectedSha: childCommit.sha,
-      commitDiffLoadState: 'error', commitDiffError: { code: 'git', message: 'History unavailable' } })
+      commitDiffLoadState: 'idle', commitDiffError: null })
+    commands.listDiffFiles.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'History unavailable' } })
+    await store.loadCommitDiff()
     const retry = vi.spyOn(store, 'retryCommitDiff').mockResolvedValue()
     await nextTick()
-    await wrapper.get('[data-ui="repo.diff.retry"]').trigger('click')
+    expect(wrapper.find('[data-ui="repo.diff.retry"]').exists()).toBe(false)
+    const message = useMessagesStore().items.find(item => item.text === 'History unavailable')
+    expect(message?.action).toBeDefined()
+    await message?.action?.run()
     expect(retry).toHaveBeenCalledTimes(1)
   })
 
@@ -2197,7 +2210,10 @@ describe('repository view tab round trips', () => {
     expect(viewNotices(toasts).map(toast => toast.message)).toEqual([
       `${VIEW_STATE_COPY.comparisonUnavailable} ${VIEW_STATE_COPY.worktreeUnavailable('/linked')}`,
     ])
-    await wrapper.get('button.inspection-note').trigger('click')
+    expect(wrapper.find('button.inspection-note').exists()).toBe(false)
+    const message = useMessagesStore(pinia).items.find(item => item.text.includes('Inspection failed'))
+    expect(message?.action).toBeDefined()
+    await message?.action?.run()
     await flushPromises()
     expect(commands.getWorktreeState).toHaveBeenCalledTimes(2)
     expect(viewNotices(toasts)).toHaveLength(0)
@@ -2407,10 +2423,15 @@ it('registers one workspace restore task and one message for a failed read', asy
   expect(begin.mock.calls.filter(([start]) => start.kind === 'workspace-restore')).toHaveLength(1)
   expect(begin).toHaveBeenCalledWith(expect.objectContaining({ kind: 'workspace-restore', repoPath: '/toast-repo' }))
   const restoreCall = begin.mock.calls.findIndex(([start]) => start.kind === 'workspace-restore')
-  expect(fail).toHaveBeenCalledWith(begin.mock.results[restoreCall]?.value, expect.stringContaining('Storage offline'), null, false, undefined)
+  expect(fail).toHaveBeenCalledWith(begin.mock.results[restoreCall]?.value, expect.stringContaining('Storage offline'),
+    expect.objectContaining({ available: expect.any(Function), run: expect.any(Function) }),
+    false, undefined, false, expect.stringContaining('/toast-repo'))
   expect(fail.mock.calls.filter(([id]) => id === begin.mock.results[restoreCall]?.value)).toHaveLength(1)
   expect(tasks.tasks.filter(task => task.kind === 'workspace-restore')).toHaveLength(0)
-  expect(tasks.failures.filter(entry => entry.kind === 'workspace-restore')).toHaveLength(1)
+  const restoreFailures = tasks.failures.filter(entry => entry.kind === 'workspace-restore')
+  expect(restoreFailures).toHaveLength(1)
+  expect(restoreFailures[0]?.retry?.available()).toBe(true)
+  expect(useMessagesStore(pinia).items.filter(item => item.key.startsWith('workspace-view:') && item.key.includes('/toast-repo'))).toHaveLength(1)
   expect(wrapper.find('.view-state-note').exists()).toBe(false)
   expect(failures()).toHaveLength(1)
   expect(failures()[0]?.count).toBe(1)
@@ -2475,6 +2496,26 @@ it('attributes a failed save to its original repository after switching tabs', a
   expect(messages.items.filter(item => item.key === 'workspace-view:save:/repo-b')).toHaveLength(0)
   expect(toasts.items.filter(item => item.kind === 'error')).toHaveLength(0)
   wrapper.unmount()
+})
+
+it('retains a workspace restore failure after unmount until its message is dismissed', async () => {
+  const pinia = createPinia()
+  const repository = useRepositoryStore(pinia)
+  repository.$patch({ repoPath: '/restore-failure', loadState: 'ready', worktreeLoadState: 'ready' })
+  commands.getWorktreeViewState.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Storage offline' } })
+  const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
+  await flushPromises()
+  const messages = useMessagesStore(pinia)
+  const tasks = useBackgroundTasksStore(pinia)
+  const failure = messages.items.find(item => item.key.startsWith('workspace-view:') && item.key.includes('/restore-failure'))
+  expect(failure).toBeDefined()
+  expect(tasks.failures.filter(item => item.kind === 'workspace-restore')).toHaveLength(1)
+
+  wrapper.unmount()
+  expect(messages.items.find(item => item.id === failure?.id)).toBeDefined()
+  expect(tasks.failures.filter(item => item.kind === 'workspace-restore')).toHaveLength(1)
+  messages.dismiss(failure!.id)
+  expect(tasks.failures.filter(item => item.kind === 'workspace-restore')).toHaveLength(0)
 })
 
 it('keeps one workspace restore task for the full request and settles it on success', async () => {

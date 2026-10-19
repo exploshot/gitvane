@@ -95,7 +95,7 @@ export async function restoreSession(): Promise<boolean> {
   if (session === undefined) return false
   if (session === null || session.tabs.length === 0) {
     restoreSettled = true
-    settings.clearSessionError()
+    settings.clearSessionError('restore')
     return false
   }
   if (!settings.validateWorkspaceSession(session)) return false

@@ -275,7 +275,7 @@ async fn github_attempts(
     let mut complete = false;
     for _ in 0..MAX_CHECK_PAGES {
         let response = adapter.check_run_attempts(&source, &request.head_oid, cursor).await?;
-        if let Some(error) = response.errors.into_iter().next() {
+        if let Some((_, error)) = response.errors.into_iter().next() {
             return Err(CiInsightReadFailure::Error(error));
         }
         let page = response.page;

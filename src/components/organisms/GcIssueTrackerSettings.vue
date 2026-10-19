@@ -66,8 +66,7 @@ function prefixes(connectionId: string): void {
     <h3>{{ copy.title }}</h3>
 
     
-    <GcButton v-if="tracker.error" :disabled="tracker.pending" @click="tracker.load">{{ copy.retry }}</GcButton>
-    <div v-if="tracker.recovery"><GcButton :disabled="tracker.pending" @click="tracker.disconnect(tracker.recovery.connection)">{{ copy.cleanup }}</GcButton><GcButton :disabled="tracker.pending" @click="edit(tracker.recovery.connection)">{{ copy.retry }}</GcButton></div>
+    <div v-if="tracker.recovery"><GcButton :disabled="tracker.pending" @click="tracker.disconnect(tracker.recovery.connection)">{{ copy.cleanup }}</GcButton></div>
     <form @submit.prevent="connect">
       <GcSelect :value="selectedId" :disabled="tracker.pending" :label="copy.title" @update:model-value="edit(tracker.connections.find(connection => connection.connectionId === $event))">
         <option value="">{{ copy.add }}</option><option v-for="connection in tracker.connections" :key="connection.connectionId" :value="connection.connectionId">{{ connection.label }}</option>

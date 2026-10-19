@@ -187,12 +187,13 @@ async function openGraphWorktree(request: { path: string; repositoryKey: string 
   const epoch = refScopeEpoch
   const tabId = store.activeTabId
   const ownsOpenTab = () => epoch === refScopeEpoch && tabId !== null && workspace.tabFor(tabId)?.repoPath === repositoryKey
+  const key = `worktree-open:${JSON.stringify([repositoryKey, request.path])}`
   refOperationPending.value = true
   try {
     const failure = await navigation.openWorktree(repositoryKey, request.path)
-    if (failure !== null && ownsOpenTab()) toasts.show({ key: `worktree-open:${repositoryKey}`, kind: 'error', message: failure.message })
+    if (failure !== null && ownsOpenTab()) toasts.show({ key, kind: 'error', message: failure.message })
   } catch (reason: unknown) {
-    if (ownsOpenTab()) toasts.show({ key: `worktree-open:${repositoryKey}`, kind: 'error', message: errorMessage(reason, GRAPH_REF_MENU_COPY.failed) })
+    if (ownsOpenTab()) toasts.show({ key, kind: 'error', message: errorMessage(reason, GRAPH_REF_MENU_COPY.failed) })
   } finally {
     if (epoch === refScopeEpoch) refOperationPending.value = false
   }
@@ -427,9 +428,6 @@ async function onSelect(sha: string): Promise<void> {
           :reveal-target="revealTarget" :worktrees="worktrees" :selected-worktree="selectedWorktree" :widths="widths" class="min-h-0 flex-1"
           @select="onSelect" @inspect-worktree="emit('inspectWorktree', $event)" @rail-width="requiredRail = $event" @scrollbar-width="scrollbarWidth = $event" />
       </GcCommitGraphView>
-      <div v-if="query.trim() && pages.error.value !== null" class="flex shrink-0 justify-center border-t border-bd p-gc-8">
-        <GcButton data-ui="history-pages.retry" :disabled="pages.busy.value" @click="pages.loadMore()">{{ INDEX_COPY.retry }}</GcButton>
-      </div>
     </div>
     <GcModal v-if="promptCopy !== null" open :title="promptCopy.title" @close="prompt = null">
       <div class="flex flex-col gap-gc-8">

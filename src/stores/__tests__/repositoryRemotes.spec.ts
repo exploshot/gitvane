@@ -89,6 +89,17 @@ describe('repository remote entries', () => {
     expect(published[0]?.count).toBe(1)
   })
 
+  it('dismisses a remote listing failure after the same repository loads remotes', async () => {
+    commands.listRemotes.mockResolvedValueOnce({ status: 'error', error: { code: 'ipc', message: 'no remotes' } })
+    const store = useRepositoryStore()
+    await store.loadRepository(repoPath)
+    await vi.waitFor(() => expect(store.remoteEntriesError?.message).toBe('no remotes'))
+    expect(useMessagesStore().items.some(item => item.text === 'no remotes')).toBe(true)
+    await store.loadRemoteEntries()
+    expect(store.remoteEntries).toEqual([origin])
+    expect(useMessagesStore().items.some(item => item.text === 'no remotes')).toBe(false)
+  })
+
   it('returns a remotes failure to the caller during a remote reopen without publishing', async () => {
     const sessionId = 'session_a_1234567'
     const remoteEndpoint = `remote://${sessionId.length}-${sessionId}-incarnation_12345/grant_12345678901`

@@ -17,13 +17,15 @@ export type BackgroundTaskKind =
   | 'clone'
   | 'user-layer'
   | 'guest-layer'
+  | 'credential-approval'
 
 export const BACKGROUND_TASK_REVEAL_MS = 400
 export const BACKGROUND_TASK_JOB_POLL_MS = 40
+export const BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS = 4
+export const BACKGROUND_TASK_JOB_FAILED_CODE = 'job_failed'
 export const BACKGROUND_TASK_UNSCHEDULED_PHASE = 'running' as const
 export const BACKGROUND_TASK_ANNOUNCE_MS = 2_000
 export const BACKGROUND_TASK_ELAPSED_TICK_MS = 1_000
-export const BACKGROUND_TASK_FAILURE_LIMIT = 5
 export const BACKGROUND_TASK_TERMINAL_LIMIT = 5
 export const BACKGROUND_TASK_PERCENT = 100
 export const BACKGROUND_HISTORY_PROGRESS_EVENT = 'history-index-progress'
@@ -41,6 +43,7 @@ function taskLabel(kind: BackgroundTaskKind, subject: string | null): string {
     case 'pull': return subject === null ? 'Pulling' : `Pulling ${subject}`
     case 'push': return subject === null ? 'Pushing' : `Pushing to ${subject}`
     case 'indexing': return 'Indexing history'
+    case 'credential-approval': return 'Waiting for keychain approval'
     case 'history-search': return 'Searching code history'
     case 'worktree-prune': return 'Pruning stale worktrees'
     case 'history-purge': return 'Purging history'

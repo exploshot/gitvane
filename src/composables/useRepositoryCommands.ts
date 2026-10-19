@@ -1,9 +1,9 @@
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { computed, onScopeDispose, ref, unref, watch } from 'vue'
 
-import { errorMessage, ipcErrorCode, isJobSuperseded } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isJobSuperseded, retryTransientRead } from '@/utils/ipcError'
 import { isRecord as record } from '@/composables/validation'
-import { REPOSITORY_COMMAND_COMPLETION, REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_LOCK, PULL_REFUSAL_COPY, PULL_STATUS_COPY } from '@/constants/repositoryCommands'
+import { REPOSITORY_COMMAND_COMPLETION, REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_LOCK, REPOSITORY_COMMAND_MESSAGE_IDENTITY, PULL_REFUSAL_COPY, PULL_STATUS_COPY } from '@/constants/repositoryCommands'
 import { isPullOutcome } from '@/composables/usePullOutcome'
 import { isPushOutcome, pushWarningMessages } from '@/composables/pushWarnings'
 import { TOAST_SUCCESS_MS } from '@/constants/toasts'
@@ -11,6 +11,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useCommitOperationsStore } from '@/stores/commitOperations'
 import type { TabId } from '@/stores/workspace'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
+import { useMessagesStore } from '@/stores/messages'
 import { commands } from '@/api/ipcCommands'
 import type { FetchOutcome, IpcError, JobId, PullOutcome, PullPolicy, PushOutcome, RemoteEntry, Result } from '@/types/generated/bindings'
 import { ephemeralJobId, issueJobId } from '@/utils/jobId'
@@ -25,6 +26,7 @@ const validOid = (value: unknown): value is string => typeof value === 'string' 
 export function useRepositoryCommands() {
   const repository = useRepositoryStore()
   const commitOperations = useCommitOperationsStore()
+  const messages = useMessagesStore()
   const pending = ref(false)
   const error = ref<string | null>(null)
   const errorCode = ref<string | null>(null)
@@ -128,6 +130,7 @@ export function useRepositoryCommands() {
         error.value = copy.refreshFailed
         return true
       }
+      messages.dismissKey(REPOSITORY_COMMAND_MESSAGE_IDENTITY.refreshFailed(path))
       notice.value = copy.completed
       return true
     } catch (reason: unknown) {
@@ -149,7 +152,7 @@ export function useRepositoryCommands() {
     const request = ++remoteRequest
     remotesCancelled.value = false; remotesLoading.value = true; remotesLoaded.value = false; error.value = null
     try {
-      const result = await commands.listRemotes(path)
+      const result = await retryTransientRead(() => commands.listRemotes(path))
       if (requestEpoch !== epoch || request !== remoteRequest) return
       if (result.status === 'error') {
         if (isJobSuperseded(result.error)) { remotesCancelled.value = true; return }

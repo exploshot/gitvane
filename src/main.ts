@@ -17,7 +17,7 @@ const messages = useMessagesStore(pinia)
 const LEASE_REINITIALIZED_EVENT = 'repository-lease-reinitialized'
 function reportFailure(reason: unknown): void {
   const detail = errorMessage(reason, MESSAGE_COPY.runtimeFailure)
-  messages.add({ key: `runtime:${detail}`, identity: { kind: 'message', subject: `runtime:${detail}` },
+  messages.add({ key: 'runtime:application', identity: { kind: 'message', subject: 'runtime:application' },
     severity: 'error', source: MESSAGE_COPY.runtimeSource, text: MESSAGE_COPY.runtimeFailure, detail })
 }
 app.config.errorHandler = reportFailure

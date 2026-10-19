@@ -8,7 +8,7 @@ import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import { COMMIT_HASH_COPY as copy } from '@/constants/commitHash'
 
 const props = defineProps<{ sha: string; explanation?: string }>()
-const emit = defineEmits<{ navigate: [sha: string]; copyFailure: [sha: string] }>()
+const emit = defineEmits<{ navigate: [sha: string]; copyFailure: [sha: string]; copySuccess: [sha: string] }>()
 const feedback = ref<'idle' | 'copied'>('idle')
 let copyRequest = 0
 watch(() => props.sha, () => { copyRequest++; feedback.value = 'idle' }, { flush: 'sync' })
@@ -19,7 +19,10 @@ async function copyHash(): Promise<void> {
   feedback.value = 'idle'
   try {
     await navigator.clipboard.writeText(props.sha)
-    if (request === copyRequest) feedback.value = 'copied'
+    if (request === copyRequest) {
+      feedback.value = 'copied'
+      emit('copySuccess', props.sha)
+    }
   } catch {
     if (request === copyRequest) emit('copyFailure', props.sha)
   }

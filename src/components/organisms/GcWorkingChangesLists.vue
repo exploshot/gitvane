@@ -70,7 +70,8 @@ const peerErrorCode = ref<string | null>(null)
 useStoreStatusTask({ kind: 'component-progress', active: () => peerLoading.value,
   repoPath: () => props.repoPath, subject: () => copy.loading,
   cancelled: () => peerCancelled.value,
-  identityKey: () => peerComparison.value, failure: () => peerError.value, failureCode: () => peerErrorCode.value })
+  identityKey: () => peerComparison.value, failure: () => peerError.value, failureCode: () => peerErrorCode.value,
+  retry: () => ({ available: () => !peerLoading.value, run: () => { void loadPeer() } }) })
 const activeSettled = computed(() => props.loadedFor?.repoPath === props.repoPath && props.loadedFor.target === diffTargetKey(props.target))
 const { open: openWorkdirFile, reveal: revealWorkdirFile } = useWorkdirFileOpener(copy.changes)
 const peerCounts = useDiffFileStats()
@@ -267,7 +268,6 @@ onScopeDispose(() => { generation += 1 })
         </div>
         <GcEmptyState v-if="!group.loading && group.rows.length === 0 && group.error === null" icon="folder" :line="query.trim() ? FILE_SEARCH_COPY.empty : group.empty" class="changes-message" data-changes-empty />
       </div>
-      <div v-if="group.error" class="changes-error"><GcButton size="text" variant="accent" type="button" @click="loadPeer">{{ copy.retry }}</GcButton></div>
     </section>
   </div>
 </template>

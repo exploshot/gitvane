@@ -1501,12 +1501,32 @@ async fn retry_review_feedback_and_deliver() {
             .await
             .expect("review approval deadline")
             .expect("approve review");
-    assert_eq!(delivery.state, FlowExecutionState::WaitingDelivery);
+    let gate = delivery.nodes.iter().find(|entry| entry.node_id == "integrate").expect("gate");
+    let check_id =
+        LocalPullRequestId::parse(&authors.local_pull_request_ids[1]).expect("pull request ID");
+    let OpenLocalPullRequestOutcome::Found(check_pull_request) =
+        open_local_pull_request(&repository_path, &check_id).expect("check pull request")
+    else {
+        panic!("check pull request missing");
+    };
+    let check = store
+        .latest_local_check_run(
+            LocalRepositoryIdentity::new(common.to_str().expect("check identity path")),
+            SharedLocalPullRequestId::new(check_id.as_str()),
+            LocalCommitOid::new(check_pull_request.head_oid),
+        )
+        .await
+        .expect("check result");
+    assert_eq!(
+        delivery.state,
+        FlowExecutionState::WaitingDelivery,
+        "gate results: {:?}; stored check: {check:?}",
+        gate.gate_results
+    );
     assert_eq!(
         delivery.nodes.iter().find(|entry| entry.node_id == "harvest").expect("harvest").state,
         shared_types::flow::FlowNodeState::Completed
     );
-    let gate = delivery.nodes.iter().find(|entry| entry.node_id == "integrate").expect("gate");
     assert_eq!(gate.gate_results.len(), 1);
     assert_eq!(gate.gate_results[0], format!("{:?}", LocalCheckVerdict::Green));
     assert_eq!(

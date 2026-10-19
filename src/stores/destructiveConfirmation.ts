@@ -5,7 +5,7 @@ import type { ConfirmationOperation, DestructiveConfirmationFailure } from '@/co
 import { isRecord } from '@/composables/validation'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import { useMessagesStore } from '@/stores/messages'
-import { toIpcError } from '@/utils/ipcError'
+import { isNonFailureOperation, isTransientBusy, toIpcError } from '@/utils/ipcError'
 import type { DestructiveOperation, IpcError, OperationConsequence, Result } from '@/types/generated/bindings'
 
 export class ReportedDestructiveFailure extends Error {
@@ -51,34 +51,40 @@ export const useDestructiveConfirmationStore = defineStore('destructiveConfirmat
           source: destructiveConfirmationTitle(operation), text: warning }, { toast: false })
       }
     },
-    publishDestructiveFailure(operation: DestructiveOperation, failure: DestructiveConfirmationFailure): void {
-      if (failure.alreadyPublished === true) return
-      useMessagesStore().add({ key: `${DESTRUCTIVE_CONFIRMATION_FAILURE_KEY}:${operation.kind}:${failure.code}`,
+    publishDestructiveFailure(repoPath: string, stage: 'preview' | 'confirm', operation: DestructiveOperation,
+      failure: DestructiveConfirmationFailure): void {
+      if (failure.alreadyPublished === true || isNonFailureOperation(failure) || isTransientBusy(failure)) return
+      useMessagesStore().add({ key: `${DESTRUCTIVE_CONFIRMATION_FAILURE_KEY}:${JSON.stringify([repoPath, stage, operation])}`,
+        failure: { kind: 'destructive-confirmation', code: failure.code, repository: repoPath },
         severity: 'error', source: destructiveConfirmationTitle(operation), text: failure.message })
     },
     async preview(repoPath: string, operation: DestructiveOperation, isCurrent: () => boolean): Promise<Result<OperationConsequence, IpcError> | null> {
       try {
         const result = await commands.previewDestructiveOperation(repoPath, operation)
         if (!isCurrent()) return null
-        if (result.status === 'error') this.publishDestructiveFailure(operation, result.error)
-        else this.warn(repoPath, operation, result.data)
+        if (result.status === 'error') this.publishDestructiveFailure(repoPath, 'preview', operation, result.error)
+        else {
+          useMessagesStore().dismissKey(`${DESTRUCTIVE_CONFIRMATION_FAILURE_KEY}:${JSON.stringify([repoPath, 'preview', operation])}`)
+          this.warn(repoPath, operation, result.data)
+        }
         return result
       } catch (reason: unknown) {
         if (!isCurrent()) return null
         const failure = destructiveError(reason, DESTRUCTIVE_CONFIRMATION_COPY.previewFailed)
-        this.publishDestructiveFailure(operation, failure)
+        this.publishDestructiveFailure(repoPath, 'preview', operation, failure)
         return { status: 'error', error: failure }
       }
     },
-    async confirm(operation: DestructiveOperation, handler: (operation: DestructiveOperation) => Promise<void>,
+    async confirm(repoPath: string, operation: DestructiveOperation, handler: (operation: DestructiveOperation) => Promise<void>,
       isCurrent: () => boolean): Promise<DestructiveConfirmationResult> {
       try {
         await handler(operation)
+        useMessagesStore().dismissKey(`${DESTRUCTIVE_CONFIRMATION_FAILURE_KEY}:${JSON.stringify([repoPath, 'confirm', operation])}`)
         return { kind: 'success' }
       } catch (reason: unknown) {
         if (!isCurrent()) return null
         const failure = destructiveError(reason, DESTRUCTIVE_CONFIRMATION_COPY.failed)
-        this.publishDestructiveFailure(operation, failure)
+        this.publishDestructiveFailure(repoPath, 'confirm', operation, failure)
         return { kind: 'failure', failure }
       }
     },

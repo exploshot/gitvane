@@ -15,13 +15,13 @@ import { useMessagesStore } from '@/stores/messages'
 import { useRecentRepositories } from '@/stores/recentRepositories'
 import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
 import { REPOSITORY_COPY } from '@/constants/copy'
-import { REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
+import { REPOSITORY_SESSION_ERROR_CODE, TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { commands as observedCommands } from '@/api/ipcCommands'
 
 const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(), listWorktrees: vi.fn(), getWorktreeState: vi.fn(), listRemotes: vi.fn(), listDiffFiles: vi.fn(), listBranchIntegrationSessions: vi.fn(), issueJobSequence: vi.fn(), cancelJob: vi.fn(), getJobProgress: vi.fn(), loadRecentRepositories: vi.fn(), listRepositoryGrants: vi.fn(), replaceRecentRepositories: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
-afterEach(() => clearGraphPins())
+afterEach(() => { clearGraphPins(); vi.useRealTimers() })
 
 const TEST_TAB_ID = 'repository-test-tab'
 const CHANGE_TOKEN = childCommit.sha
@@ -66,12 +66,13 @@ it('reports scheduler capacity once through the status task', async () => {
   await flushPromises()
 
   const tasks = useBackgroundTasksStore()
-  expect(useToastStore().items.some(toast => toast.message.includes('scheduler'))).toBe(true)
+  await vi.waitFor(() => expect(tasks.failures.filter(failure => failure.kind === 'repository-status'
+    && failure.message === saturated.message)).toHaveLength(1))
   expect(commands.getRepositoryStatus.mock.calls.length).toBeGreaterThan(1)
-  expect(tasks.failures.filter(failure => failure.kind === 'repository-status' && failure.message === saturated.message)).toHaveLength(1)
   expect(graph.find('[role="alert"]').exists()).toBe(false)
   expect(useMessagesStore().items.filter(item => item.text === saturated.message)).toHaveLength(1)
   expect(useMessagesStore().items.find(item => item.text === saturated.message)?.count).toBe(1)
+  expect(useMessagesStore().items.find(item => item.text === saturated.message)?.action).toBeDefined()
   graph.unmount()
 })
 
@@ -266,20 +267,21 @@ it('keeps a missing tab unavailable with one background failure and reloads on a
   expect(messages.items).toHaveLength(1)
   expect(messages.items[0]?.count).toBe(1)
   expect(messages.items[0]?.failure?.code).toBe(missing.code)
+  expect(messages.items[0]?.action).toBeDefined()
   expect(tasks.failures.filter(failure => failure.kind === 'repository-load')).toHaveLength(0)
   expect(tasks.failures.filter(failure => failure.kind === 'repository-status')).toHaveLength(1)
   const calls = commands.getCommitGraph.mock.calls.length
   expect(calls).toBeGreaterThan(0)
   expect(await store.loadRepository('/missing')).toEqual({ status: 'unavailable', error: missing })
   expect(commands.getCommitGraph.mock.calls.length).toBeGreaterThan(calls)
-  expect(useToastStore().items).toHaveLength(1)
-  expect(useToastStore().items[0]?.kind).toBe('error')
+  expect(useToastStore().items).toHaveLength(0)
   expect(messages.items).toHaveLength(1)
   expect(messages.items[0]?.count).toBe(2)
   expect(tasks.failures.filter(failure => failure.kind === 'repository-status')).toHaveLength(1)
 })
 
 it('keeps a delayed status-only scheduler failure typed and visible', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   setActivePinia(createPinia())
   const store = useRepositoryStore()
   store.registerTab(TEST_TAB_ID)
@@ -295,7 +297,12 @@ it('keeps a delayed status-only scheduler failure typed and visible', async () =
   settle?.({ status: 'error', error: saturated })
   await flushPromises()
 
-  expect(commands.getRepositoryStatus).toHaveBeenCalledOnce()
+  for (let attempt = 1; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
+    await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
+      * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1))
+  }
+
+  expect(commands.getRepositoryStatus).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
   expect(store.status).toBeNull()
   expect(store.loadState).toBe('error')
   expect(store.error).toEqual(saturated)

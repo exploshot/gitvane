@@ -126,7 +126,8 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
     trackerDetailFailureCode.value = null
     if (path === null) { trackerDetail.value = { kind: 'unavailable', reason: copy.unavailable }; return }
     const result = await useIssueIntakeRequestsStore().trackerDetail(path, entry.issue.connectionId, entry.issue.issueId,
-      () => request === detailRequest.value && path === props.repoPath && selectedRow.value?.key === entry.key)
+      () => request === detailRequest.value && path === props.repoPath && selectedRow.value?.key === entry.key,
+      loadTrackerDetail)
     if (result.kind === 'unavailableRepository') { unavailableRepository(result.reason); return }
     if (result.kind === 'failed') {
       trackerDetailFailureCode.value = result.code
@@ -168,7 +169,7 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
       || state.value.kind === 'credentialStoreUnavailable' })
   useStoreStatusTask({ kind: 'component-progress', active: () => detailLoading.value,
     repoPath: () => props.repoPath, subject: () => selectedRow.value?.kind === 'tracker' ? copy.detailLoading : copy.details,
-    identityKey: () => JSON.stringify([props.repoPath, selectedKey.value, detailRequest.value]),
+    identityKey: () => JSON.stringify([props.repoPath, selectedKey.value]),
     failure: () => selectedRow.value?.kind === 'tracker' && trackerDetail.value.kind === 'unavailable' ? trackerDetail.value.reason : null,
     failureCode: () => trackerDetailFailureCode.value, publishMessage: false })
 
@@ -273,6 +274,7 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
   async function open(issue: ProviderIssue): Promise<void> {
     const target = repository
     if (target === null || opening.value) return
+    const scope = JSON.stringify([target.connectionId, target.remoteId])
     opening.value = true
     try {
       await useIssueIntakeRequestsStore().openProviderIssue(target, issue.number)
@@ -282,6 +284,7 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
   async function openTracker(issue: TrackerIssuePreview): Promise<void> {
     const path = props.repoPath
     if (path === null || opening.value) return
+    const scope = JSON.stringify([path, issue.connectionId])
     opening.value = true
     try {
       await useIssueIntakeRequestsStore().openTrackerIssue(path, issue.connectionId, issue.issueId)

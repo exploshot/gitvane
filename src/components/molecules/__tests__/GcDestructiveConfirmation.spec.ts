@@ -379,7 +379,10 @@ describe('useDestructiveConfirmation', () => {
     const failures = useMessagesStore().items.filter(item => item.severity === 'error')
     expect(failures.length).toBeGreaterThan(0)
     expect(failures).toHaveLength(1)
-    expect(failures[0]).toMatchObject({ key: `${DESTRUCTIVE_CONFIRMATION_FAILURE_KEY}:dropCommit:ipc`, text: message, count: 1 })
+    expect(failures[0]).toMatchObject({
+      key: `${DESTRUCTIVE_CONFIRMATION_FAILURE_KEY}:${JSON.stringify([REPO_PATH, 'confirm', OPERATIONS.dropCommit])}`,
+      text: message, count: 1,
+    })
   })
 
   it('does not trust a published marker on an external refusal', async () => {

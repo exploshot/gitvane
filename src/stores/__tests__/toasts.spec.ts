@@ -53,3 +53,19 @@ it('silently releases a rejected superseded toast action', async () => {
   expect(store.items[0]?.busy).toBe(false)
   expect(useMessagesStore().items).toHaveLength(0)
 })
+it('retains a failed retry when its action resolves false', async () => {
+  const toasts = useToastStore()
+  const messages = useMessagesStore()
+  const run = vi.fn().mockResolvedValue(false)
+  toasts.show({ key: 'review-refresh', kind: 'error', message: 'Review unavailable',
+    action: { label: 'Retry', run } })
+  expect(messages.items).toHaveLength(1)
+  expect(toasts.items).toHaveLength(1)
+  const toastId = toasts.items[0]!.id
+
+  await toasts.act(toastId)
+
+  expect(run).toHaveBeenCalledOnce()
+  expect(messages.items).toHaveLength(1)
+  expect(toasts.items).toMatchObject([{ id: toastId, busy: false }])
+})

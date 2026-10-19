@@ -56,6 +56,20 @@ describe('GcNumericSetting', () => {
     expect(wrapper.find('[aria-label="Reset to default"]').exists()).toBe(false)
   })
 
+  it('reports valid input even when the value is unchanged', async () => {
+    const wrapper = mount(GcNumericSetting, { props: bytes })
+    const input = wrapper.get('input')
+    await input.setValue('bad')
+    await input.trigger('blur')
+    expect(wrapper.emitted('invalid')).toHaveLength(1)
+
+    await input.setValue('1')
+    await input.trigger('blur')
+
+    expect(wrapper.emitted('valid')).toHaveLength(1)
+    expect(wrapper.emitted('change')).toBeUndefined()
+  })
+
   it('groups an unfocused number and edits the ungrouped value', async () => {
     const wrapper = mount(GcNumericSetting, { props: { id: 'nodes', label: 'Nodes', value: 200000,
       defaultValue: 200000, min: 10000, max: 200000, unit: 'count' } })

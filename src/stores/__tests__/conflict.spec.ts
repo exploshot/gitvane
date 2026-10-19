@@ -202,7 +202,7 @@ describe('conflict store choices', () => {
     expectFailureMessage(CONFLICT_COPY.binaryMerge)
     store.chooseSide(binary.path, 'ours')
     expect(store.choices[binary.path]).toBe('ours')
-    expectFailureMessage(CONFLICT_COPY.binaryMerge)
+    expect(useMessagesStore().items.filter(item => item.severity === 'error')).toHaveLength(0)
   })
 
   it('refuses merged text for a binary conflict', async () => {

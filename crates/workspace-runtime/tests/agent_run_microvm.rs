@@ -401,7 +401,7 @@ fn fetched_base_passes_bundle_validation() {
     let staged = staged_fixture(&resource, &app_data);
     let cache = GuestLayerCache::new(&app_data).expect("cache");
     install_fixture_base(&cache, &app_data, &staged);
-    assert!(locate_fixture(&resource, &app_data).is_ok());
+    locate_fixture(&resource, &app_data).expect("fetched base must validate");
 }
 
 #[cfg(target_os = "linux")]
@@ -1018,15 +1018,20 @@ fn bundle_refuses_missing_or_invalid_artifacts() {
             }
             _ => unreachable!(),
         }
+        let actual = locate_fixture(&resource, &app_data);
+        let observed = match &actual {
+            Ok(_) => String::from("accepted"),
+            Err(error) => format!("{error:?}"),
+        };
         assert!(
             matches!(
-                locate_fixture(&resource, &app_data),
+                actual,
                 Err(Error::MicroVmRefused {
                     stage: MicroVmStage::Artifact,
                     reason,
                 }) if reason == expected_reason
             ),
-            "{case}"
+            "{case}: expected {expected_reason:?}, got {observed}"
         );
     }
 }

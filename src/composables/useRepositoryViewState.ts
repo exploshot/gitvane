@@ -1,4 +1,4 @@
-import { computed, nextTick, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, watch } from 'vue'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { useWorktreeViewPersistence } from '@/composables/useWorktreeViewPersistence'
 import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
@@ -252,6 +252,20 @@ const viewPersistence = useWorktreeViewPersistence({
 })
 bind({ clearNotice: viewPersistence.clearNotice, interact: viewPersistence.interact, restoreScroll })
 const restoringView = viewPersistence.restoring
+let persistenceDisposed = false
+onBeforeUnmount(() => { persistenceDisposed = true })
+let failedInspectionOwner: string | null = null
+watch(() => [inspectionError.value, inspection.loading.value, repoPath.value,
+  repository.activeTabId, repository.loadGeneration] as const, ([error, loading, path, tabId, generation]) => {
+  const owner = JSON.stringify([path, tabId, generation])
+  if (error !== null) failedInspectionOwner = owner
+  else if (!loading && failedInspectionOwner === owner) {
+    failedInspectionOwner = null
+    const recoveredNotice = inspectionPath.value === null ? null
+      : `${VIEW_STATE_COPY.comparisonUnavailable} ${VIEW_STATE_COPY.worktreeUnavailable(inspectionPath.value)}`
+    if (recoveredNotice !== null && viewPersistence.notice.value === recoveredNotice) viewPersistence.clearNotice()
+  }
+}, { flush: 'post' })
 useStoreStatusTask({
   kind: 'workspace-restore',
   status: () => ({ state: restoringView.value, error: viewPersistence.restoreFailure.value,
@@ -260,6 +274,17 @@ useStoreStatusTask({
   identityKey: () => viewPersistence.restoreTask.value === null ? null
     : JSON.stringify([repository.activeTabId, viewPersistence.restoreTask.value.path]),
   publishMessage: false,
+  linkedMessageKey: () => viewPersistence.restoreTask.value === null ? null
+    : `workspace-view:restore:${viewPersistence.restoreTask.value.path}`,
+  retry: () => {
+    const task = viewPersistence.restoreTask.value
+    if (task === null) return null
+    const tabId = repository.activeTabId
+    const generation = repository.loadGeneration
+    const available = () => !persistenceDisposed && viewPersistence.restoreTask.value === task
+      && repository.activeTabId === tabId && repository.loadGeneration === generation
+    return { available, run: () => { if (available()) void viewPersistence.retry() } }
+  },
 })
 watch(() => [workspace.commitRevealRequest, repository.activeTabId, repoPath.value,
   repository.loadState, repository.worktreeLoadState, repository.loadGeneration] as const, () => {

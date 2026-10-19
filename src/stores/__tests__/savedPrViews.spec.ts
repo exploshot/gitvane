@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
+import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
 import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import {
@@ -58,6 +59,17 @@ async function loadedStore() {
 }
 
 describe('savedPrViews store', () => {
+  it('dismisses the saved view load failure after the same account loads', async () => {
+    mockCommands.listSavedPrViews.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'load failed' } })
+    const store = useSavedPrViewsStore()
+    store.setAccount(SAVED_PR_VIEW_ACCOUNT_ID)
+    await flushPromises()
+    const failureKey = JSON.stringify(['saved-pr-view-load-error', SAVED_PR_VIEW_ACCOUNT_ID])
+    expect(useMessagesStore().items.map(item => item.key)).toContain(failureKey)
+    expect(await store.load()).toBe(true)
+    expect(useMessagesStore().items.map(item => item.key)).not.toContain(failureKey)
+  })
+
   it('renders presets and custom rules as one set ordered by sortOrder', async () => {
     const page = savedPrViewPage()
     const owned = ownedIdsOf(page)

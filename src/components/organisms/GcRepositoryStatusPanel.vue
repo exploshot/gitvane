@@ -26,7 +26,6 @@ import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { useOwnershipGaps } from '@/composables/useOwnershipGaps'
 import GcOwnershipGaps from '@/components/molecules/GcOwnershipGaps.vue'
 import { HISTORY_PURGE_COPY } from '@/constants/historyPurge'
-import { REFRESH_COPY } from '@/constants/repositoryRefresh'
 
 const props = withDefaults(defineProps<{ selectedKey?: string | null; query?: string }>(), { selectedKey: null })
 
@@ -48,9 +47,6 @@ const scrollbarWidth = useScrollbarWidth(listRef)
 const knownClean = computed(() => loadState.value === 'ready' && valid.value && clean.value && stagingError.value === null && !stagingBatch.value.pending)
 const bulkPending = computed(() => stagingBatch.value.pending)
 const { open: openWorkdirFile, reveal: revealWorkdirFile } = useWorkdirFileOpener(REPOSITORY_STATUS_COPY.heading)
-function retryStatusLoad(): void {
-  if (repoPath.value !== null) void store.loadRepository(repoPath.value)
-}
 const stageableRows = () => filtered.value.filter(row => row.group !== 'staged')
 const unstageableRows = () => filtered.value.filter(row => row.group === 'staged')
 const rowsForGroup = (group: RepositoryStatusGroup) => filtered.value.filter(row => row.group === group)
@@ -184,7 +180,6 @@ function onSelectedFileShortcut(event: KeyboardEvent): void {
       <GcRepositoryUnavailableState v-else-if="loadState === 'error' && store.error !== null && isRepositoryScopeUnavailableCode(store.error.code)" reason="repository" />
       <div v-else-if="loadState === 'error'" class="flex flex-col items-start gap-gc-4">
         <GcRepositoryUnavailableState reason="loadFailure" />
-        <GcButton data-status-retry @click="retryStatusLoad">{{ REFRESH_COPY.retry }}</GcButton>
       </div>
       <div v-else-if="status === null && stagingError === null" />
     </div>

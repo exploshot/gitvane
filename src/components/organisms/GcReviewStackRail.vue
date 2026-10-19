@@ -11,6 +11,7 @@ import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
+import type { ReviewPageRecovery } from '@/stores/reviewAnalysis'
 import type { ReviewAnalysis, ReviewAnalysisManifest, ReviewFile, ReviewNodeId, ReviewPriority, ReviewStack } from '@/types/generated/bindings'
 
 interface StackRow {
@@ -31,12 +32,14 @@ const props = withDefaults(defineProps<{
   analysis: ReviewAnalysis
   manifest?: ReviewAnalysisManifest | null
   pageErrors?: Readonly<Record<number, string>>
+  pageWaiting?: Readonly<Record<number, boolean>>
   pageLoading?: Readonly<Record<number, boolean>>
+  pageRecoveries?: Readonly<Record<number, ReviewPageRecovery>>
   selectedStackId: string | null
   showFiles?: boolean
   selectedFileId?: string | null
   foldedSectionIds?: readonly string[]
-}>(), { showFiles: true, selectedFileId: null, foldedSectionIds: () => [], manifest: null, pageErrors: () => ({}), pageLoading: () => ({}) })
+}>(), { showFiles: true, selectedFileId: null, foldedSectionIds: () => [], manifest: null, pageErrors: () => ({}), pageWaiting: () => ({}), pageLoading: () => ({}), pageRecoveries: () => ({}) })
 
 const marks = useReviewMarksStore()
 const backgroundTasks = useBackgroundTasksStore()
@@ -204,9 +207,9 @@ watch(() => props.selectedStackId, (id) => {
         :data-review-stack="row.id"
         :data-review-priority="row.priority"
         :selected="row.id === selectedStackId"
-        :aria-label="row.stack ? copy.selectStack(row.stack.title) : row.pending || pageLoading[row.index] || pageErrors[row.index] !== undefined ? row.summary?.title ?? row.id : routeCopy.pageLoad"
+        :aria-label="row.stack ? copy.selectStack(row.stack.title) : row.pending || pageLoading[row.index] || pageWaiting[row.index] || pageErrors[row.index] !== undefined ? row.summary?.title ?? row.id : routeCopy.pageLoad"
         :aria-busy="row.stack === null && (row.pending || pageLoading[row.index])"
-        :disabled="row.stack === null && (row.pending || pageErrors[row.index] !== undefined)"
+        :disabled="row.stack === null && (row.pending || pageWaiting[row.index] === true || pageErrors[row.index] !== undefined || pageRecoveries[row.index] === 'reanalyze')"
         :style="{ height: `${REVIEW_STACK_ROW_HEIGHT_PX}px` }"
         @click="row.stack ? emit('select', row.stack) : pageErrors[row.index] === undefined && emit('requestOrdinal', row.index)"
       >
@@ -216,7 +219,7 @@ watch(() => props.selectedStackId, (id) => {
             <span class="review-stack-ordinal" aria-hidden="true">{{ row.ordinal }}</span>{{ row.stack?.title ?? row.summary?.title ?? row.id }}
           </span>
           <span v-if="row.stack && row.id === selectedStackId" class="review-stack-explanation">{{ row.stack.explanation }}</span>
-          <span v-if="row.stack === null && !row.pending && !pageLoading[row.index] && pageErrors[row.index] === undefined" class="review-stack-counts" :title="routeCopy.pageLoad">{{ routeCopy.pageLoad }}</span>
+          <span v-if="row.stack === null && !row.pending && !pageLoading[row.index] && !pageWaiting[row.index] && pageErrors[row.index] === undefined" class="review-stack-counts" :title="routeCopy.pageLoad">{{ routeCopy.pageLoad }}</span>
           <span v-if="row.stack" class="review-stack-meta">
             <GcStatusPill :tone="REVIEW_PRIORITY_TONES[row.priority]" :label="REVIEW_PRIORITY_LABELS[row.priority]" :data-review-priority="row.priority" />
             <GcCountBadge :title="copy.stackCounts(row.fileCount, row.changedLineCount)" :count="copy.stackCounts(row.fileCount, row.changedLineCount)" />

@@ -1,6 +1,7 @@
 import { Channel } from '@tauri-apps/api/core'
 import { commands } from '@/api/ipcCommands'
 import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
+import { retryTransientRead } from '@/utils/ipcError'
 import {
   hasAgentAuthorArtifactControl, AGENT_AUTHOR_ARTIFACT_OID_PATTERN,
   AGENT_AUTHOR_ARTIFACT_RUN_ID_PATTERN, AGENT_AUTHOR_ARTIFACT_UNAVAILABLE_REASONS,
@@ -59,7 +60,7 @@ function validateAuthorArtifact(value: unknown, runId: AgentRunId): AuthorArtifa
 
 export async function getAgentAuthorArtifact(runId: AgentRunId): Promise<AuthorArtifact> {
   return validateAuthorArtifact(
-    unwrapIpc(await commands.getAgentAuthorArtifact(runId), AgentRunApiError), runId,
+    unwrapIpc(await retryTransientRead(() => commands.getAgentAuthorArtifact(runId)), AgentRunApiError), runId,
   )
 }
 
@@ -67,11 +68,11 @@ export const AGENT_RUN_SUBSCRIPTION_RENEW_MS = 25_000
 const AGENT_RUN_SUBSCRIPTION_ERROR = 'Agent run subscription renewal failed'
 
 export async function startAgentRun(request: AgentRunRequest & { runId: AgentRunId }): Promise<AgentRun> {
-  return unwrapIpc(await commands.startAgentRun(request), AgentRunApiError)
+  return unwrapIpc(await retryTransientRead(() => commands.startAgentRun(request)), AgentRunApiError)
 }
 
 export async function getAgentRun(runId: AgentRunId): Promise<AgentRun> {
-  return unwrapIpc(await commands.getAgentRun(runId), AgentRunApiError)
+  return unwrapIpc(await retryTransientRead(() => commands.getAgentRun(runId)), AgentRunApiError)
 }
 
 export async function getAgentRunDetail(
@@ -85,7 +86,7 @@ export async function getAgentRunDetail(
     (afterArtifactId !== null && !/^[0-9a-f]{32}$/.test(afterArtifactId))) {
     throw new RangeError(AGENT_HISTORY_INVALID_CURSOR)
   }
-  const detail = unwrapIpc(await commands.getAgentRunDetail(runId, afterStepSequence, afterArtifactId, limit), AgentRunApiError)
+  const detail = unwrapIpc(await retryTransientRead(() => commands.getAgentRunDetail(runId, afterStepSequence, afterArtifactId, limit)), AgentRunApiError)
   if (detail.run.runId !== runId ||
     !AGENT_HISTORY_WORKTREE_AVAILABILITY.includes(detail.worktreeAvailability) ||
     detail.steps.length > limit || detail.artifacts.length > limit ||
@@ -108,7 +109,7 @@ export async function getAgentRunDetail(
 }
 
 export async function getModelPoolObservability(runId: AgentRunId): Promise<ModelPoolObservability> {
-  return unwrapIpc(await commands.getModelPoolObservability(runId), AgentRunApiError)
+  return unwrapIpc(await retryTransientRead(() => commands.getModelPoolObservability(runId)), AgentRunApiError)
 }
 
 export async function readAgentArtifactChunk(artifactId: string, offset: number, maxBytes = AGENT_HISTORY_CHUNK_MAX_BYTES): Promise<AgentArtifactChunk> {
@@ -116,7 +117,7 @@ export async function readAgentArtifactChunk(artifactId: string, offset: number,
     !Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > AGENT_HISTORY_CHUNK_MAX_BYTES) {
     throw new RangeError(AGENT_HISTORY_INVALID_ARTIFACT)
   }
-  const chunk = unwrapIpc(await commands.readAgentArtifactChunk(artifactId, offset, maxBytes), AgentRunApiError)
+  const chunk = unwrapIpc(await retryTransientRead(() => commands.readAgentArtifactChunk(artifactId, offset, maxBytes)), AgentRunApiError)
   if (chunk.artifactId !== artifactId || chunk.offset !== offset || chunk.bytes.length > maxBytes ||
     chunk.bytes.some(byte => !Number.isInteger(byte) || byte < 0 || byte > 255)) {
     throw new RangeError(AGENT_HISTORY_INVALID_ARTIFACT_RESPONSE)
@@ -129,31 +130,31 @@ export async function listAgentRuns(
   cursor: string | null,
   limit: number,
 ): Promise<AgentRunPage> {
-  return unwrapIpc(await commands.listAgentRuns(repositoryPath, cursor, limit), AgentRunApiError)
+  return unwrapIpc(await retryTransientRead(() => commands.listAgentRuns(repositoryPath, cursor, limit)), AgentRunApiError)
 }
 
 export async function getAgentRunStats(repositoryPath: string): Promise<RepositoryAgentRunStatsOutcome> {
-  return unwrapIpc(await commands.getAgentRunStats(repositoryPath), AgentRunApiError)
+  return unwrapIpc(await retryTransientRead(() => commands.getAgentRunStats(repositoryPath)), AgentRunApiError)
 }
 
 export async function getAgentRunReplay(repositoryPath: string, sinceSequence: number): Promise<AgentRunReplay> {
-  return unwrapIpc(await commands.getAgentRunReplay(repositoryPath, sinceSequence), AgentRunApiError)
+  return unwrapIpc(await retryTransientRead(() => commands.getAgentRunReplay(repositoryPath, sinceSequence)), AgentRunApiError)
 }
 
 export async function listAgentWorktreeOwners(repositoryPath: string): Promise<AgentWorktreeOwnershipSnapshot> {
-  return unwrapIpc(await commands.listAgentWorktreeOwners(repositoryPath), AgentRunApiError)
+  return unwrapIpc(await retryTransientRead(() => commands.listAgentWorktreeOwners(repositoryPath)), AgentRunApiError)
 }
 
 export async function cancelAgentRun(runId: AgentRunId, expectedRevision: number): Promise<AgentRun> {
-  return unwrapIpc(await commands.cancelAgentRun(runId, expectedRevision), AgentRunApiError)
+  return unwrapIpc(await retryTransientRead(() => commands.cancelAgentRun(runId, expectedRevision)), AgentRunApiError)
 }
 
 export async function pauseAgentRun(runId: AgentRunId, expectedRevision: number): Promise<AgentRun> {
-  return unwrapIpc(await commands.pauseAgentRun(runId, expectedRevision), AgentRunApiError)
+  return unwrapIpc(await retryTransientRead(() => commands.pauseAgentRun(runId, expectedRevision)), AgentRunApiError)
 }
 
 export async function resumeAgentRun(runId: AgentRunId, expectedRevision: number): Promise<AgentRun> {
-  return unwrapIpc(await commands.resumeAgentRun(runId, expectedRevision), AgentRunApiError)
+  return unwrapIpc(await retryTransientRead(() => commands.resumeAgentRun(runId, expectedRevision)), AgentRunApiError)
 }
 
 export async function subscribeAgentRuns(
@@ -190,7 +191,7 @@ export async function subscribeAgentRuns(
         onEvent(event)
       }
     }
-    unwrapIpc(await commands.subscribeAgentRuns(repositoryPath, sequence, channel), AgentRunApiError)
+    unwrapIpc(await retryTransientRead(() => commands.subscribeAgentRuns(repositoryPath, sequence, channel)), AgentRunApiError)
   }
   await open()
   const renew = async (): Promise<void> => {

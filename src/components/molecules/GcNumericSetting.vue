@@ -11,7 +11,7 @@ const props = defineProps<{
   id: string; label: string; description?: string; value: number; defaultValue: number;
   min: number; max: number; unit: NumericSettingUnit; disabled?: boolean
 }>()
-const emit = defineEmits<{ change: [value: number]; invalid: [] }>()
+const emit = defineEmits<{ change: [value: number]; invalid: []; valid: [] }>()
 const display = ref(numericDisplay(props.value, props.unit))
 const draft = ref(groupedNumericValue(display.value.value))
 const editing = ref(false)
@@ -31,7 +31,10 @@ function commit(): void {
   editing.value = false
   const value = parseNumericSetting(draft.value, display.value.multiplier, props.min, props.max)
   if (value === null) emit('invalid')
-  else if (value !== props.value) emit('change', value)
+  else {
+    emit('valid')
+    if (value !== props.value) emit('change', value)
+  }
   if (value !== null) display.value = numericDisplay(value, props.unit)
   draft.value = groupedNumericValue(display.value.value)
 }
@@ -40,6 +43,7 @@ function reset(): void {
   editing.value = false
   display.value = numericDisplay(props.defaultValue, props.unit)
   draft.value = groupedNumericValue(display.value.value)
+  emit('valid')
   emit('change', props.defaultValue)
 }
 </script>

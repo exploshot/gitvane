@@ -3,7 +3,8 @@ import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
 import { commands } from '@/api/ipcCommands'
 import type { BranchRef, ResolveRemoteBranchReviewRequest } from '@/types/generated/bindings'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
-import { useProvidersStore } from '@/stores/providers'
+import { startPullRequestFailureKey, useProvidersStore } from '@/stores/providers'
+import { useMessagesStore } from '@/stores/messages'
 import { useRepositoryStore } from '@/stores/repository'
 
 const { unavailable } = CONTEXT_MENU_COPY
@@ -94,6 +95,7 @@ export function useStartPullRequest(branch: Ref<BranchRef | null>) {
       }
       prepared = candidate
       reason.value = null
+      useMessagesStore().dismissKey(startPullRequestFailureKey(candidate.repoPath, null))
     } catch (cause: unknown) {
       if (owned !== token || !sameRequest(request(), candidate)) return
       reason.value = message(cause)

@@ -35,6 +35,7 @@ const props = withDefaults(defineProps<{
   analysis: ReviewAnalysis | null
   manifest?: ReviewAnalysisManifest | null
   pageErrors?: Readonly<Record<number, string>>
+  pageWaiting?: Readonly<Record<number, boolean>>
   pageLoading?: Readonly<Record<number, boolean>>
   pageRecoveries?: Readonly<Record<number, ReviewPageRecovery>>
   density: ReviewDensity
@@ -55,17 +56,17 @@ const props = withDefaults(defineProps<{
   analyzing: false,
   manifest: null,
   pageErrors: () => ({}),
+  pageWaiting: () => ({}),
   pageLoading: () => ({}),
   pageRecoveries: () => ({}),
 })
 const emit = defineEmits<{
+  analyze: []
   selectAnchor: [anchor: ReviewAnchor]
   selectStack: [stack: ReviewStack | null]
   setDensity: [request: SetReviewDensityRequest]
   setNodeExpanded: [request: SetReviewNodeExpandedRequest]
   setNodesExpanded: [request: SetReviewNodesExpandedRequest]
-  analyze: []
-  linkRepository: []
   requestOrdinal: [ordinal: number]
 }>()
 interface OrderedFile {
@@ -288,6 +289,7 @@ function updateRouteNode(request: SetReviewNodeExpandedRequest): void {
     </header>
     <div class="review-analysis-actions">
       <GcButton
+        v-if="!repositoryUnavailable"
         variant="ghost"
         :disabled="busy"
         @click="emit('analyze')"
@@ -316,7 +318,9 @@ function updateRouteNode(request: SetReviewNodeExpandedRequest): void {
           :analysis="analysis"
           :manifest="manifest"
           :page-errors="pageErrors"
+          :page-waiting="pageWaiting"
           :page-loading="pageLoading"
+          :page-recoveries="pageRecoveries"
           :selected-stack-id="selectedStackId"
           :show-files="false"
           @select="emit('selectStack', $event)"
@@ -456,13 +460,6 @@ function updateRouteNode(request: SetReviewNodeExpandedRequest): void {
   padding: var(--gc-size-12);
 }
 .review-analysis-identity { min-width: 0; }
-.review-analysis-actions {
-  display: grid;
-  justify-items: start;
-  gap: var(--gc-size-8);
-  border-bottom: var(--gc-size-1) solid var(--gc-bd2);
-  padding: var(--gc-size-8) var(--gc-size-12);
-}
 .review-analysis-announcement { color: var(--gc-tx3); font-size: var(--gc-size-10_5); line-height: var(--gc-line-body); }
 .review-analysis-empty { display: grid; justify-items: start; gap: var(--gc-size-8); padding: var(--gc-size-12); }
 .review-analysis-route { border-bottom: var(--gc-size-1) solid var(--gc-bd2); padding: var(--gc-size-10) 0 0; }

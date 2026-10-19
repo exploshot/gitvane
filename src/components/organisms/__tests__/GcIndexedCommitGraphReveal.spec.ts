@@ -11,9 +11,11 @@ import { GRAPH_COLUMN_DEFAULTS, GRAPH_HOVER_NODE_LIMIT } from '@/constants/graph
 import { COMMIT_ROW_SELECT_ATTRIBUTE } from '@/constants/graphRefMenu'
 import { COMMIT_HOVER, COMMIT_HOVER_KEYS } from '@/constants/commitHover'
 import { COMMIT_DETAILS_SHORTCUT } from '@/constants/keyboardShortcuts'
-import { INDEX_ROW_HEIGHT, logicalScroll, physicalScroll } from '@/composables/useIndexedHistory'
+import { INDEX_RECOVERY_MS, INDEX_ROW_HEIGHT, logicalScroll, physicalScroll } from '@/composables/useIndexedHistory'
+import { INDEX_FAILURE_MAX_ATTEMPTS } from '@/constants/indexedHistory'
 import { useRepositoryStore } from '@/stores/repository'
-import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { CommitNode, GraphLayoutRow } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitIndexProgress: vi.fn(), getCommitRange: vi.fn(), getCommitPosition: vi.fn() }))
@@ -32,6 +34,69 @@ function layoutAt(index: number, row = index): GraphLayoutRow {
 function layoutFor(count: number): GraphLayoutRow[] {
   return Array.from({ length: count }, (_, index) => layoutAt(index))
 }
+
+it('publishes one repository identified message after eight genuine range failures', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: {
+    refs: [], snapshot: 'snapshot', indexedCount: 1, totalCount: 1, isComplete: true,
+  } })
+  commands.getCommitRange.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'History rows failed' } })
+  const pinia = createPinia()
+  const wrapper = mount(GcIndexedCommitGraph, {
+    props: {
+      repositoryKey: '/repo', contextKey: 'range-failure', seedFilter: null,
+      commits: [commitAt(0)], layout: layoutFor(1), refsBySha: new Map(), selectedSha: null, now: 0,
+      widths: GRAPH_COLUMN_DEFAULTS, worktrees: [], selectedWorktree: null,
+      worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
+    },
+    global: { plugins: [pinia], stubs: { GcCommitGraphCanvas: true } },
+  })
+  await vi.advanceTimersByTimeAsync(32)
+  expect(commands.getCommitRange).toHaveBeenCalledTimes(1)
+  for (let attempt = 1; attempt < INDEX_FAILURE_MAX_ATTEMPTS - 1; attempt += 1) {
+    await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS + 32)
+  }
+  expect(commands.getCommitRange).toHaveBeenCalledTimes(INDEX_FAILURE_MAX_ATTEMPTS - 1)
+  expect(useMessagesStore(pinia).items).toHaveLength(0)
+  await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS + 32)
+  const messages = useMessagesStore(pinia).items
+  expect(commands.getCommitRange).toHaveBeenCalledTimes(INDEX_FAILURE_MAX_ATTEMPTS)
+  expect(messages).toHaveLength(1)
+  expect(messages[0]).toMatchObject({ text: 'History rows failed', count: 1,
+    identity: { kind: 'indexing', subject: JSON.stringify(['/repo', null, JSON.stringify(['snapshot', 0, 1, null])]) },
+    failure: { kind: 'indexing', repository: '/repo', code: 'git' } })
+  expect(useBackgroundTasksStore(pinia).failures.filter(failure => failure.kind === 'indexing' && failure.repoPath === '/repo')).toHaveLength(1)
+  wrapper.unmount()
+})
+
+it('keeps identical indexing failures separate by repository during recovery', () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  commands.getCommitIndexStatus.mockReturnValue(new Promise(() => {}))
+  const pinia = createPinia()
+  const repository = useRepositoryStore(pinia)
+  repository.repoPath = '/first'
+  repository.commitIndexError = { code: 'git', message: 'Index unavailable' }
+  const mountGraph = (repositoryKey: string) => mount(GcIndexedCommitGraph, {
+    props: {
+      repositoryKey, contextKey: repositoryKey, seedFilter: null,
+      commits: [commitAt(0)], layout: layoutFor(1), refsBySha: new Map(), selectedSha: null, now: 0,
+      widths: GRAPH_COLUMN_DEFAULTS, worktrees: [], selectedWorktree: null,
+      worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
+    },
+    global: { plugins: [pinia], stubs: { GcCommitGraphCanvas: true } },
+  })
+  const first = mountGraph('/first')
+  repository.repoPath = '/second'
+  const second = mountGraph('/second')
+  const messages = useMessagesStore(pinia)
+  expect(messages.items).toHaveLength(2)
+  expect(new Set(messages.items.map(item => item.identity.subject)).size).toBe(2)
+  first.unmount()
+  expect(messages.items).toHaveLength(2)
+  expect(messages.items.map(item => item.failure?.repository)).toEqual(['/first', '/second'])
+  second.unmount()
+  expect(messages.items).toHaveLength(2)
+})
 
 it('opens the commit card in unfiltered indexed history and focuses it from the row', async () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
@@ -129,6 +194,7 @@ it('resolves deep selection ranges from indexed commit positions and keeps missi
   expect(rangeCalls.some(([, request]) => request.start === firstPosition && request.snapshot === 'deep-range')).toBe(true)
 })
 
+// see NGG-1964
 it('retries a failed commit index and clears its repository error', async () => {
   const pinia = createPinia()
   const repository = useRepositoryStore(pinia)
@@ -146,10 +212,10 @@ it('retries a failed commit index and clears its repository error', async () => 
     },
     global: { plugins: [pinia], stubs: { GcCommitGraphCanvas: true, GcCommitGraphRow: true } },
   })
-  const toast = useToastStore(pinia).items.find(item => item.key === 'history-index:/repo')
+  const message = useMessagesStore(pinia).items.find(item => item.key === 'history-index:/repo')
 
-  expect(toast).toBeDefined()
-  await useToastStore(pinia).act(toast!.id)
+  expect(message).toBeDefined()
+  await useMessagesStore(pinia).act(message!.id)
 
   expect(commands.getCommitIndexStatus).toHaveBeenCalledWith('/repo', null, true)
   expect(repository.commitIndexError).toBeNull()

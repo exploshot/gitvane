@@ -130,7 +130,7 @@ describe('useLocalCloneStore startClone', () => {
     const store = useLocalCloneStore()
     const jobId = await store.startClone(DRAFT)
     expect(jobId).toBeNull()
-    expect(useMessagesStore().items.filter(item => item.key === 'clone:local-start')).toHaveLength(1)
+    expect(useMessagesStore().items.filter(item => item.key === JSON.stringify(['clone:local-start', DRAFT.url, DRAFT.destination]))).toHaveLength(1)
     expect(store.jobFor(JOB)).toBeNull()
   })
 
@@ -139,9 +139,21 @@ describe('useLocalCloneStore startClone', () => {
     const store = useLocalCloneStore()
     const jobId = await store.startClone(DRAFT)
     expect(jobId).toBeNull()
-    const entries = useMessagesStore().items.filter(item => item.key === 'clone:local-start')
+    const entries = useMessagesStore().items.filter(item => item.key === JSON.stringify(['clone:local-start', DRAFT.url, DRAFT.destination]))
     expect(entries).toHaveLength(1)
     expect(entries[0]?.count).toBe(1)
+  })
+
+  it('dismisses only the retried local clone start failure after admission', async () => {
+    commands.startLocalClone.mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'first failed' } })
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'second failed' } })
+      .mockResolvedValueOnce({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+    const store = useLocalCloneStore()
+    const other = { ...DRAFT, destination: '/other' }
+    await store.startClone(DRAFT)
+    await store.startClone(other)
+    expect(await store.startClone(DRAFT)).toBe(JOB)
+    expect(useMessagesStore().items.map(item => item.key)).toEqual([JSON.stringify(['clone:local-start', other.url, other.destination])])
   })
 
   it('applies a buffered event through the reference read back from the reactive container, so a watcher observes it', async () => {

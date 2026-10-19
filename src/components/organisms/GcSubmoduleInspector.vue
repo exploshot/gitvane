@@ -7,7 +7,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import GcOidToken from '@/components/atoms/GcOidToken.vue'
-import { reportOidCopyFailure } from '@/composables/reportOidCopyFailure'
+import { dismissOidCopyFailure, reportOidCopyFailure } from '@/composables/reportOidCopyFailure'
 import GcSubtreeList from '@/components/organisms/GcSubtreeList.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { submoduleCheckoutDetail } from '@/composables/useSubmodules'
@@ -43,7 +43,7 @@ const props = defineProps<{
   actionPending: boolean
 }>()
 const emit = defineEmits<{
-  close: []; retry: []; open: [workdirPath: string]
+  close: []; open: [workdirPath: string]
   init: []; syncUrl: []; update: []; remove: []
   pullSubtree: [prefix: string, remoteUrl: string, gitRef: string, squash: boolean]
 }>()
@@ -85,7 +85,6 @@ function confirmRemove(): void {
       <GcButton size="iconSmall" variant="mutedIcon" type="button" data-ui="submodule-inspector.close" :aria-label="copy.close" @click="emit('close')"><GcIcon name="x" aria-hidden="true" /></GcButton>
     </header>
 
-    <div v-if="error"><GcButton size="text" variant="link" type="button" data-ui="submodule-inspector.retry"  @click="emit('retry')">{{ copy.retry }}</GcButton></div>
 
     <dl v-if="entry" data-ui="submodule-inspector.entry" class="grid grid-cols-[max-content_1fr] gap-x-gc-8 gap-y-gc-4">
       <dt class="text-tx3">{{ copy.url }}</dt>
@@ -102,7 +101,7 @@ function confirmRemove(): void {
         </GcTooltip>
       </dt>
       <dd data-ui="submodule-inspector.head-pin" class="flex min-w-0 flex-wrap items-center gap-gc-4">
-        <GcOidToken @copy-error="reportOidCopyFailure" v-if="entry.headPin.kind === 'pinned'" :oid="entry.headPin.oid" />
+        <GcOidToken @copy-error="reportOidCopyFailure" @copy-success="dismissOidCopyFailure" v-if="entry.headPin.kind === 'pinned'" :oid="entry.headPin.oid" />
         <span v-else>{{ SUBMODULE_HEAD_PIN_LABELS[entry.headPin.kind] }}</span>
       </dd>
 
@@ -112,24 +111,24 @@ function confirmRemove(): void {
         </GcTooltip>
       </dt>
       <dd data-ui="submodule-inspector.index-pin" class="flex min-w-0 flex-wrap items-center gap-gc-4">
-        <GcOidToken @copy-error="reportOidCopyFailure" v-if="entry.indexPin.kind === 'staged'" :oid="entry.indexPin.oid" />
+        <GcOidToken @copy-error="reportOidCopyFailure" @copy-success="dismissOidCopyFailure" v-if="entry.indexPin.kind === 'staged'" :oid="entry.indexPin.oid" />
         <span v-else>{{ SUBMODULE_INDEX_PIN_LABELS[entry.indexPin.kind] }}</span>
       </dd>
 
       <template v-if="entry.indexPin.kind === 'conflicted'">
         <dt class="text-tx3">{{ copy.conflictBase }}</dt>
         <dd data-ui="submodule-inspector.conflict-base">
-          <GcOidToken @copy-error="reportOidCopyFailure" v-if="entry.indexPin.base" :oid="entry.indexPin.base" />
+          <GcOidToken @copy-error="reportOidCopyFailure" @copy-success="dismissOidCopyFailure" v-if="entry.indexPin.base" :oid="entry.indexPin.base" />
           <span v-else class="text-tx3">{{ copy.conflictStageAbsent }}</span>
         </dd>
         <dt class="text-tx3">{{ copy.conflictOurs }}</dt>
         <dd data-ui="submodule-inspector.conflict-ours">
-          <GcOidToken @copy-error="reportOidCopyFailure" v-if="entry.indexPin.ours" :oid="entry.indexPin.ours" />
+          <GcOidToken @copy-error="reportOidCopyFailure" @copy-success="dismissOidCopyFailure" v-if="entry.indexPin.ours" :oid="entry.indexPin.ours" />
           <span v-else class="text-tx3">{{ copy.conflictStageAbsent }}</span>
         </dd>
         <dt class="text-tx3">{{ copy.conflictTheirs }}</dt>
         <dd data-ui="submodule-inspector.conflict-theirs">
-          <GcOidToken @copy-error="reportOidCopyFailure" v-if="entry.indexPin.theirs" :oid="entry.indexPin.theirs" />
+          <GcOidToken @copy-error="reportOidCopyFailure" @copy-success="dismissOidCopyFailure" v-if="entry.indexPin.theirs" :oid="entry.indexPin.theirs" />
           <span v-else class="text-tx3">{{ copy.conflictStageAbsent }}</span>
         </dd>
       </template>
@@ -157,7 +156,7 @@ function confirmRemove(): void {
           </GcTooltip>
           <span v-else>{{ SUBMODULE_HEAD_LABELS[available.head.kind] }}</span>
           <span v-if="available.head.kind === 'branch'" data-ui="submodule-inspector.child-branch" class="truncate text-tx">{{ available.head.name }}</span>
-          <GcOidToken @copy-error="reportOidCopyFailure" v-if="available.head.kind !== 'unborn'" :oid="available.head.oid" />
+          <GcOidToken @copy-error="reportOidCopyFailure" @copy-success="dismissOidCopyFailure" v-if="available.head.kind !== 'unborn'" :oid="available.head.oid" />
         </dd>
 
         <dt class="text-tx3">{{ copy.matchesHeadPin }}</dt>

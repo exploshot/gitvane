@@ -6,7 +6,7 @@ import GcDiffLayoutSetting from '@/components/organisms/GcDiffLayoutSetting.vue'
 import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { scopeHunksToChangedRanges } from '@/composables/useReviewSectionHunks'
-import { REVIEW_CANVAS_CARD_COPY, REVIEW_CANVAS_CARD_PREVIEW_LINES } from '@/constants/reviewCanvas'
+import { REVIEW_CANVAS_CARD_COPY } from '@/constants/reviewCanvas'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import { REVIEW_ANALYSIS_COPY as copy, REVIEW_CONSTELLATION_COPY, REVIEW_CANVAS_NODE_COPY, REVIEW_CHANGE_KIND_GROUPS, REVIEW_CHANGE_KIND_LABELS, REVIEW_KIND_TONES } from '@/constants/reviewAnalysis'
@@ -63,7 +63,6 @@ const directory = computed(() => props.path.slice(0, props.path.length - basenam
 const expandLabel = computed(() => copy.toggleSection(props.section.title, props.expanded))
 
 const previewHunks = computed(() => scopeHunksToChangedRanges(props.diff?.hunks ?? [], props.section.changedLineRanges).visible)
-const previewPending = computed(() => props.diffLoading || (props.diff === null && props.diffError === null))
 
 function openFullDetail(event: MouseEvent): void {
   if (event.currentTarget instanceof HTMLElement) emit('openDetail', event.currentTarget)
@@ -117,12 +116,9 @@ function openFullDetail(event: MouseEvent): void {
         </GcButton>
       </div>
     </div>
-    <div v-if="density === '10x' && !expanded && !diffError" class="review-canvas-preview" data-review-canvas-no-pan :aria-busy="previewPending">
-      <div v-if="previewPending" class="review-canvas-preview-pending" aria-hidden="true">
-        <span v-for="line in REVIEW_CANVAS_CARD_PREVIEW_LINES" :key="line" class="review-canvas-preview-skeleton-line" />
-      </div>
-      <GcVirtualDiff v-else-if="previewHunks.length > 0" :hunks="previewHunks" :mode="settings.diffLayout" :context-key="`${fileId}:${section.id}`" :file-path="path" />
-      <GcEmptyState v-else icon="fileDiff" :line="REVIEW_CANVAS_NODE_COPY.diffEmpty" />
+    <div v-if="density === '10x' && !expanded && !diffError" class="review-canvas-preview" data-review-canvas-no-pan>
+      <GcVirtualDiff v-if="!diffLoading && diff !== null && previewHunks.length > 0" :hunks="previewHunks" :mode="settings.diffLayout" :context-key="`${fileId}:${section.id}`" :file-path="path" />
+      <GcEmptyState v-else-if="!diffLoading && diff !== null" icon="fileDiff" :line="REVIEW_CANVAS_NODE_COPY.diffEmpty" />
     </div>
     <GcButton size="roundStep" variant="raised"
       type="button"
@@ -280,6 +276,4 @@ function openFullDetail(event: MouseEvent): void {
   background: var(--gc-review-canvas-bg);
   user-select: text;
 }
-.review-canvas-preview-pending { display: grid; align-content: start; gap: var(--gc-size-8); height: 100%; padding: var(--gc-size-10); }
-.review-canvas-preview-skeleton-line { height: var(--gc-size-12); border-radius: var(--gc-size-4); background: var(--gc-elev2); }
 </style>

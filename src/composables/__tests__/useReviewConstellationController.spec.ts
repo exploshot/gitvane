@@ -25,7 +25,7 @@ describe('useReviewConstellationController', () => {
     const state: ReturnType<typeof useReviewConstellationController> = controller
     state.primaryAction()
     expect(emitted).toHaveBeenLastCalledWith('analyze')
-    props.canRecover = true
+    props.hasFailure = true
     state.primaryAction()
     expect(emitted).toHaveBeenLastCalledWith('analyze')
     props.recovery = 'linkLocalRepository'

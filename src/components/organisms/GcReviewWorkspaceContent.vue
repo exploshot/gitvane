@@ -2,7 +2,6 @@
 import { computed, ref } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcSurface from '@/components/atoms/GcSurface.vue'
-import GcCredentialWaitingState from '@/components/molecules/GcCredentialWaitingState.vue'
 import GcStackReviewNavigation from '@/components/organisms/GcStackReviewNavigation.vue'
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
 import GcLocalReview from '@/components/organisms/GcLocalReview.vue'
@@ -14,19 +13,15 @@ import GcReviewHeader from '@/components/organisms/GcReviewHeader.vue'
 import GcReviewShortcutSheet from '@/components/organisms/GcReviewShortcutSheet.vue'
 import GcPreviewComparisonPanel from '@/components/organisms/GcPreviewComparisonPanel.vue'
 import GcCouplingWarnings from '@/components/organisms/GcCouplingWarnings.vue'
-import { retryCredentialStore } from '@/api/credentialStore'
 import { useCredentialStoreFocusRetry } from '@/composables/useCredentialStoreFocusRetry'
-import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { DEPENDENCY_DETAIL_COPY } from '@/constants/dependencyInsights'
-import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { PROVIDER_COPY } from '@/constants/providers'
-import { LOCAL_PULL_REQUEST_COPY } from '@/constants/localPullRequests'
 import { PREVIEW_COMPARISON_WIDTH_PX } from '@/constants/preview'
 import { REVIEW_WORKSPACE_GRID } from '@/constants/reviewAnalysis'
 import type { ReviewMode } from '@/constants/reviewAnalysis'
 import type { ReviewStackScope } from '@/constants/reviewFileTree'
 import { useProvidersStore } from '@/stores/providers'
-import { useShellStore } from '@/stores/shell'
 import { useReviewTabsStore, type ReviewTabSection, type ReviewTabState } from '@/stores/reviewTabs'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
@@ -48,8 +43,6 @@ const props = defineProps<{
   draftSavedAt: number | null
   sessionCommentsPending: boolean
   canAnalyze: boolean
-  canRecover: boolean
-  recovering: boolean
   priorityByPath: Readonly<Record<string, ReviewPriority>>
   stackScope: ReviewStackScope | null
   selectedAnchor: ReviewAnchor | null
@@ -64,24 +57,24 @@ const props = defineProps<{
   shortcutSheetOpen: boolean
 }>()
 const emit = defineEmits<{
-  loadAnalysis: []; back: []; load: []; analyze: []; linkRepository: []; recover: []; togglePreview: []
+  loadAnalysis: []; back: []; load: []; analyze: []; linkRepository: []; togglePreview: []
   selectStack: [stack: ReviewStack | null]
   openDependencyDetails: [anchor: HTMLElement | null]
   openFullDiff: [selection: { path: string; anchor: ReviewAnchor | null }]
   selectAnchor: [anchor: ReviewAnchor]; selectFileAnchor: [anchor: ReviewAnchor]; selectReviewNode: [node: ReviewNodeId]
-  requestStack: [ordinal: number]; finishDetailPaneClose: []; closeDetailPane: []; retrySelectedAnchor: []
+  requestStack: [ordinal: number]; finishDetailPaneClose: []; closeDetailPane: []
   previewClosed: []; closeShortcuts: []; section: [section: ReviewTabSection]; selectedPath: [path: string | null]
 }>()
 const providers = useProvidersStore()
-const shell = useShellStore()
 const reviews = useReviewTabsStore()
 const drafts = useReviewDraftsStore()
 const analysis = useReviewAnalysisStore()
-const providerCredentialUnavailable = computed(() => props.providerTab !== null && props.account === null
-  && providers.unavailable.some(account => account.connectionId === props.providerTab?.review.connectionId
-    && 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE
-    && account.credentialStoreReason === 'promptPending'))
-useCredentialStoreFocusRetry(() => providerCredentialUnavailable.value,
+const providerCredentialUnavailable = computed(() => props.providerTab !== null
+  && (props.record?.unavailable?.kind === 'credentialPending'
+    || props.account === null && (providers.accountLoadCode === CREDENTIAL_STORE_PENDING_CODE
+      || providers.unavailable.some(account => account.connectionId === props.providerTab?.review.connectionId
+        && 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE && account.credentialStoreReason === 'promptPending'))))
+useCredentialStoreFocusRetry(() => providerCredentialUnavailable.value || Object.values(analysis.active.pageWaiting).some(Boolean),
 () => { emit('loadAnalysis') })
 const draft = computed(() => reviews.draft(props.tab?.id ?? ''))
 const showAnalysis = computed(() => analysis.active.analysis !== null || analysis.active.error !== null
@@ -123,15 +116,7 @@ defineExpose({
       <GcReviewHeader v-if="providerCredentialUnavailable && record?.detail == null && providerTab"
         :context="providerTab.review" :fallback-title="providerTab.label"
         :busy="record?.busy" @refresh="emit('load')" />
-      <GcSurface variant="island" v-if="providerCredentialUnavailable && record?.detail == null" class="flex min-h-0 flex-1 flex-col"
-        data-ui="review.card">
-        <GcCredentialWaitingState data-ui="review.credential-store-unavailable" show-account-settings
-          :retry-disabled="providers.accountsLoading"
-          @retry="retryCredentialStore(async () => { await providers.loadAccounts(); emit('loadAnalysis') })"
-          @open-settings="shell.openSettings('accounts')" />
-      </GcSurface>
       <template v-if="localTab && localReview">
-        <div v-if="localReview.error && localReview.record === null"><GcButton @click="emit('back')">{{ LOCAL_PULL_REQUEST_COPY.back }}</GcButton><GcButton :disabled="localReview.loading" @click="emit('load')">{{ REVIEW_TAB_COPY.retry }}</GcButton></div>
         <template v-if="localReview.record">
           <GcCouplingWarnings :repo-path="couplingRepoPath" :paths="couplingPaths" context="review" />
           <GcReviewHeader
@@ -145,19 +130,6 @@ defineExpose({
         </template>
       </template>
       <template v-else-if="record && providerTab">
-      <div v-if="record.detail === null && !providerCredentialUnavailable && (!account || record.error)" class="flex flex-col gap-gc-12 p-gc-16">
-        <div v-if="record.unavailable?.kind === 'rateLimited'" role="status" data-ui="review-unavailable-rate-limit">
-          <p>{{ REVIEW_TAB_COPY.rateLimited }}</p>
-          <p>{{ record.unavailable.retryAt === null ? REVIEW_TAB_COPY.retryTimeUnknown : REVIEW_TAB_COPY.retryAt(record.unavailable.retryAt) }}</p>
-        </div>
-        <div class="flex gap-gc-8"><GcButton @click="emit('back')">
-          {{ REVIEW_TAB_COPY.accounts }}
-        </GcButton><GcButton
-          :disabled="record.busy || providers.accountsLoading"
-          @click="emit('load')"
-        >
-          {{ REVIEW_TAB_COPY.retry }}
-        </GcButton></div></div>
       <template v-if="record.detail">
         <GcCouplingWarnings :repo-path="couplingRepoPath" :paths="couplingPaths" context="review" />
         <GcReviewHeader
@@ -168,12 +140,9 @@ defineExpose({
           :draft-notice="draftNotice"
           :draft-saved-at="draftSavedAt"
           :draft-warning="!drafts.isDurable(providerTab.id) || sessionCommentsPending"
-          :draft-can-link="drafts.records[providerTab.id]?.localRepositoryId === null"
           :can-analyze="canAnalyze"
           :reanalyze="analysis.active.analysis !== null"
           :analyzing="analysis.active.analyzing"
-          :can-recover="canRecover"
-          :recovering="recovering"
           :has-draft="drafts.isDurable(providerTab.id) || drafts.pendingCount(providerTab.id) > 0"
           :draft-count="drafts.pendingCount(providerTab.id)"
           :can-discard="drafts.records[providerTab.id]?.draft !== null && drafts.records[providerTab.id]?.draft !== undefined"
@@ -184,7 +153,6 @@ defineExpose({
           @refresh="emit('load')"
           @analyze="emit('analyze')"
           @link-repository="emit('linkRepository')"
-          @recover="emit('recover')"
           @preview="emit('togglePreview')"
           @review="providerReview?.focusReview()"
           @discard="providerReview?.requestDiscardReview()"
@@ -231,10 +199,12 @@ defineExpose({
           >
             <template #constellation>
               <GcReviewConstellation
+                v-if="analysis.active.analysis !== null || analysis.active.errorCode !== CREDENTIAL_STORE_PENDING_CODE"
                 ref="constellation"
                 :analysis="analysis.active.analysis"
                 :manifest="analysis.active.manifest"
                 :page-errors="analysis.active.pageErrors"
+                :page-waiting="analysis.active.pageWaiting"
                 :page-loading="analysis.active.pageLoading"
                 :page-recoveries="analysis.active.pageRecoveries"
                 :density="analysis.active.density"
@@ -243,10 +213,8 @@ defineExpose({
                 :recovery="analysis.active.recovery"
                 :has-failure="analysis.active.error !== null || Object.keys(analysis.active.pageErrors).length > 0"
                 :repository-unavailable="analysis.active.repositoryUnavailable"
-                :can-recover="canRecover"
                 :loading="analysis.active.loading"
                 :analyzing="analysis.active.analyzing"
-                :recovering="recovering"
                 :selected-stack-id="selectedStackId"
                 :file-diffs="analysis.active.fileDiffs"
                 :review-tab-id="providerTab.id"
@@ -266,8 +234,6 @@ defineExpose({
                 @select-stack="emit('selectStack', $event)"
                 @request-ordinal="emit('requestStack', $event)"
                 @analyze="emit('analyze')"
-                @link-repository="emit('linkRepository')"
-                @recover="emit('recover')"
               >
                 <template #detail>
                   <GcReviewDetailPane
@@ -282,8 +248,6 @@ defineExpose({
                     :viewer-key="providerTab.id"
                     :content-title="dependencyPaneOpen ? DEPENDENCY_DETAIL_COPY.title : undefined"
                     :return-focus-to="dependencyPaneOpen ? dependencyReturnFocus : null"
-                    :recovery="analysis.active.recovery"
-                    :recovering="recovering"
                     :review-tab-id="providerTab.id"
                     :base-oid="record.detail.request.baseOid"
                     :head-oid="record.detail.request.headOid"
@@ -291,8 +255,6 @@ defineExpose({
                     :pr-author="record.detail.request.author"
                     :local-analysis-mode="localAnalysisMode"
                     @close="emit('finishDetailPaneClose')"
-                    @retry="emit('retrySelectedAnchor')"
-                    @recover="emit('recover')"
                   >
                     <template
                       v-if="dependencyPaneOpen"
@@ -314,6 +276,7 @@ defineExpose({
             :analysis="analysis.active.analysis"
             :manifest="analysis.active.manifest"
             :page-errors="analysis.active.pageErrors"
+            :page-waiting="analysis.active.pageWaiting"
             :page-loading="analysis.active.pageLoading"
             :page-recoveries="analysis.active.pageRecoveries"
             :density="analysis.active.density"
@@ -325,7 +288,6 @@ defineExpose({
             :selected-stack-id="selectedStackId"
             :selected-anchor="analysis.selectedAnchor"
             @analyze="emit('analyze')"
-            @link-repository="emit('linkRepository')"
             @select-anchor="emit('selectFileAnchor', $event)"
             @set-density="analysis.updateDensity"
             @set-node-expanded="analysis.updateNodeExpanded"

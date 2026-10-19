@@ -11,14 +11,14 @@ import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { GRAPH_COLUMN_DEFAULTS } from '@/constants/graphWorkspace'
 import { INDEX_ROW_HEIGHT, physicalScroll } from '@/composables/useIndexedHistory'
-import { INDEX_COPY, INDEX_VISIBLE_ROW_PADDING } from '@/constants/indexedHistory'
+import { INDEX_ACTIVITY_OPERATION, INDEX_VISIBLE_ROW_PADDING } from '@/constants/indexedHistory'
 import { GRAPH_HEAT_RANGE_LIMIT, GRAPH_HEAT_REQUEST_DELAY_MS, GRAPH_INSIGHTS_COPY, GRAPH_MINIMAP_MAX_BINS } from '@/constants/graphInsights'
 import { graphDateBounds } from '@/composables/graphInsights'
 import { IpcApiError } from '@/api/ipcResult'
 import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
+import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
 
 const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitIndexProgress: vi.fn(), getCommitRange: vi.fn(), getCommitPosition: vi.fn(), getJobProgress: vi.fn() }))
 const insights = vi.hoisted(() => ({ dateMap: vi.fn(), dateSelection: vi.fn(), heatRange: vi.fn() }))
@@ -171,12 +171,130 @@ it('keeps one toggle in the column header while insights open and close', async 
   expect(toggle.attributes('aria-label')).toBe(GRAPH_INSIGHTS_COPY.show)
 })
 
-it('shows an unavailable state when the history index service cannot load', async () => {
+it('routes a history index failure to messages while keeping the graph surface', async () => {
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'error', error: { code: 'unsupported', message: 'Index service unavailable' } })
   const wrapper = graph()
   await vi.advanceTimersByTimeAsync(50)
-  expect(wrapper.get('[data-ui="indexed-history.unavailable"]').text()).toContain(INDEX_COPY.indexUnavailable)
-  expect(wrapper.find('[data-ui="indexed-history-scroll"]').exists()).toBe(false)
+  expect(wrapper.find('[data-ui="indexed-history.unavailable"]').exists()).toBe(false)
+  expect(wrapper.find('[data-ui="indexed-history-scroll"]').exists()).toBe(true)
+  expect(useMessagesStore().items.some(item => item.text === 'Index service unavailable')).toBe(true)
+})
+
+// see NGG-1964
+it('retains one indexed history failure across code changes, navigation and unmount until indexing succeeds', async () => {
+  commands.getCommitIndexStatus.mockImplementation(() => new Promise(() => {}))
+  const pinia = createPinia()
+  const repository = useRepositoryStore(pinia)
+  repository.repoPath = '/repo'
+  repository.commitIndexError = { code: 'git', message: 'First index failure' }
+  const wrapper = graph(pinia)
+  await nextTick()
+  const messages = useMessagesStore(pinia)
+  const key = 'history-index:/repo'
+  const first = messages.items.find(item => item.key === key)
+  expect(first).toBeDefined()
+
+  repository.commitIndexError = { code: 'transport', message: 'Second index failure' }
+  await nextTick()
+  expect(messages.items.filter(item => item.key === key)).toMatchObject([{
+    id: first?.id, count: 2, text: 'Second index failure', failure: { code: 'transport' },
+  }])
+
+  await wrapper.setProps({ repositoryKey: '/other' })
+  expect(messages.items.filter(item => item.key === key)).toHaveLength(1)
+  wrapper.unmount()
+  expect(messages.items.filter(item => item.key === key)).toHaveLength(1)
+
+  const reopened = graph(pinia)
+  await nextTick()
+  repository.commitIndexError = null
+  await nextTick()
+  expect(messages.items.filter(item => item.key === key)).toHaveLength(1)
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: {
+    refs: [], snapshot: 'recovered', indexedCount: 0, totalCount: 0, isComplete: true,
+  } })
+  await messages.act(first!.id)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(messages.items.filter(item => item.key === key)).toHaveLength(0)
+  reopened.unmount()
+})
+
+// see NGG-1964
+it('shares one repository index failure across startup and status responses', async () => {
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'error', error: {
+    code: 'transport', message: 'Status index failure',
+  } })
+  const pinia = createPinia()
+  const repository = useRepositoryStore(pinia)
+  repository.repoPath = '/repo'
+  repository.commitIndexError = { code: 'git', message: 'Startup index failure' }
+  const wrapper = graph(pinia)
+  const messages = useMessagesStore(pinia)
+  const tasks = useBackgroundTasksStore(pinia)
+  expect(messages.items).toHaveLength(1)
+  expect(tasks.failures).toHaveLength(1)
+  const messageId = messages.items[0]!.id
+  const failureId = tasks.failures[0]!.id
+  await vi.advanceTimersByTimeAsync(0)
+  expect(messages.items).toMatchObject([{
+    id: messageId, key: 'history-index:/repo', text: 'Status index failure', failure: { code: 'transport' },
+  }])
+  expect(tasks.failures).toMatchObject([{ id: failureId, messageKey: 'history-index:/repo' }])
+  expect(messages.items[0]?.action?.disabled?.()).toBe(false)
+  expect(tasks.failures[0]?.retry?.available()).toBe(true)
+
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: {
+    refs: [], snapshot: 'recovered', indexedCount: 0, totalCount: 0, isComplete: true,
+  } })
+  await messages.act(messageId)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(messages.items).toHaveLength(0)
+  expect(tasks.failures).toHaveLength(0)
+  expect(repository.commitIndexError).toBeNull()
+  wrapper.unmount()
+})
+
+// see NGG-1964
+it('keeps graph startup and backend activity failures separate through graph recovery', async () => {
+  commands.getCommitIndexStatus.mockImplementation(() => new Promise(() => {}))
+  const pinia = createPinia()
+  const repository = useRepositoryStore(pinia)
+  repository.repoPath = '/repo'
+  repository.commitIndexError = { code: 'git', message: 'Index request failed' }
+  const wrapper = graph(pinia)
+  await nextTick()
+  const messages = useMessagesStore(pinia)
+  const tasks = useBackgroundTasksStore(pinia)
+  expect(messages.items).toHaveLength(1)
+  expect(tasks.failures).toHaveLength(1)
+  const first = messages.items[0]!
+  const failureId = tasks.failures[0]!.id
+  expect(first.key).toBe('history-index:/repo')
+  expect(tasks.failures[0]?.messageKey).toBe(first.key)
+  expect(first.action).toBeDefined()
+
+  const activityFailureId = tasks.recordFailure({ kind: 'indexing', repoPath: '/repo', identityKey: INDEX_ACTIVITY_OPERATION },
+    'Background index failed', null)
+  expect(messages.items).toHaveLength(2)
+  expect(tasks.failures).toHaveLength(2)
+  expect(messages.items.find(item => item.id === first.id)).toMatchObject({ key: first.key, count: 1, text: 'Index request failed' })
+  expect(tasks.failures.find(item => item.id === failureId)?.retry).not.toBeNull()
+  expect(tasks.failures.find(item => item.id === activityFailureId)?.retry).toBeNull()
+
+  repository.commitIndexError = null
+  await nextTick()
+  expect(messages.items).toHaveLength(2)
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: {
+    refs: [], snapshot: 'recovered', indexedCount: 0, totalCount: 0, isComplete: true,
+  } })
+  await messages.act(first.id)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(messages.items).toMatchObject([{ text: 'Background index failed' }])
+  expect(tasks.failures).toMatchObject([{ id: activityFailureId, message: 'Background index failed' }])
+  messages.dismiss(messages.items[0]!.id)
+  expect(messages.items).toHaveLength(0)
+  expect(tasks.failures).toHaveLength(0)
+  wrapper.unmount()
 })
 
 it('shows reindexed history after an earlier startup index request fails', async () => {
@@ -247,7 +365,7 @@ it.each(['remote_protocol', 'repository_not_in_session'] as const)('keeps %s fro
   await vi.advanceTimersByTimeAsync(0)
   await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
   await vi.advanceTimersByTimeAsync(0)
-  expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.detail ?? '')).toContain('request refused')
+  expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toContain('request refused')
   expect(wrapper.find('[data-ui="graph-insights.error"]').exists()).toBe(false)
   expect(wrapper.find('[data-ui="graph-insights.unavailable"]').exists()).toBe(false)
 })
@@ -321,7 +439,18 @@ it.each(insightReadStages)('shows %s protocol rejection as an error', async insi
     await wrapper.get('[data-ui="graph-insights.metric"]').setValue('churn')
     await vi.advanceTimersByTimeAsync(100)
   }
-  expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.detail ?? '')).toContain('protocol mismatch')
+  const message = useMessagesStore().items.filter(item => item.severity === 'error').at(-1)
+  expect(message?.detail).toContain('protocol mismatch')
+  expect(message?.action?.label).toBe(BACKGROUND_TASK_COPY.retry)
+  expect(message?.action?.disabled?.()).toBe(false)
+  if (insight === 'dateSelection') insights.dateSelection.mockResolvedValueOnce({ status: 'ready', data: {
+    refs: [], snapshot: 'snapshot', indexedCount: commits.length,
+    fromTimestamp: START_TO_MIDDLE[0], toTimestamp: START_TO_MIDDLE[1], firstPosition: 0, lastPosition: 1,
+  } })
+  await message?.action?.run()
+  await vi.advanceTimersByTimeAsync(GRAPH_HEAT_REQUEST_DELAY_MS)
+  expect(insights[insight]).toHaveBeenCalledTimes(2)
+  expect(useMessagesStore().items.some(item => item.id === message?.id)).toBe(false)
   expect(wrapper.find('[data-ui="graph-insights.error"]').exists()).toBe(false)
   expect(wrapper.find('[data-ui="graph-insights.unavailable"]').exists()).toBe(false)
 })
@@ -457,9 +586,17 @@ it('rejects an inconsistent minimap response before showing repository data', as
   await vi.advanceTimersByTimeAsync(50)
   await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
   await vi.advanceTimersByTimeAsync(0)
-  expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.detail ?? '')).toBe(GRAPH_INSIGHTS_COPY.invalid)
+  const message = useMessagesStore().items.filter(item => item.severity === 'error').at(-1)
+  expect(message?.detail).toBe(GRAPH_INSIGHTS_COPY.invalid)
   expect(wrapper.find('[data-ui="graph-insights.error"]').exists()).toBe(false)
   expect(wrapper.find('[data-ui="graph-insights.minimap"]').exists()).toBe(false)
+  insights.dateMap.mockResolvedValue({ status: 'ready', data: COMMIT_DATE_MAP })
+  expect(message?.action?.label).toBe(BACKGROUND_TASK_COPY.retry)
+  await message?.action?.run()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(insights.dateMap).toHaveBeenCalledTimes(2)
+  expect(useMessagesStore().items.some(item => item.id === message?.id)).toBe(false)
+  expect(wrapper.find('[data-ui="graph-insights.minimap"]').exists()).toBe(true)
 })
 
 it('rejects an unordered minimap before applying date bounds', async () => {

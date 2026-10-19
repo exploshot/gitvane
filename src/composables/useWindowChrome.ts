@@ -26,10 +26,12 @@ export function usesLinuxWindowChrome(): boolean {
   return isLinuxPlatform()
 }
 
+export type WindowControlOperation = 'minimize' | 'close' | 'maximize' | 'refresh' | 'register'
+
 export function useWindowChrome() {
   const enabled = usesLinuxWindowChrome()
   const maximized = ref(false)
-  const error = ref<string | null>(null)
+  const outcome = ref<{ operation: WindowControlOperation; success: true } | { operation: WindowControlOperation; success: false; message: string; retry: () => Promise<void> } | null>(null)
   let disposed = false
   let unlisten: (() => void) | null = null
   let refreshSequence = 0
@@ -38,23 +40,27 @@ export function useWindowChrome() {
     const value = await getCurrentWindow().isMaximized()
     if (!disposed && sequence === refreshSequence) maximized.value = value
   }
-  async function run(action: () => Promise<void>): Promise<void> {
+  async function run(operation: WindowControlOperation, action: () => Promise<void>): Promise<void> {
     if (!enabled || disposed) return
-    error.value = null
-    try { await action() } catch (cause) {
-      if (!disposed) error.value = describeWindowChromeFailure(cause)
+    try {
+      await action()
+      if (!disposed) outcome.value = { operation, success: true }
+    } catch (cause) {
+      if (!disposed) outcome.value = { operation, success: false, message: describeWindowChromeFailure(cause),
+        retry: () => run(operation, action) }
     }
   }
-  function minimize(): Promise<void> { return run(() => getCurrentWindow().minimize()) }
-  function close(): Promise<void> { return run(() => getCurrentWindow().close()) }
+  function minimize(): Promise<void> { return run('minimize', () => getCurrentWindow().minimize()) }
+  function close(): Promise<void> { return run('close', () => getCurrentWindow().close()) }
   function toggleMaximize(): Promise<void> {
-    return run(async () => { await getCurrentWindow().toggleMaximize(); await refresh() })
+    return run('maximize', async () => { await getCurrentWindow().toggleMaximize(); await refresh() })
   }
   onMounted(() => {
     if (!enabled) return
-    void run(async () => {
-      const stop = await getCurrentWindow().onResized(() => { void run(refresh) })
+    void run('register', async () => {
+      const stop = await getCurrentWindow().onResized(() => { void run('refresh', refresh) })
       if (disposed) { stop(); return }
+      unlisten?.()
       unlisten = stop
       await refresh()
     })
@@ -63,5 +69,5 @@ export function useWindowChrome() {
     disposed = true
     unlisten?.()
   })
-  return { enabled, maximized, error, minimize, close, toggleMaximize }
+  return { enabled, maximized, outcome, minimize, close, toggleMaximize }
 }

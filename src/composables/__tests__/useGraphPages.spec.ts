@@ -238,6 +238,31 @@ describe('history snapshot paging', () => {
     expect(messages.items).toHaveLength(0)
     expect(backgroundTasks.failures).toHaveLength(0)
   })
+  it.each([false, true])('retains a page-two failure when a one-page new scope is preloaded: %s', async preload => {
+    const { repository, pages } = setup()
+    const messages = useMessagesStore()
+    const backgroundTasks = useBackgroundTasksStore()
+    getCommitGraphPage.mockResolvedValueOnce(respond(page([node(1)], 'page-2')))
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'Page two failed' } })
+      .mockResolvedValueOnce(respond(page([node(2)], null, 'snapshot-b')))
+      .mockResolvedValueOnce(respond(page([node(3)], null, 'snapshot-c')))
+    expect(await pages.loadMore()).toBe(true)
+    expect(await pages.loadMore()).toBe(false)
+    expect(messages.items).toHaveLength(1)
+    expect(backgroundTasks.failures).toHaveLength(1)
+    const retained = messages.items[0]!
+    const failureId = backgroundTasks.failures[0]!.id
+
+    repository.activeTabId = 'new-tab'
+    if (preload) expect(await pages.loadMore()).toBe(true)
+    await messages.act(retained.id)
+
+    expect(getCommitGraphPage).toHaveBeenCalledTimes(preload ? 4 : 3)
+    expect(getCommitGraphPage.mock.lastCall?.[1].cursor).toBeNull()
+    expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(preload ? 3 : 2).sha])
+    expect(messages.items.map(item => item.id)).toEqual([retained.id])
+    expect(backgroundTasks.failures.map(item => item.id)).toEqual([failureId])
+  })
   it('retries a retained graph failure after reopening its repository', async () => {
     const { repository, pages } = setup()
     const messages = useMessagesStore()

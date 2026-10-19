@@ -211,17 +211,18 @@ export function useGraphPages() {
     return null
   }
 
-  async function loadMore(target: string | null = null, minimumPage = loadedPages + 1): Promise<boolean> {
+  async function loadMore(target: string | null = null, minimumPage: number | null = null): Promise<boolean> {
     if (disposed || busy.value || repository.repoPath === null || repository.loadState !== 'ready') return false
     if (target !== null && !oid(target)) { error.value = GRAPH_PAGES.invalid; return false }
     if (target !== null && repository.commitGraph.some(node => node.sha === target)) return true
+    const reachedMinimumPage = () => minimumPage === null || loadedPages >= minimumPage
     if (initialized.value && !more.value) {
       if (target !== null) error.value = truncated.value ? GRAPH_PAGES.unavailable : GRAPH_PAGES.missing
-      return target === null
+      return target === null && reachedMinimumPage()
     }
     const path = repository.repoPath
     const context = scope()
-    const requiredPage = Math.max(minimumPage, failedPage)
+    const requiredPage = Math.max(minimumPage ?? loadedPages + 1, failedPage)
     const run = ++generation
     const current = () => !disposed && run === generation && context === scope() && repository.loadState === 'ready'
     busy.value = true; error.value = null
@@ -233,7 +234,7 @@ export function useGraphPages() {
           more.value = false
           truncated.value = true
           if (target !== null) error.value = GRAPH_PAGES.unavailable
-          return target === null
+          return target === null && reachedMinimumPage()
         }
         const requestedCursor = cursor.value
         const result = await readPage(job => readCommands.getCommitGraphPage(path, { cursor: requestedCursor,
@@ -331,11 +332,11 @@ export function useGraphPages() {
           more.value = false
           truncated.value = true
           if (target !== null) error.value = GRAPH_PAGES.unavailable
-          return target === null
+          return target === null && reachedMinimumPage()
         }
         if (!page.hasMore) {
           if (target !== null) error.value = truncated.value ? GRAPH_PAGES.unavailable : GRAPH_PAGES.missing
-          return target === null
+          return target === null && reachedMinimumPage()
         }
         if (target === null && loadedPages >= requiredPage) return true
         await new Promise<void>(resolve => setTimeout(resolve, GRAPH_PAGES.yieldDelayMs))

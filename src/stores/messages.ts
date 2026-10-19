@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import { MESSAGE_CLIPBOARD_FAILURE_KEY, MESSAGE_COPY, MESSAGE_DEDUPE_WINDOW_MS, MESSAGE_LIMIT } from '@/constants/messages'
+import { MESSAGE_CLIPBOARD_FAILURE_KEY, MESSAGE_COPY, MESSAGE_DEDUPE_WINDOW_MS, MESSAGE_LIMIT, REPOSITORY_METADATA_CHANGED_CODE } from '@/constants/messages'
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import { TOAST_COPY, useToastStore, type ToastInput } from '@/stores/toasts'
 import { isNonFailureOperation } from '@/utils/ipcError'
@@ -111,16 +111,22 @@ export const useMessagesStore = defineStore('messages', () => {
     info: items.value.filter(item => !item.read && item.severity === 'info').length,
   }))
 
-  function add(input: MessageInput, options: { toast?: boolean } = {}): number {
+  function add(rawInput: MessageInput, options: { toast?: boolean } = {}): number {
+    const input = rawInput.failure?.code === REPOSITORY_METADATA_CHANGED_CODE
+      ? { ...rawInput, text: MESSAGE_COPY.repositoryMetadataChanged, detail: undefined }
+      : rawInput
     if (isNonFailureOperation(input.failure)) return 0
     const timestamp = Date.now()
     const identity = failureIdentity(input)
     const scoped = input.identity !== undefined || input.failure !== undefined || input.severity === 'error'
-    const previous = items.value.find(item => scoped
+    const previous = items.value.find(item => (scoped
       ? item.identity.kind === identity.kind && item.identity.subject === identity.subject
         && sameFailureScope(item, input)
         || input.identity === undefined && input.failure === undefined && item.key === input.key
       : item.key === input.key && timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
+      || item.severity === input.severity && item.source === input.source
+        && item.text === input.text && sameFailureScope(item, input)
+        && timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
     if (previous !== undefined) {
       const sameFailureCode = previous.failure?.code === input.failure?.code
       previous.count += 1

@@ -1828,6 +1828,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "repository_endpoint_unsupported" => Ok(IpcErrorCode::RepositoryEndpointUnsupported),
         "repository_not_in_session" => Ok(IpcErrorCode::RepositoryNotInSession),
         "repository_identity_changed" => Ok(IpcErrorCode::RepositoryIdentityChanged),
+        "repository_metadata_changed" => Ok(IpcErrorCode::RepositoryMetadataChanged),
         "repository_path_unavailable" => Ok(IpcErrorCode::RepositoryPathUnavailable),
         "git_directory_access_refused" => Ok(IpcErrorCode::GitDirectoryAccessRefused),
         "non_regular_file_access_refused" => Ok(IpcErrorCode::NonRegularFileAccessRefused),

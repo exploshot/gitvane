@@ -331,16 +331,11 @@ impl MetadataCause {
     }
 }
 
-fn metadata_change_detail(cause: MetadataCause, path: &Path) -> String {
-    format!(
-        "repository metadata changed: {cause:?} for {} at {}",
-        cause.path_role().description(),
-        path.display()
-    )
-}
-
 fn metadata_changed(cause: MetadataCause, path: &Path) -> Error {
-    Error::Validation { reason: metadata_change_detail(cause, path) }
+    Error::RepositoryMetadataChanged {
+        role: cause.path_role().description(),
+        path: path.to_path_buf(),
+    }
 }
 
 fn metadata_mismatch_changed(

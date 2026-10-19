@@ -109,7 +109,6 @@ const OUT_OF_SCOPE_HOST: &str = "other.example.test";
 const FIXTURE_GRANT: &str = "fixture-grant-one";
 const OUT_OF_SCOPE_GRANT: &str = "fixture-grant-other";
 const FOREIGN_JOB: &str = "remote job belongs to another window";
-const STALE_SEQUENCE: &str = "job sequence must increase";
 const DUPLICATE_JOB: &str = "job identity has already been submitted";
 const LOCAL_COLLISION: &str = "job identity is held by a local repository job";
 const REMOTE_COLLISION: &str = "job identity is held by a remote repository job";
@@ -1296,7 +1295,10 @@ async fn window_owned_job_ids_require_explicit_cancellation_and_fence_foreign_wi
     assert_eq!(poll_job(route, &newer).unwrap().phase, JobPhase::Succeeded);
     let stale = Some(job_id(SUPERSEDE_KEY, 1));
     let error = read_job(route, endpoint, ReadOperation::Branches {}, stale).await.unwrap_err();
-    assert_eq!(error, validation_error(STALE_SEQUENCE));
+    assert_eq!(
+        error,
+        cancelled_error(&job_id(SUPERSEDE_KEY, 1), JobCancellationReason::SupersededByNewerRequest)
+    );
     let repeated = Some(newer.clone());
     let error = read_job(route, endpoint, ReadOperation::Branches {}, repeated).await.unwrap_err();
     assert_eq!(error, validation_error(DUPLICATE_JOB));
@@ -1397,7 +1399,13 @@ fn evicted_remote_job_keeps_its_sequence_watermark() {
 
     let stale = job_id(EVICTED_SEQUENCE_KEY, 1);
     let result = jobs.register(&stale, &owner, Weak::new(), false, JobKind::Read);
-    assert!(matches!(result, Err(Error::Validation { reason }) if reason == STALE_SEQUENCE));
+    assert!(matches!(
+        result,
+        Err(Error::JobCancelled {
+            cause: shared_errors::JobCancellationCause::SupersededByNewerRequest,
+            ..
+        })
+    ));
 }
 
 #[test]
@@ -1803,7 +1811,10 @@ async fn remote_pull_jobs_are_owned_exclusive_and_cancel_as_unknown_outcomes() {
     let stale = Some(job_id(PULL_KEY, 1));
     let operation = pull(PullPolicy::FastForwardOnly);
     let error = transported(route, endpoint, operation, &credentials, stale).await;
-    assert_eq!(error.unwrap_err(), validation_error(STALE_SEQUENCE));
+    assert_eq!(
+        error.unwrap_err(),
+        cancelled_error(&job_id(PULL_KEY, 1), JobCancellationReason::SupersededByNewerRequest)
+    );
     let operation = pull(PullPolicy::FastForwardOnly);
     let error = transported(route, endpoint, operation, &credentials, Some(job.clone())).await;
     assert_eq!(error.unwrap_err(), validation_error(DUPLICATE_JOB));
@@ -2220,6 +2231,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("repository_endpoint_unsupported", IpcErrorCode::RepositoryEndpointUnsupported),
         ("repository_not_in_session", IpcErrorCode::RepositoryNotInSession),
         ("repository_identity_changed", IpcErrorCode::RepositoryIdentityChanged),
+        ("repository_metadata_changed", IpcErrorCode::RepositoryMetadataChanged),
         ("repository_path_unavailable", IpcErrorCode::RepositoryPathUnavailable),
         ("git_directory_access_refused", IpcErrorCode::GitDirectoryAccessRefused),
         ("non_regular_file_access_refused", IpcErrorCode::NonRegularFileAccessRefused),

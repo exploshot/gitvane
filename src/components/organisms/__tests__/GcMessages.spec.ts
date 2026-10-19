@@ -8,6 +8,7 @@ import { PROVIDER_COPY } from '@/constants/providers'
 import { SETTINGS_COPY, SETTINGS_TOAST_KEYS } from '@/constants/settings'
 import { useMessagesStore } from '@/stores/messages'
 import { useSettingsStore } from '@/stores/settings'
+import { useWorkspaceStore } from '@/stores/workspace'
 
 enableAutoUnmount(afterEach)
 afterEach(() => vi.unstubAllGlobals())
@@ -23,6 +24,24 @@ it('shows a provider failure title without trailing punctuation', async () => {
   const title = document.body.querySelector<HTMLElement>('[data-ui="messages.item"] .font-semibold')
   expect(title?.textContent).toBe(PROVIDER_COPY.operationFailedTitle)
   expect(title?.textContent?.endsWith('.')).toBe(false)
+})
+
+it('shows a typed metadata message under its owning repository tab without a Debug cause', async () => {
+  const pinia = createPinia()
+  const workspace = useWorkspaceStore(pinia)
+  workspace.openRepositoryTab('/repos/qwertycoin')
+  workspace.openRepositoryTab('/repos/sample-repo')
+  useMessagesStore(pinia).add({ key: 'stack:background', severity: 'error', source: 'Stacks',
+    failure: { kind: 'stack', code: 'repository_metadata_changed', repository: '/repos/qwertycoin' },
+    text: 'validation rejected input: repository metadata changed: RegisteredWorktreeCommonIdentity' })
+  const wrapper = mount(GcMessages, { global: { plugins: [pinia] }, attachTo: document.body })
+  await wrapper.get('[data-ui="messages.trigger"]').trigger('click')
+  await nextTick()
+  const entry = document.body.querySelector<HTMLElement>('[data-ui="messages.item"]')
+  expect(entry?.querySelector('.font-semibold')?.textContent).toBe('Stacks · qwertycoin')
+  expect(entry?.textContent).toContain('The repository changed on disk; reopen it.')
+  expect(entry?.textContent).not.toContain('RegisteredWorktreeCommonIdentity')
+  expect(workspace.activeTab?.repoPath).toBe('/repos/sample-repo')
 })
 
 it('names the failed workspace session operation and exposes its cause', async () => {

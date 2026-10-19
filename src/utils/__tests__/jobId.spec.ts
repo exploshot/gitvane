@@ -17,3 +17,15 @@ it('uses the same query key for canonical arguments and a new sequence for each 
   expect(first.sequence).not.toBe(repeated.sequence)
   expect(different.queryKey).not.toBe(first.queryKey)
 })
+
+it('gives a new window its own key for the first read after the previous ledger mark', async () => {
+  issueJobSequence.mockResolvedValue({ status: 'ok', data: 1 })
+  const previousWindow = await vi.importActual<typeof import('@/utils/jobId')>('@/utils/jobId')
+  const previous = await previousWindow.ephemeralJobId('getRepositoryStatus', ['/repo'])
+  vi.resetModules()
+  const nextWindow = await vi.importActual<typeof import('@/utils/jobId')>('@/utils/jobId')
+  const first = await nextWindow.ephemeralJobId('getRepositoryStatus', ['/repo'])
+  expect(previous.sequence).toBe(1)
+  expect(first.sequence).toBe(1)
+  expect(first.queryKey).not.toBe(previous.queryKey)
+})

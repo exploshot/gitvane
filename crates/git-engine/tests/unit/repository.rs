@@ -64,14 +64,19 @@ fn assert_metadata_mismatch_detail(
     role: &str,
     path: &Path,
 ) {
-    let reason = match result {
-        Err(Error::Validation { reason }) => reason,
+    let error = match result {
+        Err(error) => error,
         other => panic!("expected metadata validation error, got {other:?}"),
     };
-    assert_eq!(
-        reason,
-        format!("repository metadata changed: {cause} for {role} at {}", path.display())
-    );
+    assert_eq!(error.to_string(), "The repository changed on disk; reopen it.");
+    assert!(!error.to_string().contains(cause));
+    match error {
+        Error::RepositoryMetadataChanged { role: actual_role, path: actual_path } => {
+            assert_eq!(actual_role, role);
+            assert_eq!(actual_path.as_path(), path);
+        }
+        other => panic!("expected typed metadata error, got {other:?}"),
+    }
 }
 
 #[test]

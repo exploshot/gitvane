@@ -17,7 +17,6 @@ const CANCELLATION_TOMBSTONE_EXPIRY: Duration = Duration::from_secs(60);
 const QUERY_KEY_BYTES: usize = 256;
 const ANONYMOUS_QUERY: &str = "gitvane:anonymous";
 const DUPLICATE_JOB: &str = "job identity has already been submitted";
-const STALE_SEQUENCE: &str = "job sequence must increase";
 const USER_CANCEL_ONLY: &str = "only user-requested cancellation may be submitted";
 const INVALID_QUERY_KEY: &str = "job query key is invalid";
 const RESERVED_QUERY_KEY: &str = "job query key is reserved";
@@ -104,7 +103,7 @@ impl ReadJobs {
         for (id, entry) in self.jobs.iter().filter(|(id, _)| id.query_key == job.query_key) {
             entry.owned_by(Some(owner))?;
             if id.sequence >= job.sequence {
-                return Err(invalid(STALE_SEQUENCE));
+                return Err(cancelled(job, JobCancellationReason::SupersededByNewerRequest));
             }
             let exclusive = kind == JobKind::Transport || entry.kind == JobKind::Transport;
             if exclusive && !terminal(&entry.progress.phase) {
@@ -113,7 +112,7 @@ impl ReadJobs {
         }
         let watermark = self.sequences.get(&job.query_key).copied();
         if watermark.is_some_and(|sequence| sequence >= job.sequence) {
-            return Err(invalid(STALE_SEQUENCE));
+            return Err(cancelled(job, JobCancellationReason::SupersededByNewerRequest));
         }
         self.cancellation_tombstones
             .retain(|entry| entry.created_at.elapsed() < CANCELLATION_TOMBSTONE_EXPIRY);

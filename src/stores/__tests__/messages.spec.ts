@@ -92,6 +92,18 @@ it('keeps identical coded repository failures separate and repeats only within o
   expect(useToastStore().items).toHaveLength(2)
 })
 
+it('coalesces identical Worktrees failures from separate call sites in one window', () => {
+  vi.useFakeTimers()
+  const messages = useMessagesStore()
+  const input = { failure: { kind: 'worktree-inspection', code: 'repository_metadata_changed', repository: '/repo' },
+    severity: 'error' as const, source: 'Worktrees', text: 'The repository changed on disk; reopen it.' }
+  const first = messages.add({ ...input, key: 'worktrees:sidebar' })
+  vi.advanceTimersByTime(MESSAGE_DEDUPE_WINDOW_MS - 1)
+  messages.add({ ...input, key: 'worktrees:manager' })
+  expect(messages.items).toHaveLength(1)
+  expect(messages.items[0]).toMatchObject({ id: first, count: 2, source: 'Worktrees' })
+})
+
 it('dismisses only the matching failure scope after its operation succeeds', () => {
   const messages = useMessagesStore()
   const identity = { kind: 'repository-open' as const, subject: 'load' }

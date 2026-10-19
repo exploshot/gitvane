@@ -10,9 +10,13 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcPopover from '@/components/molecules/GcPopover.vue'
 import { useStatusPanelPopover } from '@/composables/useStatusPanelPopover'
 import { MESSAGE_COPY as copy } from '@/constants/messages'
-import { useMessagesStore } from '@/stores/messages'
+import { repositoryTabLabel } from '@/composables/useRepositoryPath'
+import { REPOSITORY_TAB_KIND } from '@/constants/workspace'
+import { useWorkspaceStore } from '@/stores/workspace'
+import { useMessagesStore, type Message } from '@/stores/messages'
 
 const store = useMessagesStore()
+const workspace = useWorkspaceStore()
 const { items, unread } = storeToRefs(store)
 const trigger = ref<InstanceType<typeof GcButton> | null>(null)
 const panelId = `gc-messages-${useId()}`
@@ -25,6 +29,13 @@ async function clearAll(): Promise<void> {
   store.clear()
   await nextTick()
   panel.value?.focus()
+}
+
+function sourceFor(item: Message): string {
+  const repository = item.failure?.repository
+  if (repository === undefined || repository === null) return item.source
+  const tab = workspace.tabs.find(tab => tab.kind === REPOSITORY_TAB_KIND && tab.repoPath === repository)
+  return copy.repositorySource(item.source, tab?.label ?? repositoryTabLabel(repository))
 }
 
 </script>
@@ -57,7 +68,7 @@ async function clearAll(): Promise<void> {
           <li v-for="item in [...items].reverse()" :key="item.id" data-ui="messages.item" class="flex flex-col gap-gc-4 rounded-gc-4 px-gc-4 py-gc-6">
             <div class="flex items-center gap-gc-6">
               <GcIcon name="warning" size="tiny" :class="item.severity === 'error' ? 'text-red' : item.severity === 'warning' ? 'text-amber' : 'text-ac'" aria-hidden="true" />
-              <span class="min-w-0 flex-1 truncate font-semibold">{{ item.source }}</span>
+              <span class="min-w-0 flex-1 truncate font-semibold">{{ sourceFor(item) }}</span>
               <span v-if="item.count > 1" class="font-mono text-tx3">{{ item.count }}×</span>
               <GcButton size="iconSmall" variant="mutedIcon" type="button" data-ui="messages.dismiss" :aria-label="copy.dismiss" @click="store.dismiss(item.id)">
                 <GcIcon name="close" size="tiny" aria-hidden="true" />

@@ -1190,7 +1190,7 @@ impl GitScheduler {
         };
         let key = sequence_key(repository.as_deref(), &job.query_key);
         if ledger.get(&key)?.is_some_and(|sequence| sequence >= job.sequence) {
-            return Err(invalid("job sequence must increase"));
+            return Err(cancelled_error(&job, JobCancellationReason::SupersededByNewerRequest));
         }
         prune_cancellation_tombstones(&mut state.cancellation_tombstones);
         let tombstoned = state.cancellation_tombstones.iter().position(|entry| {

@@ -528,7 +528,10 @@ async fn mutation_marks_remain_memory_bounded_without_replay() {
     assert!(scheduler.retained_sequence_count().unwrap() <= SEQUENCE_MARK_CAPACITY);
     assert!(matches!(
         scheduler.run(GitOperationKind::Mutation, None, Some(first), |_| Ok(())).await,
-        Err(Error::Validation { .. })
+        Err(Error::JobCancelled {
+            cause: shared_errors::JobCancellationCause::SupersededByNewerRequest,
+            ..
+        })
     ));
 }
 
@@ -557,7 +560,10 @@ async fn fresh_query_key_runs_after_previous_ledger_mark_capacity() {
                 |_| Ok(())
             )
             .await,
-        Err(Error::Validation { .. })
+        Err(Error::JobCancelled {
+            cause: shared_errors::JobCancellationCause::SupersededByNewerRequest,
+            ..
+        })
     ));
 }
 
@@ -584,7 +590,13 @@ async fn evicted_single_sequence_read_cannot_run_again() {
             Ok(())
         })
         .await;
-    assert!(matches!(replay, Err(Error::Validation { .. })));
+    assert!(matches!(
+        replay,
+        Err(Error::JobCancelled {
+            cause: shared_errors::JobCancellationCause::SupersededByNewerRequest,
+            ..
+        })
+    ));
     assert!(!called.load(Ordering::SeqCst));
 }
 
@@ -612,7 +624,13 @@ async fn new_query_keys_remain_available_without_allowing_evicted_replays() {
             Ok(())
         })
         .await;
-    assert!(matches!(replay, Err(Error::Validation { .. })));
+    assert!(matches!(
+        replay,
+        Err(Error::JobCancelled {
+            cause: shared_errors::JobCancellationCause::SupersededByNewerRequest,
+            ..
+        })
+    ));
     assert_eq!(executions.load(Ordering::SeqCst), 0);
 
     let next = JobId { query_key: EVICTION_QUERY.to_owned(), sequence: 1 };
@@ -627,7 +645,13 @@ async fn new_query_keys_remain_available_without_allowing_evicted_replays() {
             Ok(())
         })
         .await;
-    assert!(matches!(replay, Err(Error::Validation { .. })));
+    assert!(matches!(
+        replay,
+        Err(Error::JobCancelled {
+            cause: shared_errors::JobCancellationCause::SupersededByNewerRequest,
+            ..
+        })
+    ));
     assert_eq!(executions.load(Ordering::SeqCst), 0);
 
     let called = Arc::clone(&executions);
@@ -677,7 +701,13 @@ async fn oldest_mutation_mark_survives_record_and_mark_pressure() {
             Ok(())
         })
         .await;
-    assert!(matches!(replay, Err(Error::Validation { .. })));
+    assert!(matches!(
+        replay,
+        Err(Error::JobCancelled {
+            cause: shared_errors::JobCancellationCause::SupersededByNewerRequest,
+            ..
+        })
+    ));
     assert_eq!(executions.load(Ordering::SeqCst), 1);
 
     let latest = JobId {
@@ -715,7 +745,13 @@ async fn fresh_query_keys_remain_available_after_mutation_mark_capacity() {
             Ok(())
         })
         .await;
-    assert!(matches!(replay, Err(Error::Validation { .. })));
+    assert!(matches!(
+        replay,
+        Err(Error::JobCancelled {
+            cause: shared_errors::JobCancellationCause::SupersededByNewerRequest,
+            ..
+        })
+    ));
     assert!(!called.load(Ordering::SeqCst));
 }
 
@@ -756,7 +792,13 @@ async fn evicted_mutation_sequence_cannot_run_again() {
                 },
             )
             .await;
-        assert!(matches!(replay, Err(Error::Validation { .. })));
+        assert!(matches!(
+            replay,
+            Err(Error::JobCancelled {
+                cause: shared_errors::JobCancellationCause::SupersededByNewerRequest,
+                ..
+            })
+        ));
     }
     assert_eq!(executions.load(Ordering::SeqCst), 1);
 

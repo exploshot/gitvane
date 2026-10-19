@@ -42,7 +42,8 @@ pub use resource_bundle::{clear_resource_bundle_test_pin, register_resource_bund
 
 mod ssh_launcher;
 pub use ssh_launcher::{
-    DAEMON_READY_LINE, SshDaemonLauncher, SshLauncherConfig, SshLauncherExit, SshLauncherOutput,
+    DAEMON_READY_LINE, DAEMON_READY_NONCE_ENV, DAEMON_READY_NONCE_HEX_BYTES, SshDaemonLauncher,
+    SshLauncherConfig, SshLauncherExit, SshLauncherOutput, daemon_ready_line,
 };
 
 mod ssh_staging;

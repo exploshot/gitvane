@@ -11,7 +11,10 @@ mod worker_backend;
 mod worker_catalog;
 
 use daemon_binding::{DaemonReadBinding, WorkerHost};
-use providers_remote::{AuthSecret, DAEMON_READY_LINE, RemoteServer, TransportLimits};
+use providers_remote::{
+    AuthSecret, DAEMON_READY_LINE, DAEMON_READY_NONCE_ENV, DAEMON_READY_NONCE_HEX_BYTES,
+    RemoteServer, TransportLimits, daemon_ready_line,
+};
 use shared_errors::{Error, Result};
 use shared_types::daemon_probe::{
     DAEMON_PROBE_PRODUCT, DAEMON_PROBE_SCHEMA_VERSION, DaemonProbeIdentity, MAX_DAEMON_PROBE_BYTES,
@@ -422,7 +425,20 @@ async fn serve_listener(
         .map_err(|error| owned_runtime::io("socket_mode", error))?;
     config::verify_directory(&runtime.config).map_err(owned_runtime::lifecycle)?;
     let mut output = std::io::stdout().lock();
-    output.write_all(DAEMON_READY_LINE).map_err(|error| owned_runtime::io("ready", error))?;
+    let ready_line = match std::env::var(DAEMON_READY_NONCE_ENV) {
+        Ok(nonce)
+            if nonce.len() == DAEMON_READY_NONCE_HEX_BYTES
+                && nonce
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) =>
+        {
+            daemon_ready_line(&nonce)
+        }
+        Ok(_) => return Err(owned_runtime::lifecycle(invalid())),
+        Err(std::env::VarError::NotPresent) => DAEMON_READY_LINE.to_vec(),
+        Err(std::env::VarError::NotUnicode(_)) => return Err(owned_runtime::lifecycle(invalid())),
+    };
+    output.write_all(&ready_line).map_err(|error| owned_runtime::io("ready", error))?;
     output.flush().map_err(|error| owned_runtime::io("ready", error))?;
     let outcome = loop {
         tokio::select! {

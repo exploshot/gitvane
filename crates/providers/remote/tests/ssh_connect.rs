@@ -1,10 +1,10 @@
 #![cfg(target_os = "linux")]
 use providers_remote::{
-    AuthSecret, Cancellation, DAEMON_READY_LINE, DaemonDeploymentConsent, DeploymentConsentToken,
-    ReadHandler, RemoteServer, SshConnectConfig, SshStagingConfig, StagedDaemon, TransportLimits,
-    VerifiedDaemonArtifact, VerifiedResourceBundle, connect_owned_remote,
-    connect_owned_remote_with_resources, daemon_deployment_consent_request, discover_ssh_host,
-    stage_daemon, verify_daemon_artifact_bundle,
+    AuthSecret, Cancellation, DAEMON_READY_LINE, DAEMON_READY_NONCE_ENV, DaemonDeploymentConsent,
+    DeploymentConsentToken, ReadHandler, RemoteServer, SshConnectConfig, SshStagingConfig,
+    StagedDaemon, TransportLimits, VerifiedDaemonArtifact, VerifiedResourceBundle,
+    connect_owned_remote, connect_owned_remote_with_resources, daemon_deployment_consent_request,
+    daemon_ready_line, discover_ssh_host, stage_daemon, verify_daemon_artifact_bundle,
 };
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, RemoteProtocolRefusal, Result};
@@ -293,8 +293,16 @@ fn serve() {
             mode == OWNER_BEFORE_TUNNEL_MODE || mode == AUTH_FAIL_OWNER_BEFORE_TUNNEL_MODE;
         let invalid_ready = mode == INVALID_READY_MODE;
         let server=RemoteServer::new(Handler{root:root.clone(),mode},AuthSecret::from_bytes(token),RemoteIncarnationId::try_from("fixture-incarnation".to_owned()).unwrap(),ProtocolText::try_from(version.to_owned()).unwrap(),TransportLimits::default()).unwrap();
-        let ready_line = if invalid_ready { INVALID_READY_LINE } else { DAEMON_READY_LINE };
-        output.write_all(ready_line).unwrap();
+        let ready_line = if invalid_ready {
+            INVALID_READY_LINE.to_vec()
+        } else {
+            let nonce = match std::env::var(DAEMON_READY_NONCE_ENV) {
+                Ok(nonce) => nonce,
+                Err(error) => panic!("missing readiness nonce: {error}"),
+            };
+            daemon_ready_line(&nonce)
+        };
+        assert!(output.write_all(&ready_line).is_ok());
         output.flush().unwrap();
         tokio::select!{_ = stop.cancelled()=>(),accepted=listener.accept()=>{let(stream,_)=accepted.unwrap();let _result=server.serve_private_stream(stream).await;}}
         stop.cancelled().await;
@@ -316,6 +324,9 @@ fn serve() {
 async fn repeated_owned_launch_requires_ready_line_before_forwarding_and_authenticates() {
     let invalid_ready = bootstrap::Fixture::new("normal", HELPER);
     fs::write(invalid_ready.root.path().join("test-mode"), INVALID_READY_MODE).unwrap();
+    assert!(
+        fs::write(invalid_ready.root.path().join("shim-startup-ready"), DAEMON_READY_LINE).is_ok()
+    );
     let result = connect_owned_remote::<Operation, u32>(
         config(&invalid_ready),
         invalid_ready.config.intent.clone(),
@@ -331,6 +342,7 @@ async fn repeated_owned_launch_requires_ready_line_before_forwarding_and_authent
             panic!("daemon with invalid readiness connected");
         }
     }
+    assert!(invalid_ready.root.path().join("startup-ready-emitted").exists());
     assert!(invalid_ready.root.path().join("serving").exists());
     assert!(!invalid_ready.root.path().join("forward-target").exists());
     let mut completed = 0;

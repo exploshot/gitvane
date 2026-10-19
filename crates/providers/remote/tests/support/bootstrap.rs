@@ -235,7 +235,12 @@ pub fn helper() {
         )
         .unwrap();
         let mut output = unsafe { fs::File::from_raw_fd(3) };
-        output.write_all(providers_remote::DAEMON_READY_LINE).unwrap();
+        let ready_line = match std::env::var(providers_remote::DAEMON_READY_NONCE_ENV) {
+            Ok(nonce) => providers_remote::daemon_ready_line(&nonce),
+            Err(std::env::VarError::NotPresent) => providers_remote::DAEMON_READY_LINE.to_vec(),
+            Err(error) => panic!("invalid readiness nonce: {error}"),
+        };
+        assert!(output.write_all(&ready_line).is_ok());
         output.flush().unwrap();
         let mut bytes = Vec::new();
         std::io::stdin().read_to_end(&mut bytes).unwrap();

@@ -4,7 +4,6 @@ import { MESSAGE_CLIPBOARD_FAILURE_KEY, MESSAGE_COPY, MESSAGE_DEDUPE_WINDOW_MS, 
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import { TOAST_COPY, useToastStore, type ToastInput } from '@/stores/toasts'
 import { isNonFailureOperation } from '@/utils/ipcError'
-import { WORKTREE_COPY, WORKTREE_INSPECTION_MESSAGE_IDENTITY } from '@/constants/worktrees'
 import type { IpcError } from '@/types/generated/bindings'
 
 export type MessageSeverity = 'error' | 'warning' | 'info'
@@ -64,14 +63,16 @@ function sameFailureScope(previous: Message, input: MessageInput): boolean {
     && previous.failure.repository === input.failure.repository
 }
 
-function sameWorktreeFailure(previous: Message, input: MessageInput, timestamp: number): boolean {
+function sameVisibleFailure(previous: Message, input: MessageInput, timestamp: number): boolean {
   return input.identity === undefined && previous.identity.kind === 'message'
-    && previous.failure?.kind === WORKTREE_INSPECTION_MESSAGE_IDENTITY.kind
-    && input.failure?.kind === WORKTREE_INSPECTION_MESSAGE_IDENTITY.kind
-    && previous.failure.code === input.failure.code
+    && previous.failure !== undefined && input.failure !== undefined
+    && previous.action === undefined && input.action === undefined
+    && previous.onDismiss === undefined && input.onDismiss === undefined
+    && previous.failure?.kind === input.failure?.kind
+    && previous.failure?.code === input.failure?.code
     && previous.severity === input.severity
-    && previous.source === WORKTREE_COPY.heading && input.source === WORKTREE_COPY.heading
-    && previous.text === input.text && sameFailureScope(previous, input)
+    && previous.source === input.source && previous.text === input.text
+    && previous.detail === input.detail && sameFailureScope(previous, input)
     && timestamp - previous.timestamp < MESSAGE_DEDUPE_WINDOW_MS
 }
 
@@ -82,6 +83,8 @@ export function groupMessageRows(items: Message[]): MessageRow[] {
       ? grouped.find(candidate => candidate.item.severity === item.severity
         && candidate.item.source === item.source && candidate.item.text === item.text
         && candidate.item.detail === item.detail
+        && candidate.item.failure?.kind === item.failure?.kind
+        && candidate.item.action?.label === item.action?.label
         && candidate.item.failure?.provider === item.failure?.provider
         && candidate.item.failure?.repository === item.failure?.repository
         && candidate.item.timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
@@ -158,7 +161,7 @@ export const useMessagesStore = defineStore('messages', () => {
         && sameFailureScope(item, input)
         || input.identity === undefined && input.failure === undefined && item.key === input.key
       : item.key === input.key && timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
-      || sameWorktreeFailure(item, input, timestamp))
+      || sameVisibleFailure(item, input, timestamp))
     if (previous !== undefined) {
       const sameFailureCode = previous.failure?.code === input.failure?.code
       if (!previous.keys.includes(input.key)) previous.keys.push(input.key)

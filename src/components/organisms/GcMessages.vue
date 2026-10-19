@@ -13,7 +13,7 @@ import { MESSAGE_COPY as copy } from '@/constants/messages'
 import { repositoryTabLabel } from '@/composables/useRepositoryPath'
 import { REPOSITORY_TAB_KIND } from '@/constants/workspace'
 import { useWorkspaceStore } from '@/stores/workspace'
-import { groupMessageRows, useMessagesStore, type Message, type MessageRow } from '@/stores/messages'
+import { groupMessageRows, useMessagesStore, type Message } from '@/stores/messages'
 
 const store = useMessagesStore()
 const workspace = useWorkspaceStore()
@@ -25,10 +25,6 @@ const { open, style: panelStyle, close, toggle, onKeydown, panel, setPanel } = u
   onOpen: () => store.markRead(),
 })
 const rows = computed(() => groupMessageRows(items.value))
-
-function rowAction(row: MessageRow): Message['action'] {
-  return row.members.find(item => item.action !== undefined)?.action
-}
 
 function dismissRow(members: Message[]): void {
   for (const item of members) store.dismiss(item.id)
@@ -92,7 +88,7 @@ function sourceFor(item: Message): string {
             <div class="flex items-center justify-between gap-gc-6 text-gc-11 text-tx3">
               <time :datetime="new Date(row.item.timestamp).toISOString()">{{ copy.timestamp(row.item.timestamp) }}</time>
               <div class="flex items-center gap-gc-6">
-                <GcButton size="compact" v-if="rowAction(row)" type="button" data-ui="messages.action" :disabled="row.members.every(item => item.action === undefined || item.busy || item.action.disabled?.())" @click="actRow(row.members)">{{ rowAction(row)?.label }}</GcButton>
+                <GcButton size="compact" v-if="row.item.action" type="button" data-ui="messages.action" :disabled="row.members.every(item => item.action === undefined || item.busy || item.action.disabled?.())" @click="actRow(row.members)">{{ row.item.action.label }}</GcButton>
                 <GcButton size="compact" type="button" data-ui="messages.copy" @click="store.copyDetail(row.item)">{{ copy.copy }}</GcButton>
               </div>
             </div>

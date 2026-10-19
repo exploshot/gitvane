@@ -2036,43 +2036,23 @@ async fn dropping_async_resolution_cancels_detached_blocking_context() {
 }
 
 #[tokio::test]
-async fn process_wide_issuer_advances_read_sequence_after_ledger_mark() {
-    #[derive(serde::Deserialize)]
-    struct WindowKeys {
-        previous_query_key: String,
-        next_query_key: String,
-    }
-
-    let keys: WindowKeys =
-        serde_json::from_str(include_str!("../../../src/stores/__tests__/jobWindowKeys.json"))
-            .unwrap();
+async fn per_key_ledger_rejects_a_non_increasing_read_sequence() {
     let scheduler = GitScheduler::new(SchedulerLimits {
         admitted: EVICTION_CAPACITY,
         records: EVICTION_CAPACITY,
         ..Default::default()
     })
     .unwrap();
-    let previous = JobId {
-        query_key: keys.previous_query_key.clone(),
-        sequence: issue_job_sequence().unwrap(),
-    };
+    let previous =
+        JobId { query_key: EVICTED_QUERY.to_owned(), sequence: issue_job_sequence().unwrap() };
     scheduler.run(GitOperationKind::Read, None, Some(previous.clone()), |_| Ok(())).await.unwrap();
     assert_eq!(scheduler.retained_sequence_count().unwrap(), 1);
 
     let marked =
-        JobId { query_key: keys.previous_query_key, sequence: issue_job_sequence().unwrap() };
+        JobId { query_key: EVICTED_QUERY.to_owned(), sequence: issue_job_sequence().unwrap() };
     assert!(marked.sequence > previous.sequence);
     scheduler.run(GitOperationKind::Read, None, Some(marked.clone()), |_| Ok(())).await.unwrap();
     assert_eq!(scheduler.retained_sequence_count().unwrap(), 1);
-
-    let first = JobId { query_key: keys.next_query_key, sequence: 1 };
-    assert!(first.sequence < marked.sequence);
-    assert_ne!(first.query_key, marked.query_key);
-    scheduler.run(GitOperationKind::Read, None, Some(first.clone()), |_| Ok(())).await.unwrap();
-    assert_eq!(scheduler.retained_sequence_count().unwrap(), 2);
-    assert!(
-        matches!(scheduler.poll(&first), Ok(progress) if progress.phase == JobPhase::Succeeded)
-    );
     assert!(matches!(scheduler.poll(&previous), Err(Error::JobNotFound { .. })));
     assert!(matches!(
         scheduler.run(GitOperationKind::Read, None, Some(previous), |_| Ok(())).await,

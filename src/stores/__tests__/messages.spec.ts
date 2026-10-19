@@ -105,7 +105,19 @@ it('coalesces identical Worktrees failures from separate call sites in one windo
   expect(messages.items[0]).toMatchObject({ id: first, count: 2, source: 'Worktrees' })
 })
 
-it('groups visible Worktrees failures across operation kinds and action availability', () => {
+it('coalesces unscoped Pull requests failures and clears every merged key', () => {
+  const messages = useMessagesStore()
+  const common = { failure: { kind: 'pr-inbox-load', repository: '/repo' },
+    severity: 'error' as const, source: 'Pull requests', text: 'The request could not be loaded.' }
+  messages.add({ ...common, key: 'request:first' })
+  messages.add({ ...common, key: 'request:second' })
+  expect(messages.items).toMatchObject([{ count: 2, keys: ['request:first', 'request:second'] }])
+  messages.dismissKey('request:second')
+  expect(messages.items).toHaveLength(0)
+  expect(useToastStore().items).toHaveLength(0)
+})
+
+it('keeps Worktrees failures with different kinds and action labels in separate rows', () => {
   const messages = useMessagesStore()
   const text = 'The repository changed on disk; reopen it.'
   messages.add({ key: 'worktree-inspection:/repo',
@@ -118,12 +130,11 @@ it('groups visible Worktrees failures across operation kinds and action availabi
     severity: 'error', source: WORKTREE_COPY.heading, text })
   expect(messages.items).toHaveLength(2)
   const rows = groupMessageRows(messages.items)
-  expect(rows).toHaveLength(1)
-  expect(rows[0]?.count).toBe(2)
-  expect(messages.unread.error).toBe(1)
+  expect(rows).toHaveLength(2)
+  expect(messages.unread.error).toBe(2)
 })
 
-it('groups identical failures from other sources while retaining each operation', () => {
+it('keeps different Pull requests failure kinds in separate rows', () => {
   const messages = useMessagesStore()
   const source = 'Pull requests'
   const text = 'The request could not be loaded.'
@@ -134,12 +145,25 @@ it('groups identical failures from other sources while retaining each operation'
     failure: { kind: 'pr-inbox-status-refresh', code: 'provider', repository: '/repo' },
     severity: 'error', source, text })
   expect(messages.items).toHaveLength(2)
-  expect(groupMessageRows(messages.items)).toMatchObject([{ count: 2, members: [{}, {}] }])
-  expect(messages.unread.error).toBe(1)
+  expect(groupMessageRows(messages.items)).toHaveLength(2)
+  expect(messages.unread.error).toBe(2)
   messages.dismissIdentity({ kind: 'pr-inbox-load', subject: 'first' },
     { kind: 'pr-inbox-load', repository: '/repo' })
   expect(messages.items).toHaveLength(1)
   expect(groupMessageRows(messages.items)).toMatchObject([{ count: 1 }])
+})
+
+it('keeps different recovery labels in separate rows for the same failure kind', () => {
+  const messages = useMessagesStore()
+  const common = { failure: { kind: 'worktree-inspection', repository: '/repo' },
+    severity: 'error' as const, source: WORKTREE_COPY.heading, text: 'Inspection failed' }
+  messages.add({ ...common, key: 'refresh', identity: { kind: 'worktree-inspection', subject: 'refresh' },
+    action: { label: WORKTREE_COPY.refresh, run: async () => {} } })
+  messages.add({ ...common, key: 'reopen', identity: { kind: 'worktree-inspection', subject: 'reopen' },
+    action: { label: 'Reopen', run: async () => {} } })
+  expect(messages.items).toHaveLength(2)
+  expect(groupMessageRows(messages.items)).toHaveLength(2)
+  expect(messages.unread.error).toBe(2)
 })
 
 it('clears a merged Worktrees failure by either source key', () => {

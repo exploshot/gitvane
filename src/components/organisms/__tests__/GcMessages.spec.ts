@@ -77,7 +77,7 @@ it('groups identical Worktrees rows while each repository failure retains its id
   expect(document.body.textContent).not.toContain('2×')
 })
 
-it('keeps inspection recovery available when a later lazy Worktrees failure shares its row', async () => {
+it('keeps inspection recovery separate from a lazy Worktrees failure', async () => {
   const pinia = createPinia()
   const messages = useMessagesStore(pinia)
   const retry = vi.fn(async () => {})
@@ -90,15 +90,46 @@ it('keeps inspection recovery available when a later lazy Worktrees failure shar
     severity: 'error', source: WORKTREE_COPY.heading, text })
   expect(messages.items).toHaveLength(2)
   const wrapper = mount(GcMessages, { global: { plugins: [pinia] }, attachTo: document.body })
-  expect(wrapper.get('[data-ui="messages.badge"]').text()).toBe('1')
+  expect(wrapper.get('[data-ui="messages.badge"]').text()).toBe('2')
   await wrapper.get('[data-ui="messages.trigger"]').trigger('click')
   await nextTick()
-  expect(document.body.querySelectorAll('[data-ui="messages.item"]')).toHaveLength(1)
+  expect(document.body.querySelectorAll('[data-ui="messages.item"]')).toHaveLength(2)
   const action = document.body.querySelector<HTMLButtonElement>('[data-ui="messages.action"]')
   expect(action?.textContent).toBe(WORKTREE_COPY.refresh)
   action?.click()
   await flushPromises()
   expect(retry).toHaveBeenCalledOnce()
+})
+
+it('runs only the selected shared recovery action once for each grouped failure', async () => {
+  const pinia = createPinia()
+  const messages = useMessagesStore(pinia)
+  const refreshFirst = vi.fn(async () => {})
+  const refreshSecond = vi.fn(async () => {})
+  const reopen = vi.fn(async () => {})
+  const common = { failure: { kind: 'worktree-inspection', repository: '/repo' },
+    severity: 'error' as const, source: WORKTREE_COPY.heading, text: 'Inspection failed' }
+  messages.add({ ...common, key: 'first', identity: { kind: 'worktree-inspection', subject: 'first' },
+    action: { label: WORKTREE_COPY.refresh, run: refreshFirst } })
+  messages.add({ ...common, key: 'second', identity: { kind: 'worktree-inspection', subject: 'second' },
+    action: { label: WORKTREE_COPY.refresh, run: refreshSecond } })
+  messages.add({ ...common, key: 'third', identity: { kind: 'worktree-inspection', subject: 'third' },
+    action: { label: 'Reopen', run: reopen } })
+  const wrapper = mount(GcMessages, { global: { plugins: [pinia] }, attachTo: document.body })
+  await wrapper.get('[data-ui="messages.trigger"]').trigger('click')
+  await nextTick()
+  const rows = document.body.querySelectorAll<HTMLElement>('[data-ui="messages.item"]')
+  expect(rows).toHaveLength(2)
+  const refreshRow = [...rows].find(row => row.querySelector('[data-ui="messages.action"]')?.textContent === WORKTREE_COPY.refresh)
+  expect(refreshRow).toBeDefined()
+  refreshRow?.querySelector<HTMLButtonElement>('[data-ui="messages.action"]')?.click()
+  await flushPromises()
+  expect(refreshFirst).toHaveBeenCalledOnce()
+  expect(refreshSecond).toHaveBeenCalledOnce()
+  expect(reopen).not.toHaveBeenCalled()
+  refreshRow?.querySelector<HTMLButtonElement>('[data-ui="messages.dismiss"]')?.click()
+  await nextTick()
+  expect(messages.items.map(item => item.key)).toEqual(['third'])
 })
 
 it('names the failed workspace session operation and exposes its cause', async () => {

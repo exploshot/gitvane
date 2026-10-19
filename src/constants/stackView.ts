@@ -25,6 +25,8 @@ export const STACK_VIEW_MESSAGE_IDENTITY = {
   importUnavailable: (repoPath: string) => `stack-import-unavailable:${repoPath}`,
   projection: (repoPath: string) => `stack-projection:${repoPath}`,
   projectionKind: 'stack-projection',
+  createKind: 'stack-create',
+  renameKind: 'stack-rename',
   name: (repoPath: string, stackId: string) => `stack-name:${repoPath}:${stackId}`,
 } as const
 

@@ -3636,8 +3636,10 @@ async fn startup_reconciles_registered_vm_share_before_preview_session() {
         .expect("record VM");
     let pending = store.list_preview_recovery_vms().expect("pending ownership");
     assert_eq!(pending.len(), 1);
+    assert_eq!(Arc::strong_count(&fixture.store), 3);
     drop(store);
     drop(fixture.service);
+    assert_eq!(Arc::strong_count(&fixture.store), 1);
     assert!(matches!(
         open_app_sql_store(fixture._data.path()),
         Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy })
@@ -3658,6 +3660,13 @@ async fn startup_reconciles_registered_vm_share_before_preview_session() {
         panic!("recovered session unavailable");
     };
     assert_eq!(recovered.phase, PreviewPhase::Stopped);
+    assert!(matches!(
+        open_app_sql_store(fixture._data.path()),
+        Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy })
+    ));
+    drop(service);
+    drop(reopened);
+    let _reopened_after_drop = open_app_sql_store(fixture._data.path()).expect("reopen after drop");
 }
 
 #[test]

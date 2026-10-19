@@ -232,7 +232,7 @@ async fn retention_scheduler_completes_pending_generation_after_restart() {
     let mut settings = store.load_pool_history_retention().expect("settings");
     settings.capacity_sample_limit = RETAINED_SAMPLE_COUNT as u32;
     let (_, generation) = store.begin_pool_history_retention_sweep(settings).expect("start sweep");
-    drop(store);
+    store.close().await.expect("close owner");
 
     let store = Arc::new(store::open_app_sql_store(directory.path()).expect("restarted store"));
     assert_eq!(
@@ -371,7 +371,7 @@ async fn retention_scheduler_records_pending_generation_failure_after_restart() 
     let store = store::open_app_sql_store(directory.path()).expect("store");
     let settings = store.load_pool_history_retention().expect("settings");
     let (_, generation) = store.begin_pool_history_retention_sweep(settings).expect("start sweep");
-    drop(store);
+    store.close().await.expect("close owner");
 
     let blocked_root = directory.path().join("agent-artifacts");
     std::fs::write(&blocked_root, b"").expect("block artifact directory");

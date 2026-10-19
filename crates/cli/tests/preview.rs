@@ -787,7 +787,7 @@ fn linked_pull_request(
     head: &str,
     base: Option<&str>,
 ) -> (store::RecordId, store::RecordId) {
-    let sql = store::open_app_sql_store(data).expect("store");
+    let sql = store::open_peer_sql_store(data).expect("store");
     let local_id = store::RecordId::generate().expect("local id");
     let account_id = store::RecordId::generate().expect("account id");
     let provider_id = store::RecordId::generate().expect("provider id");
@@ -963,6 +963,31 @@ fn preview_identity_resolves_linked_pull_request() {
     assert_eq!(reply["result"]["value"]["providerRepositoryId"], provider_id.as_str());
     assert_eq!(reply["result"]["value"]["pullRequestId"], pull_id.as_str());
     assert_eq!(reply["result"]["value"]["revision"], revision);
+}
+
+#[test]
+fn preview_fixture_writes_with_independent_gui_owners() {
+    let fixture = common::repository();
+    let first_data = tempfile::tempdir().expect("first data");
+    let second_data = tempfile::tempdir().expect("second data");
+    assert_ne!(first_data.path(), second_data.path());
+    let first_owner = store::open_app_sql_store(first_data.path()).expect("first GUI owner");
+    let second_owner = store::open_app_sql_store(second_data.path()).expect("second GUI owner");
+    let (first_pull_id, _) =
+        linked_pull_request(first_data.path(), &fixture.path, &fixture.head.to_string(), None);
+    let (second_pull_id, _) =
+        linked_pull_request(second_data.path(), &fixture.path, &fixture.head.to_string(), None);
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let first_pull_request = runtime
+        .block_on(first_owner.find_pull_request(first_pull_id))
+        .expect("first GUI read")
+        .expect("first seeded pull request");
+    let second_pull_request = runtime
+        .block_on(second_owner.find_pull_request(second_pull_id))
+        .expect("second GUI read")
+        .expect("second seeded pull request");
+    assert_eq!(first_pull_request.head_oid.as_str(), fixture.head.to_string());
+    assert_eq!(second_pull_request.head_oid.as_str(), fixture.head.to_string());
 }
 
 #[test]

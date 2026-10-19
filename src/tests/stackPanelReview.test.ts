@@ -345,7 +345,7 @@ describe('stack panel review regressions', () => {
     await flushPromises()
     await wrapper.get('[data-stack-open-import-preview]').trigger('click')
     await flushPromises()
-    const hints = () => wrapper.findAll('#stack-import-review [data-stack-import-binding-hint]')
+    const hints = () => wrapper.findAll('#stack-import-review [data-branch="feature/a"] [data-stack-import-inline-binding-hint]')
     expect(hints()).toHaveLength(2)
     const original = hints()[0]!.element
     if (state.importDetection.kind !== 'importable') throw new Error('Missing import preview')

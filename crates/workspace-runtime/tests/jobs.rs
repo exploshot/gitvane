@@ -1998,9 +1998,12 @@ async fn dropping_async_resolution_cancels_detached_blocking_context() {
 #[tokio::test]
 async fn issued_job_sequences_advance_in_the_shared_runtime() {
     const QUERY: &str = "window-first-read";
-    let scheduler =
-        GitScheduler::new(SchedulerLimits { records: EVICTION_CAPACITY, ..Default::default() })
-            .unwrap();
+    let scheduler = GitScheduler::new(SchedulerLimits {
+        admitted: EVICTION_CAPACITY,
+        records: EVICTION_CAPACITY,
+        ..Default::default()
+    })
+    .unwrap();
     let previous = JobId {
         query_key: QUERY.to_owned(),
         sequence: workspace_runtime::jobs::issue_job_sequence().expect("previous sequence"),

@@ -1157,6 +1157,20 @@ async fn background_admission_progresses_during_a_steady_interactive_stream() {
             .await
     });
     entered.await.unwrap();
+    let (background_holder_started, background_holder_entered) = tokio::sync::oneshot::channel();
+    let (release_background_holder, background_holder_released) = tokio::sync::oneshot::channel();
+    let background_holder_scheduler = scheduler.clone();
+    let background_holder = tokio::spawn(async move {
+        background_holder_scheduler
+            .run_background_async(job("background-held"), move |_| async move {
+                background_holder_started.send(()).unwrap();
+                background_holder_released.await.unwrap();
+                Ok(())
+            })
+            .await
+    });
+    background_holder_entered.await.unwrap();
+    assert_eq!(scheduler.admitted_count(), 2);
     let interactive_admissions = Arc::new(AtomicUsize::new(0));
     let mut stream = Vec::new();
     let mut stream_ids = Vec::new();
@@ -1201,6 +1215,17 @@ async fn background_admission_progresses_during_a_steady_interactive_stream() {
             })
             .await
     });
+    tokio::time::timeout(DEADLINE, async {
+        while !matches!(scheduler.poll(&background_id), Ok(progress) if progress.phase == JobPhase::Queued)
+        {
+            tokio::time::sleep(ADMISSION_POLL_INTERVAL).await;
+        }
+    })
+    .await
+    .unwrap();
+    release_background_holder.send(()).unwrap();
+    background_holder.await.unwrap().unwrap();
+    assert_eq!(scheduler.admitted_count(), 1);
     tokio::time::timeout(DEADLINE, async {
         while !matches!(scheduler.waiting_for_admission(&background_id), Ok(true)) {
             tokio::time::sleep(ADMISSION_POLL_INTERVAL).await;

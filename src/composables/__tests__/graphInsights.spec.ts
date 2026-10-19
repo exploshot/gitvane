@@ -1,11 +1,64 @@
-import { expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 import { graphDateBounds, graphDateWindow, graphInsightsIpc } from '@/composables/graphInsights'
 import { GRAPH_MINIMAP_MAX_BINS } from '@/constants/graphInsights'
+import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 
 const commands = vi.hoisted(() => ({
   getGraphDateMap: vi.fn(), getGraphDateSelection: vi.fn(), getGraphHeatRange: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
+beforeEach(() => vi.resetAllMocks())
+
+const graphReadStages = ['dateMap', 'dateSelection', 'heatRange'] as const
+
+function graphRead(stage: typeof graphReadStages[number]) {
+  const job = { queryKey: 'graph-insight-test', sequence: 1 }
+  if (stage === 'dateMap') return graphInsightsIpc.dateMap('/repo', 'snapshot', job, {})
+  if (stage === 'dateSelection') return graphInsightsIpc.dateSelection('/repo', 'snapshot', 1, 2, job, {})
+  return graphInsightsIpc.heatRange('/repo', 'snapshot', 0, 1, 'churn', job, {})
+}
+
+function graphCommand(stage: typeof graphReadStages[number]) {
+  if (stage === 'dateMap') return commands.getGraphDateMap
+  if (stage === 'dateSelection') return commands.getGraphDateSelection
+  return commands.getGraphHeatRange
+}
+
+it.each(graphReadStages.flatMap(stage => (['returned', 'rejected'] as const).map(outcome => ({ stage, outcome }))))(
+  'retries a $outcome busy $stage read before exposing an error', async ({ stage, outcome }) => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      const command = graphCommand(stage)
+      const busy = { code: 'scheduler_saturated', message: 'Workers busy' }
+      const ready = { status: 'ready', data: { snapshot: 'snapshot' } }
+      if (outcome === 'returned') command.mockResolvedValueOnce({ status: 'error', error: busy })
+      else command.mockRejectedValueOnce(busy)
+      command.mockResolvedValueOnce({ status: 'ok', data: ready })
+      const read = graphRead(stage)
+      await Promise.resolve()
+      expect(command).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs)
+      await expect(read).resolves.toEqual(ready)
+      expect(command).toHaveBeenCalledTimes(2)
+    } finally { vi.useRealTimers() }
+  })
+
+it.each(graphReadStages)('exposes a busy %s failure only after the read retry bound', async stage => {
+  vi.useFakeTimers({ toFake: ['setTimeout'] })
+  try {
+    const command = graphCommand(stage)
+    const busy = { code: 'scheduler_saturated', message: 'Workers busy' }
+    command.mockResolvedValue({ status: 'error', error: busy })
+    const read = graphRead(stage)
+    const failure = expect(read).rejects.toMatchObject({ ipcError: busy })
+    for (let attempt = 1; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
+      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
+        * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1))
+    }
+    await failure
+    expect(command).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
+  } finally { vi.useRealTimers() }
+})
 
 it('routes graph insight reads through typed IPC requests and propagates unavailability', async () => {
   const job = { queryKey: 'graph-insight-test', sequence: 1 }

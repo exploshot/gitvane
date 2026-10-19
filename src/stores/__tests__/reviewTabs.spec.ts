@@ -1122,6 +1122,38 @@ describe('auto-paging the files section', () => {
     expect(tasks.failures.some(item => item.id === failure?.id)).toBe(false)
   })
 
+  it('retains a section failure when a page response names a different section', async () => {
+    const reviews = useReviewTabsStore(), messages = useMessagesStore(), tasks = useBackgroundTasksStore()
+    const id = open()
+    await reviews.load(id)
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'transport', message: 'Comments unavailable',
+    } })
+    expect(await reviews.more(id, 'comments')).toBe(false)
+    const message = messages.items.find(item => item.detail === 'Comments unavailable')
+    const failure = tasks.failures.find(item => item.kind === 'pr-comments')
+    expect(message).toBeDefined()
+    expect(failure).toBeDefined()
+    const detail = reviews.records[id]?.detail
+    if (detail === null || detail === undefined) throw new Error('Review detail fixture missing')
+    const commentCount = detail.comments.items.length
+    const fileCount = detail.files.items.length
+    expect(commentCount).toBeGreaterThan(0)
+    expect(fileCount).toBeGreaterThan(0)
+    const cursor = detail.comments.nextCursor
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'files', page: {
+      items: [changedFile('wrong-section.ts')], nextCursor: null,
+    } } })
+    expect(await reviews.more(id, 'comments')).toBe(false)
+    expect(commands.loadProviderReviewPage).toHaveBeenCalledTimes(2)
+    expect(detail.comments.items).toHaveLength(commentCount)
+    expect(detail.files.items).toHaveLength(fileCount)
+    expect(detail.comments.nextCursor).toBe(cursor)
+    expect(reviews.records[id]?.pageCounts.comments).toBe(0)
+    expect(messages.items.find(item => item.id === message?.id)?.detail).toBe(REVIEW_TAB_COPY.refreshFailed)
+    expect(tasks.failures.find(item => item.id === failure?.id)?.message).toBe(REVIEW_TAB_COPY.refreshFailed)
+  })
+
   it.each(['missing', 'replaced'] as const)('clears a failed page after refresh makes its cursor %s', async outcome => {
     const reviews = useReviewTabsStore(), messages = useMessagesStore(), tasks = useBackgroundTasksStore()
     const id = open()

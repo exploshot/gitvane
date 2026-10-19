@@ -915,6 +915,10 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           return false
         }
         const page = result.data
+        if (page.kind !== section) {
+          failPage(REVIEW_TAB_COPY.refreshFailed, 'validation')
+          return false
+        }
         switch (page.kind) {
           case 'files': detail.files.items = markRaw([...detail.files.items, ...page.page.items]); detail.files.nextCursor = page.page.nextCursor; break
           case 'comments': detail.comments.items.push(...page.page.items); detail.comments.nextCursor = page.page.nextCursor; break

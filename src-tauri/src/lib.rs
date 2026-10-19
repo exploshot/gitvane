@@ -31,6 +31,7 @@ pub mod pull_request_inbox_commands;
 pub mod recent_repository_commands;
 pub mod remote_connections;
 pub mod remote_consent;
+pub mod remote_resource_dir;
 pub mod repository_insights_commands;
 pub mod repository_provider_link_commands;
 pub mod repository_watch;

@@ -113,6 +113,7 @@ export const STACK_VIEW_COPY = {
   completeOperation: (label: string, count: number) => `${label} ✓ · ${pluralize(count, 'branch', 'branches')}`,
   restorePointLabel: 'Restore point',
   restorePointNote: 'Restore points are saved before restack operations.',
+  undoRestack: 'Undo restack',
   showAllRestorePoints: (count: number) => `Show all (${count})`,
   showFewerRestorePoints: 'Show fewer',
   buildFromTrunk: 'Build from your trunk',

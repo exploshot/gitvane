@@ -647,12 +647,16 @@ describe('GcStackPanel', () => {
     const emptyStates = wrapper.findAllComponents(GcEmptyState)
     expect(emptyStates.length).toBeGreaterThan(0)
     expect(emptyStates.filter(empty => empty.attributes('data-stack-empty') !== undefined)).toHaveLength(1)
+    expect(emptyStates.find(empty => empty.attributes('data-stack-empty') !== undefined)?.props('appearance')).toBe('stackTrunk')
     expect(wrapper.get('[data-stack-empty]').text()).toContain(STACK_VIEW_COPY.noStacksReason)
+    expect(wrapper.get('.sp-main-content').findAllComponents(GcSectionHeader).filter(header => header.props('title') === STACK_VIEW_COPY.stackOverview)).toHaveLength(1)
     const actions = wrapper.get('[data-stack-empty]').findAllComponents(GcButton)
     expect(actions.length).toBeGreaterThan(0)
     expect(actions).toHaveLength(2)
     expect(actions.map((action: VueWrapper) => action.text())).toEqual([STACK_VIEW_COPY.createStack, STACK_VIEW_COPY.importStack])
     expect(wrapper.find('.sp-inspector').exists()).toBe(false)
+    expect(wrapper.find('.sp-restores-aside').exists()).toBe(true)
+    expect(wrapper.find('[data-stack-timeline]').exists()).toBe(true)
     expect(wrapper.get('.sp-shell').classes()).not.toContain('sp-shell--with-inspector')
     await wrapper.get('[data-stack-create]').trigger('click')
     expect(wrapper.find('[data-stack-create-form]').exists()).toBe(true)
@@ -669,6 +673,9 @@ describe('GcStackPanel', () => {
     await flushPromises()
 
     expect(wrapper.findAll('[data-stack-empty]')).toHaveLength(1)
+    expect(wrapper.findAllComponents(GcEmptyState).find(empty => empty.attributes('data-stack-empty') !== undefined)?.props('appearance')).toBe('stackTrunk')
+    expect(wrapper.get('[data-stack-empty]').get('h2').text()).toBe(STACK_VIEW_COPY.trunkOnlyHeading)
+    expect(wrapper.get('.sp-main-content').findAllComponents(GcSectionHeader).filter(header => header.props('title') === STACK_VIEW_COPY.stackOverview)).toHaveLength(1)
     expect(wrapper.findAll('[data-stack-list-empty]')).toHaveLength(0)
     expect(wrapper.findAll('[data-ui="stacks.import-offer"]')).toHaveLength(1)
     expect(wrapper.findAll('[data-stack-open-import-preview]')).toHaveLength(1)
@@ -676,6 +683,10 @@ describe('GcStackPanel', () => {
     expect(wrapper.get('[data-stack-empty]').find('[data-ui="stacks.import-offer"]').exists()).toBe(true)
     expect(wrapper.get('.sp-rail').find('[data-ui="stacks.import-offer"]').exists()).toBe(false)
     expect(wrapper.get('[data-stack-empty]').text()).not.toMatch(/\b(?:above|below)\b/i)
+    const actions = wrapper.get('[data-stack-empty]').findAllComponents(GcButton)
+    expect(actions.find(action => action.attributes('data-stack-create') !== undefined)?.props('variant')).toBe('secondary')
+    expect(actions.find(action => action.attributes('data-stack-open-import-preview') !== undefined)?.props('variant')).toBe('primary')
+    expect(wrapper.find('.sp-restores-aside').exists()).toBe(true)
   })
 
   it('NGG-1940 explains unavailable discovery without saved stacks and offers actions', async () => {
@@ -1918,7 +1929,7 @@ describe('GcStackPanel', () => {
     expect(row.get('.sp-timeline-entry').get('time').text()).toBe(relativeShort(Math.floor(operation.updatedAtUnixMs / MILLISECONDS_PER_SECOND), Date.now()))
     expect(row.get('.sp-timeline-entry').findAllComponents(GcButton).length).toBeGreaterThan(0)
     expect(row.get('[data-stack-timeline-undo]').classes()).toContain('sp-timeline-undo')
-    expect(row.get('[data-stack-timeline-undo]').classes()).toContain('is-latest')
+    expect(row.get('[data-stack-timeline-undo]').text()).toBe(STACK_VIEW_COPY.undoRestack)
     expect(row.get('.sp-timeline-entry').findAllComponents(GcButton).find((button: { attributes: (name: string) => string | undefined }) => button.attributes('data-stack-timeline-undo') !== undefined)?.props('size')).toBe('row')
     expect(row.get('.sp-timeline-entry').findAllComponents(GcButton).find((button: { attributes: (name: string) => string | undefined }) => button.attributes('data-stack-timeline-undo') !== undefined)?.props('variant')).toBe('ghost')
     expect(row.find('.sp-operation-branches').exists()).toBe(false)
@@ -1929,7 +1940,7 @@ describe('GcStackPanel', () => {
     expect(wrapper.get('[data-stack-timeline]').text()).toContain(STACK_VIEW_COPY.restorePointNote)
   })
 
-  it('NGG-1766 keeps only the most recent restack action visible until row interaction', async () => {
+  it('NGG-2008 gives every undoable restack an explicit action', async () => {
     const stack = diamondStackFixture()
     mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     const { wrapper, store } = panel(liveTips([stack]))
@@ -1940,8 +1951,27 @@ describe('GcStackPanel', () => {
     await flushPromises()
     const actions = wrapper.findAll('[data-stack-timeline-undo]')
     expect(actions).toHaveLength(operations.length)
-    expect(actions.filter((action) => action.classes().includes('is-latest'))).toHaveLength(1)
-    expect(actions[0]?.classes()).toContain('is-latest')
+    expect(actions.every(action => action.text() === STACK_VIEW_COPY.undoRestack)).toBe(true)
+    expect(actions.filter(action => action.classes().includes('is-latest'))).toHaveLength(0)
+  })
+
+  it('NGG-2008 hides zero-branch restacks from the operations pane', async () => {
+    const stack = diamondStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([]))
+    const { wrapper, store } = panel()
+    await flushPromises()
+    const completed = stackOperationFixture({ id: 'restack-with-branches', stackId: stack.id })
+    const empty = stackOperationFixture({ id: 'restack-without-branches', stackId: stack.id, steps: [] })
+    store.rememberOperations(repoPath, [completed, empty])
+    await flushPromises()
+
+    expect(completed.steps.length).toBeGreaterThan(0)
+    expect(empty.steps).toHaveLength(0)
+    const rows = wrapper.findAll('[data-stack-timeline-operation]')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.attributes('data-stack-timeline-operation')).toBe(completed.id)
+    expect(wrapper.find('[data-stack-timeline-operation="restack-without-branches"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-stack-timeline-undo]')).toHaveLength(0)
   })
 
   it('NGG-1721 renders an unavailable time when a restore point timestamp is out of range', async () => {
@@ -2048,9 +2078,8 @@ describe('GcStackPanel', () => {
     await flushPromises()
 
     expect(wrapper.find('[data-ui="stacks.import-offer"]').exists()).toBe(false)
-    expect(wrapper.get('[data-stack-empty]').text()).toContain(STACK_COPY.empty)
-    expect(STACK_COPY.empty).not.toMatch(/^Open a repository/)
-    expect(STACK_COPY.empty).toContain('local branches')
+    expect(wrapper.get('[data-stack-empty]').get('h2').text()).toBe(STACK_VIEW_COPY.trunkOnlyHeading)
+    expect(wrapper.get('[data-stack-empty]').text()).toContain(STACK_VIEW_COPY.noStacksReason)
   })
 
   it('shows frozen state beside the persisted branch', async () => {
@@ -3898,12 +3927,12 @@ describe('stack QA regressions', () => {
     const { wrapper } = panel()
     await flushPromises()
     const title = wrapper.get('[data-stack-restore-title]')
-    expect(title.text()).toBe(STACK_COPY.restorePointOperation)
+    expect(title.text()).toBe(`${STACK_COPY.restorePointOperation} · ${operation.stackId}`)
     expect(wrapper.get('[data-stack-restore-point]').text()).toContain(STACK_COPY.nodeCount(1))
     await wrapper.get('[data-stack-restore-point] .sp-restore-disclosure').trigger('click')
     expect(wrapper.get('[data-stack-restore-point] .sp-restore-branches').text()).toContain('feature/b')
     expect(title.text()).not.toContain(operation.id)
-    expect(title.text()).not.toContain(operation.stackId)
+    expect(title.text()).toContain(operation.stackId)
     expect(title.attributes('title')).toContain(operation.id)
   })
 

@@ -17,12 +17,13 @@ const props = withDefaults(defineProps<{
   unimportableItems?: readonly StackUnimportableItem[]
   expandedBranches?: readonly string[]
   richRows?: boolean
+  stateHeader?: string
   detailsHeader?: string
   showStep?: boolean
   showLegend?: boolean
   overview?: boolean
   forkTrunkChildren?: boolean
-}>(), { canonicalStepOrder: () => [], nativeChildByBranch: () => ({}), compact: false, nodeColors: () => ({}), selectedBranch: null, currentBranch: null, unimportableItems: () => [], expandedBranches: () => [], richRows: false, detailsHeader: STACK_GRAPH_COPY.details, showStep: true, showLegend: true, overview: false, forkTrunkChildren: false })
+}>(), { canonicalStepOrder: () => [], nativeChildByBranch: () => ({}), compact: false, nodeColors: () => ({}), selectedBranch: null, currentBranch: null, unimportableItems: () => [], expandedBranches: () => [], richRows: false, stateHeader: STACK_GRAPH_COPY.state, detailsHeader: STACK_GRAPH_COPY.details, showStep: true, showLegend: true, overview: false, forkTrunkChildren: false })
 const emit = defineEmits<{ select: [branchName: string] }>()
 const collapsed = ref<Set<string>>(new Set())
 const graph = ref<HTMLElement | null>(null)
@@ -126,7 +127,7 @@ function toggle(branchName: string): void {
     <div v-else-if="!compact" role="row" class="stack-lane-graph__header" :style="{ '--lane-width': `${width}px` }">
       <span v-if="showStep" role="columnheader" class="stack-lane-graph__step">{{ STACK_GRAPH_COPY.step }}</span>
       <span role="columnheader" class="stack-lane-graph__branch">{{ STACK_GRAPH_COPY.branch }}</span>
-      <span role="columnheader" class="stack-lane-graph__state">{{ STACK_GRAPH_COPY.state }}</span>
+      <span role="columnheader" class="stack-lane-graph__state">{{ stateHeader }}</span>
       <span v-if="$slots.details" role="columnheader" class="stack-lane-graph__details">{{ detailsHeader }}</span>
     </div>
     <div role="rowgroup" class="stack-lane-graph__body" :style="{ '--lane-width': `${width}px`, '--row-height': `${baseRowHeight}px` }">

@@ -330,7 +330,6 @@ export const STACK_COPY = {
   discoveryOverlap: (names: string) => `Overlaps saved stack: ${names}`,
   discoveryAdopt: 'Adopt stack',
   discoveryAdoptInto: 'Update saved stack',
-  empty: 'No stacks in this repository yet. Discover local branches and adopt a chain, or import one from gh-stack, Graphite or GitButler.',
   nodeCount: (count: number) => pluralize(count, 'branch', 'branches'),
   provenanceNative: 'Native',
   provenanceImported: (tool: string) => `Imported from ${tool}`,

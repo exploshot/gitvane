@@ -58,11 +58,10 @@ const {
 const showAllRestorePoints = ref(false)
 const expandedRestorePoints = ref<string[]>([])
 const visibleRestorePoints = computed(() => showAllRestorePoints.value ? restorePoints.value : restorePoints.value.slice(0, STACK_RESTORE_POINT_PREVIEW_LIMIT))
-const showRestoreAside = computed(() => stack.value === null && (restorePoints.value.length > 0 || state.value.restorePointLoadState === 'error'))
+const showRestoreAside = computed(() => stack.value === null && (state.value.stacks.length === 0 || restorePoints.value.length > 0 || state.value.restorePointLoadState === 'error'))
 watch(() => state.value.stacks.length, (count, previous) => {
   if (previous === 0 && count > 0) importReview.value = false
 })
-const latestUndoableRestackId = computed(() => timeline.value.find((entry) => entry.kind === 'restack' && entry.state.kind === 'completed' && state.value.restoresByStack[entry.stackId]?.operationId !== entry.id)?.id ?? null)
 const previewActionLabel = computed(() => {
   if (state.value.previewState === 'loading') return STACK_COPY.buildingPreview
   if (skippedRows.value.size > 0) return STACK_COPY.retrySkipped
@@ -117,15 +116,16 @@ function toggleRestorePoint(operationId: string) {
               />
             </div>
           </section>
+          <GcSectionHeader v-if="state.loadState === 'ready' && state.stacks.length === 0" variant="eyebrow" :class="STACK_COLUMN_HEADER_CLASSES" :title="STACK_VIEW_COPY.stackOverview" />
           <GcEmptyState
             v-if="state.loadState === 'ready' && state.stacks.length === 0" icon="branch"
-            :line="state.discoveryState === 'repositoryUnavailable' || state.discoveryCandidates.length > 0 || state.importDetection.kind === 'importable' ? STACK_VIEW_COPY.noStacks : STACK_COPY.empty"
+            :line="state.discoveryState === 'repositoryUnavailable' || state.discoveryCandidates.length > 0 ? STACK_VIEW_COPY.noStacks : STACK_VIEW_COPY.trunkOnlyHeading"
             :detail="state.discoveryState === 'repositoryUnavailable' ? STACK_VIEW_COPY.repositoryUnavailable : state.discoveryCandidates.length > 0 ? STACK_VIEW_COPY.candidatesReason : state.importDetection.kind === 'importable' ? STACK_VIEW_COPY.importableReason : state.importDetection.kind === 'unsupportedVersion' ? STACK_VIEW_COPY.unsupportedReason : STACK_VIEW_COPY.noStacksReason"
-            layout="stage" data-stack-empty
+            layout="stage" appearance="stackTrunk" heading data-stack-empty
           >
             <div class="sp-empty-offer">
               <div class="sp-empty-actions">
-                <GcButton data-stack-create variant="primary" @click="openCreateStack">{{ STACK_VIEW_COPY.createStack }}</GcButton>
+                <GcButton data-stack-create :variant="state.importDetection.kind === 'importable' ? 'secondary' : 'primary'" @click="openCreateStack">{{ STACK_VIEW_COPY.createStack }}</GcButton>
                 <GcButton v-if="state.importDetection.kind !== 'importable'" data-stack-import variant="secondary" @click="openImport">{{ STACK_VIEW_COPY.importStack }}</GcButton>
               </div>
               <GcStackImportOffer :repo-path="repoPath" review-target="#stack-import-review" :review-open="importReview" @review="importReview = $event" />
@@ -383,16 +383,16 @@ function toggleRestorePoint(operationId: string) {
           </template>
           <GcEmptyState v-else icon="branch" :line="STACK_VIEW_COPY.noSelection" layout="stage" />
         </GcSurface>
-        <GcSurface v-if="stack !== null" variant="island" as="section" class="sp-detail sp-timeline-section" data-stack-timeline>
+        <GcSurface v-if="stack !== null || state.stacks.length === 0" variant="island" as="section" class="sp-detail sp-timeline-section" data-stack-timeline>
           <GcSectionHeader variant="eyebrow" :class="STACK_COLUMN_HEADER_CLASSES" :title="STACK_VIEW_COPY.timeline" />
           <ol class="sp-timeline">
             <li v-for="entry in timeline" :key="entry.id" :data-stack-timeline-operation="entry.id">
               <GcListRow :full-title="timelineLabel(entry)" as="div" role="group" tabindex="-1" density="compact" class="sp-timeline-entry" @click="toggleOperation(entry.id)">
                 <template #title><GcButton unstyled type="button" :aria-expanded="expandedOperations.has(entry.id)" @click.stop="toggleOperation(entry.id)"><span class="sp-chevron">{{ expandedOperations.has(entry.id) ? STACK_VIEW_COPY.expandedGlyph : STACK_VIEW_COPY.collapsedGlyph }}</span><strong>{{ timelineLabel(entry) }}</strong></GcButton></template>
                 <template #meta><time :datetime="dateTime(entry.updatedAtUnixMs)">{{ relativeTimestamp(entry.updatedAtUnixMs) }}</time></template>
-                <template #actions><GcButton v-if="entry.kind === 'restack' && entry.state.kind === 'completed' && state.restoresByStack[entry.stackId]?.operationId !== entry.id" data-stack-timeline-undo class="sp-timeline-undo" size="row" variant="ghost" :class="{ 'is-latest': entry.id === latestUndoableRestackId }" :disabled="mutationBusy" @click.stop="prepareTimelineUndo(entry)">{{ STACK_COPY.undo }}</GcButton></template>
+                <template #actions><GcButton v-if="entry.kind === 'restack' && entry.state.kind === 'completed' && state.stacks.some((item) => item.id === entry.stackId) && state.restoresByStack[entry.stackId]?.operationId !== entry.id" data-stack-timeline-undo class="sp-timeline-undo" size="row" variant="ghost" :disabled="mutationBusy" @click.stop="prepareTimelineUndo(entry)">{{ STACK_VIEW_COPY.undoRestack }}</GcButton></template>
               </GcListRow>
-              <ul v-if="expandedOperations.has(entry.id)" class="sp-operation-branches"><li v-for="branchName in operationBranchNames(entry)" :key="branchName">{{ branchName }}</li><li v-if="state.restorePoints.some((point) => point.operationId === entry.id)">{{ STACK_VIEW_COPY.restorePointLabel }} · {{ stack?.trunkBranch }}</li></ul>
+              <ul v-if="expandedOperations.has(entry.id)" class="sp-operation-branches"><li v-for="branchName in operationBranchNames(entry)" :key="branchName">{{ branchName }}</li><li v-if="state.restorePoints.some((point) => point.operationId === entry.id)">{{ STACK_VIEW_COPY.restorePointLabel }} · {{ entry.stackId }}</li></ul>
               <p v-if="entry.kind === 'submit' && entry.steps.some((step) => step.state === 'uncertain')">{{ STACK_VIEW_COPY.uncertainSubmissionGuidance }}</p>
               <GcButton v-if="canRecoverSubmission(entry)" :data-stack-recover="entry.id" :disabled="mutationBusy" @click="recoverSubmission(entry)">{{ state.operationBusy && operation?.id === entry.id ? STACK_VIEW_COPY.recoveringSubmission : STACK_VIEW_COPY.recoverSubmission }}</GcButton>
             </li>
@@ -422,7 +422,7 @@ function toggleRestorePoint(operationId: string) {
             <ol class="sp-restore-list"><li v-for="point in visibleRestorePoints" :key="point.operationId" :data-stack-restore-point="point.operationId" class="sp-restore-point">
               <div class="sp-restore-row">
                 <div class="sp-restore-label">
-                  <strong data-stack-restore-title :title="`${point.stackId ?? STACK_COPY.restorePointUnknownStack} — ${point.operationId}`" class="text-gc-12 text-tx">{{ STACK_COPY.restorePointOperation }}</strong>
+                  <strong data-stack-restore-title :title="`${point.stackId ?? STACK_COPY.restorePointUnknownStack} — ${point.operationId}`" class="text-gc-12 text-tx">{{ STACK_COPY.restorePointOperation }} · {{ point.stackId ?? STACK_COPY.restorePointUnknownStack }}</strong>
                   <GcCountBadge :count="STACK_COPY.nodeCount(point.branches.length)" />
                   <time v-if="point.writtenAtUnixMs !== null" :datetime="dateTime(point.writtenAtUnixMs)" class="text-gc-11_5 text-tx3">{{ relativeTimestamp(point.writtenAtUnixMs) }}</time>
                   <GcStatusPill v-if="point.status.kind === 'refused' && point.status.reason === 'stackChanged'" data-stack-restore-refused tone="neutral" :label="STACK_COPY.restorePointStackChanged" />
@@ -472,7 +472,7 @@ function toggleRestorePoint(operationId: string) {
 .sp-main { grid-column: 2; grid-row: 1; display: flex; flex-direction: column; padding: 0; }
 .sp-main-content { display: flex; flex: 1; flex-direction: column; }
 .sp-inspector, .sp-restores-aside { grid-column: 3; grid-row: 1; padding: 0; }
-.sp-empty-offer { width: 100%; max-width: var(--gc-size-850); text-align: left; }
+.sp-empty-offer { width: 100%; text-align: left; }
 .sp-empty-actions { display: flex; justify-content: center; gap: var(--gc-size-8); }
 .sp-main-content > [data-stack-empty] { flex: 1; }
 .sp-main-content > [data-stack-empty] :deep(.gc-empty-state-actions) { display: block; width: 100%; }
@@ -527,8 +527,6 @@ function toggleRestorePoint(operationId: string) {
 .sp-timeline-entry { white-space: nowrap; }
 .sp-restore-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--gc-size-8); }
 .sp-restore-row > button { flex-shrink: 0; white-space: nowrap; }
-.sp-timeline-undo { opacity: 0; pointer-events: none; transition: opacity 120ms ease; }
-.sp-timeline-undo.is-latest, .sp-timeline li:hover .sp-timeline-undo, .sp-timeline li:focus-within .sp-timeline-undo { opacity: 1; pointer-events: auto; }
 .sp-timeline-undo:hover, .sp-timeline-undo:focus-visible { background: var(--gc-elev2); color: var(--gc-tx); }
 .sp-chevron { display: inline-block; width: var(--gc-size-14); color: var(--gc-ac); }
 .sp-operation-branches { margin: var(--gc-size-9) 0 0 var(--gc-size-9); border-left: 1px solid var(--gc-bd); padding-left: var(--gc-size-11); font: var(--gc-size-10)/1.8 var(--gc-font-mono); color: var(--gc-tx2); }

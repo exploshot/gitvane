@@ -167,7 +167,7 @@ function dismissHandoff(): void {
       <p class="min-w-0 flex-1 text-gc-12_5 text-tx">{{ STACK_COPY.importOfferHeading(FOREIGN_STACK_TOOL_LABELS[detection.tool]) }}</p>
       <p class="text-gc-11_5 text-tx3">{{ detection.preview.snapshot.location }}</p>
       <div class="stack-import-mini" data-stack-import-mini>
-        <GcStackLaneGraph v-for="{ stack, excluded } in miniGraphs" :key="stack.trunkBranch" :stack="stack" :unimportable-items="excluded" compact fork-trunk-children />
+        <GcStackLaneGraph v-for="{ stack, excluded } in miniGraphs" :key="stack.trunkBranch" :stack="stack" :unimportable-items="excluded" compact fork-trunk-children :show-step="false" />
       </div>
       <div class="flex flex-wrap gap-gc-8">
         <GcButton data-stack-open-import-preview variant="primary" @click="openPreview">{{ STACK_COPY.importOfferAction }}</GcButton>
@@ -176,18 +176,14 @@ function dismissHandoff(): void {
     </div>
     <p v-if="showPreview && props.reviewTarget !== undefined" class="text-gc-12 text-tx2">{{ STACK_COPY.importOfferHeading(FOREIGN_STACK_TOOL_LABELS[detection.tool]) }}</p>
     <Teleport v-if="showPreview" :to="props.reviewTarget ?? 'body'" :disabled="props.reviewTarget === undefined">
-      <section data-ui="stacks.import-preview" :aria-label="STACK_COPY.importPreviewHeading" class="flex flex-col gap-gc-8">
+      <section data-ui="stacks.import-preview" :aria-label="STACK_COPY.importPreviewHeading" class="flex flex-col gap-gc-8 p-gc-16">
         <GcSectionHeader variant="eyebrow" :title="STACK_COPY.importPreviewHeading" />
         <p data-stack-import-stack-count class="text-gc-12_5 text-tx2">{{ STACK_COPY.importPreviewStacks(importableStackCount) }}</p>
 
         <p class="stack-import-banner">{{ STACK_IMPORT_VIEW_COPY.handoff }}</p>
         <section v-for="{ stack, excluded } in reviewGraphs" :key="stack.id" :data-stack-import-tree="stack.id" class="stack-import-tree">
-          <div class="stack-import-tree-heading">
-            <span>{{ STACK_COPY.importTrunk(stack.trunkBranch) }}</span>
-            <span>{{ STACK_IMPORT_VIEW_COPY.membership }}</span>
-            <span>{{ STACK_IMPORT_VIEW_COPY.providerBinding }}</span>
-          </div>
-          <GcStackLaneGraph :stack="stack" :unimportable-items="excluded">
+          <GcSectionHeader variant="eyebrow" as="h3" class="px-gc-12 py-gc-8" :title="STACK_COPY.importTrunk(stack.trunkBranch)" />
+          <GcStackLaneGraph :stack="stack" :unimportable-items="excluded" :show-step="false" :state-header="STACK_IMPORT_VIEW_COPY.membership" :details-header="STACK_IMPORT_VIEW_COPY.providerBinding">
             <template #state="{ row }">
               <span v-if="row.node !== null">
                 <span v-if="alreadyImported(stack.id, row.branchName)" :data-stack-import-retained="row.branchName" class="ml-gc-4 text-tx3">{{ STACK_COPY.importPreviewAlreadyImported }}</span>
@@ -211,23 +207,12 @@ function dismissHandoff(): void {
         </section>
 
 
-        <template v-if="detection.preview.bindingHints.length > 0">
-          <p data-stack-import-binding-hint-count class="text-gc-12_5 text-tx2">
-            {{ STACK_COPY.importPreviewBindingHints(detection.preview.bindingHints.length) }}
-          </p>
-          <ul class="flex flex-col gap-gc-4">
-            <li
-              v-for="hint in bindingHints" :key="JSON.stringify([hint.branchName, hint.changeRequestNumber])"
-              :data-stack-import-binding-hint="hint.branchName" class="font-mono text-gc-12 text-tx3"
-            >
-              {{ STACK_COPY.importPreviewBindingHint(hint.branchName, hint.changeRequestNumber) }}
-            </li>
+        <div v-if="detection.preview.frozenBranches.length > 0" class="flex flex-col gap-gc-4 text-gc-12_5 text-tx2">
+          <p data-stack-import-frozen-count>{{ STACK_COPY.importPreviewFrozen(detection.preview.frozenBranches.length) }}. {{ STACK_IMPORT_VIEW_COPY.frozenExplanation }}</p>
+          <ul class="flex flex-wrap gap-gc-8 font-mono text-gc-12 text-tx3">
+            <li v-for="branchName in detection.preview.frozenBranches" :key="branchName" :data-stack-import-frozen="branchName">{{ branchName }}</li>
           </ul>
-        </template>
-
-        <p v-if="detection.preview.frozenBranches.length > 0" data-stack-import-frozen-count class="text-gc-12_5 text-tx2">
-          {{ STACK_COPY.importPreviewFrozen(detection.preview.frozenBranches.length) }}
-        </p>
+        </div>
 
         <template v-if="detection.preview.membershipChoices.length > 0">
           <p data-stack-import-membership-note class="text-gc-12_5 text-tx2">{{ STACK_COPY.importPreviewMembershipChoice(membershipBranchCount) }}</p>
@@ -244,11 +229,13 @@ function dismissHandoff(): void {
           </ul>
         </template>
 
-        <GcConfirmationDialog
-          :busy="state?.importBusy === true" :cancel-label="STACK_COPY.importOfferDismiss"
-          :confirm-label="STACK_COPY.importConfirm"
-          :ui="STACK_CONFIRMATION_UI.import" :hooks="STACK_CONFIRMATION_HOOKS.import" @confirm="confirm" @cancel="showPreview = false"
-        />
+        <div class="stack-import-actions sticky bottom-0">
+          <GcConfirmationDialog
+            :busy="state?.importBusy === true" :cancel-label="STACK_COPY.importOfferDismiss"
+            :confirm-label="STACK_COPY.importConfirm"
+            :ui="STACK_CONFIRMATION_UI.import" :hooks="STACK_CONFIRMATION_HOOKS.import" @confirm="confirm" @cancel="showPreview = false"
+          />
+        </div>
       </section>
     </Teleport>
   </div>
@@ -276,6 +263,6 @@ function dismissHandoff(): void {
 .stack-import-mini { overflow: auto; text-align: left; }
 .stack-import-banner { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); padding: var(--gc-size-10) var(--gc-size-12); font-size: var(--gc-size-12); color: var(--gc-tx2); }
 .stack-import-tree { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); overflow: auto; }
-.stack-import-tree-heading { display: flex; justify-content: space-between; gap: var(--gc-size-12); padding: var(--gc-size-10) var(--gc-size-12); border-bottom: var(--gc-size-1) solid var(--gc-bd); font-size: var(--gc-size-11); color: var(--gc-tx3); }
 .stack-import-node-details { display: flex; flex-direction: column; gap: var(--gc-size-2); font-size: var(--gc-size-11); color: var(--gc-tx3); }
+.stack-import-actions { position: sticky; bottom: 0; z-index: 2; margin-top: var(--gc-size-8); padding: var(--gc-size-12) 0; border-top: var(--gc-size-1) solid var(--gc-bd); background: var(--gc-panel); }
 </style>

@@ -2,6 +2,14 @@ use std::any::Any;
 use std::cell::Cell;
 #[cfg(unix)]
 use std::collections::HashMap;
+#[cfg(unix)]
+use std::ffi::CString;
+#[cfg(unix)]
+use std::fs;
+#[cfg(unix)]
+use std::os::unix::ffi::OsStrExt;
+#[cfg(unix)]
+use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 #[cfg(unix)]
@@ -218,6 +226,8 @@ pub struct FlowExecutionDriverLock {
     #[cfg(unix)]
     lock: Option<std::os::fd::OwnedFd>,
     #[cfg(unix)]
+    wake: Option<std::os::fd::OwnedFd>,
+    #[cfg(unix)]
     notification: Option<std::os::fd::OwnedFd>,
     #[cfg(unix)]
     signal: Arc<FlowExecutionLockSignal>,
@@ -228,6 +238,8 @@ pub struct FlowExecutionDriverLock {
 pub struct FlowExecutionDecisionLock {
     #[cfg(unix)]
     lock: Option<std::os::fd::OwnedFd>,
+    #[cfg(unix)]
+    wake: Option<std::os::fd::OwnedFd>,
     #[cfg(unix)]
     notification: Option<std::os::fd::OwnedFd>,
     #[cfg(unix)]
@@ -245,7 +257,13 @@ const FLOW_EXECUTION_NO_LOCK_OWNER: u64 = 0;
 #[cfg(unix)]
 const FLOW_EXECUTION_LOCK_OWNER_STEP: u64 = 1;
 #[cfg(unix)]
-const FLOW_EXECUTION_PEER_LOCK_RECHECK_INTERVAL: Duration = Duration::from_millis(250);
+const FLOW_EXECUTION_LOCK_WAKE_SUFFIX: &str = ".wake";
+#[cfg(unix)]
+const FLOW_EXECUTION_WAKE_FILE_INVALID: &str = "flow lock wake path is not a private FIFO";
+#[cfg(unix)]
+const FLOW_EXECUTION_WAKE_MODE: libc::mode_t = 0o600;
+#[cfg(unix)]
+const FLOW_EXECUTION_FILE_MODE_MASK: u32 = 0o777;
 #[cfg(unix)]
 static FLOW_EXECUTION_LOCK_SIGNALS: OnceLock<
     Mutex<HashMap<PathBuf, Weak<FlowExecutionLockSignal>>>,
@@ -260,6 +278,7 @@ struct FlowExecutionLockSignal {
 #[cfg(unix)]
 struct FlowExecutionFileLock {
     lock: std::os::fd::OwnedFd,
+    wake: std::os::fd::OwnedFd,
     notification: std::os::fd::OwnedFd,
     signal: Arc<FlowExecutionLockSignal>,
     owner: u64,
@@ -271,6 +290,7 @@ impl Drop for FlowExecutionDriverLock {
         if let Some(notification) = self.notification.take() {
             let _notified = rustix::io::write(&notification, &[FLOW_EXECUTION_LOCK_RELEASE_MARKER]);
         }
+        drop(self.wake.take());
         let _released_owner = self.signal.current_owner.compare_exchange(
             self.owner,
             FLOW_EXECUTION_NO_LOCK_OWNER,
@@ -288,6 +308,7 @@ impl Drop for FlowExecutionDecisionLock {
         if let Some(notification) = self.notification.take() {
             let _notified = rustix::io::write(&notification, &[FLOW_EXECUTION_LOCK_RELEASE_MARKER]);
         }
+        drop(self.wake.take());
         let _released_owner = self.signal.current_owner.compare_exchange(
             self.owner,
             FLOW_EXECUTION_NO_LOCK_OWNER,
@@ -305,6 +326,68 @@ const FLOW_EXECUTION_DECISION_LOCK_SUFFIX: &str = "-decision.lock";
 #[cfg(unix)]
 fn flow_execution_lock_path(path: &Path, id: AgentRunId, suffix: &str) -> PathBuf {
     sidecar_path(path, &format!("{FLOW_EXECUTION_DRIVER_LOCK_PREFIX}{}{suffix}", id.to_hex()))
+}
+
+#[cfg(unix)]
+fn flow_execution_lock_wake_path(lock_path: &Path) -> PathBuf {
+    let mut path = lock_path.as_os_str().to_os_string();
+    path.push(FLOW_EXECUTION_LOCK_WAKE_SUFFIX);
+    PathBuf::from(path)
+}
+
+#[cfg(unix)]
+fn open_flow_execution_lock_wake(
+    lock_path: &Path,
+    flags: rustix::fs::OFlags,
+    operation: &'static str,
+) -> Result<std::os::fd::OwnedFd> {
+    use rustix::fs::{Mode, OFlags, open};
+
+    let wake_path = flow_execution_lock_wake_path(lock_path);
+    let parent =
+        wake_path.parent().ok_or(Error::Flow { reason: FlowRejection::ExecutionUnavailable })?;
+    create_private_directory(parent)?;
+    let name = CString::new(wake_path.as_os_str().as_bytes())
+        .map_err(|error| sql_failure(operation, SQL_DATABASE_SUBJECT, error.to_string()))?;
+    let created = unsafe { libc::mkfifo(name.as_ptr(), FLOW_EXECUTION_WAKE_MODE) };
+    if created != 0 {
+        let error = std::io::Error::last_os_error();
+        if error.kind() != std::io::ErrorKind::AlreadyExists {
+            return Err(sql_err(operation, SQL_DATABASE_SUBJECT)(error));
+        }
+    }
+    let metadata =
+        fs::symlink_metadata(&wake_path).map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
+    if !metadata.file_type().is_fifo()
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.mode() & FLOW_EXECUTION_FILE_MODE_MASK != crate::secure_fs::PRIVATE_FILE_MODE
+    {
+        return Err(sql_failure(
+            operation,
+            SQL_DATABASE_SUBJECT,
+            FLOW_EXECUTION_WAKE_FILE_INVALID.to_owned(),
+        ));
+    }
+    let file = fs::File::from(
+        open(
+            &wake_path,
+            flags | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?,
+    );
+    let opened = file.metadata().map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
+    if !opened.file_type().is_fifo()
+        || opened.dev() != metadata.dev()
+        || opened.ino() != metadata.ino()
+    {
+        return Err(sql_failure(
+            operation,
+            SQL_DATABASE_SUBJECT,
+            FLOW_EXECUTION_WAKE_FILE_INVALID.to_owned(),
+        ));
+    }
+    Ok(file.into())
 }
 
 #[cfg(unix)]
@@ -345,6 +428,9 @@ fn acquire_flow_execution_file_lock(
     let acquisition =
         signal.acquisition.lock().map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
     crate::secure_fs::create_private_file(&lock_path)?;
+    let wake_reader = open_flow_execution_lock_wake(&lock_path, OFlags::RDONLY, operation)?;
+    let wake = open_flow_execution_lock_wake(&lock_path, OFlags::WRONLY, operation)?;
+    drop(wake_reader);
     let lock = open(&lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
         .map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
     let acquired = match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
@@ -365,6 +451,7 @@ fn acquire_flow_execution_file_lock(
             signal.current_owner.store(owner, Ordering::Release);
             Ok(Some(FlowExecutionFileLock {
                 lock,
+                wake,
                 notification,
                 signal: Arc::clone(&signal),
                 owner,
@@ -391,6 +478,7 @@ fn acquire_flow_execution_driver_lock(
     .map(|lock| {
         lock.map(|file_lock| FlowExecutionDriverLock {
             lock: Some(file_lock.lock),
+            wake: Some(file_lock.wake),
             notification: Some(file_lock.notification),
             signal: file_lock.signal,
             owner: file_lock.owner,
@@ -412,6 +500,7 @@ fn acquire_flow_execution_decision_lock(
     .map(|lock| {
         lock.map(|file_lock| FlowExecutionDecisionLock {
             lock: Some(file_lock.lock),
+            wake: Some(file_lock.wake),
             notification: Some(file_lock.notification),
             signal: file_lock.signal,
             owner: file_lock.owner,
@@ -524,17 +613,14 @@ async fn wait_for_flow_execution_lock<T: Send + 'static>(
     watcher
         .watch(directory, RecursiveMode::NonRecursive)
         .map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
-    let mut peer_recheck = tokio::time::interval_at(
-        tokio::time::Instant::now() + FLOW_EXECUTION_PEER_LOCK_RECHECK_INTERVAL,
-        FLOW_EXECUTION_PEER_LOCK_RECHECK_INTERVAL,
-    );
+    let wake = open_flow_execution_lock_wake(&lock_path, rustix::fs::OFlags::RDONLY, operation)?;
+    let wake =
+        tokio::io::unix::AsyncFd::new(wake).map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
     loop {
         if let Some(lock) = acquire(&path, id)? {
             return Ok(lock);
         }
         tokio::select! {
-            biased;
-            _ = peer_recheck.tick() => {}
             changed = released.changed() => {
                 changed.map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
             }
@@ -543,6 +629,26 @@ async fn wait_for_flow_execution_lock<T: Send + 'static>(
                     Some(Ok(())) => (),
                     Some(Err(error)) => return Err(sql_err(operation, SQL_DATABASE_SUBJECT)(error)),
                     None => return Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable }),
+                }
+            }
+            ready = wake.readable() => {
+                let mut ready = ready.map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
+                let mut byte = [0];
+                match rustix::io::read(wake.get_ref(), &mut byte) {
+                    Ok(0) => {
+                        if let Some(lock) = acquire(&path, id)? {
+                            return Ok(lock);
+                        }
+                        match rustix::io::read(wake.get_ref(), &mut byte) {
+                            Ok(0) => return Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable }),
+                            Ok(_) => {}
+                            Err(rustix::io::Errno::AGAIN) => ready.clear_ready(),
+                            Err(error) => return Err(sql_err(operation, SQL_DATABASE_SUBJECT)(error)),
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(rustix::io::Errno::AGAIN) => ready.clear_ready(),
+                    Err(error) => return Err(sql_err(operation, SQL_DATABASE_SUBJECT)(error)),
                 }
             }
         }

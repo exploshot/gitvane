@@ -636,7 +636,7 @@ fn cancelled_peer_lock_waits_release_capacity() {
             .is_none()
     );
     let runtime =
-        tokio::runtime::Builder::new_current_thread().enable_time().build().expect("runtime");
+        tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
     runtime.block_on(async {
         for attempt in 0..CANCELLATION_ATTEMPTS {
             let mut wait = Box::pin(async {
@@ -686,7 +686,7 @@ fn live_peer_waits_do_not_block_unrelated_flow() {
     let store = store::open_peer_sql_store(directory.path()).expect("open waiting peer store");
     let mut peer = PeerLockHolder::start(directory.path());
     let runtime =
-        tokio::runtime::Builder::new_current_thread().enable_time().build().expect("runtime");
+        tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
     runtime.block_on(async {
         let mut stalled: Vec<FlowLockWait<'_>> = Vec::new();
         for attempt in 0..STALLED_PEER_WAITS {
@@ -741,7 +741,7 @@ fn peer_exit_releases_pending_driver_and_decision_waits() {
     let store = store::open_peer_sql_store(directory.path()).expect("open waiting peer store");
     let mut peer = PeerLockHolder::start(directory.path());
     let runtime =
-        tokio::runtime::Builder::new_current_thread().enable_time().build().expect("runtime");
+        tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
     runtime.block_on(async {
         let mut driver =
             Box::pin(store.wait_for_flow_execution_driver_lock(EXECUTION_ID.to_owned()));
@@ -765,34 +765,28 @@ fn peer_exit_releases_pending_driver_and_decision_waits() {
 
 #[cfg(unix)]
 #[test]
-fn flow_lock_waits_do_not_require_runtime_timer() {
+fn peer_flow_lock_waits_do_not_require_runtime_timer() {
     const EXECUTION_ID: &str = "00000000000000000000000000000001";
 
     let directory = scratch();
-    let first = store::open_peer_sql_store(directory.path()).expect("open first peer store");
-    let second = store::open_peer_sql_store(directory.path()).expect("open second peer store");
-    let driver = first
-        .try_lock_flow_execution_driver(EXECUTION_ID)
-        .expect("driver lock")
-        .expect("free driver lock");
-    let decision = first
-        .try_lock_flow_execution_decision(EXECUTION_ID)
-        .expect("decision lock")
-        .expect("free decision lock");
-    let runtime = tokio::runtime::Builder::new_current_thread().build().expect("runtime");
+    let store = store::open_peer_sql_store(directory.path()).expect("open waiting store");
+    let mut peer = PeerLockHolder::start(directory.path());
+    assert!(store.try_lock_flow_execution_driver(EXECUTION_ID).expect("peer driver").is_none());
+    assert!(store.try_lock_flow_execution_decision(EXECUTION_ID).expect("peer decision").is_none());
+    let runtime =
+        tokio::runtime::Builder::new_current_thread().enable_io().build().expect("runtime");
     runtime.block_on(async {
         let mut driver_wait =
-            Box::pin(second.wait_for_flow_execution_driver_lock(EXECUTION_ID.to_owned()));
+            Box::pin(store.wait_for_flow_execution_driver_lock(EXECUTION_ID.to_owned()));
         let mut decision_wait =
-            Box::pin(second.wait_for_flow_execution_decision_lock(EXECUTION_ID.to_owned()));
+            Box::pin(store.wait_for_flow_execution_decision_lock(EXECUTION_ID.to_owned()));
         std::future::poll_fn(|context| {
             assert!(driver_wait.as_mut().poll(context).is_pending());
             assert!(decision_wait.as_mut().poll(context).is_pending());
             Poll::Ready(())
         })
         .await;
-        drop(driver);
-        drop(decision);
+        peer.terminate();
         let (driver_lock, decision_lock) = tokio::join!(driver_wait, decision_wait);
         drop(driver_lock.expect("driver wait"));
         drop(decision_lock.expect("decision wait"));

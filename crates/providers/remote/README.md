@@ -30,8 +30,9 @@ handle available to a later waiter; only one caller observes the terminal result
 does not establish that remote workers have drained.
 
 `SshDaemonLauncher` starts an actually prepared daemon with `--serve-owned`, retains its stdin owner
-channel, continuously drains bounded output and supervises the direct SSH child. Starting it is not
-authenticated readiness. Explicit shutdown sends owner EOF and observes exit and pipe cleanup; a
+channel, continuously drains bounded output and supervises the direct SSH child. It requires the
+daemon to echo a fresh launch nonce after binding; unrelated shell output cannot signal readiness.
+Explicit shutdown sends owner EOF and observes exit and pipe cleanup; a
 forced exit or timeout reports uncertainty. Drop requests cleanup on the live Tokio runtime but
 cannot report completion. A timed-out observer leaves the supervisor responsible for reaping;
 there is no OS-level bounded-reaping guarantee.

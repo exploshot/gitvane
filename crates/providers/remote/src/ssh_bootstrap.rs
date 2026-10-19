@@ -15,6 +15,7 @@ use tokio::sync::oneshot;
 
 const SESSION_BYTES: usize = 16;
 const OBSERVER_LIMIT: Duration = Duration::from_secs(1800);
+const READY_LIMIT: Duration = Duration::from_secs(30);
 type Result<T> = std::result::Result<T, Error>;
 
 pub struct OwnedRemoteDaemon {
@@ -44,6 +45,11 @@ impl OwnedRemoteDaemon {
     }
     pub async fn wait_for_exit(&mut self) -> Result<Option<i32>> {
         self.launcher.wait_for_exit().await
+    }
+    async fn wait_ready(&mut self) -> Result<()> {
+        tokio::time::timeout(READY_LIMIT, self.launcher.wait_ready())
+            .await
+            .map_err(|_| Error::Timeout { phase: Phase::Launch })?
     }
     pub async fn shutdown(self) -> Result<SshLauncherExit> {
         let Self { launcher, receipt, secret, expected_version } = self;
@@ -181,7 +187,7 @@ async fn supervise_prepared(
             .await;
         }
     };
-    let owned = OwnedRemoteDaemon {
+    let mut owned = OwnedRemoteDaemon {
         launcher,
         receipt,
         secret,
@@ -196,6 +202,13 @@ async fn supervise_prepared(
     }
     if stop.requested() {
         return Err(stop_owner(owned, Error::Cancelled).await);
+    }
+    let ready = tokio::select! {
+        result = owned.wait_ready() => result,
+        _ = stop.cancelled() => Err(Error::Cancelled),
+    };
+    if let Err(primary) = ready {
+        return Err(stop_owner(owned, primary).await);
     }
     Ok(owned)
 }

@@ -556,6 +556,11 @@ impl PeerLockHolder {
         drop(self.stdin.take());
         assert!(self.child.wait().expect("peer exit").success());
     }
+
+    fn terminate(&mut self) {
+        self.child.kill().expect("kill peer lock holder");
+        assert!(!self.child.wait().expect("terminated peer exit").success());
+    }
 }
 
 #[cfg(unix)]
@@ -724,6 +729,38 @@ fn live_peer_waits_do_not_block_unrelated_flow() {
         drop(stalled);
     });
     peer.finish();
+}
+
+#[cfg(unix)]
+#[test]
+fn peer_exit_releases_pending_driver_and_decision_waits() {
+    const EXECUTION_ID: &str = "00000000000000000000000000000001";
+    const PEER_EXIT_DEADLINE: Duration = Duration::from_secs(5);
+
+    let directory = scratch();
+    let store = store::open_peer_sql_store(directory.path()).expect("open waiting peer store");
+    let mut peer = PeerLockHolder::start(directory.path());
+    let runtime =
+        tokio::runtime::Builder::new_current_thread().enable_time().build().expect("runtime");
+    runtime.block_on(async {
+        let mut driver =
+            Box::pin(store.wait_for_flow_execution_driver_lock(EXECUTION_ID.to_owned()));
+        let mut decision =
+            Box::pin(store.wait_for_flow_execution_decision_lock(EXECUTION_ID.to_owned()));
+        std::future::poll_fn(|context| {
+            assert!(driver.as_mut().poll(context).is_pending());
+            assert!(decision.as_mut().poll(context).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        peer.terminate();
+        let (driver_lock, decision_lock) =
+            tokio::time::timeout(PEER_EXIT_DEADLINE, async { tokio::join!(driver, decision) })
+                .await
+                .expect("peer exit left flow lock waits pending");
+        drop(driver_lock.expect("driver lock after peer exit"));
+        drop(decision_lock.expect("decision lock after peer exit"));
+    });
 }
 
 #[cfg(unix)]

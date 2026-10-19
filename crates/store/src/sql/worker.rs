@@ -245,6 +245,8 @@ const FLOW_EXECUTION_NO_LOCK_OWNER: u64 = 0;
 #[cfg(unix)]
 const FLOW_EXECUTION_LOCK_OWNER_STEP: u64 = 1;
 #[cfg(unix)]
+const FLOW_EXECUTION_PEER_LOCK_RECHECK_INTERVAL: Duration = Duration::from_millis(250);
+#[cfg(unix)]
 static FLOW_EXECUTION_LOCK_SIGNALS: OnceLock<
     Mutex<HashMap<PathBuf, Weak<FlowExecutionLockSignal>>>,
 > = OnceLock::new();
@@ -522,11 +524,17 @@ async fn wait_for_flow_execution_lock<T: Send + 'static>(
     watcher
         .watch(directory, RecursiveMode::NonRecursive)
         .map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
+    let mut peer_recheck = tokio::time::interval_at(
+        tokio::time::Instant::now() + FLOW_EXECUTION_PEER_LOCK_RECHECK_INTERVAL,
+        FLOW_EXECUTION_PEER_LOCK_RECHECK_INTERVAL,
+    );
     loop {
         if let Some(lock) = acquire(&path, id)? {
             return Ok(lock);
         }
         tokio::select! {
+            biased;
+            _ = peer_recheck.tick() => {}
             changed = released.changed() => {
                 changed.map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
             }

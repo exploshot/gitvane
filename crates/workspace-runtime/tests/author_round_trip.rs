@@ -1127,22 +1127,24 @@ fn stopping_live_flow_cancels_planning_author_review_and_checks() {
 
 async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
     let phases = [
-        (FlowNodeType::AgentsPlan, false, false),
-        (FlowNodeType::AgentsRun, false, false),
-        (FlowNodeType::AgentsReview, false, false),
-        (FlowNodeType::DeliveryIntegrate, false, false),
-        (FlowNodeType::DeliveryIntegrate, true, false),
+        (FlowNodeType::AgentsPlan, false, false, false),
+        (FlowNodeType::AgentsRun, false, false, false),
+        (FlowNodeType::AgentsReview, false, false, false),
+        (FlowNodeType::DeliveryIntegrate, false, false, false),
+        (FlowNodeType::DeliveryIntegrate, true, false, false),
         #[cfg(unix)]
-        (FlowNodeType::DeliveryIntegrate, false, true),
+        (FlowNodeType::DeliveryIntegrate, false, true, false),
+        #[cfg(unix)]
+        (FlowNodeType::DeliveryIntegrate, false, true, true),
     ];
     let definition = built_in_definition();
     let populated = phases
         .iter()
-        .filter(|(phase, _, _)| definition.nodes.iter().any(|node| node.kind == *phase))
+        .filter(|(phase, _, _, _)| definition.nodes.iter().any(|node| node.kind == *phase))
         .count();
     assert!(populated > 0);
     assert_eq!(populated, phases.len());
-    for (phase, contend_review_driver, inherit_review_driver) in phases {
+    for (phase, contend_review_driver, inherit_review_driver, preacquire_review_driver) in phases {
         let round_trip = reviewed_round_trip().await;
         let RoundTrip {
             repository_path, store, services, revised, author_run_ids, _scratch, ..
@@ -1186,7 +1188,9 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
             pause_published: AtomicBool::new(contend_review_driver || inherit_review_driver),
             decision_registered: Notify::new(),
             release_decision: Notify::new(),
-            pause_registered_decision: AtomicBool::new(contend_review_driver),
+            pause_registered_decision: AtomicBool::new(
+                contend_review_driver || preacquire_review_driver,
+            ),
             decision_blocked: Notify::new(),
         });
         let service = Arc::new(
@@ -1323,10 +1327,51 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
                 let approval_service = Arc::clone(&service);
                 let approval_id = review.id.clone();
                 let approval_revision = review.revision;
-                let approval = tokio::spawn(async move {
-                    approval_service.approve(approval_id, approval_revision).await
-                });
-                (review, approval)
+                let approval = if preacquire_review_driver {
+                    let lock = store
+                        .try_lock_flow_execution_driver(&review.id)
+                        .expect("pre-acquired review driver lock")
+                        .expect("review driver available after start");
+                    tokio::spawn(async move {
+                        approval_service
+                            .approve_with_driver_lock_for_test(approval_id, approval_revision, lock)
+                            .await
+                    })
+                } else {
+                    tokio::spawn(async move {
+                        approval_service.approve(approval_id, approval_revision).await
+                    })
+                };
+                if preacquire_review_driver {
+                    let mut approval = approval;
+                    tokio::time::timeout(FLOW_DEADLINE, async {
+                        tokio::select! {
+                            () = barrier.decision_registered.notified() => {}
+                            result = &mut approval => panic!("pre-acquired approval exited before post-lock validation: {result:?}"),
+                        }
+                    })
+                    .await
+                    .expect("pre-acquired approval registered driver");
+                    assert_eq!(
+                        store
+                            .get_flow_execution(review.id.clone())
+                            .await
+                            .expect("post-lock review"),
+                        review
+                    );
+                    #[cfg(unix)]
+                    rustix::fs::fstat(
+                        inherited_driver_descriptor
+                            .as_ref()
+                            .expect("inherited review driver descriptor"),
+                    )
+                    .expect("inherited review driver descriptor remains open");
+                    assert!(!approval.is_finished());
+                    barrier.release_decision.notify_one();
+                    (review, approval)
+                } else {
+                    (review, approval)
+                }
             };
             assert_waiting_review(&review, store.as_ref()).await;
             approval

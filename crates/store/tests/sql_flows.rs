@@ -545,6 +545,24 @@ const PEER_LOCK_HOLDER_READY: &str = "FLOW_LOCKS_HELD";
 const PEER_LOCK_HOLDER_RELEASED: &str = "OTHER_LOCK_RELEASED";
 #[cfg(unix)]
 const PEER_LOCK_HOLDER_RELEASE_COMMAND: u8 = 1;
+#[cfg(unix)]
+const PEER_LOCK_HOLDER_MISSED_WAKE: &str = "missed-wake";
+#[cfg(unix)]
+const PEER_LOCK_HOLDER_WAKE_MODE: &str = "NGG_FLOW_LOCK_HOLDER_WAKE_MODE";
+#[cfg(unix)]
+const PEER_LOCK_HOLDER_MISSED_WAKE_COMMAND: u8 = 2;
+#[cfg(unix)]
+const PEER_LOCK_HOLDER_MISSED_WAKE_RELEASED: &str = "FLOW_LOCKS_RELEASED_WITHOUT_WAKE";
+#[cfg(unix)]
+const PEER_LOCK_HOLDER_EOF_BEFORE_RELEASE: &str = "eof-before-release";
+#[cfg(unix)]
+const PEER_LOCK_HOLDER_CLOSE_WAKE_COMMAND: u8 = 3;
+#[cfg(unix)]
+const PEER_LOCK_HOLDER_RELEASE_AFTER_EOF_COMMAND: u8 = 4;
+#[cfg(unix)]
+const PEER_LOCK_HOLDER_WAKE_CLOSED: &str = "FLOW_LOCK_WAKE_WRITERS_CLOSED";
+#[cfg(unix)]
+const PEER_LOCK_HOLDER_LOCKS_RELEASED: &str = "FLOW_LOCKS_RELEASED_AFTER_EOF";
 
 #[cfg(unix)]
 struct PeerLockHolder {
@@ -556,9 +574,14 @@ struct PeerLockHolder {
 #[cfg(unix)]
 impl PeerLockHolder {
     fn start(directory: &Path) -> Self {
+        Self::start_with_mode(directory, None)
+    }
+
+    fn start_with_mode(directory: &Path, mode: Option<&str>) -> Self {
         let mut child = Command::new(std::env::current_exe().expect("test executable"))
             .args(["--exact", PEER_LOCK_HOLDER_TEST, "--nocapture"])
             .env(PEER_LOCK_HOLDER_DIRECTORY, directory)
+            .envs(mode.map(|value| (PEER_LOCK_HOLDER_WAKE_MODE, value)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -587,6 +610,33 @@ impl PeerLockHolder {
             .write_all(&[PEER_LOCK_HOLDER_RELEASE_COMMAND])
             .expect("release unrelated peer lock");
         self.read_marker(PEER_LOCK_HOLDER_RELEASED);
+    }
+
+    fn release_without_wake(&mut self) {
+        self.stdin
+            .as_mut()
+            .expect("peer input")
+            .write_all(&[PEER_LOCK_HOLDER_MISSED_WAKE_COMMAND])
+            .expect("release peer locks without wake");
+        self.read_marker(PEER_LOCK_HOLDER_MISSED_WAKE_RELEASED);
+    }
+
+    fn close_wake_before_release(&mut self) {
+        self.stdin
+            .as_mut()
+            .expect("peer input")
+            .write_all(&[PEER_LOCK_HOLDER_CLOSE_WAKE_COMMAND])
+            .expect("close peer wake writers");
+        self.read_marker(PEER_LOCK_HOLDER_WAKE_CLOSED);
+    }
+
+    fn release_after_eof(&mut self) {
+        self.stdin
+            .as_mut()
+            .expect("peer input")
+            .write_all(&[PEER_LOCK_HOLDER_RELEASE_AFTER_EOF_COMMAND])
+            .expect("release peer locks after EOF");
+        self.read_marker(PEER_LOCK_HOLDER_LOCKS_RELEASED);
     }
 
     fn finish(mut self) {
@@ -618,11 +668,11 @@ fn hold_peer_flow_locks() -> bool {
     };
     let directory = PathBuf::from(directory);
     let peer = store::open_peer_sql_store(&directory).expect("open peer lock holder");
-    let _driver = peer
+    let mut driver = peer
         .try_lock_flow_execution_driver(EXECUTION_ID)
         .expect("peer driver lock")
         .expect("free peer driver lock");
-    let _decision = peer
+    let mut decision = peer
         .try_lock_flow_execution_decision(EXECUTION_ID)
         .expect("peer decision lock")
         .expect("free peer decision lock");
@@ -630,16 +680,55 @@ fn hold_peer_flow_locks() -> bool {
         .try_lock_flow_execution_decision(OTHER_EXECUTION_ID)
         .expect("unrelated peer decision lock")
         .expect("free unrelated peer decision lock");
+    let retained_wake = if matches!(
+        std::env::var(PEER_LOCK_HOLDER_WAKE_MODE),
+        Ok(mode) if mode == PEER_LOCK_HOLDER_MISSED_WAKE
+    ) {
+        Some((
+            driver.duplicate_wake_for_test().expect("retain driver writer"),
+            decision.duplicate_wake_for_test().expect("retain decision writer"),
+        ))
+    } else {
+        None
+    };
     println!("{PEER_LOCK_HOLDER_READY}");
     std::io::stdout().flush().expect("flush peer readiness");
     let mut input = std::io::stdin();
     let mut command = [0];
     input.read_exact(&mut command).expect("release command");
-    assert_eq!(command, [PEER_LOCK_HOLDER_RELEASE_COMMAND]);
-    drop(unrelated);
-    println!("{PEER_LOCK_HOLDER_RELEASED}");
+    match command[0] {
+        PEER_LOCK_HOLDER_RELEASE_COMMAND => {
+            drop(unrelated);
+            println!("{PEER_LOCK_HOLDER_RELEASED}");
+        }
+        PEER_LOCK_HOLDER_MISSED_WAKE_COMMAND => {
+            assert!(retained_wake.is_some());
+            driver.suppress_wake_for_test();
+            decision.suppress_wake_for_test();
+            drop(driver);
+            drop(decision);
+            println!("{PEER_LOCK_HOLDER_MISSED_WAKE_RELEASED}");
+        }
+        PEER_LOCK_HOLDER_CLOSE_WAKE_COMMAND => {
+            assert!(matches!(
+                std::env::var(PEER_LOCK_HOLDER_WAKE_MODE),
+                Ok(mode) if mode == PEER_LOCK_HOLDER_EOF_BEFORE_RELEASE
+            ));
+            driver.close_wake_for_test();
+            decision.close_wake_for_test();
+            println!("{PEER_LOCK_HOLDER_WAKE_CLOSED}");
+            std::io::stdout().flush().expect("flush closed wake writers");
+            input.read_exact(&mut command).expect("release after EOF command");
+            assert_eq!(command, [PEER_LOCK_HOLDER_RELEASE_AFTER_EOF_COMMAND]);
+            drop(driver);
+            drop(decision);
+            println!("{PEER_LOCK_HOLDER_LOCKS_RELEASED}");
+        }
+        other => panic!("unexpected peer command: {other}"),
+    }
     std::io::stdout().flush().expect("flush peer release");
     input.read_to_end(&mut Vec::new()).expect("wait for peer shutdown");
+    drop(retained_wake);
     true
 }
 
@@ -828,6 +917,94 @@ fn peer_flow_lock_waits_do_not_require_runtime_timer() {
         drop(driver_lock.expect("driver wait"));
         drop(decision_lock.expect("decision wait"));
     });
+}
+
+#[cfg(unix)]
+#[test]
+fn peer_flow_lock_waits_recheck_after_missing_release_writes() {
+    const EXECUTION_ID: &str = "00000000000000000000000000000001";
+    const RECOVERY_DEADLINE: Duration = Duration::from_secs(5);
+
+    let directory = scratch();
+    let store = store::open_peer_sql_store(directory.path()).expect("open waiting store");
+    let mut peer =
+        PeerLockHolder::start_with_mode(directory.path(), Some(PEER_LOCK_HOLDER_MISSED_WAKE));
+    let runtime =
+        tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+    runtime.block_on(async {
+        let mut driver_wait =
+            Box::pin(store.wait_for_flow_execution_driver_lock(EXECUTION_ID.to_owned()));
+        let mut decision_wait =
+            Box::pin(store.wait_for_flow_execution_decision_lock(EXECUTION_ID.to_owned()));
+        std::future::poll_fn(|context| {
+            assert!(driver_wait.as_mut().poll(context).is_pending());
+            assert!(decision_wait.as_mut().poll(context).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        peer.release_without_wake();
+        let (driver_lock, decision_lock) = tokio::time::timeout(RECOVERY_DEADLINE, async {
+            tokio::join!(driver_wait, decision_wait)
+        })
+        .await
+        .expect("missing peer wake left waits pending");
+        drop(driver_lock.expect("driver lock after missed wake"));
+        drop(decision_lock.expect("decision lock after missed wake"));
+    });
+    peer.finish();
+}
+
+#[cfg(unix)]
+#[test]
+fn peer_flow_lock_eof_retries_until_contending_holder_releases() {
+    const EXECUTION_ID: &str = "00000000000000000000000000000001";
+    const EOF_DEADLINE: Duration = Duration::from_secs(5);
+
+    let directory = scratch();
+    let store = store::open_peer_sql_store(directory.path()).expect("open waiting store");
+    let mut peer = PeerLockHolder::start_with_mode(
+        directory.path(),
+        Some(PEER_LOCK_HOLDER_EOF_BEFORE_RELEASE),
+    );
+    let driver_eof =
+        store.observe_flow_execution_driver_eof_for_test(EXECUTION_ID).expect("observe driver EOF");
+    let decision_eof = store
+        .observe_flow_execution_decision_eof_for_test(EXECUTION_ID)
+        .expect("observe decision EOF");
+    let runtime =
+        tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+    runtime.block_on(async {
+        let mut driver_wait =
+            Box::pin(store.wait_for_flow_execution_driver_lock(EXECUTION_ID.to_owned()));
+        let mut decision_wait =
+            Box::pin(store.wait_for_flow_execution_decision_lock(EXECUTION_ID.to_owned()));
+        std::future::poll_fn(|context| {
+            assert!(driver_wait.as_mut().poll(context).is_pending());
+            assert!(decision_wait.as_mut().poll(context).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        peer.close_wake_before_release();
+        tokio::time::timeout(EOF_DEADLINE, async {
+            tokio::join!(driver_eof.notified(), decision_eof.notified());
+        })
+        .await
+        .expect("waits did not observe peer writer EOF");
+        std::future::poll_fn(|context| {
+            assert!(driver_wait.as_mut().poll(context).is_pending());
+            assert!(decision_wait.as_mut().poll(context).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        peer.release_after_eof();
+        let (driver_lock, decision_lock) =
+            tokio::time::timeout(EOF_DEADLINE, async { tokio::join!(driver_wait, decision_wait) })
+                .await
+                .expect("released peer locks left EOF waits pending");
+        drop(driver_lock.expect("driver lock after EOF"));
+        drop(decision_lock.expect("decision lock after EOF"));
+    });
+    peer.finish();
 }
 
 #[test]

@@ -427,7 +427,17 @@ impl FlowService {
             return self.resume(id, expected_revision).await;
         }
         let lock = self.lock_checkpoint_driver(&id, &current).await?;
-        self.approve_with_driver_lock(id, expected_revision, lock, decision).await
+        self.approve_with_driver_lock(id, expected_revision, lock, Some(decision)).await
+    }
+
+    #[cfg(feature = "test-support")]
+    pub async fn approve_with_driver_lock_for_test(
+        &self,
+        id: String,
+        expected_revision: u64,
+        lock: store::FlowExecutionDriverLock,
+    ) -> Result<FlowExecution> {
+        self.approve_with_driver_lock(id, expected_revision, lock, None).await
     }
 
     async fn approve_with_driver_lock(
@@ -435,7 +445,7 @@ impl FlowService {
         id: String,
         expected_revision: u64,
         lock: store::FlowExecutionDriverLock,
-        decision: store::FlowExecutionDecisionLock,
+        decision: Option<store::FlowExecutionDecisionLock>,
     ) -> Result<FlowExecution> {
         let mut driver = register_driver(&id, lock)?;
         #[cfg(feature = "test-support")]

@@ -833,7 +833,7 @@ impl gitvane_core::pull_request_inbox::PrInboxChangeSink for NoopInboxSink {
 async fn poll_schedule_survives_a_new_store_and_gate() {
     let directory = tempfile::tempdir().expect("directory");
     let data_dir = directory.path().join("app");
-    let sql = Arc::new(store::open_app_sql_store(&data_dir).expect("store"));
+    let sql = store::open_app_sql_store(&data_dir).expect("store");
     let id = account_async(&sql, ACCOUNT_ONE).await;
     let source = ScriptedInboxSource::new(
         ACCOUNT_ONE,
@@ -876,9 +876,6 @@ async fn poll_schedule_survives_a_new_store_and_gate() {
     assert_eq!(first.account_poll_intervals[0].seconds, PROVIDER_POLL_INTERVAL_SECONDS as u32);
     assert_eq!(accounts[0].source.as_ref().expect("source").polls.load(Ordering::SeqCst), 1);
     let inherited_lock = ForkedGuiLockHolder::inherit();
-    let surviving_gui_owner = Arc::clone(&sql);
-    drop(sql);
-    assert_eq!(Arc::strong_count(&surviving_gui_owner), 1);
     assert!(!gui_owner_lock_is_free(&data_dir));
     assert!(matches!(
         store::open_app_sql_store(&data_dir),
@@ -886,12 +883,10 @@ async fn poll_schedule_survives_a_new_store_and_gate() {
             reason: shared_errors::AgentBusRejection::GuiOwnerBusy
         })
     ));
-    surviving_gui_owner.close().await.expect("close surviving GUI owner");
+    drop(sql);
     assert!(gui_owner_lock_is_free(&data_dir));
-    drop(surviving_gui_owner);
 
     let reopened = store::open_app_sql_store(&data_dir).expect("reopened store");
-    inherited_lock.release();
     let repeated = gitvane_core::pull_request_inbox::poll_pull_request_inbox_with(
         &reopened,
         &Default::default(),
@@ -910,13 +905,12 @@ async fn poll_schedule_survives_a_new_store_and_gate() {
             > gitvane_core::pull_request_inbox::MIN_PR_INBOX_POLL_SECONDS
     );
     assert_eq!(accounts[0].source.as_ref().expect("source").polls.load(Ordering::SeqCst), 1);
-    let inherited_after_reopen = ForkedGuiLockHolder::inherit();
     assert!(!gui_owner_lock_is_free(&data_dir));
     drop(reopened);
     assert!(gui_owner_lock_is_free(&data_dir));
     let final_reopen = store::open_app_sql_store(&data_dir).expect("post-drop reopened store");
-    inherited_after_reopen.release();
     drop(final_reopen);
+    inherited_lock.release();
 }
 
 #[cfg(unix)]

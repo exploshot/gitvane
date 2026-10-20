@@ -249,7 +249,7 @@ async fn account_poll_claims_persist_and_serialize_across_store_handles() {
         .expect("extended schedule");
     assert_eq!(extended, BASE_TIMESTAMP + EXTENDED_POLL_SECONDS);
     drop(peer);
-    drop(first);
+    first.close().await.expect("close first owner");
 
     let reopened = store::open_app_sql_store(directory.path()).expect("reopened store");
     let delayed = reopened

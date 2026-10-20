@@ -25,25 +25,19 @@ fn insert_grant(connection: &rusqlite::Connection, identity: &str) {
         .unwrap();
 }
 
-#[test]
-fn grants_survive_reopen_are_upserted_and_are_isolated_by_grantee() {
+#[tokio::test]
+async fn grants_survive_reopen_are_upserted_and_are_isolated_by_grantee() {
     let root = tempfile::tempdir().unwrap();
-    {
-        let store = open_app_sql_store(root.path()).unwrap();
-        record_authorized_repository(&store, DurableGrantee::Gui, "directory:1:2", "/repo/one")
-            .unwrap();
-        record_authorized_repository(&store, DurableGrantee::Gui, "directory:3:4", "/repo/two")
-            .unwrap();
-        record_authorized_repository(
-            &store,
-            DurableGrantee::Gui,
-            "directory:1:2",
-            "/repo/one-updated",
-        )
+    let first = open_app_sql_store(root.path()).unwrap();
+    record_authorized_repository(&first, DurableGrantee::Gui, "directory:1:2", "/repo/one")
         .unwrap();
-        record_authorized_repository(&store, DurableGrantee::Cli, "directory:1:2", "/repo/cli")
-            .unwrap();
-    }
+    record_authorized_repository(&first, DurableGrantee::Gui, "directory:3:4", "/repo/two")
+        .unwrap();
+    record_authorized_repository(&first, DurableGrantee::Gui, "directory:1:2", "/repo/one-updated")
+        .unwrap();
+    record_authorized_repository(&first, DurableGrantee::Cli, "directory:1:2", "/repo/cli")
+        .unwrap();
+    first.close().await.expect("close first owner");
     let store = open_app_sql_store(root.path()).unwrap();
     let gui = load_authorized_repositories(&store, DurableGrantee::Gui).unwrap();
     assert_eq!(gui.grants.len(), 2);
@@ -66,14 +60,13 @@ fn grants_survive_reopen_are_upserted_and_are_isolated_by_grantee() {
     );
 }
 
-#[test]
-fn corrupt_gui_rows_recover_without_authorizing_or_deleting_valid_rows() {
+#[tokio::test]
+async fn corrupt_gui_rows_recover_without_authorizing_or_deleting_valid_rows() {
     let root = tempfile::tempdir().unwrap();
-    {
-        let store = open_app_sql_store(root.path()).unwrap();
-        record_authorized_repository(&store, DurableGrantee::Gui, "directory:1:2", "/repo/good")
-            .unwrap();
-    }
+    let first = open_app_sql_store(root.path()).unwrap();
+    record_authorized_repository(&first, DurableGrantee::Gui, "directory:1:2", "/repo/good")
+        .unwrap();
+    first.close().await.expect("close first owner");
     let connection = rusqlite::Connection::open(sql_database_path(root.path())).unwrap();
     connection.execute(
         "INSERT INTO durable_authorized_repositories (grantee, record_key, payload) VALUES (?1, ?2, ?3)",

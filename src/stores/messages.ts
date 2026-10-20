@@ -70,6 +70,8 @@ export function groupMessageRows(items: Message[]): MessageRow[] {
       && candidate.item.detail === item.detail
       && candidate.item.failure?.kind === item.failure?.kind
       && candidate.item.action?.label === item.action?.label
+      && candidate.item.action?.run === item.action?.run
+      && candidate.item.action?.disabled === item.action?.disabled
       && candidate.item.failure?.provider === item.failure?.provider
       && candidate.item.failure?.repository === item.failure?.repository
       && candidate.item.timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)

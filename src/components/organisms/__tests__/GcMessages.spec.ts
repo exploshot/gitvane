@@ -101,35 +101,44 @@ it('keeps inspection recovery separate from a lazy Worktrees failure', async () 
   expect(retry).toHaveBeenCalledOnce()
 })
 
-it('runs each grouped recovery once for its own key', async () => {
+it('runs one shared recovery once and keeps same-label recoveries separate', async () => {
   const pinia = createPinia()
   const messages = useMessagesStore(pinia)
   const refreshFirst = vi.fn(async () => {})
   const refreshSecond = vi.fn(async () => {})
   const reopen = vi.fn(async () => {})
+  const sharedRefresh = { label: WORKTREE_COPY.refresh, run: refreshFirst }
   const common = { failure: { kind: 'worktree-inspection', repository: '/repo' },
     severity: 'error' as const, source: WORKTREE_COPY.heading, text: 'Inspection failed' }
   messages.add({ ...common, key: 'first', identity: { kind: 'worktree-inspection', subject: 'first' },
-    action: { label: WORKTREE_COPY.refresh, run: refreshFirst } })
+    action: sharedRefresh })
   messages.add({ ...common, key: 'second', identity: { kind: 'worktree-inspection', subject: 'second' },
-    action: { label: WORKTREE_COPY.refresh, run: refreshSecond } })
+    action: sharedRefresh })
   messages.add({ ...common, key: 'third', identity: { kind: 'worktree-inspection', subject: 'third' },
+    action: { label: WORKTREE_COPY.refresh, run: refreshSecond } })
+  messages.add({ ...common, key: 'fourth', identity: { kind: 'worktree-inspection', subject: 'fourth' },
     action: { label: 'Reopen', run: reopen } })
   const wrapper = mount(GcMessages, { global: { plugins: [pinia] }, attachTo: document.body })
   await wrapper.get('[data-ui="messages.trigger"]').trigger('click')
   await nextTick()
   const rows = document.body.querySelectorAll<HTMLElement>('[data-ui="messages.item"]')
-  expect(rows).toHaveLength(2)
-  const refreshRow = [...rows].find(row => row.querySelector('[data-ui="messages.action"]')?.textContent === WORKTREE_COPY.refresh)
-  expect(refreshRow).toBeDefined()
-  refreshRow?.querySelector<HTMLButtonElement>('[data-ui="messages.action"]')?.click()
+  expect(rows).toHaveLength(3)
+  const sharedRow = [...rows].find(row => row.textContent?.includes('2×'))
+  expect(sharedRow?.querySelector('[data-ui="messages.action"]')?.textContent).toBe(WORKTREE_COPY.refresh)
+  sharedRow?.querySelector<HTMLButtonElement>('[data-ui="messages.action"]')?.click()
   await flushPromises()
   expect(refreshFirst).toHaveBeenCalledOnce()
-  expect(refreshSecond).toHaveBeenCalledOnce()
+  expect(refreshSecond).not.toHaveBeenCalled()
   expect(reopen).not.toHaveBeenCalled()
-  refreshRow?.querySelector<HTMLButtonElement>('[data-ui="messages.dismiss"]')?.click()
+  const separateRow = [...rows].find(row => row !== sharedRow
+    && row.querySelector('[data-ui="messages.action"]')?.textContent === WORKTREE_COPY.refresh)
+  expect(separateRow).toBeDefined()
+  separateRow?.querySelector<HTMLButtonElement>('[data-ui="messages.action"]')?.click()
+  await flushPromises()
+  expect(refreshSecond).toHaveBeenCalledOnce()
+  sharedRow?.querySelector<HTMLButtonElement>('[data-ui="messages.dismiss"]')?.click()
   await nextTick()
-  expect(messages.items.map(item => item.key)).toEqual(['third'])
+  expect(messages.items.map(item => item.key)).toEqual(['third', 'fourth'])
 })
 
 it('names the failed workspace session operation and exposes its cause', async () => {

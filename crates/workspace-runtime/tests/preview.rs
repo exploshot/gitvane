@@ -3644,7 +3644,9 @@ async fn startup_reconciles_registered_vm_share_before_preview_session() {
         open_app_sql_store(fixture._data.path()),
         Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy })
     ));
-    fixture.store.close().await.expect("close owner");
+    let owner = Arc::downgrade(&fixture.store);
+    drop(fixture.store);
+    assert_eq!(owner.strong_count(), 0);
     let reopened = Arc::new(open_app_sql_store(fixture._data.path()).expect("reopen"));
     let service = PreviewService::with_launcher_and_clock(
         Arc::clone(&reopened),

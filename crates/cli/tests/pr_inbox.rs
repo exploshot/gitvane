@@ -11,8 +11,6 @@ use shared_types::saved_pr_view_ipc::SavedPrViewInput;
 use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::future::Future;
-#[cfg(unix)]
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -53,55 +51,6 @@ fn gui_owner_lock_is_free(data_dir: &Path) -> bool {
         }
         Err(rustix::io::Errno::WOULDBLOCK) => false,
         Err(error) => panic!("GUI owner probe failed: {error}"),
-    }
-}
-
-#[cfg(unix)]
-struct ForkedGuiLockHolder {
-    child: libc::pid_t,
-    release: Option<OwnedFd>,
-}
-
-#[cfg(unix)]
-impl ForkedGuiLockHolder {
-    fn inherit() -> Self {
-        let mut descriptors = [0; 2];
-        assert_eq!(unsafe { libc::pipe(descriptors.as_mut_ptr()) }, 0);
-        let read = unsafe { OwnedFd::from_raw_fd(descriptors[0]) };
-        let release = unsafe { OwnedFd::from_raw_fd(descriptors[1]) };
-        let child = unsafe { libc::fork() };
-        if child == 0 {
-            unsafe {
-                libc::close(release.as_raw_fd());
-                let mut signal = 0_u8;
-                let received = libc::read(read.as_raw_fd(), (&mut signal as *mut u8).cast(), 1);
-                libc::_exit(if received == 0 { 0 } else { 1 });
-            }
-        }
-        assert!(child > 0);
-        drop(read);
-        Self { child, release: Some(release) }
-    }
-
-    fn release(mut self) {
-        drop(self.release.take());
-        let mut status = 0;
-        let child = self.child;
-        let reaped = unsafe { libc::waitpid(child, &mut status, 0) };
-        self.child = 0;
-        assert_eq!(reaped, child);
-        assert_eq!(status, 0);
-    }
-}
-
-#[cfg(unix)]
-impl Drop for ForkedGuiLockHolder {
-    fn drop(&mut self) {
-        self.release = None;
-        if self.child > 0 {
-            let mut status = 0;
-            unsafe { libc::waitpid(self.child, &mut status, 0) };
-        }
     }
 }
 
@@ -833,7 +782,7 @@ impl gitvane_core::pull_request_inbox::PrInboxChangeSink for NoopInboxSink {
 async fn poll_schedule_survives_a_new_store_and_gate() {
     let directory = tempfile::tempdir().expect("directory");
     let data_dir = directory.path().join("app");
-    let sql = store::open_app_sql_store(&data_dir).expect("store");
+    let sql = Arc::new(store::open_app_sql_store(&data_dir).expect("store"));
     let id = account_async(&sql, ACCOUNT_ONE).await;
     let source = ScriptedInboxSource::new(
         ACCOUNT_ONE,
@@ -875,7 +824,10 @@ async fn poll_schedule_survives_a_new_store_and_gate() {
     assert_eq!(first.account_poll_intervals[0].connection_id, ACCOUNT_ONE);
     assert_eq!(first.account_poll_intervals[0].seconds, PROVIDER_POLL_INTERVAL_SECONDS as u32);
     assert_eq!(accounts[0].source.as_ref().expect("source").polls.load(Ordering::SeqCst), 1);
-    let inherited_lock = ForkedGuiLockHolder::inherit();
+    let surviving_owner = Arc::clone(&sql);
+    assert_eq!(Arc::strong_count(&sql), 2);
+    drop(sql);
+    assert_eq!(Arc::strong_count(&surviving_owner), 1);
     assert!(!gui_owner_lock_is_free(&data_dir));
     assert!(matches!(
         store::open_app_sql_store(&data_dir),
@@ -883,8 +835,9 @@ async fn poll_schedule_survives_a_new_store_and_gate() {
             reason: shared_errors::AgentBusRejection::GuiOwnerBusy
         })
     ));
-    drop(sql);
+    surviving_owner.close().await.expect("close surviving GUI owner");
     assert!(gui_owner_lock_is_free(&data_dir));
+    drop(surviving_owner);
 
     let reopened = store::open_app_sql_store(&data_dir).expect("reopened store");
     let repeated = gitvane_core::pull_request_inbox::poll_pull_request_inbox_with(
@@ -910,7 +863,7 @@ async fn poll_schedule_survives_a_new_store_and_gate() {
     assert!(gui_owner_lock_is_free(&data_dir));
     let final_reopen = store::open_app_sql_store(&data_dir).expect("post-drop reopened store");
     drop(final_reopen);
-    inherited_lock.release();
+    assert!(gui_owner_lock_is_free(&data_dir));
 }
 
 #[cfg(unix)]

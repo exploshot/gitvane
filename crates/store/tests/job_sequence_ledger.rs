@@ -13,7 +13,9 @@ const STRESS_KEY_COUNT: usize = 1_024;
 const STRESS_KEY_BYTES: usize = 256;
 const STRESS_DATABASE_BYTES: u64 = 64 * 1_024;
 const HISTORY_PAGE_LIMIT: i64 = 32_768;
-const OVERFLOW_KEY_BYTES: usize = 257;
+const MAX_JOB_QUERY_KEY_BYTES: usize = 256;
+const REPOSITORY_DIGEST_BYTES: usize = 64;
+const REPOSITORY_SCOPE_PREFIX: &str = "repository:";
 const LEDGER_DIRECTORY: &str = "job-sequences";
 const CURRENT_FILE: &str = "sequences.sqlite";
 const HISTORY_FILE: &str = "sequence_history.sqlite";
@@ -188,18 +190,25 @@ fn repeated_eviction_keeps_the_greatest_historical_sequence() {
 
 #[test]
 fn overlong_query_key_is_refused_before_mutating_the_ledger() {
-    let mut ledger = JobSequenceLedger::with_capacity(1).unwrap();
+    let mut ledger = JobSequenceLedger::with_capacity(TEST_MARK_CAPACITY).unwrap();
     assert_eq!(ledger.history_page_limit().unwrap(), HISTORY_PAGE_LIMIT);
     ledger.put(FIRST_KEY, 1).unwrap();
-    let large_key = "k".repeat(OVERFLOW_KEY_BYTES);
-    match ledger.put(&large_key, 2) {
+    let maximum_key = format!(
+        "{REPOSITORY_SCOPE_PREFIX}{}:{}",
+        "0".repeat(REPOSITORY_DIGEST_BYTES),
+        "k".repeat(MAX_JOB_QUERY_KEY_BYTES)
+    );
+    ledger.put(&maximum_key, 2).unwrap();
+    let large_key = format!("{maximum_key}k");
+    match ledger.put(&large_key, 3) {
         Err(Error::Validation { .. }) => {}
         other => panic!("expected a typed key length error, got {other:?}"),
     }
     assert_eq!(ledger.history_mark_count().unwrap(), 0);
     assert_eq!(ledger.get(FIRST_KEY).unwrap(), Some(1));
+    assert_eq!(ledger.get(&maximum_key).unwrap(), Some(2));
     assert_eq!(ledger.get(&large_key).unwrap(), None);
-    assert_eq!(ledger.max_sequence().unwrap(), 1);
+    assert_eq!(ledger.max_sequence().unwrap(), 2);
 }
 
 #[test]

@@ -53,7 +53,11 @@ const DATABASE_FILE: &str = "sequences.sqlite";
 const HISTORY_FILE: &str = "sequence_history.sqlite";
 const LEDGER_DIRECTORY: &str = "job-sequences";
 const MARK_CAPACITY: usize = 131_072;
-const MAX_QUERY_KEY_BYTES: usize = 256;
+const MAX_JOB_QUERY_KEY_BYTES: usize = 256;
+const REPOSITORY_SEQUENCE_SCOPE: &str = "repository:";
+const SHA256_HEX_BYTES: usize = 64;
+const MAX_QUERY_KEY_BYTES: usize =
+    REPOSITORY_SEQUENCE_SCOPE.len() + SHA256_HEX_BYTES + 1 + MAX_JOB_QUERY_KEY_BYTES;
 const HIGH_WATER_SINGLETON: i64 = 1;
 const DATABASE_PAGE_BYTES: i64 = 4_096;
 const MAX_DATABASE_PAGES: i64 = 32_768;
@@ -86,6 +90,7 @@ pub struct JobSequenceLedger {
     history_marks: i64,
     #[cfg(feature = "test-support")]
     fail_next_write: bool,
+    #[cfg(feature = "test-fixtures")]
     directory: PathBuf,
     _owned_directory: Option<TempDir>,
 }
@@ -147,6 +152,7 @@ impl JobSequenceLedger {
             history_marks,
             #[cfg(feature = "test-support")]
             fail_next_write: false,
+            #[cfg(feature = "test-fixtures")]
             directory,
             _owned_directory: owned,
         })

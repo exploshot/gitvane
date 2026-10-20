@@ -208,6 +208,7 @@ const EVICTION_QUERY: &str = "gitvane:eviction-trigger";
 const EVICTION_CAPACITY: usize = 1;
 const EVICTION_RESULT_BYTES: usize = 1024;
 const SEQUENCE_MARK_CAPACITY: usize = 256;
+const MAX_QUERY_KEY_BYTES: usize = 256;
 const PREVIOUS_LEDGER_MARK_CAPACITY: usize = 65_536;
 const DISTINCT_QUERY_PREFIX: &str = "gitvane:distinct-sequence-";
 const SCOPED_QUERY: &str = "gitvane:scoped-job";
@@ -2149,6 +2150,15 @@ async fn per_key_ledger_rejects_a_non_increasing_read_sequence() {
             ..
         })
     ));
+
+    let repository = PathBuf::from("/repository/owner");
+    let maximum_query_key = "k".repeat(MAX_QUERY_KEY_BYTES);
+    let scoped = JobId { query_key: maximum_query_key, sequence: issue_job_sequence().unwrap() };
+    scheduler
+        .run(GitOperationKind::Read, Some(repository), Some(scoped.clone()), |_| Ok(()))
+        .await
+        .unwrap();
+    assert!(matches!(scheduler.poll(&scoped).unwrap().phase, JobPhase::Succeeded));
 }
 
 #[tokio::test]

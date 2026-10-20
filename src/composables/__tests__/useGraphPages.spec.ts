@@ -263,13 +263,18 @@ describe('history snapshot paging', () => {
     expect(messages.items.map(item => item.id)).toEqual([retained.id])
     expect(backgroundTasks.failures.map(item => item.id)).toEqual([failureId])
   })
-  it('retires a retained graph failure Retry when its last owner unmounts', async () => {
-    const { pages } = setup()
+  it('retires a graph Retry on unmount and recovers a fresh failure after reopening', async () => {
+    const { repository, pages } = setup()
     const messages = useMessagesStore()
+    const backgroundTasks = useBackgroundTasksStore()
     getCommitGraphPage.mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'First read failed' } })
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'Second read failed' } })
+      .mockResolvedValueOnce(respond(page([node(1)], null)))
     expect(await pages.loadMore()).toBe(false)
     expect(messages.items).toHaveLength(1)
+    expect(backgroundTasks.failures).toHaveLength(1)
     const failed = messages.items[0]!
+    const firstFailureId = backgroundTasks.failures[0]!.id
     expect(failed.action?.disabled?.()).toBe(false)
     const toast = useToastStore().items.find(item => item.key === failed.key)
     expect(toast?.action).toBeDefined()
@@ -280,6 +285,30 @@ describe('history snapshot paging', () => {
     expect(useToastStore().items.find(item => item.key === failed.key)?.action).toBeUndefined()
     await messages.act(failed.id)
     expect(getCommitGraphPage).toHaveBeenCalledTimes(1)
+
+    repository.repoPath = '/other-repo'
+    repository.activeTabId = 'other-tab'
+    setup([], '/other-repo')
+    scopes.at(-1)?.stop()
+    repository.activeTabId = 'reopened-tab'
+    const reopened = setup([], '/repo').pages
+    expect(messages.items.find(item => item.id === failed.id)?.action).toBeUndefined()
+    expect(await reopened.loadMore()).toBe(false)
+    expect(messages.items).toHaveLength(2)
+    expect(backgroundTasks.failures).toHaveLength(2)
+    const reopenedFailure = messages.items.find(item => item.text === 'Second read failed')
+    const reopenedBackground = backgroundTasks.failures.find(item => item.message === 'Second read failed')
+    expect(reopenedFailure).toBeDefined()
+    expect(reopenedBackground).toBeDefined()
+    expect(reopenedFailure?.id).not.toBe(failed.id)
+    expect(reopenedFailure?.key).not.toBe(failed.key)
+    expect(reopenedFailure?.action?.disabled?.()).toBe(false)
+    await messages.act(reopenedFailure!.id)
+    expect(getCommitGraphPage).toHaveBeenCalledTimes(3)
+    expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(1).sha])
+    expect(messages.items.map(item => item.id)).toEqual([failed.id])
+    expect(backgroundTasks.failures.map(item => item.id)).toEqual([firstFailureId])
+    expect(backgroundTasks.failures.some(item => item.id === reopenedBackground?.id)).toBe(false)
   })
   it('keeps a retained graph Retry while another owner for the repository is live', async () => {
     const { pages } = setup()

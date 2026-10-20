@@ -804,19 +804,23 @@ async fn route_word_owner_and_repository_names_are_redacted_in_observation_endpo
 async fn canonical_repository_route_is_preserved_in_observation_endpoint() {
     let _observation_lock = OBSERVATION_TEST_LOCK.lock().await;
     let scope = github_scope("canonical-observation");
-    let transport = ScriptedTransport::new(vec![reply(StatusCode::OK, "{}", &[])]);
+    let transport = ScriptedTransport::new(vec![
+        reply(StatusCode::OK, "{}", &[]),
+        reply(StatusCode::OK, "{}", &[]),
+    ]);
     let api = client(&scope, transport.clone());
+    let route = ["repositories", "42", "pulls", "59", "files"];
     let (subscriber, observations) = observation_channel();
+    api.get(&route).with_subscriber(tracing::Dispatch::none()).await.unwrap();
+    assert_eq!(transport.request_count(), 1);
     tracing::callsite::rebuild_interest_cache();
-    let call = tokio::spawn(async move {
-        api.get(&["repositories", "42", "pulls", "59", "files"]).with_subscriber(subscriber).await
-    });
+    let call = tokio::spawn(async move { api.get(&route).with_subscriber(subscriber).await });
     let (captured, result) = captured_observations(observations, 1, call).await;
     result.unwrap();
     assert!(
         captured.iter().any(|field| field.contains("/repositories/{value}/pulls/{value}/files"))
     );
-    transport.assert_exhausted(1);
+    transport.assert_exhausted(2);
 }
 
 async fn fetch_and_commit(client: &ApiClient) -> ConditionalOutcome {

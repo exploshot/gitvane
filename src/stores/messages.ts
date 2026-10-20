@@ -73,6 +73,7 @@ function sameMessageAction(previous: MessageInput['action'], incoming: MessageIn
 
 function sameOperationAction(previous: MessageInput['action'], incoming: MessageInput['action']): boolean {
   if (previous === undefined || incoming === undefined) return true
+  if (previous.label !== incoming.label) return false
   if (previous.identity !== undefined && incoming.identity !== undefined) {
     return previous.identity === incoming.identity
   }
@@ -157,23 +158,23 @@ export const useMessagesStore = defineStore('messages', () => {
     const timestamp = Date.now()
     const identity = failureIdentity(input)
     const scoped = input.identity !== undefined || input.failure !== undefined || input.severity === 'error'
-    const previous = items.value.find(item => {
-      const sameIdentity = scoped
-        ? item.identity.kind === identity.kind && item.identity.subject === identity.subject
-          && sameFailureScope(item, input)
-          || input.identity === undefined && input.failure === undefined && item.key === input.key
-        : item.key === input.key && timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS
-      return sameIdentity && item.severity === input.severity
-        && item.source === input.source && item.text === input.text
-        && item.detail === input.detail && item.action?.label === input.action?.label
-        && sameOperationAction(item.action, input.action)
-    })
+    const previous = items.value.find(item => (scoped
+      ? item.identity.kind === identity.kind && item.identity.subject === identity.subject
+        && sameFailureScope(item, input)
+        || input.identity === undefined && input.failure === undefined && item.key === input.key
+      : item.key === input.key && timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
+      && sameOperationAction(item.action, input.action))
     if (previous !== undefined) {
+      const sameFailureCode = previous.failure?.code === input.failure?.code
       previous.count += 1
       previous.timestamp = timestamp
       previous.read = false
+      previous.text = input.text
+      previous.detail = input.detail
       previous.failure = input.failure
-      previous.action = input.action
+      previous.severity = input.severity
+      if (input.failure === undefined || previous.source === MESSAGE_COPY.operationSource) previous.source = input.source
+      previous.action = input.action ?? (sameFailureCode ? previous.action : undefined)
       previous.onDismiss = input.onDismiss
       previous.identity = identity
       items.value = [...items.value.filter(item => item.id !== previous.id), previous]

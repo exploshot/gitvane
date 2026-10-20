@@ -130,6 +130,7 @@ fn exercise_jira_action(
         },
     )
     .expect("Jira binding");
+    crate::common::close_gui_owner(&sql, data.path());
     drop(sql);
 
     let (origin, request) = local_stub(success_response);
@@ -173,6 +174,7 @@ fn fresh_cli_process_reads_credentials_after_unavailable_attempt() {
         },
     )
     .expect("Jira binding");
+    crate::common::close_gui_owner(&sql, data.path());
     drop(sql);
 
     let arguments = ["issue", "jira", "transitions", "--connection-id", CONNECTION_ID, ISSUE_ID];

@@ -57,7 +57,7 @@ fn fixture() -> StackFixture {
     let repository = common::repository();
     let data_dir = tempfile::tempdir().unwrap();
     let store = store::open_app_sql_store(data_dir.path()).unwrap();
-    tokio::runtime::Runtime::new().unwrap().block_on(store.close()).unwrap();
+    common::close_gui_owner(&store, data_dir.path());
     drop(store);
     let trunk = repository.repo.head().unwrap().shorthand().unwrap().to_owned();
     let parent = repository.repo.find_commit(repository.head).unwrap();
@@ -223,6 +223,9 @@ fn dropped_changes_can_be_listed_and_reviewed() {
             .await
             .unwrap();
     });
+    runtime.block_on(store.close()).unwrap();
+    #[cfg(unix)]
+    assert!(common::gui_owner_lock_is_free(data));
     drop(store);
     let (exit, listed) = invoke(data, repo, &["stack", "dropped", "list", STACK_ID]);
     assert_eq!(exit, 0, "{listed}");
@@ -527,7 +530,9 @@ fn merged_upstream_can_be_confirmed_as_a_new_parent() {
 fn import_preview_confirmation_and_stale_snapshot_are_enforced() {
     let repository = common::repository();
     let data = tempfile::tempdir().unwrap();
-    drop(store::open_app_sql_store(data.path()).unwrap());
+    let store = store::open_app_sql_store(data.path()).unwrap();
+    common::close_gui_owner(&store, data.path());
+    drop(store);
     let trunk = repository.repo.head().unwrap().shorthand().unwrap().to_owned();
     let parent = repository.repo.find_commit(repository.head).unwrap();
     let tree = parent.tree().unwrap();
@@ -567,7 +572,9 @@ fn import_preview_confirmation_and_stale_snapshot_are_enforced() {
 fn import_with_local_path_remote_keeps_unverified_stack() {
     let repository = common::repository();
     let data = tempfile::tempdir().unwrap();
-    drop(store::open_app_sql_store(data.path()).unwrap());
+    let store = store::open_app_sql_store(data.path()).unwrap();
+    common::close_gui_owner(&store, data.path());
+    drop(store);
     repository.repo.remote("origin", "/local/fixture.git").unwrap();
     let trunk = repository.repo.head().unwrap().shorthand().unwrap().to_owned();
     let parent = repository.repo.find_commit(repository.head).unwrap();
@@ -673,6 +680,7 @@ fn provider_import_fixture(
             .block_on(sql.register_pull_request_cache(registration))
             .unwrap();
     }
+    common::close_gui_owner(&sql, data.path());
     drop(sql);
     drop(tree);
     drop(parent);
@@ -710,7 +718,9 @@ fn import_with_linked_oauth_account_without_headless_token_reports_provider_unav
 fn large_import_preview_has_bounded_token_and_can_be_confirmed() {
     let repository = common::repository();
     let data = tempfile::tempdir().unwrap();
-    drop(store::open_app_sql_store(data.path()).unwrap());
+    let store = store::open_app_sql_store(data.path()).unwrap();
+    common::close_gui_owner(&store, data.path());
+    drop(store);
     let trunk = repository.repo.head().unwrap().shorthand().unwrap().to_owned();
     let commit = repository.repo.find_commit(repository.head).unwrap();
     let mut stacks = Vec::new();

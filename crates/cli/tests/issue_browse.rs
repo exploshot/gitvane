@@ -316,6 +316,7 @@ fn provider_list_closed_state_reaches_core_listing_through_gv() {
     };
     let sql = store::open_app_sql_store(data_dir.path()).unwrap();
     store::put_provider_profile(&sql, &profile).unwrap();
+    crate::common::close_gui_owner(&sql, data_dir.path());
     drop(sql);
 
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))

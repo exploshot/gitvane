@@ -782,7 +782,7 @@ impl gitvane_core::pull_request_inbox::PrInboxChangeSink for NoopInboxSink {
 async fn poll_schedule_survives_a_new_store_and_gate() {
     let directory = tempfile::tempdir().expect("directory");
     let data_dir = directory.path().join("app");
-    let sql = Arc::new(store::open_app_sql_store(&data_dir).expect("store"));
+    let sql = store::open_app_sql_store(&data_dir).expect("store");
     let id = account_async(&sql, ACCOUNT_ONE).await;
     let source = ScriptedInboxSource::new(
         ACCOUNT_ONE,
@@ -824,10 +824,6 @@ async fn poll_schedule_survives_a_new_store_and_gate() {
     assert_eq!(first.account_poll_intervals[0].connection_id, ACCOUNT_ONE);
     assert_eq!(first.account_poll_intervals[0].seconds, PROVIDER_POLL_INTERVAL_SECONDS as u32);
     assert_eq!(accounts[0].source.as_ref().expect("source").polls.load(Ordering::SeqCst), 1);
-    let surviving_owner = Arc::clone(&sql);
-    assert_eq!(Arc::strong_count(&sql), 2);
-    drop(sql);
-    assert_eq!(Arc::strong_count(&surviving_owner), 1);
     assert!(!gui_owner_lock_is_free(&data_dir));
     assert!(matches!(
         store::open_app_sql_store(&data_dir),
@@ -835,11 +831,10 @@ async fn poll_schedule_survives_a_new_store_and_gate() {
             reason: shared_errors::AgentBusRejection::GuiOwnerBusy
         })
     ));
-    surviving_owner.close().await.expect("close surviving GUI owner");
+    sql.close().await.expect("close GUI owner");
     assert!(gui_owner_lock_is_free(&data_dir));
-    drop(surviving_owner);
-
     let reopened = store::open_app_sql_store(&data_dir).expect("reopened store");
+    drop(sql);
     let repeated = gitvane_core::pull_request_inbox::poll_pull_request_inbox_with(
         &reopened,
         &Default::default(),

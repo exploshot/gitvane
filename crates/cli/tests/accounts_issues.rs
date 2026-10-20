@@ -586,6 +586,7 @@ fn saved_provider_accounts_list_without_a_repository_or_secret() {
         oauth: None,
     };
     store::put_provider_profile(&sql, &profile).unwrap();
+    common::close_gui_owner(&sql, temp.path());
     drop(sql);
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
         .args(["account", "provider", "list", "--json"])
@@ -1222,6 +1223,7 @@ fn tracker_connections_and_bindings_use_shared_store_and_repository() {
         prefixes: vec!["NGG".to_owned()],
     };
     store::put_repository_tracker_binding(&sql, &binding).unwrap();
+    common::close_gui_owner(&sql, &data_dir);
     drop(sql);
     let list = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
         .args(["issue", "tracker", "connections", "--json"])

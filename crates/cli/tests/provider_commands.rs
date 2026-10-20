@@ -138,7 +138,9 @@ fn provider_command_tree_parses_all_requested_paths() {
 fn pr_list_refuses_an_unlinked_provider_account_with_typed_json() {
     let fixture = common::repository();
     let data_dir = fixture.temp.path().join("app-data");
-    drop(store::open_app_sql_store(&data_dir).unwrap());
+    let sql = store::open_app_sql_store(&data_dir).unwrap();
+    common::close_gui_owner(&sql, &data_dir);
+    drop(sql);
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
         .args(["pr", "list", "--repo"])
         .arg(&fixture.path)
@@ -160,7 +162,9 @@ fn pr_list_refuses_an_unlinked_provider_account_with_typed_json() {
 fn review_draft_refuses_an_unlinked_provider_account_before_writing() {
     let fixture = common::repository();
     let data_dir = fixture.temp.path().join("app-data");
-    drop(store::open_app_sql_store(&data_dir).unwrap());
+    let sql = store::open_app_sql_store(&data_dir).unwrap();
+    common::close_gui_owner(&sql, &data_dir);
+    drop(sql);
     let payload = serde_json::json!({
         "id": "draft",
         "pullRequestId": "request",
@@ -311,6 +315,8 @@ fn pr_list_and_show_use_existing_link_with_two_cached_remotes() {
     assert_eq!(population, 1);
     let pull_request_id = cached[0].id.as_str().to_owned();
     runtime.block_on(sql.close()).unwrap();
+    #[cfg(unix)]
+    assert!(common::gui_owner_lock_is_free(&data_dir));
     drop(sql);
     drop(runtime);
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
@@ -381,6 +387,9 @@ fn pr_list_and_show_use_existing_link_with_two_cached_remotes() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let second = runtime.block_on(sql.register_pull_request_cache(second_registration)).unwrap();
     assert_ne!(second.repository.id, registered.repository.id);
+    runtime.block_on(sql.close()).unwrap();
+    #[cfg(unix)]
+    assert!(common::gui_owner_lock_is_free(&data_dir));
     drop(sql);
     drop(runtime);
 
@@ -504,6 +513,7 @@ fn pr_list_uses_existing_link_when_two_cached_remotes_match() {
             observed_at: 11,
         }))
         .unwrap();
+    common::close_gui_owner(&sql, &data_dir);
     drop(sql);
     let first = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
         .args(["pr", "list", "--repo"])

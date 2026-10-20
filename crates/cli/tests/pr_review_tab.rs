@@ -27,6 +27,8 @@ const REMOTE_URL: &str = "git@github.com:owner/repository.git";
 
 async fn close_gui_owner(sql: &store::SqlStore, data_dir: &Path) {
     sql.close().await.expect("close GUI owner");
+    #[cfg(unix)]
+    assert!(crate::common::gui_owner_lock_is_free(data_dir));
     let probe = store::open_app_sql_store(data_dir).expect("GUI owner released");
     probe.close().await.expect("close GUI owner probe");
     drop(probe);

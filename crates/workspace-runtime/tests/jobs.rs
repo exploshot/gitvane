@@ -2152,6 +2152,57 @@ async fn per_key_ledger_rejects_a_non_increasing_read_sequence() {
 }
 
 #[tokio::test]
+async fn persistent_backend_sequence_is_seeded_from_app_data_ledger() {
+    const SESSION_ENV: &str = "NGG2009_JOB_SEQUENCE_SESSION";
+    const OPERATION: &str = "repository-identity";
+    const REPOSITORY: &str = "/repo";
+    const PRIOR_READS: usize = 3;
+    if let Ok(session) = std::env::var(SESSION_ENV) {
+        let app_data_dir = workspace_runtime::app_data::app_data_dir().unwrap();
+        let scheduler =
+            GitScheduler::new_persistent(SchedulerLimits::default(), &app_data_dir).unwrap();
+        let reads = if session == "first" { PRIOR_READS } else { 1 };
+        let mut latest = 0;
+        for _ in 0..reads {
+            let job = named_job_for_scope(OPERATION, Path::new(REPOSITORY)).unwrap();
+            scheduler
+                .run(
+                    GitOperationKind::Read,
+                    Some(PathBuf::from(REPOSITORY)),
+                    Some(job.clone()),
+                    |_| Ok(()),
+                )
+                .await
+                .unwrap();
+            latest = job.sequence;
+        }
+        std::fs::write(app_data_dir.join(session), latest.to_string()).unwrap();
+        return;
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let executable = std::env::current_exe().unwrap();
+    let mut issued = Vec::new();
+    for session in ["first", "second"] {
+        let result = std::process::Command::new(&executable)
+            .args(["--exact", "jobs::persistent_backend_sequence_is_seeded_from_app_data_ledger"])
+            .env(workspace_runtime::app_data::DATA_DIR_ENV_VAR, directory.path())
+            .env(SESSION_ENV, session)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        issued.push(
+            std::fs::read_to_string(directory.path().join(session))
+                .unwrap()
+                .parse::<u32>()
+                .unwrap(),
+        );
+    }
+    assert!(issued[0] >= PRIOR_READS as u32);
+    assert!(issued[1] > issued[0]);
+}
+
+#[tokio::test]
 async fn queued_interactive_read_precedes_background_stream_with_one_permit() {
     use workspace_runtime::jobs::INTERACTIVE_READ_BUDGET;
 

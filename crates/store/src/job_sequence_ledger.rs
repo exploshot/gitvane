@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::path::{Path, PathBuf};
 
 use diesel::connection::SimpleConnection;
 use diesel::dsl::case_when;
@@ -40,6 +41,7 @@ const WRITE: &str = "write";
 const INJECTED_WRITE_FAILURE: &str = "injected ledger failure";
 const DATABASE_FILE: &str = "sequences.sqlite";
 const HISTORY_FILE: &str = "sequence_history.sqlite";
+const LEDGER_DIRECTORY: &str = "job-sequences";
 const MARK_CAPACITY: usize = 131_072;
 const DATABASE_PAGE_BYTES: i64 = 4_096;
 const MAX_DATABASE_PAGES: i64 = 32_768;
@@ -83,7 +85,8 @@ pub struct JobSequenceLedger {
     marks: i64,
     #[cfg(feature = "test-support")]
     fail_next_write: bool,
-    _directory: TempDir,
+    directory: PathBuf,
+    _owned_directory: Option<TempDir>,
 }
 
 impl JobSequenceLedger {
@@ -92,20 +95,33 @@ impl JobSequenceLedger {
     }
 
     pub fn with_capacity(capacity: usize) -> Result<Self, Error> {
+        let owned = tempfile::tempdir().map_err(store_err(OPEN, TABLE))?;
+        let directory = owned.path().to_path_buf();
+        Self::open_in(directory, capacity, Some(owned))
+    }
+
+    pub fn open(app_data_dir: &Path) -> Result<Self, Error> {
+        Self::open_in(app_data_dir.join(LEDGER_DIRECTORY), MARK_CAPACITY, None)
+    }
+
+    fn open_in(directory: PathBuf, capacity: usize, owned: Option<TempDir>) -> Result<Self, Error> {
         if capacity == 0 {
             return Err(Error::Validation {
                 reason: "job sequence capacity must be positive".to_owned(),
             });
         }
         let capacity = i64::try_from(capacity).map_err(store_err(CREATE, TABLE))?;
-        let directory = tempfile::tempdir().map_err(store_err(OPEN, TABLE))?;
-        let database_path = directory.path().join(DATABASE_FILE);
+        std::fs::create_dir_all(&directory).map_err(store_err(OPEN, TABLE))?;
+        let database_path = directory.join(DATABASE_FILE);
+        let database_exists = database_path.try_exists().map_err(store_err(OPEN, TABLE))?;
         let database_path = database_path.to_str().ok_or_else(|| Error::Validation {
             reason: "job sequence database path is not UTF-8".to_owned(),
         })?;
         let mut connection =
             SqliteConnection::establish(database_path).map_err(store_err(OPEN, TABLE))?;
-        connection.batch_execute(TEMPORARY_LEDGER_PRAGMAS).map_err(store_err(CREATE, TABLE))?;
+        if owned.is_some() {
+            connection.batch_execute(TEMPORARY_LEDGER_PRAGMAS).map_err(store_err(CREATE, TABLE))?;
+        }
         connection
             .batch_execute(&format!("{PAGE_SIZE_PRAGMA} = {DATABASE_PAGE_BYTES}"))
             .map_err(store_err(CREATE, TABLE))?;
@@ -121,8 +137,11 @@ impl JobSequenceLedger {
                 reason: "job sequence database page limit was not applied".to_owned(),
             });
         }
-        connection.batch_execute(CREATE_TABLE).map_err(store_err(CREATE, TABLE))?;
-        let history_file = directory.path().join(HISTORY_FILE);
+        if !database_exists {
+            connection.batch_execute(CREATE_TABLE).map_err(store_err(CREATE, TABLE))?;
+        }
+        let history_file = directory.join(HISTORY_FILE);
+        let history_exists = history_file.try_exists().map_err(store_err(OPEN, TABLE))?;
         let history_path = history_file.to_str().ok_or_else(|| Error::Validation {
             reason: "job sequence history path is not UTF-8".to_owned(),
         })?;
@@ -145,15 +164,38 @@ impl JobSequenceLedger {
                 reason: "job sequence history page limit was not applied".to_owned(),
             });
         }
-        connection.batch_execute(CREATE_HISTORY_TABLE).map_err(store_err(CREATE, TABLE))?;
+        if !history_exists {
+            connection.batch_execute(CREATE_HISTORY_TABLE).map_err(store_err(CREATE, TABLE))?;
+        }
+        let marks = job_sequences::table
+            .count()
+            .get_result(&mut connection)
+            .map_err(store_err(READ, TABLE))?;
         Ok(Self {
             connection: RefCell::new(connection),
             capacity,
-            marks: 0,
+            marks,
             #[cfg(feature = "test-support")]
             fail_next_write: false,
-            _directory: directory,
+            directory,
+            _owned_directory: owned,
         })
+    }
+
+    pub fn max_sequence(&self) -> Result<u32, Error> {
+        let mut connection = self.connection.try_borrow_mut().map_err(store_err(READ, TABLE))?;
+        let current: Option<i64> = job_sequences::table
+            .select(diesel::dsl::max(job_sequences::sequence))
+            .first(&mut *connection)
+            .map_err(store_err(READ, TABLE))?;
+        let history: Option<i64> = history_job_sequences::table
+            .select(diesel::dsl::max(history_job_sequences::sequence))
+            .first(&mut *connection)
+            .map_err(store_err(READ, TABLE))?;
+        match current.into_iter().chain(history).max() {
+            Some(sequence) => u32::try_from(sequence).map_err(store_err(READ, TABLE)),
+            None => Ok(0),
+        }
     }
 
     pub fn get(&self, query_key: &str) -> Result<Option<u32>, Error> {
@@ -254,7 +296,7 @@ impl JobSequenceLedger {
 
     #[cfg(feature = "test-fixtures")]
     pub fn allocated_bytes(&self) -> Result<u64, Error> {
-        let file = self._directory.path().join(DATABASE_FILE);
+        let file = self.directory.join(DATABASE_FILE);
         let metadata = file.metadata().map_err(store_err(READ, TABLE))?;
         Ok(metadata.len())
     }

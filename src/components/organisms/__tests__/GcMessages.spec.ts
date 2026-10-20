@@ -141,23 +141,25 @@ it('runs one shared recovery once and keeps same-label recoveries separate', asy
   expect(messages.items.map(item => item.key)).toEqual(['third', 'fourth'])
 })
 
-it('runs the displayed grouped recovery when an older member is unavailable', async () => {
+it.each([true, false])('keeps different recovery availability separate when the older action is disabled: %s', async olderDisabled => {
   const pinia = createPinia()
   const messages = useMessagesStore(pinia)
   const refresh = vi.fn(async () => {})
   const common = { failure: { kind: 'worktree-inspection', repository: '/repo' },
     severity: 'error' as const, source: WORKTREE_COPY.heading, text: 'Inspection failed' }
   messages.add({ ...common, key: 'older', identity: { kind: 'worktree-inspection', subject: 'older' },
-    action: { label: WORKTREE_COPY.refresh, identity: 'refresh-repo', run: refresh, disabled: () => true } })
+    action: { label: WORKTREE_COPY.refresh, identity: 'refresh-repo', run: refresh, disabled: () => olderDisabled } })
   messages.add({ ...common, key: 'displayed', identity: { kind: 'worktree-inspection', subject: 'displayed' },
-    action: { label: WORKTREE_COPY.refresh, identity: 'refresh-repo', run: refresh, disabled: () => false } })
+    action: { label: WORKTREE_COPY.refresh, identity: 'refresh-repo', run: refresh, disabled: () => !olderDisabled } })
   const wrapper = mount(GcMessages, { global: { plugins: [pinia] }, attachTo: document.body })
   await wrapper.get('[data-ui="messages.trigger"]').trigger('click')
   await nextTick()
-  expect(document.body.querySelectorAll('[data-ui="messages.item"]')).toHaveLength(1)
-  const action = document.body.querySelector<HTMLButtonElement>('[data-ui="messages.action"]')
-  expect(action?.disabled).toBe(false)
-  action?.click()
+  expect(document.body.querySelectorAll('[data-ui="messages.item"]')).toHaveLength(2)
+  const actions = document.body.querySelectorAll<HTMLButtonElement>('[data-ui="messages.action"]')
+  expect([...actions].filter(action => action.disabled)).toHaveLength(1)
+  expect([...actions].filter(action => !action.disabled)).toHaveLength(1)
+  const availableAction = [...actions].find(action => !action.disabled)
+  availableAction?.click()
   await flushPromises()
   expect(refresh).toHaveBeenCalledOnce()
 })

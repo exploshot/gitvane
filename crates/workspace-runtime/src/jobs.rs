@@ -380,6 +380,14 @@ impl GitScheduler {
         Self::with_limits(limits)
     }
 
+    pub fn new_persistent(limits: SchedulerLimits, app_data_dir: &Path) -> Result<Self, Error> {
+        let scheduler = Self::new(limits)?;
+        let ledger = JobSequenceLedger::open(app_data_dir)?;
+        JOB_SEQUENCE.fetch_max(ledger.max_sequence()?, Ordering::SeqCst);
+        lock(&scheduler.inner.state)?.sequence_ledger = Some(ledger);
+        Ok(scheduler)
+    }
+
     fn with_limits(limits: SchedulerLimits) -> Result<Self, Error> {
         let parallelism = std::thread::available_parallelism()
             .map_err(|error| Error::SchedulerParallelismUnavailable { detail: error.to_string() })?

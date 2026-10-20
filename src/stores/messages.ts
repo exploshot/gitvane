@@ -64,6 +64,7 @@ function sameFailureScope(previous: Message, input: MessageInput): boolean {
 
 function sameMessageAction(previous: MessageInput['action'], incoming: MessageInput['action']): boolean {
   if (previous?.label !== incoming?.label) return false
+  if ((previous?.disabled?.() ?? false) !== (incoming?.disabled?.() ?? false)) return false
   if (previous?.identity !== undefined || incoming?.identity !== undefined) {
     return previous?.identity !== undefined && previous.identity === incoming?.identity
   }

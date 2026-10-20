@@ -340,6 +340,7 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     let desktop_workers = ngg::desktop_workers::initialize()?;
     app.manage(Arc::clone(&desktop_workers));
     let app_data_dir = workspace_runtime::app_data::app_data_dir()?;
+    ngg::ipc::dispatch::initialize_scheduler(&app_data_dir)?;
     app.manage(Arc::new(ngg::review_repository::ReviewRepositoryService::new(
         app_data_dir.clone(),
     )));

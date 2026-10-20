@@ -723,7 +723,7 @@ describe('GcRecentRepositories', () => {
     expect(connect).toHaveBeenCalledTimes(2)
     expect(messages.items).toHaveLength(1)
     expect(messages.items[0]).toMatchObject({ key: `remote-disconnect:${REMOTE_ENDPOINT}`,
-      action: { label: REMOTE_CONNECT_COPY.reviewApproval } })
+      failure: { code: 'consentMissing' }, action: { label: REMOTE_CONNECT_COPY.reviewApproval } })
     expect(toasts.items).toHaveLength(0)
     await messages.items[0]?.action?.run()
     expect(useDashboardRepositoriesStore(pinia).remoteConsentRequest?.code).toBe('consentMissing')

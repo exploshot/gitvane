@@ -2703,6 +2703,7 @@ it.each(['load', 'analyze'] as const)('retains a failed file diff across %s unti
   const pinia = createPinia()
   setActivePinia(pinia)
   const plan = visibleDiffAnalysis()
+  const recoveredDiff = diffFile({ kind: 'treeToTree', oldSha: baseOid, newSha: headOid })
   mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
   mockCommands.analyzePullRequest.mockResolvedValue(ok(paged(plan)))
   const store = useReviewAnalysisStore()
@@ -2711,6 +2712,7 @@ it.each(['load', 'analyze'] as const)('retains a failed file diff across %s unti
   mockCommands.getReviewFileDiff.mockRejectedValueOnce(new ReviewAnalysisApiError({
     code: 'repository_not_in_session', message: 'Repository grant lost',
   }))
+  mockCommands.getReviewFileDiff.mockResolvedValue(ok(recoveredDiff))
   await store.ensureFileDiff('a')
   await flushPromises()
   expect(store.active.repositoryUnavailable).toBe(true)
@@ -2725,6 +2727,7 @@ it.each(['load', 'analyze'] as const)('retains a failed file diff across %s unti
   expect(useMessagesStore().items.filter(item => item.failure?.code === 'repository_not_in_session')).toHaveLength(1)
   await store.ensureFileDiff('a', true)
   await flushPromises()
+  expect(store.active.fileDiffs.a?.diff).toEqual(recoveredDiff)
   expect(store.active.repositoryUnavailable).toBe(false)
   expect(wrapper.find('.review-analysis-empty').exists()).toBe(false)
   expect(wrapper.find('.review-rail').exists()).toBe(true)

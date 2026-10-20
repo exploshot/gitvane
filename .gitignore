@@ -31,6 +31,5 @@ src-tauri/tauri.macos.conf.json
 .claude/worktrees/
 
 .scratch/
-.scratch-yt-poll/
 src-tauri/binaries/gitvane-structural-helper-*
 .git-run.log

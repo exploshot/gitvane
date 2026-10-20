@@ -72,6 +72,9 @@ function sameMessageAction(previous: MessageInput['action'], incoming: MessageIn
 
 function sameOperationAction(previous: MessageInput['action'], incoming: MessageInput['action']): boolean {
   if (previous === undefined || incoming === undefined) return true
+  if (previous.identity !== undefined && incoming.identity !== undefined) {
+    return previous.identity === incoming.identity
+  }
   return sameMessageAction(previous, incoming)
 }
 

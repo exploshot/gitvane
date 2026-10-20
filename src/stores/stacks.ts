@@ -379,7 +379,7 @@ function resolveStackFailure(repoPath: string, subject: string): void {
 }
 
 function stackLoadRetry(repoPath: string): MessageInput['action'] {
-  return { label: BACKGROUND_TASK_COPY.retry, run: async () => {
+  return { label: BACKGROUND_TASK_COPY.retry, identity: `stack:${repoPath}:load`, run: async () => {
     const repository = useRepositoryStore()
     if (repository.loadState === 'error') await repository.loadRepository(repoPath)
     await useStacksStore().reload(repoPath)
@@ -1872,7 +1872,8 @@ export const useStacksStore = defineStore('stacks', {
           failure: { kind: STACK_MESSAGE_KIND.importing, code: detectionError.code, repository: repoPath },
           severity: 'error', source: STACK_COPY.importPreviewHeading, text: detectionError.message,
           detail: detectionError.code,
-          action: { label: BACKGROUND_TASK_COPY.retry, run: () => this.detectImportable(repoPath, source) },
+          action: { label: BACKGROUND_TASK_COPY.retry, identity: `stack-import-detection:${repoPath}`,
+            run: () => this.detectImportable(repoPath, source) },
         })
         else messages.dismissKey(`stack-import-detection:${repoPath}`)
         for (const detection of successfulDetections) {
@@ -1933,7 +1934,8 @@ export const useStacksStore = defineStore('stacks', {
           failure: { kind: STACK_MESSAGE_KIND.importing, code: state.importDetectionError.code, repository: repoPath },
           severity: 'error', source: STACK_COPY.importPreviewHeading, text: state.importDetectionError.message,
           detail: state.importDetectionError.code,
-          action: { label: BACKGROUND_TASK_COPY.retry, run: () => this.detectImportable(repoPath, source) } })
+          action: { label: BACKGROUND_TASK_COPY.retry, identity: `stack-import-detection:${repoPath}`,
+            run: () => this.detectImportable(repoPath, source) } })
       } finally {
         if (this.importDetectionGenerations[repoPath] === generation) {
           state.importDetectionBusy = false

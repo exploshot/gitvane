@@ -764,6 +764,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
         detail: start.detail ?? undefined,
         action: ownedRetry === null ? undefined : {
           label: BACKGROUND_TASK_COPY.retry,
+          identity: sourceKey,
           disabled: () => !ownedRetry.available(),
           run: async () => { ownedRetry.run() },
         } }, { toast })

@@ -127,7 +127,8 @@ let pendingWrites = Promise.resolve()
 let noticeSequence = 0
 function publishFailure(kind: 'save' | 'restore', path: string, message: string, retry: () => Promise<void>): void {
   messages.add({ key: VIEW_STATE_FAILURE_IDENTITY.key(kind, path), severity: 'error', source: copy.retry, text: message,
-    action: { label: copy.retry, run: retry }, identity: { kind: VIEW_STATE_FAILURE_IDENTITY.kind, subject: JSON.stringify([kind, path]) } }, { toast: false })
+    action: { label: copy.retry, identity: VIEW_STATE_FAILURE_IDENTITY.key(kind, path), run: retry },
+    identity: { kind: VIEW_STATE_FAILURE_IDENTITY.kind, subject: JSON.stringify([kind, path]) } }, { toast: false })
 }
 function clearFailure(kind: 'save' | 'restore', path: string): void { messages.dismissKey(VIEW_STATE_FAILURE_IDENTITY.key(kind, path)) }
 function queuePatch(path: string, changes: ViewChanges): void {

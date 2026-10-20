@@ -347,7 +347,8 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
         useToastStore().show({ key: failureKey, kind: 'error', message: this.listError,
           failure: { kind: 'pr-list', provider: this.activeView?.accountId ?? repository?.connectionId,
             repository: repository?.fullPath },
-          action: { label: BACKGROUND_TASK_COPY.retry, disabled: () => !retryAvailable(),
+          action: { label: BACKGROUND_TASK_COPY.retry, identity: failureKey,
+            disabled: () => !retryAvailable(),
             run: async () => { if (retryAvailable()) await this.loadPage(page) } } })
       } finally {
         if (generation === this.generation && this.loadState === 'ready' && this.repository !== null) {

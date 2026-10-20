@@ -45,6 +45,7 @@ function publishEditorFailure(repoPath: string | null, path: string | null, mess
   useMessagesStore().add({ key: JSON.stringify([repoPath, path, EDITOR_FAILURE_SCOPE]),
     severity: 'error', source: SOURCE_EDIT_COPY.label, text: message,
     action: retry === undefined ? undefined : { label: BACKGROUND_TASK_COPY.retry,
+      identity: JSON.stringify([repoPath, path, EDITOR_FAILURE_SCOPE]),
       disabled: () => !retry.available(), run: retry.run } })
 }
 

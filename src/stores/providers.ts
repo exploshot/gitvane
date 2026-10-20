@@ -161,7 +161,8 @@ export const useProvidersStore = defineStore('providers', {
       useMessagesStore().add({ key: PROVIDER_ACCOUNT_LOAD_TOAST_KEY, severity: 'error',
         failure: { kind: 'provider-account', code: this.accountLoadCode ?? undefined },
         source: PROVIDER_COPY.operationFailedTitle, text: message, detail: this.accountLoadDetails,
-        action: { label: PROVIDER_COPY.retryAccounts, run: () => this.loadAccounts() } }, { toast: false })
+        action: { label: PROVIDER_COPY.retryAccounts, identity: PROVIDER_ACCOUNT_LOAD_TOAST_KEY,
+          run: () => this.loadAccounts() } }, { toast: false })
     },
     async copySignInCode(code: string, isCurrent: () => boolean): Promise<boolean> {
       try {
@@ -213,7 +214,8 @@ export const useProvidersStore = defineStore('providers', {
       this.error = message
       useMessagesStore().add({ key: accountFailureKey(operation, subject), severity: 'error',
         source: PROVIDER_COPY.operationFailedTitle, text: message,
-        action: retry === undefined ? undefined : { label, run: retry } })
+        action: retry === undefined ? undefined : { label,
+          identity: accountFailureKey(operation, subject), run: retry } })
     },
     async startPullRequestInBrowser(candidate: ResolveRemoteBranchReviewRequest | null, isCurrent: () => boolean,
       repoPath: string | null = null) {
@@ -288,7 +290,7 @@ export const useProvidersStore = defineStore('providers', {
         text: next.kind === 'credentialLocked' ? CREDENTIAL_STORE_COPY.locked
             : next.kind === 'credentialDenied' ? CREDENTIAL_STORE_COPY.denied : PROVIDER_COPY.operationFailed,
         detail: next.account.detail,
-        action: { label: PROVIDER_COPY.retryAccounts, run: () => this.loadAccounts() },
+        action: { label: PROVIDER_COPY.retryAccounts, identity: key, run: () => this.loadAccounts() },
       })
     },
     async loadAccounts(): Promise<void> {
@@ -397,7 +399,8 @@ export const useProvidersStore = defineStore('providers', {
             identity: { kind: 'provider-account', subject: 'oauth-availability' },
             severity: 'error', source: PROVIDER_COPY.signInTitle,
             text: result.error.message,
-            action: { label: BACKGROUND_TASK_COPY.retry, run: () => this.loadOAuthAvailability() } })
+            action: { label: BACKGROUND_TASK_COPY.retry, identity: 'provider-account:oauth-availability',
+              run: () => this.loadOAuthAvailability() } })
           return
         }
         const previousProviders = this.availability?.providers ?? []
@@ -421,7 +424,8 @@ export const useProvidersStore = defineStore('providers', {
         useMessagesStore().add({ key: 'provider-account:oauth-availability',
           identity: { kind: 'provider-account', subject: 'oauth-availability' },
           severity: 'error', source: PROVIDER_COPY.signInTitle, text: this.error,
-          action: { label: BACKGROUND_TASK_COPY.retry, run: () => this.loadOAuthAvailability() } })
+          action: { label: BACKGROUND_TASK_COPY.retry, identity: 'provider-account:oauth-availability',
+            run: () => this.loadOAuthAvailability() } })
       }
     },
     async startSignIn(kind: ProviderKind, scopeProfile: ProviderScopeProfile): Promise<void> {
@@ -543,7 +547,8 @@ export const useProvidersStore = defineStore('providers', {
             identity: { kind: 'provider-account', subject: `verification:${current.attemptId}` },
             severity: 'error', source: PROVIDER_COPY.signInTitle,
             text: result.error.message,
-            action: { label: BACKGROUND_TASK_COPY.retry, run: () => this.openVerificationPage() } })
+            action: { label: BACKGROUND_TASK_COPY.retry, identity: `provider-verification:${current.attemptId}`,
+              run: () => this.openVerificationPage() } })
           return
         }
         useMessagesStore().dismissKey(`provider-verification:${current.attemptId}`)
@@ -552,7 +557,8 @@ export const useProvidersStore = defineStore('providers', {
           identity: { kind: 'provider-account', subject: `verification:${current.attemptId}` },
           severity: 'error', source: PROVIDER_COPY.signInTitle,
           text: errorMessage(reason, PROVIDER_COPY.operationFailed),
-          action: { label: BACKGROUND_TASK_COPY.retry, run: () => this.openVerificationPage() } })
+          action: { label: BACKGROUND_TASK_COPY.retry, identity: `provider-verification:${current.attemptId}`,
+            run: () => this.openVerificationPage() } })
       }
     },
     async disconnect(connectionId: string): Promise<void> {

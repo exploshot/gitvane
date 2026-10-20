@@ -487,6 +487,22 @@ it('keeps the action when the same failure code repeats without one', () => {
   expect(messages.items[0]?.action?.label).toBe(action.label)
 })
 
+it('updates one operation when its recovery label changes for the same target', async () => {
+  const messages = useMessagesStore()
+  const first = vi.fn(async () => {})
+  const latest = vi.fn(async () => {})
+  const input = { key: 'review:page', identity: { kind: 'review-analysis' as const, subject: 'review:page' },
+    failure: { kind: 'review-analysis', repository: '/repo' }, severity: 'error' as const,
+    source: 'Review plan', text: 'Page unavailable' }
+  const id = messages.add({ ...input, action: { label: 'Retry', identity: input.key, run: first } })
+  messages.add({ ...input, action: { label: 'Link repository', identity: input.key, run: latest } })
+
+  expect(messages.items).toMatchObject([{ id, count: 2, action: { label: 'Link repository' } }])
+  await messages.act(id)
+  expect(latest).toHaveBeenCalledOnce()
+  expect(first).not.toHaveBeenCalled()
+})
+
 it('renews a shared recovery while keeping distinct untagged retries actionable', async () => {
   const messages = useMessagesStore()
   const first = vi.fn(async () => {})

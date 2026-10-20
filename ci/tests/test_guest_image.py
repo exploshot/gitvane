@@ -121,7 +121,7 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertEqual(guest_port, host_port)
         self.assertIn('CONFIG_VSOCKETS=y', image)
         self.assertIn('CONFIG_VIRTIO_VSOCKETS=y', image)
-        self.assertIn('grep -qx "CONFIG_$option=y" ${kernel.configfile}', image)
+        self.assertIn('grep -Fqx "$option" ${kernel.configfile}', image)
         self.assertIn('::once:/etc/gitvane/start-service task /bin/gitvane-task-service', image)
         self.assertIn('console=hvc0 root=/dev/vda rootfstype=squashfs ro', backend)
         self.assertIn('clear_idle_read_timeout(output.as_ref(), &description.session_id, MicroVmStage::Handshake)?;', compact_session)
@@ -138,10 +138,14 @@ class GuestImageDefinitionTests(unittest.TestCase):
         init = image.split('init = pkgs.writeScript "gitvane-guest-init"', 1)[1].split("  '';", 1)[0]
         steps = re.findall(r'^    step ([a-z-]+)$', init, re.MULTILINE)
         self.assertEqual(steps, [
-            'devtmpfs', 'proc', 'root-read-only', 'sysfs', 'cgroup', 'loopback', 'scratch-format',
-            'scratch-mount', 'scratch-permissions', 'run-tmpfs', 'tmp-tmpfs',
-            'runtime-directory', 'store-overlay', 'optional-layers', 'user-layer',
-            'worktree-virtiofs', 'services',
+            'devtmpfs', 'proc', 'root-read-only', 'sysfs', 'cgroup', 'loopback',
+            'run-tmpfs', 'tmp-tmpfs', 'runtime-directory', 'worktree-virtiofs', 'services',
+        ])
+        runtime = image.split('runtimeMount = pkgs.writeScript "gitvane-runtime-mount"', 1)[1].split("  '';", 1)[0]
+        runtime_steps = re.findall(r'^\s+step ([a-z-]+)$', runtime, re.MULTILINE)
+        self.assertEqual(runtime_steps, [
+            'scratch-restore', 'scratch-format', 'scratch-mount', 'scratch-permissions',
+            'store-overlay', 'optional-layers', 'user-layer',
         ])
         self.assertIn('set -eu', init)
         self.assertIn('trap \'status=$?;', init)
@@ -315,7 +319,7 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('cp ${kernelImage} "$out/base/kernel"', source)
         for option in ('SQUASHFS', 'SQUASHFS_XZ', 'OVERLAY_FS'):
             self.assertIn(f'CONFIG_{option}=y', source)
-        self.assertIn('grep -qx "CONFIG_$option=y" ${kernel.configfile}', source)
+        self.assertIn('grep -Fqx "$option" ${kernel.configfile}', source)
         self.assertIn('mksquashfs root rootfs.squashfs', source)
         self.assertIn('mksquashfs layers/${runtime.name}/root', source)
         self.assertIn('mount -t squashfs -o ro ${runtime.device}', source)
@@ -336,13 +340,9 @@ class GuestImageDefinitionTests(unittest.TestCase):
             source, re.DOTALL)
         self.assertEqual(len(configurations), 1)
         self.assertIn('CONFIG_MEMCG=y', configurations[0])
-        checks = re.findall(
-            r'for option in ([A-Z0-9_ ]+); do\n\s*grep -qx "CONFIG_\$option=y" '
-            r'\$\{kernel\.configfile\}', source)
-        self.assertEqual(len(checks), 1)
-        options = checks[0].split()
-        self.assertGreater(len(options), 0)
-        self.assertIn('MEMCG', options)
+        self.assertIn('grep -Fqx "$option" .config', source)
+        self.assertIn('grep -Fqx "$option" ${kernel.configfile}', source)
+        self.assertIn('python3 ${./verify-guest-kernel.py} "$out/base/kernel"', source)
         self.assertIn("printf '+pids +memory' > /sys/fs/cgroup/cgroup.subtree_control", source)
 
     def test_lint_commands_execute_from_the_assembled_layers(self):

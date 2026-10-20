@@ -494,6 +494,8 @@ def locked_shell(args):
 
 
 def lock_held(args):
+    if 'GATE_LOCK_OWNER' not in os.environ:
+        return 1
     try:
         identity = os.environ['GATE_LOCK_OWNER']
         pid_text, token = identity.split(':', 1)

@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
-from make_fixture import initialize_fixture_repository
+from make_fixture import fixture_gate_lock, initialize_fixture_repository, install_dagger_fixture
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location('daemon_bundle', ROOT / 'tools/ci/daemon_bundle.py')
@@ -390,11 +390,10 @@ class DaemonBundleExport(unittest.TestCase):
             exporter = directory / 'exporter'
             exporter.write_text("#!/usr/bin/env python3\nimport json,sys\nfrom pathlib import Path\nassert sys.argv[1:3] == ['-m', 'ci']\ndel sys.argv[1:3]\nPath('dagger-arguments.json').write_text(json.dumps(sys.argv[1:]))\noutput=Path(next(arg.split('=',1)[1] for arg in sys.argv if arg.startswith('--path=')))\noutput.mkdir()\n(output/'gitvane-daemon').write_bytes(b'macos fixture')\n(output/'manifest.json').write_bytes(b'fixture manifest')\n")
             exporter.chmod(0o700)
-            lock = directory / 'gate.lock'
+            install_dagger_fixture(binary, exporter)
+            lock = fixture_gate_lock(directory, 'fixture')
             result = subprocess.run(['make', 'build-daemon', f'DAEMON_TARGET={MACOS_TARGET}',
-                                     f'DAGGER_CALL={exporter}', 'DAGGER_ENGINE=fixture', f'GATE_LOCK={lock}',
-                                     f'GATE_EVIDENCE_LOCK={directory / "gate.evidence.lock"}',
-                                     'GATE_RAW_LOG=unused', f'MACOS_SDK={sdk}'],
+                                     'DAGGER_ENGINE=fixture', f'MACOS_SDK={sdk}'],
                                     cwd=directory, env={**os.environ,
                                     'PATH': str(binary) + os.pathsep + os.environ['PATH']},
                                     capture_output=True, text=True)
@@ -419,13 +418,10 @@ class DaemonBundleExport(unittest.TestCase):
                 exporter = directory / 'exporter'
                 exporter.write_text("#!/usr/bin/env python3\nimport os,sys\nfrom pathlib import Path\noutput=Path(next(arg.split('=',1)[1] for arg in sys.argv if arg.startswith('--path=')))\noutput.mkdir()\n(output/'gitvane-daemon').write_text('new')\nmode=os.environ['EXPORT_MODE']\nPath('export-ran').write_text(mode)\nif mode=='failed': sys.exit(1)\nif mode=='valid': (output/'manifest.json').write_text('new manifest')\n")
                 exporter.chmod(0o700)
-                lock = directory / 'gate.lock'
+                install_dagger_fixture(binary, exporter)
+                lock = fixture_gate_lock(directory, 'fixture')
                 result = subprocess.run(['make',
-                    'build-daemon', f'DAEMON_TARGET={TARGET}', f'DAGGER_CALL={exporter}',
-                    'DAGGER_ENGINE=fixture',
-                    f'GATE_LOCK={lock}',
-                    f'GATE_EVIDENCE_LOCK={directory / "gate.evidence.lock"}',
-                    'GATE_RAW_LOG=unused'], cwd=directory,
+                    'build-daemon', f'DAEMON_TARGET={TARGET}', 'DAGGER_ENGINE=fixture'], cwd=directory,
                     env={**os.environ, 'EXPORT_MODE': mode,
                          'PATH': str(binary) + os.pathsep + os.environ['PATH']},
                     capture_output=True, text=True)
@@ -456,20 +452,17 @@ class DaemonBundleExport(unittest.TestCase):
                 exporter = executables / 'exporter'
                 exporter.write_text("#!/usr/bin/env python3\nimport sys\nfrom pathlib import Path\noutput=Path(next(arg.split('=',1)[1] for arg in sys.argv if arg.startswith('--path=')))\noutput.mkdir()\n(output/'gitvane-daemon').write_text('new daemon')\n(output/'manifest.json').write_text('new manifest')\n")
                 exporter.chmod(0o700)
+                install_dagger_fixture(binary, exporter)
                 mover = executables / 'mv'
                 mover.write_text("#!/usr/bin/env python3\nimport os,shutil,signal,sys\nfrom pathlib import Path\nsource,destination=sys.argv[1:]\nmode=os.environ['PUBLISH_MODE']\nif Path(source).name=='bundle' and mode!='interrupt': sys.exit(1)\nif Path(source).name=='previous' and mode=='rollback-failure': sys.exit(1)\nshutil.move(source,destination)\nif Path(destination).name=='previous' and mode=='interrupt': os.kill(os.getppid(),signal.SIGTERM)\n")
                 mover.chmod(0o700)
-                lock = directory / 'gate-lock'
+                lock = fixture_gate_lock(directory, 'fixture')
                 result = subprocess.run(['make', 'build-daemon', f'DAEMON_TARGET={TARGET}',
-                    f'DAGGER_CALL={exporter}', 'DAGGER_ENGINE=fixture',
-                    f'GATE_LOCK={lock}',
-                    f'GATE_EVIDENCE_LOCK={directory / "gate.evidence.lock"}',
-                    'GATE_RAW_LOG=unused'],
+                    'DAGGER_ENGINE=fixture'],
                     cwd=directory, env={**os.environ, 'PUBLISH_MODE': mode,
                     'PATH': str(executables) + os.pathsep + str(binary) + os.pathsep + os.environ['PATH']},
                     capture_output=True, text=True, timeout=15)
                 self.assertNotEqual(result.returncode, 0, result.stdout)
-                self.assertTrue(lock.is_file())
                 self.assertTrue(lock.is_file())
                 if mode == 'rollback-failure':
                     self.assertFalse(destination.exists())
@@ -501,12 +494,10 @@ class DaemonBundleExport(unittest.TestCase):
                     exporter = directory / 'exporter'
                     exporter.write_text("#!/usr/bin/env python3\nimport os,sys\nfrom pathlib import Path\noutput=Path(next(arg.split('=',1)[1] for arg in sys.argv if arg.startswith('--path=')))\noutput.mkdir()\nmode=os.environ['EXPORT_MODE']\n(output/'gitvane-daemon').write_bytes(b'' if mode=='empty-binary' else b'new binary')\nif mode!='missing-manifest': (output/'manifest.json').write_bytes(b'new manifest')\nPath('export-ran').write_text(mode)\nif mode=='complete-but-failed': sys.exit(41)\n")
                     exporter.chmod(0o700)
-                    lock = directory / 'gate-lock'
+                    install_dagger_fixture(binary, exporter)
+                    lock = fixture_gate_lock(directory, 'fixture')
                     result = subprocess.run(['make', 'build-daemon', f'DAEMON_TARGET={TARGET}',
-                        f'DAGGER_CALL={exporter}', 'DAGGER_ENGINE=fixture',
-                        f'GATE_LOCK={lock}',
-                        f'GATE_EVIDENCE_LOCK={directory / "gate.evidence.lock"}',
-                        'GATE_RAW_LOG=unused'],
+                        'DAGGER_ENGINE=fixture'],
                         cwd=directory, env={**os.environ, 'EXPORT_MODE': mode,
                         'PATH': str(binary) + os.pathsep + os.environ['PATH']},
                         capture_output=True, text=True, timeout=15)

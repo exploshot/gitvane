@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 
-from make_fixture import initialize_fixture_repository
+from make_fixture import fixture_gate_lock, initialize_fixture_repository, install_dagger_fixture
 
 ROOT = Path(__file__).resolve().parents[2]
 REVISION = '38cdc59638cdc59638cdc59638cdc59638cdc596'
@@ -83,7 +83,8 @@ class TauriBundleMakeTests(unittest.TestCase):
             'sys.exit(int(os.environ["RESULT"]))\n'
         )
         exporter.chmod(0o700)
-        lock = root / 'gate.lock'
+        install_dagger_fixture(binary, exporter)
+        lock = fixture_gate_lock(root, 'tcp://fixture.invalid:1234')
         destination = root / 'dist/tauri-bundles' / target
         destination.mkdir(parents=True)
         (destination / 'source-revision.txt').write_text('previous revision\n')
@@ -96,8 +97,8 @@ class TauriBundleMakeTests(unittest.TestCase):
         binary, capture, exporter, lock, destination, sdk = self.prepare_fixture(
             root, target, complete_sdk)
         result = subprocess.run(
-            ['make', 'tauri-bundle', f'DAGGER_CALL={exporter}',
-             'DAGGER_ENGINE=tcp://fixture.invalid:1234', f'GATE_LOCK={lock}',
+            ['make', 'tauri-bundle',
+             'DAGGER_ENGINE=tcp://fixture.invalid:1234',
              f'MACOS_SDK={sdk}', f'TAURI_BUNDLE_TARGET={target}'],
             cwd=root,
             env={**os.environ, 'CAPTURE': str(capture), 'RESULT': str(status),

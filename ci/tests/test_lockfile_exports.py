@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-from make_fixture import initialize_fixture_repository
+from make_fixture import initialize_fixture_repository, install_dagger_fixture
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -48,6 +48,7 @@ class LockfileExports(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         directory = Path(temporary.name)
         initialize_fixture_repository(directory)
+        shutil.copyfile(MAKEFILE, directory / 'Makefile')
         gate = directory / 'tools/ci/gate.py'
         gate.parent.mkdir(parents=True)
         shutil.copyfile(ROOT / 'tools/ci/gate.py', gate)
@@ -64,9 +65,9 @@ class LockfileExports(unittest.TestCase):
         exporter = directory / "exporter"
         exporter.write_text(EXPORTER)
         exporter.chmod(0o700)
+        install_dagger_fixture(binary, exporter)
         result = subprocess.run(
-            ["make", "-f", str(MAKEFILE), target, f"DAGGER_CALL={exporter}",
-             "DAGGER_ENGINE=fixture", "GATE_LOCK=unused", "GATE_RAW_LOG=unused"],
+            ["make", target, "DAGGER_ENGINE=fixture"],
             cwd=directory,
             env={**os.environ, "EXPORT_MODE": mode, "VALIDATED_LOCKFILE": original + "\n",
                  "PATH": str(binary) + os.pathsep + os.environ['PATH']},

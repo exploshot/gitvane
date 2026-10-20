@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 
-from make_fixture import initialize_fixture_repository
+from make_fixture import fixture_gate_lock, initialize_fixture_repository, install_dagger_fixture
 from tools.ci import install_cli
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -72,7 +72,6 @@ class CliBuildMakeTests(unittest.TestCase):
                                     capture_output=True, text=True)
         self.assertEqual(unexpected.returncode, 99, unexpected.stderr)
         capture = root / 'arguments.json'
-        lock = root / 'gate.lock'
         exporter = root / 'dagger-fixture'
         exporter.write_text(f'#!{sys.executable}\n' +
                             'import json, os, pathlib, sys\n' +
@@ -88,6 +87,8 @@ class CliBuildMakeTests(unittest.TestCase):
                             '(pathlib.Path(target) / "gitvane-structural-helper").chmod(0o700)\n' +
                             'sys.exit(int(os.environ["RESULT"]))\n')
         exporter.chmod(0o700)
+        install_dagger_fixture(binary, exporter)
+        lock = fixture_gate_lock(root, 'tcp://fixture.invalid:1234')
         artifact = root / f'dist/cli/{expected or target}/gv'
         artifact.parent.mkdir(parents=True)
         artifact.write_bytes(b'previous')
@@ -95,9 +96,8 @@ class CliBuildMakeTests(unittest.TestCase):
         helper = artifact.with_name('gitvane-structural-helper')
         helper.write_bytes(b'previous helper')
         helper.chmod(0o700)
-        command = ['make', 'build-cli', f'DAGGER_CALL={exporter}',
-                   'DAGGER_ENGINE=tcp://fixture.invalid:1234',
-                   f'GATE_LOCK={lock}', f'MACOS_SDK={sdk}']
+        command = ['make', 'build-cli',
+                   'DAGGER_ENGINE=tcp://fixture.invalid:1234', f'MACOS_SDK={sdk}']
         if target is not None:
             command.append(f'CLI_TARGET={target}')
         result = subprocess.run(command,

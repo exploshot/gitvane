@@ -71,20 +71,27 @@ class LinkedWorktreeCiTests(unittest.TestCase):
                 environment['PATH'] = str(Path(real_git).parent) + os.pathsep + environment['PATH']
             bundle_root = mounted / 'bundle-fixture'
             bundle_root.mkdir()
+            target = 'x86_64-unknown-linux-gnu'
             with (
                 patch.dict(os.environ, environment),
                 patch.object(test_tauri_bundle, 'ROOT', mounted),
             ):
-                test_tauri_bundle.TauriBundleMakeTests().prepare_fixture(
-                    bundle_root, 'x86_64-unknown-linux-gnu', True)
-            probe = bundle_root / 'linked-probe.mk'
-            probe.write_text('.PHONY: linked-probe\nlinked-probe:\n\t@test -n "$(GATE_LOCK)"\n')
-            command = ['make', '-f', 'Makefile', '-f', str(probe), 'linked-probe',
-                       f'DAGGER_ENGINE={ENGINE}']
+                binary, capture, _, lock, destination, _ = (
+                    test_tauri_bundle.TauriBundleMakeTests().prepare_fixture(
+                        bundle_root, target, True))
+            command = ['make', 'tauri-bundle', f'DAGGER_ENGINE={ENGINE}',
+                       f'TAURI_BUNDLE_TARGET={target}']
             environment['PATH'] = str(bundle_root / 'bin') + os.pathsep + environment['PATH']
+            environment['LOCK'] = str(lock)
+            environment['CAPTURE'] = str(capture)
+            environment['RESULT'] = '0'
             passed = subprocess.run(command, cwd=bundle_root, env=environment,
                                     capture_output=True, text=True)
             self.assertEqual(passed.returncode, 0, passed.stderr)
+            self.assertTrue(lock.is_file())
+            self.assertIn('tauri-linux-bundle', capture.read_text())
+            self.assertNotEqual((destination / 'source-revision.txt').read_text(),
+                                'previous revision\n')
             shutil.rmtree(bundle_root / '.git')
             failed = subprocess.run(command, cwd=bundle_root, env=environment,
                                     capture_output=True, text=True)

@@ -1390,7 +1390,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       dag.container()
         .from(NODE_IMAGE)
         .withExec(['apt-get', 'update'])
-        .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'make', 'python3'])
+        .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'git', 'make', 'python3'])
         .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: CI_TEST_SOURCE }))
         .withMountedDirectory(`${SOURCE_FILTER_PROBE}/original`, probe)
         .withMountedDirectory(`${SOURCE_FILTER_PROBE}/source`, dag.directory().withDirectory('/', probe, { exclude: SOURCE_IGNORE }))

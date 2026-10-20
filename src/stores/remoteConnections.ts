@@ -381,7 +381,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           const message = this.connectFailure === null
             ? result.error.message : remoteConnectFailureDetails(this.connectFailure)
           this.failureMessage = message
-          if (!captureDraftFailure(this, draft, message, result.error.code)) {
+          if (!captureDraftFailure(this, draft, message, this.connectFailure?.code ?? result.error.code)) {
             const code = this.connectFailure?.code
             const reviewApproval = options.reviewApproval
             const review = reviewApproval !== undefined

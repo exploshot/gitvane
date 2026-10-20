@@ -224,7 +224,8 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
         ? { kind: 'remote-connect', code, repository: path }
         : { kind: 'remote-disconnect', code, repository: recoveringEndpoint },
       severity: 'error',
-      source: REMOTE_CONNECT_COPY.connectFailed, text: message,
+      source: recoveringEndpoint === undefined ? REMOTE_CONNECT_COPY.connectFailed : attemptedDraft.host,
+      text: message,
       action: { label: reviewApproval !== null ? REMOTE_CONNECT_COPY.reviewApproval
         : recoveringEndpoint === undefined ? REMOTE_CONNECT_COPY.retry : REMOTE_DISCONNECT_COPY.connectAgain,
         identity: recoveringEndpoint === undefined ? `remote-reopen:${path}` : remoteDisconnectMessageKey(recoveringEndpoint),

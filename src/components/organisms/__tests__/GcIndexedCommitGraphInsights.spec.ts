@@ -204,9 +204,11 @@ it('retains one indexed history failure across code changes, navigation and unmo
   expect(messages.items.filter(item => item.key === key)).toHaveLength(1)
   wrapper.unmount()
   expect(messages.items.filter(item => item.key === key)).toHaveLength(1)
+  expect(first?.action?.disabled?.()).toBe(true)
 
   const reopened = graph(pinia)
   await nextTick()
+  expect(first?.action?.disabled?.()).toBe(false)
   repository.commitIndexError = null
   await nextTick()
   expect(messages.items.filter(item => item.key === key)).toHaveLength(1)

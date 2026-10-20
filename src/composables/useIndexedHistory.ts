@@ -57,6 +57,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   const tasks = useBackgroundTasksStore()
   const messages = useMessagesStore()
   const rangeOwner = Symbol()
+  const historyOwner = Symbol()
   let progressPath: string | null = null
   let progressFilter: string | null = null
   let progressTask: BackgroundTaskId | null = null
@@ -125,8 +126,8 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     const repo = progressPath
     if (repo === null) return
     const retryOwner = {
-      available: () => !disposed && path.value === repo,
-      run: retry,
+      available: () => messages.canRetryIndexedHistory(repo),
+      run: () => messages.retryIndexedHistory(repo),
     }
     if (progressFailure !== null) {
       progressFailure = tasks.recordFailure({ kind: 'indexing', repoPath: repo }, message, retryOwner, true, code)
@@ -146,8 +147,8 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     statusIpcError.value = failure
     if (progressPath !== repo) {
       progressFailure = tasks.recordFailure({ kind: 'indexing', repoPath: repo }, failure.message, {
-        available: () => !disposed && path.value === repo,
-        run: retry,
+        available: () => messages.canRetryIndexedHistory(repo),
+        run: () => messages.retryIndexedHistory(repo),
       }, true, failure.code)
       return
     }
@@ -486,14 +487,20 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     const sameUnit = progressPath === path.value && progressFilter === filterKey
     if (!retryFailed && sameUnit && transientStatusAttempts >= INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS) return
     generation += 1
-    if (progressPath !== null) messages.unregisterIndexedRangeRetry(progressPath, rangeOwner)
+    if (progressPath !== null) {
+      messages.unregisterIndexedRangeRetry(progressPath, rangeOwner)
+      messages.unregisterIndexedHistoryRetry(progressPath, historyOwner)
+    }
     if (progressPath !== path.value || progressFilter !== filterKey) previousCompleteCount = null
     else if (isComplete.value) previousCompleteCount = indexedCount.value
     releaseProgress()
     if (progressPath === path.value) retire()
     else clearRetired()
     progressPath = path.value
-    if (progressPath !== null) messages.registerIndexedRangeRetry(progressPath, rangeOwner, retryFailedRange)
+    if (progressPath !== null) {
+      messages.registerIndexedRangeRetry(progressPath, rangeOwner, retryFailedRange)
+      messages.registerIndexedHistoryRetry(progressPath, historyOwner, retry)
+    }
     progressFilter = filterKey
     if (rangeTimer !== null) clearTimeout(rangeTimer)
     rangeTimer = null
@@ -519,7 +526,10 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   watch([path, context, () => JSON.stringify(filter.value), pinnedSha], restart, { immediate: true })
   onScopeDispose(() => {
     disposed = true; generation += 1
-    if (progressPath !== null) messages.unregisterIndexedRangeRetry(progressPath, rangeOwner)
+    if (progressPath !== null) {
+      messages.unregisterIndexedRangeRetry(progressPath, rangeOwner)
+      messages.unregisterIndexedHistoryRetry(progressPath, historyOwner)
+    }
     releaseProgress()
     if (rangeTimer !== null) clearTimeout(rangeTimer)
     rangeTimer = null

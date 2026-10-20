@@ -111,6 +111,7 @@ export const useMessagesStore = defineStore('messages', () => {
   const toasts = useToastStore()
   const indexedRanges = new Map<string, IndexedRangeFailure>()
   const indexedRangeRetryOwners = new Map<string, Map<symbol, (key: string) => void>>()
+  const indexedHistoryRetryOwners = new Map<string, Map<symbol, () => void>>()
   function rangeIdentity(repo: string, key: string): string {
     return JSON.stringify([repo, null, key])
   }
@@ -148,6 +149,24 @@ export const useMessagesStore = defineStore('messages', () => {
     const owners = indexedRangeRetryOwners.get(repo)
     const retry = owners === undefined ? undefined : [...owners.values()].at(-1)
     retry?.(key)
+  }
+  function registerIndexedHistoryRetry(repo: string, owner: symbol, retry: () => void): void {
+    const owners = indexedHistoryRetryOwners.get(repo) ?? new Map<symbol, () => void>()
+    owners.set(owner, retry)
+    indexedHistoryRetryOwners.set(repo, owners)
+  }
+  function unregisterIndexedHistoryRetry(repo: string, owner: symbol): void {
+    const owners = indexedHistoryRetryOwners.get(repo)
+    owners?.delete(owner)
+    if (owners?.size === 0) indexedHistoryRetryOwners.delete(repo)
+  }
+  function canRetryIndexedHistory(repo: string): boolean {
+    return (indexedHistoryRetryOwners.get(repo)?.size ?? 0) > 0
+  }
+  function retryIndexedHistory(repo: string): void {
+    const owners = indexedHistoryRetryOwners.get(repo)
+    const retry = owners === undefined ? undefined : [...owners.values()].at(-1)
+    retry?.()
   }
   const unread = computed(() => {
     const rows = groupMessageRows(items.value).filter(row => row.members.some(item => !item.read))
@@ -272,5 +291,7 @@ export const useMessagesStore = defineStore('messages', () => {
   }
   return { items, sequence, unread, add, markRead, dismiss, dismissKey, dismissIdentity, dismissOperation,
     indexedRangeFailures, indexedRangeFailure, rememberIndexedRangeFailure, resolveIndexedRangeFailure,
-    registerIndexedRangeRetry, unregisterIndexedRangeRetry, canRetryIndexedRange, retryIndexedRange, clear, copyDetail, act }
+    registerIndexedRangeRetry, unregisterIndexedRangeRetry, canRetryIndexedRange, retryIndexedRange,
+    registerIndexedHistoryRetry, unregisterIndexedHistoryRetry, canRetryIndexedHistory, retryIndexedHistory,
+    clear, copyDetail, act }
 })

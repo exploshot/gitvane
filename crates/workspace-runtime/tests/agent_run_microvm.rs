@@ -919,27 +919,25 @@ fn configured_resource_limits_allow_scratch_without_a_setup_image() {
 
 #[test]
 fn bundle_refuses_missing_or_invalid_artifacts() {
-    #[cfg(target_os = "macos")]
-    {
-        const SETTING: &str = "GITVANE_MICROVM_SCRATCH_ROOT";
-        const CHILD: &str = "GITVANE_MAC_ARTIFACT_CHILD";
-        const TEST_NAME: &str = "agent_run_microvm::bundle_refuses_missing_or_invalid_artifacts";
-        if std::env::var_os(CHILD).is_none() {
-            let output = Command::new(std::env::current_exe().expect("test executable"))
-                .arg(TEST_NAME)
-                .arg("--exact")
-                .arg("--nocapture")
-                .env_remove(SETTING)
-                .env(CHILD, "1")
-                .output()
-                .expect("child result");
-            assert!(output.status.success());
-            let stdout = String::from_utf8(output.stdout).expect("child output");
-            assert!(stdout.contains("1 passed; 0 failed"), "{stdout}");
-            return;
-        }
-        assert!(std::env::var_os(SETTING).is_none());
+    const SETTING: &str = "GITVANE_MICROVM_SCRATCH_ROOT";
+    const CHILD: &str = "GITVANE_ARTIFACT_CHILD";
+    const TEST_NAME: &str = "agent_run_microvm::bundle_refuses_missing_or_invalid_artifacts";
+    if std::env::var_os(CHILD).is_none() {
+        let output = Command::new(std::env::current_exe().expect("test executable"))
+            .arg(TEST_NAME)
+            .arg("--exact")
+            .arg("--nocapture")
+            .env_remove(SETTING)
+            .env(CHILD, "1")
+            .output()
+            .expect("child result");
+        let stdout = String::from_utf8(output.stdout).expect("child output");
+        assert!(output.status.success(), "{stdout}\n{}", String::from_utf8_lossy(&output.stderr));
+        assert!(stdout.contains("1 passed; 0 failed"), "{stdout}");
+        return;
     }
+    #[cfg(target_os = "macos")]
+    assert!(std::env::var_os(SETTING).is_none());
     let mut cases = vec![
         ("directory", MicroVmRefusal::GuestLayerUnavailable),
         ("manifest", MicroVmRefusal::GuestLayerUnavailable),
@@ -965,6 +963,11 @@ fn bundle_refuses_missing_or_invalid_artifacts() {
         let resource = root.path().canonicalize().expect("resource path");
         let app_data = resource.join("app-data");
         let guest = fixture(&resource, &app_data);
+        let cache = GuestLayerCache::new(&app_data).expect("cache");
+        let _base_view = match cache.lease_base_view() {
+            Ok(lease) => lease,
+            Err(error) => panic!("{case}: base view lease: {error:?}"),
+        };
         match case {
             "directory" => fs::remove_dir_all(&guest).expect("remove guest"),
             "manifest" => fs::remove_file(guest.join("manifest.json")).expect("remove manifest"),

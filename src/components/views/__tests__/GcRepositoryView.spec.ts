@@ -880,8 +880,10 @@ describe('GcRepositoryView', () => {
     const { store, wrapper } = mountView()
     store.$patch({ repoPath: '/repo', loadState: 'ready', commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout, selectedSha: childCommit.sha,
       commitDiffLoadState: 'idle', commitDiffError: null })
+    await nextTick()
     commands.listDiffFiles.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'History unavailable' } })
     await store.loadCommitDiff()
+    expect(store.commitDiffError).toMatchObject({ code: 'git', message: 'History unavailable' })
     const retry = vi.spyOn(store, 'retryCommitDiff').mockResolvedValue()
     await nextTick()
     expect(wrapper.find('[data-ui="repo.diff.retry"]').exists()).toBe(false)

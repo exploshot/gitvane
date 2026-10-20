@@ -17,6 +17,7 @@ import type { IpcError, LocalCloneProgressEvent } from '@/types/generated/bindin
 export const MAX_PENDING_EVENTS_PER_JOB = 16
 export const MAX_PENDING_JOB_IDS = 8
 export const MAX_RETAINED_TERMINAL_JOBS = 32
+const DESTINATION_PICKER_FAILURE_KEY = 'clone:browse'
 
 export interface LocalCloneJobRecord extends CloneProgressJob {
   headOid: string | null
@@ -64,14 +65,16 @@ export const useLocalCloneStore = defineStore('localClone', {
         const result = await commands.pickCloneDestination()
         if (!isCurrent()) return null
         if (result.status === 'error') {
-          useMessagesStore().add({ key: 'clone:browse', severity: 'error',
+          useMessagesStore().add({ key: DESTINATION_PICKER_FAILURE_KEY,
+            identity: { kind: 'message', subject: DESTINATION_PICKER_FAILURE_KEY }, severity: 'error',
             source: CLONE_MODAL_COPY.title, text: result.error.message })
           return null
         }
-        useMessagesStore().dismissKey('clone:browse')
+        useMessagesStore().dismissKey(DESTINATION_PICKER_FAILURE_KEY)
         return result.data
       } catch (reason: unknown) {
-        if (isCurrent()) useMessagesStore().add({ key: 'clone:browse', severity: 'error',
+        if (isCurrent()) useMessagesStore().add({ key: DESTINATION_PICKER_FAILURE_KEY,
+          identity: { kind: 'message', subject: DESTINATION_PICKER_FAILURE_KEY }, severity: 'error',
           source: CLONE_MODAL_COPY.title, text: errorMessage(reason, CLONE_MODAL_COPY.browseFailed) })
         return null
       }

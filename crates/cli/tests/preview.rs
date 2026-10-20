@@ -214,6 +214,7 @@ fn preview_stop_pair_checks_both_repository_grants_before_teardown() {
     let data = tempfile::tempdir().expect("data");
     let (first_store, _, first_share, _) =
         recorded_vm_with_id(data.path(), &first.path, &first.head.to_string(), VM_SESSION_ID);
+    common::close_gui_owner(&first_store, data.path());
     drop(first_store);
     let (_store, _, second_share, _) = recorded_vm_with_id(
         data.path(),
@@ -1703,6 +1704,7 @@ fn preview_stop_pair_tears_down_both_durable_sessions() {
     store
         .confirm_preview_vm_stopped(before, before_generation, CONFIRMED_STOP_AT_MS)
         .expect("before guest stop proof");
+    common::close_gui_owner(&store, data.path());
     drop(store);
     let (store, after, after_share, after_generation) =
         recorded_vm_with_id(data.path(), &fixture.path, &other_revision, OTHER_VM_SESSION_ID);

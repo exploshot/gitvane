@@ -59,6 +59,27 @@ const BIND_TEST_STORE_REVISION: i64 = 0;
 const LOCAL_CHAIN_BRANCHES: [&str; 3] = ["feature/z", "feature/a", "feature/m"];
 const UNRELATED_LOCAL_BRANCH: &str = "other";
 const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
+#[cfg(unix)]
+const GUI_OWNER_LOCK_SUFFIX: &str = "-gui.lock";
+
+#[cfg(unix)]
+fn assert_no_gui_owner(data_dir: &Path) {
+    let lock_path = store::sidecar_path(&store::sql_database_path(data_dir), GUI_OWNER_LOCK_SUFFIX);
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(lock_path)
+        .expect("GUI owner lock file");
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive)
+        .expect("zero GUI owners");
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::Unlock).expect("release GUI owner probe");
+}
+
+fn reopen_gui_owner(data_dir: &Path) -> store::SqlStore {
+    #[cfg(unix)]
+    assert_no_gui_owner(data_dir);
+    store::open_app_sql_store(data_dir).expect("reopened GUI owner")
+}
 
 struct NoCancellation;
 
@@ -74,7 +95,10 @@ impl StackJobContext for NoCancellation {
 
 fn json_data(data_dir: &Path, repository: &Path, arguments: &[&str]) -> (i32, Value) {
     if !store::sql_database_path(data_dir).exists() {
-        drop(store::open_app_sql_store(data_dir).unwrap());
+        let store = store::open_app_sql_store(data_dir).unwrap();
+        drop(store);
+        #[cfg(unix)]
+        assert_no_gui_owner(data_dir);
     }
     let output = Command::new(env!("CARGO_BIN_EXE_gv"))
         .args(arguments)
@@ -564,7 +588,7 @@ async fn sync_refuses_a_stack_changed_after_its_snapshot_was_loaded() {
     let node_ref = format!("refs/heads/{}", stacked.node_branch);
     let original_tip = stacked.fixture.repo.refname_to_id(&node_ref).unwrap();
     commit_on_branch(&stacked.fixture, &stacked.node_branch, original_tip, "advance feature");
-    let store = Arc::new(store::open_app_sql_store(stacked.data_dir.path()).unwrap());
+    let store = Arc::new(reopen_gui_owner(stacked.data_dir.path()));
     let repo_path = stacked.fixture.path.to_str().unwrap().to_owned();
     let canonical = stacked.fixture.path.canonicalize().unwrap();
     let error = tokio::task::spawn_blocking(move || {
@@ -789,7 +813,7 @@ async fn restack_conflict_returns_typed_failure_and_preserves_paused_operation()
     assert!(reply["message"].as_str().unwrap().contains(&stacked.node_branch));
     assert_eq!(stacked.fixture.repo.refname_to_id("refs/heads/feature").unwrap(), original_tip);
 
-    let store = store::open_app_sql_store(stacked.data_dir.path()).unwrap();
+    let store = reopen_gui_owner(stacked.data_dir.path());
     let identity = git_engine::repository_identity(stacked.fixture.path.to_str().unwrap()).unwrap();
     let operations = gitvane_core::stack_commands::list_incomplete_stack_operations_impl(
         &gitvane_core::stack_commands::STACK_SERVICES,
@@ -823,7 +847,7 @@ async fn abort_from_a_real_conflict_pause_preserves_the_original_branch() {
         &["stack", "restack", stacked.stack_id.as_str()],
     );
     assert_eq!(restack_exit, 5, "{restack_reply}");
-    let store = store::open_app_sql_store(stacked.data_dir.path()).unwrap();
+    let store = reopen_gui_owner(stacked.data_dir.path());
     let identity = git_engine::repository_identity(stacked.fixture.path.to_str().unwrap()).unwrap();
     let operations = gitvane_core::stack_commands::list_incomplete_stack_operations_impl(
         &gitvane_core::stack_commands::STACK_SERVICES,
@@ -855,7 +879,7 @@ async fn skip_from_a_real_conflict_pause_keeps_the_skipped_branch() {
         &["stack", "restack", stacked.stack_id.as_str()],
     );
     assert_eq!(restack_exit, 5, "{restack_reply}");
-    let store = store::open_app_sql_store(stacked.data_dir.path()).unwrap();
+    let store = reopen_gui_owner(stacked.data_dir.path());
     let identity = git_engine::repository_identity(stacked.fixture.path.to_str().unwrap()).unwrap();
     let operations = gitvane_core::stack_commands::list_incomplete_stack_operations_impl(
         &gitvane_core::stack_commands::STACK_SERVICES,
@@ -889,7 +913,7 @@ async fn continue_resolved_conflict_updates_stack_show_and_list_to_the_git_ref()
     assert_eq!(restack_exit, 5, "{restack_reply}");
     assert_failure(&restack_reply, "stack_restack_conflict", "conflict");
 
-    let store = store::open_app_sql_store(stacked.data_dir.path()).unwrap();
+    let store = reopen_gui_owner(stacked.data_dir.path());
     let identity = git_engine::repository_identity(stacked.fixture.path.to_str().unwrap()).unwrap();
     let operations = gitvane_core::stack_commands::list_incomplete_stack_operations_impl(
         &gitvane_core::stack_commands::STACK_SERVICES,
@@ -1388,7 +1412,7 @@ fn linked_land_fixture() -> (StackedFixture, std::path::PathBuf) {
         trusted_root_pem: None,
         oauth: None,
     };
-    let sql = store::open_app_sql_store(stacked.data_dir.path()).unwrap();
+    let sql = reopen_gui_owner(stacked.data_dir.path());
     store::put_provider_profile(&sql, &profile).unwrap();
     let scope = gitvane_core::provider_commands::profile_scope(&profile).unwrap();
     let reference = providers::contract::credential_owner::CredentialOwner::for_api(&scope)
@@ -2286,7 +2310,7 @@ async fn removed_linked_worktree_reports_typed_unavailable_for_stack_binding_and
         Failure::Local(Error::RepositoryPathUnavailable { path }) if path == linked
     ));
 
-    let saved = store::open_app_sql_store(stacked.data_dir.path()).unwrap();
+    let saved = reopen_gui_owner(stacked.data_dir.path());
     let listing = stack::list_with_store(linked_target.local().unwrap(), &saved).await.unwrap();
     let stacks = listing.result["data"]["stacks"].as_array().unwrap();
     assert!(!stacks.is_empty());
@@ -2812,7 +2836,7 @@ fn confirmed_creation_binding_failure_returns_local_error_and_remains_recoverabl
     let operation_id =
         StackOperationId::new(store::RecordId::generate().unwrap().as_str().to_owned());
     let operation = operation_for(&preview, operation_id.clone()).unwrap();
-    let sql = Arc::new(store::open_app_sql_store(stacked.data_dir.path()).unwrap());
+    let sql = Arc::new(reopen_gui_owner(stacked.data_dir.path()));
     let thread_store = Arc::clone(&sql);
     let thread_id = operation_id.clone();
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -2879,7 +2903,7 @@ fn uncertain_pull_request_is_recovered_and_bound_to_the_stack() {
         ),
     ]);
     let (adapter, identity) = submission_adapter(Arc::clone(&transport));
-    let sql = Arc::new(store::open_app_sql_store(stacked.data_dir.path()).unwrap());
+    let sql = Arc::new(reopen_gui_owner(stacked.data_dir.path()));
     let scope = identity.scope().clone();
     let reference = providers::contract::credential_owner::CredentialOwner::for_api(&scope)
         .reference()

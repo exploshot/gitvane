@@ -1834,6 +1834,7 @@ fn model_retention_set_waits_until_more_than_one_tick_of_history_is_deleted() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().join("app-data");
     let store = open_app_sql_store(&root).unwrap();
+    crate::common::close_gui_owner(&store, &root);
     drop(store);
     let database = store::sql_database_path(&root);
     let mut connection =
@@ -1889,6 +1890,7 @@ fn model_retention_show_reads_failed_sweep_from_a_fresh_store() {
             },
         )
         .unwrap();
+    crate::common::close_gui_owner(&store, &root);
     drop(store);
 
     let show = Command::new(env!("CARGO_BIN_EXE_gv"))
@@ -2005,6 +2007,7 @@ async fn headless_start_reports_unavailable_without_persisting_a_run() {
     .await
     .unwrap();
     assert_eq!(added.result["accounts"].as_array().unwrap().len(), 1);
+    crate::common::close_gui_owner_async(&store, &root).await;
     drop(store);
     let request = AgentRunRequest::new(
         AgentRunId::from_bytes([3; 16]),

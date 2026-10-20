@@ -378,6 +378,7 @@ fn consent_revoke_resolves_alias_and_proxy_to_the_recorded_key() {
     let database = store::open_app_sql_store(&data_dir).unwrap();
     store::record_remote_deployment_consent(&database, store::DurableGrantee::Cli, &approved)
         .unwrap();
+    crate::common::close_gui_owner(&database, &data_dir);
     drop(database);
     let output = Process::new(env!("CARGO_BIN_EXE_gv"))
         .args(["remote-host", "consent", "revoke", ALIAS, "--json"])

@@ -41,7 +41,9 @@ fn assert_invalid_payload(
     expected_shape: &str,
 ) {
     let data_dir = fixture.temp.path().join("app-data");
-    drop(store::open_app_sql_store(&data_dir).unwrap());
+    let owner = store::open_app_sql_store(&data_dir).unwrap();
+    crate::common::close_gui_owner(&owner, &data_dir);
+    drop(owner);
     let output = Command::new(env!("CARGO_BIN_EXE_gv"))
         .args(["review", command, "--payload", payload, "--repo"])
         .arg(&fixture.path)

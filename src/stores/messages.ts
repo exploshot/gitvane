@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { computed, ref, toRaw } from 'vue'
 import { MESSAGE_CLIPBOARD_FAILURE_KEY, MESSAGE_COPY, MESSAGE_DEDUPE_WINDOW_MS, MESSAGE_LIMIT } from '@/constants/messages'
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import { TOAST_COPY, useToastStore, type ToastInput } from '@/stores/toasts'
@@ -169,6 +169,13 @@ export const useMessagesStore = defineStore('messages', () => {
     items.value = items.value.filter(item => item.key !== key)
     toasts.remove(key)
   }
+  function retireAction(id: number, action: NonNullable<MessageInput['action']>): void {
+    const item = items.value.find(message => message.id === id)
+    if (item?.action === undefined || toRaw(item.action) !== toRaw(action)) return
+    item.action = undefined
+    const toast = toasts.items.find(entry => entry.key === item.key)
+    if (toast?.action !== undefined && toRaw(toast.action) === toRaw(action)) toasts.update({ ...toast, action: undefined })
+  }
   function dismissIdentity(identity: MessageIdentity, failure?: MessageFailure): void {
     const matching = items.value.filter(item => item.identity.kind === identity.kind
       && item.identity.subject === identity.subject
@@ -215,7 +222,7 @@ export const useMessagesStore = defineStore('messages', () => {
     }
     finally { item.busy = false }
   }
-  return { items, sequence, unread, add, markRead, dismiss, dismissKey, dismissIdentity, dismissOperation,
+  return { items, sequence, unread, add, markRead, dismiss, dismissKey, retireAction, dismissIdentity, dismissOperation,
     indexedRangeFailures, indexedRangeFailure, rememberIndexedRangeFailure, resolveIndexedRangeFailure,
     registerIndexedRangeRetry, unregisterIndexedRangeRetry, canRetryIndexedRange, retryIndexedRange, clear, copyDetail, act }
 })

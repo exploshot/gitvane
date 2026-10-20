@@ -1,4 +1,5 @@
 import { createPinia, setActivePinia } from 'pinia'
+import { effectScope } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useRemoteDeploymentConsent } from '@/composables/useRemoteDeploymentConsent'
@@ -98,6 +99,36 @@ describe('useRemoteDeploymentConsent', () => {
     expect(useMessagesStore().items).toHaveLength(2)
     expect(useMessagesStore().items[1]?.text).toBe(`${copy.grantFailedPrefix}refused`)
     expect(useBackgroundTasksStore().failures).toHaveLength(2)
+  })
+
+  it('retires a retained preparation Retry when its owner unmounts', async () => {
+    commands.prepareRemoteDeploymentConsent.mockResolvedValueOnce({
+      status: 'error', error: { code: 'remote_connect', message: 'refused' },
+    })
+    const scope = effectScope()
+    const consent = scope.run(useRemoteDeploymentConsent)!
+    await consent.prepare(TARGET)
+    const messages = useMessagesStore()
+    expect(messages.items).toHaveLength(1)
+    const failed = messages.items[0]!
+    expect(failed.action?.disabled?.()).toBe(false)
+    scope.stop()
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]).toMatchObject({ id: failed.id, text: `${copy.prepareFailedPrefix}refused` })
+    expect(messages.items[0]?.action).toBeUndefined()
+    await messages.act(failed.id)
+    expect(commands.prepareRemoteDeploymentConsent).toHaveBeenCalledTimes(1)
+  })
+
+  it('retires the previous preparation Retry when a new target takes ownership', async () => {
+    commands.prepareRemoteDeploymentConsent.mockResolvedValueOnce({
+      status: 'error', error: { code: 'remote_connect', message: 'refused' },
+    }).mockResolvedValueOnce({ status: 'ok', data: REQUEST })
+    const consent = useRemoteDeploymentConsent()
+    await consent.prepare(TARGET)
+    const failed = useMessagesStore().items[0]!
+    await consent.prepare({ ...TARGET, host: 'another-host' })
+    expect(useMessagesStore().items.find(item => item.id === failed.id)?.action).toBeUndefined()
   })
 
   it('prevents a duplicate grant while one is pending', async () => {

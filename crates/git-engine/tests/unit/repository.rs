@@ -537,7 +537,7 @@ fn bound_open_accepts_git_dir_selection_with_different_inferred_workdir() {
         assert_eq!(remotes[0].sanitized_url, SELECTED_REMOTE_URL);
         assert!(matches!(
             crate::remotes::list_remotes_pinned(&unrelated),
-            Err(Error::Validation { .. })
+            Err(Error::RepositoryMetadataChanged { role: "worktree", .. })
         ));
         Ok(())
     })

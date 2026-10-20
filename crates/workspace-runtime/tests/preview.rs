@@ -1,3 +1,4 @@
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
@@ -3596,6 +3597,52 @@ async fn completed_preview_logs_are_evicted_and_active_logs_share_budget() {
     fixture.service.stop(second_identity, next.generation).expect("second stop");
 }
 
+struct ForkedGuiLockHolder {
+    child: libc::pid_t,
+    release: Option<OwnedFd>,
+}
+
+impl ForkedGuiLockHolder {
+    fn inherit() -> Self {
+        let mut descriptors = [0; 2];
+        assert_eq!(unsafe { libc::pipe(descriptors.as_mut_ptr()) }, 0);
+        let read = unsafe { OwnedFd::from_raw_fd(descriptors[0]) };
+        let release = unsafe { OwnedFd::from_raw_fd(descriptors[1]) };
+        let child = unsafe { libc::fork() };
+        if child == 0 {
+            unsafe {
+                libc::close(release.as_raw_fd());
+                let mut signal = 0_u8;
+                let received = libc::read(read.as_raw_fd(), (&mut signal as *mut u8).cast(), 1);
+                libc::_exit(if received == 0 { 0 } else { 1 });
+            }
+        }
+        assert!(child > 0);
+        drop(read);
+        Self { child, release: Some(release) }
+    }
+
+    fn release(mut self) {
+        drop(self.release.take());
+        let mut status = 0;
+        let child = self.child;
+        let reaped = unsafe { libc::waitpid(child, &mut status, 0) };
+        self.child = 0;
+        assert_eq!(reaped, child);
+        assert_eq!(status, 0);
+    }
+}
+
+impl Drop for ForkedGuiLockHolder {
+    fn drop(&mut self) {
+        self.release = None;
+        if self.child > 0 {
+            let mut status = 0;
+            unsafe { libc::waitpid(self.child, &mut status, 0) };
+        }
+    }
+}
+
 #[tokio::test]
 async fn startup_reconciles_registered_vm_share_before_preview_session() {
     let fixture = launch_fixture(Arc::new(FakeLauncher::new()), Arc::new(FakeClock::new()));
@@ -3645,9 +3692,11 @@ async fn startup_reconciles_registered_vm_share_before_preview_session() {
         Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy })
     ));
     let owner = Arc::downgrade(&fixture.store);
+    let inherited_lock = ForkedGuiLockHolder::inherit();
     drop(fixture.store);
     assert_eq!(owner.strong_count(), 0);
     let reopened = Arc::new(open_app_sql_store(fixture._data.path()).expect("reopen"));
+    inherited_lock.release();
     let service = PreviewService::with_launcher_and_clock(
         Arc::clone(&reopened),
         Arc::new(FakeLauncher::new()),

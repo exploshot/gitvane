@@ -12,6 +12,7 @@ use shared_errors::ErrorClass;
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
 };
+use std::path::Path;
 use std::process::Command;
 use workspace_runtime::repository_scope::repository_identity_from_directory;
 
@@ -23,6 +24,13 @@ const ORIGIN: &str = "https://github.com";
 const ACCOUNT_ID: &str = "12345";
 const FULL_PATH: &str = "owner/repository";
 const REMOTE_URL: &str = "git@github.com:owner/repository.git";
+
+async fn close_gui_owner(sql: &store::SqlStore, data_dir: &Path) {
+    sql.close().await.expect("close GUI owner");
+    let probe = store::open_app_sql_store(data_dir).expect("GUI owner released");
+    probe.close().await.expect("close GUI owner probe");
+    drop(probe);
+}
 
 fn identity() -> ConnectedAccountIdentity {
     ConnectedAccountIdentity {
@@ -425,7 +433,7 @@ async fn review_tab_cli_dispatch_binds_and_resolves_from_an_unrelated_checkout()
     let sql = store::open_app_sql_store(&data_dir).expect("SQL store");
     persist_profile(&sql);
     cache_provider_repository(&sql).await;
-    sql.close().await.expect("close first GUI owner");
+    close_gui_owner(&sql, &data_dir).await;
     drop(sql);
     let path = linked.path.to_str().expect("linked repository path");
     let bind = Command::new(env!("CARGO_BIN_EXE_gv"))
@@ -443,6 +451,7 @@ async fn review_tab_cli_dispatch_binds_and_resolves_from_an_unrelated_checkout()
     let identity = repository_identity_from_directory(&linked.path).expect("repository identity");
     store::record_authorized_repository(&sql, store::DurableGrantee::Gui, identity.as_str(), path)
         .expect("GUI repository grant");
+    close_gui_owner(&sql, &data_dir).await;
     drop(sql);
     let review_tab = Command::new(env!("CARGO_BIN_EXE_gv"))
         .args(["--json", "pr", "link", "review-tab", CONNECTION_ID, REMOTE_ID])
@@ -618,7 +627,9 @@ async fn review_tab_requested_stale_grant_fails_with_typed_regrant_cause() {
 fn review_tab_command_reports_an_unconnected_provider_in_json() {
     let fixture = common::repository();
     let data_dir = fixture.temp.path().join("app-data");
-    drop(store::open_app_sql_store(&data_dir).expect("SQL store"));
+    let sql = store::open_app_sql_store(&data_dir).expect("SQL store");
+    tokio::runtime::Runtime::new().expect("runtime").block_on(close_gui_owner(&sql, &data_dir));
+    drop(sql);
     let output = Command::new(env!("CARGO_BIN_EXE_gv"))
         .args(["--json", "pr", "link", "review-tab", CONNECTION_ID, REMOTE_ID])
         .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data_dir)

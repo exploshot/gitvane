@@ -11,6 +11,8 @@ use shared_types::saved_pr_view_ipc::SavedPrViewInput;
 use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::future::Future;
+#[cfg(unix)]
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -52,6 +54,66 @@ fn gui_owner_lock_is_free(data_dir: &Path) -> bool {
         Err(rustix::io::Errno::WOULDBLOCK) => false,
         Err(error) => panic!("GUI owner probe failed: {error}"),
     }
+}
+
+#[cfg(unix)]
+struct ForkedGuiLockHolder {
+    child: libc::pid_t,
+    release: Option<OwnedFd>,
+}
+
+#[cfg(unix)]
+impl ForkedGuiLockHolder {
+    fn inherit() -> Self {
+        let mut descriptors = [0; 2];
+        assert_eq!(unsafe { libc::pipe(descriptors.as_mut_ptr()) }, 0);
+        let read = unsafe { OwnedFd::from_raw_fd(descriptors[0]) };
+        let release = unsafe { OwnedFd::from_raw_fd(descriptors[1]) };
+        let child = unsafe { libc::fork() };
+        if child == 0 {
+            unsafe {
+                libc::close(release.as_raw_fd());
+                let mut signal = 0_u8;
+                let received = libc::read(read.as_raw_fd(), (&mut signal as *mut u8).cast(), 1);
+                libc::_exit(if received == 0 { 0 } else { 1 });
+            }
+        }
+        assert!(child > 0);
+        drop(read);
+        Self { child, release: Some(release) }
+    }
+
+    fn release(mut self) {
+        drop(self.release.take());
+        let mut status = 0;
+        let child = self.child;
+        let reaped = unsafe { libc::waitpid(child, &mut status, 0) };
+        self.child = 0;
+        assert_eq!(reaped, child);
+        assert_eq!(status, 0);
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ForkedGuiLockHolder {
+    fn drop(&mut self) {
+        self.release = None;
+        if self.child > 0 {
+            let mut status = 0;
+            unsafe { libc::waitpid(self.child, &mut status, 0) };
+        }
+    }
+}
+
+fn close_gui_owner(sql: &store::SqlStore, data_dir: &Path) {
+    #[cfg(unix)]
+    assert!(!gui_owner_lock_is_free(data_dir));
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    runtime.block_on(sql.close()).expect("close GUI owner");
+    #[cfg(unix)]
+    assert!(gui_owner_lock_is_free(data_dir));
+    #[cfg(not(unix))]
+    let _ = data_dir;
 }
 
 struct TestClock(AtomicI64);
@@ -210,7 +272,9 @@ fn pr_inbox_command_tree_and_existing_commands_parse() {
 fn existing_pr_list_and_sync_keep_repository_scoping() {
     let fixture = crate::common::repository();
     let data_dir = fixture.temp.path().join("app");
-    drop(store::open_app_sql_store(&data_dir).expect("store"));
+    let sql = store::open_app_sql_store(&data_dir).expect("store");
+    close_gui_owner(&sql, &data_dir);
+    drop(sql);
     let repository = fixture.path.to_str().expect("repository path");
     for command in ["list", "sync"] {
         let (exit, reply) = json_command(&data_dir, &["pr", command, "--repo", repository]);
@@ -223,7 +287,9 @@ fn existing_pr_list_and_sync_keep_repository_scoping() {
 fn inbox_filter_crud_has_typed_json_and_human_listing() {
     let directory = tempfile::tempdir().expect("directory");
     let data_dir = directory.path().join("app");
-    drop(store::open_app_sql_store(&data_dir).expect("store"));
+    let sql = store::open_app_sql_store(&data_dir).expect("store");
+    close_gui_owner(&sql, &data_dir);
+    drop(sql);
     let payload = serde_json::to_string(&SavedPrInboxFilterInput {
         id: None,
         name: FILTER_NAME.to_owned(),
@@ -257,7 +323,9 @@ fn inbox_filter_crud_has_typed_json_and_human_listing() {
 fn empty_inbox_list_has_typed_page_and_human_table() {
     let directory = tempfile::tempdir().expect("directory");
     let data_dir = directory.path().join("app");
-    drop(store::open_app_sql_store(&data_dir).expect("store"));
+    let sql = store::open_app_sql_store(&data_dir).expect("store");
+    close_gui_owner(&sql, &data_dir);
+    drop(sql);
     let (json_exit, page) = json_command(&data_dir, &["pr", "inbox", "list", "--limit", "1"]);
     assert_eq!(json_exit, 0, "{page}");
     assert_eq!(page["result"]["bucket"], "authored");
@@ -284,6 +352,7 @@ fn saved_views_order_deterministically_and_reject_cross_account_mutation() {
     let first = account(&sql, ACCOUNT_ONE);
     let second = account(&sql, ACCOUNT_TWO);
     assert_ne!(first, second);
+    close_gui_owner(&sql, &data_dir);
     drop(sql);
     let payload = view_input();
     let (first_exit, first_created) = json_command(
@@ -450,6 +519,7 @@ fn repository_link_reports_two_account_ambiguity_in_json() {
             .expect("provider repository");
         assert_eq!(registered.account.id.as_str(), id);
     }
+    close_gui_owner(&sql, &data_dir);
     drop(sql);
     let repository = fixture.path.to_str().expect("repository path");
     let (exit, link) = json_command(&data_dir, &["pr", "link", "resolve", "--repo", repository]);
@@ -474,7 +544,9 @@ fn repository_link_reports_two_account_ambiguity_in_json() {
 fn local_link_lookup_reports_typed_unavailable_state() {
     let fixture = crate::common::repository();
     let data_dir = fixture.temp.path().join("app");
-    drop(store::open_app_sql_store(&data_dir).expect("store"));
+    let sql = store::open_app_sql_store(&data_dir).expect("store");
+    close_gui_owner(&sql, &data_dir);
+    drop(sql);
     let repository = fixture.path.to_str().expect("repository path");
     let missing = RecordId::generate().expect("missing repository id");
     let (exit, result) = json_command(
@@ -536,6 +608,7 @@ fn local_link_lookup_uses_stored_repository_outside_selected_checkout() {
         ))
         .expect("repository lookup")
         .expect("stored repository");
+    close_gui_owner(&sql, &data_dir);
     drop(sql);
 
     let (exit, result) = json_command(
@@ -760,7 +833,7 @@ impl gitvane_core::pull_request_inbox::PrInboxChangeSink for NoopInboxSink {
 async fn poll_schedule_survives_a_new_store_and_gate() {
     let directory = tempfile::tempdir().expect("directory");
     let data_dir = directory.path().join("app");
-    let sql = store::open_app_sql_store(&data_dir).expect("store");
+    let sql = Arc::new(store::open_app_sql_store(&data_dir).expect("store"));
     let id = account_async(&sql, ACCOUNT_ONE).await;
     let source = ScriptedInboxSource::new(
         ACCOUNT_ONE,
@@ -802,6 +875,10 @@ async fn poll_schedule_survives_a_new_store_and_gate() {
     assert_eq!(first.account_poll_intervals[0].connection_id, ACCOUNT_ONE);
     assert_eq!(first.account_poll_intervals[0].seconds, PROVIDER_POLL_INTERVAL_SECONDS as u32);
     assert_eq!(accounts[0].source.as_ref().expect("source").polls.load(Ordering::SeqCst), 1);
+    let inherited_lock = ForkedGuiLockHolder::inherit();
+    let surviving_gui_owner = Arc::clone(&sql);
+    drop(sql);
+    assert_eq!(Arc::strong_count(&surviving_gui_owner), 1);
     assert!(!gui_owner_lock_is_free(&data_dir));
     assert!(matches!(
         store::open_app_sql_store(&data_dir),
@@ -809,11 +886,12 @@ async fn poll_schedule_survives_a_new_store_and_gate() {
             reason: shared_errors::AgentBusRejection::GuiOwnerBusy
         })
     ));
-    sql.close().await.expect("close first GUI owner");
+    surviving_gui_owner.close().await.expect("close surviving GUI owner");
     assert!(gui_owner_lock_is_free(&data_dir));
-    drop(sql);
+    drop(surviving_gui_owner);
 
     let reopened = store::open_app_sql_store(&data_dir).expect("reopened store");
+    inherited_lock.release();
     let repeated = gitvane_core::pull_request_inbox::poll_pull_request_inbox_with(
         &reopened,
         &Default::default(),
@@ -832,6 +910,13 @@ async fn poll_schedule_survives_a_new_store_and_gate() {
             > gitvane_core::pull_request_inbox::MIN_PR_INBOX_POLL_SECONDS
     );
     assert_eq!(accounts[0].source.as_ref().expect("source").polls.load(Ordering::SeqCst), 1);
+    let inherited_after_reopen = ForkedGuiLockHolder::inherit();
+    assert!(!gui_owner_lock_is_free(&data_dir));
+    drop(reopened);
+    assert!(gui_owner_lock_is_free(&data_dir));
+    let final_reopen = store::open_app_sql_store(&data_dir).expect("post-drop reopened store");
+    inherited_after_reopen.release();
+    drop(final_reopen);
 }
 
 #[cfg(unix)]

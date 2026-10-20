@@ -77,6 +77,10 @@ class GateInterrupted(Exception):
         self.signum = signum
 
 
+class GitRepositoryUnavailable(RuntimeError):
+    pass
+
+
 def bounded_seconds():
     deadline = SILENCE_DEADLINE.get()
     seconds = probe_seconds()
@@ -356,8 +360,15 @@ def preflight(args):
 
 
 def lock_path(args):
-    result = probe_command(['git', 'rev-parse', '--git-common-dir'], text=True, check=True)
+    try:
+        result = probe_command(['git', 'rev-parse', '--git-common-dir'], text=True, check=True)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise GitRepositoryUnavailable('Cannot resolve gate lock without a Git repository') from error
+    if not result.stdout.strip():
+        raise GitRepositoryUnavailable('Git repository returned an empty common directory')
     common_dir = Path(result.stdout.strip()).resolve()
+    if not common_dir.is_dir():
+        raise GitRepositoryUnavailable(f'Git common directory is unavailable: {common_dir}')
     docker_host = args.docker_host if urlparse(args.engine).scheme in {
         'docker-container', 'docker-image',
     } else ''

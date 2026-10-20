@@ -2,12 +2,14 @@ import json
 import os
 from pathlib import Path
 import platform
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 
+from make_fixture import initialize_fixture_repository
 from tools.ci import install_cli
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -28,6 +30,7 @@ class CliBuildMakeTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
+        git_binary = initialize_fixture_repository(root)
         shutil.copyfile(ROOT / 'Makefile', root / 'Makefile')
         gate = root / 'tools/ci/gate.py'
         gate.parent.mkdir(parents=True)
@@ -50,8 +53,9 @@ class CliBuildMakeTests(unittest.TestCase):
         xcrun.chmod(0o700)
         git = binary / 'git'
         git.write_text('#!/bin/sh\n'
-                       'test "$1" = rev-parse && test "$2" = --git-path || exit 99\n'
-                       'printf "%s/%s\\n" "$PWD" "$3"\n')
+                       'if [ "$1" = rev-parse ] && [ "$2" = --git-path ]; then '
+                       'printf "%s/%s\\n" "$PWD" "$3"; exit 0; fi\n'
+                       f'exec {shlex.quote(git_binary)} "$@"\n')
         git.chmod(0o700)
         capture = root / 'arguments.json'
         lock = root / 'gate.lock'

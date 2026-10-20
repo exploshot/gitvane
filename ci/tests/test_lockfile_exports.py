@@ -6,6 +6,8 @@ import subprocess
 import tempfile
 import unittest
 
+from make_fixture import initialize_fixture_repository
+
 
 ROOT = Path(__file__).resolve().parents[2]
 MAKEFILE = ROOT / "Makefile"
@@ -45,6 +47,7 @@ class LockfileExports(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(dir=Path(__file__).parent)
         self.addCleanup(temporary.cleanup)
         directory = Path(temporary.name)
+        initialize_fixture_repository(directory)
         gate = directory / 'tools/ci/gate.py'
         gate.parent.mkdir(parents=True)
         shutil.copyfile(ROOT / 'tools/ci/gate.py', gate)

@@ -7,6 +7,8 @@ import sys
 import tempfile
 import unittest
 
+from make_fixture import initialize_fixture_repository
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -15,6 +17,7 @@ class TauriBuildMakeTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
+        initialize_fixture_repository(root)
         shutil.copyfile(ROOT / 'Makefile', root / 'Makefile')
         gate = root / 'tools/ci/gate.py'
         gate.parent.mkdir(parents=True)

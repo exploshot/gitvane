@@ -10,6 +10,8 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
+from make_fixture import initialize_fixture_repository
+
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location('daemon_bundle', ROOT / 'tools/ci/daemon_bundle.py')
 bundle = importlib.util.module_from_spec(SPEC)
@@ -22,6 +24,7 @@ VERSION = '0.1.0'
 
 
 def install_make_fixture(directory, overrides=''):
+    initialize_fixture_repository(directory)
     (directory / 'Makefile').write_text((ROOT / 'Makefile').read_text() + overrides)
     gate = directory / 'tools/ci/gate.py'
     gate.parent.mkdir(parents=True)

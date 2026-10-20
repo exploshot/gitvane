@@ -1,11 +1,14 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+
+from make_fixture import initialize_fixture_repository
 
 ROOT = Path(__file__).resolve().parents[2]
 REVISION = '38cdc59638cdc59638cdc59638cdc59638cdc596'
@@ -16,6 +19,7 @@ class TauriBundleMakeTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
+        git_binary = initialize_fixture_repository(root)
         shutil.copyfile(ROOT / 'Makefile', root / 'Makefile')
         gate = root / 'tools/ci/gate.py'
         gate.parent.mkdir(parents=True)
@@ -38,7 +42,7 @@ class TauriBundleMakeTests(unittest.TestCase):
             'if [ "$1" = status ]; then exit 0; fi\n'
             'if [ "$1" = rev-parse ] && [ "$2" = --git-path ]; then echo "$PWD/$3"; exit 0; fi\n'
             f'if [ "$1" = rev-parse ] && [ "$2" = HEAD ]; then echo {REVISION}; exit 0; fi\n'
-            'exit 1\n'
+            f'exec {shlex.quote(git_binary)} "$@"\n'
         )
         git.chmod(0o700)
         capture = root / 'arguments.json'

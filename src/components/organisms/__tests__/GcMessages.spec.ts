@@ -141,6 +141,32 @@ it('runs one shared recovery once and keeps same-label recoveries separate', asy
   expect(messages.items.map(item => item.key)).toEqual(['third', 'fourth'])
 })
 
+it('keeps different recoveries for one failure identity independently actionable', async () => {
+  const pinia = createPinia()
+  const messages = useMessagesStore(pinia)
+  const refreshFirst = vi.fn(async () => {})
+  const refreshSecond = vi.fn(async () => {})
+  const common = { key: 'inspection', identity: { kind: 'worktree-inspection' as const, subject: '/repo:/worktree' },
+    failure: { kind: 'worktree-inspection', repository: '/repo' }, severity: 'error' as const,
+    source: WORKTREE_COPY.heading, text: 'Inspection failed' }
+  messages.add({ ...common, action: { label: WORKTREE_COPY.refresh, run: refreshFirst } })
+  messages.add({ ...common, action: { label: WORKTREE_COPY.refresh, run: refreshSecond } })
+  expect(messages.items).toHaveLength(2)
+  expect(new Set(messages.items.map(item => item.key)).size).toBe(2)
+  const wrapper = mount(GcMessages, { global: { plugins: [pinia] }, attachTo: document.body })
+  await wrapper.get('[data-ui="messages.trigger"]').trigger('click')
+  await nextTick()
+  const rows = document.body.querySelectorAll<HTMLElement>('[data-ui="messages.item"]')
+  expect(rows).toHaveLength(2)
+  rows[0]?.querySelector<HTMLButtonElement>('[data-ui="messages.action"]')?.click()
+  await flushPromises()
+  expect(refreshFirst.mock.calls.length + refreshSecond.mock.calls.length).toBe(1)
+  rows[1]?.querySelector<HTMLButtonElement>('[data-ui="messages.action"]')?.click()
+  await flushPromises()
+  expect(refreshFirst).toHaveBeenCalledOnce()
+  expect(refreshSecond).toHaveBeenCalledOnce()
+})
+
 it('names the failed workspace session operation and exposes its cause', async () => {
   const pinia = createPinia()
   const settings = useSettingsStore(pinia)

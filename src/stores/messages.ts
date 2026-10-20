@@ -62,6 +62,11 @@ function sameFailureScope(previous: Message, input: MessageInput): boolean {
     && previous.failure.repository === input.failure.repository
 }
 
+function sameMessageAction(previous: MessageInput['action'], incoming: MessageInput['action']): boolean {
+  return previous?.label === incoming?.label && previous?.run === incoming?.run
+    && previous?.disabled === incoming?.disabled
+}
+
 export function groupMessageRows(items: Message[]): MessageRow[] {
   const grouped: MessageRow[] = []
   for (const item of [...items].reverse()) {
@@ -69,9 +74,7 @@ export function groupMessageRows(items: Message[]): MessageRow[] {
       && candidate.item.source === item.source && candidate.item.text === item.text
       && candidate.item.detail === item.detail
       && candidate.item.failure?.kind === item.failure?.kind
-      && candidate.item.action?.label === item.action?.label
-      && candidate.item.action?.run === item.action?.run
-      && candidate.item.action?.disabled === item.action?.disabled
+      && sameMessageAction(candidate.item.action, item.action)
       && candidate.item.failure?.provider === item.failure?.provider
       && candidate.item.failure?.repository === item.failure?.repository
       && candidate.item.timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
@@ -142,11 +145,14 @@ export const useMessagesStore = defineStore('messages', () => {
     const timestamp = Date.now()
     const identity = failureIdentity(input)
     const scoped = input.identity !== undefined || input.failure !== undefined || input.severity === 'error'
-    const previous = items.value.find(item => (scoped
-      ? item.identity.kind === identity.kind && item.identity.subject === identity.subject
-        && sameFailureScope(item, input)
-        || input.identity === undefined && input.failure === undefined && item.key === input.key
-      : item.key === input.key && timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS))
+    const previous = items.value.find(item => {
+      const sameIdentity = scoped
+        ? item.identity.kind === identity.kind && item.identity.subject === identity.subject
+          && sameFailureScope(item, input)
+          || input.identity === undefined && input.failure === undefined && item.key === input.key
+        : item.key === input.key && timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS
+      return sameIdentity && (input.action === undefined || sameMessageAction(item.action, input.action))
+    })
     if (previous !== undefined) {
       const sameFailureCode = previous.failure?.code === input.failure?.code
       previous.count += 1
@@ -170,9 +176,9 @@ export const useMessagesStore = defineStore('messages', () => {
       return previous.id
     }
     const id = ++sequence.value
-    const key = scoped && items.value.some(item => item.key === input.key)
+    const key = items.value.some(item => item.key === input.key)
       ? JSON.stringify([input.key, identity.kind, identity.subject, input.failure?.provider ?? null,
-        input.failure?.repository ?? null]) : input.key
+        input.failure?.repository ?? null, id]) : input.key
     const next = [...items.value, { ...input, key, identity, id, count: 1, timestamp, read: false, busy: false }]
     const notices = next.filter(item => item.severity !== 'error' && item.failure === undefined
       && item.action === undefined)

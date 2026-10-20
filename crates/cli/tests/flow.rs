@@ -7,6 +7,39 @@ use gitvane_cli::commands::{
 use shared_types::flow::{FlowExecutionEvent, FlowExecutionState, FlowNodeState, FlowPackage};
 use std::process::Command as ProcessCommand;
 
+#[cfg(unix)]
+const GUI_OWNER_LOCK_SUFFIX: &str = "-gui.lock";
+
+#[cfg(unix)]
+fn gui_owner_lock_is_free(directory: &std::path::Path) -> bool {
+    let lock_path =
+        store::sidecar_path(&store::sql_database_path(directory), GUI_OWNER_LOCK_SUFFIX);
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(lock_path)
+        .expect("GUI owner lock file");
+    match rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => {
+            rustix::fs::flock(&lock, rustix::fs::FlockOperation::Unlock)
+                .expect("release GUI owner probe");
+            true
+        }
+        Err(rustix::io::Errno::WOULDBLOCK) => false,
+        Err(error) => panic!("GUI owner probe failed: {error}"),
+    }
+}
+
+async fn close_flow_store(sql: &store::SqlStore, directory: &std::path::Path) {
+    #[cfg(unix)]
+    assert!(!gui_owner_lock_is_free(directory));
+    sql.close().await.expect("close flow store");
+    #[cfg(unix)]
+    assert!(gui_owner_lock_is_free(directory));
+    #[cfg(not(unix))]
+    let _ = directory;
+}
+
 #[test]
 fn flow_subcommands_parse_without_a_repository() {
     let cases: [&[&str]; 14] = [
@@ -212,6 +245,7 @@ async fn seed_flow_execution(directory: &std::path::Path) -> (String, String) {
     execution.nodes[0].agent_run_ids.push(run_id.clone());
     execution.revision = 1;
     sql.update_flow_execution(execution, 0).await.expect("associate run");
+    close_flow_store(&sql, directory).await;
     drop(sql);
     (execution_id, run_id)
 }
@@ -376,6 +410,7 @@ async fn gv_flow_direct_execution_verbs_match_run_commands() {
         execution.state = FlowExecutionState::WaitingDelivery;
         sql.create_flow_execution(execution).await.expect("save waiting execution");
     }
+    close_flow_store(&sql, directory.path()).await;
     drop(sql);
     let approved =
         run_flow_json(directory.path(), &["flow", "approve", &approve_id, "--revision", "0"]);
@@ -422,6 +457,7 @@ async fn flow_run_status_human_output_names_failed_node_and_reason() {
     plan.state = FlowNodeState::Failed;
     plan.attempts = 1;
     sql.create_flow_execution(execution).await.expect("save execution");
+    close_flow_store(&sql, directory.path()).await;
     drop(sql);
     let output = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
         .args(["flow", "run", "status", &id])
@@ -454,6 +490,7 @@ async fn flow_run_status_human_output_names_failed_node_and_reason() {
     no_reason.events.last_mut().expect("failed event").outcome = None;
     let no_reason_revision = no_reason.revision;
     sql.create_flow_execution(no_reason).await.expect("save execution without reason");
+    close_flow_store(&sql, directory.path()).await;
     drop(sql);
     let output = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
         .args(["flow", "run", "status", &completed_id])
@@ -503,6 +540,7 @@ async fn gv_flow_run_stop_cannot_complete_cleanup_for_a_missing_repository() {
     .expect("running execution");
     assert_eq!(execution.state, FlowExecutionState::Running);
     sql.create_flow_execution(execution).await.expect("save execution");
+    close_flow_store(&sql, directory.path()).await;
     drop(sql);
 
     let stopped = run_flow_json(directory.path(), &["flow", "run", "stop", &id, "--revision", "0"]);
@@ -567,6 +605,7 @@ async fn gv_flow_run_approve_reject_and_resume_use_saved_revisions() {
         .expect("saved executions");
     assert!(!saved.is_empty());
     assert_eq!(saved.len(), states.len());
+    close_flow_store(&sql, directory.path()).await;
     drop(sql);
     let approved = run_flow_json(
         directory.path(),
@@ -668,6 +707,7 @@ async fn flow_show_renders_a_saved_unwired_gui_draft() {
     draft.edges.pop().expect("built-in connection");
     assert!(workspace_runtime::flows::validate(&draft).is_err());
     sql.save_flow_draft(draft.clone()).await.expect("save GUI draft");
+    close_flow_store(&sql, directory.path()).await;
     drop(sql);
 
     let output = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))

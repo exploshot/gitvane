@@ -1,4 +1,5 @@
 from pathlib import Path
+import os
 import shutil
 import subprocess
 
@@ -8,7 +9,7 @@ class FixtureRepositoryError(RuntimeError):
 
 
 def initialize_fixture_repository(root):
-    git = shutil.which('git')
+    git = os.environ.get('NGG_GIT_REAL_BIN') or shutil.which('git')
     if git is None:
         raise FixtureRepositoryError('git executable is required for the Makefile fixture')
     try:

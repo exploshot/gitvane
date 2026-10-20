@@ -55,8 +55,22 @@ class CliBuildMakeTests(unittest.TestCase):
         git.write_text('#!/bin/sh\n'
                        'if [ "$1" = rev-parse ] && [ "$2" = --git-path ]; then '
                        'printf "%s/%s\\n" "$PWD" "$3"; exit 0; fi\n'
-                       f'exec {shlex.quote(git_binary)} "$@"\n')
+                       'if [ "$#" -eq 2 ] && [ "$1" = rev-parse ] && '
+                       '[ "$2" = --git-common-dir ]; then '
+                       f'exec {shlex.quote(git_binary)} "$@"; fi\n'
+                       'if [ "$#" -eq 3 ] && [ "$1" = rev-parse ] && '
+                       '[ "$2" = --path-format=absolute ] && '
+                       '[ "$3" = --git-common-dir ]; then '
+                       f'exec {shlex.quote(git_binary)} "$@"; fi\n'
+                       'if [ "$#" -eq 6 ] && [ "$1" = -C ] && '
+                       '[ "$3" = worktree ] && [ "$4" = list ] && '
+                       '[ "$5" = --porcelain ] && [ "$6" = -z ]; then '
+                       f'exec {shlex.quote(git_binary)} "$@"; fi\n'
+                       'exit 99\n')
         git.chmod(0o700)
+        unexpected = subprocess.run([str(git), 'branch', '--list'], cwd=root,
+                                    capture_output=True, text=True)
+        self.assertEqual(unexpected.returncode, 99, unexpected.stderr)
         capture = root / 'arguments.json'
         lock = root / 'gate.lock'
         exporter = root / 'dagger-fixture'

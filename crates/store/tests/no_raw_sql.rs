@@ -36,20 +36,6 @@ const ALLOWED_RAW_SQL_CALLS: &[(&str, &str, &str, &str, &str)] = &[
         "SQLite attached page limit read",
     ),
     (
-        "crates/store/src/job_sequence_ledger.rs",
-        "history_page_count",
-        "sql_query",
-        "HISTORY_PAGE_COUNT_PRAGMA",
-        "SQLite attached page count read",
-    ),
-    (
-        "crates/store/src/job_sequence_ledger.rs",
-        "set_history_page_limit",
-        "sql_query",
-        "HISTORY_MAX_PAGE_COUNT_PRAGMA",
-        "SQLite attached page limit update verification",
-    ),
-    (
         "crates/store/src/advisory/queries.rs",
         "validate_migration_history",
         "sql_query",

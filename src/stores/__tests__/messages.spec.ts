@@ -487,20 +487,31 @@ it('keeps the action when the same failure code repeats without one', () => {
   expect(messages.items[0]?.action?.label).toBe(action.label)
 })
 
-it('renews the retry for a repeated operation without creating another failure', async () => {
+it('renews a shared recovery while keeping distinct untagged retries actionable', async () => {
   const messages = useMessagesStore()
   const first = vi.fn(async () => {})
   const latest = vi.fn(async () => {})
+  const separateFirst = vi.fn(async () => {})
+  const separateSecond = vi.fn(async () => {})
   const input = { key: 'index:/repo', identity: { kind: 'indexing' as const, subject: '/repo' },
     failure: { kind: 'indexing', repository: '/repo' }, severity: 'error' as const,
     source: 'History', text: 'Could not read the index' }
-  const id = messages.add({ ...input, action: { label: 'Retry', run: first } })
-  messages.add({ ...input, action: { label: 'Retry', run: latest } })
+  const id = messages.add({ ...input, action: { label: 'Retry', identity: 'index:/repo', run: first } })
+  messages.add({ ...input, action: { label: 'Retry', identity: 'index:/repo', run: latest } })
 
   expect(messages.items).toMatchObject([{ id, count: 2 }])
+  const firstSeparateId = messages.add({ ...input, action: { label: 'Retry', run: separateFirst } })
+  const secondSeparateId = messages.add({ ...input, action: { label: 'Retry', run: separateSecond } })
+  expect(messages.items).toHaveLength(3)
+  expect(new Set(messages.items.map(item => item.key)).size).toBe(3)
+  expect(groupMessageRows(messages.items)).toHaveLength(3)
   await messages.act(id)
+  await messages.act(firstSeparateId)
+  await messages.act(secondSeparateId)
   expect(latest).toHaveBeenCalledOnce()
   expect(first).not.toHaveBeenCalled()
+  expect(separateFirst).toHaveBeenCalledOnce()
+  expect(separateSecond).toHaveBeenCalledOnce()
 })
 
 it('groups a shared action identity while keeping its latest recovery', async () => {

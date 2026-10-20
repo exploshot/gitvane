@@ -361,7 +361,7 @@ fn concurrency_cap_survives_migration_down_up_round_trip() {
     store
         .mutate_configured_account_registry(revision, AccountRegistryMutation::Add(account))
         .expect("account added");
-    drop(store);
+    tokio::runtime::Runtime::new().expect("runtime").block_on(store.close()).expect("close owner");
     let mut connection = open_in(directory.path());
     revert_after(&mut connection, CARRY_MIGRATION);
     let carry = connection.revert_last_migration(MIGRATIONS).expect("revert cap carry");

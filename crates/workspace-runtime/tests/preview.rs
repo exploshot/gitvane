@@ -3664,7 +3664,16 @@ async fn startup_reconciles_registered_vm_share_before_preview_session() {
         open_app_sql_store(fixture._data.path()),
         Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy })
     ));
-    reopened.close().await.expect("close recovered owner");
+    drop(service);
+    assert_eq!(Arc::strong_count(&reopened), 1);
+    drop(reopened);
+    let dropped_owner_reopened =
+        open_app_sql_store(fixture._data.path()).expect("reopen after last owner drop");
+    assert!(matches!(
+        open_app_sql_store(fixture._data.path()),
+        Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy })
+    ));
+    dropped_owner_reopened.close().await.expect("close recovered owner");
     let _reopened_after_close =
         open_app_sql_store(fixture._data.path()).expect("reopen after close");
 }

@@ -422,6 +422,7 @@ async fn flow_run_status_human_output_names_failed_node_and_reason() {
     plan.state = FlowNodeState::Failed;
     plan.attempts = 1;
     sql.create_flow_execution(execution).await.expect("save execution");
+    sql.close().await.expect("close first flow store");
     drop(sql);
     let output = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
         .args(["flow", "run", "status", &id])

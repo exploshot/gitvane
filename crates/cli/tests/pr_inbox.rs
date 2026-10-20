@@ -32,6 +32,27 @@ const PROVIDER_POLL_INTERVAL_SECONDS: u64 = 3_600;
 const LONG_POLL_START_SECONDS: i64 = 1_700_000_000;
 const LONG_POLL_ELAPSED_SECONDS: i64 = 61;
 const LONG_POLL_CONTENTION_WAIT_MS: u64 = 50;
+#[cfg(unix)]
+const GUI_OWNER_LOCK_SUFFIX: &str = "-gui.lock";
+
+#[cfg(unix)]
+fn gui_owner_lock_is_free(data_dir: &Path) -> bool {
+    let lock_path = store::sidecar_path(&store::sql_database_path(data_dir), GUI_OWNER_LOCK_SUFFIX);
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(lock_path)
+        .expect("GUI owner lock file");
+    match rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => {
+            rustix::fs::flock(&lock, rustix::fs::FlockOperation::Unlock)
+                .expect("release GUI owner probe");
+            true
+        }
+        Err(rustix::io::Errno::WOULDBLOCK) => false,
+        Err(error) => panic!("GUI owner probe failed: {error}"),
+    }
+}
 
 struct TestClock(AtomicI64);
 
@@ -734,6 +755,7 @@ impl gitvane_core::pull_request_inbox::PrInboxChangeSink for NoopInboxSink {
     }
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn poll_schedule_survives_a_new_store_and_gate() {
     let directory = tempfile::tempdir().expect("directory");
@@ -780,6 +802,15 @@ async fn poll_schedule_survives_a_new_store_and_gate() {
     assert_eq!(first.account_poll_intervals[0].connection_id, ACCOUNT_ONE);
     assert_eq!(first.account_poll_intervals[0].seconds, PROVIDER_POLL_INTERVAL_SECONDS as u32);
     assert_eq!(accounts[0].source.as_ref().expect("source").polls.load(Ordering::SeqCst), 1);
+    assert!(!gui_owner_lock_is_free(&data_dir));
+    assert!(matches!(
+        store::open_app_sql_store(&data_dir),
+        Err(shared_errors::Error::AgentBus {
+            reason: shared_errors::AgentBusRejection::GuiOwnerBusy
+        })
+    ));
+    sql.close().await.expect("close first GUI owner");
+    assert!(gui_owner_lock_is_free(&data_dir));
     drop(sql);
 
     let reopened = store::open_app_sql_store(&data_dir).expect("reopened store");

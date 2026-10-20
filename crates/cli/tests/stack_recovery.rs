@@ -56,7 +56,9 @@ struct StackFixture {
 fn fixture() -> StackFixture {
     let repository = common::repository();
     let data_dir = tempfile::tempdir().unwrap();
-    drop(store::open_app_sql_store(data_dir.path()).unwrap());
+    let store = store::open_app_sql_store(data_dir.path()).unwrap();
+    tokio::runtime::Runtime::new().unwrap().block_on(store.close()).unwrap();
+    drop(store);
     let trunk = repository.repo.head().unwrap().shorthand().unwrap().to_owned();
     let parent = repository.repo.find_commit(repository.head).unwrap();
     let head_tree = parent.tree().unwrap();

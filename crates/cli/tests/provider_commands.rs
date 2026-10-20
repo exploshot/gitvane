@@ -310,6 +310,7 @@ fn pr_list_and_show_use_existing_link_with_two_cached_remotes() {
     assert!(population > 0);
     assert_eq!(population, 1);
     let pull_request_id = cached[0].id.as_str().to_owned();
+    runtime.block_on(sql.close()).unwrap();
     drop(sql);
     drop(runtime);
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))

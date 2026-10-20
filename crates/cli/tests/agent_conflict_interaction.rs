@@ -261,6 +261,7 @@ async fn paused_fixture() -> (common::Fixture, String, ConflictAgentBundle) {
     .unwrap();
     assert_eq!(operations.len(), 1);
     let operation_id = operations[0].id.as_str().to_owned();
+    store.close().await.unwrap();
     drop(store);
     let bundle_output = command(&fixture, &["bundle", &operation_id, FEATURE_BRANCH], true);
     assert!(bundle_output.status.success(), "{}", reply(&bundle_output));
@@ -361,6 +362,7 @@ async fn recorded_proposal(
     store::save_conflict_agent_draft(&store, repository_id, run_id, bundle.clone(), proposal)
         .await
         .unwrap();
+    store.close().await.unwrap();
     run_id
 }
 
@@ -944,6 +946,7 @@ async fn paused_conflict_draft_discard_and_accept_keep_agent_output_out_of_activ
     assert!(discard.status.success(), "{}", reply(&discard));
     let store = store::open_app_sql_store(&fixture.temp.path().join("app-data")).unwrap();
     assert!(store::get_conflict_agent_draft(&store, discarded).await.unwrap().is_none());
+    store.close().await.unwrap();
     drop(store);
     assert_eq!(std::fs::read(&source).unwrap(), original);
 
@@ -959,6 +962,7 @@ async fn paused_conflict_draft_discard_and_accept_keep_agent_output_out_of_activ
     assert_eq!(std::fs::read(&source).unwrap(), original);
     let store = store::open_app_sql_store(&fixture.temp.path().join("app-data")).unwrap();
     assert!(store::get_conflict_agent_draft(&store, untrusted).await.unwrap().is_some());
+    store.close().await.unwrap();
     drop(store);
 
     let accepted = recorded_proposal(&fixture, &bundle, ACCEPT_SEED, common::TRACKED).await;

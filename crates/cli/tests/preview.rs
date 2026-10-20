@@ -214,6 +214,10 @@ fn preview_stop_pair_checks_both_repository_grants_before_teardown() {
     let data = tempfile::tempdir().expect("data");
     let (first_store, _, first_share, _) =
         recorded_vm_with_id(data.path(), &first.path, &first.head.to_string(), VM_SESSION_ID);
+    tokio::runtime::Runtime::new()
+        .expect("runtime")
+        .block_on(first_store.close())
+        .expect("close first GUI owner");
     drop(first_store);
     let (_store, _, second_share, _) = recorded_vm_with_id(
         data.path(),
@@ -1703,6 +1707,10 @@ fn preview_stop_pair_tears_down_both_durable_sessions() {
     store
         .confirm_preview_vm_stopped(before, before_generation, CONFIRMED_STOP_AT_MS)
         .expect("before guest stop proof");
+    tokio::runtime::Runtime::new()
+        .expect("runtime")
+        .block_on(store.close())
+        .expect("close first GUI owner");
     drop(store);
     let (store, after, after_share, after_generation) =
         recorded_vm_with_id(data.path(), &fixture.path, &other_revision, OTHER_VM_SESSION_ID);

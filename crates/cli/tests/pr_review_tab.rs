@@ -425,6 +425,7 @@ async fn review_tab_cli_dispatch_binds_and_resolves_from_an_unrelated_checkout()
     let sql = store::open_app_sql_store(&data_dir).expect("SQL store");
     persist_profile(&sql);
     cache_provider_repository(&sql).await;
+    sql.close().await.expect("close first GUI owner");
     drop(sql);
     let path = linked.path.to_str().expect("linked repository path");
     let bind = Command::new(env!("CARGO_BIN_EXE_gv"))

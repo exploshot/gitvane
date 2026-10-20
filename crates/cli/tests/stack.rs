@@ -96,7 +96,6 @@ impl StackJobContext for NoCancellation {
 fn json_data(data_dir: &Path, repository: &Path, arguments: &[&str]) -> (i32, Value) {
     if !store::sql_database_path(data_dir).exists() {
         let store = store::open_app_sql_store(data_dir).unwrap();
-        common::close_gui_owner(&store, data_dir);
         drop(store);
         #[cfg(unix)]
         assert_no_gui_owner(data_dir);

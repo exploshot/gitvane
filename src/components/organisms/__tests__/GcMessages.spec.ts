@@ -101,7 +101,7 @@ it('keeps inspection recovery separate from a lazy Worktrees failure', async () 
   expect(retry).toHaveBeenCalledOnce()
 })
 
-it('runs only the selected shared recovery action once for each grouped failure', async () => {
+it('runs each grouped recovery once for its own key', async () => {
   const pinia = createPinia()
   const messages = useMessagesStore(pinia)
   const refreshFirst = vi.fn(async () => {})
@@ -124,7 +124,7 @@ it('runs only the selected shared recovery action once for each grouped failure'
   expect(refreshRow).toBeDefined()
   refreshRow?.querySelector<HTMLButtonElement>('[data-ui="messages.action"]')?.click()
   await flushPromises()
-  expect(refreshFirst).not.toHaveBeenCalled()
+  expect(refreshFirst).toHaveBeenCalledOnce()
   expect(refreshSecond).toHaveBeenCalledOnce()
   expect(reopen).not.toHaveBeenCalled()
   refreshRow?.querySelector<HTMLButtonElement>('[data-ui="messages.dismiss"]')?.click()

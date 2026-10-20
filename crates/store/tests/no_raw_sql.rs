@@ -9,21 +9,21 @@ use syn::{Expr, ExprCall, ImplItemFn, ItemFn, ItemUse, Lit, Macro, TypePath, Use
 const ALLOWED_RAW_SQL_CALLS: &[(&str, &str, &str, &str, &str)] = &[
     (
         "crates/store/src/job_sequence_ledger.rs",
-        "open_in",
+        "open_databases",
         "sql_query",
         "MAX_PAGE_COUNT_PRAGMA",
         "SQLite page limit verification",
     ),
     (
         "crates/store/src/job_sequence_ledger.rs",
-        "open_in",
+        "open_databases",
         "sql_query",
         "ATTACH_HISTORY",
         "SQLite attached ledger database",
     ),
     (
         "crates/store/src/job_sequence_ledger.rs",
-        "open_in",
+        "open_databases",
         "sql_query",
         "HISTORY_MAX_PAGE_COUNT_PRAGMA",
         "SQLite attached page limit verification",

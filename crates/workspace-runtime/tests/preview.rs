@@ -3644,9 +3644,7 @@ async fn startup_reconciles_registered_vm_share_before_preview_session() {
         open_app_sql_store(fixture._data.path()),
         Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy })
     ));
-    let owner = Arc::downgrade(&fixture.store);
-    drop(fixture.store);
-    assert_eq!(owner.strong_count(), 0);
+    fixture.store.close().await.expect("close first owner");
     let reopened = Arc::new(open_app_sql_store(fixture._data.path()).expect("reopen"));
     let service = PreviewService::with_launcher_and_clock(
         Arc::clone(&reopened),
@@ -3668,14 +3666,14 @@ async fn startup_reconciles_registered_vm_share_before_preview_session() {
     ));
     drop(service);
     assert_eq!(Arc::strong_count(&reopened), 1);
-    drop(reopened);
-    let dropped_owner_reopened =
-        open_app_sql_store(fixture._data.path()).expect("reopen after last owner drop");
+    reopened.close().await.expect("close recovered owner");
+    let closed_owner_reopened =
+        open_app_sql_store(fixture._data.path()).expect("reopen after recovered owner close");
     assert!(matches!(
         open_app_sql_store(fixture._data.path()),
         Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy })
     ));
-    dropped_owner_reopened.close().await.expect("close recovered owner");
+    closed_owner_reopened.close().await.expect("close second recovered owner");
     let _reopened_after_close =
         open_app_sql_store(fixture._data.path()).expect("reopen after close");
 }

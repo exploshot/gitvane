@@ -693,44 +693,67 @@ async fn retention_task_stops_and_joins_on_shutdown() {
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn retention_task_aborts_after_shutdown_timeout() {
-    struct DropSignal(Option<tokio::sync::oneshot::Sender<()>>);
+    struct DropSignal {
+        entered: tokio::sync::mpsc::UnboundedSender<()>,
+        release: std::sync::mpsc::Receiver<()>,
+        completed: tokio::sync::mpsc::UnboundedSender<()>,
+    }
 
     impl Drop for DropSignal {
         fn drop(&mut self) {
-            self.0.take().expect("drop signal").send(()).expect("drop receiver");
+            assert!(self.entered.send(()).is_ok());
+            assert!(self.release.recv().is_ok());
+            assert!(self.completed.send(()).is_ok());
         }
     }
 
     let spawn_pending = || async {
         let (started_tx, started_rx) = tokio::sync::oneshot::channel();
-        let (aborted_tx, aborted_rx) = tokio::sync::oneshot::channel();
+        let (entered_tx, entered_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let (completed_tx, completed_rx) = tokio::sync::mpsc::unbounded_channel();
         let handle = tauri::async_runtime::spawn(async move {
-            let _signal = DropSignal(Some(aborted_tx));
+            let _signal =
+                DropSignal { entered: entered_tx, release: release_rx, completed: completed_tx };
             started_tx.send(()).expect("started receiver");
             std::future::pending::<()>().await;
         });
         started_rx.await.expect("retention task started");
-        (handle, aborted_rx)
+        (handle, entered_rx, release_tx, completed_rx)
     };
-    let (unjoined_handle, mut unjoined_abort) = spawn_pending().await;
+    let (unjoined_handle, mut unjoined_entered, unjoined_release, mut unjoined_completed) =
+        spawn_pending().await;
     unjoined_handle.abort();
+    assert_eq!(unjoined_entered.recv().await, Some(()));
     assert!(matches!(
-        unjoined_abort.try_recv(),
-        Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        unjoined_completed.try_recv(),
+        Err(tokio::sync::mpsc::error::TryRecvError::Empty)
     ));
+    assert!(unjoined_release.send(()).is_ok());
     unjoined_handle.await.expect_err("aborted task");
-    unjoined_abort.try_recv().expect("drop after join");
+    assert_eq!(unjoined_completed.try_recv(), Ok(()));
 
-    let (handle, mut aborted_rx) = spawn_pending().await;
+    let (handle, mut entered_rx, release, mut completed_rx) = spawn_pending().await;
     let (stop, _) = tokio::sync::watch::channel(false);
-    ngg::retention_task::RetentionTask::new(
+    let shutdown = ngg::retention_task::RetentionTask::new(
         handle,
         stop,
         agent_bus_commands::BUS_RETENTION_TASK_LABEL,
     )
-    .stop()
-    .await;
-    aborted_rx.try_recv().expect("retention task dropped before shutdown returned");
+    .stop();
+    tokio::pin!(shutdown);
+    tokio::select! {
+        biased;
+        () = &mut shutdown => {
+            assert!(release.send(()).is_ok());
+            panic!("retention shutdown returned before the aborted task finished");
+        }
+        entered = entered_rx.recv() => assert_eq!(entered, Some(())),
+    }
+    assert!(matches!(completed_rx.try_recv(), Err(tokio::sync::mpsc::error::TryRecvError::Empty)));
+    assert!(release.send(()).is_ok());
+    shutdown.await;
+    assert_eq!(completed_rx.try_recv(), Ok(()));
 }
 
 #[tokio::test]

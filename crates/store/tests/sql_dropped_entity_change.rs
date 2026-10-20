@@ -131,7 +131,7 @@ async fn dropped_entity_change_survives_reopen_and_review_is_scoped() {
             .await
             .unwrap()
     );
-    drop(store);
+    store.close().await.unwrap();
     let reopened = store::open_app_sql_store(directory.path()).unwrap();
     let rows = reopened
         .list_dropped_entity_changes(REPOSITORY.to_string(), STACK.to_string())

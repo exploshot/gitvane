@@ -16,7 +16,7 @@ fn failed_open_does_not_persist_a_grant_for_a_directory_that_later_becomes_a_rep
     let grants = list_repository_grants(&store, &scope).expect("grants");
     assert_eq!(grants.grants.len(), 0);
     assert_eq!(grants.unreadable_count, 0);
-    drop(store);
+    tokio::runtime::Runtime::new().expect("runtime").block_on(store.close()).expect("close owner");
 
     let _repository = git2::Repository::init(&directory).expect("initialize repository");
     let reopened = store::open_app_sql_store(root.path()).expect("reopen store");

@@ -3664,9 +3664,9 @@ async fn startup_reconciles_registered_vm_share_before_preview_session() {
         open_app_sql_store(fixture._data.path()),
         Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy })
     ));
-    drop(service);
-    drop(reopened);
-    let _reopened_after_drop = open_app_sql_store(fixture._data.path()).expect("reopen after drop");
+    reopened.close().await.expect("close recovered owner");
+    let _reopened_after_close =
+        open_app_sql_store(fixture._data.path()).expect("reopen after close");
 }
 
 #[test]

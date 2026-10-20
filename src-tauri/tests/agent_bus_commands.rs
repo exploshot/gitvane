@@ -691,23 +691,38 @@ async fn retention_task_stops_and_joins_on_shutdown() {
     assert!(joined.load(Ordering::SeqCst));
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn retention_task_aborts_after_shutdown_timeout() {
-    struct DropSignal(Arc<AtomicBool>);
+    struct DropSignal(Option<tokio::sync::oneshot::Sender<()>>);
 
     impl Drop for DropSignal {
         fn drop(&mut self) {
-            self.0.store(true, Ordering::SeqCst);
+            self.0.take().expect("drop signal").send(()).expect("drop receiver");
         }
     }
 
-    let aborted = Arc::new(AtomicBool::new(false));
-    let observed = Arc::clone(&aborted);
+    let spawn_pending = || async {
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (aborted_tx, aborted_rx) = tokio::sync::oneshot::channel();
+        let handle = tauri::async_runtime::spawn(async move {
+            let _signal = DropSignal(Some(aborted_tx));
+            started_tx.send(()).expect("started receiver");
+            std::future::pending::<()>().await;
+        });
+        started_rx.await.expect("retention task started");
+        (handle, aborted_rx)
+    };
+    let (unjoined_handle, mut unjoined_abort) = spawn_pending().await;
+    unjoined_handle.abort();
+    assert!(matches!(
+        unjoined_abort.try_recv(),
+        Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+    ));
+    unjoined_handle.await.expect_err("aborted task");
+    unjoined_abort.try_recv().expect("drop after join");
+
+    let (handle, mut aborted_rx) = spawn_pending().await;
     let (stop, _) = tokio::sync::watch::channel(false);
-    let handle = tauri::async_runtime::spawn(async move {
-        let _signal = DropSignal(observed);
-        std::future::pending::<()>().await;
-    });
     ngg::retention_task::RetentionTask::new(
         handle,
         stop,
@@ -715,8 +730,7 @@ async fn retention_task_aborts_after_shutdown_timeout() {
     )
     .stop()
     .await;
-    tokio::task::yield_now().await;
-    assert!(aborted.load(Ordering::SeqCst));
+    aborted_rx.try_recv().expect("retention task dropped before shutdown returned");
 }
 
 #[tokio::test]

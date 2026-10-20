@@ -225,33 +225,14 @@ impl JobSequenceLedger {
             .count()
             .get_result(&mut connection)
             .map_err(store_err(READ, TABLE))?;
-        let mut history_marks = history_job_sequences::table
+        let history_marks = history_job_sequences::table
             .count()
             .get_result(&mut connection)
             .map_err(store_err(READ, TABLE))?;
         if history_marks > history_capacity {
-            let excess = history_marks - history_capacity;
-            let removed = transaction(&mut connection, WRITE, TABLE, |connection| {
-                let cutoff: i64 = history_job_sequences::table
-                    .order(history_job_sequences::rowid.asc())
-                    .select(history_job_sequences::rowid)
-                    .limit(1)
-                    .offset(excess - 1)
-                    .first(connection)
-                    .map_err(store_err(WRITE, TABLE))?;
-                let removed = diesel::delete(
-                    history_job_sequences::table.filter(history_job_sequences::rowid.le(cutoff)),
-                )
-                .execute(connection)
-                .map_err(store_err(WRITE, TABLE))?;
-                i64::try_from(removed).map_err(store_err(WRITE, TABLE))
-            })?;
-            if removed != excess {
-                return Err(Error::Validation {
-                    reason: "job sequence history pruning is inconsistent".to_owned(),
-                });
-            }
-            history_marks -= removed;
+            return Err(Error::Validation {
+                reason: "job sequence history exceeds the configured capacity".to_owned(),
+            });
         }
         Ok((connection, marks, history_marks))
     }
@@ -342,7 +323,7 @@ impl JobSequenceLedger {
         let capacity = self.capacity;
         let history_marks = self.history_marks;
         let history_capacity = self.history_capacity;
-        let (new_mark, evict, new_history_mark, pruned_history_mark) =
+        let (new_mark, evict, new_history_mark) =
             transaction(self.connection.get_mut(), WRITE, TABLE, |connection| {
                 let existing: Option<i64> = job_sequences::table
                     .filter(job_sequences::query_key.eq(query_key))
@@ -353,7 +334,6 @@ impl JobSequenceLedger {
                 let new_mark = existing.is_none();
                 let evict = new_mark && marks >= capacity;
                 let mut new_history_mark = false;
-                let mut pruned_history_mark = false;
                 if evict {
                     // see NGG-1951
                     let (key, previous_sequence): (String, i64) = job_sequences::table
@@ -369,23 +349,9 @@ impl JobSequenceLedger {
                         .map_err(store_err(WRITE, TABLE))?;
                     new_history_mark = historical_sequence.is_none();
                     if new_history_mark && history_marks >= history_capacity {
-                        let oldest_history_key: String = history_job_sequences::table
-                            .order(history_job_sequences::rowid.asc())
-                            .select(history_job_sequences::query_key)
-                            .first(connection)
-                            .map_err(store_err(WRITE, TABLE))?;
-                        let removed = diesel::delete(
-                            history_job_sequences::table
-                                .filter(history_job_sequences::query_key.eq(oldest_history_key)),
-                        )
-                        .execute(connection)
-                        .map_err(store_err(WRITE, TABLE))?;
-                        if removed != 1 {
-                            return Err(Error::Validation {
-                                reason: "job sequence history is inconsistent".to_owned(),
-                            });
-                        }
-                        pruned_history_mark = true;
+                        return Err(Error::Validation {
+                            reason: "job sequence history capacity exhausted".to_owned(),
+                        });
                     }
                     diesel::insert_into(history_job_sequences::table)
                         .values((
@@ -426,16 +392,13 @@ impl JobSequenceLedger {
                     .set(job_sequences::sequence.eq(excluded(job_sequences::sequence)))
                     .execute(connection)
                     .map_err(store_err(WRITE, TABLE))?;
-                Ok((new_mark, evict, new_history_mark, pruned_history_mark))
+                Ok((new_mark, evict, new_history_mark))
             })?;
         if new_mark && !evict {
             self.marks += 1;
         }
         if new_history_mark {
             self.history_marks += 1;
-        }
-        if pruned_history_mark {
-            self.history_marks -= 1;
         }
         Ok(())
     }

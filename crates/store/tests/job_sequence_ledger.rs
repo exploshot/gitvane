@@ -265,26 +265,50 @@ fn unversioned_ledger_rows_are_migrated_and_keep_the_maximum_sequence() {
 }
 
 #[test]
-fn history_pruning_preserves_the_durable_maximum_across_reopen() {
+fn full_history_refuses_new_keys_without_losing_sequence_marks() {
     let directory = tempfile::tempdir().unwrap();
     let mut ledger = JobSequenceLedger::open_with_history_capacity(directory.path(), 1, 2).unwrap();
     ledger.put(FIRST_KEY, 7).unwrap();
     ledger.put("second", 1).unwrap();
     ledger.put("third", 1).unwrap();
     assert_eq!(ledger.history_mark_count().unwrap(), 2);
-    ledger.put("fourth", 1).unwrap();
+    assert!(matches!(ledger.put("fourth", 1), Err(Error::Validation { .. })));
     assert_eq!(ledger.history_mark_count().unwrap(), 2);
-    assert_eq!(ledger.get(FIRST_KEY).unwrap(), None);
+    assert_eq!(ledger.get(FIRST_KEY).unwrap(), Some(7));
     assert_eq!(ledger.get("second").unwrap(), Some(1));
     assert_eq!(ledger.get("third").unwrap(), Some(1));
+    assert_eq!(ledger.get("fourth").unwrap(), None);
     assert_eq!(ledger.max_sequence().unwrap(), 7);
     drop(ledger);
 
     let mut reopened =
         JobSequenceLedger::open_with_history_capacity(directory.path(), 1, 2).unwrap();
     assert_eq!(reopened.history_mark_count().unwrap(), 2);
+    assert_eq!(reopened.get(FIRST_KEY).unwrap(), Some(7));
+    assert_eq!(reopened.get("fourth").unwrap(), None);
     assert_eq!(reopened.max_sequence().unwrap(), 7);
-    reopened.put("fifth", 8).unwrap();
+    reopened.put("third", 8).unwrap();
     assert_eq!(reopened.history_mark_count().unwrap(), 2);
     assert_eq!(reopened.max_sequence().unwrap(), 8);
+}
+
+#[test]
+fn reopening_with_a_smaller_history_capacity_keeps_existing_marks() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut ledger = JobSequenceLedger::open_with_history_capacity(directory.path(), 1, 2).unwrap();
+    ledger.put(FIRST_KEY, 7).unwrap();
+    ledger.put("second", 1).unwrap();
+    ledger.put("third", 1).unwrap();
+    assert_eq!(ledger.history_mark_count().unwrap(), 2);
+    drop(ledger);
+
+    assert!(matches!(
+        JobSequenceLedger::open_with_history_capacity(directory.path(), 1, 1),
+        Err(Error::Validation { .. })
+    ));
+    let reopened = JobSequenceLedger::open_with_history_capacity(directory.path(), 1, 2).unwrap();
+    assert_eq!(reopened.history_mark_count().unwrap(), 2);
+    assert_eq!(reopened.get(FIRST_KEY).unwrap(), Some(7));
+    assert_eq!(reopened.get("second").unwrap(), Some(1));
+    assert_eq!(reopened.get("third").unwrap(), Some(1));
 }

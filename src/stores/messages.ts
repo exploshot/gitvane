@@ -163,19 +163,17 @@ export const useMessagesStore = defineStore('messages', () => {
           && sameFailureScope(item, input)
           || input.identity === undefined && input.failure === undefined && item.key === input.key
         : item.key === input.key && timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS
-      return sameIdentity && sameOperationAction(item.action, input.action)
+      return sameIdentity && item.severity === input.severity
+        && item.source === input.source && item.text === input.text
+        && item.detail === input.detail && item.action?.label === input.action?.label
+        && sameOperationAction(item.action, input.action)
     })
     if (previous !== undefined) {
-      const sameFailureCode = previous.failure?.code === input.failure?.code
       previous.count += 1
       previous.timestamp = timestamp
       previous.read = false
-      previous.text = input.text
-      previous.detail = input.detail
       previous.failure = input.failure
-      previous.severity = input.severity
-      if (input.failure === undefined || previous.source === MESSAGE_COPY.operationSource) previous.source = input.source
-      previous.action = input.action ?? (sameFailureCode ? previous.action : undefined)
+      previous.action = input.action
       previous.onDismiss = input.onDismiss
       previous.identity = identity
       items.value = [...items.value.filter(item => item.id !== previous.id), previous]

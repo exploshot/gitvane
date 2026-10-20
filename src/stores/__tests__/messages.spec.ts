@@ -248,19 +248,24 @@ it.each([REPOSITORY_PROVIDER_LEASE_BUSY_CODE])(
   },
 )
 
-it('deduplicates errors within the window and updates one toast', () => {
+it('keeps changed source and text separate while repeating an identical error', () => {
   vi.useFakeTimers()
   const messages = useMessagesStore()
   const toasts = useToastStore()
   const input = { key: 'repo:failure', severity: 'error' as const, source: 'Repository', text: 'Failure' }
   messages.add(input)
   vi.advanceTimersByTime(MESSAGE_DEDUPE_WINDOW_MS - 1)
-  messages.add({ ...input, source: 'Branches', text: 'Branches failed' })
-  expect(messages.items).toHaveLength(1)
-  expect(messages.items[0]?.count).toBe(2)
-  expect(messages.items[0]?.source).toBe('Branches')
-  expect(toasts.items).toHaveLength(1)
-  expect(toasts.items[0]?.message).toContain('2')
+  messages.add({ ...input, source: 'Branches' })
+  messages.add({ ...input, text: 'Branches failed' })
+  expect(messages.items).toHaveLength(3)
+  expect(messages.items.map(item => item.count)).toEqual([1, 1, 1])
+  expect(messages.items.map(item => [item.source, item.text])).toEqual([
+    ['Repository', 'Failure'], ['Branches', 'Failure'], ['Repository', 'Branches failed'],
+  ])
+  messages.add(input)
+  expect(messages.items).toHaveLength(3)
+  expect(messages.items.at(-1)?.count).toBe(2)
+  expect(toasts.items.at(-1)?.message).toContain('2')
   messages.markRead()
   expect(messages.unread.error).toBe(0)
   messages.add(input)
@@ -389,38 +394,34 @@ it('keeps different keys separate when the same text has a different severity', 
   expect(messages.unread.error).toBe(1)
 })
 
-it('increments a repeated key even when its text or severity changes', () => {
+it('keeps different severity and text on the same key in separate rows', () => {
   vi.useFakeTimers()
   const messages = useMessagesStore()
   messages.add({ key: 'sync:failure', severity: 'warning', source: 'Sync', text: 'Unavailable' })
   vi.advanceTimersByTime(MESSAGE_DEDUPE_WINDOW_MS - 1)
   messages.add({ key: 'sync:failure', severity: 'error', source: 'Sync', text: 'Still unavailable' })
-  expect(messages.items).toHaveLength(1)
-  expect(messages.items[0]).toMatchObject({ count: 2, severity: 'error', text: 'Still unavailable' })
+  expect(messages.items).toHaveLength(2)
+  expect(messages.items).toMatchObject([
+    { count: 1, severity: 'warning', text: 'Unavailable' },
+    { count: 1, severity: 'error', text: 'Still unavailable' },
+  ])
 })
 
-it('updates one message and re-surfaces a toast for a repeated source identity', () => {
+it('keeps changed text separate for a repeated source identity', () => {
   vi.useFakeTimers()
   const messages = useMessagesStore()
-  const toasts = useToastStore()
   messages.add({ key: 'first', identity: { kind: 'component-progress', subject: '/linked' },
     severity: 'error', source: 'Worktree', text: 'First failure' })
   const messageId = messages.items[0]?.id
-  const toastId = toasts.items[0]?.id
   vi.advanceTimersByTime(MESSAGE_DEDUPE_WINDOW_MS - 1)
   messages.add({ key: 'second', identity: { kind: 'component-progress', subject: '/linked' },
     severity: 'error', source: 'Worktree', text: 'Second failure' })
-  expect(messages.items).toHaveLength(1)
-  expect(messages.items[0]).toMatchObject({ id: messageId, count: 2, text: 'Second failure' })
-  expect(toasts.items).toHaveLength(1)
-  expect(toasts.items[0]?.id).not.toBe(toastId)
-  expect(toasts.sequence).toBe(toastId! + 1)
-  toasts.dismiss(toasts.items[0]!.id)
+  expect(messages.items).toHaveLength(2)
+  expect(messages.items.map(item => item.text)).toEqual(['First failure', 'Second failure'])
   messages.add({ key: 'third', identity: { kind: 'component-progress', subject: '/linked' },
-    severity: 'error', source: 'Worktree', text: 'Third failure' })
-  expect(messages.items).toMatchObject([{ id: messageId, count: 3, text: 'Third failure' }])
-  expect(toasts.items).toMatchObject([{ key: 'first', message: 'Third failure (Repeated 3 times)' }])
-  expect(toasts.sequence).toBe(toastId! + 2)
+    severity: 'error', source: 'Worktree', text: 'First failure' })
+  expect(messages.items).toHaveLength(2)
+  expect(messages.items.at(-1)).toMatchObject({ id: messageId, count: 2, text: 'First failure' })
 })
 
 it('keeps one entry and raises a new toast when an identity returns after dismissal', () => {
@@ -458,7 +459,7 @@ it('keeps distinct operations separate when codes and messages match', () => {
   expect(toasts.items).toHaveLength(3)
 })
 
-it('drops a stale action when a later failure on the same key has a different code', () => {
+it('keeps distinct failures and their recovery actions on the same key', () => {
   const messages = useMessagesStore()
   const run = vi.fn(async () => {})
   messages.add({
@@ -469,11 +470,12 @@ it('drops a stale action when a later failure on the same key has a different co
     key: 'inbox:account', failure: { kind: 'provider', code: 'network', provider: 'account' },
     severity: 'error', source: 'Provider', text: 'Network unavailable.',
   })
-  expect(messages.items).toHaveLength(1)
-  expect(messages.items[0]?.action).toBeUndefined()
+  expect(messages.items).toHaveLength(2)
+  expect(messages.items[0]?.action?.run).toBe(run)
+  expect(messages.items[1]?.action).toBeUndefined()
 })
 
-it('keeps the action when the same failure code repeats without one', () => {
+it('keeps actionable and unactionable failures in separate rows', () => {
   const messages = useMessagesStore()
   const action = { label: 'Retry', run: vi.fn(async () => {}) }
   messages.add({
@@ -484,10 +486,12 @@ it('keeps the action when the same failure code repeats without one', () => {
     key: 'inbox:account', failure: { kind: 'provider', code: 'network', provider: 'account' },
     severity: 'error', source: 'Provider', text: 'Network unavailable.',
   })
+  expect(messages.items).toHaveLength(2)
   expect(messages.items[0]?.action?.label).toBe(action.label)
+  expect(messages.items[1]?.action).toBeUndefined()
 })
 
-it('updates one operation when its recovery label changes for the same target', async () => {
+it('keeps different recovery labels actionable for the same target', async () => {
   const messages = useMessagesStore()
   const first = vi.fn(async () => {})
   const latest = vi.fn(async () => {})
@@ -495,12 +499,17 @@ it('updates one operation when its recovery label changes for the same target', 
     failure: { kind: 'review-analysis', repository: '/repo' }, severity: 'error' as const,
     source: 'Review plan', text: 'Page unavailable' }
   const id = messages.add({ ...input, action: { label: 'Retry', identity: input.key, run: first } })
-  messages.add({ ...input, action: { label: 'Link repository', identity: input.key, run: latest } })
+  const latestId = messages.add({ ...input, action: { label: 'Link repository', identity: input.key, run: latest } })
 
-  expect(messages.items).toMatchObject([{ id, count: 2, action: { label: 'Link repository' } }])
+  expect(messages.items).toMatchObject([
+    { id, count: 1, action: { label: 'Retry' } },
+    { id: latestId, count: 1, action: { label: 'Link repository' } },
+  ])
+  expect(groupMessageRows(messages.items)).toHaveLength(2)
   await messages.act(id)
+  await messages.act(latestId)
   expect(latest).toHaveBeenCalledOnce()
-  expect(first).not.toHaveBeenCalled()
+  expect(first).toHaveBeenCalledOnce()
 })
 
 it('renews a shared recovery while keeping distinct untagged retries actionable', async () => {

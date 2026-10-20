@@ -339,9 +339,25 @@ class GuestImageDefinitionTests(unittest.TestCase):
             r'kernelCommonConfig = pkgs\.writeText .*?\'\'(.*?)\'\';',
             source, re.DOTALL)
         self.assertEqual(len(configurations), 1)
-        self.assertIn('CONFIG_MEMCG=y', configurations[0])
-        self.assertIn('grep -Fqx "$option" .config', source)
-        self.assertIn('grep -Fqx "$option" ${kernel.configfile}', source)
+        required_options = re.findall(r'^\s*(CONFIG_[A-Z0-9_]+=y)$', configurations[0], re.MULTILINE)
+        self.assertGreater(len(required_options), 0)
+        self.assertIn('CONFIG_MEMCG=y', required_options)
+        resolved_config = source.split('  kernelConfig = pkgs.stdenvNoCC.mkDerivation {', 1)[1]
+        resolved_config = resolved_config.split('  kernelBase =', 1)[0].split('olddefconfig', 1)[1]
+        image_build = source.split('in\npkgs.stdenvNoCC.mkDerivation {', 1)[1]
+        image_build = image_build.split("  buildPhase = ''", 1)[1].split("  '';", 1)[0]
+        for phase, check in (
+            (resolved_config, 'if ! grep -Fqx "$option" .config; then'),
+            (image_build, 'grep -Fqx "$option" ${kernel.configfile}'),
+        ):
+            loops = re.findall(
+                r'for fragment in \$\{kernelCommonConfig\} \$\{kernelArchConfig\}; do\n'
+                r'(.*?)\n\s+done(?=\n)', phase, re.DOTALL)
+            self.assertEqual(len(loops), 1)
+            self.assertIn('while IFS= read -r option; do', loops[0])
+            self.assertIn('CONFIG_*=y', loops[0])
+            self.assertIn(check, loops[0])
+            self.assertIn('done < "$fragment"', loops[0])
         self.assertIn('python3 ${./verify-guest-kernel.py} "$out/base/kernel"', source)
         self.assertIn("printf '+pids +memory' > /sys/fs/cgroup/cgroup.subtree_control", source)
 

@@ -131,7 +131,7 @@ impl JobSequenceLedger {
         let database_path = directory.join(DATABASE_FILE);
         let history_path = directory.join(HISTORY_FILE);
         let (connection, marks, history_marks) =
-            crate::sql::open::with_migration_lock(&database_path, || {
+            crate::sql::with_migration_lock(&database_path, || {
                 Self::open_databases(
                     &database_path,
                     &history_path,

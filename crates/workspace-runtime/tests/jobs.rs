@@ -507,7 +507,7 @@ async fn opening_repository_with_many_remotes_and_branches_waits_and_releases_ad
 }
 
 #[tokio::test]
-async fn stale_mutation_and_transport_sequences_are_visible_refusals() {
+async fn evicted_mutation_and_transport_sequences_are_visible_refusals() {
     const STALE_MUTATION_SEQUENCE: &str = "Git mutation sequence is stale";
     let kinds = [
         GitOperationKind::Mutation,
@@ -523,7 +523,9 @@ async fn stale_mutation_and_transport_sequences_are_visible_refusals() {
         })
         .unwrap();
         let previous = JobId { query_key: EVICTED_QUERY.to_owned(), sequence: NEWER_SEQUENCE };
-        scheduler.run(kind, None, Some(previous), |_| Ok(())).await.unwrap();
+        scheduler.run(kind, None, Some(previous.clone()), |_| Ok(())).await.unwrap();
+        scheduler.run(kind, None, Some(job("eviction-occupant")), |_| Ok(())).await.unwrap();
+        assert!(matches!(scheduler.poll(&previous), Err(Error::JobNotFound { .. })));
         let stale = JobId { query_key: EVICTED_QUERY.to_owned(), sequence: 1 };
         let refusal = scheduler.run(kind, None, Some(stale), |_| Ok(())).await;
         assert!(
@@ -532,6 +534,28 @@ async fn stale_mutation_and_transport_sequences_are_visible_refusals() {
         tested += 1;
     }
     assert_eq!(tested, 3);
+}
+
+#[tokio::test]
+async fn evicted_read_sequences_are_silently_superseded() {
+    let scheduler = GitScheduler::new(SchedulerLimits {
+        admitted: EVICTION_CAPACITY,
+        records: EVICTION_CAPACITY,
+        ..Default::default()
+    })
+    .unwrap();
+    let previous = JobId { query_key: EVICTED_QUERY.to_owned(), sequence: NEWER_SEQUENCE };
+    scheduler.run(GitOperationKind::Read, None, Some(previous.clone()), |_| Ok(())).await.unwrap();
+    scheduler
+        .run(GitOperationKind::Read, None, Some(job("eviction-occupant")), |_| Ok(()))
+        .await
+        .unwrap();
+    assert!(matches!(scheduler.poll(&previous), Err(Error::JobNotFound { .. })));
+    let stale = JobId { query_key: EVICTED_QUERY.to_owned(), sequence: 1 };
+    assert!(matches!(
+        scheduler.run(GitOperationKind::Read, None, Some(stale), |_| Ok(())).await,
+        Err(Error::JobCancelled { reason: JobCancellationReason::SupersededByNewerRequest, .. })
+    ));
 }
 
 #[tokio::test]
@@ -1856,11 +1880,36 @@ async fn persistent_backend_sequence_is_seeded_from_app_data_ledger() {
         let app_data_dir = workspace_runtime::app_data::app_data_dir().unwrap();
         let scheduler =
             GitScheduler::new_persistent(SchedulerLimits::default(), &app_data_dir).unwrap();
+        if session == "second" {
+            let prior = std::fs::read_to_string(app_data_dir.join("prior-sequence"))
+                .unwrap()
+                .parse::<u32>()
+                .unwrap();
+            let key = named_job_for_scope(&format!("{OPERATION}:0"), Path::new(REPOSITORY))
+                .unwrap()
+                .query_key;
+            let stale = JobId { query_key: key, sequence: prior };
+            assert!(matches!(
+                scheduler
+                    .run(
+                        GitOperationKind::Mutation,
+                        Some(PathBuf::from(REPOSITORY)),
+                        Some(stale),
+                        |_| Ok(())
+                    )
+                    .await,
+                Err(Error::Validation { .. })
+            ));
+        }
         let reads = if session == "first" { PRIOR_READS } else { 1 };
         let mut latest = 0;
         for index in 0..reads {
             let job = named_job_for_scope(&format!("{OPERATION}:{index}"), Path::new(REPOSITORY))
                 .unwrap();
+            if session == "first" && index == 0 {
+                std::fs::write(app_data_dir.join("prior-sequence"), job.sequence.to_string())
+                    .unwrap();
+            }
             assert!(job.sequence > latest);
             scheduler
                 .run(

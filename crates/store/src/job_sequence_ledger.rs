@@ -7,12 +7,22 @@ use shared_errors::Error;
 use tempfile::TempDir;
 
 use crate::error::store_err;
+use crate::secure_fs::{
+    create_private_directory, create_private_sqlite_file, restrict_existing_sqlite_file,
+};
 use crate::sql::error::transaction;
 
 mod ledger_schema {
     diesel::table! {
         job_sequence_high_water (singleton) {
             singleton -> BigInt,
+            sequence -> BigInt,
+        }
+    }
+
+    diesel::table! {
+        job_sequence_marks (query_key) {
+            query_key -> Text,
             sequence -> BigInt,
         }
     }
@@ -36,6 +46,7 @@ mod ledger_schema {
 
 use ledger_schema::{
     history_job_sequence_high_water, history_job_sequences, job_sequence_high_water,
+    job_sequence_marks,
 };
 
 const TABLE: &str = "job_sequence_high_water";
@@ -48,6 +59,11 @@ const HISTORY_FILE: &str = "sequence_history.sqlite";
 const LEDGER_DIRECTORY: &str = "job-sequences";
 const HIGH_WATER_SINGLETON: i64 = 1;
 const JOB_SEQUENCE_EXHAUSTED: &str = "job sequence is exhausted";
+const MAX_JOB_QUERY_KEY_BYTES: usize = 256;
+const REPOSITORY_SEQUENCE_SCOPE_BYTES: usize = "repository".len();
+const SHA256_HEX_BYTES: usize = 64;
+const MAX_QUERY_KEY_BYTES: usize =
+    REPOSITORY_SEQUENCE_SCOPE_BYTES + SHA256_HEX_BYTES + 2 + MAX_JOB_QUERY_KEY_BYTES;
 #[cfg(feature = "test-support")]
 const INJECTED_WRITE_FAILURE: &str = "injected sequence write failure";
 const CURRENT_MIGRATIONS: EmbeddedMigrations = embed_migrations!("ledger_migrations/current");
@@ -72,19 +88,32 @@ impl JobSequenceLedger {
     }
 
     fn open_in(directory: &Path, owned: Option<TempDir>) -> Result<Self, Error> {
-        std::fs::create_dir_all(directory).map_err(store_err(OPEN, TABLE))?;
+        create_private_directory(directory)?;
         let database_path = directory.join(DATABASE_FILE);
         let history_path = directory.join(HISTORY_FILE);
         let connection = crate::sql::with_migration_lock(&database_path, || {
+            create_private_sqlite_file(&database_path)?;
             let mut connection = Self::establish(&database_path)?;
+            restrict_existing_sqlite_file(&database_path)?;
+            crate::sql::restrict_sidecars(&database_path)?;
             connection
                 .run_pending_migrations(CURRENT_MIGRATIONS)
                 .map_err(store_err(CREATE, TABLE))?;
-            if history_path.try_exists().map_err(store_err(READ, TABLE))? {
+            crate::sql::restrict_sidecars(&database_path)?;
+            let history_exists = match std::fs::symlink_metadata(&history_path) {
+                Ok(_) => true,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+                Err(error) => return Err(store_err(READ, TABLE)(error)),
+            };
+            if history_exists {
+                restrict_existing_sqlite_file(&history_path)?;
                 let mut history = Self::establish(&history_path)?;
+                restrict_existing_sqlite_file(&history_path)?;
+                crate::sql::restrict_sidecars(&history_path)?;
                 history
                     .run_pending_migrations(HISTORY_MIGRATIONS)
                     .map_err(store_err(CREATE, TABLE))?;
+                crate::sql::restrict_sidecars(&history_path)?;
                 let archived: Option<i64> = history_job_sequences::table
                     .select(diesel::dsl::max(history_job_sequences::sequence))
                     .first(&mut history)
@@ -98,6 +127,7 @@ impl JobSequenceLedger {
                 let maximum = archived.into_iter().chain(prior).fold(0, i64::max);
                 Self::advance_high_water(&mut connection, maximum)?;
                 drop(history);
+                restrict_existing_sqlite_file(&history_path)?;
                 std::fs::remove_file(&history_path).map_err(store_err(WRITE, TABLE))?;
             }
             Ok(connection)
@@ -141,6 +171,47 @@ impl JobSequenceLedger {
             .first(&mut *connection)
             .map_err(store_err(READ, TABLE))?;
         u32::try_from(sequence).map_err(store_err(READ, TABLE))
+    }
+
+    pub fn last_sequence(&self, query_key: &str) -> Result<Option<u32>, Error> {
+        let mut connection = self.connection.try_borrow_mut().map_err(store_err(READ, TABLE))?;
+        let sequence: Option<i64> = job_sequence_marks::table
+            .filter(job_sequence_marks::query_key.eq(query_key))
+            .select(job_sequence_marks::sequence)
+            .first(&mut *connection)
+            .optional()
+            .map_err(store_err(READ, TABLE))?;
+        sequence.map(|value| u32::try_from(value).map_err(store_err(READ, TABLE))).transpose()
+    }
+
+    pub fn accept(&mut self, query_key: &str, sequence: u32) -> Result<bool, Error> {
+        if query_key.len() > MAX_QUERY_KEY_BYTES {
+            return Err(Error::Validation {
+                reason: "job sequence query key exceeds the maximum length".to_owned(),
+            });
+        }
+        transaction(self.connection.get_mut(), WRITE, TABLE, |connection| {
+            let current: Option<i64> = job_sequence_marks::table
+                .filter(job_sequence_marks::query_key.eq(query_key))
+                .select(job_sequence_marks::sequence)
+                .first(connection)
+                .optional()
+                .map_err(store_err(READ, TABLE))?;
+            if current.is_some_and(|value| value >= i64::from(sequence)) {
+                return Ok(false);
+            }
+            diesel::insert_into(job_sequence_marks::table)
+                .values((
+                    job_sequence_marks::query_key.eq(query_key),
+                    job_sequence_marks::sequence.eq(i64::from(sequence)),
+                ))
+                .on_conflict(job_sequence_marks::query_key)
+                .do_update()
+                .set(job_sequence_marks::sequence.eq(i64::from(sequence)))
+                .execute(connection)
+                .map_err(store_err(WRITE, TABLE))?;
+            Ok(true)
+        })
     }
 
     pub fn reserve_next(&mut self, floor: u32) -> Result<u32, Error> {

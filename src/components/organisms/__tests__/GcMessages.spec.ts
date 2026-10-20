@@ -149,8 +149,8 @@ it('keeps different recoveries for one failure identity independently actionable
   const common = { key: 'inspection', identity: { kind: 'worktree-inspection' as const, subject: '/repo:/worktree' },
     failure: { kind: 'worktree-inspection', repository: '/repo' }, severity: 'error' as const,
     source: WORKTREE_COPY.heading, text: 'Inspection failed' }
-  messages.add({ ...common, action: { label: WORKTREE_COPY.refresh, run: refreshFirst } })
-  messages.add({ ...common, action: { label: WORKTREE_COPY.refresh, run: refreshSecond } })
+  messages.add({ ...common, action: { label: WORKTREE_COPY.refresh, identity: 'refresh-first', run: refreshFirst } })
+  messages.add({ ...common, action: { label: WORKTREE_COPY.refresh, identity: 'refresh-second', run: refreshSecond } })
   expect(messages.items).toHaveLength(2)
   expect(new Set(messages.items.map(item => item.key)).size).toBe(2)
   const wrapper = mount(GcMessages, { global: { plugins: [pinia] }, attachTo: document.body })

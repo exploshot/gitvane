@@ -486,3 +486,37 @@ it('keeps the action when the same failure code repeats without one', () => {
   })
   expect(messages.items[0]?.action?.label).toBe(action.label)
 })
+
+it('renews the retry for a repeated operation without creating another failure', async () => {
+  const messages = useMessagesStore()
+  const first = vi.fn(async () => {})
+  const latest = vi.fn(async () => {})
+  const input = { key: 'index:/repo', identity: { kind: 'indexing' as const, subject: '/repo' },
+    failure: { kind: 'indexing', repository: '/repo' }, severity: 'error' as const,
+    source: 'History', text: 'Could not read the index' }
+  const id = messages.add({ ...input, action: { label: 'Retry', run: first } })
+  messages.add({ ...input, action: { label: 'Retry', run: latest } })
+
+  expect(messages.items).toMatchObject([{ id, count: 2 }])
+  await messages.act(id)
+  expect(latest).toHaveBeenCalledOnce()
+  expect(first).not.toHaveBeenCalled()
+})
+
+it('groups a shared action identity while keeping its latest recovery', async () => {
+  const messages = useMessagesStore()
+  const first = vi.fn(async () => {})
+  const latest = vi.fn(async () => {})
+  const common = { failure: { kind: 'worktree-inspection', repository: '/repo' },
+    severity: 'error' as const, source: WORKTREE_COPY.heading, text: 'Inspection failed' }
+  messages.add({ ...common, key: 'sidebar', identity: { kind: 'worktree-inspection', subject: 'sidebar' },
+    action: { label: WORKTREE_COPY.refresh, identity: 'refresh:/repo', run: first } })
+  const id = messages.add({ ...common, key: 'manager', identity: { kind: 'worktree-inspection', subject: 'manager' },
+    action: { label: WORKTREE_COPY.refresh, identity: 'refresh:/repo', run: latest } })
+
+  expect(messages.items).toHaveLength(2)
+  expect(groupMessageRows(messages.items)).toMatchObject([{ count: 2 }])
+  await messages.act(id)
+  expect(latest).toHaveBeenCalledOnce()
+  expect(first).not.toHaveBeenCalled()
+})

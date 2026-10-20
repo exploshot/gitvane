@@ -63,8 +63,20 @@ function sameFailureScope(previous: Message, input: MessageInput): boolean {
 }
 
 function sameMessageAction(previous: MessageInput['action'], incoming: MessageInput['action']): boolean {
-  return previous?.label === incoming?.label && previous?.run === incoming?.run
-    && previous?.disabled === incoming?.disabled
+  if (previous?.label !== incoming?.label) return false
+  if (previous?.identity !== undefined || incoming?.identity !== undefined) {
+    return previous?.identity !== undefined && previous.identity === incoming?.identity
+  }
+  return previous?.run === incoming?.run && previous?.disabled === incoming?.disabled
+}
+
+function sameOperationAction(previous: MessageInput['action'], incoming: MessageInput['action']): boolean {
+  if (previous === undefined || incoming === undefined) return true
+  if (previous.label !== incoming.label) return false
+  if (previous.identity !== undefined || incoming.identity !== undefined) {
+    return previous.identity !== undefined && previous.identity === incoming.identity
+  }
+  return true
 }
 
 export function groupMessageRows(items: Message[]): MessageRow[] {
@@ -151,7 +163,7 @@ export const useMessagesStore = defineStore('messages', () => {
           && sameFailureScope(item, input)
           || input.identity === undefined && input.failure === undefined && item.key === input.key
         : item.key === input.key && timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS
-      return sameIdentity && (input.action === undefined || sameMessageAction(item.action, input.action))
+      return sameIdentity && sameOperationAction(item.action, input.action)
     })
     if (previous !== undefined) {
       const sameFailureCode = previous.failure?.code === input.failure?.code
@@ -176,7 +188,7 @@ export const useMessagesStore = defineStore('messages', () => {
       return previous.id
     }
     const id = ++sequence.value
-    const key = items.value.some(item => item.key === input.key)
+    const key = scoped && items.value.some(item => item.key === input.key)
       ? JSON.stringify([input.key, identity.kind, identity.subject, input.failure?.provider ?? null,
         input.failure?.repository ?? null, id]) : input.key
     const next = [...items.value, { ...input, key, identity, id, count: 1, timestamp, read: false, busy: false }]

@@ -13,7 +13,7 @@ export interface ToastInput {
   message: string
   source?: string
   details?: string
-  action?: { label: string; run: () => Promise<void | boolean>; disabled?: () => boolean }
+  action?: { label: string; identity?: string; run: () => Promise<void | boolean>; disabled?: () => boolean }
   journaled?: boolean
 }
 export interface Toast extends ToastInput { id: number; busy: boolean; expiresAt: number }

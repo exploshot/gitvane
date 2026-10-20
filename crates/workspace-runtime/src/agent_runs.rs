@@ -5077,7 +5077,8 @@ pub async fn validate_runner_output_with_limit(
     strict_cli_records: bool,
     egress: Option<Arc<SqlStore>>,
 ) -> Result<(Result<AgentRunOutput>, Option<LimitSignal>, Option<LimitSignal>, Option<Vec<u8>>)> {
-    let mut bytes = Vec::new();
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
     let mut invalid = false;
     let terminal = loop {
         let frame = match stream.recv().await {
@@ -5090,10 +5091,24 @@ pub async fn validate_runner_output_with_limit(
             Err(error) => return Err(error),
         };
         match frame {
-            RunnerOutputFrame::Stdout(chunk) | RunnerOutputFrame::Stderr(chunk) => {
-                let length = bytes.len().checked_add(chunk.as_slice().len());
+            RunnerOutputFrame::Stdout(chunk) => {
+                let length = stdout
+                    .len()
+                    .checked_add(stderr.len())
+                    .and_then(|length| length.checked_add(chunk.as_slice().len()));
                 if length.is_some_and(|length| length <= MAX_AGENT_RUN_TEXT_BYTES) {
-                    bytes.extend_from_slice(chunk.as_slice());
+                    stdout.extend_from_slice(chunk.as_slice());
+                } else {
+                    invalid = true;
+                }
+            }
+            RunnerOutputFrame::Stderr(chunk) => {
+                let length = stdout
+                    .len()
+                    .checked_add(stderr.len())
+                    .and_then(|length| length.checked_add(chunk.as_slice().len()));
+                if length.is_some_and(|length| length <= MAX_AGENT_RUN_TEXT_BYTES) {
+                    stderr.extend_from_slice(chunk.as_slice());
                 } else {
                     invalid = true;
                 }
@@ -5138,11 +5153,13 @@ pub async fn validate_runner_output_with_limit(
             }));
         }
     };
-    let text = String::from_utf8(bytes)
+    let stdout = String::from_utf8(stdout)
+        .map_err(|_| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))?;
+    let stderr = String::from_utf8(stderr)
         .map_err(|_| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))?;
     let (observed, terminal_signal) = if observe_cli_limits {
-        let observed = agents::limit_signal_from_cli_output(text.as_bytes())?;
-        let terminal = match text.lines().rev().find(|line| {
+        let observed = agents::limit_signal_from_cli_output(stdout.as_bytes())?;
+        let terminal = match stdout.lines().rev().find(|line| {
             let record = line.trim();
             !record.is_empty() && (strict_cli_records || record.starts_with('{'))
         }) {
@@ -5155,8 +5172,12 @@ pub async fn validate_runner_output_with_limit(
     } else {
         (None, None)
     };
-    let raw_cli_output = strict_cli_records.then(|| text.as_bytes().to_vec());
-    let text = if strict_cli_records { redact_cli_session_ids(run_id, &text)? } else { text };
+    let raw_cli_output = strict_cli_records.then(|| stdout.as_bytes().to_vec());
+    let text = if strict_cli_records {
+        redact_cli_session_ids(run_id, &stdout)? + &redact_cli_session_ids(run_id, &stderr)?
+    } else {
+        stdout + &stderr
+    };
     let output = BoundedText::new(text)
         .map_err(|_| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))
         .and_then(|text| AgentRunOutput::new(text, Vec::new(), terminal));

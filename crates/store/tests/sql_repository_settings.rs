@@ -48,7 +48,7 @@ fn repository_settings_default_and_roundtrip_are_scoped_by_identity() {
     let disabled =
         RepositorySettings { structural_merge_enabled: false, os_sandbox_agents_enabled: false };
     assert_eq!(put_repository_settings(&store, REPOSITORY_A, disabled).expect("save"), disabled);
-    drop(store);
+    tokio::runtime::Runtime::new().expect("runtime").block_on(store.close()).expect("close owner");
 
     let reopened = store::open_app_sql_store(directory.path()).expect("reopen store");
     assert_eq!(get_repository_settings(&reopened, REPOSITORY_A).expect("reload"), disabled);

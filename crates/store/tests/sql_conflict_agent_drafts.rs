@@ -66,7 +66,7 @@ async fn pending_conflict_agent_draft_survives_reopen_and_cannot_be_resurrected(
     )
     .await
     .expect("save draft");
-    drop(store);
+    store.close().await.expect("close owner");
 
     let reopened = open_app_sql_store(directory.path()).expect("reopen");
     let latest = latest_conflict_agent_draft(
@@ -100,7 +100,7 @@ async fn dispatched_conflict_agent_run_survives_reopen_before_proposal() {
     record_conflict_agent_run(&store, REPOSITORY.to_owned(), run_id, sealed.clone())
         .await
         .expect("record run");
-    drop(store);
+    store.close().await.expect("close owner");
 
     let reopened = open_app_sql_store(directory.path()).expect("reopen");
     let latest = latest_conflict_agent_draft(

@@ -25,6 +25,10 @@ use crate::sql_support::{
     expected_migration_versions, open_in, revert_after, scratch, user_table_names,
 };
 
+fn close_owner(store: &store::SqlStore) {
+    tokio::runtime::Runtime::new().expect("runtime").block_on(store.close()).expect("close owner");
+}
+
 const ACCOUNT_IDS: [&str; 3] = [
     "00000000-0000-0000-0000-000000000001",
     "00000000-0000-0000-0000-000000000002",
@@ -95,7 +99,7 @@ fn pending_pool_history_retention_generation_is_available_after_reopen() {
     let store = open_app_sql_store(directory.path()).expect("store");
     let settings = store.load_pool_history_retention().expect("default settings");
     let (_, generation) = store.begin_pool_history_retention_sweep(settings).expect("start sweep");
-    drop(store);
+    close_owner(&store);
 
     let reopened = open_app_sql_store(directory.path()).expect("reopened store");
     assert_eq!(
@@ -191,7 +195,7 @@ fn pool_history_retention_sweep_status_survives_reopen_and_rejects_stale_complet
     let store = open_app_sql_store(directory.path()).expect("store");
     let settings = store.load_pool_history_retention().expect("default settings");
     let (_, first) = store.begin_pool_history_retention_sweep(settings).expect("first sweep");
-    drop(store);
+    close_owner(&store);
 
     let store = open_app_sql_store(directory.path()).expect("reopened store");
     assert_eq!(
@@ -200,7 +204,7 @@ fn pool_history_retention_sweep_status_survives_reopen_and_rejects_stale_complet
     );
     let failure = PoolHistoryRetentionSweepStatus::Failed { reason: "storage_unavailable".into() };
     store.finish_pool_history_retention_sweep(first, failure.clone()).expect("failed sweep");
-    drop(store);
+    close_owner(&store);
 
     let store = open_app_sql_store(directory.path()).expect("reopened failed store");
     assert_eq!(store.load_pool_history_retention_outcome().expect("failed outcome").sweep, failure);
@@ -226,7 +230,7 @@ fn pool_history_retention_sweep_status_survives_reopen_and_rejects_stale_complet
     store
         .finish_pool_history_retention_sweep(second, PoolHistoryRetentionSweepStatus::Completed)
         .expect("completed sweep");
-    drop(store);
+    close_owner(&store);
 
     let store = open_app_sql_store(directory.path()).expect("reopened completed store");
     assert_eq!(
@@ -483,7 +487,7 @@ fn persisted_pool_limits_identify_only_the_transitions_that_requeued_the_run() {
         .expect("step");
     }
     drop(connection);
-    drop(store);
+    close_owner(&store);
     let reopened = open_app_sql_store(directory.path()).expect("reopened store");
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
     let view = runtime
@@ -877,7 +881,7 @@ fn two_requeues_read_back_as_one_package_with_three_bindings_after_restart() {
             .expect("lane");
         previous = next;
     }
-    drop(store);
+    close_owner(&store);
     let reopened = open_app_sql_store(directory.path()).expect("reopened store");
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
     let view = runtime
@@ -1847,7 +1851,7 @@ fn missing_run_binding_survives_startup_sweep_until_pool_lease_is_released() {
             .expect("missing run");
     assert_eq!(missing.count, 0);
     drop(connection);
-    drop(store);
+    close_owner(&store);
 
     let reopened = open_app_sql_store(directory.path()).expect("reopened store");
     assert_eq!(
@@ -2090,7 +2094,7 @@ fn invalid_pool_history_retention_preserves_previous_policy() {
             .expect("active samples");
     assert_eq!(retained.count, i64::from(previous.capacity_sample_limit));
     drop(connection);
-    drop(store);
+    close_owner(&store);
     let reopened = open_app_sql_store(directory.path()).expect("reopened");
     assert_eq!(reopened.load_pool_history_retention().expect("persisted setting"), previous);
 }

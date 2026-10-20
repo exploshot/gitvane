@@ -37,7 +37,7 @@ async fn recorded_resolution_survives_reopen_and_is_scoped_by_all_merge_inputs()
         )
         .await
         .unwrap();
-    drop(store);
+    store.close().await.unwrap();
 
     let reopened = store::open_app_sql_store(directory.path()).unwrap();
     assert_eq!(

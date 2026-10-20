@@ -52,7 +52,7 @@ class AutoScaleIncusTests(unittest.TestCase):
 
     def test_auto_scale_target_runs_combined_runner(self):
         makefile = SCALE_SOURCE.parents[2] / 'Makefile'
-        self.assertIn('test-e2e-auto-scale:\n\tpython3 tools/e2e/auto_scale.py',
+        self.assertIn('test-e2e-auto-scale:\n\t$(GATE_PRECOMMAND) python3 tools/e2e/auto_scale.py',
                       makefile.read_text())
 
     def test_combined_runner_rejects_darwin_before_validation_or_launch(self):

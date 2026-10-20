@@ -216,12 +216,12 @@ pub struct ProviderRepositoryGuard {
 
 pub struct FlowExecutionDriverLock {
     #[cfg(unix)]
-    _file: FlowExecutionFileLock,
+    file: FlowExecutionFileLock,
 }
 
 pub struct FlowExecutionDecisionLock {
     #[cfg(unix)]
-    _file: FlowExecutionFileLock,
+    file: FlowExecutionFileLock,
 }
 
 const FLOW_EXECUTION_DRIVER_LOCK_OPERATION: &str = "sql_flow_execution_driver_lock";
@@ -280,14 +280,14 @@ fn duplicate_flow_execution_file_lock(
 #[cfg(all(unix, feature = "test-support"))]
 impl FlowExecutionDriverLock {
     pub fn duplicate_descriptor_for_test(&self) -> Result<std::os::fd::OwnedFd> {
-        duplicate_flow_execution_file_lock(&self._file.lock, FLOW_EXECUTION_DRIVER_LOCK_OPERATION)
+        duplicate_flow_execution_file_lock(&self.file.lock, FLOW_EXECUTION_DRIVER_LOCK_OPERATION)
     }
 }
 
 #[cfg(all(unix, feature = "test-support"))]
 impl FlowExecutionDecisionLock {
     pub fn duplicate_descriptor_for_test(&self) -> Result<std::os::fd::OwnedFd> {
-        duplicate_flow_execution_file_lock(&self._file.lock, FLOW_EXECUTION_DECISION_LOCK_OPERATION)
+        duplicate_flow_execution_file_lock(&self.file.lock, FLOW_EXECUTION_DECISION_LOCK_OPERATION)
     }
 }
 #[cfg(unix)]
@@ -348,7 +348,7 @@ fn acquire_flow_execution_driver_lock(
         FLOW_EXECUTION_DRIVER_LOCK_SUFFIX,
         FLOW_EXECUTION_DRIVER_LOCK_OPERATION,
     )
-    .map(|lock| lock.map(|file| FlowExecutionDriverLock { _file: file }))
+    .map(|lock| lock.map(|file| FlowExecutionDriverLock { file }))
 }
 
 #[cfg(unix)]
@@ -362,7 +362,7 @@ fn acquire_flow_execution_decision_lock(
         FLOW_EXECUTION_DECISION_LOCK_SUFFIX,
         FLOW_EXECUTION_DECISION_LOCK_OPERATION,
     )
-    .map(|lock| lock.map(|file| FlowExecutionDecisionLock { _file: file }))
+    .map(|lock| lock.map(|file| FlowExecutionDecisionLock { file }))
 }
 
 #[cfg(not(unix))]
@@ -614,7 +614,7 @@ impl SqlStore {
             acquire_flow_execution_decision_lock,
             |_file| FlowExecutionDecisionLock {
                 #[cfg(unix)]
-                _file,
+                file: _file,
             },
         )
         .await
@@ -643,7 +643,7 @@ impl SqlStore {
             acquire_flow_execution_driver_lock,
             |_file| FlowExecutionDriverLock {
                 #[cfg(unix)]
-                _file,
+                file: _file,
             },
         )
         .await

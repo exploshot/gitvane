@@ -60,7 +60,7 @@ const PREFIXED_GHES_WEB_ORIGIN: &str = "https://ghes.internal/prefix";
 const SEARCH_ENDPOINT: &str = "/search/{value}";
 const REPOSITORY_ENDPOINT: &str = "/repos/{value}/{value}";
 static OBSERVATION_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-static OBSERVATION_DISPATCH: OnceLock<tracing::Dispatch> = OnceLock::new();
+static OBSERVATION_DISPATCHES: OnceLock<(tracing::Dispatch, tracing::Dispatch)> = OnceLock::new();
 static OBSERVATION_SENDER: Mutex<Option<mpsc::UnboundedSender<ObservationCapture>>> =
     Mutex::new(None);
 
@@ -264,11 +264,15 @@ impl Drop for ObservationSenderReset {
 
 fn observation_channel() -> (tracing::Dispatch, mpsc::UnboundedReceiver<ObservationCapture>) {
     let (sender, receiver) = mpsc::unbounded_channel();
-    let dispatch =
-        OBSERVATION_DISPATCH.get_or_init(|| tracing::Dispatch::new(ObservationSubscriber));
+    let dispatches = OBSERVATION_DISPATCHES.get_or_init(|| {
+        (
+            tracing::Dispatch::new(ObservationSubscriber),
+            tracing::Dispatch::new(ObservationSubscriber),
+        )
+    });
     let previous = OBSERVATION_SENDER.lock().unwrap().replace(sender);
     assert!(previous.is_none());
-    (dispatch.clone(), receiver)
+    (dispatches.0.clone(), receiver)
 }
 
 async fn captured_observations<T: std::fmt::Debug>(
@@ -803,6 +807,7 @@ async fn canonical_repository_route_is_preserved_in_observation_endpoint() {
     let transport = ScriptedTransport::new(vec![reply(StatusCode::OK, "{}", &[])]);
     let api = client(&scope, transport.clone());
     let (subscriber, observations) = observation_channel();
+    tracing::callsite::rebuild_interest_cache();
     let call = tokio::spawn(async move {
         api.get(&["repositories", "42", "pulls", "59", "files"]).with_subscriber(subscriber).await
     });

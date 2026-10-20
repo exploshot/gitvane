@@ -965,8 +965,6 @@ fn bundle_refuses_missing_or_invalid_artifacts() {
         let resource = root.path().canonicalize().expect("resource path");
         let app_data = resource.join("app-data");
         let guest = fixture(&resource, &app_data);
-        let cache = GuestLayerCache::new(&app_data).expect("cache");
-        let _base_view = cache.lease_base_view().expect("base view lease");
         match case {
             "directory" => fs::remove_dir_all(&guest).expect("remove guest"),
             "manifest" => fs::remove_file(guest.join("manifest.json")).expect("remove manifest"),

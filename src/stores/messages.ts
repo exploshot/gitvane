@@ -24,6 +24,7 @@ export interface MessageInput {
 }
 export interface Message extends MessageInput {
   identity: MessageIdentity
+  ownerKey: string
   id: number
   count: number
   timestamp: number
@@ -69,15 +70,6 @@ function sameMessageAction(previous: MessageInput['action'], incoming: MessageIn
     return previous?.identity !== undefined && previous.identity === incoming?.identity
   }
   return previous?.run === incoming?.run && previous?.disabled === incoming?.disabled
-}
-
-function sameOperationAction(previous: MessageInput['action'], incoming: MessageInput['action']): boolean {
-  if (previous === undefined || incoming === undefined) return true
-  if (previous.label !== incoming.label) return false
-  if (previous.identity !== undefined && incoming.identity !== undefined) {
-    return previous.identity === incoming.identity
-  }
-  return sameMessageAction(previous, incoming)
 }
 
 export function groupMessageRows(items: Message[]): MessageRow[] {
@@ -161,9 +153,11 @@ export const useMessagesStore = defineStore('messages', () => {
     const previous = items.value.find(item => (scoped
       ? item.identity.kind === identity.kind && item.identity.subject === identity.subject
         && sameFailureScope(item, input)
-        || input.identity === undefined && input.failure === undefined && item.key === input.key
-      : item.key === input.key && timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
-      && sameOperationAction(item.action, input.action))
+        || input.identity === undefined && input.failure === undefined && item.ownerKey === input.key
+      : item.ownerKey === input.key && timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
+      && item.severity === input.severity
+      && item.source === input.source && item.text === input.text && item.detail === input.detail
+      && sameMessageAction(item.action, input.action))
     if (previous !== undefined) {
       const sameFailureCode = previous.failure?.code === input.failure?.code
       previous.count += 1
@@ -190,7 +184,7 @@ export const useMessagesStore = defineStore('messages', () => {
     const key = scoped && items.value.some(item => item.key === input.key)
       ? JSON.stringify([input.key, identity.kind, identity.subject, input.failure?.provider ?? null,
         input.failure?.repository ?? null, id]) : input.key
-    const next = [...items.value, { ...input, key, identity, id, count: 1, timestamp, read: false, busy: false }]
+    const next = [...items.value, { ...input, key, ownerKey: input.key, identity, id, count: 1, timestamp, read: false, busy: false }]
     const notices = next.filter(item => item.severity !== 'error' && item.failure === undefined
       && item.action === undefined)
     const excess = Math.max(0, notices.length - MESSAGE_LIMIT)
@@ -209,7 +203,7 @@ export const useMessagesStore = defineStore('messages', () => {
     toasts.remove(item.key)
   }
   function dismissKey(key: string): void {
-    const removed = items.value.filter(item => item.key === key)
+    const removed = items.value.filter(item => item.ownerKey === key)
     items.value = items.value.filter(item => !removed.includes(item))
     for (const item of removed) toasts.remove(item.key)
     toasts.remove(key)

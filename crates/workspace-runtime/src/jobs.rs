@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -86,13 +86,10 @@ const CANCELLATION_TOMBSTONE_CAPACITY: usize = 512;
 const CANCELLATION_TOMBSTONE_EXPIRY: Duration = Duration::from_secs(60);
 const OWNED_CANCEL_POLL: Duration = Duration::from_millis(25);
 pub const BACKGROUND_STARVATION_LIMIT: usize = 4;
-const SEQUENCE_MARKS_PER_RECORD: usize = 256;
 const RESULT_BYTES: usize = 32 * 1024 * 1024;
 const QUERY_KEY_BYTES: usize = 256;
 const ERROR_BYTES: usize = 1024;
 const ANONYMOUS_QUERY: &str = "gitvane:anonymous";
-const GLOBAL_SEQUENCE_SCOPE: &str = "global";
-const REPOSITORY_SEQUENCE_SCOPE: &str = "repository";
 pub const RUNNING_MUTATION_NOT_INTERRUPTIBLE: &str =
     "a running Git mutation cannot be cancelled; wait for completion";
 const CLOSED: &str = "Git command dispatcher is closed";
@@ -101,8 +98,15 @@ const RUNTIME_UNAVAILABLE: &str = "Git command requires an active Tokio runtime"
 const JOB_SEQUENCE_EXHAUSTED: &str = "job sequence is exhausted";
 const STALE_MUTATION_SEQUENCE: &str = "Git mutation sequence is stale";
 static JOB_SEQUENCE: AtomicU32 = AtomicU32::new(0);
+static JOB_SEQUENCE_LEDGER: OnceLock<Mutex<Option<JobSequenceLedger>>> = OnceLock::new();
 
 pub fn issue_job_sequence() -> Result<u32, Error> {
+    let mut ledger = lock(JOB_SEQUENCE_LEDGER.get_or_init(|| Mutex::new(None)))?;
+    if let Some(ledger) = ledger.as_mut() {
+        let issued = ledger.reserve_next(JOB_SEQUENCE.load(Ordering::SeqCst))?;
+        JOB_SEQUENCE.store(issued, Ordering::SeqCst);
+        return Ok(issued);
+    }
     JOB_SEQUENCE
         .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |sequence| sequence.checked_add(1))
         .map(|sequence| sequence + 1)
@@ -132,9 +136,6 @@ enum ReadClass {
 struct State {
     closed: bool,
     consecutive_interactive_admissions: usize,
-    latest_sequences: HashSet<String>,
-    sequence_order: VecDeque<String>,
-    sequence_ledger: Option<JobSequenceLedger>,
     records: HashMap<JobId, Arc<Record>>,
     cancellation_tombstones: VecDeque<CancellationTombstone>,
     order: VecDeque<JobId>,
@@ -383,8 +384,9 @@ impl GitScheduler {
     pub fn new_persistent(limits: SchedulerLimits, app_data_dir: &Path) -> Result<Self, Error> {
         let scheduler = Self::new(limits)?;
         let ledger = JobSequenceLedger::open(app_data_dir)?;
+        let mut issuer = lock(JOB_SEQUENCE_LEDGER.get_or_init(|| Mutex::new(None)))?;
         JOB_SEQUENCE.fetch_max(ledger.max_sequence()?, Ordering::SeqCst);
-        lock(&scheduler.inner.state)?.sequence_ledger = Some(ledger);
+        *issuer = Some(ledger);
         Ok(scheduler)
     }
 
@@ -422,9 +424,6 @@ impl GitScheduler {
                 state: Mutex::new(State {
                     closed: false,
                     consecutive_interactive_admissions: 0,
-                    latest_sequences: HashSet::new(),
-                    sequence_order: VecDeque::new(),
-                    sequence_ledger: None,
                     records: HashMap::new(),
                     cancellation_tombstones: VecDeque::new(),
                     order: VecDeque::new(),
@@ -470,10 +469,6 @@ impl GitScheduler {
         Ok(progress)
     }
 
-    pub fn retained_sequence_count(&self) -> Result<usize, Error> {
-        Ok(lock(&self.inner.state)?.latest_sequences.len())
-    }
-
     pub fn submitted_job_count(&self) -> usize {
         self.inner.submitted_jobs.load(Ordering::Acquire)
     }
@@ -504,17 +499,6 @@ impl GitScheduler {
     pub fn waiting_for_admission(&self, job: &JobId) -> Result<bool, Error> {
         let record = self.record(job)?;
         Ok(lock(&record.state)?.admission_queued)
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn fail_next_sequence_write(&self) -> Result<(), Error> {
-        let mut state = lock(&self.inner.state)?;
-        state
-            .sequence_ledger
-            .as_mut()
-            .ok_or_else(|| invalid("job sequence ledger is missing"))?
-            .fail_next_write();
-        Ok(())
     }
 
     fn record(&self, job: &JobId) -> Result<Arc<Record>, Error> {
@@ -1193,18 +1177,11 @@ impl GitScheduler {
         if state.records.contains_key(&job) {
             return Err(invalid("job identity has already been submitted"));
         }
-        let ledger = match state.sequence_ledger.as_ref() {
-            Some(ledger) => ledger,
-            None => {
-                state.sequence_ledger = Some(JobSequenceLedger::new()?);
-                state
-                    .sequence_ledger
-                    .as_ref()
-                    .ok_or_else(|| invalid("job sequence ledger is missing"))?
-            }
-        };
-        let key = sequence_key(repository.as_deref(), &job.query_key);
-        if ledger.get(&key)?.is_some_and(|sequence| sequence >= job.sequence) {
+        if state.records.iter().any(|(id, record)| {
+            id.query_key == job.query_key
+                && record.repository == repository
+                && id.sequence > job.sequence
+        }) {
             if kind.is_mutation() {
                 return Err(invalid(STALE_MUTATION_SEQUENCE));
             }
@@ -1249,17 +1226,6 @@ impl GitScheduler {
                 .transpose()?
         };
         if let Some(existing) = matching_read {
-            let written = state
-                .sequence_ledger
-                .as_mut()
-                .ok_or_else(|| invalid("job sequence ledger is missing"))?
-                .put(&key, job.sequence);
-            if let Err(error) = written {
-                let mut guard = lock(&existing.state)?;
-                guard.joiners -= 1;
-                guard.subscribers.remove(&job);
-                return Err(error);
-            }
             state.records.insert(job, Arc::clone(&existing));
             self.inner.submitted_jobs.fetch_add(1, Ordering::AcqRel);
             return Ok(RegisteredJob {
@@ -1347,11 +1313,6 @@ impl GitScheduler {
                 capacity: self.inner.limits.records as u32,
             });
         }
-        state
-            .sequence_ledger
-            .as_mut()
-            .ok_or_else(|| invalid("job sequence ledger is missing"))?
-            .put(&key, job.sequence)?;
         if kind.is_mutation() {
             for existing_id in &state.order {
                 let existing = state
@@ -1376,11 +1337,6 @@ impl GitScheduler {
             let removed =
                 state.records.remove(&id).ok_or_else(|| invalid("job registry is inconsistent"))?;
             state.records.retain(|_, record| !Arc::ptr_eq(record, &removed));
-        }
-        if !state.latest_sequences.contains(&job.query_key)
-            && state.sequence_order.len() >= self.inner.limits.records * SEQUENCE_MARKS_PER_RECORD
-        {
-            evict_sequence_mark(&mut state)?;
         }
         let record = Arc::new(Record {
             repository: repository.clone(),
@@ -1419,9 +1375,6 @@ impl GitScheduler {
             state.cancellation_tombstones.remove(index);
         }
         state.order.push_back(job.clone());
-        if state.latest_sequences.insert(job.query_key.clone()) {
-            state.sequence_order.push_back(job.query_key.clone());
-        }
         state.records.insert(job, Arc::clone(&record));
         self.inner.submitted_jobs.fetch_add(1, Ordering::AcqRel);
         state.read_slots.retain(|_, slot| slot.strong_count() > 0);
@@ -1508,35 +1461,6 @@ impl GitScheduler {
         };
         Ok(RegisteredJob { record, joined: false, mutation_slot, repository_slot, read_slot })
     }
-}
-
-fn sequence_key(repository: Option<&Path>, query_key: &str) -> String {
-    match repository {
-        Some(path) => format!(
-            "{REPOSITORY_SEQUENCE_SCOPE}:{:x}:{query_key}",
-            Sha256::digest(path.as_os_str().as_encoded_bytes())
-        ),
-        None => format!("{GLOBAL_SEQUENCE_SCOPE}:{query_key}"),
-    }
-}
-
-fn evict_sequence_mark(state: &mut State) -> Result<(), Error> {
-    let candidates = state.sequence_order.len();
-    for _ in 0..candidates {
-        let key = state
-            .sequence_order
-            .pop_front()
-            .ok_or_else(|| invalid("job sequence order is inconsistent"))?;
-        if state.records.keys().any(|id| id.query_key == key) {
-            state.sequence_order.push_back(key);
-            continue;
-        }
-        if !state.latest_sequences.remove(&key) {
-            return Err(invalid("job sequence mark is missing"));
-        }
-        return Ok(());
-    }
-    Err(invalid("job sequence registry has no evictable mark"))
 }
 
 fn prune_waiters(waiters: &mut VecDeque<Arc<Record>>) -> Result<(), Error> {

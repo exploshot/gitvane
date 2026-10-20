@@ -1,11 +1,14 @@
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from make_fixture import initialize_fixture_repository
+import test_tauri_bundle
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -57,6 +60,36 @@ class LinkedWorktreeCiTests(unittest.TestCase):
                 cwd=fixture, capture_output=True, text=True)
             self.assertEqual(settings.returncode, 0, settings.stderr)
             self.assertEqual(settings.stdout.strip(), '2')
+            shutil.copyfile(ROOT / 'Makefile', mounted / 'Makefile')
+            (mounted / 'tools/ci').mkdir(parents=True)
+            shutil.copyfile(ROOT / 'tools/ci/gate.py', mounted / 'tools/ci/gate.py')
+            shutil.copyfile(ROOT / 'tools/ci/read_dagger_var.py',
+                            mounted / 'tools/ci/read_dagger_var.py')
+            environment = os.environ.copy()
+            real_git = environment.get('NGG_GIT_REAL_BIN')
+            if real_git is not None:
+                environment['PATH'] = str(Path(real_git).parent) + os.pathsep + environment['PATH']
+            bundle_root = mounted / 'bundle-fixture'
+            bundle_root.mkdir()
+            with (
+                patch.dict(os.environ, environment),
+                patch.object(test_tauri_bundle, 'ROOT', mounted),
+            ):
+                test_tauri_bundle.TauriBundleMakeTests().prepare_fixture(
+                    bundle_root, 'x86_64-unknown-linux-gnu', True)
+            probe = bundle_root / 'linked-probe.mk'
+            probe.write_text('.PHONY: linked-probe\nlinked-probe:\n\t@test -n "$(GATE_LOCK)"\n')
+            command = ['make', '-f', 'Makefile', '-f', str(probe), 'linked-probe',
+                       f'DAGGER_ENGINE={ENGINE}']
+            environment['PATH'] = str(bundle_root / 'bin') + os.pathsep + environment['PATH']
+            passed = subprocess.run(command, cwd=bundle_root, env=environment,
+                                    capture_output=True, text=True)
+            self.assertEqual(passed.returncode, 0, passed.stderr)
+            shutil.rmtree(bundle_root / '.git')
+            failed = subprocess.run(command, cwd=bundle_root, env=environment,
+                                    capture_output=True, text=True)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn('GitRepositoryUnavailable', failed.stderr)
 
 
 if __name__ == '__main__':

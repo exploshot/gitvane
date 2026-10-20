@@ -15,10 +15,7 @@ REVISION = '38cdc59638cdc59638cdc59638cdc59638cdc596'
 
 
 class TauriBundleMakeTests(unittest.TestCase):
-    def invoke(self, target, status=0, complete_sdk=True):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        root = Path(temporary.name)
+    def prepare_fixture(self, root, target, complete_sdk):
         git_binary = initialize_fixture_repository(root)
         shutil.copyfile(ROOT / 'Makefile', root / 'Makefile')
         gate = root / 'tools/ci/gate.py'
@@ -76,6 +73,14 @@ class TauriBundleMakeTests(unittest.TestCase):
         destination = root / 'dist/tauri-bundles' / target
         destination.mkdir(parents=True)
         (destination / 'source-revision.txt').write_text('previous revision\n')
+        return binary, capture, exporter, lock, destination, sdk
+
+    def invoke(self, target, status=0, complete_sdk=True):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        binary, capture, exporter, lock, destination, sdk = self.prepare_fixture(
+            root, target, complete_sdk)
         result = subprocess.run(
             ['make', 'tauri-bundle', f'DAGGER_CALL={exporter}',
              'DAGGER_ENGINE=tcp://fixture.invalid:1234', f'GATE_LOCK={lock}',

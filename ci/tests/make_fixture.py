@@ -13,6 +13,7 @@ def initialize_fixture_repository(root):
         raise FixtureRepositoryError('git executable is required for the Makefile fixture')
     try:
         subprocess.run([git, 'init', '--quiet', str(root)],
+                       cwd=Path(root).resolve().anchor,
                        capture_output=True, text=True, check=True)
     except (OSError, subprocess.CalledProcessError) as error:
         raise FixtureRepositoryError(f'Cannot initialize Makefile fixture repository at {root}') from error

@@ -98,12 +98,15 @@ watch([providerPath, providerReview, reviewIdentity, mappingRetry], async ([valu
     const account = await hoverStore.ensureAccount(review.connectionId, path.value, props.view,
       () => !disposed && request === providerRequest)
     if (!account || disposed || request !== providerRequest) return
+    const selectedAccount = useProvidersStore().accounts.find(item => item.connectionId === review.connectionId)
+    if (selectedAccount === undefined) return
     const mapped = await hoverStore.mapRepository(review.connectionId, review.fullPath, review.remoteId,
       path.value, props.view, () => !disposed && request === providerRequest,
       async () => { mappingRetry.value += 1 })
     if (disposed || request !== providerRequest || mapped === null) return
     providerRepository.value = mapped
-    provider.value = { connectionId: review.connectionId, fullPath: review.fullPath }
+    provider.value = { connectionId: review.connectionId, fullPath: review.fullPath,
+      kind: selectedAccount.kind }
     return
   }
   if (value === null) return
@@ -117,7 +120,7 @@ watch([providerPath, providerReview, reviewIdentity, mappingRetry], async ([valu
     async () => { mappingRetry.value += 1 })
   if (disposed || request !== providerRequest || mapped === null) return
   providerRepository.value = mapped
-  provider.value = { connectionId: link.connectionId, fullPath: link.repository.fullPath }
+  provider.value = { connectionId: link.connectionId, fullPath: link.repository.fullPath, kind: account.kind }
 }, { immediate: true })
 const context = computed(() => JSON.stringify([workspace.activeTabId, reviewIdentity.value, props.view, path.value, tracker.revision, provider.value]))
 const hover = useIssueHovercard(context, async (reference, signal) => {
@@ -180,7 +183,7 @@ function schedulePrefetch(): void {
     if (repoPath !== null) {
       const byConnection = new Map<string, Set<string>>()
       for (const reference of references) {
-        if (reference.issueId.startsWith('#')) continue
+        if (reference.issueId.startsWith('#') || reference.issueId.startsWith('!')) continue
         for (const connectionId of reference.connectionIds ?? [reference.connectionId]) {
           const issues = byConnection.get(connectionId) ?? new Set<string>()
           issues.add(reference.issueId)
@@ -302,13 +305,15 @@ provide(ISSUE_HOVER_CONTEXT, {
 useBackgroundStatusTask({ kind: 'component-progress', active: () => hover.loading.value,
   repoPath: () => path.value, subject: () => ISSUE_HOVER_COPY.loading,
   identityKey: () => JSON.stringify([context.value, hover.target.value?.reference]) })
-watch(() => hover.outcome.value, outcome => hoverStore.outcome(path.value, context.value, outcome), { flush: 'sync' })
+watch(() => hover.outcome.value, outcome => hoverStore.outcome(path.value, context.value, outcome,
+  outcome?.kind === 'notFound' || outcome?.kind === 'signInRequired' || outcome?.kind === 'unavailable'
+    ? () => hover.retry({ connectionId: outcome.connectionId, issueId: outcome.issueId }) : undefined), { flush: 'sync' })
 provide(REVIEW_ISSUE_REPOSITORY_CONTEXT, { reviewing, repositoryTabs, reviewRepository })
 async function open(reference: IssueHoverReference): Promise<void> {
   const repoPath = path.value
   const owner = context.value
-  const providerIssue = provider.value?.connectionId === reference.connectionId && reference.issueId.startsWith('#')
-  await hoverStore.open(reference, providerIssue, providerRepository.value, repoPath, props.view,
+  const providerIssue = provider.value?.connectionId === reference.connectionId && /^[#!]/.test(reference.issueId)
+  await hoverStore.open(reference, providerIssue, hover.outcome.value?.kind === 'pullRequest', providerRepository.value, repoPath, props.view,
     () => !disposed && owner === context.value)
 }
 </script>

@@ -117,6 +117,7 @@ async mapProviderRepository(connectionId: string, fullPath: string) : Promise<Re
 async mapLinkedProviderRepository(connectionId: string, providerAccountId: string, fullPath: string, linkedRemoteId: string | null) : Promise<Result<MappedProviderRepository, IpcError>> {
 async listProviderIssues(repository: ProviderRepository, cursor: string | null, issueState: ProviderIssueState) : Promise<Result<ProviderIssuePage, IpcError>> {
 async getProviderIssue(repository: ProviderRepository, number: number) : Promise<Result<ProviderIssue, IpcError>> {
+async getProviderReference(repository: ProviderRepository, number: number, mergeRequest: boolean) : Promise<Result<ProviderReferenceOutcome, IpcError>> {
 async openProviderIssueInBrowser(repository: ProviderRepository, number: number) : Promise<Result<null, IpcError>> {
 async getProviderReview(repository: ProviderRepository, number: number) : Promise<Result<ProviderReviewDetail, IpcError>> {
 async getCiInsights(repository: ProviderRepository, number: number) : Promise<Result<CiInsights, IpcError>> {

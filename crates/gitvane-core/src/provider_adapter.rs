@@ -134,6 +134,17 @@ impl Adapter {
         }
     }
 
+    pub async fn reference_issue(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+    ) -> Result<Option<ProviderIssue>, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.reference_issue(repository, number).await,
+            Self::GitLab(adapter) => adapter.reference_issue(repository, number).await.map(Some),
+        }
+    }
+
     pub fn for_kind(kind: identity::ProviderKind, client: ApiClient) -> Result<Self, Error> {
         Ok(match kind {
             identity::ProviderKind::GitHub => Self::GitHub(GithubAdapter::new(client)?),
@@ -413,6 +424,49 @@ impl Adapter {
         match self {
             Self::GitHub(adapter) => adapter.change_request(repository, number).await,
             Self::GitLab(adapter) => adapter.change_request(repository, number).await,
+        }
+    }
+
+    pub async fn review_decision(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+    ) -> Result<Option<shared_types::PrReviewDecision>, Error> {
+        match self {
+            Self::GitHub(adapter) => {
+                let page = adapter.reviews(repository, number, PageCursor::First).await?;
+                if page.next.is_some() {
+                    return Ok(None);
+                }
+                let mut latest = HashMap::new();
+                for review in page.items {
+                    if review.submitted_at.is_some() {
+                        latest.insert(review.author.clone(), review.verdict);
+                    }
+                }
+                let decision = if latest
+                    .values()
+                    .any(|verdict| matches!(verdict, domain::ReviewVerdict::ChangesRequested))
+                {
+                    shared_types::PrReviewDecision::ChangesRequested
+                } else if latest
+                    .values()
+                    .any(|verdict| matches!(verdict, domain::ReviewVerdict::Approved))
+                {
+                    shared_types::PrReviewDecision::Approved
+                } else {
+                    shared_types::PrReviewDecision::ReviewRequired
+                };
+                Ok(Some(decision))
+            }
+            Self::GitLab(adapter) => match adapter.approvals(repository, number).await? {
+                CapabilityOutcome::Available(state) => Ok(Some(if state.approved {
+                    shared_types::PrReviewDecision::Approved
+                } else {
+                    shared_types::PrReviewDecision::ReviewRequired
+                })),
+                CapabilityOutcome::Unavailable { .. } => Ok(None),
+            },
         }
     }
 

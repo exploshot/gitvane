@@ -257,6 +257,26 @@ pub struct ProviderIssuePage {
     pub next_cursor: Option<String>,
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    tag = "kind",
+    deny_unknown_fields
+)]
+pub enum ProviderReferenceOutcome {
+    Issue {
+        issue: ProviderIssue,
+    },
+    PullRequest {
+        request: ProviderChangeRequest,
+        checks: Option<ProviderCheckPage>,
+        statuses: Option<ProviderCheckPage>,
+        review_decision: Option<crate::PrReviewDecision>,
+        diagnostics: Vec<ProviderReviewDiagnostic>,
+    },
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderIssueState {

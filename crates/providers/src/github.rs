@@ -367,24 +367,49 @@ impl GithubAdapter {
         }
     }
 
+    pub async fn reference_issue(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+    ) -> Result<Option<ProviderIssue>> {
+        self.repository_path(repository).await?;
+        let (owner, name) = repository.locator().require_flat()?;
+        let issue_number = positive_number(number)?;
+        let value = self.client.get(&["repos", owner, name, "issues", &issue_number]).await?;
+        let issue = crate::provider_issues::github_issue(
+            &value,
+            self.scope().instance(),
+            repository.locator(),
+        )?;
+        match issue {
+            Some(issue) if issue.number == number => Ok(Some(issue)),
+            Some(_) => Err(wire::rejected("issue number")),
+            None => {
+                if wire::count(&value, "number")? != number {
+                    return Err(wire::rejected("pull request number"));
+                }
+                web_url_within(
+                    &wire::text(&value, "html_url")?,
+                    self.scope().instance().web_origin(),
+                    "html_url",
+                    &[owner, name, GITHUB_PULL_WEB_SEGMENT, &issue_number],
+                )?;
+                Ok(None)
+            }
+        }
+    }
+
     pub async fn issue(
         &self,
         repository: &RepositoryIdentity,
         number: u64,
     ) -> Result<ProviderIssue> {
-        self.repository_path(repository).await?;
+        let mut issue = self
+            .reference_issue(repository, number)
+            .await?
+            .ok_or(Error::ProviderIssueIsPullRequest { number })?;
         let (owner, name) = repository.locator().require_flat()?;
         let issue_number = positive_number(number)?;
-        let value = self.client.get(&["repos", owner, name, "issues", &issue_number]).await?;
-        let mut issue = crate::provider_issues::github_issue(
-            &value,
-            self.scope().instance(),
-            repository.locator(),
-        )?
-        .ok_or_else(|| wire::rejected("issue is a pull request"))?;
-        if issue.number != number {
-            return Err(wire::rejected("issue number"));
-        }
         let comments = crate::provider_issues::issue_rows(
             &self.client,
             &["repos", owner, name, "issues", &issue_number, "comments"],

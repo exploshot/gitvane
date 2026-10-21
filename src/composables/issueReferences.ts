@@ -5,7 +5,7 @@ import type { BranchRef, RepositoryTrackerBinding } from '@/types/generated/bind
 
 export interface ParsedIssueReference { kind: 'tracker' | 'provider' | 'mergeRequest'; issueId: string; repository: string | null; start: number; end: number }
 export interface IssueReference extends ParsedIssueReference { connectionId: string; connectionIds?: string[] }
-export interface IssueProviderContext { connectionId: string; fullPath: string }
+export interface IssueProviderContext { connectionId: string; fullPath: string; kind?: 'gitHub' | 'gitLab' }
 export type IssueBindingFailure = 'tooManyPrefixes' | 'invalidConfiguration'
 export function sanitizeIssueBindings(input: unknown): { bindings: RepositoryTrackerBinding[]; failure: IssueBindingFailure | null } {
   if (!Array.isArray(input)) return { bindings: [], failure: 'invalidConfiguration' }
@@ -115,7 +115,7 @@ function resolveIssueReferences(references: ParsedIssueReference[], bindings: re
     }
     if (provider === undefined || provider === null) return []
     if (!referenceMatchesRepository(reference.repository, provider.fullPath)) return []
-    if (reference.kind === 'mergeRequest') return []
+    if (reference.kind === 'mergeRequest' && provider.kind !== 'gitLab') return []
     return [{ ...reference, connectionId: provider.connectionId }]
   })
 }

@@ -1,7 +1,7 @@
 import { onScopeDispose, ref, shallowRef, useId, watch } from 'vue'
 import type { Ref } from 'vue'
 import type { IssueReference } from '@/composables/issueReferences'
-import type { ProviderIssue, TrackerIssueOutcome, TrackerIssuePreview } from '@/types/generated/bindings'
+import type { ProviderIssue, ProviderReferenceOutcome, TrackerIssueOutcome, TrackerIssuePreview } from '@/types/generated/bindings'
 import { ISSUE_HOVER } from '@/constants/issueHover'
 import { COMMIT_HOVER } from '@/constants/commitHover'
 import { useHovercardTiming } from '@/composables/useHovercardTiming'
@@ -11,8 +11,14 @@ import { isAnchorAvailable } from '@/composables/anchorVisibility'
 export type IssueHoverReference = Pick<IssueReference, 'connectionId' | 'issueId' | 'connectionIds'>
 export interface IssueHoverTarget { reference: IssueHoverReference; anchor: HTMLElement }
 export type IssueHoverOutcome = TrackerIssueOutcome | { kind: 'provider'; connectionId: string; issueId: string; issue: ProviderIssue }
+  | ({ kind: 'pullRequest'; connectionId: string; issueId: string } & Extract<ProviderReferenceOutcome, { kind: 'pullRequest' }>)
   | { kind: 'providerLink'; connectionId: string; issueId: string }
   | { kind: 'sourcePicker'; connectionId: string; issueId: string; sources: { issue: TrackerIssuePreview; label: string }[] }
+
+function canShow(result: IssueHoverOutcome): boolean {
+  return result.kind === 'found' || result.kind === 'provider' || result.kind === 'pullRequest'
+    || result.kind === 'providerLink' || result.kind === 'sourcePicker'
+}
 
 export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (reference: IssueHoverReference, signal: AbortSignal) => Promise<IssueHoverOutcome>, onFailure?: (reference: IssueHoverReference, reason: unknown) => void) {
   const id = `issue-hover-${useId()}`
@@ -50,7 +56,7 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
     const request = fetchIssue(reference, controller.signal).then(result => {
       const issue = result.kind === 'found' ? result.issue : result
       if (!controller.signal.aborted && revision === cacheRevision && (issue.connectionId === reference.connectionId || reference.connectionIds?.includes(issue.connectionId))
-        && issue.issueId === reference.issueId && (result.kind === 'found' || result.kind === 'provider' || result.kind === 'sourcePicker')) {
+        && issue.issueId === reference.issueId && canShow(result)) {
         if (cache.size >= ISSUE_HOVER.cacheCapacity) {
           const oldest = cache.keys().next().value
           if (oldest !== undefined) cache.delete(oldest)
@@ -101,6 +107,7 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
       const identity = result.kind === 'found' ? result.issue : result
       outcome.value = (identity.connectionId === reference.connectionId || reference.connectionIds?.includes(identity.connectionId))
         && identity.issueId === reference.issueId ? result : { kind: 'unavailable', ...reference, reason: 'invalidResponse' }
+      visible.value = outcome.value !== null && canShow(outcome.value)
     } finally {
       if (selected && owner === context.value && target.value?.reference === active) loading.value = false
     }
@@ -157,9 +164,8 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
     timing.scheduleOpen(async () => {
       if (!current()) { if (token === generation) dismiss(); return }
       if (!nested) timing.opened(stableAnchor, pointer)
-      visible.value = true
       const ready = cached(request.reference)
-      if (ready !== null) outcome.value = ready
+      if (ready !== null) { outcome.value = ready; visible.value = canShow(ready) }
       if (!nested && ready === null) loading.value = true
       try {
         const result = await preview
@@ -168,6 +174,7 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
         const identity = result.kind === 'found' ? result.issue : result
         outcome.value = (identity.connectionId === reference.connectionId || reference.connectionIds?.includes(identity.connectionId)) && identity.issueId === reference.issueId
           ? result : { kind: 'unavailable', ...request.reference, reason: 'invalidResponse' }
+        visible.value = canShow(outcome.value)
       } finally { if (current()) loading.value = false }
     })
   }

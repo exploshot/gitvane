@@ -302,6 +302,19 @@ pub async fn get_provider_issue(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn get_provider_reference(
+    state: State<'_, Arc<ProviderService>>,
+    repository: ProviderRepository,
+    number: u64,
+    merge_request: bool,
+) -> Result<ProviderReferenceOutcome, IpcError> {
+    core::get_provider_reference_impl(&**state, repository, number, merge_request)
+        .await
+        .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn open_provider_issue_in_browser(
     state: State<'_, Arc<ProviderService>>,
     repository: ProviderRepository,

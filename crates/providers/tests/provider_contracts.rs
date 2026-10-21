@@ -332,6 +332,102 @@ async fn single_issue_endpoints_read_closed_issues_and_complete_details() {
 }
 
 #[tokio::test]
+async fn github_number_classifies_a_pull_request_before_reading_its_detail() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(
+            json!({"number":7,"pull_request":{},"html_url":"https://github.com/group/project/pull/7"}),
+        ),
+        response(github_repository(scope.instance())),
+        response(github_pull(scope.instance())),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let repository = identity(&scope);
+    assert!(adapter.reference_issue(&repository, 7).await.unwrap().is_none());
+    let pull = adapter.change_request(&repository, 7).await.unwrap();
+    assert_eq!(pull.number, 7);
+    assert_eq!(pull.source.ref_name, "topic");
+    assert_eq!(pull.target.ref_name, "main");
+    transport.assert_exhausted(4);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests.len(), 4);
+    assert_eq!(requests[1].url().path(), "/repos/group/project/issues/7");
+    assert_eq!(requests[3].url().path(), "/repos/group/project/pulls/7");
+}
+
+#[tokio::test]
+async fn github_number_reads_an_issue_without_detail_pages() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(json!({"number":7,"state":"open","title":"Fix issue","user":{"login":"alice"},
+            "html_url":"https://github.com/group/project/issues/7"})),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let issue = adapter.reference_issue(&identity(&scope), 7).await.unwrap().unwrap();
+    assert_eq!(issue.number, 7);
+    assert_eq!(issue.title, "Fix issue");
+    transport.assert_exhausted(2);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1].url().path(), "/repos/group/project/issues/7");
+}
+
+#[tokio::test]
+async fn issue_only_contract_rejects_a_pull_request_with_a_typed_error() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(
+            json!({"number":7,"pull_request":{},"html_url":"https://github.com/group/project/pull/7"}),
+        ),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    assert!(matches!(
+        adapter.issue(&identity(&scope), 7).await,
+        Err(Error::ProviderIssueIsPullRequest { number: 7 })
+    ));
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn github_pull_marker_rejects_a_different_number_before_pull_detail() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(
+            json!({"number":8,"pull_request":{},"html_url":"https://github.com/group/project/pull/8"}),
+        ),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    assert!(matches!(
+        adapter.reference_issue(&identity(&scope), 7).await,
+        Err(Error::Validation { .. })
+    ));
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn gitlab_issue_and_merge_request_numbers_use_distinct_endpoints() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![
+        response(json!({"iid":7,"state":"opened","title":"Issue","author":{"username":"alice"},
+            "web_url":"https://gitlab.com/group/project/-/issues/7"})),
+        response(gitlab_merge(scope.instance())),
+    ]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let repository = identity(&scope);
+    assert_eq!(adapter.reference_issue(&repository, 7).await.unwrap().title, "Issue");
+    assert_eq!(adapter.change_request(&repository, 7).await.unwrap().title, "Review");
+    transport.assert_exhausted(2);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].url().path(), "/api/v4/projects/42/issues/7");
+    assert_eq!(requests[1].url().path(), "/api/v4/projects/42/merge_requests/7");
+}
+
+#[tokio::test]
 async fn issue_lists_request_closed_state_from_both_providers() {
     let github_scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
     let github_transport = ScriptedTransport::new(vec![

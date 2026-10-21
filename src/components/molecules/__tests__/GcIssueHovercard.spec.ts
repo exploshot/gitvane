@@ -32,7 +32,8 @@ const enter = vi.fn()
 function fixture(outcome: IssueHoverOutcome | null = found, loading = false) {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const anchor = document.createElement('button'); document.body.append(anchor)
-  const wrapper = mount(GcIssueHovercard, { props: { id: 'issue-test', target: { reference, anchor }, loading, outcome }, attachTo: document.body,
+  const activeReference = outcome?.kind === 'pullRequest' ? { connectionId: outcome.connectionId, issueId: outcome.issueId } : reference
+  const wrapper = mount(GcIssueHovercard, { props: { id: 'issue-test', target: { reference: activeReference, anchor }, loading, outcome }, attachTo: document.body,
     global: { provide: { [ISSUE_HOVER_CONTEXT as symbol]: { bindings: ref([]), provider: ref(null), id: 'issue-test', active: () => false,
       enter, leave: vi.fn(), dismiss: vi.fn(), focusCard: vi.fn() } } } })
   return { wrapper, anchor }
@@ -131,6 +132,25 @@ it('keeps provider detail labels and section order in the hovercard', async () =
   expect(panel.textContent).toContain(ISSUE_HOVER_COPY.linkedPullRequests)
   expect(panel.textContent).not.toContain(REPOSITORY_ISSUES_COPY.linkedPullRequests)
 })
+it('renders a pull request body from provider facts and opens its identity', async () => {
+  const outcome: IssueHoverOutcome = { kind: 'pullRequest', connectionId: 'github', issueId: '#2',
+    request: { id: '2', number: 2, title: '<script>Fix merge</script>', body: '', state: 'merged', draft: true,
+      author: 'alice', sourceBranch: 'feat/mcs', targetBranch: 'main', headOid: 'a'.repeat(40), baseOid: null,
+      changedFiles: null, fromFork: false, webUrl: 'https://github.com/owner/repo/pull/2', updatedAt: '' },
+    checks: { items: [{ id: '1', name: 'build', workflow: null, jobId: null, status: 'completed', conclusion: 'success',
+      headOid: 'a'.repeat(40), webUrl: null, startedAt: null, completedAt: null }], nextCursor: null, diagnostics: [] },
+    statuses: { items: [], nextCursor: null, diagnostics: [] }, reviewDecision: 'approved', diagnostics: [] }
+  const { wrapper } = fixture(outcome)
+  await flushPromises()
+  const panel = document.querySelector<HTMLElement>('[data-ui="issue-hover.pull-request"]')!
+  expect(panel.textContent).toContain('<script>Fix merge</script>')
+  expect(panel.querySelector('script')).toBeNull()
+  for (const label of ['Merged', 'Draft', 'Approved', 'alice', 'feat/mcs', 'main', '1 passed, 0 failed, 0 pending']) {
+    expect(panel.textContent).toContain(label)
+  }
+  panel.querySelector<HTMLButtonElement>('[data-ui="issue-hover.open"]')!.click()
+  expect(wrapper.emitted('open')).toEqual([[{ connectionId: 'github', issueId: '#2' }]])
+})
 it('shows full long tracker description and comment bodies safely', async () => {
   const description = `${'a'.repeat(SAFE_MARKDOWN_MAX_SOURCE_BYTES)} <script>alert(1)</script> Description end`
   const comment = `${'b'.repeat(SAFE_MARKDOWN_MAX_SOURCE_BYTES)} <img src=x> Comment end`
@@ -166,25 +186,18 @@ it('shows latest comment age without an absent author', async () => {
   expect(latest?.textContent).toBeTruthy()
 })
 it.each([
-  [{ kind: 'notFound', ...reference }, false, ISSUE_HOVER_COPY.notFound],
-  [{ kind: 'signInRequired', ...reference }, false, ISSUE_HOVER_COPY.signInRequired],
-  [{ kind: 'unavailable', ...reference, reason: 'network' }, false, ISSUE_HOVER_COPY.unavailable],
-] as const)('shows an honest outcome without stale issue fields: %j', async (outcome, loading, text) => {
-  fixture(outcome, loading)
+  { kind: 'notFound', ...reference },
+  { kind: 'signInRequired', ...reference },
+  { kind: 'unavailable', ...reference, reason: 'network' },
+] as const)('shows no card for a failed outcome: %j', async outcome => {
+  fixture(outcome)
   await flushPromises()
-  const panel = document.querySelector('[data-issue-hovercard]')!
-  expect(panel.textContent).not.toContain(text)
-  expect(panel.querySelector('h3')).toBeNull()
+  expect(document.querySelector('[data-issue-hovercard]')).toBeNull()
 })
 it('keeps lookup progress out of the hovercard', async () => {
   fixture(null, true)
   await flushPromises()
-  const panel = document.querySelector('[data-issue-hovercard]')!
-  expect(panel.querySelector('header')).not.toBeNull()
-  expect(panel.textContent).not.toContain(ISSUE_HOVER_COPY.loading)
-  expect(panel.querySelector('[role="status"]')).toBeNull()
-  expect(panel.querySelector('.issue-skeleton')).toBeNull()
-  expect(panel.hasAttribute('aria-busy')).toBe(false)
+  expect(document.querySelector('[data-issue-hovercard]')).toBeNull()
 })
 it('clamps the floating panel to viewport edges and flips above its anchor', async () => {
   vi.stubGlobal('innerWidth', 420); vi.stubGlobal('innerHeight', 320)

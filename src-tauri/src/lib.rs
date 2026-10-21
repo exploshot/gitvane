@@ -249,6 +249,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             provider_commands::map_linked_provider_repository,
             provider_commands::list_provider_issues,
             provider_commands::get_provider_issue,
+            provider_commands::get_provider_reference,
             provider_commands::open_provider_issue_in_browser,
             provider_commands::get_provider_review,
             provider_commands::get_ci_insights,

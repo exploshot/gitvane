@@ -13,7 +13,7 @@ const cardEnterAfterMs = COMMIT_HOVER.pinAfterMs / 3
 const cleanups: Array<() => void> = []
 afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup(); vi.useRealTimers(); document.body.innerHTML = '' })
 function fixture(fetchIssue: (reference: IssueHoverReference, signal: AbortSignal) => Promise<IssueHoverOutcome>
-  = vi.fn(async (): Promise<TrackerIssueOutcome> => missing)) {
+  = vi.fn(async (): Promise<IssueHoverOutcome> => ({ kind: 'providerLink', ...reference }))) {
   vi.useFakeTimers()
   const context = ref('repo|connection-generation-1')
   const scope = effectScope()
@@ -145,7 +145,8 @@ it('does not pin an issue opened by keyboard focus', async () => {
   expect(hover.pinned.value).toBe(false)
 })
 it('opens linked issues from inside the card without removing their anchor', async () => {
-  const fetchIssue = vi.fn(async (target: { connectionId: string; issueId: string }): Promise<TrackerIssueOutcome> => ({ kind: 'notFound', ...target }))
+  const fetchIssue = vi.fn(async (target: { connectionId: string; issueId: string }): Promise<IssueHoverOutcome> =>
+    target.issueId === reference.issueId ? { kind: 'providerLink', ...target } : { kind: 'notFound', ...target })
   const { hover, anchor } = fixture(fetchIssue)
   hover.enter(reference, anchor)
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
@@ -162,8 +163,30 @@ it('opens linked issues from inside the card without removing their anchor', asy
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
   expect(fetchIssue).toHaveBeenLastCalledWith({ connectionId: 'tracker', issueId: 'NGG-22', connectionIds: undefined }, expect.any(AbortSignal))
   expect(hover.outcome.value).toEqual({ kind: 'notFound', connectionId: 'tracker', issueId: 'NGG-22' })
+  expect(hover.visible.value).toBe(false)
   expect(hover.target.value?.anchor).toBe(anchor)
   expect(document.activeElement).toBe(card)
+})
+it.each([
+  { kind: 'notFound', ...reference },
+  { kind: 'signInRequired', ...reference },
+  { kind: 'unavailable', ...reference, reason: 'network' as const },
+] as const)('does not open a header-only card for %s', async outcome => {
+  const { hover, anchor } = fixture(vi.fn(async () => outcome))
+  hover.enter(reference, anchor)
+  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+  expect(hover.outcome.value).toEqual(outcome)
+  expect(hover.visible.value).toBe(false)
+})
+it('keeps a pending lookup out of the card until a body is ready', async () => {
+  let finish!: (value: IssueHoverOutcome) => void
+  const { hover, anchor } = fixture(vi.fn(() => new Promise(resolve => { finish = resolve })))
+  hover.enter(reference, anchor)
+  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+  expect(hover.visible.value).toBe(false)
+  finish({ kind: 'providerLink', ...reference })
+  await Promise.resolve()
+  expect(hover.visible.value).toBe(true)
 })
 it('never publishes late results after repository or credential generation changes', async () => {
   let complete!: (value: TrackerIssueOutcome) => void

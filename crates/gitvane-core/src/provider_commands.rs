@@ -58,11 +58,33 @@ pub trait ProviderCommandConnection: Send + Sync {
         repository: &'a identity::RepositoryIdentity,
         number: u64,
     ) -> ProviderFuture<'a, ProviderIssue>;
+    fn reference_issue<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        number: u64,
+    ) -> ProviderFuture<'a, Option<ProviderIssue>> {
+        Box::pin(async move {
+            match self.issue(repository, number).await {
+                Ok(issue) => Ok(Some(issue)),
+                Err(Error::ProviderIssueIsPullRequest { number: found }) if found == number => {
+                    Ok(None)
+                }
+                Err(error) => Err(error),
+            }
+        })
+    }
     fn request<'a>(
         &'a self,
         repository: &'a identity::RepositoryIdentity,
         number: u64,
     ) -> ProviderFuture<'a, domain::ChangeRequest>;
+    fn review_decision<'a>(
+        &'a self,
+        _repository: &'a identity::RepositoryIdentity,
+        _number: u64,
+    ) -> ProviderFuture<'a, Option<shared_types::PrReviewDecision>> {
+        Box::pin(async { Ok(None) })
+    }
     fn files<'a>(
         &'a self,
         repository: &'a identity::RepositoryIdentity,
@@ -593,6 +615,81 @@ pub async fn get_provider_issue_impl(
     let connection = source.connection(&repository.connection_id).await?;
     let identity = repository_identity(connection.scope(), &repository)?;
     connection.issue(&identity, number).await
+}
+
+pub async fn get_provider_reference_impl(
+    source: &impl ProviderCommandSource,
+    repository: ProviderRepository,
+    number: u64,
+    merge_request: bool,
+) -> Result<ProviderReferenceOutcome, Error> {
+    if number == 0 {
+        return Err(invalid("provider reference number must be positive"));
+    }
+    let connection = source.connection(&repository.connection_id).await?;
+    let identity = repository_identity(connection.scope(), &repository)?;
+    if merge_request && connection.scope().instance().kind() != identity::ProviderKind::GitLab {
+        return Err(invalid("merge request reference requires GitLab"));
+    }
+    if !merge_request {
+        match connection.reference_issue(&identity, number).await? {
+            Some(issue) => {
+                if issue.number != number {
+                    return Err(invalid("provider issue number changed"));
+                }
+                return Ok(ProviderReferenceOutcome::Issue { issue });
+            }
+            None if connection.scope().instance().kind() == identity::ProviderKind::GitHub => {}
+            None => return Err(invalid("provider reference kind changed")),
+        }
+    }
+    let request = connection.request(&identity, number).await?;
+    if request.number != number {
+        return Err(invalid("provider pull request number changed"));
+    }
+    let (checks, statuses, review_decision) = tokio::join!(
+        connection.checks(&identity, &request, PageCursor::First, false),
+        connection.checks(&identity, &request, PageCursor::First, true),
+        connection.review_decision(&identity, number),
+    );
+    let mut diagnostics = Vec::new();
+    let checks = match checks {
+        Ok(page) => Some(page),
+        Err(error) => {
+            diagnostics.push(ProviderReviewDiagnostic {
+                kind: ProviderReviewDiagnosticKind::Checks,
+                message: error.to_string(),
+            });
+            None
+        }
+    };
+    let statuses = match statuses {
+        Ok(page) => Some(page),
+        Err(error) => {
+            diagnostics.push(ProviderReviewDiagnostic {
+                kind: ProviderReviewDiagnosticKind::Statuses,
+                message: error.to_string(),
+            });
+            None
+        }
+    };
+    let review_decision = match review_decision {
+        Ok(decision) => decision,
+        Err(error) => {
+            diagnostics.push(ProviderReviewDiagnostic {
+                kind: ProviderReviewDiagnosticKind::Approvals,
+                message: error.to_string(),
+            });
+            None
+        }
+    };
+    Ok(ProviderReferenceOutcome::PullRequest {
+        request: request_dto(request),
+        checks,
+        statuses,
+        review_decision,
+        diagnostics,
+    })
 }
 
 pub async fn provider_issue_browser_url_impl(

@@ -78,6 +78,18 @@ it('updates an existing status failure with busy code and text at exhaustion', a
   scope.stop()
 })
 
+it('preserves a thrown status retry code after exhaustion', async () => {
+  commands.getCommitIndexStatus.mockRejectedValue({ code: NON_LITERAL_BUSY_CODE, message: 'Index retry pending' })
+  const scope = effectScope()
+  const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
+  await vi.advanceTimersByTimeAsync(INDEX_POLL_MS * INDEX_RETRY_MULTIPLIER ** INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS)
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS)
+  expect(history.ipcError.value?.code).toBe(NON_LITERAL_BUSY_CODE)
+  expect(useMessagesStore().items).toHaveLength(1)
+  expect(useMessagesStore().items).toMatchObject([{ failure: { code: NON_LITERAL_BUSY_CODE } }])
+  scope.stop()
+})
+
 it('retains an indexing failure through repository navigation and unmount until its message is dismissed', async () => {
   commands.getCommitIndexStatus.mockImplementation(async (repo: string) => repo === '/first'
     ? { status: 'ok', data: { refs: [], snapshot: 'indexing', indexedCount: 0, totalCount: 1, isComplete: false } }
@@ -431,6 +443,24 @@ it('publishes one range failure after the busy limit and stops requesting', asyn
   await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS * INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS)
   expect(commands.getCommitRange).toHaveBeenCalledTimes(INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS)
   expect(useMessagesStore().items).toHaveLength(1)
+  scope.stop()
+})
+
+it('preserves a thrown range retry code after exhaustion', async () => {
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'ready',
+    indexedCount: 1, totalCount: 1, isComplete: true } })
+  commands.getCommitRange.mockRejectedValue({ code: NON_LITERAL_BUSY_CODE, message: 'Index retry pending' })
+  const scope = effectScope()
+  const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
+  await vi.advanceTimersByTimeAsync(INDEX_POLL_MS
+    * (INDEX_RETRY_MULTIPLIER ** (INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS - 2) - 1) + INDEX_POLL_MS)
+  expect(commands.getCommitRange).toHaveBeenCalledTimes(INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS - 1)
+  await vi.advanceTimersByTimeAsync(INDEX_POLL_MS
+    * INDEX_RETRY_MULTIPLIER ** (INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS - 2))
+  expect(commands.getCommitRange).toHaveBeenCalledTimes(INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS)
+  expect(history.ipcError.value?.code).toBe(NON_LITERAL_BUSY_CODE)
+  expect(useMessagesStore().items).toHaveLength(1)
+  expect(useMessagesStore().items).toMatchObject([{ failure: { code: NON_LITERAL_BUSY_CODE } }])
   scope.stop()
 })
 

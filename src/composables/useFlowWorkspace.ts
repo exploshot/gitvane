@@ -111,12 +111,11 @@ const runIsolationReason = computed(() => {
     if (repositoryOptIn.value === 'disabled') return FLOW_COPY.osSandboxOptInRequired
   }
   const reason = status.fallbackReason
-  return reason === null ? FLOW_COPY.isolationUnavailable
-    : typeof reason === 'string'
-      ? SANDBOX_FALLBACK_REASONS[reason] ?? FLOW_COPY.isolationUnavailable
-      : 'guestImageUnreadable' in reason
-        ? SANDBOX_GUEST_IMAGE_PROBE_FAILURES[reason.guestImageUnreadable]
-        : undefined
+  if (reason === null) return FLOW_COPY.isolationUnavailable
+  if (typeof reason === 'string') return SANDBOX_FALLBACK_REASONS[reason] ?? FLOW_COPY.isolationUnavailable
+  if ('guestImageUnreadable' in reason) return SANDBOX_GUEST_IMAGE_PROBE_FAILURES[reason.guestImageUnreadable]
+  if ('scratchCacheLimit' in reason) return SANDBOX_FALLBACK_REASONS.scratchCacheLimit
+  return FLOW_COPY.isolationUnavailable
 })
 const showOsSandboxOptIn = computed(() => settings.agentStatus?.effectiveBackend === 'osSandbox'
   && !!props.repositoryPath && repositoryOptInPath.value === props.repositoryPath

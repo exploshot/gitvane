@@ -415,6 +415,24 @@ fn live_guest_installed_package_is_absent_after_restart_and_layers_are_discarded
 }
 
 #[test]
+fn failed_live_boot_discards_the_owned_scratch_layer() {
+    let temp = temp();
+    let root = root(&temp.path().join("scratch"));
+    let base = base(&temp.path().join("base.img"));
+    let session_id = session(SESSION_A);
+    let layer = ScratchLayer::create(&session_id, &root, &base, quota()).expect("scratch layer");
+    let scratch = layer.scratch_path();
+    assert!(scratch.is_file());
+    let failed = Error::MicroVmFailed { stage: shared_errors::MicroVmStage::Boot, session_id };
+    assert!(matches!(
+        live_guest::settle_boot::<()>(layer, Err(failed)),
+        Err(Error::MicroVmFailed { .. })
+    ));
+    assert!(!scratch.exists());
+    assert!(!scratch.parent().expect("layer directory").exists());
+}
+
+#[test]
 #[ignore]
 fn live_guest_refuses_writes_beyond_scratch_quota_without_growing_host_file() {
     let worktree = temp();

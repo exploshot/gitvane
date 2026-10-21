@@ -7569,6 +7569,41 @@ const LIVE_STDOUT_MODE: &str = "--stdout";
 const LIVE_MANIFEST_MODE: &str = "--manifest";
 const LIVE_EXPECTED_BASE_PACKAGES: usize = 9;
 const LIVE_TRUE_PROGRAM: &str = "/bin/true";
+const LIVE_PROFILE_SCAN_BYTES: usize = 64 * 1024;
+
+fn live_artifact_contains_bytes(path: &Path, needle: &[u8]) -> bool {
+    assert!(!needle.is_empty());
+    let mut file = fs::File::open(path).expect("guest artifact");
+    let mut buffer = [0_u8; LIVE_PROFILE_SCAN_BYTES];
+    let mut overlap = Vec::with_capacity(LIVE_PROFILE_SCAN_BYTES + needle.len());
+    loop {
+        let count = file.read(&mut buffer).expect("guest artifact bytes");
+        if count == 0 {
+            return false;
+        }
+        overlap.extend_from_slice(&buffer[..count]);
+        if overlap.windows(needle.len()).any(|part| part == needle) {
+            return true;
+        }
+        let retained = needle.len() - 1;
+        if overlap.len() > retained {
+            let discard = overlap.len() - retained;
+            overlap.drain(..discard);
+        }
+    }
+}
+
+#[test]
+fn live_profile_artifact_scan_detects_split_dummy_value() {
+    let root = tempfile::tempdir().expect("artifact fixture");
+    let path = root.path().join("scratch.raw");
+    let dummy = b"generated-test-only-value";
+    let mut bytes = vec![b'x'; LIVE_PROFILE_SCAN_BYTES - 3];
+    bytes.extend_from_slice(dummy);
+    fs::write(&path, bytes).expect("artifact bytes");
+    assert!(live_artifact_contains_bytes(&path, dummy));
+    assert!(!live_artifact_contains_bytes(&path, b"different-test-only-value"));
+}
 
 struct DelayedNativeBackend {
     armed: Arc<AtomicBool>,
@@ -7788,7 +7823,9 @@ async fn persisted_parent_precedes_sql_session_start() {
     assert!(report.guest_stopped);
 }
 
-async fn start_live_acceptance_session() -> (
+async fn start_live_acceptance_session(
+    selected_profile: Option<SelectedCliProfile>,
+) -> (
     TempDir,
     MicroVmSession,
     tokio::sync::mpsc::Receiver<SessionEvent>,
@@ -7796,6 +7833,7 @@ async fn start_live_acceptance_session() -> (
     Arc<AtomicBool>,
     Arc<Mutex<Option<Vec<u8>>>>,
     PathBuf,
+    Arc<store::SqlStore>,
 ) {
     let Fixture { _root: root, worktree, scratch_root, gateway_service, .. } = Fixture::new(None);
     let runtime = root.path().join("runtime");
@@ -7857,6 +7895,10 @@ async fn start_live_acceptance_session() -> (
         REVISION,
     )
     .expect("live spec");
+    let spec = match selected_profile {
+        Some(profile) => spec.with_selected_cli_profile(profile),
+        None => spec,
+    };
     let sql = live_store(root.path(), run_id, LIVE_ACCEPTANCE_RUN_GROUP).await.expect("live store");
     let armed = Arc::new(AtomicBool::new(false));
     let delayed = Arc::new(AtomicBool::new(false));
@@ -7867,13 +7909,13 @@ async fn start_live_acceptance_session() -> (
             delayed: Arc::clone(&delayed),
             console: Arc::clone(&console),
         }),
-        Arc::new(agents::microvm::session::SqlSessionRecords::new(sql)),
+        Arc::new(agents::microvm::session::SqlSessionRecords::new(Arc::clone(&sql))),
         gateway_service,
         Arc::new(agents::microvm::session::NativeGuestTransport::new()),
         Arc::new(agents::microvm::session::SystemSessionClock),
     );
     let (session, events) = MicroVmSession::start(spec, services).await.expect("live session");
-    (root, session, events, armed, delayed, console, worktree_path)
+    (root, session, events, armed, delayed, console, worktree_path, sql)
 }
 
 fn live_acceptance_task(program: &str, arguments: &[&str]) -> GuestTask {
@@ -7899,8 +7941,8 @@ fn live_acceptance_task(program: &str, arguments: &[&str]) -> GuestTask {
 #[tokio::test]
 #[ignore]
 async fn live_guest_reads_embedded_manifest_from_base_image() {
-    let (_root, session, _events, _armed, _delayed, _console, _worktree) =
-        start_live_acceptance_session().await;
+    let (_root, session, _events, _armed, _delayed, _console, _worktree, _sql) =
+        start_live_acceptance_session(None).await;
     let task = live_acceptance_task(
         MEASURED_IO_PROGRAM,
         &[LIVE_PYTHON_COMMAND_OPTION, LIVE_GUEST_SCRIPT, LIVE_MANIFEST_MODE],
@@ -7932,8 +7974,8 @@ async fn live_guest_delivers_inbox_doorbell_during_running_task() {
     const RELEASE_FILE: &str = "doorbell-release";
     const TASK_OUTPUT: &str = "task output";
     const TASK_SCRIPT: &str = "from pathlib import Path\nimport time\nPath('doorbell-ready').write_text('ready')\nprint('task output', end='', flush=True)\ndeadline = time.monotonic() + 20\nwhile not Path('doorbell-release').exists():\n    if time.monotonic() >= deadline:\n        raise TimeoutError('release missing')\n    time.sleep(0.02)";
-    let (_root, session, _events, _armed, _delayed, _console, worktree) =
-        start_live_acceptance_session().await;
+    let (_root, session, _events, _armed, _delayed, _console, worktree, _sql) =
+        start_live_acceptance_session(None).await;
     let session = Arc::new(session);
     let run_id = session.description().run_id;
     let task_session = Arc::clone(&session);
@@ -7976,8 +8018,8 @@ async fn live_guest_agent_reads_file_written_by_setup_overlay() {
     const SETUP_SCRIPT: &str =
         "from pathlib import Path; Path('installed.txt').write_text('setup dependency')";
     const AGENT_SCRIPT: &str = "from pathlib import Path; print(Path('/worktree/installed.txt').read_text(), end=''); Path('agent-edit.txt').write_text('agent edit')";
-    let (_root, session, _events, _armed, _delayed, console, worktree) =
-        start_live_acceptance_session().await;
+    let (_root, session, _events, _armed, _delayed, console, worktree, _sql) =
+        start_live_acceptance_session(None).await;
     fs::create_dir(worktree.join(STAGE_NAME)).expect("staged setup directory");
     let setup_profile = WorkerProcessProfile::new(
         PathBuf::from(MEASURED_IO_PROGRAM),
@@ -8034,8 +8076,8 @@ async fn live_guest_agent_reads_file_written_by_setup_overlay() {
 #[tokio::test]
 #[ignore]
 async fn live_guest_allocation_past_memory_ceiling_is_refused_and_vm_survives() {
-    let (_root, session, _events, _armed, _delayed, _console, _worktree) =
-        start_live_acceptance_session().await;
+    let (_root, session, _events, _armed, _delayed, _console, _worktree, _sql) =
+        start_live_acceptance_session(None).await;
     let limit_task = live_acceptance_task(
         MEASURED_IO_PROGRAM,
         &[LIVE_PYTHON_COMMAND_OPTION, LIVE_GUEST_SCRIPT, LIVE_MEMORY_LIMIT_MODE],
@@ -8072,8 +8114,8 @@ async fn live_guest_allocation_past_memory_ceiling_is_refused_and_vm_survives() 
 #[tokio::test]
 #[ignore]
 async fn live_guest_large_stdout_survives_delayed_reader_in_order() {
-    let (_root, session, _events, armed, delayed, _console, _worktree) =
-        start_live_acceptance_session().await;
+    let (_root, session, _events, armed, delayed, _console, _worktree, _sql) =
+        start_live_acceptance_session(None).await;
     armed.store(true, Ordering::Release);
     let size = LIVE_STDOUT_BYTES.to_string();
     let seed = LIVE_STDOUT_SEED.to_string();
@@ -8091,6 +8133,62 @@ async fn live_guest_large_stdout_survives_delayed_reader_in_order() {
     let expected: Vec<u8> =
         (0..LIVE_STDOUT_BYTES).map(|index| LIVE_STDOUT_SEED.wrapping_add(index as u8)).collect();
     assert_eq!(result.stdout, expected);
+}
+
+#[tokio::test]
+#[ignore]
+async fn live_guest_selected_cli_profile_stays_in_tmpfs_and_is_revoked() {
+    const CLI: &str = "codex";
+    const AUTH_PATH: &str = "/run/gitvane/codex/auth.json";
+    const PROFILE_SCRIPT: &str = "import hashlib,json,os,pathlib\np=pathlib.Path('/run/gitvane/codex/auth.json')\nmounts=(line.split() for line in pathlib.Path('/proc/mounts').read_text().splitlines())\nrun=next((fields[2] for fields in mounts if fields[1]=='/run'),None)\nprint(json.dumps({'path':str(p),'sha256':hashlib.sha256(p.read_bytes()).hexdigest(),'mode':os.stat(p).st_mode&0o777,'run_fs':run}))";
+    let mut secret = [0_u8; 32];
+    getrandom::fill(&mut secret).expect("generated dummy credential");
+    let profile = SelectedCliProfile::new(CLI.to_owned(), secret.to_vec()).expect("dummy profile");
+    let (_root, session, mut events, _armed, _delayed, console, _worktree, sql) =
+        start_live_acceptance_session(Some(profile)).await;
+    let run_id = session.description().run_id;
+    let before = sql
+        .get_microvm_record_for_run(run_id)
+        .await
+        .expect("session record")
+        .expect("recorded session");
+    assert!(before.oauth_revoked_at_ms.is_none());
+    let scratch = PathBuf::from(before.scratch_path);
+    let task =
+        live_acceptance_task(MEASURED_IO_PROGRAM, &[LIVE_PYTHON_COMMAND_OPTION, PROFILE_SCRIPT]);
+    let result = session.run_guest_task(&task).await.expect("guest profile inspection");
+    assert_eq!(result.exit_code, 0);
+    assert!(result.stderr.is_empty());
+    let observed: serde_json::Value =
+        serde_json::from_slice(&result.stdout).expect("guest profile report");
+    let expected_digest = format!("{:x}", sha2::Sha256::digest(secret));
+    assert_eq!(observed["path"].as_str(), Some(AUTH_PATH));
+    assert_eq!(observed["sha256"].as_str(), Some(expected_digest.as_str()));
+    assert_eq!(observed["mode"].as_u64(), Some(0o600));
+    assert_eq!(observed["run_fs"].as_str(), Some("tmpfs"));
+    let base = PathBuf::from(live_required("NGG_MICROVM_BENCH_ROOTFS"));
+    for path in [scratch.as_path(), base.as_path()] {
+        assert!(!live_artifact_contains_bytes(path, &secret));
+    }
+    let report = session.stop(STOP_GRACE).await.expect("live teardown");
+    assert!(report.guest_stopped && report.overlay_removed && report.residue.is_empty());
+    assert!(!scratch.exists());
+    let after = sql
+        .get_microvm_record_for_run(run_id)
+        .await
+        .expect("session record after stop")
+        .expect("recorded session after stop");
+    assert!(after.oauth_revoked_at_ms.is_some());
+    let console_bytes = console.lock().expect("guest console");
+    let console_bytes = console_bytes.as_ref().expect("captured guest console");
+    assert!(!console_bytes.windows(secret.len()).any(|part| part == secret.as_slice()));
+    let mut event_count = 0;
+    while let Ok(event) = events.try_recv() {
+        event_count += 1;
+        let line = format!("{event:?}");
+        assert!(!line.as_bytes().windows(secret.len()).any(|part| part == secret.as_slice()));
+    }
+    assert!(event_count > 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

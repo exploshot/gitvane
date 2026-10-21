@@ -13,8 +13,14 @@ LIVE_TESTS = (
     'session::live_guest_delivers_inbox_doorbell_during_running_task',
     'session::live_guest_allocation_past_memory_ceiling_is_refused_and_vm_survives',
     'session::live_guest_large_stdout_survives_delayed_reader_in_order',
+    'session::live_guest_selected_cli_profile_stays_in_tmpfs_and_is_revoked',
     'session::live_guest_egress_selected_model_package_and_denials_reach_run_stream',
     'session::live_guest_agent_reads_file_written_by_setup_overlay',
+    'share::live_guest_share_preserves_bytes_mode_and_mtime_and_refuses_escape_after_removal',
+    'share::live_guest_share_transfer_times_real_repository_fixture',
+    'overlay::live_guest_installed_package_is_absent_after_restart_and_layers_are_discarded',
+    'overlay::live_guest_refuses_writes_beyond_scratch_quota_without_growing_host_file',
+    'overlay::killed_native_guest_reconciles_layer_and_inventories_files',
 )
 
 ARTIFACTS = (
@@ -29,6 +35,7 @@ DIGEST = re.compile(r'[0-9a-f]{64}\Z')
 HASH_BYTES = 1024 * 1024
 MAX_BASE_IMAGE_BYTES = 16 * 1024 * 1024 * 1024
 SINGLE_LINK = 1
+PRIVATE_DIRECTORY_MODE = 0o700
 
 
 def required(environment, name):
@@ -86,6 +93,25 @@ def verify_artifact(environment, path_name, digest_name):
     return path
 
 
+def verify_scratch(environment):
+    path = absolute_path(environment, 'GITVANE_MICROVM_SCRATCH_ROOT')
+    metadata = path.lstat()
+    if not stat.S_ISDIR(metadata.st_mode) or path.is_symlink():
+        raise ValueError('GITVANE_MICROVM_SCRATCH_ROOT must be a real directory')
+    if metadata.st_uid != os.geteuid() or stat.S_IMODE(metadata.st_mode) != PRIVATE_DIRECTORY_MODE:
+        raise ValueError('GITVANE_MICROVM_SCRATCH_ROOT must be private and owned by this user')
+    if sys.platform == 'darwin' and metadata.st_dev == Path.cwd().stat().st_dev:
+        raise ValueError('GITVANE_MICROVM_SCRATCH_ROOT must be on a separate volume')
+    return path
+
+
+def verify_repository(environment):
+    path = absolute_path(environment, 'NGG_MICROVM_REAL_REPOSITORY')
+    if path.is_symlink() or not path.is_dir() or not path.joinpath('.git').exists():
+        raise ValueError('NGG_MICROVM_REAL_REPOSITORY must be a real repository')
+    return path
+
+
 def validate_environment(environment):
     binary = absolute_path(environment, 'MICROVM_TEST_BIN')
     if binary.is_symlink() or not binary.is_file() or not os.access(binary, os.X_OK):
@@ -105,6 +131,8 @@ def validate_environment(environment):
         keep = absolute_path(environment, 'NGG_MICROVM_BENCH_KEEP_DIR')
         if keep.exists() and not keep.is_dir():
             raise ValueError(f'NGG_MICROVM_BENCH_KEEP_DIR must be a directory: {keep}')
+    verify_scratch(environment)
+    verify_repository(environment)
     return binary
 
 

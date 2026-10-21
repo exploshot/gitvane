@@ -11,7 +11,7 @@ use agents::microvm::backend::{
 use agents::microvm::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
 use agents::microvm::task_protocol::{GuestTaskProtocol, write_request};
 use agents::{GuestTask, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile};
-use shared_errors::MicroVmSessionId;
+use shared_errors::{Error, MicroVmSessionId, Result};
 use shared_types::microvm::{GuestArchitecture, GuestExit, SessionEvent};
 use tempfile::TempDir;
 
@@ -70,6 +70,20 @@ pub fn install_fixture(worktree: &Path) {
     fs::write(worktree.join("gitvane_guest_fixture.py"), PACKAGE_BYTES).expect("guest package");
 }
 
+pub fn settle_boot<T>(layer: ScratchLayer, boot: Result<T>) -> Result<(T, ScratchLayer)> {
+    match boot {
+        Ok(backend) => Ok((backend, layer)),
+        Err(error) => {
+            let session_id = layer.session_id().clone();
+            let residue = layer.discard()?;
+            if !residue.is_empty() {
+                return Err(Error::MicroVmTeardown { session_id, residue });
+            }
+            Err(error)
+        }
+    }
+}
+
 impl LiveGuest {
     pub fn start(worktree: &Path, root: &ScratchRoot, session: &str) -> Self {
         let runtime = tempfile::tempdir().expect("runtime directory");
@@ -112,10 +126,10 @@ impl LiveGuest {
             )
             .expect("sidecars");
             agents::microvm::backend::start_linux(&plan, &sidecars, runtime.path())
-                .expect("native boot")
         };
         #[cfg(target_os = "macos")]
-        let backend = agents::microvm::backend::start_macos(&plan).expect("native boot");
+        let backend = agents::microvm::backend::start_macos(&plan);
+        let (backend, layer) = settle_boot(layer, backend).expect("native boot");
         Self { _runtime: runtime, backend, layer }
     }
 

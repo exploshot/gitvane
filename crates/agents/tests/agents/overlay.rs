@@ -565,7 +565,7 @@ fn killed_native_guest_reconciles_layer_and_inventories_files() {
         assert!(residue.is_empty());
     }
     assert!(!scratch.exists());
-    let after = fs::read_dir(root_path.path()).expect("remaining layer inventory").count();
+    let after = fs::read_dir(&root_path).expect("remaining layer inventory").count();
     assert_eq!(after, 0);
     assert_eq!(
         fs::read(worktree.path().join("guest_filesystem.py")).expect("fixture"),

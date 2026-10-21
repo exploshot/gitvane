@@ -345,6 +345,28 @@ it.each(['id', 'key', 'clear'] as const)('retires an actionable toast when its m
   expect(run).not.toHaveBeenCalled()
 })
 
+it('retires only the current action while retaining its failure and toast', () => {
+  const messages = useMessagesStore()
+  const toasts = useToastStore()
+  const first = { label: 'Retry', run: vi.fn(async () => {}) }
+  const second = { label: 'Retry', run: vi.fn(async () => {}) }
+  const input = { key: 'history:repo', severity: 'error' as const, source: 'History', text: 'Read failed' }
+  const id = messages.add({ ...input, action: first })
+  expect(messages.items).toHaveLength(1)
+  messages.add({ ...input, action: second })
+  messages.retireAction(id, first)
+  expect(messages.items[0]?.action?.run).toBe(second.run)
+  expect(toasts.items[0]?.action?.run).toBe(second.run)
+  messages.retireAction(id, second)
+  expect(messages.items).toHaveLength(1)
+  expect(messages.items[0]).toMatchObject({ id, text: 'Read failed' })
+  expect(messages.items[0]?.action).toBeUndefined()
+  expect(toasts.items).toHaveLength(1)
+  expect(toasts.items[0]?.action).toBeUndefined()
+  expect(first.run).not.toHaveBeenCalled()
+  expect(second.run).not.toHaveBeenCalled()
+})
+
 it('keeps distinct failure kinds separate despite identical text', () => {
   vi.useFakeTimers()
   const messages = useMessagesStore()

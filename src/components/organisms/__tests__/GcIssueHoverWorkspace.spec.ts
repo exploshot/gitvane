@@ -334,7 +334,7 @@ describe('workspace issue integration', () => {
       apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com', serverVersion: null, providerAccountId: 'account-1',
     }], unavailable: [] } })
     ipc.mapProviderRepository.mockResolvedValue({ status: 'ok', data: {
-      connectionId: 'github', remoteId: '1', fullPath: 'owner/repo',
+      connectionId: 'github', remoteId: 'r', fullPath: 'owner/repo',
       webUrl: 'https://github.com/owner/repo', canWrite: true,
     } })
     ipc.resolveRepositoryProviderLink.mockImplementation((path: string) => path === '/one'

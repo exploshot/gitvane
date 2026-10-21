@@ -31,7 +31,7 @@ it('publishes one message when a numeric reference has no provider target', asyn
   expect(failures[0]?.action?.label).toBeUndefined()
 })
 
-it.each(['provider', 'provider_repository_identity_changed'])(
+it.each(['provider', 'provider_repository_identity_changed'] as const)(
   'publishes repository-view %s mapping failures and dismisses them after a successful retry', async code => {
     const read = vi.spyOn(commands, 'mapProviderRepository')
       .mockResolvedValueOnce({ status: 'error', error: { code, message: 'Mapping failed' } })

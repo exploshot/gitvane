@@ -13,7 +13,9 @@ use std::{
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchRetained};
 use objc2::{AnyThread, ClassType, rc::Retained};
-use objc2_foundation::{NSArray, NSError, NSFileHandle, NSString, NSURL};
+use objc2_foundation::{
+    NSArray, NSDebugDescriptionErrorKey, NSError, NSFileHandle, NSString, NSURL,
+};
 use objc2_virtualization::{
     VZDirectorySharingDeviceConfiguration, VZDiskImageStorageDeviceAttachment,
     VZEntropyDeviceConfiguration, VZFileHandleSerialPortAttachment, VZGenericPlatformConfiguration,
@@ -60,6 +62,7 @@ const TEMPLATE_STATE: &str = "state.vzvmsave";
 const CONSOLE_READ_BYTES: usize = 4096;
 const GUEST_READY_MARKER: &[u8] = b"gitvane-service: task listening";
 const BOOT_EVENT_LIMIT: usize = 12;
+const VZ_ERROR_DETAIL_LIMIT: usize = 256;
 const MIN_SAVE_RESTORE_DARWIN_MAJOR: u32 = 23;
 const SNAPSHOT_MACOS_CONFIG_DOMAIN: &[u8] = b"gitvane-virtualization-framework-layout-v2\0";
 
@@ -175,6 +178,28 @@ fn vz_error_domain(value: &str) -> VzErrorDomain {
 
 fn missing_entitlement(error: &NSError) -> bool {
     error.localizedDescription().to_string().to_ascii_lowercase().contains("entitlement")
+}
+
+fn vz_error_detail_text(value: &str) -> Option<String> {
+    let detail: String = value
+        .chars()
+        .filter(|character| character.is_ascii_graphic() || *character == ' ')
+        .take(VZ_ERROR_DETAIL_LIMIT)
+        .collect();
+    if detail.is_empty() { None } else { Some(detail) }
+}
+
+fn vz_error_detail(error: &NSError) -> Option<String> {
+    let description = error
+        .userInfo()
+        .objectForKey(unsafe { NSDebugDescriptionErrorKey })
+        .and_then(|value| value.downcast::<NSString>().ok());
+    description.and_then(|value| vz_error_detail_text(&value.to_string()))
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn vz_error_detail_text_for_test(value: &str) -> Option<String> {
+    vz_error_detail_text(value)
 }
 
 #[cfg(feature = "test-support")]
@@ -370,7 +395,7 @@ impl VzActor {
                     let error = unsafe { &*error };
                     let domain = vz_error_domain(&error.domain().to_string());
                     let entitlement = missing_entitlement(error);
-                    Err((domain, error.code() as i64, entitlement))
+                    Err((domain, error.code() as i64, entitlement, vz_error_detail(error)))
                 };
                 let _ = tx.send(result);
             });
@@ -384,14 +409,15 @@ impl VzActor {
         });
         match rx.recv_timeout(BOOT_TIMEOUT) {
             Ok(Ok(())) => Ok(()),
-            Ok(Err((_, _, true))) => {
+            Ok(Err((_, _, true, _))) => {
                 Err(refusal(MicroVmStage::Boot, MicroVmRefusal::MissingEntitlement))
             }
-            Ok(Err((domain, code, false))) => {
+            Ok(Err((domain, code, false, detail))) => {
                 Err(self.boot_failure(MicroVmFailureCause::VzError {
                     operation: operation.diagnostic(),
                     domain,
                     code,
+                    detail,
                     console_tail: self.console_events()?,
                 }))
             }
@@ -1155,6 +1181,7 @@ fn configure(
                     operation: VzOperation::Configure,
                     domain: vz_error_domain(&error.domain().to_string()),
                     code: error.code() as i64,
+                    detail: vz_error_detail(&error),
                     console_tail: Vec::new(),
                 }),
             }

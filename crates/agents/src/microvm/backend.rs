@@ -875,6 +875,11 @@ pub fn macos_guest_boot_events_for_test(tail: &[u8]) -> Vec<shared_errors::Guest
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_vz_error_detail_text_for_test(value: &str) -> Option<String> {
+    super::macos::vz_error_detail_text_for_test(value)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
 pub fn macos_guest_ready_failure_for_test(
     tail: &[u8],
     stopped: bool,

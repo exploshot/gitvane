@@ -889,6 +889,21 @@ fn guest_boot_contract_matches_native_device_plan() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn macos_vz_configuration_detail_is_bounded_and_drops_control_characters() {
+    use agents::microvm::backend::macos_vz_error_detail_text_for_test;
+
+    assert_eq!(
+        macos_vz_error_detail_text_for_test("invalid share tag\n\tdevice 1"),
+        Some("invalid share tagdevice 1".to_owned())
+    );
+    assert_eq!(macos_vz_error_detail_text_for_test("\n\t\0"), None);
+    let oversized = "x".repeat(257);
+    let detail = macos_vz_error_detail_text_for_test(&oversized).expect("bounded detail");
+    assert_eq!(detail.len(), 256);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn macos_boot_console_keeps_only_typed_allowlisted_tail_events() {
     use agents::microvm::backend::macos_guest_boot_events_for_test;
 

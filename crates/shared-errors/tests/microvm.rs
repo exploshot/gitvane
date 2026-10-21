@@ -123,6 +123,7 @@ fn microvm_boot_failure_keeps_typed_cause_without_guest_text() {
             operation: VzOperation::Start,
             domain: VzErrorDomain::Virtualization,
             code: 42,
+            detail: Some("invalid device configuration".to_owned()),
             console_tail: expected_tail.to_vec(),
         }),
     };
@@ -134,10 +135,11 @@ fn microvm_boot_failure_keeps_typed_cause_without_guest_text() {
                 operation: VzOperation::Start,
                 domain: VzErrorDomain::Virtualization,
                 code: 42,
+                detail: Some(detail),
                 console_tail,
             }),
             ..
-        } if console_tail.as_slice() == expected_tail
+        } if console_tail.as_slice() == expected_tail && detail == "invalid device configuration"
     ));
     assert!(error.to_string().contains("code: 42"));
     assert!(error.to_string().contains("TaskFailed"));

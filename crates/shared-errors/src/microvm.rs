@@ -109,6 +109,7 @@ pub enum MicroVmFailureCause {
         operation: VzOperation,
         domain: VzErrorDomain,
         code: i64,
+        detail: Option<String>,
         console_tail: Vec<GuestBootEvent>,
     },
     VzCallbackTimeout {

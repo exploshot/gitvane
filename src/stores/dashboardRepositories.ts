@@ -199,7 +199,8 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
 
   function reportRemoteReopenFailure(path: string, message: string, task: BackgroundTaskId,
     attemptedDraft: RemoteConnectDraft, reviewApproval: (() => void) | null = null,
-    code = REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, recoveringEndpoint?: string): void {
+    code = REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, recoveringEndpoint?: string,
+    reuseDisconnectMessage = false): void {
     if (isNonFailureOperation({ code }) || isTransientBusy({ code })) {
       backgroundTasks.abandon(task)
       return
@@ -230,7 +231,8 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
         : recoveringEndpoint === undefined ? REMOTE_CONNECT_COPY.retry : REMOTE_DISCONNECT_COPY.connectAgain,
         identity: recoveringEndpoint === undefined ? `remote-reopen:${path}` : remoteDisconnectMessageKey(recoveringEndpoint),
         run: action },
-    }, { toast: recoveringEndpoint !== undefined && reviewApproval === null, update: true })
+    }, { toast: recoveringEndpoint !== undefined && reviewApproval === null,
+      update: recoveringEndpoint === undefined || reuseDisconnectMessage })
   }
 
   async function retryRemoteRecent(path: string, disconnectedEndpoint: string): Promise<boolean> {
@@ -446,11 +448,13 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
         await openPath(endpoint, null, { publishFailure: false, recentPath: path }))
       if (claim.message !== null || opened.status === 'unavailable') {
         restoreRemoteReopen(endpoint, reboundEndpoint)
+        const reuseDisconnectMessage = claim.message === null && opened.status === 'unavailable'
+          && opened.error === null
         reportRemoteReopenFailure(path,
           claim.message ?? (opened.status === 'unavailable' ? opened.error?.message : null)
             ?? WORKSPACE_COPY.remoteReopenFailed, task, draft, null,
           claim.code ?? (opened.status === 'unavailable' ? opened.error?.code : undefined),
-          reboundEndpoint?.disconnectedEndpoint ?? options.recoveringEndpoint)
+          reboundEndpoint?.disconnectedEndpoint ?? options.recoveringEndpoint, reuseDisconnectMessage)
         return null
       }
       if (opened.status === 'pending') {

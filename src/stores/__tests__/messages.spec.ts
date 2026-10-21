@@ -348,8 +348,8 @@ it.each(['id', 'key', 'clear'] as const)('retires an actionable toast when its m
 it('retires only the current action while retaining its failure and toast', () => {
   const messages = useMessagesStore()
   const toasts = useToastStore()
-  const first = { label: 'Retry', run: vi.fn(async () => {}) }
-  const second = { label: 'Retry', run: vi.fn(async () => {}) }
+  const first = { label: 'Retry', identity: 'history:repo', run: vi.fn(async () => {}) }
+  const second = { label: 'Retry', identity: 'history:repo', run: vi.fn(async () => {}) }
   const input = { key: 'history:repo', severity: 'error' as const, source: 'History', text: 'Read failed' }
   const id = messages.add({ ...input, action: first })
   expect(messages.items).toHaveLength(1)

@@ -169,7 +169,9 @@ export const useMessagesStore = defineStore('messages', () => {
     }
   })
 
-  function add(rawInput: MessageInput, options: { toast?: boolean; update?: boolean; renewExact?: boolean } = {}): number {
+  function add(rawInput: MessageInput, options: {
+    toast?: boolean; update?: boolean; renewExact?: boolean; replace?: boolean; continueExact?: boolean
+  } = {}): number {
     const input = rawInput.failure?.code === REPOSITORY_METADATA_CHANGED_CODE
       ? { ...rawInput, text: MESSAGE_COPY.repositoryMetadataChanged, detail: undefined }
       : rawInput
@@ -182,17 +184,20 @@ export const useMessagesStore = defineStore('messages', () => {
           && sameFailureScope(item, input))
         || (input.identity === undefined && input.failure === undefined && item.ownerKey === input.key)
       : item.ownerKey === input.key)
-      && timestamp >= item.timestamp && timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS
+      && timestamp >= item.timestamp
+      && (options.continueExact || timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
       && item.severity === input.severity
       && item.source === input.source
-      && item.text === input.text
-      && (!options.renewExact || item.failure?.code === input.failure?.code)
-      && (options.update || options.renewExact ? sameOperationAction(item.action, input.action)
+      && (options.replace || item.text === input.text)
+      && (!(options.renewExact || options.continueExact) || item.failure?.code === input.failure?.code)
+      && (options.update || options.renewExact || options.replace || options.continueExact
+        ? sameOperationAction(item.action, input.action)
         : sameMessageAction(item.action, input.action)))
     if (previous !== undefined) {
       previous.count += 1
       previous.timestamp = timestamp
       previous.read = false
+      previous.text = input.text
       previous.detail = input.detail
       previous.failure = input.failure
       previous.action = input.action

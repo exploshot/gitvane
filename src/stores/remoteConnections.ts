@@ -108,7 +108,7 @@ function publishDisconnect(record: RemoteConnectionRecord): void {
     source: record.host, text: REMOTE_DISCONNECT_COPY[health.reason](record.host),
     detail: health.cause === null ? undefined : remoteLossDetails(health.cause),
     action: { label: REMOTE_DISCONNECT_COPY.connectAgain, identity: remoteDisconnectMessageKey(subject),
-      run: async () => { await useRemoteConnectionsStore().reconnectAndOpen(subject) } } }, { update: true })
+      run: async () => { await useRemoteConnectionsStore().reconnectAndOpen(subject) } } }, { replace: true })
 }
 
 // see NGG-244: host specs are keyed by connection identity (host/user/port),
@@ -492,7 +492,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           failure: { kind: 'remote-disconnect', code, repository: endpoint }, severity: 'error',
           source: record.host, text: message,
           action: { label: REMOTE_DISCONNECT_COPY.connectAgain, identity: remoteDisconnectMessageKey(endpoint),
-            run: async () => { await this.reconnectAndOpen(endpoint) } } }, { update: true })
+            run: async () => { await this.reconnectAndOpen(endpoint) } } }, { replace: true })
       }
       try {
         const catalog = await this.connectAgain(endpoint)

@@ -136,7 +136,7 @@ export function useGraphPages() {
       if (updateError) error.value = message
       messages.add({ key: messageKey, severity: 'error', source: GRAPH_PAGES.errorSource,
         text: message, action: { label: GRAPH_PAGES.retry, identity: messageKey,
-          disabled: () => !available(), run: retry } }, { update: true })
+          disabled: () => !available(), run: retry } }, { replace: true })
       backgroundTasks.recordFailure(source, message, {
         available, run: () => { void retry() },
       }, false, code, false, messageKey)

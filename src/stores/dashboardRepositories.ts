@@ -231,7 +231,7 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
         identity: recoveringEndpoint === undefined ? `remote-reopen:${path}` : remoteDisconnectMessageKey(recoveringEndpoint),
         run: action },
     }, { toast: recoveringEndpoint !== undefined && reviewApproval === null,
-      update: recoveringEndpoint === undefined || reviewApproval === null })
+      replace: recoveringEndpoint === undefined || reviewApproval === null })
   }
 
   async function retryRemoteRecent(path: string, disconnectedEndpoint: string): Promise<boolean> {

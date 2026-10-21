@@ -85,7 +85,7 @@ export const useCommitOperationsStore = defineStore('commitOperations', {
           const text = output.trim()
           if (text) useMessagesStore().add({ key: `${repo}:hook:${text}`,
             identity: { kind: 'message', subject: JSON.stringify(['commit-hook', repo]) },
-            severity: 'warning', source: REPOSITORY_COMMAND_COPY.commit, text }, { update: true })
+            severity: 'warning', source: REPOSITORY_COMMAND_COPY.commit, text }, { replace: true })
         }
         return result
       } catch (reason: unknown) {

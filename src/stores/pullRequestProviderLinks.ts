@@ -56,7 +56,7 @@ export const usePullRequestProviderLinksStore = defineStore('pullRequestProvider
         source: SAVED_PR_VIEW_COPY.accountFailed, text: message,
         failure: { kind: 'repository-provider-link', code },
         action: { label: SAVED_PR_VIEW_COPY.retryAccount, identity: linkMessageKey(repoPath),
-          disabled: () => !current(), run: retry } }, { toast: false, update: true })
+          disabled: () => !current(), run: retry } }, { toast: false, replace: true })
     },
     clearAccountLinkFailure(repoPath: string): void {
       useMessagesStore().dismissKey(linkMessageKey(repoPath))

@@ -1,7 +1,7 @@
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { shortOid } from '@/constants/oid'
 import { graphData } from '@/tests/support/graphData'
-import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import type { Pinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -647,11 +647,11 @@ describe('GcStackPanel', () => {
     expect(emptyStates.filter(empty => empty.attributes('data-stack-empty') !== undefined)).toHaveLength(1)
     expect(emptyStates.find(empty => empty.attributes('data-stack-empty') !== undefined)?.props('appearance')).toBe('stackTrunk')
     expect(wrapper.get('[data-stack-empty]').text()).toContain(STACK_VIEW_COPY.noStacksReason)
-    expect(wrapper.get('.sp-main-content').findAllComponents(GcSectionHeader).filter((header: VueWrapper) => header.props('title') === STACK_VIEW_COPY.stackOverview)).toHaveLength(1)
+    expect(wrapper.get('.sp-main-content').findAllComponents(GcSectionHeader).filter((header) => header.props('title') === STACK_VIEW_COPY.stackOverview)).toHaveLength(1)
     const actions = wrapper.get('[data-stack-empty]').findAllComponents(GcButton)
     expect(actions.length).toBeGreaterThan(0)
     expect(actions).toHaveLength(2)
-    expect(actions.map((action: VueWrapper) => action.text())).toEqual([STACK_VIEW_COPY.createStack, STACK_VIEW_COPY.importStack])
+    expect(actions.map((action) => action.text())).toEqual([STACK_VIEW_COPY.createStack, STACK_VIEW_COPY.importStack])
     expect(wrapper.find('.sp-inspector').exists()).toBe(false)
     expect(wrapper.find('.sp-restores-aside').exists()).toBe(true)
     expect(wrapper.find('[data-stack-timeline]').exists()).toBe(true)
@@ -673,7 +673,7 @@ describe('GcStackPanel', () => {
     expect(wrapper.findAll('[data-stack-empty]')).toHaveLength(1)
     expect(wrapper.findAllComponents(GcEmptyState).find(empty => empty.attributes('data-stack-empty') !== undefined)?.props('appearance')).toBe('stackTrunk')
     expect(wrapper.get('[data-stack-empty]').get('h2').text()).toBe(STACK_VIEW_COPY.trunkOnlyHeading)
-    expect(wrapper.get('.sp-main-content').findAllComponents(GcSectionHeader).filter((header: VueWrapper) => header.props('title') === STACK_VIEW_COPY.stackOverview)).toHaveLength(1)
+    expect(wrapper.get('.sp-main-content').findAllComponents(GcSectionHeader).filter((header) => header.props('title') === STACK_VIEW_COPY.stackOverview)).toHaveLength(1)
     expect(wrapper.findAll('[data-stack-list-empty]')).toHaveLength(0)
     expect(wrapper.findAll('[data-ui="stacks.import-offer"]')).toHaveLength(1)
     expect(wrapper.findAll('[data-stack-open-import-preview]')).toHaveLength(1)
@@ -682,8 +682,8 @@ describe('GcStackPanel', () => {
     expect(wrapper.get('.sp-rail').find('[data-ui="stacks.import-offer"]').exists()).toBe(false)
     expect(wrapper.get('[data-stack-empty]').text()).not.toMatch(/\b(?:above|below)\b/i)
     const actions = wrapper.get('[data-stack-empty]').findAllComponents(GcButton)
-    expect(actions.find((action: VueWrapper) => action.attributes('data-stack-create') !== undefined)?.props('variant')).toBe('secondary')
-    expect(actions.find((action: VueWrapper) => action.attributes('data-stack-open-import-preview') !== undefined)?.props('variant')).toBe('primary')
+    expect(actions.find((action) => action.attributes('data-stack-create') !== undefined)?.props('variant')).toBe('secondary')
+    expect(actions.find((action) => action.attributes('data-stack-open-import-preview') !== undefined)?.props('variant')).toBe('primary')
     expect(wrapper.find('.sp-restores-aside').exists()).toBe(true)
   })
 
@@ -701,7 +701,7 @@ describe('GcStackPanel', () => {
     const actions = wrapper.get('[data-stack-empty]').findAllComponents(GcButton)
     expect(actions.length).toBeGreaterThan(0)
     expect(actions).toHaveLength(2)
-    expect(actions.map((action: VueWrapper) => action.text())).toEqual([STACK_VIEW_COPY.createStack, STACK_VIEW_COPY.importStack])
+    expect(actions.map((action) => action.text())).toEqual([STACK_VIEW_COPY.createStack, STACK_VIEW_COPY.importStack])
   })
 
   it('NGG-1940 publishes unsupported import format and does not show an inline error', async () => {
@@ -1048,7 +1048,7 @@ describe('GcStackPanel', () => {
     expect(wrapper.get('[data-stack-empty]').findComponent(GcStackImportOffer).exists()).toBe(true)
     const actions = wrapper.get('[data-stack-empty]').findAllComponents(GcButton)
     expect(actions).toHaveLength(2)
-    expect(actions.filter((button: VueWrapper) => button.props('variant') === 'primary')).toHaveLength(1)
+    expect(actions.filter((button) => button.props('variant') === 'primary')).toHaveLength(1)
     expect(wrapper.find('.sp-lanes').exists()).toBe(false)
     await wrapper.get('[data-stack-create]').trigger('click')
     expect(wrapper.find('[data-stack-create-form]').exists()).toBe(true)
@@ -1076,15 +1076,15 @@ describe('GcStackPanel', () => {
     await flushPromises()
 
     expect(wrapper.findAll('[data-stack-empty]')).toHaveLength(1)
-    expect(wrapper.get('.sp-main-content').findAllComponents(GcSectionHeader).filter((header: VueWrapper) => header.props('title') === STACK_VIEW_COPY.stackOverview)).toHaveLength(1)
+    expect(wrapper.get('.sp-main-content').findAllComponents(GcSectionHeader).filter((header) => header.props('title') === STACK_VIEW_COPY.stackOverview)).toHaveLength(1)
     expect(wrapper.get('[data-stack-empty]').findAll('[data-ui="stacks.import-offer"]')).toHaveLength(1)
     expect(wrapper.findAll('[data-stack-open-import-preview]')).toHaveLength(1)
-    const actions = wrapper.get('[data-stack-empty]').findAllComponents(GcButton).filter((action: VueWrapper) => !action.props('unstyled'))
+    const actions = wrapper.get('[data-stack-empty]').findAllComponents(GcButton).filter((action) => !action.props('unstyled'))
     expect(actions).toHaveLength(3)
-    expect(actions.filter((action: VueWrapper) => action.attributes('data-stack-dismiss-import') !== undefined)).toHaveLength(1)
-    expect(actions.filter((action: VueWrapper) => action.props('variant') === 'primary')).toHaveLength(1)
-    expect(actions.find((action: VueWrapper) => action.attributes('data-stack-create') !== undefined)?.props('variant')).toBe('secondary')
-    expect(actions.find((action: VueWrapper) => action.attributes('data-stack-open-import-preview') !== undefined)?.props('variant')).toBe('primary')
+    expect(actions.filter((action) => action.attributes('data-stack-dismiss-import') !== undefined)).toHaveLength(1)
+    expect(actions.filter((action) => action.props('variant') === 'primary')).toHaveLength(1)
+    expect(actions.find((action) => action.attributes('data-stack-create') !== undefined)?.props('variant')).toBe('secondary')
+    expect(actions.find((action) => action.attributes('data-stack-open-import-preview') !== undefined)?.props('variant')).toBe('primary')
     expect(wrapper.find('.sp-restores-aside [data-stack-timeline]').exists()).toBe(true)
     expect(wrapper.find('.sp-restores-aside [data-stack-restore-points]').exists()).toBe(true)
   })

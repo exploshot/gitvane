@@ -445,9 +445,10 @@ it.each(['status', 'range'] as const)('keeps a thrown %s retry code after exhaus
   }
   const scope = effectScope()
   const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
-  await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS)
+  const attempts = read === 'status' ? INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS : INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS
+  await vi.advanceTimersByTimeAsync(INDEX_POLL_MS * (INDEX_RETRY_MULTIPLIER ** (attempts - 1) - 1) + INDEX_POLL_MS)
   expect(read === 'status' ? commands.getCommitIndexStatus : commands.getCommitRange)
-    .toHaveBeenCalledTimes(read === 'status' ? INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS : INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS)
+    .toHaveBeenCalledTimes(attempts)
   expect(history.ipcError.value?.code).toBe(NON_LITERAL_BUSY_CODE)
   expect(useMessagesStore().items).toMatchObject([{ failure: { code: NON_LITERAL_BUSY_CODE } }])
   expect(useBackgroundTasksStore().failures).toHaveLength(1)

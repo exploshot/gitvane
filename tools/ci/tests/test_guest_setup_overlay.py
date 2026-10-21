@@ -995,10 +995,12 @@ class GuestSetupOverlayTests(unittest.TestCase):
     def test_guest_crash_recovers_partial_merge_before_next_task(self):
         service = SERVICE.read_text()
         listener = service.split('static int serve_listener(', 1)[1].split('int main(', 1)[0]
-        startup = service.split('int main(', 1)[1]
+        task = service.split('static int serve_task(', 1)[1].split(
+            'static int serve_listener(', 1)[0]
         self.assertIn('if (recover_agent_overlays() != 0)', listener)
-        self.assertLess(startup.index('recover_agent_overlays()'),
-                        startup.index('socket(AF_VSOCK'))
+        self.assertIn('prepare_runtime_mount() != 0 || recover_agent_overlays() != 0', task)
+        self.assertLess(task.index('recover_agent_overlays()'),
+                        task.index('access(task->program'))
         compiler = shutil.which('cc')
         self.assertIsNotNone(compiler)
         with tempfile.TemporaryDirectory() as directory:

@@ -96,7 +96,9 @@ class MicroVmLiveRunner(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             environment, stage = self.staged_environment(Path(directory))
             try:
-                with patch.object(runner.sys, 'platform', 'darwin'):
+                with patch.object(runner.sys, 'platform', 'darwin'), patch.object(
+                    runner.Path, 'cwd', return_value=Path(directory)
+                ):
                     with self.assertRaisesRegex(ValueError, 'separate volume'):
                         runner.validate_environment(environment)
             finally:

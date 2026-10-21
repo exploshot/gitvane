@@ -3457,9 +3457,17 @@ async fn challenge_cleanup_failure_on_mount_refusal_is_typed() {
     let fixture = Fixture::new(Some(Failure::MountCleanupRefusal));
     let worktree = fixture.worktree.canonical_path.clone();
     let result = MicroVmSession::start(fixture.spec, fixture.services).await;
+    let error = result.err().expect("mount cleanup must fail");
     assert!(matches!(
-        result,
-        Err(Error::MicroVmRefused {
+        error.root_cause(),
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Mount,
+            reason: MicroVmRefusal::UnsafeWorktree,
+        }
+    ));
+    assert!(matches!(
+        error.cleanup(),
+        Some(Error::MicroVmRefused {
             stage: MicroVmStage::Mount,
             reason: MicroVmRefusal::UnsafeWorktree,
         })
@@ -3474,9 +3482,17 @@ async fn challenge_cleanup_failure_on_handshake_timeout_is_typed() {
     let fixture = Fixture::new(Some(Failure::MountCleanupTimeout));
     let worktree = fixture.worktree.canonical_path.clone();
     let result = MicroVmSession::start(fixture.spec, fixture.services).await;
+    let error = result.err().expect("mount cleanup must fail");
     assert!(matches!(
-        result,
-        Err(Error::MicroVmRefused {
+        error.root_cause(),
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Mount,
+            reason: MicroVmRefusal::UnsafeWorktree,
+        }
+    ));
+    assert!(matches!(
+        error.cleanup(),
+        Some(Error::MicroVmRefused {
             stage: MicroVmStage::Mount,
             reason: MicroVmRefusal::UnsafeWorktree,
         })
@@ -4289,7 +4305,19 @@ async fn startup_abort_without_revoke_reply_still_stops_backend() {
             .expect("profile"),
     );
     let result = MicroVmSession::start(fixture.spec, fixture.services).await;
-    assert!(matches!(result, Err(Error::MicroVmTeardown { .. })));
+    let error = result.err().expect("startup must fail");
+    assert!(matches!(
+        error.root_cause(),
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Handshake,
+            reason: MicroVmRefusal::InvalidGuestProtocol,
+        }
+    ));
+    assert!(matches!(
+        error.cleanup(),
+        Some(Error::MicroVmTeardown { residue, .. })
+            if !residue.is_empty() && residue.iter().any(|item| item.kind == ResidueKind::Socket)
+    ));
     assert!(fixture.log.lock().expect("log").contains(&"backend_stop"));
     assert!(fixture.records.lock().expect("records")[0].oauth_revoked_at_ms.is_none());
 }

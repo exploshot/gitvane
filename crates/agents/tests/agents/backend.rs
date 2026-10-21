@@ -259,7 +259,13 @@ fn restored_setup_uses_the_published_image_without_a_new_scratch_copy() {
     );
     fs::remove_file(published).expect("evict published image");
     fs::write(root.path().join("scratch"), CHANGED_SCRATCH_BYTES).expect("change run scratch");
-    let expected: [u8; 32] = Sha256::digest(SCRATCH_BYTES).into();
+    let mut expected = Sha256::new();
+    expected.update(b"gitvane-microvm-sparse-digest-v1\0");
+    expected.update((SCRATCH_BYTES.len() as u64).to_be_bytes());
+    expected.update(0_u64.to_be_bytes());
+    expected.update((SCRATCH_BYTES.len() as u64).to_be_bytes());
+    expected.update(SCRATCH_BYTES);
+    let expected: [u8; 32] = expected.finalize().into();
     assert_eq!(plan.scratch_digest(), expected);
     assert_eq!(plan.scratch_source().metadata().expect("held source").nlink(), 0);
 }

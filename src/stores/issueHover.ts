@@ -96,6 +96,9 @@ function isProviderCheckPage(value: unknown): boolean {
 export const useIssueHoverStore = defineStore('issueHover', () => {
   const messages = useMessagesStore()
   const backgroundTasks = useBackgroundTasksStore()
+  const mappingFailures = new Map<string, string>()
+  const mappingFailureScope = (view: string, path: string | null, connectionId: string): string =>
+    JSON.stringify([view, path, connectionId])
   async function retryBusyRead<T>(read: () => Promise<T>, failure: (value: T) => unknown): Promise<T> {
     for (let attempt = 1; ; attempt += 1) {
       let value: T
@@ -118,6 +121,7 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
     if (source === 'provider' && view === 'repository'
       && !REPOSITORY_PROVIDER_FAILURE_OPERATIONS.has(operation)) return
     const key = sourceMessageKey(source, path, connectionId, operation, subject)
+    if (operation === 'mapping') mappingFailures.set(mappingFailureScope(view, path, connectionId), key)
     if (messages.items.some(item => item.key === key)) return
     messages.add({ key, failure: { kind: source === 'provider' ? 'issues' : 'tracker-issues',
       code: ipcErrorCode(reason), provider: source === 'tracker' ? connectionId : null, repository: path },
@@ -131,6 +135,7 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
     connectionId: string, operation = 'read', subject = connectionId): void {
     if (source === 'provider' && view === 'repository'
       && !REPOSITORY_PROVIDER_FAILURE_OPERATIONS.has(operation)) return
+    if (operation === 'mapping') mappingFailures.delete(mappingFailureScope(view, path, connectionId))
     messages.dismissKey(sourceMessageKey(source, path, connectionId, operation, subject))
   }
 
@@ -233,7 +238,10 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
     }
     if (reference.issueId.startsWith('#') || reference.issueId.startsWith('!')) {
       if (target === null) {
-        fail('provider', reference.connectionId, REPOSITORY_ISSUES_COPY.providerUnavailable)
+        const mappingKey = mappingFailures.get(mappingFailureScope(view, path, reference.connectionId))
+        if (mappingKey === undefined || !messages.items.some(item => item.key === mappingKey)) {
+          fail('provider', reference.connectionId, REPOSITORY_ISSUES_COPY.providerUnavailable)
+        }
         return { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' }
       }
       const number = Number(reference.issueId.slice(1))

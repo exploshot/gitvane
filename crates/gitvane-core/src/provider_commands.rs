@@ -729,22 +729,35 @@ async fn reference_checks(
     request: &domain::ChangeRequest,
     statuses: bool,
 ) -> Result<ProviderCheckPage, Error> {
-    collect_reference_check_pages(|cursor| connection.checks(identity, request, cursor, statuses))
-        .await
+    let latest_by_context =
+        statuses && connection.scope().instance().kind() == identity::ProviderKind::GitHub;
+    collect_reference_check_pages(
+        |cursor| connection.checks(identity, request, cursor, statuses),
+        latest_by_context,
+    )
+    .await
 }
 
-pub async fn collect_reference_check_pages<F, Fut>(mut read: F) -> Result<ProviderCheckPage, Error>
+pub async fn collect_reference_check_pages<F, Fut>(
+    mut read: F,
+    latest_by_context: bool,
+) -> Result<ProviderCheckPage, Error>
 where
     F: FnMut(PageCursor) -> Fut,
     Fut: Future<Output = Result<ProviderCheckPage, Error>>,
 {
     let mut cursor = PageCursor::First;
     let mut visited = HashSet::new();
+    let mut contexts = HashSet::new();
     let mut items = Vec::new();
     let mut diagnostics = Vec::new();
     for _ in 0..MAX_REFERENCE_FACT_PAGES {
         let page = read(cursor).await?;
-        items.extend(page.items);
+        items.extend(
+            page.items
+                .into_iter()
+                .filter(|item| !latest_by_context || contexts.insert(item.name.clone())),
+        );
         diagnostics.extend(page.diagnostics);
         let Some(next) = page.next_cursor else {
             return Ok(ProviderCheckPage { items, next_cursor: None, diagnostics });

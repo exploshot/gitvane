@@ -145,7 +145,9 @@ it('renders a pull request body from provider facts and opens its identity', asy
   const panel = document.querySelector<HTMLElement>('[data-ui="issue-hover.pull-request"]')!
   expect(panel.textContent).toContain('<script>Fix merge</script>')
   expect(panel.querySelector('script')).toBeNull()
-  for (const label of ['Merged', 'Draft', 'Approved', 'alice', 'feat/mcs', 'main', '1 passed, 0 failed, 0 pending']) {
+  const labels = ['Merged', 'Draft', 'Approved', 'alice', 'feat/mcs', 'main', '1 passed, 0 failed, 0 pending']
+  expect(labels.length).toBeGreaterThan(0)
+  for (const label of labels) {
     expect(panel.textContent).toContain(label)
   }
   panel.querySelector<HTMLButtonElement>('[data-ui="issue-hover.open"]')!.click()
@@ -160,10 +162,11 @@ it('does not count completed neutral and skipped checks as pending or miss compa
     { ...check, id: '3', conclusion: 'skipped' },
     { ...check, id: '4', conclusion: 'timedout' },
     { ...check, id: '5', conclusion: 'actionrequired' },
+    { ...check, id: '6', conclusion: 'stale' },
   ] } })
   await flushPromises()
   const summary = document.querySelector<HTMLElement>('[data-ui="issue-hover.checks"]')
-  expect(summary?.textContent).toBe('1 passed, 2 failed, 2 neutral or skipped, 0 pending')
+  expect(summary?.textContent).toBe('1 passed, 3 failed, 2 neutral or skipped, 0 pending')
 })
 it('shows full long tracker description and comment bodies safely', async () => {
   const description = `${'a'.repeat(SAFE_MARKDOWN_MAX_SOURCE_BYTES)} <script>alert(1)</script> Description end`

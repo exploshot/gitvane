@@ -12,7 +12,7 @@ export const PR_SEARCH_MAX_PAGES = 8
 export const PR_UNKNOWN_AUTHOR_INITIALS = '?'
 export const PR_UNKNOWN_AUTHOR_LABEL = 'Unknown author'
 export const PR_CHECK_SUCCESS_STATES = new Set(['success', 'successful'])
-export const PR_CHECK_FAILURE_STATES = new Set(['failure', 'failed', 'error', 'cancelled', 'timed_out', 'action_required', 'timedout', 'actionrequired'])
+export const PR_CHECK_FAILURE_STATES = new Set(['failure', 'failed', 'error', 'cancelled', 'timed_out', 'action_required', 'timedout', 'actionrequired', 'stale'])
 export const PR_CHECK_NEUTRAL_STATES = new Set(['neutral', 'skipped'])
 
 export type PrFilterPillId = 'open' | 'closed' | 'merged' | 'all'

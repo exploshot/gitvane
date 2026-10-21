@@ -74,25 +74,28 @@ fn check(id: &str) -> ProviderCheck {
 #[tokio::test]
 async fn reference_checks_collect_every_page_before_reporting_a_summary() {
     let mut calls = 0;
-    let page = collect_reference_check_pages(|cursor| {
-        calls += 1;
-        let index = calls;
-        async move {
-            match (index, cursor) {
-                (1, PageCursor::First) => Ok(ProviderCheckPage {
-                    items: vec![check("first")],
-                    next_cursor: Some(NEXT_CURSOR.to_owned()),
-                    diagnostics: Vec::new(),
-                }),
-                (2, PageCursor::Next(_)) => Ok(ProviderCheckPage {
-                    items: vec![check("second")],
-                    next_cursor: None,
-                    diagnostics: Vec::new(),
-                }),
-                _ => panic!("unexpected check page"),
+    let page = collect_reference_check_pages(
+        |cursor| {
+            calls += 1;
+            let index = calls;
+            async move {
+                match (index, cursor) {
+                    (1, PageCursor::First) => Ok(ProviderCheckPage {
+                        items: vec![check("first")],
+                        next_cursor: Some(NEXT_CURSOR.to_owned()),
+                        diagnostics: Vec::new(),
+                    }),
+                    (2, PageCursor::Next(_)) => Ok(ProviderCheckPage {
+                        items: vec![check("second")],
+                        next_cursor: None,
+                        diagnostics: Vec::new(),
+                    }),
+                    _ => panic!("unexpected check page"),
+                }
             }
-        }
-    })
+        },
+        false,
+    )
     .await
     .unwrap();
     assert_eq!(calls, 2);
@@ -100,21 +103,64 @@ async fn reference_checks_collect_every_page_before_reporting_a_summary() {
     assert_eq!(page.items[0].id, "first");
     assert_eq!(page.items[1].id, "second");
     assert!(page.next_cursor.is_none());
+
+    let mut status_calls = 0;
+    let statuses = collect_reference_check_pages(
+        |cursor| {
+            status_calls += 1;
+            let index = status_calls;
+            async move {
+                match (index, cursor) {
+                    (1, PageCursor::First) => Ok(ProviderCheckPage {
+                        items: vec![check("ci")],
+                        next_cursor: Some(NEXT_CURSOR.to_owned()),
+                        diagnostics: Vec::new(),
+                    }),
+                    (2, PageCursor::Next(_)) => Ok(ProviderCheckPage {
+                        items: vec![
+                            ProviderCheck {
+                                id: "older-ci".to_owned(),
+                                name: "ci".to_owned(),
+                                status: "queued".to_owned(),
+                                conclusion: None,
+                                ..check("older-ci")
+                            },
+                            check("lint"),
+                        ],
+                        next_cursor: None,
+                        diagnostics: Vec::new(),
+                    }),
+                    _ => panic!("unexpected status page"),
+                }
+            }
+        },
+        true,
+    )
+    .await
+    .unwrap();
+    assert_eq!(status_calls, 2);
+    assert_eq!(statuses.items.len(), 2);
+    assert_eq!(statuses.items[0].id, "ci");
+    assert_eq!(statuses.items[0].conclusion.as_deref(), Some("success"));
+    assert_eq!(statuses.items[1].id, "lint");
 }
 
 #[tokio::test]
 async fn reference_checks_refuse_a_repeated_page_instead_of_a_partial_summary() {
     let mut calls = 0;
-    let result = collect_reference_check_pages(|_| {
-        calls += 1;
-        async {
-            Ok(ProviderCheckPage {
-                items: vec![check("incomplete")],
-                next_cursor: Some(NEXT_CURSOR.to_owned()),
-                diagnostics: Vec::new(),
-            })
-        }
-    })
+    let result = collect_reference_check_pages(
+        |_| {
+            calls += 1;
+            async {
+                Ok(ProviderCheckPage {
+                    items: vec![check("incomplete")],
+                    next_cursor: Some(NEXT_CURSOR.to_owned()),
+                    diagnostics: Vec::new(),
+                })
+            }
+        },
+        false,
+    )
     .await;
     assert_eq!(calls, 2);
     assert!(matches!(result, Err(Error::Validation { .. })));
@@ -122,6 +168,7 @@ async fn reference_checks_refuse_a_repeated_page_instead_of_a_partial_summary() 
 
 #[tokio::test]
 async fn review_decision_uses_the_latest_review_across_pages() {
+    let mut cases = 0;
     for (first_verdict, later_verdict, first_time, later_time, expected) in [
         (
             ReviewVerdict::Approved,
@@ -152,6 +199,7 @@ async fn review_decision_uses_the_latest_review_across_pages() {
             PrReviewDecision::ChangesRequested,
         ),
     ] {
+        cases += 1;
         let mut calls = 0;
         let decision = collect_review_decision_pages(|cursor| {
             calls += 1;
@@ -185,6 +233,7 @@ async fn review_decision_uses_the_latest_review_across_pages() {
         assert_eq!(calls, 2);
         assert_eq!(decision, Some(expected));
     }
+    assert!(cases > 0);
 }
 
 #[tokio::test]

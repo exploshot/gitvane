@@ -50,6 +50,20 @@ it.each(['provider', 'credential'] as const)(
     expect(messages.items).toHaveLength(0)
   })
 
+it('publishes a mapping failure only once when the following lookup has no target', async () => {
+  vi.spyOn(commands, 'mapProviderRepository')
+    .mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'Mapping failed' } })
+  const store = useIssueHoverStore()
+  const mapped = await store.mapRepository('github', 'owner/repo', '42', '/repo', 'repository', active)
+  expect(mapped).toBeNull()
+  const before = useMessagesStore().items.map(item => item.key)
+  expect(before).toHaveLength(1)
+  const result = await store.lookup({ connectionId: 'github', issueId: '#2' }, mapped,
+    '/repo', controller.signal, active, 'repository')
+  expect(result.kind).toBe('unavailable')
+  expect(useMessagesStore().items.map(item => item.key)).toEqual(before)
+})
+
 it('reports a provider mapping whose remote identity changed', async () => {
   vi.spyOn(commands, 'mapProviderRepository').mockResolvedValue({ status: 'ok', data: repository })
   const result = await useIssueHoverStore().mapRepository('github', 'owner/repo', 'other', '/repo', 'repository', active)

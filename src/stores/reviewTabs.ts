@@ -128,6 +128,12 @@ function githubFilesPageLimit(context: WorkspaceReview, section: ProviderReviewS
   return section === 'files' && useProvidersStore().accounts.find(account => account.connectionId === context.connectionId)?.kind === 'gitHub'
 }
 
+function filesPageHardLimit(context: WorkspaceReview, section: ProviderReviewSection, pageCount: number): boolean {
+  if (section !== 'files' || pageCount < GITHUB_CHANGED_FILES_PAGE_LIMIT) return false
+  const account = useProvidersStore().accounts.find(candidate => candidate.connectionId === context.connectionId)
+  return account === undefined || account.kind === 'gitHub'
+}
+
 function reviewPageLimit(context: WorkspaceReview, section: ProviderReviewSection): number {
   return githubFilesPageLimit(context, section) ? GITHUB_CHANGED_FILES_PAGE_LIMIT : PROVIDER_PAGE_LIMIT
 }
@@ -162,10 +168,10 @@ function retryableReviewPage(context: WorkspaceReview, headOid: string): { id: s
 }
 
 function retryableLimitedPage(context: WorkspaceReview, headOid: string, section: ProviderReviewSection,
-  cursor: string): { id: string; record: ReviewTabState } | null {
+  cursor: string, pageCount: number): { id: string; record: ReviewTabState } | null {
   const tab = retryableReviewPage(context, headOid)
   if (tab === null || tab.record.detail?.[section].nextCursor !== cursor || tab.record.submitting
-    || tab.record.pageCounts[section] < reviewPageLimit(context, section)
+    || tab.record.pageCounts[section] !== pageCount || filesPageHardLimit(context, section, pageCount)
     || tab.record.busy && section !== 'files' || section === 'files' && tab.record.filesPaging) return null
   return tab
 }
@@ -894,19 +900,20 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       const cursor = detail[section].nextCursor
       if (cursor === null) return false
       const pageLimit = reviewPageLimit(record.context, section)
-      if (record.pageCounts[section] >= pageLimit && cursor !== retryCursor) {
+      const pageCount = record.pageCounts[section]
+      const hardLimit = filesPageHardLimit(record.context, section, pageCount)
+      if (hardLimit || (pageCount >= pageLimit && cursor !== retryCursor)) {
         if (section === 'files') record.filesPageError = null
         const headOid = detail.request.headOid
         const key = reviewPageFailureKey(record.context, headOid, section, cursor)
         const url = providerReviewLink(record.context, detail.request.webUrl)
-        const hardLimit = githubFilesPageLimit(record.context, section)
         const retryAction = { label: REVIEW_TAB_COPY.retry,
-          disabled: () => retryableLimitedPage(record.context, headOid, section, cursor) === null,
+          disabled: () => retryableLimitedPage(record.context, headOid, section, cursor, pageCount) === null,
           run: async () => {
-            const tab = retryableLimitedPage(record.context, headOid, section, cursor)
+            const tab = retryableLimitedPage(record.context, headOid, section, cursor, pageCount)
             if (tab === null) return
             if (!this.available(tab.record)) await useProvidersStore().loadAccounts()
-            const current = retryableLimitedPage(record.context, headOid, section, cursor)
+            const current = retryableLimitedPage(record.context, headOid, section, cursor, pageCount)
             if (current !== null && this.available(current.record)) await this.more(current.id, section, cursor)
           } }
         const messages = useMessagesStore()

@@ -20,6 +20,7 @@ it('publishes one message when a numeric reference has no provider target', asyn
   expect([first.kind, second.kind]).toEqual(['unavailable', 'unavailable'])
   const failures = useMessagesStore().items.filter(item => item.failure?.kind === 'issues')
   expect(failures).toHaveLength(1)
+  expect(failures[0]?.count).toBe(1)
   expect(failures[0]?.action?.label).toBeUndefined()
 })
 

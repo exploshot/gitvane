@@ -23,11 +23,54 @@ const CONCURRENT_PATH_FIRST: &str = "Exploshot/Shared-Repo";
 const CONCURRENT_PATH_SECOND: &str = "exploshot/shared-repo";
 const CONCURRENT_REMOTE_ID_FIRST: &str = "concurrent-first";
 const CONCURRENT_REMOTE_ID_SECOND: &str = "concurrent-second";
+const HOVER_MAPPED_PATH: &str = "exploshot/hover-target";
 
 fn seeded_account(connection: &mut SqliteConnection) -> RecordId {
     let account = provider_account();
     store::upsert_provider_account(connection, &account).expect("provider account written");
     account.id
+}
+
+#[test]
+fn mapped_repository_cache_makes_a_browser_target_available() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let account_id = seeded_account(&mut connection);
+    let source = provider_repository();
+    let before = store::find_provider_repository_by_remote_id(
+        &mut connection,
+        &account_id,
+        &source.remote_repository_id,
+    )
+    .expect("cache lookup");
+    assert!(before.is_none());
+
+    let cached = store::cache_provider_repository(
+        &mut connection,
+        &account_id,
+        &source.remote_repository_id,
+        HOVER_MAPPED_PATH,
+    )
+    .expect("mapped repository cached");
+    assert_eq!(cached.full_path, HOVER_MAPPED_PATH);
+    let found = store::find_provider_repository_by_remote_id(
+        &mut connection,
+        &account_id,
+        &source.remote_repository_id,
+    )
+    .expect("browser lookup")
+    .expect("browser target");
+    assert_eq!(found.id, cached.id);
+    assert_eq!(found.full_path, HOVER_MAPPED_PATH);
+    let again = store::cache_provider_repository(
+        &mut connection,
+        &account_id,
+        &source.remote_repository_id,
+        HOVER_MAPPED_PATH,
+    )
+    .expect("repeated mapping");
+    assert_eq!(again.id, cached.id);
+    assert_eq!(stored_full_paths(&mut connection, &account_id).len(), SINGLE_ROW);
 }
 
 fn stored_full_paths(connection: &mut SqliteConnection, account_id: &RecordId) -> Vec<String> {

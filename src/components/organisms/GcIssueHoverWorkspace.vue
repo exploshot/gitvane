@@ -305,9 +305,12 @@ provide(ISSUE_HOVER_CONTEXT, {
 useBackgroundStatusTask({ kind: 'component-progress', active: () => hover.loading.value,
   repoPath: () => path.value, subject: () => ISSUE_HOVER_COPY.loading,
   identityKey: () => JSON.stringify([context.value, hover.target.value?.reference]) })
-watch(() => hover.outcome.value, outcome => hoverStore.outcome(path.value, context.value, outcome,
-  outcome?.kind === 'notFound' || outcome?.kind === 'signInRequired' || outcome?.kind === 'unavailable'
-    ? () => hover.retry({ connectionId: outcome.connectionId, issueId: outcome.issueId }) : undefined), { flush: 'sync' })
+watch(() => hover.outcome.value, outcome => {
+  const connectionIds = hover.target.value?.reference.connectionIds
+  hoverStore.outcome(path.value, context.value, outcome,
+    outcome?.kind === 'notFound' || outcome?.kind === 'signInRequired' || outcome?.kind === 'unavailable'
+      ? () => hover.retry({ connectionId: outcome.connectionId, issueId: outcome.issueId, connectionIds }) : undefined)
+}, { flush: 'sync' })
 provide(REVIEW_ISSUE_REPOSITORY_CONTEXT, { reviewing, repositoryTabs, reviewRepository })
 async function open(reference: IssueHoverReference): Promise<void> {
   const repoPath = path.value

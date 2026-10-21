@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -206,6 +207,14 @@ const GITHUB_PULL_REQUEST_PATH: &str = "pull";
 const GITLAB_MERGE_REQUEST_PATH: &str = "merge_requests";
 const GITLAB_BROWSER_SEPARATOR: &str = "-";
 const GITLAB_PROJECT_ID_INVALID: &str = "GitLab project id must be numeric";
+const PROVIDER_REFERENCE_NUMBER_INVALID: &str = "Provider reference number must be positive";
+const PROVIDER_REFERENCE_KIND_CHANGED: &str = "Provider reference kind changed";
+const PROVIDER_ISSUE_NUMBER_CHANGED: &str = "Provider issue number changed";
+const PROVIDER_REQUEST_NUMBER_CHANGED: &str = "Provider pull request number changed";
+const MERGE_REQUEST_REQUIRES_GITLAB: &str = "Merge request reference requires GitLab";
+const REFERENCE_FACT_PAGE_LIMIT: &str = "Provider reference facts exceed the page limit";
+const REFERENCE_FACT_CURSOR_REPEATED: &str = "Provider reference facts repeated a page";
+const MAX_REFERENCE_FACT_PAGES: usize = 20;
 
 fn invalid(reason: &str) -> Error {
     Error::Validation { reason: reason.to_string() }
@@ -624,32 +633,37 @@ pub async fn get_provider_reference_impl(
     merge_request: bool,
 ) -> Result<ProviderReferenceOutcome, Error> {
     if number == 0 {
-        return Err(invalid("provider reference number must be positive"));
+        return Err(invalid(PROVIDER_REFERENCE_NUMBER_INVALID));
     }
     let connection = source.connection(&repository.connection_id).await?;
     let identity = repository_identity(connection.scope(), &repository)?;
     if merge_request && connection.scope().instance().kind() != identity::ProviderKind::GitLab {
-        return Err(invalid("merge request reference requires GitLab"));
+        return Err(invalid(MERGE_REQUEST_REQUIRES_GITLAB));
     }
     if !merge_request {
-        match connection.reference_issue(&identity, number).await? {
-            Some(issue) => {
+        match connection.issue(&identity, number).await {
+            Ok(issue) => {
                 if issue.number != number {
-                    return Err(invalid("provider issue number changed"));
+                    return Err(invalid(PROVIDER_ISSUE_NUMBER_CHANGED));
                 }
                 return Ok(ProviderReferenceOutcome::Issue { issue });
             }
-            None if connection.scope().instance().kind() == identity::ProviderKind::GitHub => {}
-            None => return Err(invalid("provider reference kind changed")),
+            Err(Error::ProviderIssueIsPullRequest { number: found })
+                if connection.scope().instance().kind() == identity::ProviderKind::GitHub
+                    && found == number => {}
+            Err(Error::ProviderIssueIsPullRequest { .. }) => {
+                return Err(invalid(PROVIDER_REFERENCE_KIND_CHANGED));
+            }
+            Err(error) => return Err(error),
         }
     }
     let request = connection.request(&identity, number).await?;
     if request.number != number {
-        return Err(invalid("provider pull request number changed"));
+        return Err(invalid(PROVIDER_REQUEST_NUMBER_CHANGED));
     }
     let (checks, statuses, review_decision) = tokio::join!(
-        connection.checks(&identity, &request, PageCursor::First, false),
-        connection.checks(&identity, &request, PageCursor::First, true),
+        reference_checks(&*connection, &identity, &request, false),
+        reference_checks(&*connection, &identity, &request, true),
         connection.review_decision(&identity, number),
     );
     let mut diagnostics = Vec::new();
@@ -690,6 +704,40 @@ pub async fn get_provider_reference_impl(
         review_decision,
         diagnostics,
     })
+}
+
+async fn reference_checks(
+    connection: &dyn ProviderCommandConnection,
+    identity: &identity::RepositoryIdentity,
+    request: &domain::ChangeRequest,
+    statuses: bool,
+) -> Result<ProviderCheckPage, Error> {
+    collect_reference_check_pages(|cursor| connection.checks(identity, request, cursor, statuses))
+        .await
+}
+
+pub async fn collect_reference_check_pages<F, Fut>(mut read: F) -> Result<ProviderCheckPage, Error>
+where
+    F: FnMut(PageCursor) -> Fut,
+    Fut: Future<Output = Result<ProviderCheckPage, Error>>,
+{
+    let mut cursor = PageCursor::First;
+    let mut visited = HashSet::new();
+    let mut items = Vec::new();
+    let mut diagnostics = Vec::new();
+    for _ in 0..MAX_REFERENCE_FACT_PAGES {
+        let page = read(cursor).await?;
+        items.extend(page.items);
+        diagnostics.extend(page.diagnostics);
+        let Some(next) = page.next_cursor else {
+            return Ok(ProviderCheckPage { items, next_cursor: None, diagnostics });
+        };
+        if !visited.insert(next.clone()) {
+            return Err(invalid(REFERENCE_FACT_CURSOR_REPEATED));
+        }
+        cursor = PageCursor::from_next(&next)?;
+    }
+    Err(invalid(REFERENCE_FACT_PAGE_LIMIT))
 }
 
 pub async fn provider_issue_browser_url_impl(

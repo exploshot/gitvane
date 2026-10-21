@@ -602,6 +602,27 @@ describe('workspace issue integration', () => {
     choices[1]?.click(); await flushPromises()
     expect(ipc.openIssueTrackerIssue).toHaveBeenCalledWith('/one', 'personal', 'NGG-1')
   })
+  it('retries every tracker that owns a shared reference', async () => {
+    const connectionIds = ['work', 'personal']
+    ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: connectionIds.map(connectionId => (
+      { connectionId, baseUrl: `https://${connectionId}.example/`, label: connectionId })) })
+    ipc.getIssueTrackerBindings.mockImplementation((repoPath: string) => Promise.resolve({ status: 'ok', data: {
+      bindings: connectionIds.map(connectionId => ({ repositoryPath: repoPath, connectionId, prefixes: ['NGG'] })),
+      lookupFailures: [],
+    } }))
+    const wrapper = render('NGG-1'); await flushPromises()
+    await wrapper.get('.issue-pill').trigger('focus')
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs); await flushPromises()
+    expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(2)
+    const message = useMessagesStore().items.find(item => item.text === ISSUE_HOVER_COPY.notFound)
+    expect(message?.action).toBeDefined()
+    await useMessagesStore().act(message!.id)
+    await flushPromises()
+    expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(4)
+    for (const connectionId of connectionIds) {
+      expect(ipc.getIssueTrackerPreview).toHaveBeenCalledWith('/one', connectionId, 'NGG-1', expect.any(AbortSignal))
+    }
+  })
   it('bounds concurrent tracker previews and preserves candidate order', async () => {
     const connectionIds = ['work', 'personal', 'shared', 'team', 'legacy']
     expect(connectionIds.length).toBeGreaterThanOrEqual(TRACKER_HOVER_LOOKUP_CONCURRENCY + 1)

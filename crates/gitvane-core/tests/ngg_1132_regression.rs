@@ -1,14 +1,16 @@
+use gitvane_core::provider_adapter::collect_review_decision_pages;
 use gitvane_core::provider_commands::{
     LinkedRepositoryRequest, ProviderCommandConnection, ProviderCommandSource, ProviderFuture,
-    RENAMED_REPOSITORY_STATUS_CODES, get_provider_review_impl, load_provider_review_page_impl,
-    map_linked_provider_repository_impl, map_linked_repository, map_provider_repository_impl,
-    resolve_repository_by_path_or_remote_id,
+    RENAMED_REPOSITORY_STATUS_CODES, collect_reference_check_pages, get_provider_review_impl,
+    load_provider_review_page_impl, map_linked_provider_repository_impl, map_linked_repository,
+    map_provider_repository_impl, resolve_repository_by_path_or_remote_id,
 };
 use gitvane_core::provider_service::PROVIDER_ACCOUNT_NOT_CONNECTED;
 use gitvane_core::pull_request_sync::{PARTIAL_SYNC_STALL_BOUND_SECONDS, partial_sync_in_progress};
 use providers::contract::capability::CapabilityOutcome;
 use providers::contract::dto::{
     BranchAnchor, ChangeRequest, ChangeRequestState, RepositoryPermissions, RepositorySummary,
+    ReviewSummary, ReviewVerdict,
 };
 use providers::contract::identity::{
     AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind, RemoteRepositoryId,
@@ -19,9 +21,10 @@ use providers::token_scope::TokenWriteAccess;
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::pagination::{Page, PageCursor};
 use shared_errors::Error;
+use shared_types::PrReviewDecision;
 use shared_types::provider::{
-    ProviderCheckPage, ProviderCommentPage, ProviderFilePage, ProviderIssue, ProviderRepository,
-    ProviderReviewAction, ProviderReviewDiagnosticKind, ProviderReviewReceipt,
+    ProviderCheck, ProviderCheckPage, ProviderCommentPage, ProviderFilePage, ProviderIssue,
+    ProviderRepository, ProviderReviewAction, ProviderReviewDiagnosticKind, ProviderReviewReceipt,
     ProviderReviewSection,
 };
 use std::sync::Arc;
@@ -51,6 +54,106 @@ const REPOSITORY_UNAVAILABLE: &str = "repository unavailable";
 const TEST_CREDENTIAL_REFERENCE: &str =
     "keychain:owner-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const NOT_FOUND_STATUS_CODE: u16 = 404;
+
+fn check(id: &str) -> ProviderCheck {
+    ProviderCheck {
+        id: id.to_owned(),
+        name: id.to_owned(),
+        workflow: None,
+        job_id: None,
+        status: "completed".to_owned(),
+        conclusion: Some("success".to_owned()),
+        head_oid: REQUESTED_HEAD.to_owned(),
+        web_url: None,
+        started_at: None,
+        completed_at: None,
+    }
+}
+
+#[tokio::test]
+async fn reference_checks_collect_every_page_before_reporting_a_summary() {
+    let mut calls = 0;
+    let page = collect_reference_check_pages(|cursor| {
+        calls += 1;
+        let index = calls;
+        async move {
+            match (index, cursor) {
+                (1, PageCursor::First) => Ok(ProviderCheckPage {
+                    items: vec![check("first")],
+                    next_cursor: Some(NEXT_CURSOR.to_owned()),
+                    diagnostics: Vec::new(),
+                }),
+                (2, PageCursor::Next(_)) => Ok(ProviderCheckPage {
+                    items: vec![check("second")],
+                    next_cursor: None,
+                    diagnostics: Vec::new(),
+                }),
+                _ => panic!("unexpected check page"),
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(calls, 2);
+    assert_eq!(page.items.len(), 2);
+    assert_eq!(page.items[0].id, "first");
+    assert_eq!(page.items[1].id, "second");
+    assert!(page.next_cursor.is_none());
+}
+
+#[tokio::test]
+async fn reference_checks_refuse_a_repeated_page_instead_of_a_partial_summary() {
+    let mut calls = 0;
+    let result = collect_reference_check_pages(|_| {
+        calls += 1;
+        async {
+            Ok(ProviderCheckPage {
+                items: vec![check("incomplete")],
+                next_cursor: Some(NEXT_CURSOR.to_owned()),
+                diagnostics: Vec::new(),
+            })
+        }
+    })
+    .await;
+    assert_eq!(calls, 2);
+    assert!(matches!(result, Err(Error::Validation { .. })));
+}
+
+#[tokio::test]
+async fn review_decision_uses_the_latest_review_across_pages() {
+    let mut calls = 0;
+    let decision = collect_review_decision_pages(|cursor| {
+        calls += 1;
+        let index = calls;
+        async move {
+            let verdict = match index {
+                1 => ReviewVerdict::Approved,
+                2 => ReviewVerdict::ChangesRequested,
+                _ => panic!("unexpected review page"),
+            };
+            let next = match (index, cursor) {
+                (1, PageCursor::First) => Some(PageCursor::from_next(NEXT_CURSOR)?),
+                (2, PageCursor::Next(_)) => None,
+                _ => panic!("unexpected review cursor"),
+            };
+            Ok((
+                vec![ReviewSummary {
+                    id: index.to_string(),
+                    author: "reviewer".to_owned(),
+                    verdict,
+                    body: String::new(),
+                    commit_oid: None,
+                    submitted_at: Some(Timestamp::from_epoch_seconds(TEST_TIMESTAMP)?),
+                }],
+                next,
+            ))
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(calls, 2);
+    assert_eq!(decision, PrReviewDecision::ChangesRequested);
+}
 
 #[tokio::test]
 async fn gitlab_review_actions_follow_token_write_scope() {

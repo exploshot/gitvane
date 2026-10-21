@@ -245,12 +245,23 @@ pub async fn disconnect_provider(
 #[specta::specta]
 pub async fn map_provider_repository(
     state: State<'_, Arc<ProviderService>>,
+    sql: State<'_, Arc<store::SqlStore>>,
     connection_id: String,
     full_path: String,
 ) -> Result<ProviderRepository, IpcError> {
-    core::map_provider_repository_impl(&**state, connection_id, full_path)
+    let repository = core::map_provider_repository_impl(&**state, connection_id.clone(), full_path)
         .await
-        .map_err(IpcError::from)
+        .map_err(IpcError::from)?;
+    let account_id = state.registered_account_id(&connection_id).await.map_err(IpcError::from)?;
+    state.require_registered_account(&connection_id, &account_id).await.map_err(IpcError::from)?;
+    sql.cache_provider_repository(
+        account_id,
+        repository.remote_id.clone(),
+        repository.full_path.clone(),
+    )
+    .await
+    .map_err(IpcError::from)?;
+    Ok(repository)
 }
 
 #[tauri::command]

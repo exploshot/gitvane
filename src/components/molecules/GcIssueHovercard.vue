@@ -15,7 +15,7 @@ import type { IssueHoverOutcome } from '@/composables/useIssueHovercard'
 import { ISSUE_HOVER, ISSUE_HOVER_COPY as copy } from '@/constants/issueHover'
 import { relativeLong } from '@/composables/useRelativeTime'
 import { ISSUE_RELATION_SOURCE_IDS, REPOSITORY_ISSUES_COPY } from '@/constants/repositoryIssues'
-import { PR_CHECK_FAILURE_STATES, PR_CHECK_SUCCESS_STATES,
+import { PR_CHECK_FAILURE_STATES, PR_CHECK_NEUTRAL_STATES, PR_CHECK_SUCCESS_STATES,
   PR_DASHBOARD_COPY, PR_REVIEW_DECISION_COPY, PR_REVIEW_DECISION_TONE, PR_STATE_COPY, PR_STATE_TONE } from '@/constants/pullRequestDashboard'
 
 import { useHovercardPlacement } from '@/composables/useHovercardPlacement'
@@ -35,8 +35,10 @@ const checksSummary = computed(() => {
   const checks = [...value.checks.items, ...value.statuses.items]
   const success = checks.filter(check => PR_CHECK_SUCCESS_STATES.has(check.conclusion ?? check.status)).length
   const failure = checks.filter(check => PR_CHECK_FAILURE_STATES.has(check.conclusion ?? check.status)).length
-  const pending = checks.length - success - failure
-  return PR_DASHBOARD_COPY.checksSummary(success, failure, pending)
+  const neutral = checks.filter(check => PR_CHECK_NEUTRAL_STATES.has(check.conclusion ?? check.status)).length
+  const pending = checks.length - success - failure - neutral
+  return neutral > 0 ? PR_DASHBOARD_COPY.checksSummaryWithNeutral(success, failure, neutral, pending)
+    : PR_DASHBOARD_COPY.checksSummary(success, failure, pending)
 })
 function age(value: number): string {
   return relativeLong(Math.floor(value / MILLISECONDS_PER_SECOND), Date.now())

@@ -110,8 +110,9 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
     connectionId: string, detail: string, reason?: unknown, operation = 'read', subject = connectionId,
     retry?: () => Promise<void>, isCurrent?: () => boolean): void {
     if (isNonFailureOperation(reason)) return
-    if (source === 'provider' && view === 'repository' && operation !== 'hover' && operation !== 'hover-facts') return
+    if (source === 'provider' && view === 'repository' && operation !== 'hover' && operation !== 'hover-facts' && operation !== 'open') return
     const key = `issue-source:${JSON.stringify([source, path, connectionId, operation, subject])}`
+    if (messages.items.some(item => item.key === key)) return
     messages.add({ key, failure: { kind: source === 'provider' ? 'issues' : 'tracker-issues',
       code: ipcErrorCode(reason), provider: source === 'tracker' ? connectionId : null, repository: path },
     severity: 'error', source: REPOSITORY_ISSUES_COPY.title,
@@ -122,7 +123,7 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
 
   function dismissSource(view: string, path: string | null, source: 'provider' | 'tracker',
     connectionId: string, operation = 'read', subject = connectionId): void {
-    if (source === 'provider' && view === 'repository' && operation !== 'hover' && operation !== 'hover-facts') return
+    if (source === 'provider' && view === 'repository' && operation !== 'hover' && operation !== 'hover-facts' && operation !== 'open') return
     messages.dismissKey(`issue-source:${JSON.stringify([source, path, connectionId, operation, subject])}`)
   }
 

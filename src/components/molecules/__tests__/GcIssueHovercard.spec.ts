@@ -132,15 +132,15 @@ it('keeps provider detail labels and section order in the hovercard', async () =
   expect(panel.textContent).toContain(ISSUE_HOVER_COPY.linkedPullRequests)
   expect(panel.textContent).not.toContain(REPOSITORY_ISSUES_COPY.linkedPullRequests)
 })
-it('renders a pull request body from provider facts and opens its identity', async () => {
-  const outcome: IssueHoverOutcome = { kind: 'pullRequest', connectionId: 'github', issueId: '#2',
+const pullOutcome: IssueHoverOutcome = { kind: 'pullRequest', connectionId: 'github', issueId: '#2',
     request: { id: '2', number: 2, title: '<script>Fix merge</script>', body: '', state: 'merged', draft: true,
       author: 'alice', sourceBranch: 'feat/mcs', targetBranch: 'main', headOid: 'a'.repeat(40), baseOid: null,
       changedFiles: null, fromFork: false, webUrl: 'https://github.com/owner/repo/pull/2', updatedAt: '' },
     checks: { items: [{ id: '1', name: 'build', workflow: null, jobId: null, status: 'completed', conclusion: 'success',
       headOid: 'a'.repeat(40), webUrl: null, startedAt: null, completedAt: null }], nextCursor: null, diagnostics: [] },
     statuses: { items: [], nextCursor: null, diagnostics: [] }, reviewDecision: 'approved', diagnostics: [] }
-  const { wrapper } = fixture(outcome)
+it('renders a pull request body from provider facts and opens its identity', async () => {
+  const { wrapper } = fixture(pullOutcome)
   await flushPromises()
   const panel = document.querySelector<HTMLElement>('[data-ui="issue-hover.pull-request"]')!
   expect(panel.textContent).toContain('<script>Fix merge</script>')
@@ -150,6 +150,20 @@ it('renders a pull request body from provider facts and opens its identity', asy
   }
   panel.querySelector<HTMLButtonElement>('[data-ui="issue-hover.open"]')!.click()
   expect(wrapper.emitted('open')).toEqual([[{ connectionId: 'github', issueId: '#2' }]])
+})
+it('does not count completed neutral and skipped checks as pending or miss compact failure states', async () => {
+  if (pullOutcome.kind !== 'pullRequest' || pullOutcome.checks === null) throw new Error('pull fixture missing')
+  const check = pullOutcome.checks.items[0]!
+  fixture({ ...pullOutcome, checks: { ...pullOutcome.checks, items: [
+    check,
+    { ...check, id: '2', conclusion: 'neutral' },
+    { ...check, id: '3', conclusion: 'skipped' },
+    { ...check, id: '4', conclusion: 'timedout' },
+    { ...check, id: '5', conclusion: 'actionrequired' },
+  ] } })
+  await flushPromises()
+  const summary = document.querySelector<HTMLElement>('[data-ui="issue-hover.checks"]')
+  expect(summary?.textContent).toBe('1 passed, 2 failed, 2 neutral or skipped, 0 pending')
 })
 it('shows full long tracker description and comment bodies safely', async () => {
   const description = `${'a'.repeat(SAFE_MARKDOWN_MAX_SOURCE_BYTES)} <script>alert(1)</script> Description end`

@@ -57,6 +57,7 @@ use crate::sql::types::{
 const UPSERT_REPOSITORY_OPERATION: &str = "store_upsert_repository";
 const UPSERT_WORKTREE_OPERATION: &str = "store_upsert_worktree";
 const UPSERT_PROVIDER_ACCOUNT_OPERATION: &str = "store_upsert_provider_account";
+const CACHE_PROVIDER_REPOSITORY_OPERATION: &str = "store_cache_provider_repository";
 #[cfg(feature = "test-fixtures")]
 const UPSERT_PROVIDER_REPOSITORY_OPERATION: &str = "store_upsert_provider_repository";
 const RENAME_PROVIDER_REPOSITORY_OPERATION: &str = "store_rename_provider_repository";
@@ -531,6 +532,48 @@ pub fn upsert_provider_repository(
             ProviderRepositoryRepository::upsert(connection, record)?;
             Ok(())
         }),
+    )
+}
+
+pub fn cache_provider_repository(
+    connection: &mut SqliteConnection,
+    provider_account_id: &RecordId,
+    remote_repository_id: &str,
+    full_path: &str,
+) -> Result<ProviderRepositoryRecord> {
+    unwrap_transaction(
+        CACHE_PROVIDER_REPOSITORY_OPERATION,
+        PROVIDER_REPOSITORY_TABLE,
+        connection.immediate_transaction::<ProviderRepositoryRecord, SqlTransactionError, _>(
+            |connection| {
+                if let Some(cached) =
+                    ProviderRepositoryRepository::find_by_account_and_remote_repository_id(
+                        connection,
+                        provider_account_id,
+                        remote_repository_id,
+                    )?
+                {
+                    if cached.full_path == full_path {
+                        return Ok(cached);
+                    }
+                    return Ok(ProviderRepositoryRepository::rename(
+                        connection,
+                        provider_account_id,
+                        remote_repository_id,
+                        full_path,
+                    )?);
+                }
+                let record = ProviderRepositoryRecord {
+                    id: RecordId::generate()?,
+                    provider_account_id: provider_account_id.clone(),
+                    remote_repository_id: remote_repository_id.to_owned(),
+                    display_name: full_path.to_owned(),
+                    full_path: full_path.to_owned(),
+                };
+                ProviderRepositoryRepository::upsert(connection, &record)?;
+                Ok(record)
+            },
+        ),
     )
 }
 

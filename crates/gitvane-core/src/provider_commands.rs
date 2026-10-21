@@ -367,6 +367,28 @@ pub async fn map_provider_repository_impl(
     mapped_repository(&connection_id, &locator, summary)
 }
 
+pub async fn map_provider_repository_and_cache_impl(
+    source: &impl ProviderCommandSource,
+    sql: &store::SqlStore,
+    connection_id: String,
+    full_path: String,
+    expected_remote_id: Option<String>,
+) -> Result<ProviderRepository, Error> {
+    let repository = map_provider_repository_impl(source, connection_id.clone(), full_path).await?;
+    if expected_remote_id.is_some_and(|expected| expected != repository.remote_id) {
+        return Err(Error::ProviderRepositoryIdentityChanged { full_path: repository.full_path });
+    }
+    let account_id = source.registered_account_id(&connection_id).await?;
+    source.require_registered_account(&connection_id, &account_id).await?;
+    sql.cache_provider_repository(
+        account_id,
+        repository.remote_id.clone(),
+        repository.full_path.clone(),
+    )
+    .await?;
+    Ok(repository)
+}
+
 pub const RENAMED_REPOSITORY_STATUS_CODES: [u16; 6] = [301, 302, 303, 307, 308, 404];
 
 pub struct LinkedRepositoryRequest {

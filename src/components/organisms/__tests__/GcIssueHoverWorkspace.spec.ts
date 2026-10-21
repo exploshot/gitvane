@@ -348,7 +348,7 @@ describe('workspace issue integration', () => {
     mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'review' }, slots: { default: () => h(GcIssueText, { text: 'NGG-1' }) } })
     await flushPromises()
 
-    expect(ipc.mapProviderRepository).toHaveBeenCalledWith('github', 'owner/repo')
+    expect(ipc.mapProviderRepository).toHaveBeenCalledWith('github', 'owner/repo', 'r')
     expect(useMessagesStore().items.filter(item => item.text === REPOSITORY_ISSUES_COPY.loadFailed)).toEqual([
       expect.objectContaining({ severity: 'error', detail: REPOSITORY_ISSUES_COPY.providerUnavailable,
         failure: expect.objectContaining({ repository: '/one' }), count: 1 }),
@@ -873,7 +873,7 @@ it('shows GitHub issue chips in a PR title and opens their provider hovercard', 
   } })
   await flushPromises()
   await vi.waitFor(() => expect(wrapper.findAll('.issue-pill')).toHaveLength(1))
-  expect(ipc.mapProviderRepository).toHaveBeenCalledWith('github', 'owner/repo')
+  expect(ipc.mapProviderRepository).toHaveBeenCalledWith('github', 'owner/repo', '1')
   await wrapper.get('.issue-pill').trigger('focus')
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
   await flushPromises()
@@ -1024,7 +1024,7 @@ it.each([
   } })
   await flushPromises()
   await vi.waitFor(() => expect(wrapper.findAll('.issue-pill')).toHaveLength(1))
-  expect(ipc.mapProviderRepository).toHaveBeenCalledWith('github', 'owner/repo')
+  expect(ipc.mapProviderRepository).toHaveBeenCalledWith('github', 'owner/repo', '1')
   await wrapper.get('.issue-pill').trigger('focus')
   await flushPromises()
   expect(ipc.getProviderReference).toHaveBeenCalledTimes(1)
@@ -1077,7 +1077,7 @@ it('resolves a PR issue through its connected account with no repository tab', a
   await flushPromises()
   expect(useIssueTrackerStore().repoPath).toBeNull()
   expect(ipc.resolveRepositoryProviderLink).not.toHaveBeenCalled()
-  await vi.waitFor(() => expect(ipc.mapProviderRepository).toHaveBeenCalledWith('github', 'owner/repo'))
+  await vi.waitFor(() => expect(ipc.mapProviderRepository).toHaveBeenCalledWith('github', 'owner/repo', '1'))
   expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
   await wrapper.get('.issue-pill').trigger('focus')
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
@@ -1106,7 +1106,7 @@ it('shows an unavailable PR issue hover without a toast when its provider reposi
     default: () => h(GcIssueText, { text: '#973', reference: unavailableProviderReference }),
   } })
   await flushPromises()
-  await vi.waitFor(() => expect(ipc.mapProviderRepository).toHaveBeenCalledWith('github', 'owner/repo'))
+  await vi.waitFor(() => expect(ipc.mapProviderRepository).toHaveBeenCalledWith('github', 'owner/repo', '1'))
   expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
   await wrapper.get('.issue-pill').trigger('focus')
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
@@ -1134,7 +1134,7 @@ it('shows an unavailable PR issue hover when the old project path now belongs to
     default: () => h(GcIssueText, { text: '#973', reference: unavailableProviderReference }),
   } })
   await flushPromises()
-  await vi.waitFor(() => expect(ipc.mapProviderRepository).toHaveBeenCalledWith('github', 'owner/repo'))
+  await vi.waitFor(() => expect(ipc.mapProviderRepository).toHaveBeenCalledWith('github', 'owner/repo', '42'))
   expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
   await wrapper.get('.issue-pill').trigger('focus')
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
@@ -1162,7 +1162,7 @@ it('keeps a linked repository issue unavailable when its numeric project id was 
     default: () => h(GcIssueText, { text: '#973', reference: unavailableProviderReference }),
   } })
   await flushPromises()
-  await vi.waitFor(() => expect(ipc.mapProviderRepository).toHaveBeenCalledWith('github', 'owner/repo'))
+  await vi.waitFor(() => expect(ipc.mapProviderRepository).toHaveBeenCalledWith('github', 'owner/repo', '42'))
   expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
   await wrapper.get('.issue-pill').trigger('focus')
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)

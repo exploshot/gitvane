@@ -3,7 +3,8 @@ use gitvane_core::provider_commands::{
     LinkedRepositoryRequest, ProviderCommandConnection, ProviderCommandSource, ProviderFuture,
     RENAMED_REPOSITORY_STATUS_CODES, collect_reference_check_pages, get_provider_review_impl,
     load_provider_review_page_impl, map_linked_provider_repository_impl, map_linked_repository,
-    map_provider_repository_impl, resolve_repository_by_path_or_remote_id,
+    map_provider_repository_and_cache_impl, map_provider_repository_impl,
+    resolve_repository_by_path_or_remote_id,
 };
 use gitvane_core::provider_service::PROVIDER_ACCOUNT_NOT_CONNECTED;
 use gitvane_core::pull_request_sync::{PARTIAL_SYNC_STALL_BOUND_SECONDS, partial_sync_in_progress};
@@ -121,18 +122,44 @@ async fn reference_checks_refuse_a_repeated_page_instead_of_a_partial_summary() 
 
 #[tokio::test]
 async fn review_decision_uses_the_latest_review_across_pages() {
-    for (later_verdict, expected) in [
-        (ReviewVerdict::ChangesRequested, PrReviewDecision::ChangesRequested),
-        (ReviewVerdict::Commented, PrReviewDecision::Approved),
+    for (first_verdict, later_verdict, first_time, later_time, expected) in [
+        (
+            ReviewVerdict::Approved,
+            ReviewVerdict::ChangesRequested,
+            TEST_TIMESTAMP + 1,
+            TEST_TIMESTAMP + 2,
+            PrReviewDecision::ChangesRequested,
+        ),
+        (
+            ReviewVerdict::Approved,
+            ReviewVerdict::Commented,
+            TEST_TIMESTAMP + 1,
+            TEST_TIMESTAMP + 2,
+            PrReviewDecision::Approved,
+        ),
+        (
+            ReviewVerdict::Approved,
+            ReviewVerdict::ChangesRequested,
+            TEST_TIMESTAMP + 2,
+            TEST_TIMESTAMP + 1,
+            PrReviewDecision::Approved,
+        ),
+        (
+            ReviewVerdict::ChangesRequested,
+            ReviewVerdict::Approved,
+            TEST_TIMESTAMP + 2,
+            TEST_TIMESTAMP + 1,
+            PrReviewDecision::ChangesRequested,
+        ),
     ] {
         let mut calls = 0;
         let decision = collect_review_decision_pages(|cursor| {
             calls += 1;
             let index = calls;
             async move {
-                let verdict = match index {
-                    1 => ReviewVerdict::Approved,
-                    2 => later_verdict,
+                let (verdict, submitted_at) = match index {
+                    1 => (first_verdict, first_time),
+                    2 => (later_verdict, later_time),
                     _ => panic!("unexpected review page"),
                 };
                 let next = match (index, cursor) {
@@ -147,7 +174,7 @@ async fn review_decision_uses_the_latest_review_across_pages() {
                         verdict,
                         body: String::new(),
                         commit_oid: None,
-                        submitted_at: Some(Timestamp::from_epoch_seconds(TEST_TIMESTAMP + index)?),
+                        submitted_at: Some(Timestamp::from_epoch_seconds(submitted_at)?),
                     }],
                     next,
                 ))
@@ -784,6 +811,35 @@ async fn linked_mapping_rechecks_provider_identity_availability_and_account_chan
     ));
     assert_eq!(replaced.connection.repository_calls.load(Ordering::SeqCst), 1);
 
+    let hover_rejected = map_provider_repository_and_cache_impl(
+        &replaced,
+        &sql,
+        replaced.connection.scope().id(),
+        REQUESTED_REPOSITORY.to_owned(),
+        Some(CACHED_REMOTE_ID.to_owned()),
+    )
+    .await;
+    assert!(matches!(
+        hover_rejected,
+        Err(Error::ProviderRepositoryIdentityChanged { full_path }) if full_path == REQUESTED_REPOSITORY
+    ));
+    assert!(
+        sql.find_provider_repository_by_remote_id(registered.clone(), OTHER_REMOTE_ID.to_owned())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let hover_accepted = map_provider_repository_and_cache_impl(
+        &source,
+        &sql,
+        source.connection.scope().id(),
+        REQUESTED_REPOSITORY.to_owned(),
+        Some(CACHED_REMOTE_ID.to_owned()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(hover_accepted.remote_id, CACHED_REMOTE_ID);
+
     let unavailable = FakeSource {
         connection: Arc::new(FakeConnection {
             scope: test_scope(),
@@ -997,7 +1053,12 @@ impl ProviderCommandSource for FakeSource {
         &'a self,
         _connection_id: &'a str,
     ) -> ProviderFuture<'a, store::RecordId> {
-        unavailable()
+        Box::pin(async move {
+            let id = self.registered_account.as_ref().ok_or_else(|| Error::Validation {
+                reason: PROVIDER_ACCOUNT_NOT_CONNECTED.to_owned(),
+            })?;
+            RecordId::parse(id)
+        })
     }
 
     fn cached_repository_path(

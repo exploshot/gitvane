@@ -162,7 +162,7 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
     path: string | null, view: string, isCurrent: () => boolean,
     retry?: () => Promise<void>): Promise<ProviderRepository | null> {
     try {
-      const result = await retryBusyRead(() => commands.mapProviderRepository(connectionId, fullPath),
+      const result = await retryBusyRead(() => commands.mapProviderRepository(connectionId, fullPath, expectedRemoteId),
         value => value.status === 'error' ? value.error : null)
       if (!isCurrent()) return null
       if (result.status === 'error') {

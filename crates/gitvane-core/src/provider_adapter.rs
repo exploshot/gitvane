@@ -80,7 +80,7 @@ where
     Fut: Future<Output = Result<(Vec<domain::ReviewSummary>, Option<PageCursor>), Error>>,
 {
     let mut cursor = PageCursor::First;
-    let mut latest = HashMap::new();
+    let mut latest: HashMap<String, domain::ReviewSummary> = HashMap::new();
     let mut complete = false;
     for _ in 0..MAX_HOVER_REVIEW_PAGES {
         let (reviews, next) = read(cursor).await?;
@@ -92,8 +92,12 @@ where
                         | domain::ReviewVerdict::ChangesRequested
                         | domain::ReviewVerdict::Dismissed
                 )
+                && latest.get(&review.author).is_none_or(|current| {
+                    (review.submitted_at.as_ref(), review.id.as_str())
+                        > (current.submitted_at.as_ref(), current.id.as_str())
+                })
             {
-                latest.insert(review.author, review.verdict);
+                latest.insert(review.author.clone(), review);
             }
         }
         match next {
@@ -107,9 +111,15 @@ where
     if !complete {
         return Err(invalid(HOVER_REVIEW_PAGE_LIMIT));
     }
-    if latest.values().any(|verdict| matches!(verdict, domain::ReviewVerdict::ChangesRequested)) {
+    if latest
+        .values()
+        .any(|review| matches!(review.verdict, domain::ReviewVerdict::ChangesRequested))
+    {
         Ok(Some(shared_types::PrReviewDecision::ChangesRequested))
-    } else if latest.values().any(|verdict| matches!(verdict, domain::ReviewVerdict::Approved)) {
+    } else if latest
+        .values()
+        .any(|review| matches!(review.verdict, domain::ReviewVerdict::Approved))
+    {
         Ok(Some(shared_types::PrReviewDecision::Approved))
     } else {
         Ok(None)

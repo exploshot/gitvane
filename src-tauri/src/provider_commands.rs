@@ -248,20 +248,17 @@ pub async fn map_provider_repository(
     sql: State<'_, Arc<store::SqlStore>>,
     connection_id: String,
     full_path: String,
+    expected_remote_id: Option<String>,
 ) -> Result<ProviderRepository, IpcError> {
-    let repository = core::map_provider_repository_impl(&**state, connection_id.clone(), full_path)
-        .await
-        .map_err(IpcError::from)?;
-    let account_id = state.registered_account_id(&connection_id).await.map_err(IpcError::from)?;
-    state.require_registered_account(&connection_id, &account_id).await.map_err(IpcError::from)?;
-    sql.cache_provider_repository(
-        account_id,
-        repository.remote_id.clone(),
-        repository.full_path.clone(),
+    core::map_provider_repository_and_cache_impl(
+        &**state,
+        &sql,
+        connection_id,
+        full_path,
+        expected_remote_id,
     )
     .await
-    .map_err(IpcError::from)?;
-    Ok(repository)
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]

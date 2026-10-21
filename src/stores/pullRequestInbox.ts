@@ -643,7 +643,8 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
           severity: 'error', source: PR_INBOX_COPY.tabs, text: message,
           action: { label: PR_INBOX_COPY.refresh, identity: key,
             disabled: () => this.bucket !== bucket || this.filter !== filter,
-            run: async () => { await this.refreshAccountStatuses(attemptedScope) } } }, { toast: false })
+            run: async () => { await this.refreshAccountStatuses(attemptedScope) } } },
+        { toast: false, renewExisting: true })
       }
       this.pages = nextPages
       const activeAccounts = PR_INBOX_BUCKETS.flatMap(selected => nextPages[selected]?.accounts ?? [])

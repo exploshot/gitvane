@@ -906,7 +906,10 @@ it('shows a GitHub pull request from a commit message and opens it in the provid
   const repository = { connectionId: 'github', remoteId: '1', fullPath: 'owner/repo',
     webUrl: 'https://github.com/owner/repo', canWrite: true }
   ipc.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [account], unavailable: [] } })
-  ipc.mapProviderRepository.mockResolvedValue({ status: 'ok', data: repository })
+  let completeMapping!: (value: { status: 'ok'; data: typeof repository }) => void
+  ipc.mapProviderRepository.mockImplementation(() => new Promise<{ status: 'ok'; data: typeof repository }>(resolve => {
+    completeMapping = resolve
+  }))
   ipc.getProviderReference.mockResolvedValue({ status: 'ok', data: { kind: 'pullRequest',
     request: { ...reviewDetailFixture.request, number: 2, title: 'Merge mcs', state: 'merged',
       sourceBranch: 'feat/mcs', targetBranch: 'main', webUrl: 'https://github.com/owner/repo/pull/2' },
@@ -917,14 +920,22 @@ it('shows a GitHub pull request from a commit message and opens it in the provid
   workspace.tabs = [{ id: 'review', kind: 'review', reviewSource: 'provider', repoPath: null, localReview: null,
     label: 'PR', available: true, review: { connectionId: 'github', remoteId: '1', fullPath: 'owner/repo', number: 1 } }]
   workspace.activeTabId = 'review'
+  const earlyReference: IssueReference = { kind: 'provider', issueId: '#2', repository: 'owner/repo',
+    start: 0, end: 2, connectionId: 'github' }
   const wrapper = mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'review' }, slots: {
-    default: () => h(GcIssueText, { text: 'Merge pull request #2 from example-org/feat/mcs' }),
+    default: () => [h(GcIssueText, { text: '#2', reference: earlyReference }),
+      h(GcIssueText, { text: 'Merge pull request #2 from example-org/feat/mcs' })],
   } })
   await flushPromises()
   await vi.waitFor(() => expect(wrapper.findAll('.issue-pill')).toHaveLength(1))
   await wrapper.get('.issue-pill').trigger('focus')
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
   await flushPromises()
+  expect(ipc.getProviderReference).not.toHaveBeenCalled()
+  expect(useMessagesStore().items.filter(item => item.failure?.kind === 'issues')).toHaveLength(0)
+  completeMapping({ status: 'ok', data: repository })
+  await flushPromises()
+  expect(wrapper.findAll('.issue-pill')).toHaveLength(2)
   expect(ipc.getProviderReference).toHaveBeenCalledWith(repository, 2, false)
   const panel = document.querySelector<HTMLElement>('[data-ui="issue-hover.pull-request"]')!
   expect(panel.textContent).toContain('Merge mcs')
@@ -932,6 +943,7 @@ it('shows a GitHub pull request from a commit message and opens it in the provid
   panel.querySelector<HTMLButtonElement>('[data-ui="issue-hover.open"]')!.click()
   await flushPromises()
   expect(ipc.openChangeRequestInBrowser).toHaveBeenCalledWith('github', '1', 2)
+  expect(useMessagesStore().items.filter(item => item.failure?.kind === 'issues')).toHaveLength(0)
 })
 
 it('discards account and repository lookups after the issue workspace unmounts', async () => {

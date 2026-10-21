@@ -333,11 +333,21 @@ async fn provider_connect_restore_map_stateful_read_and_disconnect_use_injected_
     let shown = get_provider_issue_impl(&restored, mapped.clone(), 7).await.unwrap();
     assert_eq!(shown.title, "Local issue");
     assert_eq!(shown.details.as_ref().unwrap().comments.as_ref().unwrap().len(), 1);
+    let hover_request_start = fixture.requests.lock().unwrap().len();
     let hovered = get_provider_reference_impl(&restored, mapped.clone(), 7, false).await.unwrap();
     let shared_types::provider::ProviderReferenceOutcome::Issue { issue } = hovered else {
         panic!("issue number must resolve to an issue");
     };
-    assert_eq!(issue.details.as_ref().unwrap().comments.as_ref().unwrap().len(), 1);
+    assert_eq!(issue.title, "Local issue");
+    assert!(issue.details.is_none());
+    let hover_paths = fixture.requests.lock().unwrap()[hover_request_start..]
+        .iter()
+        .map(|(path, _)| path.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        hover_paths,
+        ["/api/v3/repos/team/repo".to_owned(), "/api/v3/repos/team/repo/issues/7".to_owned()]
+    );
     assert!(matches!(
         get_provider_issue_impl(&restored, mapped, 9).await.unwrap_err(),
         Error::Validation { .. }

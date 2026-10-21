@@ -90,42 +90,53 @@ const hoverBindings = computed(() => {
 const providerPath = computed(() => providerReview.value === null ? path.value : null)
 watch(path, value => tracker.setRepository(value), { immediate: true, flush: 'sync' })
 let providerRequest = 0
-watch([providerPath, providerReview, reviewIdentity, mappingRetry], async ([value, review]) => {
+let providerMapping: Promise<void> = Promise.resolve()
+watch([providerPath, providerReview, reviewIdentity, mappingRetry], ([value, review]) => {
   const request = ++providerRequest
   provider.value = null
   providerRepository.value = null
-  if (review !== null) {
-    const account = await hoverStore.ensureAccount(review.connectionId, path.value, props.view,
-      () => !disposed && request === providerRequest)
-    if (!account || disposed || request !== providerRequest) return
-    const selectedAccount = useProvidersStore().accounts.find(item => item.connectionId === review.connectionId)
-    if (selectedAccount === undefined) return
-    const mapped = await hoverStore.mapRepository(review.connectionId, review.fullPath, review.remoteId,
-      path.value, props.view, () => !disposed && request === providerRequest,
+  providerMapping = (async () => {
+    if (review !== null) {
+      const account = await hoverStore.ensureAccount(review.connectionId, path.value, props.view,
+        () => !disposed && request === providerRequest)
+      if (!account || disposed || request !== providerRequest) return
+      const selectedAccount = useProvidersStore().accounts.find(item => item.connectionId === review.connectionId)
+      if (selectedAccount === undefined) return
+      const mapped = await hoverStore.mapRepository(review.connectionId, review.fullPath, review.remoteId,
+        path.value, props.view, () => !disposed && request === providerRequest,
+        async () => { mappingRetry.value += 1 })
+      if (disposed || request !== providerRequest || mapped === null) return
+      providerRepository.value = mapped
+      provider.value = { connectionId: review.connectionId, fullPath: review.fullPath,
+        kind: selectedAccount.kind }
+      return
+    }
+    if (value === null) return
+    const link = await hoverStore.resolveLink(value, props.view, () => !disposed && request === providerRequest,
+      async () => { mappingRetry.value += 1 })
+    if (disposed || request !== providerRequest || link?.kind !== 'connected') return
+    const account = useProvidersStore().accounts.find(item => item.connectionId === link.connectionId)
+    if (account === undefined) return
+    const mapped = await hoverStore.mapRepository(link.connectionId, link.repository.fullPath,
+      link.linkedRemoteId ?? null, value, props.view, () => !disposed && request === providerRequest,
       async () => { mappingRetry.value += 1 })
     if (disposed || request !== providerRequest || mapped === null) return
     providerRepository.value = mapped
-    provider.value = { connectionId: review.connectionId, fullPath: review.fullPath,
-      kind: selectedAccount.kind }
-    return
-  }
-  if (value === null) return
-  const link = await hoverStore.resolveLink(value, props.view, () => !disposed && request === providerRequest,
-    async () => { mappingRetry.value += 1 })
-  if (disposed || request !== providerRequest || link?.kind !== 'connected') return
-  const account = useProvidersStore().accounts.find(item => item.connectionId === link.connectionId)
-  if (account === undefined) return
-  const mapped = await hoverStore.mapRepository(link.connectionId, link.repository.fullPath,
-    link.linkedRemoteId ?? null, value, props.view, () => !disposed && request === providerRequest,
-    async () => { mappingRetry.value += 1 })
-  if (disposed || request !== providerRequest || mapped === null) return
-  providerRepository.value = mapped
-  provider.value = { connectionId: link.connectionId, fullPath: link.repository.fullPath, kind: account.kind }
+    provider.value = { connectionId: link.connectionId, fullPath: link.repository.fullPath, kind: account.kind }
+  })()
+  return providerMapping
 }, { immediate: true })
-const context = computed(() => JSON.stringify([workspace.activeTabId, reviewIdentity.value, props.view, path.value, tracker.revision, provider.value]))
+const context = computed(() => JSON.stringify([workspace.activeTabId, reviewIdentity.value, props.view, path.value, tracker.revision, mappingRetry.value]))
 const hover = useIssueHovercard(context, async (reference, signal) => {
   const owner = context.value
   const tabId = workspace.activeTabId
+  if (/^[#!]/.test(reference.issueId)) {
+    const mapping = providerMapping
+    await mapping
+    if (signal.aborted || disposed || owner !== context.value || mapping !== providerMapping) {
+      return { kind: 'pending', ...reference }
+    }
+  }
   const target = provider.value?.connectionId === reference.connectionId ? providerRepository.value : null
   return hoverStore.lookup(reference, target, path.value, signal,
     () => owner === context.value && !disposed, props.view, async () => {

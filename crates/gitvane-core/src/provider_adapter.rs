@@ -85,7 +85,14 @@ where
     for _ in 0..MAX_HOVER_REVIEW_PAGES {
         let (reviews, next) = read(cursor).await?;
         for review in reviews {
-            if review.submitted_at.is_some() {
+            if review.submitted_at.is_some()
+                && matches!(
+                    review.verdict,
+                    domain::ReviewVerdict::Approved
+                        | domain::ReviewVerdict::ChangesRequested
+                        | domain::ReviewVerdict::Dismissed
+                )
+            {
                 latest.insert(review.author, review.verdict);
             }
         }

@@ -121,38 +121,43 @@ async fn reference_checks_refuse_a_repeated_page_instead_of_a_partial_summary() 
 
 #[tokio::test]
 async fn review_decision_uses_the_latest_review_across_pages() {
-    let mut calls = 0;
-    let decision = collect_review_decision_pages(|cursor| {
-        calls += 1;
-        let index = calls;
-        async move {
-            let verdict = match index {
-                1 => ReviewVerdict::Approved,
-                2 => ReviewVerdict::ChangesRequested,
-                _ => panic!("unexpected review page"),
-            };
-            let next = match (index, cursor) {
-                (1, PageCursor::First) => Some(PageCursor::from_next(NEXT_CURSOR)?),
-                (2, PageCursor::Next(_)) => None,
-                _ => panic!("unexpected review cursor"),
-            };
-            Ok((
-                vec![ReviewSummary {
-                    id: index.to_string(),
-                    author: "reviewer".to_owned(),
-                    verdict,
-                    body: String::new(),
-                    commit_oid: None,
-                    submitted_at: Some(Timestamp::from_epoch_seconds(TEST_TIMESTAMP)?),
-                }],
-                next,
-            ))
-        }
-    })
-    .await
-    .unwrap();
-    assert_eq!(calls, 2);
-    assert_eq!(decision, PrReviewDecision::ChangesRequested);
+    for (later_verdict, expected) in [
+        (ReviewVerdict::ChangesRequested, PrReviewDecision::ChangesRequested),
+        (ReviewVerdict::Commented, PrReviewDecision::Approved),
+    ] {
+        let mut calls = 0;
+        let decision = collect_review_decision_pages(|cursor| {
+            calls += 1;
+            let index = calls;
+            async move {
+                let verdict = match index {
+                    1 => ReviewVerdict::Approved,
+                    2 => later_verdict,
+                    _ => panic!("unexpected review page"),
+                };
+                let next = match (index, cursor) {
+                    (1, PageCursor::First) => Some(PageCursor::from_next(NEXT_CURSOR)?),
+                    (2, PageCursor::Next(_)) => None,
+                    _ => panic!("unexpected review cursor"),
+                };
+                Ok((
+                    vec![ReviewSummary {
+                        id: index.to_string(),
+                        author: "reviewer".to_owned(),
+                        verdict,
+                        body: String::new(),
+                        commit_oid: None,
+                        submitted_at: Some(Timestamp::from_epoch_seconds(TEST_TIMESTAMP + index)?),
+                    }],
+                    next,
+                ))
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(calls, 2);
+        assert_eq!(decision, expected);
+    }
 }
 
 #[tokio::test]

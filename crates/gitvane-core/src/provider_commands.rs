@@ -641,20 +641,15 @@ pub async fn get_provider_reference_impl(
         return Err(invalid(MERGE_REQUEST_REQUIRES_GITLAB));
     }
     if !merge_request {
-        match connection.issue(&identity, number).await {
-            Ok(issue) => {
+        match connection.reference_issue(&identity, number).await? {
+            Some(issue) => {
                 if issue.number != number {
                     return Err(invalid(PROVIDER_ISSUE_NUMBER_CHANGED));
                 }
                 return Ok(ProviderReferenceOutcome::Issue { issue });
             }
-            Err(Error::ProviderIssueIsPullRequest { number: found })
-                if connection.scope().instance().kind() == identity::ProviderKind::GitHub
-                    && found == number => {}
-            Err(Error::ProviderIssueIsPullRequest { .. }) => {
-                return Err(invalid(PROVIDER_REFERENCE_KIND_CHANGED));
-            }
-            Err(error) => return Err(error),
+            None if connection.scope().instance().kind() == identity::ProviderKind::GitHub => {}
+            None => return Err(invalid(PROVIDER_REFERENCE_KIND_CHANGED)),
         }
     }
     let request = connection.request(&identity, number).await?;

@@ -1137,11 +1137,6 @@ pub fn macos_virtualization_entitlement_enabled_for_test(document: &[u8]) -> boo
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]
-pub fn macos_vz_error_detail_text_for_test(value: &str) -> Option<String> {
-    super::macos::vz_error_detail_text_for_test(value)
-}
-
-#[cfg(all(feature = "test-support", target_os = "macos"))]
 pub fn macos_guest_ready_failure_for_test(
     tail: &[u8],
     stopped: bool,

@@ -403,6 +403,7 @@ impl HostFacts {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct ArtifactDigests {
+    pub manifest_sha256: String,
     pub kernel_sha256: String,
     pub rootfs_sha256: String,
     pub sidecar_sha256: Option<String>,
@@ -427,10 +428,14 @@ impl ArtifactDigests {
         {
             return Err(MeasurementError::Invalid(INVALID_DIGEST));
         }
-        for digest in
-            [Some(&self.kernel_sha256), Some(&self.rootfs_sha256), self.sidecar_sha256.as_ref()]
-                .into_iter()
-                .flatten()
+        for digest in [
+            Some(&self.manifest_sha256),
+            Some(&self.kernel_sha256),
+            Some(&self.rootfs_sha256),
+            self.sidecar_sha256.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
         {
             if digest.len() != SHA256_HEX_LENGTH
                 || !digest

@@ -447,6 +447,8 @@ impl ContainedWorkerBackend for MicroVmWorkerBackend {
             .artifacts
             .verify(config.architecture, &config.manifest_digest)
             .map_err(WorkerError::Operation)?;
+        #[cfg(target_os = "macos")]
+        super::macos::check_virtualization_entitlement().map_err(WorkerError::Operation)?;
         #[cfg(target_os = "linux")]
         {
             super::linux::LinuxHost::check_kvm(&super::linux::RealLinuxHost)
@@ -3546,6 +3548,13 @@ async fn stop_unrecorded(
             .await
             .map_err(|_| failed(MicroVmStage::Stop, &session_id))??;
     }
+    #[cfg(target_os = "macos")]
+    {
+        let session_id = id.clone();
+        tokio::task::spawn_blocking(move || super::macos::stop_failed_template(&session_id))
+            .await
+            .map_err(|_| failed(MicroVmStage::Stop, id))??;
+    }
     discard_unstarted(scratch)
 }
 
@@ -3588,6 +3597,17 @@ async fn fail_start(
         residue.push(residue_item(ResidueKind::Record, id));
     }
     let mut backend_stopped = backend.is_none();
+    #[cfg(target_os = "macos")]
+    if backend.is_none() {
+        let session_id = id.clone();
+        let stopped =
+            tokio::task::spawn_blocking(move || super::macos::stop_failed_template(&session_id))
+                .await;
+        if !matches!(stopped, Ok(Ok(_))) {
+            backend_stopped = false;
+            residue.push(residue_item(ResidueKind::VmProcess, id));
+        }
+    }
     if let Some(backend) = backend {
         let backend = Arc::clone(backend);
         let stopped = tokio::task::spawn_blocking(move || backend.stop(DEFAULT_STOP_GRACE))
@@ -3778,6 +3798,8 @@ impl SessionBackend for NativeSessionBackend {
         if spec.description.architecture != host {
             return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::WrongArchitecture));
         }
+        #[cfg(target_os = "macos")]
+        super::macos::check_virtualization_entitlement()?;
         #[cfg(target_os = "linux")]
         super::linux::LinuxHost::check_kvm(&super::linux::RealLinuxHost)?;
         Ok(())
@@ -3952,7 +3974,47 @@ fn recover_platform(record: &MicroVmRecord, id: &MicroVmSessionId) -> Result<Tea
     })
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+fn recover_platform(record: &MicroVmRecord, id: &MicroVmSessionId) -> Result<TeardownReport> {
+    if !matches!(super::macos::stop_failed_template(id), Ok(true)) {
+        return Err(Error::MicroVmTeardown {
+            session_id: id.clone(),
+            residue: vec![
+                residue_item(ResidueKind::VmProcess, id),
+                residue_item(ResidueKind::Overlay, id),
+            ],
+        });
+    }
+    let mut residue = Vec::new();
+    let scratch_used_bytes = scratch_usage_or_residue(
+        ScratchLayer::recorded_used_bytes(id, Path::new(&record.scratch_path)),
+        id,
+        &mut residue,
+    );
+    let overlay_removed = match ScratchLayer::reclaim_recorded(id, Path::new(&record.scratch_path))
+    {
+        Ok(items) => {
+            let removed = items.is_empty();
+            residue.extend(items);
+            removed
+        }
+        Err(_) => {
+            residue.push(residue_item(ResidueKind::Overlay, id));
+            false
+        }
+    };
+    report_result(TeardownReport {
+        session_id: id.clone(),
+        scratch_used_bytes,
+        guest_stopped: true,
+        sidecars_reaped: true,
+        mounts_released: true,
+        overlay_removed,
+        residue,
+    })
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn recover_platform(_record: &MicroVmRecord, id: &MicroVmSessionId) -> Result<TeardownReport> {
     Err(Error::MicroVmTeardown {
         session_id: id.clone(),

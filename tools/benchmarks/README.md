@@ -234,6 +234,7 @@ beside any accepted record. `first_cycle_start_ns` and
 successful restores. Both report p50/p95/p99 and their sample counts, so an
 absent restore population remains `null`. `teardown` reports p50/p95/max from
 stop request through cleanup. Host RAM, signing mode, scratch filesystem,
-artifact sizes and repetitions accompany the per-cycle evidence. Report misses against the plan's
+manifest, kernel, rootfs and sidecar SHA-256 digests, artifact sizes and
+repetitions accompany the per-cycle evidence. Report misses against the plan's
 200 ms target without changing the data. Match artifact digests and source
 revision before comparing records in this tree.

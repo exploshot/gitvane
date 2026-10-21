@@ -190,6 +190,7 @@ fn nanos(start: Instant, end: Instant) -> u64 {
 
 fn digests() -> ArtifactDigests {
     ArtifactDigests {
+        manifest_sha256: "d".repeat(SHA256_HEX_BYTES),
         kernel_sha256: "a".repeat(SHA256_HEX_BYTES),
         rootfs_sha256: "b".repeat(SHA256_HEX_BYTES),
         sidecar_sha256: Some("c".repeat(SHA256_HEX_BYTES)),
@@ -491,6 +492,10 @@ async fn positive_cycles_are_recorded_with_injected_clock() {
     assert_eq!(json["teardown"]["max_ns"].as_u64(), Some(TICK_NANOS * 2));
     assert_eq!(json["host"]["ram_bytes"].as_u64(), Some(16 * 1024 * 1024 * 1024));
     assert_eq!(json["digests"]["sizes"]["rootfs_bytes"].as_u64(), Some(3));
+    assert_eq!(
+        json["digests"]["manifest_sha256"].as_str(),
+        Some("d".repeat(SHA256_HEX_BYTES).as_str())
+    );
     for cycle in record.cycles {
         assert_eq!(cycle.preflight_ns, TICK_NANOS);
         assert_eq!(cycle.boot_to_handshake_ns, TICK_NANOS);

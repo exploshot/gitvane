@@ -15,9 +15,7 @@ use std::{
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchRetained};
 use objc2::{AnyThread, ClassType, rc::Retained};
-use objc2_foundation::{
-    NSArray, NSDebugDescriptionErrorKey, NSError, NSFileHandle, NSString, NSURL,
-};
+use objc2_foundation::{NSArray, NSError, NSFileHandle, NSString, NSURL};
 use objc2_virtualization::{
     VZDirectorySharingDeviceConfiguration, VZDiskImageStorageDeviceAttachment,
     VZEntropyDeviceConfiguration, VZFileHandleSerialPortAttachment, VZGenericPlatformConfiguration,
@@ -67,20 +65,39 @@ const GUEST_READY_MARKER: &[u8] = b"gitvane-service: task listening";
 const BOOT_EVENT_LIMIT: usize = 12;
 const BOOT_TRACE_EVENT_LIMIT: usize = 2048;
 const BOOT_TRACE_LINE_LIMIT: usize = 128;
-const VZ_ERROR_DETAIL_LIMIT: usize = 256;
 const MIN_SAVE_RESTORE_DARWIN_MAJOR: u32 = 23;
 const SNAPSHOT_MACOS_CONFIG_DOMAIN: &[u8] = b"gitvane-virtualization-framework-layout-v2\0";
 const STAGED_ARTIFACT_CACHE_LIMIT: usize = 4;
 const VIRTUALIZATION_ENTITLEMENT_KEY: &str = "<key>com.apple.security.virtualization</key>";
+const VIRTUALIZATION_ENTITLEMENT_TEXT_KEY: &str = "[Key] com.apple.security.virtualization";
 
 pub(crate) fn virtualization_entitlement_enabled(document: &[u8]) -> bool {
     let Ok(document) = std::str::from_utf8(document) else {
         return false;
     };
-    document
+    if document
         .split_once(VIRTUALIZATION_ENTITLEMENT_KEY)
         .and_then(|(_, value)| value.trim_start().strip_prefix("<true"))
         .is_some_and(|value| value.trim_start().starts_with("/>"))
+    {
+        return true;
+    }
+    let mut lines = document.lines();
+    while let Some(line) = lines.next() {
+        if line.trim() != VIRTUALIZATION_ENTITLEMENT_TEXT_KEY {
+            continue;
+        }
+        for value in lines.by_ref() {
+            let value = value.trim();
+            if value.starts_with("[Key]") {
+                return false;
+            }
+            if let Some(boolean) = value.strip_prefix("[Bool]") {
+                return boolean.trim() == "true";
+            }
+        }
+    }
+    false
 }
 
 pub(crate) fn check_virtualization_entitlement() -> Result<()> {
@@ -362,28 +379,6 @@ fn missing_entitlement(error: &NSError) -> bool {
     error.localizedDescription().to_string().to_ascii_lowercase().contains("entitlement")
 }
 
-fn vz_error_detail_text(value: &str) -> Option<String> {
-    let detail: String = value
-        .chars()
-        .filter(|character| character.is_ascii_graphic() || *character == ' ')
-        .take(VZ_ERROR_DETAIL_LIMIT)
-        .collect();
-    if detail.is_empty() { None } else { Some(detail) }
-}
-
-fn vz_error_detail(error: &NSError) -> Option<String> {
-    let description = error
-        .userInfo()
-        .objectForKey(unsafe { NSDebugDescriptionErrorKey })
-        .and_then(|value| value.downcast::<NSString>().ok());
-    description.and_then(|value| vz_error_detail_text(&value.to_string()))
-}
-
-#[cfg(feature = "test-support")]
-pub(crate) fn vz_error_detail_text_for_test(value: &str) -> Option<String> {
-    vz_error_detail_text(value)
-}
-
 #[cfg(feature = "test-support")]
 pub(crate) fn guest_boot_events_for_test(tail: &[u8]) -> Vec<GuestBootEvent> {
     guest_boot_events(tail)
@@ -429,9 +424,30 @@ impl TemplateFailureCache {
 }
 
 static TEMPLATE_FAILURES: OnceLock<TemplateFailureCache> = OnceLock::new();
+static FAILED_TEMPLATE_ACTORS: OnceLock<Mutex<HashMap<MicroVmSessionId, Vec<VzActor>>>> =
+    OnceLock::new();
 
 fn template_failures() -> &'static TemplateFailureCache {
     TEMPLATE_FAILURES.get_or_init(TemplateFailureCache::new)
+}
+
+pub(crate) fn stop_failed_template(session_id: &MicroVmSessionId) -> Result<bool> {
+    let Some(actors) = FAILED_TEMPLATE_ACTORS.get() else {
+        return Ok(false);
+    };
+    let mut actors = actors.lock().map_err(|_| failure(MicroVmStage::Stop, session_id))?;
+    let stopped = if let Some(registered) = actors.get(session_id) {
+        for actor in registered {
+            actor.stop(Duration::ZERO)?;
+        }
+        actors.remove(session_id)
+    } else {
+        None
+    };
+    drop(actors);
+    let found = stopped.is_some();
+    drop(stopped);
+    Ok(found)
 }
 
 fn template_failure_key(plan: &DevicePlan) -> String {
@@ -537,6 +553,7 @@ pub struct VzActor {
     boot_phase: BootPhase,
     staged_artifacts: Option<Arc<TempDir>>,
     staged_scratch: Option<StagedScratch>,
+    template_storage: Option<TempDir>,
 }
 
 impl VzActor {
@@ -668,6 +685,7 @@ impl VzActor {
             boot_phase,
             staged_artifacts: Some(staged_artifacts),
             staged_scratch: Some(staged_scratch),
+            template_storage: None,
         };
         let _ = std::thread::Builder::new()
             .name(CONSOLE_READER_NAME.to_owned())
@@ -750,18 +768,19 @@ impl VzActor {
             actor.save_template(&pending.path().join(TEMPLATE_STATE))?;
             Ok(())
         })();
-        let stopped = actor.stop(Duration::ZERO);
-        if stopped.is_ok() {
-            boot_trace.record(BootTraceKind::TemplateStopped)?;
+        if let Err(error) = actor.stop(Duration::ZERO) {
+            actor.template_storage = Some(pending);
+            let actors = FAILED_TEMPLATE_ACTORS.get_or_init(|| Mutex::new(HashMap::new()));
+            let mut actors =
+                actors.lock().map_err(|_| failure(MicroVmStage::Stop, plan.session_id()))?;
+            actors.entry(plan.session_id().clone()).or_default().push(actor);
+            return Err(error);
         }
-        let finalized = if stopped.is_ok() {
-            finalize_template_capture(&mut actor.staged_scratch, pending.path(), plan.session_id())
-        } else {
-            Err(failure(MicroVmStage::Stop, plan.session_id()))
-        };
+        boot_trace.record(BootTraceKind::TemplateStopped)?;
+        let finalized =
+            finalize_template_capture(&mut actor.staged_scratch, pending.path(), plan.session_id());
         drop(actor);
         boot_trace.record(BootTraceKind::TemplateActorReleased)?;
-        stopped?;
         let issue = finalized?;
         capture?;
         let valid = issue.is_none();
@@ -792,7 +811,7 @@ impl VzActor {
                     let error = unsafe { &*error };
                     let domain = vz_error_domain(&error.domain().to_string());
                     let entitlement = missing_entitlement(error);
-                    Err((domain, error.code() as i64, entitlement, vz_error_detail(error)))
+                    Err((domain, error.code() as i64, entitlement, None))
                 };
                 let _ = tx.send((result, completed_at));
             });
@@ -968,11 +987,7 @@ impl VzActor {
                     None
                 } else {
                     let error = unsafe { &*error };
-                    Some((
-                        vz_error_domain(&error.domain().to_string()),
-                        error.code() as i64,
-                        vz_error_detail(error),
-                    ))
+                    Some((vz_error_domain(&error.domain().to_string()), error.code() as i64, None))
                 };
                 let _ = tx.send((result, completed_at));
             });
@@ -1548,6 +1563,9 @@ impl Drop for VzActor {
             if let Some(scratch) = self.staged_scratch.take() {
                 std::mem::forget(scratch);
             }
+            if let Some(storage) = self.template_storage.take() {
+                std::mem::forget(storage);
+            }
             return;
         }
         self.queue.exec_sync(move || {
@@ -1840,7 +1858,7 @@ fn configure(
                     operation: VzOperation::Configure,
                     domain: vz_error_domain(&error.domain().to_string()),
                     code: error.code() as i64,
-                    detail: vz_error_detail(&error),
+                    detail: None,
                     console_tail: Vec::new(),
                 }),
             }

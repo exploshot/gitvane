@@ -7499,6 +7499,7 @@ async fn live_microvm_subscription_reaches_ready() {
         None
     };
     let digests = ArtifactDigests {
+        manifest_sha256: manifest_digest.clone(),
         kernel_sha256: required("NGG_MICROVM_BENCH_KERNEL_SHA256"),
         rootfs_sha256: required("NGG_MICROVM_BENCH_ROOTFS_SHA256"),
         sidecar_sha256: sidecar.as_ref().map(|(_, value)| value.clone()),

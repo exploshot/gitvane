@@ -1002,21 +1002,6 @@ fn guest_boot_contract_matches_native_device_plan() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn macos_vz_configuration_detail_is_bounded_and_drops_control_characters() {
-    use agents::microvm::backend::macos_vz_error_detail_text_for_test;
-
-    assert_eq!(
-        macos_vz_error_detail_text_for_test("invalid share tag\n\tdevice 1"),
-        Some("invalid share tagdevice 1".to_owned())
-    );
-    assert_eq!(macos_vz_error_detail_text_for_test("\n\t\0"), None);
-    let oversized = "x".repeat(257);
-    let detail = macos_vz_error_detail_text_for_test(&oversized).expect("bounded detail");
-    assert_eq!(detail.len(), 256);
-}
-
-#[cfg(target_os = "macos")]
-#[test]
 fn macos_boot_console_keeps_only_typed_allowlisted_tail_events() {
     use agents::microvm::backend::macos_guest_boot_events_for_test;
 
@@ -1068,6 +1053,15 @@ fn macos_same_key_template_captures_are_serialized() {
         macos_template_capture_concurrency_for_test(&session_id).expect("capture attempts"),
         1
     );
+    let source = include_str!("../../src/microvm/macos.rs");
+    let start = source
+        .split_once("pub fn start(plan: &DevicePlan, started: Instant)")
+        .expect("production start")
+        .1
+        .split_once("fn build(")
+        .expect("production start boundary")
+        .0;
+    assert!(start.contains("template_with_cache(template_failures()"));
 }
 
 #[cfg(target_os = "macos")]
@@ -1086,6 +1080,15 @@ fn macos_entitlement_requires_true_value() {
         &[key.as_slice(), b"\n<false/><true/>"].concat()
     ));
     assert!(!macos_virtualization_entitlement_enabled_for_test(b"<key>other</key><true/>"));
+    assert!(macos_virtualization_entitlement_enabled_for_test(include_bytes!(
+        "../../../../tools/benchmarks/microvm/records/macos-vz-2026-10-21-signed-entitlements.stdout"
+    )));
+    assert!(!macos_virtualization_entitlement_enabled_for_test(
+        b"[Dict]\n[Key] com.apple.security.virtualization\n[Value]\n[Bool] false\n"
+    ));
+    assert!(!macos_virtualization_entitlement_enabled_for_test(
+        b"[Dict]\n[Key] other\n[Value]\n[Bool] true\n"
+    ));
 }
 
 #[cfg(target_os = "macos")]

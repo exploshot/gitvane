@@ -15,7 +15,7 @@ import { useMessagesStore } from '@/stores/messages'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { commands, commandsForOwner } from '@/api/ipcCommands'
 import { isSuperseded } from '@/utils/superseded'
-import type { DiffFileSummary, ProviderChangedFile, ProviderCheck, ProviderCheckDiagnostic, ProviderJobLog, ProviderRepository, ProviderReviewAction, ProviderReviewDetail, ProviderReviewDiagnosticKind, ProviderReviewReceipt, ProviderReviewSection, WorkspaceReview } from '@/types/generated/bindings'
+import type { DiffFileSummary, ProviderAccountView, ProviderChangedFile, ProviderCheck, ProviderCheckDiagnostic, ProviderJobLog, ProviderRepository, ProviderReviewAction, ProviderReviewDetail, ProviderReviewDiagnosticKind, ProviderReviewReceipt, ProviderReviewSection, WorkspaceReview } from '@/types/generated/bindings'
 import { diffFilePath } from '@/composables/useDiffStats'
 
 import { errorMessage, ipcErrorCode, isJobCancelled, isNonFailureOperation, isTransientBusy, retryTransientRead } from '@/utils/ipcError'
@@ -128,10 +128,10 @@ function githubFilesPageLimit(context: WorkspaceReview, section: ProviderReviewS
   return section === 'files' && useProvidersStore().accounts.find(account => account.connectionId === context.connectionId)?.kind === 'gitHub'
 }
 
-function filesPageHardLimit(context: WorkspaceReview, section: ProviderReviewSection, pageCount: number): boolean {
+function filesPageHardLimit(record: ReviewTabState, section: ProviderReviewSection, pageCount: number): boolean {
   if (section !== 'files' || pageCount < GITHUB_CHANGED_FILES_PAGE_LIMIT) return false
-  const account = useProvidersStore().accounts.find(candidate => candidate.connectionId === context.connectionId)
-  return account === undefined || account.kind === 'gitHub'
+  const account = useProvidersStore().accounts.find(candidate => candidate.connectionId === record.context.connectionId)
+  return (account?.kind ?? record.providerKind) !== 'gitLab'
 }
 
 function reviewPageLimit(context: WorkspaceReview, section: ProviderReviewSection): number {
@@ -171,7 +171,7 @@ function retryableLimitedPage(context: WorkspaceReview, headOid: string, section
   cursor: string, pageCount: number): { id: string; record: ReviewTabState } | null {
   const tab = retryableReviewPage(context, headOid)
   if (tab === null || tab.record.detail?.[section].nextCursor !== cursor || tab.record.submitting
-    || tab.record.pageCounts[section] !== pageCount || filesPageHardLimit(context, section, pageCount)
+    || tab.record.pageCounts[section] !== pageCount || filesPageHardLimit(tab.record, section, pageCount)
     || tab.record.busy && section !== 'files' || section === 'files' && tab.record.filesPaging) return null
   return tab
 }
@@ -332,6 +332,7 @@ export interface ReviewJobLogState { checkId: string | null; log: ProviderJobLog
 export interface ReviewTabState {
   context: WorkspaceReview
   identityKey: string | null
+  providerKind: ProviderAccountView['kind'] | null
   detail: ProviderReviewDetail | null
   busy: boolean
   submitting: boolean
@@ -537,6 +538,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
     register(id: string, context: WorkspaceReview): void {
       const account = useProvidersStore().accounts.find(candidate => candidate.connectionId === context.connectionId) ?? null
       this.records[id] = { context: { ...context }, identityKey: account === null ? null : providerReviewTaskKey(context, account),
+        providerKind: account?.kind ?? null,
         detail: null, busy: false, submitting: false, error: null, unavailable: null,
         generation: ++this.sequence, pageCounts: { files: 0, comments: 0, checks: 0, statuses: 0 }, drafts: {}, unavailableJobLogs: {}, receipt: null, section: 'files', selectedPath: null,
         filesPageError: null, filesTruncated: 0, filesAutoPaging: false, filesPaging: false, filesPagingGeneration: null, filesTaskId: null, loadTaskId: null,
@@ -669,7 +671,10 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       } finally { if (this.current(id, record, generation)) record.busy = false }
     },
     available(record: ReviewTabState): boolean {
-      return useProvidersStore().accounts.some(account => account.connectionId === record.context.connectionId)
+      const account = useProvidersStore().accounts.find(candidate => candidate.connectionId === record.context.connectionId)
+      if (account === undefined) return false
+      record.providerKind = account.kind
+      return true
     },
     current(id: string, record: ReviewTabState, generation: number): boolean {
       return this.records[id] === record && record.generation === generation
@@ -901,7 +906,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       if (cursor === null) return false
       const pageLimit = reviewPageLimit(record.context, section)
       const pageCount = record.pageCounts[section]
-      const hardLimit = filesPageHardLimit(record.context, section, pageCount)
+      const hardLimit = filesPageHardLimit(record, section, pageCount)
       if (hardLimit || (pageCount >= pageLimit && cursor !== retryCursor)) {
         if (section === 'files') record.filesPageError = null
         const headOid = detail.request.headOid

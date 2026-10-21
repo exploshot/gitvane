@@ -1339,6 +1339,41 @@ describe('auto-paging the files section', () => {
     expect(commands.loadProviderReviewPage.mock.calls.map(call => call[4])).not.toContain(blockedCursor)
   })
 
+  it('retries file page 31 when a missing GitLab account returns', async () => {
+    const reviews = useReviewTabsStore(), providers = useProvidersStore(), messages = useMessagesStore()
+    const gitLabAccount: ProviderAccountView = { ...account, connectionId: 'gitlab|account-1', kind: 'gitLab' }
+    providers.accounts = []
+    commands.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [gitLabAccount], unavailable: [] } })
+    const id = open(7, gitLabAccount.connectionId)
+    const detail = review()
+    detail.request.webUrl = 'https://outside.example/review'
+    detail.files.nextCursor = `files-page-${GITHUB_CHANGED_FILES_PAGE_LIMIT + 1}`
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
+    expect(await reviews.load(id)).toBe(true)
+    const record = reviews.records[id]
+    if (record === undefined) throw new Error('Review record fixture missing')
+    record.pageCounts.files = GITHUB_CHANGED_FILES_PAGE_LIMIT
+    const blockedCursor = detail.files.nextCursor
+    if (blockedCursor === null) throw new Error('Blocked file cursor missing')
+    providers.accounts = []
+
+    expect(await reviews.more(id, 'files')).toBe(false)
+    const failure = messages.items.find(item => item.text === PROVIDER_COPY.pageLimit)
+    expect(failure?.action?.label).toBe(REVIEW_TAB_COPY.retry)
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'files', page: {
+      items: [], nextCursor: null,
+    } } })
+
+    await messages.act(failure!.id)
+
+    expect(commands.listProviderAccounts).toHaveBeenCalledTimes(2)
+    expect(commands.getProviderReview).toHaveBeenCalledOnce()
+    expect(commands.loadProviderReviewPage).toHaveBeenCalledOnce()
+    expect(commands.loadProviderReviewPage.mock.lastCall?.[4]).toBe(blockedCursor)
+    expect(record.pageCounts.files).toBe(GITHUB_CHANGED_FILES_PAGE_LIMIT + 1)
+    expect(messages.items.some(item => item.id === failure?.id)).toBe(false)
+  })
+
   it('offers no Retry for an untrusted GitHub files page past its hard limit', async () => {
     const reviews = useReviewTabsStore(), messages = useMessagesStore()
     const id = open()

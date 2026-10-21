@@ -2671,6 +2671,7 @@ int main(int argc, char **argv)
     }
     if (argc != 1) { return 2; }
     if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) { return 1; }
+    if (recover_agent_overlays() != 0) { return 1; }
     int listener = socket(AF_VSOCK, SOCK_STREAM, 0);
     if (listener < 0) { return 1; }
     struct sockaddr_vm address = {

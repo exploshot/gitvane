@@ -889,18 +889,42 @@ impl BackendDriver for VzActor {
                     let block = RcBlock::new(
                         move |connection: *mut objc2_virtualization::VZVirtioSocketConnection,
                               error: *mut NSError| {
-                            let result = if !error.is_null() || connection.is_null() {
-                                Err(failure(MicroVmStage::Stream, &callback_id))
+                            let result = if !error.is_null() {
+                                let error = unsafe { &*error };
+                                Err(stream_failure(
+                                    &callback_id,
+                                    MicroVmFailureCause::VzError {
+                                        operation: VzOperation::Connect,
+                                        domain: vz_error_domain(&error.domain().to_string()),
+                                        code: error.code() as i64,
+                                        detail: None,
+                                        console_tail: Vec::new(),
+                                    },
+                                ))
+                            } else if connection.is_null() {
+                                Err(stream_failure(
+                                    &callback_id,
+                                    MicroVmFailureCause::VzCallbackDisconnected {
+                                        operation: VzOperation::Connect,
+                                        console_tail: Vec::new(),
+                                    },
+                                ))
                             } else {
                                 let fd = unsafe { (&*connection).fileDescriptor() };
                                 if fd < 0 {
-                                    Err(failure(MicroVmStage::Stream, &callback_id))
+                                    Err(stream_failure(
+                                        &callback_id,
+                                        MicroVmFailureCause::HostSocket,
+                                    ))
                                 } else {
                                     let borrowed =
                                         unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) };
-                                    rustix::io::dup(borrowed)
-                                        .map(File::from)
-                                        .map_err(|_| failure(MicroVmStage::Stream, &callback_id))
+                                    rustix::io::dup(borrowed).map(File::from).map_err(|_| {
+                                        stream_failure(
+                                            &callback_id,
+                                            MicroVmFailureCause::HostSocket,
+                                        )
+                                    })
                                 }
                             };
                             let _ = callback_tx.send(result);
@@ -909,13 +933,38 @@ impl BackendDriver for VzActor {
                     unsafe { socket.connectToPort_completionHandler(port, &block) };
                 }
                 None => {
-                    let _ = tx.send(Err(failure(MicroVmStage::Stream, &session_id)));
+                    let _ =
+                        tx.send(Err(stream_failure(&session_id, MicroVmFailureCause::HostSocket)));
                 }
             }
         });
-        let file = rx
-            .recv_timeout(VSOCK_CONNECT_TIMEOUT)
-            .map_err(|_| failure(MicroVmStage::Stream, &self.session_id))??;
+        let file = match rx.recv_timeout(VSOCK_CONNECT_TIMEOUT) {
+            Ok(result) => result?,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                let console_tail = self.console_events().map_err(|_| {
+                    stream_failure(&self.session_id, MicroVmFailureCause::HostSocket)
+                })?;
+                return Err(stream_failure(
+                    &self.session_id,
+                    MicroVmFailureCause::VzCallbackTimeout {
+                        operation: VzOperation::Connect,
+                        console_tail,
+                    },
+                ));
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                let console_tail = self.console_events().map_err(|_| {
+                    stream_failure(&self.session_id, MicroVmFailureCause::HostSocket)
+                })?;
+                return Err(stream_failure(
+                    &self.session_id,
+                    MicroVmFailureCause::VzCallbackDisconnected {
+                        operation: VzOperation::Connect,
+                        console_tail,
+                    },
+                ));
+            }
+        };
         let timeout =
             libc::timeval { tv_sec: VSOCK_READ_TIMEOUT.as_secs() as libc::time_t, tv_usec: 0 };
         let configured = unsafe {
@@ -928,7 +977,7 @@ impl BackendDriver for VzActor {
             )
         };
         if configured != 0 {
-            return Err(failure(MicroVmStage::Stream, &self.session_id));
+            return Err(stream_failure(&self.session_id, MicroVmFailureCause::HostSocket));
         }
         Ok(Box::new(file))
     }
@@ -1199,6 +1248,14 @@ fn file_url(path: &Path, session_id: &MicroVmSessionId) -> Result<Retained<NSURL
 
 fn failure(stage: MicroVmStage, session_id: &MicroVmSessionId) -> Error {
     Error::MicroVmFailed { stage, session_id: session_id.clone(), cause: None }
+}
+
+fn stream_failure(session_id: &MicroVmSessionId, cause: MicroVmFailureCause) -> Error {
+    Error::MicroVmFailed {
+        stage: MicroVmStage::Stream,
+        session_id: session_id.clone(),
+        cause: Some(cause),
+    }
 }
 
 fn refusal(stage: MicroVmStage, reason: MicroVmRefusal) -> Error {

@@ -394,7 +394,7 @@ fn live_guest_installed_package_is_absent_after_restart_and_layers_are_discarded
     let root = live_guest::external_scratch_root();
     let first =
         live_guest::LiveGuest::start(worktree.path(), &root, "33333333333333333333333333333333");
-    let installed = first.command("install");
+    let installed = first.command("install").expect("guest install");
     assert_eq!(installed, b"gitvane_guest_fixture:installed\n");
     let first_scratch = first.scratch_path();
     assert!(first_scratch.is_file());
@@ -403,7 +403,10 @@ fn live_guest_installed_package_is_absent_after_restart_and_layers_are_discarded
     assert!(!first_scratch.exists());
     let second =
         live_guest::LiveGuest::start(worktree.path(), &root, "44444444444444444444444444444444");
-    assert_eq!(second.command("check-absent"), b"gitvane_guest_fixture:absent\n");
+    assert_eq!(
+        second.command("check-absent").expect("guest package check"),
+        b"gitvane_guest_fixture:absent\n"
+    );
     let second_scratch = second.stop();
     assert!(!second_scratch.exists());
     let mut checked = 0;
@@ -444,7 +447,7 @@ fn live_guest_refuses_writes_beyond_scratch_quota_without_growing_host_file() {
     let scratch = guest.scratch_path();
     let before = fs::metadata(&scratch).expect("scratch allocation");
     assert_eq!(before.len(), LIVE_SCRATCH_BYTES);
-    assert_eq!(guest.command("fill-quota"), b"scratch-quota:refused\n");
+    assert_eq!(guest.command("fill-quota").expect("guest quota probe"), b"scratch-quota:refused\n");
     let used = guest.scratch_used_bytes().expect("quota usage");
     assert!(used > 0);
     assert!(used <= LIVE_SCRATCH_BYTES);
@@ -467,7 +470,7 @@ fn killed_native_guest_reconciles_layer_and_inventories_files() {
         let worktree = PathBuf::from(std::env::var_os(WORKTREE).expect("worktree"));
         let root = live_guest::external_scratch_root();
         let guest = live_guest::LiveGuest::start(&worktree, &root, SESSION);
-        guest.command("install");
+        guest.command("install").expect("guest install before crash");
         #[cfg(target_os = "linux")]
         let identity = guest.recovery_identity().expect("Linux recovery identity");
         #[cfg(target_os = "macos")]
@@ -481,10 +484,8 @@ fn killed_native_guest_reconciles_layer_and_inventories_files() {
             thread::sleep(Duration::from_secs(1));
         }
     }
-    let root_path =
-        tempfile::tempdir_in(PathBuf::from(std::env::var_os(ROOT).expect("external root")))
-            .expect("isolated scratch root");
-    let root = ScratchRoot::new(root_path.path().to_path_buf()).expect("isolated root");
+    let root_path = PathBuf::from(std::env::var_os(ROOT).expect("external root"));
+    let root = ScratchRoot::new(root_path.clone()).expect("external root");
     let worktree = temp();
     live_guest::install_fixture(worktree.path());
     let fixture_before = fs::read(worktree.path().join("guest_filesystem.py")).expect("fixture");
@@ -498,7 +499,7 @@ fn killed_native_guest_reconciles_layer_and_inventories_files() {
         .env(CHILD, "1")
         .env(WORKTREE, worktree.path())
         .env(READY, &ready)
-        .env(ROOT, root_path.path())
+        .env(ROOT, &root_path)
         .spawn()
         .expect("native child");
     let deadline = Instant::now() + Duration::from_secs(120);

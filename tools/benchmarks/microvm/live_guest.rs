@@ -6,12 +6,15 @@ use std::time::{Duration, Instant};
 
 use agents::microvm::backend::{
     BackendHandle, BackendSpec, DevicePlan, GuestArtifacts, GuestResources, MIN_MEMORY_BYTES,
-    MIN_VCPUS, RELAY_PORT,
+    MIN_VCPUS,
 };
 use agents::microvm::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
-use agents::microvm::task_protocol::{GuestTaskProtocol, write_request};
+use agents::microvm::session::connect_worker_stream;
+use agents::microvm::task_protocol::{GuestTaskProtocol, await_close, write_request};
 use agents::{GuestTask, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile};
-use shared_errors::{Error, MicroVmSessionId, Result};
+use shared_errors::{
+    Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result, WorkerError, WorkerResult,
+};
 use shared_types::microvm::{GuestArchitecture, GuestExit, SessionEvent};
 use tempfile::TempDir;
 
@@ -35,6 +38,7 @@ pub struct LiveGuest {
     _runtime: TempDir,
     backend: BackendHandle,
     layer: ScratchLayer,
+    stopped: bool,
 }
 
 fn required(name: &str) -> String {
@@ -130,7 +134,7 @@ impl LiveGuest {
         #[cfg(target_os = "macos")]
         let backend = agents::microvm::backend::start_macos(&plan);
         let (backend, layer) = settle_boot(layer, backend).expect("native boot");
-        Self { _runtime: runtime, backend, layer }
+        Self { _runtime: runtime, backend, layer, stopped: false }
     }
 
     pub fn scratch_path(&self) -> PathBuf {
@@ -145,10 +149,9 @@ impl LiveGuest {
         self.backend.recovery_identity().expect("native recovery identity")
     }
 
-    pub fn command(&self, phase: &str) -> Vec<u8> {
+    pub fn command(&self, phase: &str) -> WorkerResult<Vec<u8>> {
         let arguments = vec![OsString::from(GUEST_FIXTURE), OsString::from(phase)];
-        let profile = WorkerProcessProfile::new(PathBuf::from(PYTHON), arguments, Vec::new())
-            .expect("guest process profile");
+        let profile = WorkerProcessProfile::new(PathBuf::from(PYTHON), arguments, Vec::new())?;
         let task = GuestTask::new(WorkerProcessLaunch {
             profile: Arc::new(profile),
             input: None,
@@ -158,38 +161,54 @@ impl LiveGuest {
                 drain_deadline: STOP_GRACE,
                 output_updates: OUTPUT_UPDATES,
             },
-        })
-        .expect("guest task");
-        let mut stream = self.backend.connect_vsock(RELAY_PORT).expect("guest task channel");
-        write_request(&mut stream, &task).expect("guest request");
+        })?;
+        let mut stream = connect_worker_stream(&self.backend, self.layer.session_id())
+            .map_err(WorkerError::Operation)?;
+        write_request(&mut stream, &task).map_err(WorkerError::Operation)?;
         let mut protocol = GuestTaskProtocol::new();
-        protocol.acknowledge(&mut stream).expect("guest acknowledgement");
+        protocol.acknowledge(&mut stream).map_err(WorkerError::Operation)?;
         let deadline = Instant::now() + MAX_RUNTIME + STOP_GRACE;
         let mut observed = 0;
         let mut stdout = Vec::new();
         loop {
-            let (event, _) = protocol.next(&mut stream, deadline).expect("guest event");
+            let (event, _) =
+                protocol.next(&mut stream, deadline).map_err(WorkerError::Operation)?;
             observed += 1;
             if let SessionEvent::Stdout { bytes, .. } = &event {
                 stdout.extend_from_slice(bytes.as_slice());
             }
             if let SessionEvent::Exited { outcome, .. } = event {
-                assert!(matches!(outcome, GuestExit::Code { code: 0 }));
+                if !matches!(outcome, GuestExit::Code { code: 0 }) {
+                    return Err(WorkerError::Operation(Error::MicroVmRefused {
+                        stage: MicroVmStage::Stream,
+                        reason: MicroVmRefusal::InvalidGuestProtocol,
+                    }));
+                }
+                await_close(&mut stream, deadline).map_err(WorkerError::Operation)?;
                 break;
             }
         }
         assert!(observed > 0);
-        stdout
+        Ok(stdout)
     }
 
-    pub fn stop(self) -> PathBuf {
+    pub fn stop(mut self) -> PathBuf {
         self.backend.stop(STOP_GRACE).expect("stop native guest");
         let scratch = self.layer.scratch_path();
         let layer_entries =
             fs::read_dir(scratch.parent().expect("layer directory")).expect("layer files").count();
         assert!(layer_entries > 0);
-        assert!(self.layer.discard().expect("discard scratch").is_empty());
+        assert!(self.layer.clone().discard().expect("discard scratch").is_empty());
         assert!(!scratch.exists());
+        self.stopped = true;
         scratch
+    }
+}
+
+impl Drop for LiveGuest {
+    fn drop(&mut self) {
+        if !self.stopped && self.backend.stop(STOP_GRACE).is_ok() {
+            let _ = self.layer.clone().discard();
+        }
     }
 }

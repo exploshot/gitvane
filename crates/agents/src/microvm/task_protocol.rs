@@ -517,6 +517,29 @@ pub fn read_event_frame(stream: &mut impl Read, deadline: Instant) -> Result<Vec
     read_frame(stream, MAX_REPLY_BYTES, Some(deadline))
 }
 
+pub fn await_close(stream: &mut impl Read, deadline: Instant) -> Result<()> {
+    let mut byte = [0_u8; 1];
+    loop {
+        if Instant::now() >= deadline {
+            return Err(timeout());
+        }
+        let read = stream.read(&mut byte);
+        if Instant::now() >= deadline {
+            return Err(timeout());
+        }
+        match read {
+            Ok(0) => return Ok(()),
+            Ok(_) => return Err(invalid(MicroVmStage::Stream)),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    ErrorKind::Interrupted | ErrorKind::TimedOut | ErrorKind::WouldBlock
+                ) => {}
+            Err(_) => return Err(invalid(MicroVmStage::Stream)),
+        }
+    }
+}
+
 fn append_field(body: &mut Vec<u8>, value: &[u8]) -> Result<()> {
     if value.len() > MAX_VALUE_BYTES || value.contains(&0) {
         return Err(invalid(MicroVmStage::Preflight));

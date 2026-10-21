@@ -51,8 +51,8 @@ use git2::{Repository, Signature};
 use sha2::Digest;
 use shared_errors::microvm::ResidueKind;
 use shared_errors::{
-    AgentRunError, AgentToolingRejection, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage,
-    Result, WorkerError, WorkerResult,
+    AgentRunError, AgentToolingRejection, Error, MicroVmFailureCause, MicroVmRefusal,
+    MicroVmSessionId, MicroVmStage, Result, WorkerError, WorkerResult,
 };
 use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::{
@@ -77,6 +77,7 @@ const PRIVATE_RUNTIME_MODE: u32 = 0o700;
 
 struct DelayedTaskListener {
     attempts: Arc<AtomicUsize>,
+    succeed_at: usize,
 }
 
 impl BackendDriver for DelayedTaskListener {
@@ -94,11 +95,11 @@ impl BackendDriver for DelayedTaskListener {
 
     fn connect_vsock(&self, _port: u32) -> Result<Box<dyn VmStream>> {
         let attempt = self.attempts.fetch_add(1, Ordering::SeqCst);
-        if attempt < 2 {
+        if attempt < self.succeed_at {
             Err(Error::MicroVmFailed {
                 stage: MicroVmStage::Stream,
                 session_id: session_id(),
-                cause: None,
+                cause: Some(MicroVmFailureCause::HostSocket),
             })
         } else {
             Ok(Box::new(Cursor::new(Vec::new())))
@@ -111,10 +112,41 @@ fn native_session_connect_waits_for_guest_task_listener() {
     let attempts = Arc::new(AtomicUsize::new(0));
     let backend = BackendHandle::from_driver(Box::new(DelayedTaskListener {
         attempts: Arc::clone(&attempts),
+        succeed_at: 2,
     }));
     let stream = connect_session_stream(&backend, &session_id());
     assert!(stream.is_ok());
     assert_eq!(attempts.load(Ordering::SeqCst), 3);
+}
+
+#[test]
+fn native_worker_connect_retries_listener_and_preserves_typed_failure() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let backend = BackendHandle::from_driver(Box::new(DelayedTaskListener {
+        attempts: Arc::clone(&attempts),
+        succeed_at: 2,
+    }));
+    assert!(agents::microvm::session::connect_worker_stream(&backend, &session_id()).is_ok());
+    assert_eq!(attempts.load(Ordering::SeqCst), 3);
+
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let backend = BackendHandle::from_driver(Box::new(DelayedTaskListener {
+        attempts: Arc::clone(&attempts),
+        succeed_at: usize::MAX,
+    }));
+    assert!(matches!(
+        agents::microvm::session::connect_worker_stream_with_wait_for_test(
+            &backend,
+            &session_id(),
+            Duration::ZERO
+        ),
+        Err(Error::MicroVmFailed {
+            stage: MicroVmStage::Stream,
+            cause: Some(MicroVmFailureCause::HostSocket),
+            ..
+        })
+    ));
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
 }
 
 #[test]
@@ -6705,40 +6737,6 @@ fn reused_pid_remains_running_while_blank_scratch_reconciles() {
     other.wait().expect("reap second child");
 }
 
-#[cfg(target_os = "macos")]
-#[test]
-fn virtualization_entitlement_preflight_refuses_missing_or_false_value() {
-    let cases: [&[u8]; 2] =
-        [b"<plist></plist>", b"<key>com.apple.security.virtualization</key><false/>"];
-    assert_eq!(cases.len(), 2);
-    for bytes in cases {
-        assert!(matches!(
-            agents::microvm::session::check_virtualization_entitlement_output(true, bytes),
-            Err(Error::MicroVmRefused {
-                stage: MicroVmStage::Preflight,
-                reason: MicroVmRefusal::MissingEntitlement
-            })
-        ));
-    }
-    assert!(
-        agents::microvm::session::check_virtualization_entitlement_output(
-            true,
-            b"<key>com.apple.security.virtualization</key><true/>"
-        )
-        .is_ok()
-    );
-    assert!(matches!(
-        agents::microvm::session::check_virtualization_entitlement_output(
-            false,
-            b"<key>com.apple.security.virtualization</key><true/>"
-        ),
-        Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::MissingEntitlement
-        })
-    ));
-}
-
 #[tokio::test]
 async fn launched_process_identity_is_persisted_before_ready() {
     let fixture = Fixture::new(Some(Failure::Identity));
@@ -7185,6 +7183,21 @@ async fn signaled_guest_task_reports_nonzero_exit_and_keeps_vm_alive() {
     let result = session.run_guest_task(&contained_task()).await.expect("signaled task");
     assert_eq!(result.exit_code, 137);
     assert!(session.stop(STOP_GRACE).await.expect("stop").guest_stopped);
+}
+
+#[test]
+fn task_terminal_requires_clean_guest_channel_close() {
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let mut closed = Cursor::new(Vec::<u8>::new());
+    agents::microvm::task_protocol::await_close(&mut closed, deadline).expect("guest close");
+    let mut trailing = Cursor::new(vec![1_u8]);
+    assert!(matches!(
+        agents::microvm::task_protocol::await_close(&mut trailing, deadline),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::InvalidGuestProtocol
+        })
+    ));
 }
 
 #[cfg(target_os = "macos")]
@@ -7986,8 +7999,21 @@ async fn live_guest_reads_embedded_manifest_from_base_image() {
 async fn live_guest_delivers_inbox_doorbell_during_running_task() {
     const READY_FILE: &str = "doorbell-ready";
     const RELEASE_FILE: &str = "doorbell-release";
+    const RECEIVED_FILE: &str = "doorbell-received";
     const TASK_OUTPUT: &str = "task output";
-    const TASK_SCRIPT: &str = "from pathlib import Path\nimport time\nPath('doorbell-ready').write_text('ready')\nprint('task output', end='', flush=True)\ndeadline = time.monotonic() + 20\nwhile not Path('doorbell-release').exists():\n    if time.monotonic() >= deadline:\n        raise TimeoutError('release missing')\n    time.sleep(0.02)";
+    const TASK_SCRIPT: &str = concat!(
+        "from pathlib import Path\nimport socket\nimport time\n",
+        "listener = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)\n",
+        "listener.bind('\\0gitvane-inbox-doorbell')\nlistener.settimeout(20)\n",
+        "Path('doorbell-ready').write_text('ready')\n",
+        "print('task output', end='', flush=True)\n",
+        "Path('doorbell-received').write_text(str(int.from_bytes(listener.recv(8), 'big')))\n",
+        "deadline = time.monotonic() + 20\n",
+        "while not Path('doorbell-release').exists():\n",
+        "    if time.monotonic() >= deadline:\n",
+        "        raise TimeoutError('release missing')\n",
+        "    time.sleep(0.02)"
+    );
     let (_root, session, _events, _armed, _delayed, _console, worktree, _sql) =
         start_live_acceptance_session(None).await;
     let session = Arc::new(session);
@@ -8014,6 +8040,17 @@ async fn live_guest_delivers_inbox_doorbell_during_running_task() {
         .await
         .expect("doorbell during task");
     assert!(!running.is_finished());
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !worktree.join(RECEIVED_FILE).exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("guest doorbell receiver");
+    assert_eq!(
+        fs::read_to_string(worktree.join(RECEIVED_FILE)).expect("received revision"),
+        REVISION.to_string()
+    );
     fs::write(worktree.join(RELEASE_FILE), b"release").expect("release task");
     let result = running.await.expect("task join").expect("guest task");
     assert_eq!(result.stdout, TASK_OUTPUT.as_bytes());
@@ -8155,9 +8192,11 @@ async fn live_guest_selected_cli_profile_stays_in_tmpfs_and_is_revoked() {
     const CLI: &str = "codex";
     const AUTH_PATH: &str = "/run/gitvane/codex/auth.json";
     const PROFILE_SCRIPT: &str = "import hashlib,json,os,pathlib\np=pathlib.Path('/run/gitvane/codex/auth.json')\nmounts=(line.split() for line in pathlib.Path('/proc/mounts').read_text().splitlines())\nrun=next((fields[2] for fields in mounts if fields[1]=='/run'),None)\nprint(json.dumps({'path':str(p),'sha256':hashlib.sha256(p.read_bytes()).hexdigest(),'mode':os.stat(p).st_mode&0o777,'run_fs':run}))";
-    let mut secret = [0_u8; 32];
-    getrandom::fill(&mut secret).expect("generated dummy credential");
-    let profile = SelectedCliProfile::new(CLI.to_owned(), secret.to_vec()).expect("dummy profile");
+    let mut token = [0_u8; 32];
+    getrandom::fill(&mut token).expect("generated dummy credential");
+    let token_hex = token.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    let secret = format!("{{\"access_token\":\"{token_hex}\"}}").into_bytes();
+    let profile = SelectedCliProfile::new(CLI.to_owned(), secret.clone()).expect("dummy profile");
     let (_root, session, mut events, _armed, _delayed, console, _worktree, sql) =
         start_live_acceptance_session(Some(profile)).await;
     let run_id = session.description().run_id;
@@ -8175,7 +8214,7 @@ async fn live_guest_selected_cli_profile_stays_in_tmpfs_and_is_revoked() {
     assert!(result.stderr.is_empty());
     let observed: serde_json::Value =
         serde_json::from_slice(&result.stdout).expect("guest profile report");
-    let expected_digest = format!("{:x}", sha2::Sha256::digest(secret));
+    let expected_digest = format!("{:x}", sha2::Sha256::digest(&secret));
     assert_eq!(observed["path"].as_str(), Some(AUTH_PATH));
     assert_eq!(observed["sha256"].as_str(), Some(expected_digest.as_str()));
     assert_eq!(observed["mode"].as_u64(), Some(0o600));

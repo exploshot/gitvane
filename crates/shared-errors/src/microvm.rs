@@ -61,6 +61,7 @@ pub enum MicroVmStage {
 #[serde(rename_all = "camelCase")]
 pub enum VzOperation {
     Configure,
+    Connect,
     Start,
     Pause,
     Resume,
@@ -105,6 +106,7 @@ pub enum GuestBootEvent {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum MicroVmFailureCause {
+    HostSocket,
     VzError {
         operation: VzOperation,
         domain: VzErrorDomain,

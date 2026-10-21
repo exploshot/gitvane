@@ -154,14 +154,10 @@ struct PersistedRecoveryIdentity {
 const OUTPUT_READER_NAME: &str = "gitvane-vm-output";
 const EGRESS_READER_NAME: &str = "gitvane-vm-egress";
 const TASK_READER_NAME: &str = "gitvane-vm-task-output";
-const TASK_CONNECT_WAIT: Duration = Duration::from_secs(10);
+const TASK_CONNECT_WAIT: Duration = Duration::from_secs(30);
 const TASK_CONNECT_POLL: Duration = Duration::from_millis(50);
 const SESSION_CONNECT_WAIT: Duration = Duration::from_secs(30);
 const LINKED_WORKTREE_GIT_MARKER: &str = ".git";
-#[cfg(target_os = "macos")]
-const CODESIGN_PATH: &str = "/usr/bin/codesign";
-#[cfg(target_os = "macos")]
-const VIRTUALIZATION_ENTITLEMENT: &str = "com.apple.security.virtualization";
 
 pub type SessionEvents = mpsc::Receiver<SessionEvent>;
 pub type SessionFuture<T> = Pin<Box<dyn Future<Output = Result<T>> + Send>>;
@@ -451,8 +447,6 @@ impl ContainedWorkerBackend for MicroVmWorkerBackend {
             .artifacts
             .verify(config.architecture, &config.manifest_digest)
             .map_err(WorkerError::Operation)?;
-        #[cfg(target_os = "macos")]
-        verify_virtualization_entitlement().map_err(WorkerError::Operation)?;
         #[cfg(target_os = "linux")]
         {
             super::linux::LinuxHost::check_kvm(&super::linux::RealLinuxHost)
@@ -642,6 +636,15 @@ pub fn connect_worker_stream(
     connect_guest_stream(backend, id, TASK_CONNECT_WAIT)
 }
 
+#[cfg(feature = "test-support")]
+pub fn connect_worker_stream_with_wait_for_test(
+    backend: &BackendHandle,
+    id: &MicroVmSessionId,
+    wait: Duration,
+) -> Result<Box<dyn VmStream>> {
+    connect_guest_stream(backend, id, wait)
+}
+
 pub fn connect_session_stream(
     backend: &BackendHandle,
     id: &MicroVmSessionId,
@@ -651,23 +654,20 @@ pub fn connect_session_stream(
 
 fn connect_guest_stream(
     backend: &BackendHandle,
-    id: &MicroVmSessionId,
+    _id: &MicroVmSessionId,
     wait: Duration,
 ) -> Result<Box<dyn VmStream>> {
     let started = Instant::now();
     loop {
         match backend.connect_vsock(RELAY_PORT) {
             Ok(stream) => return Ok(stream),
-            Err(Error::MicroVmFailed { stage: MicroVmStage::Stream, .. }) => {
+            Err(error @ Error::MicroVmFailed { stage: MicroVmStage::Stream, .. }) => {
                 if started.elapsed() >= wait {
-                    return Err(failed(MicroVmStage::Handshake, id));
+                    return Err(error);
                 }
                 std::thread::sleep(TASK_CONNECT_POLL);
             }
             Err(error) => return Err(error),
-        }
-        if started.elapsed() >= wait {
-            return Err(failed(MicroVmStage::Handshake, id));
         }
     }
 }
@@ -2181,9 +2181,11 @@ impl MicroVmSession {
         let deadline = task.limits().max_runtime.saturating_add(task_protocol::FRAME_DRAIN);
         let flight_id = id.clone();
         let flight = tokio::spawn(async move {
-            let mut stream = tokio::task::spawn_blocking(move || backend.connect_vsock(RELAY_PORT))
-                .await
-                .map_err(|_| failed(MicroVmStage::Stream, &id))??;
+            let connect_id = id.clone();
+            let mut stream =
+                tokio::task::spawn_blocking(move || connect_worker_stream(&backend, &connect_id))
+                    .await
+                    .map_err(|_| failed(MicroVmStage::Stream, &id))??;
             let mut cancel_stream =
                 stream.try_clone_stream().map_err(|_| failed(MicroVmStage::Stream, &id))?;
             let task_id = id.clone();
@@ -2197,6 +2199,7 @@ impl MicroVmSession {
                 loop {
                     let frame = task_protocol::read_event_frame(&mut stream, end)?;
                     if task_protocol::is_timeout_frame(&frame) {
+                        task_protocol::await_close(&mut stream, end)?;
                         return Ok(GuestTaskCompletion::TimedOut);
                     }
                     let (event, residue) = protocol.decode_event(&frame)?;
@@ -2210,6 +2213,7 @@ impl MicroVmSession {
                         SessionEvent::Exited { outcome: GuestExit::Code { code }, .. }
                             if !residue =>
                         {
+                            task_protocol::await_close(&mut stream, end)?;
                             return Ok(GuestTaskCompletion::Exited(GuestTaskResult {
                                 stdout,
                                 stderr,
@@ -2226,6 +2230,7 @@ impl MicroVmSession {
                                         MicroVmRefusal::InvalidGuestProtocol,
                                     )
                                 })?;
+                            task_protocol::await_close(&mut stream, end)?;
                             return Ok(GuestTaskCompletion::Exited(GuestTaskResult {
                                 stdout,
                                 stderr,
@@ -3768,8 +3773,6 @@ impl SessionBackend for NativeSessionBackend {
         if spec.description.architecture != host {
             return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::WrongArchitecture));
         }
-        #[cfg(target_os = "macos")]
-        verify_virtualization_entitlement()?;
         #[cfg(target_os = "linux")]
         super::linux::LinuxHost::check_kvm(&super::linux::RealLinuxHost)?;
         Ok(())
@@ -3851,8 +3854,6 @@ impl SessionBackend for NativeSessionBackend {
 }
 
 pub fn native_virtualization_available() -> Result<()> {
-    #[cfg(target_os = "macos")]
-    verify_virtualization_entitlement()?;
     #[cfg(target_os = "linux")]
     {
         super::linux::LinuxHost::check_kvm(&super::linux::RealLinuxHost)?;
@@ -3951,33 +3952,6 @@ fn recover_platform(_record: &MicroVmRecord, id: &MicroVmSessionId) -> Result<Te
             residue_item(ResidueKind::Overlay, id),
         ],
     })
-}
-
-#[cfg(target_os = "macos")]
-fn verify_virtualization_entitlement() -> Result<()> {
-    let executable = std::env::current_exe()
-        .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::MissingEntitlement))?;
-    let output = std::process::Command::new(CODESIGN_PATH)
-        .args(["-d", "--entitlements", ":-"])
-        .arg(executable)
-        .output()
-        .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::MissingEntitlement))?;
-    check_virtualization_entitlement_output(output.status.success(), &output.stdout)
-}
-
-#[cfg(target_os = "macos")]
-pub fn check_virtualization_entitlement_output(success: bool, bytes: &[u8]) -> Result<()> {
-    let text = std::str::from_utf8(bytes)
-        .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::MissingEntitlement))?;
-    let key = format!("<key>{VIRTUALIZATION_ENTITLEMENT}</key>");
-    let approved = text.split(&key).skip(1).any(|rest| {
-        let value = rest.trim_start();
-        value.starts_with("<true/>") || value.starts_with("<true />")
-    });
-    if !success || !approved {
-        return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::MissingEntitlement));
-    }
-    Ok(())
 }
 
 fn verify_file_digest(path: &Path, expected: [u8; SHA256_BYTES], bytes: u64) -> Result<()> {

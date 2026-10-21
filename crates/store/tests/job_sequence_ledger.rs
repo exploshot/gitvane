@@ -43,6 +43,11 @@ fn reserves_a_global_sequence_without_a_key_capacity() {
     }
     assert_eq!(ledger.max_sequence().unwrap(), KEY_COUNT);
     assert_eq!(ledger.reserve_next(KEY_COUNT + 1).unwrap(), KEY_COUNT + 2);
+    for index in 0..=MAX_ADMITTED_QUERY_KEYS {
+        assert!(ledger.accept(&format!("unissued:{index}"), u32::MAX).unwrap());
+    }
+    assert_eq!(ledger.max_sequence().unwrap(), KEY_COUNT + 2);
+    assert_eq!(ledger.reserve_next(0).unwrap(), KEY_COUNT + 3);
 }
 
 #[test]
@@ -62,6 +67,13 @@ fn reopening_skips_every_sequence_issued_before_shutdown() {
 fn admitted_sequences_remain_rejected_after_reopening() {
     let directory = tempfile::tempdir().unwrap();
     let mut first = JobSequenceLedger::open(directory.path()).unwrap();
+    for _ in 0..10 {
+        first.reserve_next(0).unwrap();
+    }
+    assert!(matches!(
+        first.accept("repository:unissued", u32::MAX),
+        Err(shared_errors::Error::Validation { .. })
+    ));
     assert!(first.accept("repository:key", 9).unwrap());
     drop(first);
 
@@ -77,6 +89,13 @@ fn admitted_sequences_remain_rejected_after_reopening() {
 fn window_keys_are_bounded_and_pruned_sequences_remain_rejected() {
     let directory = tempfile::tempdir().unwrap();
     let mut ledger = JobSequenceLedger::open(directory.path()).unwrap();
+    for _ in 0..MAX_ADMITTED_QUERY_KEYS + 3 {
+        ledger.reserve_next(0).unwrap();
+    }
+    assert!(matches!(
+        ledger.accept("window:unissued", u32::MAX),
+        Err(shared_errors::Error::Validation { .. })
+    ));
     for sequence in 1..=MAX_ADMITTED_QUERY_KEYS + 2 {
         assert!(ledger.accept(&format!("window:{sequence}"), sequence as u32).unwrap());
     }

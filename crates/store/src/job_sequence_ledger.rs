@@ -73,6 +73,7 @@ const HISTORY_MIGRATIONS: EmbeddedMigrations = embed_migrations!("ledger_migrati
 
 pub struct JobSequenceLedger {
     connection: RefCell<SqliteConnection>,
+    issued_only: bool,
     #[cfg(feature = "test-support")]
     fail_next_write: bool,
     #[cfg(feature = "test-support")]
@@ -84,14 +85,14 @@ impl JobSequenceLedger {
     pub fn new() -> Result<Self, Error> {
         let owned = tempfile::tempdir().map_err(store_err(OPEN, TABLE))?;
         let directory = owned.path().to_path_buf();
-        Self::open_in(&directory, Some(owned))
+        Self::open_in(&directory, Some(owned), false)
     }
 
     pub fn open(app_data_dir: &Path) -> Result<Self, Error> {
-        Self::open_in(&app_data_dir.join(LEDGER_DIRECTORY), None)
+        Self::open_in(&app_data_dir.join(LEDGER_DIRECTORY), None, true)
     }
 
-    fn open_in(directory: &Path, owned: Option<TempDir>) -> Result<Self, Error> {
+    fn open_in(directory: &Path, owned: Option<TempDir>, issued_only: bool) -> Result<Self, Error> {
         create_private_directory(directory)?;
         let database_path = directory.join(DATABASE_FILE);
         let history_path = directory.join(HISTORY_FILE);
@@ -138,6 +139,7 @@ impl JobSequenceLedger {
         })?;
         Ok(Self {
             connection: RefCell::new(connection),
+            issued_only,
             #[cfg(feature = "test-support")]
             fail_next_write: false,
             #[cfg(feature = "test-support")]
@@ -185,6 +187,15 @@ impl JobSequenceLedger {
         u32::try_from(sequence).map_err(store_err(READ, TABLE))
     }
 
+    pub fn validate_issued(&self, sequence: u32) -> Result<(), Error> {
+        if self.issued_only && (sequence == 0 || sequence > self.max_sequence()?) {
+            return Err(Error::Validation {
+                reason: "job sequence was not issued by this ledger".to_owned(),
+            });
+        }
+        Ok(())
+    }
+
     pub fn last_sequence(&self, query_key: &str) -> Result<Option<u32>, Error> {
         let mut connection = self.connection.try_borrow_mut().map_err(store_err(READ, TABLE))?;
         let sequence: Option<i64> = job_sequence_marks::table
@@ -204,6 +215,7 @@ impl JobSequenceLedger {
         }
         #[cfg(feature = "test-support")]
         let fail_write = std::mem::take(&mut self.fail_next_accept_write);
+        let issued_only = self.issued_only;
         write_transaction(self.connection.get_mut(), WRITE, TABLE, |connection| {
             let (rejection_floor, high_water): (i64, i64) = job_sequence_high_water::table
                 .filter(job_sequence_high_water::singleton.eq(HIGH_WATER_SINGLETON))
@@ -213,6 +225,11 @@ impl JobSequenceLedger {
                 ))
                 .first(connection)
                 .map_err(store_err(READ, TABLE))?;
+            if issued_only && (sequence == 0 || i64::from(sequence) > high_water) {
+                return Err(Error::Validation {
+                    reason: "job sequence was not issued by this ledger".to_owned(),
+                });
+            }
             if i64::from(sequence) <= rejection_floor {
                 return Ok(false);
             }
@@ -259,10 +276,7 @@ impl JobSequenceLedger {
                 .map_err(store_err(WRITE, TABLE))?;
                 diesel::update(job_sequence_high_water::table)
                     .filter(job_sequence_high_water::singleton.eq(HIGH_WATER_SINGLETON))
-                    .set((
-                        job_sequence_high_water::rejection_floor.eq(oldest),
-                        job_sequence_high_water::sequence.eq(high_water.max(oldest)),
-                    ))
+                    .set(job_sequence_high_water::rejection_floor.eq(oldest.min(high_water)))
                     .execute(connection)
                     .map_err(store_err(WRITE, TABLE))?;
             }

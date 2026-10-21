@@ -1203,6 +1203,7 @@ impl GitScheduler {
             .sequence_ledger
             .as_ref()
             .ok_or_else(|| invalid("job sequence ledger is missing"))?;
+        lock(ledger)?.validate_issued(job.sequence)?;
         if lock(ledger)?.last_sequence(&key)?.is_some_and(|sequence| sequence >= job.sequence) {
             return Err(stale_submission(kind, &job));
         }

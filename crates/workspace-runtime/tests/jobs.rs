@@ -1915,6 +1915,19 @@ async fn persistent_backend_sequence_is_seeded_from_app_data_ledger() {
         let scheduler =
             GitScheduler::new_persistent(SchedulerLimits::default(), &app_data_dir).unwrap();
         if session == "second" {
+            let unissued = JobId { query_key: "unissued-sequence".to_owned(), sequence: u32::MAX };
+            assert!(matches!(
+                scheduler
+                    .run(
+                        GitOperationKind::Read,
+                        Some(PathBuf::from(REPOSITORY)),
+                        Some(unissued),
+                        |_| Ok(())
+                    )
+                    .await,
+                Err(Error::Validation { .. })
+            ));
+            assert!(issue_job_sequence().unwrap() < u32::MAX);
             let prior = std::fs::read_to_string(app_data_dir.join("prior-sequence"))
                 .unwrap()
                 .parse::<u32>()

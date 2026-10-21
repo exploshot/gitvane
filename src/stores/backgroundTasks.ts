@@ -767,7 +767,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
           identity: sourceKey,
           disabled: () => !ownedRetry.available(),
           run: async () => { ownedRetry.run() },
-        } }, { toast })
+        } }, { toast, update: start.kind === 'indexing' })
     }
     const failure: BackgroundTaskFailure = {
       id: existing?.id ?? ++nextId, kind: start.kind, repoPath: start.repoPath ?? null, subject: start.subject ?? null,
@@ -849,7 +849,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       && item.text === message && item.detail === detail)) return
     messages.add({ key: JSON.stringify([start.kind, subject]),
       identity: { kind: start.kind, subject }, severity: 'warning',
-      source: BACKGROUND_TASK_COPY.label(start.kind, start.subject ?? null), text: message, detail })
+      source: BACKGROUND_TASK_COPY.label(start.kind, start.subject ?? null), text: message, detail }, { update: true })
   }
 
   function fail(id: BackgroundTaskId, message: string, retry: BackgroundTaskRetry | null,

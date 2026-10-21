@@ -208,7 +208,7 @@ function publishCheckEnrichmentDiagnostics(context: WorkspaceReview, headOid: st
         run: async () => {
           const tab = currentReviewTab(context)
           if (available() && tab !== null) await useReviewTabsStore().retryCheckEnrichment(tab.id, headOid)
-        } } })
+        } } }, { update: true })
   }
 }
 

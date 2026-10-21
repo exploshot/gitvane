@@ -2217,8 +2217,10 @@ describe('review analysis store', () => {
     finishProgress({ status: 'error', error: { code: 'transport', message: 'Second progress failure' } })
     await second
     expect(messages.items).toMatchObject([
-      { id, count: 1, failure: { code: 'store' }, text: 'First progress failure' },
-      { count: 1, failure: { code: 'transport' }, text: 'Second progress failure' },
+      { id, count: 1, failure: { code: 'store' }, text: REVIEW_ANALYSIS_COPY.storageFailed,
+        detail: 'First progress failure' },
+      { count: 1, failure: { code: 'transport' }, text: REVIEW_ANALYSIS_COPY.connectionFailed,
+        detail: 'Second progress failure' },
     ])
     await store.load(review, headOid, true)
     expect(messages.items).toHaveLength(0)
@@ -3528,8 +3530,10 @@ it('keeps changed page failure text separate while retaining its Background jobs
   expect(toastId).toBeDefined()
   await store.requestPage(REVIEW_FIRST_PAGE_ORDINAL, true)
   expect(messages.items).toMatchObject([
-    { id: messageId, count: 1, failure: { code: 'transport' }, text: 'Page transport failed' },
-    { count: 1, failure: { code: 'provider' }, text: 'Page provider failed' },
+    { id: messageId, count: 1, failure: { code: 'transport' }, text: REVIEW_ANALYSIS_COPY.connectionFailed,
+      detail: 'Page transport failed' },
+    { count: 1, failure: { code: 'provider' }, text: REVIEW_ANALYSIS_COPY.providerFailed,
+      detail: 'Page provider failed' },
   ])
   expect(messages.items[0]?.key).toBe(messageKey)
   expect(messages.items[1]?.key).not.toBe(messageKey)

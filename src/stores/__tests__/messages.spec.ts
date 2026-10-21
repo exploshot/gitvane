@@ -475,6 +475,33 @@ it('keeps a scoped failure separate when it returns outside the renewal window',
   expect(toasts.items).toMatchObject([{ message: input.text }])
 })
 
+it('updates one owned operation across wording and time without replacing another recovery', async () => {
+  vi.useFakeTimers()
+  const messages = useMessagesStore()
+  const original = vi.fn(async () => {})
+  const latest = vi.fn(async () => {})
+  const separate = vi.fn(async () => {})
+  const input = { key: 'history:repo', identity: { kind: 'indexing' as const, subject: '/repo' },
+    failure: { kind: 'indexing', repository: '/repo' }, severity: 'error' as const,
+    source: 'History' }
+  const id = messages.add({ ...input, text: 'Read failed',
+    action: { label: 'Retry', identity: input.key, run: original } }, { update: true })
+  vi.advanceTimersByTime(MESSAGE_DEDUPE_WINDOW_MS * 2)
+  messages.add({ ...input, text: 'Read refused',
+    action: { label: 'Retry', identity: input.key, run: latest } }, { update: true })
+  const separateId = messages.add({ ...input, text: 'Read refused',
+    action: { label: 'Retry', identity: 'other:repo', run: separate } }, { update: true })
+  expect(messages.items).toMatchObject([
+    { id, count: 2, text: 'Read refused', action: { identity: input.key } },
+    { count: 1, text: 'Read refused', action: { identity: 'other:repo' } },
+  ])
+  await messages.act(id)
+  await messages.act(separateId)
+  expect(original).not.toHaveBeenCalled()
+  expect(latest).toHaveBeenCalledOnce()
+  expect(separate).toHaveBeenCalledOnce()
+})
+
 it('journals a store error toast once with a typed source identity', () => {
   const toasts = useToastStore()
   const messages = useMessagesStore()

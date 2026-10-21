@@ -291,7 +291,7 @@ export const useProvidersStore = defineStore('providers', {
             : next.kind === 'credentialDenied' ? CREDENTIAL_STORE_COPY.denied : PROVIDER_COPY.operationFailed,
         detail: next.account.detail,
         action: { label: PROVIDER_COPY.retryAccounts, identity: key, run: () => this.loadAccounts() },
-      })
+      }, { update: true })
     },
     async loadAccounts(): Promise<void> {
       const request = ++this.accountLoadGeneration

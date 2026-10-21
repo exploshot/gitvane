@@ -72,6 +72,14 @@ function sameMessageAction(previous: MessageInput['action'], incoming: MessageIn
   return previous?.run === incoming?.run && previous?.disabled === incoming?.disabled
 }
 
+function sameOperationAction(previous: MessageInput['action'], incoming: MessageInput['action']): boolean {
+  if (previous?.label !== incoming?.label) return false
+  if (previous?.identity !== undefined || incoming?.identity !== undefined) {
+    return previous?.identity !== undefined && previous.identity === incoming?.identity
+  }
+  return previous?.run === incoming?.run
+}
+
 export function groupMessageRows(items: Message[]): MessageRow[] {
   const grouped: MessageRow[] = []
   for (const item of [...items].reverse()) {
@@ -161,7 +169,7 @@ export const useMessagesStore = defineStore('messages', () => {
     }
   })
 
-  function add(rawInput: MessageInput, options: { toast?: boolean } = {}): number {
+  function add(rawInput: MessageInput, options: { toast?: boolean; update?: boolean } = {}): number {
     const input = rawInput.failure?.code === REPOSITORY_METADATA_CHANGED_CODE
       ? { ...rawInput, text: MESSAGE_COPY.repositoryMetadataChanged, detail: undefined }
       : rawInput
@@ -169,20 +177,22 @@ export const useMessagesStore = defineStore('messages', () => {
     const timestamp = Date.now()
     const identity = failureIdentity(input)
     const scoped = input.identity !== undefined || input.failure !== undefined || input.severity === 'error'
-    const previous = items.value.find(item => (scoped
+    const previous = [...items.value].reverse().find(item => (scoped
       ? (item.identity.kind === identity.kind && item.identity.subject === identity.subject
           && sameFailureScope(item, input))
         || (input.identity === undefined && input.failure === undefined && item.ownerKey === input.key)
       : item.ownerKey === input.key)
-      && timestamp >= item.timestamp && timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS
+      && (options.update || timestamp >= item.timestamp && timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
       && item.severity === input.severity
       && item.source === input.source
-      && item.text === input.text
-      && sameMessageAction(item.action, input.action))
+      && (options.update || item.text === input.text)
+      && (options.update ? sameOperationAction(item.action, input.action)
+        : sameMessageAction(item.action, input.action)))
     if (previous !== undefined) {
       previous.count += 1
       previous.timestamp = timestamp
       previous.read = false
+      if (options.update) previous.text = input.text
       previous.detail = input.detail
       previous.failure = input.failure
       previous.action = input.action

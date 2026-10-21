@@ -324,7 +324,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
           severity: 'error', source: LOCAL_PULL_REQUEST_COPY.title, text: message, detail: details, action: {
           label: LOCAL_PULL_REQUEST_COPY.refresh, identity: messageKey,
           run: async () => { await this.load(repoPath) },
-        } }, { toast: false })
+        } }, { toast: false, update: true })
       }
       this.repoPath = repoPath
       this.loading = true

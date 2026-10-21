@@ -50,7 +50,7 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
     useMessagesStore().add({ key: identity.subject, identity,
       failure: { kind: 'issue-tracker', code, repository: failureScope(operation) },
       severity: 'error', source: copy.title, text: failure,
-      action: operation === 'load' ? { label: copy.retry, run: load } : undefined })
+      action: operation === 'load' ? { label: copy.retry, run: load } : undefined }, { update: true })
   }
   function dismissIssueTrackerFailure(operation: IssueTrackerOperation, subject: string | null = null): void {
     useMessagesStore().dismissIdentity(failureIdentity(operation, subject),

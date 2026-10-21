@@ -67,7 +67,7 @@ export const useLocalCloneStore = defineStore('localClone', {
         if (result.status === 'error') {
           useMessagesStore().add({ key: DESTINATION_PICKER_FAILURE_KEY,
             identity: { kind: 'message', subject: DESTINATION_PICKER_FAILURE_KEY }, severity: 'error',
-            source: CLONE_MODAL_COPY.title, text: result.error.message })
+            source: CLONE_MODAL_COPY.title, text: result.error.message }, { update: true })
           return null
         }
         useMessagesStore().dismissKey(DESTINATION_PICKER_FAILURE_KEY)
@@ -75,7 +75,7 @@ export const useLocalCloneStore = defineStore('localClone', {
       } catch (reason: unknown) {
         if (isCurrent()) useMessagesStore().add({ key: DESTINATION_PICKER_FAILURE_KEY,
           identity: { kind: 'message', subject: DESTINATION_PICKER_FAILURE_KEY }, severity: 'error',
-          source: CLONE_MODAL_COPY.title, text: errorMessage(reason, CLONE_MODAL_COPY.browseFailed) })
+          source: CLONE_MODAL_COPY.title, text: errorMessage(reason, CLONE_MODAL_COPY.browseFailed) }, { update: true })
         return null
       }
     },

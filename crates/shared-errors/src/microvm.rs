@@ -57,6 +57,79 @@ pub enum MicroVmStage {
     Reconcile,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum VzOperation {
+    Configure,
+    Start,
+    Pause,
+    Resume,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum VzErrorDomain {
+    Virtualization,
+    Cocoa,
+    Posix,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum GuestBootStage {
+    Devtmpfs,
+    Proc,
+    RootReadOnly,
+    Sysfs,
+    Cgroup,
+    Loopback,
+    RunTmpfs,
+    TmpTmpfs,
+    RuntimeDirectory,
+    WorktreeVirtiofs,
+    Services,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum GuestBootEvent {
+    Init(GuestBootStage),
+    InitFailed(GuestBootStage),
+    TaskStarted,
+    TaskListening,
+    TaskFailed,
+    KernelPanic,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum MicroVmFailureCause {
+    VzError {
+        operation: VzOperation,
+        domain: VzErrorDomain,
+        code: i64,
+        console_tail: Vec<GuestBootEvent>,
+    },
+    VzCallbackTimeout {
+        operation: VzOperation,
+        console_tail: Vec<GuestBootEvent>,
+    },
+    VzCallbackDisconnected {
+        operation: VzOperation,
+        console_tail: Vec<GuestBootEvent>,
+    },
+    GuestReadyTimeout {
+        console_tail: Vec<GuestBootEvent>,
+    },
+    VmStopped {
+        console_tail: Vec<GuestBootEvent>,
+    },
+    VmStateError {
+        console_tail: Vec<GuestBootEvent>,
+    },
+}
+
 impl fmt::Display for MicroVmStage {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {

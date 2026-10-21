@@ -573,7 +573,11 @@ impl RunHandle {
                         Err(error) => return Err(error),
                     };
                     if teardown.session_id != session_id {
-                        return Err(Error::MicroVmFailed { stage: MicroVmStage::Stop, session_id });
+                        return Err(Error::MicroVmFailed {
+                            stage: MicroVmStage::Stop,
+                            session_id,
+                            cause: None,
+                        });
                     }
                     let verdict = if teardown.guest_stopped
                         && teardown.sidecars_reaped

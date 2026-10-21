@@ -26,7 +26,10 @@ use objc2_virtualization::{
 };
 use rustix::fs::{RenameFlags, renameat_with};
 use sha2::{Digest, Sha256};
-use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
+use shared_errors::{
+    Error, GuestBootEvent, GuestBootStage, MicroVmFailureCause, MicroVmRefusal, MicroVmSessionId,
+    MicroVmStage, Result, VzErrorDomain, VzOperation,
+};
 use shared_types::microvm::GuestExit;
 use tempfile::TempDir;
 
@@ -56,6 +59,7 @@ const TEMPLATE_SCRATCH: &str = "scratch.raw";
 const TEMPLATE_STATE: &str = "state.vzvmsave";
 const CONSOLE_READ_BYTES: usize = 4096;
 const GUEST_READY_MARKER: &[u8] = b"gitvane-service: task listening";
+const BOOT_EVENT_LIMIT: usize = 12;
 const MIN_SAVE_RESTORE_DARWIN_MAJOR: u32 = 23;
 const SNAPSHOT_MACOS_CONFIG_DOMAIN: &[u8] = b"gitvane-virtualization-framework-layout-v2\0";
 
@@ -64,6 +68,118 @@ enum VmOperation {
     Start,
     Pause,
     Resume,
+}
+
+impl VmOperation {
+    fn diagnostic(self) -> VzOperation {
+        match self {
+            Self::Start => VzOperation::Start,
+            Self::Pause => VzOperation::Pause,
+            Self::Resume => VzOperation::Resume,
+        }
+    }
+}
+
+fn guest_init_stage(value: &str) -> Option<GuestBootStage> {
+    match value {
+        "devtmpfs" => Some(GuestBootStage::Devtmpfs),
+        "proc" => Some(GuestBootStage::Proc),
+        "root-read-only" => Some(GuestBootStage::RootReadOnly),
+        "sysfs" => Some(GuestBootStage::Sysfs),
+        "cgroup" => Some(GuestBootStage::Cgroup),
+        "loopback" => Some(GuestBootStage::Loopback),
+        "run-tmpfs" => Some(GuestBootStage::RunTmpfs),
+        "tmp-tmpfs" => Some(GuestBootStage::TmpTmpfs),
+        "runtime-directory" => Some(GuestBootStage::RuntimeDirectory),
+        "worktree-virtiofs" => Some(GuestBootStage::WorktreeVirtiofs),
+        "services" => Some(GuestBootStage::Services),
+        _ => None,
+    }
+}
+
+fn guest_boot_events(tail: &[u8]) -> Vec<GuestBootEvent> {
+    let mut events = Vec::new();
+    for line in tail.split(|byte| *byte == b'\n') {
+        let Ok(line) = std::str::from_utf8(line) else { continue };
+        let line = line.trim_end_matches('\r');
+        let event = if let Some(stage) = line.strip_prefix("gitvane-init: ") {
+            guest_init_stage(stage).map(GuestBootEvent::Init).or_else(|| {
+                stage
+                    .strip_prefix("failed at ")
+                    .and_then(|stage| stage.split_once(" (exit "))
+                    .and_then(|(stage, _)| guest_init_stage(stage))
+                    .map(GuestBootEvent::InitFailed)
+            })
+        } else {
+            match line {
+                "gitvane-service: task start" => Some(GuestBootEvent::TaskStarted),
+                "gitvane-service: task listening" => Some(GuestBootEvent::TaskListening),
+                _ if line.starts_with("gitvane-service: task failure ") => {
+                    Some(GuestBootEvent::TaskFailed)
+                }
+                _ if line.starts_with("Kernel panic -") => Some(GuestBootEvent::KernelPanic),
+                _ => None,
+            }
+        };
+        if let Some(event) = event {
+            if events.len() == BOOT_EVENT_LIMIT {
+                events.remove(0);
+            }
+            events.push(event);
+        }
+    }
+    events
+}
+
+fn guest_ready_failure(
+    tail: &[u8],
+    stopped: bool,
+    state_error: bool,
+    timed_out: bool,
+) -> Option<MicroVmFailureCause> {
+    if state_error {
+        return Some(MicroVmFailureCause::VmStateError { console_tail: guest_boot_events(tail) });
+    }
+    if stopped {
+        return Some(MicroVmFailureCause::VmStopped { console_tail: guest_boot_events(tail) });
+    }
+    if tail.windows(GUEST_READY_MARKER.len()).any(|part| part == GUEST_READY_MARKER) {
+        return None;
+    }
+    if timed_out {
+        return Some(MicroVmFailureCause::GuestReadyTimeout {
+            console_tail: guest_boot_events(tail),
+        });
+    }
+    None
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn guest_ready_failure_for_test(
+    tail: &[u8],
+    stopped: bool,
+    state_error: bool,
+    timed_out: bool,
+) -> Option<MicroVmFailureCause> {
+    guest_ready_failure(tail, stopped, state_error, timed_out)
+}
+
+fn vz_error_domain(value: &str) -> VzErrorDomain {
+    match value {
+        "VZErrorDomain" => VzErrorDomain::Virtualization,
+        "NSCocoaErrorDomain" => VzErrorDomain::Cocoa,
+        "NSPOSIXErrorDomain" => VzErrorDomain::Posix,
+        _ => VzErrorDomain::Other,
+    }
+}
+
+fn missing_entitlement(error: &NSError) -> bool {
+    error.localizedDescription().to_string().to_ascii_lowercase().contains("entitlement")
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn guest_boot_events_for_test(tail: &[u8]) -> Vec<GuestBootEvent> {
+    guest_boot_events(tail)
 }
 
 enum TemplateState {
@@ -251,7 +367,10 @@ impl VzActor {
                 let result = if error.is_null() {
                     Ok(())
                 } else {
-                    Err(unsafe { (&*error).localizedDescription().to_string() })
+                    let error = unsafe { &*error };
+                    let domain = vz_error_domain(&error.domain().to_string());
+                    let entitlement = missing_entitlement(error);
+                    Err((domain, error.code() as i64, entitlement))
                 };
                 let _ = tx.send(result);
             });
@@ -263,15 +382,31 @@ impl VzActor {
                 }
             }
         });
-        match rx
-            .recv_timeout(BOOT_TIMEOUT)
-            .map_err(|_| failure(MicroVmStage::Boot, &self.session_id))?
-        {
-            Ok(()) => Ok(()),
-            Err(description) if description.to_ascii_lowercase().contains("entitlement") => {
+        match rx.recv_timeout(BOOT_TIMEOUT) {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err((_, _, true))) => {
                 Err(refusal(MicroVmStage::Boot, MicroVmRefusal::MissingEntitlement))
             }
-            Err(_) => Err(failure(MicroVmStage::Boot, &self.session_id)),
+            Ok(Err((domain, code, false))) => {
+                Err(self.boot_failure(MicroVmFailureCause::VzError {
+                    operation: operation.diagnostic(),
+                    domain,
+                    code,
+                    console_tail: self.console_events()?,
+                }))
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                Err(self.boot_failure(MicroVmFailureCause::VzCallbackTimeout {
+                    operation: operation.diagnostic(),
+                    console_tail: self.console_events()?,
+                }))
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                Err(self.boot_failure(MicroVmFailureCause::VzCallbackDisconnected {
+                    operation: operation.diagnostic(),
+                    console_tail: self.console_events()?,
+                }))
+            }
         }
     }
 
@@ -279,13 +414,35 @@ impl VzActor {
         let deadline = Instant::now() + BOOT_TIMEOUT;
         loop {
             let tail = self.console_tail.snapshot()?;
+            let state = self.state().map_err(|_| {
+                self.boot_failure(MicroVmFailureCause::VmStateError {
+                    console_tail: guest_boot_events(&tail),
+                })
+            })?;
+            if let Some(cause) = guest_ready_failure(
+                &tail,
+                state == VZVirtualMachineState::Stopped,
+                state == VZVirtualMachineState::Error,
+                Instant::now() >= deadline,
+            ) {
+                return Err(self.boot_failure(cause));
+            }
             if tail.windows(GUEST_READY_MARKER.len()).any(|part| part == GUEST_READY_MARKER) {
                 return Ok(());
             }
-            if Instant::now() >= deadline || self.state()? == VZVirtualMachineState::Stopped {
-                return Err(failure(MicroVmStage::Boot, &self.session_id));
-            }
             std::thread::sleep(POLL_INTERVAL);
+        }
+    }
+
+    fn console_events(&self) -> Result<Vec<GuestBootEvent>> {
+        self.console_tail.snapshot().map(|tail| guest_boot_events(&tail))
+    }
+
+    fn boot_failure(&self, cause: MicroVmFailureCause) -> Error {
+        Error::MicroVmFailed {
+            stage: MicroVmStage::Boot,
+            session_id: self.session_id.clone(),
+            cause: Some(cause),
         }
     }
 
@@ -988,10 +1145,19 @@ fn configure(
         config.setNetworkDevices(&NSArray::<VZNetworkDeviceConfiguration>::from_slice(&[]));
     }
     unsafe { config.validateWithError() }.map_err(|error| {
-        if error.localizedDescription().to_string().to_ascii_lowercase().contains("entitlement") {
+        if missing_entitlement(&error) {
             refusal(MicroVmStage::Boot, MicroVmRefusal::MissingEntitlement)
         } else {
-            failure(MicroVmStage::Boot, session_id)
+            Error::MicroVmFailed {
+                stage: MicroVmStage::Boot,
+                session_id: session_id.clone(),
+                cause: Some(MicroVmFailureCause::VzError {
+                    operation: VzOperation::Configure,
+                    domain: vz_error_domain(&error.domain().to_string()),
+                    code: error.code() as i64,
+                    console_tail: Vec::new(),
+                }),
+            }
         }
     })?;
     let (console_input, console_output) =
@@ -1005,7 +1171,7 @@ fn file_url(path: &Path, session_id: &MicroVmSessionId) -> Result<Retained<NSURL
 }
 
 fn failure(stage: MicroVmStage, session_id: &MicroVmSessionId) -> Error {
-    Error::MicroVmFailed { stage, session_id: session_id.clone() }
+    Error::MicroVmFailed { stage, session_id: session_id.clone(), cause: None }
 }
 
 fn refusal(stage: MicroVmStage, reason: MicroVmRefusal) -> Error {

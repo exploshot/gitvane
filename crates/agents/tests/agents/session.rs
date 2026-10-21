@@ -95,7 +95,11 @@ impl BackendDriver for DelayedTaskListener {
     fn connect_vsock(&self, _port: u32) -> Result<Box<dyn VmStream>> {
         let attempt = self.attempts.fetch_add(1, Ordering::SeqCst);
         if attempt < 2 {
-            Err(Error::MicroVmFailed { stage: MicroVmStage::Stream, session_id: session_id() })
+            Err(Error::MicroVmFailed {
+                stage: MicroVmStage::Stream,
+                session_id: session_id(),
+                cause: None,
+            })
         } else {
             Ok(Box::new(Cursor::new(Vec::new())))
         }
@@ -1949,6 +1953,7 @@ impl BackendDriver for FakeDriver {
             return Err(Error::MicroVmFailed {
                 stage: MicroVmStage::Stream,
                 session_id: session_id(),
+                cause: None,
             });
         }
         Ok(Some(b"guest startup console".to_vec()))
@@ -1973,7 +1978,11 @@ impl BackendDriver for FakeDriver {
     fn stop(&self, _grace: Duration) -> Result<GuestExit> {
         self.log.lock().expect("log").push("backend_stop");
         if self.stop_fails.load(Ordering::Acquire) {
-            Err(Error::MicroVmFailed { stage: MicroVmStage::Stop, session_id: session_id() })
+            Err(Error::MicroVmFailed {
+                stage: MicroVmStage::Stop,
+                session_id: session_id(),
+                cause: None,
+            })
         } else {
             Ok(GuestExit::Code { code: 0 })
         }
@@ -2169,6 +2178,7 @@ impl SessionRecords for FakeRecords {
                 return Err(Error::MicroVmFailed {
                     stage: MicroVmStage::Preflight,
                     session_id: record.session.session_id,
+                    cause: None,
                 });
             }
             records.lock().expect("records").push(MicroVmRecord {
@@ -2354,6 +2364,7 @@ impl SessionGateway for FakeGateway {
                 return Err(Error::MicroVmFailed {
                     stage: MicroVmStage::Egress,
                     session_id: session,
+                    cause: None,
                 });
             }
             let allowed =
@@ -2628,6 +2639,7 @@ impl GuestTransport for FakeTransport {
             return Err(Error::MicroVmFailed {
                 stage: MicroVmStage::Stream,
                 session_id: frame.session_id().clone(),
+                cause: None,
             });
         }
         if frame.channel() == GuestChannel::Egress {
@@ -2783,6 +2795,7 @@ impl GuestTransport for FakeTransport {
             return Err(Error::MicroVmFailed {
                 stage: MicroVmStage::Stream,
                 session_id: session_id(),
+                cause: None,
             });
         }
         Ok(())
@@ -2794,6 +2807,7 @@ impl GuestTransport for FakeTransport {
             return Err(Error::MicroVmFailed {
                 stage: MicroVmStage::Stop,
                 session_id: session_id(),
+                cause: None,
             });
         }
         Ok(())

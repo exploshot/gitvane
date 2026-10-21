@@ -517,6 +517,7 @@ impl PreviewGuest for MicroVmPreviewGuest {
             Some(false) => Err(Error::MicroVmFailed {
                 stage: MicroVmStage::Stream,
                 session_id: self.id.clone(),
+                cause: None,
             }),
         }
     }
@@ -575,6 +576,7 @@ fn launch_tasks(
                 return Err(Error::MicroVmFailed {
                     stage: MicroVmStage::Stream,
                     session_id: id.clone(),
+                    cause: None,
                 });
             }
             _ => {}
@@ -627,6 +629,7 @@ fn launch_tasks(
         .map_err(|_| Error::MicroVmFailed {
             stage: MicroVmStage::Stream,
             session_id: id.clone(),
+            cause: None,
         })?;
     Ok(reader)
 }

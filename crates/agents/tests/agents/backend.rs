@@ -23,6 +23,8 @@ use agents::microvm::session::{DevicePlanRequest, SessionArtifactFiles, SessionA
 use agents::microvm::task_protocol::MAX_PROCESS_CAP;
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage};
+#[cfg(target_os = "macos")]
+use shared_errors::{GuestBootEvent, GuestBootStage, MicroVmFailureCause};
 use shared_types::microvm::{GuestArchitecture, GuestExit};
 use shared_types::preview::{GuestLiveness, PreviewGuestLimits};
 use std::fs;
@@ -885,6 +887,63 @@ fn guest_boot_contract_matches_native_device_plan() {
     assert!(task_service.lines().any(|line| line == format!("#define TASK_PORT {RELAY_PORT}")));
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_boot_console_keeps_only_typed_allowlisted_tail_events() {
+    use agents::microvm::backend::macos_guest_boot_events_for_test;
+
+    let secret = "token=/private/secret";
+    let console = format!(
+        "gitvane-init: proc\n{secret}\ngitvane-init: worktree-virtiofs\n\
+         gitvane-service: task start\ngitvane-service: task failure 9 {secret}\n\
+         gitvane-service: task listening\n"
+    );
+    let events = macos_guest_boot_events_for_test(console.as_bytes());
+    assert_eq!(
+        events,
+        vec![
+            GuestBootEvent::Init(GuestBootStage::Proc),
+            GuestBootEvent::Init(GuestBootStage::WorktreeVirtiofs),
+            GuestBootEvent::TaskStarted,
+            GuestBootEvent::TaskFailed,
+            GuestBootEvent::TaskListening,
+        ]
+    );
+    assert!(!format!("{events:?}").contains(secret));
+    assert!(macos_guest_boot_events_for_test(secret.as_bytes()).is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_guest_ready_failure_distinguishes_stop_state_and_timeout() {
+    use agents::microvm::backend::macos_guest_ready_failure_for_test;
+
+    let ready = b"gitvane-service: task listening\n";
+    let pending = b"gitvane-service: task start\n";
+    assert_eq!(
+        macos_guest_ready_failure_for_test(ready, true, false, false),
+        Some(MicroVmFailureCause::VmStopped { console_tail: vec![GuestBootEvent::TaskListening] })
+    );
+    assert_eq!(
+        macos_guest_ready_failure_for_test(ready, false, true, false),
+        Some(MicroVmFailureCause::VmStateError {
+            console_tail: vec![GuestBootEvent::TaskListening],
+        })
+    );
+    assert_eq!(
+        macos_guest_ready_failure_for_test(pending, false, false, true),
+        Some(MicroVmFailureCause::GuestReadyTimeout {
+            console_tail: vec![GuestBootEvent::TaskStarted],
+        })
+    );
+    assert_eq!(macos_guest_ready_failure_for_test(ready, false, false, true), None);
+    assert_eq!(macos_guest_ready_failure_for_test(pending, false, false, false), None);
+    assert_ne!(
+        macos_guest_ready_failure_for_test(ready, true, false, false),
+        macos_guest_ready_failure_for_test(ready, false, false, false)
+    );
+}
+
 #[test]
 fn guest_image_installs_init_applet_and_reports_task_service_lifecycle() {
     let image = include_str!("../../../../nix/agent-guest-image.nix");
@@ -1381,7 +1440,11 @@ impl BackendDriver for FakeDriver {
         Box::pin(async move {
             let session_id = MicroVmSessionId::try_from(SESSION_ID.to_owned())?;
             let outcome = *self.outcome.lock().expect("lock");
-            outcome.ok_or(Error::MicroVmFailed { stage: MicroVmStage::Stop, session_id })
+            outcome.ok_or(Error::MicroVmFailed {
+                stage: MicroVmStage::Stop,
+                session_id,
+                cause: None,
+            })
         })
     }
 

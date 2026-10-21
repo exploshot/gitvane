@@ -20,7 +20,8 @@ pub use agent_tooling::AgentToolingRejection;
 pub mod microvm;
 pub mod sidecar_manifest;
 pub use microvm::{
-    GuestImageProbeFailure, MicroVmRefusal, MicroVmSessionId, MicroVmStage, TeardownResidue,
+    GuestBootEvent, GuestBootStage, GuestImageProbeFailure, MicroVmFailureCause, MicroVmRefusal,
+    MicroVmSessionId, MicroVmStage, TeardownResidue, VzErrorDomain, VzOperation,
 };
 pub use sidecar_manifest::SidecarManifestError;
 pub mod branch_hygiene;
@@ -194,8 +195,12 @@ pub enum Error {
     HistoryIndexRetry { reason: HistoryIndexRetry },
     #[error("microVM refused at {stage}: {reason}")]
     MicroVmRefused { stage: MicroVmStage, reason: MicroVmRefusal },
-    #[error("microVM failed at {stage} for session {session_id}")]
-    MicroVmFailed { stage: MicroVmStage, session_id: MicroVmSessionId },
+    #[error("microVM failed at {stage} for session {session_id}: {cause:?}")]
+    MicroVmFailed {
+        stage: MicroVmStage,
+        session_id: MicroVmSessionId,
+        cause: Option<MicroVmFailureCause>,
+    },
     #[error("microVM teardown failed for session {session_id}")]
     MicroVmTeardown { session_id: MicroVmSessionId, residue: Vec<TeardownResidue> },
     #[error("agent run refused: {reason}")]

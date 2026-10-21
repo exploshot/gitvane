@@ -2351,7 +2351,7 @@ static int serve_task(int listener, int channel, int input_channel, uint8_t *byt
     close(listener);
     report_step("serving request");
     int result;
-    if (prepare_runtime_mount() != 0) {
+    if (prepare_runtime_mount() != 0 || recover_agent_overlays() != 0) {
         uint64_t started_ms;
         result = monotonic_ms(&started_ms) == 0
             ? send_frame(channel, OVERLAY_FAILED_FRAME, OVERLAY_FAILED_FRAME_BYTES,
@@ -2671,7 +2671,6 @@ int main(int argc, char **argv)
     }
     if (argc != 1) { return 2; }
     if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) { return 1; }
-    if (recover_agent_overlays() != 0) { return 1; }
     int listener = socket(AF_VSOCK, SOCK_STREAM, 0);
     if (listener < 0) { return 1; }
     struct sockaddr_vm address = {

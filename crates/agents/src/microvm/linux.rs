@@ -1962,5 +1962,5 @@ pub fn child_spawn_error(
     }
 }
 fn failed(stage: MicroVmStage, session_id: &MicroVmSessionId) -> Error {
-    Error::MicroVmFailed { stage, session_id: session_id.clone() }
+    Error::MicroVmFailed { stage, session_id: session_id.clone(), cause: None }
 }

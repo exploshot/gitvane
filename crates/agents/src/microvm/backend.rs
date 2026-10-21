@@ -69,7 +69,11 @@ impl ConsoleTail {
     }
 
     fn failed(&self) -> Error {
-        Error::MicroVmFailed { stage: MicroVmStage::Stream, session_id: self.session_id.clone() }
+        Error::MicroVmFailed {
+            stage: MicroVmStage::Stream,
+            session_id: self.session_id.clone(),
+            cause: None,
+        }
     }
 }
 
@@ -382,6 +386,7 @@ impl DevicePlan {
             let source = source.try_clone().map_err(|_| Error::MicroVmFailed {
                 stage: MicroVmStage::Boot,
                 session_id: spec.session_id.clone(),
+                cause: None,
             })?;
             (source, source_digest)
         } else {
@@ -539,8 +544,11 @@ pub(crate) fn disk_digest(
     file: &File,
     session_id: &MicroVmSessionId,
 ) -> Result<[u8; SHA256_BYTES]> {
-    let failed =
-        || Error::MicroVmFailed { stage: MicroVmStage::Boot, session_id: session_id.clone() };
+    let failed = || Error::MicroVmFailed {
+        stage: MicroVmStage::Boot,
+        session_id: session_id.clone(),
+        cause: None,
+    };
     let length = file.metadata().map_err(|_| failed())?.len();
     let mut digest = Sha256::new();
     let mut offset = 0;
@@ -567,6 +575,7 @@ pub(crate) fn restore_scratch_source(plan: &DevicePlan) -> Result<()> {
         return Err(Error::MicroVmFailed {
             stage: MicroVmStage::Boot,
             session_id: plan.session_id().clone(),
+            cause: None,
         });
     }
     Ok(())
@@ -577,8 +586,11 @@ fn pin_scratch_source(
     path: &Path,
     session_id: &MicroVmSessionId,
 ) -> Result<(File, [u8; SHA256_BYTES])> {
-    let failed =
-        || Error::MicroVmFailed { stage: MicroVmStage::Boot, session_id: session_id.clone() };
+    let failed = || Error::MicroVmFailed {
+        stage: MicroVmStage::Boot,
+        session_id: session_id.clone(),
+        cause: None,
+    };
     let parent = path.parent().ok_or_else(failed)?;
     let original = disk_digest(source, session_id)?;
     let pinned = tempfile::tempfile_in(parent).map_err(|_| failed())?;
@@ -641,8 +653,11 @@ pub(crate) fn copy_sparse(
     destination: &File,
     session_id: &MicroVmSessionId,
 ) -> Result<()> {
-    let failed =
-        || Error::MicroVmFailed { stage: MicroVmStage::Boot, session_id: session_id.clone() };
+    let failed = || Error::MicroVmFailed {
+        stage: MicroVmStage::Boot,
+        session_id: session_id.clone(),
+        cause: None,
+    };
     let length = source.metadata().map_err(|_| failed())?.len();
     destination.set_len(0).map_err(|_| failed())?;
     destination.set_len(length).map_err(|_| failed())?;
@@ -852,6 +867,21 @@ pub fn prepare_macos_template_storage_for_test(
 #[cfg(all(feature = "test-support", target_os = "macos"))]
 pub fn macos_snapshot_for_plan_for_test(plan: &DevicePlan) -> Result<Option<PathBuf>> {
     super::macos::snapshot_for_plan_for_test(plan)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_guest_boot_events_for_test(tail: &[u8]) -> Vec<shared_errors::GuestBootEvent> {
+    super::macos::guest_boot_events_for_test(tail)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_guest_ready_failure_for_test(
+    tail: &[u8],
+    stopped: bool,
+    state_error: bool,
+    timed_out: bool,
+) -> Option<shared_errors::MicroVmFailureCause> {
+    super::macos::guest_ready_failure_for_test(tail, stopped, state_error, timed_out)
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]

@@ -129,6 +129,7 @@ impl BackendDriver for ProbeDriver {
             return Err(Error::MicroVmFailed {
                 stage: MicroVmStage::Stream,
                 session_id: self.session.clone(),
+                cause: None,
             });
         }
         Ok(Box::new(ProbeStream {

@@ -1635,8 +1635,14 @@ impl StartupGuard {
             let result = guard.settle(false).await;
             let _ = sender.send(result);
         });
-        receiver.await.map_err(|_| failed(MicroVmStage::Reconcile, &id))??;
-        Err(error)
+        let cleanup = receiver
+            .await
+            .map_err(|_| failed(MicroVmStage::Reconcile, &id))
+            .and_then(|result| result);
+        match cleanup {
+            Ok(()) => Err(error),
+            Err(cleanup) => Err(error.with_cleanup(cleanup)),
+        }
     }
 
     async fn settle(mut self, cancelled: bool) -> Result<()> {
@@ -3706,7 +3712,7 @@ fn refused(stage: MicroVmStage, reason: MicroVmRefusal) -> Error {
 }
 
 fn failed(stage: MicroVmStage, session_id: &MicroVmSessionId) -> Error {
-    Error::MicroVmFailed { stage, session_id: session_id.clone() }
+    Error::MicroVmFailed { stage, session_id: session_id.clone(), cause: None }
 }
 
 pub struct NativeSessionBackend;

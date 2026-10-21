@@ -155,7 +155,7 @@ impl fmt::Display for MeasurementError {
                     }
                 }
                 if let Some(bytes) = console_tail {
-                    write!(formatter, "; guest console tail: {}", String::from_utf8_lossy(bytes))?;
+                    write!(formatter, "; guest console tail bytes: {}", bytes.len())?;
                 }
                 Ok(())
             }

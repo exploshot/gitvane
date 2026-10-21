@@ -423,7 +423,8 @@ fn failed_live_boot_discards_the_owned_scratch_layer() {
     let layer = ScratchLayer::create(&session_id, &root, &base, quota()).expect("scratch layer");
     let scratch = layer.scratch_path();
     assert!(scratch.is_file());
-    let failed = Error::MicroVmFailed { stage: shared_errors::MicroVmStage::Boot, session_id };
+    let failed =
+        Error::MicroVmFailed { stage: shared_errors::MicroVmStage::Boot, session_id, cause: None };
     assert!(matches!(
         live_guest::settle_boot::<()>(layer, Err(failed)),
         Err(Error::MicroVmFailed { .. })

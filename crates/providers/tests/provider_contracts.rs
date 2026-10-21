@@ -257,7 +257,8 @@ async fn single_issue_endpoints_read_closed_issues_and_complete_details() {
     ]);
     let github =
         GithubAdapter::new(client(github_scope.clone(), github_transport.clone())).unwrap();
-    let github_issue = github.issue(&identity(&github_scope), 973).await.unwrap();
+    let github_issue =
+        github.reference_issue(&identity(&github_scope), 973).await.unwrap().unwrap();
     assert_eq!(github_issue.state, shared_types::provider::ProviderRequestState::Closed);
     assert_eq!(github_issue.assignee.as_deref(), Some("reviewer"));
     let github_details = github_issue.details.as_ref().unwrap();
@@ -305,7 +306,7 @@ async fn single_issue_endpoints_read_closed_issues_and_complete_details() {
     ]);
     let gitlab =
         GitlabAdapter::new(client(gitlab_scope.clone(), gitlab_transport.clone())).unwrap();
-    let gitlab_issue = gitlab.issue(&identity(&gitlab_scope), 973).await.unwrap();
+    let gitlab_issue = gitlab.reference_issue(&identity(&gitlab_scope), 973).await.unwrap();
     assert_eq!(gitlab_issue.state, shared_types::provider::ProviderRequestState::Closed);
     assert_eq!(gitlab_issue.assignee.as_deref(), Some("reviewer"));
     let gitlab_details = gitlab_issue.details.as_ref().unwrap();
@@ -357,21 +358,28 @@ async fn github_number_classifies_a_pull_request_before_reading_its_detail() {
 }
 
 #[tokio::test]
-async fn github_number_reads_an_issue_without_detail_pages() {
+async fn github_number_reads_an_issue_with_complete_details() {
     let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
     let transport = ScriptedTransport::new(vec![
         response(github_repository(scope.instance())),
         response(json!({"number":7,"state":"open","title":"Fix issue","user":{"login":"alice"},
             "html_url":"https://github.com/group/project/issues/7"})),
+        response(
+            json!([{"body":"Hover comment","user":{"login":"reviewer"},"created_at":"2026-10-07T09:30:00Z"}]),
+        ),
+        response(json!([])),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     let issue = adapter.reference_issue(&identity(&scope), 7).await.unwrap().unwrap();
     assert_eq!(issue.number, 7);
     assert_eq!(issue.title, "Fix issue");
-    transport.assert_exhausted(2);
+    assert_eq!(issue.details.as_ref().unwrap().comments.as_ref().unwrap()[0].body, "Hover comment");
+    transport.assert_exhausted(4);
     let requests = transport.requests.lock().unwrap();
-    assert_eq!(requests.len(), 2);
+    assert_eq!(requests.len(), 4);
     assert_eq!(requests[1].url().path(), "/repos/group/project/issues/7");
+    assert_eq!(requests[2].url().path(), "/repos/group/project/issues/7/comments");
+    assert_eq!(requests[3].url().path(), "/repos/group/project/issues/7/timeline");
 }
 
 #[tokio::test]
@@ -414,17 +422,27 @@ async fn gitlab_issue_and_merge_request_numbers_use_distinct_endpoints() {
     let transport = ScriptedTransport::new(vec![
         response(json!({"iid":7,"state":"opened","title":"Issue","author":{"username":"alice"},
             "web_url":"https://gitlab.com/group/project/-/issues/7"})),
+        response(
+            json!([{"body":"Hover comment","author":{"username":"reviewer"},"created_at":"2026-10-07T09:30:00Z"}]),
+        ),
+        response(json!([])),
+        response(json!([])),
         response(gitlab_merge(scope.instance())),
     ]);
     let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     let repository = identity(&scope);
-    assert_eq!(adapter.reference_issue(&repository, 7).await.unwrap().title, "Issue");
+    let issue = adapter.reference_issue(&repository, 7).await.unwrap();
+    assert_eq!(issue.title, "Issue");
+    assert_eq!(issue.details.as_ref().unwrap().comments.as_ref().unwrap()[0].body, "Hover comment");
     assert_eq!(adapter.change_request(&repository, 7).await.unwrap().title, "Review");
-    transport.assert_exhausted(2);
+    transport.assert_exhausted(5);
     let requests = transport.requests.lock().unwrap();
-    assert_eq!(requests.len(), 2);
+    assert_eq!(requests.len(), 5);
     assert_eq!(requests[0].url().path(), "/api/v4/projects/42/issues/7");
-    assert_eq!(requests[1].url().path(), "/api/v4/projects/42/merge_requests/7");
+    assert_eq!(requests[1].url().path(), "/api/v4/projects/42/issues/7/notes");
+    assert_eq!(requests[2].url().path(), "/api/v4/projects/42/issues/7/links");
+    assert_eq!(requests[3].url().path(), "/api/v4/projects/42/issues/7/related_merge_requests");
+    assert_eq!(requests[4].url().path(), "/api/v4/projects/42/merge_requests/7");
 }
 
 #[tokio::test]

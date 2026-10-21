@@ -1,4 +1,4 @@
-use gitvane_core::provider_adapter::collect_review_decision_pages;
+use gitvane_core::provider_adapter::{collect_review_decision_pages, gitlab_approval_decision};
 use gitvane_core::provider_commands::{
     LinkedRepositoryRequest, ProviderCommandConnection, ProviderCommandSource, ProviderFuture,
     RENAMED_REPOSITORY_STATUS_CODES, collect_reference_check_pages, get_provider_review_impl,
@@ -9,8 +9,8 @@ use gitvane_core::provider_service::PROVIDER_ACCOUNT_NOT_CONNECTED;
 use gitvane_core::pull_request_sync::{PARTIAL_SYNC_STALL_BOUND_SECONDS, partial_sync_in_progress};
 use providers::contract::capability::CapabilityOutcome;
 use providers::contract::dto::{
-    BranchAnchor, ChangeRequest, ChangeRequestState, RepositoryPermissions, RepositorySummary,
-    ReviewSummary, ReviewVerdict,
+    ApprovalState, BranchAnchor, ChangeRequest, ChangeRequestState, RepositoryPermissions,
+    RepositorySummary, ReviewSummary, ReviewVerdict,
 };
 use providers::contract::identity::{
     AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind, RemoteRepositoryId,
@@ -156,8 +156,52 @@ async fn review_decision_uses_the_latest_review_across_pages() {
         .await
         .unwrap();
         assert_eq!(calls, 2);
-        assert_eq!(decision, expected);
+        assert_eq!(decision, Some(expected));
     }
+}
+
+#[tokio::test]
+async fn github_review_decision_omits_an_unsupported_review_requirement() {
+    for reviews in [
+        Vec::new(),
+        vec![ReviewSummary {
+            id: "comment".to_owned(),
+            author: "reviewer".to_owned(),
+            verdict: ReviewVerdict::Commented,
+            body: String::new(),
+            commit_oid: None,
+            submitted_at: Some(Timestamp::from_epoch_seconds(TEST_TIMESTAMP).unwrap()),
+        }],
+    ] {
+        let mut calls = 0;
+        let decision = collect_review_decision_pages(|cursor| {
+            calls += 1;
+            let page = reviews.clone();
+            async move {
+                assert!(matches!(cursor, PageCursor::First));
+                Ok((page, None))
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(calls, 1);
+        assert_eq!(decision, None);
+    }
+}
+
+#[test]
+fn gitlab_review_requirement_needs_a_positive_provider_requirement() {
+    let mut state =
+        ApprovalState { required: None, granted: 0, approvers: Vec::new(), approved: false };
+    assert_eq!(gitlab_approval_decision(&state), None);
+    state.required = Some(0);
+    assert_eq!(gitlab_approval_decision(&state), None);
+    state.required = Some(1);
+    assert_eq!(gitlab_approval_decision(&state), Some(PrReviewDecision::ReviewRequired));
+    state.granted = 1;
+    assert_eq!(gitlab_approval_decision(&state), None);
+    state.approved = true;
+    assert_eq!(gitlab_approval_decision(&state), Some(PrReviewDecision::Approved));
 }
 
 #[tokio::test]

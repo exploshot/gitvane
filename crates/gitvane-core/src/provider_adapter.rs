@@ -74,7 +74,7 @@ const LINE_SEPARATOR: &str = "\n";
 
 pub async fn collect_review_decision_pages<F, Fut>(
     mut read: F,
-) -> Result<shared_types::PrReviewDecision, Error>
+) -> Result<Option<shared_types::PrReviewDecision>, Error>
 where
     F: FnMut(PageCursor) -> Fut,
     Fut: Future<Output = Result<(Vec<domain::ReviewSummary>, Option<PageCursor>), Error>>,
@@ -108,11 +108,23 @@ where
         return Err(invalid(HOVER_REVIEW_PAGE_LIMIT));
     }
     if latest.values().any(|verdict| matches!(verdict, domain::ReviewVerdict::ChangesRequested)) {
-        Ok(shared_types::PrReviewDecision::ChangesRequested)
+        Ok(Some(shared_types::PrReviewDecision::ChangesRequested))
     } else if latest.values().any(|verdict| matches!(verdict, domain::ReviewVerdict::Approved)) {
-        Ok(shared_types::PrReviewDecision::Approved)
+        Ok(Some(shared_types::PrReviewDecision::Approved))
     } else {
-        Ok(shared_types::PrReviewDecision::ReviewRequired)
+        Ok(None)
+    }
+}
+
+pub fn gitlab_approval_decision(
+    state: &domain::ApprovalState,
+) -> Option<shared_types::PrReviewDecision> {
+    if state.approved {
+        Some(shared_types::PrReviewDecision::Approved)
+    } else if state.required.is_some_and(|required| required > state.granted) {
+        Some(shared_types::PrReviewDecision::ReviewRequired)
+    } else {
+        None
     }
 }
 
@@ -479,19 +491,16 @@ impl Adapter {
         number: u64,
     ) -> Result<Option<shared_types::PrReviewDecision>, Error> {
         match self {
-            Self::GitHub(adapter) => collect_review_decision_pages(|cursor| async move {
-                let page = adapter.reviews(repository, number, cursor).await?;
-                let next = page.cursor();
-                Ok((page.items, next))
-            })
-            .await
-            .map(Some),
+            Self::GitHub(adapter) => {
+                collect_review_decision_pages(|cursor| async move {
+                    let page = adapter.reviews(repository, number, cursor).await?;
+                    let next = page.cursor();
+                    Ok((page.items, next))
+                })
+                .await
+            }
             Self::GitLab(adapter) => match adapter.approvals(repository, number).await? {
-                CapabilityOutcome::Available(state) => Ok(Some(if state.approved {
-                    shared_types::PrReviewDecision::Approved
-                } else {
-                    shared_types::PrReviewDecision::ReviewRequired
-                })),
+                CapabilityOutcome::Available(state) => Ok(gitlab_approval_decision(&state)),
                 CapabilityOutcome::Unavailable { .. } => Ok(None),
             },
         }

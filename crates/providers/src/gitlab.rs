@@ -477,7 +477,7 @@ impl GitlabAdapter {
         if issue.number != number {
             return Err(wire::rejected("issue number"));
         }
-        Ok(issue)
+        self.issue_with_details(repository, issue).await
     }
 
     pub async fn issue(
@@ -485,9 +485,16 @@ impl GitlabAdapter {
         repository: &RepositoryIdentity,
         number: u64,
     ) -> Result<ProviderIssue> {
-        let mut issue = self.reference_issue(repository, number).await?;
+        self.reference_issue(repository, number).await
+    }
+
+    async fn issue_with_details(
+        &self,
+        repository: &RepositoryIdentity,
+        mut issue: ProviderIssue,
+    ) -> Result<ProviderIssue> {
         let mut path = self.repository_path(repository)?;
-        path.extend(["issues".into(), positive_number(number)?]);
+        path.extend(["issues".into(), positive_number(issue.number)?]);
         let mut notes_path = path.clone();
         notes_path.push("notes".to_owned());
         let comments = crate::provider_issues::issue_rows(&self.client, &borrow_path(&notes_path))

@@ -382,7 +382,9 @@ impl GithubAdapter {
             repository.locator(),
         )?;
         match issue {
-            Some(issue) if issue.number == number => Ok(Some(issue)),
+            Some(issue) if issue.number == number => {
+                self.issue_with_details(repository, issue).await.map(Some)
+            }
             Some(_) => Err(wire::rejected("issue number")),
             None => {
                 if wire::count(&value, "number")? != number {
@@ -404,12 +406,18 @@ impl GithubAdapter {
         repository: &RepositoryIdentity,
         number: u64,
     ) -> Result<ProviderIssue> {
-        let mut issue = self
-            .reference_issue(repository, number)
+        self.reference_issue(repository, number)
             .await?
-            .ok_or(Error::ProviderIssueIsPullRequest { number })?;
+            .ok_or(Error::ProviderIssueIsPullRequest { number })
+    }
+
+    async fn issue_with_details(
+        &self,
+        repository: &RepositoryIdentity,
+        mut issue: ProviderIssue,
+    ) -> Result<ProviderIssue> {
         let (owner, name) = repository.locator().require_flat()?;
-        let issue_number = positive_number(number)?;
+        let issue_number = positive_number(issue.number)?;
         let comments = crate::provider_issues::issue_rows(
             &self.client,
             &["repos", owner, name, "issues", &issue_number, "comments"],

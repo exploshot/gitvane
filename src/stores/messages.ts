@@ -72,22 +72,6 @@ function sameMessageAction(previous: MessageInput['action'], incoming: MessageIn
   return previous?.run === incoming?.run && previous?.disabled === incoming?.disabled
 }
 
-function canRenewPresentation(previous: Message, input: MessageInput): boolean {
-  if (previous.text === input.text && previous.detail === input.detail) return true
-  if (input.failure !== undefined) return true
-  if (input.identity !== undefined && previous.ownerKey === input.key) return true
-  if (input.identity !== undefined && input.severity === 'warning') return true
-  return previous.action?.identity !== undefined && previous.action.identity === input.action?.identity
-}
-
-function sameRenewalAction(previous: Message, input: MessageInput): boolean {
-  if (sameMessageAction(previous.action, input.action)) return true
-  return (previous.text !== input.text || previous.detail !== input.detail)
-    && previous.action?.identity !== undefined
-    && previous.action.identity === input.action?.identity
-    && previous.action.label === input.action?.label
-}
-
 export function groupMessageRows(items: Message[]): MessageRow[] {
   const grouped: MessageRow[] = []
   for (const item of [...items].reverse()) {
@@ -189,10 +173,11 @@ export const useMessagesStore = defineStore('messages', () => {
       ? (item.identity.kind === identity.kind && item.identity.subject === identity.subject
           && sameFailureScope(item, input))
         || (input.identity === undefined && input.failure === undefined && item.ownerKey === input.key)
-      : item.ownerKey === input.key && timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
+      : item.ownerKey === input.key)
+      && timestamp >= item.timestamp && timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS
       && item.severity === input.severity
-      && item.source === input.source && canRenewPresentation(item, input)
-      && sameRenewalAction(item, input))
+      && item.source === input.source && item.text === input.text
+      && sameMessageAction(item.action, input.action))
     if (previous !== undefined) {
       const sameFailureCode = previous.failure?.code === input.failure?.code
       previous.count += 1

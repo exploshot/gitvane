@@ -427,13 +427,14 @@ function reportCachedLoadFailure(record: ReviewTabState, message: string, operat
   record.error = null
   if (suppressMessage) return
   const retry = reviewRetry(record.context, operation)
+  const key = `provider-review-refresh:${record.identityKey ?? taskIdentity(record.context)}`
   useToastStore().show({
-    key: `provider-review-refresh:${record.identityKey ?? taskIdentity(record.context)}`,
+    key,
     kind: 'error',
     message: REVIEW_TAB_COPY.refreshFailed,
     details: message,
     action: { label: REVIEW_TAB_COPY.retry,
-      identity: `provider-review-refresh:${record.identityKey ?? taskIdentity(record.context)}`,
+      identity: JSON.stringify([key, operation]),
       disabled: () => !retry.available(), run: retry.run },
   })
 }

@@ -156,15 +156,19 @@ impl JobSequenceLedger {
     }
 
     fn advance_high_water(connection: &mut SqliteConnection, sequence: i64) -> Result<(), Error> {
-        let current: i64 = job_sequence_high_water::table
+        let (current, rejection_floor): (i64, i64) = job_sequence_high_water::table
             .filter(job_sequence_high_water::singleton.eq(HIGH_WATER_SINGLETON))
-            .select(job_sequence_high_water::sequence)
+            .select((job_sequence_high_water::sequence, job_sequence_high_water::rejection_floor))
             .first(connection)
             .map_err(store_err(READ, TABLE))?;
         u32::try_from(current).map_err(store_err(READ, TABLE))?;
-        if sequence > current {
+        u32::try_from(rejection_floor).map_err(store_err(READ, TABLE))?;
+        if sequence > current || sequence > rejection_floor {
             diesel::update(job_sequence_high_water::table)
-                .set(job_sequence_high_water::sequence.eq(sequence))
+                .set((
+                    job_sequence_high_water::sequence.eq(current.max(sequence)),
+                    job_sequence_high_water::rejection_floor.eq(rejection_floor.max(sequence)),
+                ))
                 .execute(connection)
                 .map_err(store_err(WRITE, TABLE))?;
         }

@@ -17,7 +17,8 @@ const CURRENT_FILE: &str = "sequences.sqlite";
 const HISTORY_FILE: &str = "sequence_history.sqlite";
 const LEGACY_MARK: u32 = 13;
 const LEGACY_CURRENT_MARK: u32 = 8;
-const MIGRATION_COUNT: i64 = 4;
+const REPLAY_FLOOR_MIGRATION: &str = "00000000000005";
+const MIGRATION_COUNT: i64 = 5;
 const KEY_COUNT: u32 = 1_024;
 
 #[derive(QueryableByName)]
@@ -225,14 +226,47 @@ fn unversioned_ledger_rows_migrate_to_one_global_high_water_mark() {
 
     let mut ledger = JobSequenceLedger::open(directory.path()).unwrap();
     assert_eq!(ledger.max_sequence().unwrap(), LEGACY_MARK);
+    assert!(!ledger.accept("current", LEGACY_CURRENT_MARK).unwrap());
+    assert!(!ledger.accept("old", LEGACY_MARK).unwrap());
+    assert!(!ledger.accept("new", LEGACY_CURRENT_MARK).unwrap());
     assert_eq!(ledger.reserve_next(0).unwrap(), LEGACY_MARK + 1);
     drop(ledger);
     assert_eq!(migration_count(&current_path), MIGRATION_COUNT);
     assert!(!history_path.exists());
-    assert_eq!(
-        JobSequenceLedger::open(directory.path()).unwrap().max_sequence().unwrap(),
-        LEGACY_MARK + 1
-    );
+    let mut reopened = JobSequenceLedger::open(directory.path()).unwrap();
+    assert_eq!(reopened.max_sequence().unwrap(), LEGACY_MARK + 1);
+    assert!(!reopened.accept("current", LEGACY_CURRENT_MARK).unwrap());
+    assert!(!reopened.accept("old", LEGACY_MARK).unwrap());
+
+    let current_only_directory = tempfile::tempdir().unwrap();
+    let current_only_ledger_directory = current_only_directory.path().join(LEDGER_DIRECTORY);
+    std::fs::create_dir(&current_only_ledger_directory).unwrap();
+    let current_only_path = current_only_ledger_directory.join(CURRENT_FILE);
+    let mut current_only =
+        SqliteConnection::establish(current_only_path.to_str().unwrap()).unwrap();
+    current_only.batch_execute(&format!(
+        "CREATE TABLE job_sequences (query_key TEXT NOT NULL UNIQUE, sequence INTEGER NOT NULL); INSERT INTO job_sequences VALUES ('current', {LEGACY_CURRENT_MARK})"
+    )).unwrap();
+    drop(current_only);
+
+    let mut migrated = JobSequenceLedger::open(current_only_directory.path()).unwrap();
+    assert_eq!(migrated.max_sequence().unwrap(), LEGACY_CURRENT_MARK);
+    assert!(!migrated.accept("current", LEGACY_CURRENT_MARK).unwrap());
+    assert!(!migrated.accept("new", LEGACY_CURRENT_MARK).unwrap());
+    assert_eq!(migrated.reserve_next(0).unwrap(), LEGACY_CURRENT_MARK + 1);
+    drop(migrated);
+
+    let mut prior_version =
+        SqliteConnection::establish(current_only_path.to_str().unwrap()).unwrap();
+    prior_version.batch_execute(&format!(
+        "UPDATE job_sequence_high_water SET rejection_floor = 0; DELETE FROM __diesel_schema_migrations WHERE version = '{REPLAY_FLOOR_MIGRATION}'"
+    )).unwrap();
+    drop(prior_version);
+
+    let mut upgraded = JobSequenceLedger::open(current_only_directory.path()).unwrap();
+    assert_eq!(upgraded.max_sequence().unwrap(), LEGACY_CURRENT_MARK + 1);
+    assert!(!upgraded.accept("current", LEGACY_CURRENT_MARK).unwrap());
+    assert!(!upgraded.accept("new", LEGACY_CURRENT_MARK + 1).unwrap());
 }
 
 #[cfg(feature = "test-support")]

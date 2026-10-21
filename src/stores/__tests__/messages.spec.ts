@@ -431,40 +431,46 @@ it('keeps different severities and text for one key separate', () => {
   expect(messages.unread).toEqual({ error: 1, warning: 1, info: 0 })
 })
 
-it('keeps changed text for a repeated source identity separate', () => {
+it('keeps changed text for a repeated typed failure identity separate', () => {
   vi.useFakeTimers()
   const messages = useMessagesStore()
   messages.add({ key: 'first', identity: { kind: 'component-progress', subject: '/linked' },
+    failure: { kind: 'component-progress', repository: '/linked' },
     severity: 'error', source: 'Worktree', text: 'First failure' })
   const messageId = messages.items[0]?.id
   vi.advanceTimersByTime(MESSAGE_DEDUPE_WINDOW_MS - 1)
   messages.add({ key: 'second', identity: { kind: 'component-progress', subject: '/linked' },
+    failure: { kind: 'component-progress', repository: '/linked' },
     severity: 'error', source: 'Worktree', text: 'Second failure' })
   expect(messages.items).toMatchObject([
     { id: messageId, count: 1, key: 'first', text: 'First failure' },
     { count: 1, key: 'second', text: 'Second failure' },
   ])
   messages.add({ key: 'third', identity: { kind: 'component-progress', subject: '/linked' },
+    failure: { kind: 'component-progress', repository: '/linked' },
     severity: 'error', source: 'Worktree', text: 'First failure' })
   expect(messages.items).toHaveLength(2)
   expect(messages.items.at(-1)).toMatchObject({ id: messageId, count: 2, text: 'First failure' })
   expect(groupMessageRows(messages.items)).toHaveLength(2)
 })
 
-it('keeps one entry and raises a new toast when an identity returns after dismissal', () => {
+it('keeps a scoped failure separate when it returns outside the renewal window', () => {
   vi.useFakeTimers()
   const messages = useMessagesStore()
   const toasts = useToastStore()
   const input = { key: 'review:plan', identity: { kind: 'review-analysis' as const, subject: 'review:plan' },
+    failure: { kind: 'review-analysis', repository: '/repo' },
     severity: 'error' as const, source: 'Review plan', text: 'Review plan could not be loaded' }
-  messages.add(input)
+  const first = messages.add(input)
   const toastId = toasts.items[0]?.id
   vi.advanceTimersByTime(MESSAGE_DEDUPE_WINDOW_MS * 2)
   toasts.dismiss(toastId!)
-  messages.add(input)
-  expect(messages.items).toHaveLength(1)
-  expect(messages.items[0]?.count).toBe(2)
-  expect(toasts.items).toMatchObject([{ key: input.key, message: 'Review plan could not be loaded (Repeated 2 times)' }])
+  const second = messages.add(input)
+  expect(second).not.toBe(first)
+  expect(messages.items).toHaveLength(2)
+  expect(messages.items.map(item => item.count)).toEqual([1, 1])
+  expect(groupMessageRows(messages.items)).toHaveLength(2)
+  expect(toasts.items).toMatchObject([{ message: input.text }])
 })
 
 it('journals a store error toast once with a typed source identity', () => {

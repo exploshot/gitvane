@@ -2829,7 +2829,10 @@ fn assert_bad_gateway_response(status: u16) {
 #[cfg(target_os = "macos")]
 #[test]
 fn macos_backend_entry_retains_the_typed_send_handle_contract() {
-    fn assert_entry(_: fn(&DevicePlan) -> shared_errors::Result<BackendHandle>) {}
+    fn assert_entry(
+        _: fn(&DevicePlan, std::time::Instant) -> shared_errors::Result<BackendHandle>,
+    ) {
+    }
     fn assert_send_static<T: Send + 'static>() {}
     assert_entry(agents::microvm::backend::start_macos);
     assert_send_static::<BackendHandle>();

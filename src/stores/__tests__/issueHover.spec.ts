@@ -1,14 +1,21 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, expect, it, vi } from 'vitest'
+import { commands } from '@/api/ipcCommands'
+import { getIssueTrackerPreview } from '@/api/issuePreview'
+import { ISSUE_HOVER_COPY } from '@/constants/issueHover'
 import { useIssueHoverStore } from '@/stores/issueHover'
 import { useMessagesStore } from '@/stores/messages'
 import { useProvidersStore } from '@/stores/providers'
-import type { ProviderChangeRequest, ProviderCheckPage, ProviderIssue, ProviderRepository } from '@/types/generated/bindings'
+import type {
+  ProviderChangeRequest, ProviderCheckPage, ProviderIssue, ProviderRepository, TrackerIssueOutcome,
+} from '@/types/generated/bindings'
 
 const repository: ProviderRepository = { connectionId: 'github', remoteId: '42', fullPath: 'owner/repo',
   webUrl: 'https://github.com/owner/repo', canWrite: false }
 const active = () => true
 const controller = new AbortController()
+
+vi.mock('@/api/issuePreview', () => ({ getIssueTrackerPreview: vi.fn(), warmIssueTrackerPreviews: vi.fn() }))
 
 beforeEach(() => { setActivePinia(createPinia()); vi.restoreAllMocks() })
 
@@ -22,6 +29,36 @@ it('publishes one message when a numeric reference has no provider target', asyn
   expect(failures).toHaveLength(1)
   expect(failures[0]?.count).toBe(1)
   expect(failures[0]?.action?.label).toBeUndefined()
+})
+
+it.each(['provider', 'provider_repository_identity_changed'])(
+  'publishes repository-view %s mapping failures and dismisses them after a successful retry', async code => {
+    const read = vi.spyOn(commands, 'mapProviderRepository')
+      .mockResolvedValueOnce({ status: 'error', error: { code, message: 'Mapping failed' } })
+      .mockResolvedValueOnce({ status: 'ok', data: repository })
+    const store = useIssueHoverStore()
+    const retry = vi.fn(async () => undefined)
+    const failure = await store.mapRepository('github', 'owner/repo', '42', '/repo', 'repository', active, retry)
+    expect(failure).toBeNull()
+    expect(read).toHaveBeenCalledWith('github', 'owner/repo', '42')
+    const messages = useMessagesStore()
+    const key = `issue-source:${JSON.stringify(['provider', '/repo', 'github', 'mapping', 'owner/repo'])}`
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]).toMatchObject({ key, failure: { kind: 'issues', code } })
+    expect(messages.items[0]?.action?.run).toBe(retry)
+    expect(await store.mapRepository('github', 'owner/repo', '42', '/repo', 'repository', active, retry)).toEqual(repository)
+    expect(messages.items).toHaveLength(0)
+  })
+
+it('reports a provider mapping whose remote identity changed', async () => {
+  vi.spyOn(commands, 'mapProviderRepository').mockResolvedValue({ status: 'ok', data: repository })
+  const result = await useIssueHoverStore().mapRepository('github', 'owner/repo', 'other', '/repo', 'repository', active)
+  expect(result).toBeNull()
+  const messages = useMessagesStore().items
+  expect(messages).toHaveLength(1)
+  expect(messages).toEqual([expect.objectContaining({
+    failure: expect.objectContaining({ kind: 'issues' }),
+  })])
 })
 
 it.each([
@@ -43,6 +80,46 @@ it.each([
   expect(read).toHaveBeenCalledWith(repository, 2, mergeRequest)
   expect(result.kind).toBe(expected)
   expect(useMessagesStore().items).toHaveLength(0)
+})
+
+it.each([{ connectionIds: ['tracker'] }, { connectionIds: ['other', 'tracker'] }] as const)(
+  'preserves a tracker sign-in outcome for $connectionIds and publishes its message centrally', async ({ connectionIds }) => {
+    vi.mocked(getIssueTrackerPreview).mockImplementation(async (_path, connectionId, issueId) => {
+      const data: TrackerIssueOutcome = connectionId === 'tracker' ? { kind: 'signInRequired', connectionId, issueId }
+        : { kind: 'notFound', connectionId, issueId }
+      return { status: 'ok', data }
+    })
+    const store = useIssueHoverStore()
+    const reference = { connectionId: 'tracker', issueId: 'NGG-2', connectionIds: [...connectionIds] }
+    const result = await store.lookup(reference, null, '/repo', controller.signal, active, 'repository')
+    expect(result).toEqual({ kind: 'signInRequired', connectionId: 'tracker', issueId: 'NGG-2' })
+    expect(useMessagesStore().items).toHaveLength(0)
+    const retry = vi.fn(async () => undefined)
+    store.outcome('/repo', 'context', result, retry)
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(1)
+    expect(messages).toEqual([expect.objectContaining({
+      text: ISSUE_HOVER_COPY.signInRequired, action: expect.objectContaining({ run: retry }),
+    })])
+  })
+
+it('keeps the tracker sign-in message when another tracker is unavailable', async () => {
+  vi.mocked(getIssueTrackerPreview).mockImplementation(async (_path, connectionId, issueId) => {
+    const data: TrackerIssueOutcome = connectionId === 'tracker' ? { kind: 'signInRequired', connectionId, issueId }
+      : { kind: 'unavailable', connectionId, issueId, reason: 'network' }
+    return { status: 'ok', data }
+  })
+  const store = useIssueHoverStore()
+  const reference = { connectionId: 'tracker', issueId: 'NGG-2', connectionIds: ['other', 'tracker'] }
+  const result = await store.lookup(reference, null, '/repo', controller.signal, active, 'repository')
+  expect(result.kind).toBe('signInRequired')
+  const messages = useMessagesStore()
+  const failures = messages.items.filter(item => item.failure?.kind === 'tracker-issues')
+  expect(failures).toHaveLength(1)
+  expect(failures[0]?.failure?.provider).toBe('other')
+  store.outcome('/repo', 'context', result)
+  expect(messages.items).toHaveLength(2)
+  expect(messages.items.filter(item => item.text === ISSUE_HOVER_COPY.signInRequired)).toHaveLength(1)
 })
 
 it('rejects a pull detail for a different number and publishes the failure', async () => {

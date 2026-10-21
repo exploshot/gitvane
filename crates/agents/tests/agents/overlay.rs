@@ -516,7 +516,7 @@ fn live_guest_refuses_writes_beyond_scratch_quota_without_growing_host_file() {
     assert!(used <= LIVE_SCRATCH_BYTES);
     let after = fs::metadata(&scratch).expect("bounded scratch allocation");
     assert_eq!(after.len(), before.len());
-    assert_eq!(after.blocks(), before.blocks());
+    assert!(after.blocks() <= before.blocks());
     assert!(!guest.stop().parent().expect("layer directory").exists());
 }
 

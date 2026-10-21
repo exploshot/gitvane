@@ -72,6 +72,12 @@ function sameMessageAction(previous: MessageInput['action'], incoming: MessageIn
   return previous?.run === incoming?.run && previous?.disabled === incoming?.disabled
 }
 
+function canRenewText(previous: Message, input: MessageInput): boolean {
+  if (previous.text === input.text) return true
+  if (input.identity !== undefined && input.failure === undefined) return true
+  return previous.ownerKey === input.key && (input.failure !== undefined || input.action?.identity !== undefined)
+}
+
 export function groupMessageRows(items: Message[]): MessageRow[] {
   const grouped: MessageRow[] = []
   for (const item of [...items].reverse()) {
@@ -161,7 +167,7 @@ export const useMessagesStore = defineStore('messages', () => {
     }
   })
 
-  function add(rawInput: MessageInput, options: { toast?: boolean } = {}): number {
+  function add(rawInput: MessageInput, options: { toast?: boolean; renewExisting?: boolean } = {}): number {
     const input = rawInput.failure?.code === REPOSITORY_METADATA_CHANGED_CODE
       ? { ...rawInput, text: MESSAGE_COPY.repositoryMetadataChanged, detail: undefined }
       : rawInput
@@ -174,12 +180,13 @@ export const useMessagesStore = defineStore('messages', () => {
           && sameFailureScope(item, input))
         || (input.identity === undefined && input.failure === undefined && item.ownerKey === input.key)
       : item.ownerKey === input.key)
-      && timestamp >= item.timestamp && timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS
+      && (options.renewExisting === true
+        || timestamp >= item.timestamp && timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
       && item.severity === input.severity
-      && item.source === input.source && item.text === input.text
+      && (item.source === input.source || item.source === MESSAGE_COPY.operationSource)
+      && canRenewText(item, input)
       && sameMessageAction(item.action, input.action))
     if (previous !== undefined) {
-      const sameFailureCode = previous.failure?.code === input.failure?.code
       previous.count += 1
       previous.timestamp = timestamp
       previous.read = false
@@ -188,7 +195,7 @@ export const useMessagesStore = defineStore('messages', () => {
       previous.failure = input.failure
       previous.severity = input.severity
       if (input.failure === undefined || previous.source === MESSAGE_COPY.operationSource) previous.source = input.source
-      previous.action = input.action ?? (sameFailureCode ? previous.action : undefined)
+      previous.action = input.action
       previous.onDismiss = input.onDismiss
       previous.identity = identity
       items.value = [...items.value.filter(item => item.id !== previous.id), previous]

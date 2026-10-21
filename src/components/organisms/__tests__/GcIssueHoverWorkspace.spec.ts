@@ -1096,11 +1096,12 @@ it.each([
     default: () => h(GcIssueText, { text: 'Fix #973' }),
   } })
   await flushPromises()
-  await vi.waitFor(() => expect(wrapper.findAll('.issue-pill')).toHaveLength(1))
+  expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
   expect(ipc.mapProviderRepository).toHaveBeenCalledWith('github', 'owner/repo', '1')
   await wrapper.get('.issue-pill').trigger('focus')
   await flushPromises()
   expect(ipc.getProviderReference).toHaveBeenCalledTimes(1)
+  expect(ipc.getIssueTrackerPreview).not.toHaveBeenCalled()
   expect(useMessagesStore().items, messageDiagnostics()).toHaveLength(0)
   if (code === 'scheduler_saturated') {
     for (let attempt = 2; attempt <= TRANSIENT_READ_RETRY.attempts; attempt += 1) {

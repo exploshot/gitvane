@@ -106,8 +106,8 @@ beforeEach(() => {
 })
 afterEach(() => { config.global.plugins = previousPlugins; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 function render(text = 'Fix NGG-1 then NGG-2') { return mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'repository' }, slots: { default: () => h(GcIssueText, { text }) } }) }
-function messageDiagnostics(): string {
-  return JSON.stringify(useMessagesStore().items.map(({ key, identity, failure, text }) => ({ key, identity, failure, text })))
+function messageDiagnostics(messages = useMessagesStore()): string {
+  return JSON.stringify(messages.items.map(({ key, identity, failure, text }) => ({ key, identity, failure, text })))
 }
 
 const validTrackerPreview: TrackerIssuePreview = {
@@ -1090,6 +1090,8 @@ it.each([
   workspace.tabs = [{ id: 'review', kind: 'review', reviewSource: 'provider', repoPath: null, localReview: null, label: 'PR', available: true,
     review: { connectionId: 'github', remoteId: '1', fullPath: 'owner/repo', number: 1 } }]
   workspace.activeTabId = 'review'
+  const messages = useMessagesStore(testPinia)
+  expect(messages.items, messageDiagnostics(messages)).toHaveLength(0)
   await bootstrapProviderAccounts()
   expect(ipc.listProviderAccounts).toHaveBeenCalledTimes(1)
   const wrapper = mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'review' }, slots: {
@@ -1102,16 +1104,15 @@ it.each([
   await flushPromises()
   expect(ipc.getProviderReference).toHaveBeenCalledTimes(1)
   expect(ipc.getIssueTrackerPreview).not.toHaveBeenCalled()
-  expect(useMessagesStore().items, messageDiagnostics()).toHaveLength(0)
+  expect(messages.items, messageDiagnostics(messages)).toHaveLength(0)
   if (code === 'scheduler_saturated') {
     for (let attempt = 2; attempt <= TRANSIENT_READ_RETRY.attempts; attempt += 1) {
       await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
         * TRANSIENT_READ_RETRY.multiplier ** (attempt - 2))
       await flushPromises()
       expect(ipc.getProviderReference).toHaveBeenCalledTimes(attempt)
-      expect(useMessagesStore().items).toHaveLength(attempt === TRANSIENT_READ_RETRY.attempts ? 1 : 0)
+      expect(messages.items).toHaveLength(attempt === TRANSIENT_READ_RETRY.attempts ? 1 : 0)
     }
-    const messages = useMessagesStore()
     const failed = messages.items[0]!
     expect(failed.failure?.code).toBe('scheduler_saturated')
     expect(failed.action?.disabled?.()).toBe(false)

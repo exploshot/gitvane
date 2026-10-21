@@ -1227,41 +1227,214 @@ describe('auto-paging the files section', () => {
     } finally { opening.mockRestore() }
   })
 
-  it('retries the blocked cursor when a page limit has an untrusted provider link', async () => {
-    const reviews = useReviewTabsStore(), messages = useMessagesStore()
-    const id = open()
-    const pageReview = () => {
+  it.each(['files', 'comments', 'checks', 'statuses'] as const)(
+    'fetches only the blocked %s page when its provider link is untrusted', async section => {
+      const reviews = useReviewTabsStore(), messages = useMessagesStore()
+      const providerAccount: ProviderAccountView = section === 'files'
+        ? { ...account, connectionId: 'gitlab|account-1', kind: 'gitLab' } : account
+      useProvidersStore().accounts = [providerAccount]
+      const id = open(7, providerAccount.connectionId)
       const detail = review()
+      const cursor = `${section}-blocked`
       detail.request.webUrl = 'https://outside.example/review'
-      detail.comments.nextCursor = 'comments-page-2'
-      return detail
-    }
-    commands.getProviderReview.mockImplementation(async () => ({ status: 'ok', data: pageReview() }))
-    commands.loadProviderReviewPage.mockImplementation(async (_repository, _number, _head, _section, cursor: string) => {
-      const page = Number(cursor.slice('comments-page-'.length))
-      return { status: 'ok', data: { kind: 'comments', page: {
-        items: [], nextCursor: page > PROVIDER_PAGE_LIMIT ? null : `comments-page-${page + 1}`,
-      } } }
+      detail[section].nextCursor = `${section}-page-2`
+      commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
+      commands.getProviderReview.mockRejectedValue(new Error('A refresh cannot recover the blocked page'))
+      const pageLimit = PROVIDER_PAGE_LIMIT
+      commands.loadProviderReviewPage.mockImplementation(async (_repository: ProviderRepository, _number: number,
+        _head: string, _section: ProviderReviewSection, requestedCursor: string) => {
+        const page = Number(requestedCursor.slice(`${section}-page-`.length))
+        return { status: 'ok', data: { kind: section, page: { items: [], diagnostics: [],
+          nextCursor: requestedCursor === cursor ? null : page === pageLimit ? cursor : `${section}-page-${page + 1}` } } }
+      })
+      await reviews.load(id)
+      const record = reviews.records[id]
+      if (record === undefined) throw new Error('Review record fixture missing')
+      for (let page = 2; page <= pageLimit; page += 1) {
+        expect(await reviews.more(id, section)).toBe(true)
+        expect(commands.loadProviderReviewPage.mock.lastCall?.[4]).toBe(`${section}-page-${page}`)
+      }
+      expect(record.pageCounts[section]).toBe(pageLimit)
+      expect(record.detail?.[section].nextCursor).toBe(cursor)
+      expect(commands.loadProviderReviewPage).toHaveBeenCalledTimes(pageLimit - 1)
+      const opening = vi.spyOn(window, 'open').mockImplementation(() => null)
+      try {
+        expect(await reviews.more(id, section)).toBe(false)
+        const failure = messages.items.find(item => item.text === PROVIDER_COPY.pageLimit)
+        expect(failure).toBeDefined()
+        expect(failure?.action?.label).toBe(REVIEW_TAB_COPY.retry)
+        await messages.act(failure!.id)
+        expect(commands.getProviderReview).toHaveBeenCalledTimes(1)
+        expect(commands.loadProviderReviewPage).toHaveBeenCalledTimes(pageLimit)
+        expect(commands.loadProviderReviewPage.mock.lastCall?.[4]).toBe(cursor)
+        expect(record.detail?.[section].nextCursor).toBeNull()
+        expect(record.pageCounts[section]).toBe(pageLimit + 1)
+        expect(messages.items.some(item => item.id === failure?.id)).toBe(false)
+        expect(opening).not.toHaveBeenCalled()
+      } finally { opening.mockRestore() }
+    })
+
+  it('recovers an untrusted file page after a missing GitHub account returns below its hard limit', async () => {
+    const reviews = useReviewTabsStore(), providers = useProvidersStore(), messages = useMessagesStore()
+    const id = open()
+    const detail = review()
+    detail.request.webUrl = 'https://outside.example/review'
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
+    await reviews.load(id)
+    const record = reviews.records[id]
+    if (record === undefined) throw new Error('Review record fixture missing')
+    record.pageCounts.files = PROVIDER_PAGE_LIMIT
+    providers.accounts = []
+    expect(await reviews.more(id, 'files')).toBe(false)
+    const failure = messages.items.find(item => item.text === PROVIDER_COPY.pageLimit)
+    expect(failure?.action?.label).toBe(REVIEW_TAB_COPY.retry)
+    commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: { accounts: [account], unavailable: [] } })
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'files', page: {
+      items: [], nextCursor: null,
+    } } })
+
+    await messages.act(failure!.id)
+
+    expect(commands.listProviderAccounts).toHaveBeenCalledOnce()
+    expect(commands.getProviderReview).toHaveBeenCalledOnce()
+    expect(commands.loadProviderReviewPage).toHaveBeenCalledOnce()
+    expect(commands.loadProviderReviewPage.mock.lastCall?.[4]).toBe('files-next')
+    expect(record.pageCounts.files).toBe(PROVIDER_PAGE_LIMIT + 1)
+    expect(messages.items.some(item => item.id === failure?.id)).toBe(false)
+  })
+
+  it('keeps a missing GitHub account from retrying file page 31 after restoration', async () => {
+    const reviews = useReviewTabsStore(), providers = useProvidersStore(), messages = useMessagesStore()
+    const id = open()
+    const detail = review()
+    detail.request.webUrl = 'https://outside.example/review'
+    detail.files.nextCursor = 'files-page-2'
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
+    commands.loadProviderReviewPage.mockImplementation(async (_repository: ProviderRepository, _number: number,
+      _head: string, _section: ProviderReviewSection, cursor: string) => {
+      const page = Number(cursor.slice('files-page-'.length))
+      return { status: 'ok', data: { kind: 'files', page: { items: [], nextCursor: `files-page-${page + 1}` } } }
     })
     await reviews.load(id)
     const record = reviews.records[id]
     if (record === undefined) throw new Error('Review record fixture missing')
-    for (let page = 1; page < PROVIDER_PAGE_LIMIT; page += 1) expect(await reviews.more(id, 'comments')).toBe(true)
-    expect(record.pageCounts.comments).toBe(PROVIDER_PAGE_LIMIT)
-    const opening = vi.spyOn(window, 'open').mockImplementation(() => null)
-    try {
-      expect(await reviews.more(id, 'comments')).toBe(false)
-      const failure = messages.items.find(item => item.text === PROVIDER_COPY.pageLimit)
-      expect(failure).toBeDefined()
-      expect(failure?.action?.label).toBe(REVIEW_TAB_COPY.retry)
-      await messages.act(failure!.id)
-      expect(commands.getProviderReview).toHaveBeenCalledTimes(2)
-      expect(commands.loadProviderReviewPage).toHaveBeenCalledTimes(PROVIDER_PAGE_LIMIT * 2 - 1)
-      expect(commands.loadProviderReviewPage.mock.lastCall?.[4]).toBe(`comments-page-${PROVIDER_PAGE_LIMIT + 1}`)
-      expect(record.detail?.comments.nextCursor).toBeNull()
-      expect(messages.items.some(item => item.id === failure?.id)).toBe(false)
-      expect(opening).not.toHaveBeenCalled()
-    } finally { opening.mockRestore() }
+    for (let page = 2; page <= GITHUB_CHANGED_FILES_PAGE_LIMIT; page += 1) {
+      expect(await reviews.more(id, 'files')).toBe(true)
+      expect(commands.loadProviderReviewPage.mock.lastCall?.[4]).toBe(`files-page-${page}`)
+    }
+    expect(record.pageCounts.files).toBe(GITHUB_CHANGED_FILES_PAGE_LIMIT)
+    const blockedCursor = `files-page-${GITHUB_CHANGED_FILES_PAGE_LIMIT + 1}`
+    expect(record.detail?.files.nextCursor).toBe(blockedCursor)
+    expect(commands.loadProviderReviewPage).toHaveBeenCalledTimes(GITHUB_CHANGED_FILES_PAGE_LIMIT - 1)
+
+    providers.accounts = []
+    expect(await reviews.more(id, 'files')).toBe(false)
+    const failure = messages.items.find(item => item.text === PROVIDER_COPY.pageLimit)
+    expect(failure).toBeDefined()
+    expect(failure?.action).toBeUndefined()
+    providers.accounts = [account]
+    await messages.act(failure!.id)
+    expect(await reviews.more(id, 'files', blockedCursor)).toBe(false)
+    expect(commands.loadProviderReviewPage).toHaveBeenCalledTimes(GITHUB_CHANGED_FILES_PAGE_LIMIT - 1)
+    expect(commands.loadProviderReviewPage.mock.calls.map(call => call[4])).not.toContain(blockedCursor)
+  })
+
+  it('retries file page 31 when a missing GitLab account returns', async () => {
+    const reviews = useReviewTabsStore(), providers = useProvidersStore(), messages = useMessagesStore()
+    const gitLabAccount: ProviderAccountView = { ...account, connectionId: 'gitlab|account-1', kind: 'gitLab' }
+    providers.accounts = []
+    commands.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [gitLabAccount], unavailable: [] } })
+    const id = open(7, gitLabAccount.connectionId)
+    const detail = review()
+    detail.request.webUrl = 'https://outside.example/review'
+    detail.files.nextCursor = `files-page-${GITHUB_CHANGED_FILES_PAGE_LIMIT + 1}`
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
+    expect(await reviews.load(id)).toBe(true)
+    const record = reviews.records[id]
+    if (record === undefined) throw new Error('Review record fixture missing')
+    record.pageCounts.files = GITHUB_CHANGED_FILES_PAGE_LIMIT
+    const blockedCursor = detail.files.nextCursor
+    if (blockedCursor === null) throw new Error('Blocked file cursor missing')
+    providers.accounts = []
+
+    expect(await reviews.more(id, 'files')).toBe(false)
+    const failure = messages.items.find(item => item.text === PROVIDER_COPY.pageLimit)
+    expect(failure?.action?.label).toBe(REVIEW_TAB_COPY.retry)
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'files', page: {
+      items: [], nextCursor: null,
+    } } })
+
+    await messages.act(failure!.id)
+
+    expect(commands.listProviderAccounts).toHaveBeenCalledTimes(2)
+    expect(commands.getProviderReview).toHaveBeenCalledOnce()
+    expect(commands.loadProviderReviewPage).toHaveBeenCalledOnce()
+    expect(commands.loadProviderReviewPage.mock.lastCall?.[4]).toBe(blockedCursor)
+    expect(record.pageCounts.files).toBe(GITHUB_CHANGED_FILES_PAGE_LIMIT + 1)
+    expect(messages.items.some(item => item.id === failure?.id)).toBe(false)
+  })
+
+  it('offers no Retry for an untrusted GitHub files page past its hard limit', async () => {
+    const reviews = useReviewTabsStore(), messages = useMessagesStore()
+    const id = open()
+    const detail = review()
+    detail.request.webUrl = 'https://outside.example/review'
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
+    await reviews.load(id)
+    const record = reviews.records[id]
+    if (record === undefined) throw new Error('Review record fixture missing')
+    record.pageCounts.files = GITHUB_CHANGED_FILES_PAGE_LIMIT
+
+    expect(await reviews.more(id, 'files')).toBe(false)
+
+    const failure = messages.items.find(item => item.text === PROVIDER_COPY.pageLimit)
+    expect(failure).toBeDefined()
+    expect(failure?.action).toBeUndefined()
+    await messages.act(failure!.id)
+    expect(commands.getProviderReview).toHaveBeenCalledOnce()
+    expect(commands.loadProviderReviewPage).not.toHaveBeenCalled()
+  })
+
+  it('retires the page-limit Retry when its review tab closes', async () => {
+    const reviews = useReviewTabsStore(), messages = useMessagesStore()
+    const id = open()
+    const detail = review()
+    detail.request.webUrl = 'https://outside.example/review'
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
+    await reviews.load(id)
+    const record = reviews.records[id]
+    if (record === undefined) throw new Error('Review record fixture missing')
+    record.pageCounts.comments = PROVIDER_PAGE_LIMIT
+    expect(await reviews.more(id, 'comments')).toBe(false)
+    const failure = messages.items.find(item => item.text === PROVIDER_COPY.pageLimit)
+    expect(failure?.action?.label).toBe(REVIEW_TAB_COPY.retry)
+
+    reviews.close(id)
+
+    expect(messages.items.find(item => item.id === failure?.id)?.action).toBeUndefined()
+    await messages.act(failure!.id)
+    expect(commands.loadProviderReviewPage).not.toHaveBeenCalled()
+  })
+
+  it('dismisses a page-limit Retry after a review refresh resets pagination', async () => {
+    const reviews = useReviewTabsStore(), messages = useMessagesStore()
+    const id = open()
+    const detail = review()
+    detail.request.webUrl = 'https://outside.example/review'
+    commands.getProviderReview.mockResolvedValue({ status: 'ok', data: detail })
+    await reviews.load(id)
+    const record = reviews.records[id]
+    if (record === undefined) throw new Error('Review record fixture missing')
+    record.pageCounts.comments = PROVIDER_PAGE_LIMIT
+    expect(await reviews.more(id, 'comments')).toBe(false)
+    const failure = messages.items.find(item => item.text === PROVIDER_COPY.pageLimit)
+    expect(failure?.action?.label).toBe(REVIEW_TAB_COPY.retry)
+
+    await reviews.load(id)
+
+    expect(record.pageCounts.comments).toBe(1)
+    expect(messages.items.some(item => item.id === failure?.id)).toBe(false)
+    expect(commands.loadProviderReviewPage).not.toHaveBeenCalled()
   })
 
   it('keeps a file page limit in Messages without an inline error', async () => {
@@ -1347,6 +1520,24 @@ describe('auto-paging the files section', () => {
     expect(commands.resolveReviewTabRepository).toHaveBeenCalledTimes(priorResolutionCalls + 1)
     expect(reviews.records[id]?.filesTruncated).toBe(17)
     expect(tasks.failures.some(task => task.kind === 'pr-files')).toBe(true)
+  })
+
+  it('offers no file-pagination Retry when truncated files have no base revision or cursor', async () => {
+    const reviews = useReviewTabsStore(), tasks = useBackgroundTasksStore(), messages = useMessagesStore()
+    const id = open()
+    const detail = review()
+    detail.request.changedFiles = 2
+    detail.files.nextCursor = null
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
+
+    await reviews.load(id)
+    await reviews.autoPageFiles(id)
+
+    const failure = tasks.failures.find(item => item.kind === 'pr-files')
+    expect(tasks.failures.filter(item => item.kind === 'pr-files')).toHaveLength(1)
+    expect(failure?.retry).toBeNull()
+    expect(messages.items.find(item => item.text === failure?.message)?.action).toBeUndefined()
+    expect(commands.loadProviderReviewPage).not.toHaveBeenCalled()
   })
 
   it('pages a 3,145-file GitHub PR to its 3,000-file ceiling and recovers the remainder locally', async () => {

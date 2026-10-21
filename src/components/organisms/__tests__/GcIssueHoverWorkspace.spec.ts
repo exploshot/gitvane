@@ -946,6 +946,56 @@ it('shows a GitHub pull request from a commit message and opens it in the provid
   expect(useMessagesStore().items.filter(item => item.failure?.kind === 'issues')).toHaveLength(0)
 })
 
+it.each([1, 2])('retries the provider mapping after %i failure(s) before reopening the pull request hover', async failedAttempts => {
+  const account = { connectionId: 'github', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
+    apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com', serverVersion: null, providerAccountId: 'account-1' }
+  const repository = { connectionId: 'github', remoteId: '1', fullPath: 'owner/repo',
+    webUrl: 'https://github.com/owner/repo', canWrite: true }
+  ipc.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [account], unavailable: [] } })
+  let mappingAttempts = 0
+  ipc.mapProviderRepository.mockImplementation(() => {
+    mappingAttempts += 1
+    return Promise.resolve(mappingAttempts <= failedAttempts
+      ? { status: 'error', error: { code: 'provider', message: 'Mapping failed' } }
+      : { status: 'ok', data: repository })
+  })
+  ipc.getProviderReference.mockResolvedValue({ status: 'ok', data: { kind: 'pullRequest',
+    request: { ...reviewDetailFixture.request, number: 2, title: 'Recovered pull request' },
+    checks: { items: [], nextCursor: null, diagnostics: [] },
+    statuses: { items: [], nextCursor: null, diagnostics: [] }, reviewDecision: null, diagnostics: [] } })
+  const workspace = useWorkspaceStore()
+  workspace.tabs = [{ id: 'review', kind: 'review', reviewSource: 'provider', repoPath: null, localReview: null,
+    label: 'PR', available: true, review: { connectionId: 'github', remoteId: '1', fullPath: 'owner/repo', number: 1 } }]
+  workspace.activeTabId = 'review'
+  const reference: IssueReference = { kind: 'provider', issueId: '#2', repository: 'owner/repo',
+    start: 0, end: 2, connectionId: 'github' }
+  const wrapper = mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'review' }, slots: {
+    default: () => h(GcIssueText, { text: '#2', reference }),
+  } })
+  await flushPromises()
+  await wrapper.get('.issue-pill').trigger('focus')
+  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+  await flushPromises()
+  const messages = useMessagesStore()
+  const hoverFailure = messages.items.find(item => item.key === `issue-source:${JSON.stringify([
+    'provider', null, 'github', 'hover', '#2',
+  ])}`)
+  expect(hoverFailure?.action).toBeDefined()
+  expect(ipc.mapProviderRepository).toHaveBeenCalledTimes(1)
+  expect(ipc.getProviderReference).not.toHaveBeenCalled()
+  for (let attempt = 0; attempt < failedAttempts; attempt += 1) {
+    await messages.act(hoverFailure!.id)
+    expect(ipc.mapProviderRepository).toHaveBeenCalledTimes(attempt + 2)
+    if (attempt + 1 < failedAttempts) expect(ipc.getProviderReference).not.toHaveBeenCalled()
+  }
+  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+  await flushPromises()
+  expect(ipc.mapProviderRepository).toHaveBeenCalledTimes(failedAttempts + 1)
+  expect(ipc.getProviderReference).toHaveBeenCalledWith(repository, 2, false)
+  expect(document.querySelector('[data-ui="issue-hover.pull-request"]')?.textContent).toContain('Recovered pull request')
+  expect(messages.items.some(item => item.key === hoverFailure?.key)).toBe(false)
+})
+
 it('discards account and repository lookups after the issue workspace unmounts', async () => {
   const account = { connectionId: 'github', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
     apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com', serverVersion: null, providerAccountId: 'account-1' }

@@ -7,6 +7,7 @@ import { useIssueAvatarAssets } from '@/composables/useIssueAvatarAssets'
 import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
 import { REVIEW_ISSUE_REPOSITORY_CONTEXT } from '@/composables/reviewIssueRepository'
 import { useIssueHovercard } from '@/composables/useIssueHovercard'
+import { isAnchorAvailable } from '@/composables/anchorVisibility'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import type { IssueProviderContext } from '@/composables/issueReferences'
 import type { IssueHoverReference } from '@/composables/useIssueHovercard'
@@ -138,11 +139,28 @@ const hover = useIssueHovercard(context, async (reference, signal) => {
     }
   }
   const target = provider.value?.connectionId === reference.connectionId ? providerRepository.value : null
+  const currentHover = hover.target.value
+  const anchor = currentHover?.reference.connectionId === reference.connectionId
+    && currentHover.reference.issueId === reference.issueId ? currentHover.anchor : undefined
   return hoverStore.lookup(reference, target, path.value, signal,
     () => owner === context.value && !disposed, props.view, async () => {
       if (tabId === null || !workspace.tabs.some(tab => tab.id === tabId)) return
       workspace.activateTab(tabId)
       await nextTick()
+      if (disposed || workspace.activeTabId !== tabId) return
+      if (/^[#!]/.test(reference.issueId)
+        && (provider.value?.connectionId !== reference.connectionId || providerRepository.value === null)) {
+        mappingRetry.value += 1
+        await nextTick()
+        const mapping = providerMapping
+        await mapping
+        if (disposed || workspace.activeTabId !== tabId || mapping !== providerMapping
+          || provider.value?.connectionId !== reference.connectionId || providerRepository.value === null) return
+        if (anchor !== undefined && hover.target.value === null && isAnchorAvailable(anchor)) {
+          hover.enter(reference, anchor, false)
+        } else await hover.retry(reference)
+        return
+      }
       await hover.retry(reference)
     }, () => !disposed && tabId !== null && workspace.tabs.some(tab => tab.id === tabId))
 })

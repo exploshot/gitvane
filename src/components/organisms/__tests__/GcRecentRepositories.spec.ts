@@ -501,7 +501,7 @@ describe('GcRecentRepositories', () => {
     expect(tasks.failures).toHaveLength(1)
   })
 
-  it('keeps both disconnect failures when a recent-tab reconnect fails', async () => {
+  it('renews one disconnect recovery when a recent-tab reconnect fails', async () => {
     const { wrapper, recent, repository, messages, toasts, pinia } = mountRecent()
     recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
     connect.mockResolvedValueOnce(remoteCatalog(REMOTE_SESSION_ID, REMOTE_ENDPOINT))
@@ -524,19 +524,20 @@ describe('GcRecentRepositories', () => {
     expect(messages.items).toHaveLength(1)
     const disconnect = messages.items[0]
     expect(disconnect?.action).toBeDefined()
+    const disconnectId = disconnect?.id
     await disconnect?.action?.run()
     await flushPromises()
 
     expect(connect).toHaveBeenCalledTimes(2)
     expect(load).toHaveBeenCalledTimes(1)
-    expect(messages.items).toHaveLength(2)
+    expect(messages.items).toHaveLength(1)
     expect(messages.items[0]?.key).toBe(`remote-disconnect:${REMOTE_ENDPOINT}`)
-    expect(messages.items[1]?.text).toBe('Connection refused')
-    expect(messages.items[1]?.action).toBeDefined()
-    expect(toasts.items).toHaveLength(2)
+    expect(messages.items[0]).toMatchObject({ id: disconnectId, count: 2, text: 'Connection refused' })
+    expect(messages.items[0]?.action).toBeDefined()
+    expect(toasts.items).toHaveLength(1)
     expect(workspace.tabs).toHaveLength(1)
     expect(workspace.tabFor(originalTab)?.repoPath).toBe(REMOTE_ENDPOINT)
-    await messages.items[1]?.action?.run()
+    await messages.items[0]?.action?.run()
     await flushPromises()
 
     expect(connect).toHaveBeenCalledTimes(3)
@@ -548,7 +549,7 @@ describe('GcRecentRepositories', () => {
     expect(toasts.items).toHaveLength(0)
   })
 
-  it('keeps both disconnect failures when the recent-tab repository load fails', async () => {
+  it('renews one disconnect recovery when the recent-tab repository load fails', async () => {
     const { wrapper, recent, repository, messages, toasts, pinia } = mountRecent()
     recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
     connect.mockResolvedValueOnce(remoteCatalog(REMOTE_SESSION_ID, REMOTE_ENDPOINT))
@@ -575,23 +576,24 @@ describe('GcRecentRepositories', () => {
     connections.applyEvent({ schemaVersion: 1, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
       incarnation: 'incarnation_12345', event: { type: 'disconnected', reason: 'transportLost', cause: null } })
     expect(messages.items).toHaveLength(1)
+    const disconnectId = messages.items[0]?.id
     await messages.items[0]?.action?.run()
     await flushPromises()
 
     expect(connect).toHaveBeenCalledTimes(2)
     expect(load).toHaveBeenCalledTimes(2)
-    expect(messages.items).toHaveLength(2)
+    expect(messages.items).toHaveLength(1)
     expect(messages.items[0]?.key).toBe(`remote-disconnect:${REMOTE_ENDPOINT}`)
-    expect(messages.items[1]?.text).toBe(refused.message)
-    expect(messages.items[1]?.action).toBeDefined()
-    expect(toasts.items).toHaveLength(2)
+    expect(messages.items[0]).toMatchObject({ id: disconnectId, count: 2, text: refused.message })
+    expect(messages.items[0]?.action).toBeDefined()
+    expect(toasts.items).toHaveLength(1)
     expect(workspace.tabs).toHaveLength(1)
     expect(workspace.tabFor(originalTab)?.repoPath).toBe(REMOTE_ENDPOINT)
     expect(repository.resolveTab(originalTab)?.state).toMatchObject({
       repoPath: REMOTE_ENDPOINT, loadState: 'ready', error: null,
       commitGraph: [rootCommit], selectedSha: rootCommit.sha,
     })
-    await messages.items[1]?.action?.run()
+    await messages.items[0]?.action?.run()
     await flushPromises()
 
     expect(connect).toHaveBeenCalledTimes(3)

@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { effectScope, h, nextTick, ref, vShow, withDirectives } from 'vue'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { useIssueHovercard } from '@/composables/useIssueHovercard'
 import type { IssueHoverOutcome, IssueHoverReference } from '@/composables/useIssueHovercard'
 import type { TrackerIssueOutcome } from '@/types/generated/bindings'
@@ -180,12 +180,14 @@ it.each([
 })
 it('keeps a pending lookup out of the card until a body is ready', async () => {
   let finish!: (value: IssueHoverOutcome) => void
-  const { hover, anchor } = fixture(vi.fn(() => new Promise(resolve => { finish = resolve })))
+  const { hover, anchor } = fixture(vi.fn(() => new Promise<IssueHoverOutcome>(resolve => { finish = resolve })))
   hover.enter(reference, anchor)
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
   expect(hover.visible.value).toBe(false)
+  await vi.advanceTimersByTimeAsync(COMMIT_HOVER.pinAfterMs)
+  expect(hover.pinned.value).toBe(false)
   finish({ kind: 'providerLink', ...reference })
-  await Promise.resolve()
+  await flushPromises()
   expect(hover.visible.value).toBe(true)
 })
 it('never publishes late results after repository or credential generation changes', async () => {
@@ -262,7 +264,8 @@ it('dismisses a connected Vue v-show anchor and refuses its late result', async 
   anchor.focus()
   hover.enter(reference, anchor)
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
-  expect(hover.visible.value).toBe(true)
+  expect(hover.visible.value).toBe(false)
+  expect(hover.loading.value).toBe(true)
   shown.value = false
   await nextTick(); await Promise.resolve()
   expect(anchor.isConnected).toBe(true)
@@ -307,5 +310,5 @@ it('keeps an active hover during unrelated card positioning and visible ancestor
   anchor.className = 'selected'
   await Promise.resolve()
   expect(hover.visible.value).toBe(true)
-  expect(hover.outcome.value).toEqual(missing)
+  expect(hover.outcome.value).toEqual({ kind: 'providerLink', ...reference })
 })

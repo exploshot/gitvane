@@ -12,12 +12,18 @@ export type IssueHoverReference = Pick<IssueReference, 'connectionId' | 'issueId
 export interface IssueHoverTarget { reference: IssueHoverReference; anchor: HTMLElement }
 export type IssueHoverOutcome = TrackerIssueOutcome | { kind: 'provider'; connectionId: string; issueId: string; issue: ProviderIssue }
   | ({ kind: 'pullRequest'; connectionId: string; issueId: string } & Extract<ProviderReferenceOutcome, { kind: 'pullRequest' }>)
+  | { kind: 'pending'; connectionId: string; issueId: string }
   | { kind: 'providerLink'; connectionId: string; issueId: string }
   | { kind: 'sourcePicker'; connectionId: string; issueId: string; sources: { issue: TrackerIssuePreview; label: string }[] }
 
 function canShow(result: IssueHoverOutcome): boolean {
   return result.kind === 'found' || result.kind === 'provider' || result.kind === 'pullRequest'
     || result.kind === 'providerLink' || result.kind === 'sourcePicker'
+}
+
+function canCache(result: IssueHoverOutcome): boolean {
+  return result.kind === 'found' || result.kind === 'provider' || result.kind === 'pullRequest'
+    || result.kind === 'sourcePicker'
 }
 
 export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (reference: IssueHoverReference, signal: AbortSignal) => Promise<IssueHoverOutcome>, onFailure?: (reference: IssueHoverReference, reason: unknown) => void) {
@@ -56,7 +62,7 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
     const request = fetchIssue(reference, controller.signal).then(result => {
       const issue = result.kind === 'found' ? result.issue : result
       if (!controller.signal.aborted && revision === cacheRevision && (issue.connectionId === reference.connectionId || reference.connectionIds?.includes(issue.connectionId))
-        && issue.issueId === reference.issueId && canShow(result)) {
+        && issue.issueId === reference.issueId && canCache(result)) {
         if (cache.size >= ISSUE_HOVER.cacheCapacity) {
           const oldest = cache.keys().next().value
           if (oldest !== undefined) cache.delete(oldest)
@@ -163,9 +169,12 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
       attributes: true, attributeFilter: ['style', 'class', 'hidden', 'aria-hidden', 'inert'] })
     timing.scheduleOpen(async () => {
       if (!current()) { if (token === generation) dismiss(); return }
-      if (!nested) timing.opened(stableAnchor, pointer)
       const ready = cached(request.reference)
-      if (ready !== null) { outcome.value = ready; visible.value = canShow(ready) }
+      if (ready !== null) {
+        outcome.value = ready
+        visible.value = canShow(ready)
+        if (visible.value && !nested) timing.opened(stableAnchor, pointer)
+      }
       if (!nested && ready === null) loading.value = true
       try {
         const result = await preview
@@ -175,6 +184,7 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
         outcome.value = (identity.connectionId === reference.connectionId || reference.connectionIds?.includes(identity.connectionId)) && identity.issueId === reference.issueId
           ? result : { kind: 'unavailable', ...request.reference, reason: 'invalidResponse' }
         visible.value = canShow(outcome.value)
+        if (visible.value && ready === null && !nested) timing.opened(stableAnchor, pointer)
       } finally { if (current()) loading.value = false }
     })
   }

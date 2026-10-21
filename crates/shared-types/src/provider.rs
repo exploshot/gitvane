@@ -272,6 +272,7 @@ pub enum ProviderReferenceOutcome {
         request: ProviderChangeRequest,
         checks: Option<ProviderCheckPage>,
         statuses: Option<ProviderCheckPage>,
+        #[serde(rename = "reviewDecision")]
         review_decision: Option<crate::PrReviewDecision>,
         diagnostics: Vec<ProviderReviewDiagnostic>,
     },

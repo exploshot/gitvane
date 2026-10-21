@@ -353,7 +353,7 @@ async fn github_number_classifies_a_pull_request_before_reading_its_detail() {
     let requests = transport.requests.lock().unwrap();
     assert_eq!(requests.len(), 4);
     assert_eq!(requests[1].url().path(), "/repos/group/project/issues/7");
-    assert_eq!(requests[3].url().path(), "/repos/group/project/pulls/7");
+    assert_eq!(requests[3].url().path(), "/repositories/42/pulls/7");
 }
 
 #[tokio::test]

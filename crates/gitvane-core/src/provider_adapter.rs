@@ -509,10 +509,10 @@ impl Adapter {
                 })
                 .await
             }
-            Self::GitLab(adapter) => match adapter.approvals(repository, number).await? {
-                CapabilityOutcome::Available(state) => Ok(gitlab_approval_decision(&state)),
-                CapabilityOutcome::Unavailable { .. } => Ok(None),
-            },
+            Self::GitLab(adapter) => {
+                let state = adapter.approvals(repository, number).await?.into_available()?;
+                Ok(gitlab_approval_decision(&state))
+            }
         }
     }
 

@@ -101,7 +101,7 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
       void Promise.all(references.slice(0, ISSUE_HOVER.prefetchCapacity).map(reference => load(reference, signal))).then(finish)
     })
   }
-  async function retry(reference: IssueHoverReference): Promise<void> {
+  async function retry(reference: IssueHoverReference): Promise<IssueHoverOutcome | null> {
     cache.delete(key(reference))
     const owner = context.value
     const active = target.value?.reference
@@ -109,11 +109,15 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
     if (selected) loading.value = true
     try {
       const result = await load(reference)
-      if (!selected || owner !== context.value || target.value?.reference !== active) return
+      if (owner !== context.value) return null
       const identity = result.kind === 'found' ? result.issue : result
-      outcome.value = (identity.connectionId === reference.connectionId || reference.connectionIds?.includes(identity.connectionId))
+      const accepted: IssueHoverOutcome = (identity.connectionId === reference.connectionId || reference.connectionIds?.includes(identity.connectionId))
         && identity.issueId === reference.issueId ? result : { kind: 'unavailable', ...reference, reason: 'invalidResponse' }
-      visible.value = outcome.value !== null && canShow(outcome.value)
+      if (selected && target.value?.reference === active) {
+        outcome.value = accepted
+        visible.value = canShow(accepted)
+      }
+      return accepted
     } finally {
       if (selected && owner === context.value && target.value?.reference === active) loading.value = false
     }

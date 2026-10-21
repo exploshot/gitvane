@@ -45,6 +45,10 @@ const isRelation = (value: unknown): boolean => isRecord(value)
   && isNullableText(value.webUrl)
 const isNullableList = (value: unknown, valid: (item: unknown) => boolean): boolean => value === null || isList(value, valid)
 const REPOSITORY_PROVIDER_FAILURE_OPERATIONS: ReadonlySet<string> = new Set(['hover', 'hover-facts', 'open', 'mapping'])
+function sourceMessageKey(source: 'provider' | 'tracker', path: string | null,
+  connectionId: string, operation: string, subject: string): string {
+  return `issue-source:${JSON.stringify([source, path, connectionId, operation, subject])}`
+}
 const isDetails = (value: unknown): boolean => value === undefined || value === null || isRecord(value)
   && isNullableText(value.description) && isNullableList(value.comments, isComment)
   && isNullableList(value.linkedIssues, isRelation) && isNullableList(value.linkedPullRequests, isRelation)
@@ -113,7 +117,7 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
     if (isNonFailureOperation(reason)) return
     if (source === 'provider' && view === 'repository'
       && !REPOSITORY_PROVIDER_FAILURE_OPERATIONS.has(operation)) return
-    const key = `issue-source:${JSON.stringify([source, path, connectionId, operation, subject])}`
+    const key = sourceMessageKey(source, path, connectionId, operation, subject)
     if (messages.items.some(item => item.key === key)) return
     messages.add({ key, failure: { kind: source === 'provider' ? 'issues' : 'tracker-issues',
       code: ipcErrorCode(reason), provider: source === 'tracker' ? connectionId : null, repository: path },
@@ -127,7 +131,7 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
     connectionId: string, operation = 'read', subject = connectionId): void {
     if (source === 'provider' && view === 'repository'
       && !REPOSITORY_PROVIDER_FAILURE_OPERATIONS.has(operation)) return
-    messages.dismissKey(`issue-source:${JSON.stringify([source, path, connectionId, operation, subject])}`)
+    messages.dismissKey(sourceMessageKey(source, path, connectionId, operation, subject))
   }
 
   async function resolveLink(path: string, view: string, isCurrent: () => boolean,
@@ -198,8 +202,7 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
     retry?: () => Promise<void>): void {
     if (value?.kind === 'unavailable') {
       const source = /^[#!]/.test(value.issueId) ? 'provider' : 'tracker'
-      const key = `issue-source:${JSON.stringify([source, path, value.connectionId, 'hover', value.issueId])}`
-      if (!messages.items.some(item => item.key === key)) sourceFailure('repository', path, source,
+      sourceFailure('repository', path, source,
         value.connectionId, source === 'provider' ? REPOSITORY_ISSUES_COPY.providerUnavailable
           : REPOSITORY_ISSUES_COPY.connectionUnavailable, undefined, 'hover', value.issueId, retry)
       return

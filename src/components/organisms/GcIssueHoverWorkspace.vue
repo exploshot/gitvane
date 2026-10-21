@@ -131,6 +131,7 @@ const context = computed(() => JSON.stringify([workspace.activeTabId, reviewIden
 const hover = useIssueHovercard(context, async (reference, signal) => {
   const owner = context.value
   const tabId = workspace.activeTabId
+  const repoPath = path.value
   if (/^[#!]/.test(reference.issueId)) {
     const mapping = providerMapping
     await mapping
@@ -142,27 +143,35 @@ const hover = useIssueHovercard(context, async (reference, signal) => {
   const currentHover = hover.target.value
   const anchor = currentHover?.reference.connectionId === reference.connectionId
     && currentHover.reference.issueId === reference.issueId ? currentHover.anchor : undefined
-  return hoverStore.lookup(reference, target, path.value, signal,
-    () => owner === context.value && !disposed, props.view, async () => {
-      if (tabId === null || !workspace.tabs.some(tab => tab.id === tabId)) return
-      workspace.activateTab(tabId)
+  async function retryLookup(): Promise<void> {
+    const result = await hover.retry(reference)
+    if (result !== null && !disposed && workspace.activeTabId === tabId && path.value === repoPath) {
+      hoverStore.outcome(repoPath, owner, result, retry)
+    }
+  }
+  async function retry(): Promise<void> {
+    if (tabId === null || !workspace.tabs.some(tab => tab.id === tabId)) return
+    workspace.activateTab(tabId)
+    await nextTick()
+    if (disposed || workspace.activeTabId !== tabId) return
+    if (/^[#!]/.test(reference.issueId)
+      && (provider.value?.connectionId !== reference.connectionId || providerRepository.value === null)) {
+      mappingRetry.value += 1
       await nextTick()
-      if (disposed || workspace.activeTabId !== tabId) return
-      if (/^[#!]/.test(reference.issueId)
-        && (provider.value?.connectionId !== reference.connectionId || providerRepository.value === null)) {
-        mappingRetry.value += 1
-        await nextTick()
-        const mapping = providerMapping
-        await mapping
-        if (disposed || workspace.activeTabId !== tabId || mapping !== providerMapping
-          || provider.value?.connectionId !== reference.connectionId || providerRepository.value === null) return
-        if (anchor !== undefined && hover.target.value === null && isAnchorAvailable(anchor)) {
-          hover.enter(reference, anchor, false)
-        } else await hover.retry(reference)
-        return
-      }
-      await hover.retry(reference)
-    }, () => !disposed && tabId !== null && workspace.tabs.some(tab => tab.id === tabId))
+      const mapping = providerMapping
+      await mapping
+      if (disposed || workspace.activeTabId !== tabId || mapping !== providerMapping
+        || provider.value?.connectionId !== reference.connectionId || providerRepository.value === null) return
+      if (anchor !== undefined && hover.target.value === null && isAnchorAvailable(anchor)) {
+        hover.enter(reference, anchor, false)
+      } else await retryLookup()
+      return
+    }
+    await retryLookup()
+  }
+  return hoverStore.lookup(reference, target, repoPath, signal,
+    () => owner === context.value && !disposed, props.view, retry,
+    () => !disposed && tabId !== null && workspace.tabs.some(tab => tab.id === tabId))
 })
 const content = ref<HTMLElement | null>(null)
 const registeredReferences = new Map<symbol, readonly HTMLElement[]>()
@@ -336,9 +345,23 @@ useBackgroundStatusTask({ kind: 'component-progress', active: () => hover.loadin
   identityKey: () => JSON.stringify([context.value, hover.target.value?.reference]) })
 watch(() => hover.outcome.value, outcome => {
   const connectionIds = hover.target.value?.reference.connectionIds
-  hoverStore.outcome(path.value, context.value, outcome,
+  const repoPath = path.value
+  const owner = context.value
+  const tabId = workspace.activeTabId
+  async function retry(): Promise<void> {
+    if ((outcome?.kind !== 'notFound' && outcome?.kind !== 'signInRequired' && outcome?.kind !== 'unavailable')
+      || tabId === null || !workspace.tabs.some(tab => tab.id === tabId)) return
+    workspace.activateTab(tabId)
+    await nextTick()
+    if (disposed || workspace.activeTabId !== tabId || path.value !== repoPath) return
+    const result = await hover.retry({ connectionId: outcome.connectionId, issueId: outcome.issueId, connectionIds })
+    if (result !== null && !disposed && workspace.activeTabId === tabId && path.value === repoPath) {
+      hoverStore.outcome(repoPath, owner, result, retry)
+    }
+  }
+  hoverStore.outcome(repoPath, owner, outcome,
     outcome?.kind === 'notFound' || outcome?.kind === 'signInRequired' || outcome?.kind === 'unavailable'
-      ? () => hover.retry({ connectionId: outcome.connectionId, issueId: outcome.issueId, connectionIds }) : undefined)
+      ? retry : undefined)
 }, { flush: 'sync' })
 provide(REVIEW_ISSUE_REPOSITORY_CONTEXT, { reviewing, repositoryTabs, reviewRepository })
 async function open(reference: IssueHoverReference): Promise<void> {

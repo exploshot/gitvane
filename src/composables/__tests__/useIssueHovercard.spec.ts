@@ -178,6 +178,20 @@ it.each([
   expect(hover.outcome.value).toEqual(outcome)
   expect(hover.visible.value).toBe(false)
 })
+it('returns a recovered retry after the failed hover is dismissed', async () => {
+  const recovered: IssueHoverOutcome = { kind: 'providerLink', ...reference }
+  const fetchIssue = vi.fn().mockResolvedValueOnce(missing).mockResolvedValueOnce(recovered)
+  const { hover, anchor } = fixture(fetchIssue)
+  hover.enter(reference, anchor)
+  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+  expect(hover.outcome.value).toEqual(missing)
+  hover.dismiss()
+  expect(hover.target.value).toBeNull()
+  expect(await hover.retry(reference)).toEqual(recovered)
+  expect(fetchIssue).toHaveBeenCalledTimes(2)
+  expect(hover.outcome.value).toBeNull()
+  expect(hover.visible.value).toBe(false)
+})
 it('keeps a pending lookup out of the card until a body is ready', async () => {
   let finish!: (value: IssueHoverOutcome) => void
   const { hover, anchor } = fixture(vi.fn(() => new Promise<IssueHoverOutcome>(resolve => { finish = resolve })))

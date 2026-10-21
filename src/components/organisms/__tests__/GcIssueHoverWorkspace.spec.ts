@@ -522,6 +522,29 @@ describe('workspace issue integration', () => {
     expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(2)
     expect(messages.items.some(item => item.id === failed?.id)).toBe(false)
   })
+  it.each(['notFound', 'signInRequired'] as const)(
+    'dismisses a %s message after Retry succeeds with the hover closed', async kind => {
+      ipc.getIssueTrackerPreview.mockResolvedValueOnce({ status: 'ok', data: {
+        kind, connectionId: 'work', issueId: 'NGG-1',
+      } }).mockResolvedValueOnce({ status: 'ok', data: { kind: 'found', issue: trackerPreview('Recovered preview') } })
+      const wrapper = render('NGG-1')
+      await flushPromises()
+      await wrapper.get('.issue-pill').trigger('focus')
+      await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+      await flushPromises()
+      const messages = useMessagesStore()
+      expect(messages.items).toHaveLength(1)
+      const failure = messages.items[0]!
+      expect(failure.text).toBe(kind === 'notFound' ? ISSUE_HOVER_COPY.notFound : ISSUE_HOVER_COPY.signInRequired)
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      await nextTick()
+      expect(document.querySelector('[data-issue-hovercard]')).toBeNull()
+      await messages.act(failure.id)
+      await flushPromises()
+      expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(2)
+      expect(messages.items).toHaveLength(0)
+      expect(document.querySelector('[data-issue-hovercard]')).toBeNull()
+    })
   it.each(['credential_store_pending', 'job_cancelled', 'scheduler_saturated'])(
     'keeps a rejected %s tracker preview out of messages', async code => {
       ipc.getIssueTrackerPreview.mockRejectedValueOnce({ code, message: 'Preview is waiting' })

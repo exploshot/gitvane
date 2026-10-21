@@ -184,10 +184,10 @@ describe('GcFlowsView', () => {
     expect(wrapper.get('[data-ui="flow.isolation-unavailable"]').text()).toContain(message)
   })
 
-  it('shows the scratch cache refusal in plain language', async () => {
+  it('shows a scratch cache limit refusal when Run flow is disabled', async () => {
     trackerIpc.getAgentSettingsStatus.mockResolvedValue({ status: 'ok', data: {
       codexInstalled: true, claudeCodeInstalled: false, effectiveBackend: null,
-      fallbackReason: { scratchCacheLimit: { requested_bytes: 2, cache_bytes: 1 } },
+      fallbackReason: { scratchCacheLimit: { requested_bytes: 2_048, cache_bytes: 1_024 } },
       mcpEndpointEnabled: false, mcpEndpointAddress: null,
     } })
     const saved = fixture()
@@ -198,8 +198,8 @@ describe('GcFlowsView', () => {
     await wrapper.get('[data-flow="example"] button').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-ui="flow.run"]').attributes('disabled')).toBeDefined()
-    expect(wrapper.get('[data-ui="flow.isolation-unavailable"]').text())
-      .toContain('The guest image cache cannot fit the requested scratch space.')
+    expect(wrapper.get('[data-ui="flow.isolation-unavailable"] p').text())
+      .toBe('The guest image cache cannot fit the requested scratch space.')
   })
 
   it('allows Run flow with OS sandbox isolation', async () => {

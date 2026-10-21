@@ -78,6 +78,18 @@ it('updates an existing status failure with busy code and text at exhaustion', a
   scope.stop()
 })
 
+it('preserves a thrown status retry code after exhaustion', async () => {
+  commands.getCommitIndexStatus.mockRejectedValue({ code: NON_LITERAL_BUSY_CODE, message: 'Index retry pending' })
+  const scope = effectScope()
+  const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
+  await vi.advanceTimersByTimeAsync(INDEX_POLL_MS * INDEX_RETRY_MULTIPLIER ** INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS)
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS)
+  expect(history.ipcError.value?.code).toBe(NON_LITERAL_BUSY_CODE)
+  expect(useMessagesStore().items).toHaveLength(1)
+  expect(useMessagesStore().items).toMatchObject([{ failure: { code: NON_LITERAL_BUSY_CODE } }])
+  scope.stop()
+})
+
 it('retains an indexing failure through repository navigation and unmount until its message is dismissed', async () => {
   commands.getCommitIndexStatus.mockImplementation(async (repo: string) => repo === '/first'
     ? { status: 'ok', data: { refs: [], snapshot: 'indexing', indexedCount: 0, totalCount: 1, isComplete: false } }

@@ -763,8 +763,8 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           }
           reportCachedLoadFailure(record, result.error.message, 'load', suppressFailureMessage)
           tasks.fail(taskId, result.error.message, { available: retry.available, run: () => { void retry.run() } },
-            record.detail === null && !suppressFailureMessage, result.error.code, false, record.detail === null
-              ? undefined : `provider-review-refresh:${identityKey}`)
+            record.detail === null && !suppressFailureMessage, result.error.code, false,
+            record.detail !== null && !suppressFailureMessage ? `provider-review-refresh:${identityKey}` : undefined)
           return false
         }
         if (record.detail !== null && mergeBaseKey(record.detail) !== mergeBaseKey(result.data)) {
@@ -852,7 +852,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           reportCachedLoadFailure(record, message, 'load', suppressFailureMessage)
           tasks.fail(taskId, message, { available: retry.available, run: () => { void retry.run() } },
             record.detail === null && !suppressFailureMessage, ipcErrorCode(error), false,
-            record.detail === null ? undefined : `provider-review-refresh:${identityKey}`)
+            record.detail !== null && !suppressFailureMessage ? `provider-review-refresh:${identityKey}` : undefined)
         }
         return false
       }

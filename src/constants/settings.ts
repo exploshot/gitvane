@@ -221,6 +221,7 @@ export const SANDBOX_FALLBACK_REASONS: Readonly<Record<string, string>> = {
   insufficientIsolation: 'The host does not meet the microVM isolation requirements.',
   guestLayerUnavailable: 'The packaged guest image is unavailable.',
   guestImageUnreadable: 'The packaged guest image cannot be read.',
+  scratchCacheLimit: 'The microVM scratch cache limit is exceeded.',
 }
 
 export const SANDBOX_GUEST_IMAGE_PROBE_FAILURES = {

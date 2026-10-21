@@ -12,18 +12,26 @@ def function_body(source, signature):
     return source[start:end]
 
 
-def recovery_precedes_listener(source):
+def listener_precedes_recovery(source):
     main = function_body(source, 'int main(int argc, char **argv)\n{')
+    listener = function_body(source, 'static int serve_listener(int listener)\n{')
     task = function_body(
         source,
         'static int serve_task(int listener, int channel, int input_channel, uint8_t *bytes,\n'
         '    struct task *task)\n{',
     )
+    boot = main[:main.index('return serve_listener(listener);')]
     return (
-        'recover_agent_overlays()' in main
+        'recover_agent_overlays()' not in boot
+        and 'poll(' not in boot
+        and 'sleep(' not in boot
+        and 'usleep(' not in boot
+        and 'nanosleep(' not in boot
+        and 'waitpid(' not in boot
         and 'recover_agent_overlays()' in task
-        and main.index('recover_agent_overlays()') < main.index('listen(listener, 1)')
-        and main.index('listen(listener, 1)') < main.index('serve_listener(listener)')
+        and boot.index('socket(AF_VSOCK, SOCK_STREAM, 0)')
+        < boot.index('listen(listener, 1)')
+        and listener.lstrip().startswith('report_step("listening");')
         and task.index('prepare_runtime_mount()')
         < task.index('recover_agent_overlays()')
         < task.index('access(task->program, X_OK)')
@@ -31,18 +39,30 @@ def recovery_precedes_listener(source):
 
 
 class GuestBootOrderTests(unittest.TestCase):
-    def test_ready_listener_follows_worktree_recovery(self):
-        self.assertTrue(recovery_precedes_listener(SERVICE.read_text()))
+    def test_listener_is_ready_before_worktree_recovery(self):
+        self.assertTrue(listener_precedes_recovery(SERVICE.read_text()))
 
-    def test_listener_before_recovery_is_rejected(self):
+    def test_pre_listener_recovery_is_rejected(self):
         source = SERVICE.read_text()
-        old_order = source.replace(
-            '    if (recover_agent_overlays() != 0) { return 1; }\n',
-            '',
+        blocking = source.replace(
+            '    int listener = socket(AF_VSOCK, SOCK_STREAM, 0);',
+            '    if (recover_agent_overlays() != 0) { return 1; }\n'
+            '    int listener = socket(AF_VSOCK, SOCK_STREAM, 0);',
             1,
         )
-        self.assertNotEqual(source, old_order)
-        self.assertFalse(recovery_precedes_listener(old_order))
+        self.assertNotEqual(source, blocking)
+        self.assertFalse(listener_precedes_recovery(blocking))
+
+    def test_fixed_boot_wait_is_rejected(self):
+        source = SERVICE.read_text()
+        delayed = source.replace(
+            '    int listener = socket(AF_VSOCK, SOCK_STREAM, 0);',
+            '    poll(NULL, 0, 60000);\n'
+            '    int listener = socket(AF_VSOCK, SOCK_STREAM, 0);',
+            1,
+        )
+        self.assertNotEqual(source, delayed)
+        self.assertFalse(listener_precedes_recovery(delayed))
 
     def test_restored_snapshot_rechecks_actual_worktree(self):
         source = SERVICE.read_text()
@@ -52,7 +72,7 @@ class GuestBootOrderTests(unittest.TestCase):
             1,
         )
         self.assertNotEqual(source, without_task_recovery)
-        self.assertFalse(recovery_precedes_listener(without_task_recovery))
+        self.assertFalse(listener_precedes_recovery(without_task_recovery))
 
 
 if __name__ == '__main__':

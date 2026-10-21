@@ -18,6 +18,13 @@ mod ledger_schema {
             rejection_floor -> BigInt,
         }
     }
+
+    diesel::table! {
+        job_sequence_archived_marks (query_key) {
+            query_key -> Text,
+            sequence -> BigInt,
+        }
+    }
 }
 
 const LEDGER_DIRECTORY: &str = "job-sequences";
@@ -27,7 +34,8 @@ const LEGACY_MARK: u32 = 13;
 const LEGACY_CURRENT_MARK: u32 = 8;
 const REPLAY_FLOOR_MIGRATION: &str = "00000000000005";
 const ARCHIVED_MARKS_MIGRATION: &str = "00000000000006";
-const MIGRATION_COUNT: i64 = 6;
+const BOUNDED_ARCHIVE_MIGRATION: &str = "00000000000007";
+const MIGRATION_COUNT: i64 = 7;
 const KEY_COUNT: u32 = 1_024;
 
 #[derive(QueryableByName)]
@@ -127,6 +135,87 @@ fn a_first_read_issued_before_pruning_is_admitted_and_pruned_keys_stay_rejected(
         reopened.last_sequence("window:2").unwrap(),
         Some((MAX_ADMITTED_QUERY_KEYS + 3) as u32)
     );
+}
+
+#[test]
+fn archive_stays_bounded_and_expired_keys_remain_rejected() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut ledger = JobSequenceLedger::open(directory.path()).unwrap();
+    let total = MAX_ADMITTED_QUERY_KEYS * 2 + 1;
+    assert_eq!(ledger.reserve_next((total - 1) as u32).unwrap(), total as u32);
+    for sequence in 1..=total {
+        assert!(ledger.accept(&format!("window:{sequence}"), sequence as u32).unwrap());
+    }
+    let database = directory.path().join(LEDGER_DIRECTORY).join(CURRENT_FILE);
+    let mut connection = SqliteConnection::establish(database.to_str().unwrap()).unwrap();
+    let active: i64 =
+        ledger_schema::job_sequence_marks::table.count().get_result(&mut connection).unwrap();
+    let archived: i64 = ledger_schema::job_sequence_archived_marks::table
+        .count()
+        .get_result(&mut connection)
+        .unwrap();
+    let floor: i64 = ledger_schema::job_sequence_high_water::table
+        .select(ledger_schema::job_sequence_high_water::rejection_floor)
+        .first(&mut connection)
+        .unwrap();
+    assert_eq!(active, MAX_ADMITTED_QUERY_KEYS);
+    assert_eq!(archived, MAX_ADMITTED_QUERY_KEYS);
+    assert_eq!(floor, 1);
+    assert!(!ledger.accept("window:1", 1).unwrap());
+    assert!(!ledger.accept("window:2", 2).unwrap());
+    drop(connection);
+    drop(ledger);
+
+    let mut reopened = JobSequenceLedger::open(directory.path()).unwrap();
+    assert!(!reopened.accept("window:1", 1).unwrap());
+    assert!(!reopened.accept("window:2", 2).unwrap());
+    let next = reopened.reserve_next(0).unwrap();
+    assert_eq!(next, total as u32 + 1);
+    assert!(reopened.accept("window:new", next).unwrap());
+}
+
+#[test]
+fn migration_prunes_an_existing_archive_and_preserves_its_replay_floor() {
+    let directory = tempfile::tempdir().unwrap();
+    let ledger = JobSequenceLedger::open(directory.path()).unwrap();
+    drop(ledger);
+    let database = directory.path().join(LEDGER_DIRECTORY).join(CURRENT_FILE);
+    let mut connection = SqliteConnection::establish(database.to_str().unwrap()).unwrap();
+    connection.batch_execute("DROP INDEX job_sequence_archived_marks_sequence; BEGIN").unwrap();
+    for sequence in 1..=MAX_ADMITTED_QUERY_KEYS + 1 {
+        diesel::insert_into(ledger_schema::job_sequence_archived_marks::table)
+            .values((
+                ledger_schema::job_sequence_archived_marks::query_key
+                    .eq(format!("window:{sequence}")),
+                ledger_schema::job_sequence_archived_marks::sequence.eq(sequence),
+            ))
+            .execute(&mut connection)
+            .unwrap();
+    }
+    diesel::update(ledger_schema::job_sequence_high_water::table)
+        .set(ledger_schema::job_sequence_high_water::sequence.eq(MAX_ADMITTED_QUERY_KEYS + 1))
+        .execute(&mut connection)
+        .unwrap();
+    connection.batch_execute(&format!(
+        "DELETE FROM __diesel_schema_migrations WHERE version = '{BOUNDED_ARCHIVE_MIGRATION}'; COMMIT"
+    )).unwrap();
+    drop(connection);
+
+    let mut migrated = JobSequenceLedger::open(directory.path()).unwrap();
+    let mut connection = SqliteConnection::establish(database.to_str().unwrap()).unwrap();
+    let archived: i64 = ledger_schema::job_sequence_archived_marks::table
+        .count()
+        .get_result(&mut connection)
+        .unwrap();
+    let floor: i64 = ledger_schema::job_sequence_high_water::table
+        .select(ledger_schema::job_sequence_high_water::rejection_floor)
+        .first(&mut connection)
+        .unwrap();
+    assert_eq!(migration_count(&database), MIGRATION_COUNT);
+    assert_eq!(archived, MAX_ADMITTED_QUERY_KEYS);
+    assert_eq!(floor, 1);
+    assert!(!migrated.accept("window:1", 1).unwrap());
+    assert!(!migrated.accept("window:2", 2).unwrap());
 }
 
 #[test]
@@ -314,7 +403,7 @@ fn unversioned_ledger_rows_migrate_to_one_global_high_water_mark() {
     let mut prior_version =
         SqliteConnection::establish(current_only_path.to_str().unwrap()).unwrap();
     prior_version.batch_execute(&format!(
-        "DROP TABLE job_sequence_archived_marks; UPDATE job_sequence_high_water SET rejection_floor = 0; DELETE FROM __diesel_schema_migrations WHERE version IN ('{REPLAY_FLOOR_MIGRATION}', '{ARCHIVED_MARKS_MIGRATION}')"
+        "DROP TABLE job_sequence_archived_marks; UPDATE job_sequence_high_water SET rejection_floor = 0; DELETE FROM __diesel_schema_migrations WHERE version IN ('{REPLAY_FLOOR_MIGRATION}', '{ARCHIVED_MARKS_MIGRATION}', '{BOUNDED_ARCHIVE_MIGRATION}')"
     )).unwrap();
     drop(prior_version);
 

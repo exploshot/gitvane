@@ -68,6 +68,7 @@ const LEDGER_DIRECTORY: &str = "job-sequences";
 const HIGH_WATER_SINGLETON: i64 = 1;
 const JOB_SEQUENCE_EXHAUSTED: &str = "job sequence is exhausted";
 pub const MAX_ADMITTED_QUERY_KEYS: i64 = 1_024;
+const MAX_ARCHIVED_QUERY_KEYS: i64 = MAX_ADMITTED_QUERY_KEYS;
 const MAX_JOB_QUERY_KEY_BYTES: usize = 256;
 const REPOSITORY_SEQUENCE_SCOPE_BYTES: usize = "repository".len();
 const SHA256_HEX_BYTES: usize = 64;
@@ -305,6 +306,37 @@ impl JobSequenceLedger {
                 )
                 .execute(connection)
                 .map_err(store_err(WRITE, TABLE))?;
+                let archived: i64 = job_sequence_archived_marks::table
+                    .count()
+                    .get_result(connection)
+                    .map_err(store_err(READ, TABLE))?;
+                if archived > MAX_ARCHIVED_QUERY_KEYS {
+                    let (expired_key, expired_sequence): (String, i64) =
+                        job_sequence_archived_marks::table
+                            .order((
+                                job_sequence_archived_marks::sequence.asc(),
+                                job_sequence_archived_marks::query_key.asc(),
+                            ))
+                            .select((
+                                job_sequence_archived_marks::query_key,
+                                job_sequence_archived_marks::sequence,
+                            ))
+                            .first(connection)
+                            .map_err(store_err(READ, TABLE))?;
+                    diesel::update(job_sequence_high_water::table)
+                        .set(
+                            job_sequence_high_water::rejection_floor
+                                .eq(rejection_floor.max(expired_sequence)),
+                        )
+                        .execute(connection)
+                        .map_err(store_err(WRITE, TABLE))?;
+                    diesel::delete(
+                        job_sequence_archived_marks::table
+                            .filter(job_sequence_archived_marks::query_key.eq(expired_key)),
+                    )
+                    .execute(connection)
+                    .map_err(store_err(WRITE, TABLE))?;
+                }
             }
             Ok(true)
         })

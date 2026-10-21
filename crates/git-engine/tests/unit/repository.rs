@@ -739,14 +739,7 @@ fn local_check_cache_object_write_refuses_fanout_swap_after_pin() {
             std::fs::create_dir(&fanout).expect("replacement fanout");
         });
 
-    assert!(matches!(
-        result,
-        Err(Error::Repo { operation, path: Some(path), detail })
-            if operation == super::LOCAL_CHECK_CACHE_OPERATION
-                && path == cache
-                && detail.contains(&fanout.display().to_string())
-                && !detail.contains("CacheObjectFanoutIdentity")
-    ));
+    assert_repository_metadata_changed(result, "object fanout directory", &fanout);
     assert!(displaced.join(suffix).is_file());
     assert!(!fanout.join(suffix).exists());
 }

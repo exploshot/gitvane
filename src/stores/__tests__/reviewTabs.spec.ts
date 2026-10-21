@@ -2953,6 +2953,8 @@ describe('auto-paging the files section', () => {
     const failure = messages.items.find(item => item.key.startsWith('provider-review-refresh:'))
     expect(toast).toBeDefined()
     expect(failure).toBeDefined()
+    expect(useBackgroundTasksStore().failures.some(task => task.kind === 'pr-load'
+      && task.messageKey === failure?.key)).toBe(true)
 
     await toasts.act(toast!.id)
 
@@ -2961,6 +2963,8 @@ describe('auto-paging the files section', () => {
       { text: REVIEW_TAB_COPY.refreshFailed, detail: 'Second refresh failed', count: 2 },
     ])
     expect(toasts.items.filter(item => item.key === toast!.key)).toHaveLength(1)
+    expect(useBackgroundTasksStore().failures.some(task => task.kind === 'pr-load'
+      && task.messageKey === failure?.key)).toBe(true)
   })
   it('retries a cached review failure against the reopened tab', async () => {
     const reviews = useReviewTabsStore()
@@ -2973,6 +2977,8 @@ describe('auto-paging the files section', () => {
     await reviews.load(firstId)
     const toast = useToastStore().items.find(item => item.key.startsWith('provider-review-refresh:'))
     expect(toast?.action).toBeDefined()
+    expect(useBackgroundTasksStore().failures.some(task => task.kind === 'pr-load'
+      && task.messageKey === toast?.key)).toBe(true)
     workspace.closeTab(firstId)
     expect(toast?.action?.disabled?.()).toBe(true)
     const reopenedId = open()
@@ -2985,6 +2991,8 @@ describe('auto-paging the files section', () => {
     expect(commands.getProviderReview.mock.calls.length).toBe(priorReads + 1)
     expect(reviews.records[reopenedId]?.detail?.request.number).toBe(7)
     expect(useMessagesStore().items.filter(item => item.key === toast?.key)).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures.some(task => task.kind === 'pr-load'
+      && task.messageKey === toast?.key)).toBe(false)
   })
   it('holds cached refresh retries and scheduled loads through provider cool-off', async () => {
     vi.useFakeTimers()

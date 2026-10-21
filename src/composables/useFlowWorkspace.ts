@@ -114,7 +114,9 @@ const runIsolationReason = computed(() => {
   return reason === null ? FLOW_COPY.isolationUnavailable
     : typeof reason === 'string'
       ? SANDBOX_FALLBACK_REASONS[reason] ?? FLOW_COPY.isolationUnavailable
-      : SANDBOX_GUEST_IMAGE_PROBE_FAILURES[reason.guestImageUnreadable]
+      : 'guestImageUnreadable' in reason
+        ? SANDBOX_GUEST_IMAGE_PROBE_FAILURES[reason.guestImageUnreadable]
+        : undefined
 })
 const showOsSandboxOptIn = computed(() => settings.agentStatus?.effectiveBackend === 'osSandbox'
   && !!props.repositoryPath && repositoryOptInPath.value === props.repositoryPath

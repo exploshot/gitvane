@@ -198,8 +198,8 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     const attempts = (transientRangeAttempts.get(rangeKey) ?? 0) + 1
     transientRangeAttempts.set(rangeKey, attempts)
     if (attempts >= INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS) {
-      const terminal = { code, message: errorMessage(reason, INDEX_COPY.rangeUnavailable) }
-      failRange(rangeKey, first, count, terminal.message, terminal, terminal.code, true)
+      const terminal: IpcError = { ...reason, message: errorMessage(reason, INDEX_COPY.rangeUnavailable) }
+      failRange(rangeKey, first, count, terminal.message, terminal, code, true)
       return
     }
     rangeTimer ??= setTimeout(() => { rangeTimer = null; schedule() }, INDEX_POLL_MS * INDEX_RETRY_MULTIPLIER ** (attempts - 1))

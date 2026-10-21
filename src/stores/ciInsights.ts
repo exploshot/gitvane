@@ -42,8 +42,7 @@ export const useCiInsightsStore = defineStore('ciInsights', () => {
       if (state.generation !== generation) return
       state.result = report
       if (report.kind === 'unavailable') useMessagesStore().add({ key: messageKey, identity,
-        severity: 'warning', source: CI_INSIGHTS_COPY.title, text: CI_INSIGHTS_COPY.unavailable[report.data.reason] },
-        { renewExisting: true })
+        severity: 'warning', source: CI_INSIGHTS_COPY.title, text: CI_INSIGHTS_COPY.unavailable[report.data.reason] })
     } catch (error) {
       if (state.generation !== generation) return
       if (error instanceof CiInsightsApiError && REPOSITORY_GONE_ERROR_CODES.has(error.ipcError.code)) {
@@ -53,11 +52,10 @@ export const useCiInsightsStore = defineStore('ciInsights', () => {
       } else {
         state.failure = error instanceof CiInsightsApiError ? error.ipcError : { code: 'ipc', message: CI_INSIGHTS_COPY.failed }
         useMessagesStore().add({ key: messageKey, identity, severity: 'error', source: CI_INSIGHTS_COPY.title,
-          text: state.failure.message }, { renewExisting: true })
+          text: state.failure.message })
       }
       if (state.failure === null && state.result.kind === 'unavailable') useMessagesStore().add({ key: messageKey, identity,
-        severity: 'warning', source: CI_INSIGHTS_COPY.title, text: CI_INSIGHTS_COPY.unavailable[state.result.data.reason] },
-        { renewExisting: true })
+        severity: 'warning', source: CI_INSIGHTS_COPY.title, text: CI_INSIGHTS_COPY.unavailable[state.result.data.reason] })
     } finally {
       if (state.generation === generation) state.loading = false
     }

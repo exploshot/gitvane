@@ -43,7 +43,7 @@ export const useRepositoryCouplingStore = defineStore('repositoryCoupling', () =
         state.failure = result.error.message
         state.status = 'error'
         messages.add({ ...notice('failure'), severity: 'error',
-          source: COUPLING_COPY.working, text: state.failure }, { renewExisting: true })
+          source: COUPLING_COPY.working, text: state.failure })
         return
       }
       const report = result.data
@@ -57,26 +57,25 @@ export const useRepositoryCouplingStore = defineStore('repositoryCoupling', () =
         || !paths.every(path => report.observedPaths.includes(path) || report.unobservedPaths.includes(path))) {
         state.status = 'unavailable'
         messages.add({ ...notice('unavailable'), severity: 'warning', source: COUPLING_COPY.working,
-          text: COUPLING_COPY.unavailable }, { renewExisting: true })
+          text: COUPLING_COPY.unavailable })
         return
       }
       for (const warning of report.missing) {
         messages.add({ ...notice(JSON.stringify([warning.path, warning.companion])),
           severity: 'warning', source: COUPLING_COPY.working,
           text: context === 'review' ? COUPLING_COPY.reviewWarning(warning.path, warning.companion)
-            : COUPLING_COPY.commitWarning(warning.path, warning.companion) }, { renewExisting: true })
+            : COUPLING_COPY.commitWarning(warning.path, warning.companion) })
       }
       if (report.unobservedPaths.length > 0) messages.add({ ...notice('unobserved'),
         severity: 'warning', source: COUPLING_COPY.working,
-        text: COUPLING_COPY.unobservedPaths(report.unobservedPaths.length), detail: report.unobservedPaths.join('\n') },
-        { renewExisting: true })
+        text: COUPLING_COPY.unobservedPaths(report.unobservedPaths.length), detail: report.unobservedPaths.join('\n') })
       state.status = 'ready'
     } catch (reason: unknown) {
       if (generation !== state.generation) return
       state.failure = errorMessage(reason, COUPLING_COPY.unavailable)
       state.status = 'error'
       messages.add({ ...notice('failure'), severity: 'error',
-        source: COUPLING_COPY.working, text: state.failure }, { renewExisting: true })
+        source: COUPLING_COPY.working, text: state.failure })
     }
   }
 

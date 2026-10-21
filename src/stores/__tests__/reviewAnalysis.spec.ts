@@ -2216,7 +2216,10 @@ describe('review analysis store', () => {
     expect(messages.items).toMatchObject([{ id, count: 1, failure: { code: 'store' } }])
     finishProgress({ status: 'error', error: { code: 'transport', message: 'Second progress failure' } })
     await second
-    expect(messages.items).toMatchObject([{ id, count: 2, failure: { code: 'transport' } }])
+    expect(messages.items).toMatchObject([
+      { id, count: 1, failure: { code: 'store' }, text: 'First progress failure' },
+      { count: 1, failure: { code: 'transport' }, text: 'Second progress failure' },
+    ])
     await store.load(review, headOid, true)
     expect(messages.items).toHaveLength(0)
   })
@@ -3502,7 +3505,7 @@ it('records a tracked page failure once in Background jobs', async () => {
   expect(store.active.pageErrors[REVIEW_FIRST_PAGE_ORDINAL]).toBe(REVIEW_ANALYSIS_COPY.connectionFailed)
 })
 
-it('updates one page failure across codes and keeps its message and Background jobs IDs', async () => {
+it('keeps changed page failure text separate while retaining its Background jobs ID', async () => {
   const plan = analysis()
   plan.stacks = [reviewStack({ id: 'first', title: 'First', explanation: '', fileIds: [] })]
   mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
@@ -3524,11 +3527,15 @@ it('updates one page failure across codes and keeps its message and Background j
   const toastId = useToastStore().items[0]?.id
   expect(toastId).toBeDefined()
   await store.requestPage(REVIEW_FIRST_PAGE_ORDINAL, true)
-  expect(messages.items).toMatchObject([{ id: messageId, count: 2, failure: { code: 'provider' } }])
+  expect(messages.items).toMatchObject([
+    { id: messageId, count: 1, failure: { code: 'transport' }, text: 'Page transport failed' },
+    { count: 1, failure: { code: 'provider' }, text: 'Page provider failed' },
+  ])
   expect(messages.items[0]?.key).toBe(messageKey)
+  expect(messages.items[1]?.key).not.toBe(messageKey)
   expect(tasks.failures.map(failure => failure.id)).toEqual([failureId])
-  expect(useToastStore().items).toHaveLength(1)
-  expect(useToastStore().items[0]?.id).not.toBe(toastId)
+  expect(useToastStore().items).toHaveLength(2)
+  expect(useToastStore().items[0]?.id).toBe(toastId)
   await store.requestPage(REVIEW_FIRST_PAGE_ORDINAL, true)
   expect(messages.items).toHaveLength(0)
   expect(tasks.failures).toHaveLength(0)

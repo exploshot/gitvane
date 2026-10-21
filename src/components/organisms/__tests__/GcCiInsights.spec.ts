@@ -76,7 +76,7 @@ describe('GcCiInsights', () => {
     expect(wrapper.find('[data-ui="ci-insights.unavailable"]').exists()).toBe(false)
   })
 
-  it('keeps one failure message when the same CI consumer remounts', async () => {
+  it('keeps distinct failure messages when the same CI consumer remounts after the window', async () => {
     commands.getCiInsights.mockResolvedValue({ status: 'error', error: {
       code: 'validation', message: 'Invalid check history',
     } })
@@ -92,8 +92,8 @@ describe('GcCiInsights', () => {
     await flushPromises()
     now.mockRestore()
     expect(commands.getCiInsights).toHaveBeenCalledTimes(2)
-    expect(messages.items).toHaveLength(1)
-    expect(messages.items[0]?.count).toBe(2)
+    expect(messages.items).toHaveLength(2)
+    expect(messages.items.map(item => item.count)).toEqual([1, 1])
     second.unmount()
   })
 

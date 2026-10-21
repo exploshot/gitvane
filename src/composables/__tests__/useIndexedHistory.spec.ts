@@ -39,7 +39,7 @@ it.each(['repository_not_in_session', 'index'])('publishes indexing failures by 
   scope.stop()
 })
 
-it('updates one indexing failure when a later status poll changes its code and message', async () => {
+it('keeps both indexing messages when a later status poll changes its code and message', async () => {
   commands.getCommitIndexStatus.mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'First failure' } })
     .mockResolvedValue({ status: 'error', error: { code: 'index', message: 'Second failure' } })
   const scope = effectScope()
@@ -54,12 +54,15 @@ it('updates one indexing failure when a later status poll changes its code and m
 
   await vi.advanceTimersByTimeAsync(INDEX_POLL_MS + 32)
   expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(2)
-  expect(messages.items).toMatchObject([{ id: messageId, count: 2, text: 'Second failure', failure: { code: 'index' } }])
+  expect(messages.items).toMatchObject([
+    { id: messageId, count: 1, text: 'First failure', failure: { code: 'git' } },
+    { count: 1, text: 'Second failure', failure: { code: 'index' } },
+  ])
   expect(tasks.failures).toMatchObject([{ id: failureId, message: 'Second failure' }])
   scope.stop()
 })
 
-it('updates an existing status failure with busy code and text at exhaustion', async () => {
+it('keeps the earlier status failure when busy text arrives at exhaustion', async () => {
   commands.getCommitIndexStatus.mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'First failure' } })
     .mockResolvedValue({ status: 'error', error: { code: INDEX_BUSY_ERROR_CODE, message: 'workers busy' } })
   const scope = effectScope()
@@ -73,7 +76,10 @@ it('updates an existing status failure with busy code and text at exhaustion', a
   const failureId = tasks.failures[0]!.id
   await vi.advanceTimersByTimeAsync(INDEX_POLL_MS * INDEX_RETRY_MULTIPLIER ** INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS)
   expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS + 1)
-  expect(messages.items).toMatchObject([{ id: messageId, count: 2, text: 'workers busy', failure: { code: INDEX_BUSY_ERROR_CODE } }])
+  expect(messages.items).toMatchObject([
+    { id: messageId, count: 1, text: 'First failure', failure: { code: 'git' } },
+    { count: 1, text: 'workers busy', failure: { code: INDEX_BUSY_ERROR_CODE } },
+  ])
   expect(tasks.failures).toMatchObject([{ id: failureId, message: 'workers busy' }])
   scope.stop()
 })
@@ -891,7 +897,7 @@ it('retains a failed range through a larger successful request until that exact 
   scope.stop()
 })
 
-it('re-surfaces a repeated range failure with the same message and Background jobs IDs', async () => {
+it('re-surfaces a repeated range failure with a new message and the same Background jobs ID', async () => {
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'retry-failure',
     indexedCount: 1, totalCount: 1, isComplete: true } })
   commands.getCommitRange.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Range unavailable' } })
@@ -909,10 +915,11 @@ it('re-surfaces a repeated range failure with the same message and Background jo
   expect(commands.getCommitRange).toHaveBeenCalledTimes(INDEX_FAILURE_MAX_ATTEMPTS * 2)
   expect(tasks.failures).toHaveLength(1)
   expect(tasks.failures[0]?.id).toBe(firstId)
-  expect(useMessagesStore().items).toHaveLength(1)
+  expect(useMessagesStore().items).toHaveLength(2)
   expect(useMessagesStore().items[0]?.id).toBe(messageId)
-  expect(useMessagesStore().items[0]?.count).toBe(2)
-  expect(useMessagesStore().items[0]?.text).toBe('Range unavailable')
+  expect(useMessagesStore().items[1]?.id).not.toBe(messageId)
+  expect(useMessagesStore().items.map(item => item.count)).toEqual([1, 1])
+  expect(useMessagesStore().items.map(item => item.text)).toEqual(['Range unavailable', 'Range unavailable'])
   scope.stop()
 })
 

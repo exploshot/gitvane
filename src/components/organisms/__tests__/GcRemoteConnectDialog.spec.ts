@@ -818,12 +818,12 @@ describe('GcRemoteConnectDialog host list states', () => {
     finishFailedRetry({ status: 'error', error: { code: 'ssh_config', message: 'Still denied' } })
     await failedRetry
     expect(wrapper.find('[data-ui="remote-connect.body"]').exists()).toBe(false)
-    expect(messages.items).toHaveLength(1)
-    expect(messages.items[0]?.text).toBe('Still denied')
+    expect(messages.items).toHaveLength(2)
+    expect(messages.items.map(item => item.text)).toEqual(['Access denied', 'Still denied'])
 
     let finishRecovery: (value: unknown) => void = () => {}
     commands.listSshConfigHosts.mockReturnValueOnce(new Promise(resolve => { finishRecovery = resolve }))
-    const recovery = messages.items[0]?.action?.run()
+    const recovery = messages.items[1]?.action?.run()
     await flushPromises()
     expect(wrapper.find('[data-ui="remote-connect.body"]').exists()).toBe(false)
     finishRecovery({ status: 'ok', data: { schemaVersion: 1,

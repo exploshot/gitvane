@@ -352,7 +352,7 @@ describe('pull request inbox store', () => {
     ])
   })
 
-  it('updates one failed bucket when its failure reason changes', async () => {
+  it('keeps both failed bucket reasons when its failure reason changes', async () => {
     let reason: 'authentication' | 'rateLimited' = 'authentication'
     mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
       ok(inboxPage(request.bucket, [], request.bucket === 'authored'
@@ -368,10 +368,13 @@ describe('pull request inbox store', () => {
     reason = 'rateLimited'
     await store.loadDashboard()
     expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(4)
-    expect(messages.items).toMatchObject([{ id: messageId, count: 2,
-      text: PR_INBOX_COPY.failed('provider rate limit reached') }])
-    expect(toasts.items).toHaveLength(1)
-    expect(toasts.items[0]?.id).not.toBe(toastId)
+    expect(messages.items).toMatchObject([
+      { id: messageId, count: 1 },
+      { count: 1, text: PR_INBOX_COPY.failed('provider rate limit reached') },
+    ])
+    expect(messages.items[1]?.id).not.toBe(messageId)
+    expect(toasts.items).toHaveLength(2)
+    expect(toasts.items[0]?.id).toBe(toastId)
   })
 
   it('retains an account failure entry and toast while credentials are pending', async () => {

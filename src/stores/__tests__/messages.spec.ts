@@ -1,7 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, expect, it, vi } from 'vitest'
 
-import { MESSAGE_DEDUPE_WINDOW_MS, MESSAGE_LIMIT } from '@/constants/messages'
+import { MESSAGE_COPY, MESSAGE_DEDUPE_WINDOW_MS, MESSAGE_LIMIT } from '@/constants/messages'
 import { groupMessageRows, useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
 import { CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
@@ -248,19 +248,21 @@ it.each([REPOSITORY_PROVIDER_LEASE_BUSY_CODE])(
   },
 )
 
-it('keeps three failures separate when source or text changes', () => {
+it('keeps an Operation failure separate when its source or text changes', () => {
   vi.useFakeTimers()
   const messages = useMessagesStore()
   const toasts = useToastStore()
-  const input = { key: 'repo:failure', severity: 'error' as const, source: 'Repository', text: 'Failure' }
+  const input = { key: 'repo:failure', severity: 'error' as const,
+    source: MESSAGE_COPY.operationSource, text: 'Failure' }
   const id = messages.add(input)
   vi.advanceTimersByTime(MESSAGE_DEDUPE_WINDOW_MS - 1)
-  messages.add({ ...input, source: 'Branches' })
+  messages.add({ ...input, source: 'Worktree' })
   messages.add({ ...input, text: 'Branches failed' })
   expect(messages.items).toHaveLength(3)
   expect(messages.items.map(item => item.count)).toEqual([1, 1, 1])
   expect(messages.items.map(item => [item.source, item.text])).toEqual([
-    ['Repository', 'Failure'], ['Branches', 'Failure'], ['Repository', 'Branches failed'],
+    [MESSAGE_COPY.operationSource, 'Failure'], ['Worktree', 'Failure'],
+    [MESSAGE_COPY.operationSource, 'Branches failed'],
   ])
   messages.add(input)
   expect(messages.items).toHaveLength(3)
@@ -434,19 +436,19 @@ it('keeps different severities and text for one key separate', () => {
 it('keeps changed text for a repeated typed failure identity separate', () => {
   vi.useFakeTimers()
   const messages = useMessagesStore()
-  messages.add({ key: 'first', identity: { kind: 'component-progress', subject: '/linked' },
+  messages.add({ key: 'linked', identity: { kind: 'component-progress', subject: '/linked' },
     failure: { kind: 'component-progress', repository: '/linked' },
     severity: 'error', source: 'Worktree', text: 'First failure' })
   const messageId = messages.items[0]?.id
   vi.advanceTimersByTime(MESSAGE_DEDUPE_WINDOW_MS - 1)
-  messages.add({ key: 'second', identity: { kind: 'component-progress', subject: '/linked' },
+  messages.add({ key: 'linked', identity: { kind: 'component-progress', subject: '/linked' },
     failure: { kind: 'component-progress', repository: '/linked' },
     severity: 'error', source: 'Worktree', text: 'Second failure' })
   expect(messages.items).toMatchObject([
-    { id: messageId, count: 1, key: 'first', text: 'First failure' },
-    { count: 1, key: 'second', text: 'Second failure' },
+    { id: messageId, count: 1, key: 'linked', text: 'First failure' },
+    { count: 1, text: 'Second failure' },
   ])
-  messages.add({ key: 'third', identity: { kind: 'component-progress', subject: '/linked' },
+  messages.add({ key: 'linked', identity: { kind: 'component-progress', subject: '/linked' },
     failure: { kind: 'component-progress', repository: '/linked' },
     severity: 'error', source: 'Worktree', text: 'First failure' })
   expect(messages.items).toHaveLength(2)

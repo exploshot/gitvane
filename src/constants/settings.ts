@@ -2,6 +2,7 @@ import type { IconName } from '@/constants/shell'
 import { pluralize } from '@/utils/pluralize'
 import { PR_AUTO_SYNC_COPY } from '@/constants/pullRequestAutoSync'
 import { UI_LOCALE } from '@/constants/locale'
+import type { AgentSettingsStatus } from '@/types/generated/bindings'
 
 export type SettingsSectionId =
   | 'general'
@@ -231,6 +232,17 @@ export const SANDBOX_GUEST_IMAGE_PROBE_FAILURES = {
   unsupported: 'Reading the packaged guest image is unsupported on this host.',
   outOfMemory: 'The host ran out of memory while reading the packaged guest image.',
   other: 'Reading the packaged guest image failed.',
+}
+
+const SANDBOX_SCRATCH_CACHE_LIMIT_REASON = 'The guest image cache cannot fit the requested scratch space.'
+const SANDBOX_UNKNOWN_FALLBACK_REASON = 'MicroVM isolation is unavailable on this host.'
+
+export function sandboxFallbackReason(reason: AgentSettingsStatus['fallbackReason']): string | null {
+  if (reason === null) return null
+  if (typeof reason === 'string') return SANDBOX_FALLBACK_REASONS[reason] ?? SANDBOX_UNKNOWN_FALLBACK_REASON
+  if ('guestImageUnreadable' in reason) return SANDBOX_GUEST_IMAGE_PROBE_FAILURES[reason.guestImageUnreadable]
+  if ('scratchCacheLimit' in reason) return SANDBOX_SCRATCH_CACHE_LIMIT_REASON
+  return SANDBOX_UNKNOWN_FALLBACK_REASON
 }
 
 export const GUEST_LAYER_ROWS = [

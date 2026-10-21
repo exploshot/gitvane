@@ -212,7 +212,7 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     const action = reviewApproval === null ? retry : async () => { reviewApproval() }
     backgroundTasks.fail(task, message, retryAlways(() => {
       void action()
-    }), false, code, recoveringEndpoint === undefined ? `remote-reopen:${path}` : remoteDisconnectMessageKey(recoveringEndpoint))
+    }), false, code, false, recoveringEndpoint === undefined ? `remote-reopen:${path}` : remoteDisconnectMessageKey(recoveringEndpoint))
     if (recoveringEndpoint !== undefined && reviewApproval !== null) {
       messages.dismissIdentity({ kind: 'remote-disconnect', subject: recoveringEndpoint },
         { kind: 'remote-disconnect', repository: recoveringEndpoint })

@@ -10,7 +10,7 @@ import { GRAPH_INSIGHTS_COPY, GRAPH_INSIGHT_UNAVAILABLE_ERROR_CODES, GRAPH_HEAT_
 import { graphDateBinCount, graphDateBounds, graphDateWindow, graphInsightsIpc } from '@/composables/graphInsights'
 import { isSuperseded } from '@/utils/superseded'
 import type { GraphDateMap, GraphDateSelection, GraphHeatMetric } from '@/composables/graphInsights'
-import type { IpcError } from '@/types/generated/bindings'
+import type { IndexedHistoryError } from '@/types/indexedHistory'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundTaskRetry } from '@/stores/backgroundTasks'
 import { ephemeralJobId } from '@/utils/jobId'
@@ -21,7 +21,7 @@ const GRAPH_DATE_SELECTION_JOB_PREFIX = 'graph-date-selection:'
 const GRAPH_HEAT_RANGE_JOB_PREFIX = 'graph-heat-range:'
 const graphReadOwner = {}
 const props = defineProps<{ repositoryKey: string | null; snapshot: string | null; indexedCount: number;
-  indexComplete: boolean; historyError: string | null; historyIpcError: IpcError | null;
+  indexComplete: boolean; historyError: string | null; historyIpcError: IndexedHistoryError | null;
   visibleStart: number; visibleCount: number }>()
 const insightsEnabled = defineModel<boolean>('enabled', { required: true })
 const emit = defineEmits<{ selection: [selection: GraphDateSelection | null]; resetRows: [];

@@ -763,7 +763,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           }
           reportCachedLoadFailure(record, result.error.message, 'load', suppressFailureMessage)
           tasks.fail(taskId, result.error.message, { available: retry.available, run: () => { void retry.run() } },
-            record.detail === null && !suppressFailureMessage, result.error.code, record.detail === null
+            record.detail === null && !suppressFailureMessage, result.error.code, false, record.detail === null
               ? undefined : `provider-review-refresh:${identityKey}`)
           return false
         }

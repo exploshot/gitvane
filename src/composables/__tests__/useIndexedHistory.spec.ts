@@ -434,6 +434,26 @@ it('publishes one range failure after the busy limit and stops requesting', asyn
   scope.stop()
 })
 
+it.each(['status', 'range'] as const)('keeps a thrown %s retry code after exhaustion', async read => {
+  const retry = { code: NON_LITERAL_BUSY_CODE, message: 'Index retry pending' }
+  if (read === 'status') commands.getCommitIndexStatus.mockRejectedValue(retry)
+  else {
+    commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: {
+      refs: [], snapshot: 'ready', indexedCount: 1, totalCount: 1, isComplete: true,
+    } })
+    commands.getCommitRange.mockRejectedValue(retry)
+  }
+  const scope = effectScope()
+  const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
+  await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS)
+  expect(read === 'status' ? commands.getCommitIndexStatus : commands.getCommitRange)
+    .toHaveBeenCalledTimes(read === 'status' ? INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS : INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS)
+  expect(history.ipcError.value?.code).toBe(NON_LITERAL_BUSY_CODE)
+  expect(useMessagesStore().items).toMatchObject([{ failure: { code: NON_LITERAL_BUSY_CODE } }])
+  expect(useBackgroundTasksStore().failures).toHaveLength(1)
+  scope.stop()
+})
+
 it.each(['returned', 'thrown'])('keeps a %s cancelled range in Background until recovery', async delivery => {
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'ready',
     indexedCount: 1, totalCount: 1, isComplete: true } })

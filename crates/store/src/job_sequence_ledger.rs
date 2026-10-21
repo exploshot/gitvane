@@ -10,7 +10,7 @@ use crate::error::store_err;
 use crate::secure_fs::{
     create_private_directory, create_private_sqlite_file, restrict_existing_sqlite_file,
 };
-use crate::sql::error::transaction;
+use crate::sql::error::write_transaction;
 
 mod ledger_schema {
     diesel::table! {
@@ -200,7 +200,7 @@ impl JobSequenceLedger {
         }
         #[cfg(feature = "test-support")]
         let fail_write = std::mem::take(&mut self.fail_next_accept_write);
-        transaction(self.connection.get_mut(), WRITE, TABLE, |connection| {
+        write_transaction(self.connection.get_mut(), WRITE, TABLE, |connection| {
             let (rejection_floor, high_water): (i64, i64) = job_sequence_high_water::table
                 .filter(job_sequence_high_water::singleton.eq(HIGH_WATER_SINGLETON))
                 .select((
@@ -271,7 +271,7 @@ impl JobSequenceLedger {
         if std::mem::take(&mut self.fail_next_write) {
             return Err(store_err(WRITE, TABLE)(INJECTED_WRITE_FAILURE));
         }
-        transaction(self.connection.get_mut(), WRITE, TABLE, |connection| {
+        write_transaction(self.connection.get_mut(), WRITE, TABLE, |connection| {
             let current: i64 = job_sequence_high_water::table
                 .filter(job_sequence_high_water::singleton.eq(HIGH_WATER_SINGLETON))
                 .select(job_sequence_high_water::sequence)

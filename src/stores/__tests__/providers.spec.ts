@@ -39,7 +39,7 @@ describe('provider accounts', () => {
     vi.useFakeTimers()
     const store = useProvidersStore()
     const messages = useMessagesStore()
-    const error = { code: 'scheduler_saturated', message: 'Account loading is busy' }
+    const error = { code: 'scheduler_saturated', message: 'Account loading is busy' } as const
     if (outcome === 'returned') commands.listProviderAccounts.mockResolvedValue({ status: 'error', error })
     else commands.listProviderAccounts.mockRejectedValue(new IpcApiError(error))
 

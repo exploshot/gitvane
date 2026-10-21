@@ -7,6 +7,7 @@ use std::{
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
+    process::Command,
     sync::{Arc, Mutex, OnceLock, mpsc},
     time::{Duration, Instant},
 };
@@ -70,6 +71,38 @@ const VZ_ERROR_DETAIL_LIMIT: usize = 256;
 const MIN_SAVE_RESTORE_DARWIN_MAJOR: u32 = 23;
 const SNAPSHOT_MACOS_CONFIG_DOMAIN: &[u8] = b"gitvane-virtualization-framework-layout-v2\0";
 const STAGED_ARTIFACT_CACHE_LIMIT: usize = 4;
+const VIRTUALIZATION_ENTITLEMENT_KEY: &str = "<key>com.apple.security.virtualization</key>";
+
+pub(crate) fn virtualization_entitlement_enabled(document: &[u8]) -> bool {
+    let Ok(document) = std::str::from_utf8(document) else {
+        return false;
+    };
+    document
+        .split_once(VIRTUALIZATION_ENTITLEMENT_KEY)
+        .and_then(|(_, value)| value.trim_start().strip_prefix("<true"))
+        .is_some_and(|value| value.trim_start().starts_with("/>"))
+}
+
+pub(crate) fn check_virtualization_entitlement() -> Result<()> {
+    let hypervisor = Command::new("sysctl")
+        .args(["-n", "kern.hv_support"])
+        .output()
+        .map_err(|_| refusal(MicroVmStage::Preflight, MicroVmRefusal::MissingEntitlement))?;
+    if !hypervisor.status.success() || hypervisor.stdout != b"1\n" {
+        return Err(refusal(MicroVmStage::Preflight, MicroVmRefusal::MissingEntitlement));
+    }
+    let executable = std::env::current_exe()
+        .map_err(|_| refusal(MicroVmStage::Preflight, MicroVmRefusal::MissingEntitlement))?;
+    let entitlement = Command::new("codesign")
+        .args(["-d", "--entitlements", "-"])
+        .arg(executable)
+        .output()
+        .map_err(|_| refusal(MicroVmStage::Preflight, MicroVmRefusal::MissingEntitlement))?;
+    if !entitlement.status.success() || !virtualization_entitlement_enabled(&entitlement.stdout) {
+        return Err(refusal(MicroVmStage::Preflight, MicroVmRefusal::MissingEntitlement));
+    }
+    Ok(())
+}
 
 #[derive(Clone, Copy)]
 enum VmOperation {
@@ -376,36 +409,22 @@ enum TemplateState {
 }
 
 struct TemplateFailureCache {
-    failures: Mutex<HashMap<String, SnapshotFallbackReason>>,
+    entries: Mutex<HashMap<String, Arc<Mutex<Option<SnapshotFallbackReason>>>>>,
 }
 
 impl TemplateFailureCache {
     fn new() -> Self {
-        Self { failures: Mutex::new(HashMap::new()) }
+        Self { entries: Mutex::new(HashMap::new()) }
     }
 
-    fn get(
+    fn entry(
         &self,
         key: &str,
         session_id: &MicroVmSessionId,
-    ) -> Result<Option<SnapshotFallbackReason>> {
-        self.failures
-            .lock()
-            .map(|failures| failures.get(key).copied())
-            .map_err(|_| failure(MicroVmStage::Boot, session_id))
-    }
-
-    fn record(
-        &self,
-        key: &str,
-        reason: SnapshotFallbackReason,
-        session_id: &MicroVmSessionId,
-    ) -> Result<()> {
-        self.failures
-            .lock()
-            .map_err(|_| failure(MicroVmStage::Boot, session_id))?
-            .insert(key.to_owned(), reason);
-        Ok(())
+    ) -> Result<Arc<Mutex<Option<SnapshotFallbackReason>>>> {
+        let mut entries =
+            self.entries.lock().map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+        Ok(Arc::clone(entries.entry(key.to_owned()).or_insert_with(|| Arc::new(Mutex::new(None)))))
     }
 }
 
@@ -432,15 +451,14 @@ fn template_with_cache<F>(
 where
     F: FnOnce() -> Result<TemplateState>,
 {
-    if let Some(reason) = cache.get(key, session_id)? {
+    let entry = cache.entry(key, session_id)?;
+    let mut cached = entry.lock().map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+    if let Some(reason) = *cached {
         return Ok(TemplateState::Fallback(reason));
     }
     let template = build()?;
-    if let TemplateState::Fallback(
-        reason @ (SnapshotFallbackReason::CaptureFailed | SnapshotFallbackReason::Unsupported),
-    ) = template
-    {
-        cache.record(key, reason, session_id)?;
+    if let TemplateState::Fallback(SnapshotFallbackReason::Unsupported) = template {
+        *cached = Some(SnapshotFallbackReason::Unsupported);
     }
     Ok(template)
 }
@@ -470,6 +488,43 @@ pub(crate) fn template_failure_cache_for_test(
         TemplateState::Fallback(reason) => VmStartKind::ColdBootFallback(reason),
     };
     Ok((builds, kind(first), kind(repeated), kind(other)))
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn template_capture_concurrency_for_test(
+    session_id: &MicroVmSessionId,
+) -> Result<usize> {
+    use std::sync::Barrier;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let cache = Arc::new(TemplateFailureCache::new());
+    let barrier = Arc::new(Barrier::new(3));
+    let active = Arc::new(AtomicUsize::new(0));
+    let peak = Arc::new(AtomicUsize::new(0));
+    std::thread::scope(|scope| -> Result<usize> {
+        let mut workers = Vec::new();
+        for _ in 0..2 {
+            let cache = Arc::clone(&cache);
+            let barrier = Arc::clone(&barrier);
+            let active = Arc::clone(&active);
+            let peak = Arc::clone(&peak);
+            workers.push(scope.spawn(move || {
+                barrier.wait();
+                template_with_cache(&cache, "shared-key", session_id, || {
+                    let count = active.fetch_add(1, Ordering::SeqCst) + 1;
+                    peak.fetch_max(count, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(50));
+                    active.fetch_sub(1, Ordering::SeqCst);
+                    Ok(TemplateState::Fallback(SnapshotFallbackReason::CaptureFailed))
+                })
+            }));
+        }
+        barrier.wait();
+        for worker in workers {
+            worker.join().map_err(|_| failure(MicroVmStage::Boot, session_id))??;
+        }
+        Ok(peak.load(Ordering::SeqCst))
+    })
 }
 
 pub struct VzActor {
@@ -686,30 +741,29 @@ impl VzActor {
             boot_trace.record(BootTraceKind::TemplateActorReleased)?;
             return Ok(TemplateState::Fallback(SnapshotFallbackReason::Unsupported));
         }
-        let captured = (|| -> Result<()> {
+        let capture = (|| -> Result<()> {
             actor.operate(VmOperation::Start)?;
             actor.await_guest_ready()?;
             boot_trace.record(BootTraceKind::TemplateGuestReady)?;
             actor.operate(VmOperation::Pause)?;
             boot_trace.record(BootTraceKind::TemplatePaused)?;
             actor.save_template(&pending.path().join(TEMPLATE_STATE))?;
-            actor.stop(Duration::ZERO)?;
-            boot_trace.record(BootTraceKind::TemplateStopped)?;
-            let staged = actor
-                .staged_scratch
-                .as_ref()
-                .ok_or_else(|| failure(MicroVmStage::Mount, plan.session_id()))?;
-            staged.release()?;
-            actor.staged_scratch = None;
             Ok(())
         })();
+        let stopped = actor.stop(Duration::ZERO);
+        if stopped.is_ok() {
+            boot_trace.record(BootTraceKind::TemplateStopped)?;
+        }
+        let finalized = if stopped.is_ok() {
+            finalize_template_capture(&mut actor.staged_scratch, pending.path(), plan.session_id())
+        } else {
+            Err(failure(MicroVmStage::Stop, plan.session_id()))
+        };
         drop(actor);
         boot_trace.record(BootTraceKind::TemplateActorReleased)?;
-        let issue = if captured.is_ok() {
-            template_capture_issue(pending.path())?
-        } else {
-            Some(TemplateCaptureIssue::Operation)
-        };
+        stopped?;
+        let issue = finalized?;
+        capture?;
         let valid = issue.is_none();
         boot_trace.record(BootTraceKind::TemplateCaptureValidated { valid })?;
         if let Some(issue) = issue {
@@ -1161,6 +1215,27 @@ fn template_capture_issue(snapshot: &Path) -> Result<Option<TemplateCaptureIssue
         return Ok(Some(TemplateCaptureIssue::Scratch));
     }
     Ok(None)
+}
+
+fn finalize_template_capture(
+    scratch: &mut Option<StagedScratch>,
+    pending: &Path,
+    session_id: &MicroVmSessionId,
+) -> Result<Option<TemplateCaptureIssue>> {
+    let staged = scratch.as_ref().ok_or_else(|| failure(MicroVmStage::Mount, session_id))?;
+    staged.release()?;
+    *scratch = None;
+    template_capture_issue(pending)
+}
+
+#[cfg(feature = "test-support")]
+pub fn finalize_template_capture_for_test(
+    scratch: StagedScratch,
+    pending: &Path,
+    session_id: &MicroVmSessionId,
+) -> Result<Option<TemplateCaptureIssue>> {
+    let mut scratch = Some(scratch);
+    finalize_template_capture(&mut scratch, pending, session_id)
 }
 
 #[cfg(feature = "test-support")]

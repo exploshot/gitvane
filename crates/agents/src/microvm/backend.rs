@@ -629,7 +629,8 @@ impl DevicePlan {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum VmStartKind {
     ColdBoot,
     ColdBootFallback(SnapshotFallbackReason),
@@ -1112,8 +1113,27 @@ pub fn macos_template_failure_cache_for_test(
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_template_capture_concurrency_for_test(session_id: &MicroVmSessionId) -> Result<usize> {
+    super::macos::template_capture_concurrency_for_test(session_id)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
 pub fn macos_template_capture_issue_for_test(path: &Path) -> Result<Option<TemplateCaptureIssue>> {
     super::macos::template_capture_issue_for_test(path)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn finalize_macos_template_capture_for_test(
+    scratch: super::overlay::StagedScratch,
+    pending: &Path,
+    session_id: &MicroVmSessionId,
+) -> Result<Option<TemplateCaptureIssue>> {
+    super::macos::finalize_template_capture_for_test(scratch, pending, session_id)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_virtualization_entitlement_enabled_for_test(document: &[u8]) -> bool {
+    super::macos::virtualization_entitlement_enabled(document)
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]

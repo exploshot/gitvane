@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -96,11 +97,27 @@ class MicroVmLiveRunner(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             environment, stage = self.staged_environment(Path(directory))
             try:
+                other_volume = SimpleNamespace(stat=lambda: SimpleNamespace(st_dev=-1))
                 with patch.object(runner.sys, 'platform', 'darwin'), patch.object(
-                    runner.Path, 'cwd', return_value=Path(directory)
-                ):
+                    runner, 'SYSTEM_VOLUME', Path(directory)
+                ), patch.object(runner.Path, 'cwd', return_value=other_volume):
                     with self.assertRaisesRegex(ValueError, 'separate volume'):
                         runner.validate_environment(environment)
+            finally:
+                stage.chmod(EXECUTABLE_MODE)
+
+    def test_preflight_accepts_scratch_when_cwd_shares_its_volume(self):
+        with tempfile.TemporaryDirectory() as directory:
+            environment, stage = self.staged_environment(Path(directory))
+            try:
+                other_volume = SimpleNamespace(stat=lambda: SimpleNamespace(st_dev=-1))
+                with patch.object(runner.sys, 'platform', 'darwin'), patch.object(
+                    runner, 'SYSTEM_VOLUME', other_volume
+                ), patch.object(runner.Path, 'cwd', return_value=Path(directory)):
+                    self.assertEqual(
+                        runner.validate_environment(environment),
+                        Path(environment['MICROVM_TEST_BIN']),
+                    )
             finally:
                 stage.chmod(EXECUTABLE_MODE)
 

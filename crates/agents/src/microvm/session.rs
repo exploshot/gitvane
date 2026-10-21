@@ -3861,6 +3861,8 @@ impl SessionBackend for NativeSessionBackend {
 }
 
 pub fn native_virtualization_available() -> Result<()> {
+    #[cfg(target_os = "macos")]
+    super::macos::check_virtualization_entitlement()?;
     #[cfg(target_os = "linux")]
     {
         super::linux::LinuxHost::check_kvm(&super::linux::RealLinuxHost)?;

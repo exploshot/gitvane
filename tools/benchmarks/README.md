@@ -229,7 +229,11 @@ text. Other backends record `boot_trace: null`.
 Preserve the test binary's
 build revision, signing mode, artifact provenance, host load and full command
 beside any accepted record. `first_cycle_start_ns` and
-`subsequent_start` p50/p95/p99 summarize preflight plus boot to handshake;
-the per-cycle values remain the raw evidence. Report misses against the plan's
+`subsequent_start` retain the chronological preflight-to-handshake summaries.
+`cold_start` includes cold boots and cold fallbacks; `warm_start` includes only
+successful restores. Both report p50/p95/p99 and their sample counts, so an
+absent restore population remains `null`. `teardown` reports p50/p95/max from
+stop request through cleanup. Host RAM, signing mode, scratch filesystem,
+artifact sizes and repetitions accompany the per-cycle evidence. Report misses against the plan's
 200 ms target without changing the data. Match artifact digests and source
 revision before comparing records in this tree.

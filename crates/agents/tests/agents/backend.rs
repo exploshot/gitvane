@@ -377,8 +377,9 @@ fn snapshot_key_changes_with_cpu_memory_and_scratch_configuration() {
 #[test]
 fn macos_template_validation_requires_released_scratch_link() {
     use agents::microvm::backend::{
-        TemplateCaptureIssue, macos_template_capture_issue_for_test,
-        prepare_macos_template_storage_for_test, stage_macos_template_artifacts_for_test,
+        TemplateCaptureIssue, finalize_macos_template_capture_for_test,
+        macos_template_capture_issue_for_test, prepare_macos_template_storage_for_test,
+        stage_macos_template_artifacts_for_test,
     };
 
     let (root, spec) = fixture();
@@ -395,8 +396,10 @@ fn macos_template_validation_requires_released_scratch_link() {
         macos_template_capture_issue_for_test(pending.path()).expect("linked validation"),
         Some(TemplateCaptureIssue::Scratch)
     );
-    staged.release().expect("release scratch link");
-    drop(staged);
+    let finalized =
+        finalize_macos_template_capture_for_test(staged, pending.path(), plan.session_id())
+            .expect("production capture finalization");
+    assert_eq!(finalized, None);
     drop(artifacts);
     assert_eq!(
         macos_template_capture_issue_for_test(pending.path()).expect("released validation"),
@@ -1040,7 +1043,7 @@ fn macos_boot_console_keeps_only_typed_allowlisted_tail_events() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn macos_capture_failure_is_cached_per_snapshot_key() {
+fn macos_capture_failure_retries_per_snapshot_key() {
     use agents::microvm::backend::{
         SnapshotFallbackReason, VmStartKind, macos_template_failure_cache_for_test,
     };
@@ -1049,10 +1052,40 @@ fn macos_capture_failure_is_cached_per_snapshot_key() {
     let (builds, first, repeated, other) =
         macos_template_failure_cache_for_test(&session_id, "failed-digest", "changed-digest")
             .expect("typed cache decisions");
-    assert_eq!(builds, 2);
+    assert_eq!(builds, 3);
     assert_eq!(first, VmStartKind::ColdBootFallback(SnapshotFallbackReason::CaptureFailed));
-    assert_eq!(repeated, first);
+    assert_eq!(repeated, VmStartKind::ColdBoot);
     assert_eq!(other, VmStartKind::ColdBoot);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_same_key_template_captures_are_serialized() {
+    use agents::microvm::backend::macos_template_capture_concurrency_for_test;
+
+    let session_id = MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session id");
+    assert_eq!(
+        macos_template_capture_concurrency_for_test(&session_id).expect("capture attempts"),
+        1
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_entitlement_requires_true_value() {
+    use agents::microvm::backend::macos_virtualization_entitlement_enabled_for_test;
+
+    let key = b"<key>com.apple.security.virtualization</key>";
+    assert!(macos_virtualization_entitlement_enabled_for_test(
+        &[key.as_slice(), b"\n<true/>"].concat()
+    ));
+    assert!(macos_virtualization_entitlement_enabled_for_test(
+        &[key.as_slice(), b"\n<true />"].concat()
+    ));
+    assert!(!macos_virtualization_entitlement_enabled_for_test(
+        &[key.as_slice(), b"\n<false/><true/>"].concat()
+    ));
+    assert!(!macos_virtualization_entitlement_enabled_for_test(b"<key>other</key><true/>"));
 }
 
 #[cfg(target_os = "macos")]

@@ -36,6 +36,7 @@ HASH_BYTES = 1024 * 1024
 MAX_BASE_IMAGE_BYTES = 16 * 1024 * 1024 * 1024
 SINGLE_LINK = 1
 PRIVATE_DIRECTORY_MODE = 0o700
+SYSTEM_VOLUME = Path('/')
 
 
 def required(environment, name):
@@ -100,7 +101,7 @@ def verify_scratch(environment):
         raise ValueError('GITVANE_MICROVM_SCRATCH_ROOT must be a real directory')
     if metadata.st_uid != os.geteuid() or stat.S_IMODE(metadata.st_mode) != PRIVATE_DIRECTORY_MODE:
         raise ValueError('GITVANE_MICROVM_SCRATCH_ROOT must be private and owned by this user')
-    if sys.platform == 'darwin' and metadata.st_dev == Path.cwd().stat().st_dev:
+    if sys.platform == 'darwin' and metadata.st_dev == SYSTEM_VOLUME.stat().st_dev:
         raise ValueError('GITVANE_MICROVM_SCRATCH_ROOT must be on a separate volume')
     return path
 

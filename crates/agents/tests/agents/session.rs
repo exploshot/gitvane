@@ -7442,8 +7442,9 @@ async fn live_store_fixture_inserts_parent_before_microvm_session() {
 #[ignore]
 async fn live_microvm_subscription_reaches_ready() {
     use measurement_harness::{
-        ArtifactDigests, MeasurementClock, MeasurementResult, MeasurementSpec, MicroVmCycle,
-        MonotonicClock, NativeHostProbe, NativeResourceProbe, SessionCycle, measure_microvm,
+        ArtifactDigests, ArtifactSizes, MeasurementClock, MeasurementResult, MeasurementSpec,
+        MicroVmCycle, MonotonicClock, NativeHostProbe, NativeResourceProbe, SessionCycle,
+        measure_microvm,
     };
     const LIVE_CYCLES: usize = 10;
     const LIVE_SCRATCH_BYTES: u64 = 512 * 1024 * 1024;
@@ -7461,6 +7462,24 @@ async fn live_microvm_subscription_reaches_ready() {
         })
     }
 
+    fn directory_bytes(root: &Path) -> u64 {
+        let mut total = 0_u64;
+        let mut pending = vec![root.to_path_buf()];
+        while let Some(directory) = pending.pop() {
+            for entry in fs::read_dir(directory).expect("sidecar directory") {
+                let entry = entry.expect("sidecar entry");
+                let metadata = entry.path().symlink_metadata().expect("sidecar metadata");
+                assert!(!metadata.file_type().is_symlink());
+                if metadata.is_dir() {
+                    pending.push(entry.path());
+                } else if metadata.is_file() {
+                    total = total.checked_add(metadata.len()).expect("sidecar size");
+                }
+            }
+        }
+        total
+    }
+
     let run_label = required("NGG_MICROVM_BENCH_RUN");
     assert!(!run_label.is_empty());
     assert!(run_label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'));
@@ -7470,6 +7489,7 @@ async fn live_microvm_subscription_reaches_ready() {
     let kernel_digest = digest("NGG_MICROVM_BENCH_KERNEL_SHA256");
     let rootfs_digest = digest("NGG_MICROVM_BENCH_ROOTFS_SHA256");
     let manifest_digest = required("NGG_MICROVM_BENCH_MANIFEST_SHA256");
+    let (manifest_bytes, kernel_bytes, rootfs_bytes) = pinned_guest_sizes(&manifest);
     let sidecar = if cfg!(target_os = "linux") {
         Some((
             PathBuf::from(required("NGG_MICROVM_BENCH_SIDECAR_DIR")),
@@ -7482,6 +7502,12 @@ async fn live_microvm_subscription_reaches_ready() {
         kernel_sha256: required("NGG_MICROVM_BENCH_KERNEL_SHA256"),
         rootfs_sha256: required("NGG_MICROVM_BENCH_ROOTFS_SHA256"),
         sidecar_sha256: sidecar.as_ref().map(|(_, value)| value.clone()),
+        sizes: ArtifactSizes {
+            manifest_bytes,
+            kernel_bytes,
+            rootfs_bytes,
+            sidecar_bytes: sidecar.as_ref().map(|(path, _)| directory_bytes(path)),
+        },
     };
     let keep_dir = std::env::var_os("NGG_MICROVM_BENCH_KEEP_DIR").map(PathBuf::from);
     if let Some(directory) = &keep_dir {
@@ -7504,7 +7530,6 @@ async fn live_microvm_subscription_reaches_ready() {
         std::os::unix::fs::DirBuilderExt::mode(&mut fs::DirBuilder::new(), PRIVATE_RUNTIME_MODE)
             .create(&runtime)
             .expect("runtime directory");
-        let (manifest_bytes, kernel_bytes, rootfs_bytes) = pinned_guest_sizes(&manifest);
         let artifacts = SessionArtifacts::new(
             SessionArtifactFiles {
                 manifest: manifest.clone(),
@@ -8262,6 +8287,7 @@ async fn live_guest_selected_cli_profile_stays_in_tmpfs_and_is_revoked() {
     assert!(after.oauth_revoked_at_ms.is_some());
     let console_bytes = console.lock().expect("guest console");
     let console_bytes = console_bytes.as_ref().expect("captured guest console");
+    assert!(!console_bytes.is_empty());
     assert!(!console_bytes.windows(secret.len()).any(|part| part == secret.as_slice()));
     let mut event_count = 0;
     while let Ok(event) = events.try_recv() {

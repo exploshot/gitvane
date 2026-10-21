@@ -1,3 +1,7 @@
+use std::collections::BTreeSet;
+#[cfg(target_os = "macos")]
+use std::ffi::OsStr;
+use std::ffi::OsString;
 use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
@@ -58,6 +62,65 @@ fn quota() -> ScratchQuota {
 fn temp() -> tempfile::TempDir {
     let parent = std::env::temp_dir().canonicalize().expect("canonical temp parent");
     tempfile::tempdir_in(parent).expect("temp")
+}
+
+fn root_entries(path: &Path) -> BTreeSet<OsString> {
+    fs::read_dir(path)
+        .expect("scratch root inventory")
+        .map(|entry| entry.expect("scratch root entry").file_name())
+        .filter(|_name| {
+            #[cfg(target_os = "macos")]
+            if _name.as_os_str() == OsStr::new(agents::microvm::MACOS_SNAPSHOT_DIRECTORY) {
+                return false;
+            }
+            true
+        })
+        .collect()
+}
+
+#[test]
+fn stale_fixed_session_is_recovered_and_fresh_session_does_not_collide() {
+    let temp = temp();
+    let root_path = temp.path().join("scratch");
+    let root = root(&root_path);
+    let base = base(&temp.path().join("base.img"));
+    let stale_id = session(SESSION_A);
+    let stale = ScratchLayer::create(&stale_id, &root, &base, quota()).expect("stale layer");
+    let stale_path = stale.scratch_path();
+    drop(stale);
+    assert!(matches!(
+        ScratchLayer::create(&stale_id, &root, &base, quota()),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::UnsafeWorktree, .. })
+    ));
+    let fresh_id = session(&live_guest::fresh_session_id());
+    let fresh = ScratchLayer::create(&fresh_id, &root, &base, quota()).expect("fresh layer");
+    assert!(fresh.scratch_path().is_file());
+    assert!(
+        ScratchLayer::reclaim_recorded(&stale_id, &stale_path)
+            .expect("reclaim stale layer")
+            .is_empty()
+    );
+    assert!(!stale_path.exists());
+    assert!(fresh.discard().expect("discard fresh layer").is_empty());
+    assert!(root_entries(&root_path).is_empty());
+}
+
+#[test]
+fn scratch_root_inventory_detects_new_residue_without_requiring_empty_root() {
+    let temp = temp();
+    let root_path = temp.path().join("scratch");
+    let _root = root(&root_path);
+    let existing = root_path.join("existing");
+    fs::write(&existing, b"existing").expect("existing entry");
+    let before = root_entries(&root_path);
+    assert_eq!(before.len(), 1);
+    let added = root_path.join("new-residue");
+    fs::write(&added, b"new").expect("new entry");
+    let during = root_entries(&root_path);
+    assert_eq!(during.difference(&before).count(), 1);
+    fs::remove_file(&added).expect("remove new entry");
+    let after = root_entries(&root_path);
+    assert_eq!(after, before);
 }
 
 #[test]
@@ -393,7 +456,7 @@ fn live_guest_installed_package_is_absent_after_restart_and_layers_are_discarded
     live_guest::install_fixture(worktree.path());
     let root = live_guest::external_scratch_root();
     let first =
-        live_guest::LiveGuest::start(worktree.path(), &root, "33333333333333333333333333333333");
+        live_guest::LiveGuest::start(worktree.path(), &root, &live_guest::fresh_session_id());
     let installed = first.command("install").expect("guest install");
     assert_eq!(installed, b"gitvane_guest_fixture:installed\n");
     let first_scratch = first.scratch_path();
@@ -402,7 +465,7 @@ fn live_guest_installed_package_is_absent_after_restart_and_layers_are_discarded
     let first_scratch = first.stop();
     assert!(!first_scratch.exists());
     let second =
-        live_guest::LiveGuest::start(worktree.path(), &root, "44444444444444444444444444444444");
+        live_guest::LiveGuest::start(worktree.path(), &root, &live_guest::fresh_session_id());
     assert_eq!(
         second.command("check-absent").expect("guest package check"),
         b"gitvane_guest_fixture:absent\n"
@@ -443,7 +506,7 @@ fn live_guest_refuses_writes_beyond_scratch_quota_without_growing_host_file() {
     live_guest::install_fixture(worktree.path());
     let root = live_guest::external_scratch_root();
     let guest =
-        live_guest::LiveGuest::start(worktree.path(), &root, "66666666666666666666666666666666");
+        live_guest::LiveGuest::start(worktree.path(), &root, &live_guest::fresh_session_id());
     let scratch = guest.scratch_path();
     let before = fs::metadata(&scratch).expect("scratch allocation");
     assert_eq!(before.len(), LIVE_SCRATCH_BYTES);
@@ -464,12 +527,12 @@ fn killed_native_guest_reconciles_layer_and_inventories_files() {
     const WORKTREE: &str = "GITVANE_GUEST_CRASH_WORKTREE";
     const READY: &str = "GITVANE_GUEST_CRASH_READY";
     const ROOT: &str = "GITVANE_MICROVM_SCRATCH_ROOT";
-    const SESSION: &str = "55555555555555555555555555555555";
-    let session = session(SESSION);
+    const SESSION_ENV: &str = "GITVANE_GUEST_CRASH_SESSION";
     if std::env::var_os(CHILD).is_some() {
         let worktree = PathBuf::from(std::env::var_os(WORKTREE).expect("worktree"));
         let root = live_guest::external_scratch_root();
-        let guest = live_guest::LiveGuest::start(&worktree, &root, SESSION);
+        let session_id = std::env::var(SESSION_ENV).expect("session ID");
+        let guest = live_guest::LiveGuest::start(&worktree, &root, &session_id);
         guest.command("install").expect("guest install before crash");
         #[cfg(target_os = "linux")]
         let identity = guest.recovery_identity().expect("Linux recovery identity");
@@ -486,6 +549,8 @@ fn killed_native_guest_reconciles_layer_and_inventories_files() {
     }
     let root_path = PathBuf::from(std::env::var_os(ROOT).expect("external root"));
     let root = ScratchRoot::new(root_path.clone()).expect("external root");
+    let session = session(&live_guest::fresh_session_id());
+    let root_before = root_entries(&root_path);
     let worktree = temp();
     live_guest::install_fixture(worktree.path());
     let fixture_before = fs::read(worktree.path().join("guest_filesystem.py")).expect("fixture");
@@ -500,6 +565,7 @@ fn killed_native_guest_reconciles_layer_and_inventories_files() {
         .env(WORKTREE, worktree.path())
         .env(READY, &ready)
         .env(ROOT, &root_path)
+        .env(SESSION_ENV, session.as_str())
         .spawn()
         .expect("native child");
     let deadline = Instant::now() + Duration::from_secs(120);
@@ -536,7 +602,7 @@ fn killed_native_guest_reconciles_layer_and_inventories_files() {
             run_fence: 1,
             sidecar_digest: None,
             process_identity: serde_json::json!({
-                "session_id": SESSION,
+                "session_id": session.as_str(),
                 "run_fence": 1,
                 "backend": identity,
             })
@@ -565,8 +631,10 @@ fn killed_native_guest_reconciles_layer_and_inventories_files() {
         assert!(residue.is_empty());
     }
     assert!(!scratch.exists());
-    let after = fs::read_dir(&root_path).expect("remaining layer inventory").count();
-    assert_eq!(after, 0);
+    assert!(!scratch.parent().expect("layer directory").exists());
+    let root_after = root_entries(&root_path);
+    assert!(root_after.difference(&root_before).next().is_none());
+    assert_eq!(root_after, root_before);
     assert_eq!(
         fs::read(worktree.path().join("guest_filesystem.py")).expect("fixture"),
         fixture_before

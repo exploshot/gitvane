@@ -33,6 +33,7 @@ const SCRATCH_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_RUNTIME: Duration = Duration::from_secs(120);
 const STOP_GRACE: Duration = Duration::from_secs(5);
 const OUTPUT_UPDATES: usize = 32;
+const SESSION_RANDOM_BYTES: usize = 16;
 
 pub struct LiveGuest {
     _runtime: TempDir,
@@ -67,6 +68,12 @@ fn architecture() -> GuestArchitecture {
 pub fn external_scratch_root() -> ScratchRoot {
     let path = PathBuf::from(required(SCRATCH_ENVIRONMENT));
     ScratchRoot::new(path).expect("trusted external scratch root")
+}
+
+pub fn fresh_session_id() -> String {
+    let mut bytes = [0_u8; SESSION_RANDOM_BYTES];
+    getrandom::fill(&mut bytes).expect("session randomness");
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 pub fn install_fixture(worktree: &Path) {
@@ -207,8 +214,21 @@ impl LiveGuest {
 
 impl Drop for LiveGuest {
     fn drop(&mut self) {
-        if !self.stopped && self.backend.stop(STOP_GRACE).is_ok() {
-            let _ = self.layer.clone().discard();
+        if self.stopped {
+            return;
+        }
+        let guest_stopped = match self.backend.stop(STOP_GRACE) {
+            Ok(_) => true,
+            Err(_) => matches!(self.backend.probe_liveness(), Ok(false)),
+        };
+        if guest_stopped {
+            match self.layer.clone().discard() {
+                Ok(residue) if residue.is_empty() => {}
+                Ok(residue) => eprintln!("guest scratch cleanup residue: {residue:?}"),
+                Err(error) => eprintln!("guest scratch cleanup failed: {error}"),
+            }
+        } else {
+            eprintln!("guest remains live; scratch layer retained for recovery");
         }
     }
 }

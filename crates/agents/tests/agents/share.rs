@@ -412,7 +412,7 @@ fn live_guest_share_preserves_bytes_mode_and_mtime_and_refuses_escape_after_remo
     let guest = live_guest::LiveGuest::start(
         &fixture.identity.canonical_path,
         &root,
-        "11111111111111111111111111111111",
+        &live_guest::fresh_session_id(),
     );
     guest.command("write-share").expect("guest writes shared files");
     let cases: [(&str, &[u8]); 3] = [
@@ -472,7 +472,7 @@ fn live_guest_share_transfer_times_real_repository_fixture() {
     let guest = live_guest::LiveGuest::start(
         &fixture.identity.canonical_path,
         &root,
-        "22222222222222222222222222222222",
+        &live_guest::fresh_session_id(),
     );
     let output = guest.command("transfer").expect("guest transfer probe");
     let report = String::from_utf8(output).expect("throughput report");

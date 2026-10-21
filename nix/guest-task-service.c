@@ -2464,6 +2464,7 @@ static int serve_listener(int listener)
 {
     report_step("listening");
     pid_t active = 0;
+    int active_channel = -1;
     int control_channel = -1;
     int output_channel = -1;
     int input_channel = -1;
@@ -2476,6 +2477,7 @@ static int serve_listener(int listener)
             pid_t reaped = waitpid(active, NULL, WNOHANG);
             if (reaped == active) {
                 active = 0; expire_profile(&profile);
+                if (active_channel >= 0) { close(active_channel); active_channel = -1; }
                 if (input_channel >= 0) { close(input_channel); input_channel = -1; }
                 pending_length = 0; pending_closed = 0;
                 if (recover_agent_overlays() != 0) { close(listener); return 1; }
@@ -2621,6 +2623,8 @@ static int serve_listener(int listener)
                     close(input_pair[1]);
                     if (child > 0) {
                         active = child;
+                        active_channel = channel;
+                        channel = -1;
                         input_channel = input_pair[0];
                         for (size_t offset = 0; offset < pending_length
                             && result == 0; offset += PROFILE_FRAME_MAX_PAYLOAD_BYTES) {

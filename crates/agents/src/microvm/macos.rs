@@ -257,15 +257,15 @@ impl ConsoleBootParser {
         }
         for byte in bytes {
             if *byte == b'\n' {
-                if !self.discarded {
-                    if let Ok(line) = std::str::from_utf8(&self.line) {
-                        let line = line.trim_end_matches('\r');
-                        if let Some(event) = guest_boot_event(line) {
-                            trace.record(BootTraceKind::Guest { phase, event })?;
-                        }
-                        if let Some(stage) = runtime_boot_stage(line) {
-                            trace.record(BootTraceKind::Runtime { phase, stage })?;
-                        }
+                if !self.discarded
+                    && let Ok(line) = std::str::from_utf8(&self.line)
+                {
+                    let line = line.trim_end_matches('\r');
+                    if let Some(event) = guest_boot_event(line) {
+                        trace.record(BootTraceKind::Guest { phase, event })?;
+                    }
+                    if let Some(stage) = runtime_boot_stage(line) {
+                        trace.record(BootTraceKind::Runtime { phase, stage })?;
                     }
                 }
                 self.line.clear();

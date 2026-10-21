@@ -570,6 +570,29 @@ async fn evicted_read_sequences_are_silently_superseded() {
 }
 
 #[tokio::test]
+async fn failed_admission_write_keeps_the_incumbent_read() {
+    let scheduler = GitScheduler::new(SchedulerLimits {
+        admitted: EVICTION_CAPACITY,
+        records: EVICTION_CAPACITY,
+        ..Default::default()
+    })
+    .unwrap();
+    let incumbent = JobId { query_key: "admission-write".to_owned(), sequence: 7 };
+    scheduler.run(GitOperationKind::Read, None, Some(incumbent.clone()), |_| Ok(())).await.unwrap();
+    assert!(matches!(scheduler.poll(&incumbent).unwrap().phase, JobPhase::Succeeded));
+    scheduler.fail_next_admission_write().unwrap();
+    let replacement = JobId { query_key: incumbent.query_key.clone(), sequence: 8 };
+    assert!(matches!(
+        scheduler.run(GitOperationKind::Read, None, Some(replacement.clone()), |_| Ok(())).await,
+        Err(Error::Store { .. })
+    ));
+    assert!(matches!(scheduler.poll(&incumbent).unwrap().phase, JobPhase::Succeeded));
+    assert!(matches!(scheduler.poll(&replacement), Err(Error::JobNotFound { .. })));
+    scheduler.run(GitOperationKind::Read, None, Some(replacement), |_| Ok(())).await.unwrap();
+    assert!(matches!(scheduler.poll(&incumbent), Err(Error::JobNotFound { .. })));
+}
+
+#[tokio::test]
 async fn background_read_keeps_foreground_lanes_available_and_observes_shutdown() {
     let scheduler = GitScheduler::new(Default::default()).unwrap();
     let (entered, started) = tokio::sync::oneshot::channel();

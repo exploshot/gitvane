@@ -1,14 +1,23 @@
 use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
 use diesel::sql_types::BigInt;
-use store::JobSequenceLedger;
+use store::{JobSequenceLedger, MAX_ADMITTED_QUERY_KEYS};
+
+mod ledger_schema {
+    diesel::table! {
+        job_sequence_marks (query_key) {
+            query_key -> Text,
+            sequence -> BigInt,
+        }
+    }
+}
 
 const LEDGER_DIRECTORY: &str = "job-sequences";
 const CURRENT_FILE: &str = "sequences.sqlite";
 const HISTORY_FILE: &str = "sequence_history.sqlite";
 const LEGACY_MARK: u32 = 13;
 const LEGACY_CURRENT_MARK: u32 = 8;
-const MIGRATION_COUNT: i64 = 3;
+const MIGRATION_COUNT: i64 = 4;
 const KEY_COUNT: u32 = 1_024;
 
 #[derive(QueryableByName)]
@@ -61,6 +70,58 @@ fn admitted_sequences_remain_rejected_after_reopening() {
     assert!(!second.accept("repository:key", 8).unwrap());
     assert!(second.accept("repository:key", 10).unwrap());
     assert!(second.accept("repository:other", 1).unwrap());
+}
+
+#[test]
+fn window_keys_are_bounded_and_pruned_sequences_remain_rejected() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut ledger = JobSequenceLedger::open(directory.path()).unwrap();
+    for sequence in 1..=MAX_ADMITTED_QUERY_KEYS + 2 {
+        assert!(ledger.accept(&format!("window:{sequence}"), sequence as u32).unwrap());
+    }
+    let database = directory.path().join(LEDGER_DIRECTORY).join(CURRENT_FILE);
+    let mut connection = SqliteConnection::establish(database.to_str().unwrap()).unwrap();
+    let tracked: i64 =
+        ledger_schema::job_sequence_marks::table.count().get_result(&mut connection).unwrap();
+    assert_eq!(tracked, MAX_ADMITTED_QUERY_KEYS);
+    assert_eq!(ledger.last_sequence("window:1").unwrap(), None);
+    assert!(!ledger.accept("window:1", 1).unwrap());
+    drop(connection);
+    drop(ledger);
+
+    let mut reopened = JobSequenceLedger::open(directory.path()).unwrap();
+    assert!(!reopened.accept("window:1", 1).unwrap());
+    assert!(reopened.accept("window:1", (MAX_ADMITTED_QUERY_KEYS + 3) as u32).unwrap());
+    assert_eq!(
+        reopened.last_sequence("window:1").unwrap(),
+        Some((MAX_ADMITTED_QUERY_KEYS + 3) as u32)
+    );
+}
+
+#[test]
+fn concurrent_database_writer_waits_for_the_existing_transaction() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut ledger = JobSequenceLedger::open(directory.path()).unwrap();
+    let database = directory.path().join(LEDGER_DIRECTORY).join(CURRENT_FILE);
+    let mut blocker = SqliteConnection::establish(database.to_str().unwrap()).unwrap();
+    blocker.batch_execute("BEGIN IMMEDIATE").unwrap();
+    let (started_sender, started_receiver) = std::sync::mpsc::channel();
+    let (result_sender, result_receiver) = std::sync::mpsc::channel();
+    let writer = std::thread::spawn(move || {
+        started_sender.send(()).unwrap();
+        result_sender.send(ledger.reserve_next(0)).unwrap();
+    });
+    started_receiver.recv_timeout(std::time::Duration::from_secs(1)).unwrap();
+    assert!(matches!(
+        result_receiver.recv_timeout(std::time::Duration::from_millis(100)),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+    ));
+    blocker.batch_execute("COMMIT").unwrap();
+    assert_eq!(
+        result_receiver.recv_timeout(std::time::Duration::from_secs(2)).unwrap().unwrap(),
+        1
+    );
+    writer.join().unwrap();
 }
 
 #[cfg(unix)]
@@ -182,4 +243,16 @@ fn failed_reservation_does_not_advance_the_high_water_mark() {
     assert!(matches!(ledger.reserve_next(0), Err(shared_errors::Error::Store { .. })));
     assert_eq!(ledger.max_sequence().unwrap(), 0);
     assert_eq!(ledger.reserve_next(0).unwrap(), 1);
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+fn failed_admission_keeps_the_incumbent_mark() {
+    let mut ledger = JobSequenceLedger::new().unwrap();
+    assert!(ledger.accept("repository:key", 7).unwrap());
+    ledger.fail_next_accept_write();
+    assert!(matches!(ledger.accept("repository:key", 8), Err(shared_errors::Error::Store { .. })));
+    assert_eq!(ledger.last_sequence("repository:key").unwrap(), Some(7));
+    assert!(!ledger.accept("repository:key", 7).unwrap());
+    assert!(ledger.accept("repository:key", 8).unwrap());
 }

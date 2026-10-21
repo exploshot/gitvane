@@ -17,6 +17,7 @@ mod ledger_schema {
         job_sequence_high_water (singleton) {
             singleton -> BigInt,
             sequence -> BigInt,
+            rejection_floor -> BigInt,
         }
     }
 
@@ -59,6 +60,7 @@ const HISTORY_FILE: &str = "sequence_history.sqlite";
 const LEDGER_DIRECTORY: &str = "job-sequences";
 const HIGH_WATER_SINGLETON: i64 = 1;
 const JOB_SEQUENCE_EXHAUSTED: &str = "job sequence is exhausted";
+pub const MAX_ADMITTED_QUERY_KEYS: i64 = 1_024;
 const MAX_JOB_QUERY_KEY_BYTES: usize = 256;
 const REPOSITORY_SEQUENCE_SCOPE_BYTES: usize = "repository".len();
 const SHA256_HEX_BYTES: usize = 64;
@@ -73,6 +75,8 @@ pub struct JobSequenceLedger {
     connection: RefCell<SqliteConnection>,
     #[cfg(feature = "test-support")]
     fail_next_write: bool,
+    #[cfg(feature = "test-support")]
+    fail_next_accept_write: bool,
     _owned_directory: Option<TempDir>,
 }
 
@@ -136,6 +140,8 @@ impl JobSequenceLedger {
             connection: RefCell::new(connection),
             #[cfg(feature = "test-support")]
             fail_next_write: false,
+            #[cfg(feature = "test-support")]
+            fail_next_accept_write: false,
             _owned_directory: owned,
         })
     }
@@ -144,7 +150,9 @@ impl JobSequenceLedger {
         let path = path.to_str().ok_or_else(|| Error::Validation {
             reason: "job sequence database path is not UTF-8".to_owned(),
         })?;
-        SqliteConnection::establish(path).map_err(store_err(OPEN, TABLE))
+        let mut connection = SqliteConnection::establish(path).map_err(store_err(OPEN, TABLE))?;
+        crate::sql::connection::apply_busy_timeout(&mut connection)?;
+        Ok(connection)
     }
 
     fn advance_high_water(connection: &mut SqliteConnection, sequence: i64) -> Result<(), Error> {
@@ -190,7 +198,20 @@ impl JobSequenceLedger {
                 reason: "job sequence query key exceeds the maximum length".to_owned(),
             });
         }
+        #[cfg(feature = "test-support")]
+        let fail_write = std::mem::take(&mut self.fail_next_accept_write);
         transaction(self.connection.get_mut(), WRITE, TABLE, |connection| {
+            let (rejection_floor, high_water): (i64, i64) = job_sequence_high_water::table
+                .filter(job_sequence_high_water::singleton.eq(HIGH_WATER_SINGLETON))
+                .select((
+                    job_sequence_high_water::rejection_floor,
+                    job_sequence_high_water::sequence,
+                ))
+                .first(connection)
+                .map_err(store_err(READ, TABLE))?;
+            if i64::from(sequence) <= rejection_floor {
+                return Ok(false);
+            }
             let current: Option<i64> = job_sequence_marks::table
                 .filter(job_sequence_marks::query_key.eq(query_key))
                 .select(job_sequence_marks::sequence)
@@ -210,6 +231,37 @@ impl JobSequenceLedger {
                 .set(job_sequence_marks::sequence.eq(i64::from(sequence)))
                 .execute(connection)
                 .map_err(store_err(WRITE, TABLE))?;
+            #[cfg(feature = "test-support")]
+            if fail_write {
+                return Err(store_err(WRITE, TABLE)(INJECTED_WRITE_FAILURE));
+            }
+            let tracked: i64 = job_sequence_marks::table
+                .count()
+                .get_result(connection)
+                .map_err(store_err(READ, TABLE))?;
+            if tracked > MAX_ADMITTED_QUERY_KEYS {
+                let oldest: i64 = job_sequence_marks::table
+                    .order((
+                        job_sequence_marks::sequence.asc(),
+                        job_sequence_marks::query_key.asc(),
+                    ))
+                    .select(job_sequence_marks::sequence)
+                    .first(connection)
+                    .map_err(store_err(READ, TABLE))?;
+                diesel::delete(
+                    job_sequence_marks::table.filter(job_sequence_marks::sequence.le(oldest)),
+                )
+                .execute(connection)
+                .map_err(store_err(WRITE, TABLE))?;
+                diesel::update(job_sequence_high_water::table)
+                    .filter(job_sequence_high_water::singleton.eq(HIGH_WATER_SINGLETON))
+                    .set((
+                        job_sequence_high_water::rejection_floor.eq(oldest),
+                        job_sequence_high_water::sequence.eq(high_water.max(oldest)),
+                    ))
+                    .execute(connection)
+                    .map_err(store_err(WRITE, TABLE))?;
+            }
             Ok(true)
         })
     }
@@ -243,5 +295,10 @@ impl JobSequenceLedger {
     #[cfg(feature = "test-support")]
     pub fn fail_next_write(&mut self) {
         self.fail_next_write = true;
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn fail_next_accept_write(&mut self) {
+        self.fail_next_accept_write = true;
     }
 }

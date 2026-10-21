@@ -6,7 +6,7 @@ mod backup;
 mod bus;
 pub mod conditional_validators;
 pub mod conflict_agent_drafts;
-mod connection;
+pub(crate) mod connection;
 mod db_models;
 mod dropped_entity_change;
 pub(crate) mod durable_records;

@@ -211,7 +211,7 @@ pub use schema::{REPOSITORY_CONFIGURATION_TABLE, repository_configuration_identi
 pub use schema::ACCOUNT_REGISTRY_TABLE;
 pub use sql::AccountRegistryMutation;
 
-pub use job_sequence_ledger::JobSequenceLedger;
+pub use job_sequence_ledger::{JobSequenceLedger, MAX_ADMITTED_QUERY_KEYS};
 pub use secure_fs::{PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE};
 pub use sql::UNAVAILABLE_TEAM_REFRESH_TIMESTAMP;
 pub use sql::agent_runs::{

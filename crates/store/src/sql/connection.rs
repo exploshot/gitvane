@@ -39,14 +39,19 @@ pub(crate) fn establish(path: &Path) -> Result<SqliteConnection> {
 }
 
 pub(crate) fn apply_pragmas(connection: &mut SqliteConnection) -> Result<()> {
+    apply_busy_timeout(connection)?;
     let batch = format!(
-        "{BUSY_TIMEOUT_PRAGMA} = {BUSY_TIMEOUT_MILLISECONDS};\n\
-         {JOURNAL_MODE_PRAGMA}\n\
+        "{JOURNAL_MODE_PRAGMA}\n\
          {SYNCHRONOUS_PRAGMA}\n\
          {FOREIGN_KEYS_PRAGMA}\n\
          {WAL_AUTOCHECKPOINT_PRAGMA} = {WAL_AUTOCHECKPOINT_PAGES};"
     );
     connection.batch_execute(&batch).map_err(sql_err(PRAGMA_OPERATION, SQL_DATABASE_SUBJECT))
+}
+
+pub(crate) fn apply_busy_timeout(connection: &mut SqliteConnection) -> Result<()> {
+    let pragma = format!("{BUSY_TIMEOUT_PRAGMA} = {BUSY_TIMEOUT_MILLISECONDS};");
+    connection.batch_execute(&pragma).map_err(sql_err(PRAGMA_OPERATION, SQL_DATABASE_SUBJECT))
 }
 
 pub(crate) fn checkpoint(connection: &mut SqliteConnection) -> Result<()> {

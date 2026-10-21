@@ -100,12 +100,13 @@ const RUNTIME_UNAVAILABLE: &str = "Git command requires an active Tokio runtime"
 const JOB_SEQUENCE_EXHAUSTED: &str = "job sequence is exhausted";
 const STALE_MUTATION_SEQUENCE: &str = "Git mutation sequence is stale";
 static JOB_SEQUENCE: AtomicU32 = AtomicU32::new(0);
-static JOB_SEQUENCE_LEDGER: OnceLock<Mutex<Option<JobSequenceLedger>>> = OnceLock::new();
+static JOB_SEQUENCE_LEDGER: OnceLock<Mutex<Option<Arc<Mutex<JobSequenceLedger>>>>> =
+    OnceLock::new();
 
 pub fn issue_job_sequence() -> Result<u32, Error> {
-    let mut ledger = lock(JOB_SEQUENCE_LEDGER.get_or_init(|| Mutex::new(None)))?;
-    if let Some(ledger) = ledger.as_mut() {
-        let issued = ledger.reserve_next(JOB_SEQUENCE.load(Ordering::SeqCst))?;
+    let ledger = lock(JOB_SEQUENCE_LEDGER.get_or_init(|| Mutex::new(None)))?;
+    if let Some(ledger) = ledger.as_ref() {
+        let issued = lock(ledger)?.reserve_next(JOB_SEQUENCE.load(Ordering::SeqCst))?;
         JOB_SEQUENCE.store(issued, Ordering::SeqCst);
         return Ok(issued);
     }
@@ -138,7 +139,7 @@ enum ReadClass {
 struct State {
     closed: bool,
     consecutive_interactive_admissions: usize,
-    sequence_ledger: Option<JobSequenceLedger>,
+    sequence_ledger: Option<Arc<Mutex<JobSequenceLedger>>>,
     records: HashMap<JobId, Arc<Record>>,
     cancellation_tombstones: VecDeque<CancellationTombstone>,
     order: VecDeque<JobId>,
@@ -387,10 +388,10 @@ impl GitScheduler {
     pub fn new_persistent(limits: SchedulerLimits, app_data_dir: &Path) -> Result<Self, Error> {
         let scheduler = Self::new(limits)?;
         let ledger = JobSequenceLedger::open(app_data_dir)?;
-        let admission_ledger = JobSequenceLedger::open(app_data_dir)?;
         let mut issuer = lock(JOB_SEQUENCE_LEDGER.get_or_init(|| Mutex::new(None)))?;
         JOB_SEQUENCE.fetch_max(ledger.max_sequence()?, Ordering::SeqCst);
-        lock(&scheduler.inner.state)?.sequence_ledger = Some(admission_ledger);
+        let ledger = Arc::new(Mutex::new(ledger));
+        lock(&scheduler.inner.state)?.sequence_ledger = Some(Arc::clone(&ledger));
         *issuer = Some(ledger);
         Ok(scheduler)
     }
@@ -505,6 +506,17 @@ impl GitScheduler {
     pub fn waiting_for_admission(&self, job: &JobId) -> Result<bool, Error> {
         let record = self.record(job)?;
         Ok(lock(&record.state)?.admission_queued)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn fail_next_admission_write(&self) -> Result<(), Error> {
+        let state = lock(&self.inner.state)?;
+        let ledger = state
+            .sequence_ledger
+            .as_ref()
+            .ok_or_else(|| invalid("job sequence ledger is missing"))?;
+        lock(ledger)?.fail_next_accept_write();
+        Ok(())
     }
 
     fn record(&self, job: &JobId) -> Result<Arc<Record>, Error> {
@@ -1184,14 +1196,14 @@ impl GitScheduler {
             return Err(invalid("job identity has already been submitted"));
         }
         if state.sequence_ledger.is_none() {
-            state.sequence_ledger = Some(JobSequenceLedger::new()?);
+            state.sequence_ledger = Some(Arc::new(Mutex::new(JobSequenceLedger::new()?)));
         }
         let key = sequence_key(repository.as_deref(), &job.query_key);
         let ledger = state
             .sequence_ledger
-            .as_mut()
+            .as_ref()
             .ok_or_else(|| invalid("job sequence ledger is missing"))?;
-        if ledger.last_sequence(&key)?.is_some_and(|sequence| sequence >= job.sequence) {
+        if lock(ledger)?.last_sequence(&key)?.is_some_and(|sequence| sequence >= job.sequence) {
             return Err(stale_submission(kind, &job));
         }
         prune_cancellation_tombstones(&mut state.cancellation_tombstones);
@@ -1235,9 +1247,9 @@ impl GitScheduler {
         if let Some(existing) = matching_read {
             let accepted = state
                 .sequence_ledger
-                .as_mut()
-                .ok_or_else(|| invalid("job sequence ledger is missing"))?
-                .accept(&key, job.sequence)
+                .as_ref()
+                .ok_or_else(|| invalid("job sequence ledger is missing"))
+                .and_then(|ledger| lock(ledger)?.accept(&key, job.sequence))
                 .and_then(
                     |accepted| {
                         if accepted { Ok(()) } else { Err(stale_submission(kind, &job)) }
@@ -1336,12 +1348,11 @@ impl GitScheduler {
                 capacity: self.inner.limits.records as u32,
             });
         }
-        if !state
+        let ledger = state
             .sequence_ledger
-            .as_mut()
-            .ok_or_else(|| invalid("job sequence ledger is missing"))?
-            .accept(&key, job.sequence)?
-        {
+            .as_ref()
+            .ok_or_else(|| invalid("job sequence ledger is missing"))?;
+        if !lock(ledger)?.accept(&key, job.sequence)? {
             return Err(stale_submission(kind, &job));
         }
         if kind.is_mutation() {

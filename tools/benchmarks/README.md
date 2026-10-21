@@ -214,12 +214,22 @@ resource or a still-active macOS VM after teardown
 rejects the record. `first_output_bytes_per_second` is a one-byte task output
 sample, not sustained guest or VirtioFS throughput. The handshake resource
 probe runs before the task, so first-output
-latency and its bytes/s sample include probe time. Start percentiles stop at
-the handshake mark and exclude that probe.
+ latency and its bytes/s sample include probe time. Start percentiles stop at
+ the handshake mark and exclude that probe.
+
+On macOS, each cycle's `boot_trace` timestamps typed events in nanoseconds from
+the entry to `VzActor::start`. It includes template and session VZ calls,
+restore and fallback decisions, the first console byte for each VM, guest init
+and runtime stages, task start and listening, vsock attempts, and verified
+handshake acceptance. Console events are stamped when the host receives each
+complete line; they are not guest clock readings. The trace stores at most 2048
+events and sets `truncated` if that limit is reached. It never stores console
+text. Other backends record `boot_trace: null`.
 
 Preserve the test binary's
 build revision, signing mode, artifact provenance, host load and full command
 beside any accepted record. `first_cycle_start_ns` and
 `subsequent_start` p50/p95/p99 summarize preflight plus boot to handshake;
 the per-cycle values remain the raw evidence. Report misses against the plan's
-200 ms target without changing the data. No live result is present in this tree.
+200 ms target without changing the data. Match artifact digests and source
+revision before comparing records in this tree.

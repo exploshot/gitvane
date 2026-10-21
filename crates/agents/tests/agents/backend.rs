@@ -930,6 +930,65 @@ fn macos_boot_console_keeps_only_typed_allowlisted_tail_events() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn macos_boot_trace_timestamps_split_events_and_excludes_console_secrets() {
+    use agents::microvm::backend::{
+        BootPhase, BootTraceKind, RuntimeBootStage, macos_boot_trace_for_test,
+    };
+
+    let session_id = MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session id");
+    let secret = "token=/private/secret";
+    let last = format!(
+        "{secret}\ngitvane-init: unknown\ngitvane-service: task start\n\
+         gitvane-service: task listening\n"
+    );
+    let chunks: [&[u8]; 3] = [
+        b"kernel boot\ngitvane-init: worktree-",
+        b"virtiofs\ngitvane-runtime: scratch-format\n",
+        last.as_bytes(),
+    ];
+    let trace = macos_boot_trace_for_test(&session_id, &chunks).expect("boot trace");
+    assert_eq!(trace.events.len(), 5);
+    assert!(!trace.truncated);
+    assert_eq!(
+        trace.events.iter().map(|event| event.kind).collect::<Vec<_>>(),
+        vec![
+            BootTraceKind::KernelFirstConsoleByte { phase: BootPhase::Session },
+            BootTraceKind::Guest {
+                phase: BootPhase::Session,
+                event: GuestBootEvent::Init(GuestBootStage::WorktreeVirtiofs),
+            },
+            BootTraceKind::Runtime {
+                phase: BootPhase::Session,
+                stage: RuntimeBootStage::ScratchFormat,
+            },
+            BootTraceKind::Guest { phase: BootPhase::Session, event: GuestBootEvent::TaskStarted },
+            BootTraceKind::Guest {
+                phase: BootPhase::Session,
+                event: GuestBootEvent::TaskListening,
+            },
+        ]
+    );
+    assert!(trace.events.windows(2).all(|pair| pair[0].elapsed_ns <= pair[1].elapsed_ns));
+    let json = serde_json::to_string(&trace).expect("typed trace json");
+    assert!(json.contains("elapsed_ns"));
+    assert!(!json.contains(secret));
+    assert!(!json.contains("unknown"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_boot_trace_bounds_repeated_guest_events() {
+    use agents::microvm::backend::macos_boot_trace_for_test;
+
+    let session_id = MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session id");
+    let chunks = vec![b"gitvane-service: task start\n".as_slice(); 2049];
+    let trace = macos_boot_trace_for_test(&session_id, &chunks).expect("bounded trace");
+    assert_eq!(trace.events.len(), 2048);
+    assert!(trace.truncated);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn macos_guest_ready_failure_distinguishes_stop_state_and_timeout() {
     use agents::microvm::backend::macos_guest_ready_failure_for_test;
 

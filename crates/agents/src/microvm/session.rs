@@ -45,9 +45,9 @@ use crate::{
 use shared_errors::{WorkerError, WorkerResult};
 
 use super::backend::{
-    BackendHandle, BackendSpec, DevicePlan, EGRESS_PORT, GuestArtifacts, GuestLayerDisk,
-    GuestResources, MAX_MEMORY_BYTES, MAX_SCRATCH_BYTES, MAX_VCPUS, MIN_MEMORY_BYTES, MIN_VCPUS,
-    RELAY_PORT, SHA256_BYTES, ShareBinding, VmStartTiming, VmStream,
+    BackendHandle, BackendSpec, BootTraceKind, DevicePlan, EGRESS_PORT, GuestArtifacts,
+    GuestLayerDisk, GuestResources, MAX_MEMORY_BYTES, MAX_SCRATCH_BYTES, MAX_VCPUS,
+    MIN_MEMORY_BYTES, MIN_VCPUS, RELAY_PORT, SHA256_BYTES, ShareBinding, VmStartTiming, VmStream,
 };
 use super::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
 use super::protocol::{
@@ -1943,6 +1943,9 @@ impl MicroVmSession {
             .ok_or_else(|| refused(MicroVmStage::Mount, MicroVmRefusal::ShareMountMismatch))
             .and_then(WorktreeShare::clear_mount_identity);
         if let Err(error) = handshake.and(cleared) {
+            return guard.abort(error).await;
+        }
+        if let Err(error) = backend.record_boot_event(BootTraceKind::HandshakeAccepted) {
             return guard.abort(error).await;
         }
         let capability = match services.gateway.issue(

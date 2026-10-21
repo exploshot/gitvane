@@ -14,6 +14,7 @@ use std::{
 };
 
 use rustix::fs::{Mode, OFlags, open};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::microvm::{GuestArchitecture, GuestExit, read_bounded_sha256};
@@ -42,6 +43,56 @@ const VSOCK_DEVICE_TAG: u8 = 6;
 const CONSOLE_DEVICE_TAG: u8 = 7;
 const HASH_BUFFER_BYTES: usize = 64 * 1024;
 pub const CONSOLE_TAIL_BYTES: usize = 64 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BootPhase {
+    Template,
+    Session,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuntimeBootStage {
+    ScratchRestore,
+    ScratchFormat,
+    ScratchMount,
+    ScratchPermissions,
+    StoreOverlay,
+    OptionalLayers,
+    UserLayer,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BootTraceKind {
+    KernelFirstConsoleByte { phase: BootPhase },
+    Guest { phase: BootPhase, event: shared_errors::GuestBootEvent },
+    Runtime { phase: BootPhase, stage: RuntimeBootStage },
+    VzStartCalled { phase: BootPhase },
+    VzStartCompleted { phase: BootPhase },
+    VzRestoreCalled,
+    VzRestoreCompleted { restored: bool },
+    TemplateReady { built_now: bool },
+    TemplateFallback { reason: SnapshotFallbackReason },
+    FirstVsockConnectAttempt,
+    VsockConnectRetry,
+    VsockConnectAdditional,
+    VsockConnectFailed,
+    HandshakeAccepted,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct BootTraceEvent {
+    pub elapsed_ns: u64,
+    pub kind: BootTraceKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct BootTraceSnapshot {
+    pub events: Vec<BootTraceEvent>,
+    pub truncated: bool,
+}
 
 pub struct ConsoleTail {
     bytes: Mutex<VecDeque<u8>>,
@@ -528,7 +579,8 @@ pub enum VmStartKind {
     Restore,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SnapshotFallbackReason {
     Unsupported,
     RestoredSetup,
@@ -785,6 +837,12 @@ pub trait BackendDriver: Send + Sync {
     fn console_tail(&self) -> Result<Option<Vec<u8>>> {
         Ok(None)
     }
+    fn boot_trace(&self) -> Result<Option<BootTraceSnapshot>> {
+        Ok(None)
+    }
+    fn record_boot_event(&self, _kind: BootTraceKind) -> Result<()> {
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -825,6 +883,12 @@ impl BackendHandle {
     }
     pub fn console_tail(&self) -> Result<Option<Vec<u8>>> {
         self.inner.console_tail()
+    }
+    pub fn boot_trace(&self) -> Result<Option<BootTraceSnapshot>> {
+        self.inner.boot_trace()
+    }
+    pub fn record_boot_event(&self, kind: BootTraceKind) -> Result<()> {
+        self.inner.record_boot_event(kind)
     }
     pub fn start_timing(&self) -> Option<VmStartTiming> {
         self.start_timing
@@ -872,6 +936,14 @@ pub fn macos_snapshot_for_plan_for_test(plan: &DevicePlan) -> Result<Option<Path
 #[cfg(all(feature = "test-support", target_os = "macos"))]
 pub fn macos_guest_boot_events_for_test(tail: &[u8]) -> Vec<shared_errors::GuestBootEvent> {
     super::macos::guest_boot_events_for_test(tail)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_boot_trace_for_test(
+    session_id: &MicroVmSessionId,
+    chunks: &[&[u8]],
+) -> Result<BootTraceSnapshot> {
+    super::macos::boot_trace_for_test(session_id, chunks)
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]

@@ -172,6 +172,7 @@ impl SessionCycle for FakeSessionServices {
                     write_bytes_per_second: IO_BYTES as u64 * NANOS_PER_SECOND,
                     read_bytes_per_second: IO_BYTES as u64 * NANOS_PER_SECOND,
                 },
+                boot_trace: None,
             })
         })
     }

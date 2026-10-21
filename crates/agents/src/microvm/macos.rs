@@ -6,7 +6,7 @@ use std::{
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
-    sync::{Arc, mpsc},
+    sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
 
@@ -36,10 +36,10 @@ use shared_types::microvm::GuestExit;
 use tempfile::TempDir;
 
 use super::backend::{
-    BackendDriver, BackendHandle, ConsoleTail, Device, DevicePlan, EGRESS_PORT, GuestExitFuture,
-    KERNEL_COMMAND_LINE, RELAY_PORT, SHA256_BYTES, ShareBinding, SnapshotFallbackReason,
-    VmStartKind, VmStartTiming, VmStream, copy_sparse, disk_digest, restore_scratch_source,
-    verify_digest,
+    BackendDriver, BackendHandle, BootPhase, BootTraceEvent, BootTraceKind, BootTraceSnapshot,
+    ConsoleTail, Device, DevicePlan, EGRESS_PORT, GuestExitFuture, KERNEL_COMMAND_LINE, RELAY_PORT,
+    RuntimeBootStage, SHA256_BYTES, ShareBinding, SnapshotFallbackReason, VmStartKind,
+    VmStartTiming, VmStream, copy_sparse, disk_digest, restore_scratch_source, verify_digest,
 };
 use super::overlay::{STAGED_SCRATCH_FILE_NAME, StagedScratch};
 
@@ -62,6 +62,8 @@ const TEMPLATE_STATE: &str = "state.vzvmsave";
 const CONSOLE_READ_BYTES: usize = 4096;
 const GUEST_READY_MARKER: &[u8] = b"gitvane-service: task listening";
 const BOOT_EVENT_LIMIT: usize = 12;
+const BOOT_TRACE_EVENT_LIMIT: usize = 2048;
+const BOOT_TRACE_LINE_LIMIT: usize = 128;
 const VZ_ERROR_DETAIL_LIMIT: usize = 256;
 const MIN_SAVE_RESTORE_DARWIN_MAJOR: u32 = 23;
 const SNAPSHOT_MACOS_CONFIG_DOMAIN: &[u8] = b"gitvane-virtualization-framework-layout-v2\0";
@@ -104,27 +106,7 @@ fn guest_boot_events(tail: &[u8]) -> Vec<GuestBootEvent> {
     let mut events = Vec::new();
     for line in tail.split(|byte| *byte == b'\n') {
         let Ok(line) = std::str::from_utf8(line) else { continue };
-        let line = line.trim_end_matches('\r');
-        let event = if let Some(stage) = line.strip_prefix("gitvane-init: ") {
-            guest_init_stage(stage).map(GuestBootEvent::Init).or_else(|| {
-                stage
-                    .strip_prefix("failed at ")
-                    .and_then(|stage| stage.split_once(" (exit "))
-                    .and_then(|(stage, _)| guest_init_stage(stage))
-                    .map(GuestBootEvent::InitFailed)
-            })
-        } else {
-            match line {
-                "gitvane-service: task start" => Some(GuestBootEvent::TaskStarted),
-                "gitvane-service: task listening" => Some(GuestBootEvent::TaskListening),
-                _ if line.starts_with("gitvane-service: task failure ") => {
-                    Some(GuestBootEvent::TaskFailed)
-                }
-                _ if line.starts_with("Kernel panic -") => Some(GuestBootEvent::KernelPanic),
-                _ => None,
-            }
-        };
-        if let Some(event) = event {
+        if let Some(event) = guest_boot_event(line.trim_end_matches('\r')) {
             if events.len() == BOOT_EVENT_LIMIT {
                 events.remove(0);
             }
@@ -132,6 +114,170 @@ fn guest_boot_events(tail: &[u8]) -> Vec<GuestBootEvent> {
         }
     }
     events
+}
+
+fn guest_boot_event(line: &str) -> Option<GuestBootEvent> {
+    if let Some(stage) = line.strip_prefix("gitvane-init: ") {
+        return guest_init_stage(stage).map(GuestBootEvent::Init).or_else(|| {
+            stage
+                .strip_prefix("failed at ")
+                .and_then(|stage| stage.split_once(" (exit "))
+                .and_then(|(stage, _)| guest_init_stage(stage))
+                .map(GuestBootEvent::InitFailed)
+        });
+    }
+    match line {
+        "gitvane-service: task start" => Some(GuestBootEvent::TaskStarted),
+        "gitvane-service: task listening" => Some(GuestBootEvent::TaskListening),
+        _ if line.starts_with("gitvane-service: task failure ") => Some(GuestBootEvent::TaskFailed),
+        _ if line.starts_with("Kernel panic -") => Some(GuestBootEvent::KernelPanic),
+        _ => None,
+    }
+}
+
+fn runtime_boot_stage(line: &str) -> Option<RuntimeBootStage> {
+    match line {
+        "gitvane-runtime: scratch-restore" => Some(RuntimeBootStage::ScratchRestore),
+        "gitvane-runtime: scratch-format" => Some(RuntimeBootStage::ScratchFormat),
+        "gitvane-runtime: scratch-mount" => Some(RuntimeBootStage::ScratchMount),
+        "gitvane-runtime: scratch-permissions" => Some(RuntimeBootStage::ScratchPermissions),
+        "gitvane-runtime: store-overlay" => Some(RuntimeBootStage::StoreOverlay),
+        "gitvane-runtime: optional-layers" => Some(RuntimeBootStage::OptionalLayers),
+        "gitvane-runtime: user-layer" => Some(RuntimeBootStage::UserLayer),
+        _ => None,
+    }
+}
+
+struct BootTraceState {
+    events: Vec<BootTraceEvent>,
+    truncated: bool,
+    vsock_attempted: bool,
+    retry_pending: bool,
+    handshake_accepted: bool,
+}
+
+struct BootTrace {
+    origin: Instant,
+    state: Mutex<BootTraceState>,
+    session_id: MicroVmSessionId,
+}
+
+impl BootTrace {
+    fn new(origin: Instant, session_id: MicroVmSessionId) -> Self {
+        Self {
+            origin,
+            state: Mutex::new(BootTraceState {
+                events: Vec::new(),
+                truncated: false,
+                vsock_attempted: false,
+                retry_pending: false,
+                handshake_accepted: false,
+            }),
+            session_id,
+        }
+    }
+
+    fn failed(&self) -> Error {
+        failure(MicroVmStage::Boot, &self.session_id)
+    }
+
+    fn record(&self, kind: BootTraceKind) -> Result<()> {
+        self.record_at(kind, Instant::now())
+    }
+
+    fn record_at(&self, kind: BootTraceKind, now: Instant) -> Result<()> {
+        let elapsed = now.checked_duration_since(self.origin).ok_or_else(|| self.failed())?;
+        let elapsed_ns = u64::try_from(elapsed.as_nanos()).map_err(|_| self.failed())?;
+        let mut state = self.state.lock().map_err(|_| self.failed())?;
+        if state.events.len() == BOOT_TRACE_EVENT_LIMIT {
+            state.truncated = true;
+        } else {
+            state.events.push(BootTraceEvent { elapsed_ns, kind });
+        }
+        if kind == BootTraceKind::HandshakeAccepted {
+            state.handshake_accepted = true;
+        }
+        Ok(())
+    }
+
+    fn begin_connect(&self) -> Result<bool> {
+        let mut state = self.state.lock().map_err(|_| self.failed())?;
+        if state.handshake_accepted {
+            return Ok(false);
+        }
+        let kind = if !state.vsock_attempted {
+            BootTraceKind::FirstVsockConnectAttempt
+        } else if state.retry_pending {
+            BootTraceKind::VsockConnectRetry
+        } else {
+            BootTraceKind::VsockConnectAdditional
+        };
+        state.vsock_attempted = true;
+        state.retry_pending = false;
+        drop(state);
+        self.record(kind)?;
+        Ok(true)
+    }
+
+    fn end_connect(&self, failed: bool) -> Result<()> {
+        if failed {
+            self.record(BootTraceKind::VsockConnectFailed)?;
+        }
+        let mut state = self.state.lock().map_err(|_| self.failed())?;
+        state.retry_pending = failed;
+        Ok(())
+    }
+
+    fn snapshot(&self) -> Result<BootTraceSnapshot> {
+        let state = self.state.lock().map_err(|_| self.failed())?;
+        let mut events = state.events.clone();
+        events.sort_by_key(|event| event.elapsed_ns);
+        Ok(BootTraceSnapshot { events, truncated: state.truncated })
+    }
+}
+
+struct ConsoleBootParser {
+    line: Vec<u8>,
+    discarded: bool,
+    first_byte: bool,
+}
+
+impl ConsoleBootParser {
+    fn new() -> Self {
+        Self { line: Vec::new(), discarded: false, first_byte: false }
+    }
+
+    fn record(&mut self, trace: &BootTrace, phase: BootPhase, bytes: &[u8]) -> Result<()> {
+        if !self.first_byte && !bytes.is_empty() {
+            self.first_byte = true;
+            trace.record(BootTraceKind::KernelFirstConsoleByte { phase })?;
+        }
+        for byte in bytes {
+            if *byte == b'\n' {
+                if !self.discarded {
+                    if let Ok(line) = std::str::from_utf8(&self.line) {
+                        let line = line.trim_end_matches('\r');
+                        if let Some(event) = guest_boot_event(line) {
+                            trace.record(BootTraceKind::Guest { phase, event })?;
+                        }
+                        if let Some(stage) = runtime_boot_stage(line) {
+                            trace.record(BootTraceKind::Runtime { phase, stage })?;
+                        }
+                    }
+                }
+                self.line.clear();
+                self.discarded = false;
+            } else if !self.discarded {
+                if self.line.len() == BOOT_TRACE_LINE_LIMIT {
+                    self.line.clear();
+                    self.discarded = true;
+                } else {
+                    self.line.push(*byte);
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 fn guest_ready_failure(
@@ -207,6 +353,19 @@ pub(crate) fn guest_boot_events_for_test(tail: &[u8]) -> Vec<GuestBootEvent> {
     guest_boot_events(tail)
 }
 
+#[cfg(feature = "test-support")]
+pub(crate) fn boot_trace_for_test(
+    session_id: &MicroVmSessionId,
+    chunks: &[&[u8]],
+) -> Result<BootTraceSnapshot> {
+    let trace = BootTrace::new(Instant::now(), session_id.clone());
+    let mut parser = ConsoleBootParser::new();
+    for chunk in chunks {
+        parser.record(&trace, BootPhase::Session, chunk)?;
+    }
+    trace.snapshot()
+}
+
 enum TemplateState {
     Ready { built_now: bool },
     Fallback(SnapshotFallbackReason),
@@ -218,6 +377,8 @@ pub struct VzActor {
     session_id: MicroVmSessionId,
     console_output: UnixStream,
     console_tail: Arc<ConsoleTail>,
+    boot_trace: Arc<BootTrace>,
+    boot_phase: BootPhase,
     staged_artifacts: Option<TempDir>,
     staged_scratch: Option<StagedScratch>,
 }
@@ -225,20 +386,36 @@ pub struct VzActor {
 impl VzActor {
     pub fn start(plan: &DevicePlan) -> Result<BackendHandle> {
         let started = Instant::now();
+        let boot_trace = Arc::new(BootTrace::new(started, plan.session_id().clone()));
         let snapshot = snapshot_for_plan(plan)?;
         let snapshot_supported = snapshot.is_some() && supports_save_restore(plan.session_id())?;
         let template = match snapshot.as_deref() {
             Some(snapshot) if snapshot_supported => {
-                let template = Self::ensure_template(plan, snapshot)?;
+                let template = Self::ensure_template(plan, snapshot, Arc::clone(&boot_trace))?;
                 let template = checked_template_setup(plan, snapshot, template)?;
                 prepare_launch_scratch(plan, snapshot, template)?
             }
             None => TemplateState::Fallback(SnapshotFallbackReason::RestoredSetup),
             Some(_) => TemplateState::Fallback(SnapshotFallbackReason::Unsupported),
         };
+        match &template {
+            TemplateState::Ready { built_now } => {
+                boot_trace.record(BootTraceKind::TemplateReady { built_now: *built_now })?
+            }
+            TemplateState::Fallback(reason) => {
+                boot_trace.record(BootTraceKind::TemplateFallback { reason: *reason })?
+            }
+        }
         let (staged_artifacts, staged_scratch, devices) = stage_artifacts(plan)?;
-        let (mut actor, save_supported) =
-            Self::build(plan, staged_artifacts, staged_scratch, devices, snapshot_supported)?;
+        let (mut actor, save_supported) = Self::build(
+            plan,
+            staged_artifacts,
+            staged_scratch,
+            devices,
+            snapshot_supported,
+            boot_trace,
+            BootPhase::Session,
+        )?;
         let kind = match template {
             TemplateState::Ready { built_now } if save_supported => {
                 let snapshot = snapshot
@@ -281,6 +458,8 @@ impl VzActor {
         staged_scratch: StagedScratch,
         devices: Vec<Device>,
         snapshot_supported: bool,
+        boot_trace: Arc<BootTrace>,
+        boot_phase: BootPhase,
     ) -> Result<(Self, bool)> {
         let queue = DispatchQueue::new(QUEUE_LABEL, None);
         let vcpus = plan.vcpus();
@@ -311,12 +490,15 @@ impl VzActor {
             build_rx.recv().map_err(|_| failure(MicroVmStage::Boot, &session_id))??;
         let console_tail = Arc::new(ConsoleTail::new(session_id.clone()));
         let reader_tail = Arc::clone(&console_tail);
+        let reader_trace = Arc::clone(&boot_trace);
         let actor = Self {
             queue,
             machine: pointer,
             session_id: session_id.clone(),
             console_output,
             console_tail,
+            boot_trace,
+            boot_phase,
             staged_artifacts: Some(staged_artifacts),
             staged_scratch: Some(staged_scratch),
         };
@@ -324,11 +506,16 @@ impl VzActor {
             .name(CONSOLE_READER_NAME.to_owned())
             .spawn(move || {
                 let mut bytes = [0_u8; CONSOLE_READ_BYTES];
+                let mut parser = ConsoleBootParser::new();
                 loop {
                     match console_input.read(&mut bytes) {
                         Ok(0) | Err(_) => break,
                         Ok(count) => {
-                            if reader_tail.record(&bytes[..count]).is_err() {
+                            if reader_tail.record(&bytes[..count]).is_err()
+                                || parser
+                                    .record(&reader_trace, boot_phase, &bytes[..count])
+                                    .is_err()
+                            {
                                 break;
                             }
                         }
@@ -339,7 +526,11 @@ impl VzActor {
         Ok((actor, save_supported))
     }
 
-    fn ensure_template(plan: &DevicePlan, snapshot: &Path) -> Result<TemplateState> {
+    fn ensure_template(
+        plan: &DevicePlan,
+        snapshot: &Path,
+        boot_trace: Arc<BootTrace>,
+    ) -> Result<TemplateState> {
         if snapshot_present(snapshot)? {
             return if template_valid(snapshot)? {
                 Ok(TemplateState::Ready { built_now: false })
@@ -362,8 +553,15 @@ impl VzActor {
                 *host_path = share.clone();
             }
         }
-        let (actor, save_supported) =
-            Self::build(plan, staged_artifacts, staged_scratch, devices, true)?;
+        let (actor, save_supported) = Self::build(
+            plan,
+            staged_artifacts,
+            staged_scratch,
+            devices,
+            true,
+            boot_trace,
+            BootPhase::Template,
+        )?;
         if !save_supported {
             drop(actor);
             return Ok(TemplateState::Fallback(SnapshotFallbackReason::Unsupported));
@@ -384,11 +582,16 @@ impl VzActor {
     }
 
     fn operate(&self, operation: VmOperation) -> Result<()> {
+        let started = Instant::now();
         let (tx, rx) = mpsc::sync_channel(1);
+        let (call_tx, call_rx) = mpsc::sync_channel(1);
         let pointer = self.machine;
+        let trace = Arc::clone(&self.boot_trace);
+        let phase = self.boot_phase;
         self.queue.exec_async(move || {
             let vm = unsafe { &*(pointer as *const Retained<VZVirtualMachine>) };
             let block = RcBlock::new(move |error: *mut NSError| {
+                let completed_at = Instant::now();
                 let result = if error.is_null() {
                     Ok(())
                 } else {
@@ -397,8 +600,17 @@ impl VzActor {
                     let entitlement = missing_entitlement(error);
                     Err((domain, error.code() as i64, entitlement, vz_error_detail(error)))
                 };
-                let _ = tx.send(result);
+                let _ = tx.send((result, completed_at));
             });
+            let called = if matches!(operation, VmOperation::Start) {
+                trace.record(BootTraceKind::VzStartCalled { phase })
+            } else {
+                Ok(())
+            };
+            if called.is_err() {
+                let _ = call_tx.send(called);
+                return;
+            }
             unsafe {
                 match operation {
                     VmOperation::Start => vm.startWithCompletionHandler(&block),
@@ -406,20 +618,44 @@ impl VzActor {
                     VmOperation::Resume => vm.resumeWithCompletionHandler(&block),
                 }
             }
+            let _ = call_tx.send(Ok(()));
         });
-        match rx.recv_timeout(BOOT_TIMEOUT) {
-            Ok(Ok(())) => Ok(()),
-            Ok(Err((_, _, true, _))) => {
-                Err(refusal(MicroVmStage::Boot, MicroVmRefusal::MissingEntitlement))
-            }
-            Ok(Err((domain, code, false, detail))) => {
-                Err(self.boot_failure(MicroVmFailureCause::VzError {
+        match call_rx.recv_timeout(BOOT_TIMEOUT) {
+            Ok(result) => result?,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                return Err(self.boot_failure(MicroVmFailureCause::VzCallbackTimeout {
                     operation: operation.diagnostic(),
-                    domain,
-                    code,
-                    detail,
                     console_tail: self.console_events()?,
-                }))
+                }));
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(self.boot_failure(MicroVmFailureCause::VzCallbackDisconnected {
+                    operation: operation.diagnostic(),
+                    console_tail: self.console_events()?,
+                }));
+            }
+        }
+        match rx.recv_timeout(BOOT_TIMEOUT.saturating_sub(started.elapsed())) {
+            Ok((result, completed_at)) => {
+                if matches!(operation, VmOperation::Start) {
+                    self.boot_trace
+                        .record_at(BootTraceKind::VzStartCompleted { phase }, completed_at)?;
+                }
+                match result {
+                    Ok(()) => Ok(()),
+                    Err((_, _, true, _)) => {
+                        Err(refusal(MicroVmStage::Boot, MicroVmRefusal::MissingEntitlement))
+                    }
+                    Err((domain, code, false, detail)) => {
+                        Err(self.boot_failure(MicroVmFailureCause::VzError {
+                            operation: operation.diagnostic(),
+                            domain,
+                            code,
+                            detail,
+                            console_tail: self.console_events()?,
+                        }))
+                    }
+                }
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 Err(self.boot_failure(MicroVmFailureCause::VzCallbackTimeout {
@@ -483,19 +719,31 @@ impl VzActor {
             return Ok(false);
         }
         let url = file_url(path, &self.session_id)?;
+        let started = Instant::now();
         let (tx, rx) = mpsc::sync_channel(1);
+        let (call_tx, call_rx) = mpsc::sync_channel(1);
         let pointer = self.machine;
+        let trace = Arc::clone(&self.boot_trace);
         self.queue.exec_async(move || {
             let vm = unsafe { &*(pointer as *const Retained<VZVirtualMachine>) };
             let block = RcBlock::new(move |error: *mut NSError| {
-                let _ = tx.send(error.is_null());
+                let _ = tx.send((error.is_null(), Instant::now()));
             });
+            if let Err(error) = trace.record(BootTraceKind::VzRestoreCalled) {
+                let _ = call_tx.send(Err(error));
+                return;
+            }
             unsafe { vm.restoreMachineStateFromURL_completionHandler(&url, &block) };
+            let _ = call_tx.send(Ok(()));
         });
-        if !rx
+        call_rx
             .recv_timeout(BOOT_TIMEOUT)
-            .map_err(|_| failure(MicroVmStage::Boot, &self.session_id))?
-        {
+            .map_err(|_| failure(MicroVmStage::Boot, &self.session_id))??;
+        let (restored, completed_at) = rx
+            .recv_timeout(BOOT_TIMEOUT.saturating_sub(started.elapsed()))
+            .map_err(|_| failure(MicroVmStage::Boot, &self.session_id))?;
+        self.boot_trace.record_at(BootTraceKind::VzRestoreCompleted { restored }, completed_at)?;
+        if !restored {
             return Ok(false);
         }
         self.operate(VmOperation::Resume)?;
@@ -801,6 +1049,12 @@ impl BackendDriver for VzActor {
     fn console_tail(&self) -> Result<Option<Vec<u8>>> {
         self.console_tail.snapshot().map(Some)
     }
+    fn boot_trace(&self) -> Result<Option<BootTraceSnapshot>> {
+        self.boot_trace.snapshot().map(Some)
+    }
+    fn record_boot_event(&self, kind: BootTraceKind) -> Result<()> {
+        self.boot_trace.record(kind)
+    }
     fn share_binding(&self) -> ShareBinding {
         ShareBinding::GuestAttestation
     }
@@ -870,23 +1124,25 @@ impl BackendDriver for VzActor {
     }
 
     fn connect_vsock(&self, port: u32) -> Result<Box<dyn VmStream>> {
-        if port != RELAY_PORT && port != EGRESS_PORT && port != super::backend::PREVIEW_PORT {
-            return Err(refusal(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
-        }
-        let (tx, rx) = mpsc::sync_channel(1);
-        let pointer = self.machine;
-        let session_id = self.session_id.clone();
-        self.queue.exec_sync(move || {
-            let vm = unsafe { &*(pointer as *const Retained<VZVirtualMachine>) };
-            let sockets = unsafe { vm.socketDevices() };
-            let socket = sockets
-                .firstObject()
-                .and_then(|value| value.downcast::<VZVirtioSocketDevice>().ok());
-            match socket {
-                Some(socket) => {
-                    let callback_tx = tx.clone();
-                    let callback_id = session_id.clone();
-                    let block = RcBlock::new(
+        let traced = if port == RELAY_PORT { self.boot_trace.begin_connect()? } else { false };
+        let result = (|| -> Result<Box<dyn VmStream>> {
+            if port != RELAY_PORT && port != EGRESS_PORT && port != super::backend::PREVIEW_PORT {
+                return Err(refusal(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
+            }
+            let (tx, rx) = mpsc::sync_channel(1);
+            let pointer = self.machine;
+            let session_id = self.session_id.clone();
+            self.queue.exec_sync(move || {
+                let vm = unsafe { &*(pointer as *const Retained<VZVirtualMachine>) };
+                let sockets = unsafe { vm.socketDevices() };
+                let socket = sockets
+                    .firstObject()
+                    .and_then(|value| value.downcast::<VZVirtioSocketDevice>().ok());
+                match socket {
+                    Some(socket) => {
+                        let callback_tx = tx.clone();
+                        let callback_id = session_id.clone();
+                        let block = RcBlock::new(
                         move |connection: *mut objc2_virtualization::VZVirtioSocketConnection,
                               error: *mut NSError| {
                             let result = if !error.is_null() {
@@ -930,56 +1186,63 @@ impl BackendDriver for VzActor {
                             let _ = callback_tx.send(result);
                         },
                     );
-                    unsafe { socket.connectToPort_completionHandler(port, &block) };
+                        unsafe { socket.connectToPort_completionHandler(port, &block) };
+                    }
+                    None => {
+                        let _ = tx.send(Err(stream_failure(
+                            &session_id,
+                            MicroVmFailureCause::HostSocket,
+                        )));
+                    }
                 }
-                None => {
-                    let _ =
-                        tx.send(Err(stream_failure(&session_id, MicroVmFailureCause::HostSocket)));
+            });
+            let file = match rx.recv_timeout(VSOCK_CONNECT_TIMEOUT) {
+                Ok(result) => result?,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    let console_tail = self.console_events().map_err(|_| {
+                        stream_failure(&self.session_id, MicroVmFailureCause::HostSocket)
+                    })?;
+                    return Err(stream_failure(
+                        &self.session_id,
+                        MicroVmFailureCause::VzCallbackTimeout {
+                            operation: VzOperation::Connect,
+                            console_tail,
+                        },
+                    ));
                 }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    let console_tail = self.console_events().map_err(|_| {
+                        stream_failure(&self.session_id, MicroVmFailureCause::HostSocket)
+                    })?;
+                    return Err(stream_failure(
+                        &self.session_id,
+                        MicroVmFailureCause::VzCallbackDisconnected {
+                            operation: VzOperation::Connect,
+                            console_tail,
+                        },
+                    ));
+                }
+            };
+            let timeout =
+                libc::timeval { tv_sec: VSOCK_READ_TIMEOUT.as_secs() as libc::time_t, tv_usec: 0 };
+            let configured = unsafe {
+                libc::setsockopt(
+                    file.as_raw_fd(),
+                    libc::SOL_SOCKET,
+                    libc::SO_RCVTIMEO,
+                    (&timeout as *const libc::timeval).cast(),
+                    std::mem::size_of::<libc::timeval>() as libc::socklen_t,
+                )
+            };
+            if configured != 0 {
+                return Err(stream_failure(&self.session_id, MicroVmFailureCause::HostSocket));
             }
-        });
-        let file = match rx.recv_timeout(VSOCK_CONNECT_TIMEOUT) {
-            Ok(result) => result?,
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                let console_tail = self.console_events().map_err(|_| {
-                    stream_failure(&self.session_id, MicroVmFailureCause::HostSocket)
-                })?;
-                return Err(stream_failure(
-                    &self.session_id,
-                    MicroVmFailureCause::VzCallbackTimeout {
-                        operation: VzOperation::Connect,
-                        console_tail,
-                    },
-                ));
-            }
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                let console_tail = self.console_events().map_err(|_| {
-                    stream_failure(&self.session_id, MicroVmFailureCause::HostSocket)
-                })?;
-                return Err(stream_failure(
-                    &self.session_id,
-                    MicroVmFailureCause::VzCallbackDisconnected {
-                        operation: VzOperation::Connect,
-                        console_tail,
-                    },
-                ));
-            }
-        };
-        let timeout =
-            libc::timeval { tv_sec: VSOCK_READ_TIMEOUT.as_secs() as libc::time_t, tv_usec: 0 };
-        let configured = unsafe {
-            libc::setsockopt(
-                file.as_raw_fd(),
-                libc::SOL_SOCKET,
-                libc::SO_RCVTIMEO,
-                (&timeout as *const libc::timeval).cast(),
-                std::mem::size_of::<libc::timeval>() as libc::socklen_t,
-            )
-        };
-        if configured != 0 {
-            return Err(stream_failure(&self.session_id, MicroVmFailureCause::HostSocket));
+            Ok(Box::new(file))
+        })();
+        if traced {
+            self.boot_trace.end_connect(result.is_err())?;
         }
-        Ok(Box::new(file))
+        result
     }
 }
 

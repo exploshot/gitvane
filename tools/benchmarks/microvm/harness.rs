@@ -13,7 +13,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use agents::microvm::backend::{
-    BackendDriver, BackendHandle, GuestExitFuture, ShareBinding, VmStream,
+    BackendDriver, BackendHandle, BootTraceKind, BootTraceSnapshot, GuestExitFuture, ShareBinding,
+    VmStream,
 };
 use agents::microvm::overlay::ScratchLayer;
 use agents::microvm::protocol::{GuestFrame, GuestHandshake, HOST_NONCE_BYTES, MountIdentity};
@@ -338,7 +339,7 @@ impl ArtifactDigests {
     }
 }
 
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct CycleTimings {
     pub preflight_ns: u64,
     pub boot_to_handshake_ns: u64,
@@ -349,6 +350,7 @@ pub struct CycleTimings {
     pub first_output_bytes_per_second: u64,
     pub guest_true_exit_code: i32,
     pub virtiofs: GuestIoSample,
+    pub boot_trace: Option<BootTraceSnapshot>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -790,6 +792,12 @@ impl BackendDriver for MeasuredDriver {
     fn console_tail(&self) -> Result<Option<Vec<u8>>> {
         self.inner.console_tail()
     }
+    fn boot_trace(&self) -> Result<Option<BootTraceSnapshot>> {
+        self.inner.boot_trace()
+    }
+    fn record_boot_event(&self, kind: BootTraceKind) -> Result<()> {
+        self.inner.record_boot_event(kind)
+    }
 
     fn probe_liveness(&self) -> Result<bool> {
         self.inner.probe_liveness()
@@ -1142,6 +1150,13 @@ impl SessionCycle for MicroVmCycle {
                     .checked_mul(NANOS_PER_SECOND)
                     .and_then(|bytes| bytes.checked_div(first_output_ns))
                     .ok_or(MeasurementError::Invalid(INVALID_CLOCK))?;
+                let boot_trace = self
+                    .launched
+                    .lock()
+                    .map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?
+                    .as_ref()
+                    .ok_or(MeasurementError::Invalid(MISSING_MILESTONE))?
+                    .boot_trace()?;
                 Ok(CycleTimings {
                     preflight_ns: elapsed(start, preflight_end)?,
                     boot_to_handshake_ns: elapsed(preflight_end, handshake)?,
@@ -1152,6 +1167,7 @@ impl SessionCycle for MicroVmCycle {
                     first_output_bytes_per_second,
                     guest_true_exit_code,
                     virtiofs,
+                    boot_trace,
                 })
             }
             .await;

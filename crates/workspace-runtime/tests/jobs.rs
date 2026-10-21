@@ -552,10 +552,21 @@ async fn evicted_read_sequences_are_silently_superseded() {
         .unwrap();
     assert!(matches!(scheduler.poll(&previous), Err(Error::JobNotFound { .. })));
     let stale = JobId { query_key: EVICTED_QUERY.to_owned(), sequence: 1 };
+    let called = Arc::new(AtomicBool::new(false));
+    let replay_called = Arc::clone(&called);
     assert!(matches!(
-        scheduler.run(GitOperationKind::Read, None, Some(stale), |_| Ok(())).await,
-        Err(Error::JobCancelled { reason: JobCancellationReason::SupersededByNewerRequest, .. })
+        scheduler
+            .run(GitOperationKind::Read, None, Some(stale), move |_| {
+                replay_called.store(true, Ordering::SeqCst);
+                Ok(())
+            })
+            .await,
+        Err(Error::JobCancelled {
+            cause: shared_errors::JobCancellationCause::SupersededByNewerRequest,
+            ..
+        })
     ));
+    assert!(!called.load(Ordering::SeqCst));
 }
 
 #[tokio::test]

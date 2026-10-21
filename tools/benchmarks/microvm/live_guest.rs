@@ -128,6 +128,8 @@ impl LiveGuest {
             },
         )
         .expect("native specification");
+        #[cfg(target_os = "macos")]
+        let launch_started = Instant::now();
         let plan = DevicePlan::from_spec(&spec).expect("native device plan");
         #[cfg(target_os = "linux")]
         let backend = {
@@ -139,7 +141,7 @@ impl LiveGuest {
             agents::microvm::backend::start_linux(&plan, &sidecars, runtime.path())
         };
         #[cfg(target_os = "macos")]
-        let backend = agents::microvm::backend::start_macos(&plan);
+        let backend = agents::microvm::backend::start_macos(&plan, launch_started);
         let (backend, layer) = settle_boot(layer, backend).expect("native boot");
         Self { _runtime: runtime, backend, layer, stopped: false }
     }

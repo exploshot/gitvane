@@ -65,6 +65,7 @@ pub enum VzOperation {
     Start,
     Pause,
     Resume,
+    Save,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]

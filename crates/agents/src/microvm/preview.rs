@@ -287,6 +287,8 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             ScratchQuota::new(resources.scratch_bytes)?,
         )?;
         let prepared = (|| {
+            #[cfg(target_os = "macos")]
+            let launch_started = Instant::now();
             let plan = config.artifacts.device_plan(DevicePlanRequest {
                 session_id: id.clone(),
                 architecture: config.architecture,
@@ -307,7 +309,7 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             }
             #[cfg(target_os = "macos")]
             {
-                super::backend::start_macos(&plan)
+                super::backend::start_macos(&plan, launch_started)
             }
             #[cfg(not(any(target_os = "linux", target_os = "macos")))]
             {

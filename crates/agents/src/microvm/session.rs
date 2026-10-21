@@ -546,6 +546,8 @@ fn launch_worker_vm(
     )?;
     let scratch_path = scratch.scratch_path();
     lock(state, id)?.scratch = Some(scratch);
+    #[cfg(target_os = "macos")]
+    let launch_started = Instant::now();
     let plan = config.artifacts.device_plan(DevicePlanRequest {
         session_id: id.clone(),
         architecture: config.architecture,
@@ -576,7 +578,7 @@ fn launch_worker_vm(
         super::backend::start_linux(&plan, &sidecars, &config.artifacts.runtime_directory)?
     };
     #[cfg(target_os = "macos")]
-    let backend = super::backend::start_macos(&plan)?;
+    let backend = super::backend::start_macos(&plan, launch_started)?;
     let backend = Arc::new(backend);
     lock(state, id)?.backend = Some(Arc::clone(&backend));
     connect_worker_stream(&backend, id)
@@ -3793,6 +3795,8 @@ impl SessionBackend for NativeSessionBackend {
         share: &WorktreeShare,
         scratch: &ScratchLayer,
     ) -> Result<BackendHandle> {
+        #[cfg(target_os = "macos")]
+        let launch_started = Instant::now();
         share.revalidate()?;
         let plan = spec.prepare_device_plan(share, scratch)?;
         #[cfg(target_os = "linux")]
@@ -3810,7 +3814,7 @@ impl SessionBackend for NativeSessionBackend {
         }
         #[cfg(target_os = "macos")]
         {
-            super::backend::start_macos(&plan)
+            super::backend::start_macos(&plan, launch_started)
         }
     }
 

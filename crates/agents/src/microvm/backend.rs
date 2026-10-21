@@ -13,6 +13,9 @@ use std::{
     time::Duration,
 };
 
+#[cfg(target_os = "macos")]
+use std::time::Instant;
+
 use rustix::fs::{Mode, OFlags, open};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -66,6 +69,29 @@ pub enum RuntimeBootStage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BootTraceKind {
+    DevicePlanStarted,
+    DeviceKernelVerified,
+    DeviceBaseVerified,
+    DeviceLayersVerified,
+    DeviceScratchPinned,
+    DevicePlanReady,
+    TemplateStorageStarted,
+    TemplateStoragePrepared,
+    TemplateScratchVerifyStarted,
+    TemplateScratchVerified,
+    TemplateArtifactsStarted,
+    TemplateArtifactsStaged,
+    TemplateVmBuilt,
+    TemplateGuestReady,
+    TemplatePaused,
+    TemplateSaveCalled,
+    TemplateSaveCompleted { domain: Option<shared_errors::VzErrorDomain>, code: Option<i64> },
+    TemplateStopped,
+    TemplateActorReleased,
+    TemplateCaptureValidated { valid: bool },
+    SessionArtifactsStarted,
+    SessionArtifactsStaged,
+    SessionVmBuilt,
     KernelFirstConsoleByte { phase: BootPhase },
     Guest { phase: BootPhase, event: shared_errors::GuestBootEvent },
     Runtime { phase: BootPhase, stage: RuntimeBootStage },
@@ -322,6 +348,8 @@ pub struct DevicePlan {
     base_disk_bytes: u64,
     kernel_sha256: [u8; SHA256_BYTES],
     base_disk_sha256: [u8; SHA256_BYTES],
+    #[cfg(target_os = "macos")]
+    plan_events: Vec<(BootTraceKind, Instant)>,
 }
 
 impl DevicePlan {
@@ -351,6 +379,8 @@ impl DevicePlan {
         held_share: &File,
         restored_source: Option<&File>,
     ) -> Result<Self> {
+        #[cfg(target_os = "macos")]
+        let mut plan_events = Vec::new();
         if spec.architecture != host_architecture()? {
             return Err(refusal(MicroVmStage::Preflight, MicroVmRefusal::WrongArchitecture));
         }
@@ -361,6 +391,8 @@ impl DevicePlan {
             MicroVmRefusal::InvalidGuestDigest,
         )?;
         verify_digest(&mut kernel_file, spec.kernel_sha256, spec.kernel_bytes)?;
+        #[cfg(target_os = "macos")]
+        plan_events.push((BootTraceKind::DeviceKernelVerified, Instant::now()));
         let mut base_file = open_regular(
             &spec.base_disk,
             false,
@@ -368,6 +400,8 @@ impl DevicePlan {
             MicroVmRefusal::InvalidGuestDigest,
         )?;
         verify_digest(&mut base_file, spec.base_disk_sha256, spec.base_disk_bytes)?;
+        #[cfg(target_os = "macos")]
+        plan_events.push((BootTraceKind::DeviceBaseVerified, Instant::now()));
         let mut layer_files = Vec::new();
         for layer in &spec.layers {
             let mut file = open_regular(
@@ -379,6 +413,8 @@ impl DevicePlan {
             verify_digest(&mut file, layer.sha256, layer.bytes)?;
             layer_files.push(file);
         }
+        #[cfg(target_os = "macos")]
+        plan_events.push((BootTraceKind::DeviceLayersVerified, Instant::now()));
         let scratch_file =
             open_regular(&spec.scratch_disk, true, MicroVmStage::Mount, MicroVmRefusal::DiskLimit)?;
         if scratch_file
@@ -443,6 +479,8 @@ impl DevicePlan {
         } else {
             pin_scratch_source(&scratch_file, &spec.scratch_disk, &spec.session_id)?
         };
+        #[cfg(target_os = "macos")]
+        plan_events.push((BootTraceKind::DeviceScratchPinned, Instant::now()));
         Ok(Self {
             session_id: spec.session_id.clone(),
             architecture: spec.architecture,
@@ -464,7 +502,14 @@ impl DevicePlan {
             base_disk_bytes: spec.base_disk_bytes,
             kernel_sha256: spec.kernel_sha256,
             base_disk_sha256: spec.base_disk_sha256,
+            #[cfg(target_os = "macos")]
+            plan_events,
         })
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn plan_events(&self) -> &[(BootTraceKind, Instant)] {
+        &self.plan_events
     }
 
     pub fn session_id(&self) -> &MicroVmSessionId {
@@ -902,8 +947,8 @@ impl BackendHandle {
 }
 
 #[cfg(target_os = "macos")]
-pub fn start_macos(plan: &DevicePlan) -> Result<BackendHandle> {
-    super::macos::VzActor::start(plan)
+pub fn start_macos(plan: &DevicePlan, started: Instant) -> Result<BackendHandle> {
+    super::macos::VzActor::start(plan, started)
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]
@@ -944,6 +989,15 @@ pub fn macos_boot_trace_for_test(
     chunks: &[&[u8]],
 ) -> Result<BootTraceSnapshot> {
     super::macos::boot_trace_for_test(session_id, chunks)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_template_failure_cache_for_test(
+    session_id: &MicroVmSessionId,
+    failed_key: &str,
+    other_key: &str,
+) -> Result<(usize, VmStartKind, VmStartKind, VmStartKind)> {
+    super::macos::template_failure_cache_for_test(session_id, failed_key, other_key)
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]

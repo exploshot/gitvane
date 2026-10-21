@@ -930,6 +930,23 @@ fn macos_boot_console_keeps_only_typed_allowlisted_tail_events() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn macos_capture_failure_is_cached_per_snapshot_key() {
+    use agents::microvm::backend::{
+        SnapshotFallbackReason, VmStartKind, macos_template_failure_cache_for_test,
+    };
+
+    let session_id = MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session id");
+    let (builds, first, repeated, other) =
+        macos_template_failure_cache_for_test(&session_id, "failed-digest", "changed-digest")
+            .expect("typed cache decisions");
+    assert_eq!(builds, 2);
+    assert_eq!(first, VmStartKind::ColdBootFallback(SnapshotFallbackReason::CaptureFailed));
+    assert_eq!(repeated, first);
+    assert_eq!(other, VmStartKind::ColdBoot);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn macos_boot_trace_timestamps_split_events_and_excludes_console_secrets() {
     use agents::microvm::backend::{
         BootPhase, BootTraceKind, RuntimeBootStage, macos_boot_trace_for_test,

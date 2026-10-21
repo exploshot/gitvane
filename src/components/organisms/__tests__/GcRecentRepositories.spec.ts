@@ -348,7 +348,8 @@ describe('GcRecentRepositories', () => {
       identity: { kind: 'remote-connect', subject: REMOTE_RECENT_URI }, text: failure.message })
     expect(tasks.failures).toHaveLength(1)
     expect(tasks.failures[0]).toMatchObject({ repoPath: REMOTE_RECENT_URI,
-      identityKey: REMOTE_RECENT_URI, message: failure.message })
+      identityKey: REMOTE_RECENT_URI, message: failure.message,
+      messageKey: `remote-reopen:${REMOTE_RECENT_URI}` })
     const failed = tasks.failures[0]
     if (failed === undefined) throw new Error('Remote reopen must have a Background jobs failure')
     tasks.retry(failed.id)
@@ -357,6 +358,7 @@ describe('GcRecentRepositories', () => {
     expect(load).toHaveBeenCalledTimes(2)
     expect(messages.items).toHaveLength(1)
     expect(tasks.failures).toHaveLength(1)
+    expect(tasks.failures[0]?.messageKey).toBe(`remote-reopen:${REMOTE_RECENT_URI}`)
     const message = messages.items[0]
     if (message === undefined) throw new Error('Remote reopen must have a message')
     await messages.act(message.id)
@@ -403,8 +405,10 @@ describe('GcRecentRepositories', () => {
     await flushPromises()
     view.unmount()
     const retryKey = `remote-reopen:${REMOTE_RECENT_URI}`
+    const tasks = useBackgroundTasksStore(pinia)
     const retryMessages = messages.items.filter(item => item.key === retryKey)
     expect(retryMessages).toHaveLength(1)
+    expect(tasks.failures.some(failure => failure.messageKey === retryKey)).toBe(true)
     const otherMessages = messages.items.filter(item => item.key !== retryKey)
     const connections = useRemoteConnectionsStore(pinia)
     const endpointOnlyRetry = vi.spyOn(connections, 'connectAgain')
@@ -418,6 +422,7 @@ describe('GcRecentRepositories', () => {
     expect(load).toHaveBeenCalledTimes(2)
     expect(recent.repositories).toEqual([{ path: REMOTE_RECENT_URI, openedAt: 1 }])
     expect(messages.items).toEqual(otherMessages)
+    expect(tasks.failures.some(failure => failure.messageKey === retryKey)).toBe(false)
   })
 
   it('reconnects a disconnected recent tab from its message even when cached repository data is ready', async () => {

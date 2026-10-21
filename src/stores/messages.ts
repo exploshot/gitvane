@@ -4,7 +4,7 @@ import { MESSAGE_CLIPBOARD_FAILURE_KEY, MESSAGE_COPY, MESSAGE_DEDUPE_WINDOW_MS, 
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import { TOAST_COPY, useToastStore, type ToastInput } from '@/stores/toasts'
 import { isNonFailureOperation } from '@/utils/ipcError'
-import type { IpcError } from '@/types/generated/bindings'
+import type { IndexedHistoryError } from '@/types/indexedHistory'
 
 export type MessageSeverity = 'error' | 'warning' | 'info'
 export type MessageOperationKind = BackgroundTaskKind
@@ -37,7 +37,7 @@ export interface IndexedRangeFailure {
   first: number
   count: number
   message: string
-  ipc: IpcError | null
+  ipc: IndexedHistoryError | null
   attempts: number
   failureId: number | null
 }

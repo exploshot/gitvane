@@ -37,10 +37,11 @@ use shared_types::microvm::GuestExit;
 use tempfile::TempDir;
 
 use super::backend::{
-    BackendDriver, BackendHandle, BootPhase, BootTraceEvent, BootTraceKind, BootTraceSnapshot,
-    ConsoleTail, Device, DevicePlan, EGRESS_PORT, GuestExitFuture, KERNEL_COMMAND_LINE, RELAY_PORT,
-    RuntimeBootStage, SHA256_BYTES, ShareBinding, SnapshotFallbackReason, VmStartKind,
-    VmStartTiming, VmStream, copy_sparse, disk_digest, restore_scratch_source, verify_digest,
+    ArtifactIdentity, BackendDriver, BackendHandle, BootPhase, BootTraceEvent, BootTraceKind,
+    BootTraceSnapshot, ConsoleTail, Device, DevicePlan, EGRESS_PORT, GuestExitFuture,
+    KERNEL_COMMAND_LINE, RELAY_PORT, RuntimeBootStage, SHA256_BYTES, ShareBinding,
+    SnapshotFallbackReason, TemplateCaptureIssue, VmStartKind, VmStartTiming, VmStream,
+    copy_sparse, disk_digest, restore_scratch_source, verify_digest,
 };
 use super::overlay::{STAGED_SCRATCH_FILE_NAME, StagedScratch};
 
@@ -68,6 +69,7 @@ const BOOT_TRACE_LINE_LIMIT: usize = 128;
 const VZ_ERROR_DETAIL_LIMIT: usize = 256;
 const MIN_SAVE_RESTORE_DARWIN_MAJOR: u32 = 23;
 const SNAPSHOT_MACOS_CONFIG_DOMAIN: &[u8] = b"gitvane-virtualization-framework-layout-v2\0";
+const STAGED_ARTIFACT_CACHE_LIMIT: usize = 4;
 
 #[derive(Clone, Copy)]
 enum VmOperation {
@@ -478,7 +480,7 @@ pub struct VzActor {
     console_tail: Arc<ConsoleTail>,
     boot_trace: Arc<BootTrace>,
     boot_phase: BootPhase,
-    staged_artifacts: Option<TempDir>,
+    staged_artifacts: Option<Arc<TempDir>>,
     staged_scratch: Option<StagedScratch>,
 }
 
@@ -564,7 +566,7 @@ impl VzActor {
 
     fn build(
         plan: &DevicePlan,
-        staged_artifacts: TempDir,
+        staged_artifacts: Arc<TempDir>,
         staged_scratch: StagedScratch,
         devices: Vec<Device>,
         snapshot_supported: bool,
@@ -669,7 +671,7 @@ impl VzActor {
                 *host_path = share.clone();
             }
         }
-        let (actor, save_supported) = Self::build(
+        let (mut actor, save_supported) = Self::build(
             plan,
             staged_artifacts,
             staged_scratch,
@@ -693,12 +695,26 @@ impl VzActor {
             actor.save_template(&pending.path().join(TEMPLATE_STATE))?;
             actor.stop(Duration::ZERO)?;
             boot_trace.record(BootTraceKind::TemplateStopped)?;
+            let staged = actor
+                .staged_scratch
+                .as_ref()
+                .ok_or_else(|| failure(MicroVmStage::Mount, plan.session_id()))?;
+            staged.release()?;
+            actor.staged_scratch = None;
             Ok(())
         })();
         drop(actor);
         boot_trace.record(BootTraceKind::TemplateActorReleased)?;
-        let valid = if captured.is_ok() { template_valid(pending.path())? } else { false };
+        let issue = if captured.is_ok() {
+            template_capture_issue(pending.path())?
+        } else {
+            Some(TemplateCaptureIssue::Operation)
+        };
+        let valid = issue.is_none();
         boot_trace.record(BootTraceKind::TemplateCaptureValidated { valid })?;
+        if let Some(issue) = issue {
+            boot_trace.record(BootTraceKind::TemplateCaptureRejected { issue })?;
+        }
         if !valid {
             return Ok(TemplateState::Fallback(SnapshotFallbackReason::CaptureFailed));
         }
@@ -1103,7 +1119,7 @@ pub fn stage_template_artifacts_for_test(
     plan: &DevicePlan,
     pending: &Path,
     scratch: &File,
-) -> Result<(TempDir, StagedScratch, Vec<Device>)> {
+) -> Result<(Arc<TempDir>, StagedScratch, Vec<Device>)> {
     stage_artifacts_with_scratch(plan, &pending.join(TEMPLATE_SCRATCH), scratch)
 }
 
@@ -1121,16 +1137,35 @@ pub fn publish_template_for_test(
 }
 
 fn template_valid(snapshot: &Path) -> Result<bool> {
+    Ok(template_capture_issue(snapshot)?.is_none())
+}
+
+fn template_capture_issue(snapshot: &Path) -> Result<Option<TemplateCaptureIssue>> {
     let metadata = match std::fs::symlink_metadata(snapshot) {
         Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(Some(TemplateCaptureIssue::Directory));
+        }
         Err(_) => return Err(refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation)),
     };
-    Ok(metadata.is_dir()
-        && metadata.uid() == unsafe { libc::geteuid() }
-        && metadata.mode() & 0o777 == SNAPSHOT_DIRECTORY_MODE
-        && snapshot_file_valid(&snapshot.join(TEMPLATE_STATE))?
-        && snapshot_file_valid(&snapshot.join(TEMPLATE_SCRATCH))?)
+    if !metadata.is_dir()
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.mode() & 0o777 != SNAPSHOT_DIRECTORY_MODE
+    {
+        return Ok(Some(TemplateCaptureIssue::Directory));
+    }
+    if !snapshot_file_valid(&snapshot.join(TEMPLATE_STATE))? {
+        return Ok(Some(TemplateCaptureIssue::State));
+    }
+    if !snapshot_file_valid(&snapshot.join(TEMPLATE_SCRATCH))? {
+        return Ok(Some(TemplateCaptureIssue::Scratch));
+    }
+    Ok(None)
+}
+
+#[cfg(feature = "test-support")]
+pub fn template_capture_issue_for_test(snapshot: &Path) -> Result<Option<TemplateCaptureIssue>> {
+    template_capture_issue(snapshot)
 }
 
 fn template_setup_matches(plan: &DevicePlan, snapshot: &Path) -> Result<bool> {
@@ -1446,7 +1481,9 @@ impl Drop for VzActor {
     }
 }
 
-pub(crate) fn stage_artifacts(plan: &DevicePlan) -> Result<(TempDir, StagedScratch, Vec<Device>)> {
+pub(crate) fn stage_artifacts(
+    plan: &DevicePlan,
+) -> Result<(Arc<TempDir>, StagedScratch, Vec<Device>)> {
     let (_, _, scratch) = plan.artifact_files();
     let source_path = plan
         .devices()
@@ -1463,17 +1500,51 @@ fn stage_artifacts_with_scratch(
     plan: &DevicePlan,
     scratch_path: &Path,
     scratch: &File,
-) -> Result<(TempDir, StagedScratch, Vec<Device>)> {
+) -> Result<(Arc<TempDir>, StagedScratch, Vec<Device>)> {
     let stage = MicroVmStage::Artifact;
     let session_id = plan.session_id();
-    let directory = tempfile::tempdir().map_err(|_| failure(stage, session_id))?;
     let (kernel, base, _) = plan.artifact_files();
     let (kernel_digest, base_digest) = plan.artifact_digests();
     let (kernel_bytes, base_bytes) = plan.artifact_sizes();
+    let mut files = vec![(kernel, kernel_digest, kernel_bytes), (base, base_digest, base_bytes)];
+    for (index, file) in plan.layer_files().iter().enumerate() {
+        let digest = *plan.layer_digests().get(index).ok_or_else(|| failure(stage, session_id))?;
+        let bytes = *plan.layer_sizes().get(index).ok_or_else(|| failure(stage, session_id))?;
+        files.push((file, digest, bytes));
+    }
+    let key = files
+        .iter()
+        .map(|(file, digest, bytes)| ArtifactIdentity::new(file, *digest, *bytes))
+        .collect::<Result<Vec<_>>>()?;
+    let cache = STAGED_ARTIFACTS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut stages = cache.lock().map_err(|_| failure(stage, session_id))?;
+    let directory = if let Some((directory, staged)) = stages.get(&key) {
+        if staged_artifact_identities(directory, &files)? != *staged {
+            return Err(refusal(stage, MicroVmRefusal::InvalidGuestDigest));
+        }
+        Arc::clone(directory)
+    } else {
+        let directory = Arc::new(tempfile::tempdir().map_err(|_| failure(stage, session_id))?);
+        for (index, (file, digest, bytes)) in files.iter().enumerate() {
+            let name = staged_artifact_name(index);
+            stage_file(file, &directory.path().join(name), *digest, *bytes, session_id)?;
+        }
+        let after = files
+            .iter()
+            .map(|(file, digest, bytes)| ArtifactIdentity::new(file, *digest, *bytes))
+            .collect::<Result<Vec<_>>>()?;
+        if after != key {
+            return Err(refusal(stage, MicroVmRefusal::InvalidGuestDigest));
+        }
+        if stages.len() >= STAGED_ARTIFACT_CACHE_LIMIT {
+            stages.clear();
+        }
+        let staged = staged_artifact_identities(&directory, &files)?;
+        stages.insert(key, (Arc::clone(&directory), staged));
+        directory
+    };
     let kernel_path = directory.path().join(KERNEL_NAME);
     let base_path = directory.path().join(BASE_DISK_NAME);
-    stage_file(kernel, &kernel_path, kernel_digest, kernel_bytes, session_id)?;
-    stage_file(base, &base_path, base_digest, base_bytes, session_id)?;
     let scratch_directory = StagedScratch::create(scratch_path, scratch)?;
     let scratch_path = scratch_directory.path().join(STAGED_SCRATCH_FILE_NAME);
     let mut devices = plan.devices().to_vec();
@@ -1485,17 +1556,8 @@ fn stage_artifacts_with_scratch(
             _ => {}
         }
     }
-    for (index, file) in plan.layer_files().iter().enumerate() {
-        let target = directory.path().join(format!("layer-{index}.squashfs"));
-        let digest = *plan
-            .layer_digests()
-            .get(index)
-            .ok_or_else(|| failure(MicroVmStage::Artifact, session_id))?;
-        let bytes = *plan
-            .layer_sizes()
-            .get(index)
-            .ok_or_else(|| failure(MicroVmStage::Artifact, session_id))?;
-        stage_file(file, &target, digest, bytes, session_id)?;
+    for (index, _) in plan.layer_files().iter().enumerate() {
+        let target = directory.path().join(staged_artifact_name(index + 2));
         let layer = devices
             .iter_mut()
             .filter_map(|device| match device {
@@ -1507,6 +1569,37 @@ fn stage_artifacts_with_scratch(
         *layer = target;
     }
     Ok((directory, scratch_directory, devices))
+}
+
+type StagedArtifactCache = HashMap<Vec<ArtifactIdentity>, (Arc<TempDir>, Vec<ArtifactIdentity>)>;
+
+static STAGED_ARTIFACTS: OnceLock<Mutex<StagedArtifactCache>> = OnceLock::new();
+
+fn staged_artifact_identities(
+    directory: &TempDir,
+    files: &[(&File, [u8; SHA256_BYTES], u64)],
+) -> Result<Vec<ArtifactIdentity>> {
+    files
+        .iter()
+        .enumerate()
+        .map(|(index, (_, digest, bytes))| {
+            let path = directory.path().join(staged_artifact_name(index));
+            let file = std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(path)
+                .map_err(|_| refusal(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest))?;
+            ArtifactIdentity::new(&file, *digest, *bytes)
+        })
+        .collect()
+}
+
+fn staged_artifact_name(index: usize) -> String {
+    match index {
+        0 => KERNEL_NAME.to_owned(),
+        1 => BASE_DISK_NAME.to_owned(),
+        layer => format!("layer-{}.squashfs", layer - 2),
+    }
 }
 
 fn stage_file(
@@ -1535,6 +1628,8 @@ fn stage_file(
     output.seek(SeekFrom::Start(0)).map_err(|_| failure(stage, session_id))?;
     verify_digest(&mut output, digest, bytes)?;
     output.flush().map_err(|_| failure(stage, session_id))?;
+    std::fs::set_permissions(target, std::fs::Permissions::from_mode(0o400))
+        .map_err(|_| failure(stage, session_id))?;
     Ok(())
 }
 

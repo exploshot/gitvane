@@ -13,7 +13,6 @@ use rustix::fs::{
     AtFlags, Dir, FallocateFlags, Mode, OFlags, fallocate, fchmod, fstatvfs, linkat, mkdirat, open,
     openat, unlinkat,
 };
-use sha2::{Digest, Sha256};
 use shared_errors::{
     AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result, TeardownResidue,
     microvm::ResidueKind,
@@ -779,29 +778,7 @@ fn verify_base(base: &BaseImage) -> Result<File> {
     {
         return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
     }
-    let mut hash = Sha256::new();
-    let mut buffer = [0u8; HASH_BUFFER_BYTES];
-    let mut bytes_read = 0u64;
-    loop {
-        let size = file.read(&mut buffer).map_err(|_| failed(MicroVmStage::Artifact))?;
-        if size == 0 {
-            break;
-        }
-        bytes_read = bytes_read
-            .checked_add(size as u64)
-            .ok_or_else(|| refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest))?;
-        if bytes_read > metadata.len() {
-            return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
-        }
-        hash.update(&buffer[..size]);
-    }
-    if bytes_read != metadata.len() {
-        return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
-    }
-    let digest: [u8; 32] = hash.finalize().into();
-    if digest != base.expected_sha256 {
-        return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
-    }
+    super::backend::verify_digest(&mut file, base.expected_sha256, metadata.len())?;
     file.seek(SeekFrom::Start(0)).map_err(|_| failed(MicroVmStage::Artifact))?;
     Ok(file)
 }

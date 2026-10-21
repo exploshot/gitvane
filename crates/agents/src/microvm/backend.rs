@@ -1,5 +1,5 @@
 use std::{
-    collections::VecDeque,
+    collections::{HashSet, VecDeque},
     fs::File,
     future::Future,
     io::{Read, Write},
@@ -9,7 +9,7 @@ use std::{
     },
     path::{Path, PathBuf},
     pin::Pin,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
 
@@ -33,7 +33,8 @@ pub const PREVIEW_PORT: u32 = 1027;
 pub use super::protocol::SHARE_TAG;
 pub const MAX_SCRATCH_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 pub(crate) const SHA256_BYTES: usize = 32;
-const SNAPSHOT_KEY_DOMAIN: &[u8] = b"gitvane-microvm-configuration-v5\0";
+const SNAPSHOT_KEY_DOMAIN: &[u8] = b"gitvane-microvm-configuration-v6\0";
+const SPARSE_DIGEST_DOMAIN: &[u8] = b"gitvane-microvm-sparse-digest-v1\0";
 pub const KERNEL_COMMAND_LINE: &str = "console=hvc0 root=/dev/vda rootfstype=squashfs ro";
 const AARCH64_ARCHITECTURE_TAG: u8 = 1;
 const X86_64_ARCHITECTURE_TAG: u8 = 2;
@@ -45,6 +46,7 @@ const SHARE_DEVICE_TAG: u8 = 5;
 const VSOCK_DEVICE_TAG: u8 = 6;
 const CONSOLE_DEVICE_TAG: u8 = 7;
 const HASH_BUFFER_BYTES: usize = 64 * 1024;
+const VERIFIED_ARTIFACT_LIMIT: usize = 64;
 pub const CONSOLE_TAIL_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -64,6 +66,15 @@ pub enum RuntimeBootStage {
     StoreOverlay,
     OptionalLayers,
     UserLayer,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TemplateCaptureIssue {
+    Operation,
+    Directory,
+    State,
+    Scratch,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -89,6 +100,7 @@ pub enum BootTraceKind {
     TemplateStopped,
     TemplateActorReleased,
     TemplateCaptureValidated { valid: bool },
+    TemplateCaptureRejected { issue: TemplateCaptureIssue },
     SessionArtifactsStarted,
     SessionArtifactsStaged,
     SessionVmBuilt,
@@ -641,25 +653,74 @@ pub(crate) fn disk_digest(
     file: &File,
     session_id: &MicroVmSessionId,
 ) -> Result<[u8; SHA256_BYTES]> {
+    sparse_digest_with_reads(file, session_id).map(|(digest, _)| digest)
+}
+
+fn sparse_digest_with_reads(
+    file: &File,
+    session_id: &MicroVmSessionId,
+) -> Result<([u8; SHA256_BYTES], u64)> {
     let failed = || Error::MicroVmFailed {
         stage: MicroVmStage::Boot,
         session_id: session_id.clone(),
         cause: None,
     };
-    let length = file.metadata().map_err(|_| failed())?.len();
+    let before = file.metadata().map_err(|_| failed())?;
+    let length = before.len();
     let mut digest = Sha256::new();
-    let mut offset = 0;
+    digest.update(SPARSE_DIGEST_DOMAIN);
+    digest.update(length.to_be_bytes());
+    let mut offset = 0_u64;
+    let mut reads = 0_u64;
     let mut buffer = [0_u8; HASH_BUFFER_BYTES];
     while offset < length {
-        let limit = (length - offset).min(buffer.len() as u64) as usize;
-        let count = file.read_at(&mut buffer[..limit], offset).map_err(|_| failed())?;
-        if count == 0 {
+        let start =
+            unsafe { libc::lseek(file.as_raw_fd(), offset as libc::off_t, libc::SEEK_DATA) };
+        if start < 0 {
+            if std::io::Error::last_os_error().raw_os_error() == Some(libc::ENXIO) {
+                break;
+            }
             return Err(failed());
         }
-        digest.update(&buffer[..count]);
-        offset += count as u64;
+        let end = unsafe { libc::lseek(file.as_raw_fd(), start, libc::SEEK_HOLE) };
+        if end <= start {
+            return Err(failed());
+        }
+        let boundary = (end as u64).min(length);
+        let mut position = (start as u64 / HASH_BUFFER_BYTES as u64) * HASH_BUFFER_BYTES as u64;
+        while position < boundary {
+            let limit = (length - position).min(buffer.len() as u64) as usize;
+            file.read_exact_at(&mut buffer[..limit], position).map_err(|_| failed())?;
+            reads += 1;
+            if buffer[..limit].iter().any(|byte| *byte != 0) {
+                digest.update(position.to_be_bytes());
+                digest.update((limit as u64).to_be_bytes());
+                digest.update(&buffer[..limit]);
+            }
+            position += limit as u64;
+        }
+        offset = position;
     }
-    Ok(digest.finalize().into())
+    let after = file.metadata().map_err(|_| failed())?;
+    if before.dev() != after.dev()
+        || before.ino() != after.ino()
+        || before.len() != after.len()
+        || before.mtime() != after.mtime()
+        || before.mtime_nsec() != after.mtime_nsec()
+        || before.ctime() != after.ctime()
+        || before.ctime_nsec() != after.ctime_nsec()
+    {
+        return Err(failed());
+    }
+    Ok((digest.finalize().into(), reads))
+}
+
+#[cfg(feature = "test-support")]
+pub fn sparse_digest_for_test(
+    file: &File,
+    session_id: &MicroVmSessionId,
+) -> Result<([u8; SHA256_BYTES], u64)> {
+    sparse_digest_with_reads(file, session_id)
 }
 
 pub(crate) fn restore_scratch_source(plan: &DevicePlan) -> Result<()> {
@@ -738,12 +799,62 @@ pub(crate) fn verify_digest(
     if bytes == 0 {
         return Err(invalid());
     }
+    let before = ArtifactIdentity::new(file, expected, bytes)?;
+    let cache = VERIFIED_ARTIFACTS.get_or_init(|| Mutex::new(HashSet::new()));
+    if cache.lock().map_err(|_| invalid())?.contains(&before) {
+        return Ok(());
+    }
     let actual = read_bounded_sha256(file, bytes, bytes).map_err(|_| invalid())?;
-    if actual.digest != expected {
+    if actual.digest != expected || ArtifactIdentity::new(file, expected, bytes)? != before {
         return Err(invalid());
     }
+    let mut verified = cache.lock().map_err(|_| invalid())?;
+    if verified.len() >= VERIFIED_ARTIFACT_LIMIT {
+        verified.clear();
+    }
+    verified.insert(before);
     Ok(())
 }
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub(crate) struct ArtifactIdentity {
+    dev: u64,
+    ino: u64,
+    bytes: u64,
+    mode: u32,
+    uid: u32,
+    nlink: u64,
+    mtime: i64,
+    mtime_nsec: i64,
+    ctime: i64,
+    ctime_nsec: i64,
+    digest: [u8; SHA256_BYTES],
+}
+
+impl ArtifactIdentity {
+    pub(crate) fn new(file: &File, digest: [u8; SHA256_BYTES], bytes: u64) -> Result<Self> {
+        let invalid = || refusal(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest);
+        let metadata = file.metadata().map_err(|_| invalid())?;
+        if !metadata.is_file() || metadata.len() != bytes {
+            return Err(invalid());
+        }
+        Ok(Self {
+            dev: metadata.dev(),
+            ino: metadata.ino(),
+            bytes,
+            mode: metadata.mode(),
+            uid: metadata.uid(),
+            nlink: metadata.nlink(),
+            mtime: metadata.mtime(),
+            mtime_nsec: metadata.mtime_nsec(),
+            ctime: metadata.ctime(),
+            ctime_nsec: metadata.ctime_nsec(),
+            digest,
+        })
+    }
+}
+
+static VERIFIED_ARTIFACTS: OnceLock<Mutex<HashSet<ArtifactIdentity>>> = OnceLock::new();
 
 pub(crate) fn copy_sparse(
     source: &File,
@@ -954,7 +1065,7 @@ pub fn start_macos(plan: &DevicePlan, started: Instant) -> Result<BackendHandle>
 #[cfg(all(feature = "test-support", target_os = "macos"))]
 pub fn stage_macos_artifacts_for_test(
     plan: &DevicePlan,
-) -> Result<(tempfile::TempDir, super::overlay::StagedScratch, Vec<Device>)> {
+) -> Result<(Arc<tempfile::TempDir>, super::overlay::StagedScratch, Vec<Device>)> {
     super::macos::stage_artifacts(plan)
 }
 
@@ -1001,6 +1112,11 @@ pub fn macos_template_failure_cache_for_test(
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_template_capture_issue_for_test(path: &Path) -> Result<Option<TemplateCaptureIssue>> {
+    super::macos::template_capture_issue_for_test(path)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
 pub fn macos_vz_error_detail_text_for_test(value: &str) -> Option<String> {
     super::macos::vz_error_detail_text_for_test(value)
 }
@@ -1020,7 +1136,7 @@ pub fn stage_macos_template_artifacts_for_test(
     plan: &DevicePlan,
     pending: &Path,
     scratch: &File,
-) -> Result<(tempfile::TempDir, super::overlay::StagedScratch, Vec<Device>)> {
+) -> Result<(Arc<tempfile::TempDir>, super::overlay::StagedScratch, Vec<Device>)> {
     super::macos::stage_template_artifacts_for_test(plan, pending, scratch)
 }
 

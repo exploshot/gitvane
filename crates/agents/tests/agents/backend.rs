@@ -29,7 +29,7 @@ use shared_types::microvm::{GuestArchitecture, GuestExit};
 use shared_types::preview::{GuestLiveness, PreviewGuestLimits};
 use std::fs;
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use std::os::unix::fs::{FileExt, MetadataExt, PermissionsExt, symlink};
 use store::guest_layer_cache::{GuestLayerCache, InstalledGuestLayer};
 use tempfile::TempDir;
 
@@ -45,6 +45,47 @@ const CHANGED_LAYER_BYTES: &[u8] = b"changed cached layer";
 const TIMING_SAMPLE: Duration = Duration::from_millis(17);
 const PREALLOCATED_SCRATCH_BYTES: u64 = 4 * 1024 * 1024;
 const STAT_BLOCK_BYTES: u64 = 512;
+const LARGE_SPARSE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const MAX_SPARSE_DIGEST_READS: u64 = 4;
+
+#[test]
+fn sparse_scratch_digest_reads_only_written_extents_and_detects_mutation() {
+    use agents::microvm::backend::sparse_digest_for_test;
+
+    let root = tempfile::tempdir().expect("root");
+    let path = root.path().join("scratch.raw");
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .expect("sparse scratch");
+    file.set_len(LARGE_SPARSE_BYTES).expect("sparse length");
+    let session_id = MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session id");
+    let (blank, blank_reads) = sparse_digest_for_test(&file, &session_id).expect("blank digest");
+    assert_eq!(blank_reads, 0);
+    assert_eq!(file.write_at(&[1], 0).expect("first extent"), 1);
+    assert_eq!(file.write_at(&[2], LARGE_SPARSE_BYTES - 1).expect("last extent"), 1);
+    let (changed, changed_reads) =
+        sparse_digest_for_test(&file, &session_id).expect("changed digest");
+    assert_ne!(changed, blank);
+    assert!(changed_reads > blank_reads);
+    assert!(changed_reads <= MAX_SPARSE_DIGEST_READS);
+}
+
+#[test]
+fn repository_contents_do_not_enter_device_plan_fingerprint() {
+    let (root, spec) = fixture();
+    let first = DevicePlan::from_spec(&spec).expect("first plan").snapshot_key();
+    let large =
+        fs::File::create(root.path().join("share").join("large-output")).expect("repository file");
+    large.set_len(LARGE_SPARSE_BYTES).expect("large repository fixture");
+    let unchanged = DevicePlan::from_spec(&spec).expect("unchanged plan").snapshot_key();
+    assert_eq!(first, unchanged);
+    fs::write(root.path().join("scratch"), CHANGED_SCRATCH_BYTES).expect("scratch mutation");
+    let changed = DevicePlan::from_spec(&spec).expect("changed plan").snapshot_key();
+    assert_ne!(first, changed);
+}
 
 #[test]
 fn user_layer_occupies_single_slot_after_optional_builder() {
@@ -324,6 +365,69 @@ fn snapshot_key_changes_with_cpu_memory_and_scratch_configuration() {
         DevicePlan::from_spec(&changed).expect("larger scratch plan").snapshot_key(),
         original
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_template_validation_requires_released_scratch_link() {
+    use agents::microvm::backend::{
+        TemplateCaptureIssue, macos_template_capture_issue_for_test,
+        prepare_macos_template_storage_for_test, stage_macos_template_artifacts_for_test,
+    };
+
+    let (root, spec) = fixture();
+    let plan = DevicePlan::from_spec(&spec).expect("plan");
+    let (pending, scratch) =
+        prepare_macos_template_storage_for_test(&plan, root.path()).expect("template");
+    let state = pending.path().join("state.vzvmsave");
+    fs::write(&state, b"saved state").expect("state");
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o600)).expect("state mode");
+    let (artifacts, staged, _) =
+        stage_macos_template_artifacts_for_test(&plan, pending.path(), &scratch)
+            .expect("staged scratch");
+    assert_eq!(
+        macos_template_capture_issue_for_test(pending.path()).expect("linked validation"),
+        Some(TemplateCaptureIssue::Scratch)
+    );
+    staged.release().expect("release scratch link");
+    drop(staged);
+    drop(artifacts);
+    assert_eq!(
+        macos_template_capture_issue_for_test(pending.path()).expect("released validation"),
+        None
+    );
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o644)).expect("insecure state mode");
+    assert_eq!(
+        macos_template_capture_issue_for_test(pending.path()).expect("unsafe validation"),
+        Some(TemplateCaptureIssue::State)
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_artifact_stage_reuses_verified_files_and_invalidates_changed_source() {
+    use agents::microvm::backend::stage_macos_artifacts_for_test;
+
+    let (root, spec) = fixture();
+    let plan = DevicePlan::from_spec(&spec).expect("plan");
+    let (first, first_scratch, _) = stage_macos_artifacts_for_test(&plan).expect("first stage");
+    let first_path = first.path().to_path_buf();
+    drop(first_scratch);
+    let (again, again_scratch, _) = stage_macos_artifacts_for_test(&plan).expect("cached stage");
+    assert_eq!(again.path(), first_path);
+    drop(again_scratch);
+    fs::set_permissions(first_path.join("kernel"), fs::Permissions::from_mode(0o600))
+        .expect("tamper staged mode");
+    assert!(stage_macos_artifacts_for_test(&plan).is_err());
+    fs::write(root.path().join("base"), b"evil").expect("changed base");
+    assert!(DevicePlan::from_spec(&spec).is_err());
+    assert!(stage_macos_artifacts_for_test(&plan).is_err());
+    let (_other_root, other_spec) = fixture();
+    let other_plan = DevicePlan::from_spec(&other_spec).expect("other plan");
+    let (other, other_scratch, _) =
+        stage_macos_artifacts_for_test(&other_plan).expect("other stage");
+    assert_ne!(other.path(), first_path);
+    drop(other_scratch);
 }
 
 #[cfg(target_os = "macos")]

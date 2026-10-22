@@ -111,6 +111,15 @@ fn oauth_session_unavailability_has_a_distinct_transport_code() {
 }
 
 #[test]
+fn issue_only_request_rejects_pull_requests_with_a_registered_refusal() {
+    let error = Error::ProviderIssueIsPullRequest { number: 7 };
+    assert_eq!(error.code(), "provider_issue_is_pull_request");
+    assert_eq!(error.class(), ErrorClass::Refused);
+    assert_eq!(shared_errors::error_class_for_code(error.code()), Some(ErrorClass::Refused));
+    assert_ne!(error.code(), PROVIDER_RESPONSE_CODE);
+}
+
+#[test]
 fn incomplete_review_draft_cleanup_has_a_distinct_conflict_code() {
     let error = Error::ReviewDraftCleanupIncomplete {
         source: Box::new(Error::Validation { reason: "missing draft ID".into() }),

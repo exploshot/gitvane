@@ -167,6 +167,14 @@ impl ProviderCommandConnection for BrowseConnection {
         })
     }
 
+    fn review_decision<'a>(
+        &'a self,
+        _: &'a RepositoryIdentity,
+        _: u64,
+    ) -> ProviderFuture<'a, Option<shared_types::PrReviewDecision>> {
+        unused()
+    }
+
     fn files<'a>(
         &'a self,
         _: &'a RepositoryIdentity,

@@ -322,6 +322,7 @@ define_error_codes! {
     Error::YouTrackRateLimited { .. } => "youtrack_rate_limited", Transport,
     Error::ProviderResponse { status_code: PROVIDER_NOT_FOUND_STATUS, .. } => PROVIDER_NOT_FOUND_CODE, NotFound,
     Error::ProviderResponse { .. } => PROVIDER_RESPONSE_FAILURE_CODE, Transport,
+    Error::ProviderIssueIsPullRequest { .. } => "provider_issue_is_pull_request", Refused,
     Error::ProviderRefused { .. } => "provider_refused", Refused,
     Error::ProviderVersionBelowMinimum { .. } => "provider_version_below_minimum", Refused,
     Error::ProviderRepositoryIdentityChanged { .. } => "provider_repository_identity_changed", Conflict,

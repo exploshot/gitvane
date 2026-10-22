@@ -358,6 +358,9 @@ export const useProvidersStore = defineStore('providers', {
     async getIssue(repository: ProviderRepository, issueNumber: number) {
       return retryTransientRead(() => commands.getProviderIssue(repository, issueNumber))
     },
+    async getReference(repository: ProviderRepository, number: number, mergeRequest: boolean) {
+      return retryTransientRead(() => commands.getProviderReference(repository, number, mergeRequest))
+    },
     async connect(request: ProviderConnectRequest): Promise<boolean> {
       if (this.connecting || this.signingIn) return false
       const subject = JSON.stringify([request.kind, request.apiOrigin, request.webOrigin])

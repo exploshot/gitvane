@@ -461,7 +461,7 @@ impl GitlabAdapter {
             )
         })
     }
-    pub async fn issue(
+    pub async fn reference_issue(
         &self,
         repository: &RepositoryIdentity,
         number: u64,
@@ -469,7 +469,7 @@ impl GitlabAdapter {
         let mut path = self.repository_path(repository)?;
         path.extend(["issues".into(), positive_number(number)?]);
         let value = self.client.get(&borrow_path(&path)).await?;
-        let mut issue = crate::provider_issues::gitlab_issue(
+        let issue = crate::provider_issues::gitlab_issue(
             &value,
             self.scope().instance(),
             repository.locator(),
@@ -477,6 +477,24 @@ impl GitlabAdapter {
         if issue.number != number {
             return Err(wire::rejected("issue number"));
         }
+        self.issue_with_details(repository, issue).await
+    }
+
+    pub async fn issue(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+    ) -> Result<ProviderIssue> {
+        self.reference_issue(repository, number).await
+    }
+
+    async fn issue_with_details(
+        &self,
+        repository: &RepositoryIdentity,
+        mut issue: ProviderIssue,
+    ) -> Result<ProviderIssue> {
+        let mut path = self.repository_path(repository)?;
+        path.extend(["issues".into(), positive_number(issue.number)?]);
         let mut notes_path = path.clone();
         notes_path.push("notes".to_owned());
         let comments = crate::provider_issues::issue_rows(&self.client, &borrow_path(&notes_path))

@@ -1067,6 +1067,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   list_provider_accounts: (): ProviderAccountListing => ({ accounts: [], unavailable: [] }),
   list_provider_issues: (): ProviderIssuePage => ({ items: [], records: [], nextCursor: null }),
   get_provider_issue: (): ProviderIssue => ({ number: 0, id: '', title: '', author: '', state: 'open', assignee: null, assignees: [], labels: [], source: 'gitHub', webUrl: '', updatedAtMillis: null, description: null, commentCount: null }),
+  get_provider_reference: unavailableQaCommand,
   open_provider_issue_in_browser: (): null => null,
   disconnect_provider: (): null => null,
   map_provider_repository: (): ProviderRepository => ({

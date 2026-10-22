@@ -15,7 +15,8 @@ use gitvane_core::issue_trackers::{
 };
 use gitvane_core::provider_adapter::ProviderTransportFactory;
 use gitvane_core::provider_commands::{
-    get_provider_issue_impl, list_provider_issues_impl, map_provider_repository_impl,
+    get_provider_issue_impl, get_provider_reference_impl, list_provider_issues_impl,
+    map_provider_repository_impl,
 };
 use gitvane_core::provider_service::ProviderService;
 use openssl::asn1::Asn1Time;
@@ -332,6 +333,28 @@ async fn provider_connect_restore_map_stateful_read_and_disconnect_use_injected_
     let shown = get_provider_issue_impl(&restored, mapped.clone(), 7).await.unwrap();
     assert_eq!(shown.title, "Local issue");
     assert_eq!(shown.details.as_ref().unwrap().comments.as_ref().unwrap().len(), 1);
+    let hover_request_start = fixture.requests.lock().unwrap().len();
+    let hovered = get_provider_reference_impl(&restored, mapped.clone(), 7, false).await.unwrap();
+    let shared_types::provider::ProviderReferenceOutcome::Issue { issue } = hovered else {
+        panic!("issue number must resolve to an issue");
+    };
+    assert_eq!(issue.title, "Local issue");
+    assert_eq!(issue.details.as_ref().unwrap().comments.as_ref().unwrap().len(), 1);
+    assert_eq!(issue.details.as_ref().unwrap().linked_issues.as_ref().unwrap().len(), 0);
+    assert_eq!(issue.details.as_ref().unwrap().linked_pull_requests.as_ref().unwrap().len(), 0);
+    let hover_paths = fixture.requests.lock().unwrap()[hover_request_start..]
+        .iter()
+        .map(|(path, _)| path.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        hover_paths,
+        [
+            "/api/v3/repos/team/repo".to_owned(),
+            "/api/v3/repos/team/repo/issues/7".to_owned(),
+            "/api/v3/repos/team/repo/issues/7/comments".to_owned(),
+            "/api/v3/repos/team/repo/issues/7/timeline".to_owned(),
+        ]
+    );
     assert!(matches!(
         get_provider_issue_impl(&restored, mapped, 9).await.unwrap_err(),
         Error::Validation { .. }

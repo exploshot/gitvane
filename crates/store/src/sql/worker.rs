@@ -348,7 +348,7 @@ fn acquire_flow_execution_driver_lock(
         FLOW_EXECUTION_DRIVER_LOCK_SUFFIX,
         FLOW_EXECUTION_DRIVER_LOCK_OPERATION,
     )
-    .map(|lock| lock.map(|_file| FlowExecutionDriverLock { _file }))
+    .map(|lock| lock.map(|file| FlowExecutionDriverLock { _file: file }))
 }
 
 #[cfg(unix)]
@@ -362,7 +362,7 @@ fn acquire_flow_execution_decision_lock(
         FLOW_EXECUTION_DECISION_LOCK_SUFFIX,
         FLOW_EXECUTION_DECISION_LOCK_OPERATION,
     )
-    .map(|lock| lock.map(|_file| FlowExecutionDecisionLock { _file }))
+    .map(|lock| lock.map(|file| FlowExecutionDecisionLock { _file: file }))
 }
 
 #[cfg(not(unix))]
@@ -2057,6 +2057,23 @@ impl SqlStore {
                 connection,
                 &provider_account_id,
                 &remote_repository_id,
+            )
+        })
+        .await
+    }
+
+    pub async fn cache_provider_repository(
+        &self,
+        provider_account_id: RecordId,
+        remote_repository_id: String,
+        full_path: String,
+    ) -> Result<ProviderRepositoryRecord> {
+        self.call(move |connection| {
+            store::cache_provider_repository(
+                connection,
+                &provider_account_id,
+                &remote_repository_id,
+                &full_path,
             )
         })
         .await

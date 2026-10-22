@@ -222,6 +222,7 @@ pub use sql::agent_tooling::{
     MAX_TOOL_CALLS_PER_RUN, append_tool_call, list_tool_calls, put_model_provenance,
     set_server_activation,
 };
+pub use sql::cache_provider_repository;
 pub use sql::flow_executions::{
     FLOW_EXECUTION_PAGE_SIZE, create_flow_execution, get_flow_execution,
     get_flow_execution_for_run, list_flow_executions, list_flow_executions_page,

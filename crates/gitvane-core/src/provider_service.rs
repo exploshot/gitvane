@@ -140,12 +140,28 @@ impl ProviderCommandConnection for Connection {
         Box::pin(self.adapter.issue(repository, number))
     }
 
+    fn reference_issue<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        number: u64,
+    ) -> ProviderFuture<'a, Option<ProviderIssue>> {
+        Box::pin(self.adapter.reference_issue(repository, number))
+    }
+
     fn request<'a>(
         &'a self,
         repository: &'a identity::RepositoryIdentity,
         number: u64,
     ) -> ProviderFuture<'a, domain::ChangeRequest> {
         Box::pin(self.adapter.request(repository, number))
+    }
+
+    fn review_decision<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        number: u64,
+    ) -> ProviderFuture<'a, Option<shared_types::PrReviewDecision>> {
+        Box::pin(self.adapter.review_decision(repository, number))
     }
 
     fn files<'a>(

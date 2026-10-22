@@ -434,6 +434,9 @@ pub enum Error {
     #[error("provider '{provider}' request failed: {detail}")]
     Provider { provider: String, detail: String },
 
+    #[error("issue #{number} is a pull request")]
+    ProviderIssueIsPullRequest { number: u64 },
+
     #[error("the provider cannot serve this job log")]
     ProviderJobLogUnavailable,
 

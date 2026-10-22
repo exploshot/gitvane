@@ -70,6 +70,18 @@ const MAX_GITLAB_REVIEW_FILE_PAGES: usize = 100;
 const QUICK_ACTION_PREFIX: char = '/';
 const LINE_SEPARATOR: &str = "\n";
 
+pub fn gitlab_approval_decision(
+    state: &domain::ApprovalState,
+) -> Option<shared_types::PrReviewDecision> {
+    if state.approved {
+        Some(shared_types::PrReviewDecision::Approved)
+    } else if state.required.is_some_and(|required| required > state.granted) {
+        Some(shared_types::PrReviewDecision::ReviewRequired)
+    } else {
+        None
+    }
+}
+
 fn invalid(reason: &str) -> Error {
     Error::Validation { reason: reason.to_string() }
 }
@@ -131,6 +143,17 @@ impl Adapter {
         match self {
             Self::GitHub(adapter) => adapter.issue(repository, number).await,
             Self::GitLab(adapter) => adapter.issue(repository, number).await,
+        }
+    }
+
+    pub async fn reference_issue(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+    ) -> Result<Option<ProviderIssue>, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.reference_issue(repository, number).await,
+            Self::GitLab(adapter) => adapter.reference_issue(repository, number).await.map(Some),
         }
     }
 
@@ -413,6 +436,20 @@ impl Adapter {
         match self {
             Self::GitHub(adapter) => adapter.change_request(repository, number).await,
             Self::GitLab(adapter) => adapter.change_request(repository, number).await,
+        }
+    }
+
+    pub async fn review_decision(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+    ) -> Result<Option<shared_types::PrReviewDecision>, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.hover_review_decision(repository, number).await,
+            Self::GitLab(adapter) => {
+                let state = adapter.approvals(repository, number).await?.into_available()?;
+                Ok(gitlab_approval_decision(&state))
+            }
         }
     }
 

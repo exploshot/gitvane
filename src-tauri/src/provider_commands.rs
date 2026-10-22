@@ -245,12 +245,20 @@ pub async fn disconnect_provider(
 #[specta::specta]
 pub async fn map_provider_repository(
     state: State<'_, Arc<ProviderService>>,
+    sql: State<'_, Arc<store::SqlStore>>,
     connection_id: String,
     full_path: String,
+    expected_remote_id: Option<String>,
 ) -> Result<ProviderRepository, IpcError> {
-    core::map_provider_repository_impl(&**state, connection_id, full_path)
-        .await
-        .map_err(IpcError::from)
+    core::map_provider_repository_and_cache_impl(
+        &**state,
+        &sql,
+        connection_id,
+        full_path,
+        expected_remote_id,
+    )
+    .await
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -298,6 +306,19 @@ pub async fn get_provider_issue(
     number: u64,
 ) -> Result<ProviderIssue, IpcError> {
     core::get_provider_issue_impl(&**state, repository, number).await.map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_provider_reference(
+    state: State<'_, Arc<ProviderService>>,
+    repository: ProviderRepository,
+    number: u64,
+    merge_request: bool,
+) -> Result<ProviderReferenceOutcome, IpcError> {
+    core::get_provider_reference_impl(&**state, repository, number, merge_request)
+        .await
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]

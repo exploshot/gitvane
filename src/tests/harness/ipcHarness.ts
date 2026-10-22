@@ -183,6 +183,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   mapLinkedProviderRepository: notFixtured('mapLinkedProviderRepository'),
   listProviderIssues: notFixtured('listProviderIssues'),
   getProviderIssue: notFixtured('getProviderIssue'),
+  getProviderReference: notFixtured('getProviderReference'),
   openProviderIssueInBrowser: notFixtured('openProviderIssueInBrowser'),
   resolveRemoteBranchReview: notFixtured('resolveRemoteBranchReview'),
   createLocalPullRequest: notFixtured('createLocalPullRequest'),

@@ -997,7 +997,12 @@ class GuestSetupOverlayTests(unittest.TestCase):
         listener = service.split('static int serve_listener(', 1)[1].split('int main(', 1)[0]
         task = service.split('static int serve_task(', 1)[1].split(
             'static int serve_listener(', 1)[0]
-        self.assertIn('if (recover_agent_overlays() != 0)', listener)
+        self.assertIn('int recovered = recover_agent_overlays();', listener)
+        self.assertIn('if (recovered != 0) { close(listener); return 1; }', listener)
+        self.assertLess(listener.index('int recovered = recover_agent_overlays();'),
+                        listener.index('close(active_channel); active_channel = -1;'))
+        self.assertLess(listener.index('if (recovered != 0) { close(listener); return 1; }'),
+                        listener.index('struct pollfd incoming[2]'))
         self.assertIn('prepare_runtime_mount() != 0 || recover_agent_overlays() != 0', task)
         self.assertLess(task.index('recover_agent_overlays()'),
                         task.index('access(task->program'))

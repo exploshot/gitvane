@@ -61,6 +61,7 @@ it('publishes a mapping failure only once when the following lookup has no targe
   const result = await store.lookup({ connectionId: 'github', issueId: '#2' }, mapped,
     '/repo', controller.signal, active, 'repository')
   expect(result.kind).toBe('unavailable')
+  store.outcome('/repo', 'context', result)
   expect(useMessagesStore().items.map(item => item.key)).toEqual(before)
 })
 

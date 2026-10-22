@@ -1000,14 +1000,15 @@ it.each([1, 2])('retries the provider mapping after %i failure(s) before reopeni
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
   await flushPromises()
   const messages = useMessagesStore()
-  const hoverFailure = messages.items.find(item => item.key === `issue-source:${JSON.stringify([
-    'provider', null, 'github', 'hover', '#2',
+  const mappingFailure = messages.items.find(item => item.key === `issue-source:${JSON.stringify([
+    'provider', null, 'github', 'mapping', 'owner/repo',
   ])}`)
-  expect(hoverFailure?.action).toBeDefined()
+  expect(messages.items).toHaveLength(1)
+  expect(mappingFailure?.action).toBeDefined()
   expect(ipc.mapProviderRepository).toHaveBeenCalledTimes(1)
   expect(ipc.getProviderReference).not.toHaveBeenCalled()
   for (let attempt = 0; attempt < failedAttempts; attempt += 1) {
-    await messages.act(hoverFailure!.id)
+    await messages.act(mappingFailure!.id)
     expect(ipc.mapProviderRepository).toHaveBeenCalledTimes(attempt + 2)
     if (attempt + 1 < failedAttempts) expect(ipc.getProviderReference).not.toHaveBeenCalled()
   }
@@ -1016,7 +1017,7 @@ it.each([1, 2])('retries the provider mapping after %i failure(s) before reopeni
   expect(ipc.mapProviderRepository).toHaveBeenCalledTimes(failedAttempts + 1)
   expect(ipc.getProviderReference).toHaveBeenCalledWith(repository, 2, false)
   expect(document.querySelector('[data-ui="issue-hover.pull-request"]')?.textContent).toContain('Recovered pull request')
-  expect(messages.items.some(item => item.key === hoverFailure?.key)).toBe(false)
+  expect(messages.items.some(item => item.key === mappingFailure?.key)).toBe(false)
 })
 
 it('discards account and repository lookups after the issue workspace unmounts', async () => {

@@ -172,24 +172,24 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
 
   async function mapRepository(connectionId: string, fullPath: string, expectedRemoteId: ProviderRepository['remoteId'] | null,
     path: string | null, view: string, isCurrent: () => boolean,
-    retry?: () => Promise<void>): Promise<ProviderRepository | null> {
+    retry?: () => Promise<void>, retryAvailable?: () => boolean): Promise<ProviderRepository | null> {
     try {
       const result = await retryBusyRead(() => commands.mapProviderRepository(connectionId, fullPath, expectedRemoteId),
         value => value.status === 'error' ? value.error : null)
       if (!isCurrent()) return null
       if (result.status === 'error') {
         sourceFailure(view, path, 'provider', connectionId, REPOSITORY_ISSUES_COPY.providerUnavailable,
-          result.error, 'mapping', fullPath, retry, isCurrent)
+          result.error, 'mapping', fullPath, retry, retryAvailable ?? isCurrent)
         return null
       }
       if (expectedRemoteId !== null && result.data.remoteId !== expectedRemoteId) {
         sourceFailure(view, path, 'provider', connectionId, REPOSITORY_ISSUES_COPY.unverifiedCandidate,
-          undefined, 'mapping', fullPath, retry, isCurrent)
+          undefined, 'mapping', fullPath, retry, retryAvailable ?? isCurrent)
         return null
       }
       if (result.data.connectionId !== connectionId || result.data.fullPath !== fullPath) {
         sourceFailure(view, path, 'provider', connectionId, REPOSITORY_ISSUES_COPY.providerUnavailable,
-          undefined, 'mapping', fullPath, retry, isCurrent)
+          undefined, 'mapping', fullPath, retry, retryAvailable ?? isCurrent)
         return null
       }
       dismissSource(view, path, 'provider', connectionId, 'mapping', fullPath)
@@ -197,17 +197,20 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
     } catch (error) {
       if (isCurrent()) {
         sourceFailure(view, path, 'provider', connectionId, REPOSITORY_ISSUES_COPY.providerUnavailable,
-          error, 'mapping', fullPath, retry, isCurrent)
+          error, 'mapping', fullPath, retry, retryAvailable ?? isCurrent)
       }
       return null
     }
   }
 
   function outcome(path: string | null, context: string, value: IssueHoverOutcome | null,
-    retry?: () => Promise<void>): void {
+    retry?: () => Promise<void>, view = 'repository'): void {
     if (value?.kind === 'unavailable') {
       const source = /^[#!]/.test(value.issueId) ? 'provider' : 'tracker'
-      sourceFailure('repository', path, source,
+      const mappingKey = mappingFailures.get(mappingFailureScope(view, path, value.connectionId))
+      if (source === 'provider' && mappingKey !== undefined
+        && messages.items.some(item => item.key === mappingKey)) return
+      sourceFailure(view, path, source,
         value.connectionId, source === 'provider' ? REPOSITORY_ISSUES_COPY.providerUnavailable
           : REPOSITORY_ISSUES_COPY.connectionUnavailable, undefined, 'hover', value.issueId, retry)
       return

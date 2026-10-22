@@ -412,6 +412,7 @@ define_error_codes! {
     Error::RepositoryEndpointUnsupported { .. } => "repository_endpoint_unsupported", InvalidInput,
     Error::RepositoryNotInSession { .. } => "repository_not_in_session", Refused,
     Error::RepositoryIdentityChanged { .. } => "repository_identity_changed", Refused,
+    Error::RepositoryMetadataChanged { .. } => "repository_metadata_changed", Refused,
     Error::ProviderRepositoryNotAdmitted { .. } => "provider_repository_not_admitted", Refused,
     Error::ProviderAccountInUse { .. } => "provider_account_in_use", Busy,
     Error::RepositoryPathUnavailable { .. } | Error::PreviewSourceUnavailable { .. } => REPOSITORY_PATH_UNAVAILABLE_CODE, NotFound,

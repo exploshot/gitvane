@@ -26,7 +26,11 @@ fn bound_repository_refuses_replaced_git_directory_at_same_path() {
         repository_identity(checkout.to_str().expect("checkout path"))
     });
 
-    assert!(matches!(result, Err(Error::Validation { .. })));
+    assert!(matches!(
+        result,
+        Err(Error::RepositoryMetadataChanged { role: "common directory", path })
+            if path == checkout.join(".git")
+    ));
 }
 
 #[test]
@@ -94,7 +98,10 @@ fn bound_repository_refuses_resolved_path_mismatch() {
         repository_identity(checkout.to_str().expect("checkout path"))
     });
 
-    assert!(matches!(result, Err(Error::Validation { .. })));
+    assert!(matches!(
+        result,
+        Err(Error::RepositoryMetadataChanged { role: "worktree", path }) if path == checkout
+    ));
 }
 
 #[test]
@@ -144,5 +151,8 @@ fn bound_repository_admits_registered_linked_worktree_and_refuses_alias() {
     let mismatch = with_repository_binding(&checkout, &admitted, || {
         repository_identity(alias.to_str().expect("alias path"))
     });
-    assert!(matches!(mismatch, Err(Error::Validation { .. })));
+    assert!(matches!(
+        mismatch,
+        Err(Error::RepositoryMetadataChanged { role: "worktree", path }) if path == alias
+    ));
 }

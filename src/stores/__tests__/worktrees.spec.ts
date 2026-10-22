@@ -303,6 +303,31 @@ describe('repository worktree slice', () => {
     expect(store.worktreeRows.at(-1)?.state?.worktree.path).toBe(pending.at(-1)?.path)
   })
 
+  it('keeps another lazy worktree failure when one worktree recovers', async () => {
+    const store = useRepositoryStore()
+    const messages = useMessagesStore()
+    store.$patch({ repoPath: current.path, loadState: 'ready', status })
+    await store.loadWorktrees(null, true)
+    commands.getWorktreeStates.mockResolvedValueOnce({ status: 'error', error: failure })
+    await store.loadLazyWorktreeStatuses()
+
+    const linkedKey = JSON.stringify(['worktree-status', current.path, linked.path])
+    const staleKey = JSON.stringify(['worktree-status', current.path, stale.path])
+    expect(messages.items).toHaveLength(2)
+    expect(messages.items.map(item => item.key)).toEqual([linkedKey, staleKey])
+
+    store.worktreeRows = store.worktreeRows.map(row => row.worktree.path === linked.path
+      ? { ...row, error: null } : row)
+    commands.getWorktreeStates.mockResolvedValueOnce({ status: 'ok', data: [
+      { path: linked.path, state: state(linked), error: null },
+    ] })
+    await store.loadLazyWorktreeStatuses()
+
+    expect(messages.items).toMatchObject([{ key: staleKey, failure: { kind: 'worktree-status' } }])
+    expect(store.worktreeRows.find(row => row.worktree.path === linked.path)?.error).toBeNull()
+    expect(store.worktreeRows.find(row => row.worktree.path === stale.path)?.error).toEqual(failure)
+  })
+
   it('collects many linked states in one request and preserves row order', async () => {
     const store = useRepositoryStore()
     const linkedRows = Array.from({ length: MANY_LINKED_WORKTREES }, (_, index) => ({

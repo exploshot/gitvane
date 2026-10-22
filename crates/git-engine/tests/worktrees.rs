@@ -1729,7 +1729,16 @@ fn prune_finishes_removal_setup_crashes_before_and_during_provenance_publication
     let crash_points = ["before-stage", "empty-stage", "partial-provenance", "full-provenance"];
     for crash_point in crash_points {
         let fixture = build_fixture(&format!("removal-setup-{crash_point}"));
-        let removal = recorded_removal(&fixture);
+        let mut removal = recorded_removal(&fixture);
+        let legacy_root = removal.staging.parent().expect("legacy staging root");
+        let sibling = removal
+            .checkout
+            .parent()
+            .expect("checkout parent")
+            .join(removal.staging.file_name().expect("stage token"));
+        std::fs::rename(&removal.staging, &sibling).expect("stage moved beside checkout");
+        std::fs::remove_dir(legacy_root).expect("legacy staging root removed");
+        removal.staging = sibling;
         let common = fixture.repo.commondir().canonicalize().expect("common Git directory");
         let token =
             removal.staging.file_name().expect("stage token").to_str().expect("UTF-8 token");
@@ -1773,7 +1782,11 @@ fn prune_finishes_removal_setup_crashes_before_and_during_provenance_publication
         let result = git_engine::prune_worktrees(repo_path(&fixture)).expect("setup replay");
 
         assert!(!result.recovered_staged_paths.is_empty());
-        assert!(result.unrecovered_staged_paths.is_empty());
+        assert!(
+            result.unrecovered_staged_paths.is_empty(),
+            "{crash_point}: {:?}",
+            result.unrecovered_staged_paths
+        );
         assert!(
             result.recovered_staged_paths.contains(&removal.staging.to_string_lossy().into_owned())
         );

@@ -17,7 +17,6 @@ import { AGENT_WORKSPACE_COPY } from '@/constants/agentRuns'
 import { FLOW_COPY, FLOW_RECENT_EXECUTION_LIMIT, FLOW_TABS, FLOW_VALIDATION_COPY } from '@/constants/flows'
 import { useIssueFlowDraftStore } from '@/stores/issueFlowDraft'
 import { REPOSITORY_ISSUES_COPY } from '@/constants/repositoryIssues'
-import { SANDBOX_FALLBACK_REASONS } from '@/constants/settings'
 import { useShellStore } from '@/stores/shell'
 
 const trackerIpc = vi.hoisted(() => ({
@@ -199,7 +198,8 @@ describe('GcFlowsView', () => {
     await wrapper.get('[data-flow="example"] button').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-ui="flow.run"]').attributes('disabled')).toBeDefined()
-    expect(wrapper.get('[data-ui="flow.isolation-unavailable"] p').text()).toBe(SANDBOX_FALLBACK_REASONS.scratchCacheLimit)
+    expect(wrapper.get('[data-ui="flow.isolation-unavailable"] p').text())
+      .toBe('The guest image cache cannot fit the requested scratch space.')
   })
 
   it('allows Run flow with OS sandbox isolation', async () => {

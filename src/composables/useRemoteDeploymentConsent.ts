@@ -157,7 +157,7 @@ export function useRemoteDeploymentConsent() {
       await prepare(target, contained)
     }
     const failureId = useBackgroundTasksStore().fail(taskId, message, null, false, error.code)
-    const action = { label: BACKGROUND_TASK_COPY.retry, disabled: () => !available(), run: retry }
+    const action = { label: BACKGROUND_TASK_COPY.retry, identity: key, disabled: () => !available(), run: retry }
     const messageId = useMessagesStore().add({ key, identity: { kind: 'component-progress', subject: key },
       failure: { kind: 'component-progress', code: error.code }, severity: 'error',
       source: copy.title, text: message, action })

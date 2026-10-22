@@ -4,7 +4,7 @@ import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 
 import { errorMessage, ipcErrorCode, isJobSuperseded, isNonFailureOperation, isTransientBusy } from '@/utils/ipcError'
-import { BACKGROUND_HISTORY_PROGRESS_EVENT, BACKGROUND_INDEXING_PHASE_COUNT, BACKGROUND_TASK_COPY, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS, BACKGROUND_TASK_JOB_FAILED_CODE, BACKGROUND_TASK_TERMINAL_LIMIT, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
+import { BACKGROUND_HISTORY_PROGRESS_EVENT, BACKGROUND_INDEXING_PHASE_COUNT, BACKGROUND_TASK_COPY, BACKGROUND_TASK_JOB_FAILED_CODE, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS, BACKGROUND_TASK_TERMINAL_LIMIT, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import type { MessageInput } from '@/stores/messages'
 import { MESSAGE_COPY } from '@/constants/messages'
@@ -764,9 +764,10 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
         detail: start.detail ?? undefined,
         action: ownedRetry === null ? undefined : {
           label: BACKGROUND_TASK_COPY.retry,
+          identity: sourceKey,
           disabled: () => !ownedRetry.available(),
           run: async () => { ownedRetry.run() },
-        } }, { toast })
+        } }, { toast, continueExact: repositoryIndexing })
     }
     const failure: BackgroundTaskFailure = {
       id: existing?.id ?? ++nextId, kind: start.kind, repoPath: start.repoPath ?? null, subject: start.subject ?? null,
@@ -848,7 +849,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       && item.text === message && item.detail === detail)) return
     messages.add({ key: JSON.stringify([start.kind, subject]),
       identity: { kind: start.kind, subject }, severity: 'warning',
-      source: BACKGROUND_TASK_COPY.label(start.kind, start.subject ?? null), text: message, detail })
+      source: BACKGROUND_TASK_COPY.label(start.kind, start.subject ?? null), text: message, detail }, { replace: true })
   }
 
   function fail(id: BackgroundTaskId, message: string, retry: BackgroundTaskRetry | null,

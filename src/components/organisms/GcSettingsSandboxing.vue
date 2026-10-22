@@ -6,7 +6,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcSettingsRow from '@/components/molecules/GcSettingsRow.vue'
 import GcSegmentedControl from '@/components/atoms/GcSegmentedControl.vue'
 import GcNumericSetting from '@/components/molecules/GcNumericSetting.vue'
-import { AGENT_NETWORK_OPTIONS, GUEST_LAYER_COPY as layerCopy, GUEST_LAYER_ROWS, SANDBOX_FALLBACK_REASONS, SANDBOX_DEFAULT_CPU, SANDBOX_DEFAULT_MEMORY_BYTES, SANDBOX_DEFAULT_OUTPUT_BYTES, SANDBOX_DEFAULT_RUNTIME_SECONDS, SANDBOX_MAX_CPU, SANDBOX_MAX_MEMORY_BYTES, SANDBOX_MAX_OUTPUT_BYTES, SANDBOX_MAX_RUNTIME_SECONDS, SANDBOX_MIN_CPU, SANDBOX_MIN_MEMORY_BYTES, SANDBOX_MIN_OUTPUT_BYTES, SANDBOX_MIN_RUNTIME_SECONDS, SANDBOX_SETTINGS_COPY as copy } from '@/constants/settings'
+import { AGENT_NETWORK_OPTIONS, GUEST_LAYER_COPY as layerCopy, GUEST_LAYER_ROWS, sandboxFallbackReason, SANDBOX_DEFAULT_CPU, SANDBOX_DEFAULT_MEMORY_BYTES, SANDBOX_DEFAULT_OUTPUT_BYTES, SANDBOX_DEFAULT_RUNTIME_SECONDS, SANDBOX_MAX_CPU, SANDBOX_MAX_MEMORY_BYTES, SANDBOX_MAX_OUTPUT_BYTES, SANDBOX_MAX_RUNTIME_SECONDS, SANDBOX_MIN_CPU, SANDBOX_MIN_MEMORY_BYTES, SANDBOX_MIN_OUTPUT_BYTES, SANDBOX_MIN_RUNTIME_SECONDS, SANDBOX_SETTINGS_COPY as copy } from '@/constants/settings'
 import { useSettingsStore } from '@/stores/settings'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import GcSettingsUserLayers from '@/components/organisms/GcSettingsUserLayers.vue'
@@ -42,8 +42,7 @@ const effective = computed(() => {
 })
 const fallback = computed(() => {
   const reason = settings.agentStatus?.fallbackReason
-  if (reason === null || reason === undefined) return null
-  return SANDBOX_FALLBACK_REASONS[String(reason)] ?? String(reason)
+  return reason === undefined ? null : sandboxFallbackReason(reason)
 })
 const effectiveDescription = computed(() => {
   if (fallback.value) return settings.agentStatus?.effectiveBackend === 'osSandbox'

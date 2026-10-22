@@ -1,0 +1,1 @@
+DROP INDEX job_sequence_archived_marks_sequence;

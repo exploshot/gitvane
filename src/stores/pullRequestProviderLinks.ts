@@ -55,7 +55,8 @@ export const usePullRequestProviderLinksStore = defineStore('pullRequestProvider
         identity: { kind: 'repository-provider-link', subject: repoPath }, severity: 'error',
         source: SAVED_PR_VIEW_COPY.accountFailed, text: message,
         failure: { kind: 'repository-provider-link', code },
-        action: { label: SAVED_PR_VIEW_COPY.retryAccount, disabled: () => !current(), run: retry } }, { toast: false })
+        action: { label: SAVED_PR_VIEW_COPY.retryAccount, identity: linkMessageKey(repoPath),
+          disabled: () => !current(), run: retry } }, { toast: false, replace: true })
     },
     clearAccountLinkFailure(repoPath: string): void {
       useMessagesStore().dismissKey(linkMessageKey(repoPath))
@@ -127,7 +128,8 @@ export const usePullRequestProviderLinksStore = defineStore('pullRequestProvider
             failure: { kind: 'repository-provider-link', code: link.code },
             severity: 'error', source, text: link.message,
             action: retry === undefined ? undefined : {
-              label: BACKGROUND_TASK_COPY.retry, disabled: () => !current(), run: retry,
+              label: BACKGROUND_TASK_COPY.retry, identity: linkMessageKey(repoPath),
+              disabled: () => !current(), run: retry,
             } }, { toast: false })
         } else messages.dismissKey(linkMessageKey(repoPath))
         return link
@@ -146,7 +148,8 @@ export const usePullRequestProviderLinksStore = defineStore('pullRequestProvider
           text: errorMessage(reason, context === 'panel' ? REPOSITORY_PULL_REQUESTS_PANEL_COPY.errorHeading
             : SAVED_PR_VIEW_COPY.accountFailed),
           action: retry === undefined ? undefined : {
-            label: BACKGROUND_TASK_COPY.retry, disabled: () => !current(), run: retry,
+            label: BACKGROUND_TASK_COPY.retry, identity: linkMessageKey(repoPath),
+            disabled: () => !current(), run: retry,
           } }, { toast: false })
         throw reason
       }

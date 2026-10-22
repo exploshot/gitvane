@@ -7,7 +7,7 @@ import { FLOW_COPY, FLOW_DELIVERY_APPROVED_OUTCOME, FLOW_EXECUTION_POLL_MS, FLOW
 import type { AgentRunDetail, AgentRunId, BusConversationEntry, BusConversationReceipt, BusPrincipalId, FlowDefinition, FlowExecution, FlowRecord, FlowSimulation, FlowSummary } from '@/types/generated/bindings';
 import type { NodeCanvasGraph } from '@/types/nodeCanvas';
 import { useIssueFlowDraftStore } from '@/stores/issueFlowDraft';
-import { SANDBOX_FALLBACK_REASONS, SANDBOX_GUEST_IMAGE_PROBE_FAILURES } from '@/constants/settings';
+import { sandboxFallbackReason } from '@/constants/settings';
 import { useSettingsStore } from '@/stores/settings';
 import { useShellStore } from '@/stores/shell';
 import { commands } from '@/api/ipcCommands';
@@ -110,12 +110,7 @@ const runIsolationReason = computed(() => {
     if (repositoryOptIn.value === 'unavailable') return FLOW_COPY.osSandboxOptInUnavailable
     if (repositoryOptIn.value === 'disabled') return FLOW_COPY.osSandboxOptInRequired
   }
-  const reason = status.fallbackReason
-  if (reason === null) return FLOW_COPY.isolationUnavailable
-  if (typeof reason === 'string') return SANDBOX_FALLBACK_REASONS[reason] ?? FLOW_COPY.isolationUnavailable
-  if ('guestImageUnreadable' in reason) return SANDBOX_GUEST_IMAGE_PROBE_FAILURES[reason.guestImageUnreadable]
-  if ('scratchCacheLimit' in reason) return SANDBOX_FALLBACK_REASONS.scratchCacheLimit
-  return FLOW_COPY.isolationUnavailable
+  return sandboxFallbackReason(status.fallbackReason) ?? FLOW_COPY.isolationUnavailable
 })
 const showOsSandboxOptIn = computed(() => settings.agentStatus?.effectiveBackend === 'osSandbox'
   && !!props.repositoryPath && repositoryOptInPath.value === props.repositoryPath

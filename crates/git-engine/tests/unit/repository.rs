@@ -64,14 +64,30 @@ fn assert_metadata_mismatch_detail(
     role: &str,
     path: &Path,
 ) {
-    let reason = match result {
-        Err(Error::Validation { reason }) => reason,
+    let error = match result {
+        Err(error) => error,
         other => panic!("expected metadata validation error, got {other:?}"),
     };
-    assert_eq!(
-        reason,
-        format!("repository metadata changed: {cause} for {role} at {}", path.display())
-    );
+    assert_eq!(error.to_string(), "The repository changed on disk; reopen it.");
+    assert!(!error.to_string().contains(cause));
+    match error {
+        Error::RepositoryMetadataChanged { role: actual_role, path: actual_path } => {
+            assert_eq!(actual_role, role);
+            assert_eq!(actual_path.as_path(), path);
+        }
+        other => panic!("expected typed metadata error, got {other:?}"),
+    }
+}
+
+fn assert_repository_metadata_changed<T>(result: Result<T, Error>, role: &str, path: &Path) {
+    match result {
+        Err(Error::RepositoryMetadataChanged { role: actual_role, path: actual_path }) => {
+            assert_eq!(actual_role, role);
+            assert_eq!(actual_path.as_path(), path);
+        }
+        Err(error) => panic!("expected repository metadata change, got {error:?}"),
+        Ok(_) => panic!("expected repository metadata change"),
+    }
 }
 
 #[test]
@@ -521,7 +537,7 @@ fn bound_open_accepts_git_dir_selection_with_different_inferred_workdir() {
         assert_eq!(remotes[0].sanitized_url, SELECTED_REMOTE_URL);
         assert!(matches!(
             crate::remotes::list_remotes_pinned(&unrelated),
-            Err(Error::Validation { .. })
+            Err(Error::RepositoryMetadataChanged { role: "worktree", .. })
         ));
         Ok(())
     })
@@ -723,13 +739,7 @@ fn local_check_cache_object_write_refuses_fanout_swap_after_pin() {
             std::fs::create_dir(&fanout).expect("replacement fanout");
         });
 
-    assert!(matches!(
-        result,
-        Err(Error::Repo { operation, path: Some(path), detail })
-            if operation == super::LOCAL_CHECK_CACHE_OPERATION
-                && path == cache
-                && detail.contains(&fanout.display().to_string())
-    ));
+    assert_repository_metadata_changed(result, "object fanout directory", &fanout);
     assert!(displaced.join(suffix).is_file());
     assert!(!fanout.join(suffix).exists());
 }
@@ -750,7 +760,7 @@ fn bound_subprocess_refuses_replaced_git_directory_at_same_path() {
     assert_eq!(admitted.gitdir(), checkout.join(".git").canonicalize().unwrap());
     let result =
         with_repository_binding(&checkout, &admitted, || subprocess_git_directory(&original));
-    assert!(matches!(result, Err(Error::Validation { .. })));
+    assert_repository_metadata_changed(result, "Git directory", &checkout.join(".git"));
 }
 
 #[cfg(unix)]
@@ -768,7 +778,7 @@ fn bound_repository_refuses_resolved_path_mismatch() {
     let result = with_repository_binding(&checkout, &admitted, || {
         super::open_repository(checkout.to_str().expect("checkout path"))
     });
-    assert!(matches!(result, Err(Error::Validation { .. })));
+    assert_repository_metadata_changed(result, "worktree", &checkout);
 }
 
 #[cfg(unix)]
@@ -836,7 +846,7 @@ fn bound_repository_admits_registered_linked_worktree() {
     let mismatch = with_repository_binding(&checkout, &admitted, || {
         super::open_admitted_linked_worktree(&alias, OPERATION)
     });
-    assert!(matches!(mismatch, Err(Error::Validation { .. })));
+    assert_repository_metadata_changed(mismatch, "worktree", &alias);
 }
 
 #[cfg(unix)]
@@ -875,12 +885,7 @@ fn bound_repository_admits_canonical_linked_worktree_registered_through_parent_a
     let alias_result = with_repository_binding(&checkout, &admitted, || {
         super::open_repository(linked_alias.to_str().expect("alias path"))
     });
-    assert!(matches!(
-        alias_result,
-        Err(Error::Validation { reason })
-            if reason.contains("RegisteredWorktreePathIdentity")
-                && reason.contains(linked_alias.to_str().expect("alias path"))
-    ));
+    assert_repository_metadata_changed(alias_result, "worktree", &linked_alias);
 }
 
 #[cfg(unix)]
@@ -917,21 +922,21 @@ fn bound_repository_open_admits_registered_checkouts_and_refuses_other_paths() {
     let alias_result = with_repository_binding(&main, &main_metadata, || {
         super::open_repository(alias.to_str().expect("alias path"))
     });
-    assert!(matches!(alias_result, Err(Error::Validation { .. })));
+    assert_repository_metadata_changed(alias_result, "worktree", &alias);
 
     let main_alias = root.path().join("main-alias");
     std::os::unix::fs::symlink(&main, &main_alias).expect("main alias");
     let main_alias_result = with_repository_binding(&main, &main_metadata, || {
         super::open_repository(main_alias.to_str().expect("main alias path"))
     });
-    assert!(matches!(main_alias_result, Err(Error::Validation { .. })));
+    assert_repository_metadata_changed(main_alias_result, "worktree", &main_alias);
 
     let foreign = root.path().join("foreign");
     git2::Repository::init(&foreign).expect("foreign repository");
     let foreign_result = with_repository_binding(&main, &main_metadata, || {
         super::open_repository(foreign.to_str().expect("foreign path"))
     });
-    assert!(matches!(foreign_result, Err(Error::Validation { .. })));
+    assert_repository_metadata_changed(foreign_result, "worktree", &foreign);
 }
 
 #[cfg(unix)]
@@ -967,7 +972,7 @@ fn pinned_object_database_ignores_replaced_objects_directory_during_blob_write()
     let suffix = oid.split_at(OBJECT_ID_DIRECTORY_HEX_LENGTH);
     assert!(admitted.join(suffix.0).join(suffix.1).is_file());
     assert!(!objects.join(suffix.0).join(suffix.1).exists());
-    assert!(matches!(guard.verify(), Err(Error::Validation { .. })));
+    assert_repository_metadata_changed(guard.verify(), "objects directory", &objects);
 }
 
 #[cfg(unix)]
@@ -993,8 +998,9 @@ fn run_pinned_directory_replacement(replace_admin: bool) {
     guard.verify().expect("original directories");
     std::fs::rename(path, &displaced).expect("move pinned directory");
     std::fs::create_dir(path).expect("replace pinned directory");
-    assert!(matches!(guard.verify(), Err(Error::Validation { .. })));
-    assert!(matches!(guard.attach_index(&repository), Err(Error::Validation { .. })));
+    let role = if replace_admin { "Git directory" } else { "worktree" };
+    assert_repository_metadata_changed(guard.verify(), role, path);
+    assert_repository_metadata_changed(guard.attach_index(&repository), role, path);
 }
 
 #[cfg(unix)]
@@ -1013,7 +1019,7 @@ fn bound_opens_reject_aliases_redirected_to_replacement_repository() {
 
     with_repository_binding(&checkout, &admitted, || {
         let workdir = workdir_alias.to_str().expect("workdir path");
-        assert!(matches!(open_repository(workdir), Err(Error::Validation { .. })));
+        assert_repository_metadata_changed(open_repository(workdir), "worktree", &workdir_alias);
         open_repository_worktree(&workdir_alias, OPERATION)?;
         open_repository_directory(&gitdir_alias, OPERATION)?;
         std::fs::remove_file(&workdir_alias).expect("remove workdir alias");
@@ -1022,15 +1028,17 @@ fn bound_opens_reject_aliases_redirected_to_replacement_repository() {
             .expect("redirect workdir alias");
         std::os::unix::fs::symlink(replacement.path(), &gitdir_alias)
             .expect("redirect gitdir alias");
-        assert!(matches!(open_repository(workdir), Err(Error::Validation { .. })));
-        assert!(matches!(
+        assert_repository_metadata_changed(open_repository(workdir), "worktree", &workdir_alias);
+        assert_repository_metadata_changed(
             open_repository_worktree(&workdir_alias, OPERATION),
-            Err(Error::Validation { .. })
-        ));
-        assert!(matches!(
+            "worktree",
+            &workdir_alias,
+        );
+        assert_repository_metadata_changed(
             open_repository_directory(&gitdir_alias, OPERATION),
-            Err(Error::Validation { .. })
-        ));
+            "common directory",
+            replacement.path(),
+        );
         Ok(())
     })
     .expect("bound checks");
@@ -1057,8 +1065,12 @@ fn bound_open_rejects_checkout_redirected_to_sibling_worktree() {
         open_repository(first_text)?;
         std::fs::rename(&first, root.path().join("parked-first")).expect("park first worktree");
         std::os::unix::fs::symlink(&second, &first).expect("redirect first worktree");
-        assert!(matches!(open_repository(first_text), Err(Error::Validation { .. })));
-        assert!(matches!(subprocess_git_directory(&opened_first), Err(Error::Validation { .. })));
+        assert_repository_metadata_changed(open_repository(first_text), "worktree", &first);
+        assert_repository_metadata_changed(
+            subprocess_git_directory(&opened_first),
+            "worktree",
+            &first,
+        );
         Ok(())
     })
     .expect("bound checks");
@@ -1092,18 +1104,21 @@ fn bound_checkout_open_rejects_git_pointer_redirected_to_sibling_worktree() {
     );
 
     with_repository_binding(&first, &admitted, || {
-        assert!(matches!(
+        assert_repository_metadata_changed(
             open_repository(first.to_str().expect("first path")),
-            Err(Error::Validation { .. })
-        ));
-        assert!(matches!(
+            "worktree",
+            &second,
+        );
+        assert_repository_metadata_changed(
             open_repository_worktree(&first, OPERATION),
-            Err(Error::Validation { .. })
-        ));
-        assert!(matches!(
+            "Git directory",
+            redirected_metadata.gitdir(),
+        );
+        assert_repository_metadata_changed(
             open_repository_directory(&first, OPERATION),
-            Err(Error::Validation { .. })
-        ));
+            "worktree",
+            &second,
+        );
         Ok(())
     })
     .expect("bound pointer checks");
@@ -1136,7 +1151,7 @@ fn binding_rejects_checkout_redirected_to_sibling_worktree_after_admission() {
         reached.set(true);
         Ok(())
     });
-    assert!(matches!(result, Err(Error::Validation { .. })));
+    assert_repository_metadata_changed(result, "worktree", &first);
     assert!(!reached.get());
 }
 
@@ -1170,7 +1185,11 @@ fn bound_open_accepts_checkout_through_symlinked_parent() {
         std::fs::rename(&gitdir, root.path().join("displaced-gitdir"))
             .expect("displace Git directory");
         std::os::unix::fs::symlink(replacement.path(), &gitdir).expect("redirect Git directory");
-        assert!(matches!(subprocess_git_directory(&opened), Err(Error::Validation { .. })));
+        assert_repository_metadata_changed(
+            subprocess_git_directory(&opened),
+            "Git directory",
+            replacement.path(),
+        );
         Ok(())
     })
     .expect("bound opens through symlinked parent");
@@ -1229,10 +1248,11 @@ fn bound_open_rejects_sibling_worktree_replaced_at_same_checkout_path() {
             (original_directory.dev(), original_directory.ino())
         );
         git2::Repository::open(&first).expect("replacement repository can be opened");
-        assert!(matches!(
+        assert_repository_metadata_changed(
             open_repository_directory(&first, OPERATION),
-            Err(Error::Validation { .. })
-        ));
+            "worktree",
+            &first,
+        );
         Ok(())
     })
     .expect("bound replacement check");
@@ -1252,11 +1272,7 @@ fn pinned_head_size_reports_checked_file() {
     let result = with_repository_binding(&checkout, &admitted, || {
         pinned_repository_config_after_pin(&directory, || Ok(()), |_| Ok(()))
     });
-    assert!(matches!(
-        result,
-        Err(Error::Validation { reason })
-            if reason.contains("PinnedHeadSize") && reason.contains(&head.display().to_string())
-    ));
+    assert_repository_metadata_changed(result, "HEAD file", &head);
 }
 
 #[cfg(target_os = "macos")]

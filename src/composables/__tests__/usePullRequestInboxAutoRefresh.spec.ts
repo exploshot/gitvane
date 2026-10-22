@@ -575,11 +575,12 @@ describe('pull request inbox auto refresh', () => {
     expect(store.rows).toEqual([row])
     await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs)
     const repeated = useMessagesStore().items.filter(item => item.identity.kind === 'pr-inbox-status-refresh')
-    expect(repeated).toHaveLength(1)
+    expect(repeated).toHaveLength(2)
     expect(repeated[0]?.id).toBe(failures[0]?.id)
-    expect(repeated[0]?.count).toBe(2)
+    expect(repeated[1]?.id).not.toBe(failures[0]?.id)
+    expect(repeated.map(item => item.count)).toEqual([1, 1])
     mockCommands.listPullRequestInbox.mockClear().mockResolvedValue(ok(inboxPage('authored', [], [first])))
-    await useMessagesStore().act(failures[0]!.id)
+    await useMessagesStore().act(repeated[1]!.id)
 
     expect(mockCommands.listPullRequestInbox).toHaveBeenCalledOnce()
     expect(mockCommands.listPullRequestInbox).toHaveBeenCalledWith(expect.objectContaining({

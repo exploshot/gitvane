@@ -21,6 +21,13 @@ impl GitScheduler {
         workspace_runtime::jobs::GitScheduler::new(limits).map(Self)
     }
 
+    pub fn new_persistent(
+        limits: SchedulerLimits,
+        app_data_dir: &std::path::Path,
+    ) -> Result<Self, Error> {
+        workspace_runtime::jobs::GitScheduler::new_persistent(limits, app_data_dir).map(Self)
+    }
+
     pub fn poll(&self, job: &JobId) -> Result<JobProgress, Error> {
         self.0.poll(job)
     }

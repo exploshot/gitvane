@@ -3079,7 +3079,7 @@ async fn revocation_reports_teardown_failure_after_worker_leaves_during_grant_dr
             .await
     });
     timeout(WAIT, started).await??;
-    let registered = fixture.scheduler.retained_sequence_count()?;
+    let registered = fixture.scheduler.submitted_job_count();
     let params = RepositoryOperation::Mutation(MutationOperation::IgnoreFile {
         file: BLOCKED_MUTATION_FILE.to_owned(),
     });
@@ -3099,7 +3099,7 @@ async fn revocation_reports_teardown_failure_after_worker_leaves_during_grant_dr
             async move { binding.execute(pending_request, Cancellation::default()).await },
         );
     timeout(WAIT, async {
-        while fixture.scheduler.retained_sequence_count()? <= registered {
+        while fixture.scheduler.submitted_job_count() <= registered {
             tokio::time::sleep(POLL).await;
         }
         TestResult::Ok(())

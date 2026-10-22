@@ -45,6 +45,7 @@ function publishEditorFailure(repoPath: string | null, path: string | null, mess
   useMessagesStore().add({ key: JSON.stringify([repoPath, path, EDITOR_FAILURE_SCOPE]),
     severity: 'error', source: SOURCE_EDIT_COPY.label, text: message,
     action: retry === undefined ? undefined : { label: BACKGROUND_TASK_COPY.retry,
+      identity: JSON.stringify([repoPath, path, EDITOR_FAILURE_SCOPE]),
       disabled: () => !retry.available(), run: retry.run } })
 }
 
@@ -116,9 +117,9 @@ export const useWorkingFileDraftsStore = defineStore('workingFileDrafts', {
       return failure
     },
     async read(repoPath: string, path: string, isCurrent: () => boolean,
-      retry?: () => Promise<void>): Promise<EditorRead> {
+      retry?: { available: () => boolean; run: () => Promise<void> }): Promise<EditorRead> {
       const key = draftKey(repoPath, path)
-      const retryAction = retry === undefined ? undefined : { available: isCurrent, run: retry }
+      const retryAction = retry
       try {
         const result = await commands.readWorkingFile(repoPath, path)
         if (!isCurrent()) return { kind: 'superseded' }

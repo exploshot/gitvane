@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref, toRaw } from 'vue'
-import { MESSAGE_CLIPBOARD_FAILURE_KEY, MESSAGE_COPY, MESSAGE_DEDUPE_WINDOW_MS, MESSAGE_LIMIT } from '@/constants/messages'
+import { MESSAGE_CLIPBOARD_FAILURE_KEY, MESSAGE_COPY, MESSAGE_DEDUPE_WINDOW_MS, MESSAGE_LIMIT, REPOSITORY_METADATA_CHANGED_CODE } from '@/constants/messages'
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import { TOAST_COPY, useToastStore, type ToastInput } from '@/stores/toasts'
 import { isNonFailureOperation } from '@/utils/ipcError'
@@ -24,12 +24,14 @@ export interface MessageInput {
 }
 export interface Message extends MessageInput {
   identity: MessageIdentity
+  ownerKey: string
   id: number
   count: number
   timestamp: number
   read: boolean
   busy: boolean
 }
+export interface MessageRow { item: Message; members: Message[]; count: number }
 export interface IndexedRangeFailure {
   repo: string
   key: string
@@ -61,12 +63,47 @@ function sameFailureScope(previous: Message, input: MessageInput): boolean {
     && previous.failure.repository === input.failure.repository
 }
 
+function sameMessageAction(previous: MessageInput['action'], incoming: MessageInput['action']): boolean {
+  if (previous?.label !== incoming?.label) return false
+  if ((previous?.disabled?.() ?? false) !== (incoming?.disabled?.() ?? false)) return false
+  if (previous?.identity !== undefined || incoming?.identity !== undefined) {
+    return previous?.identity !== undefined && previous.identity === incoming?.identity
+  }
+  return previous?.run === incoming?.run && previous?.disabled === incoming?.disabled
+}
+
+function sameOperationAction(previous: MessageInput['action'], incoming: MessageInput['action']): boolean {
+  if (previous?.label !== incoming?.label) return false
+  if (previous?.identity !== undefined || incoming?.identity !== undefined) {
+    return previous?.identity !== undefined && previous.identity === incoming?.identity
+  }
+  return previous?.run === incoming?.run
+}
+
+export function groupMessageRows(items: Message[]): MessageRow[] {
+  const grouped: MessageRow[] = []
+  for (const item of [...items].reverse()) {
+    const row = grouped.find(candidate => candidate.item.severity === item.severity
+      && candidate.item.source === item.source && candidate.item.text === item.text
+      && candidate.item.detail === item.detail
+      && candidate.item.failure?.kind === item.failure?.kind
+      && sameMessageAction(candidate.item.action, item.action)
+      && candidate.item.failure?.provider === item.failure?.provider
+      && candidate.item.failure?.repository === item.failure?.repository
+      && candidate.item.timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
+    if (row === undefined) grouped.push({ item, members: [item], count: item.count })
+    else { row.members.push(item); row.count += item.count }
+  }
+  return grouped
+}
+
 export const useMessagesStore = defineStore('messages', () => {
   const items = ref<Message[]>([])
   const sequence = ref(0)
   const toasts = useToastStore()
   const indexedRanges = new Map<string, IndexedRangeFailure>()
   const indexedRangeRetryOwners = new Map<string, Map<symbol, (key: string) => void>>()
+  const indexedHistoryRetryOwners = new Map<string, Map<symbol, () => void>>()
   function rangeIdentity(repo: string, key: string): string {
     return JSON.stringify([repo, null, key])
   }
@@ -105,33 +142,65 @@ export const useMessagesStore = defineStore('messages', () => {
     const retry = owners === undefined ? undefined : [...owners.values()].at(-1)
     retry?.(key)
   }
-  const unread = computed(() => ({
-    error: items.value.filter(item => !item.read && item.severity === 'error').length,
-    warning: items.value.filter(item => !item.read && item.severity === 'warning').length,
-    info: items.value.filter(item => !item.read && item.severity === 'info').length,
-  }))
+  function registerIndexedHistoryRetry(repo: string, owner: symbol, retry: () => void): void {
+    const owners = indexedHistoryRetryOwners.get(repo) ?? new Map<symbol, () => void>()
+    owners.set(owner, retry)
+    indexedHistoryRetryOwners.set(repo, owners)
+  }
+  function unregisterIndexedHistoryRetry(repo: string, owner: symbol): void {
+    const owners = indexedHistoryRetryOwners.get(repo)
+    owners?.delete(owner)
+    if (owners?.size === 0) indexedHistoryRetryOwners.delete(repo)
+  }
+  function canRetryIndexedHistory(repo: string): boolean {
+    return (indexedHistoryRetryOwners.get(repo)?.size ?? 0) > 0
+  }
+  function retryIndexedHistory(repo: string): void {
+    const owners = indexedHistoryRetryOwners.get(repo)
+    const retry = owners === undefined ? undefined : [...owners.values()].at(-1)
+    retry?.()
+  }
+  const unread = computed(() => {
+    const rows = groupMessageRows(items.value).filter(row => row.members.some(item => !item.read))
+    return {
+      error: rows.filter(row => row.item.severity === 'error').length,
+      warning: rows.filter(row => row.item.severity === 'warning').length,
+      info: rows.filter(row => row.item.severity === 'info').length,
+    }
+  })
 
-  function add(input: MessageInput, options: { toast?: boolean } = {}): number {
+  function add(rawInput: MessageInput, options: {
+    toast?: boolean; update?: boolean; renewExact?: boolean; replace?: boolean; continueExact?: boolean
+  } = {}): number {
+    const input = rawInput.failure?.code === REPOSITORY_METADATA_CHANGED_CODE
+      ? { ...rawInput, text: MESSAGE_COPY.repositoryMetadataChanged, detail: undefined }
+      : rawInput
     if (isNonFailureOperation(input.failure)) return 0
     const timestamp = Date.now()
     const identity = failureIdentity(input)
     const scoped = input.identity !== undefined || input.failure !== undefined || input.severity === 'error'
-    const previous = items.value.find(item => scoped
-      ? item.identity.kind === identity.kind && item.identity.subject === identity.subject
-        && sameFailureScope(item, input)
-        || input.identity === undefined && input.failure === undefined && item.key === input.key
-      : item.key === input.key && timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
+    const previous = [...items.value].reverse().find(item => (scoped
+      ? (item.identity.kind === identity.kind && item.identity.subject === identity.subject
+          && sameFailureScope(item, input))
+        || (input.identity === undefined && input.failure === undefined && item.ownerKey === input.key)
+      : item.ownerKey === input.key)
+      && timestamp >= item.timestamp
+      && (options.continueExact || timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
+      && item.severity === input.severity
+      && item.source === input.source
+      && (options.replace || item.text === input.text)
+      && (!(options.renewExact || options.continueExact) || item.failure?.code === input.failure?.code)
+      && (options.update || options.renewExact || options.replace || options.continueExact
+        ? sameOperationAction(item.action, input.action)
+        : sameMessageAction(item.action, input.action)))
     if (previous !== undefined) {
-      const sameFailureCode = previous.failure?.code === input.failure?.code
       previous.count += 1
       previous.timestamp = timestamp
       previous.read = false
       previous.text = input.text
       previous.detail = input.detail
       previous.failure = input.failure
-      previous.severity = input.severity
-      if (input.failure === undefined || previous.source === MESSAGE_COPY.operationSource) previous.source = input.source
-      previous.action = input.action ?? (sameFailureCode ? previous.action : undefined)
+      previous.action = input.action
       previous.onDismiss = input.onDismiss
       previous.identity = identity
       items.value = [...items.value.filter(item => item.id !== previous.id), previous]
@@ -146,8 +215,8 @@ export const useMessagesStore = defineStore('messages', () => {
     const id = ++sequence.value
     const key = scoped && items.value.some(item => item.key === input.key)
       ? JSON.stringify([input.key, identity.kind, identity.subject, input.failure?.provider ?? null,
-        input.failure?.repository ?? null]) : input.key
-    const next = [...items.value, { ...input, key, identity, id, count: 1, timestamp, read: false, busy: false }]
+        input.failure?.repository ?? null, id]) : input.key
+    const next = [...items.value, { ...input, key, ownerKey: input.key, identity, id, count: 1, timestamp, read: false, busy: false }]
     const notices = next.filter(item => item.severity !== 'error' && item.failure === undefined
       && item.action === undefined)
     const excess = Math.max(0, notices.length - MESSAGE_LIMIT)
@@ -166,7 +235,9 @@ export const useMessagesStore = defineStore('messages', () => {
     toasts.remove(item.key)
   }
   function dismissKey(key: string): void {
-    items.value = items.value.filter(item => item.key !== key)
+    const removed = items.value.filter(item => item.ownerKey === key)
+    items.value = items.value.filter(item => !removed.includes(item))
+    for (const item of removed) toasts.remove(item.key)
     toasts.remove(key)
   }
   function retireAction(id: number, action: NonNullable<MessageInput['action']>): void {
@@ -224,5 +295,7 @@ export const useMessagesStore = defineStore('messages', () => {
   }
   return { items, sequence, unread, add, markRead, dismiss, dismissKey, retireAction, dismissIdentity, dismissOperation,
     indexedRangeFailures, indexedRangeFailure, rememberIndexedRangeFailure, resolveIndexedRangeFailure,
-    registerIndexedRangeRetry, unregisterIndexedRangeRetry, canRetryIndexedRange, retryIndexedRange, clear, copyDetail, act }
+    registerIndexedRangeRetry, unregisterIndexedRangeRetry, canRetryIndexedRange, retryIndexedRange,
+    registerIndexedHistoryRetry, unregisterIndexedHistoryRetry, canRetryIndexedHistory, retryIndexedHistory,
+    clear, copyDetail, act }
 })

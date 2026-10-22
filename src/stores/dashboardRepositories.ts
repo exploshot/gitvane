@@ -213,6 +213,10 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     backgroundTasks.fail(task, message, retryAlways(() => {
       void action()
     }), false, code, false, recoveringEndpoint === undefined ? `remote-reopen:${path}` : remoteDisconnectMessageKey(recoveringEndpoint))
+    if (recoveringEndpoint !== undefined && reviewApproval !== null) {
+      messages.dismissIdentity({ kind: 'remote-disconnect', subject: recoveringEndpoint },
+        { kind: 'remote-disconnect', repository: recoveringEndpoint })
+    }
     messages.add({ key: recoveringEndpoint === undefined ? `remote-reopen:${path}` : remoteDisconnectMessageKey(recoveringEndpoint),
       identity: recoveringEndpoint === undefined
         ? { kind: 'remote-connect', subject: path } : { kind: 'remote-disconnect', subject: recoveringEndpoint },
@@ -220,11 +224,14 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
         ? { kind: 'remote-connect', code, repository: path }
         : { kind: 'remote-disconnect', code, repository: recoveringEndpoint },
       severity: 'error',
-      source: REMOTE_CONNECT_COPY.connectFailed, text: message,
+      source: recoveringEndpoint === undefined ? REMOTE_CONNECT_COPY.connectFailed : attemptedDraft.host,
+      text: message,
       action: { label: reviewApproval !== null ? REMOTE_CONNECT_COPY.reviewApproval
         : recoveringEndpoint === undefined ? REMOTE_CONNECT_COPY.retry : REMOTE_DISCONNECT_COPY.connectAgain,
+        identity: recoveringEndpoint === undefined ? `remote-reopen:${path}` : remoteDisconnectMessageKey(recoveringEndpoint),
         run: action },
-    }, { toast: recoveringEndpoint !== undefined && reviewApproval === null })
+    }, { toast: recoveringEndpoint !== undefined && reviewApproval === null,
+      replace: recoveringEndpoint === undefined || reviewApproval === null })
   }
 
   async function retryRemoteRecent(path: string, disconnectedEndpoint: string): Promise<boolean> {
@@ -480,7 +487,8 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
       && (item.text === message || detail !== null && item.text === detail))) return
     messages.add({ key: `repository-status:${path}`, severity: 'error',
       source: WORKSPACE_COPY.identityChangedSource, text: message, detail: detail ?? path,
-      action: { label: BACKGROUND_TASK_COPY.retry, disabled: () => disposed || !active.value
+      action: { label: BACKGROUND_TASK_COPY.retry, identity: `repository-status:${path}`,
+        disabled: () => disposed || !active.value
         || !recent.repositories.some(entry => entry.path === path), run: () => refresh() } })
   }
 
@@ -521,12 +529,14 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
           snapshots.value[path] = { ...snapshot, detail: branches.error.message }
           messages.add({ key: `repository-branches:${path}`, severity: 'error',
             source: WORKSPACE_COPY.identityChangedSource, text: branches.error.message,
-            action: { label: BACKGROUND_TASK_COPY.retry, disabled: () => !current(), run: () => refresh() } })
+            action: { label: BACKGROUND_TASK_COPY.retry, identity: `repository-branches:${path}`,
+              disabled: () => !current(), run: () => refresh() } })
         } else if (!isDashboardBranches(branches.data)) {
           snapshots.value[path] = { ...snapshot, detail: WORKSPACE_COPY.invalidBranchesResponse }
           messages.add({ key: `repository-branches:${path}`, severity: 'error',
             source: WORKSPACE_COPY.identityChangedSource, text: WORKSPACE_COPY.invalidBranchesResponse,
-            action: { label: BACKGROUND_TASK_COPY.retry, disabled: () => !current(), run: () => refresh() } })
+            action: { label: BACKGROUND_TASK_COPY.retry, identity: `repository-branches:${path}`,
+              disabled: () => !current(), run: () => refresh() } })
         } else {
           snapshots.value[path] = { ...snapshot, branches: branches.data, message: null }
           messages.dismissKey(`repository-branches:${path}`)
@@ -537,7 +547,8 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
           snapshots.value[path] = { ...snapshot, detail }
           messages.add({ key: `repository-branches:${path}`, severity: 'error',
             source: WORKSPACE_COPY.identityChangedSource, text: detail,
-            action: { label: BACKGROUND_TASK_COPY.retry, disabled: () => !current(), run: () => refresh() } })
+            action: { label: BACKGROUND_TASK_COPY.retry, identity: `repository-branches:${path}`,
+              disabled: () => !current(), run: () => refresh() } })
         }
       }
     } catch (reason: unknown) {

@@ -73,20 +73,35 @@ fn sparse_scratch_digest_reads_only_written_extents_and_detects_mutation() {
     assert!(changed_reads <= MAX_SPARSE_DIGEST_READS);
 
     let zero_path = root.path().join("allocated-zero.raw");
-    let zero_file = fs::File::create(zero_path).expect("allocated zero file");
+    let zero_file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(zero_path)
+        .expect("allocated zero file");
     zero_file.set_len(LARGE_SPARSE_BYTES).expect("zero length");
     assert_eq!(zero_file.write_at(&[0], 0).expect("allocated zero"), 1);
     let (allocated_zero, _) = sparse_digest_for_test(&zero_file, &session_id).expect("zero digest");
     assert_eq!(allocated_zero, blank);
 
     let first_path = root.path().join("first-position.raw");
-    let first_file = fs::File::create(first_path).expect("first file");
+    let first_file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(first_path)
+        .expect("first file");
     first_file.set_len(LARGE_SPARSE_BYTES).expect("first length");
     assert_eq!(first_file.write_at(&[1], 0).expect("first byte"), 1);
     let (first, _) = sparse_digest_for_test(&first_file, &session_id).expect("first digest");
 
     let other_path = root.path().join("other-position.raw");
-    let other_file = fs::File::create(other_path).expect("other file");
+    let other_file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(other_path)
+        .expect("other file");
     other_file.set_len(LARGE_SPARSE_BYTES).expect("other length");
     assert_eq!(other_file.write_at(&[1], 1).expect("shifted byte"), 1);
     let (shifted, _) = sparse_digest_for_test(&other_file, &session_id).expect("shifted digest");
@@ -94,7 +109,12 @@ fn sparse_scratch_digest_reads_only_written_extents_and_detects_mutation() {
     assert_ne!(shifted, first);
 
     let short_path = root.path().join("shorter.raw");
-    let short_file = fs::File::create(short_path).expect("short file");
+    let short_file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(short_path)
+        .expect("short file");
     short_file.set_len(LARGE_SPARSE_BYTES - 1).expect("short length");
     assert_eq!(short_file.write_at(&[1], 0).expect("matching byte"), 1);
     let (short, _) = sparse_digest_for_test(&short_file, &session_id).expect("short digest");

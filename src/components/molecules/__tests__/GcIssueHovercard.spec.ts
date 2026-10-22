@@ -146,7 +146,7 @@ it('renders a pull request body from provider facts and opens its identity', asy
   expect(panel.textContent).toContain('<script>Fix merge</script>')
   expect(panel.querySelector('script')).toBeNull()
   const labels = ['Merged', 'Draft', 'Approved', 'alice', 'feat/mcs', 'main', '1 passed, 0 failed, 0 pending']
-  expect(labels.length).toBeGreaterThan(0)
+  expect(labels).toHaveLength(7)
   for (const label of labels) {
     expect(panel.textContent).toContain(label)
   }

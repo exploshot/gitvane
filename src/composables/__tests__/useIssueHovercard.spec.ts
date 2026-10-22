@@ -54,7 +54,7 @@ it('limits simultaneous prefetch lookups and drains the visible references', asy
   const references = Array.from({ length: ISSUE_HOVER.prefetchConcurrency * 2 + 1 }, (_, index) => ({
     connectionId: 'github', issueId: `#${index + 1}`,
   }))
-  expect(references.length).toBeGreaterThan(ISSUE_HOVER.prefetchConcurrency)
+  expect(references).toHaveLength(5)
   const releases: Array<() => void> = []
   let active = 0
   let peak = 0
@@ -75,14 +75,18 @@ it('limits simultaneous prefetch lookups and drains the visible references', asy
   expect(fetchIssue).toHaveBeenCalledTimes(references.length)
   expect(peak).toBeLessThanOrEqual(ISSUE_HOVER.prefetchConcurrency)
 })
-it('releases prefetch slots when cancelled provider reads never settle', async () => {
+it('holds prefetch slots until cancelled provider reads settle', async () => {
   const references = Array.from({ length: ISSUE_HOVER.prefetchConcurrency + 1 }, (_, index) => ({
     connectionId: 'github', issueId: `#${index + 1}`,
   }))
-  expect(references.length).toBeGreaterThan(ISSUE_HOVER.prefetchConcurrency)
+  expect(references).toHaveLength(3)
   const releases: Array<() => void> = []
+  let active = 0
+  let peak = 0
   const fetchIssue = vi.fn((target: IssueHoverReference) => new Promise<IssueHoverOutcome>(resolve => {
-    releases.push(() => { resolve({ kind: 'providerLink', ...target }) })
+    active += 1
+    peak = Math.max(peak, active)
+    releases.push(() => { active -= 1; resolve({ kind: 'providerLink', ...target }) })
   }))
   const { hover } = fixture(fetchIssue)
   const controller = new AbortController()
@@ -93,28 +97,49 @@ it('releases prefetch slots when cancelled provider reads never settle', async (
   await cancelled
   const replacement = hover.prefetch([{ connectionId: 'github', issueId: `#${references.length + 1}` }], new AbortController().signal)
   await flushPromises()
+  expect(fetchIssue).toHaveBeenCalledTimes(ISSUE_HOVER.prefetchConcurrency)
+  const releaseFirst = releases.shift()
+  if (releaseFirst === undefined) throw new Error('Missing provider release')
+  releaseFirst()
+  await flushPromises()
   expect(fetchIssue).toHaveBeenCalledTimes(ISSUE_HOVER.prefetchConcurrency + 1)
-  expect(releases).toHaveLength(ISSUE_HOVER.prefetchConcurrency + 1)
-  releases[ISSUE_HOVER.prefetchConcurrency]?.()
+  for (const release of releases.splice(0)) release()
   await replacement
   expect(fetchIssue).toHaveBeenCalledTimes(ISSUE_HOVER.prefetchConcurrency + 1)
-  for (const release of releases) release()
+  expect(peak).toBeLessThanOrEqual(ISSUE_HOVER.prefetchConcurrency)
+  expect(active).toBe(0)
 })
-it('starts a new prefetch after two separate cancelled reads remain pending', async () => {
-  const fetchIssue = vi.fn((target: IssueHoverReference) => target.issueId === '#3'
-    ? Promise.resolve<IssueHoverOutcome>({ kind: 'providerLink', ...target })
-    : new Promise<IssueHoverOutcome>(() => undefined))
+it('keeps repeated scroll cancellations within the live provider request cap', async () => {
+  const releases: Array<() => void> = []
+  let active = 0
+  let peak = 0
+  const fetchIssue = vi.fn((target: IssueHoverReference) => new Promise<IssueHoverOutcome>(resolve => {
+    active += 1
+    peak = Math.max(peak, active)
+    releases.push(() => { active -= 1; resolve({ kind: 'providerLink', ...target }) })
+  }))
   const { hover } = fixture(fetchIssue)
-  const controllers = [new AbortController(), new AbortController()]
-  expect(controllers).toHaveLength(ISSUE_HOVER.prefetchConcurrency)
-  for (const [index, controller] of controllers.entries()) {
+  const cancelledBatches = ISSUE_HOVER.prefetchConcurrency + 1
+  for (let index = 0; index < cancelledBatches; index += 1) {
+    const controller = new AbortController()
     const request = hover.prefetch([{ connectionId: 'github', issueId: `#${index + 1}` }], controller.signal)
     await flushPromises()
     controller.abort()
     await request
   }
-  await hover.prefetch([{ connectionId: 'github', issueId: '#3' }], new AbortController().signal)
-  expect(fetchIssue).toHaveBeenCalledTimes(controllers.length + 1)
+  expect(fetchIssue).toHaveBeenCalledTimes(ISSUE_HOVER.prefetchConcurrency)
+  const replacement = hover.prefetch([{ connectionId: 'github', issueId: `#${cancelledBatches + 1}` }], new AbortController().signal)
+  await flushPromises()
+  expect(fetchIssue).toHaveBeenCalledTimes(ISSUE_HOVER.prefetchConcurrency)
+  const releaseFirst = releases.shift()
+  if (releaseFirst === undefined) throw new Error('Missing provider release')
+  releaseFirst()
+  await flushPromises()
+  expect(fetchIssue).toHaveBeenCalledTimes(ISSUE_HOVER.prefetchConcurrency + 1)
+  for (const release of releases.splice(0)) release()
+  await replacement
+  expect(peak).toBeLessThanOrEqual(ISSUE_HOVER.prefetchConcurrency)
+  expect(active).toBe(0)
 })
 it('uses a free prefetch slot while a canceled lookup is still settling', async () => {
   let finishFirst!: (outcome: IssueHoverOutcome) => void

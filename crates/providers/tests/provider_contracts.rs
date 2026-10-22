@@ -367,8 +367,8 @@ async fn github_hover_uses_the_authoritative_review_decision() {
         (Value::Null, None, false),
         (json!("unknown"), None, true),
     ];
-    assert!(!cases.is_empty());
-    let expected_cases = cases.len();
+    let expected_cases = 5;
+    assert_eq!(cases.len(), expected_cases);
     let mut observed = 0;
     for (wire_decision, expected, rejected) in cases {
         let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");

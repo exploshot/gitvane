@@ -930,6 +930,7 @@ struct WakeRunner {
     first_release: Arc<Notify>,
     second_release: Option<Arc<Notify>>,
     dispatches: Arc<Mutex<Vec<WakeDispatch>>>,
+    doorbells: Arc<AtomicUsize>,
 }
 
 struct WakeDispatch {
@@ -974,6 +975,7 @@ impl AgentRunner for WakeRunner {
         let first_release = Arc::clone(&self.first_release);
         let second_release = self.second_release.clone();
         let dispatches = Arc::clone(&self.dispatches);
+        let doorbells = Arc::clone(&self.doorbells);
         Box::pin(async move {
             let Some(LaneLaunch::Subscription(command)) = context.lane_launch else {
                 panic!("subscription command missing");
@@ -1008,7 +1010,12 @@ impl AgentRunner for WakeRunner {
             };
             let (status, _) = watch::channel(RunnerLiveness::Alive);
             let (sender, events) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
-            let (revisions, _) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+            let (revisions, mut received_revisions) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+            tokio::spawn(async move {
+                while received_revisions.recv().await.is_some() {
+                    doorbells.fetch_add(1, Ordering::AcqRel);
+                }
+            });
             let guest = DoorbellGuest {
                 run_id: context.run_id,
                 fence: context.lease_fence,
@@ -2826,6 +2833,7 @@ async fn subscription_inbox_wake_reaches_driver(
         .expect("lane dispatcher"),
     );
     let dispatches = Arc::new(Mutex::new(Vec::new()));
+    let doorbells = Arc::new(AtomicUsize::new(0));
     let first_release = Arc::new(Notify::new());
     let second_release = matches!(
         check,
@@ -2881,6 +2889,7 @@ async fn subscription_inbox_wake_reaches_driver(
             first_release: Arc::clone(&first_release),
             second_release: second_release.clone(),
             dispatches: Arc::clone(&dispatches),
+            doorbells: Arc::clone(&doorbells),
         }))
         .with_model_account_policy(Arc::clone(&pool), family.to_owned(), true)
         .with_lane_dispatcher(Arc::clone(&dispatcher))
@@ -2955,6 +2964,13 @@ async fn subscription_inbox_wake_reaches_driver(
         })
         .await;
         assert!(resumed_early.is_err());
+        tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+            while doorbells.load(Ordering::Acquire) == 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("in-progress inbox doorbell");
     }
     first_release.notify_one();
     if check == WakeCheck::NonzeroStopVerdict {

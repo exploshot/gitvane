@@ -729,7 +729,7 @@ def run(args):
         received = []
         previous = {}
         process = None
-        termination_attempted = False
+        termination_complete = False
         def forward(signum, _frame):
             received.append(signum)
             if process is not None:
@@ -800,11 +800,11 @@ def run(args):
             last_growth = deadline - args.silence_seconds
             while (process.poll() is None or any(copier.is_alive() for copier in copiers)) and not received:
                 if process.returncode:
-                    termination_attempted = True
                     sessions = getattr(args, 'sessions', None)
                     if sessions is not None:
                         stop_registered_sessions(sessions, close=True)
                     stop(process, deadline=time.monotonic(), red_written=True)
+                    termination_complete = True
                     for copier in copiers:
                         copier.join(timeout=KILL_WAIT_SECONDS)
                     run_failure(args, f'Gate command exited {process.returncode}; inspect {raw}')
@@ -817,7 +817,6 @@ def run(args):
                     SILENCE_DEADLINE.set(deadline)
                 remaining = min(deadline, last_growth + args.silence_seconds) - time.monotonic()
                 if remaining <= 0:
-                    termination_attempted = True
                     args.timed_out = True
                     message = (f'No command output for {args.silence_seconds:g}s; '
                                'recover: check the Nix daemon and Dagger engine')
@@ -832,6 +831,7 @@ def run(args):
                     except GateSilenceTimeout as error:
                         print(f'gate-silence: {RED}: {error}', file=sys.stderr)
                         return 1
+                    termination_complete = True
                     for copier in copiers:
                         copier.join(timeout=STOP_SECONDS)
                     print(f'gate-silence: {RED}: {message}', file=sys.stderr)
@@ -840,8 +840,8 @@ def run(args):
             for copier in copiers:
                 copier.join(timeout=STOP_SECONDS)
             if received:
-                termination_attempted = True
                 stop(process)
+                termination_complete = True
                 run_failure(args, f'Gate command interrupted by signal {received[0]}')
                 return 128 + received[0]
             if process.returncode:
@@ -850,7 +850,7 @@ def run(args):
         except GateSilenceTimeout as error:
             args.timed_out = True
             verdict(args.log, RED, str(error))
-            if process is not None and not termination_attempted:
+            if process is not None and not termination_complete:
                 try:
                     stop(process, deadline=deadline)
                 except GateSilenceTimeout as stop_error:

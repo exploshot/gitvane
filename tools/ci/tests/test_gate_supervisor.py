@@ -719,6 +719,39 @@ class GateSupervisorTests(unittest.TestCase):
                     except ProcessLookupError:
                         pass
 
+    def test_timeout_while_reporting_silence_still_kills_child(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            pid = root / 'child.pid'
+            script = ('import os,pathlib,sys,time\n'
+                      'pathlib.Path(sys.argv[1]).write_text(str(os.getpid()))\n'
+                      'time.sleep(30)\n')
+            args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
+                             silence_seconds=0.2, stream=False,
+                             command=[sys.executable, '-c', script, str(pid)])
+            original_verdict = gate.verdict
+            interrupted = []
+
+            def interrupt_verdict(path, state, message):
+                if 'No command output' in message and not interrupted:
+                    interrupted.append(True)
+                    raise gate.GateSilenceTimeout('Preparation alarm during silence verdict')
+                original_verdict(path, state, message)
+
+            try:
+                with mock.patch.object(gate, 'verdict', side_effect=interrupt_verdict):
+                    self.assertEqual(gate.run(args), 1)
+                self.assertEqual(interrupted, [True])
+                self.assertTrue(pid.exists())
+                self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
+                self.assertFalse(gate.alive(int(pid.read_text())))
+            finally:
+                if pid.exists():
+                    try:
+                        os.killpg(int(pid.read_text()), signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+
     def test_finished_preparation_releases_alarm_to_output_supervisor(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

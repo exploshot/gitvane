@@ -22,6 +22,8 @@ use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, microvm::ResidueKin
 use shared_types::agent_runtime::{AgentRunId, IsolationClass, RunAttempt};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use shared_types::microvm::{GuestArchitecture, MicroVmState, SessionDescription};
+#[cfg(target_os = "macos")]
+use shared_types::preview::GuestLiveness;
 use store::AgentEnvironmentCache;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use store::MicroVmRecord;
@@ -567,6 +569,86 @@ fn live_failed_native_session_boot_reaps_the_retained_actor_before_discarding_sc
     ));
     assert!(!scratch.exists());
     assert!(!scratch.parent().expect("layer directory").exists());
+    assert!(!agents::microvm::backend::stop_failed_macos_boot(&session_id).expect("actor removed"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore]
+fn live_failed_preview_launch_reaps_actor_before_discarding_scratch() {
+    let worktree = temp();
+    live_guest::install_fixture(worktree.path());
+    let root = live_guest::external_scratch_root();
+    let session = live_guest::fresh_session_id();
+    let (layer, boot) = live_guest::failed_session_start(worktree.path(), &root, &session);
+    assert!(boot.is_err());
+    let scratch = layer.scratch_path();
+    let session_id = layer.session_id().clone();
+    assert!(
+        agents::microvm::backend::failed_macos_actor_active_for_test(&session_id)
+            .expect("retained preview actor")
+    );
+    agents::microvm::preview::discard_failed_preview_launch_for_test(layer)
+        .expect("failed preview cleanup");
+    assert!(!scratch.exists());
+    assert!(!agents::microvm::backend::stop_failed_macos_boot(&session_id).expect("actor removed"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore]
+fn live_preview_recovery_reaps_retained_actor_before_reclaiming_layer() {
+    use agents::microvm::preview::{PreviewVmOwnership, recover_preview_vm};
+
+    let worktree = temp();
+    live_guest::install_fixture(worktree.path());
+    let root = live_guest::external_scratch_root();
+    let session = live_guest::fresh_session_id();
+    let (layer, boot) = live_guest::failed_session_start(worktree.path(), &root, &session);
+    assert!(boot.is_err());
+    let session_id = layer.session_id().clone();
+    let scratch = layer.scratch_path();
+    let share = root.path().join(format!("gitvane-preview-{}", session_id.as_str()));
+    fs::create_dir(&share).expect("preview share");
+    fs::set_permissions(&share, fs::Permissions::from_mode(0o700)).expect("share permissions");
+    let ownership = PreviewVmOwnership {
+        session_id: session_id.clone(),
+        share_path: share.clone(),
+        scratch_path: scratch.clone(),
+        liveness: GuestLiveness::Unknown,
+        launched: true,
+    };
+    assert!(
+        agents::microvm::backend::failed_macos_actor_active_for_test(&session_id)
+            .expect("retained preview actor")
+    );
+    drop(layer);
+    recover_preview_vm(&ownership).expect("preview recovery");
+    assert!(!scratch.exists());
+    assert!(!share.exists());
+    assert!(!agents::microvm::backend::stop_failed_macos_boot(&session_id).expect("actor removed"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore]
+fn live_failed_worker_launch_reaps_actor_before_discarding_scratch() {
+    let worktree = temp();
+    live_guest::install_fixture(worktree.path());
+    let root = live_guest::external_scratch_root();
+    let session = live_guest::fresh_session_id();
+    let (layer, boot) = live_guest::failed_session_start(worktree.path(), &root, &session);
+    assert!(boot.is_err());
+    let scratch = layer.scratch_path();
+    let session_id = layer.session_id().clone();
+    assert!(
+        agents::microvm::backend::failed_macos_actor_active_for_test(&session_id)
+            .expect("retained worker actor")
+    );
+    let report = agents::microvm::session::stop_failed_worker_launch_for_test(layer)
+        .expect("failed worker cleanup");
+    assert!(report.residue.is_empty());
+    assert!(!scratch.exists());
     assert!(!agents::microvm::backend::stop_failed_macos_boot(&session_id).expect("actor removed"));
 }
 

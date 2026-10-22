@@ -709,7 +709,7 @@ fn stop_worker_state(
     id: &MicroVmSessionId,
     grace: Duration,
 ) -> Result<TeardownReport> {
-    let (backend, guest_residue) = {
+    let (backend, guest_residue, attempted_launch) = {
         let state = lock(state, id)?;
         if state.cleaned {
             let mut report = empty_worker_report(id.clone(), state.scratch_used_bytes);
@@ -718,14 +718,23 @@ fn stop_worker_state(
             }
             return report_result(report);
         }
-        if state.attempted_launch && state.backend.is_none() {
-            return Err(Error::MicroVmTeardown {
-                session_id: id.clone(),
-                residue: vec![residue_item(ResidueKind::VmProcess, id)],
-            });
-        }
-        (state.backend.as_ref().cloned(), state.guest_residue)
+        (state.backend.as_ref().cloned(), state.guest_residue, state.attempted_launch)
     };
+    if attempted_launch && backend.is_none() {
+        #[cfg(target_os = "macos")]
+        super::backend::stop_failed_macos_boot(id).map_err(|_| Error::MicroVmTeardown {
+            session_id: id.clone(),
+            residue: vec![
+                residue_item(ResidueKind::VmProcess, id),
+                residue_item(ResidueKind::Overlay, id),
+            ],
+        })?;
+        #[cfg(not(target_os = "macos"))]
+        return Err(Error::MicroVmTeardown {
+            session_id: id.clone(),
+            residue: vec![residue_item(ResidueKind::VmProcess, id)],
+        });
+    }
     if let Some(backend) = backend {
         if let Err(error) = backend.stop(grace) {
             if guest_residue {
@@ -762,6 +771,21 @@ fn stop_worker_state(
     let mut report = empty_worker_report(id.clone(), lock(state, id)?.scratch_used_bytes);
     report.residue = residue;
     report_result(report)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn stop_failed_worker_launch_for_test(scratch: ScratchLayer) -> Result<TeardownReport> {
+    let id = scratch.session_id().clone();
+    let state = Arc::new(Mutex::new(WorkerVmState {
+        backend: None,
+        scratch: Some(scratch),
+        scratch_used_bytes: None,
+        scratch_usage_failed: false,
+        attempted_launch: true,
+        cleaned: false,
+        guest_residue: false,
+    }));
+    stop_worker_state(&state, &id, DEFAULT_STOP_GRACE)
 }
 
 #[derive(Clone, Copy)]

@@ -99,6 +99,34 @@ pub struct PreviewVmOwnership {
     pub launched: bool,
 }
 
+#[cfg(target_os = "macos")]
+fn stop_failed_preview_actor(session_id: &MicroVmSessionId) -> Result<()> {
+    super::backend::stop_failed_macos_boot(session_id).map_err(|_| Error::MicroVmTeardown {
+        session_id: session_id.clone(),
+        residue: vec![
+            TeardownResidue { kind: ResidueKind::VmProcess, identifier: session_id.to_string() },
+            TeardownResidue { kind: ResidueKind::Overlay, identifier: session_id.to_string() },
+        ],
+    })?;
+    Ok(())
+}
+
+fn discard_failed_preview_launch(scratch: ScratchLayer) -> Result<()> {
+    let session_id = scratch.session_id().clone();
+    #[cfg(target_os = "macos")]
+    stop_failed_preview_actor(&session_id)?;
+    let residue = scratch.discard()?;
+    if !residue.is_empty() {
+        return Err(Error::MicroVmTeardown { session_id, residue });
+    }
+    Ok(())
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn discard_failed_preview_launch_for_test(scratch: ScratchLayer) -> Result<()> {
+    discard_failed_preview_launch(scratch)
+}
+
 pub fn recover_preview_vm(ownership: &PreviewVmOwnership) -> Result<()> {
     let root_path = ownership
         .scratch_path
@@ -137,6 +165,8 @@ pub fn recover_preview_vm(ownership: &PreviewVmOwnership) -> Result<()> {
             });
         }
     }
+    #[cfg(target_os = "macos")]
+    stop_failed_preview_actor(&ownership.session_id)?;
     let scratch = ScratchLayer::reclaim_recorded(&ownership.session_id, &ownership.scratch_path)?;
     if !scratch.is_empty() {
         return Err(Error::MicroVmTeardown {
@@ -319,10 +349,7 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
         let backend = match prepared {
             Ok(backend) => backend,
             Err(error) => {
-                let residue = scratch.discard()?;
-                if !residue.is_empty() {
-                    return Err(Error::MicroVmTeardown { session_id: id, residue });
-                }
+                discard_failed_preview_launch(scratch)?;
                 return Err(error);
             }
         };

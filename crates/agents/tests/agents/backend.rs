@@ -1108,6 +1108,31 @@ fn macos_capture_failure_retries_per_snapshot_key() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn macos_saved_state_absent_or_invalid_uses_keyed_cold_fallback() {
+    use agents::microvm::backend::{
+        SnapshotFallbackReason, VmStartKind, macos_template_saved_state_cache_for_test,
+    };
+
+    let session_id = MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session id");
+    for invalid_file in [false, true] {
+        let (builds, first, repeated, other, published) =
+            macos_template_saved_state_cache_for_test(
+                &session_id,
+                "failed-state",
+                "changed-state",
+                invalid_file,
+            )
+            .expect("saved state fallback");
+        assert_eq!(builds, 2);
+        assert_eq!(first, VmStartKind::ColdBootFallback(SnapshotFallbackReason::CaptureFailed));
+        assert_eq!(repeated, VmStartKind::ColdBootFallback(SnapshotFallbackReason::CaptureFailed));
+        assert_eq!(other, VmStartKind::ColdBoot);
+        assert!(!published);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn macos_same_key_template_captures_are_serialized() {
     use agents::microvm::backend::macos_template_capture_concurrency_for_test;
 

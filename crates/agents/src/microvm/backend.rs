@@ -1124,6 +1124,21 @@ pub fn macos_template_failure_cache_for_test(
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_template_saved_state_cache_for_test(
+    session_id: &MicroVmSessionId,
+    failed_key: &str,
+    other_key: &str,
+    invalid_file: bool,
+) -> Result<(usize, VmStartKind, VmStartKind, VmStartKind, bool)> {
+    super::macos::template_saved_state_cache_for_test(
+        session_id,
+        failed_key,
+        other_key,
+        invalid_file,
+    )
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
 pub fn macos_template_capture_concurrency_for_test(session_id: &MicroVmSessionId) -> Result<usize> {
     super::macos::template_capture_concurrency_for_test(session_id)
 }

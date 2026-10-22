@@ -567,11 +567,11 @@ where
 }
 
 fn template_capture_state(
-    capture: Result<()>,
+    capture: Result<bool>,
     issue: &Option<TemplateCaptureIssue>,
 ) -> Result<TemplateState> {
     let saved = match capture {
-        Ok(()) => true,
+        Ok(saved) => saved,
         Err(Error::MicroVmFailed {
             cause:
                 Some(
@@ -591,6 +591,26 @@ fn template_capture_state(
     } else {
         Ok(TemplateState::Fallback(SnapshotFallbackReason::CaptureFailed))
     }
+}
+
+fn finish_template_capture(
+    capture: Result<bool>,
+    issue: Option<TemplateCaptureIssue>,
+    pending: &Path,
+    snapshot: &Path,
+    session_id: &MicroVmSessionId,
+    boot_trace: &BootTrace,
+) -> Result<TemplateState> {
+    let state = template_capture_state(capture, &issue)?;
+    let valid = matches!(state, TemplateState::Ready { .. });
+    boot_trace.record(BootTraceKind::TemplateCaptureValidated { valid })?;
+    if let Some(issue) = issue {
+        boot_trace.record(BootTraceKind::TemplateCaptureRejected { issue })?;
+    }
+    if !valid {
+        return Ok(state);
+    }
+    publish_template(pending, snapshot, session_id)
 }
 
 #[cfg(feature = "test-support")]
@@ -614,7 +634,7 @@ pub(crate) fn template_failure_cache_for_test(
                 console_tail: Vec::new(),
             }),
         });
-        template_capture_state(capture, &None)
+        template_capture_state(capture.map(|()| true), &None)
     })?;
     let repeated = template_with_cache(&cache, failed_key, session_id, || {
         builds += 1;
@@ -629,6 +649,47 @@ pub(crate) fn template_failure_cache_for_test(
         TemplateState::Fallback(reason) => VmStartKind::ColdBootFallback(reason),
     };
     Ok((builds, kind(first), kind(repeated), kind(other)))
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn template_saved_state_cache_for_test(
+    session_id: &MicroVmSessionId,
+    failed_key: &str,
+    other_key: &str,
+    invalid_file: bool,
+) -> Result<(usize, VmStartKind, VmStartKind, VmStartKind, bool)> {
+    let cache = TemplateFailureCache::new();
+    let root = tempfile::tempdir().map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+    let pending = root.path().join("pending");
+    std::fs::create_dir(&pending).map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+    std::fs::set_permissions(&pending, std::fs::Permissions::from_mode(SNAPSHOT_DIRECTORY_MODE))
+        .map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+    let state_path = pending.join(TEMPLATE_STATE);
+    if invalid_file {
+        File::create(&state_path).map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+    }
+    let snapshot = root.path().join("snapshot");
+    let trace = BootTrace::new(Instant::now(), session_id.clone());
+    let mut builds = 0;
+    let first = template_with_cache(&cache, failed_key, session_id, || {
+        builds += 1;
+        let capture = validate_saved_state(&state_path, session_id);
+        let issue = template_capture_issue(&pending)?;
+        finish_template_capture(capture, issue, &pending, &snapshot, session_id, &trace)
+    })?;
+    let repeated = template_with_cache(&cache, failed_key, session_id, || {
+        builds += 1;
+        Ok(TemplateState::Ready { built_now: true })
+    })?;
+    let other = template_with_cache(&cache, other_key, session_id, || {
+        builds += 1;
+        Ok(TemplateState::Ready { built_now: true })
+    })?;
+    let kind = |state| match state {
+        TemplateState::Ready { .. } => VmStartKind::ColdBoot,
+        TemplateState::Fallback(reason) => VmStartKind::ColdBootFallback(reason),
+    };
+    Ok((builds, kind(first), kind(repeated), kind(other), snapshot.exists()))
 }
 
 #[cfg(feature = "test-support")]
@@ -924,14 +985,13 @@ impl VzActor {
             boot_trace.record(BootTraceKind::TemplateActorReleased)?;
             return Ok(TemplateState::Fallback(SnapshotFallbackReason::Unsupported));
         }
-        let capture = (|| -> Result<()> {
+        let capture = (|| -> Result<bool> {
             actor.operate(VmOperation::Start)?;
             actor.await_guest_ready()?;
             boot_trace.record(BootTraceKind::TemplateGuestReady)?;
             actor.operate(VmOperation::Pause)?;
             boot_trace.record(BootTraceKind::TemplatePaused)?;
-            actor.save_template(&pending.path().join(TEMPLATE_STATE))?;
-            Ok(())
+            actor.save_template(&pending.path().join(TEMPLATE_STATE))
         })();
         if let Err(error) = actor.stop(Duration::ZERO) {
             actor.template_storage = Some(pending);
@@ -944,16 +1004,14 @@ impl VzActor {
         drop(actor);
         boot_trace.record(BootTraceKind::TemplateActorReleased)?;
         let issue = finalized?;
-        let state = template_capture_state(capture, &issue)?;
-        let valid = matches!(state, TemplateState::Ready { .. });
-        boot_trace.record(BootTraceKind::TemplateCaptureValidated { valid })?;
-        if let Some(issue) = issue {
-            boot_trace.record(BootTraceKind::TemplateCaptureRejected { issue })?;
-        }
-        if !valid {
-            return Ok(state);
-        }
-        publish_template(pending.path(), snapshot, plan.session_id())
+        finish_template_capture(
+            capture,
+            issue,
+            pending.path(),
+            snapshot,
+            plan.session_id(),
+            &boot_trace,
+        )
     }
 
     fn operate(&self, operation: VmOperation) -> Result<()> {
@@ -1125,14 +1183,9 @@ impl VzActor {
         Ok(true)
     }
 
-    fn save_template(&self, path: &Path) -> Result<()> {
+    fn save_template(&self, path: &Path) -> Result<bool> {
         self.save(path)?;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(SNAPSHOT_FILE_MODE))
-            .map_err(|_| failure(MicroVmStage::Boot, &self.session_id))?;
-        if !snapshot_file_valid(path)? {
-            return Err(failure(MicroVmStage::Boot, &self.session_id));
-        }
-        Ok(())
+        validate_saved_state(path, &self.session_id)
     }
 
     fn save(&self, path: &Path) -> Result<()> {
@@ -1287,6 +1340,27 @@ fn snapshot_file_valid(path: &Path) -> Result<bool> {
         && metadata.mode() & 0o777 == SNAPSHOT_FILE_MODE
         && metadata.nlink() == SNAPSHOT_FILE_LINKS
         && metadata.len() > 0)
+}
+
+fn validate_saved_state(path: &Path, session_id: &MicroVmSessionId) -> Result<bool> {
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(_) => return Err(refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation)),
+    };
+    if !metadata.is_file()
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.nlink() != SNAPSHOT_FILE_LINKS
+        || metadata.len() == 0
+    {
+        return Ok(false);
+    }
+    match std::fs::set_permissions(path, std::fs::Permissions::from_mode(SNAPSHOT_FILE_MODE)) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(_) => return Err(failure(MicroVmStage::Boot, session_id)),
+    }
+    snapshot_file_valid(path)
 }
 
 fn snapshot_present(path: &Path) -> Result<bool> {

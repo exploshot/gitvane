@@ -21,6 +21,9 @@ LIVE_TESTS = (
     'share::live_guest_share_transfer_times_real_repository_fixture',
     'overlay::live_guest_installed_package_is_absent_after_restart_and_layers_are_discarded',
     'overlay::live_failed_native_session_boot_reaps_the_retained_actor_before_discarding_scratch',
+    'overlay::live_failed_preview_launch_reaps_actor_before_discarding_scratch',
+    'overlay::live_preview_recovery_reaps_retained_actor_before_reclaiming_layer',
+    'overlay::live_failed_worker_launch_reaps_actor_before_discarding_scratch',
     'overlay::live_guest_refuses_writes_beyond_scratch_quota_without_growing_host_file',
     'overlay::killed_native_guest_reconciles_layer_and_inventories_files',
 )

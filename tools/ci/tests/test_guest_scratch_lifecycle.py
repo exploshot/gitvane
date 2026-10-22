@@ -12,7 +12,7 @@ def live_sessions_are_fresh(overlay, share):
     fixed = tuple(str(number) * 32 for number in range(1, 7))
     return (
         not any(value in overlay or value in share for value in fixed)
-        and overlay.count('live_guest::fresh_session_id()') == 7
+        and overlay.count('live_guest::fresh_session_id()') == 10
         and share.count('live_guest::fresh_session_id()') == 2
         and '.env(SESSION_ENV, session.as_str())' in overlay
     )

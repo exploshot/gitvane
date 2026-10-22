@@ -316,7 +316,7 @@ fn selected_codex_subscription_is_limited_to_chatgpt_model_path() {
         },
         &resolver,
     ));
-    assert_eq!(resolver.answers.borrow().len(), 1);
+    assert_eq!(resolver.answers.lock().expect("answers").len(), 1);
 }
 
 #[tokio::test]
@@ -790,7 +790,8 @@ async fn live_egress_uses_pinned_address_and_tls_authority() {
 #[tokio::test]
 async fn stalled_dns_returns_typed_refusal_without_blocking_runtime() {
     let transport = FakeHttpTransport::new(vec![reply(200, None)]);
-    let slow = EgressService::new(policy()).execute(
+    let service = EgressService::new(policy());
+    let slow = service.execute(
         session('a'),
         request(ALLOWED_HOST),
         &[],

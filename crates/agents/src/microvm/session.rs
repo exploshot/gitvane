@@ -1744,17 +1744,7 @@ impl StartupGuard {
                 if profile_exchange_failed {
                     residue.push(residue_step(ResidueKind::Socket, &self.id, PROFILE_RESIDUE));
                 }
-                fail_start(
-                    &self.id,
-                    &self.services,
-                    scratch,
-                    backend.as_ref(),
-                    state,
-                    residue,
-                    self.gateway_issued,
-                    cancelled,
-                )
-                .await
+                self.fail_start(scratch, backend.as_ref(), state, residue, cancelled).await
             }
             None => {
                 let closed = self.services.transport.close(&self.id);
@@ -3626,100 +3616,103 @@ async fn stop_unrecorded(
     discard_unstarted(scratch)
 }
 
-async fn fail_start(
-    id: &MicroVmSessionId,
-    services: &SessionServices,
-    scratch: ScratchLayer,
-    backend: Option<&Arc<BackendHandle>>,
-    state: MicroVmState,
-    mut residue: Vec<TeardownResidue>,
-    gateway_issued: bool,
-    cancelled: bool,
-) -> Result<()> {
-    if gateway_issued && services.gateway.revoke(id).is_err() {
-        residue.push(residue_step(ResidueKind::Socket, id, GATEWAY_RESIDUE));
-    }
-    let transport = Arc::clone(&services.transport);
-    let close = tokio::time::timeout(
-        CONTROL_STOP_SEND_TIMEOUT,
-        tokio::task::spawn_blocking(move || {
-            transport.close_stdin(OUTPUT_SEQUENCE_START + OUTPUT_SEQUENCE_STEP)
-        }),
-    )
-    .await
-    .map_err(|_| failed(MicroVmStage::Stop, id))
-    .and_then(|result| result.map_err(|_| failed(MicroVmStage::Stop, id)))
-    .and_then(|result| result);
-    let stdin_send_failed = close.is_err();
-    let transport_closed = services.transport.close(id).is_ok();
-    if services.records.transition(id.clone(), state, MicroVmState::Failed).await.is_err() {
-        residue.push(residue_item(ResidueKind::Record, id));
-    }
-    if cancelled {
-        residue.push(residue_step(ResidueKind::Record, id, "startup-cancelled"));
-    } else if services
-        .records
-        .transition(id.clone(), MicroVmState::Failed, MicroVmState::Stopping)
+impl StartupGuard {
+    async fn fail_start(
+        self,
+        scratch: ScratchLayer,
+        backend: Option<&Arc<BackendHandle>>,
+        state: MicroVmState,
+        mut residue: Vec<TeardownResidue>,
+        cancelled: bool,
+    ) -> Result<()> {
+        let id = &self.id;
+        let services = &self.services;
+        if self.gateway_issued && services.gateway.revoke(id).is_err() {
+            residue.push(residue_step(ResidueKind::Socket, id, GATEWAY_RESIDUE));
+        }
+        let transport = Arc::clone(&services.transport);
+        let close = tokio::time::timeout(
+            CONTROL_STOP_SEND_TIMEOUT,
+            tokio::task::spawn_blocking(move || {
+                transport.close_stdin(OUTPUT_SEQUENCE_START + OUTPUT_SEQUENCE_STEP)
+            }),
+        )
         .await
-        .is_err()
-    {
-        residue.push(residue_item(ResidueKind::Record, id));
-    }
-    let mut backend_stopped = backend.is_none();
-    #[cfg(target_os = "macos")]
-    if backend.is_none() {
-        let session_id = id.clone();
-        let stopped =
-            tokio::task::spawn_blocking(move || super::macos::stop_failed_boot(&session_id)).await;
-        if !matches!(stopped, Ok(Ok(_))) {
-            backend_stopped = false;
-            residue.push(residue_item(ResidueKind::VmProcess, id));
+        .map_err(|_| failed(MicroVmStage::Stop, id))
+        .and_then(|result| result.map_err(|_| failed(MicroVmStage::Stop, id)))
+        .and_then(|result| result);
+        let stdin_send_failed = close.is_err();
+        let transport_closed = services.transport.close(id).is_ok();
+        if services.records.transition(id.clone(), state, MicroVmState::Failed).await.is_err() {
+            residue.push(residue_item(ResidueKind::Record, id));
         }
-    }
-    if let Some(backend) = backend {
-        let backend = Arc::clone(backend);
-        let stopped = tokio::task::spawn_blocking(move || backend.stop(DEFAULT_STOP_GRACE))
-            .await
-            .map_err(|_| failed(MicroVmStage::Stop, id))
-            .and_then(|result| result);
-        match stopped {
-            Ok(_) => backend_stopped = true,
-            Err(Error::MicroVmTeardown { residue: items, .. }) => {
-                if items.is_empty() {
-                    residue.push(residue_item(ResidueKind::VmProcess, id));
-                } else {
-                    residue.extend(items);
-                }
-            }
-            Err(_) => residue.push(residue_item(ResidueKind::VmProcess, id)),
-        }
-    }
-    if !transport_closed {
-        residue.push(residue_item(ResidueKind::Socket, id));
-    }
-    if !backend_stopped && stdin_send_failed {
-        residue.push(residue_step(ResidueKind::Socket, id, STDIN_RESIDUE));
-    }
-    if backend_stopped {
-        match scratch.discard() {
-            Ok(items) => residue.extend(items),
-            Err(_) => residue.push(residue_item(ResidueKind::Overlay, id)),
-        }
-    } else {
-        residue.push(residue_item(ResidueKind::Overlay, id));
-    }
-    services.records.residue(id.clone(), residue.clone()).await?;
-    if cancelled && residue.len() == CLEAN_CANCELLATION_RESIDUE_COUNT {
-        return Ok(());
-    }
-    if residue.is_empty() && !cancelled {
-        services
+        if cancelled {
+            residue.push(residue_step(ResidueKind::Record, id, "startup-cancelled"));
+        } else if services
             .records
-            .transition(id.clone(), MicroVmState::Stopping, MicroVmState::Stopped)
-            .await?;
-        Ok(())
-    } else {
-        Err(Error::MicroVmTeardown { session_id: id.clone(), residue })
+            .transition(id.clone(), MicroVmState::Failed, MicroVmState::Stopping)
+            .await
+            .is_err()
+        {
+            residue.push(residue_item(ResidueKind::Record, id));
+        }
+        let mut backend_stopped = backend.is_none();
+        #[cfg(target_os = "macos")]
+        if backend.is_none() {
+            let session_id = id.clone();
+            let stopped =
+                tokio::task::spawn_blocking(move || super::macos::stop_failed_boot(&session_id))
+                    .await;
+            if !matches!(stopped, Ok(Ok(_))) {
+                backend_stopped = false;
+                residue.push(residue_item(ResidueKind::VmProcess, id));
+            }
+        }
+        if let Some(backend) = backend {
+            let backend = Arc::clone(backend);
+            let stopped = tokio::task::spawn_blocking(move || backend.stop(DEFAULT_STOP_GRACE))
+                .await
+                .map_err(|_| failed(MicroVmStage::Stop, id))
+                .and_then(|result| result);
+            match stopped {
+                Ok(_) => backend_stopped = true,
+                Err(Error::MicroVmTeardown { residue: items, .. }) => {
+                    if items.is_empty() {
+                        residue.push(residue_item(ResidueKind::VmProcess, id));
+                    } else {
+                        residue.extend(items);
+                    }
+                }
+                Err(_) => residue.push(residue_item(ResidueKind::VmProcess, id)),
+            }
+        }
+        if !transport_closed {
+            residue.push(residue_item(ResidueKind::Socket, id));
+        }
+        if !backend_stopped && stdin_send_failed {
+            residue.push(residue_step(ResidueKind::Socket, id, STDIN_RESIDUE));
+        }
+        if backend_stopped {
+            match scratch.discard() {
+                Ok(items) => residue.extend(items),
+                Err(_) => residue.push(residue_item(ResidueKind::Overlay, id)),
+            }
+        } else {
+            residue.push(residue_item(ResidueKind::Overlay, id));
+        }
+        services.records.residue(id.clone(), residue.clone()).await?;
+        if cancelled && residue.len() == CLEAN_CANCELLATION_RESIDUE_COUNT {
+            return Ok(());
+        }
+        if residue.is_empty() && !cancelled {
+            services
+                .records
+                .transition(id.clone(), MicroVmState::Stopping, MicroVmState::Stopped)
+                .await?;
+            Ok(())
+        } else {
+            Err(Error::MicroVmTeardown { session_id: id.clone(), residue })
+        }
     }
 }
 

@@ -555,7 +555,7 @@ fn session_record_lookup_is_keyed_and_includes_residue() {
     MicroVmRepository::record_microvm_preparing(&mut connection, &new).expect("preparing");
     let residue =
         TeardownResidue { kind: ResidueKind::Overlay, identifier: id.as_str().to_owned() };
-    MicroVmRepository::record_microvm_residue(&mut connection, id, &[residue.clone()])
+    MicroVmRepository::record_microvm_residue(&mut connection, id, std::slice::from_ref(&residue))
         .expect("residue");
     let stored = MicroVmRepository::get_microvm_record(&mut connection, id)
         .expect("lookup")

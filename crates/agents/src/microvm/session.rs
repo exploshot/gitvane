@@ -443,11 +443,9 @@ pub fn forward_worker_events(
             }
         }
         let terminal = matches!(event, SessionEvent::Exited { .. });
-        if terminal {
-            if let Err(error) = await_close() {
-                let _ = sender.blocking_send(Err(error));
-                break;
-            }
+        if terminal && let Err(error) = await_close() {
+            let _ = sender.blocking_send(Err(error));
+            break;
         }
         if sender.blocking_send(Ok(event)).is_err() || terminal {
             break;

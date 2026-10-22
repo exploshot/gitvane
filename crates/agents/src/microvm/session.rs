@@ -1700,6 +1700,8 @@ impl StartupGuard {
         };
         let challenge_error =
             self.challenge.take().and_then(|mut challenge| challenge.remove().err());
+        let gateway_error =
+            if self.gateway_issued { self.services.gateway.revoke(&self.id).err() } else { None };
         let scratch =
             self.scratch.take().ok_or_else(|| failed(MicroVmStage::Reconcile, &self.id))?;
         let backend = self.backend.take();
@@ -1714,6 +1716,9 @@ impl StartupGuard {
                 }
                 closed?;
                 stopped?;
+                if let Some(cleanup_error) = gateway_error {
+                    return Err(error.with_cleanup(cleanup_error));
+                }
                 return Err(error);
             }
         };
@@ -1726,6 +1731,9 @@ impl StartupGuard {
                 let mut residue = Vec::new();
                 if challenge_error.is_some() {
                     residue.push(residue_step(ResidueKind::Mount, &self.id, "share-challenge"));
+                }
+                if gateway_error.is_some() {
+                    residue.push(residue_step(ResidueKind::Socket, &self.id, GATEWAY_RESIDUE));
                 }
                 let profile_exchange_failed =
                     if let (Some(cli), Some(nonce)) = (&self.profile_cli, self.profile_nonce) {
@@ -1750,7 +1758,11 @@ impl StartupGuard {
                 let closed = self.services.transport.close(&self.id);
                 let stopped = stop_unrecorded(&self.id, backend, scratch).await;
                 closed?;
-                stopped
+                stopped?;
+                if let Some(error) = gateway_error {
+                    return Err(error);
+                }
+                Ok(())
             }
         };
         if let Some(error) = challenge_error {
@@ -3627,9 +3639,6 @@ impl StartupGuard {
     ) -> Result<()> {
         let id = &self.id;
         let services = &self.services;
-        if self.gateway_issued && services.gateway.revoke(id).is_err() {
-            residue.push(residue_step(ResidueKind::Socket, id, GATEWAY_RESIDUE));
-        }
         let transport = Arc::clone(&services.transport);
         let close = tokio::time::timeout(
             CONTROL_STOP_SEND_TIMEOUT,

@@ -2229,8 +2229,15 @@ struct FakeRecords {
     log: Log,
     failure: Option<Failure>,
     records: Arc<Mutex<Vec<MicroVmRecord>>>,
+    unsettled_result: Arc<Mutex<Option<UnsettledResult>>>,
     worktree_path: PathBuf,
     resume_record: Arc<Notify>,
+}
+
+#[derive(Clone, Copy)]
+enum UnsettledResult {
+    Error,
+    Empty,
 }
 
 impl SessionRecords for FakeRecords {
@@ -2342,7 +2349,18 @@ impl SessionRecords for FakeRecords {
 
     fn unsettled(&self) -> SessionFuture<Vec<MicroVmRecord>> {
         let records = Arc::clone(&self.records);
-        Box::pin(async move { Ok(records.lock().expect("records").clone()) })
+        let unsettled_result = Arc::clone(&self.unsettled_result);
+        Box::pin(async move {
+            match *unsettled_result.lock().expect("unsettled result") {
+                Some(UnsettledResult::Error) => Err(Error::MicroVmFailed {
+                    stage: MicroVmStage::Reconcile,
+                    session_id: session_id(),
+                    cause: None,
+                }),
+                Some(UnsettledResult::Empty) => Ok(Vec::new()),
+                None => Ok(records.lock().expect("records").clone()),
+            }
+        })
     }
 }
 
@@ -2999,6 +3017,7 @@ struct Fixture {
     change_before_restore: Arc<Mutex<Option<RestoreCacheChange>>>,
     change_after_restore: LateRestoreChange,
     records: Arc<Mutex<Vec<MicroVmRecord>>>,
+    unsettled_result: Arc<Mutex<Option<UnsettledResult>>>,
     profile_frames: Arc<Mutex<Vec<Vec<u8>>>>,
     egress_replies: EgressReplies,
     doorbell_requests: Arc<Mutex<Vec<Vec<u8>>>>,
@@ -3235,6 +3254,7 @@ impl Fixture {
         let change_before_restore = Arc::new(Mutex::new(None));
         let change_after_restore = Arc::new(Mutex::new(None));
         let records = Arc::new(Mutex::new(Vec::new()));
+        let unsettled_result = Arc::new(Mutex::new(None));
         let profile_frames = Arc::new(Mutex::new(Vec::new()));
         let egress_replies = Arc::new(Mutex::new(Vec::new()));
         let doorbell_requests = Arc::new(Mutex::new(Vec::new()));
@@ -3282,6 +3302,7 @@ impl Fixture {
             log: Arc::clone(&log),
             failure,
             records: Arc::clone(&records),
+            unsettled_result: Arc::clone(&unsettled_result),
             worktree_path: worktree.canonical_path.clone(),
             resume_record: Arc::clone(&resume_record),
         });
@@ -3323,6 +3344,7 @@ impl Fixture {
             change_before_restore,
             change_after_restore,
             records,
+            unsettled_result,
             profile_frames,
             egress_replies,
             doorbell_requests,
@@ -4431,6 +4453,29 @@ async fn selected_cli_profile_bad_ack_refuses_ready() {
     assert_eq!(records.len(), 1);
     assert_ne!(records[0].session.state, MicroVmState::Ready);
     assert!(records[0].oauth_revoked_at_ms.is_some());
+}
+
+#[tokio::test]
+async fn startup_revokes_gateway_when_unsettled_lookup_fails_or_misses_record() {
+    for unsettled_result in [UnsettledResult::Error, UnsettledResult::Empty] {
+        let mut fixture = Fixture::new(Some(Failure::BadProfileAck));
+        fixture.spec = fixture.spec.with_selected_cli_profile(
+            SelectedCliProfile::new("selected-cli".to_owned(), b"test-oauth".to_vec())
+                .expect("profile"),
+        );
+        *fixture.unsettled_result.lock().expect("unsettled result") = Some(unsettled_result);
+        let result = MicroVmSession::start(fixture.spec, fixture.services).await;
+        assert!(result.is_err());
+        let log = fixture.log.lock().expect("log");
+        let issued = log.iter().position(|entry| *entry == "issue").expect("issued gateway");
+        let revoked = log.iter().position(|entry| *entry == "revoke").expect("revoked gateway");
+        let stopped = log.iter().position(|entry| *entry == "backend_stop").expect("stopped vm");
+        assert_eq!(log.iter().filter(|entry| **entry == "issue").count(), 1);
+        assert_eq!(log.iter().filter(|entry| **entry == "revoke").count(), 1);
+        assert!(issued < revoked);
+        assert!(revoked < stopped);
+        assert_eq!(fixture.records.lock().expect("records").len(), 1);
+    }
 }
 
 #[tokio::test]
@@ -8090,6 +8135,7 @@ async fn macos_sql_start_reaches_launch_and_cleans_pre_gateway_failure() {
         let log = fixture.log.lock().expect("log");
         assert!(log.contains(&"launch"));
         assert!(!log.contains(&"issue"));
+        assert!(!log.contains(&"revoke"));
     }
     let records = sql.list_unsettled_microvms().await.expect("recorded session");
     assert_eq!(records.len(), 0);

@@ -4,7 +4,7 @@ use std::net::ToSocketAddrs;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::pin::Pin;
 use std::sync::{
-    Arc,
+    Arc, OnceLock,
     atomic::{AtomicBool, Ordering},
 };
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -21,7 +21,7 @@ use shared_types::account_registry::{
 };
 use shared_types::microvm::MAX_EGRESS_HOST_BYTES;
 use shared_types::provider::{ProviderProfile, ProviderTokenKind};
-use tokio::sync::mpsc;
+use tokio::sync::{Semaphore, mpsc};
 
 use crate::contract::auth::{
     ApiCredentialStore, AuthScheme, BoundCredential, GITLAB_PRIVATE_TOKEN_HEADER,
@@ -69,6 +69,8 @@ const REDIRECT_STATUSES: &[u16] = &[301, 302, 303, 307, 308];
 const INVALID_EVENT_HOST: &str = "<invalid>";
 const MAX_DNS_LABEL_BYTES: usize = 63;
 const DNS_RESOLUTION_TIMEOUT: Duration = Duration::from_secs(2);
+pub const MAX_CONCURRENT_DNS_RESOLUTIONS: usize = 16;
+static DNS_RESOLUTION_PERMITS: OnceLock<Arc<Semaphore>> = OnceLock::new();
 const DNS_POLICY_PROBE_ADDRESS: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
 const IPV6_GLOBAL_UNICAST_MASK: u16 = 0xe000;
 const IPV6_GLOBAL_UNICAST_PREFIX: u16 = 0x2000;
@@ -646,10 +648,20 @@ async fn resolve_with_deadline<R: Resolver + ?Sized>(
     host: &str,
     unavailable: EgressRefusal,
 ) -> std::result::Result<Vec<IpAddr>, EgressRefusal> {
+    let deadline = tokio::time::Instant::now() + DNS_RESOLUTION_TIMEOUT;
+    let permits = DNS_RESOLUTION_PERMITS
+        .get_or_init(|| Arc::new(Semaphore::new(MAX_CONCURRENT_DNS_RESOLUTIONS)));
+    let permit = tokio::time::timeout_at(deadline, Arc::clone(permits).acquire_owned())
+        .await
+        .map_err(|_| EgressRefusal::ResolutionTimedOut)?
+        .map_err(|_| EgressRefusal::ResolutionTimedOut)?;
     let worker = resolver.duplicate();
     let host = host.to_owned();
-    let task = tokio::task::spawn_blocking(move || worker.resolve(&host));
-    match tokio::time::timeout(DNS_RESOLUTION_TIMEOUT, task).await {
+    let task = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        worker.resolve(&host)
+    });
+    match tokio::time::timeout_at(deadline, task).await {
         Ok(Ok(Ok(answers))) => Ok(answers),
         Ok(Ok(Err(_))) | Ok(Err(_)) => Err(unavailable),
         Err(_) => Err(EgressRefusal::ResolutionTimedOut),

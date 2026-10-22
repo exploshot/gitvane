@@ -253,11 +253,6 @@ def serve_client(client, bridge):
         if len(encoded) > MAX_REQUEST_PAYLOAD:
             raise ValueError("egress request too large")
     except (OSError, ValueError, json.JSONDecodeError):
-        try:
-            sequence, _ = bridge.submit(b"")
-            bridge.finish(sequence, False)
-        except (OSError, ValueError):
-            bridge.fail()
         return
     sequence, mailbox = bridge.submit(encoded)
     client.settimeout(FIRST_REPLY_TIMEOUT_SECONDS)

@@ -2955,16 +2955,8 @@ async fn monitor(inner: Arc<SessionInner>) {
                 }
             }
             result = refusals.join_next(), if !refusals.is_empty() => {
-                match result {
-                    Some(Ok(Ok(()))) => {}
-                    Some(Ok(Err(error @ Error::MicroVmRefused { reason: MicroVmRefusal::EgressSocketStalled, .. }))) => {
-                        if let Err(event_error) = inner.emit_socket_stalled() {
-                            break Err(error.with_cleanup(event_error));
-                        }
-                        break Err(error);
-                    }
-                    Some(Ok(Err(error))) => break Err(error),
-                    Some(Err(_)) | None => break Err(failed(MicroVmStage::Egress, &inner.description.session_id)),
+                if let Err(error) = complete_egress_refusal(&inner, result) {
+                    break Err(error);
                 }
             }
             frame = inner.services.transport.next() => {
@@ -3001,28 +2993,26 @@ async fn monitor(inner: Arc<SessionInner>) {
                             }
                         } else if validation.is_ok() {
                             if refusals.len() >= MAX_PENDING_EGRESS_REFUSALS {
-                                let error = refused(MicroVmStage::Egress, MicroVmRefusal::EgressSocketStalled);
-                                match inner.emit_socket_stalled() {
-                                    Ok(()) => Err(error),
-                                    Err(event_error) => Err(error.with_cleanup(event_error)),
+                                let completed = refusals.join_next().await;
+                                if let Err(error) = complete_egress_refusal(&inner, completed) {
+                                    break Err(error);
                                 }
-                            } else {
-                                let refusal_inner = Arc::clone(&inner);
-                                let request_id = frame.sequence();
-                                refusals.spawn(async move {
-                                    refusal_inner.emit_egress(GatewayEgressDecision {
-                                        host: EgressHost::try_from("<invalid>".to_owned())?,
-                                        verdict: GatewayEgressVerdict::Denied(EgressDenyReason::FlowLimit),
-                                    }).await?;
-                                    send_egress_response(
-                                        &refusal_inner,
-                                        request_id,
-                                        Err(failed(MicroVmStage::Egress, &refusal_inner.description.session_id)),
-                                        &EgressFlow::new(EGRESS_ERROR_REPLY_CREDITS),
-                                    ).await
-                                });
-                                Ok(())
                             }
+                            let refusal_inner = Arc::clone(&inner);
+                            let request_id = frame.sequence();
+                            refusals.spawn(async move {
+                                refusal_inner.emit_egress(GatewayEgressDecision {
+                                    host: EgressHost::try_from("<invalid>".to_owned())?,
+                                    verdict: GatewayEgressVerdict::Denied(EgressDenyReason::FlowLimit),
+                                }).await?;
+                                send_egress_response(
+                                    &refusal_inner,
+                                    request_id,
+                                    Err(failed(MicroVmStage::Egress, &refusal_inner.description.session_id)),
+                                    &EgressFlow::new(EGRESS_ERROR_REPLY_CREDITS),
+                                ).await
+                            });
+                            Ok(())
                         } else {
                             validation
                         }
@@ -3050,6 +3040,23 @@ async fn monitor(inner: Arc<SessionInner>) {
         Err(_) => true,
     };
     let _ = stop_inner_with_failure(&inner, DEFAULT_STOP_GRACE, failure).await;
+}
+
+fn complete_egress_refusal(
+    inner: &SessionInner,
+    result: Option<std::result::Result<Result<()>, tokio::task::JoinError>>,
+) -> Result<()> {
+    match result {
+        Some(Ok(Ok(()))) => Ok(()),
+        Some(Ok(Err(
+            error @ Error::MicroVmRefused { reason: MicroVmRefusal::EgressSocketStalled, .. },
+        ))) => match inner.emit_socket_stalled() {
+            Ok(()) => Err(error),
+            Err(event_error) => Err(error.with_cleanup(event_error)),
+        },
+        Some(Ok(Err(error))) => Err(error),
+        Some(Err(_)) | None => Err(failed(MicroVmStage::Egress, &inner.description.session_id)),
+    }
 }
 
 struct EgressFlow {

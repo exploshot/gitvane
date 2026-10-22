@@ -2,6 +2,7 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc as sync_mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -9,8 +10,8 @@ use std::time::Duration;
 use providers::egress::{
     AllowedHost, Connector, CredentialAttachment, EgressBody, EgressDecision, EgressMethod,
     EgressPolicy, EgressProxy, EgressRefusal, EgressRequest, EgressService, Gateway, HttpFuture,
-    HttpResponse, HttpTransport, MAX_EGRESS_EVENTS, NoCredentials, PinnedDestination,
-    PinnedHttpsTransport, ProfileCredentials, Resolver, egress_timeout_contract,
+    HttpResponse, HttpTransport, MAX_CONCURRENT_DNS_RESOLUTIONS, MAX_EGRESS_EVENTS, NoCredentials,
+    PinnedDestination, PinnedHttpsTransport, ProfileCredentials, Resolver, egress_timeout_contract,
     receive_upstream_response,
 };
 use providers::model_lanes::{ModelKeychain, ModelSecret};
@@ -516,6 +517,29 @@ impl Resolver for SlowResolver {
     }
 }
 
+#[derive(Clone)]
+struct BlockingResolver {
+    active: Arc<AtomicUsize>,
+    peak: Arc<AtomicUsize>,
+    release: Arc<AtomicBool>,
+}
+
+impl Resolver for BlockingResolver {
+    fn resolve(&self, _host: &str) -> Result<Vec<IpAddr>> {
+        let active = self.active.fetch_add(1, Ordering::AcqRel) + 1;
+        self.peak.fetch_max(active, Ordering::AcqRel);
+        while !self.release.load(Ordering::Acquire) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        self.active.fetch_sub(1, Ordering::AcqRel);
+        Ok(vec![PUBLIC_V4.parse().expect("public address")])
+    }
+
+    fn duplicate(&self) -> Arc<dyn Resolver + Send + Sync> {
+        Arc::new(self.clone())
+    }
+}
+
 impl FakeResolver {
     fn new(addresses: &[&str]) -> Self {
         Self {
@@ -828,6 +852,52 @@ async fn stalled_dns_returns_typed_refusal_without_blocking_runtime() {
         .await
         .expect("quick exchange");
     assert_eq!(quick.response.expect("quick response").status, 200);
+}
+
+#[tokio::test]
+async fn concurrent_dns_resolvers_are_bounded_while_workers_block() {
+    const START_WAIT: Duration = Duration::from_millis(300);
+    let request_count = MAX_CONCURRENT_DNS_RESOLUTIONS + 1;
+    let resolver = BlockingResolver {
+        active: Arc::new(AtomicUsize::new(0)),
+        peak: Arc::new(AtomicUsize::new(0)),
+        release: Arc::new(AtomicBool::new(false)),
+    };
+    let barrier = Arc::new(tokio::sync::Barrier::new(request_count + 1));
+    let mut requests = tokio::task::JoinSet::new();
+    for _ in 0..request_count {
+        let resolver = resolver.clone();
+        let barrier = Arc::clone(&barrier);
+        requests.spawn(async move {
+            barrier.wait().await;
+            let transport = FakeHttpTransport::new(vec![reply(200, None)]);
+            let exchange = EgressService::new(policy())
+                .execute(
+                    session('a'),
+                    request(ALLOWED_HOST),
+                    &[],
+                    &resolver,
+                    &transport,
+                    &NoCredentials,
+                )
+                .await
+                .expect("exchange");
+            assert_eq!(exchange.response.expect("response").status, 200);
+        });
+    }
+    barrier.wait().await;
+    tokio::time::sleep(START_WAIT).await;
+    let peak = resolver.peak.load(Ordering::Acquire);
+    resolver.release.store(true, Ordering::Release);
+    let mut completed = 0;
+    while let Some(result) = requests.join_next().await {
+        result.expect("request");
+        completed += 1;
+    }
+    assert_eq!(completed, request_count);
+    assert!(peak > 0);
+    assert!(peak <= MAX_CONCURRENT_DNS_RESOLUTIONS);
+    assert_eq!(resolver.active.load(Ordering::Acquire), 0);
 }
 
 #[tokio::test]

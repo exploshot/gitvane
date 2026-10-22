@@ -39,6 +39,46 @@ fn agent_host_approval_digest_tracks_the_set_and_rejects_invalid_hosts() {
             .is_err()
     );
 }
+
+#[test]
+fn host_approval_does_not_require_a_guest_base_view() {
+    const HOST: &str = "api.example.test";
+    let (directory, repository) = fixture();
+    let revision = commit(
+        &repository,
+        &[(AGENT_CONFIG_PATH, "schema_version: 2\nnetwork:\n  agent:\n    - api.example.test\n")],
+    );
+    let data = tempfile::tempdir().expect("app data");
+    let approval_store = store::open_app_sql_store(data.path()).expect("approval store");
+    let path = directory.path().to_str().expect("repository path");
+    let proposal = workspace_runtime::agent_environment::agent_host_approval_status(
+        path,
+        &revision,
+        REPOSITORY_ID,
+        data.path(),
+        &approval_store,
+    )
+    .expect("host proposal");
+    assert!(proposal.configured);
+    assert_eq!(proposal.hosts, vec![HOST.to_owned()]);
+    assert!(!proposal.approved);
+    let digest = proposal.host_set_digest.expect("host digest");
+    let approved = workspace_runtime::agent_environment::approve_agent_host_set(
+        path,
+        &revision,
+        REPOSITORY_ID,
+        data.path(),
+        &approval_store,
+        &digest,
+    )
+    .expect("approval");
+    assert!(approved.approved);
+    assert_eq!(approved.host_set_digest.as_deref(), Some(digest.as_str()));
+    assert!(
+        store::agent_egress_hosts_approved(&approval_store, REPOSITORY_ID, &digest)
+            .expect("persisted approval")
+    );
+}
 const TEST_KERNEL: &[u8] = b"kernel";
 const TEST_DISK: &[u8] = b"disk";
 const TEST_LAYER: &[u8] = b"rust-toolchain";

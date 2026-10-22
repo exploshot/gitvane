@@ -330,7 +330,8 @@ impl SessionGateway for ProviderSessionGateway {
 
 fn host_pattern_matches(pattern: &str, host: &str) -> bool {
     if let Some(suffix) = pattern.strip_prefix("*.") {
-        host.strip_suffix(suffix).is_some_and(|prefix| prefix.len() > 1 && prefix.ends_with('.'))
+        host.split_once('.')
+            .is_some_and(|(label, remainder)| !label.is_empty() && remainder == suffix)
     } else {
         pattern == host
     }

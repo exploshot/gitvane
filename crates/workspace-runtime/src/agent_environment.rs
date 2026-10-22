@@ -368,10 +368,10 @@ pub fn agent_host_approval_status(
     repository_path: &str,
     revision: &str,
     repository_id: &str,
-    data_dir: &Path,
+    _data_dir: &Path,
     approval_store: &store::SqlStore,
 ) -> Result<AgentHostApprovalStatus> {
-    let plan = runtime_environment_plan(repository_path, revision, repository_id, data_dir)?;
+    let plan = agent_environment_at_revision(repository_path, revision, repository_id)?;
     let Some(plan) = plan else {
         return Ok(AgentHostApprovalStatus {
             configured: false,
@@ -409,7 +409,7 @@ pub fn approve_agent_host_set(
         return Err(Error::AgentRun { reason: AgentRunError::EnvironmentNetworkApprovalMismatch });
     }
     store::approve_agent_egress_hosts(approval_store, repository_id, expected_digest)?;
-    agent_host_approval_status(repository_path, revision, repository_id, data_dir, approval_store)
+    Ok(AgentHostApprovalStatus { approved: true, ..proposal })
 }
 
 pub fn snapshot_key(

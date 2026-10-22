@@ -6016,7 +6016,7 @@ async fn pending_egress_does_not_suspend_backend_exit_monitoring() {
 }
 
 #[tokio::test]
-async fn ninth_egress_flow_reports_refusal_and_stalled_reply_does_not_block_exit() {
+async fn excess_egress_flows_report_refusals_and_only_stalled_replies_stop_session() {
     const FLOW_CAPACITY: usize = 8;
     const EXIT_DEADLINE: Duration = Duration::from_millis(500);
     const STALL_DEADLINE: Duration = Duration::from_secs(3);
@@ -6028,15 +6028,18 @@ async fn ninth_egress_flow_reports_refusal_and_stalled_reply_does_not_block_exit
         "body": [],
     }))
     .expect("request");
-    for (count, early_backend_exit) in
-        [(FLOW_CAPACITY, true), (FLOW_CAPACITY + 1, true), (FLOW_CAPACITY + 1, false)]
-    {
+    for (count, early_backend_exit, block_writes) in [
+        (FLOW_CAPACITY, true, true),
+        (FLOW_CAPACITY + 1, true, true),
+        (FLOW_CAPACITY + 1, false, true),
+        (FLOW_CAPACITY + 2, true, false),
+    ] {
         let payloads = (0..count)
             .map(|_| egress_json_with_credit(payload.clone(), TEST_EGRESS_MAILBOX_CREDITS))
             .collect();
         let fixture =
             Fixture::new_with_egress_payloads(None, 0, OUTPUT_BYTES, Vec::new(), payloads);
-        fixture.egress_write_blocked.store(true, Ordering::Release);
+        fixture.egress_write_blocked.store(block_writes, Ordering::Release);
         let services = SessionServices::new(
             Arc::clone(&fixture.backend_service),
             Arc::clone(&fixture.record_service),
@@ -6051,9 +6054,7 @@ async fn ninth_egress_flow_reports_refusal_and_stalled_reply_does_not_block_exit
         let (session, mut events) =
             MicroVmSession::start(fixture.spec, services).await.expect("start");
         tokio::time::timeout(EXIT_DEADLINE, drained.notified()).await.expect("requests consumed");
-        if count == FLOW_CAPACITY {
-            assert!(events.try_recv().is_err());
-        } else {
+        for _ in FLOW_CAPACITY..count {
             let refusal = tokio::time::timeout(EXIT_DEADLINE, events.recv())
                 .await
                 .expect("refusal deadline")
@@ -6062,6 +6063,9 @@ async fn ninth_egress_flow_reports_refusal_and_stalled_reply_does_not_block_exit
                 refusal,
                 SessionEvent::EgressDenied { reason: EgressDenyReason::FlowLimit, .. }
             ));
+        }
+        if count == FLOW_CAPACITY {
+            assert!(events.try_recv().is_err());
         }
         if early_backend_exit {
             early_exit.store(true, Ordering::Release);

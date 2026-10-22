@@ -25,6 +25,8 @@ const NONCE_BYTES: usize = 32;
 const REPOSITORY_ID: &str = "egress-test-repository";
 const PACKAGE_HOST: &str = "registry.npmjs.org";
 const PACKAGE_URL: &str = "https://registry.npmjs.org/gitvane";
+const DEEP_PACKAGE_URL: &str = "https://deep.registry.npmjs.org/gitvane";
+const PACKAGE_WILDCARD: &str = "*.npmjs.org";
 const PUBLIC_ADDRESS: &str = "8.8.8.8";
 
 #[derive(Clone)]
@@ -109,12 +111,26 @@ async fn repository_host_set_requires_durable_digest_approval_before_egress() {
     let changed = vec![PACKAGE_HOST.to_owned(), "attacker.example.org".to_owned()];
     gateway.switch_policy(&session, REPOSITORY_ID, &changed, true).expect("changed policy");
     let refused = gateway
-        .request(session, nonce, EGRESS_REVISION, package_request(&capability))
+        .request(session.clone(), nonce, EGRESS_REVISION, package_request(&capability))
         .await
         .expect("changed decision");
     assert!(matches!(refused.decisions.as_slice(), [decision] if matches!(
         &decision.verdict,
         GatewayEgressVerdict::Denied(EgressDenyReason::HostApprovalRequired)
+    )));
+    assert_eq!(calls.load(Ordering::Acquire), 2);
+    gateway
+        .switch_policy(&session, REPOSITORY_ID, &[PACKAGE_WILDCARD.to_owned()], true)
+        .expect("wildcard policy");
+    let mut deep_request = package_request(&capability);
+    deep_request.url = DEEP_PACKAGE_URL.to_owned();
+    let deep = gateway
+        .request(session, nonce, EGRESS_REVISION, deep_request)
+        .await
+        .expect("deep decision");
+    assert!(matches!(deep.decisions.as_slice(), [decision] if matches!(
+        &decision.verdict,
+        GatewayEgressVerdict::Denied(EgressDenyReason::HostNotAllowed)
     )));
     assert_eq!(calls.load(Ordering::Acquire), 2);
 }

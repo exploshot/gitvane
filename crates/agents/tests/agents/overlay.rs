@@ -608,7 +608,11 @@ fn live_preview_recovery_reaps_retained_actor_before_reclaiming_layer() {
     assert!(boot.is_err());
     let session_id = layer.session_id().clone();
     let scratch = layer.scratch_path();
-    let share = root.path().join(format!("gitvane-preview-{}", session_id.as_str()));
+    let share = scratch
+        .parent()
+        .and_then(Path::parent)
+        .expect("scratch root")
+        .join(format!("gitvane-preview-{}", session_id.as_str()));
     fs::create_dir(&share).expect("preview share");
     fs::set_permissions(&share, fs::Permissions::from_mode(0o700)).expect("share permissions");
     let ownership = PreviewVmOwnership {

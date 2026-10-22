@@ -1164,10 +1164,11 @@ pub fn macos_virtualization_entitlement_enabled_for_test(document: &[u8]) -> boo
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]
 pub fn macos_signed_virtualization_entitlement_enabled_for_test(
-    success: bool,
+    verified: bool,
+    displayed: bool,
     document: &[u8],
 ) -> bool {
-    super::macos::signed_virtualization_entitlement_enabled(success, document)
+    super::macos::signed_virtualization_entitlement_enabled(verified, displayed, document)
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]

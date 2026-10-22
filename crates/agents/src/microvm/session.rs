@@ -328,6 +328,13 @@ fn read_worker_events(
             protocol.next(&mut reader, deadline)
         },
         || {
+            let mut stream = lock(&stream, &id)?;
+            let descriptor = guest_stream_descriptor(&**stream)
+                .ok_or_else(|| failed(MicroVmStage::Stream, &id))?;
+            let mut reader = DeadlineVmReader { stream: &mut **stream, descriptor, deadline };
+            task_protocol::await_close(&mut reader, deadline)
+        },
+        || {
             lock(&state, &id)?.guest_residue = true;
             Ok(())
         },
@@ -413,6 +420,7 @@ pub fn read_output_ready_bounded(
 
 pub fn forward_worker_events(
     mut read: impl FnMut() -> Result<(SessionEvent, bool)>,
+    mut await_close: impl FnMut() -> Result<()>,
     mut mark_residue: impl FnMut() -> Result<()>,
     sender: mpsc::Sender<Result<SessionEvent>>,
 ) {
@@ -435,6 +443,12 @@ pub fn forward_worker_events(
             }
         }
         let terminal = matches!(event, SessionEvent::Exited { .. });
+        if terminal {
+            if let Err(error) = await_close() {
+                let _ = sender.blocking_send(Err(error));
+                break;
+            }
+        }
         if sender.blocking_send(Ok(event)).is_err() || terminal {
             break;
         }

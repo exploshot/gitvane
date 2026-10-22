@@ -1182,8 +1182,9 @@ fn macos_entitlement_requires_true_value() {
     let signed_output = include_bytes!(
         "../../../../tools/benchmarks/microvm/records/macos-vz-2026-10-21-signed-entitlements.stdout"
     );
-    assert!(macos_signed_virtualization_entitlement_enabled_for_test(true, signed_output));
-    assert!(!macos_signed_virtualization_entitlement_enabled_for_test(false, signed_output));
+    assert!(macos_signed_virtualization_entitlement_enabled_for_test(true, true, signed_output));
+    assert!(!macos_signed_virtualization_entitlement_enabled_for_test(false, true, signed_output));
+    assert!(!macos_signed_virtualization_entitlement_enabled_for_test(true, false, signed_output));
     assert!(!macos_virtualization_entitlement_enabled_for_test(
         b"[Dict]\n[Key] com.apple.security.virtualization\n[Value]\n[Bool] false\n"
     ));
@@ -1204,9 +1205,10 @@ fn macos_entitlement_requires_true_value() {
     assert!(source.contains("const CODESIGN_PATH: &str = \"/usr/bin/codesign\""));
     assert!(source.contains("Command::new(SYSCTL_PATH)"));
     assert!(source.contains("Command::new(CODESIGN_PATH)"));
-    assert!(source.contains(
-        "signed_virtualization_entitlement_enabled(entitlement.status.success(), &entitlement.stdout)"
-    ));
+    assert!(source.contains(".args([\"--verify\", \"--strict\"])"));
+    assert!(
+        source.contains("verification.status.success(),\n        entitlement.status.success(),")
+    );
     let live_guest = include_str!("../../../../tools/benchmarks/microvm/live_guest.rs");
     let preflight = live_guest.find("check_macos_virtualization_entitlement()").expect("preflight");
     let scratch = live_guest.find("ScratchLayer::create(").expect("scratch create");

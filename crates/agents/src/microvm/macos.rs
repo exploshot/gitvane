@@ -115,8 +115,12 @@ pub(crate) fn virtualization_entitlement_enabled(document: &[u8]) -> bool {
     enabled == Some(true)
 }
 
-pub(crate) fn signed_virtualization_entitlement_enabled(success: bool, document: &[u8]) -> bool {
-    success && virtualization_entitlement_enabled(document)
+pub(crate) fn signed_virtualization_entitlement_enabled(
+    verified: bool,
+    displayed: bool,
+    document: &[u8],
+) -> bool {
+    verified && displayed && virtualization_entitlement_enabled(document)
 }
 
 pub(crate) fn check_virtualization_entitlement() -> Result<()> {
@@ -129,13 +133,24 @@ pub(crate) fn check_virtualization_entitlement() -> Result<()> {
     }
     let executable = std::env::current_exe()
         .map_err(|_| refusal(MicroVmStage::Preflight, MicroVmRefusal::MissingEntitlement))?;
+    let verification = Command::new(CODESIGN_PATH)
+        .args(["--verify", "--strict"])
+        .arg(&executable)
+        .output()
+        .map_err(|_| refusal(MicroVmStage::Preflight, MicroVmRefusal::MissingEntitlement))?;
+    if !verification.status.success() {
+        return Err(refusal(MicroVmStage::Preflight, MicroVmRefusal::MissingEntitlement));
+    }
     let entitlement = Command::new(CODESIGN_PATH)
         .args(["-d", "--entitlements", "-"])
         .arg(executable)
         .output()
         .map_err(|_| refusal(MicroVmStage::Preflight, MicroVmRefusal::MissingEntitlement))?;
-    if !signed_virtualization_entitlement_enabled(entitlement.status.success(), &entitlement.stdout)
-    {
+    if !signed_virtualization_entitlement_enabled(
+        verification.status.success(),
+        entitlement.status.success(),
+        &entitlement.stdout,
+    ) {
         return Err(refusal(MicroVmStage::Preflight, MicroVmRefusal::MissingEntitlement));
     }
     Ok(())

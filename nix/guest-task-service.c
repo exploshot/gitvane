@@ -57,6 +57,7 @@
 #define TIMEOUT_FRAME_KIND 5
 #define EXIT_FRAME_KIND 3
 #define EXIT_FRAME_BYTES 6
+#define TASK_CLEANUP_FAILURE_MARKER 0
 #define ACK_FRAME "ACK1"
 #define ACK_FRAME_BYTES (sizeof(ACK_FRAME) - 1)
 #define UNAVAILABLE_FRAME "UNA1"
@@ -2460,6 +2461,15 @@ static int send_output_ready(int channel, const uint8_t *registration,
     return send_frame(channel, frame, sizeof(frame), deadline_ms);
 }
 
+static int signal_task_failure(int channel)
+{
+    uint8_t failure = TASK_CLEANUP_FAILURE_MARKER;
+    ssize_t sent;
+    do { sent = send(channel, &failure, sizeof(failure), MSG_NOSIGNAL); }
+    while (sent < 0 && errno == EINTR);
+    return sent == (ssize_t)sizeof(failure) ? 0 : -1;
+}
+
 static int serve_listener(int listener)
 {
     report_step("listening");
@@ -2474,15 +2484,30 @@ static int serve_listener(int listener)
     struct profile_state profile = { .directory = -1 };
     for (;;) {
         if (active != 0) {
-            pid_t reaped = waitpid(active, NULL, WNOHANG);
+            int status;
+            pid_t reaped = waitpid(active, &status, WNOHANG);
             if (reaped == active) {
                 active = 0; expire_profile(&profile);
-                if (active_channel >= 0) { close(active_channel); active_channel = -1; }
                 if (input_channel >= 0) { close(input_channel); input_channel = -1; }
                 pending_length = 0; pending_closed = 0;
-                if (recover_agent_overlays() != 0) { close(listener); return 1; }
+                int recovered = recover_agent_overlays();
+                int completed = WIFEXITED(status) && WEXITSTATUS(status) == 0
+                    && recovered == 0;
+                if (active_channel >= 0) {
+                    if (!completed && signal_task_failure(active_channel) != 0) {
+                        close(active_channel); close(listener); return 1;
+                    }
+                    close(active_channel); active_channel = -1;
+                }
+                if (recovered != 0) { close(listener); return 1; }
             }
-            else if (reaped < 0 && errno != EINTR) { close(listener); return 1; }
+            else if (reaped < 0 && errno != EINTR) {
+                if (active_channel >= 0) {
+                    signal_task_failure(active_channel);
+                    close(active_channel);
+                }
+                close(listener); return 1;
+            }
         }
         struct pollfd incoming[2] = {
             { .fd = listener, .events = POLLIN },

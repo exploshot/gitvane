@@ -242,7 +242,8 @@ repetitions accompany the per-cycle evidence. Report misses against the plan's
 revision before comparing records in this tree.
 
 The six 2026-10-21 orchestrator records predate these fields. Their
-`historical_gaps` arrays identify host facts and start classifications that
-were never captured. Artifact sizes were matched by digest against staged
-files, and teardown percentiles were derived from the recorded cycles. These
-legacy records are incomplete acceptance evidence.
+`historical_gaps` arrays identify host facts, spawn timings and start
+classifications that were never captured. Available maximum timings were
+derived from the recorded cycles. Artifact sizes were matched by digest
+against staged files, and teardown percentiles were derived from the recorded
+cycles. These legacy records are incomplete acceptance evidence.

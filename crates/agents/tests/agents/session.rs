@@ -1729,6 +1729,7 @@ async fn native_worker_event_burst_retains_exit() {
                 }
             },
             || Ok(()),
+            || Ok(()),
             sender,
         );
     });
@@ -1742,6 +1743,41 @@ async fn native_worker_event_burst_retains_exit() {
     }
     reader.join().expect("reader");
     assert_eq!(received, WORKER_EVENT_BURST + 1);
+}
+
+#[tokio::test]
+async fn native_worker_rejects_terminal_before_guest_channel_close() {
+    let (sender, mut receiver) = tokio::sync::mpsc::channel(WORKER_EVENT_QUEUE_CAPACITY);
+    let reader = std::thread::spawn(move || {
+        forward_worker_events(
+            || {
+                Ok((
+                    SessionEvent::Exited {
+                        sequence: 1,
+                        outcome: GuestExit::Code { code: SUCCESS_EXIT_CODE },
+                    },
+                    false,
+                ))
+            },
+            || {
+                Err(Error::MicroVmRefused {
+                    stage: MicroVmStage::Stream,
+                    reason: MicroVmRefusal::InvalidGuestProtocol,
+                })
+            },
+            || Ok(()),
+            sender,
+        );
+    });
+    assert!(matches!(
+        receiver.recv().await,
+        Some(Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::InvalidGuestProtocol,
+        }))
+    ));
+    assert!(receiver.recv().await.is_none());
+    reader.join().expect("reader");
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

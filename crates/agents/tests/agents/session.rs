@@ -7726,6 +7726,10 @@ fn benchmark_cycles_keep_first_scratch_root_for_template_reuse() {
     assert_eq!(LIVE_CYCLES, 20);
     let first = tempfile::tempdir().expect("first scratch root");
     let second = tempfile::tempdir().expect("second scratch root");
+    fs::set_permissions(first.path(), fs::Permissions::from_mode(PRIVATE_RUNTIME_MODE))
+        .expect("private first scratch root");
+    fs::set_permissions(second.path(), fs::Permissions::from_mode(PRIVATE_RUNTIME_MODE))
+        .expect("private second scratch root");
     let first_root = ScratchRoot::new(first.path().canonicalize().expect("first canonical root"))
         .expect("first scratch");
     let second_root =

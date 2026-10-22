@@ -546,6 +546,26 @@ fn profile_revocation_is_durable_without_persisting_payload() {
 }
 
 #[test]
+fn session_record_lookup_is_keyed_and_includes_residue() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let new = record(&mut connection, 11);
+    let id = &new.session.session_id;
+    assert!(MicroVmRepository::get_microvm_record(&mut connection, id).expect("lookup").is_none());
+    MicroVmRepository::record_microvm_preparing(&mut connection, &new).expect("preparing");
+    let residue =
+        TeardownResidue { kind: ResidueKind::Overlay, identifier: id.as_str().to_owned() };
+    MicroVmRepository::record_microvm_residue(&mut connection, id, &[residue.clone()])
+        .expect("residue");
+    let stored = MicroVmRepository::get_microvm_record(&mut connection, id)
+        .expect("lookup")
+        .expect("session record");
+    assert_eq!(stored.session.state, MicroVmState::Preparing);
+    assert_eq!(stored.scratch_path, new.scratch_path);
+    assert_eq!(stored.residue, vec![residue]);
+}
+
+#[test]
 fn process_identity_is_persisted_before_and_during_boot() {
     let directory = scratch();
     let mut connection = open_in(directory.path());

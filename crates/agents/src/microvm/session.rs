@@ -1279,6 +1279,7 @@ pub trait SessionRecords: Send + Sync {
     fn process_identity(&self, id: MicroVmSessionId, identity: String) -> SessionFuture<()>;
     fn profile_revoked(&self, id: MicroVmSessionId) -> SessionFuture<()>;
     fn residue(&self, id: MicroVmSessionId, items: Vec<TeardownResidue>) -> SessionFuture<()>;
+    fn record(&self, id: MicroVmSessionId) -> SessionFuture<Option<MicroVmRecord>>;
     fn unsettled(&self) -> SessionFuture<Vec<MicroVmRecord>>;
 }
 
@@ -1321,6 +1322,11 @@ impl SessionRecords for SqlSessionRecords {
     fn residue(&self, id: MicroVmSessionId, items: Vec<TeardownResidue>) -> SessionFuture<()> {
         let store = Arc::clone(&self.store);
         Box::pin(async move { store.record_microvm_residue(id, items).await })
+    }
+
+    fn record(&self, id: MicroVmSessionId) -> SessionFuture<Option<MicroVmRecord>> {
+        let store = Arc::clone(&self.store);
+        Box::pin(async move { store.get_microvm_record(id).await })
     }
 
     fn unsettled(&self) -> SessionFuture<Vec<MicroVmRecord>> {
@@ -1706,26 +1712,45 @@ impl StartupGuard {
             self.scratch.take().ok_or_else(|| failed(MicroVmStage::Reconcile, &self.id))?;
         let backend = self.backend.take();
         drop(self.share.take());
-        let records = match self.services.records.unsettled().await {
-            Ok(records) => records,
-            Err(error) => {
-                let closed = self.services.transport.close(&self.id);
-                let stopped = stop_unrecorded(&self.id, backend, scratch).await;
-                if let Some(cleanup_error) = challenge_error {
-                    return Err(cleanup_error);
-                }
-                closed?;
-                stopped?;
-                if let Some(cleanup_error) = gateway_error {
-                    return Err(error.with_cleanup(cleanup_error));
-                }
-                return Err(error);
-            }
+        let (mut state, mut lookup_error) = match self.services.records.unsettled().await {
+            Ok(records) => (
+                records
+                    .into_iter()
+                    .find(|record| record.session.session_id == self.id)
+                    .map(|record| record.session.state),
+                None,
+            ),
+            Err(error) => (None, Some(error)),
         };
-        let state = records
-            .into_iter()
-            .find(|record| record.session.session_id == self.id)
-            .map(|record| record.session.state);
+        if state.is_none() {
+            match self.services.records.record(self.id.clone()).await {
+                Ok(Some(record)) => {
+                    state = Some(record.session.state);
+                    lookup_error = None;
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    lookup_error = Some(match lookup_error {
+                        Some(lookup_error) => lookup_error.with_cleanup(error),
+                        None => error,
+                    });
+                }
+            }
+        }
+        let profile_exchange_failed =
+            if let (Some(cli), Some(nonce)) = (&self.profile_cli, self.profile_nonce) {
+                revoke_profile(
+                    &self.services,
+                    &self.id,
+                    nonce,
+                    cli,
+                    PROFILE_SEQUENCE + OUTPUT_SEQUENCE_STEP,
+                )
+                .await
+                .is_err()
+            } else {
+                false
+            };
         let settled = match state {
             Some(state) => {
                 let mut residue = Vec::new();
@@ -1735,20 +1760,6 @@ impl StartupGuard {
                 if gateway_error.is_some() {
                     residue.push(residue_step(ResidueKind::Socket, &self.id, GATEWAY_RESIDUE));
                 }
-                let profile_exchange_failed =
-                    if let (Some(cli), Some(nonce)) = (&self.profile_cli, self.profile_nonce) {
-                        revoke_profile(
-                            &self.services,
-                            &self.id,
-                            nonce,
-                            cli,
-                            PROFILE_SEQUENCE + OUTPUT_SEQUENCE_STEP,
-                        )
-                        .await
-                        .is_err()
-                    } else {
-                        false
-                    };
                 if profile_exchange_failed {
                     residue.push(residue_step(ResidueKind::Socket, &self.id, PROFILE_RESIDUE));
                 }
@@ -1756,13 +1767,54 @@ impl StartupGuard {
             }
             None => {
                 let closed = self.services.transport.close(&self.id);
-                let stopped = stop_unrecorded(&self.id, backend, scratch).await;
-                closed?;
-                stopped?;
-                if let Some(error) = gateway_error {
-                    return Err(error);
+                let stopped = stop_without_record_state(&self.id, backend).await;
+                let mut residue = vec![
+                    residue_item(ResidueKind::Record, &self.id),
+                    residue_item(ResidueKind::Overlay, &self.id),
+                ];
+                if closed.is_err() || gateway_error.is_some() {
+                    residue.push(residue_item(ResidueKind::Socket, &self.id));
                 }
-                Ok(())
+                if profile_exchange_failed {
+                    residue.push(residue_step(ResidueKind::Socket, &self.id, PROFILE_RESIDUE));
+                }
+                if stopped.is_err() {
+                    residue.push(residue_item(ResidueKind::VmProcess, &self.id));
+                }
+                if challenge_error.is_some() {
+                    residue.push(residue_item(ResidueKind::Mount, &self.id));
+                }
+                match self.services.records.residue(self.id.clone(), residue.clone()).await {
+                    Ok(()) => {
+                        let error = Error::MicroVmTeardown { session_id: self.id.clone(), residue };
+                        match lookup_error {
+                            Some(lookup_error) => Err(lookup_error.with_cleanup(error)),
+                            None => Err(error),
+                        }
+                    }
+                    Err(Error::RecordNotFound { .. }) => {
+                        closed?;
+                        stopped?;
+                        discard_unstarted(scratch)?;
+                        if let Some(error) = gateway_error {
+                            return Err(error);
+                        }
+                        match lookup_error {
+                            Some(error) => Err(error),
+                            None => Ok(()),
+                        }
+                    }
+                    Err(error) => {
+                        let unresolved =
+                            Error::MicroVmTeardown { session_id: self.id.clone(), residue };
+                        match lookup_error {
+                            Some(lookup_error) => {
+                                Err(lookup_error.with_cleanup(error.with_cleanup(unresolved)))
+                            }
+                            None => Err(error.with_cleanup(unresolved)),
+                        }
+                    }
+                }
             }
         };
         if let Some(error) = challenge_error {
@@ -3607,10 +3659,9 @@ fn discard_unstarted(scratch: ScratchLayer) -> Result<()> {
     }
 }
 
-async fn stop_unrecorded(
+async fn stop_without_record_state(
     id: &MicroVmSessionId,
     backend: Option<Arc<BackendHandle>>,
-    scratch: ScratchLayer,
 ) -> Result<()> {
     if let Some(backend) = backend {
         let session_id = id.clone();
@@ -3625,7 +3676,7 @@ async fn stop_unrecorded(
             .await
             .map_err(|_| failed(MicroVmStage::Stop, id))??;
     }
-    discard_unstarted(scratch)
+    Ok(())
 }
 
 impl StartupGuard {

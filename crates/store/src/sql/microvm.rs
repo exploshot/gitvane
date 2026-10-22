@@ -22,6 +22,7 @@ const RESIDUE_OPERATION: &str = "microvm_residue";
 const IDENTITY_OPERATION: &str = "microvm_identity";
 const OAUTH_REVOKE_OPERATION: &str = "microvm_oauth_revoke";
 const LIST_OPERATION: &str = "microvm_list_unsettled";
+const GET_SESSION_OPERATION: &str = "microvm_get_session";
 const GET_RUN_SESSION_OPERATION: &str = "microvm_get_run_session";
 const MAX_IDENTITY_BYTES: usize = 4096;
 const MAX_RESIDUE_ITEMS: usize = 256;
@@ -237,6 +238,24 @@ fn residue_for(connection: &mut SqliteConnection, id: &str) -> Result<Vec<Teardo
 pub struct MicroVmRepository;
 
 impl MicroVmRepository {
+    pub fn get_microvm_record(
+        connection: &mut SqliteConnection,
+        id: &MicroVmSessionId,
+    ) -> Result<Option<MicroVmRecord>> {
+        transaction(connection, GET_SESSION_OPERATION, MICROVM_SESSIONS_TABLE, |connection| {
+            let row: Option<DbMicroVmSession> = microvm_sessions::table
+                .find(id.as_str())
+                .first(connection)
+                .optional()
+                .map_err(sql_err(GET_SESSION_OPERATION, MICROVM_SESSIONS_TABLE))?;
+            row.map(|row| {
+                let residue = residue_for(connection, &row.session_id)?;
+                row.into_record(residue)
+            })
+            .transpose()
+        })
+    }
+
     pub fn get_record_for_run(
         connection: &mut SqliteConnection,
         run_id: AgentRunId,
@@ -466,6 +485,10 @@ impl MicroVmRepository {
 }
 
 impl SqlStore {
+    pub async fn get_microvm_record(&self, id: MicroVmSessionId) -> Result<Option<MicroVmRecord>> {
+        self.call(move |connection| MicroVmRepository::get_microvm_record(connection, &id)).await
+    }
+
     pub async fn get_microvm_record_for_run(
         &self,
         run_id: AgentRunId,

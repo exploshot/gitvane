@@ -16,6 +16,12 @@ export type IssueHoverOutcome = TrackerIssueOutcome | { kind: 'provider'; connec
   | { kind: 'providerLink'; connectionId: string; issueId: string }
   | { kind: 'sourcePicker'; connectionId: string; issueId: string; sources: { issue: TrackerIssuePreview; label: string }[] }
 
+interface PrefetchWaiter {
+  signal: AbortSignal
+  resume: (acquired: boolean) => void
+  onAbort: () => void
+}
+
 function canShow(result: IssueHoverOutcome): boolean {
   return result.kind === 'found' || result.kind === 'provider' || result.kind === 'pullRequest'
     || result.kind === 'providerLink' || result.kind === 'sourcePicker'
@@ -40,7 +46,8 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
   const pending = new Map<string, { request: Promise<IssueHoverOutcome>; controller: AbortController }>()
   const settled = new Map<AbortController, () => void>()
   let cacheRevision = 0
-  let prefetchTail: Promise<void> = Promise.resolve()
+  let activePrefetchLoads = 0
+  const prefetchWaiters: PrefetchWaiter[] = []
   function key(reference: IssueHoverReference): string {
     return JSON.stringify([context.value, reference.connectionId, reference.issueId, reference.connectionIds])
   }
@@ -94,24 +101,62 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
     if (signal?.aborted) onAbort()
     return request
   }
+  function acquirePrefetchSlot(signal: AbortSignal): Promise<boolean> {
+    if (signal.aborted) return Promise.resolve(false)
+    if (activePrefetchLoads < ISSUE_HOVER.prefetchConcurrency) {
+      activePrefetchLoads += 1
+      return Promise.resolve(true)
+    }
+    return new Promise(resolve => {
+      const waiter: PrefetchWaiter = { signal, resume: resolve, onAbort: () => {
+        const index = prefetchWaiters.indexOf(waiter)
+        if (index >= 0) prefetchWaiters.splice(index, 1)
+        signal.removeEventListener('abort', waiter.onAbort)
+        resolve(false)
+      } }
+      prefetchWaiters.push(waiter)
+      signal.addEventListener('abort', waiter.onAbort, { once: true })
+      if (signal.aborted) waiter.onAbort()
+    })
+  }
+  function releasePrefetchSlot(): void {
+    while (prefetchWaiters.length > 0) {
+      const waiter = prefetchWaiters.shift()
+      if (waiter === undefined) break
+      waiter.signal.removeEventListener('abort', waiter.onAbort)
+      if (waiter.signal.aborted) {
+        waiter.resume(false)
+        continue
+      }
+      waiter.resume(true)
+      return
+    }
+    activePrefetchLoads -= 1
+  }
+  async function prefetchOne(reference: IssueHoverReference, signal: AbortSignal): Promise<void> {
+    const acquired = await acquirePrefetchSlot(signal)
+    if (!acquired) return
+    try {
+      if (!signal.aborted) await load(reference, signal)
+    } catch (reason) {
+      if (!signal.aborted) onFailure?.(reference, reason)
+    } finally {
+      releasePrefetchSlot()
+    }
+  }
   function prefetch(references: readonly IssueHoverReference[], signal: AbortSignal): Promise<void> {
     if (signal.aborted) return Promise.resolve()
     const selected = references.slice(0, ISSUE_HOVER.prefetchCapacity)
     if (selected.length === 0) return Promise.resolve()
-    const work = prefetchTail.then(async () => {
-      for (let offset = 0; offset < selected.length; offset += ISSUE_HOVER.prefetchConcurrency) {
-        if (signal.aborted) return
-        const batch = selected.slice(offset, offset + ISSUE_HOVER.prefetchConcurrency)
-        const results = await Promise.allSettled(batch.map(reference => Promise.resolve().then(() => load(reference, signal))))
-        for (const [index, result] of results.entries()) {
-          if (result.status === 'rejected' && !signal.aborted) {
-            const reference = batch[index]
-            if (reference !== undefined) onFailure?.(reference, result.reason)
-          }
-        }
+    const remaining = [...selected]
+    const run = async () => {
+      while (!signal.aborted) {
+        const reference = remaining.shift()
+        if (reference === undefined) return
+        await prefetchOne(reference, signal)
       }
-    })
-    prefetchTail = work.then(() => undefined, () => undefined)
+    }
+    const work = Promise.all(Array.from({ length: Math.min(ISSUE_HOVER.prefetchConcurrency, selected.length) }, run))
     return new Promise(resolve => {
       const finish = () => { signal.removeEventListener('abort', finish); resolve() }
       signal.addEventListener('abort', finish, { once: true })

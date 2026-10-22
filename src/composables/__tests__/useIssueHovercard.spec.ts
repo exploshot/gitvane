@@ -105,6 +105,26 @@ it('keeps cancelled provider reads inside the prefetch limit', async () => {
   await replacement
   expect(peak).toBeLessThanOrEqual(ISSUE_HOVER.prefetchConcurrency)
 })
+it('uses a free prefetch slot while a canceled lookup is still settling', async () => {
+  let finishFirst!: (outcome: IssueHoverOutcome) => void
+  const fetchIssue = vi.fn(async (target: IssueHoverReference): Promise<IssueHoverOutcome> => ({ kind: 'sourcePicker', ...target, sources: [] }))
+  fetchIssue.mockReturnValueOnce(new Promise<IssueHoverOutcome>(resolve => { finishFirst = resolve }))
+  const { hover } = fixture(fetchIssue)
+  const controller = new AbortController()
+  const cancelled = hover.prefetch([reference], controller.signal)
+  await flushPromises()
+  expect(fetchIssue).toHaveBeenCalledTimes(1)
+  controller.abort()
+  await cancelled
+  const replacement = hover.prefetch([reference], new AbortController().signal)
+  await flushPromises()
+  expect(fetchIssue).toHaveBeenCalledTimes(2)
+  await replacement
+  finishFirst({ kind: 'notFound', ...reference })
+  await flushPromises()
+  await hover.prefetch([reference], new AbortController().signal)
+  expect(fetchIssue).toHaveBeenCalledTimes(2)
+})
 it('keeps an expired card visible while its refresh is pending', async () => {
   const result: IssueHoverOutcome = { kind: 'sourcePicker', ...reference, sources: [] }
   let finish!: (value: IssueHoverOutcome) => void

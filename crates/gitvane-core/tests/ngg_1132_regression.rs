@@ -1,9 +1,9 @@
 use gitvane_core::provider_adapter::{collect_review_decision_pages, gitlab_approval_decision};
 use gitvane_core::provider_commands::{
     LinkedRepositoryRequest, ProviderCommandConnection, ProviderCommandSource, ProviderFuture,
-    RENAMED_REPOSITORY_STATUS_CODES, collect_reference_check_pages, get_provider_review_impl,
-    load_provider_review_page_impl, map_linked_provider_repository_impl, map_linked_repository,
-    map_provider_repository_and_cache_impl, map_provider_repository_impl,
+    RENAMED_REPOSITORY_STATUS_CODES, collect_reference_check_pages, get_provider_reference_impl,
+    get_provider_review_impl, load_provider_review_page_impl, map_linked_provider_repository_impl,
+    map_linked_repository, map_provider_repository_and_cache_impl, map_provider_repository_impl,
     resolve_repository_by_path_or_remote_id,
 };
 use gitvane_core::provider_service::PROVIDER_ACCOUNT_NOT_CONNECTED;
@@ -25,8 +25,8 @@ use shared_errors::Error;
 use shared_types::PrReviewDecision;
 use shared_types::provider::{
     ProviderCheck, ProviderCheckPage, ProviderCommentPage, ProviderFilePage, ProviderIssue,
-    ProviderRepository, ProviderReviewAction, ProviderReviewDiagnosticKind, ProviderReviewReceipt,
-    ProviderReviewSection,
+    ProviderReferenceOutcome, ProviderRepository, ProviderReviewAction,
+    ProviderReviewDiagnosticKind, ProviderReviewReceipt, ProviderReviewSection,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -55,6 +55,8 @@ const REPOSITORY_UNAVAILABLE: &str = "repository unavailable";
 const TEST_CREDENTIAL_REFERENCE: &str =
     "keychain:owner-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const NOT_FOUND_STATUS_CODE: u16 = 404;
+const REFERENCE_CHECK_ID: &str = "reference-check";
+const REFERENCE_STATUS_ID: &str = "reference-status";
 
 fn check(id: &str) -> ProviderCheck {
     ProviderCheck {
@@ -69,6 +71,53 @@ fn check(id: &str) -> ProviderCheck {
         started_at: None,
         completed_at: None,
     }
+}
+
+#[tokio::test]
+async fn provider_reference_assembles_pull_request_facts_and_rejects_a_changed_number() {
+    let scope = test_scope();
+    let source = FakeSource {
+        connection: Arc::new(FakeConnection {
+            scope: scope.clone(),
+            repository_identity: Some((REQUESTED_REPOSITORY, CACHED_REMOTE_ID)),
+            repository_calls: AtomicUsize::new(0),
+            review_allowed: false,
+            token_access: TokenWriteAccess::Granted,
+            request_number: REQUESTED_NUMBER,
+        }),
+        registered_account: None,
+    };
+    let repository = ProviderRepository {
+        connection_id: scope.id(),
+        remote_id: CACHED_REMOTE_ID.to_owned(),
+        full_path: REQUESTED_REPOSITORY.to_owned(),
+        web_url: format!("https://{GITHUB_HOST}/{REQUESTED_REPOSITORY}"),
+        can_write: false,
+    };
+    let outcome = get_provider_reference_impl(&source, repository.clone(), REQUESTED_NUMBER, false)
+        .await
+        .unwrap();
+    let ProviderReferenceOutcome::PullRequest {
+        request,
+        checks,
+        statuses,
+        review_decision,
+        diagnostics,
+    } = outcome
+    else {
+        panic!("pull request number must resolve to a pull request");
+    };
+    assert_eq!(request.number, REQUESTED_NUMBER);
+    assert_eq!(request.source_branch, "feature");
+    assert_eq!(request.target_branch, "main");
+    assert_eq!(checks.unwrap().items[0].id, REFERENCE_CHECK_ID);
+    assert_eq!(statuses.unwrap().items[0].id, REFERENCE_STATUS_ID);
+    assert_eq!(review_decision, Some(PrReviewDecision::Approved));
+    assert!(diagnostics.is_empty());
+    assert!(matches!(
+        get_provider_reference_impl(&source, repository, RETURNED_NUMBER, false).await,
+        Err(Error::Validation { reason }) if reason == "Provider pull request number changed"
+    ));
 }
 
 #[tokio::test]
@@ -1026,12 +1075,28 @@ impl ProviderCommandConnection for FakeConnection {
         unavailable()
     }
 
+    fn reference_issue<'a>(
+        &'a self,
+        _repository: &'a RepositoryIdentity,
+        _number: u64,
+    ) -> ProviderFuture<'a, Option<ProviderIssue>> {
+        Box::pin(async { Ok(None) })
+    }
+
     fn request<'a>(
         &'a self,
         _repository: &'a RepositoryIdentity,
         _number: u64,
     ) -> ProviderFuture<'a, ChangeRequest> {
         Box::pin(async move { Ok(self.request()) })
+    }
+
+    fn review_decision<'a>(
+        &'a self,
+        _repository: &'a RepositoryIdentity,
+        _number: u64,
+    ) -> ProviderFuture<'a, Option<PrReviewDecision>> {
+        Box::pin(async { Ok(Some(PrReviewDecision::Approved)) })
     }
 
     fn files<'a>(
@@ -1057,10 +1122,15 @@ impl ProviderCommandConnection for FakeConnection {
         _repository: &'a RepositoryIdentity,
         _request: &'a ChangeRequest,
         _cursor: PageCursor,
-        _statuses: bool,
+        statuses: bool,
     ) -> ProviderFuture<'a, ProviderCheckPage> {
-        Box::pin(async {
-            Ok(ProviderCheckPage { items: Vec::new(), next_cursor: None, diagnostics: Vec::new() })
+        Box::pin(async move {
+            let id = if statuses { REFERENCE_STATUS_ID } else { REFERENCE_CHECK_ID };
+            Ok(ProviderCheckPage {
+                items: vec![check(id)],
+                next_cursor: None,
+                diagnostics: Vec::new(),
+            })
         })
     }
 

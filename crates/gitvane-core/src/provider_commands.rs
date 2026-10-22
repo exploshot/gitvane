@@ -81,11 +81,9 @@ pub trait ProviderCommandConnection: Send + Sync {
     ) -> ProviderFuture<'a, domain::ChangeRequest>;
     fn review_decision<'a>(
         &'a self,
-        _repository: &'a identity::RepositoryIdentity,
-        _number: u64,
-    ) -> ProviderFuture<'a, Option<shared_types::PrReviewDecision>> {
-        Box::pin(async { Ok(None) })
-    }
+        repository: &'a identity::RepositoryIdentity,
+        number: u64,
+    ) -> ProviderFuture<'a, Option<shared_types::PrReviewDecision>>;
     fn files<'a>(
         &'a self,
         repository: &'a identity::RepositoryIdentity,

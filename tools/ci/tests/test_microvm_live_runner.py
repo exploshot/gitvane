@@ -1,3 +1,4 @@
+import ast
 import importlib.util
 import hashlib
 import io
@@ -17,6 +18,7 @@ RUNNER = ROOT / 'tools/benchmarks/microvm/run_live_tests.py'
 SESSION = ROOT / 'crates/agents/tests/agents/session.rs'
 SHARE = ROOT / 'crates/agents/tests/agents/share.rs'
 OVERLAY = ROOT / 'crates/agents/tests/agents/overlay.rs'
+LANE_POPULATION = ROOT / 'tools/ci/lane_population.py'
 SPEC = importlib.util.spec_from_file_location('run_live_tests', RUNNER)
 runner = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(runner)
@@ -86,34 +88,68 @@ class MicroVmLiveRunner(unittest.TestCase):
         self.assertEqual(len(names), len(set(names)))
         self.assertEqual(set(runner.LIVE_TESTS), set(names))
         self.assertEqual(len(runner.LIVE_TESTS), len(names))
+        macos_only = re.findall(
+            r'(?m)^#\[cfg\(target_os = "macos"\)\]\n#\[test\]\n#\[ignore\]\nfn ([a-z_]+)\(',
+            OVERLAY.read_text(),
+        )
+        self.assertGreaterEqual(len(macos_only), 1)
+        self.assertEqual(
+            set(runner.MACOS_ONLY_TESTS),
+            {f'overlay::{name}' for name in macos_only},
+        )
+        self.assertEqual(runner.tests_for_platform('darwin'), runner.LIVE_TESTS)
+        linux_names = runner.tests_for_platform('linux')
+        self.assertGreaterEqual(len(linux_names), 1)
+        self.assertEqual(set(linux_names), set(runner.LIVE_TESTS) - set(runner.MACOS_ONLY_TESTS))
+        self.assertEqual(len(linux_names), len(set(linux_names)))
+        inventory_tree = ast.parse(LANE_POPULATION.read_text())
+        inventory = next(
+            ast.literal_eval(node.value)
+            for node in inventory_tree.body
+            if isinstance(node, ast.Assign)
+            and any(isinstance(target, ast.Name) and target.id == 'EXPECTED_IGNORED_TESTS'
+                    for target in node.targets)
+        )['agents/agents_integration']
+        self.assertGreaterEqual(len(inventory), len(runner.LIVE_TESTS))
+        self.assertTrue(set(runner.LIVE_TESTS).issubset(inventory))
 
     def test_runner_executes_each_live_test_exactly_once(self):
         self.assertGreaterEqual(len(runner.LIVE_TESTS), 2)
-        processes = [self.live_process(PASSED_RESULT) for _ in runner.LIVE_TESTS]
-        output = io.StringIO()
-        with patch.object(runner.subprocess, 'Popen', side_effect=processes) as launch, redirect_stdout(output):
-            runner.run_live_tests('/tmp/agents_integration')
-        self.assertEqual(launch.call_count, len(runner.LIVE_TESTS))
-        self.assertEqual(output.getvalue(), PASSED_RESULT * len(runner.LIVE_TESTS))
-        self.assertEqual(
-            [call.args[0] for call in launch.call_args_list],
-            [
-                ['/tmp/agents_integration', '--ignored', '--exact', name, '--nocapture']
-                for name in runner.LIVE_TESTS
-            ],
-        )
-        self.assertTrue(all(call.kwargs == {
-            'stdout': runner.subprocess.PIPE,
-            'stderr': runner.subprocess.STDOUT,
-            'text': True,
-            'bufsize': 1,
-        } for call in launch.call_args_list))
+        for platform in ('darwin', 'linux'):
+            with self.subTest(platform=platform):
+                names = runner.tests_for_platform(platform)
+                self.assertGreaterEqual(len(names), 1)
+                processes = [self.live_process(PASSED_RESULT) for _ in names]
+                output = io.StringIO()
+                with patch.object(runner.subprocess, 'Popen', side_effect=processes) as launch, redirect_stdout(output):
+                    runner.run_live_tests('/tmp/agents_integration', platform)
+                self.assertEqual(launch.call_count, len(names))
+                self.assertEqual(output.getvalue(), PASSED_RESULT * len(names))
+                self.assertEqual(
+                    [call.args[0] for call in launch.call_args_list],
+                    [
+                        ['/tmp/agents_integration', '--ignored', '--exact', name, '--nocapture']
+                        for name in names
+                    ],
+                )
+                self.assertTrue(all(call.kwargs == {
+                    'stdout': runner.subprocess.PIPE,
+                    'stderr': runner.subprocess.STDOUT,
+                    'text': True,
+                    'bufsize': 1,
+                } for call in launch.call_args_list))
+
+    def test_runner_rejects_unsupported_platform(self):
+        with patch.object(runner.subprocess, 'Popen') as launch:
+            with self.assertRaisesRegex(ValueError, 'unsupported live test platform'):
+                runner.run_live_tests('/tmp/agents_integration', 'win32')
+        launch.assert_not_called()
 
     def test_runner_rejects_successful_zero_test_invocation(self):
         self.assertGreaterEqual(len(runner.LIVE_TESTS), 2)
         with patch.object(runner.subprocess, 'Popen', return_value=self.live_process(ZERO_RESULT)) as launch:
             with redirect_stdout(io.StringIO()), self.assertRaisesRegex(ValueError, 'did not execute exactly once'):
-                runner.run_live_tests('/tmp/agents_integration')
+                runner.run_live_tests('/tmp/agents_integration', 'darwin')
         self.assertEqual(launch.call_count, 1)
 
     def test_runner_rejects_duplicate_or_missing_result(self):
@@ -123,12 +159,12 @@ class MicroVmLiveRunner(unittest.TestCase):
                 runner.subprocess, 'Popen', return_value=self.live_process(output)
             ):
                 with redirect_stdout(io.StringIO()), self.assertRaisesRegex(ValueError, 'did not execute exactly once'):
-                    runner.run_live_tests('/tmp/agents_integration')
+                    runner.run_live_tests('/tmp/agents_integration', 'darwin')
 
     def test_runner_propagates_nonzero_exit(self):
         with patch.object(runner.subprocess, 'Popen', return_value=self.live_process(ZERO_RESULT, 101)):
             with redirect_stdout(io.StringIO()), self.assertRaises(runner.subprocess.CalledProcessError):
-                runner.run_live_tests('/tmp/agents_integration')
+                runner.run_live_tests('/tmp/agents_integration', 'darwin')
 
     def test_preflight_accepts_staged_artifacts(self):
         with tempfile.TemporaryDirectory() as directory:

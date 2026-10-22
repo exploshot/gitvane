@@ -27,6 +27,12 @@ LIVE_TESTS = (
     'overlay::live_guest_refuses_writes_beyond_scratch_quota_without_growing_host_file',
     'overlay::killed_native_guest_reconciles_layer_and_inventories_files',
 )
+MACOS_ONLY_TESTS = (
+    'overlay::live_failed_native_session_boot_reaps_the_retained_actor_before_discarding_scratch',
+    'overlay::live_failed_preview_launch_reaps_actor_before_discarding_scratch',
+    'overlay::live_preview_recovery_reaps_retained_actor_before_reclaiming_layer',
+    'overlay::live_failed_worker_launch_reaps_actor_before_discarding_scratch',
+)
 
 ARTIFACTS = (
     ('NGG_MICROVM_BENCH_MANIFEST', 'NGG_MICROVM_BENCH_MANIFEST_SHA256'),
@@ -155,8 +161,16 @@ def validate_environment(environment):
     return binary
 
 
-def run_live_tests(binary):
-    for name in LIVE_TESTS:
+def tests_for_platform(platform):
+    if platform == 'darwin':
+        return LIVE_TESTS
+    if platform.startswith('linux'):
+        return tuple(name for name in LIVE_TESTS if name not in MACOS_ONLY_TESTS)
+    raise ValueError(f'unsupported live test platform: {platform}')
+
+
+def run_live_tests(binary, platform):
+    for name in tests_for_platform(platform):
         command = [str(binary), '--ignored', '--exact', name, '--nocapture']
         results = []
         with subprocess.Popen(
@@ -178,6 +192,6 @@ def run_live_tests(binary):
 
 if __name__ == '__main__':
     try:
-        run_live_tests(validate_environment(os.environ))
+        run_live_tests(validate_environment(os.environ), sys.platform)
     except (OSError, ValueError) as error:
         raise SystemExit(f'microVM live preflight: {error}') from error

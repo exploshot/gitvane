@@ -40,11 +40,16 @@ EXPECTED_IGNORED_TESTS = {
         'os_sandbox::os_sandbox_denies_worktree_symlink_escape',
         'os_sandbox::os_sandbox_denies_host_metadata_changes',
         'overlay::live_guest_installed_package_is_absent_after_restart_and_layers_are_discarded',
+        'overlay::live_failed_native_session_boot_reaps_the_retained_actor_before_discarding_scratch',
+        'overlay::live_failed_preview_launch_reaps_actor_before_discarding_scratch',
+        'overlay::live_preview_recovery_reaps_retained_actor_before_reclaiming_layer',
+        'overlay::live_failed_worker_launch_reaps_actor_before_discarding_scratch',
         'overlay::live_guest_refuses_writes_beyond_scratch_quota_without_growing_host_file',
         'overlay::killed_native_guest_reconciles_layer_and_inventories_files',
         'session::live_microvm_subscription_reaches_ready',
         'session::live_guest_reads_embedded_manifest_from_base_image',
         'session::live_guest_agent_reads_file_written_by_setup_overlay',
+        'session::live_guest_selected_cli_profile_stays_in_tmpfs_and_is_revoked',
         'session::live_guest_allocation_past_memory_ceiling_is_refused_and_vm_survives',
         'session::live_guest_large_stdout_survives_delayed_reader_in_order',
         'session::live_guest_egress_selected_model_package_and_denials_reach_run_stream',
@@ -202,8 +207,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-core', 'review_analysis', 15),
     ('review-analysis', 'ordering', 76),
 )
-TOOLS_CI_TEST_COUNT = 551
-TOOLS_CI_TEST_DIGEST = '23c6d407918f9042e715e3eed8a21f37fc106c3ed1de1559e2623977dbf83d5c'
+TOOLS_CI_TEST_COUNT = 552
+TOOLS_CI_TEST_DIGEST = 'e1f34d0f4ca6ad81f9786708eae11afb4f346c0923b476617f3be753e413f8dc'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',

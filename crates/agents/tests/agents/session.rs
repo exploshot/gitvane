@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
 use std::future::Future;
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -3001,6 +3001,23 @@ impl Fixture {
         Self::new_with_output_limit(failure, 0, OUTPUT_BYTES)
     }
 
+    fn new_on_live_scratch() -> Self {
+        let parent = PathBuf::from(
+            std::env::var("GITVANE_MICROVM_SCRATCH_ROOT").expect("external live scratch root"),
+        );
+        assert!(parent.is_absolute());
+        Self::build(
+            None,
+            0,
+            OUTPUT_BYTES,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            RUNTIME,
+            Some(&parent),
+        )
+    }
+
     fn new_with_stream(failure: Option<Failure>, stream_frames: usize) -> Self {
         Self::new_with_output_limit(failure, stream_frames, OUTPUT_BYTES)
     }
@@ -3073,7 +3090,38 @@ impl Fixture {
         trailing_frames: Vec<(GuestChannel, Vec<u8>)>,
         runtime: Duration,
     ) -> Self {
-        let root = tempfile::tempdir().expect("temporary root");
+        Self::build(
+            failure,
+            stream_frames,
+            output_bytes,
+            empty_frame_channels,
+            egress_payloads,
+            trailing_frames,
+            runtime,
+            None,
+        )
+    }
+
+    fn build(
+        failure: Option<Failure>,
+        stream_frames: usize,
+        output_bytes: u64,
+        empty_frame_channels: Vec<GuestChannel>,
+        egress_payloads: Vec<Vec<u8>>,
+        trailing_frames: Vec<(GuestChannel, Vec<u8>)>,
+        runtime: Duration,
+        parent: Option<&Path>,
+    ) -> Self {
+        let root = match parent {
+            Some(parent) => tempfile::tempdir_in(parent).expect("external temporary root"),
+            None => tempfile::tempdir().expect("temporary root"),
+        };
+        if let Some(parent) = parent {
+            assert_eq!(
+                fs::metadata(root.path()).expect("temporary root metadata").dev(),
+                fs::metadata(parent).expect("external root metadata").dev(),
+            );
+        }
         let path = root.path().canonicalize().expect("canonical temp root");
         let checkout = path.join("checkout");
         let repo = Repository::init(&checkout).expect("repository");
@@ -7590,7 +7638,7 @@ async fn live_microvm_subscription_reaches_ready() {
     let factory = |cycle: usize,
                    clock: Arc<dyn MeasurementClock>|
      -> MeasurementResult<Box<dyn SessionCycle>> {
-        let fixture = Fixture::new(None);
+        let fixture = Fixture::new_on_live_scratch();
         let root = fixture._root;
         let root_path = root.path().to_path_buf();
         roots.lock().expect("fixture roots").push(root);
@@ -7983,7 +8031,8 @@ async fn start_live_acceptance_session(
     PathBuf,
     Arc<store::SqlStore>,
 ) {
-    let Fixture { _root: root, worktree, scratch_root, gateway_service, .. } = Fixture::new(None);
+    let Fixture { _root: root, worktree, scratch_root, gateway_service, .. } =
+        Fixture::new_on_live_scratch();
     let runtime = root.path().join("runtime");
     fs::create_dir(&runtime).expect("runtime directory");
     let sidecar = if cfg!(target_os = "linux") {
@@ -8392,7 +8441,7 @@ for label, address in [("direct_external", "8.8.8.8"), ("direct_lan", "192.168.1
 print(json.dumps(results, sort_keys=True), flush=True)
 "#;
 
-    let fixture = Fixture::new(None);
+    let fixture = Fixture::new_on_live_scratch();
     let architecture = if cfg!(target_arch = "aarch64") {
         GuestArchitecture::Aarch64
     } else {

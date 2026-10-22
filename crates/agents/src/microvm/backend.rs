@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::VecDeque,
     fs::File,
     future::Future,
     io::{Read, Write},
@@ -9,7 +9,7 @@ use std::{
     },
     path::{Path, PathBuf},
     pin::Pin,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -46,7 +46,6 @@ const SHARE_DEVICE_TAG: u8 = 5;
 const VSOCK_DEVICE_TAG: u8 = 6;
 const CONSOLE_DEVICE_TAG: u8 = 7;
 const HASH_BUFFER_BYTES: usize = 64 * 1024;
-const VERIFIED_ARTIFACT_LIMIT: usize = 64;
 pub const CONSOLE_TAIL_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -801,19 +800,10 @@ pub(crate) fn verify_digest(
         return Err(invalid());
     }
     let before = ArtifactIdentity::new(file, expected, bytes)?;
-    let cache = VERIFIED_ARTIFACTS.get_or_init(|| Mutex::new(HashSet::new()));
-    if cache.lock().map_err(|_| invalid())?.contains(&before) {
-        return Ok(());
-    }
     let actual = read_bounded_sha256(file, bytes, bytes).map_err(|_| invalid())?;
     if actual.digest != expected || ArtifactIdentity::new(file, expected, bytes)? != before {
         return Err(invalid());
     }
-    let mut verified = cache.lock().map_err(|_| invalid())?;
-    if verified.len() >= VERIFIED_ARTIFACT_LIMIT {
-        verified.clear();
-    }
-    verified.insert(before);
     Ok(())
 }
 
@@ -854,8 +844,6 @@ impl ArtifactIdentity {
         })
     }
 }
-
-static VERIFIED_ARTIFACTS: OnceLock<Mutex<HashSet<ArtifactIdentity>>> = OnceLock::new();
 
 pub(crate) fn copy_sparse(
     source: &File,
@@ -1066,6 +1054,11 @@ pub fn check_macos_virtualization_entitlement() -> Result<()> {
 #[cfg(target_os = "macos")]
 pub fn start_macos(plan: &DevicePlan, started: Instant) -> Result<BackendHandle> {
     super::macos::VzActor::start(plan, started)
+}
+
+#[cfg(target_os = "macos")]
+pub fn stop_failed_macos_template(session_id: &MicroVmSessionId) -> Result<bool> {
+    super::macos::stop_failed_template(session_id)
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]

@@ -15,6 +15,8 @@ use agents::{GuestTask, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessP
 use shared_errors::{
     Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result, WorkerError, WorkerResult,
 };
+#[cfg(target_os = "macos")]
+use shared_errors::{TeardownResidue, microvm::ResidueKind};
 use shared_types::microvm::{GuestArchitecture, GuestExit, SessionEvent};
 use tempfile::TempDir;
 
@@ -86,6 +88,22 @@ pub fn settle_boot<T>(layer: ScratchLayer, boot: Result<T>) -> Result<(T, Scratc
         Ok(backend) => Ok((backend, layer)),
         Err(error) => {
             let session_id = layer.session_id().clone();
+            #[cfg(target_os = "macos")]
+            agents::microvm::backend::stop_failed_macos_template(&session_id).map_err(|_| {
+                Error::MicroVmTeardown {
+                    session_id: session_id.clone(),
+                    residue: vec![
+                        TeardownResidue {
+                            kind: ResidueKind::VmProcess,
+                            identifier: session_id.to_string(),
+                        },
+                        TeardownResidue {
+                            kind: ResidueKind::Overlay,
+                            identifier: layer.scratch_path().display().to_string(),
+                        },
+                    ],
+                }
+            })?;
             let residue = layer.discard()?;
             if !residue.is_empty() {
                 return Err(Error::MicroVmTeardown { session_id, residue });
@@ -164,6 +182,11 @@ impl LiveGuest {
 
     pub fn recovery_identity(&self) -> Option<String> {
         self.backend.recovery_identity().expect("native recovery identity")
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn boot_trace(&self) -> agents::microvm::backend::BootTraceSnapshot {
+        self.backend.boot_trace().expect("native boot trace").expect("macOS boot trace")
     }
 
     pub fn command(&self, phase: &str) -> WorkerResult<Vec<u8>> {

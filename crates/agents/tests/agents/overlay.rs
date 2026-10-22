@@ -9,6 +9,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::live_guest;
+#[cfg(target_os = "macos")]
+use agents::microvm::backend::{BootTraceKind, TemplateCaptureIssue};
 
 use agents::microvm::overlay::{
     BaseImage, STAGED_SCRATCH_DIRECTORY_NAME, STAGED_SCRATCH_FILE_NAME, STAGED_SCRATCH_LINK_COUNT,
@@ -16,12 +18,12 @@ use agents::microvm::overlay::{
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, microvm::ResidueKind};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use shared_types::agent_runtime::{AgentRunId, IsolationClass, RunAttempt};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use shared_types::microvm::{GuestArchitecture, MicroVmState, SessionDescription};
 use store::AgentEnvironmentCache;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use store::MicroVmRecord;
 
 const SESSION_A: &str = "0123456789abcdef0123456789abcdef";
@@ -104,6 +106,25 @@ fn stale_fixed_session_is_recovered_and_fresh_session_does_not_collide() {
     assert!(!stale_path.exists());
     assert!(fresh.discard().expect("discard fresh layer").is_empty());
     assert!(root_entries(&root_path).is_empty());
+}
+
+#[test]
+fn verified_base_device_retains_hashed_bytes_after_source_changes() {
+    let temp = temp();
+    let root = root(&temp.path().join("scratch"));
+    let base_path = temp.path().join("base.img");
+    let base = base(&base_path);
+    let layer =
+        ScratchLayer::create(&session(SESSION_B), &root, &base, quota()).expect("verified layer");
+    fs::set_permissions(&base_path, fs::Permissions::from_mode(0o600)).expect("writable base");
+    fs::write(&base_path, vec![b'x'; BASE_BYTES.len()]).expect("changed base");
+    fs::set_permissions(&base_path, fs::Permissions::from_mode(0o444)).expect("read-only base");
+    let mut pinned = layer.base_device().file().try_clone().expect("pinned base");
+    let mut bytes = Vec::new();
+    pinned.read_to_end(&mut bytes).expect("pinned bytes");
+    assert_eq!(bytes, BASE_BYTES);
+    assert!(ScratchLayer::create(&session(SESSION_C), &root, &base, quota()).is_err());
+    assert!(layer.discard().expect("discard verified layer").is_empty());
 }
 
 #[test]
@@ -580,6 +601,36 @@ fn killed_native_guest_reconciles_layer_and_inventories_files() {
         let warmup =
             live_guest::LiveGuest::start(worktree.path(), &root, &live_guest::fresh_session_id())
                 .expect("native warmup");
+        let trace = warmup.boot_trace();
+        assert!(!trace.events.is_empty());
+        if trace.events.iter().any(|event| {
+            matches!(event.kind, BootTraceKind::TemplateSaveCompleted { domain: None, code: None })
+        }) {
+            assert!(
+                trace
+                    .events
+                    .iter()
+                    .any(|event| matches!(event.kind, BootTraceKind::TemplateStopped))
+            );
+            assert!(
+                trace
+                    .events
+                    .iter()
+                    .any(|event| matches!(event.kind, BootTraceKind::TemplateActorReleased))
+            );
+            assert!(
+                trace.events.iter().any(|event| matches!(
+                    event.kind,
+                    BootTraceKind::TemplateCaptureValidated { .. }
+                ))
+            );
+            assert!(!trace.events.iter().any(|event| {
+                matches!(
+                    event.kind,
+                    BootTraceKind::TemplateCaptureRejected { issue: TemplateCaptureIssue::Scratch }
+                )
+            }));
+        }
         warmup.stop();
     }
     let root_before = root_entries(&root_path);
@@ -615,7 +666,9 @@ fn killed_native_guest_reconciles_layer_and_inventories_files() {
     assert!(root_during.len() > root_before.len());
     child.kill().expect("kill VMM owner");
     child.wait().expect("reap VMM owner");
-    #[cfg(target_os = "linux")]
+    #[cfg(target_os = "macos")]
+    assert!(identity.is_empty());
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         let mut description = SessionDescription::new(
             AgentRunId::generate().expect("run id"),
@@ -637,7 +690,11 @@ fn killed_native_guest_reconciles_layer_and_inventories_files() {
             process_identity: serde_json::json!({
                 "session_id": session.as_str(),
                 "run_fence": 1,
-                "backend": identity,
+                "backend": if cfg!(target_os = "macos") {
+                    format!("pid:{}", child.id())
+                } else {
+                    identity
+                },
             })
             .to_string(),
             scratch_path: scratch.to_str().expect("scratch path").to_owned(),
@@ -655,13 +712,6 @@ fn killed_native_guest_reconciles_layer_and_inventories_files() {
         .expect("native reconcile");
         assert!(report.guest_stopped && report.overlay_removed);
         assert!(report.residue.is_empty());
-    }
-    #[cfg(target_os = "macos")]
-    {
-        assert!(identity.is_empty());
-        let residue = ScratchLayer::reclaim_recorded(&session, &scratch)
-            .expect("reconcile terminated VZ owner");
-        assert!(residue.is_empty());
     }
     assert!(!scratch.exists());
     assert!(!scratch.parent().expect("layer directory").exists());

@@ -5,7 +5,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 #[cfg(target_os = "macos")]
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{FileExt, MetadataExt};
+use std::os::unix::fs::{FileExt, MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -234,10 +234,10 @@ impl ScratchLayer {
         base: &BaseImage,
         quota: ScratchQuota,
     ) -> Result<Self> {
-        let base_file = Arc::new(verify_base(base)?);
         if !root_is_current(root) {
             return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::UnsafeWorktree));
         }
+        let base_file = Arc::new(verify_base(base, root, session)?);
         let space =
             fstatvfs(root.directory.as_ref()).map_err(|_| failed(MicroVmStage::Preflight))?;
         let available = space
@@ -750,7 +750,7 @@ fn marker_contents(session: &MicroVmSessionId, identity: &std::fs::Metadata) -> 
     format!("{SESSION_MARKER}\n{session}\n{}:{}\n", identity.dev(), identity.ino())
 }
 
-fn verify_base(base: &BaseImage) -> Result<File> {
+fn verify_base(base: &BaseImage, root: &ScratchRoot, session: &MicroVmSessionId) -> Result<File> {
     let parent = base
         .path
         .parent()
@@ -760,7 +760,7 @@ fn verify_base(base: &BaseImage) -> Result<File> {
         .file_name()
         .ok_or_else(|| refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest))?;
     let directory = open_directory(parent, MicroVmStage::Artifact)?;
-    let mut file = File::from(
+    let file = File::from(
         openat(
             &directory,
             name,
@@ -778,9 +778,18 @@ fn verify_base(base: &BaseImage) -> Result<File> {
     {
         return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
     }
-    super::backend::verify_digest(&mut file, base.expected_sha256, metadata.len())?;
-    file.seek(SeekFrom::Start(0)).map_err(|_| failed(MicroVmStage::Artifact))?;
-    Ok(file)
+    let pending =
+        tempfile::NamedTempFile::new_in(&root.path).map_err(|_| failed(MicroVmStage::Artifact))?;
+    super::backend::copy_sparse(&file, pending.as_file(), session)?;
+    pending
+        .as_file()
+        .set_permissions(std::fs::Permissions::from_mode(0o400))
+        .map_err(|_| failed(MicroVmStage::Artifact))?;
+    let mut pinned = File::open(pending.path()).map_err(|_| failed(MicroVmStage::Artifact))?;
+    drop(pending);
+    super::backend::verify_digest(&mut pinned, base.expected_sha256, metadata.len())?;
+    pinned.seek(SeekFrom::Start(0)).map_err(|_| failed(MicroVmStage::Artifact))?;
+    Ok(pinned)
 }
 
 fn open_directory(path: &Path, stage: MicroVmStage) -> Result<File> {

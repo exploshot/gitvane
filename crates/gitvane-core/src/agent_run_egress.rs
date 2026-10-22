@@ -30,6 +30,7 @@ struct SessionCapability {
 struct SessionEgress {
     service: EgressService,
     credentials: Arc<dyn CredentialAttachment>,
+    unapproved_hosts: Vec<String>,
 }
 
 pub struct ProviderSessionGateway {
@@ -84,6 +85,7 @@ impl ProviderSessionGateway {
             default_egress: Arc::new(SessionEgress {
                 service: EgressService::new(policy),
                 credentials,
+                unapproved_hosts: Vec::new(),
             }),
             profile_store: None,
             resolver,
@@ -150,6 +152,7 @@ impl SessionGateway for ProviderSessionGateway {
                 Arc::new(SessionEgress {
                     service: EgressService::new(policy),
                     credentials: Arc::new(credentials),
+                    unapproved_hosts: Vec::new(),
                 })
             }
             None => Arc::clone(&self.default_egress),
@@ -183,6 +186,7 @@ impl SessionGateway for ProviderSessionGateway {
     fn switch_policy(
         &self,
         session: &MicroVmSessionId,
+        repository_id: &str,
         hosts: &[String],
         credentials_enabled: bool,
     ) -> Result<()> {
@@ -204,18 +208,35 @@ impl SessionGateway for ProviderSessionGateway {
                     .map_err(|_| unavailable())
             })
             .collect::<Result<Vec<_>>>()?;
+        let approved = if credentials_enabled && !hosts.is_empty() {
+            match self.profile_store.as_ref() {
+                Some(store) => {
+                    let digest =
+                        workspace_runtime::agent_environment::agent_host_set_digest(hosts)?;
+                    store::agent_egress_hosts_approved(store, repository_id, &digest)?
+                }
+                None => true,
+            }
+        } else {
+            true
+        };
         let mut sessions = self.sessions.lock().map_err(|_| unavailable())?;
         let record = sessions.get_mut(session).ok_or_else(unavailable)?;
         if record.revoked {
             return Err(unavailable());
         }
         record.egress = Arc::new(SessionEgress {
-            service: EgressService::new(EgressPolicy::new(allowed)),
+            service: EgressService::new(EgressPolicy::new(if approved {
+                allowed
+            } else {
+                Vec::new()
+            })),
             credentials: if credentials_enabled {
                 Arc::clone(&record.credentials)
             } else {
                 Arc::new(NoCredentials)
             },
+            unapproved_hosts: if approved { Vec::new() } else { hosts.to_vec() },
         });
         Ok(())
     }
@@ -245,6 +266,22 @@ impl SessionGateway for ProviderSessionGateway {
                 let sessions = self.sessions.lock().map_err(|_| denied())?;
                 Arc::clone(&sessions.get(&session).ok_or_else(denied)?.egress)
             };
+            let host = event_host(&request.url)?;
+            if egress
+                .unapproved_hosts
+                .iter()
+                .any(|allowed| host_pattern_matches(allowed, host.as_str()))
+            {
+                return Ok(GatewayEgressOutcome {
+                    decisions: vec![GatewayEgressDecision {
+                        host,
+                        verdict: GatewayEgressVerdict::Denied(
+                            EgressDenyReason::HostApprovalRequired,
+                        ),
+                    }],
+                    response: Err(denied()),
+                });
+            }
             let exchange = egress
                 .service
                 .execute(
@@ -291,6 +328,14 @@ impl SessionGateway for ProviderSessionGateway {
     }
 }
 
+fn host_pattern_matches(pattern: &str, host: &str) -> bool {
+    if let Some(suffix) = pattern.strip_prefix("*.") {
+        host.strip_suffix(suffix).is_some_and(|prefix| prefix.len() > 1 && prefix.ends_with('.'))
+    } else {
+        pattern == host
+    }
+}
+
 fn event_host(raw: &str) -> Result<EgressHost> {
     let host = match url::Url::parse(raw) {
         Ok(url) => match url.host_str() {
@@ -308,6 +353,7 @@ fn deny_reason(reason: EgressRefusal) -> EgressDenyReason {
         EgressRefusal::AddressForbidden => EgressDenyReason::AddressForbidden,
         EgressRefusal::RedirectNotAllowed => EgressDenyReason::RedirectNotAllowed,
         EgressRefusal::ResolutionChanged => EgressDenyReason::ResolutionChanged,
+        EgressRefusal::ResolutionTimedOut => EgressDenyReason::ResolutionTimedOut,
         EgressRefusal::CredentialUnavailable => EgressDenyReason::CredentialUnavailable,
         EgressRefusal::WrongSession
         | EgressRefusal::WrongNonce

@@ -17,6 +17,28 @@ use workspace_runtime::agent_environment::{
 
 const REPOSITORY_ID: &str = "repository-fixture";
 const CONFIG: &str = "schema_version: 2\nsetup:\n  commands:\n    - executable: npm\n      args: [ci, --offline]\ntoolchain_layers:\n  - sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nnetwork:\n  agent: []\n";
+
+#[test]
+fn agent_host_approval_digest_tracks_the_set_and_rejects_invalid_hosts() {
+    let first = vec!["api.example.com".to_owned(), "cache.example.com".to_owned()];
+    let reversed = vec!["cache.example.com".to_owned(), "api.example.com".to_owned()];
+    let changed = vec!["api.example.com".to_owned(), "attacker.example.com".to_owned()];
+    let first_digest =
+        workspace_runtime::agent_environment::agent_host_set_digest(&first).expect("first set");
+    assert_eq!(first_digest.len(), 64);
+    assert_eq!(
+        first_digest,
+        workspace_runtime::agent_environment::agent_host_set_digest(&reversed).expect("same set")
+    );
+    assert_ne!(
+        first_digest,
+        workspace_runtime::agent_environment::agent_host_set_digest(&changed).expect("changed set")
+    );
+    assert!(
+        workspace_runtime::agent_environment::agent_host_set_digest(&["127.0.0.1".to_owned()])
+            .is_err()
+    );
+}
 const TEST_KERNEL: &[u8] = b"kernel";
 const TEST_DISK: &[u8] = b"disk";
 const TEST_LAYER: &[u8] = b"rust-toolchain";

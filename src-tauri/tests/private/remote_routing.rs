@@ -2013,6 +2013,8 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("microvm_user_layer_base_incompatible", IpcErrorCode::MicroVmUserLayerBaseIncompatible),
         ("microvm_guest_layer_in_use", IpcErrorCode::MicroVmGuestLayerInUse),
         ("microvm_guest_base_view_in_use", IpcErrorCode::MicroVmGuestBaseViewInUse),
+        ("microvm_egress_socket_stalled", IpcErrorCode::MicroVmEgressSocketStalled),
+        ("microvm_egress_dns_timed_out", IpcErrorCode::MicroVmEgressDnsTimedOut),
         (
             "agent_environment_configuration_invalid",
             IpcErrorCode::AgentEnvironmentConfigurationInvalid,
@@ -2029,6 +2031,10 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("agent_environment_setup_failed", IpcErrorCode::AgentEnvironmentSetupFailed),
         ("agent_environment_setup_timed_out", IpcErrorCode::AgentEnvironmentSetupTimedOut),
         ("agent_environment_network_unavailable", IpcErrorCode::AgentEnvironmentNetworkUnavailable),
+        (
+            "agent_environment_network_approval_mismatch",
+            IpcErrorCode::AgentEnvironmentNetworkApprovalMismatch,
+        ),
         ("agent_environment_layer_unavailable", IpcErrorCode::AgentEnvironmentLayerUnavailable),
         ("agent_environment_restore_unavailable", IpcErrorCode::AgentEnvironmentRestoreUnavailable),
         ("agent_environment_overlay_unavailable", IpcErrorCode::AgentEnvironmentOverlayUnavailable),

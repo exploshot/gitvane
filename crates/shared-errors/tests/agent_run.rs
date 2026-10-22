@@ -1,6 +1,6 @@
 use shared_errors::{AgentRunError, ERROR_CODES, Error, ErrorClass};
 
-const EXPECTED_RUN_ERRORS: usize = 37;
+const EXPECTED_RUN_ERRORS: usize = 38;
 const LIMIT_ATTEMPTS: u64 = 3;
 
 #[test]
@@ -40,6 +40,11 @@ fn agent_run_errors_have_distinct_codes_and_classes() {
             AgentRunError::EnvironmentNetworkUnavailable,
             "agent_environment_network_unavailable",
             ErrorClass::Refused,
+        ),
+        (
+            AgentRunError::EnvironmentNetworkApprovalMismatch,
+            "agent_environment_network_approval_mismatch",
+            ErrorClass::Conflict,
         ),
         (
             AgentRunError::EnvironmentLayerUnavailable,

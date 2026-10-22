@@ -73,9 +73,13 @@ const ENV_ABOUT: &str = "Inspect and manage agent environment snapshots";
 const ENV_STATUS_ABOUT: &str = "Show the current environment snapshot and cache budget";
 const ENV_REBUILD_ABOUT: &str = "Invalidate the current environment snapshot for the next run";
 const ENV_PRUNE_ABOUT: &str = "Remove cached agent environment snapshots";
+const ENV_HOSTS_ABOUT: &str = "Show repository agent egress hosts and approval digest";
+const ENV_APPROVE_HOSTS_ABOUT: &str = "Approve the reviewed agent egress host set";
 const ENV_STATUS_COMMAND: &str = "agent.env.status";
 const ENV_REBUILD_COMMAND: &str = "agent.env.rebuild";
 const ENV_PRUNE_COMMAND: &str = "agent.env.prune";
+const ENV_HOSTS_COMMAND: &str = "agent.env.hosts";
+const ENV_APPROVE_HOSTS_COMMAND: &str = "agent.env.approve-hosts";
 const START_ABOUT: &str = "Start an agent run from a JSON request";
 const SHOW_ABOUT: &str = "Show one agent run";
 const OUTPUT_ABOUT: &str = "Read and acknowledge validated run output";
@@ -182,6 +186,13 @@ pub enum AgentEnvCommand {
     Rebuild,
     #[command(about = ENV_PRUNE_ABOUT)]
     Prune,
+    #[command(about = ENV_HOSTS_ABOUT)]
+    Hosts,
+    #[command(about = ENV_APPROVE_HOSTS_ABOUT)]
+    ApproveHosts {
+        #[arg(long)]
+        digest: String,
+    },
 }
 
 #[derive(Serialize)]
@@ -206,7 +217,10 @@ async fn run_env(command: AgentEnvCommand, target: &Target) -> Result<Output, Fa
                 format!("removed {removed} snapshots"),
             );
         }
-        AgentEnvCommand::Status | AgentEnvCommand::Rebuild => {}
+        AgentEnvCommand::Status
+        | AgentEnvCommand::Rebuild
+        | AgentEnvCommand::Hosts
+        | AgentEnvCommand::ApproveHosts { .. } => {}
     }
     let repository = local.path();
     let repository_path = repository
@@ -218,6 +232,45 @@ async fn run_env(command: AgentEnvCommand, target: &Target) -> Result<Output, Fa
         .ok_or(Error::AgentRun { reason: AgentRunError::EnvironmentRepositoryUnavailable })?;
     let repository_id =
         workspace_runtime::repository_scope::repository_identity_from_directory(repository)?;
+    if matches!(&command, AgentEnvCommand::Hosts | AgentEnvCommand::ApproveHosts { .. }) {
+        let approval_store = store::open_peer_sql_store(&app_data)?;
+        let (name, approval) = match command {
+            AgentEnvCommand::Hosts => (
+                ENV_HOSTS_COMMAND,
+                workspace_runtime::agent_environment::agent_host_approval_status(
+                    repository_path,
+                    &revision,
+                    repository_id.as_str(),
+                    &app_data,
+                    &approval_store,
+                )?,
+            ),
+            AgentEnvCommand::ApproveHosts { digest } => (
+                ENV_APPROVE_HOSTS_COMMAND,
+                workspace_runtime::agent_environment::approve_agent_host_set(
+                    repository_path,
+                    &revision,
+                    repository_id.as_str(),
+                    &app_data,
+                    &approval_store,
+                    &digest,
+                )?,
+            ),
+            AgentEnvCommand::Status | AgentEnvCommand::Rebuild | AgentEnvCommand::Prune => {
+                return Err(Error::AgentRun { reason: AgentRunError::InvalidRequest }.into());
+            }
+        };
+        return Output::new(
+            name,
+            &approval,
+            format!(
+                "approved={} digest={:?} hosts={}",
+                approval.approved,
+                approval.host_set_digest.as_deref(),
+                approval.hosts.join(",")
+            ),
+        );
+    }
     let plan = workspace_runtime::agent_environment::runtime_environment_plan(
         repository_path,
         &revision,
@@ -259,6 +312,9 @@ async fn run_env(command: AgentEnvCommand, target: &Target) -> Result<Output, Fa
         AgentEnvCommand::Prune => {
             let removed = cache.prune()?;
             Output::new(ENV_PRUNE_COMMAND, &removed, format!("removed {removed} snapshots"))
+        }
+        AgentEnvCommand::Hosts | AgentEnvCommand::ApproveHosts { .. } => {
+            Err(Error::AgentRun { reason: AgentRunError::InvalidRequest }.into())
         }
     }
 }

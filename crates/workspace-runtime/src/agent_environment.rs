@@ -32,6 +32,7 @@ const SHA256_HEX_BYTES: usize = 64;
 const MAX_SETUP_INPUT_PATH_BYTES: usize = 4096;
 const MAX_DNS_LABEL_BYTES: usize = 63;
 const SNAPSHOT_KEY_DOMAIN: &[u8] = b"gitvane-agent-environment-v6\0";
+const AGENT_HOST_APPROVAL_DOMAIN: &[u8] = b"gitvane-agent-host-approval-v1\0";
 const STAGED_DIRECTORY_MODE: u32 = 0o755;
 const STAGED_FILE_MODE: u32 = 0o644;
 const SETUP_INPUT_NAMES: &[&str] = &[
@@ -333,6 +334,82 @@ fn valid_host(host: &str) -> bool {
                 .bytes()
                 .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
     })
+}
+
+pub fn agent_host_set_digest(hosts: &[String]) -> Result<String> {
+    if hosts.len() > MAX_AGENT_HOSTS {
+        return Err(invalid());
+    }
+    let mut sorted = BTreeSet::new();
+    for host in hosts {
+        if !valid_host(host) || !sorted.insert(host.as_str()) {
+            return Err(invalid());
+        }
+    }
+    let mut digest = Sha256::new();
+    digest.update(AGENT_HOST_APPROVAL_DOMAIN);
+    for host in sorted {
+        digest.update((host.len() as u64).to_be_bytes());
+        digest.update(host.as_bytes());
+    }
+    Ok(format!("{:x}", digest.finalize()))
+}
+
+#[derive(Debug, Clone, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentHostApprovalStatus {
+    pub configured: bool,
+    pub hosts: Vec<String>,
+    pub host_set_digest: Option<String>,
+    pub approved: bool,
+}
+
+pub fn agent_host_approval_status(
+    repository_path: &str,
+    revision: &str,
+    repository_id: &str,
+    data_dir: &Path,
+    approval_store: &store::SqlStore,
+) -> Result<AgentHostApprovalStatus> {
+    let plan = runtime_environment_plan(repository_path, revision, repository_id, data_dir)?;
+    let Some(plan) = plan else {
+        return Ok(AgentHostApprovalStatus {
+            configured: false,
+            hosts: Vec::new(),
+            host_set_digest: None,
+            approved: true,
+        });
+    };
+    let hosts = plan.config.network.agent;
+    let digest = agent_host_set_digest(&hosts)?;
+    let approved = if hosts.is_empty() {
+        true
+    } else {
+        store::agent_egress_hosts_approved(approval_store, repository_id, &digest)?
+    };
+    Ok(AgentHostApprovalStatus { configured: true, hosts, host_set_digest: Some(digest), approved })
+}
+
+pub fn approve_agent_host_set(
+    repository_path: &str,
+    revision: &str,
+    repository_id: &str,
+    data_dir: &Path,
+    approval_store: &store::SqlStore,
+    expected_digest: &str,
+) -> Result<AgentHostApprovalStatus> {
+    let proposal = agent_host_approval_status(
+        repository_path,
+        revision,
+        repository_id,
+        data_dir,
+        approval_store,
+    )?;
+    if proposal.hosts.is_empty() || proposal.host_set_digest.as_deref() != Some(expected_digest) {
+        return Err(Error::AgentRun { reason: AgentRunError::EnvironmentNetworkApprovalMismatch });
+    }
+    store::approve_agent_egress_hosts(approval_store, repository_id, expected_digest)?;
+    agent_host_approval_status(repository_path, revision, repository_id, data_dir, approval_store)
 }
 
 pub fn snapshot_key(

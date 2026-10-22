@@ -70,6 +70,10 @@ pub enum IpcErrorCode {
     MicroVmGuestLayerInUse,
     #[serde(rename = "microvm_guest_base_view_in_use")]
     MicroVmGuestBaseViewInUse,
+    #[serde(rename = "microvm_egress_socket_stalled")]
+    MicroVmEgressSocketStalled,
+    #[serde(rename = "microvm_egress_dns_timed_out")]
+    MicroVmEgressDnsTimedOut,
     #[serde(rename = "microvm_failed")]
     MicroVmFailed,
     #[serde(rename = "microvm_teardown")]
@@ -81,6 +85,7 @@ pub enum IpcErrorCode {
     AgentEnvironmentSetupFailed,
     AgentEnvironmentSetupTimedOut,
     AgentEnvironmentNetworkUnavailable,
+    AgentEnvironmentNetworkApprovalMismatch,
     AgentEnvironmentLayerUnavailable,
     AgentEnvironmentRestoreUnavailable,
     AgentEnvironmentOverlayUnavailable,
@@ -360,6 +365,14 @@ define_ipc_error_codes! {
         reason: shared_errors::MicroVmRefusal::GuestBaseViewInUse,
         ..
     } => MicroVmGuestBaseViewInUse,
+    shared_errors::Error::MicroVmRefused {
+        reason: shared_errors::MicroVmRefusal::EgressSocketStalled,
+        ..
+    } => MicroVmEgressSocketStalled,
+    shared_errors::Error::MicroVmRefused {
+        reason: shared_errors::MicroVmRefusal::EgressDnsTimedOut,
+        ..
+    } => MicroVmEgressDnsTimedOut,
     shared_errors::Error::MicroVmRefused { .. } => MicroVmRefused,
     shared_errors::Error::MicroVmFailed { .. } => MicroVmFailed,
     shared_errors::Error::MicroVmTeardown { .. } => MicroVmTeardown,
@@ -390,6 +403,7 @@ define_ipc_error_codes! {
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentSetupFailed } => AgentEnvironmentSetupFailed,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentSetupTimedOut } => AgentEnvironmentSetupTimedOut,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentNetworkUnavailable } => AgentEnvironmentNetworkUnavailable,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentNetworkApprovalMismatch } => AgentEnvironmentNetworkApprovalMismatch,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentLayerUnavailable } => AgentEnvironmentLayerUnavailable,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentRestoreUnavailable } => AgentEnvironmentRestoreUnavailable,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentOverlayUnavailable } => AgentEnvironmentOverlayUnavailable,

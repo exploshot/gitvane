@@ -61,6 +61,8 @@ async buildUserLayer(request: UserLayerBuildRequest) : Promise<Result<UserLayerS
 async activateUserLayer(name: string) : Promise<Result<UserLayerStatus, IpcError>> {
 async removeUserLayer(name: string) : Promise<Result<null, IpcError>> {
 async getAgentEnvironmentStatus(repoPath: string) : Promise<Result<AgentEnvironmentStatus, IpcError>> {
+async getAgentEgressHostApproval(repoPath: string) : Promise<Result<AgentHostApprovalStatus, IpcError>> {
+async approveAgentEgressHosts(repoPath: string, expectedDigest: string) : Promise<Result<AgentHostApprovalStatus, IpcError>> {
 async rebuildAgentEnvironment(repoPath: string) : Promise<Result<string, IpcError>> {
 async pruneAgentEnvironments() : Promise<Result<number, IpcError>> {
 async beginModelProviderLogin(tool: AccountToolKind, accountId: string | null) : Promise<Result<ModelProviderLoginStatus, IpcError>> {

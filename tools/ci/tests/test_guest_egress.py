@@ -246,6 +246,7 @@ class GuestEgressTests(unittest.TestCase):
         forwarded = []
 
         def answer():
+            forwarded.append(module.read_message(remote))
             frame = module.read_message(remote)
             forwarded.append(frame)
             module.write_message(
@@ -263,7 +264,7 @@ class GuestEgressTests(unittest.TestCase):
             stalled_peer.sendall(struct.pack('>I', 8) + b'{')
             with mock.patch.object(module, 'CLIENT_TIMEOUT_SECONDS', SOCKET_TIMEOUT_SECONDS):
                 module.serve_client(stalled, bridge)
-                self.assertEqual(bridge.sequence, 0)
+                self.assertEqual(bridge.sequence, 1)
                 payload = json.dumps({
                     'account_id': ACCOUNT_ID,
                     'url': f'https://{HOST}/',
@@ -274,10 +275,11 @@ class GuestEgressTests(unittest.TestCase):
                 module.serve_client(client, bridge)
             worker.join(1)
             self.assertFalse(worker.is_alive())
-            self.assertEqual(bridge.sequence, 1)
-            self.assertEqual(len(forwarded), 1)
-            self.assertEqual(json.loads(forwarded[0][module.HEADER_BYTES + 5:])['account_id'],
-                             ACCOUNT_ID)
+            self.assertEqual(bridge.sequence, 2)
+            self.assertEqual(len(forwarded), 2)
+            self.assertEqual(forwarded[0][module.HEADER_BYTES + 5:], b'')
+            self.assertEqual(json.loads(forwarded[1][module.HEADER_BYTES + 5:])['account_id'],
+                              ACCOUNT_ID)
             self.assertEqual(module.read_message(client_peer), struct.pack('>HI', HTTP_OK, 2) + b'ok')
 
     def test_large_response_chunks_arrive_complete_and_in_order(self):

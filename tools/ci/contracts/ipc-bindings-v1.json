@@ -1,7 +1,7 @@
 {
   "version": 1,
   "baselineCommit": "a2f98219cc75bc4d7b29cc5bfa099a72107c27f5",
-  "commandCount": 416,
+  "commandCount": 418,
   "commands": [
     "get_host_platform",
     "get_guest_layer_status",
@@ -66,6 +66,8 @@
     "activate_user_layer",
     "remove_user_layer",
     "get_agent_environment_status",
+    "get_agent_egress_host_approval",
+    "approve_agent_egress_hosts",
     "rebuild_agent_environment",
     "prune_agent_environments",
     "begin_model_provider_login",

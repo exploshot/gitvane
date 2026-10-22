@@ -176,6 +176,8 @@ pub enum MicroVmRefusal {
     PreviewNotReady,
     GuestTaskTimedOut,
     EgressDenied,
+    EgressSocketStalled,
+    EgressDnsTimedOut,
     DiskLimit,
     ScratchCacheLimit { requested_bytes: u64, cache_bytes: u64 },
     StaleFence,

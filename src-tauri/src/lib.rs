@@ -193,6 +193,8 @@ pub fn specta_builder() -> StableSpectaBuilder {
             user_layer_commands::activate_user_layer,
             user_layer_commands::remove_user_layer,
             agent_run_commands::get_agent_environment_status,
+            agent_run_commands::get_agent_egress_host_approval,
+            agent_run_commands::approve_agent_egress_hosts,
             agent_run_commands::rebuild_agent_environment,
             agent_run_commands::prune_agent_environments,
             agent_run_commands::begin_model_provider_login,

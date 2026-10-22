@@ -201,6 +201,10 @@ pub enum GuestExit {
 #[serde(rename_all = "camelCase")]
 pub enum EgressDenyReason {
     HostNotAllowed,
+    HostApprovalRequired,
+    FlowLimit,
+    SocketStalled,
+    ResolutionTimedOut,
     AddressForbidden,
     InvalidRequest,
     RedirectNotAllowed,

@@ -77,6 +77,8 @@ const SNAPSHOT_MACOS_CONFIG_DOMAIN: &[u8] = b"gitvane-virtualization-framework-l
 const STAGED_ARTIFACT_CACHE_LIMIT: usize = 4;
 const VIRTUALIZATION_ENTITLEMENT_KEY: &str = "<key>com.apple.security.virtualization</key>";
 const VIRTUALIZATION_ENTITLEMENT_TEXT_KEY: &str = "[Key] com.apple.security.virtualization";
+const SYSCTL_PATH: &str = "/usr/sbin/sysctl";
+const CODESIGN_PATH: &str = "/usr/bin/codesign";
 
 pub(crate) fn virtualization_entitlement_enabled(document: &[u8]) -> bool {
     let Ok(document) = std::str::from_utf8(document) else {
@@ -107,8 +109,12 @@ pub(crate) fn virtualization_entitlement_enabled(document: &[u8]) -> bool {
     false
 }
 
+pub(crate) fn signed_virtualization_entitlement_enabled(success: bool, document: &[u8]) -> bool {
+    success && virtualization_entitlement_enabled(document)
+}
+
 pub(crate) fn check_virtualization_entitlement() -> Result<()> {
-    let hypervisor = Command::new("sysctl")
+    let hypervisor = Command::new(SYSCTL_PATH)
         .args(["-n", "kern.hv_support"])
         .output()
         .map_err(|_| refusal(MicroVmStage::Preflight, MicroVmRefusal::MissingEntitlement))?;
@@ -117,12 +123,13 @@ pub(crate) fn check_virtualization_entitlement() -> Result<()> {
     }
     let executable = std::env::current_exe()
         .map_err(|_| refusal(MicroVmStage::Preflight, MicroVmRefusal::MissingEntitlement))?;
-    let entitlement = Command::new("codesign")
+    let entitlement = Command::new(CODESIGN_PATH)
         .args(["-d", "--entitlements", "-"])
         .arg(executable)
         .output()
         .map_err(|_| refusal(MicroVmStage::Preflight, MicroVmRefusal::MissingEntitlement))?;
-    if !entitlement.status.success() || !virtualization_entitlement_enabled(&entitlement.stdout) {
+    if !signed_virtualization_entitlement_enabled(entitlement.status.success(), &entitlement.stdout)
+    {
         return Err(refusal(MicroVmStage::Preflight, MicroVmRefusal::MissingEntitlement));
     }
     Ok(())

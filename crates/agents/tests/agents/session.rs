@@ -4105,7 +4105,7 @@ fn preparing_recovery_reclaims_blank_scratch_without_residue() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn macos_recovery_reclaims_recorded_scratch_without_failed_template_actor() {
+fn macos_recovery_requires_exited_host_before_reclaiming_scratch() {
     let fixture = Fixture::new(None);
     let id = fixture.spec.description().session_id.clone();
     let scratch = ScratchLayer::create(
@@ -4118,7 +4118,7 @@ fn macos_recovery_reclaims_recorded_scratch_without_failed_template_actor() {
     let scratch_path = scratch.scratch_path();
     let mut description = fixture.spec.description().clone();
     description.state = MicroVmState::Ready;
-    let record = MicroVmRecord {
+    let mut record = MicroVmRecord {
         session: description,
         run_fence: FENCE,
         sidecar_digest: None,
@@ -4131,6 +4131,38 @@ fn macos_recovery_reclaims_recorded_scratch_without_failed_template_actor() {
         residue: Vec::new(),
     };
     assert!(scratch_path.is_file());
+    assert!(matches!(
+        NativeSessionBackend.recover(&record, RunAttempt::new(1)),
+        Err(Error::MicroVmTeardown { .. })
+    ));
+    assert!(scratch_path.is_file());
+    record.process_identity = serde_json::json!({
+        "session_id": id.as_str(),
+        "run_fence": FENCE,
+        "backend": format!("pid:{}", std::process::id()),
+    })
+    .to_string();
+    assert!(matches!(
+        NativeSessionBackend.recover(&record, RunAttempt::new(1)),
+        Err(Error::MicroVmTeardown { .. })
+    ));
+    assert!(scratch_path.is_file());
+    record.session.state = MicroVmState::Preparing;
+    assert!(matches!(
+        NativeSessionBackend.recover(&record, RunAttempt::new(1)),
+        Err(Error::MicroVmTeardown { .. })
+    ));
+    assert!(scratch_path.is_file());
+    record.session.state = MicroVmState::Ready;
+    let mut child = std::process::Command::new("/usr/bin/true").spawn().expect("child");
+    let exited_pid = child.id();
+    assert!(child.wait().expect("child exit").success());
+    record.process_identity = serde_json::json!({
+        "session_id": id.as_str(),
+        "run_fence": FENCE,
+        "backend": format!("pid:{exited_pid}"),
+    })
+    .to_string();
     let report = NativeSessionBackend.recover(&record, RunAttempt::new(1)).expect("recovery");
     assert_eq!(report.scratch_used_bytes, Some(0));
     assert!(report.guest_stopped);

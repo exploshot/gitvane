@@ -1130,7 +1130,10 @@ fn macos_same_key_template_captures_are_serialized() {
 #[cfg(target_os = "macos")]
 #[test]
 fn macos_entitlement_requires_true_value() {
-    use agents::microvm::backend::macos_virtualization_entitlement_enabled_for_test;
+    use agents::microvm::backend::{
+        macos_signed_virtualization_entitlement_enabled_for_test,
+        macos_virtualization_entitlement_enabled_for_test,
+    };
 
     let key = b"<key>com.apple.security.virtualization</key>";
     assert!(macos_virtualization_entitlement_enabled_for_test(
@@ -1146,11 +1149,24 @@ fn macos_entitlement_requires_true_value() {
     assert!(macos_virtualization_entitlement_enabled_for_test(include_bytes!(
         "../../../../tools/benchmarks/microvm/records/macos-vz-2026-10-21-signed-entitlements.stdout"
     )));
+    let signed_output = include_bytes!(
+        "../../../../tools/benchmarks/microvm/records/macos-vz-2026-10-21-signed-entitlements.stdout"
+    );
+    assert!(macos_signed_virtualization_entitlement_enabled_for_test(true, signed_output));
+    assert!(!macos_signed_virtualization_entitlement_enabled_for_test(false, signed_output));
     assert!(!macos_virtualization_entitlement_enabled_for_test(
         b"[Dict]\n[Key] com.apple.security.virtualization\n[Value]\n[Bool] false\n"
     ));
     assert!(!macos_virtualization_entitlement_enabled_for_test(
         b"[Dict]\n[Key] other\n[Value]\n[Bool] true\n"
+    ));
+    let source = include_str!("../../src/microvm/macos.rs");
+    assert!(source.contains("const SYSCTL_PATH: &str = \"/usr/sbin/sysctl\""));
+    assert!(source.contains("const CODESIGN_PATH: &str = \"/usr/bin/codesign\""));
+    assert!(source.contains("Command::new(SYSCTL_PATH)"));
+    assert!(source.contains("Command::new(CODESIGN_PATH)"));
+    assert!(source.contains(
+        "signed_virtualization_entitlement_enabled(entitlement.status.success(), &entitlement.stdout)"
     ));
 }
 

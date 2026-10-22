@@ -141,6 +141,8 @@ const EXIT_REQUEST_RESIDUE: &str = "exit-request";
 #[cfg(target_os = "linux")]
 const SIDECAR_MANIFEST: &str = "manifest.json";
 const RECORD_IDENTITY_PREFIX: &str = "session:";
+#[cfg(target_os = "macos")]
+const MACOS_PROCESS_IDENTITY_PREFIX: &str = "pid:";
 const OUTPUT_SEQUENCE_START: u64 = 2;
 const OUTPUT_SEQUENCE_STEP: u64 = 1;
 #[derive(Serialize, Deserialize)]
@@ -1820,6 +1822,31 @@ impl MicroVmSession {
         };
         if let Err(error) = guard.persist(services.records.preparing(record)).await {
             return guard.abort(error).await;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let identity = match serde_json::to_string(&PersistedRecoveryIdentity {
+                session_id: spec.description.session_id.as_str().to_owned(),
+                run_fence: spec.fence.get(),
+                backend: format!("{MACOS_PROCESS_IDENTITY_PREFIX}{}", std::process::id()),
+            }) {
+                Ok(identity) => identity,
+                Err(_) => {
+                    return guard
+                        .abort(failed(MicroVmStage::Boot, &spec.description.session_id))
+                        .await;
+                }
+            };
+            if let Err(error) = guard
+                .persist(
+                    services
+                        .records
+                        .process_identity(spec.description.session_id.clone(), identity),
+                )
+                .await
+            {
+                return guard.abort(error).await;
+            }
         }
         if let Err(error) = guard
             .persist(services.records.transition(
@@ -3851,9 +3878,15 @@ impl SessionBackend for NativeSessionBackend {
                 ],
             });
         }
-        if record.session.state == MicroVmState::Preparing
-            && record.process_identity == format!("{RECORD_IDENTITY_PREFIX}{id}")
-        {
+        if record.session.state == MicroVmState::Preparing {
+            if record.process_identity != format!("{RECORD_IDENTITY_PREFIX}{id}") {
+                #[cfg(target_os = "macos")]
+                if !macos_process_exited(record, id)? {
+                    return Err(macos_unproven_process(id));
+                }
+                #[cfg(not(target_os = "macos"))]
+                return recover_platform(record, id);
+            }
             let mut residue = Vec::new();
             let scratch_used_bytes = scratch_usage_or_residue(
                 ScratchLayer::recorded_used_bytes(id, Path::new(&record.scratch_path)),
@@ -3975,15 +4008,57 @@ fn recover_platform(record: &MicroVmRecord, id: &MicroVmSessionId) -> Result<Tea
 }
 
 #[cfg(target_os = "macos")]
+fn macos_unproven_process(id: &MicroVmSessionId) -> Error {
+    Error::MicroVmTeardown {
+        session_id: id.clone(),
+        residue: vec![
+            residue_item(ResidueKind::Record, id),
+            residue_item(ResidueKind::VmProcess, id),
+            residue_item(ResidueKind::Overlay, id),
+        ],
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn macos_recorded_pid(record: &MicroVmRecord, id: &MicroVmSessionId) -> Result<libc::pid_t> {
+    let identity: PersistedRecoveryIdentity =
+        serde_json::from_str(&record.process_identity).map_err(|_| macos_unproven_process(id))?;
+    if identity.session_id != id.as_str() || identity.run_fence != record.run_fence {
+        return Err(macos_unproven_process(id));
+    }
+    let pid = identity
+        .backend
+        .strip_prefix(MACOS_PROCESS_IDENTITY_PREFIX)
+        .ok_or_else(|| macos_unproven_process(id))?
+        .parse::<libc::pid_t>()
+        .map_err(|_| macos_unproven_process(id))?;
+    if pid <= 0 {
+        return Err(macos_unproven_process(id));
+    }
+    Ok(pid)
+}
+
+#[cfg(target_os = "macos")]
+fn macos_process_exited(record: &MicroVmRecord, id: &MicroVmSessionId) -> Result<bool> {
+    let pid = macos_recorded_pid(record, id)?;
+    if unsafe { libc::kill(pid, 0) } == 0 {
+        return Ok(false);
+    }
+    match io::Error::last_os_error().raw_os_error() {
+        Some(libc::ESRCH) => Ok(true),
+        Some(libc::EPERM) => Ok(false),
+        _ => Err(macos_unproven_process(id)),
+    }
+}
+
+#[cfg(target_os = "macos")]
 fn recover_platform(record: &MicroVmRecord, id: &MicroVmSessionId) -> Result<TeardownReport> {
-    if super::macos::stop_failed_template(id).is_err() {
-        return Err(Error::MicroVmTeardown {
-            session_id: id.clone(),
-            residue: vec![
-                residue_item(ResidueKind::VmProcess, id),
-                residue_item(ResidueKind::Overlay, id),
-            ],
-        });
+    if !matches!(
+        record.session.state,
+        MicroVmState::Booting | MicroVmState::Ready | MicroVmState::Failed | MicroVmState::Stopping
+    ) || !macos_process_exited(record, id)?
+    {
+        return Err(macos_unproven_process(id));
     }
     let mut residue = Vec::new();
     let scratch_used_bytes = scratch_usage_or_residue(

@@ -476,10 +476,15 @@ it.each(['status', 'range'] as const)('keeps a thrown %s retry code after exhaus
 it.each(['returned', 'thrown'])('keeps a %s cancelled range in Background until recovery', async delivery => {
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'ready',
     indexedCount: 1, totalCount: 1, isComplete: true } })
+  const cancelledAt: number[] = []
   for (let attempt = 0; attempt < INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS; attempt += 1) {
     const reason = { code: 'job_cancelled', message: 'index worker stopped' }
-    if (delivery === 'returned') commands.getCommitRange.mockResolvedValueOnce({ status: 'error', error: reason })
-    else commands.getCommitRange.mockRejectedValueOnce(reason)
+    commands.getCommitRange.mockImplementationOnce(() => {
+      cancelledAt.push(Date.now())
+      return delivery === 'returned'
+        ? Promise.resolve({ status: 'error', error: reason })
+        : Promise.reject(reason)
+    })
   }
   commands.getCommitRange.mockResolvedValue({ status: 'ok', data: { snapshot: 'ready', start: 0,
     indexedCount: 1, isComplete: true, layoutPending: false, nodes: [childCommit],
@@ -489,14 +494,18 @@ it.each(['returned', 'thrown'])('keeps a %s cancelled range in Background until 
   await vi.advanceTimersByTimeAsync(INDEX_POLL_MS
     * (INDEX_RETRY_MULTIPLIER ** (INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS - 1) - 1) + INDEX_POLL_MS)
   expect(commands.getCommitRange).toHaveBeenCalledTimes(INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS)
+  expect(cancelledAt).toHaveLength(INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS)
   expect(history.error.value).toBeNull()
   expect(useBackgroundTasksStore().failures).toHaveLength(0)
   expect(useBackgroundTasksStore().tasks).toMatchObject([{ kind: 'indexing', phase: 'queued' }])
   const messages = useMessagesStore()
   expect(messages.items).toHaveLength(0)
-  await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS - 1)
+  const recoveryWait = cancelledAt[INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS - 1]! + INDEX_RECOVERY_MS - Date.now()
+  expect(recoveryWait).toBeGreaterThan(1)
+  await vi.advanceTimersByTimeAsync(recoveryWait - 1)
   expect(commands.getCommitRange).toHaveBeenCalledTimes(INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS)
   await vi.advanceTimersByTimeAsync(1)
+  await vi.advanceTimersToNextTimerAsync()
   expect(commands.getCommitRange).toHaveBeenCalledTimes(INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS + 1)
   expect(history.error.value).toBeNull()
   expect(history.nodes.value.get(0)?.sha).toBe(childCommit.sha)

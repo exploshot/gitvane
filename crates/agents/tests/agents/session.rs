@@ -2996,6 +2996,16 @@ struct Fixture {
     limits: ResourceLimits,
 }
 
+struct FixtureSetup {
+    failure: Option<Failure>,
+    stream_frames: usize,
+    output_bytes: u64,
+    empty_frame_channels: Vec<GuestChannel>,
+    egress_payloads: Vec<Vec<u8>>,
+    trailing_frames: Vec<(GuestChannel, Vec<u8>)>,
+    runtime: Duration,
+}
+
 impl Fixture {
     fn new(failure: Option<Failure>) -> Self {
         Self::new_with_output_limit(failure, 0, OUTPUT_BYTES)
@@ -3007,13 +3017,15 @@ impl Fixture {
         );
         assert!(parent.is_absolute());
         Self::build(
-            None,
-            0,
-            OUTPUT_BYTES,
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            RUNTIME,
+            FixtureSetup {
+                failure: None,
+                stream_frames: 0,
+                output_bytes: OUTPUT_BYTES,
+                empty_frame_channels: Vec::new(),
+                egress_payloads: Vec::new(),
+                trailing_frames: Vec::new(),
+                runtime: RUNTIME,
+            },
             Some(&parent),
         )
     }
@@ -3091,6 +3103,21 @@ impl Fixture {
         runtime: Duration,
     ) -> Self {
         Self::build(
+            FixtureSetup {
+                failure,
+                stream_frames,
+                output_bytes,
+                empty_frame_channels,
+                egress_payloads,
+                trailing_frames,
+                runtime,
+            },
+            None,
+        )
+    }
+
+    fn build(setup: FixtureSetup, parent: Option<&Path>) -> Self {
+        let FixtureSetup {
             failure,
             stream_frames,
             output_bytes,
@@ -3098,20 +3125,7 @@ impl Fixture {
             egress_payloads,
             trailing_frames,
             runtime,
-            None,
-        )
-    }
-
-    fn build(
-        failure: Option<Failure>,
-        stream_frames: usize,
-        output_bytes: u64,
-        empty_frame_channels: Vec<GuestChannel>,
-        egress_payloads: Vec<Vec<u8>>,
-        trailing_frames: Vec<(GuestChannel, Vec<u8>)>,
-        runtime: Duration,
-        parent: Option<&Path>,
-    ) -> Self {
+        } = setup;
         let root = match parent {
             Some(parent) => tempfile::tempdir_in(parent).expect("external temporary root"),
             None => tempfile::tempdir().expect("temporary root"),

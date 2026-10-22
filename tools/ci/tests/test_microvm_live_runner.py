@@ -1,13 +1,15 @@
 import importlib.util
 import hashlib
+import io
 import os
 from pathlib import Path
 import plistlib
 import re
 import tempfile
+from contextlib import redirect_stdout
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -26,9 +28,28 @@ IGNORED_LIVE_TEST = re.compile(
     r'#\[ignore(?: = "[^"\n]+")?\]\n'
     r'(?:async )?fn ((?:live_|killed_native_guest_)[a-z_]+)\('
 )
+PASSED_RESULT = (
+    'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; '
+    '400 filtered out; finished in 0.01s\n'
+)
+ZERO_RESULT = (
+    'test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; '
+    '400 filtered out; finished in 0.00s\n'
+)
+TWO_RESULT = (
+    'test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; '
+    '399 filtered out; finished in 0.01s\n'
+)
 
 
 class MicroVmLiveRunner(unittest.TestCase):
+    def live_process(self, output, exit_code=0):
+        process = MagicMock()
+        process.stdout = io.StringIO(output)
+        process.wait.return_value = exit_code
+        process.__enter__.return_value = process
+        return process
+
     def staged_environment(self, root):
         binary = root / 'agents_integration'
         binary.write_bytes(b'fixture')
@@ -68,17 +89,46 @@ class MicroVmLiveRunner(unittest.TestCase):
 
     def test_runner_executes_each_live_test_exactly_once(self):
         self.assertGreaterEqual(len(runner.LIVE_TESTS), 2)
-        with patch.object(runner.subprocess, 'run') as run:
+        processes = [self.live_process(PASSED_RESULT) for _ in runner.LIVE_TESTS]
+        output = io.StringIO()
+        with patch.object(runner.subprocess, 'Popen', side_effect=processes) as launch, redirect_stdout(output):
             runner.run_live_tests('/tmp/agents_integration')
-        self.assertEqual(run.call_count, len(runner.LIVE_TESTS))
+        self.assertEqual(launch.call_count, len(runner.LIVE_TESTS))
+        self.assertEqual(output.getvalue(), PASSED_RESULT * len(runner.LIVE_TESTS))
         self.assertEqual(
-            [call.args[0] for call in run.call_args_list],
+            [call.args[0] for call in launch.call_args_list],
             [
                 ['/tmp/agents_integration', '--ignored', '--exact', name, '--nocapture']
                 for name in runner.LIVE_TESTS
             ],
         )
-        self.assertTrue(all(call.kwargs == {'check': True} for call in run.call_args_list))
+        self.assertTrue(all(call.kwargs == {
+            'stdout': runner.subprocess.PIPE,
+            'stderr': runner.subprocess.STDOUT,
+            'text': True,
+            'bufsize': 1,
+        } for call in launch.call_args_list))
+
+    def test_runner_rejects_successful_zero_test_invocation(self):
+        self.assertGreaterEqual(len(runner.LIVE_TESTS), 2)
+        with patch.object(runner.subprocess, 'Popen', return_value=self.live_process(ZERO_RESULT)) as launch:
+            with redirect_stdout(io.StringIO()), self.assertRaisesRegex(ValueError, 'did not execute exactly once'):
+                runner.run_live_tests('/tmp/agents_integration')
+        self.assertEqual(launch.call_count, 1)
+
+    def test_runner_rejects_duplicate_or_missing_result(self):
+        results = ('', TWO_RESULT, PASSED_RESULT + PASSED_RESULT)
+        for output in results:
+            with self.subTest(output=output), patch.object(
+                runner.subprocess, 'Popen', return_value=self.live_process(output)
+            ):
+                with redirect_stdout(io.StringIO()), self.assertRaisesRegex(ValueError, 'did not execute exactly once'):
+                    runner.run_live_tests('/tmp/agents_integration')
+
+    def test_runner_propagates_nonzero_exit(self):
+        with patch.object(runner.subprocess, 'Popen', return_value=self.live_process(ZERO_RESULT, 101)):
+            with redirect_stdout(io.StringIO()), self.assertRaises(runner.subprocess.CalledProcessError):
+                runner.run_live_tests('/tmp/agents_integration')
 
     def test_preflight_accepts_staged_artifacts(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -37,6 +37,11 @@ READ_ONLY_FILE_MODE = 0o444
 WRITABLE_MODE_BITS = 0o222
 RUN_LABEL = re.compile(r'[A-Za-z0-9-]+\Z')
 DIGEST = re.compile(r'[0-9a-f]{64}\Z')
+ONE_PASSED_TEST = re.compile(
+    r'test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; '
+    r'\d+ filtered out; finished in \d+(?:\.\d+)?s\Z'
+)
+TEST_RESULT_PREFIX = 'test result: '
 HASH_BYTES = 1024 * 1024
 MAX_BASE_IMAGE_BYTES = 16 * 1024 * 1024 * 1024
 SINGLE_LINK = 1
@@ -152,7 +157,23 @@ def validate_environment(environment):
 
 def run_live_tests(binary):
     for name in LIVE_TESTS:
-        subprocess.run([str(binary), '--ignored', '--exact', name, '--nocapture'], check=True)
+        command = [str(binary), '--ignored', '--exact', name, '--nocapture']
+        results = []
+        with subprocess.Popen(
+            command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1
+        ) as process:
+            if process.stdout is None:
+                raise ValueError(f'live test output is unavailable: {name}')
+            for line in process.stdout:
+                sys.stdout.write(line)
+                sys.stdout.flush()
+                if line.startswith(TEST_RESULT_PREFIX):
+                    results.append(line.rstrip('\r\n'))
+            exit_code = process.wait()
+        if exit_code != 0:
+            raise subprocess.CalledProcessError(exit_code, command)
+        if len(results) != 1 or ONE_PASSED_TEST.fullmatch(results[0]) is None:
+            raise ValueError(f'live test did not execute exactly once: {name}; results: {results}')
 
 
 if __name__ == '__main__':

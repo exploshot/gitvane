@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "c4ed3689d9f86e3a5446fc5806f944f76bc1e737",
-  "commandCount": 415,
+  "baselineCommit": "a2f98219cc75bc4d7b29cc5bfa099a72107c27f5",
+  "commandCount": 416,
   "commands": [
     "get_host_platform",
     "get_guest_layer_status",
@@ -122,6 +122,7 @@
     "map_linked_provider_repository",
     "list_provider_issues",
     "get_provider_issue",
+    "get_provider_reference",
     "open_provider_issue_in_browser",
     "get_provider_review",
     "get_ci_insights",
@@ -419,6 +420,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 292201,
-  "sha256": "c71cc230e1d95b484417498e78b6efbf0507cb3a56f3225c2185b2345b730aa1"
+  "byteLength": 292934,
+  "sha256": "35943c8be21aab7f9934c374390b48d57a7bad2ee5ef51620308c77b526f4f96"
 }

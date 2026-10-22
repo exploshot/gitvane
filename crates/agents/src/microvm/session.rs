@@ -4202,7 +4202,27 @@ fn verify_file_digest(path: &Path, expected: [u8; SHA256_BYTES], bytes: u64) -> 
     if !valid_artifact_metadata(&metadata, bytes) || metadata.len() != bytes {
         return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
     }
-    super::backend::verify_digest(&mut file, expected, bytes)
+    verify_open_artifact_digest(&mut file, path, expected, bytes)
+}
+
+#[cfg(target_os = "macos")]
+fn verify_open_artifact_digest(
+    file: &mut std::fs::File,
+    path: &Path,
+    expected: [u8; SHA256_BYTES],
+    bytes: u64,
+) -> Result<()> {
+    super::backend::verify_digest_cached(file, path, expected, bytes)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn verify_open_artifact_digest(
+    file: &mut std::fs::File,
+    _path: &Path,
+    expected: [u8; SHA256_BYTES],
+    bytes: u64,
+) -> Result<()> {
+    super::backend::verify_digest(file, expected, bytes)
 }
 
 fn verify_file_hex(path: &Path, expected: &str, limit: u64, exact: bool) -> Result<()> {

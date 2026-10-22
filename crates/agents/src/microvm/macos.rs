@@ -1389,6 +1389,7 @@ fn snapshot_present(path: &Path) -> Result<bool> {
 fn prepare_template_storage(plan: &DevicePlan, root: &Path) -> Result<(TempDir, File)> {
     let pending = tempfile::Builder::new()
         .prefix("template-")
+        .permissions(std::fs::Permissions::from_mode(SNAPSHOT_DIRECTORY_MODE))
         .tempdir_in(root)
         .map_err(|_| failure(MicroVmStage::Boot, plan.session_id()))?;
     std::fs::DirBuilder::new()

@@ -426,15 +426,25 @@ fn snapshot_key_changes_with_cpu_memory_and_scratch_configuration() {
 #[test]
 fn macos_template_validation_requires_released_scratch_link() {
     use agents::microvm::backend::{
-        TemplateCaptureIssue, finalize_macos_template_capture_for_test,
-        macos_template_capture_issue_for_test, prepare_macos_template_storage_for_test,
-        stage_macos_template_artifacts_for_test,
+        SnapshotFallbackReason, TemplateCaptureIssue, VmStartKind,
+        finalize_macos_template_capture_for_test, macos_template_capture_issue_for_test,
+        macos_template_setup_kind_for_test, prepare_macos_template_storage_for_test,
+        publish_macos_template_for_test, stage_macos_template_artifacts_for_test,
     };
 
     let (root, spec) = fixture();
     let plan = DevicePlan::from_spec(&spec).expect("plan");
     let (pending, scratch) =
         prepare_macos_template_storage_for_test(&plan, root.path()).expect("template");
+    assert_eq!(fs::metadata(pending.path()).expect("pending metadata").mode() & 0o777, 0o700);
+    fs::set_permissions(pending.path(), fs::Permissions::from_mode(0o755))
+        .expect("widen pending mode");
+    assert_eq!(
+        macos_template_capture_issue_for_test(pending.path()).expect("widened validation"),
+        Some(TemplateCaptureIssue::Directory)
+    );
+    fs::set_permissions(pending.path(), fs::Permissions::from_mode(0o700))
+        .expect("restore pending mode");
     let state = pending.path().join("state.vzvmsave");
     fs::write(&state, b"saved state").expect("state");
     fs::set_permissions(&state, fs::Permissions::from_mode(0o600)).expect("state mode");
@@ -459,6 +469,81 @@ fn macos_template_validation_requires_released_scratch_link() {
         macos_template_capture_issue_for_test(pending.path()).expect("unsafe validation"),
         Some(TemplateCaptureIssue::State)
     );
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o600)).expect("state mode");
+    let snapshot = root.path().join("snapshot");
+    assert_eq!(
+        publish_macos_template_for_test(pending.path(), &snapshot, plan.session_id())
+            .expect("publish template"),
+        VmStartKind::ColdBoot
+    );
+    assert_eq!(
+        macos_template_setup_kind_for_test(&plan, &snapshot).expect("reusable template"),
+        VmStartKind::Restore
+    );
+    fs::write(snapshot.join("scratch.raw"), b"wrong").expect("corrupt scratch");
+    assert_eq!(
+        macos_template_setup_kind_for_test(&plan, &snapshot).expect("fallback template"),
+        VmStartKind::ColdBootFallback(SnapshotFallbackReason::BlankScratchDigestMismatch)
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_verified_digest_cache_reuses_only_unchanged_path_identity() {
+    use agents::microvm::backend::verify_digest_cache_for_test;
+
+    let root = tempfile::tempdir().expect("cache root");
+    let original = root.path().join("kernel");
+    let alias = root.path().join("kernel-alias");
+    let second = root.path().join("second-kernel");
+    fs::write(&original, KERNEL_BYTES).expect("original artifact");
+    fs::hard_link(&original, &alias).expect("artifact alias");
+    fs::write(&second, KERNEL_BYTES).expect("second artifact");
+    let digest: [u8; 32] = Sha256::digest(KERNEL_BYTES).into();
+    let verify = |path: &std::path::Path| {
+        let mut file = fs::File::open(path).expect("open artifact");
+        verify_digest_cache_for_test(&mut file, path, digest, KERNEL_BYTES.len() as u64)
+    };
+    assert!(!verify(&original).expect("first digest"));
+    assert!(verify(&original).expect("cached digest"));
+    assert!(!verify(&alias).expect("distinct path digest"));
+    assert!(!verify(&second).expect("distinct path digest"));
+    let mut wrong_digest_file = fs::File::open(&original).expect("wrong digest artifact");
+    assert!(matches!(
+        verify_digest_cache_for_test(
+            &mut wrong_digest_file,
+            &original,
+            [0; 32],
+            KERNEL_BYTES.len() as u64
+        ),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Artifact,
+            reason: MicroVmRefusal::InvalidGuestDigest
+        })
+    ));
+
+    let before = fs::metadata(&original).expect("original metadata");
+    std::thread::sleep(Duration::from_millis(2));
+    fs::write(&original, b"kernel imagx").expect("same-size mutation");
+    fs::File::open(&original)
+        .expect("mutated artifact")
+        .set_times(fs::FileTimes::new().set_modified(before.modified().expect("original mtime")))
+        .expect("restore mtime");
+    let after = fs::metadata(&original).expect("mutated metadata");
+    assert_eq!((before.dev(), before.ino(), before.len()), (after.dev(), after.ino(), after.len()));
+    assert_eq!((before.mtime(), before.mtime_nsec()), (after.mtime(), after.mtime_nsec()));
+    assert_ne!((before.ctime(), before.ctime_nsec()), (after.ctime(), after.ctime_nsec()));
+    assert!(matches!(
+        verify(&original),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Artifact,
+            reason: MicroVmRefusal::InvalidGuestDigest
+        })
+    ));
+    fs::remove_file(&original).expect("remove original");
+    fs::write(&original, KERNEL_BYTES).expect("replacement artifact");
+    assert!(!verify(&original).expect("replacement inode digest"));
+    assert!(verify(&original).expect("replacement cached digest"));
 }
 
 #[cfg(target_os = "macos")]

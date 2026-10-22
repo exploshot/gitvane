@@ -14,7 +14,7 @@ use std::{
 };
 
 #[cfg(target_os = "macos")]
-use std::time::Instant;
+use std::{collections::HashSet, sync::OnceLock, time::Instant};
 
 use rustix::fs::{Mode, OFlags, open};
 use serde::Serialize;
@@ -46,6 +46,8 @@ const SHARE_DEVICE_TAG: u8 = 5;
 const VSOCK_DEVICE_TAG: u8 = 6;
 const CONSOLE_DEVICE_TAG: u8 = 7;
 const HASH_BUFFER_BYTES: usize = 64 * 1024;
+#[cfg(target_os = "macos")]
+const VERIFIED_ARTIFACT_CACHE_LIMIT: usize = 64;
 pub const CONSOLE_TAIL_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -401,7 +403,7 @@ impl DevicePlan {
             MicroVmStage::Artifact,
             MicroVmRefusal::InvalidGuestDigest,
         )?;
-        verify_digest(&mut kernel_file, spec.kernel_sha256, spec.kernel_bytes)?;
+        verify_plan_digest(&mut kernel_file, &spec.kernel, spec.kernel_sha256, spec.kernel_bytes)?;
         #[cfg(target_os = "macos")]
         plan_events.push((BootTraceKind::DeviceKernelVerified, Instant::now()));
         let mut base_file = open_regular(
@@ -410,7 +412,12 @@ impl DevicePlan {
             MicroVmStage::Artifact,
             MicroVmRefusal::InvalidGuestDigest,
         )?;
-        verify_digest(&mut base_file, spec.base_disk_sha256, spec.base_disk_bytes)?;
+        verify_plan_digest(
+            &mut base_file,
+            &spec.base_disk,
+            spec.base_disk_sha256,
+            spec.base_disk_bytes,
+        )?;
         #[cfg(target_os = "macos")]
         plan_events.push((BootTraceKind::DeviceBaseVerified, Instant::now()));
         let mut layer_files = Vec::new();
@@ -421,7 +428,7 @@ impl DevicePlan {
                 MicroVmStage::Artifact,
                 MicroVmRefusal::GuestLayerUnavailable,
             )?;
-            verify_digest(&mut file, layer.sha256, layer.bytes)?;
+            verify_plan_digest(&mut file, &layer.path, layer.sha256, layer.bytes)?;
             layer_files.push(file);
         }
         #[cfg(target_os = "macos")]
@@ -805,6 +812,88 @@ pub(crate) fn verify_digest(
         return Err(invalid());
     }
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn verify_plan_digest(
+    file: &mut File,
+    path: &Path,
+    expected: [u8; SHA256_BYTES],
+    bytes: u64,
+) -> Result<()> {
+    verify_digest_cached(file, path, expected, bytes)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn verify_plan_digest(
+    file: &mut File,
+    _path: &Path,
+    expected: [u8; SHA256_BYTES],
+    bytes: u64,
+) -> Result<()> {
+    verify_digest(file, expected, bytes)
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Eq, Hash, PartialEq)]
+struct VerifiedArtifact {
+    path: PathBuf,
+    identity: ArtifactIdentity,
+}
+
+#[cfg(target_os = "macos")]
+static VERIFIED_ARTIFACTS: OnceLock<Mutex<HashSet<VerifiedArtifact>>> = OnceLock::new();
+
+#[cfg(target_os = "macos")]
+pub(crate) fn verify_digest_cached(
+    file: &mut File,
+    path: &Path,
+    expected: [u8; SHA256_BYTES],
+    bytes: u64,
+) -> Result<()> {
+    let cache = VERIFIED_ARTIFACTS.get_or_init(|| Mutex::new(HashSet::new()));
+    verify_digest_with_cache(cache, file, path, expected, bytes).map(|_| ())
+}
+
+#[cfg(target_os = "macos")]
+fn verify_digest_with_cache(
+    cache: &Mutex<HashSet<VerifiedArtifact>>,
+    file: &mut File,
+    path: &Path,
+    expected: [u8; SHA256_BYTES],
+    bytes: u64,
+) -> Result<bool> {
+    let invalid = || refusal(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest);
+    let identity = ArtifactIdentity::new(file, expected, bytes)?;
+    let key = VerifiedArtifact { path: path.to_path_buf(), identity: identity.clone() };
+    let hit = cache.lock().map_err(|_| invalid())?.contains(&key);
+    if hit {
+        if ArtifactIdentity::new(file, expected, bytes)? != identity {
+            return Err(invalid());
+        }
+        return Ok(true);
+    }
+    verify_digest(file, expected, bytes)?;
+    if ArtifactIdentity::new(file, expected, bytes)? != identity {
+        return Err(invalid());
+    }
+    let mut entries = cache.lock().map_err(|_| invalid())?;
+    if entries.len() >= VERIFIED_ARTIFACT_CACHE_LIMIT {
+        entries.clear();
+    }
+    entries.insert(key);
+    Ok(false)
+}
+
+#[cfg(all(target_os = "macos", feature = "test-support"))]
+pub fn verify_digest_cache_for_test(
+    file: &mut File,
+    path: &Path,
+    expected: [u8; SHA256_BYTES],
+    bytes: u64,
+) -> Result<bool> {
+    let cache = VERIFIED_ARTIFACTS.get_or_init(|| Mutex::new(HashSet::new()));
+    verify_digest_with_cache(cache, file, path, expected, bytes)
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]

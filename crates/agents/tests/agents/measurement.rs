@@ -13,6 +13,7 @@ use harness::{
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, TeardownResidue, microvm::ResidueKind};
 
 const CYCLES: usize = 3;
+const DEFAULT_WARM_CYCLES: usize = harness::DEFAULT_LIVE_CYCLES - 1;
 const TICK_NANOS: u64 = 7;
 const MAX_SAMPLES: usize = 101;
 const OUTLIER_TICK_NANOS: u64 = TICK_NANOS * 10;
@@ -358,6 +359,70 @@ async fn resource_snapshots_and_first_output_sample_are_recorded() {
     assert_eq!(record.resources[0].before, before);
     assert!(record.resources[0].during.is_some());
     assert_eq!(record.resources[0].after, after);
+}
+
+#[tokio::test]
+async fn default_live_cycles_record_cold_warm_spawn_teardown_and_residue() {
+    let host = FakeHost { refusal: None };
+    let snapshots =
+        (0..harness::DEFAULT_LIVE_CYCLES * 2).map(|_| ResourceSnapshot::default()).collect();
+    let probe = FakeResources { snapshots: std::sync::Mutex::new(snapshots) };
+    let factory = |index: usize,
+                   clock: Arc<dyn MeasurementClock>|
+     -> MeasurementResult<Box<dyn SessionCycle>> {
+        Ok(Box::new(FakeSessionServices {
+            clock,
+            residue: false,
+            in_process_vm_active: false,
+            start_kind: Some(if index == 0 { VmStartKind::ColdBoot } else { VmStartKind::Restore }),
+        }))
+    };
+    let record = measure_microvm(MeasurementSpec {
+        cycles: harness::DEFAULT_LIVE_CYCLES,
+        host: &host,
+        clock: Arc::new(FakeClock::new()),
+        digests: digests(),
+        resource_probe: Some(&probe),
+        cycle_factory: &factory,
+    })
+    .await
+    .expect("default measurement");
+    assert_eq!(harness::DEFAULT_LIVE_CYCLES, 20);
+    assert!(!record.cycles.is_empty());
+    assert_eq!(record.repetitions, harness::DEFAULT_LIVE_CYCLES);
+    assert_eq!(record.cycles.len(), record.repetitions);
+    assert_eq!(record.resources.len(), record.repetitions);
+    assert_eq!(record.spawn.samples, record.repetitions);
+    assert_eq!(record.teardown.samples, record.repetitions);
+    assert_eq!(record.cold_start.as_ref().expect("cold start").samples, 1);
+    assert_eq!(record.warm_start.as_ref().expect("warm start").samples, DEFAULT_WARM_CYCLES);
+    assert!(record.residue.is_empty());
+    let json = serde_json::to_value(&record).expect("default measurement JSON");
+    assert_eq!(json["cycles"].as_array().expect("cycle samples").len(), record.repetitions);
+    assert_eq!(json["spawn"]["samples"].as_u64(), Some(record.repetitions as u64));
+    assert_eq!(json["teardown"]["samples"].as_u64(), Some(record.repetitions as u64));
+    assert_eq!(json["residue"].as_array().expect("residue samples").len(), 0);
+
+    let failed_factory = |index: usize,
+                          clock: Arc<dyn MeasurementClock>|
+     -> MeasurementResult<Box<dyn SessionCycle>> {
+        Ok(Box::new(FakeSessionServices {
+            clock,
+            residue: index == DEFAULT_WARM_CYCLES,
+            in_process_vm_active: false,
+            start_kind: Some(VmStartKind::Restore),
+        }))
+    };
+    let failed = measure_microvm(MeasurementSpec {
+        cycles: harness::DEFAULT_LIVE_CYCLES,
+        host: &host,
+        clock: Arc::new(FakeClock::new()),
+        digests: digests(),
+        resource_probe: None,
+        cycle_factory: &failed_factory,
+    })
+    .await;
+    assert!(matches!(failed, Err(MeasurementError::Residue(_))));
 }
 
 #[tokio::test]

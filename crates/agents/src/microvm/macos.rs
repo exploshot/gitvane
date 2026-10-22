@@ -470,15 +470,41 @@ impl TemplateFailureCache {
 }
 
 static TEMPLATE_FAILURES: OnceLock<TemplateFailureCache> = OnceLock::new();
-static FAILED_TEMPLATE_ACTORS: OnceLock<Mutex<HashMap<MicroVmSessionId, Vec<VzActor>>>> =
+static FAILED_BOOT_ACTORS: OnceLock<Mutex<HashMap<MicroVmSessionId, Vec<VzActor>>>> =
     OnceLock::new();
+
+#[derive(Clone, Copy)]
+enum SessionStartMode {
+    Normal,
+    #[cfg(feature = "test-support")]
+    RetainFailedActor,
+}
+
+impl SessionStartMode {
+    fn retain_failed_actor(self) -> bool {
+        match self {
+            Self::Normal => false,
+            #[cfg(feature = "test-support")]
+            Self::RetainFailedActor => true,
+        }
+    }
+}
+
+fn retain_failed_actor(actor: VzActor) {
+    let actors = FAILED_BOOT_ACTORS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut actors = match actors.lock() {
+        Ok(actors) => actors,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    actors.entry(actor.session_id.clone()).or_default().push(actor);
+}
 
 fn template_failures() -> &'static TemplateFailureCache {
     TEMPLATE_FAILURES.get_or_init(TemplateFailureCache::new)
 }
 
-pub(crate) fn stop_failed_template(session_id: &MicroVmSessionId) -> Result<bool> {
-    let Some(actors) = FAILED_TEMPLATE_ACTORS.get() else {
+pub(crate) fn stop_failed_boot(session_id: &MicroVmSessionId) -> Result<bool> {
+    let Some(actors) = FAILED_BOOT_ACTORS.get() else {
         return Ok(false);
     };
     let mut actors = actors.lock().map_err(|_| failure(MicroVmStage::Stop, session_id))?;
@@ -494,6 +520,18 @@ pub(crate) fn stop_failed_template(session_id: &MicroVmSessionId) -> Result<bool
     let found = stopped.is_some();
     drop(stopped);
     Ok(found)
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn failed_boot_actor_active_for_test(session_id: &MicroVmSessionId) -> Result<bool> {
+    let actors = FAILED_BOOT_ACTORS.get().ok_or_else(|| failure(MicroVmStage::Boot, session_id))?;
+    let actors = actors.lock().map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+    let registered =
+        actors.get(session_id).ok_or_else(|| failure(MicroVmStage::Boot, session_id))?;
+    if registered.len() != 1 || registered[0].boot_phase != BootPhase::Session {
+        return Err(failure(MicroVmStage::Boot, session_id));
+    }
+    registered[0].in_process_vm_active()
 }
 
 fn template_failure_key(plan: &DevicePlan) -> String {
@@ -607,6 +645,22 @@ pub struct VzActor {
 
 impl VzActor {
     pub fn start(plan: &DevicePlan, started: Instant) -> Result<BackendHandle> {
+        Self::start_with_mode(plan, started, SessionStartMode::Normal)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn fail_after_session_start_for_test(
+        plan: &DevicePlan,
+        started: Instant,
+    ) -> Result<BackendHandle> {
+        Self::start_with_mode(plan, started, SessionStartMode::RetainFailedActor)
+    }
+
+    fn start_with_mode(
+        plan: &DevicePlan,
+        started: Instant,
+        mode: SessionStartMode,
+    ) -> Result<BackendHandle> {
         let boot_trace = Arc::new(BootTrace::new(started, plan.session_id().clone()));
         boot_trace.record_at(BootTraceKind::DevicePlanStarted, started)?;
         for (kind, at) in plan.plan_events() {
@@ -648,41 +702,55 @@ impl VzActor {
             boot_trace,
             BootPhase::Session,
         )?;
-        actor.boot_trace.record(BootTraceKind::SessionVmBuilt)?;
-        let kind = match template {
-            TemplateState::Ready { built_now } if save_supported => {
-                let snapshot = snapshot
-                    .as_deref()
-                    .ok_or_else(|| failure(MicroVmStage::Boot, plan.session_id()))?;
-                match actor.restore(&snapshot.join(TEMPLATE_STATE)) {
-                    Ok(true) if built_now => VmStartKind::ColdBoot,
-                    Ok(true) => VmStartKind::Restore,
-                    Ok(false) => {
-                        actor.operate(VmOperation::Start)?;
-                        VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed)
+        let startup = (|| -> Result<VmStartKind> {
+            actor.boot_trace.record(BootTraceKind::SessionVmBuilt)?;
+            let kind = match template {
+                TemplateState::Ready { built_now } if save_supported => {
+                    let snapshot = snapshot
+                        .as_deref()
+                        .ok_or_else(|| failure(MicroVmStage::Boot, plan.session_id()))?;
+                    match actor.restore(&snapshot.join(TEMPLATE_STATE)) {
+                        Ok(true) if built_now => VmStartKind::ColdBoot,
+                        Ok(true) => VmStartKind::Restore,
+                        Ok(false) => {
+                            actor.operate(VmOperation::Start)?;
+                            VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed)
+                        }
+                        Err(error) => return Err(error),
                     }
-                    Err(error) => return Err(error),
                 }
+                TemplateState::Ready { .. } => {
+                    actor.operate(VmOperation::Start)?;
+                    VmStartKind::ColdBootFallback(SnapshotFallbackReason::Unsupported)
+                }
+                TemplateState::Fallback(reason) => {
+                    actor.operate(VmOperation::Start)?;
+                    VmStartKind::ColdBootFallback(reason)
+                }
+            };
+            if mode.retain_failed_actor() {
+                return Err(failure(MicroVmStage::Boot, plan.session_id()));
             }
-            TemplateState::Ready { .. } => {
-                actor.operate(VmOperation::Start)?;
-                VmStartKind::ColdBootFallback(SnapshotFallbackReason::Unsupported)
+            let staged = actor
+                .staged_scratch
+                .as_ref()
+                .ok_or_else(|| failure(MicroVmStage::Mount, plan.session_id()))?;
+            staged.release()?;
+            actor.staged_scratch = None;
+            Ok(kind)
+        })();
+        match startup {
+            Ok(kind) => Ok(BackendHandle::from_timed_driver(
+                Box::new(actor),
+                VmStartTiming { kind, elapsed: started.elapsed() },
+            )),
+            Err(error) => {
+                if mode.retain_failed_actor() || actor.stop(Duration::ZERO).is_err() {
+                    retain_failed_actor(actor);
+                }
+                Err(error)
             }
-            TemplateState::Fallback(reason) => {
-                actor.operate(VmOperation::Start)?;
-                VmStartKind::ColdBootFallback(reason)
-            }
-        };
-        let staged = actor
-            .staged_scratch
-            .as_ref()
-            .ok_or_else(|| failure(MicroVmStage::Mount, plan.session_id()))?;
-        staged.release()?;
-        actor.staged_scratch = None;
-        Ok(BackendHandle::from_timed_driver(
-            Box::new(actor),
-            VmStartTiming { kind, elapsed: started.elapsed() },
-        ))
+        }
     }
 
     fn build(
@@ -736,9 +804,8 @@ impl VzActor {
             staged_scratch: Some(staged_scratch),
             template_storage: None,
         };
-        let _ = std::thread::Builder::new()
-            .name(CONSOLE_READER_NAME.to_owned())
-            .spawn(move || {
+        let reader =
+            std::thread::Builder::new().name(CONSOLE_READER_NAME.to_owned()).spawn(move || {
                 let mut bytes = [0_u8; CONSOLE_READ_BYTES];
                 let mut parser = ConsoleBootParser::new();
                 loop {
@@ -755,8 +822,13 @@ impl VzActor {
                         }
                     }
                 }
-            })
-            .map_err(|_| failure(MicroVmStage::Boot, &session_id))?;
+            });
+        if reader.is_err() {
+            if actor.stop(Duration::ZERO).is_err() {
+                retain_failed_actor(actor);
+            }
+            return Err(failure(MicroVmStage::Boot, &session_id));
+        }
         Ok((actor, save_supported))
     }
 
@@ -802,7 +874,13 @@ impl VzActor {
             Arc::clone(&boot_trace),
             BootPhase::Template,
         )?;
-        boot_trace.record(BootTraceKind::TemplateVmBuilt)?;
+        if let Err(error) = boot_trace.record(BootTraceKind::TemplateVmBuilt) {
+            if actor.stop(Duration::ZERO).is_err() {
+                actor.template_storage = Some(pending);
+                retain_failed_actor(actor);
+            }
+            return Err(error);
+        }
         if !save_supported {
             drop(actor);
             boot_trace.record(BootTraceKind::TemplateActorReleased)?;
@@ -819,10 +897,7 @@ impl VzActor {
         })();
         if let Err(error) = actor.stop(Duration::ZERO) {
             actor.template_storage = Some(pending);
-            let actors = FAILED_TEMPLATE_ACTORS.get_or_init(|| Mutex::new(HashMap::new()));
-            let mut actors =
-                actors.lock().map_err(|_| failure(MicroVmStage::Stop, plan.session_id()))?;
-            actors.entry(plan.session_id().clone()).or_default().push(actor);
+            retain_failed_actor(actor);
             return Err(error);
         }
         boot_trace.record(BootTraceKind::TemplateStopped)?;

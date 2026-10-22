@@ -1057,8 +1057,21 @@ pub fn start_macos(plan: &DevicePlan, started: Instant) -> Result<BackendHandle>
 }
 
 #[cfg(target_os = "macos")]
-pub fn stop_failed_macos_template(session_id: &MicroVmSessionId) -> Result<bool> {
-    super::macos::stop_failed_template(session_id)
+pub fn stop_failed_macos_boot(session_id: &MicroVmSessionId) -> Result<bool> {
+    super::macos::stop_failed_boot(session_id)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn fail_macos_session_start_for_test(
+    plan: &DevicePlan,
+    started: Instant,
+) -> Result<BackendHandle> {
+    super::macos::VzActor::fail_after_session_start_for_test(plan, started)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn failed_macos_actor_active_for_test(session_id: &MicroVmSessionId) -> Result<bool> {
+    super::macos::failed_boot_actor_active_for_test(session_id)
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]

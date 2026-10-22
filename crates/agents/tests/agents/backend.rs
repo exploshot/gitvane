@@ -1118,7 +1118,7 @@ fn macos_same_key_template_captures_are_serialized() {
     );
     let source = include_str!("../../src/microvm/macos.rs");
     let start = source
-        .split_once("pub fn start(plan: &DevicePlan, started: Instant)")
+        .split_once("fn start_with_mode(")
         .expect("production start")
         .1
         .split_once("fn build(")

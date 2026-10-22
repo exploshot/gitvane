@@ -89,7 +89,7 @@ pub fn settle_boot<T>(layer: ScratchLayer, boot: Result<T>) -> Result<(T, Scratc
         Err(error) => {
             let session_id = layer.session_id().clone();
             #[cfg(target_os = "macos")]
-            agents::microvm::backend::stop_failed_macos_template(&session_id).map_err(|_| {
+            agents::microvm::backend::stop_failed_macos_boot(&session_id).map_err(|_| {
                 Error::MicroVmTeardown {
                     session_id: session_id.clone(),
                     residue: vec![
@@ -111,6 +111,54 @@ pub fn settle_boot<T>(layer: ScratchLayer, boot: Result<T>) -> Result<(T, Scratc
             Err(error)
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+pub fn failed_session_start(
+    worktree: &Path,
+    root: &ScratchRoot,
+    session: &str,
+) -> (ScratchLayer, Result<BackendHandle>) {
+    agents::microvm::backend::check_macos_virtualization_entitlement()
+        .expect("virtualization entitlement");
+    let session = MicroVmSessionId::try_from(session.to_owned()).expect("session id");
+    let base_path = PathBuf::from(required(BASE_ENVIRONMENT));
+    let kernel_path = PathBuf::from(required(KERNEL_ENVIRONMENT));
+    let base_digest = digest(BASE_DIGEST_ENVIRONMENT);
+    let kernel_digest = digest(KERNEL_DIGEST_ENVIRONMENT);
+    let base_bytes = fs::metadata(&base_path).expect("base metadata").len();
+    let kernel_bytes = fs::metadata(&kernel_path).expect("kernel metadata").len();
+    let layer = ScratchLayer::create(
+        &session,
+        root,
+        &BaseImage::new(base_path.clone(), base_digest),
+        ScratchQuota::new(SCRATCH_BYTES).expect("scratch quota"),
+    )
+    .expect("scratch layer");
+    let started = Instant::now();
+    let spec = BackendSpec::new(
+        session,
+        architecture(),
+        GuestArtifacts {
+            kernel_bytes,
+            kernel: kernel_path,
+            kernel_sha256: kernel_digest,
+            base_disk_bytes: base_bytes,
+            base_disk: base_path,
+            base_disk_sha256: base_digest,
+            scratch_disk: layer.scratch_path(),
+        },
+        worktree.to_path_buf(),
+        GuestResources {
+            vcpus: MIN_VCPUS,
+            memory_bytes: MIN_MEMORY_BYTES,
+            scratch_bytes: SCRATCH_BYTES,
+        },
+    )
+    .expect("backend spec");
+    let plan = DevicePlan::from_spec(&spec).expect("device plan");
+    let boot = agents::microvm::backend::fail_macos_session_start_for_test(&plan, started);
+    (layer, boot)
 }
 
 impl LiveGuest {

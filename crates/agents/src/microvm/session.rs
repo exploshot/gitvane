@@ -3578,7 +3578,7 @@ async fn stop_unrecorded(
     #[cfg(target_os = "macos")]
     {
         let session_id = id.clone();
-        tokio::task::spawn_blocking(move || super::macos::stop_failed_template(&session_id))
+        tokio::task::spawn_blocking(move || super::macos::stop_failed_boot(&session_id))
             .await
             .map_err(|_| failed(MicroVmStage::Stop, id))??;
     }
@@ -3628,8 +3628,7 @@ async fn fail_start(
     if backend.is_none() {
         let session_id = id.clone();
         let stopped =
-            tokio::task::spawn_blocking(move || super::macos::stop_failed_template(&session_id))
-                .await;
+            tokio::task::spawn_blocking(move || super::macos::stop_failed_boot(&session_id)).await;
         if !matches!(stopped, Ok(Ok(_))) {
             backend_stopped = false;
             residue.push(residue_item(ResidueKind::VmProcess, id));

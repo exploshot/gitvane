@@ -541,6 +541,35 @@ fn failed_live_boot_discards_the_owned_scratch_layer() {
     assert!(!scratch.parent().expect("layer directory").exists());
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore]
+fn live_failed_native_session_boot_reaps_the_retained_actor_before_discarding_scratch() {
+    let worktree = temp();
+    live_guest::install_fixture(worktree.path());
+    let root = live_guest::external_scratch_root();
+    let session = live_guest::fresh_session_id();
+    let (layer, boot) = live_guest::failed_session_start(worktree.path(), &root, &session);
+    let scratch = layer.scratch_path();
+    assert!(matches!(
+        &boot,
+        Err(Error::MicroVmFailed { stage: shared_errors::MicroVmStage::Boot, .. })
+    ));
+    assert!(scratch.is_file());
+    assert!(
+        agents::microvm::backend::failed_macos_actor_active_for_test(layer.session_id())
+            .expect("retained live native actor")
+    );
+    let session_id = layer.session_id().clone();
+    assert!(matches!(
+        live_guest::settle_boot(layer, boot),
+        Err(Error::MicroVmFailed { stage: shared_errors::MicroVmStage::Boot, .. })
+    ));
+    assert!(!scratch.exists());
+    assert!(!scratch.parent().expect("layer directory").exists());
+    assert!(!agents::microvm::backend::stop_failed_macos_boot(&session_id).expect("actor removed"));
+}
+
 #[test]
 #[ignore]
 fn live_guest_refuses_writes_beyond_scratch_quota_without_growing_host_file() {

@@ -16,7 +16,7 @@ use std::{
 #[cfg(target_os = "macos")]
 use std::{collections::HashSet, sync::OnceLock, time::Instant};
 
-use rustix::fs::{Mode, OFlags, open};
+use rustix::fs::{FallocateFlags, Mode, OFlags, fallocate, open};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
@@ -80,12 +80,19 @@ pub enum TemplateCaptureIssue {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+pub enum RestoreFailureReason {
+    InvalidStateFile,
+    Framework { domain: shared_errors::VzErrorDomain, code: i64 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum BootTraceKind {
     DevicePlanStarted,
     DeviceKernelVerified,
     DeviceBaseVerified,
     DeviceLayersVerified,
-    DeviceScratchPinned,
+    DeviceScratchPinned { pristine: bool },
     DevicePlanReady,
     TemplateStorageStarted,
     TemplateStoragePrepared,
@@ -111,7 +118,7 @@ pub enum BootTraceKind {
     VzStartCalled { phase: BootPhase },
     VzStartCompleted { phase: BootPhase },
     VzRestoreCalled,
-    VzRestoreCompleted { restored: bool },
+    VzRestoreCompleted { failure: Option<RestoreFailureReason> },
     TemplateReady { built_now: bool },
     TemplateFallback { reason: SnapshotFallbackReason },
     FirstVsockConnectAttempt,
@@ -476,7 +483,7 @@ impl DevicePlan {
             Device::Vsock { guest_cid: GUEST_CID, relay_port: RELAY_PORT },
             Device::Console,
         ]);
-        let (scratch_source, scratch_digest) = if let Some(source) = restored_source {
+        let (scratch_source, scratch_digest, pristine) = if let Some(source) = restored_source {
             let restore_unavailable =
                 || Error::AgentRun { reason: AgentRunError::EnvironmentRestoreUnavailable };
             let source_length = source.metadata().map_err(|_| restore_unavailable())?.len();
@@ -493,12 +500,14 @@ impl DevicePlan {
                 session_id: spec.session_id.clone(),
                 cause: None,
             })?;
-            (source, source_digest)
+            (source, source_digest, false)
         } else {
             pin_scratch_source(&scratch_file, &spec.scratch_disk, &spec.session_id)?
         };
         #[cfg(target_os = "macos")]
-        plan_events.push((BootTraceKind::DeviceScratchPinned, Instant::now()));
+        plan_events.push((BootTraceKind::DeviceScratchPinned { pristine }, Instant::now()));
+        #[cfg(not(target_os = "macos"))]
+        let _ = pristine;
         Ok(Self {
             session_id: spec.session_id.clone(),
             architecture: spec.architecture,
@@ -735,7 +744,7 @@ pub(crate) fn restore_scratch_source(plan: &DevicePlan) -> Result<()> {
     if disk_digest(scratch, plan.session_id())? == plan.scratch_digest() {
         return Ok(());
     }
-    copy_sparse(plan.scratch_source(), scratch, plan.session_id())?;
+    copy_sparse_preallocated(plan.scratch_source(), scratch, plan.session_id())?;
     if disk_digest(scratch, plan.session_id())? != plan.scratch_digest() {
         return Err(Error::MicroVmFailed {
             stage: MicroVmStage::Boot,
@@ -750,13 +759,27 @@ fn pin_scratch_source(
     source: &File,
     path: &Path,
     session_id: &MicroVmSessionId,
-) -> Result<(File, [u8; SHA256_BYTES])> {
+) -> Result<(File, [u8; SHA256_BYTES], bool)> {
     let failed = || Error::MicroVmFailed {
         stage: MicroVmStage::Boot,
         session_id: session_id.clone(),
         cause: None,
     };
     let parent = path.parent().ok_or_else(failed)?;
+    #[cfg(target_os = "macos")]
+    if super::overlay::scratch_is_pristine(source)? {
+        let length = source.metadata().map_err(|_| failed())?.len();
+        let pinned = tempfile::tempfile_in(parent).map_err(|_| failed())?;
+        pinned.set_len(length).map_err(|_| failed())?;
+        pinned.sync_all().map_err(|_| failed())?;
+        if !super::overlay::scratch_is_pristine(source)? {
+            return Err(failed());
+        }
+        let mut digest = Sha256::new();
+        digest.update(SPARSE_DIGEST_DOMAIN);
+        digest.update(length.to_be_bytes());
+        return Ok((pinned, digest.finalize().into(), true));
+    }
     let original = disk_digest(source, session_id)?;
     let pinned = tempfile::tempfile_in(parent).map_err(|_| failed())?;
     copy_sparse(source, &pinned, session_id)?;
@@ -764,7 +787,16 @@ fn pin_scratch_source(
     if digest != original {
         return Err(failed());
     }
-    Ok((pinned, digest))
+    Ok((pinned, digest, false))
+}
+
+#[cfg(feature = "test-support")]
+pub fn pin_scratch_source_for_test(
+    source: &File,
+    path: &Path,
+    session_id: &MicroVmSessionId,
+) -> Result<(File, [u8; SHA256_BYTES], bool)> {
+    pin_scratch_source(source, path, session_id)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -989,6 +1021,31 @@ pub(crate) fn copy_sparse(
     }
     destination.sync_all().map_err(|_| failed())?;
     Ok(())
+}
+
+pub(crate) fn copy_sparse_preallocated(
+    source: &File,
+    destination: &File,
+    session_id: &MicroVmSessionId,
+) -> Result<()> {
+    copy_sparse(source, destination, session_id)?;
+    let failed = || Error::MicroVmFailed {
+        stage: MicroVmStage::Boot,
+        session_id: session_id.clone(),
+        cause: None,
+    };
+    let length = destination.metadata().map_err(|_| failed())?.len();
+    fallocate(destination, FallocateFlags::empty(), 0, length).map_err(|_| failed())?;
+    destination.sync_all().map_err(|_| failed())
+}
+
+#[cfg(feature = "test-support")]
+pub fn copy_sparse_preallocated_for_test(
+    source: &File,
+    destination: &File,
+    session_id: &MicroVmSessionId,
+) -> Result<()> {
+    copy_sparse_preallocated(source, destination, session_id)
 }
 
 fn open_regular(

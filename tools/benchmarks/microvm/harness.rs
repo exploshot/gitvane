@@ -17,8 +17,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use agents::microvm::backend::{
-    BackendDriver, BackendHandle, BootTraceKind, BootTraceSnapshot, GuestExitFuture, ShareBinding,
-    VmStartKind, VmStream,
+    BackendDriver, BackendHandle, BootTraceKind, BootTraceSnapshot, GuestExitFuture,
+    RestoreFailureReason, ShareBinding, VmStartKind, VmStream,
 };
 use agents::microvm::overlay::ScratchLayer;
 use agents::microvm::protocol::{GuestFrame, GuestHandshake, HOST_NONCE_BYTES, MountIdentity};
@@ -462,7 +462,15 @@ pub struct CycleTimings {
     pub guest_true_exit_code: i32,
     pub virtiofs: GuestIoSample,
     pub boot_trace: Option<BootTraceSnapshot>,
+    pub restore_failure: Option<RestoreFailureReason>,
     pub start_kind: Option<VmStartKind>,
+}
+
+pub fn restore_failure_from_trace(trace: &BootTraceSnapshot) -> Option<RestoreFailureReason> {
+    trace.events.iter().find_map(|event| match event.kind {
+        BootTraceKind::VzRestoreCompleted { failure } => failure,
+        _ => None,
+    })
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -1285,6 +1293,7 @@ impl SessionCycle for MicroVmCycle {
                     .clone()
                     .ok_or(MeasurementError::Invalid(MISSING_MILESTONE))?;
                 let boot_trace = launched.boot_trace()?;
+                let restore_failure = boot_trace.as_ref().and_then(restore_failure_from_trace);
                 let start_kind = launched.start_timing().map(|timing| timing.kind);
                 Ok(CycleTimings {
                     preflight_ns: elapsed(start, preflight_end)?,
@@ -1298,6 +1307,7 @@ impl SessionCycle for MicroVmCycle {
                     guest_true_exit_code,
                     virtiofs,
                     boot_trace,
+                    restore_failure,
                     start_kind,
                 })
             }

@@ -188,6 +188,7 @@ impl SessionCycle for FakeSessionServices {
                     read_bytes_per_second: IO_BYTES as u64 * NANOS_PER_SECOND,
                 },
                 boot_trace: None,
+                restore_failure: None,
                 start_kind: self.start_kind,
             })
         })
@@ -423,6 +424,40 @@ async fn default_live_cycles_record_cold_warm_spawn_teardown_and_residue() {
     })
     .await;
     assert!(matches!(failed, Err(MeasurementError::Residue(_))));
+}
+
+#[test]
+fn restore_failure_reason_is_typed_in_trace_and_record_projection() {
+    use agents::microvm::backend::{
+        BootTraceEvent, BootTraceKind, BootTraceSnapshot, RestoreFailureReason,
+    };
+    use shared_errors::VzErrorDomain;
+
+    let reason = RestoreFailureReason::Framework { domain: VzErrorDomain::Virtualization, code: 2 };
+    let failed = BootTraceSnapshot {
+        events: vec![BootTraceEvent {
+            elapsed_ns: 7,
+            kind: BootTraceKind::VzRestoreCompleted { failure: Some(reason) },
+        }],
+        truncated: false,
+    };
+    assert_eq!(harness::restore_failure_from_trace(&failed), Some(reason));
+    let json = serde_json::to_value(&failed).expect("restore failure JSON");
+    assert_eq!(
+        json["events"][0]["kind"]["vz_restore_completed"]["failure"]["framework"]["code"],
+        2
+    );
+    let restored = BootTraceSnapshot {
+        events: vec![BootTraceEvent {
+            elapsed_ns: 7,
+            kind: BootTraceKind::VzRestoreCompleted { failure: None },
+        }],
+        truncated: false,
+    };
+    assert_eq!(harness::restore_failure_from_trace(&restored), None);
+    assert!(serde_json::to_value(&restored).expect("restore success JSON")["events"][0]
+        ["kind"]["vz_restore_completed"]["failure"]
+        .is_null());
 }
 
 #[tokio::test]

@@ -44,9 +44,10 @@ use tempfile::TempDir;
 use super::backend::{
     ArtifactIdentity, BackendDriver, BackendHandle, BootPhase, BootTraceEvent, BootTraceKind,
     BootTraceSnapshot, ConsoleTail, Device, DevicePlan, EGRESS_PORT, GuestExitFuture,
-    KERNEL_COMMAND_LINE, RELAY_PORT, RuntimeBootStage, SHA256_BYTES, ShareBinding,
-    SnapshotFallbackReason, TemplateCaptureIssue, VmStartKind, VmStartTiming, VmStream,
-    copy_sparse, disk_digest, restore_scratch_source, verify_digest,
+    KERNEL_COMMAND_LINE, RELAY_PORT, RestoreFailureReason, RuntimeBootStage, SHA256_BYTES,
+    ShareBinding, SnapshotFallbackReason, TemplateCaptureIssue, VmStartKind, VmStartTiming,
+    VmStream, copy_sparse, copy_sparse_preallocated, disk_digest, restore_scratch_source,
+    verify_digest,
 };
 use super::overlay::{STAGED_SCRATCH_FILE_NAME, StagedScratch};
 
@@ -823,14 +824,13 @@ impl VzActor {
                     let snapshot = snapshot
                         .as_deref()
                         .ok_or_else(|| failure(MicroVmStage::Boot, plan.session_id()))?;
-                    match actor.restore(&snapshot.join(TEMPLATE_STATE)) {
-                        Ok(true) if built_now => VmStartKind::ColdBoot,
-                        Ok(true) => VmStartKind::Restore,
-                        Ok(false) => {
+                    match actor.restore(&snapshot.join(TEMPLATE_STATE))? {
+                        None if built_now => VmStartKind::ColdBoot,
+                        None => VmStartKind::Restore,
+                        Some(_) => {
                             actor.operate(VmOperation::Start)?;
                             VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed)
                         }
-                        Err(error) => return Err(error),
                     }
                 }
                 TemplateState::Ready { .. } => {
@@ -1156,7 +1156,7 @@ impl VzActor {
         }
     }
 
-    fn restore(&self, path: &Path) -> Result<bool> {
+    fn restore(&self, path: &Path) -> Result<Option<RestoreFailureReason>> {
         let metadata = std::fs::symlink_metadata(path)
             .map_err(|_| failure(MicroVmStage::Boot, &self.session_id))?;
         if !metadata.is_file()
@@ -1164,7 +1164,9 @@ impl VzActor {
             || metadata.mode() & 0o777 != SNAPSHOT_FILE_MODE
             || metadata.len() == 0
         {
-            return Ok(false);
+            let failure = RestoreFailureReason::InvalidStateFile;
+            self.boot_trace.record(BootTraceKind::VzRestoreCompleted { failure: Some(failure) })?;
+            return Ok(Some(failure));
         }
         let url = file_url(path, &self.session_id)?;
         let started = Instant::now();
@@ -1175,7 +1177,16 @@ impl VzActor {
         self.queue.exec_async(move || {
             let vm = unsafe { &*(pointer as *const Retained<VZVirtualMachine>) };
             let block = RcBlock::new(move |error: *mut NSError| {
-                let _ = tx.send((error.is_null(), Instant::now()));
+                let failure = if error.is_null() {
+                    None
+                } else {
+                    let error = unsafe { &*error };
+                    Some(RestoreFailureReason::Framework {
+                        domain: vz_error_domain(&error.domain().to_string()),
+                        code: error.code() as i64,
+                    })
+                };
+                let _ = tx.send((failure, Instant::now()));
             });
             if let Err(error) = trace.record(BootTraceKind::VzRestoreCalled) {
                 let _ = call_tx.send(Err(error));
@@ -1187,15 +1198,15 @@ impl VzActor {
         call_rx
             .recv_timeout(BOOT_TIMEOUT)
             .map_err(|_| failure(MicroVmStage::Boot, &self.session_id))??;
-        let (restored, completed_at) = rx
+        let (failure, completed_at) = rx
             .recv_timeout(BOOT_TIMEOUT.saturating_sub(started.elapsed()))
             .map_err(|_| failure(MicroVmStage::Boot, &self.session_id))?;
-        self.boot_trace.record_at(BootTraceKind::VzRestoreCompleted { restored }, completed_at)?;
-        if !restored {
-            return Ok(false);
+        self.boot_trace.record_at(BootTraceKind::VzRestoreCompleted { failure }, completed_at)?;
+        if failure.is_some() {
+            return Ok(failure);
         }
         self.operate(VmOperation::Resume)?;
-        Ok(true)
+        Ok(None)
     }
 
     fn save_template(&self, path: &Path) -> Result<bool> {
@@ -1550,7 +1561,7 @@ fn copy_template_scratch(plan: &DevicePlan, snapshot: &Path) -> Result<bool> {
     if disk_digest(&source, plan.session_id())? != plan.scratch_digest() {
         return Ok(false);
     }
-    if let Err(error) = copy_sparse(&source, scratch, plan.session_id()) {
+    if let Err(error) = copy_sparse_preallocated(&source, scratch, plan.session_id()) {
         if disk_digest(&source, plan.session_id())? == plan.scratch_digest() {
             return Err(error);
         }

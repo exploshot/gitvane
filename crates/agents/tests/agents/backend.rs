@@ -48,6 +48,50 @@ const STAT_BLOCK_BYTES: u64 = 512;
 const LARGE_SPARSE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_SPARSE_DIGEST_READS: u64 = 4;
 
+#[cfg(target_os = "macos")]
+#[test]
+fn template_scratch_copy_preserves_preallocation_and_sparse_control_grows() {
+    use agents::microvm::backend::copy_sparse_preallocated_for_test;
+
+    let root = tempfile::tempdir().expect("scratch root");
+    let source = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(root.path().join("template.raw"))
+        .expect("template scratch");
+    source.set_len(PREALLOCATED_SCRATCH_BYTES).expect("template length");
+    source.write_at(b"t", 0).expect("template data");
+    let destination = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(root.path().join("session.raw"))
+        .expect("session scratch");
+    let session_id = MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session id");
+    copy_sparse_preallocated_for_test(&source, &destination, &session_id)
+        .expect("bounded template copy");
+    let before = destination.metadata().expect("bounded allocation");
+    assert_eq!(before.len(), PREALLOCATED_SCRATCH_BYTES);
+    destination.write_at(b"x", PREALLOCATED_SCRATCH_BYTES - 1).expect("fill bounded disk");
+    destination.sync_all().expect("sync bounded disk");
+    let after = destination.metadata().expect("allocation after write");
+    assert_eq!(after.len(), before.len());
+    assert!(after.blocks() <= before.blocks());
+
+    let sparse = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(root.path().join("sparse-control.raw"))
+        .expect("sparse control");
+    sparse.set_len(PREALLOCATED_SCRATCH_BYTES).expect("sparse length");
+    let sparse_before = sparse.metadata().expect("sparse initial allocation");
+    sparse.write_at(b"x", PREALLOCATED_SCRATCH_BYTES - 1).expect("grow sparse control");
+    sparse.sync_all().expect("sync sparse control");
+    assert!(sparse.metadata().expect("sparse allocation").blocks() > sparse_before.blocks());
+}
+
 #[test]
 fn sparse_scratch_digest_reads_only_written_extents_and_detects_mutation() {
     use agents::microvm::backend::sparse_digest_for_test;

@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{Read, Write};
+#[cfg(target_os = "macos")]
+use std::os::unix::fs::FileExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::Path;
 use std::path::PathBuf;
@@ -145,6 +147,38 @@ fn scratch_root_inventory_detects_new_residue_without_requiring_empty_root() {
     fs::remove_file(&added).expect("remove new entry");
     let after = root_entries(&root_path);
     assert_eq!(after, before);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn pristine_scratch_pinning_skips_copy_and_mutation_uses_verified_copy() {
+    use agents::microvm::backend::{pin_scratch_source_for_test, sparse_digest_for_test};
+
+    let temporary = temp();
+    let scratch_root = root(&temporary.path().join("scratch"));
+    let image = base(&temporary.path().join("base.img"));
+    let session_id = session(SESSION_A);
+    let layer =
+        ScratchLayer::create(&session_id, &scratch_root, &image, quota()).expect("fresh layer");
+    let path = layer.scratch_path();
+    let device = layer.scratch_device();
+    let (pinned, digest, pristine) =
+        pin_scratch_source_for_test(device.file(), &path, &session_id).expect("pristine pin");
+    assert!(pristine);
+    assert_eq!(sparse_digest_for_test(&pinned, &session_id).expect("pinned digest").0, digest);
+    std::thread::sleep(Duration::from_millis(2));
+    device.file().write_at(b"x", 0).expect("mutate session scratch");
+    device.file().sync_all().expect("sync mutation");
+    let (changed, changed_digest, changed_pristine) =
+        pin_scratch_source_for_test(device.file(), &path, &session_id).expect("changed pin");
+    assert!(!changed_pristine);
+    assert_ne!(changed_digest, digest);
+    assert_eq!(
+        sparse_digest_for_test(&changed, &session_id).expect("changed digest").0,
+        changed_digest
+    );
+    assert_eq!(sparse_digest_for_test(&pinned, &session_id).expect("isolated digest").0, digest);
+    assert!(layer.discard().expect("discard layer").is_empty());
 }
 
 #[cfg(target_os = "macos")]

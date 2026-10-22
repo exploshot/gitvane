@@ -4103,6 +4103,41 @@ fn preparing_recovery_reclaims_blank_scratch_without_residue() {
     assert!(!scratch_path.exists());
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_recovery_reclaims_recorded_scratch_without_failed_template_actor() {
+    let fixture = Fixture::new(None);
+    let id = fixture.spec.description().session_id.clone();
+    let scratch = ScratchLayer::create(
+        &id,
+        &fixture.scratch_root,
+        &BaseImage::new(fixture.base_path.clone(), sha2::Sha256::digest(BASE_BYTES).into()),
+        ScratchQuota::new(SCRATCH_BYTES).expect("quota"),
+    )
+    .expect("scratch");
+    let scratch_path = scratch.scratch_path();
+    let mut description = fixture.spec.description().clone();
+    description.state = MicroVmState::Ready;
+    let record = MicroVmRecord {
+        session: description,
+        run_fence: FENCE,
+        sidecar_digest: None,
+        process_identity: format!("session:{id}"),
+        scratch_path: scratch_path.to_str().expect("scratch path").to_owned(),
+        worktree_identity: fixture.worktree.admin_identity,
+        created_at_ms: 0,
+        updated_at_ms: 0,
+        oauth_revoked_at_ms: None,
+        residue: Vec::new(),
+    };
+    assert!(scratch_path.is_file());
+    let report = NativeSessionBackend.recover(&record, RunAttempt::new(1)).expect("recovery");
+    assert_eq!(report.scratch_used_bytes, Some(0));
+    assert!(report.guest_stopped);
+    assert!(report.overlay_removed);
+    assert!(!scratch_path.exists());
+}
+
 #[test]
 fn preparing_recovery_reports_zero_superblock_with_data_as_residue() {
     let fixture = Fixture::new(None);

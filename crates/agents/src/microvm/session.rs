@@ -3976,7 +3976,7 @@ fn recover_platform(record: &MicroVmRecord, id: &MicroVmSessionId) -> Result<Tea
 
 #[cfg(target_os = "macos")]
 fn recover_platform(record: &MicroVmRecord, id: &MicroVmSessionId) -> Result<TeardownReport> {
-    if !matches!(super::macos::stop_failed_template(id), Ok(true)) {
+    if super::macos::stop_failed_template(id).is_err() {
         return Err(Error::MicroVmTeardown {
             session_id: id.clone(),
             residue: vec![

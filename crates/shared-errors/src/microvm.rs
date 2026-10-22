@@ -260,6 +260,8 @@ impl fmt::Display for MicroVmRefusal {
             Self::PreviewNotReady => formatter.write_str("preview endpoint not ready"),
             Self::GuestTaskTimedOut => formatter.write_str("guest task timed out"),
             Self::EgressDenied => formatter.write_str("egress denied"),
+            Self::EgressSocketStalled => formatter.write_str("egress socket stalled"),
+            Self::EgressDnsTimedOut => formatter.write_str("egress DNS timed out"),
             Self::DiskLimit => formatter.write_str("disk limit exceeded"),
             Self::ScratchCacheLimit { requested_bytes, cache_bytes } => write!(
                 formatter,

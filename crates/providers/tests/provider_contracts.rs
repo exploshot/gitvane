@@ -335,27 +335,37 @@ async fn single_issue_endpoints_read_closed_issues_and_complete_details() {
 
 #[tokio::test]
 async fn github_number_classifies_a_pull_request_before_reading_its_detail() {
-    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
-    let transport = ScriptedTransport::new(vec![
-        response(github_repository(scope.instance())),
-        response(
-            json!({"number":7,"pull_request":{},"html_url":"https://github.com/group/project/pull/7"}),
-        ),
-        response(github_repository(scope.instance())),
-        response(github_pull(scope.instance())),
-    ]);
-    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let repository = identity(&scope);
-    assert!(adapter.reference_issue(&repository, 7).await.unwrap().is_none());
-    let pull = adapter.change_request(&repository, 7).await.unwrap();
-    assert_eq!(pull.number, 7);
-    assert_eq!(pull.source.ref_name, "topic");
-    assert_eq!(pull.target.ref_name, "main");
-    transport.assert_exhausted(4);
-    let requests = transport.requests.lock().unwrap();
-    assert_eq!(requests.len(), 4);
-    assert_eq!(requests[1].url().path(), "/repos/group/project/issues/7");
-    assert_eq!(requests[3].url().path(), "/repositories/42/pulls/7");
+    let cases = [
+        json!({"number":7,"pull_request":{"html_url":"https://github.com/group/project/pull/7"},
+            "html_url":"https://github.com/group/project/issues/7"}),
+        json!({"number":7,"pull_request":{},"html_url":"https://github.com/group/project/pull/7"}),
+    ];
+    let expected_cases = 2;
+    assert_eq!(cases.len(), expected_cases);
+    let mut observed = 0;
+    for issue_response in cases {
+        let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+        let transport = ScriptedTransport::new(vec![
+            response(github_repository(scope.instance())),
+            response(issue_response),
+            response(github_repository(scope.instance())),
+            response(github_pull(scope.instance())),
+        ]);
+        let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+        let repository = identity(&scope);
+        assert!(adapter.reference_issue(&repository, 7).await.unwrap().is_none());
+        let pull = adapter.change_request(&repository, 7).await.unwrap();
+        assert_eq!(pull.number, 7);
+        assert_eq!(pull.source.ref_name, "topic");
+        assert_eq!(pull.target.ref_name, "main");
+        transport.assert_exhausted(4);
+        let requests = transport.requests.lock().unwrap();
+        assert_eq!(requests.len(), 4);
+        assert_eq!(requests[1].url().path(), "/repos/group/project/issues/7");
+        assert_eq!(requests[3].url().path(), "/repositories/42/pulls/7");
+        observed += 1;
+    }
+    assert_eq!(observed, expected_cases);
 }
 
 #[tokio::test]
@@ -446,6 +456,23 @@ async fn github_pull_marker_rejects_a_different_number_before_pull_detail() {
         response(
             json!({"number":8,"pull_request":{},"html_url":"https://github.com/group/project/pull/8"}),
         ),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    assert!(matches!(
+        adapter.reference_issue(&identity(&scope), 7).await,
+        Err(Error::Validation { .. })
+    ));
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn github_pull_marker_rejects_a_mismatched_nested_url_before_pull_detail() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(json!({"number":7,
+            "pull_request":{"html_url":"https://github.com/group/project/pull/8"},
+            "html_url":"https://github.com/group/project/pull/7"})),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     assert!(matches!(

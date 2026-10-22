@@ -37,6 +37,7 @@ const GITHUB_ISSUE_STATE_OPEN: &str = "open";
 const GITHUB_ISSUE_STATE_CLOSED: &str = "closed";
 const GITHUB_PULL_STATE_ALL: &str = "all";
 const GITHUB_CHECK_RUN_FILTER_ALL: &str = "all";
+const GITHUB_ISSUE_WEB_SEGMENT: &str = "issues";
 const GITHUB_PULL_WEB_SEGMENT: &str = "pull";
 const GITHUB_ACTIONS_SLUG: &str = "github-actions";
 const ACTIONS_RUN_FORBIDDEN_STATUS: u16 = 403;
@@ -390,12 +391,27 @@ impl GithubAdapter {
                 if wire::count(&value, "number")? != number {
                     return Err(wire::rejected("pull request number"));
                 }
-                web_url_within(
-                    &wire::text(&value, "html_url")?,
-                    self.scope().instance().web_origin(),
-                    "html_url",
-                    &[owner, name, GITHUB_PULL_WEB_SEGMENT, &issue_number],
-                )?;
+                let origin = self.scope().instance().web_origin();
+                let raw_url = wire::text(&value, "html_url")?;
+                let url = reqwest::Url::parse(&raw_url).map_err(|_| wire::rejected("html_url"))?;
+                let issue_url =
+                    origin.resolve(&[owner, name, GITHUB_ISSUE_WEB_SEGMENT, &issue_number], &[])?;
+                let pull_url =
+                    origin.resolve(&[owner, name, GITHUB_PULL_WEB_SEGMENT, &issue_number], &[])?;
+                if !origin.contains(&url)
+                    || (url.path() != issue_url.path() && url.path() != pull_url.path())
+                {
+                    return Err(wire::rejected("html_url"));
+                }
+                let marker = wire::object(&value, "pull_request")?;
+                if marker.get("html_url").is_some() {
+                    web_url_within(
+                        &wire::text(marker, "html_url")?,
+                        origin,
+                        "pull_request.html_url",
+                        &[owner, name, GITHUB_PULL_WEB_SEGMENT, &issue_number],
+                    )?;
+                }
                 Ok(None)
             }
         }

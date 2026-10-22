@@ -712,7 +712,7 @@ describe('workspace issue integration', () => {
     await wrapper.findAll('.issue-pill')[1]!.trigger('focus')
     await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs); await flushPromises()
     expect(document.querySelector('[data-issue-hovercard]')).toBeNull()
-    expect(outcome).toHaveBeenCalledWith('/one', expect.any(String), expect.objectContaining({ kind: 'notFound' }), expect.any(Function))
+    expect(outcome).toHaveBeenCalledWith('/one', expect.any(String), expect.objectContaining({ kind: 'notFound' }), expect.any(Function), 'repository')
     expect(useMessagesStore().items.filter(item => item.text === ISSUE_HOVER_COPY.notFound)).toEqual([
       expect.objectContaining({ severity: 'warning', count: 1 }),
     ])

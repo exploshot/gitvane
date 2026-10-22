@@ -50,6 +50,61 @@ it('opens a prefetched card without a loading state', async () => {
   expect(hover.outcome.value).toEqual(result)
   expect(fetchIssue).toHaveBeenCalledTimes(1)
 })
+it('limits simultaneous prefetch lookups and drains the visible references', async () => {
+  const references = Array.from({ length: ISSUE_HOVER.prefetchConcurrency * 2 + 1 }, (_, index) => ({
+    connectionId: 'github', issueId: `#${index + 1}`,
+  }))
+  expect(references.length).toBeGreaterThan(ISSUE_HOVER.prefetchConcurrency)
+  const releases: Array<() => void> = []
+  let active = 0
+  let peak = 0
+  const fetchIssue = vi.fn((target: IssueHoverReference) => new Promise<IssueHoverOutcome>(resolve => {
+    active += 1
+    peak = Math.max(peak, active)
+    releases.push(() => { active -= 1; resolve({ kind: 'providerLink', ...target }) })
+  }))
+  const { hover } = fixture(fetchIssue)
+  const task = hover.prefetch(references, new AbortController().signal)
+  await flushPromises()
+  expect(fetchIssue).toHaveBeenCalledTimes(ISSUE_HOVER.prefetchConcurrency)
+  while (releases.length > 0) {
+    for (const release of releases.splice(0)) release()
+    await flushPromises()
+  }
+  await task
+  expect(fetchIssue).toHaveBeenCalledTimes(references.length)
+  expect(peak).toBeLessThanOrEqual(ISSUE_HOVER.prefetchConcurrency)
+})
+it('keeps cancelled provider reads inside the prefetch limit', async () => {
+  const references = Array.from({ length: ISSUE_HOVER.prefetchConcurrency + 1 }, (_, index) => ({
+    connectionId: 'github', issueId: `#${index + 1}`,
+  }))
+  expect(references.length).toBeGreaterThan(ISSUE_HOVER.prefetchConcurrency)
+  const releases: Array<() => void> = []
+  let active = 0
+  let peak = 0
+  const fetchIssue = vi.fn((target: IssueHoverReference) => new Promise<IssueHoverOutcome>(resolve => {
+    active += 1
+    peak = Math.max(peak, active)
+    releases.push(() => { active -= 1; resolve({ kind: 'providerLink', ...target }) })
+  }))
+  const { hover } = fixture(fetchIssue)
+  const controller = new AbortController()
+  const cancelled = hover.prefetch(references, controller.signal)
+  await flushPromises()
+  expect(fetchIssue).toHaveBeenCalledTimes(ISSUE_HOVER.prefetchConcurrency)
+  controller.abort()
+  await cancelled
+  const replacement = hover.prefetch([{ connectionId: 'github', issueId: `#${references.length + 1}` }], new AbortController().signal)
+  await flushPromises()
+  expect(fetchIssue).toHaveBeenCalledTimes(ISSUE_HOVER.prefetchConcurrency)
+  for (const release of releases.splice(0)) release()
+  await flushPromises()
+  expect(fetchIssue).toHaveBeenCalledTimes(ISSUE_HOVER.prefetchConcurrency + 1)
+  for (const release of releases.splice(0)) release()
+  await replacement
+  expect(peak).toBeLessThanOrEqual(ISSUE_HOVER.prefetchConcurrency)
+})
 it('keeps an expired card visible while its refresh is pending', async () => {
   const result: IssueHoverOutcome = { kind: 'sourcePicker', ...reference, sources: [] }
   let finish!: (value: IssueHoverOutcome) => void

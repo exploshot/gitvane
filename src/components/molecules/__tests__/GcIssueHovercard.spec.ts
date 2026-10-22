@@ -153,6 +153,13 @@ it('renders a pull request body from provider facts and opens its identity', asy
   panel.querySelector<HTMLButtonElement>('[data-ui="issue-hover.open"]')!.click()
   expect(wrapper.emitted('open')).toEqual([[{ connectionId: 'github', issueId: '#2' }]])
 })
+it('shows a neutral review summary when no review decision was submitted', async () => {
+  if (pullOutcome.kind !== 'pullRequest') throw new Error('pull fixture missing')
+  fixture({ ...pullOutcome, reviewDecision: null })
+  await flushPromises()
+  const panel = document.querySelector<HTMLElement>('[data-ui="issue-hover.pull-request"]')
+  expect(panel?.textContent).toContain('No review decision')
+})
 it('does not count completed neutral and skipped checks as pending or miss compact failure states', async () => {
   if (pullOutcome.kind !== 'pullRequest' || pullOutcome.checks === null) throw new Error('pull fixture missing')
   const check = pullOutcome.checks.items[0]!

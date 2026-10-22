@@ -127,6 +127,7 @@ export const PR_DASHBOARD_COPY = {
   checksSummary: (success: number, failure: number, pending: number) => `${success} passed, ${failure} failed, ${pending} pending`,
   checksSummaryWithNeutral: (success: number, failure: number, neutral: number, pending: number) => `${success} passed, ${failure} failed, ${neutral} neutral or skipped, ${pending} pending`,
   reviewUnavailable: 'Review decision unavailable',
+  noReviewDecision: 'No review decision',
   reviewerUnavailable: 'Reviewers unavailable',
   noReviewers: 'No reviewers',
   descriptionUnavailable: 'Description unavailable',

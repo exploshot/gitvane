@@ -40,6 +40,7 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
   const pending = new Map<string, { request: Promise<IssueHoverOutcome>; controller: AbortController }>()
   const settled = new Map<AbortController, () => void>()
   let cacheRevision = 0
+  let prefetchTail: Promise<void> = Promise.resolve()
   function key(reference: IssueHoverReference): string {
     return JSON.stringify([context.value, reference.connectionId, reference.issueId, reference.connectionIds])
   }
@@ -95,10 +96,26 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
   }
   function prefetch(references: readonly IssueHoverReference[], signal: AbortSignal): Promise<void> {
     if (signal.aborted) return Promise.resolve()
+    const selected = references.slice(0, ISSUE_HOVER.prefetchCapacity)
+    if (selected.length === 0) return Promise.resolve()
+    const work = prefetchTail.then(async () => {
+      for (let offset = 0; offset < selected.length; offset += ISSUE_HOVER.prefetchConcurrency) {
+        if (signal.aborted) return
+        const batch = selected.slice(offset, offset + ISSUE_HOVER.prefetchConcurrency)
+        const results = await Promise.allSettled(batch.map(reference => Promise.resolve().then(() => load(reference, signal))))
+        for (const [index, result] of results.entries()) {
+          if (result.status === 'rejected' && !signal.aborted) {
+            const reference = batch[index]
+            if (reference !== undefined) onFailure?.(reference, result.reason)
+          }
+        }
+      }
+    })
+    prefetchTail = work.then(() => undefined, () => undefined)
     return new Promise(resolve => {
       const finish = () => { signal.removeEventListener('abort', finish); resolve() }
       signal.addEventListener('abort', finish, { once: true })
-      void Promise.all(references.slice(0, ISSUE_HOVER.prefetchCapacity).map(reference => load(reference, signal))).then(finish)
+      void work.then(finish, finish)
     })
   }
   async function retry(reference: IssueHoverReference): Promise<IssueHoverOutcome | null> {

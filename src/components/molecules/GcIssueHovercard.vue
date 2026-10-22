@@ -27,6 +27,15 @@ const issue = computed(() => props.outcome?.kind === 'found' ? props.outcome.iss
 const issueReference = computed(() => issue.value === null ? props.target.reference : { connectionId: issue.value.connectionId, issueId: issue.value.issueId })
 const providerIssue = computed(() => props.outcome?.kind === 'provider' ? props.outcome.issue : null)
 const pullRequest = computed(() => props.outcome?.kind === 'pullRequest' ? props.outcome : null)
+const reviewSummary = computed(() => {
+  const value = pullRequest.value
+  if (value === null) return null
+  if (value.reviewDecision !== null) return {
+    tone: PR_REVIEW_DECISION_TONE[value.reviewDecision], label: PR_REVIEW_DECISION_COPY[value.reviewDecision],
+  }
+  return value.diagnostics.some(diagnostic => diagnostic.kind === 'approvals') ? null
+    : { tone: 'neutral' as const, label: PR_DASHBOARD_COPY.noReviewDecision }
+})
 const checksSummary = computed(() => {
   const value = pullRequest.value
   if (value === null || value.checks === null || value.statuses === null
@@ -89,7 +98,7 @@ onBeforeUnmount(() => { emit('element', null) })
         <div class="flex flex-wrap items-center gap-gc-6">
           <GcStatusPill :tone="PR_STATE_TONE[pullRequest.request.state]" :label="PR_STATE_COPY[pullRequest.request.state]" />
           <GcStatusPill v-if="pullRequest.request.draft" tone="neutral" :label="PR_DASHBOARD_COPY.draft" />
-          <GcStatusPill v-if="pullRequest.reviewDecision" :tone="PR_REVIEW_DECISION_TONE[pullRequest.reviewDecision]" :label="PR_REVIEW_DECISION_COPY[pullRequest.reviewDecision]" />
+          <GcStatusPill v-if="reviewSummary" :tone="reviewSummary.tone" :label="reviewSummary.label" />
         </div>
         <p class="text-tx3">{{ pullRequest.request.author }}</p>
         <div class="flex items-center gap-gc-6"><GcBranchChip :name="pullRequest.request.sourceBranch" /><span aria-hidden="true">→</span><GcBranchChip :name="pullRequest.request.targetBranch" /></div>

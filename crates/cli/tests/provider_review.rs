@@ -681,6 +681,14 @@ impl ProviderCommandConnection for FakeSubmissionConnection {
         unavailable()
     }
 
+    fn review_decision<'a>(
+        &'a self,
+        _repository: &'a RepositoryIdentity,
+        _number: u64,
+    ) -> ProviderFuture<'a, Option<shared_types::PrReviewDecision>> {
+        unavailable()
+    }
+
     fn files<'a>(
         &'a self,
         _repository: &'a RepositoryIdentity,

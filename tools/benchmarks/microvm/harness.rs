@@ -83,6 +83,7 @@ const BYTES_PER_KIB: u64 = 1024;
 #[cfg(target_os = "linux")]
 const LINUX_RUSAGE_KIB: u64 = 1024;
 const FIRST_CYCLE_LABEL: &str = "first in-process cycle";
+pub const DEFAULT_LIVE_CYCLES: usize = 20;
 const COLD_DEFINITION: &str = "cold boot or cold fallback; preflight through guest handshake";
 const WARM_DEFINITION: &str = "successful VM restore; preflight through guest handshake";
 const RUNTIME_DIRECTORY: &str = "runtime";

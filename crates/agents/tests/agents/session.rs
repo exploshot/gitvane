@@ -7793,6 +7793,48 @@ async fn live_store_fixture_inserts_parent_before_microvm_session() {
     assert_eq!(stored.expect("session row").session.session_id, session.session_id);
 }
 
+const LIVE_CYCLES: usize = measurement_harness::DEFAULT_LIVE_CYCLES;
+
+fn benchmark_scratch_root(
+    shared: &Mutex<Option<ScratchRoot>>,
+    candidate: &ScratchRoot,
+) -> ScratchRoot {
+    shared
+        .lock()
+        .expect("shared benchmark scratch")
+        .get_or_insert_with(|| candidate.clone())
+        .clone()
+}
+
+#[test]
+fn benchmark_cycles_keep_first_scratch_root_for_template_reuse() {
+    assert_eq!(LIVE_CYCLES, 20);
+    let first = tempfile::tempdir().expect("first scratch root");
+    let second = tempfile::tempdir().expect("second scratch root");
+    fs::set_permissions(first.path(), fs::Permissions::from_mode(PRIVATE_RUNTIME_MODE))
+        .expect("private first scratch root");
+    fs::set_permissions(second.path(), fs::Permissions::from_mode(PRIVATE_RUNTIME_MODE))
+        .expect("private second scratch root");
+    let first_root = ScratchRoot::new(first.path().canonicalize().expect("first canonical root"))
+        .expect("first scratch");
+    let second_root =
+        ScratchRoot::new(second.path().canonicalize().expect("second canonical root"))
+            .expect("second scratch");
+    let session_id =
+        MicroVmSessionId::try_from("a".repeat(SESSION_ID_HEX_BYTES)).expect("session id");
+    let shared = Mutex::new(None);
+    let selected_first = benchmark_scratch_root(&shared, &first_root);
+    let selected_second = benchmark_scratch_root(&shared, &second_root);
+    assert_ne!(
+        ScratchLayer::planned_path(&first_root, &session_id),
+        ScratchLayer::planned_path(&second_root, &session_id)
+    );
+    assert_eq!(
+        ScratchLayer::planned_path(&selected_first, &session_id),
+        ScratchLayer::planned_path(&selected_second, &session_id)
+    );
+}
+
 #[tokio::test]
 #[ignore]
 async fn live_microvm_subscription_reaches_ready() {
@@ -7801,7 +7843,6 @@ async fn live_microvm_subscription_reaches_ready() {
         MicroVmCycle, MonotonicClock, NativeHostProbe, NativeResourceProbe, SessionCycle,
         measure_microvm,
     };
-    const LIVE_CYCLES: usize = 10;
     const LIVE_SCRATCH_BYTES: u64 = 512 * 1024 * 1024;
     const RECORD_DIRECTORY: &str = "tools/benchmarks/microvm/records";
 
@@ -7871,6 +7912,7 @@ async fn live_microvm_subscription_reaches_ready() {
         fs::create_dir_all(directory).expect("benchmark keep directory");
     }
     let roots = Mutex::new(Vec::<TempDir>::new());
+    let shared_scratch = Mutex::new(None);
     let consoles: Vec<_> =
         (0..LIVE_CYCLES).map(|_| Arc::new(Mutex::new(None::<Vec<u8>>))).collect();
     let resource_roots = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
@@ -7879,6 +7921,7 @@ async fn live_microvm_subscription_reaches_ready() {
                    clock: Arc<dyn MeasurementClock>|
      -> MeasurementResult<Box<dyn SessionCycle>> {
         let fixture = Fixture::new_on_live_scratch();
+        let scratch_root = benchmark_scratch_root(&shared_scratch, &fixture.scratch_root);
         let root = fixture._root;
         let root_path = root.path().to_path_buf();
         roots.lock().expect("fixture roots").push(root);
@@ -7920,7 +7963,7 @@ async fn live_microvm_subscription_reaches_ready() {
             fixture.worktree,
             root_path.join("checkout"),
             artifacts,
-            SessionCapacity::new(fixture.scratch_root, limits),
+            SessionCapacity::new(scratch_root, limits),
             REVISION,
         )?;
         let handle = tokio::runtime::Handle::current();

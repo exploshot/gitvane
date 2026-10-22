@@ -2,6 +2,7 @@ import importlib.util
 import hashlib
 import os
 from pathlib import Path
+import plistlib
 import re
 import tempfile
 from types import SimpleNamespace
@@ -97,27 +98,49 @@ class MicroVmLiveRunner(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             environment, stage = self.staged_environment(Path(directory))
             try:
-                other_volume = SimpleNamespace(stat=lambda: SimpleNamespace(st_dev=-1))
+                external_disk = SimpleNamespace(stdout=plistlib.dumps({'Internal': False}))
                 with patch.object(runner.sys, 'platform', 'darwin'), patch.object(
                     runner, 'SYSTEM_VOLUME', Path(directory)
-                ), patch.object(runner.Path, 'cwd', return_value=other_volume):
-                    with self.assertRaisesRegex(ValueError, 'separate volume'):
+                ), patch.object(runner.subprocess, 'run', return_value=external_disk):
+                    with self.assertRaisesRegex(ValueError, 'external volume'):
                         runner.validate_environment(environment)
             finally:
                 stage.chmod(EXECUTABLE_MODE)
 
-    def test_preflight_accepts_scratch_when_cwd_shares_its_volume(self):
+    def test_preflight_accepts_external_scratch_volume(self):
         with tempfile.TemporaryDirectory() as directory:
             environment, stage = self.staged_environment(Path(directory))
             try:
                 other_volume = SimpleNamespace(stat=lambda: SimpleNamespace(st_dev=-1))
+                external_disk = SimpleNamespace(stdout=plistlib.dumps({'Internal': False}))
                 with patch.object(runner.sys, 'platform', 'darwin'), patch.object(
                     runner, 'SYSTEM_VOLUME', other_volume
-                ), patch.object(runner.Path, 'cwd', return_value=Path(directory)):
+                ), patch.object(
+                    runner.subprocess, 'run', return_value=external_disk
+                ) as diskutil:
                     self.assertEqual(
                         runner.validate_environment(environment),
                         Path(environment['MICROVM_TEST_BIN']),
                     )
+                    diskutil.assert_called_once_with(
+                        ['diskutil', 'info', '-plist', environment['GITVANE_MICROVM_SCRATCH_ROOT']],
+                        check=True,
+                        capture_output=True,
+                    )
+            finally:
+                stage.chmod(EXECUTABLE_MODE)
+
+    def test_preflight_rejects_other_internal_volume(self):
+        with tempfile.TemporaryDirectory() as directory:
+            environment, stage = self.staged_environment(Path(directory))
+            try:
+                other_volume = SimpleNamespace(stat=lambda: SimpleNamespace(st_dev=-1))
+                internal_disk = SimpleNamespace(stdout=plistlib.dumps({'Internal': True}))
+                with patch.object(runner.sys, 'platform', 'darwin'), patch.object(
+                    runner, 'SYSTEM_VOLUME', other_volume
+                ), patch.object(runner.subprocess, 'run', return_value=internal_disk):
+                    with self.assertRaisesRegex(ValueError, 'external volume'):
+                        runner.validate_environment(environment)
             finally:
                 stage.chmod(EXECUTABLE_MODE)
 

@@ -101,47 +101,53 @@ impl LiveGuest {
         let session = MicroVmSessionId::try_from(session.to_owned()).expect("session id");
         let base_path = PathBuf::from(required(BASE_ENVIRONMENT));
         let kernel_path = PathBuf::from(required(KERNEL_ENVIRONMENT));
+        let base_digest = digest(BASE_DIGEST_ENVIRONMENT);
+        let kernel_digest = digest(KERNEL_DIGEST_ENVIRONMENT);
+        let base_bytes = fs::metadata(&base_path).expect("base metadata").len();
+        let kernel_bytes = fs::metadata(&kernel_path).expect("kernel metadata").len();
+        #[cfg(target_os = "linux")]
+        let sidecar_path = PathBuf::from(required(SIDECAR_ENVIRONMENT));
         let layer = ScratchLayer::create(
             &session,
             root,
-            &BaseImage::new(base_path.clone(), digest(BASE_DIGEST_ENVIRONMENT)),
+            &BaseImage::new(base_path.clone(), base_digest),
             ScratchQuota::new(SCRATCH_BYTES).expect("scratch quota"),
         )
         .expect("scratch layer");
-        let spec = BackendSpec::new(
-            session,
-            architecture(),
-            GuestArtifacts {
-                kernel_bytes: fs::metadata(&kernel_path).expect("kernel metadata").len(),
-                kernel: kernel_path,
-                kernel_sha256: digest(KERNEL_DIGEST_ENVIRONMENT),
-                base_disk_bytes: fs::metadata(&base_path).expect("base metadata").len(),
-                base_disk: base_path,
-                base_disk_sha256: digest(BASE_DIGEST_ENVIRONMENT),
-                scratch_disk: layer.scratch_path(),
-            },
-            worktree.to_path_buf(),
-            GuestResources {
-                vcpus: MIN_VCPUS,
-                memory_bytes: MIN_MEMORY_BYTES,
-                scratch_bytes: SCRATCH_BYTES,
-            },
-        )
-        .expect("native specification");
         #[cfg(target_os = "macos")]
         let launch_started = Instant::now();
-        let plan = DevicePlan::from_spec(&spec).expect("native device plan");
-        #[cfg(target_os = "linux")]
-        let backend = {
-            let sidecars = agents::microvm::linux::LinuxSidecars::resolve(
-                Path::new(&required(SIDECAR_ENVIRONMENT)),
+        let backend = (|| -> Result<BackendHandle> {
+            let spec = BackendSpec::new(
+                session,
                 architecture(),
-            )
-            .expect("sidecars");
-            agents::microvm::backend::start_linux(&plan, &sidecars, runtime.path())
-        };
-        #[cfg(target_os = "macos")]
-        let backend = agents::microvm::backend::start_macos(&plan, launch_started);
+                GuestArtifacts {
+                    kernel_bytes,
+                    kernel: kernel_path,
+                    kernel_sha256: kernel_digest,
+                    base_disk_bytes: base_bytes,
+                    base_disk: base_path,
+                    base_disk_sha256: base_digest,
+                    scratch_disk: layer.scratch_path(),
+                },
+                worktree.to_path_buf(),
+                GuestResources {
+                    vcpus: MIN_VCPUS,
+                    memory_bytes: MIN_MEMORY_BYTES,
+                    scratch_bytes: SCRATCH_BYTES,
+                },
+            )?;
+            let plan = DevicePlan::from_spec(&spec)?;
+            #[cfg(target_os = "linux")]
+            {
+                let sidecars =
+                    agents::microvm::linux::LinuxSidecars::resolve(&sidecar_path, architecture())?;
+                agents::microvm::backend::start_linux(&plan, &sidecars, runtime.path())
+            }
+            #[cfg(target_os = "macos")]
+            {
+                agents::microvm::backend::start_macos(&plan, launch_started)
+            }
+        })();
         let (backend, layer) = settle_boot(layer, backend).expect("native boot");
         Self { _runtime: runtime, backend, layer, stopped: false }
     }

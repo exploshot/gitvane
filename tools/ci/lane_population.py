@@ -185,7 +185,7 @@ CONSOLIDATED_TESTS = {
     'workspace-runtime': ('workspace_runtime_integration', 1220),
     'gitvane-cli': ('gitvane_cli_integration', 1342),
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 378, 'git-engine': 2311, 'ngg': 667, 'shared-types': 457, 'workspace-runtime': 1226, 'gitvane-cli': 1344}
+MACOS_CONSOLIDATED_TESTS = {'agents': 379, 'git-engine': 2311, 'ngg': 667, 'shared-types': 457, 'workspace-runtime': 1226, 'gitvane-cli': 1344}
 MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1248}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_consent', 12),
@@ -202,8 +202,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-core', 'review_analysis', 15),
     ('review-analysis', 'ordering', 76),
 )
-TOOLS_CI_TEST_COUNT = 544
-TOOLS_CI_TEST_DIGEST = '06e508fc37b8a91b86fbdbe83fab04479ee53be67f6b585691c7894359203a30'
+TOOLS_CI_TEST_COUNT = 545
+TOOLS_CI_TEST_DIGEST = 'de7becd099355c50e3cc089e44e8efefd34d6d6bce7f9953b3e7aa020deacfca'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',
@@ -251,7 +251,7 @@ EXPECTED_NAME_DIGESTS = {
 }
 MACOS_NAME_DIGESTS = {
     'git-engine': 'bd838048db6cf57c2cb833859d87818033c90ed5c728b66a4f03b8805a400cff',
-    'agents': '2e6c3155552736cdacd356541b53423b60f3f7f1c1cc1b5a50a56add80f85702',
+    'agents': '848872640822a7877b7be2e114d233549b19b849cf127e0227da9059abb4165a',
     'ngg': '3b389ccdf8a61fdfc08d4bdc278c6c9b51bc169358bdc2c853df5aeba76bbb4d',
     'shared-types': '7564bad9609c7d9a4ca0f942b2745b3dea57d8885230945d236f724f83f90527',
     'gitvane-cli': 'd0efee8aa3137d61316fe8b9808e75de891defcf77e6aaf66e324c7ac5f4a579',

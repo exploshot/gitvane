@@ -1,6 +1,7 @@
 import hashlib
 import os
 from pathlib import Path
+import plistlib
 import re
 import stat
 import subprocess
@@ -101,8 +102,16 @@ def verify_scratch(environment):
         raise ValueError('GITVANE_MICROVM_SCRATCH_ROOT must be a real directory')
     if metadata.st_uid != os.geteuid() or stat.S_IMODE(metadata.st_mode) != PRIVATE_DIRECTORY_MODE:
         raise ValueError('GITVANE_MICROVM_SCRATCH_ROOT must be private and owned by this user')
-    if sys.platform == 'darwin' and metadata.st_dev == SYSTEM_VOLUME.stat().st_dev:
-        raise ValueError('GITVANE_MICROVM_SCRATCH_ROOT must be on a separate volume')
+    if sys.platform == 'darwin':
+        if metadata.st_dev == SYSTEM_VOLUME.stat().st_dev:
+            raise ValueError('GITVANE_MICROVM_SCRATCH_ROOT must be on an external volume')
+        details = plistlib.loads(subprocess.run(
+            ['diskutil', 'info', '-plist', str(path)],
+            check=True,
+            capture_output=True,
+        ).stdout)
+        if details.get('Internal') is not False:
+            raise ValueError('GITVANE_MICROVM_SCRATCH_ROOT must be on an external volume')
     return path
 
 

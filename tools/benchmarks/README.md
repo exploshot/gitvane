@@ -238,3 +238,9 @@ manifest, kernel, rootfs and sidecar SHA-256 digests, artifact sizes and
 repetitions accompany the per-cycle evidence. Report misses against the plan's
 200 ms target without changing the data. Match artifact digests and source
 revision before comparing records in this tree.
+
+The six 2026-10-21 orchestrator records predate these fields. Their
+`historical_gaps` arrays identify host facts and start classifications that
+were never captured. Artifact sizes were matched by digest against staged
+files, and teardown percentiles were derived from the recorded cycles. These
+legacy records are incomplete acceptance evidence.

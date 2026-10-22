@@ -14,8 +14,14 @@ use std::{
 
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchRetained};
+#[cfg(feature = "test-support")]
+use objc2::runtime::AnyObject;
 use objc2::{AnyThread, ClassType, rc::Retained};
-use objc2_foundation::{NSArray, NSError, NSFileHandle, NSString, NSURL};
+#[cfg(feature = "test-support")]
+use objc2_foundation::NSDictionary;
+use objc2_foundation::{
+    NSArray, NSDebugDescriptionErrorKey, NSError, NSFileHandle, NSString, NSURL,
+};
 use objc2_virtualization::{
     VZDirectorySharingDeviceConfiguration, VZDiskImageStorageDeviceAttachment,
     VZEntropyDeviceConfiguration, VZFileHandleSerialPortAttachment, VZGenericPlatformConfiguration,
@@ -65,6 +71,7 @@ const GUEST_READY_MARKER: &[u8] = b"gitvane-service: task listening";
 const BOOT_EVENT_LIMIT: usize = 12;
 const BOOT_TRACE_EVENT_LIMIT: usize = 2048;
 const BOOT_TRACE_LINE_LIMIT: usize = 128;
+const VZ_DETAIL_LIMIT: usize = 256;
 const MIN_SAVE_RESTORE_DARWIN_MAJOR: u32 = 23;
 const SNAPSHOT_MACOS_CONFIG_DOMAIN: &[u8] = b"gitvane-virtualization-framework-layout-v2\0";
 const STAGED_ARTIFACT_CACHE_LIMIT: usize = 4;
@@ -379,6 +386,32 @@ fn missing_entitlement(error: &NSError) -> bool {
     error.localizedDescription().to_string().to_ascii_lowercase().contains("entitlement")
 }
 
+fn bounded_vz_detail(value: &str) -> Option<String> {
+    let detail: String =
+        value.chars().filter(|character| !character.is_control()).take(VZ_DETAIL_LIMIT).collect();
+    let detail = detail.trim();
+    if detail.is_empty() { None } else { Some(detail.to_owned()) }
+}
+
+fn vz_error_detail(error: &NSError) -> Option<String> {
+    let description = error.userInfo().objectForKey(unsafe { NSDebugDescriptionErrorKey })?;
+    let description = description.downcast::<NSString>().ok()?;
+    bounded_vz_detail(&description.to_string())
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn vz_error_detail_for_test(value: &str) -> Option<String> {
+    let description = NSString::from_str(value);
+    let object: &AnyObject = description.as_super().as_super();
+    let info = NSDictionary::<NSString, AnyObject>::from_slices(
+        &[unsafe { NSDebugDescriptionErrorKey }],
+        &[object],
+    );
+    let domain = NSString::from_str("VZErrorDomain");
+    let error = unsafe { NSError::errorWithDomain_code_userInfo(&domain, 2, Some(&info)) };
+    vz_error_detail(&error)
+}
+
 #[cfg(feature = "test-support")]
 pub(crate) fn guest_boot_events_for_test(tail: &[u8]) -> Vec<GuestBootEvent> {
     guest_boot_events(tail)
@@ -473,8 +506,11 @@ where
         return Ok(TemplateState::Fallback(reason));
     }
     let template = build()?;
-    if let TemplateState::Fallback(SnapshotFallbackReason::Unsupported) = template {
-        *cached = Some(SnapshotFallbackReason::Unsupported);
+    if let TemplateState::Fallback(
+        reason @ (SnapshotFallbackReason::Unsupported | SnapshotFallbackReason::CaptureFailed),
+    ) = template
+    {
+        *cached = Some(reason);
     }
     Ok(template)
 }
@@ -1858,7 +1894,7 @@ fn configure(
                     operation: VzOperation::Configure,
                     domain: vz_error_domain(&error.domain().to_string()),
                     code: error.code() as i64,
-                    detail: None,
+                    detail: vz_error_detail(&error),
                     console_tail: Vec::new(),
                 }),
             }

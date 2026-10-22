@@ -71,6 +71,35 @@ fn sparse_scratch_digest_reads_only_written_extents_and_detects_mutation() {
     assert_ne!(changed, blank);
     assert!(changed_reads > blank_reads);
     assert!(changed_reads <= MAX_SPARSE_DIGEST_READS);
+
+    let zero_path = root.path().join("allocated-zero.raw");
+    let zero_file = fs::File::create(zero_path).expect("allocated zero file");
+    zero_file.set_len(LARGE_SPARSE_BYTES).expect("zero length");
+    assert_eq!(zero_file.write_at(&[0], 0).expect("allocated zero"), 1);
+    let (allocated_zero, _) = sparse_digest_for_test(&zero_file, &session_id).expect("zero digest");
+    assert_eq!(allocated_zero, blank);
+
+    let first_path = root.path().join("first-position.raw");
+    let first_file = fs::File::create(first_path).expect("first file");
+    first_file.set_len(LARGE_SPARSE_BYTES).expect("first length");
+    assert_eq!(first_file.write_at(&[1], 0).expect("first byte"), 1);
+    let (first, _) = sparse_digest_for_test(&first_file, &session_id).expect("first digest");
+
+    let other_path = root.path().join("other-position.raw");
+    let other_file = fs::File::create(other_path).expect("other file");
+    other_file.set_len(LARGE_SPARSE_BYTES).expect("other length");
+    assert_eq!(other_file.write_at(&[1], 1).expect("shifted byte"), 1);
+    let (shifted, _) = sparse_digest_for_test(&other_file, &session_id).expect("shifted digest");
+    assert_ne!(shifted, blank);
+    assert_ne!(shifted, first);
+
+    let short_path = root.path().join("shorter.raw");
+    let short_file = fs::File::create(short_path).expect("short file");
+    short_file.set_len(LARGE_SPARSE_BYTES - 1).expect("short length");
+    assert_eq!(short_file.write_at(&[1], 0).expect("matching byte"), 1);
+    let (short, _) = sparse_digest_for_test(&short_file, &session_id).expect("short digest");
+    assert_ne!(short, first);
+    assert_ne!(short, shifted);
 }
 
 #[test]
@@ -428,7 +457,21 @@ fn macos_artifact_stage_reuses_verified_files_and_invalidates_changed_source() {
     fs::set_permissions(first_path.join("kernel"), fs::Permissions::from_mode(0o600))
         .expect("tamper staged mode");
     assert!(stage_macos_artifacts_for_test(&plan).is_err());
-    fs::write(root.path().join("base"), b"evil").expect("changed base");
+    fs::set_permissions(first_path.join("kernel"), fs::Permissions::from_mode(0o444))
+        .expect("restore staged mode");
+    let (cached, cached_scratch, _) =
+        stage_macos_artifacts_for_test(&plan).expect("restored cached stage");
+    assert_eq!(cached.path(), first_path);
+    drop(cached_scratch);
+    let base_path = root.path().join("base");
+    let original_bytes = fs::read(&base_path).expect("original base");
+    let altered_bytes = vec![b'x'; original_bytes.len()];
+    assert_ne!(altered_bytes, original_bytes);
+    fs::write(&base_path, altered_bytes).expect("same-length changed base");
+    assert_eq!(
+        fs::metadata(&base_path).expect("changed base metadata").len(),
+        original_bytes.len() as u64
+    );
     assert!(DevicePlan::from_spec(&spec).is_err());
     assert!(stage_macos_artifacts_for_test(&plan).is_err());
     let (_other_root, other_spec) = fixture();
@@ -1037,9 +1080,9 @@ fn macos_capture_failure_retries_per_snapshot_key() {
     let (builds, first, repeated, other) =
         macos_template_failure_cache_for_test(&session_id, "failed-digest", "changed-digest")
             .expect("typed cache decisions");
-    assert_eq!(builds, 3);
+    assert_eq!(builds, 2);
     assert_eq!(first, VmStartKind::ColdBootFallback(SnapshotFallbackReason::CaptureFailed));
-    assert_eq!(repeated, VmStartKind::ColdBoot);
+    assert_eq!(repeated, VmStartKind::ColdBootFallback(SnapshotFallbackReason::CaptureFailed));
     assert_eq!(other, VmStartKind::ColdBoot);
 }
 
@@ -1089,6 +1132,28 @@ fn macos_entitlement_requires_true_value() {
     assert!(!macos_virtualization_entitlement_enabled_for_test(
         b"[Dict]\n[Key] other\n[Value]\n[Bool] true\n"
     ));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_configuration_error_captures_bounded_debug_detail() {
+    use agents::microvm::backend::macos_vz_error_detail_for_test;
+
+    let source = include_str!("../../src/microvm/macos.rs");
+    let configure = source
+        .split_once("unsafe { config.validateWithError() }")
+        .expect("configuration validation")
+        .1
+        .split_once("let (console_input, console_output)")
+        .expect("configuration boundary")
+        .0;
+    assert!(configure.contains("detail: vz_error_detail(&error)"));
+    assert_eq!(
+        macos_vz_error_detail_for_test("invalid\n device\u{0} configuration"),
+        Some("invalid device configuration".to_owned())
+    );
+    assert_eq!(macos_vz_error_detail_for_test("\n\u{0}"), None);
+    assert_eq!(macos_vz_error_detail_for_test(&"x".repeat(300)).expect("bounded").len(), 256);
 }
 
 #[cfg(target_os = "macos")]

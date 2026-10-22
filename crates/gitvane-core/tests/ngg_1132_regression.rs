@@ -1,9 +1,10 @@
 use gitvane_core::provider_adapter::gitlab_approval_decision;
 use gitvane_core::provider_commands::{
     LinkedRepositoryRequest, ProviderCommandConnection, ProviderCommandSource, ProviderFuture,
-    RENAMED_REPOSITORY_STATUS_CODES, collect_reference_check_pages, get_provider_reference_impl,
-    get_provider_review_impl, load_provider_review_page_impl, map_linked_provider_repository_impl,
-    map_linked_repository, map_provider_repository_and_cache_impl, map_provider_repository_impl,
+    RENAMED_REPOSITORY_STATUS_CODES, ReferenceCheckSelection, collect_reference_check_pages,
+    get_provider_reference_impl, get_provider_review_impl, load_provider_review_page_impl,
+    map_linked_provider_repository_impl, map_linked_repository,
+    map_provider_repository_and_cache_impl, map_provider_repository_impl,
     resolve_repository_by_path_or_remote_id,
 };
 use gitvane_core::provider_service::PROVIDER_ACCOUNT_NOT_CONNECTED;
@@ -143,7 +144,7 @@ async fn reference_checks_collect_every_page_before_reporting_a_summary() {
                 }
             }
         },
-        false,
+        ReferenceCheckSelection::All,
     )
     .await
     .unwrap();
@@ -183,7 +184,7 @@ async fn reference_checks_collect_every_page_before_reporting_a_summary() {
                 }
             }
         },
-        true,
+        ReferenceCheckSelection::LatestByContext,
     )
     .await
     .unwrap();
@@ -192,6 +193,43 @@ async fn reference_checks_collect_every_page_before_reporting_a_summary() {
     assert_eq!(statuses.items[0].id, "ci");
     assert_eq!(statuses.items[0].conclusion.as_deref(), Some("success"));
     assert_eq!(statuses.items[1].id, "lint");
+}
+
+#[tokio::test]
+async fn gitlab_reference_checks_use_the_current_pipeline_after_a_rerun() {
+    let mut calls = 0;
+    let page = collect_reference_check_pages(
+        |cursor| {
+            calls += 1;
+            let index = calls;
+            async move {
+                match (index, cursor) {
+                    (1, PageCursor::First) => Ok(ProviderCheckPage {
+                        items: vec![ProviderCheck {
+                            conclusion: Some("failure".to_owned()),
+                            ..check("12")
+                        }],
+                        next_cursor: Some(NEXT_CURSOR.to_owned()),
+                        diagnostics: Vec::new(),
+                    }),
+                    (2, PageCursor::Next(_)) => Ok(ProviderCheckPage {
+                        items: vec![check("13")],
+                        next_cursor: None,
+                        diagnostics: Vec::new(),
+                    }),
+                    _ => panic!("unexpected check page"),
+                }
+            }
+        },
+        ReferenceCheckSelection::CurrentPipeline,
+    )
+    .await
+    .unwrap();
+    assert_eq!(calls, 2);
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].id, "13");
+    assert_eq!(page.items[0].conclusion.as_deref(), Some("success"));
+    assert!(page.next_cursor.is_none());
 }
 
 #[tokio::test]
@@ -208,7 +246,7 @@ async fn reference_checks_refuse_a_repeated_page_instead_of_a_partial_summary() 
                 })
             }
         },
-        false,
+        ReferenceCheckSelection::All,
     )
     .await;
     assert_eq!(calls, 2);

@@ -212,7 +212,15 @@ const PROVIDER_REQUEST_NUMBER_CHANGED: &str = "Provider pull request number chan
 const MERGE_REQUEST_REQUIRES_GITLAB: &str = "Merge request reference requires GitLab";
 const REFERENCE_FACT_PAGE_LIMIT: &str = "Provider reference facts exceed the page limit";
 const REFERENCE_FACT_CURSOR_REPEATED: &str = "Provider reference facts repeated a page";
+const PROVIDER_PIPELINE_ID_INVALID: &str = "Provider pipeline id must be numeric";
 const MAX_REFERENCE_FACT_PAGES: usize = 20;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ReferenceCheckSelection {
+    All,
+    LatestByContext,
+    CurrentPipeline,
+}
 
 fn invalid(reason: &str) -> Error {
     Error::Validation { reason: reason.to_string() }
@@ -727,18 +735,21 @@ async fn reference_checks(
     request: &domain::ChangeRequest,
     statuses: bool,
 ) -> Result<ProviderCheckPage, Error> {
-    let latest_by_context =
-        statuses && connection.scope().instance().kind() == identity::ProviderKind::GitHub;
+    let selection = match (connection.scope().instance().kind(), statuses) {
+        (identity::ProviderKind::GitHub, true) => ReferenceCheckSelection::LatestByContext,
+        (identity::ProviderKind::GitLab, false) => ReferenceCheckSelection::CurrentPipeline,
+        _ => ReferenceCheckSelection::All,
+    };
     collect_reference_check_pages(
         |cursor| connection.checks(identity, request, cursor, statuses),
-        latest_by_context,
+        selection,
     )
     .await
 }
 
 pub async fn collect_reference_check_pages<F, Fut>(
     mut read: F,
-    latest_by_context: bool,
+    selection: ReferenceCheckSelection,
 ) -> Result<ProviderCheckPage, Error>
 where
     F: FnMut(PageCursor) -> Fut,
@@ -751,13 +762,17 @@ where
     let mut diagnostics = Vec::new();
     for _ in 0..MAX_REFERENCE_FACT_PAGES {
         let page = read(cursor).await?;
-        items.extend(
-            page.items
-                .into_iter()
-                .filter(|item| !latest_by_context || contexts.insert(item.name.clone())),
-        );
+        items.extend(page.items.into_iter().filter(|item| {
+            selection != ReferenceCheckSelection::LatestByContext
+                || contexts.insert(item.name.clone())
+        }));
         diagnostics.extend(page.diagnostics);
         let Some(next) = page.next_cursor else {
+            let items = if selection == ReferenceCheckSelection::CurrentPipeline {
+                current_pipeline(items)?
+            } else {
+                items
+            };
             return Ok(ProviderCheckPage { items, next_cursor: None, diagnostics });
         };
         if !visited.insert(next.clone()) {
@@ -766,6 +781,18 @@ where
         cursor = PageCursor::from_next(&next)?;
     }
     Err(invalid(REFERENCE_FACT_PAGE_LIMIT))
+}
+
+fn current_pipeline(items: Vec<ProviderCheck>) -> Result<Vec<ProviderCheck>, Error> {
+    let mut current: Option<(u64, ProviderCheck)> = None;
+    for item in items {
+        let id = item.id.parse::<u64>().map_err(|_| invalid(PROVIDER_PIPELINE_ID_INVALID))?;
+        match &current {
+            Some((current_id, _)) if *current_id >= id => {}
+            _ => current = Some((id, item)),
+        }
+    }
+    Ok(current.into_iter().map(|(_, item)| item).collect())
 }
 
 pub async fn provider_issue_browser_url_impl(

@@ -234,7 +234,7 @@ mod mac { #[test] fn disabled() { let start = Instant::now(); assert!(start.elap
         self.assertIsNotNone(spec.loader)
         repin = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(repin)
-        consolidated, _, _, feature, macos_feature, digests, _, _, _, _, _ = repin.populate(module)
+        consolidated, _, _, feature, macos_feature, digests, macos_digests, _, _, _, _ = repin.populate(module)
         self.assertGreater(consolidated['workspace-runtime'][1], 0)
         self.assertGreater(feature[3], 0)
         self.assertGreater(macos_feature[('workspace-runtime', 'lease-test-support')], 0)
@@ -245,6 +245,11 @@ mod mac { #[test] fn disabled() { let start = Instant::now(); assert!(start.elap
         self.assertEqual(
             module.EXPECTED_NAME_DIGESTS['workspace-runtime+lease-test-support'],
             digests['workspace-runtime+lease-test-support'],
+        )
+        self.assertEqual(module.MACOS_NAME_DIGESTS['workspace-runtime'], macos_digests['workspace-runtime'])
+        self.assertEqual(
+            module.MACOS_NAME_DIGESTS['workspace-runtime+lease-test-support'],
+            macos_digests['workspace-runtime+lease-test-support'],
         )
 
     def test_gated_declaration_names_share_repin_parser(self):

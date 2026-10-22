@@ -564,6 +564,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
             action: {
               label: code === CREDENTIAL_STORE_UNAVAILABLE_CODE || code === CREDENTIAL_STORE_LOCKED_CODE
                 || code === CREDENTIAL_STORE_DENIED_CODE ? CREDENTIAL_STORE_COPY.retryAccounts : PR_INBOX_COPY.refresh,
+              identity: PR_INBOX_LOAD_ERROR_TOAST_KEY,
               run: async () => { await this.retryLoad() },
             } })
         }
@@ -640,9 +641,10 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
           identity: { kind: 'pr-inbox-status-refresh', subject: key },
           failure: { kind: 'pr-inbox-status-refresh', provider: attemptedScope.providerAccountId },
           severity: 'error', source: PR_INBOX_COPY.tabs, text: message,
-          action: { label: PR_INBOX_COPY.refresh,
+          action: { label: PR_INBOX_COPY.refresh, identity: key,
             disabled: () => this.bucket !== bucket || this.filter !== filter,
-            run: async () => { await this.refreshAccountStatuses(attemptedScope) } } }, { toast: false })
+            run: async () => { await this.refreshAccountStatuses(attemptedScope) } } },
+        { toast: false })
       }
       this.pages = nextPages
       const activeAccounts = PR_INBOX_BUCKETS.flatMap(selected => nextPages[selected]?.accounts ?? [])

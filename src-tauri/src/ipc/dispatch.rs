@@ -30,8 +30,10 @@ const CREDENTIAL_WARNING_EVENT: &str = "git-credential-warning";
 const CREDENTIAL_WARNING_ALREADY_INITIALIZED: &str =
     "git credential warning channel is already initialized";
 const REVIEW_FETCH_PATH_NOT_UTF8: &str = "review repository path is not valid UTF-8";
+const SCHEDULER_ALREADY_INITIALIZED: &str = "Git command dispatcher is already initialized";
 
 static CREDENTIAL_WARNING_APP: OnceLock<tauri::AppHandle> = OnceLock::new();
+static SCHEDULER: OnceLock<Result<GitScheduler, shared_errors::Error>> = OnceLock::new();
 
 pub fn initialize_credential_warnings(app: tauri::AppHandle) -> shared_errors::Result<()> {
     CREDENTIAL_WARNING_APP.set(app).map_err(|_| shared_errors::Error::Validation {
@@ -148,11 +150,17 @@ fn global_operation_job(name: &str) -> Result<JobId, IpcError> {
 }
 
 pub(crate) fn scheduler() -> Result<&'static GitScheduler, shared_errors::Error> {
-    static SCHEDULER: OnceLock<Result<GitScheduler, shared_errors::Error>> = OnceLock::new();
     SCHEDULER
         .get_or_init(|| GitScheduler::new(SchedulerLimits::default()))
         .as_ref()
         .map_err(Clone::clone)
+}
+
+pub fn initialize_scheduler(app_data_dir: &Path) -> shared_errors::Result<()> {
+    let scheduler = GitScheduler::new_persistent(SchedulerLimits::default(), app_data_dir)?;
+    SCHEDULER.set(Ok(scheduler)).map_err(|_| shared_errors::Error::Validation {
+        reason: SCHEDULER_ALREADY_INITIALIZED.to_owned(),
+    })
 }
 
 pub async fn run_git_operation<T, F>(kind: GitOperationKind, operation: F) -> Result<T, IpcError>
@@ -198,7 +206,7 @@ async fn identity_on(
     kind: GitOperationKind,
 ) -> Result<AdmissionIdentity, IpcError> {
     let endpoint = parse_repository_endpoint(&repo_path)?;
-    let job = named_job_for_scope("repository-identity", Path::new(&repo_path))?;
+    let job = unique_repository_operation_job("repository-identity", Path::new(&repo_path))?;
     scheduler
         .run(kind, None, Some(job), move |_| {
             let local = match endpoint {

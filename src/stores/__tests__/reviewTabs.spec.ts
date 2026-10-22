@@ -2990,6 +2990,26 @@ describe('auto-paging the files section', () => {
     expect(toasts.items.filter(item => item.key === toast!.key)).toHaveLength(1)
     expect(useBackgroundTasksStore().failures.some(task => task.kind === 'pr-load'
       && task.messageKey === failure?.key)).toBe(true)
+
+    commands.syncPullRequests.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'transport', message: 'Second refresh failed',
+    } }).mockResolvedValueOnce({ status: 'error', error: {
+      code: 'transport', message: 'Sync retry failed',
+    } })
+    expect(await reviews.sync(id)).toBe(false)
+    const refreshFailures = messages.items.filter(item => item.ownerKey === failure?.ownerKey)
+    expect(refreshFailures).toHaveLength(2)
+    expect(refreshFailures.map(item => item.count)).toEqual([2, 1])
+    expect(refreshFailures[0]?.action?.identity).not.toBe(refreshFailures[1]?.action?.identity)
+    const loadRecovery = refreshFailures[0]?.action?.run
+    const syncRecovery = refreshFailures[1]?.action?.run
+    expect(loadRecovery).toBeDefined()
+    expect(syncRecovery).toBeDefined()
+    await syncRecovery?.()
+    expect(commands.syncPullRequests).toHaveBeenCalledTimes(2)
+    expect(commands.getProviderReview).toHaveBeenCalledTimes(3)
+    await loadRecovery?.()
+    expect(commands.getProviderReview).toHaveBeenCalledTimes(4)
   })
   it('retries a cached review failure against the reopened tab', async () => {
     const reviews = useReviewTabsStore()

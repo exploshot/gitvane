@@ -501,7 +501,7 @@ describe('GcRecentRepositories', () => {
     expect(tasks.failures).toHaveLength(1)
   })
 
-  it('keeps one disconnect retry when a recent-tab reconnect fails', async () => {
+  it('renews one disconnect recovery when a recent-tab reconnect fails', async () => {
     const { wrapper, recent, repository, messages, toasts, pinia } = mountRecent()
     recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
     connect.mockResolvedValueOnce(remoteCatalog(REMOTE_SESSION_ID, REMOTE_ENDPOINT))
@@ -524,6 +524,7 @@ describe('GcRecentRepositories', () => {
     expect(messages.items).toHaveLength(1)
     const disconnect = messages.items[0]
     expect(disconnect?.action).toBeDefined()
+    const disconnectId = disconnect?.id
     await disconnect?.action?.run()
     await flushPromises()
 
@@ -531,6 +532,7 @@ describe('GcRecentRepositories', () => {
     expect(load).toHaveBeenCalledTimes(1)
     expect(messages.items).toHaveLength(1)
     expect(messages.items[0]?.key).toBe(`remote-disconnect:${REMOTE_ENDPOINT}`)
+    expect(messages.items[0]).toMatchObject({ id: disconnectId, count: 2, text: 'Connection refused' })
     expect(messages.items[0]?.action).toBeDefined()
     expect(toasts.items).toHaveLength(1)
     expect(workspace.tabs).toHaveLength(1)
@@ -547,7 +549,7 @@ describe('GcRecentRepositories', () => {
     expect(toasts.items).toHaveLength(0)
   })
 
-  it('keeps one disconnect retry when the recent-tab repository load fails', async () => {
+  it('renews one disconnect recovery when the recent-tab repository load fails', async () => {
     const { wrapper, recent, repository, messages, toasts, pinia } = mountRecent()
     recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]
     connect.mockResolvedValueOnce(remoteCatalog(REMOTE_SESSION_ID, REMOTE_ENDPOINT))
@@ -574,6 +576,7 @@ describe('GcRecentRepositories', () => {
     connections.applyEvent({ schemaVersion: 1, endpoint: REMOTE_ENDPOINT, sessionId: REMOTE_SESSION_ID,
       incarnation: 'incarnation_12345', event: { type: 'disconnected', reason: 'transportLost', cause: null } })
     expect(messages.items).toHaveLength(1)
+    const disconnectId = messages.items[0]?.id
     await messages.items[0]?.action?.run()
     await flushPromises()
 
@@ -581,6 +584,7 @@ describe('GcRecentRepositories', () => {
     expect(load).toHaveBeenCalledTimes(2)
     expect(messages.items).toHaveLength(1)
     expect(messages.items[0]?.key).toBe(`remote-disconnect:${REMOTE_ENDPOINT}`)
+    expect(messages.items[0]).toMatchObject({ id: disconnectId, count: 2, text: refused.message })
     expect(messages.items[0]?.action).toBeDefined()
     expect(toasts.items).toHaveLength(1)
     expect(workspace.tabs).toHaveLength(1)
@@ -728,7 +732,7 @@ describe('GcRecentRepositories', () => {
     expect(connect).toHaveBeenCalledTimes(2)
     expect(messages.items).toHaveLength(1)
     expect(messages.items[0]).toMatchObject({ key: `remote-disconnect:${REMOTE_ENDPOINT}`,
-      action: { label: REMOTE_CONNECT_COPY.reviewApproval } })
+      failure: { code: 'consentMissing' }, action: { label: REMOTE_CONNECT_COPY.reviewApproval } })
     expect(toasts.items).toHaveLength(0)
     await messages.items[0]?.action?.run()
     expect(useDashboardRepositoriesStore(pinia).remoteConsentRequest?.code).toBe('consentMissing')

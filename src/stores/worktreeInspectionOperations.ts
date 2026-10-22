@@ -34,6 +34,7 @@ export const useWorktreeInspectionOperationsStore = defineStore('worktreeInspect
       failure: { kind: WORKTREE_INSPECTION_MESSAGE_IDENTITY.kind, code: error.code, repository },
       severity: 'error', source: WORKTREE_COPY.heading, text: error.message,
       action: retry === undefined ? undefined : { label: WORKTREE_COPY.refresh,
+        identity: JSON.stringify([repository, path]),
         disabled: () => !retry.available(), run: async () => { if (retry.available()) await retry.run() } } })
   }
 

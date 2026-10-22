@@ -579,6 +579,9 @@ pub enum Error {
     #[error("repository identity changed at '{}'; run `gv repo grant regrant {}` to grant access", path.display(), path.display())]
     RepositoryIdentityChanged { path: PathBuf },
 
+    #[error("The repository changed on disk; reopen it.")]
+    RepositoryMetadataChanged { role: &'static str, path: PathBuf },
+
     #[error("provider repository {repository} is not admitted by the selected grant")]
     ProviderRepositoryNotAdmitted { repository: String },
 

@@ -2216,7 +2216,12 @@ describe('review analysis store', () => {
     expect(messages.items).toMatchObject([{ id, count: 1, failure: { code: 'store' } }])
     finishProgress({ status: 'error', error: { code: 'transport', message: 'Second progress failure' } })
     await second
-    expect(messages.items).toMatchObject([{ id, count: 2, failure: { code: 'transport' } }])
+    expect(messages.items).toMatchObject([
+      { id, count: 1, failure: { code: 'store' }, text: REVIEW_ANALYSIS_COPY.storageFailed,
+        detail: 'First progress failure' },
+      { count: 1, failure: { code: 'transport' }, text: REVIEW_ANALYSIS_COPY.connectionFailed,
+        detail: 'Second progress failure' },
+    ])
     await store.load(review, headOid, true)
     expect(messages.items).toHaveLength(0)
   })
@@ -2703,6 +2708,7 @@ it.each(['load', 'analyze'] as const)('retains a failed file diff across %s unti
   const pinia = createPinia()
   setActivePinia(pinia)
   const plan = visibleDiffAnalysis()
+  const recoveredDiff = diffFile({ kind: 'treeToTree', oldSha: baseOid, newSha: headOid })
   mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
   mockCommands.analyzePullRequest.mockResolvedValue(ok(paged(plan)))
   const store = useReviewAnalysisStore()
@@ -2711,6 +2717,7 @@ it.each(['load', 'analyze'] as const)('retains a failed file diff across %s unti
   mockCommands.getReviewFileDiff.mockRejectedValueOnce(new ReviewAnalysisApiError({
     code: 'repository_not_in_session', message: 'Repository grant lost',
   }))
+  mockCommands.getReviewFileDiff.mockResolvedValue(ok(recoveredDiff))
   await store.ensureFileDiff('a')
   await flushPromises()
   expect(store.active.repositoryUnavailable).toBe(true)
@@ -2725,6 +2732,7 @@ it.each(['load', 'analyze'] as const)('retains a failed file diff across %s unti
   expect(useMessagesStore().items.filter(item => item.failure?.code === 'repository_not_in_session')).toHaveLength(1)
   await store.ensureFileDiff('a', true)
   await flushPromises()
+  expect(store.active.fileDiffs.a?.diff).toEqual(recoveredDiff)
   expect(store.active.repositoryUnavailable).toBe(false)
   expect(wrapper.find('.review-analysis-empty').exists()).toBe(false)
   expect(wrapper.find('.review-rail').exists()).toBe(true)
@@ -3499,7 +3507,7 @@ it('records a tracked page failure once in Background jobs', async () => {
   expect(store.active.pageErrors[REVIEW_FIRST_PAGE_ORDINAL]).toBe(REVIEW_ANALYSIS_COPY.connectionFailed)
 })
 
-it('updates one page failure across codes and keeps its message and Background jobs IDs', async () => {
+it('keeps changed page failure text separate while retaining its Background jobs ID', async () => {
   const plan = analysis()
   plan.stacks = [reviewStack({ id: 'first', title: 'First', explanation: '', fileIds: [] })]
   mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
@@ -3521,11 +3529,17 @@ it('updates one page failure across codes and keeps its message and Background j
   const toastId = useToastStore().items[0]?.id
   expect(toastId).toBeDefined()
   await store.requestPage(REVIEW_FIRST_PAGE_ORDINAL, true)
-  expect(messages.items).toMatchObject([{ id: messageId, count: 2, failure: { code: 'provider' } }])
+  expect(messages.items).toMatchObject([
+    { id: messageId, count: 1, failure: { code: 'transport' }, text: REVIEW_ANALYSIS_COPY.connectionFailed,
+      detail: 'Page transport failed' },
+    { count: 1, failure: { code: 'provider' }, text: REVIEW_ANALYSIS_COPY.providerFailed,
+      detail: 'Page provider failed' },
+  ])
   expect(messages.items[0]?.key).toBe(messageKey)
+  expect(messages.items[1]?.key).not.toBe(messageKey)
   expect(tasks.failures.map(failure => failure.id)).toEqual([failureId])
-  expect(useToastStore().items).toHaveLength(1)
-  expect(useToastStore().items[0]?.id).not.toBe(toastId)
+  expect(useToastStore().items).toHaveLength(2)
+  expect(useToastStore().items[0]?.id).toBe(toastId)
   await store.requestPage(REVIEW_FIRST_PAGE_ORDINAL, true)
   expect(messages.items).toHaveLength(0)
   expect(tasks.failures).toHaveLength(0)

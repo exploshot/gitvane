@@ -516,6 +516,7 @@ export const useSettingsStore = defineStore('settings', {
       const key = saving ? SETTINGS_TOAST_KEYS.sessionSave : SETTINGS_TOAST_KEYS.sessionRestore
       const action = {
         label: SETTINGS_COPY.retrySession,
+        identity: key,
         run: async () => {
           const persistence = await import('@/composables/useSessionPersistence')
           await persistence.retrySessionPersistence()
@@ -547,6 +548,7 @@ export const useSettingsStore = defineStore('settings', {
         source: SETTINGS_COPY.title, text: SETTINGS_COPY.sessionReadFailed,
         action: {
           label: SETTINGS_COPY.retrySessionRead,
+          identity: SETTINGS_TOAST_KEYS.sessionRead,
           run: async () => { await this.loadSavedSession() },
         },
       })

@@ -75,4 +75,16 @@ describe('agent runtime settings', () => {
     expect(wrapper.text()).toContain('Virtualization entitlement is unavailable on this host.')
     expect(wrapper.text()).not.toContain('OS sandbox active')
   })
+
+  it('shows a typed scratch cache refusal without a Debug value', async () => {
+    commands.getAgentSettingsStatus.mockResolvedValueOnce({ status: 'ok', data: {
+      codexInstalled: true, claudeCodeInstalled: true, effectiveBackend: null,
+      fallbackReason: { scratchCacheLimit: { requested_bytes: 2, cache_bytes: 1 } },
+      mcpEndpointEnabled: false, mcpEndpointAddress: null,
+    } })
+    const wrapper = mount(GcSettingsSandboxing, { global: { plugins: [createPinia()] } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('The guest image cache cannot fit the requested scratch space.')
+    expect(wrapper.text()).not.toContain('[object Object]')
+  })
 })

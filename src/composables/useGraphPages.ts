@@ -102,7 +102,7 @@ export function useGraphPages() {
     const path = repository.repoPath
     messages.add({ key: failureKey(context), failure: { kind: GRAPH_PAGE_FAILURE_KIND, repository: path }, severity: 'error',
       source: GRAPH_PAGES.errorSource, text: message,
-      action: { label: GRAPH_PAGES.retry,
+      action: { label: GRAPH_PAGES.retry, identity: failureKey(context),
         disabled: () => path === null || pageRetry(messages, path) === null,
         run: async () => {
           if (path === null) return
@@ -135,7 +135,8 @@ export function useGraphPages() {
     const failed = (message: string, updateError: boolean, code?: string) => {
       if (updateError) error.value = message
       messages.add({ key: messageKey, severity: 'error', source: GRAPH_PAGES.errorSource,
-        text: message, action: { label: GRAPH_PAGES.retry, disabled: () => !available(), run: retry } })
+        text: message, action: { label: GRAPH_PAGES.retry, identity: messageKey,
+          disabled: () => !available(), run: retry } }, { replace: true })
       backgroundTasks.recordFailure(source, message, {
         available, run: () => { void retry() },
       }, false, code, false, messageKey)

@@ -815,6 +815,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       }
       const action = kind === REVIEW_FAILURE_SOURCE.page && subject !== null ? {
         label: recoveryLabel(failure.recovery),
+        identity: key,
         disabled: () => !canRetry()
           || !canRecover(failure.recovery),
         run: async () => {
@@ -841,6 +842,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         },
       } : kind === REVIEW_FAILURE_SOURCE.fileDiff && subject !== null ? {
         label: recoveryLabel(failure.recovery),
+        identity: key,
         disabled: () => !canRetry() || !canRecover(failure.recovery),
         run: async () => {
           if (!canRetry()) return
@@ -849,6 +851,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         },
       } : kind === REVIEW_FAILURE_SOURCE.analysis ? {
         label: recoveryLabel(failure.recovery),
+        identity: key,
         disabled: () => !canRetry() || !canRecover(failure.recovery),
         run: async () => {
           if (!canRetry()) return
@@ -858,6 +861,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         },
       } : {
         label: recoveryLabel(failure.recovery),
+        identity: key,
         disabled: () => !canRetry() || !canRecover(failure.recovery),
         run: async () => {
           if (!canRetry()) return

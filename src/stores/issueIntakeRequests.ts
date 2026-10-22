@@ -157,7 +157,8 @@ async function trackerDetail(path: string, connectionId: string, issueId: string
     useMessagesStore().add({ key,
       failure: { kind: 'issues', repository: path, provider: connectionId, code: code ?? undefined },
       severity: 'error', source: copy.title, text: reason,
-      action: { label: BACKGROUND_TASK_COPY.retry, disabled: () => !isCurrent(), run: retry } })
+      action: { label: BACKGROUND_TASK_COPY.retry, identity: key,
+        disabled: () => !isCurrent(), run: retry } })
     return { kind: 'failed' as const, reason, code }
   }
   try {
@@ -231,6 +232,7 @@ function create(context: IssueIntakeRequestsContext) {
       severity: 'error', source: copy.title, text: message,
       detail: code === CREDENTIAL_STORE_DENIED_CODE || code === CREDENTIAL_STORE_LOCKED_CODE ? undefined : providerFailureDetail(reason),
       action: { label: BACKGROUND_TASK_COPY.retry,
+        identity: operation === 'provider' ? `repository-issues:${path}` : `repository-issues:${operation}:${path}:${subject}`,
         disabled: () => operation === 'lookup' ? !canRetryMention(path) : path !== props.repoPath,
         run: async () => {
           if (operation === 'branches') await loadMentions(path, generation.value)
@@ -406,6 +408,8 @@ function create(context: IssueIntakeRequestsContext) {
       severity: 'error', source: copy.title,
       text: copy.trackerFailed, detail: reason === undefined ? copy.connectionUnavailable : trackerFailureDetail(reason),
       action: { label: BACKGROUND_TASK_COPY.retry,
+        identity: operation === 'list' ? trackerIssueToastKey(path, connectionId)
+          : `${trackerIssueToastKey(path, connectionId)}:mention:${issueId}`,
         disabled: () => operation === 'lookup' ? !canRetryMention(path) : path !== props.repoPath,
         run: async () => { if (operation === 'lookup') await loadMentionedIssues(path, generation.value, false, `${connectionId}:${issueId}`)
           else await loadTrackers(path, generation.value, false, true) } } })
@@ -512,7 +516,9 @@ function create(context: IssueIntakeRequestsContext) {
         else messages.add({ key: `${trackerIssueToastKey(path, lookup.connectionId)}:mention:${lookup.issueId}`,
           identity: { kind: 'issues', subject: JSON.stringify([path, 'tracker-lookup', lookup.connectionId, lookup.issueId]) },
           severity: 'error', source: copy.title, text: copy.trackerFailed, detail,
-          action: { label: BACKGROUND_TASK_COPY.retry, disabled: () => !canRetryMention(path),
+          action: { label: BACKGROUND_TASK_COPY.retry,
+            identity: `${trackerIssueToastKey(path, lookup.connectionId)}:mention:${lookup.issueId}`,
+            disabled: () => !canRetryMention(path),
             run: async () => { await loadMentionedIssues(path, generation.value, false, lookup.key) } } })
       }
     }

@@ -1,13 +1,14 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, expect, it, vi } from 'vitest'
 
-import { MESSAGE_DEDUPE_WINDOW_MS, MESSAGE_LIMIT } from '@/constants/messages'
-import { useMessagesStore } from '@/stores/messages'
+import { MESSAGE_COPY, MESSAGE_DEDUPE_WINDOW_MS, MESSAGE_LIMIT } from '@/constants/messages'
+import { groupMessageRows, useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
 import { CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { INDEX_BUSY_ERROR_CODE } from '@/constants/indexedHistory'
 import { REPOSITORY_PROVIDER_LEASE_BUSY_CODE } from '@/constants/savedPrViews'
+import { WORKTREE_COPY, WORKTREE_INSPECTION_MESSAGE_IDENTITY } from '@/constants/worktrees'
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -92,6 +93,135 @@ it('keeps identical coded repository failures separate and repeats only within o
   expect(useToastStore().items).toHaveLength(2)
 })
 
+it('groups identical Worktrees failures from separate call sites without merging their identities', () => {
+  vi.useFakeTimers()
+  const messages = useMessagesStore()
+  const input = { failure: { kind: 'worktree-inspection', code: 'repository_metadata_changed', repository: '/repo' },
+    severity: 'error' as const, source: 'Worktrees', text: 'The repository changed on disk; reopen it.' }
+  const first = messages.add({ ...input, key: 'worktrees:sidebar' })
+  vi.advanceTimersByTime(MESSAGE_DEDUPE_WINDOW_MS - 1)
+  messages.add({ ...input, key: 'worktrees:manager' })
+  expect(messages.items).toHaveLength(2)
+  expect(messages.items[0]).toMatchObject({ id: first, count: 1, source: 'Worktrees' })
+  expect(groupMessageRows(messages.items)).toMatchObject([{ count: 2 }])
+})
+
+it.each(['warning', 'info'] as const)('groups identical %s rows with distinct keys inside the window', severity => {
+  vi.useFakeTimers()
+  const messages = useMessagesStore()
+  const input = { severity, source: 'Workspace', text: 'Scan is delayed' }
+  messages.add({ ...input, key: 'inspection:sidebar' })
+  vi.advanceTimersByTime(MESSAGE_DEDUPE_WINDOW_MS - 1)
+  messages.add({ ...input, key: 'inspection:manager' })
+  expect(messages.items).toHaveLength(2)
+  expect(groupMessageRows(messages.items)).toMatchObject([{ count: 2 }])
+  expect(messages.unread[severity]).toBe(1)
+})
+
+it('groups unscoped Pull requests failures while resolving only the recovered key', () => {
+  const messages = useMessagesStore()
+  const common = { failure: { kind: 'pr-inbox-load', repository: '/repo' },
+    severity: 'error' as const, source: 'Pull requests', text: 'The request could not be loaded.' }
+  messages.add({ ...common, key: 'request:first' })
+  messages.add({ ...common, key: 'request:second' })
+  expect(messages.items).toHaveLength(2)
+  expect(groupMessageRows(messages.items)).toMatchObject([{ count: 2 }])
+  messages.dismissKey('request:second')
+  expect(messages.items).toMatchObject([{ key: 'request:first', count: 1 }])
+  expect(useToastStore().items).toHaveLength(1)
+})
+
+it('keeps Worktrees failures with different kinds and action labels in separate rows', () => {
+  const messages = useMessagesStore()
+  const text = 'The repository changed on disk; reopen it.'
+  messages.add({ key: 'worktree-inspection:/repo',
+    identity: { kind: 'worktree-inspection', subject: '/repo:/worktree' },
+    failure: { kind: 'worktree-inspection', code: 'repository_metadata_changed', repository: '/repo' },
+    severity: 'error', source: WORKTREE_COPY.heading, text,
+    action: { label: WORKTREE_COPY.refresh, run: async () => {} } })
+  messages.add({ key: 'worktree-status:/repo',
+    failure: { kind: 'worktree-status', code: 'repository_metadata_changed', repository: '/repo' },
+    severity: 'error', source: WORKTREE_COPY.heading, text })
+  expect(messages.items).toHaveLength(2)
+  const rows = groupMessageRows(messages.items)
+  expect(rows).toHaveLength(2)
+  expect(messages.unread.error).toBe(2)
+})
+
+it('keeps different Pull requests failure kinds in separate rows', () => {
+  const messages = useMessagesStore()
+  const source = 'Pull requests'
+  const text = 'The request could not be loaded.'
+  messages.add({ key: 'request:first', identity: { kind: 'pr-inbox-load', subject: 'first' },
+    failure: { kind: 'pr-inbox-load', code: 'provider', repository: '/repo' },
+    severity: 'error', source, text })
+  messages.add({ key: 'request:second', identity: { kind: 'pr-inbox-status-refresh', subject: 'second' },
+    failure: { kind: 'pr-inbox-status-refresh', code: 'provider', repository: '/repo' },
+    severity: 'error', source, text })
+  expect(messages.items).toHaveLength(2)
+  expect(groupMessageRows(messages.items)).toHaveLength(2)
+  expect(messages.unread.error).toBe(2)
+  messages.dismissIdentity({ kind: 'pr-inbox-load', subject: 'first' },
+    { kind: 'pr-inbox-load', repository: '/repo' })
+  expect(messages.items).toHaveLength(1)
+  expect(groupMessageRows(messages.items)).toMatchObject([{ count: 1 }])
+})
+
+it('keeps different recovery labels in separate rows for the same failure kind', () => {
+  const messages = useMessagesStore()
+  const common = { failure: { kind: 'worktree-inspection', repository: '/repo' },
+    severity: 'error' as const, source: WORKTREE_COPY.heading, text: 'Inspection failed' }
+  messages.add({ ...common, key: 'refresh', identity: { kind: 'worktree-inspection', subject: 'refresh' },
+    action: { label: WORKTREE_COPY.refresh, run: async () => {} } })
+  messages.add({ ...common, key: 'reopen', identity: { kind: 'worktree-inspection', subject: 'reopen' },
+    action: { label: 'Reopen', run: async () => {} } })
+  expect(messages.items).toHaveLength(2)
+  expect(groupMessageRows(messages.items)).toHaveLength(2)
+  expect(messages.unread.error).toBe(2)
+})
+
+it('keeps another worktree failure after one worktree recovers', () => {
+  const messages = useMessagesStore()
+  const toasts = useToastStore()
+  const input = { failure: { kind: 'worktree-status', code: 'git', repository: '/repo' },
+    severity: 'error' as const, source: WORKTREE_COPY.heading, text: 'Worktree inspection failed' }
+  const first = JSON.stringify(['worktree-status', '/repo', '/first'])
+  const second = JSON.stringify(['worktree-status', '/repo', '/second'])
+  messages.add({ ...input, key: first })
+  messages.add({ ...input, key: second })
+  expect(messages.items).toHaveLength(2)
+  expect(groupMessageRows(messages.items)).toMatchObject([{ count: 2 }])
+  messages.dismissKey(first)
+  expect(messages.items).toMatchObject([{ key: second, count: 1 }])
+  expect(toasts.items).toHaveLength(1)
+  messages.dismissKey(second)
+  expect(messages.items).toHaveLength(0)
+  expect(toasts.items).toHaveLength(0)
+})
+
+it('counts one unread Worktrees row for seven distinct inspection failures', () => {
+  vi.useFakeTimers()
+  const messages = useMessagesStore()
+  const addFailure = (repository: string, subject: string) => messages.add({
+    key: subject,
+    identity: { kind: WORKTREE_INSPECTION_MESSAGE_IDENTITY.kind, subject },
+    failure: { kind: WORKTREE_INSPECTION_MESSAGE_IDENTITY.kind,
+      code: 'repository_metadata_changed', repository },
+    severity: 'error', source: WORKTREE_COPY.heading,
+    text: 'The repository changed on disk; reopen it.',
+  })
+  for (let index = 0; index < 7; index += 1) addFailure('/first', `inspection:${index}`)
+  expect(messages.items).toHaveLength(7)
+  expect(messages.unread.error).toBe(1)
+  addFailure('/second', 'inspection:other-repository')
+  expect(messages.unread.error).toBe(2)
+  vi.advanceTimersByTime(MESSAGE_DEDUPE_WINDOW_MS)
+  addFailure('/first', 'inspection:later')
+  expect(messages.unread.error).toBe(3)
+  messages.markRead()
+  expect(messages.unread.error).toBe(0)
+})
+
 it('dismisses only the matching failure scope after its operation succeeds', () => {
   const messages = useMessagesStore()
   const identity = { kind: 'repository-open' as const, subject: 'load' }
@@ -118,22 +248,30 @@ it.each([REPOSITORY_PROVIDER_LEASE_BUSY_CODE])(
   },
 )
 
-it('deduplicates errors within the window and updates one toast', () => {
+it('keeps an Operation failure separate when its source or text changes', () => {
   vi.useFakeTimers()
   const messages = useMessagesStore()
   const toasts = useToastStore()
-  const input = { key: 'repo:failure', severity: 'error' as const, source: 'Repository', text: 'Failure' }
-  messages.add(input)
+  const input = { key: 'repo:failure', severity: 'error' as const,
+    source: MESSAGE_COPY.operationSource, text: 'Failure' }
+  const id = messages.add(input)
   vi.advanceTimersByTime(MESSAGE_DEDUPE_WINDOW_MS - 1)
-  messages.add({ ...input, source: 'Branches', text: 'Branches failed' })
-  expect(messages.items).toHaveLength(1)
-  expect(messages.items[0]?.count).toBe(2)
-  expect(messages.items[0]?.source).toBe('Branches')
-  expect(toasts.items).toHaveLength(1)
-  expect(toasts.items[0]?.message).toContain('2')
+  messages.add({ ...input, source: 'Worktree' })
+  messages.add({ ...input, text: 'Branches failed' })
+  expect(messages.items).toHaveLength(3)
+  expect(messages.items.map(item => item.count)).toEqual([1, 1, 1])
+  expect(messages.items.map(item => [item.source, item.text])).toEqual([
+    [MESSAGE_COPY.operationSource, 'Failure'], ['Worktree', 'Failure'],
+    [MESSAGE_COPY.operationSource, 'Branches failed'],
+  ])
+  messages.add(input)
+  expect(messages.items).toHaveLength(3)
+  expect(messages.items.at(-1)).toMatchObject({ id, count: 2 })
+  expect(toasts.items).toHaveLength(3)
   messages.markRead()
   expect(messages.unread.error).toBe(0)
   messages.add(input)
+  expect(messages.items.at(-1)).toMatchObject({ id, count: 3 })
   expect(messages.unread.error).toBe(1)
 })
 
@@ -212,8 +350,8 @@ it.each(['id', 'key', 'clear'] as const)('retires an actionable toast when its m
 it('retires only the current action while retaining its failure and toast', () => {
   const messages = useMessagesStore()
   const toasts = useToastStore()
-  const first = { label: 'Retry', run: vi.fn(async () => {}) }
-  const second = { label: 'Retry', run: vi.fn(async () => {}) }
+  const first = { label: 'Retry', identity: 'history:repo', run: vi.fn(async () => {}) }
+  const second = { label: 'Retry', identity: 'history:repo', run: vi.fn(async () => {}) }
   const input = { key: 'history:repo', severity: 'error' as const, source: 'History', text: 'Read failed' }
   const id = messages.add({ ...input, action: first })
   expect(messages.items).toHaveLength(1)
@@ -281,55 +419,95 @@ it('keeps different keys separate when the same text has a different severity', 
   expect(messages.unread.error).toBe(1)
 })
 
-it('increments a repeated key even when its text or severity changes', () => {
+it('keeps different severities and text for one key separate', () => {
   vi.useFakeTimers()
   const messages = useMessagesStore()
-  messages.add({ key: 'sync:failure', severity: 'warning', source: 'Sync', text: 'Unavailable' })
+  const id = messages.add({ key: 'sync:failure', severity: 'warning', source: 'Sync', text: 'Unavailable' })
   vi.advanceTimersByTime(MESSAGE_DEDUPE_WINDOW_MS - 1)
   messages.add({ key: 'sync:failure', severity: 'error', source: 'Sync', text: 'Still unavailable' })
-  expect(messages.items).toHaveLength(1)
-  expect(messages.items[0]).toMatchObject({ count: 2, severity: 'error', text: 'Still unavailable' })
+  expect(messages.items).toMatchObject([
+    { id, count: 1, severity: 'warning', text: 'Unavailable' },
+    { count: 1, severity: 'error', text: 'Still unavailable' },
+  ])
+  expect(groupMessageRows(messages.items)).toHaveLength(2)
+  expect(messages.unread).toEqual({ error: 1, warning: 1, info: 0 })
 })
 
-it('updates one message and re-surfaces a toast for a repeated source identity', () => {
+it('keeps changed text for a repeated typed failure identity separate', () => {
   vi.useFakeTimers()
   const messages = useMessagesStore()
-  const toasts = useToastStore()
-  messages.add({ key: 'first', identity: { kind: 'component-progress', subject: '/linked' },
+  messages.add({ key: 'linked', identity: { kind: 'component-progress', subject: '/linked' },
+    failure: { kind: 'component-progress', repository: '/linked' },
     severity: 'error', source: 'Worktree', text: 'First failure' })
   const messageId = messages.items[0]?.id
-  const toastId = toasts.items[0]?.id
   vi.advanceTimersByTime(MESSAGE_DEDUPE_WINDOW_MS - 1)
-  messages.add({ key: 'second', identity: { kind: 'component-progress', subject: '/linked' },
+  messages.add({ key: 'linked', identity: { kind: 'component-progress', subject: '/linked' },
+    failure: { kind: 'component-progress', repository: '/linked' },
     severity: 'error', source: 'Worktree', text: 'Second failure' })
-  expect(messages.items).toHaveLength(1)
-  expect(messages.items[0]).toMatchObject({ id: messageId, count: 2, text: 'Second failure' })
-  expect(toasts.items).toHaveLength(1)
-  expect(toasts.items[0]?.id).not.toBe(toastId)
-  expect(toasts.sequence).toBe(toastId! + 1)
-  toasts.dismiss(toasts.items[0]!.id)
-  messages.add({ key: 'third', identity: { kind: 'component-progress', subject: '/linked' },
-    severity: 'error', source: 'Worktree', text: 'Third failure' })
-  expect(messages.items).toMatchObject([{ id: messageId, count: 3, text: 'Third failure' }])
-  expect(toasts.items).toMatchObject([{ key: 'first', message: 'Third failure (Repeated 3 times)' }])
-  expect(toasts.sequence).toBe(toastId! + 2)
+  expect(messages.items).toMatchObject([
+    { id: messageId, count: 1, key: 'linked', text: 'First failure' },
+    { count: 1, text: 'Second failure' },
+  ])
+  messages.add({ key: 'linked', identity: { kind: 'component-progress', subject: '/linked' },
+    failure: { kind: 'component-progress', repository: '/linked' },
+    severity: 'error', source: 'Worktree', text: 'First failure' })
+  expect(messages.items).toHaveLength(2)
+  expect(messages.items.at(-1)).toMatchObject({ id: messageId, count: 2, text: 'First failure' })
+  expect(groupMessageRows(messages.items)).toHaveLength(2)
 })
 
-it('keeps one entry and raises a new toast when an identity returns after dismissal', () => {
+it('keeps a scoped failure separate when it returns outside the renewal window', () => {
   vi.useFakeTimers()
   const messages = useMessagesStore()
   const toasts = useToastStore()
   const input = { key: 'review:plan', identity: { kind: 'review-analysis' as const, subject: 'review:plan' },
+    failure: { kind: 'review-analysis', repository: '/repo' },
     severity: 'error' as const, source: 'Review plan', text: 'Review plan could not be loaded' }
-  messages.add(input)
+  const first = messages.add(input)
   const toastId = toasts.items[0]?.id
   vi.advanceTimersByTime(MESSAGE_DEDUPE_WINDOW_MS * 2)
   toasts.dismiss(toastId!)
-  messages.add(input)
-  expect(messages.items).toHaveLength(1)
-  expect(messages.items[0]?.count).toBe(2)
-  expect(toasts.items).toMatchObject([{ key: input.key, message: 'Review plan could not be loaded (Repeated 2 times)' }])
+  const second = messages.add(input)
+  expect(second).not.toBe(first)
+  expect(messages.items).toHaveLength(2)
+  expect(messages.items.map(item => item.count)).toEqual([1, 1])
+  expect(groupMessageRows(messages.items)).toHaveLength(2)
+  expect(toasts.items).toMatchObject([{ message: input.text }])
 })
+
+it.each([{ name: 'update', options: { update: true } },
+  { name: 'renewExact', options: { renewExact: true } }])(
+  'keeps changed wording and expired repeats distinct for $name', async ({ options }) => {
+    vi.useFakeTimers()
+    const messages = useMessagesStore()
+    const original = vi.fn(async () => {})
+    const latest = vi.fn(async () => {})
+    const separate = vi.fn(async () => {})
+    const input = { key: 'history:repo', identity: { kind: 'indexing' as const, subject: '/repo' },
+      failure: { kind: 'indexing', repository: '/repo' }, severity: 'error' as const,
+      source: 'History' }
+    const id = messages.add({ ...input, text: 'Read failed',
+      action: { label: 'Retry', identity: input.key, run: original } }, options)
+    const changedId = messages.add({ ...input, text: 'Read refused',
+      action: { label: 'Retry', identity: input.key, run: latest } }, options)
+    vi.advanceTimersByTime(MESSAGE_DEDUPE_WINDOW_MS * 2)
+    messages.add({ ...input, text: 'Read refused',
+      action: { label: 'Retry', identity: input.key, run: latest } }, options)
+    const separateId = messages.add({ ...input, text: 'Read refused',
+      action: { label: 'Retry', identity: 'other:repo', run: separate } }, options)
+    expect(messages.items).toMatchObject([
+      { id, count: 1, text: 'Read failed', action: { identity: input.key } },
+      { id: changedId, count: 1, text: 'Read refused', action: { identity: input.key } },
+      { count: 1, text: 'Read refused', action: { identity: input.key } },
+      { count: 1, text: 'Read refused', action: { identity: 'other:repo' } },
+    ])
+    await messages.act(id)
+    await messages.act(changedId)
+    await messages.act(separateId)
+    expect(original).toHaveBeenCalledOnce()
+    expect(latest).toHaveBeenCalledOnce()
+    expect(separate).toHaveBeenCalledOnce()
+  })
 
 it('journals a store error toast once with a typed source identity', () => {
   const toasts = useToastStore()
@@ -350,7 +528,7 @@ it('keeps distinct operations separate when codes and messages match', () => {
   expect(toasts.items).toHaveLength(3)
 })
 
-it('drops a stale action when a later failure on the same key has a different code', () => {
+it('keeps changed failure text distinct from its earlier recovery', () => {
   const messages = useMessagesStore()
   const run = vi.fn(async () => {})
   messages.add({
@@ -361,11 +539,16 @@ it('drops a stale action when a later failure on the same key has a different co
     key: 'inbox:account', failure: { kind: 'provider', code: 'network', provider: 'account' },
     severity: 'error', source: 'Provider', text: 'Network unavailable.',
   })
-  expect(messages.items).toHaveLength(1)
-  expect(messages.items[0]?.action).toBeUndefined()
+  expect(messages.items).toHaveLength(2)
+  expect(messages.items).toMatchObject([
+    { count: 1, failure: { code: 'store' }, text: 'Storage unavailable.' },
+    { count: 1, failure: { code: 'network' }, text: 'Network unavailable.' },
+  ])
+  expect(messages.items[1]?.action).toBeUndefined()
+  expect(run).not.toHaveBeenCalled()
 })
 
-it('keeps the action when the same failure code repeats without one', () => {
+it('keeps an actionless failure separate from an actionable failure', () => {
   const messages = useMessagesStore()
   const action = { label: 'Retry', run: vi.fn(async () => {}) }
   messages.add({
@@ -376,5 +559,103 @@ it('keeps the action when the same failure code repeats without one', () => {
     key: 'inbox:account', failure: { kind: 'provider', code: 'network', provider: 'account' },
     severity: 'error', source: 'Provider', text: 'Network unavailable.',
   })
-  expect(messages.items[0]?.action?.label).toBe(action.label)
+  expect(messages.items).toHaveLength(2)
+  expect(messages.items).toMatchObject([
+    { count: 1, failure: { code: 'network' }, action: { label: 'Retry' } },
+    { count: 1, failure: { code: 'network' } },
+  ])
+  expect(messages.items[0]?.action?.run).toBe(action.run)
+  expect(messages.items[1]?.action).toBeUndefined()
+  expect(groupMessageRows(messages.items)).toHaveLength(2)
+})
+
+it.each([true, false])('keeps differing action availability separate with older disabled: %s', olderDisabled => {
+  const messages = useMessagesStore()
+  const run = vi.fn(async () => {})
+  const common = { key: 'inbox:account', failure: { kind: 'provider', code: 'network', provider: 'account' },
+    severity: 'error' as const, source: 'Provider', text: 'Network unavailable.' }
+  messages.add({ ...common, action: { label: 'Retry', identity: 'account:retry', run,
+    disabled: () => olderDisabled } })
+  messages.add({ ...common, action: { label: 'Retry', identity: 'account:retry', run,
+    disabled: () => !olderDisabled } })
+  expect(messages.items).toHaveLength(2)
+  expect(groupMessageRows(messages.items)).toHaveLength(2)
+  expect(messages.items.map(item => item.action?.disabled?.())).toEqual([olderDisabled, !olderDisabled])
+})
+
+it('retires every divergent failure owned by one key', () => {
+  const messages = useMessagesStore()
+  const common = { key: 'inbox:account', severity: 'error' as const, source: 'Provider' }
+  messages.add({ ...common, text: 'Storage unavailable.' })
+  messages.add({ ...common, text: 'Network unavailable.' })
+  expect(messages.items).toHaveLength(2)
+  messages.dismissKey(common.key)
+  expect(messages.items).toHaveLength(0)
+  expect(useToastStore().items).toHaveLength(0)
+})
+
+it('keeps different recovery labels actionable for the same target', async () => {
+  const messages = useMessagesStore()
+  const first = vi.fn(async () => {})
+  const latest = vi.fn(async () => {})
+  const input = { key: 'review:page', identity: { kind: 'review-analysis' as const, subject: 'review:page' },
+    failure: { kind: 'review-analysis', repository: '/repo' }, severity: 'error' as const,
+    source: 'Review plan', text: 'Page unavailable' }
+  const id = messages.add({ ...input, action: { label: 'Retry', identity: input.key, run: first } })
+  const latestId = messages.add({ ...input, action: { label: 'Link repository', identity: input.key, run: latest } })
+
+  expect(messages.items).toMatchObject([
+    { id, count: 1, action: { label: 'Retry' } },
+    { id: latestId, count: 1, action: { label: 'Link repository' } },
+  ])
+  expect(groupMessageRows(messages.items)).toHaveLength(2)
+  await messages.act(id)
+  await messages.act(latestId)
+  expect(latest).toHaveBeenCalledOnce()
+  expect(first).toHaveBeenCalledOnce()
+})
+
+it('renews a shared recovery while keeping distinct untagged retries actionable', async () => {
+  const messages = useMessagesStore()
+  const first = vi.fn(async () => {})
+  const latest = vi.fn(async () => {})
+  const separateFirst = vi.fn(async () => {})
+  const separateSecond = vi.fn(async () => {})
+  const input = { key: 'index:/repo', identity: { kind: 'indexing' as const, subject: '/repo' },
+    failure: { kind: 'indexing', repository: '/repo' }, severity: 'error' as const,
+    source: 'History', text: 'Could not read the index' }
+  const id = messages.add({ ...input, action: { label: 'Retry', identity: 'index:/repo', run: first } })
+  messages.add({ ...input, action: { label: 'Retry', identity: 'index:/repo', run: latest } })
+
+  expect(messages.items).toMatchObject([{ id, count: 2 }])
+  const firstSeparateId = messages.add({ ...input, action: { label: 'Retry', run: separateFirst } })
+  const secondSeparateId = messages.add({ ...input, action: { label: 'Retry', run: separateSecond } })
+  expect(messages.items).toHaveLength(3)
+  expect(new Set(messages.items.map(item => item.key)).size).toBe(3)
+  expect(groupMessageRows(messages.items)).toHaveLength(3)
+  await messages.act(id)
+  await messages.act(firstSeparateId)
+  await messages.act(secondSeparateId)
+  expect(latest).toHaveBeenCalledOnce()
+  expect(first).not.toHaveBeenCalled()
+  expect(separateFirst).toHaveBeenCalledOnce()
+  expect(separateSecond).toHaveBeenCalledOnce()
+})
+
+it('groups a shared action identity while keeping its latest recovery', async () => {
+  const messages = useMessagesStore()
+  const first = vi.fn(async () => {})
+  const latest = vi.fn(async () => {})
+  const common = { failure: { kind: 'worktree-inspection', repository: '/repo' },
+    severity: 'error' as const, source: WORKTREE_COPY.heading, text: 'Inspection failed' }
+  messages.add({ ...common, key: 'sidebar', identity: { kind: 'worktree-inspection', subject: 'sidebar' },
+    action: { label: WORKTREE_COPY.refresh, identity: 'refresh:/repo', run: first } })
+  const id = messages.add({ ...common, key: 'manager', identity: { kind: 'worktree-inspection', subject: 'manager' },
+    action: { label: WORKTREE_COPY.refresh, identity: 'refresh:/repo', run: latest } })
+
+  expect(messages.items).toHaveLength(2)
+  expect(groupMessageRows(messages.items)).toMatchObject([{ count: 2 }])
+  await messages.act(id)
+  expect(latest).toHaveBeenCalledOnce()
+  expect(first).not.toHaveBeenCalled()
 })

@@ -3,16 +3,20 @@ import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { storeToRefs } from 'pinia'
-import { nextTick, ref, useId } from 'vue'
+import { computed, nextTick, ref, useId } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcPopover from '@/components/molecules/GcPopover.vue'
 import { useStatusPanelPopover } from '@/composables/useStatusPanelPopover'
 import { MESSAGE_COPY as copy } from '@/constants/messages'
-import { useMessagesStore } from '@/stores/messages'
+import { repositoryTabLabel } from '@/composables/useRepositoryPath'
+import { REPOSITORY_TAB_KIND } from '@/constants/workspace'
+import { useWorkspaceStore } from '@/stores/workspace'
+import { groupMessageRows, useMessagesStore, type Message } from '@/stores/messages'
 
 const store = useMessagesStore()
+const workspace = useWorkspaceStore()
 const { items, unread } = storeToRefs(store)
 const trigger = ref<InstanceType<typeof GcButton> | null>(null)
 const panelId = `gc-messages-${useId()}`
@@ -20,11 +24,23 @@ const headingId = `${panelId}-heading`
 const { open, style: panelStyle, close, toggle, onKeydown, panel, setPanel } = useStatusPanelPopover(trigger, {
   onOpen: () => store.markRead(),
 })
+const rows = computed(() => groupMessageRows(items.value))
+
+function dismissRow(members: Message[]): void {
+  for (const item of members) store.dismiss(item.id)
+}
 
 async function clearAll(): Promise<void> {
   store.clear()
   await nextTick()
   panel.value?.focus()
+}
+
+function sourceFor(item: Message): string {
+  const repository = item.failure?.repository
+  if (repository === undefined || repository === null) return item.source
+  const tab = workspace.tabs.find(tab => tab.kind === REPOSITORY_TAB_KIND && tab.repoPath === repository)
+  return copy.repositorySource(item.source, tab?.label ?? repositoryTabLabel(repository))
 }
 
 </script>
@@ -54,22 +70,22 @@ async function clearAll(): Promise<void> {
         </div>
         <GcEmptyState v-if="items.length === 0" data-ui="messages.empty" icon="messageSquare" :line="copy.empty" />
         <ul v-else class="flex flex-col gap-gc-2">
-          <li v-for="item in [...items].reverse()" :key="item.id" data-ui="messages.item" class="flex flex-col gap-gc-4 rounded-gc-4 px-gc-4 py-gc-6">
+          <li v-for="row in rows" :key="row.item.id" data-ui="messages.item" class="flex flex-col gap-gc-4 rounded-gc-4 px-gc-4 py-gc-6">
             <div class="flex items-center gap-gc-6">
-              <GcIcon name="warning" size="tiny" :class="item.severity === 'error' ? 'text-red' : item.severity === 'warning' ? 'text-amber' : 'text-ac'" aria-hidden="true" />
-              <span class="min-w-0 flex-1 truncate font-semibold">{{ item.source }}</span>
-              <span v-if="item.count > 1" class="font-mono text-tx3">{{ item.count }}×</span>
-              <GcButton size="iconSmall" variant="mutedIcon" type="button" data-ui="messages.dismiss" :aria-label="copy.dismiss" @click="store.dismiss(item.id)">
+              <GcIcon name="warning" size="tiny" :class="row.item.severity === 'error' ? 'text-red' : row.item.severity === 'warning' ? 'text-amber' : 'text-ac'" aria-hidden="true" />
+              <span class="min-w-0 flex-1 truncate font-semibold">{{ sourceFor(row.item) }}</span>
+              <span v-if="row.count > 1" class="font-mono text-tx3">{{ row.count }}×</span>
+              <GcButton size="iconSmall" variant="mutedIcon" type="button" data-ui="messages.dismiss" :aria-label="copy.dismiss" @click="dismissRow(row.members)">
                 <GcIcon name="close" size="tiny" aria-hidden="true" />
               </GcButton>
             </div>
-            <p class="whitespace-normal break-words" data-ui="messages.text">{{ item.text }}</p>
-            <p v-if="item.detail && item.detail !== item.text" class="whitespace-normal break-words font-mono text-gc-11 text-tx2">{{ item.detail }}</p>
+            <p class="whitespace-normal break-words" data-ui="messages.text">{{ row.item.text }}</p>
+            <p v-if="row.item.detail && row.item.detail !== row.item.text" class="whitespace-normal break-words font-mono text-gc-11 text-tx2">{{ row.item.detail }}</p>
             <div class="flex items-center justify-between gap-gc-6 text-gc-11 text-tx3">
-              <time :datetime="new Date(item.timestamp).toISOString()">{{ copy.timestamp(item.timestamp) }}</time>
+              <time :datetime="new Date(row.item.timestamp).toISOString()">{{ copy.timestamp(row.item.timestamp) }}</time>
               <div class="flex items-center gap-gc-6">
-                <GcButton size="compact" v-if="item.action" type="button" data-ui="messages.action" :disabled="item.busy || item.action.disabled?.()" @click="store.act(item.id)">{{ item.action.label }}</GcButton>
-                <GcButton size="compact" type="button" data-ui="messages.copy" @click="store.copyDetail(item)">{{ copy.copy }}</GcButton>
+                <GcButton size="compact" v-if="row.item.action" type="button" data-ui="messages.action" :disabled="row.item.busy || row.item.action?.disabled?.()" @click="store.act(row.item.id)">{{ row.item.action.label }}</GcButton>
+                <GcButton size="compact" type="button" data-ui="messages.copy" @click="store.copyDetail(row.item)">{{ copy.copy }}</GcButton>
               </div>
             </div>
           </li>

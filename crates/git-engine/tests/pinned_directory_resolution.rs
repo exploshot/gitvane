@@ -146,10 +146,11 @@ fn swapped_gitdir_fails_closed_after_pinning() {
     let confirmation = git_engine::confirm_pinned_directory_path(&pin, &path);
 
     #[cfg(target_os = "macos")]
-    assert!(
-        matches!(confirmation, Err(shared_errors::Error::Validation { .. })),
-        "{confirmation:?}"
-    );
+    assert!(matches!(
+        confirmation,
+        Err(shared_errors::Error::RepositoryMetadataChanged { role: "pinned directory", path: checked_path })
+            if checked_path == path
+    ));
     #[cfg(not(target_os = "macos"))]
     {
         confirmation.expect("descriptor path stays bound to the pinned directory");

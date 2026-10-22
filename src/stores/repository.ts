@@ -87,7 +87,7 @@ function publishDiffFailure(repoPath: string | null, target: DiffTarget, path: s
   useMessagesStore().add({ key: `diff-file:${subject}`, identity: { kind: 'diff', subject },
     severity: 'error', source: DIFF_COPY.heading, text: error.message,
     failure: { kind: 'diff', code: error.code, repository: repoPath },
-    action: { label: WORKBENCH_COPY.retry, run: retry } }, { toast: !isSchedulerSaturated(error) })
+    action: { label: WORKBENCH_COPY.retry, identity: `diff-file:${subject}`, run: retry } }, { toast: !isSchedulerSaturated(error) })
 }
 
 function resolveDiffFailure(repoPath: string | null, target: DiffTarget, path: string | null): void {
@@ -100,7 +100,7 @@ function publishRemoteEntriesFailure(repoPath: string, failure: IpcError, retry:
     identity: { kind: 'component-progress', subject: JSON.stringify([repoPath, WORKBENCH_COPY.remoteLoading]) },
     severity: 'error', source: WORKBENCH_COPY.remoteLoading, text: failure.message,
     failure: { kind: 'repository-remotes', code: failure.code, repository: repoPath },
-    action: { label: REPOSITORY_COPY.retry, run: retry } }, { toast: false })
+    action: { label: REPOSITORY_COPY.retry, identity: `repository-remotes:${repoPath}`, run: retry } }, { toast: false })
 }
 
 function resolveRemoteEntriesFailure(repoPath: string): void {

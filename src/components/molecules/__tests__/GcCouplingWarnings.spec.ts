@@ -112,7 +112,7 @@ describe('GcCouplingWarnings', () => {
       code: 'repository_not_in_session', message: 'Repository is not open in this session',
     } }, text: 'Repository is not open in this session' },
     { name: 'missing companion', response: ready(), text: COUPLING_COPY.reviewWarning(PATH, COMPANION) },
-  ])('keeps one $name message when the same coupling consumer remounts', async scenario => {
+  ])('keeps distinct $name messages when the same coupling consumer remounts after the window', async scenario => {
     commands.getRepositoryCoupling.mockResolvedValue(scenario.response)
     const pinia = createPinia()
     const first = mountWarnings([PATH], 'review', REPO, pinia)
@@ -127,9 +127,9 @@ describe('GcCouplingWarnings', () => {
     await flushPromises()
     now.mockRestore()
     expect(commands.getRepositoryCoupling).toHaveBeenCalledTimes(2)
-    expect(messages.items).toHaveLength(1)
-    expect(messages.items[0]?.text).toBe(scenario.text)
-    expect(messages.items[0]?.count).toBe(2)
+    expect(messages.items).toHaveLength(2)
+    expect(messages.items.map(item => item.text)).toEqual([scenario.text, scenario.text])
+    expect(messages.items.map(item => item.count)).toEqual([1, 1])
     second.unmount()
   })
 

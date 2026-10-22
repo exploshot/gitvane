@@ -561,6 +561,7 @@ fn template_failure_key(plan: &DevicePlan) -> String {
 fn template_with_cache<F>(
     cache: &TemplateFailureCache,
     key: &str,
+    snapshot: &Path,
     session_id: &MicroVmSessionId,
     build: F,
 ) -> Result<TemplateState>
@@ -570,15 +571,19 @@ where
     let entry = cache.entry(key, session_id)?;
     let mut cached = entry.lock().map_err(|_| failure(MicroVmStage::Boot, session_id))?;
     if let Some(reason) = *cached {
-        return Ok(TemplateState::Fallback(reason));
+        if !snapshot_present(snapshot)? {
+            return Ok(TemplateState::Fallback(reason));
+        }
     }
     let template = build()?;
-    if let TemplateState::Fallback(
+    *cached = if let TemplateState::Fallback(
         reason @ (SnapshotFallbackReason::Unsupported | SnapshotFallbackReason::CaptureFailed),
     ) = template
     {
-        *cached = Some(reason);
-    }
+        Some(reason)
+    } else {
+        None
+    };
     Ok(template)
 }
 
@@ -629,6 +634,77 @@ fn finish_template_capture(
     publish_template(pending, snapshot, session_id)
 }
 
+fn capture_cleanup_failure(
+    error: Error,
+    expected_stage: MicroVmStage,
+    boot_trace: &BootTrace,
+) -> Result<TemplateState> {
+    match error {
+        Error::MicroVmFailed { stage, .. } if stage == expected_stage => {
+            boot_trace.record(BootTraceKind::TemplateCaptureValidated { valid: false })?;
+            Ok(TemplateState::Fallback(SnapshotFallbackReason::CaptureFailed))
+        }
+        error => Err(error),
+    }
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn template_cleanup_failure_for_test(
+    session_id: &MicroVmSessionId,
+    stage: MicroVmStage,
+    expected_stage: MicroVmStage,
+) -> Result<VmStartKind> {
+    let trace = BootTrace::new(Instant::now(), session_id.clone());
+    let error = Error::MicroVmFailed { stage, session_id: session_id.clone(), cause: None };
+    let state = capture_cleanup_failure(error, expected_stage, &trace)?;
+    Ok(match state {
+        TemplateState::Ready { .. } => VmStartKind::ColdBoot,
+        TemplateState::Fallback(reason) => VmStartKind::ColdBootFallback(reason),
+    })
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn template_published_after_failure_for_test(
+    session_id: &MicroVmSessionId,
+) -> Result<(usize, VmStartKind, VmStartKind)> {
+    let cache = TemplateFailureCache::new();
+    let root = tempfile::tempdir().map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+    let snapshot = root.path().join("snapshot");
+    let mut builds = 0;
+    let first = template_with_cache(&cache, "shared-key", &snapshot, session_id, || {
+        builds += 1;
+        Ok(TemplateState::Fallback(SnapshotFallbackReason::CaptureFailed))
+    })?;
+    std::fs::DirBuilder::new()
+        .mode(SNAPSHOT_DIRECTORY_MODE)
+        .create(&snapshot)
+        .map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+    for name in [TEMPLATE_STATE, TEMPLATE_SCRATCH] {
+        let path = snapshot.join(name);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(SNAPSHOT_FILE_MODE)
+            .open(path)
+            .and_then(|mut file| file.write_all(b"valid"))
+            .map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+    }
+    let second = template_with_cache(&cache, "shared-key", &snapshot, session_id, || {
+        builds += 1;
+        if template_valid(&snapshot)? {
+            Ok(TemplateState::Ready { built_now: false })
+        } else {
+            Ok(TemplateState::Fallback(SnapshotFallbackReason::Invalid))
+        }
+    })?;
+    let kind = |state| match state {
+        TemplateState::Ready { built_now: false } => VmStartKind::Restore,
+        TemplateState::Ready { built_now: true } => VmStartKind::ColdBoot,
+        TemplateState::Fallback(reason) => VmStartKind::ColdBootFallback(reason),
+    };
+    Ok((builds, kind(first), kind(second)))
+}
+
 #[cfg(feature = "test-support")]
 pub(crate) fn template_failure_cache_for_test(
     session_id: &MicroVmSessionId,
@@ -636,8 +712,10 @@ pub(crate) fn template_failure_cache_for_test(
     other_key: &str,
 ) -> Result<(usize, VmStartKind, VmStartKind, VmStartKind)> {
     let cache = TemplateFailureCache::new();
+    let root = tempfile::tempdir().map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+    let snapshot = root.path().join("snapshot");
     let mut builds = 0;
-    let first = template_with_cache(&cache, failed_key, session_id, || {
+    let first = template_with_cache(&cache, failed_key, &snapshot, session_id, || {
         builds += 1;
         let capture = Err(Error::MicroVmFailed {
             stage: MicroVmStage::Boot,
@@ -652,11 +730,11 @@ pub(crate) fn template_failure_cache_for_test(
         });
         template_capture_state(capture.map(|()| true), &None)
     })?;
-    let repeated = template_with_cache(&cache, failed_key, session_id, || {
+    let repeated = template_with_cache(&cache, failed_key, &snapshot, session_id, || {
         builds += 1;
         Ok(TemplateState::Ready { built_now: true })
     })?;
-    let other = template_with_cache(&cache, other_key, session_id, || {
+    let other = template_with_cache(&cache, other_key, &snapshot, session_id, || {
         builds += 1;
         Ok(TemplateState::Ready { built_now: true })
     })?;
@@ -687,17 +765,17 @@ pub(crate) fn template_saved_state_cache_for_test(
     let snapshot = root.path().join("snapshot");
     let trace = BootTrace::new(Instant::now(), session_id.clone());
     let mut builds = 0;
-    let first = template_with_cache(&cache, failed_key, session_id, || {
+    let first = template_with_cache(&cache, failed_key, &snapshot, session_id, || {
         builds += 1;
         let capture = validate_saved_state(&state_path, session_id);
         let issue = template_capture_issue(&pending)?;
         finish_template_capture(capture, issue, &pending, &snapshot, session_id, &trace)
     })?;
-    let repeated = template_with_cache(&cache, failed_key, session_id, || {
+    let repeated = template_with_cache(&cache, failed_key, &snapshot, session_id, || {
         builds += 1;
         Ok(TemplateState::Ready { built_now: true })
     })?;
-    let other = template_with_cache(&cache, other_key, session_id, || {
+    let other = template_with_cache(&cache, other_key, &snapshot, session_id, || {
         builds += 1;
         Ok(TemplateState::Ready { built_now: true })
     })?;
@@ -719,6 +797,8 @@ pub(crate) fn template_capture_concurrency_for_test(
     let barrier = Arc::new(Barrier::new(3));
     let active = Arc::new(AtomicUsize::new(0));
     let peak = Arc::new(AtomicUsize::new(0));
+    let root = tempfile::tempdir().map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+    let snapshot = root.path().join("snapshot");
     std::thread::scope(|scope| -> Result<usize> {
         let mut workers = Vec::new();
         for _ in 0..2 {
@@ -726,9 +806,10 @@ pub(crate) fn template_capture_concurrency_for_test(
             let barrier = Arc::clone(&barrier);
             let active = Arc::clone(&active);
             let peak = Arc::clone(&peak);
+            let snapshot = snapshot.clone();
             workers.push(scope.spawn(move || {
                 barrier.wait();
-                template_with_cache(&cache, "shared-key", session_id, || {
+                template_with_cache(&cache, "shared-key", &snapshot, session_id, || {
                     let count = active.fetch_add(1, Ordering::SeqCst) + 1;
                     peak.fetch_max(count, Ordering::SeqCst);
                     std::thread::sleep(Duration::from_millis(50));
@@ -787,10 +868,13 @@ impl VzActor {
         let template = match snapshot.as_deref() {
             Some(snapshot) if snapshot_supported => {
                 let key = template_failure_key(plan);
-                let template =
-                    template_with_cache(template_failures(), &key, plan.session_id(), || {
-                        Self::ensure_template(plan, snapshot, Arc::clone(&boot_trace))
-                    })?;
+                let template = template_with_cache(
+                    template_failures(),
+                    &key,
+                    snapshot,
+                    plan.session_id(),
+                    || Self::ensure_template(plan, snapshot, Arc::clone(&boot_trace)),
+                )?;
                 let template = checked_template_setup(plan, snapshot, template)?;
                 prepare_launch_scratch(plan, snapshot, template)?
             }
@@ -1011,14 +1095,19 @@ impl VzActor {
         if let Err(error) = actor.stop(Duration::ZERO) {
             actor.template_storage = Some(pending);
             retain_failed_actor(actor);
-            return Err(error);
+            return capture_cleanup_failure(error, MicroVmStage::Stop, &boot_trace);
         }
         boot_trace.record(BootTraceKind::TemplateStopped)?;
         let finalized =
             finalize_template_capture(&mut actor.staged_scratch, pending.path(), plan.session_id());
         drop(actor);
         boot_trace.record(BootTraceKind::TemplateActorReleased)?;
-        let issue = finalized?;
+        let issue = match finalized {
+            Ok(issue) => issue,
+            Err(error) => {
+                return capture_cleanup_failure(error, MicroVmStage::Mount, &boot_trace);
+            }
+        };
         finish_template_capture(
             capture,
             issue,

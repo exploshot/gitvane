@@ -15,6 +15,7 @@ from unittest.mock import MagicMock, patch
 
 ROOT = Path(__file__).resolve().parents[3]
 RUNNER = ROOT / 'tools/benchmarks/microvm/run_live_tests.py'
+BACKEND = ROOT / 'crates/agents/tests/agents/backend.rs'
 SESSION = ROOT / 'crates/agents/tests/agents/session.rs'
 SHARE = ROOT / 'crates/agents/tests/agents/share.rs'
 OVERLAY = ROOT / 'crates/agents/tests/agents/overlay.rs'
@@ -81,21 +82,25 @@ class MicroVmLiveRunner(unittest.TestCase):
     def test_runner_covers_every_ignored_live_session_test(self):
         names = [
             f'{source.stem}::{name}'
-            for source in (SESSION, SHARE, OVERLAY)
+            for source in (BACKEND, SESSION, SHARE, OVERLAY)
             for name in IGNORED_LIVE_TEST.findall(source.read_text())
         ]
         self.assertGreaterEqual(len(names), 3)
         self.assertEqual(len(names), len(set(names)))
         self.assertEqual(set(runner.LIVE_TESTS), set(names))
         self.assertEqual(len(runner.LIVE_TESTS), len(names))
-        macos_only = re.findall(
-            r'(?m)^#\[cfg\(target_os = "macos"\)\]\n#\[test\]\n#\[ignore\]\nfn ([a-z_]+)\(',
-            OVERLAY.read_text(),
-        )
+        macos_only = [
+            f'{source.stem}::{name}'
+            for source in (BACKEND, OVERLAY)
+            for name in re.findall(
+                r'(?m)^#\[cfg\(target_os = "macos"\)\]\n#\[test\]\n#\[ignore\]\nfn ([a-z_]+)\(',
+                source.read_text(),
+            )
+        ]
         self.assertGreaterEqual(len(macos_only), 1)
         self.assertEqual(
             set(runner.MACOS_ONLY_TESTS),
-            {f'overlay::{name}' for name in macos_only},
+            set(macos_only),
         )
         self.assertEqual(runner.tests_for_platform('darwin'), runner.LIVE_TESTS)
         linux_names = runner.tests_for_platform('linux')

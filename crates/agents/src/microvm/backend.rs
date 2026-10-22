@@ -1039,15 +1039,6 @@ pub(crate) fn copy_sparse_preallocated(
     destination.sync_all().map_err(|_| failed())
 }
 
-#[cfg(feature = "test-support")]
-pub fn copy_sparse_preallocated_for_test(
-    source: &File,
-    destination: &File,
-    session_id: &MicroVmSessionId,
-) -> Result<()> {
-    copy_sparse_preallocated(source, destination, session_id)
-}
-
 fn open_regular(
     path: &Path,
     writable: bool,
@@ -1267,6 +1258,22 @@ pub fn macos_template_failure_cache_for_test(
     other_key: &str,
 ) -> Result<(usize, VmStartKind, VmStartKind, VmStartKind)> {
     super::macos::template_failure_cache_for_test(session_id, failed_key, other_key)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_template_published_after_failure_for_test(
+    session_id: &MicroVmSessionId,
+) -> Result<(usize, VmStartKind, VmStartKind)> {
+    super::macos::template_published_after_failure_for_test(session_id)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_template_cleanup_failure_for_test(
+    session_id: &MicroVmSessionId,
+    stage: MicroVmStage,
+    expected_stage: MicroVmStage,
+) -> Result<VmStartKind> {
+    super::macos::template_cleanup_failure_for_test(session_id, stage, expected_stage)
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]

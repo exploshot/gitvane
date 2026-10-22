@@ -49,35 +49,47 @@ const LARGE_SPARSE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_SPARSE_DIGEST_READS: u64 = 4;
 
 #[cfg(target_os = "macos")]
-#[test]
-fn template_scratch_copy_preserves_preallocation_and_sparse_control_grows() {
-    use agents::microvm::backend::copy_sparse_preallocated_for_test;
+fn assert_template_scratch_launch_preallocates(root: &std::path::Path) {
+    use agents::microvm::backend::prepare_macos_launch_scratch_for_test;
 
-    let root = tempfile::tempdir().expect("scratch root");
+    let root = tempfile::tempdir_in(root).expect("scratch root");
+    fs::write(root.path().join("kernel"), KERNEL_BYTES).expect("kernel");
+    fs::write(root.path().join("base"), BASE_BYTES).expect("base");
+    fs::create_dir(root.path().join("share")).expect("share");
+    let scratch = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(root.path().join("scratch"))
+        .expect("session scratch");
+    scratch.set_len(PREALLOCATED_SCRATCH_BYTES).expect("scratch length");
+    scratch.write_at(b"t", 0).expect("scratch data");
+    let spec = fixture_spec(&root, PREALLOCATED_SCRATCH_BYTES);
+    let plan = DevicePlan::from_spec(&spec).expect("plan");
+    let template = root.path().join("template");
+    fs::create_dir(&template).expect("template directory");
     let source = fs::OpenOptions::new()
         .read(true)
         .write(true)
         .create_new(true)
-        .open(root.path().join("template.raw"))
+        .open(template.join("scratch.raw"))
         .expect("template scratch");
     source.set_len(PREALLOCATED_SCRATCH_BYTES).expect("template length");
     source.write_at(b"t", 0).expect("template data");
-    let destination = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .open(root.path().join("session.raw"))
-        .expect("session scratch");
-    let session_id = MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session id");
-    copy_sparse_preallocated_for_test(&source, &destination, &session_id)
-        .expect("bounded template copy");
-    let before = destination.metadata().expect("bounded allocation");
+    fs::set_permissions(template.join("scratch.raw"), fs::Permissions::from_mode(0o600))
+        .expect("template mode");
+    assert_eq!(
+        prepare_macos_launch_scratch_for_test(&plan, &template).expect("launch copy"),
+        VmStartKind::Restore
+    );
+    let before = scratch.metadata().expect("bounded allocation");
     assert_eq!(before.len(), PREALLOCATED_SCRATCH_BYTES);
-    destination.write_at(b"x", PREALLOCATED_SCRATCH_BYTES - 1).expect("fill bounded disk");
-    destination.sync_all().expect("sync bounded disk");
-    let after = destination.metadata().expect("allocation after write");
+    assert!(before.blocks() * STAT_BLOCK_BYTES >= PREALLOCATED_SCRATCH_BYTES);
+    scratch.write_at(b"x", PREALLOCATED_SCRATCH_BYTES - 1).expect("fill bounded disk");
+    scratch.sync_all().expect("sync bounded disk");
+    let after = scratch.metadata().expect("allocation after write");
     assert_eq!(after.len(), before.len());
-    assert!(after.blocks() <= before.blocks());
+    assert_eq!(after.blocks(), before.blocks());
 
     let sparse = fs::OpenOptions::new()
         .read(true)
@@ -90,6 +102,33 @@ fn template_scratch_copy_preserves_preallocation_and_sparse_control_grows() {
     sparse.write_at(b"x", PREALLOCATED_SCRATCH_BYTES - 1).expect("grow sparse control");
     sparse.sync_all().expect("sync sparse control");
     assert!(sparse.metadata().expect("sparse allocation").blocks() > sparse_before.blocks());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn template_scratch_copy_preserves_preallocation_and_sparse_control_grows() {
+    let system = tempfile::tempdir().expect("system scratch root");
+    assert_eq!(
+        system.path().metadata().expect("system volume").dev(),
+        std::path::Path::new("/").metadata().expect("root volume").dev()
+    );
+    assert_template_scratch_launch_preallocates(system.path());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore]
+fn live_template_scratch_launch_preallocation_matches_system_and_external_volumes() {
+    let system = tempfile::tempdir().expect("system scratch root");
+    let external = std::path::PathBuf::from(
+        std::env::var("GITVANE_MICROVM_SCRATCH_ROOT").expect("external scratch root"),
+    );
+    let system_device = system.path().metadata().expect("system volume").dev();
+    let external_device = external.metadata().expect("external volume").dev();
+    assert_eq!(system_device, std::path::Path::new("/").metadata().expect("root volume").dev());
+    assert_ne!(system_device, external_device);
+    assert_template_scratch_launch_preallocates(system.path());
+    assert_template_scratch_launch_preallocates(&external);
 }
 
 #[test]
@@ -1233,6 +1272,57 @@ fn macos_capture_failure_retries_per_snapshot_key() {
     assert_eq!(first, VmStartKind::ColdBootFallback(SnapshotFallbackReason::CaptureFailed));
     assert_eq!(repeated, VmStartKind::ColdBootFallback(SnapshotFallbackReason::CaptureFailed));
     assert_eq!(other, VmStartKind::ColdBoot);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_cached_capture_failure_observes_published_template() {
+    use agents::microvm::backend::{
+        SnapshotFallbackReason, macos_template_published_after_failure_for_test,
+    };
+
+    let session_id = MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session id");
+    let (builds, first, second) =
+        macos_template_published_after_failure_for_test(&session_id).expect("published template");
+    assert_eq!(builds, 2);
+    assert_eq!(first, VmStartKind::ColdBootFallback(SnapshotFallbackReason::CaptureFailed));
+    assert_eq!(second, VmStartKind::Restore);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_template_cleanup_failures_are_capture_fallbacks() {
+    use agents::microvm::backend::{
+        SnapshotFallbackReason, macos_template_cleanup_failure_for_test,
+    };
+
+    let session_id = MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session id");
+    assert_eq!(
+        macos_template_cleanup_failure_for_test(
+            &session_id,
+            MicroVmStage::Stop,
+            MicroVmStage::Stop,
+        )
+        .expect("stop fallback"),
+        VmStartKind::ColdBootFallback(SnapshotFallbackReason::CaptureFailed)
+    );
+    assert_eq!(
+        macos_template_cleanup_failure_for_test(
+            &session_id,
+            MicroVmStage::Mount,
+            MicroVmStage::Mount,
+        )
+        .expect("release fallback"),
+        VmStartKind::ColdBootFallback(SnapshotFallbackReason::CaptureFailed)
+    );
+    assert!(
+        macos_template_cleanup_failure_for_test(
+            &session_id,
+            MicroVmStage::Boot,
+            MicroVmStage::Stop,
+        )
+        .is_err()
+    );
 }
 
 #[cfg(target_os = "macos")]

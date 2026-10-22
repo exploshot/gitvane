@@ -1135,17 +1135,22 @@ fn macos_entitlement_requires_true_value() {
         macos_virtualization_entitlement_enabled_for_test,
     };
 
-    let key = b"<key>com.apple.security.virtualization</key>";
-    assert!(macos_virtualization_entitlement_enabled_for_test(
-        &[key.as_slice(), b"\n<true/>"].concat()
-    ));
-    assert!(macos_virtualization_entitlement_enabled_for_test(
-        &[key.as_slice(), b"\n<true />"].concat()
+    let xml_true = br#"<plist version="1.0"><dict><key>com.apple.security.virtualization</key><true/></dict></plist>"#;
+    let xml_spaced_true = br#"<plist version="1.0"><dict><key>com.apple.security.virtualization</key><true /></dict></plist>"#;
+    assert!(macos_virtualization_entitlement_enabled_for_test(xml_true));
+    assert!(macos_virtualization_entitlement_enabled_for_test(xml_spaced_true));
+    assert!(!macos_virtualization_entitlement_enabled_for_test(
+        br#"<plist version="1.0"><dict><key>com.apple.security.virtualization</key><false/></dict></plist>"#
     ));
     assert!(!macos_virtualization_entitlement_enabled_for_test(
-        &[key.as_slice(), b"\n<false/><true/>"].concat()
+        br#"<plist version="1.0"><dict><key>other</key><true/></dict></plist>"#
     ));
-    assert!(!macos_virtualization_entitlement_enabled_for_test(b"<key>other</key><true/>"));
+    assert!(!macos_virtualization_entitlement_enabled_for_test(
+        br#"<plist version="1.0"><dict><key>other</key><dict><key>com.apple.security.virtualization</key><true/></dict></dict></plist>"#
+    ));
+    assert!(!macos_virtualization_entitlement_enabled_for_test(
+        br#"<plist version="1.0"><dict><!-- <key>com.apple.security.virtualization</key><true/> --><key>other</key><true/></dict></plist>"#
+    ));
     assert!(macos_virtualization_entitlement_enabled_for_test(include_bytes!(
         "../../../../tools/benchmarks/microvm/records/macos-vz-2026-10-21-signed-entitlements.stdout"
     )));
@@ -1160,6 +1165,15 @@ fn macos_entitlement_requires_true_value() {
     assert!(!macos_virtualization_entitlement_enabled_for_test(
         b"[Dict]\n[Key] other\n[Value]\n[Bool] true\n"
     ));
+    assert!(!macos_virtualization_entitlement_enabled_for_test(
+        b"[Dict]\n\t[Key] other\n\t[Value]\n\t\t[Dict]\n\t\t\t[Key] com.apple.security.virtualization\n\t\t\t[Value]\n\t\t\t\t[Bool] true\n"
+    ));
+    assert!(!macos_virtualization_entitlement_enabled_for_test(
+        b"[Dict]\n#\t[Key] com.apple.security.virtualization\n\t[Value]\n\t\t[Bool] true\n"
+    ));
+    assert!(!macos_virtualization_entitlement_enabled_for_test(
+        b"[Dict]\n\t[Key] com.apple.security.virtualization\n\t[Value]\n\t\t[Bool] true\n\t[Key] com.apple.security.virtualization\n\t[Value]\n\t\t[Bool] false\n"
+    ));
     let source = include_str!("../../src/microvm/macos.rs");
     assert!(source.contains("const SYSCTL_PATH: &str = \"/usr/sbin/sysctl\""));
     assert!(source.contains("const CODESIGN_PATH: &str = \"/usr/bin/codesign\""));
@@ -1168,6 +1182,10 @@ fn macos_entitlement_requires_true_value() {
     assert!(source.contains(
         "signed_virtualization_entitlement_enabled(entitlement.status.success(), &entitlement.stdout)"
     ));
+    let live_guest = include_str!("../../../../tools/benchmarks/microvm/live_guest.rs");
+    let preflight = live_guest.find("check_macos_virtualization_entitlement()").expect("preflight");
+    let scratch = live_guest.find("ScratchLayer::create(").expect("scratch create");
+    assert!(preflight < scratch);
 }
 
 #[cfg(target_os = "macos")]

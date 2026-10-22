@@ -1,7 +1,4 @@
 use std::collections::BTreeSet;
-#[cfg(target_os = "macos")]
-use std::ffi::OsStr;
-use std::ffi::OsString;
 use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
@@ -64,18 +61,22 @@ fn temp() -> tempfile::TempDir {
     tempfile::tempdir_in(parent).expect("temp")
 }
 
-fn root_entries(path: &Path) -> BTreeSet<OsString> {
-    fs::read_dir(path)
-        .expect("scratch root inventory")
-        .map(|entry| entry.expect("scratch root entry").file_name())
-        .filter(|_name| {
-            #[cfg(target_os = "macos")]
-            if _name.as_os_str() == OsStr::new(agents::microvm::MACOS_SNAPSHOT_DIRECTORY) {
-                return false;
+fn root_entries(path: &Path) -> BTreeSet<PathBuf> {
+    fn visit(root: &Path, path: &Path, entries: &mut BTreeSet<PathBuf>) {
+        for entry in fs::read_dir(path).expect("scratch root inventory") {
+            let entry = entry.expect("scratch root entry");
+            let entry_path = entry.path();
+            let relative = entry_path.strip_prefix(root).expect("root-relative entry");
+            assert!(entries.insert(relative.to_path_buf()));
+            if entry.file_type().expect("scratch entry type").is_dir() {
+                visit(root, &entry_path, entries);
             }
-            true
-        })
-        .collect()
+        }
+    }
+
+    let mut entries = BTreeSet::new();
+    visit(path, path, &mut entries);
+    entries
 }
 
 #[test]
@@ -121,6 +122,24 @@ fn scratch_root_inventory_detects_new_residue_without_requiring_empty_root() {
     fs::remove_file(&added).expect("remove new entry");
     let after = root_entries(&root_path);
     assert_eq!(after, before);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn scratch_root_inventory_detects_new_snapshot_residue() {
+    let temp = temp();
+    let root_path = temp.path().join("scratch");
+    let _root = root(&root_path);
+    let snapshot = root_path.join(agents::microvm::MACOS_SNAPSHOT_DIRECTORY);
+    fs::create_dir(&snapshot).expect("snapshot root");
+    let before = root_entries(&root_path);
+    assert_eq!(before.len(), 1);
+    let template = snapshot.join("stranded-template");
+    fs::create_dir_all(&template).expect("stranded template");
+    fs::write(template.join("state.vzvmsave"), b"stranded").expect("stranded state");
+    let after = root_entries(&root_path);
+    assert_eq!(after.len(), 3);
+    assert_eq!(after.difference(&before).count(), 2);
 }
 
 #[test]
@@ -456,7 +475,8 @@ fn live_guest_installed_package_is_absent_after_restart_and_layers_are_discarded
     live_guest::install_fixture(worktree.path());
     let root = live_guest::external_scratch_root();
     let first =
-        live_guest::LiveGuest::start(worktree.path(), &root, &live_guest::fresh_session_id());
+        live_guest::LiveGuest::start(worktree.path(), &root, &live_guest::fresh_session_id())
+            .expect("first native guest");
     let installed = first.command("install").expect("guest install");
     assert_eq!(installed, b"gitvane_guest_fixture:installed\n");
     let first_scratch = first.scratch_path();
@@ -465,7 +485,8 @@ fn live_guest_installed_package_is_absent_after_restart_and_layers_are_discarded
     let first_scratch = first.stop();
     assert!(!first_scratch.exists());
     let second =
-        live_guest::LiveGuest::start(worktree.path(), &root, &live_guest::fresh_session_id());
+        live_guest::LiveGuest::start(worktree.path(), &root, &live_guest::fresh_session_id())
+            .expect("second native guest");
     assert_eq!(
         second.command("check-absent").expect("guest package check"),
         b"gitvane_guest_fixture:absent\n"
@@ -506,7 +527,8 @@ fn live_guest_refuses_writes_beyond_scratch_quota_without_growing_host_file() {
     live_guest::install_fixture(worktree.path());
     let root = live_guest::external_scratch_root();
     let guest =
-        live_guest::LiveGuest::start(worktree.path(), &root, &live_guest::fresh_session_id());
+        live_guest::LiveGuest::start(worktree.path(), &root, &live_guest::fresh_session_id())
+            .expect("native guest");
     let scratch = guest.scratch_path();
     let before = fs::metadata(&scratch).expect("scratch allocation");
     assert_eq!(before.len(), LIVE_SCRATCH_BYTES);
@@ -532,7 +554,8 @@ fn killed_native_guest_reconciles_layer_and_inventories_files() {
         let worktree = PathBuf::from(std::env::var_os(WORKTREE).expect("worktree"));
         let root = live_guest::external_scratch_root();
         let session_id = std::env::var(SESSION_ENV).expect("session ID");
-        let guest = live_guest::LiveGuest::start(&worktree, &root, &session_id);
+        let guest = live_guest::LiveGuest::start(&worktree, &root, &session_id)
+            .expect("native guest after preflight");
         guest.command("install").expect("guest install before crash");
         #[cfg(target_os = "linux")]
         let identity = guest.recovery_identity().expect("Linux recovery identity");
@@ -550,9 +573,16 @@ fn killed_native_guest_reconciles_layer_and_inventories_files() {
     let root_path = PathBuf::from(std::env::var_os(ROOT).expect("external root"));
     let root = ScratchRoot::new(root_path.clone()).expect("external root");
     let session = session(&live_guest::fresh_session_id());
-    let root_before = root_entries(&root_path);
     let worktree = temp();
     live_guest::install_fixture(worktree.path());
+    #[cfg(target_os = "macos")]
+    {
+        let warmup =
+            live_guest::LiveGuest::start(worktree.path(), &root, &live_guest::fresh_session_id())
+                .expect("native warmup");
+        warmup.stop();
+    }
+    let root_before = root_entries(&root_path);
     let fixture_before = fs::read(worktree.path().join("guest_filesystem.py")).expect("fixture");
     let package_before =
         fs::read(worktree.path().join("gitvane_guest_fixture.py")).expect("package");
@@ -580,6 +610,9 @@ fn killed_native_guest_reconciles_layer_and_inventories_files() {
     let before =
         fs::read_dir(scratch.parent().expect("layer directory")).expect("layer inventory").count();
     assert!(before > 0);
+    let root_during = root_entries(&root_path);
+    assert!(root_during.contains(Path::new(session.as_str())));
+    assert!(root_during.len() > root_before.len());
     child.kill().expect("kill VMM owner");
     child.wait().expect("reap VMM owner");
     #[cfg(target_os = "linux")]

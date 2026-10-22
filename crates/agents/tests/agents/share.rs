@@ -413,7 +413,8 @@ fn live_guest_share_preserves_bytes_mode_and_mtime_and_refuses_escape_after_remo
         &fixture.identity.canonical_path,
         &root,
         &live_guest::fresh_session_id(),
-    );
+    )
+    .expect("native guest");
     guest.command("write-share").expect("guest writes shared files");
     let cases: [(&str, &[u8]); 3] = [
         ("binary.dat", b"\x00\xff\x80\x01"),
@@ -473,7 +474,8 @@ fn live_guest_share_transfer_times_real_repository_fixture() {
         &fixture.identity.canonical_path,
         &root,
         &live_guest::fresh_session_id(),
-    );
+    )
+    .expect("native guest");
     let output = guest.command("transfer").expect("guest transfer probe");
     let report = String::from_utf8(output).expect("throughput report");
     let expected = format!("files={files} bytes={bytes} elapsed_ns=");

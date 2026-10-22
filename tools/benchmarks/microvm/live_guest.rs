@@ -96,7 +96,9 @@ pub fn settle_boot<T>(layer: ScratchLayer, boot: Result<T>) -> Result<(T, Scratc
 }
 
 impl LiveGuest {
-    pub fn start(worktree: &Path, root: &ScratchRoot, session: &str) -> Self {
+    pub fn start(worktree: &Path, root: &ScratchRoot, session: &str) -> Result<Self> {
+        #[cfg(target_os = "macos")]
+        agents::microvm::backend::check_macos_virtualization_entitlement()?;
         let runtime = tempfile::tempdir().expect("runtime directory");
         let session = MicroVmSessionId::try_from(session.to_owned()).expect("session id");
         let base_path = PathBuf::from(required(BASE_ENVIRONMENT));
@@ -149,7 +151,7 @@ impl LiveGuest {
             }
         })();
         let (backend, layer) = settle_boot(layer, backend).expect("native boot");
-        Self { _runtime: runtime, backend, layer, stopped: false }
+        Ok(Self { _runtime: runtime, backend, layer, stopped: false })
     }
 
     pub fn scratch_path(&self) -> PathBuf {

@@ -75,38 +75,44 @@ const VZ_DETAIL_LIMIT: usize = 256;
 const MIN_SAVE_RESTORE_DARWIN_MAJOR: u32 = 23;
 const SNAPSHOT_MACOS_CONFIG_DOMAIN: &[u8] = b"gitvane-virtualization-framework-layout-v2\0";
 const STAGED_ARTIFACT_CACHE_LIMIT: usize = 4;
-const VIRTUALIZATION_ENTITLEMENT_KEY: &str = "<key>com.apple.security.virtualization</key>";
-const VIRTUALIZATION_ENTITLEMENT_TEXT_KEY: &str = "[Key] com.apple.security.virtualization";
+const VIRTUALIZATION_ENTITLEMENT_NAME: &str = "com.apple.security.virtualization";
+const CODESIGN_DICTIONARY_HEADER: &[u8] = b"[Dict]\n";
+const CODESIGN_KEY_PREFIX: &str = "\t[Key] ";
+const CODESIGN_VALUE_MARKER: &str = "\t[Value]";
+const CODESIGN_TRUE_VALUE: &str = "\t\t[Bool] true";
 const SYSCTL_PATH: &str = "/usr/sbin/sysctl";
 const CODESIGN_PATH: &str = "/usr/bin/codesign";
 
 pub(crate) fn virtualization_entitlement_enabled(document: &[u8]) -> bool {
+    if !document.starts_with(CODESIGN_DICTIONARY_HEADER) {
+        let Ok(plist::Value::Dictionary(entitlements)) =
+            plist::Value::from_reader(std::io::Cursor::new(document))
+        else {
+            return false;
+        };
+        return matches!(
+            entitlements.get(VIRTUALIZATION_ENTITLEMENT_NAME),
+            Some(plist::Value::Boolean(true))
+        );
+    }
     let Ok(document) = std::str::from_utf8(document) else {
         return false;
     };
-    if document
-        .split_once(VIRTUALIZATION_ENTITLEMENT_KEY)
-        .and_then(|(_, value)| value.trim_start().strip_prefix("<true"))
-        .is_some_and(|value| value.trim_start().starts_with("/>"))
-    {
-        return true;
-    }
     let mut lines = document.lines();
+    if lines.next() != Some("[Dict]") {
+        return false;
+    }
+    let mut enabled = None;
     while let Some(line) = lines.next() {
-        if line.trim() != VIRTUALIZATION_ENTITLEMENT_TEXT_KEY {
+        if line.strip_prefix(CODESIGN_KEY_PREFIX) != Some(VIRTUALIZATION_ENTITLEMENT_NAME) {
             continue;
         }
-        for value in lines.by_ref() {
-            let value = value.trim();
-            if value.starts_with("[Key]") {
-                return false;
-            }
-            if let Some(boolean) = value.strip_prefix("[Bool]") {
-                return boolean.trim() == "true";
-            }
+        if enabled.is_some() || lines.next() != Some(CODESIGN_VALUE_MARKER) {
+            return false;
         }
+        enabled = Some(lines.next() == Some(CODESIGN_TRUE_VALUE));
     }
-    false
+    enabled == Some(true)
 }
 
 pub(crate) fn signed_virtualization_entitlement_enabled(success: bool, document: &[u8]) -> bool {

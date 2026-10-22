@@ -1,4 +1,4 @@
-use gitvane_core::provider_adapter::{collect_review_decision_pages, gitlab_approval_decision};
+use gitvane_core::provider_adapter::gitlab_approval_decision;
 use gitvane_core::provider_commands::{
     LinkedRepositoryRequest, ProviderCommandConnection, ProviderCommandSource, ProviderFuture,
     RENAMED_REPOSITORY_STATUS_CODES, collect_reference_check_pages, get_provider_reference_impl,
@@ -11,7 +11,7 @@ use gitvane_core::pull_request_sync::{PARTIAL_SYNC_STALL_BOUND_SECONDS, partial_
 use providers::contract::capability::CapabilityOutcome;
 use providers::contract::dto::{
     ApprovalState, BranchAnchor, ChangeRequest, ChangeRequestState, RepositoryPermissions,
-    RepositorySummary, ReviewSummary, ReviewVerdict,
+    RepositorySummary,
 };
 use providers::contract::identity::{
     AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind, RemoteRepositoryId,
@@ -213,105 +213,6 @@ async fn reference_checks_refuse_a_repeated_page_instead_of_a_partial_summary() 
     .await;
     assert_eq!(calls, 2);
     assert!(matches!(result, Err(Error::Validation { .. })));
-}
-
-#[tokio::test]
-async fn review_decision_uses_the_latest_review_across_pages() {
-    let mut cases = 0;
-    for (first_verdict, later_verdict, first_time, later_time, expected) in [
-        (
-            ReviewVerdict::Approved,
-            ReviewVerdict::ChangesRequested,
-            TEST_TIMESTAMP + 1,
-            TEST_TIMESTAMP + 2,
-            PrReviewDecision::ChangesRequested,
-        ),
-        (
-            ReviewVerdict::Approved,
-            ReviewVerdict::Commented,
-            TEST_TIMESTAMP + 1,
-            TEST_TIMESTAMP + 2,
-            PrReviewDecision::Approved,
-        ),
-        (
-            ReviewVerdict::Approved,
-            ReviewVerdict::ChangesRequested,
-            TEST_TIMESTAMP + 2,
-            TEST_TIMESTAMP + 1,
-            PrReviewDecision::Approved,
-        ),
-        (
-            ReviewVerdict::ChangesRequested,
-            ReviewVerdict::Approved,
-            TEST_TIMESTAMP + 2,
-            TEST_TIMESTAMP + 1,
-            PrReviewDecision::ChangesRequested,
-        ),
-    ] {
-        cases += 1;
-        let mut calls = 0;
-        let decision = collect_review_decision_pages(|cursor| {
-            calls += 1;
-            let index = calls;
-            async move {
-                let (verdict, submitted_at) = match index {
-                    1 => (first_verdict, first_time),
-                    2 => (later_verdict, later_time),
-                    _ => panic!("unexpected review page"),
-                };
-                let next = match (index, cursor) {
-                    (1, PageCursor::First) => Some(PageCursor::from_next(NEXT_CURSOR)?),
-                    (2, PageCursor::Next(_)) => None,
-                    _ => panic!("unexpected review cursor"),
-                };
-                Ok((
-                    vec![ReviewSummary {
-                        id: index.to_string(),
-                        author: "reviewer".to_owned(),
-                        verdict,
-                        body: String::new(),
-                        commit_oid: None,
-                        submitted_at: Some(Timestamp::from_epoch_seconds(submitted_at)?),
-                    }],
-                    next,
-                ))
-            }
-        })
-        .await
-        .unwrap();
-        assert_eq!(calls, 2);
-        assert_eq!(decision, Some(expected));
-    }
-    assert!(cases > 0);
-}
-
-#[tokio::test]
-async fn github_review_decision_omits_an_unsupported_review_requirement() {
-    for reviews in [
-        Vec::new(),
-        vec![ReviewSummary {
-            id: "comment".to_owned(),
-            author: "reviewer".to_owned(),
-            verdict: ReviewVerdict::Commented,
-            body: String::new(),
-            commit_oid: None,
-            submitted_at: Some(Timestamp::from_epoch_seconds(TEST_TIMESTAMP).unwrap()),
-        }],
-    ] {
-        let mut calls = 0;
-        let decision = collect_review_decision_pages(|cursor| {
-            calls += 1;
-            let page = reviews.clone();
-            async move {
-                assert!(matches!(cursor, PageCursor::First));
-                Ok((page, None))
-            }
-        })
-        .await
-        .unwrap();
-        assert_eq!(calls, 1);
-        assert_eq!(decision, None);
-    }
 }
 
 #[test]

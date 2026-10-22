@@ -136,11 +136,21 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
   async function prefetchOne(reference: IssueHoverReference, signal: AbortSignal): Promise<void> {
     const acquired = await acquirePrefetchSlot(signal)
     if (!acquired) return
+    let stopWaiting = () => undefined
     try {
-      if (!signal.aborted) await load(reference, signal)
+      if (!signal.aborted) {
+        const aborted = new Promise<void>(resolve => {
+          const onAbort = () => resolve()
+          stopWaiting = () => signal.removeEventListener('abort', onAbort)
+          signal.addEventListener('abort', onAbort, { once: true })
+          if (signal.aborted) onAbort()
+        })
+        await Promise.race([load(reference, signal), aborted])
+      }
     } catch (reason) {
       if (!signal.aborted) onFailure?.(reference, reason)
     } finally {
+      stopWaiting()
       releasePrefetchSlot()
     }
   }

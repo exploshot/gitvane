@@ -47,6 +47,7 @@ use reqwest::{
 };
 use serde_json::{Value, json};
 use shared_errors::{DispatchPhase, Error, Result};
+use shared_types::PrReviewDecision;
 use shared_types::provider::{ProviderIssueState, ProviderOAuthGrant};
 
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -355,6 +356,44 @@ async fn github_number_classifies_a_pull_request_before_reading_its_detail() {
     assert_eq!(requests.len(), 4);
     assert_eq!(requests[1].url().path(), "/repos/group/project/issues/7");
     assert_eq!(requests[3].url().path(), "/repositories/42/pulls/7");
+}
+
+#[tokio::test]
+async fn github_hover_uses_the_authoritative_review_decision() {
+    let cases = [
+        (json!("APPROVED"), Some(PrReviewDecision::Approved), false),
+        (json!("CHANGES_REQUESTED"), Some(PrReviewDecision::ChangesRequested), false),
+        (json!("REVIEW_REQUIRED"), Some(PrReviewDecision::ReviewRequired), false),
+        (Value::Null, None, false),
+        (json!("unknown"), None, true),
+    ];
+    assert!(!cases.is_empty());
+    let expected_cases = cases.len();
+    let mut observed = 0;
+    for (wire_decision, expected, rejected) in cases {
+        let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+        let transport = ScriptedTransport::new(vec![
+            response(github_repository(scope.instance())),
+            response(json!({"data":{"repository":{"databaseId":42,
+                "pullRequest":{"number":7,"reviewDecision":wire_decision}}}})),
+        ]);
+        let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+        let result = adapter.hover_review_decision(&identity(&scope), 7).await;
+        if rejected {
+            assert!(matches!(result, Err(Error::Validation { .. })));
+        } else {
+            assert_eq!(result.unwrap(), expected);
+        }
+        transport.assert_exhausted(2);
+        let requests = transport.requests.lock().unwrap();
+        assert_eq!(requests[1].url().path(), "/graphql");
+        let body: Value =
+            serde_json::from_slice(requests[1].body().unwrap().as_bytes().unwrap()).unwrap();
+        assert_eq!(body["variables"]["number"], 7);
+        assert!(body["query"].as_str().unwrap().contains("reviewDecision"));
+        observed += 1;
+    }
+    assert_eq!(observed, expected_cases);
 }
 
 #[tokio::test]

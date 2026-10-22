@@ -7,7 +7,8 @@ import { useIssueHoverStore } from '@/stores/issueHover'
 import { useMessagesStore } from '@/stores/messages'
 import { useProvidersStore } from '@/stores/providers'
 import type {
-  ProviderChangeRequest, ProviderCheckPage, ProviderIssue, ProviderRepository, TrackerIssueOutcome,
+  ProviderChangeRequest, ProviderCheckPage, ProviderIssue, ProviderReferenceOutcome,
+  ProviderRepository, TrackerIssueOutcome,
 } from '@/types/generated/bindings'
 
 const repository: ProviderRepository = { connectionId: 'github', remoteId: '42', fullPath: 'owner/repo',
@@ -149,6 +150,26 @@ it('rejects a pull detail for a different number and publishes the failure', asy
   expect(result.kind).toBe('unavailable')
   expect(useMessagesStore().items.filter(item => item.failure?.kind === 'issues')).toHaveLength(1)
 })
+
+it.each(['state', 'reviewDecision', 'diagnostic', 'checkDiagnostic'] as const)(
+  'rejects malformed pull request %s before rendering', async field => {
+    const request: ProviderChangeRequest = { id: '2', number: 2, title: 'Pull', body: '', state: 'open', draft: false,
+      author: 'alice', sourceBranch: 'topic', targetBranch: 'main', headOid: 'a'.repeat(40),
+      baseOid: null, changedFiles: null, fromFork: false, webUrl: 'https://github.com/owner/repo/pull/2', updatedAt: '' }
+    const page: ProviderCheckPage = { items: [], nextCursor: null, diagnostics: [] }
+    const data: Record<string, unknown> = { kind: 'pullRequest', request, checks: page, statuses: page,
+      reviewDecision: null, diagnostics: [] }
+    if (field === 'state') data.request = { ...request, state: 'unknown' }
+    if (field === 'reviewDecision') data.reviewDecision = 'unknown'
+    if (field === 'diagnostic') data.diagnostics = [null]
+    if (field === 'checkDiagnostic') data.checks = { ...page, diagnostics: [null] }
+    vi.spyOn(useProvidersStore(), 'getReference').mockResolvedValue({ status: 'ok',
+      data: data as unknown as ProviderReferenceOutcome })
+    const result = await useIssueHoverStore().lookup({ connectionId: 'github', issueId: '#2' }, repository,
+      '/repo', controller.signal, active, 'repository')
+    expect(result).toMatchObject({ kind: 'unavailable', reason: 'invalidResponse' })
+    expect(useMessagesStore().items.filter(item => item.failure?.kind === 'issues')).toHaveLength(1)
+  })
 
 it('keeps the pull request visible when check facts fail and reports that failure centrally', async () => {
   const request: ProviderChangeRequest = { id: '2', number: 2, title: 'Pull', body: '', state: 'open', draft: false,

@@ -67,64 +67,8 @@ const GITLAB_REVIEW_PAGE_REPEATED: &str = "GitLab diff pagination repeated a pag
 const GITLAB_REVIEW_PAGE_LIMIT: &str = "GitLab diff exceeds the review page limit";
 const GITLAB_REVIEW_BASE_MISSING: &str = "GitLab inline review requires the saved diff base";
 const MAX_GITLAB_REVIEW_FILE_PAGES: usize = 100;
-const MAX_HOVER_REVIEW_PAGES: usize = 20;
-const HOVER_REVIEW_PAGE_LIMIT: &str = "Pull request reviews exceed the page limit";
 const QUICK_ACTION_PREFIX: char = '/';
 const LINE_SEPARATOR: &str = "\n";
-
-pub async fn collect_review_decision_pages<F, Fut>(
-    mut read: F,
-) -> Result<Option<shared_types::PrReviewDecision>, Error>
-where
-    F: FnMut(PageCursor) -> Fut,
-    Fut: Future<Output = Result<(Vec<domain::ReviewSummary>, Option<PageCursor>), Error>>,
-{
-    let mut cursor = PageCursor::First;
-    let mut latest: HashMap<String, domain::ReviewSummary> = HashMap::new();
-    let mut complete = false;
-    for _ in 0..MAX_HOVER_REVIEW_PAGES {
-        let (reviews, next) = read(cursor).await?;
-        for review in reviews {
-            if review.submitted_at.is_some()
-                && matches!(
-                    review.verdict,
-                    domain::ReviewVerdict::Approved
-                        | domain::ReviewVerdict::ChangesRequested
-                        | domain::ReviewVerdict::Dismissed
-                )
-                && latest.get(&review.author).is_none_or(|current| {
-                    (review.submitted_at.as_ref(), review.id.as_str())
-                        > (current.submitted_at.as_ref(), current.id.as_str())
-                })
-            {
-                latest.insert(review.author.clone(), review);
-            }
-        }
-        match next {
-            Some(next) => cursor = next,
-            None => {
-                complete = true;
-                break;
-            }
-        }
-    }
-    if !complete {
-        return Err(invalid(HOVER_REVIEW_PAGE_LIMIT));
-    }
-    if latest
-        .values()
-        .any(|review| matches!(review.verdict, domain::ReviewVerdict::ChangesRequested))
-    {
-        Ok(Some(shared_types::PrReviewDecision::ChangesRequested))
-    } else if latest
-        .values()
-        .any(|review| matches!(review.verdict, domain::ReviewVerdict::Approved))
-    {
-        Ok(Some(shared_types::PrReviewDecision::Approved))
-    } else {
-        Ok(None)
-    }
-}
 
 pub fn gitlab_approval_decision(
     state: &domain::ApprovalState,
@@ -501,14 +445,7 @@ impl Adapter {
         number: u64,
     ) -> Result<Option<shared_types::PrReviewDecision>, Error> {
         match self {
-            Self::GitHub(adapter) => {
-                collect_review_decision_pages(|cursor| async move {
-                    let page = adapter.reviews(repository, number, cursor).await?;
-                    let next = page.cursor();
-                    Ok((page.items, next))
-                })
-                .await
-            }
+            Self::GitHub(adapter) => adapter.hover_review_decision(repository, number).await,
             Self::GitLab(adapter) => {
                 let state = adapter.approvals(repository, number).await?.into_available()?;
                 Ok(gitlab_approval_decision(&state))

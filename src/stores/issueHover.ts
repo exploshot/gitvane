@@ -90,8 +90,15 @@ function isProviderCheckPage(value: unknown): boolean {
     && value.items.every((check: unknown) => isRecord(check) && isText(check.status)
       && (check.conclusion === null || isText(check.conclusion)))
     && (value.nextCursor === null || isText(value.nextCursor))
-    && Array.isArray(value.diagnostics)
+    && isList(value.diagnostics, diagnostic => isRecord(diagnostic)
+      && isText(diagnostic.runId) && isText(diagnostic.message))
 }
+
+const PROVIDER_REQUEST_STATES = new Set(['open', 'closed', 'merged', 'locked'])
+const PROVIDER_REVIEW_DECISIONS = new Set(['approved', 'changesRequested', 'reviewRequired'])
+const PROVIDER_REVIEW_DIAGNOSTICS = new Set(['files', 'comments', 'checks', 'statuses', 'approvals', 'tokenScope'])
+const isProviderReviewDiagnostic = (value: unknown): boolean => isRecord(value)
+  && isText(value.kind) && PROVIDER_REVIEW_DIAGNOSTICS.has(value.kind) && isText(value.message)
 
 export const useIssueHoverStore = defineStore('issueHover', () => {
   const messages = useMessagesStore()
@@ -268,9 +275,13 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
           ? isRecord(result.issue) && result.issue.number === number && isText(result.issue.title)
           : isRecord(result.request) && result.request.number === number && isText(result.request.title)
             && isText(result.request.author) && isText(result.request.sourceBranch)
-            && isText(result.request.targetBranch) && (result.checks === null || isProviderCheckPage(result.checks))
+            && isText(result.request.targetBranch) && typeof result.request.draft === 'boolean'
+            && isText(result.request.state) && PROVIDER_REQUEST_STATES.has(result.request.state)
+            && (result.reviewDecision === null || isText(result.reviewDecision)
+              && PROVIDER_REVIEW_DECISIONS.has(result.reviewDecision))
+            && (result.checks === null || isProviderCheckPage(result.checks))
             && (result.statuses === null || isProviderCheckPage(result.statuses))
-            && Array.isArray(result.diagnostics)
+            && isList(result.diagnostics, isProviderReviewDiagnostic)
         if (!valid || reference.issueId.startsWith('!') && result.kind !== 'pullRequest') {
           fail('provider', reference.connectionId, REPOSITORY_ISSUES_COPY.invalidResponse)
           return { kind: 'unavailable', ...reference, reason: 'invalidResponse' }

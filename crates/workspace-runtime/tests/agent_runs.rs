@@ -3355,6 +3355,7 @@ async fn subscription_inbox_wake_reaches_driver(
                 first_release: Arc::new(Notify::new()),
                 second_release: None,
                 dispatches: Arc::clone(&dispatches),
+                doorbells: Arc::clone(&doorbells),
             }))
             .with_model_account_policy(Arc::clone(&pool), family.to_owned(), true)
             .with_lane_dispatcher(Arc::clone(&dispatcher))

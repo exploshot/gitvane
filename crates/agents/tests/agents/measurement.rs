@@ -14,6 +14,8 @@ use shared_errors::{Error, MicroVmRefusal, MicroVmStage, TeardownResidue, microv
 
 const CYCLES: usize = 3;
 const TICK_NANOS: u64 = 7;
+const MAX_SAMPLES: usize = 101;
+const OUTLIER_TICK_NANOS: u64 = TICK_NANOS * 10;
 const SHA256_HEX_BYTES: usize = 64;
 const SECRET: &str = "private-token";
 const HOST_PATH: &str = "/private/agent/checkout";
@@ -93,18 +95,23 @@ fn guest_io_sample_rejects_incomplete_or_reversed_phase() {
 struct FakeClock {
     start: Instant,
     ticks: AtomicUsize,
+    tick_nanos: u64,
 }
 
 impl FakeClock {
     fn new() -> Self {
-        Self { start: Instant::now(), ticks: AtomicUsize::new(0) }
+        Self::with_tick(TICK_NANOS)
+    }
+
+    fn with_tick(tick_nanos: u64) -> Self {
+        Self { start: Instant::now(), ticks: AtomicUsize::new(0), tick_nanos }
     }
 }
 
 impl MeasurementClock for FakeClock {
     fn now(&self) -> Instant {
         let tick = self.ticks.fetch_add(1, Ordering::SeqCst) as u64;
-        self.start + Duration::from_nanos(tick * TICK_NANOS)
+        self.start + Duration::from_nanos(tick * self.tick_nanos)
     }
 }
 
@@ -150,6 +157,7 @@ impl SessionCycle for FakeSessionServices {
             let start = self.clock.now();
             let preflight = self.clock.now();
             let handshake = self.clock.now();
+            let spawned = self.clock.now();
             let output = self.clock.now();
             let stopped = self.clock.now();
             let teardown = self.clock.now();
@@ -162,6 +170,7 @@ impl SessionCycle for FakeSessionServices {
             Ok(harness::CycleTimings {
                 preflight_ns: nanos(start, preflight),
                 boot_to_handshake_ns: nanos(preflight, handshake),
+                spawn_ns: nanos(start, spawned),
                 first_output_ns: nanos(handshake, output),
                 stop_ns: nanos(output, stopped),
                 teardown_ns: nanos(stopped, teardown),
@@ -470,7 +479,11 @@ async fn positive_cycles_are_recorded_with_injected_clock() {
     assert_eq!(warm.samples, CYCLES - 1);
     assert_eq!(warm.p50_ns, TICK_NANOS * 2);
     assert_eq!(warm.p95_ns, TICK_NANOS * 2);
-    assert_eq!(warm.p99_ns, TICK_NANOS * 2);
+    assert_eq!(warm.max_ns, TICK_NANOS * 2);
+    assert_eq!(record.spawn.samples, CYCLES);
+    assert_eq!(record.spawn.p50_ns, TICK_NANOS * 3);
+    assert_eq!(record.spawn.p95_ns, TICK_NANOS * 3);
+    assert_eq!(record.spawn.max_ns, TICK_NANOS * 3);
     assert_eq!(record.cold_start.as_ref().expect("cold summary").samples, 2);
     assert_eq!(record.warm_start.as_ref().expect("restore summary").samples, 1);
     assert_eq!(record.teardown.samples, CYCLES);
@@ -489,6 +502,9 @@ async fn positive_cycles_are_recorded_with_injected_clock() {
     assert_eq!(json["repetitions"].as_u64(), Some(CYCLES as u64));
     assert_eq!(json["cold_start"]["samples"].as_u64(), Some(2));
     assert_eq!(json["warm_start"]["samples"].as_u64(), Some(1));
+    assert_eq!(json["spawn"]["max_ns"].as_u64(), Some(TICK_NANOS * 3));
+    assert_eq!(json["cycles"][0]["spawn_ns"].as_u64(), Some(TICK_NANOS * 3));
+    assert!(json["warm_start"].get("p99_ns").is_none());
     assert_eq!(json["teardown"]["max_ns"].as_u64(), Some(TICK_NANOS * 2));
     assert_eq!(json["host"]["ram_bytes"].as_u64(), Some(16 * 1024 * 1024 * 1024));
     assert_eq!(json["digests"]["sizes"]["rootfs_bytes"].as_u64(), Some(3));
@@ -499,10 +515,42 @@ async fn positive_cycles_are_recorded_with_injected_clock() {
     for cycle in record.cycles {
         assert_eq!(cycle.preflight_ns, TICK_NANOS);
         assert_eq!(cycle.boot_to_handshake_ns, TICK_NANOS);
-        assert_eq!(cycle.first_output_ns, TICK_NANOS);
+        assert_eq!(cycle.spawn_ns, TICK_NANOS * 3);
+        assert_eq!(cycle.first_output_ns, TICK_NANOS * 2);
         assert_eq!(cycle.stop_ns, TICK_NANOS);
         assert_eq!(cycle.teardown_ns, TICK_NANOS);
     }
+}
+
+#[tokio::test]
+async fn start_and_spawn_summaries_report_the_observed_maximum() {
+    let host = FakeHost { refusal: None };
+    let factory =
+        |index: usize, _: Arc<dyn MeasurementClock>| -> MeasurementResult<Box<dyn SessionCycle>> {
+            let tick = if index == MAX_SAMPLES - 1 { OUTLIER_TICK_NANOS } else { TICK_NANOS };
+            Ok(Box::new(FakeSessionServices {
+                clock: Arc::new(FakeClock::with_tick(tick)),
+                residue: false,
+                in_process_vm_active: false,
+                start_kind: Some(VmStartKind::ColdBoot),
+            }))
+        };
+    let record = measure_microvm(MeasurementSpec {
+        cycles: MAX_SAMPLES,
+        host: &host,
+        clock: Arc::new(FakeClock::new()),
+        digests: digests(),
+        resource_probe: None,
+        cycle_factory: &factory,
+    })
+    .await
+    .expect("measurement");
+    assert_eq!(record.cycles.len(), MAX_SAMPLES);
+    assert_eq!(record.cold_start.as_ref().expect("cold summary").samples, MAX_SAMPLES);
+    assert_eq!(record.cold_start.as_ref().expect("cold summary").p95_ns, TICK_NANOS * 2);
+    assert_eq!(record.cold_start.as_ref().expect("cold summary").max_ns, OUTLIER_TICK_NANOS * 2);
+    assert_eq!(record.spawn.p95_ns, TICK_NANOS * 3);
+    assert_eq!(record.spawn.max_ns, OUTLIER_TICK_NANOS * 3);
 }
 
 #[tokio::test]

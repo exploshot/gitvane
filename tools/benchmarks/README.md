@@ -201,7 +201,8 @@ its timings cover the real VM backend and guest transport, not provider egress.
 Each cycle starts a new session against the same immutable guest artifacts.
 `preflight_ns` starts at the public session call and ends when the backend
 launch begins; `boot_to_handshake_ns` ends when the guest handshake returns;
-`first_output_ns` ends when a one-byte guest task completes and its stdout is
+`spawn_ns` ends when the public session start call returns; `first_output_ns`
+ends when a one-byte guest task completes and its stdout is
 received; `stop_ns`
 starts at the public stop call and ends when the backend stop returns; and
 `teardown_ns` ends when the public stop returns its complete report. The first
@@ -230,8 +231,9 @@ Preserve the test binary's
 build revision, signing mode, artifact provenance, host load and full command
 beside any accepted record. `first_cycle_start_ns` and
 `subsequent_start` retain the chronological preflight-to-handshake summaries.
+`spawn` reports p50/p95/max across public session start calls.
 `cold_start` includes cold boots and cold fallbacks; `warm_start` includes only
-successful restores. Both report p50/p95/p99 and their sample counts, so an
+successful restores. Both report p50/p95/max and their sample counts, so an
 absent restore population remains `null`. `teardown` reports p50/p95/max from
 stop request through cleanup. Host RAM, signing mode, scratch filesystem,
 manifest, kernel, rootfs and sidecar SHA-256 digests, artifact sizes and

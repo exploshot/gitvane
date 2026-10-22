@@ -44,7 +44,6 @@ const SHA256_HEX_LENGTH: usize = 64;
 const PERCENTILE_DENOMINATOR: usize = 100;
 const P50: usize = 50;
 const P95: usize = 95;
-const P99: usize = 99;
 const MAX_HOST_FIELD_LENGTH: usize = 128;
 const GUEST_TASK_DEADLINE: Duration = Duration::from_secs(30);
 const FIRST_OUTPUT_HOST_GRACE: Duration = Duration::from_secs(10);
@@ -453,6 +452,7 @@ impl ArtifactDigests {
 pub struct CycleTimings {
     pub preflight_ns: u64,
     pub boot_to_handshake_ns: u64,
+    pub spawn_ns: u64,
     pub first_output_ns: u64,
     pub stop_ns: u64,
     pub teardown_ns: u64,
@@ -803,7 +803,7 @@ pub struct BootPercentiles {
     pub samples: usize,
     pub p50_ns: u64,
     pub p95_ns: u64,
-    pub p99_ns: u64,
+    pub max_ns: u64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -823,6 +823,7 @@ pub struct MeasurementRecord {
     pub first_cycle_start_ns: u64,
     pub first_cycle_label: &'static str,
     pub subsequent_start: Option<BootPercentiles>,
+    pub spawn: BootPercentiles,
     pub cold_definition: &'static str,
     pub warm_definition: &'static str,
     pub cold_start: Option<BootPercentiles>,
@@ -1131,6 +1132,7 @@ impl SessionCycle for MicroVmCycle {
                 let start = self.clock.now();
                 let (session, mut events) =
                     MicroVmSession::start(spec, self.services.clone()).await?;
+                let spawned = self.clock.now();
                 let guest_phase = async {
                     let first = tokio::time::timeout(
                         FIRST_OUTPUT_DEADLINE,
@@ -1286,6 +1288,7 @@ impl SessionCycle for MicroVmCycle {
                 Ok(CycleTimings {
                     preflight_ns: elapsed(start, preflight_end)?,
                     boot_to_handshake_ns: elapsed(preflight_end, handshake)?,
+                    spawn_ns: elapsed(start, spawned)?,
                     first_output_ns,
                     stop_ns: elapsed(stop_started, backend_stopped)?,
                     teardown_ns: elapsed(backend_stopped, teardown_end)?,
@@ -1386,18 +1389,14 @@ pub async fn measure_microvm(spec: MeasurementSpec<'_>) -> MeasurementResult<Mea
     let first_cycle_start_ns =
         start_duration(cycles.first().ok_or(MeasurementError::Invalid("missing measured cycle"))?)?;
     let subsequent_start = if cycles.len() > 1 {
-        let mut values: Vec<u64> =
+        let values: Vec<u64> =
             cycles.iter().skip(1).map(start_duration).collect::<MeasurementResult<_>>()?;
-        values.sort_unstable();
-        Some(BootPercentiles {
-            samples: values.len(),
-            p50_ns: percentile(&values, P50)?,
-            p95_ns: percentile(&values, P95)?,
-            p99_ns: percentile(&values, P99)?,
-        })
+        boot_percentiles(values)?
     } else {
         None
     };
+    let spawn = boot_percentiles(cycles.iter().map(|cycle| cycle.spawn_ns).collect())?
+        .ok_or(MeasurementError::Invalid("missing measured cycle"))?;
     let mut cold_values = Vec::new();
     let mut warm_values = Vec::new();
     for cycle in &cycles {
@@ -1435,6 +1434,7 @@ pub async fn measure_microvm(spec: MeasurementSpec<'_>) -> MeasurementResult<Mea
         first_cycle_start_ns,
         first_cycle_label: FIRST_CYCLE_LABEL,
         subsequent_start,
+        spawn,
         cold_definition: COLD_DEFINITION,
         warm_definition: WARM_DEFINITION,
         cold_start,
@@ -1454,7 +1454,7 @@ fn boot_percentiles(mut values: Vec<u64>) -> MeasurementResult<Option<BootPercen
         samples: values.len(),
         p50_ns: percentile(&values, P50)?,
         p95_ns: percentile(&values, P95)?,
-        p99_ns: percentile(&values, P99)?,
+        max_ns: *values.last().ok_or(MeasurementError::Invalid(INVALID_CLOCK))?,
     }))
 }
 

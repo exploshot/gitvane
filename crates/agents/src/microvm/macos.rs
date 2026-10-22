@@ -566,6 +566,33 @@ where
     Ok(template)
 }
 
+fn template_capture_state(
+    capture: Result<()>,
+    issue: &Option<TemplateCaptureIssue>,
+) -> Result<TemplateState> {
+    let saved = match capture {
+        Ok(()) => true,
+        Err(Error::MicroVmFailed {
+            cause:
+                Some(
+                    MicroVmFailureCause::VzError { operation: VzOperation::Save, .. }
+                    | MicroVmFailureCause::VzCallbackTimeout { operation: VzOperation::Save, .. }
+                    | MicroVmFailureCause::VzCallbackDisconnected {
+                        operation: VzOperation::Save,
+                        ..
+                    },
+                ),
+            ..
+        }) => false,
+        Err(error) => return Err(error),
+    };
+    if saved && issue.is_none() {
+        Ok(TemplateState::Ready { built_now: true })
+    } else {
+        Ok(TemplateState::Fallback(SnapshotFallbackReason::CaptureFailed))
+    }
+}
+
 #[cfg(feature = "test-support")]
 pub(crate) fn template_failure_cache_for_test(
     session_id: &MicroVmSessionId,
@@ -576,7 +603,18 @@ pub(crate) fn template_failure_cache_for_test(
     let mut builds = 0;
     let first = template_with_cache(&cache, failed_key, session_id, || {
         builds += 1;
-        Ok(TemplateState::Fallback(SnapshotFallbackReason::CaptureFailed))
+        let capture = Err(Error::MicroVmFailed {
+            stage: MicroVmStage::Boot,
+            session_id: session_id.clone(),
+            cause: Some(MicroVmFailureCause::VzError {
+                operation: VzOperation::Save,
+                domain: VzErrorDomain::Virtualization,
+                code: 2,
+                detail: None,
+                console_tail: Vec::new(),
+            }),
+        });
+        template_capture_state(capture, &None)
     })?;
     let repeated = template_with_cache(&cache, failed_key, session_id, || {
         builds += 1;
@@ -906,14 +944,14 @@ impl VzActor {
         drop(actor);
         boot_trace.record(BootTraceKind::TemplateActorReleased)?;
         let issue = finalized?;
-        capture?;
-        let valid = issue.is_none();
+        let state = template_capture_state(capture, &issue)?;
+        let valid = matches!(state, TemplateState::Ready { .. });
         boot_trace.record(BootTraceKind::TemplateCaptureValidated { valid })?;
         if let Some(issue) = issue {
             boot_trace.record(BootTraceKind::TemplateCaptureRejected { issue })?;
         }
         if !valid {
-            return Ok(TemplateState::Fallback(SnapshotFallbackReason::CaptureFailed));
+            return Ok(state);
         }
         publish_template(pending.path(), snapshot, plan.session_id())
     }

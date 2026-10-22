@@ -861,11 +861,7 @@ impl GuestLayerCache {
     pub fn lease_base_view(&self) -> Result<GuestLayerLease> {
         let file =
             self.root.open(Path::new(BASE_VIEW_LOCK_FILE), OFlags::RDWR | OFlags::CREATE, false)?;
-        match flock(&file, FlockOperation::NonBlockingLockShared) {
-            Ok(()) => {}
-            Err(rustix::io::Errno::AGAIN) => return Err(base_view_in_use()),
-            Err(_) => return Err(unavailable()),
-        }
+        flock(&file, FlockOperation::LockShared).map_err(|_| unavailable())?;
         Ok(GuestLayerLease { _file: file })
     }
 

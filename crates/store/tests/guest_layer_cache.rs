@@ -12,6 +12,7 @@ use store::guest_layer_cache::{BaseViewInstall, GuestLayerCache, InstalledGuestL
 const LAYER_BYTES: &[u8] = b"cached guest layer";
 const STAGED_NAME: &str = "layer.squashfs";
 const CONCURRENT_OPERATION_TIMEOUT: Duration = Duration::from_secs(5);
+const LOCK_CONTENTION_OBSERVATION: Duration = Duration::from_millis(100);
 const MINIMUM_TEST_FUNCTION_POPULATION: usize = 5;
 const MINIMUM_CONCURRENT_TEST_POPULATION: usize = 1;
 const CONCURRENT_REMOVAL_TESTS: [&str; 2] = [
@@ -166,6 +167,34 @@ fn busy_object_lease_refuses_without_waiting() {
     ));
     drop(locked);
     assert!(cache.lease_object(&digest).is_ok());
+}
+
+#[test]
+fn base_view_reader_waits_for_install_writer() {
+    let root = tempfile::tempdir().expect("root");
+    let cache = GuestLayerCache::new(root.path()).expect("cache");
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(root.path().join("guest-layers/.guest-base-view.lock"))
+        .expect("base view lock");
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive).expect("writer lock");
+    let (attempted_tx, attempted_rx) = mpsc::channel();
+    let (leased_tx, leased_rx) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        attempted_tx.send(()).expect("lease attempt");
+        leased_tx.send(cache.lease_base_view().is_ok()).expect("lease result");
+    });
+    attempted_rx.recv_timeout(CONCURRENT_OPERATION_TIMEOUT).expect("lease attempt");
+    assert!(matches!(
+        leased_rx.recv_timeout(LOCK_CONTENTION_OBSERVATION),
+        Err(mpsc::RecvTimeoutError::Timeout)
+    ));
+    drop(lock);
+    assert!(leased_rx.recv_timeout(CONCURRENT_OPERATION_TIMEOUT).expect("reader lease"));
+    worker.join().expect("reader worker");
 }
 
 #[test]

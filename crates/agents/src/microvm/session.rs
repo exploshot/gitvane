@@ -1597,6 +1597,7 @@ struct StartupGuard {
     backend: Option<Arc<BackendHandle>>,
     profile_cli: Option<String>,
     profile_nonce: Option<[u8; HOST_NONCE_BYTES]>,
+    gateway_issued: bool,
     pending: Option<tokio::task::JoinHandle<Result<()>>>,
     armed: bool,
 }
@@ -1619,6 +1620,7 @@ impl StartupGuard {
             backend: None,
             profile_cli: None,
             profile_nonce: None,
+            gateway_issued: false,
             pending: None,
             armed: true,
         }
@@ -1749,6 +1751,7 @@ impl StartupGuard {
                     backend.as_ref(),
                     state,
                     residue,
+                    self.gateway_issued,
                     cancelled,
                 )
                 .await
@@ -1786,6 +1789,7 @@ impl Drop for StartupGuard {
             backend: self.backend.take(),
             profile_cli: self.profile_cli.take(),
             profile_nonce: self.profile_nonce.take(),
+            gateway_issued: self.gateway_issued,
             pending: self.pending.take(),
             armed: false,
         };
@@ -2024,6 +2028,7 @@ impl MicroVmSession {
             Ok(capability) => capability,
             Err(error) => return guard.abort(error).await,
         };
+        guard.gateway_issued = true;
         if let Some(hosts) = spec.network_policy.as_ref()
             && let Err(error) =
                 services.gateway.switch_policy(&spec.description.session_id, hosts, false)
@@ -3628,9 +3633,10 @@ async fn fail_start(
     backend: Option<&Arc<BackendHandle>>,
     state: MicroVmState,
     mut residue: Vec<TeardownResidue>,
+    gateway_issued: bool,
     cancelled: bool,
 ) -> Result<()> {
-    if services.gateway.revoke(id).is_err() {
+    if gateway_issued && services.gateway.revoke(id).is_err() {
         residue.push(residue_step(ResidueKind::Socket, id, GATEWAY_RESIDUE));
     }
     let transport = Arc::clone(&services.transport);

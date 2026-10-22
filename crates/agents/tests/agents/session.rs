@@ -8069,6 +8069,35 @@ async fn persisted_parent_precedes_sql_session_start() {
     assert!(report.guest_stopped);
 }
 
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn macos_sql_start_reaches_launch_and_cleans_pre_gateway_failure() {
+    let fixture = Fixture::new(Some(Failure::Launch));
+    let run_id = fixture.spec.description().run_id;
+    let sql = live_store(fixture._root.path(), run_id, LIVE_ACCEPTANCE_RUN_GROUP)
+        .await
+        .expect("session store");
+    let services = SessionServices::new(
+        Arc::clone(&fixture.backend_service),
+        Arc::new(agents::microvm::session::SqlSessionRecords::new(Arc::clone(&sql))),
+        Arc::new(gitvane_core::agent_run_egress::ProviderSessionGateway::new()),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+    );
+    let result = MicroVmSession::start(fixture.spec, services).await;
+    assert!(matches!(result, Err(Error::MicroVmFailed { stage: MicroVmStage::Boot, .. })));
+    let log = fixture.log.lock().expect("log");
+    assert!(log.contains(&"launch"));
+    assert!(!log.contains(&"issue"));
+    drop(log);
+    let records = sql.list_unsettled_microvms().await.expect("recorded session");
+    assert_eq!(records.len(), 0);
+    let record = sql.get_microvm_record_for_run(run_id).await.expect("session lookup");
+    let record = record.expect("stopped session");
+    assert_eq!(record.session.state, MicroVmState::Stopped);
+    assert!(!Path::new(&record.scratch_path).exists());
+}
+
 async fn start_live_acceptance_session(
     selected_profile: Option<SelectedCliProfile>,
 ) -> (

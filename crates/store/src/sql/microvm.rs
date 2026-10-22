@@ -349,7 +349,10 @@ impl MicroVmRepository {
                 .optional()
                 .map_err(sql_err(IDENTITY_OPERATION, MICROVM_SESSIONS_TABLE))?;
             let (state, updated) = current.ok_or_else(|| missing(id))?;
-            if decode::<MicroVmState>(state)? != MicroVmState::Booting {
+            if !matches!(
+                decode::<MicroVmState>(state)?,
+                MicroVmState::Preparing | MicroVmState::Booting
+            ) {
                 return Err(stale_state());
             }
             diesel::update(microvm_sessions::table.find(id.as_str()))

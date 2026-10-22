@@ -546,12 +546,24 @@ fn profile_revocation_is_durable_without_persisting_payload() {
 }
 
 #[test]
-fn process_identity_is_persisted_only_while_booting() {
+fn process_identity_is_persisted_before_and_during_boot() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
     let new = record(&mut connection, 10);
     let id = &new.session.session_id;
     MicroVmRepository::record_microvm_preparing(&mut connection, &new).expect("preparing");
+    let preparing_identity = serde_json::json!({
+        "session_id": id.as_str(),
+        "run_fence": new.run_fence,
+        "backend": format!("pid:{}", std::process::id()),
+    })
+    .to_string();
+    MicroVmRepository::record_microvm_process_identity(&mut connection, id, &preparing_identity)
+        .expect("prelaunch identity");
+    let rows = MicroVmRepository::list_unsettled_microvms(&mut connection).expect("prelaunch rows");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].session.state, MicroVmState::Preparing);
+    assert_eq!(rows[0].process_identity, preparing_identity);
     MicroVmRepository::transition_microvm_state(
         &mut connection,
         id,

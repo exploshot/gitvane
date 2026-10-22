@@ -673,9 +673,46 @@ fn live_guest_refuses_writes_beyond_scratch_quota_without_growing_host_file() {
     assert!(used > 0);
     assert!(used <= LIVE_SCRATCH_BYTES);
     let after = fs::metadata(&scratch).expect("bounded scratch allocation");
-    assert_eq!(after.len(), before.len());
-    assert_eq!(after.blocks(), before.blocks());
+    assert!(scratch_allocation_is_bounded(
+        before.len(),
+        before.blocks(),
+        after.len(),
+        after.blocks()
+    ));
     assert!(!guest.stop().parent().expect("layer directory").exists());
+}
+
+fn scratch_allocation_is_bounded(
+    before_len: u64,
+    before_blocks: u64,
+    after_len: u64,
+    after_blocks: u64,
+) -> bool {
+    after_len == before_len && after_blocks <= before_blocks
+}
+
+#[test]
+fn scratch_allocation_allows_reclaimed_blocks_and_rejects_growth() {
+    const CAPACITY_BYTES: u64 = 1024;
+    const INITIAL_BLOCKS: u64 = 8;
+    assert!(scratch_allocation_is_bounded(
+        CAPACITY_BYTES,
+        INITIAL_BLOCKS,
+        CAPACITY_BYTES,
+        INITIAL_BLOCKS - 1
+    ));
+    assert!(!scratch_allocation_is_bounded(
+        CAPACITY_BYTES,
+        INITIAL_BLOCKS,
+        CAPACITY_BYTES,
+        INITIAL_BLOCKS + 1
+    ));
+    assert!(!scratch_allocation_is_bounded(
+        CAPACITY_BYTES,
+        INITIAL_BLOCKS,
+        CAPACITY_BYTES - 1,
+        INITIAL_BLOCKS - 1
+    ));
 }
 
 #[test]

@@ -120,13 +120,20 @@ def verify_scratch(environment):
     if sys.platform == 'darwin':
         if metadata.st_dev == SYSTEM_VOLUME.stat().st_dev:
             raise ValueError('GITVANE_MICROVM_SCRATCH_ROOT must be on an external volume')
+        mount = scratch_mount_point(path, metadata.st_dev)
         details = plistlib.loads(subprocess.run(
-            ['diskutil', 'info', '-plist', str(path)],
+            ['diskutil', 'info', '-plist', str(mount)],
             check=True,
             capture_output=True,
         ).stdout)
         if details.get('Internal') is not False:
             raise ValueError('GITVANE_MICROVM_SCRATCH_ROOT must be on an external volume')
+    return path
+
+
+def scratch_mount_point(path, device):
+    while path.parent != path and path.parent.stat().st_dev == device:
+        path = path.parent
     return path
 
 

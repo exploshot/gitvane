@@ -202,6 +202,8 @@ class MicroVmLiveRunner(unittest.TestCase):
                 with patch.object(runner.sys, 'platform', 'darwin'), patch.object(
                     runner, 'SYSTEM_VOLUME', other_volume
                 ), patch.object(
+                    runner, 'scratch_mount_point', return_value=Path('/Volumes/external')
+                ), patch.object(
                     runner.subprocess, 'run', return_value=external_disk
                 ) as diskutil:
                     self.assertEqual(
@@ -209,12 +211,40 @@ class MicroVmLiveRunner(unittest.TestCase):
                         Path(environment['MICROVM_TEST_BIN']),
                     )
                     diskutil.assert_called_once_with(
-                        ['diskutil', 'info', '-plist', environment['GITVANE_MICROVM_SCRATCH_ROOT']],
+                        ['diskutil', 'info', '-plist', '/Volumes/external'],
                         check=True,
                         capture_output=True,
                     )
             finally:
                 stage.chmod(EXECUTABLE_MODE)
+
+    def test_scratch_mount_point_stops_at_device_boundary(self):
+        mount = Path('/Volumes/external')
+        scratch = mount / 'Cache' / 'ngg-microvm-scratch'
+        seen = []
+
+        def device_for(path):
+            seen.append(path)
+            if path == mount or mount in path.parents:
+                return SimpleNamespace(st_dev=42)
+            return SimpleNamespace(st_dev=7)
+
+        with patch.object(Path, 'stat', device_for):
+            self.assertEqual(runner.scratch_mount_point(scratch, 42), mount)
+        self.assertEqual(seen, [scratch.parent, mount, mount.parent])
+        self.assertNotIn(scratch, seen)
+
+    def test_scratch_mount_point_rejects_parent_on_other_device(self):
+        scratch = Path('/Volumes/external/Cache/ngg-microvm-scratch')
+        seen = []
+
+        def other_device(path):
+            seen.append(path)
+            return SimpleNamespace(st_dev=7)
+
+        with patch.object(Path, 'stat', other_device):
+            self.assertEqual(runner.scratch_mount_point(scratch, 42), scratch)
+        self.assertEqual(seen, [scratch.parent])
 
     def test_preflight_rejects_other_internal_volume(self):
         with tempfile.TemporaryDirectory() as directory:

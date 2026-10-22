@@ -8086,10 +8086,11 @@ async fn macos_sql_start_reaches_launch_and_cleans_pre_gateway_failure() {
     );
     let result = MicroVmSession::start(fixture.spec, services).await;
     assert!(matches!(result, Err(Error::MicroVmFailed { stage: MicroVmStage::Boot, .. })));
-    let log = fixture.log.lock().expect("log");
-    assert!(log.contains(&"launch"));
-    assert!(!log.contains(&"issue"));
-    drop(log);
+    {
+        let log = fixture.log.lock().expect("log");
+        assert!(log.contains(&"launch"));
+        assert!(!log.contains(&"issue"));
+    }
     let records = sql.list_unsettled_microvms().await.expect("recorded session");
     assert_eq!(records.len(), 0);
     let record = sql.get_microvm_record_for_run(run_id).await.expect("session lookup");

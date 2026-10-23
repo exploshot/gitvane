@@ -229,6 +229,9 @@ text. Other backends record `boot_trace: null`.
 If a macOS launch fails after tracing begins, `<run>.failure.json` records
 `status: failed`, the typed `restore_failure`, and the boot trace. It does not
 contain start percentiles or count as an accepted measurement.
+If all cycles complete but warm restore acceptance fails, the same failure
+artifact contains the rejected measurement and its per-cycle traces and typed
+restore failure. It does not count as an accepted measurement.
 
 Preserve the test binary's
 build revision, signing mode, artifact provenance, host load and full command

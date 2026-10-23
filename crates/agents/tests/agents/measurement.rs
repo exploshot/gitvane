@@ -434,7 +434,7 @@ async fn default_live_cycles_record_cold_warm_spawn_teardown_and_residue() {
             }),
         }))
     };
-    let cold_only = measure_microvm(MeasurementSpec {
+    let mut cold_only = measure_microvm(MeasurementSpec {
         cycles: harness::DEFAULT_LIVE_CYCLES,
         host: &host,
         clock: Arc::new(FakeClock::new()),
@@ -450,6 +450,33 @@ async fn default_live_cycles_record_cold_warm_spawn_teardown_and_residue() {
         harness::require_warm_restores(&cold_only, harness::DEFAULT_LIVE_CYCLES),
         Err(MeasurementError::Invalid(_))
     ));
+    let restore_failure = agents::microvm::backend::RestoreFailureReason::ResumeFailed;
+    cold_only.cycles[1].restore_failure = Some(restore_failure);
+    cold_only.cycles[1].boot_trace = Some(agents::microvm::backend::BootTraceSnapshot {
+        events: vec![agents::microvm::backend::BootTraceEvent {
+            elapsed_ns: TICK_NANOS,
+            kind: agents::microvm::backend::BootTraceKind::VzRestoreCompleted {
+                failure: Some(restore_failure),
+            },
+        }],
+        truncated: false,
+    });
+    let rejection = harness::require_warm_restores(&cold_only, harness::DEFAULT_LIVE_CYCLES)
+        .expect_err("cold fallback must be rejected");
+    let diagnostic = harness::rejected_measurement_record(&cold_only, &rejection);
+    let json = serde_json::to_value(diagnostic).expect("rejected measurement JSON");
+    assert_eq!(json["status"], "failed");
+    assert_eq!(json["restore_failure"], "resume_failed");
+    assert_eq!(
+        json["measurement"]["cycles"].as_array().expect("cycles").len(),
+        harness::DEFAULT_LIVE_CYCLES
+    );
+    assert_eq!(json["measurement"]["cycles"][1]["restore_failure"], "resume_failed");
+    assert_eq!(
+        json["measurement"]["cycles"][1]["boot_trace"]["events"][0]["kind"]["vz_restore_completed"]
+            ["failure"],
+        "resume_failed"
+    );
 
     let failed_factory = |index: usize,
                           clock: Arc<dyn MeasurementClock>|

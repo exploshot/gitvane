@@ -941,6 +941,26 @@ pub fn failed_measurement_record(error: &MeasurementError) -> Option<FailedMeasu
     })
 }
 
+#[derive(Serialize)]
+pub struct RejectedMeasurementRecord<'a> {
+    pub status: &'static str,
+    pub error: String,
+    pub restore_failure: Option<RestoreFailureReason>,
+    pub measurement: &'a MeasurementRecord,
+}
+
+pub fn rejected_measurement_record<'a>(
+    record: &'a MeasurementRecord,
+    error: &MeasurementError,
+) -> RejectedMeasurementRecord<'a> {
+    RejectedMeasurementRecord {
+        status: "failed",
+        error: error.to_string(),
+        restore_failure: record.cycles.iter().skip(1).find_map(|cycle| cycle.restore_failure),
+        measurement: record,
+    }
+}
+
 pub trait SessionCycle: Send {
     fn run(&mut self) -> MeasurementFuture<'_, CycleTimings>;
     fn in_cycle_snapshot(&self) -> MeasurementResult<Option<ResourceSnapshot>>;

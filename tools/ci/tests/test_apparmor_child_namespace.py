@@ -11,6 +11,9 @@ GUI_LAUNCH = ROOT / 'crates/gitvane-core/src/agent_run_setup.rs'
 CLI_LAUNCH = ROOT / 'crates/cli/src/commands/preview.rs'
 SIDECAR_LAUNCH = ROOT / 'crates/workspace-runtime/src/agent_run_microvm.rs'
 BUNDLE = ROOT / 'src-tauri/tauri.linux.bundle.conf.json'
+AGENT_WORKTREES = ROOT / 'crates/git-engine/src/agent_worktrees.rs'
+PREVIEW = ROOT / 'crates/agents/src/microvm/preview.rs'
+LINUX_BACKEND = ROOT / 'crates/agents/src/microvm/linux.rs'
 
 
 def string_constant(source: str, name: str) -> str:
@@ -121,10 +124,34 @@ class AppArmorChildNamespaceTests(unittest.TestCase):
             '  mount options=(rw, make-rslave) -> /,',
             '  mount fstype=proc options=(rw, nosuid, nodev, noexec, relatime) proc -> /proc/,',
             '  mount options=(rw, bind) /proc/self/fd/ -> /proc/,',
-            '  mount options=(rw, rbind) /**/ -> /**/,',
+            '  mount options=(rw, rbind) /**/gitvane-agent-worktrees/*/checkout/ -> /**/gitvane-agent-worktrees/*/checkout/,',
+            '  mount options=(rw, rbind) /**/gitvane-preview-*/ -> /**/gitvane-preview-*/,',
+            '  mount options=(rw, rbind) /**/template-*/empty-share/ -> /**/template-*/empty-share/,',
             '  pivot_root /**/,',
             '  umount /,',
         ])
+
+    def test_recursive_bind_mounts_follow_share_directory_layouts(self):
+        profile = PROFILE.read_text()
+        bindings = re.findall(
+            r'^\s*mount options=\(rw, rbind\) (\S+) -> (\S+),$',
+            profile, re.MULTILINE)
+        self.assertEqual(len(bindings), 3)
+        self.assertEqual(string_constant(AGENT_WORKTREES.read_text(),
+                                         'AGENT_WORKTREE_DIRECTORY'), 'gitvane-agent-worktrees')
+        self.assertEqual(string_constant(AGENT_WORKTREES.read_text(),
+                                         'AGENT_CHECKOUT_DIRECTORY'), 'checkout')
+        self.assertEqual(string_constant(PREVIEW.read_text(),
+                                         'PREVIEW_SHARE_PREFIX'), 'gitvane-preview-')
+        self.assertEqual(string_constant(LINUX_BACKEND.read_text(),
+                                         'SNAPSHOT_SHARE'), 'empty-share')
+        for source, destination in bindings:
+            self.assertEqual(source, destination)
+        self.assertEqual({source for source, _ in bindings}, {
+            '/**/gitvane-agent-worktrees/*/checkout/',
+            '/**/gitvane-preview-*/',
+            '/**/template-*/empty-share/',
+        })
 
     def test_signal_and_ptrace_peers_are_only_bundled_profiles(self):
         profile = PROFILE.read_text()

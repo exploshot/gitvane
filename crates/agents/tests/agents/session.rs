@@ -119,6 +119,32 @@ fn native_session_connect_waits_for_guest_task_listener() {
     assert_eq!(attempts.load(Ordering::SeqCst), 3);
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn worker_teardown_cleans_retained_template_with_session_backend() {
+    use agents::microvm::session::stop_worker_with_backend_for_test;
+
+    let backend = || {
+        BackendHandle::from_driver(Box::new(DelayedTaskListener {
+            attempts: Arc::new(AtomicUsize::new(0)),
+            succeed_at: 0,
+        }))
+    };
+    let id = session_id();
+    let (called, report) = stop_worker_with_backend_for_test(&id, backend(), false);
+    assert!(called);
+    assert!(report.expect("clean teardown").residue.is_empty());
+
+    let (called, result) = stop_worker_with_backend_for_test(&id, backend(), true);
+    assert!(called);
+    let Error::MicroVmTeardown { residue, .. } = result.expect_err("retained actor residue") else {
+        panic!("teardown must report residue");
+    };
+    assert_eq!(residue.len(), 2);
+    assert!(residue.iter().any(|item| item.kind == ResidueKind::VmProcess));
+    assert!(residue.iter().any(|item| item.kind == ResidueKind::Overlay));
+}
+
 #[test]
 fn native_worker_connect_retries_listener_and_preserves_typed_failure() {
     let attempts = Arc::new(AtomicUsize::new(0));

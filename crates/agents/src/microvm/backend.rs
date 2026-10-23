@@ -83,6 +83,10 @@ pub enum TemplateCaptureIssue {
 pub enum RestoreFailureReason {
     InvalidStateFile,
     Framework { domain: shared_errors::VzErrorDomain, code: i64 },
+    DispatchTimeout,
+    DispatchDisconnected,
+    CallbackTimeout,
+    CallbackDisconnected,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -1274,6 +1278,14 @@ pub fn macos_template_cleanup_failure_for_test(
     expected_stage: MicroVmStage,
 ) -> Result<VmStartKind> {
     super::macos::template_cleanup_failure_for_test(session_id, stage, expected_stage)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_restore_completion_for_test(
+    session_id: &MicroVmSessionId,
+    scenario: Option<RestoreFailureReason>,
+) -> Result<(Option<RestoreFailureReason>, BootTraceSnapshot)> {
+    super::macos::restore_completion_for_test(session_id, scenario)
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]

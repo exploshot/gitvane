@@ -648,6 +648,125 @@ fn capture_cleanup_failure(
     }
 }
 
+fn receive_restore_completion(
+    call_rx: mpsc::Receiver<Result<()>>,
+    rx: mpsc::Receiver<(Option<RestoreFailureReason>, Instant)>,
+    started: Instant,
+    timeout: Duration,
+    boot_trace: &BootTrace,
+) -> Result<Option<RestoreFailureReason>> {
+    let (failure, completed_at) = match call_rx.recv_timeout(timeout) {
+        Ok(Ok(())) => match rx.recv_timeout(timeout.saturating_sub(started.elapsed())) {
+            Ok(result) => result,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                (Some(RestoreFailureReason::CallbackTimeout), Instant::now())
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                (Some(RestoreFailureReason::CallbackDisconnected), Instant::now())
+            }
+        },
+        Ok(Err(error)) => return Err(error),
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            (Some(RestoreFailureReason::DispatchTimeout), Instant::now())
+        }
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            (Some(RestoreFailureReason::DispatchDisconnected), Instant::now())
+        }
+    };
+    boot_trace.record_at(BootTraceKind::VzRestoreCompleted { failure }, completed_at)?;
+    Ok(failure)
+}
+
+fn send_restore_callback_result(
+    error: *mut NSError,
+    tx: &mpsc::SyncSender<(Option<RestoreFailureReason>, Instant)>,
+) {
+    let failure = if error.is_null() {
+        None
+    } else {
+        let error = unsafe { &*error };
+        Some(RestoreFailureReason::Framework {
+            domain: vz_error_domain(&error.domain().to_string()),
+            code: error.code() as i64,
+        })
+    };
+    let _ = tx.send((failure, Instant::now()));
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn restore_completion_for_test(
+    session_id: &MicroVmSessionId,
+    scenario: Option<RestoreFailureReason>,
+) -> Result<(Option<RestoreFailureReason>, BootTraceSnapshot)> {
+    let trace = BootTrace::new(Instant::now(), session_id.clone());
+    let (call_tx, call_rx) = mpsc::sync_channel(1);
+    let (callback_tx, callback_rx) = mpsc::sync_channel(1);
+    let mut call_tx = Some(call_tx);
+    let mut callback_tx = Some(callback_tx);
+    match scenario {
+        Some(RestoreFailureReason::DispatchTimeout) => {}
+        Some(RestoreFailureReason::DispatchDisconnected) => call_tx = None,
+        Some(RestoreFailureReason::CallbackTimeout) => {
+            call_tx
+                .as_ref()
+                .ok_or_else(|| failure(MicroVmStage::Boot, session_id))?
+                .send(Ok(()))
+                .map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+        }
+        Some(RestoreFailureReason::CallbackDisconnected) => {
+            call_tx
+                .as_ref()
+                .ok_or_else(|| failure(MicroVmStage::Boot, session_id))?
+                .send(Ok(()))
+                .map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+            callback_tx = None;
+        }
+        Some(RestoreFailureReason::Framework { domain, code }) => {
+            call_tx
+                .as_ref()
+                .ok_or_else(|| failure(MicroVmStage::Boot, session_id))?
+                .send(Ok(()))
+                .map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+            let name = match domain {
+                VzErrorDomain::Virtualization => "VZErrorDomain",
+                VzErrorDomain::Cocoa => "NSCocoaErrorDomain",
+                VzErrorDomain::Posix => "NSPOSIXErrorDomain",
+                VzErrorDomain::Other => "OtherErrorDomain",
+            };
+            let error = unsafe {
+                NSError::errorWithDomain_code_userInfo(
+                    &NSString::from_str(name),
+                    code as isize,
+                    None,
+                )
+            };
+            send_restore_callback_result(
+                &*error as *const NSError as *mut NSError,
+                callback_tx.as_ref().ok_or_else(|| failure(MicroVmStage::Boot, session_id))?,
+            );
+        }
+        None => {
+            call_tx
+                .as_ref()
+                .ok_or_else(|| failure(MicroVmStage::Boot, session_id))?
+                .send(Ok(()))
+                .map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+            send_restore_callback_result(
+                std::ptr::null_mut(),
+                callback_tx.as_ref().ok_or_else(|| failure(MicroVmStage::Boot, session_id))?,
+            );
+        }
+        Some(RestoreFailureReason::InvalidStateFile) => {
+            return Err(failure(MicroVmStage::Boot, session_id));
+        }
+    }
+    let result =
+        receive_restore_completion(call_rx, callback_rx, Instant::now(), Duration::ZERO, &trace)?;
+    drop(call_tx);
+    drop(callback_tx);
+    Ok((result, trace.snapshot()?))
+}
+
 #[cfg(feature = "test-support")]
 pub(crate) fn template_cleanup_failure_for_test(
     session_id: &MicroVmSessionId,
@@ -1266,16 +1385,7 @@ impl VzActor {
         self.queue.exec_async(move || {
             let vm = unsafe { &*(pointer as *const Retained<VZVirtualMachine>) };
             let block = RcBlock::new(move |error: *mut NSError| {
-                let failure = if error.is_null() {
-                    None
-                } else {
-                    let error = unsafe { &*error };
-                    Some(RestoreFailureReason::Framework {
-                        domain: vz_error_domain(&error.domain().to_string()),
-                        code: error.code() as i64,
-                    })
-                };
-                let _ = tx.send((failure, Instant::now()));
+                send_restore_callback_result(error, &tx);
             });
             if let Err(error) = trace.record(BootTraceKind::VzRestoreCalled) {
                 let _ = call_tx.send(Err(error));
@@ -1284,13 +1394,8 @@ impl VzActor {
             unsafe { vm.restoreMachineStateFromURL_completionHandler(&url, &block) };
             let _ = call_tx.send(Ok(()));
         });
-        call_rx
-            .recv_timeout(BOOT_TIMEOUT)
-            .map_err(|_| failure(MicroVmStage::Boot, &self.session_id))??;
-        let (failure, completed_at) = rx
-            .recv_timeout(BOOT_TIMEOUT.saturating_sub(started.elapsed()))
-            .map_err(|_| failure(MicroVmStage::Boot, &self.session_id))?;
-        self.boot_trace.record_at(BootTraceKind::VzRestoreCompleted { failure }, completed_at)?;
+        let failure =
+            receive_restore_completion(call_rx, rx, started, BOOT_TIMEOUT, &self.boot_trace)?;
         if failure.is_some() {
             return Ok(failure);
         }

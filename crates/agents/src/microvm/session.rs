@@ -721,6 +721,22 @@ fn stop_worker_state(
     id: &MicroVmSessionId,
     grace: Duration,
 ) -> Result<TeardownReport> {
+    #[cfg(target_os = "macos")]
+    {
+        stop_worker_state_with_cleanup(state, id, grace, super::backend::stop_failed_macos_boot)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        stop_worker_state_with_cleanup(state, id, grace)
+    }
+}
+
+fn stop_worker_state_with_cleanup(
+    state: &Arc<Mutex<WorkerVmState>>,
+    id: &MicroVmSessionId,
+    grace: Duration,
+    #[cfg(target_os = "macos")] cleanup: impl Fn(&MicroVmSessionId) -> Result<bool>,
+) -> Result<TeardownReport> {
     let (backend, guest_residue, attempted_launch) = {
         let state = lock(state, id)?;
         if state.cleaned {
@@ -732,16 +748,8 @@ fn stop_worker_state(
         }
         (state.backend.as_ref().cloned(), state.guest_residue, state.attempted_launch)
     };
+    #[cfg(not(target_os = "macos"))]
     if attempted_launch && backend.is_none() {
-        #[cfg(target_os = "macos")]
-        super::backend::stop_failed_macos_boot(id).map_err(|_| Error::MicroVmTeardown {
-            session_id: id.clone(),
-            residue: vec![
-                residue_item(ResidueKind::VmProcess, id),
-                residue_item(ResidueKind::Overlay, id),
-            ],
-        })?;
-        #[cfg(not(target_os = "macos"))]
         return Err(Error::MicroVmTeardown {
             session_id: id.clone(),
             residue: vec![residue_item(ResidueKind::VmProcess, id)],
@@ -758,6 +766,16 @@ fn stop_worker_state(
             return Err(error);
         }
         lock(state, id)?.backend = None;
+    }
+    #[cfg(target_os = "macos")]
+    if attempted_launch {
+        cleanup(id).map_err(|_| Error::MicroVmTeardown {
+            session_id: id.clone(),
+            residue: vec![
+                residue_item(ResidueKind::VmProcess, id),
+                residue_item(ResidueKind::Overlay, id),
+            ],
+        })?;
     }
     let scratch = { lock(state, id)?.scratch.take() };
     let mut residue = if lock(state, id)?.scratch_usage_failed {
@@ -798,6 +816,37 @@ pub fn stop_failed_worker_launch_for_test(scratch: ScratchLayer) -> Result<Teard
         guest_residue: false,
     }));
     stop_worker_state(&state, &id, DEFAULT_STOP_GRACE)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn stop_worker_with_backend_for_test(
+    id: &MicroVmSessionId,
+    backend: BackendHandle,
+    cleanup_fails: bool,
+) -> (bool, Result<TeardownReport>) {
+    let state = Arc::new(Mutex::new(WorkerVmState {
+        backend: Some(Arc::new(backend)),
+        scratch: None,
+        scratch_used_bytes: None,
+        scratch_usage_failed: false,
+        attempted_launch: true,
+        cleaned: false,
+        guest_residue: false,
+    }));
+    let called = AtomicBool::new(false);
+    let result = stop_worker_state_with_cleanup(&state, id, DEFAULT_STOP_GRACE, |session_id| {
+        called.store(true, Ordering::SeqCst);
+        if cleanup_fails {
+            Err(Error::MicroVmFailed {
+                stage: MicroVmStage::Stop,
+                session_id: session_id.clone(),
+                cause: None,
+            })
+        } else {
+            Ok(true)
+        }
+    });
+    (called.load(Ordering::SeqCst), result)
 }
 
 #[derive(Clone, Copy)]

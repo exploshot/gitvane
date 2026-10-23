@@ -460,6 +460,44 @@ fn restore_failure_reason_is_typed_in_trace_and_record_projection() {
         .is_null());
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn restore_callback_and_receive_failures_reach_record_projection() {
+    use agents::microvm::backend::{RestoreFailureReason, macos_restore_completion_for_test};
+    use shared_errors::{MicroVmSessionId, VzErrorDomain};
+
+    let source = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/microvm/macos.rs"));
+    assert!(source.contains("send_restore_callback_result(error, &tx);"));
+    assert!(source.contains(
+        "receive_restore_completion(call_rx, rx, started, BOOT_TIMEOUT, &self.boot_trace)"
+    ));
+
+    let id = MicroVmSessionId::try_from("measurement-restore".to_owned()).expect("session id");
+    let scenarios = [
+        None,
+        Some(RestoreFailureReason::Framework { domain: VzErrorDomain::Virtualization, code: 2 }),
+        Some(RestoreFailureReason::DispatchTimeout),
+        Some(RestoreFailureReason::DispatchDisconnected),
+        Some(RestoreFailureReason::CallbackTimeout),
+        Some(RestoreFailureReason::CallbackDisconnected),
+    ];
+    let mut observed = 0;
+    for expected in scenarios {
+        let (actual, trace) =
+            macos_restore_completion_for_test(&id, expected).expect("restore callback result");
+        assert_eq!(actual, expected);
+        assert_eq!(harness::restore_failure_from_trace(&trace), expected);
+        assert_eq!(trace.events.len(), 1);
+        assert!(matches!(
+            trace.events[0].kind,
+            agents::microvm::backend::BootTraceKind::VzRestoreCompleted { failure }
+                if failure == expected
+        ));
+        observed += 1;
+    }
+    assert_eq!(observed, 6);
+}
+
 #[tokio::test]
 async fn new_resource_after_teardown_rejects_record() {
     let host = FakeHost { refusal: None };

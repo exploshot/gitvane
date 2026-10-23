@@ -1297,6 +1297,15 @@ fn macos_template_cleanup_failures_are_capture_fallbacks() {
     };
 
     let session_id = MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session id");
+    let source = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/microvm/macos.rs"));
+    let ensure = source
+        .split_once("fn ensure_template(")
+        .expect("template production path")
+        .1
+        .split_once("\n    fn operate(")
+        .expect("template production boundary")
+        .0;
+    assert_eq!(ensure.matches("return capture_cleanup_failure(").count(), 2);
     assert_eq!(
         macos_template_cleanup_failure_for_test(
             &session_id,

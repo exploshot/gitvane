@@ -139,6 +139,8 @@ let
   kernelArchConfig = pkgs.writeText "gitvane-guest-kernel-arch.config" (
     if system == "x86_64-linux" then ''
       CONFIG_HYPERVISOR_GUEST=y
+      CONFIG_PARAVIRT=y
+      CONFIG_KVM_GUEST=y
       CONFIG_PVH=y
       CONFIG_SERIAL_8250=y
       CONFIG_SERIAL_8250_CONSOLE=y

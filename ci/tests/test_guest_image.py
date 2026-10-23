@@ -361,6 +361,17 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('python3 ${./verify-guest-kernel.py} "$out/base/kernel"', source)
         self.assertIn("printf '+pids +memory' > /sys/fs/cgroup/cgroup.subtree_control", source)
 
+    def test_x86_guest_requires_paravirtual_clock(self):
+        source = DEFINITION.read_text()
+        branches = re.findall(
+            r'if system == "x86_64-linux" then \'\'(.*?)\'\' else \'\'',
+            source, re.DOTALL)
+        self.assertEqual(len(branches), 1)
+        required = ('CONFIG_HYPERVISOR_GUEST=y', 'CONFIG_PARAVIRT=y', 'CONFIG_KVM_GUEST=y')
+        self.assertEqual(len(required), 3)
+        for option in required:
+            self.assertIn(option, branches[0])
+
     def test_lint_commands_execute_from_the_assembled_layers(self):
         source = DEFINITION.read_text()
         smoke = LINT_SMOKE.read_text()

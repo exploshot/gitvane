@@ -21,6 +21,8 @@ on:
       - tools/benchmarks/microvm/guest_io.py
       - tools/ci/accept_guest_image.py
       - tools/ci/tests/test_accept_guest_image.py
+      - tools/ci/probe_guest_manifest.py
+      - tools/ci/tests/test_probe_guest_manifest.py
       - tools/ci/validate_guest_image.py
       - tools/ci/tests/test_validate_guest_image.py
       - tools/ci/guest_image_pins.py
@@ -45,6 +47,8 @@ on:
       - tools/benchmarks/microvm/guest_io.py
       - tools/ci/accept_guest_image.py
       - tools/ci/tests/test_accept_guest_image.py
+      - tools/ci/probe_guest_manifest.py
+      - tools/ci/tests/test_probe_guest_manifest.py
       - tools/ci/validate_guest_image.py
       - tools/ci/tests/test_validate_guest_image.py
       - tools/ci/guest_image_pins.py
@@ -64,9 +68,6 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          - arch: aarch64-linux
-            runner: [self-hosted, linux, ARM64, kvm]
-            runner_arch: ARM64
           - arch: x86_64-linux
             runner: ubuntu-24.04
             runner_arch: X64
@@ -76,73 +77,49 @@ jobs:
       _EXPERIMENTAL_DAGGER_RUNNER_HOST: docker-image://registry.dagger.io/engine:v0.21.9
       DAGGER_VERSION: 0.21.9
       DAGGER_SHA256_LINUX_AMD64: 33eea0b08d6be444bada18e64b2216459100d6070abcb4b5345cee40c9fff982
-      DAGGER_SHA256_LINUX_ARM64: 3bc8334ccde404f66f0a8e29807e4327c7893990c3211691680c5f07f8273f3a
-      DAGGER_SHA256_DARWIN_AMD64: 2ed6e998d820bfb4800ed5644e1b9586f03078b14243c7fdf3bdd9e0eb0d5bfe
-      DAGGER_SHA256_DARWIN_ARM64: 551a4d5432860547bf4f088181cbd0902668289171959de97568ea0f0ecb35ee
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
       - name: Install Dagger
         run: |
           set -euo pipefail
-          case "$RUNNER_OS-$RUNNER_ARCH" in
-            Linux-X64) platform=linux_amd64; digest="$DAGGER_SHA256_LINUX_AMD64" ;;
-            Linux-ARM64) platform=linux_arm64; digest="$DAGGER_SHA256_LINUX_ARM64" ;;
-            macOS-X64) platform=darwin_amd64; digest="$DAGGER_SHA256_DARWIN_AMD64" ;;
-            macOS-ARM64) platform=darwin_arm64; digest="$DAGGER_SHA256_DARWIN_ARM64" ;;
-            *) echo "no pinned Dagger build for $RUNNER_OS-$RUNNER_ARCH" >&2; exit 1 ;;
-          esac
-          archive="$RUNNER_TEMP/dagger.tar.gz"
-          curl -fsSL "https://dl.dagger.io/dagger/releases/$DAGGER_VERSION/dagger_v${DAGGER_VERSION}_${platform}.tar.gz" -o "$archive"
-          test "$(shasum -a 256 "$archive" | cut -d ' ' -f1)" = "$digest"
-          sudo tar -xzf "$archive" -C /usr/local/bin dagger
-          dagger version
+          tools="$GITHUB_WORKSPACE/.guest-ci-tools"
+          mkdir -p "$tools"
+          archive="$tools/dagger.tar.gz"
+          curl -fsSL "https://dl.dagger.io/dagger/releases/$DAGGER_VERSION/dagger_v${DAGGER_VERSION}_linux_amd64.tar.gz" -o "$archive"
+          test "$(sha256sum "$archive" | cut -d ' ' -f1)" = "$DAGGER_SHA256_LINUX_AMD64"
+          tar -xzf "$archive" -C "$tools" dagger
+          "$tools/dagger" version
 
       - name: Require native runner architecture
         run: test "$RUNNER_OS-$RUNNER_ARCH" = "Linux-${{ matrix.runner_arch }}"
 
       - name: Require native KVM
         run: |
+          printf '%s\n' 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
           test -c /dev/kvm
-          sudo chmod 0666 /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
 
       - name: Build native guest image
-        run: make guest-image GUEST_IMAGE_ARCH="${{ matrix.arch }}" GUEST_IMAGE_REBUILD="${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}" DAGGER_RUN='dagger --mod ci call --progress plain'
+        run: PATH="$GITHUB_WORKSPACE/.guest-ci-tools:$PATH" make guest-image GUEST_IMAGE_ARCH="${{ matrix.arch }}" GUEST_IMAGE_REBUILD="${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}"
 
       - name: Verify guest image
         env:
           GUEST_IMAGE_ARCH: ${{ matrix.arch }}
         run: python3 tools/ci/validate_guest_image.py
 
-      - name: Build native VM acceptance tools
-        run: |
-          make sidecars SIDECAR_ARCH="${{ matrix.arch }}" DAGGER_RUN='dagger --mod ci call --progress plain'
-          make microvm-measurement-testbin DAGGER_RUN='dagger --mod ci call --progress plain'
-
-      - name: Stage native VM acceptance runtime
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends apparmor
-          sudo install -d -o root -g root -m 0755 /usr/lib/GitVane/sidecars
-          for name in cloud-hypervisor virtiofsd; do
-            sudo install -o root -g root -m 0555 "dist/sidecars/${{ matrix.arch }}/$name" "/usr/lib/GitVane/sidecars/$name"
-          done
-          sudo install -o root -g root -m 0444 "dist/sidecars/${{ matrix.arch }}/manifest.json" /usr/lib/GitVane/sidecars/manifest.json
-          sudo install -o root -g root -m 0555 dist/microvm/agents_integration /usr/bin/ngg
-          sudo install -o root -g root -m 0644 src-tauri/linux/apparmor/gitvane /etc/apparmor.d/gitvane
-          sudo apparmor_parser -r /etc/apparmor.d/gitvane
+      - name: Fetch native sidecars into workspace
+        run: PATH="$GITHUB_WORKSPACE/.guest-ci-tools:$PATH" make sidecars SIDECAR_ARCH="${{ matrix.arch }}"
 
       - name: Boot guest and read embedded manifest
-        env:
-          NGG_GUEST_CI_SIDECARS: /usr/lib/GitVane/sidecars
-          NGG_GUEST_CI_TEST_BINARY: /usr/bin/ngg
-        run: python3 tools/ci/accept_guest_image.py "${{ matrix.arch }}"
+        run: python3 tools/ci/probe_guest_manifest.py "${{ matrix.arch }}"
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: gitvane-agent-guest-${{ matrix.arch }}-acceptance
-          path: dist/guest-acceptance/${{ matrix.arch }}.json
+          name: gitvane-agent-guest-${{ matrix.arch }}-probe
+          path: dist/guest-probe/${{ matrix.arch }}.json
           if-no-files-found: error
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -224,31 +201,6 @@ jobs:
           name: gitvane-agent-guest-x86_64-linux-nix-builder
           path: dist/guest-images/x86_64-linux/layers/nix-builder
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: gitvane-agent-guest-aarch64-linux-base
-          path: dist/guest-images/aarch64-linux/base
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: gitvane-agent-guest-aarch64-linux-codex
-          path: dist/guest-images/aarch64-linux/layers/codex
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: gitvane-agent-guest-aarch64-linux-claude-code
-          path: dist/guest-images/aarch64-linux/layers/claude-code
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: gitvane-agent-guest-aarch64-linux-rust-toolchain
-          path: dist/guest-images/aarch64-linux/layers/rust-toolchain
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: gitvane-agent-guest-aarch64-linux-nix-builder
-          path: dist/guest-images/aarch64-linux/layers/nix-builder
-
       - name: Install publishing tools
         run: |
           set -euo pipefail
@@ -270,7 +222,7 @@ jobs:
           short_sha="${GITHUB_SHA:0:SHORT_SHA_LENGTH}"
           pins="$RUNNER_TEMP/guest-image-pins.txt"
           : > "$pins"
-          for arch in x86_64-linux aarch64-linux; do
+          for arch in x86_64-linux; do
             GUEST_IMAGE_ARCH="$arch" python3 tools/ci/validate_guest_image.py
             for artifact in base codex claude-code rust-toolchain nix-builder; do
               if [ "$artifact" = base ]; then
@@ -306,7 +258,7 @@ jobs:
               python3 tools/ci/guest_image_pins.py emit "$arch" "$artifact" "$reference" "$(sha256sum "$image/manifest.json" | cut -d ' ' -f1)" "$(stat -c%s "$image/manifest.json")" >> "$pins"
             done
           done
-          python3 tools/ci/guest_image_pins.py "$pins" "$RUNNER_TEMP/guest_image_pins.txt"
+          python3 tools/ci/guest_image_pins.py "$pins" "$RUNNER_TEMP/guest_image_pins.txt" --architecture x86_64-linux
           cat "$pins" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

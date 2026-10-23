@@ -363,6 +363,15 @@ let
     step services
     exec ${busybox}/sbin/init
   '';
+  manifestProbe = pkgs.writeScript "gitvane-manifest-probe" ''
+    #!${busybox}/bin/sh
+    set -eu
+    ${busybox}/bin/mount -t devtmpfs devtmpfs /dev
+    exec </dev/console >/dev/console 2>&1
+    printf 'GITVANE_MANIFEST='
+    ${busybox}/bin/cat /etc/gitvane/guest-manifest.json
+    ${busybox}/bin/poweroff -f
+  '';
   startService = pkgs.writeScript "gitvane-start-service" ''
     #!${busybox}/bin/sh
     name="$1"
@@ -408,6 +417,8 @@ pkgs.stdenvNoCC.mkDerivation {
     cp ${./egress-timeouts.json} root/etc/gitvane/egress-timeouts.json
     cp ${init} root/init
     chmod 0555 root/init
+    cp ${manifestProbe} root/etc/gitvane/manifest-probe
+    chmod 0555 root/etc/gitvane/manifest-probe
     cp ${runtimeMount} root/etc/gitvane/runtime-mount
     chmod 0555 root/etc/gitvane/runtime-mount
     cp ${startService} root/etc/gitvane/start-service

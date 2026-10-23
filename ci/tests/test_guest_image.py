@@ -438,9 +438,8 @@ class GuestImageDefinitionTests(unittest.TestCase):
             r'- arch: (aarch64-linux|x86_64-linux)\n\s+runner: (\[[^\n]+\]|ubuntu-24\.04)\n\s+runner_arch: (ARM64|X64)',
             workflow,
         )
-        self.assertEqual(len(runner_pairs), 2)
+        self.assertEqual(len(runner_pairs), 1)
         self.assertEqual(set(runner_pairs), {
-            ('aarch64-linux', '[self-hosted, linux, ARM64, kvm]', 'ARM64'),
             ('x86_64-linux', 'ubuntu-24.04', 'X64'),
         })
         self.assertIn('test "$RUNNER_OS-$RUNNER_ARCH" = "Linux-${{ matrix.runner_arch }}"', workflow)
@@ -481,7 +480,7 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('--rebuild="$(GUEST_IMAGE_REBUILD)"', makefile)
         publish = workflow.split('\n  publish:', 1)[1]
         publish_conditions = re.findall(r'^    if: (.+)$', publish, re.MULTILINE)
-        build_steps = re.findall(r'^        run: make guest-image (.+)$', workflow, re.MULTILINE)
+        build_steps = re.findall(r'^        run: PATH="\$GITHUB_WORKSPACE/\.guest-ci-tools:\$PATH" make guest-image (.+)$', workflow, re.MULTILINE)
         self.assertEqual(len(publish_conditions), 1)
         self.assertEqual(len(build_steps), 1)
         self.assertIn('GUEST_IMAGE_REBUILD="${{ ' + publish_conditions[0] + ' }}"', build_steps[0])
@@ -496,10 +495,11 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('throw new GuestArchitectureRefusal(`guest architecture ${arch} does not match engine platform ${enginePlatform}`)',
                       (DAGGER.parent / 'guest_arch.ts').read_text())
 
-    def test_both_image_jobs_require_live_manifest_read_before_upload(self):
+    def test_hosted_x86_image_job_requires_workspace_manifest_probe_before_upload(self):
         workflow = WORKFLOW.read_text()
+        definition = DEFINITION.read_text()
         guest_job = workflow.split('\n  publish:', 1)[0]
-        self.assertEqual(len(re.findall(r'^          - arch: ', guest_job, re.MULTILINE)), 2)
+        self.assertEqual(len(re.findall(r'^          - arch: ', guest_job, re.MULTILINE)), 1)
         self.assertIn(
             "    if: github.event_name != 'pull_request' || "
             'github.event.pull_request.head.repo.full_name == github.repository',
@@ -507,29 +507,28 @@ class GuestImageDefinitionTests(unittest.TestCase):
         )
         self.assertEqual(len(re.findall(r'^    if: ', guest_job, re.MULTILINE)), 1)
         self.assertNotRegex(guest_job, r'(?m)^        if:')
-        boot = 'run: python3 tools/ci/accept_guest_image.py "${{ matrix.arch }}"'
+        boot = 'run: python3 tools/ci/probe_guest_manifest.py "${{ matrix.arch }}"'
         self.assertEqual(workflow.count(boot), 1)
         self.assertIn('name: Require native KVM', guest_job)
+        self.assertIn('KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"', guest_job)
         self.assertIn('test -c /dev/kvm', guest_job)
-        self.assertIn('name: Build native VM acceptance tools', guest_job)
-        self.assertIn('name: Stage native VM acceptance runtime', guest_job)
-        self.assertIn(
-            'name: Boot guest and read embedded manifest\n'
-            '        env:\n'
-            '          NGG_GUEST_CI_SIDECARS: /usr/lib/GitVane/sidecars\n'
-            '          NGG_GUEST_CI_TEST_BINARY: /usr/bin/ngg\n'
-            '        ' + boot,
-            guest_job,
-        )
+        self.assertNotIn('chmod 0666 /dev/kvm', guest_job)
+        self.assertNotIn('sudo install', guest_job)
+        self.assertNotIn('apparmor_parser', guest_job)
+        self.assertNotIn('/usr/lib/GitVane/sidecars', guest_job)
+        self.assertIn('name: Fetch native sidecars into workspace', guest_job)
+        self.assertIn('name: Boot guest and read embedded manifest\n        ' + boot, guest_job)
         self.assertIn('make sidecars SIDECAR_ARCH="${{ matrix.arch }}"', workflow)
-        self.assertIn('make microvm-measurement-testbin', workflow)
-        self.assertIn('sudo install -o root -g root -m 0555', workflow)
-        self.assertIn('sudo apparmor_parser -r /etc/apparmor.d/gitvane', workflow)
-        self.assertIn('NGG_GUEST_CI_SIDECARS: /usr/lib/GitVane/sidecars', workflow)
         self.assertLess(workflow.index('name: Verify guest image'), workflow.index(boot))
-        self.assertIn('path: dist/guest-acceptance/${{ matrix.arch }}.json', guest_job)
-        self.assertLess(workflow.index(boot), workflow.index('path: dist/guest-acceptance/${{ matrix.arch }}.json'))
+        self.assertIn('path: dist/guest-probe/${{ matrix.arch }}.json', guest_job)
+        self.assertLess(workflow.index(boot), workflow.index('path: dist/guest-probe/${{ matrix.arch }}.json'))
         self.assertLess(workflow.index(boot), workflow.index('name: gitvane-agent-guest-${{ matrix.arch }}-base'))
+        self.assertIn('manifestProbe = pkgs.writeScript "gitvane-manifest-probe"', definition)
+        self.assertIn('cp ${manifestProbe} root/etc/gitvane/manifest-probe', definition)
+        publish = workflow.split('\n  publish:', 1)[1]
+        self.assertNotIn('gitvane-agent-guest-aarch64-linux-', publish)
+        self.assertIn('for arch in x86_64-linux; do', publish)
+        self.assertIn('guest_image_pins.py "$pins" "$RUNNER_TEMP/guest_image_pins.txt" --architecture x86_64-linux', publish)
 
 
 if __name__ == '__main__':

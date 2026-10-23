@@ -570,10 +570,10 @@ where
 {
     let entry = cache.entry(key, session_id)?;
     let mut cached = entry.lock().map_err(|_| failure(MicroVmStage::Boot, session_id))?;
-    if let Some(reason) = *cached {
-        if !snapshot_present(snapshot)? {
-            return Ok(TemplateState::Fallback(reason));
-        }
+    if let Some(reason) = *cached
+        && !snapshot_present(snapshot)?
+    {
+        return Ok(TemplateState::Fallback(reason));
     }
     let template = build()?;
     *cached = if let TemplateState::Fallback(

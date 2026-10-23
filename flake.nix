@@ -110,12 +110,6 @@
             agent-guest-image = import ./nix/agent-guest-image.nix {
               inherit pkgs pkgsUnstable rustToolchain system;
               nixpkgsRevision = nixpkgs.rev;
-              ptraceSmoke = true;
-            };
-            agent-guest-image-emulated = import ./nix/agent-guest-image.nix {
-              inherit pkgs pkgsUnstable rustToolchain system;
-              nixpkgsRevision = nixpkgs.rev;
-              ptraceSmoke = false;
             };
             guest-image-report-python = pkgs.python3;
             cloud-hypervisor-sidecar = import ./nix/agent-sidecars.nix {

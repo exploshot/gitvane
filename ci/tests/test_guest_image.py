@@ -402,8 +402,8 @@ class GuestImageDefinitionTests(unittest.TestCase):
     def test_dagger_build_uses_native_engine_architecture(self):
         source = DAGGER.read_text()
         self.assertNotIn("withExec(['uname', '-m'])", source)
-        self.assertIn('selectGuestArchitecture(requestedArch, enginePlatform)', source)
-        self.assertIn('guestImagePackage(arch, enginePlatform)', source)
+        self.assertIn('selectNativeGuestArchitecture(requestedArch, enginePlatform)', source)
+        self.assertIn('const imagePackage = NATIVE_GUEST_IMAGE_PACKAGE', source)
         self.assertIn('.#packages.${arch}.${imagePackage}', source)
 
         self.assertIn('dag.container({ platform: GUEST_ARCHITECTURES[arch] as Platform })', source)
@@ -421,6 +421,17 @@ class GuestImageDefinitionTests(unittest.TestCase):
         workflow = WORKFLOW.read_text()
         self.assertIn('python3 tools/ci/validate_guest_image.py', workflow)
         self.assertIn('tools/ci/validate_guest_image.py', workflow)
+        self.assertIn('runs-on: ${{ matrix.runner }}', workflow)
+        runner_pairs = re.findall(
+            r'- arch: (aarch64-linux|x86_64-linux)\n\s+runner: (ubuntu-24\.04(?:-arm)?)\n\s+runner_arch: (ARM64|X64)',
+            workflow,
+        )
+        self.assertEqual(len(runner_pairs), 2)
+        self.assertEqual(set(runner_pairs), {
+            ('aarch64-linux', 'ubuntu-24.04-arm', 'ARM64'),
+            ('x86_64-linux', 'ubuntu-24.04', 'X64'),
+        })
+        self.assertIn('test "$RUNNER_OS-$RUNNER_ARCH" = "Linux-${{ matrix.runner_arch }}"', workflow)
 
     def test_dagger_image_and_report_closures_use_locked_binary_cache(self):
         source = DAGGER.read_text()
@@ -462,15 +473,15 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertEqual(len(build_steps), 1)
         self.assertIn('GUEST_IMAGE_REBUILD="${{ ' + publish_conditions[0] + ' }}"', build_steps[0])
 
-    def test_ptrace_smoke_runs_only_on_native_builds(self):
+    def test_ptrace_smoke_runs_on_both_native_builds(self):
         flake = FLAKE.read_text()
         definition = DEFINITION.read_text()
-        arch = (DAGGER.parent / 'guest_arch.ts').read_text()
-        self.assertIn('ptraceSmoke = true;', flake)
-        self.assertIn('ptraceSmoke = false;', flake)
-        self.assertIn('lib.optional ptraceSmoke pkgs.proot', definition)
-        self.assertIn('${lib.optionalString ptraceSmoke', definition)
-        self.assertIn("GUEST_ARCHITECTURES[arch] === enginePlatform ? NATIVE_GUEST_IMAGE_PACKAGE : EMULATED_GUEST_IMAGE_PACKAGE", arch)
+        self.assertNotIn('agent-guest-image-emulated', flake)
+        self.assertIn('nativeBuildInputs = [ pkgs.squashfsTools pkgs.python3 pkgs.proot ];', definition)
+        self.assertNotIn('ptraceSmoke', definition)
+        self.assertIn('${busybox}/bin/sh ${./guest-lint-smoke.sh}', definition)
+        self.assertIn('throw new GuestArchitectureRefusal(`guest architecture ${arch} does not match engine platform ${enginePlatform}`)',
+                      (DAGGER.parent / 'guest_arch.ts').read_text())
 
 
 if __name__ == '__main__':

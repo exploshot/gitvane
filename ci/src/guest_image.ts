@@ -1,5 +1,5 @@
 import { CacheSharingMode, Directory, type Platform, dag } from '@dagger.io/dagger'
-import { GUEST_ARCHITECTURES, guestImagePackage, selectGuestArchitecture } from './guest_arch.js'
+import { GUEST_ARCHITECTURES, NATIVE_GUEST_IMAGE_PACKAGE, selectNativeGuestArchitecture } from './guest_arch.js'
 
 const NIX_IMAGE = 'nixos/nix:2.31.2@sha256:29fc5fe207f159ceb0143c25c19c774062fee02ce5eda118f3067547b3054894'
 const GUEST_SOURCE = ['flake.nix', 'flake.lock', 'rust-toolchain.toml', 'nix/**']
@@ -20,8 +20,8 @@ const EXPECTED_LAYERS = 4
 
 export async function guestImage(source: Directory, requestedArch: string, rebuild: boolean): Promise<Directory> {
   const enginePlatform = await dag.defaultPlatform()
-  const arch = selectGuestArchitecture(requestedArch, enginePlatform)
-  const imagePackage = guestImagePackage(arch, enginePlatform)
+  const arch = selectNativeGuestArchitecture(requestedArch, enginePlatform)
+  const imagePackage = NATIVE_GUEST_IMAGE_PACKAGE
   return dag.container({ platform: GUEST_ARCHITECTURES[arch] as Platform })
     .from(NIX_IMAGE)
     .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: GUEST_SOURCE }))

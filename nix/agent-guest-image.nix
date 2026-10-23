@@ -1,4 +1,4 @@
-{ pkgs, pkgsUnstable, rustToolchain, system, nixpkgsRevision, ptraceSmoke }:
+{ pkgs, pkgsUnstable, rustToolchain, system, nixpkgsRevision }:
 
 let
   lib = pkgs.lib;
@@ -381,7 +381,7 @@ pkgs.stdenvNoCC.mkDerivation {
   pname = "gitvane-agent-guest-image";
   version = "2";
   dontUnpack = true;
-  nativeBuildInputs = [ pkgs.squashfsTools pkgs.python3 ] ++ lib.optional ptraceSmoke pkgs.proot;
+  nativeBuildInputs = [ pkgs.squashfsTools pkgs.python3 pkgs.proot ];
   buildPhase = ''
     export LC_ALL=C
     for fragment in ${kernelCommonConfig} ${kernelArchConfig}; do
@@ -488,7 +488,6 @@ PY
     cmp guest-manifest.json extracted-manifest.json
     unsquashfs -cat rootfs.squashfs etc/inittab > extracted-inittab
     cmp root/etc/inittab extracted-inittab
-    ${lib.optionalString ptraceSmoke ''
     mkdir -p smoke-root
     cp -a root/. smoke-root/
     mkdir -p smoke-root/run/gitvane/layers/codex smoke-root/run/gitvane/layers/claude-code smoke-root/run/gitvane/layers/rust-toolchain smoke-root/run/gitvane/layers/nix-builder
@@ -498,7 +497,6 @@ PY
       fi
     done
     ${busybox}/bin/sh ${./guest-lint-smoke.sh}
-    ''}
     python3 - root rootfs.squashfs <<'PY' > size-report.json
 import json
 import pathlib

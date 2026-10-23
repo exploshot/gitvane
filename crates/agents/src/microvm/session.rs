@@ -526,7 +526,7 @@ impl ContainedWorkerBackend for MicroVmWorkerBackend {
             let state = lock(&self.sessions, &id)?.get(&id).cloned();
             let report = match state {
                 Some(state) => stop_worker_state(&state, &id, DEFAULT_STOP_GRACE)?,
-                None => empty_worker_report(id.clone(), None),
+                None => empty_worker_report(id.clone(), ScratchUsage::NotMeasured),
             };
             if clean(&report) {
                 let _removed = lock(&self.sessions, &id)?.remove(&id);

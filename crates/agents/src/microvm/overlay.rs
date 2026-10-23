@@ -1,6 +1,4 @@
 #[cfg(target_os = "macos")]
-use std::collections::HashSet;
-#[cfg(target_os = "macos")]
 use std::ffi::CStr;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -10,8 +8,6 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileExt, MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
-#[cfg(target_os = "macos")]
-use std::sync::{Mutex, OnceLock};
 
 use rustix::fs::{
     AtFlags, Dir, FallocateFlags, Mode, OFlags, fallocate, fchmod, fstatvfs, linkat, mkdirat, open,
@@ -28,8 +24,6 @@ const MAX_SCRATCH_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 const HASH_BUFFER_BYTES: usize = 64 * 1024;
 const DIRECTORY_MODE: u32 = 0o700;
 const FILE_MODE: u32 = 0o600;
-#[cfg(target_os = "macos")]
-const PRISTINE_SCRATCH_CACHE_LIMIT: usize = 64;
 const WRITABLE_MODE_BITS: u32 = 0o222;
 const UNTRUSTED_MODE_BITS: u32 = 0o077;
 const SESSION_MARKER: &str = "gitvane-microvm-scratch-v2";
@@ -316,8 +310,6 @@ impl ScratchLayer {
         fallocate(&self.scratch, FallocateFlags::empty(), 0, bytes)
             .map_err(|_| failed(MicroVmStage::Boot))?;
         self.scratch.sync_all().map_err(|_| failed(MicroVmStage::Boot))?;
-        #[cfg(target_os = "macos")]
-        register_pristine_scratch(&self.scratch)?;
         Ok(())
     }
 
@@ -540,61 +532,8 @@ fn initialize(
     fallocate(&scratch, FallocateFlags::empty(), 0, quota.0)
         .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::DiskLimit))?;
     scratch.sync_all().map_err(|_| failed(MicroVmStage::Preflight))?;
-    #[cfg(target_os = "macos")]
-    register_pristine_scratch(&scratch)?;
     directory.sync_all().map_err(|_| failed(MicroVmStage::Preflight))?;
     Ok((directory, scratch))
-}
-
-#[cfg(target_os = "macos")]
-#[derive(Eq, Hash, PartialEq)]
-struct PristineScratchIdentity {
-    device: u64,
-    inode: u64,
-    length: u64,
-    modified_seconds: i64,
-    modified_nanoseconds: i64,
-    changed_seconds: i64,
-    changed_nanoseconds: i64,
-}
-
-#[cfg(target_os = "macos")]
-impl PristineScratchIdentity {
-    fn from_file(file: &File) -> Result<Self> {
-        let metadata = file.metadata().map_err(|_| failed(MicroVmStage::Boot))?;
-        Ok(Self {
-            device: metadata.dev(),
-            inode: metadata.ino(),
-            length: metadata.len(),
-            modified_seconds: metadata.mtime(),
-            modified_nanoseconds: metadata.mtime_nsec(),
-            changed_seconds: metadata.ctime(),
-            changed_nanoseconds: metadata.ctime_nsec(),
-        })
-    }
-}
-
-#[cfg(target_os = "macos")]
-static PRISTINE_SCRATCH: OnceLock<Mutex<HashSet<PristineScratchIdentity>>> = OnceLock::new();
-
-#[cfg(target_os = "macos")]
-fn register_pristine_scratch(file: &File) -> Result<()> {
-    let identity = PristineScratchIdentity::from_file(file)?;
-    let cache = PRISTINE_SCRATCH.get_or_init(|| Mutex::new(HashSet::new()));
-    let mut entries = cache.lock().map_err(|_| failed(MicroVmStage::Boot))?;
-    if entries.len() >= PRISTINE_SCRATCH_CACHE_LIMIT {
-        entries.clear();
-    }
-    entries.insert(identity);
-    Ok(())
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) fn scratch_is_pristine(file: &File) -> Result<bool> {
-    let identity = PristineScratchIdentity::from_file(file)?;
-    let cache = PRISTINE_SCRATCH.get_or_init(|| Mutex::new(HashSet::new()));
-    let entries = cache.lock().map_err(|_| failed(MicroVmStage::Boot))?;
-    Ok(entries.contains(&identity))
 }
 
 fn discard_directory(

@@ -654,8 +654,9 @@ fn receive_restore_completion(
     started: Instant,
     timeout: Duration,
     boot_trace: &BootTrace,
+    session_id: &MicroVmSessionId,
 ) -> Result<Option<RestoreFailureReason>> {
-    let (failure, completed_at) = match call_rx.recv_timeout(timeout) {
+    let (reason, completed_at) = match call_rx.recv_timeout(timeout) {
         Ok(Ok(())) => match rx.recv_timeout(timeout.saturating_sub(started.elapsed())) {
             Ok(result) => result,
             Err(mpsc::RecvTimeoutError::Timeout) => {
@@ -673,8 +674,28 @@ fn receive_restore_completion(
             (Some(RestoreFailureReason::DispatchDisconnected), Instant::now())
         }
     };
-    boot_trace.record_at(BootTraceKind::VzRestoreCompleted { failure }, completed_at)?;
-    Ok(failure)
+    boot_trace.record_at(BootTraceKind::VzRestoreCompleted { failure: reason }, completed_at)?;
+    if matches!(
+        reason,
+        Some(
+            RestoreFailureReason::DispatchTimeout
+                | RestoreFailureReason::DispatchDisconnected
+                | RestoreFailureReason::CallbackTimeout
+                | RestoreFailureReason::CallbackDisconnected
+        )
+    ) {
+        return Err(failure(MicroVmStage::Boot, session_id));
+    }
+    Ok(reason)
+}
+
+fn failed_restore<T>(
+    boot_trace: &BootTrace,
+    reason: RestoreFailureReason,
+    error: Error,
+) -> Result<T> {
+    boot_trace.record(BootTraceKind::VzRestoreCompleted { failure: Some(reason) })?;
+    Err(error)
 }
 
 fn send_restore_callback_result(
@@ -697,7 +718,7 @@ fn send_restore_callback_result(
 pub(crate) fn restore_completion_for_test(
     session_id: &MicroVmSessionId,
     scenario: Option<RestoreFailureReason>,
-) -> Result<(Option<RestoreFailureReason>, BootTraceSnapshot)> {
+) -> Result<(Result<Option<RestoreFailureReason>>, BootTraceSnapshot)> {
     let trace = BootTrace::new(Instant::now(), session_id.clone());
     let (call_tx, call_rx) = mpsc::sync_channel(1);
     let (callback_tx, callback_rx) = mpsc::sync_channel(1);
@@ -759,9 +780,19 @@ pub(crate) fn restore_completion_for_test(
         Some(RestoreFailureReason::InvalidStateFile) => {
             return Err(failure(MicroVmStage::Boot, session_id));
         }
+        Some(reason @ (RestoreFailureReason::StateFileIo | RestoreFailureReason::ResumeFailed)) => {
+            let result = failed_restore(&trace, reason, failure(MicroVmStage::Boot, session_id));
+            return Ok((result, trace.snapshot()?));
+        }
     }
-    let result =
-        receive_restore_completion(call_rx, callback_rx, Instant::now(), Duration::ZERO, &trace)?;
+    let result = receive_restore_completion(
+        call_rx,
+        callback_rx,
+        Instant::now(),
+        Duration::ZERO,
+        &trace,
+        session_id,
+    );
     drop(call_tx);
     drop(callback_tx);
     Ok((result, trace.snapshot()?))
@@ -1365,8 +1396,16 @@ impl VzActor {
     }
 
     fn restore(&self, path: &Path) -> Result<Option<RestoreFailureReason>> {
-        let metadata = std::fs::symlink_metadata(path)
-            .map_err(|_| failure(MicroVmStage::Boot, &self.session_id))?;
+        let metadata = match std::fs::symlink_metadata(path) {
+            Ok(metadata) => metadata,
+            Err(_) => {
+                return failed_restore(
+                    &self.boot_trace,
+                    RestoreFailureReason::StateFileIo,
+                    failure(MicroVmStage::Boot, &self.session_id),
+                );
+            }
+        };
         if !metadata.is_file()
             || metadata.uid() != unsafe { libc::geteuid() }
             || metadata.mode() & 0o777 != SNAPSHOT_FILE_MODE
@@ -1376,7 +1415,12 @@ impl VzActor {
             self.boot_trace.record(BootTraceKind::VzRestoreCompleted { failure: Some(failure) })?;
             return Ok(Some(failure));
         }
-        let url = file_url(path, &self.session_id)?;
+        let url = match file_url(path, &self.session_id) {
+            Ok(url) => url,
+            Err(error) => {
+                return failed_restore(&self.boot_trace, RestoreFailureReason::StateFileIo, error);
+            }
+        };
         let started = Instant::now();
         let (tx, rx) = mpsc::sync_channel(1);
         let (call_tx, call_rx) = mpsc::sync_channel(1);
@@ -1394,12 +1438,20 @@ impl VzActor {
             unsafe { vm.restoreMachineStateFromURL_completionHandler(&url, &block) };
             let _ = call_tx.send(Ok(()));
         });
-        let failure =
-            receive_restore_completion(call_rx, rx, started, BOOT_TIMEOUT, &self.boot_trace)?;
+        let failure = receive_restore_completion(
+            call_rx,
+            rx,
+            started,
+            BOOT_TIMEOUT,
+            &self.boot_trace,
+            &self.session_id,
+        )?;
         if failure.is_some() {
             return Ok(failure);
         }
-        self.operate(VmOperation::Resume)?;
+        if let Err(error) = self.operate(VmOperation::Resume) {
+            return failed_restore(&self.boot_trace, RestoreFailureReason::ResumeFailed, error);
+        }
         Ok(None)
     }
 

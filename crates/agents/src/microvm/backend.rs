@@ -82,6 +82,8 @@ pub enum TemplateCaptureIssue {
 #[serde(rename_all = "snake_case")]
 pub enum RestoreFailureReason {
     InvalidStateFile,
+    StateFileIo,
+    ResumeFailed,
     Framework { domain: shared_errors::VzErrorDomain, code: i64 },
     DispatchTimeout,
     DispatchDisconnected,
@@ -770,21 +772,18 @@ fn pin_scratch_source(
         cause: None,
     };
     let parent = path.parent().ok_or_else(failed)?;
-    #[cfg(target_os = "macos")]
-    if super::overlay::scratch_is_pristine(source)? {
-        let length = source.metadata().map_err(|_| failed())?.len();
+    let original = disk_digest(source, session_id)?;
+    let length = source.metadata().map_err(|_| failed())?.len();
+    let mut zero_digest = Sha256::new();
+    zero_digest.update(SPARSE_DIGEST_DOMAIN);
+    zero_digest.update(length.to_be_bytes());
+    let zero_digest: [u8; SHA256_BYTES] = zero_digest.finalize().into();
+    if original == zero_digest {
         let pinned = tempfile::tempfile_in(parent).map_err(|_| failed())?;
         pinned.set_len(length).map_err(|_| failed())?;
         pinned.sync_all().map_err(|_| failed())?;
-        if !super::overlay::scratch_is_pristine(source)? {
-            return Err(failed());
-        }
-        let mut digest = Sha256::new();
-        digest.update(SPARSE_DIGEST_DOMAIN);
-        digest.update(length.to_be_bytes());
-        return Ok((pinned, digest.finalize().into(), true));
+        return Ok((pinned, original, true));
     }
-    let original = disk_digest(source, session_id)?;
     let pinned = tempfile::tempfile_in(parent).map_err(|_| failed())?;
     copy_sparse(source, &pinned, session_id)?;
     let digest = disk_digest(&pinned, session_id)?;
@@ -1284,7 +1283,7 @@ pub fn macos_template_cleanup_failure_for_test(
 pub fn macos_restore_completion_for_test(
     session_id: &MicroVmSessionId,
     scenario: Option<RestoreFailureReason>,
-) -> Result<(Option<RestoreFailureReason>, BootTraceSnapshot)> {
+) -> Result<(Result<Option<RestoreFailureReason>>, BootTraceSnapshot)> {
     super::macos::restore_completion_for_test(session_id, scenario)
 }
 

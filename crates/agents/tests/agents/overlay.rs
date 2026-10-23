@@ -151,7 +151,7 @@ fn scratch_root_inventory_detects_new_residue_without_requiring_empty_root() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn pristine_scratch_pinning_skips_copy_and_mutation_uses_verified_copy() {
+fn zero_scratch_pinning_checks_contents_before_sparing_copy() {
     use agents::microvm::backend::{pin_scratch_source_for_test, sparse_digest_for_test};
 
     let temporary = temp();
@@ -166,7 +166,6 @@ fn pristine_scratch_pinning_skips_copy_and_mutation_uses_verified_copy() {
         pin_scratch_source_for_test(device.file(), &path, &session_id).expect("pristine pin");
     assert!(pristine);
     assert_eq!(sparse_digest_for_test(&pinned, &session_id).expect("pinned digest").0, digest);
-    std::thread::sleep(Duration::from_millis(2));
     device.file().write_at(b"x", 0).expect("mutate session scratch");
     device.file().sync_all().expect("sync mutation");
     let (changed, changed_digest, changed_pristine) =

@@ -458,6 +458,25 @@ fn restore_failure_reason_is_typed_in_trace_and_record_projection() {
     assert!(serde_json::to_value(&restored).expect("restore success JSON")["events"][0]
         ["kind"]["vz_restore_completed"]["failure"]
         .is_null());
+    let resume_failed = BootTraceSnapshot {
+        events: vec![
+            BootTraceEvent {
+                elapsed_ns: 7,
+                kind: BootTraceKind::VzRestoreCompleted { failure: None },
+            },
+            BootTraceEvent {
+                elapsed_ns: 8,
+                kind: BootTraceKind::VzRestoreCompleted {
+                    failure: Some(RestoreFailureReason::ResumeFailed),
+                },
+            },
+        ],
+        truncated: false,
+    };
+    assert_eq!(
+        harness::restore_failure_from_trace(&resume_failed),
+        Some(RestoreFailureReason::ResumeFailed)
+    );
 }
 
 #[cfg(target_os = "macos")]
@@ -468,9 +487,16 @@ fn restore_callback_and_receive_failures_reach_record_projection() {
 
     let source = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/microvm/macos.rs"));
     assert!(source.contains("send_restore_callback_result(error, &tx);"));
-    assert!(source.contains(
-        "receive_restore_completion(call_rx, rx, started, BOOT_TIMEOUT, &self.boot_trace)"
-    ));
+    let restore = source
+        .split_once("fn restore(&self, path: &Path)")
+        .expect("restore production path")
+        .1
+        .split_once("fn save_template(")
+        .expect("restore production boundary")
+        .0;
+    assert!(restore.contains("receive_restore_completion("));
+    assert!(restore.contains("RestoreFailureReason::StateFileIo"));
+    assert!(restore.contains("RestoreFailureReason::ResumeFailed"));
 
     let id = MicroVmSessionId::try_from("measurement-restore".to_owned()).expect("session id");
     let scenarios = [
@@ -480,12 +506,27 @@ fn restore_callback_and_receive_failures_reach_record_projection() {
         Some(RestoreFailureReason::DispatchDisconnected),
         Some(RestoreFailureReason::CallbackTimeout),
         Some(RestoreFailureReason::CallbackDisconnected),
+        Some(RestoreFailureReason::StateFileIo),
+        Some(RestoreFailureReason::ResumeFailed),
     ];
-    let mut observed = 0;
+    let mut succeeded = 0;
+    let mut failed = 0;
     for expected in scenarios {
         let (actual, trace) =
             macos_restore_completion_for_test(&id, expected).expect("restore callback result");
-        assert_eq!(actual, expected);
+        if matches!(expected, None | Some(RestoreFailureReason::Framework { .. })) {
+            assert_eq!(actual.expect("known restore completion"), expected);
+            succeeded += 1;
+        } else {
+            assert!(matches!(
+                actual,
+                Err(shared_errors::Error::MicroVmFailed {
+                    stage: shared_errors::MicroVmStage::Boot,
+                    ..
+                })
+            ));
+            failed += 1;
+        }
         assert_eq!(harness::restore_failure_from_trace(&trace), expected);
         assert_eq!(trace.events.len(), 1);
         assert!(matches!(
@@ -493,9 +534,8 @@ fn restore_callback_and_receive_failures_reach_record_projection() {
             agents::microvm::backend::BootTraceKind::VzRestoreCompleted { failure }
                 if failure == expected
         ));
-        observed += 1;
     }
-    assert_eq!(observed, 6);
+    assert_eq!((succeeded, failed), (2, 6));
 }
 
 #[tokio::test]

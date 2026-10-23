@@ -495,17 +495,32 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('throw new GuestArchitectureRefusal(`guest architecture ${arch} does not match engine platform ${enginePlatform}`)',
                       (DAGGER.parent / 'guest_arch.ts').read_text())
 
-    def test_x86_image_job_requires_live_manifest_read_before_upload(self):
+    def test_both_image_jobs_require_live_manifest_read_before_upload(self):
         workflow = WORKFLOW.read_text()
+        guest_job = workflow.split('\n  publish:', 1)[0]
+        self.assertEqual(len(re.findall(r'^          - arch: ', guest_job, re.MULTILINE)), 2)
+        self.assertNotRegex(guest_job, r'(?m)^        if:')
         boot = 'run: python3 tools/ci/accept_guest_image.py "${{ matrix.arch }}"'
         self.assertEqual(workflow.count(boot), 1)
-        self.assertIn("if: matrix.arch == 'x86_64-linux'\n        env:\n          NGG_GUEST_CI_SIDECARS: /usr/lib/GitVane/sidecars\n          NGG_GUEST_CI_TEST_BINARY: /usr/bin/ngg\n        " + boot, workflow)
+        self.assertIn('name: Require native KVM', guest_job)
+        self.assertIn('name: Build native VM acceptance tools', guest_job)
+        self.assertIn('name: Stage native VM acceptance runtime', guest_job)
+        self.assertIn(
+            'name: Boot guest and read embedded manifest\n'
+            '        env:\n'
+            '          NGG_GUEST_CI_SIDECARS: /usr/lib/GitVane/sidecars\n'
+            '          NGG_GUEST_CI_TEST_BINARY: /usr/bin/ngg\n'
+            '        ' + boot,
+            guest_job,
+        )
         self.assertIn('make sidecars SIDECAR_ARCH="${{ matrix.arch }}"', workflow)
         self.assertIn('make microvm-measurement-testbin', workflow)
         self.assertIn('sudo install -o root -g root -m 0555', workflow)
         self.assertIn('sudo apparmor_parser -r /etc/apparmor.d/gitvane', workflow)
         self.assertIn('NGG_GUEST_CI_SIDECARS: /usr/lib/GitVane/sidecars', workflow)
         self.assertLess(workflow.index('name: Verify guest image'), workflow.index(boot))
+        self.assertIn('path: dist/guest-acceptance/${{ matrix.arch }}.json', guest_job)
+        self.assertLess(workflow.index(boot), workflow.index('path: dist/guest-acceptance/${{ matrix.arch }}.json'))
         self.assertLess(workflow.index(boot), workflow.index('name: gitvane-agent-guest-${{ matrix.arch }}-base'))
 
 

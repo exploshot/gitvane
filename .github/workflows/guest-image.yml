@@ -101,7 +101,6 @@ jobs:
         run: test "$RUNNER_OS-$RUNNER_ARCH" = "Linux-${{ matrix.runner_arch }}"
 
       - name: Require native KVM
-        if: matrix.arch == 'x86_64-linux'
         run: |
           test -c /dev/kvm
           sudo chmod 0666 /dev/kvm
@@ -116,13 +115,11 @@ jobs:
         run: python3 tools/ci/validate_guest_image.py
 
       - name: Build native VM acceptance tools
-        if: matrix.arch == 'x86_64-linux'
         run: |
           make sidecars SIDECAR_ARCH="${{ matrix.arch }}" DAGGER_RUN='dagger --mod ci call --progress plain'
           make microvm-measurement-testbin DAGGER_RUN='dagger --mod ci call --progress plain'
 
       - name: Stage native VM acceptance runtime
-        if: matrix.arch == 'x86_64-linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends apparmor
@@ -136,14 +133,12 @@ jobs:
           sudo apparmor_parser -r /etc/apparmor.d/gitvane
 
       - name: Boot guest and read embedded manifest
-        if: matrix.arch == 'x86_64-linux'
         env:
           NGG_GUEST_CI_SIDECARS: /usr/lib/GitVane/sidecars
           NGG_GUEST_CI_TEST_BINARY: /usr/bin/ngg
         run: python3 tools/ci/accept_guest_image.py "${{ matrix.arch }}"
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: matrix.arch == 'x86_64-linux'
         with:
           name: gitvane-agent-guest-${{ matrix.arch }}-acceptance
           path: dist/guest-acceptance/${{ matrix.arch }}.json

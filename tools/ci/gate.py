@@ -3,6 +3,7 @@ import argparse
 import copy
 import contextvars
 from contextlib import contextmanager
+import ctypes
 import errno
 import fcntl
 import hashlib
@@ -36,6 +37,8 @@ KILL_WAIT_SECONDS = 0.2
 POST_VERDICT_TERM_SECONDS = 0.2
 OUTPUT_CHUNK_BYTES = 65536
 FILE_PERMISSION_MASK = 0o777
+AT_FDCWD = -100
+RENAME_EXCHANGE = 2
 RED = 'GATE RED'
 GREEN = 'GATE GREEN'
 ROOT = Path(__file__).resolve().parents[2]
@@ -948,6 +951,29 @@ def precommand(args):
     return 0
 
 
+def exchange_paths(source, target):
+    library = ctypes.CDLL(None, use_errno=True)
+    if sys.platform == 'darwin':
+        operation = getattr(library, 'renamex_np', None)
+        operation_args = (os.fsencode(source), os.fsencode(target), RENAME_EXCHANGE)
+        operation_types = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
+    elif sys.platform == 'linux':
+        operation = getattr(library, 'renameat2', None)
+        operation_args = (AT_FDCWD, os.fsencode(source), AT_FDCWD,
+                          os.fsencode(target), RENAME_EXCHANGE)
+        operation_types = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int,
+                           ctypes.c_char_p, ctypes.c_uint)
+    else:
+        raise OSError(errno.ENOTSUP, f'Atomic artifact exchange is unsupported on {sys.platform}')
+    if operation is None:
+        raise OSError(errno.ENOTSUP, f'Atomic artifact exchange is unavailable on {sys.platform}')
+    operation.argtypes = operation_types
+    operation.restype = ctypes.c_int
+    if operation(*operation_args) != 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code), os.fspath(target))
+
+
 def lane(args):
     with tempfile.TemporaryDirectory(prefix='gitvane-lane-') as temporary:
         args.raw = Path(temporary) / 'raw.log'
@@ -965,12 +991,10 @@ def lane(args):
             return run(args)
         destination = destination_parent / destination.name
         staging = None
-        published = False
         try:
             destination.parent.mkdir(parents=True, exist_ok=True)
             staging = Path(tempfile.mkdtemp(prefix='.export.', dir=destination.parent))
             artifact = staging / 'artifact'
-            previous = staging / 'previous'
             args.command = [*args.command[:-1], f'--path={artifact}']
             args.activity_path = artifact
             result = run(args)
@@ -979,21 +1003,15 @@ def lane(args):
             if not artifact.exists() and not artifact.is_symlink():
                 raise FileNotFoundError(f'Export produced no artifact at {artifact}')
             if destination.exists() or destination.is_symlink():
-                os.replace(destination, previous)
-            try:
+                exchange_paths(artifact, destination)
+            else:
                 os.replace(artifact, destination)
-            except OSError:
-                if previous.exists() or previous.is_symlink():
-                    os.replace(previous, destination)
-                raise
-            published = True
             return 0
         except (OSError, ValueError) as error:
             print(f'gate-export: {RED}: {error}', file=sys.stderr)
             return 1
         finally:
-            if staging is not None and (published or not ((staging / 'previous').exists()
-                                                       or (staging / 'previous').is_symlink())):
+            if staging is not None:
                 shutil.rmtree(staging)
 
 

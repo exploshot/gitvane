@@ -1,12 +1,20 @@
+from contextlib import redirect_stderr
+import importlib.util
+import io
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 
 GATE = Path(__file__).resolve().parents[1] / 'gate.py'
+SPEC = importlib.util.spec_from_file_location('gate_export', GATE)
+gate = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(gate)
 SILENCE_SECONDS = '0.8'
 CHUNK_COUNT = 12
 CHUNK_BYTES = 4096
@@ -35,6 +43,17 @@ STALLED = (
 
 
 class GateExportTests(unittest.TestCase):
+    def staged_export(self, root, destination):
+        args = SimpleNamespace(command=[sys.executable, 'export', f'--path={destination}'])
+
+        def produce(_args):
+            artifact = Path(args.command[-1].partition('=')[2]) / 'base/rootfs.squashfs'
+            artifact.parent.mkdir(parents=True)
+            artifact.write_bytes(b'new')
+            return 0
+
+        return args, produce
+
     def published_artifact(self, root):
         destination = root / 'dist/guest-images/aarch64-linux'
         artifact = destination / 'base/rootfs.squashfs'
@@ -104,6 +123,49 @@ class GateExportTests(unittest.TestCase):
             siblings = list(destination.parent.iterdir())
             self.assertGreaterEqual(len(siblings), 1)
             self.assertEqual(siblings, [marker])
+
+    def test_existing_destination_stays_present_during_exchange(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            destination, artifact = self.published_artifact(root)
+            args, produce = self.staged_export(root, destination)
+            original_exchange = gate.exchange_paths
+
+            def checked_exchange(source, target):
+                self.assertEqual(target, destination.resolve())
+                self.assertEqual(artifact.read_bytes(), b'old')
+                self.assertEqual((source / 'base/rootfs.squashfs').read_bytes(), b'new')
+                original_exchange(source, target)
+
+            with mock.patch.object(gate.Path, 'cwd', return_value=root):
+                with mock.patch.object(gate, 'run', side_effect=produce):
+                    with mock.patch.object(gate, 'exchange_paths',
+                                           side_effect=checked_exchange) as exchange:
+                        with mock.patch.object(gate.os, 'replace',
+                                               side_effect=AssertionError('destination moved')):
+                            self.assertEqual(gate.lane(args), 0)
+            exchange.assert_called_once()
+            self.assertEqual(artifact.read_bytes(), b'new')
+            siblings = list(destination.parent.iterdir())
+            self.assertEqual(len(siblings), 1)
+            self.assertEqual(siblings, [destination])
+
+    def test_failed_exchange_preserves_existing_destination(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            destination, artifact = self.published_artifact(root)
+            args, produce = self.staged_export(root, destination)
+            with mock.patch.object(gate.Path, 'cwd', return_value=root):
+                with mock.patch.object(gate, 'run', side_effect=produce):
+                    with mock.patch.object(gate, 'exchange_paths',
+                                           side_effect=OSError('exchange unavailable')) as exchange:
+                        with redirect_stderr(io.StringIO()):
+                            self.assertEqual(gate.lane(args), 1)
+            exchange.assert_called_once()
+            self.assertEqual(artifact.read_bytes(), b'old')
+            siblings = list(destination.parent.iterdir())
+            self.assertEqual(len(siblings), 1)
+            self.assertEqual(siblings, [destination])
 
 
 if __name__ == '__main__':

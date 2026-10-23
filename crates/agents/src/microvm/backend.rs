@@ -83,6 +83,7 @@ pub enum TemplateCaptureIssue {
 pub enum RestoreFailureReason {
     InvalidStateFile,
     StateFileIo,
+    ShareBindingFailed,
     ResumeFailed,
     Framework { domain: shared_errors::VzErrorDomain, code: i64 },
     DispatchTimeout,

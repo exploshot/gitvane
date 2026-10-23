@@ -858,6 +858,13 @@ pub(crate) fn restore_completion_for_test(
         Some(RestoreFailureReason::InvalidStateFile) => {
             return Err(failure(MicroVmStage::Boot, session_id));
         }
+        Some(RestoreFailureReason::ShareBindingFailed) => {
+            trace.record(BootTraceKind::VzRestoreCompleted { failure: None })?;
+            trace.record(BootTraceKind::VzRestoreCompleted {
+                failure: Some(RestoreFailureReason::ShareBindingFailed),
+            })?;
+            return Ok((Err(failure(MicroVmStage::Mount, session_id)), trace.snapshot()?));
+        }
         Some(reason @ (RestoreFailureReason::StateFileIo | RestoreFailureReason::ResumeFailed)) => {
             let result = recoverable_restore_failure(&trace, reason);
             return Ok((result, trace.snapshot()?));
@@ -1723,7 +1730,12 @@ impl VzActor {
         if failure.is_some() {
             return Ok(failure);
         }
-        self.set_session_share(plan)?;
+        if let Err(error) = self.set_session_share(plan) {
+            self.boot_trace.record(BootTraceKind::VzRestoreCompleted {
+                failure: Some(RestoreFailureReason::ShareBindingFailed),
+            })?;
+            return Err(error);
+        }
         if let Err(error) = self.operate(VmOperation::Resume) {
             self.boot_trace.record(BootTraceKind::VzRestoreCompleted {
                 failure: Some(RestoreFailureReason::ResumeFailed),

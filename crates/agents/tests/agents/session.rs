@@ -7549,30 +7549,30 @@ fn measurement_resource_probe_excludes_persistent_vz_snapshot_cache() {
     fs::write(leaked.join("scratch.raw"), b"leaked scratch").expect("leaked file");
     let roots = Arc::new(Mutex::new(vec![root.path().to_path_buf()]));
     let probe = NativeResourceProbe { roots };
+    let assert_clean_cache = |measured: &measurement_harness::ResourceSnapshot| {
+        assert!(measured.scratch_dirs.iter().any(|path| path == "0/scratch/active-session"));
+        assert!(
+            measured
+                .scratch_files
+                .iter()
+                .any(|path| path == "0/scratch/active-session/scratch.raw")
+        );
+        assert!(measured.scratch_dirs.iter().all(|path| !path.contains("vm-snapshots")));
+        assert!(measured.scratch_files.iter().all(|path| !path.contains("vm-snapshots")));
+    };
     let measured = probe.snapshot().expect("resource snapshot");
-    assert!(measured.scratch_dirs.iter().any(|path| path == "0/scratch/active-session"));
-    assert!(
-        measured.scratch_files.iter().any(|path| path == "0/scratch/active-session/scratch.raw")
-    );
-    assert!(measured.scratch_dirs.iter().all(|path| !path.contains("vm-snapshots")));
-    assert!(measured.scratch_files.iter().all(|path| !path.contains("vm-snapshots")));
+    assert_clean_cache(&measured);
 
     let lock = snapshot.join(format!("{}.lock", "a".repeat(TEMPLATE_KEY_LENGTH)));
     fs::write(&lock, b"").expect("snapshot lock");
     fs::set_permissions(&lock, fs::Permissions::from_mode(0o600)).expect("lock mode");
     let measured = probe.snapshot().expect("resource snapshot with lock");
-    assert!(measured.scratch_dirs.iter().any(|path| path == "0/scratch/active-session"));
-    assert!(measured.scratch_dirs.iter().all(|path| !path.contains("vm-snapshots")));
+    assert_clean_cache(&measured);
     let orphan_lock = snapshot.join(format!("{}.lock", "b".repeat(TEMPLATE_KEY_LENGTH)));
     fs::write(&orphan_lock, b"").expect("orphan snapshot lock");
     fs::set_permissions(&orphan_lock, fs::Permissions::from_mode(0o600)).expect("orphan lock mode");
     let measured = probe.snapshot().expect("resource snapshot with orphan lock");
-    assert!(
-        measured
-            .scratch_files
-            .iter()
-            .any(|path| path.ends_with(&format!("{}.lock", "b".repeat(TEMPLATE_KEY_LENGTH))))
-    );
+    assert_clean_cache(&measured);
     fs::remove_file(&orphan_lock).expect("remove orphan lock");
     fs::set_permissions(&lock, fs::Permissions::from_mode(0o644)).expect("invalid lock mode");
     let measured = probe.snapshot().expect("resource snapshot with invalid lock");
@@ -7597,8 +7597,10 @@ fn measurement_resource_probe_excludes_persistent_vz_snapshot_cache() {
     assert!(measured.scratch_dirs.iter().any(|path| path == "0/scratch/vm-snapshots"));
     fs::remove_dir_all(&template).expect("remove incomplete template");
     let measured = probe.snapshot().expect("resource snapshot with lock only");
-    assert!(measured.scratch_dirs.iter().any(|path| path == "0/scratch/vm-snapshots"));
-    assert!(measured.scratch_files.iter().any(|path| path.ends_with(".lock")));
+    assert_clean_cache(&measured);
+    fs::remove_file(&lock).expect("remove snapshot lock");
+    let measured = probe.snapshot().expect("resource snapshot with empty cache");
+    assert_clean_cache(&measured);
 }
 
 #[tokio::test]

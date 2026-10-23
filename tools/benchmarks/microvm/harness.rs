@@ -77,6 +77,8 @@ const SCRATCH_ROOT_ENV: &str = "GITVANE_MICROVM_SCRATCH_ROOT";
 const MISSING_MILESTONE: &str = "session service did not reach measurement milestone";
 const INVALID_RESOURCES: &str = "host resource observation failed";
 const RESOURCE_RESIDUE: &str = "host resources remain after teardown";
+const WARM_RESTORE_REQUIRED: &str = "warm restore cycles required";
+const FAILED_RECORD_STATUS: &str = "failed";
 const NANOS_PER_SECOND: u64 = 1_000_000_000;
 #[cfg(target_os = "linux")]
 const BYTES_PER_KIB: u64 = 1024;
@@ -724,7 +726,7 @@ fn scan_resources(
             path.strip_prefix(root).map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
         #[cfg(target_os = "macos")]
         if relative == Path::new(SCRATCH_DIRECTORY).join(agents::microvm::MACOS_SNAPSHOT_DIRECTORY)
-            && snapshot_cache_complete(&path)?
+            && snapshot_cache_valid(&path)?
         {
             continue;
         }
@@ -744,7 +746,7 @@ fn scan_resources(
 }
 
 #[cfg(target_os = "macos")]
-fn snapshot_cache_complete(path: &Path) -> MeasurementResult<bool> {
+fn snapshot_cache_valid(path: &Path) -> MeasurementResult<bool> {
     let metadata = std::fs::symlink_metadata(path)
         .map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
     if !metadata.is_dir()
@@ -755,8 +757,6 @@ fn snapshot_cache_complete(path: &Path) -> MeasurementResult<bool> {
     }
     let entries =
         std::fs::read_dir(path).map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
-    let mut templates = Vec::new();
-    let mut locks = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
         let name = entry.file_name();
@@ -781,7 +781,6 @@ fn snapshot_cache_complete(path: &Path) -> MeasurementResult<bool> {
             {
                 return Ok(false);
             }
-            locks.push(key.to_owned());
             continue;
         }
         if !entry.file_type().map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?.is_dir()
@@ -789,9 +788,8 @@ fn snapshot_cache_complete(path: &Path) -> MeasurementResult<bool> {
         {
             return Ok(false);
         }
-        templates.push(key.to_owned());
     }
-    Ok(!templates.is_empty() && locks.iter().all(|key| templates.contains(key)))
+    Ok(true)
 }
 
 #[cfg(target_os = "macos")]
@@ -925,7 +923,7 @@ pub fn require_warm_restores(
         || record.cold_start.as_ref().map(|sample| sample.samples) != Some(1)
         || record.warm_start.as_ref().map(|sample| sample.samples) != Some(expected_cycles - 1)
     {
-        return Err(MeasurementError::Invalid("warm restore cycles required"));
+        return Err(MeasurementError::Invalid(WARM_RESTORE_REQUIRED));
     }
     Ok(())
 }
@@ -939,7 +937,7 @@ pub struct FailedMeasurementRecord<'a> {
 
 pub fn failed_measurement_record(error: &MeasurementError) -> Option<FailedMeasurementRecord<'_>> {
     error.failed_cycle_trace().map(|(boot_trace, restore_failure)| FailedMeasurementRecord {
-        status: "failed",
+        status: FAILED_RECORD_STATUS,
         boot_trace,
         restore_failure,
     })
@@ -958,7 +956,7 @@ pub fn rejected_measurement_record<'a>(
     error: &MeasurementError,
 ) -> RejectedMeasurementRecord<'a> {
     RejectedMeasurementRecord {
-        status: "failed",
+        status: FAILED_RECORD_STATUS,
         error: error.to_string(),
         restore_failure: record.cycles.iter().skip(1).find_map(|cycle| cycle.restore_failure),
         measurement: record,

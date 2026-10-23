@@ -532,31 +532,32 @@ fn restore_failure_reason_is_typed_in_trace_and_record_projection() {
     assert!(serde_json::to_value(&restored).expect("restore success JSON")["events"][0]
         ["kind"]["vz_restore_completed"]["failure"]
         .is_null());
-    let resume_failed = BootTraceSnapshot {
-        events: vec![
-            BootTraceEvent {
-                elapsed_ns: 7,
-                kind: BootTraceKind::VzRestoreCompleted { failure: None },
-            },
-            BootTraceEvent {
-                elapsed_ns: 8,
-                kind: BootTraceKind::VzRestoreCompleted {
-                    failure: Some(RestoreFailureReason::ResumeFailed),
+    for (reason, expected) in [
+        (RestoreFailureReason::ShareBindingFailed, "share_binding_failed"),
+        (RestoreFailureReason::ResumeFailed, "resume_failed"),
+    ] {
+        let post_callback_failed = BootTraceSnapshot {
+            events: vec![
+                BootTraceEvent {
+                    elapsed_ns: 7,
+                    kind: BootTraceKind::VzRestoreCompleted { failure: None },
                 },
-            },
-        ],
-        truncated: false,
-    };
-    assert_eq!(
-        harness::restore_failure_from_trace(&resume_failed),
-        Some(RestoreFailureReason::ResumeFailed)
-    );
-    let failure = MeasurementError::Invalid("restore failed").with_boot_trace(resume_failed);
-    let record = harness::failed_measurement_record(&failure).expect("failed cycle record");
-    let json = serde_json::to_value(record).expect("failed cycle JSON");
-    assert_eq!(json["status"], "failed");
-    assert_eq!(json["restore_failure"], "resume_failed");
-    assert_eq!(json["boot_trace"]["events"].as_array().expect("events").len(), 2);
+                BootTraceEvent {
+                    elapsed_ns: 8,
+                    kind: BootTraceKind::VzRestoreCompleted { failure: Some(reason) },
+                },
+            ],
+            truncated: false,
+        };
+        assert_eq!(harness::restore_failure_from_trace(&post_callback_failed), Some(reason));
+        let failure =
+            MeasurementError::Invalid("restore failed").with_boot_trace(post_callback_failed);
+        let record = harness::failed_measurement_record(&failure).expect("failed cycle record");
+        let json = serde_json::to_value(record).expect("failed cycle JSON");
+        assert_eq!(json["status"], "failed");
+        assert_eq!(json["restore_failure"], expected);
+        assert_eq!(json["boot_trace"]["events"].as_array().expect("events").len(), 2);
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -579,10 +580,13 @@ fn restore_callback_and_receive_failures_reach_record_projection() {
         .0;
     assert!(restore.contains("receive_restore_completion("));
     assert!(restore.contains("RestoreFailureReason::StateFileIo"));
+    assert!(restore.contains("RestoreFailureReason::ShareBindingFailed"));
     assert!(restore.contains("RestoreFailureReason::ResumeFailed"));
     assert!(restore.contains("recoverable_restore_failure("));
     assert!(
-        restore.find("self.set_session_share(plan)?;").expect("session share binding")
+        restore
+            .find("if let Err(error) = self.set_session_share(plan)")
+            .expect("session share binding")
             < restore.find("self.operate(VmOperation::Resume)").expect("guest resume")
     );
     let start = source
@@ -603,6 +607,7 @@ fn restore_callback_and_receive_failures_reach_record_projection() {
         Some(RestoreFailureReason::CallbackTimeout),
         Some(RestoreFailureReason::CallbackDisconnected),
         Some(RestoreFailureReason::StateFileIo),
+        Some(RestoreFailureReason::ShareBindingFailed),
         Some(RestoreFailureReason::ResumeFailed),
     ];
     let mut succeeded = 0;
@@ -610,7 +615,16 @@ fn restore_callback_and_receive_failures_reach_record_projection() {
     for expected in scenarios.iter().copied() {
         let (actual, trace) =
             macos_restore_completion_for_test(&id, expected).expect("restore callback result");
-        if matches!(
+        if expected == Some(RestoreFailureReason::ShareBindingFailed) {
+            assert!(matches!(
+                actual,
+                Err(shared_errors::Error::MicroVmFailed {
+                    stage: shared_errors::MicroVmStage::Mount,
+                    ..
+                })
+            ));
+            failed += 1;
+        } else if matches!(
             expected,
             None | Some(RestoreFailureReason::Framework { .. })
                 | Some(RestoreFailureReason::StateFileIo | RestoreFailureReason::ResumeFailed)
@@ -628,10 +642,17 @@ fn restore_callback_and_receive_failures_reach_record_projection() {
             failed += 1;
         }
         assert_eq!(harness::restore_failure_from_trace(&trace), expected);
-        assert_eq!(trace.events.len(), 1);
+        let post_callback_failure = expected == Some(RestoreFailureReason::ShareBindingFailed);
+        assert_eq!(trace.events.len(), if post_callback_failure { 2 } else { 1 });
+        if post_callback_failure {
+            assert!(matches!(
+                trace.events[0].kind,
+                agents::microvm::backend::BootTraceKind::VzRestoreCompleted { failure: None }
+            ));
+        }
         assert!(matches!(
-            trace.events[0].kind,
-            agents::microvm::backend::BootTraceKind::VzRestoreCompleted { failure }
+            trace.events.last().map(|event| event.kind),
+            Some(agents::microvm::backend::BootTraceKind::VzRestoreCompleted { failure })
                 if failure == expected
         ));
         if let Some(reason) = expected {
@@ -644,7 +665,7 @@ fn restore_callback_and_receive_failures_reach_record_projection() {
             );
         }
     }
-    assert_eq!((succeeded, failed), (4, 4));
+    assert_eq!((succeeded, failed), (4, 5));
     let trace =
         macos_failed_boot_trace_round_trip_for_test(&id, RestoreFailureReason::CallbackTimeout)
             .expect("failed boot trace handoff");
